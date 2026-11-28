@@ -20,7 +20,6 @@ use RAN\Portability\TargetPackageReason;
 use RAN\Runtime\RuntimeSupport;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\PackageStorageFailure;
-use RAN\UpdaterSupport\V1\FailureText;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use Throwable;
 
@@ -145,7 +144,8 @@ final readonly class PortabilityController {
 			'credential_count' => count( $names['exported_credentials'] ),
 		);
 		// The ZIP is already sent: a recording failure, or a database error page it prints, must not reach the download.
-		ob_start();
+		$level     = ob_get_level();
+		$buffering = ob_start();
 		try {
 			$this->activity?->complete(
 				$this->activity->begin(
@@ -175,7 +175,10 @@ final readonly class PortabilityController {
 				)
 			);
 		} finally {
-			ob_end_clean();
+			// Close only the buffer opened here; the outer buffers may still hold the ZIP bytes.
+			while ( $buffering && ob_get_level() > $level ) {
+				ob_end_clean();
+			}
 		}
 		BoosterLogger::log(
 			'Blueprint export finished.',
@@ -188,14 +191,15 @@ final readonly class PortabilityController {
 
 	/**
 	 * Names for the Activity details only, in export order, joined by \x1F until the list would encode past 1300
-	 * bytes. A name shaped like a secret or a token is skipped; skipped and unlisted names read as "and N more".
+	 * bytes. A name the Activity store would refuse as a secret or a token is skipped; skipped and unlisted names
+	 * read as "and N more".
 	 *
 	 * @param list<string> $names
 	 */
 	private static function export_names( array $names ): string {
 		$kept = '';
 		foreach ( $names as $name ) {
-			if ( 1 === preg_match( \RAN\Activity\ActivityStore::SECRET_SHAPE, $name ) || FailureText::display( $name, 191 ) !== $name ) {
+			if ( 1 === preg_match( \RAN\Activity\ActivityStore::SECRET_SHAPE, $name ) || 1 === preg_match( \RAN\Activity\ActivityStore::TOKEN_SHAPE, $name ) ) {
 				continue;
 			}
 			$next = '' === $kept ? $name : $kept . "\x1F" . $name;

@@ -768,6 +768,8 @@ final class PortabilityControllerTest extends TestCase {
 		unset( $GLOBALS['ran_booster_repository_admin_file_read'] );
 		unset( $GLOBALS['ran_booster_repository_admin_temporary_files'] );
 		unset( $_SERVER['HTTP_HX_REQUEST'] );
+		unset( $GLOBALS['ran_booster_activity_options'] );
+		$this->export_activity = null;
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
@@ -781,6 +783,8 @@ final class PortabilityControllerTest extends TestCase {
 		unset( $GLOBALS['ran_booster_repository_admin_file_read'] );
 		unset( $GLOBALS['ran_booster_repository_admin_temporary_files'] );
 		unset( $_SERVER['HTTP_HX_REQUEST'] );
+		unset( $GLOBALS['ran_booster_activity_options'] );
+		$this->export_activity = null;
 
 		parent::tearDown();
 	}
@@ -1163,7 +1167,7 @@ final class PortabilityControllerTest extends TestCase {
 		}
 	}
 
-	public function test_names_stay_a_prefix_in_export_order_and_skip_secret_and_token_shapes(): void {
+	public function test_names_stay_a_prefix_in_export_order_and_skip_token_shapes(): void {
 		$database = new \RAN\Tests\Activity\ActivityConnection();
 		$long     = static fn ( string $word ): string => trim( str_repeat( $word . ' ', 31 ) );
 		$packages = array( $this->named_package( 'plugin', 'one/one.php', 'Alpha' ) );
@@ -1183,11 +1187,27 @@ final class PortabilityControllerTest extends TestCase {
 		$facts = $this->assert_one_site_row( $database );
 		self::assertSame( array( 'Alpha', $long( 'bravo' ), $long( 'charl' ), $long( 'delta' ), $long( 'echoo' ), $long( 'foxtr' ), $long( 'golfy' ) ), explode( "\x1F", $facts['exported_plugins'] ) );
 		self::assertSame( '0', $facts['exported_themes'] );
-		self::assertSame( 'Work account', $facts['exported_credentials'] );
 		$details = \RAN\Admin\DeploymentOutcomeMessage::activity_facts( (string) wp_json_encode( $facts ) );
 		self::assertSame( '1 (0)', $details['Themes'] );
-		self::assertSame( '4 (Work account and 3 more)', $details['Credentials'] );
+		self::assertSame( "Docs https://example.com\x1Fteam@example.com\x1FWork account", $facts['exported_credentials'] );
+		self::assertSame( '4 (Docs https://example.com, team@example.com, Work account and 1 more)', $details['Credentials'] );
 		self::assertStringEndsWith( ' and 2 more)', $details['Plugins'] );
+	}
+
+	public function test_ordinary_names_are_listed_and_token_shaped_names_are_skipped(): void {
+		$database = new \RAN\Tests\Activity\ActivityConnection();
+		$names    = array( 'Health Check & Troubleshooting', 'Basic Theme', 'WooCommerce MailChimp', 'A/B Testing', 'Import/Export', 'Staging & Production', 'Plugin | Pro', '[Staging] GitHub', 'Café Menu' );
+		$tokens   = array( 'ghp_abcdefghijklmnopqrstuvwxyz0123456789', 'github_pat_11ABCDEFG0123456789abcdef', 'sk_live_abcdefghijklmnop1234', str_repeat( '0123456789', 4 ) );
+		$packages = array();
+		foreach ( array_merge( $names, $tokens ) as $index => $name ) {
+			$packages[] = $this->named_package( 'plugin', 'plugin-' . $index . '/plugin.php', $name );
+		}
+
+		$this->record_export( new PackageBlueprint( $packages ), $database );
+
+		$facts = $this->assert_one_site_row( $database );
+		self::assertSame( $names, explode( "\x1F", $facts['exported_plugins'] ) );
+		self::assertSame( 13, $facts['plugin_count'] );
 	}
 
 	public function test_a_failed_activity_write_after_the_download_prints_nothing_and_still_logs_the_export(): void {
@@ -1222,17 +1242,20 @@ final class PortabilityControllerTest extends TestCase {
 			activity: new \RAN\Activity\ActivityStore( $database, 'test_activity' )
 		);
 		$this->start_log_capture();
+		$level = ob_get_level();
 		ob_start();
+		echo 'ZIP-BYTES';
 		try {
 			( new ReflectionClass( PortabilityController::class ) )->getMethod( 'record_export' )->invoke( $controller, new PackageBlueprint( array( $this->blueprint_package() ) ) );
 			$lines = $this->captured_log_lines();
 		} finally {
+			$open    = ob_get_level();
 			$printed = (string) ob_get_clean();
 			$this->stop_log_capture();
-			unset( $GLOBALS['ran_booster_activity_options'] );
 		}
 
-		self::assertSame( '', $printed );
+		self::assertSame( $level + 1, $open, 'Only the buffer opened for the Activity write is closed.' );
+		self::assertSame( 'ZIP-BYTES', $printed );
 		self::assertSame(
 			array(
 				'[ran-booster] Blueprint export Activity not recorded. {"operation":"portability_export","step":"activity","exception_class":"RuntimeException","exception_code":"2006"}',

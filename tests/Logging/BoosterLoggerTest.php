@@ -589,6 +589,13 @@ final class BoosterLoggerTest extends TestCase {
 		self::assertSame( '[ran-booster] forged []', $this->last_line() );
 	}
 
+	public function test_the_shared_token_prefixes_leave_the_stored_id_shape_unchanged(): void {
+		self::assertSame(
+			'/\A(?!.*(?<![a-z0-9])(?:gh[pousr][_-]|github_pat_|gl(?:pat|dt|rt|cbt|ptt|soat)-|xox[abprs]-|xapp-|npm_|(?:sk|pk|rk)_(?:live|test)_|sk-|shp(?:at|ca|pa|ss)_|dop_v1_|ya29\.|wordpress_(?:logged_in|sec|test_cookie)|wp-settings-|private[ _.-]?key|sha[ _-]?[0-9]|md5|blake2))(?!(?:[0-9a-f][._-]*){32})[a-z0-9][a-z0-9._-]{0,190}\z/',
+			( new \ReflectionClassConstant( BoosterLogger::class, 'STORED_ID' ) )->getValue()
+		);
+	}
+
 	public function test_the_context_allow_list_cannot_grow_without_changing_this_test(): void {
 		$keys = ( new \ReflectionClassConstant( BoosterLogger::class, 'SAFE_CONTEXT_KEYS' ) )->getValue();
 		self::assertIsArray( $keys );

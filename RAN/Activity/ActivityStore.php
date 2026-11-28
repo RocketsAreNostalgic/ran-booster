@@ -24,7 +24,9 @@ final class ActivityStore {
 	public const SKIPPED_HEARTBEAT = 86400;
 	/** Credentials embedded in a URL, or a credential word followed by a value: refused in any stored text fact. */
 	public const SECRET_SHAPE = '/(?:https?:\/\/|[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s]*@|\b(?:authorization|bearer|token|secret|password|signature)\b\s*[:=]/i';
-	private const PURPOSES    = array( 'branch.check', 'release.check', 'workflow.assessment' );
+	/** A vendor token prefix, a Bitbucket token prefix or a run of 32 or more hex digits: refused in each stored name. */
+	public const TOKEN_SHAPE = '/(?<![a-z0-9])(?:' . BoosterLogger::TOKEN_PREFIXES . ')|AT(?:BB|CTT3|ATT3)|[0-9A-Fa-f]{32,}/';
+	private const PURPOSES   = array( 'branch.check', 'release.check', 'workflow.assessment' );
 	/** Failed deployment reasons that neither show nor clear a failed update. */
 	private const UPDATE_REFUSALS = array( 'lock_unavailable', 'policy_blocked', 'provider_rate_limited', 'provider_selection_changed', 'source_paused', 'stale_event' );
 	private const STATE           = "JSON_UNQUOTE(JSON_EXTRACT(facts, '$.deployment_state'))";
@@ -765,7 +767,7 @@ final class ActivityStore {
 				'webhook_persistence' => in_array( $value, array( 'partial', 'unconfirmed', 'confirmed', 'not_confirmed' ), true ),
 				'diagnostic_passed', 'diagnostic_warning', 'diagnostic_failed', 'diagnostic_not_configured' => is_int( $value ) && $value >= 0 && $value <= 8,
 				'plugin_count', 'theme_count', 'credential_count' => is_int( $value ) && $value >= 0 && $value <= 999999,
-				'exported_plugins', 'exported_themes', 'exported_credentials' => is_string( $value ) && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1E\x7F]/', $value ) && ! in_array( '', explode( "\x1F", $value ), true ) && strlen( (string) wp_json_encode( $value ) ) <= 1300 && array() === preg_grep( self::SECRET_SHAPE, explode( "\x1F", $value ) ),
+				'exported_plugins', 'exported_themes', 'exported_credentials' => is_string( $value ) && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1E\x7F]/', $value ) && ! in_array( '', explode( "\x1F", $value ), true ) && strlen( (string) wp_json_encode( $value ) ) <= 1300 && array() === preg_grep( self::SECRET_SHAPE, explode( "\x1F", $value ) ) && array() === preg_grep( self::TOKEN_SHAPE, explode( "\x1F", $value ) ),
 				'partial_reason' => in_array( $value, array( null, 'local_incomplete', 'deadline_exhausted', 'remote_calls_exhausted', 'provider_unavailable', 'provider_results_invalid', 'result_limit_exhausted' ), true ),
 				'deployment_attempt_id' => is_int( $value ) && $value > 0,
 				'deployment_source' => in_array( $value, array( 'manual', 'webhook' ), true ),

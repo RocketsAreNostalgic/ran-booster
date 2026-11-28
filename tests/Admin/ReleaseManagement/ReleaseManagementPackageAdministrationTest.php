@@ -370,6 +370,18 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringNotContainsString( 'Why this happened and how to fix it', $html );
 	}
 
+	public function test_a_refusal_for_other_deployment_work_names_it_not_the_generic_status(): void {
+		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
+		ob_start();
+		$display->render_operation_notice( 'operation_in_progress', false );
+		$html = (string) ob_get_clean();
+
+		// The copy names the blocking deployment without claiming it belongs to this package.
+		self::assertStringContainsString( 'Another deployment is still running or needs attention. No package was installed.', $html );
+		self::assertStringNotContainsString( 'Published release status needs attention.', $html );
+		self::assertStringNotContainsString( 'Why this happened and how to fix it', $html );
+	}
+
 	#[DataProvider( 'diagnostic_failures' )]
 	public function test_a_diagnostic_failure_still_shows_its_message_and_help( string $code, string $message, string $action ): void {
 		require_once __DIR__ . '/../../Support/NoticeIconGlobalWordPressFunctions.php';

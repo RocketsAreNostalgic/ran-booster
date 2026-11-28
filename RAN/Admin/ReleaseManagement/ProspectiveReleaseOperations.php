@@ -310,6 +310,7 @@ final class ProspectiveReleaseOperations {
 			'wordpress_uncertain',
 			'operation_mismatch',
 			'source_paused',
+			'operation_in_progress',
 		);
 		if ( ! $successful ) {
 			if ( ! in_array( $code, $failure_codes, true )

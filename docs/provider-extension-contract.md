@@ -1271,7 +1271,9 @@ input.
 
 `RepositoryReleaseInspectionRejected` keeps its three coarse reasons, which
 drive Core's walk: only `incompatible` lets Core inspect the next candidate, at
-most two in all. The optional failure refines what Core shows for an
+most two in all. Core also moves to the next candidate, within the same limit,
+when its own layout check finds a package folder or main file that does not
+match the installed package. The optional failure refines what Core shows for an
 `incompatible` rejection: a failure reason of `package_asset_missing`,
 `package_asset_ambiguous` or `release_incompatible` selects that wording. If the
 carried reason is not one of those three, Core uses the legacy `detail` when it

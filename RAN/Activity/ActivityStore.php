@@ -22,7 +22,9 @@ final class ActivityStore {
 	public const TABLE_SUFFIX   = 'ran_booster_activity';
 	/** Seconds before a repeated background skip of the same kind is recorded again. */
 	public const SKIPPED_HEARTBEAT = 86400;
-	private const PURPOSES         = array( 'branch.check', 'release.check', 'workflow.assessment' );
+	/** Credentials embedded in a URL, or a credential word followed by a value: refused in any stored text fact. */
+	public const SECRET_SHAPE = '/(?:https?:\/\/|[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s]*@|\b(?:authorization|bearer|token|secret|password|signature)\b\s*[:=]/i';
+	private const PURPOSES    = array( 'branch.check', 'release.check', 'workflow.assessment' );
 	/** Failed deployment reasons that neither show nor clear a failed update. */
 	private const UPDATE_REFUSALS = array( 'lock_unavailable', 'policy_blocked', 'provider_rate_limited', 'provider_selection_changed', 'source_paused', 'stale_event' );
 	private const STATE           = "JSON_UNQUOTE(JSON_EXTRACT(facts, '$.deployment_state'))";
@@ -763,14 +765,14 @@ final class ActivityStore {
 				'webhook_persistence' => in_array( $value, array( 'partial', 'unconfirmed', 'confirmed', 'not_confirmed' ), true ),
 				'diagnostic_passed', 'diagnostic_warning', 'diagnostic_failed', 'diagnostic_not_configured' => is_int( $value ) && $value >= 0 && $value <= 8,
 				'plugin_count', 'theme_count', 'credential_count' => is_int( $value ) && $value >= 0 && $value <= 999999,
-				'exported_plugins', 'exported_themes', 'exported_credentials' => is_string( $value ) && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1E\x7F]/', $value ) && ! in_array( '', explode( "\x1F", $value ), true ) && strlen( (string) wp_json_encode( $value ) ) <= 1300 && ! preg_match( '/(?:https?:\/\/|[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s]*@|\b(?:authorization|bearer|token|secret|password|signature)\b\s*[:=]/i', $value ),
+				'exported_plugins', 'exported_themes', 'exported_credentials' => is_string( $value ) && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1E\x7F]/', $value ) && ! in_array( '', explode( "\x1F", $value ), true ) && strlen( (string) wp_json_encode( $value ) ) <= 1300 && array() === preg_grep( self::SECRET_SHAPE, explode( "\x1F", $value ) ),
 				'partial_reason' => in_array( $value, array( null, 'local_incomplete', 'deadline_exhausted', 'remote_calls_exhausted', 'provider_unavailable', 'provider_results_invalid', 'result_limit_exhausted' ), true ),
 				'deployment_attempt_id' => is_int( $value ) && $value > 0,
 				'deployment_source' => in_array( $value, array( 'manual', 'webhook' ), true ),
 				'deployment_package_slug' => is_string( $value ) && '' !== $value && strlen( $value ) <= 191 && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1F\x7F]/', $value ),
 				'deployment_state' => in_array( $value, array( 'queued', 'running', 'succeeded', 'failed', 'needs_attention' ), true ),
-				'deployment_requested_ref' => null === $value || ( is_string( $value ) && strlen( $value ) <= 255 && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1F\x7F]/', $value ) && ! preg_match( '/(?:https?:\/\/|[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s]*@|\b(?:authorization|bearer|token|secret|password|signature)\b\s*[:=]/i', $value ) ),
-				'deployment_resolved_ref' => null === $value || ( is_string( $value ) && strlen( $value ) <= 191 && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1F\x7F]/', $value ) && ! preg_match( '/(?:https?:\/\/|[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s]*@|\b(?:authorization|bearer|token|secret|password|signature)\b\s*[:=]/i', $value ) ),
+				'deployment_requested_ref' => null === $value || ( is_string( $value ) && strlen( $value ) <= 255 && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1F\x7F]/', $value ) && ! preg_match( self::SECRET_SHAPE, $value ) ),
+				'deployment_resolved_ref' => null === $value || ( is_string( $value ) && strlen( $value ) <= 191 && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1F\x7F]/', $value ) && ! preg_match( self::SECRET_SHAPE, $value ) ),
 				'deployment_mutation_started_at', 'deployment_finished_at' => null === $value || ( is_string( $value ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $value ) ),
 				'deployment_resolved_at' => null === $value || ( is_string( $value ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $value ) ),
 				'deployment_resolved_by' => null === $value || ( is_int( $value ) && $value > 0 ),

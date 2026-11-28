@@ -1003,6 +1003,20 @@ final class TroubleshootingViewTest extends TestCase {
 			),
 			\RAN\Admin\DeploymentOutcomeMessage::activity_facts( '{"credential_count":1,"exported_credentials":"Work\\u001fExtra","exported_plugins":"Alpha\\u001fBeta\\u001fGamma","exported_themes":"Delta","plugin_count":3,"theme_count":4}' )
 		);
+		self::assertSame(
+			array(
+				'Plugins'     => '1 (%l)',
+				'Themes'      => '2 (%l and 0)',
+				'Credentials' => '1 (0)',
+			),
+			\RAN\Admin\DeploymentOutcomeMessage::activity_facts( '{"credential_count":1,"exported_credentials":"0","exported_plugins":"%l","exported_themes":"%l\\u001f0","plugin_count":1,"theme_count":2}' )
+		);
+		$GLOBALS['ran_booster_list_item_separator'] = '、';
+		try {
+			self::assertSame( array( 'Plugins' => '3 (Alpha、Beta and 1 more)' ), array_slice( \RAN\Admin\DeploymentOutcomeMessage::activity_facts( '{"exported_plugins":"Alpha\\u001fBeta","plugin_count":3}' ), 0, 1 ) );
+		} finally {
+			unset( $GLOBALS['ran_booster_list_item_separator'] );
+		}
 	}
 
 	public function test_activity_outcomes_separate_status_from_wrapping_message(): void {

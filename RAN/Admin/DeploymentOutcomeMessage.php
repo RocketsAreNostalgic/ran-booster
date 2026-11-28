@@ -125,8 +125,13 @@ final class DeploymentOutcomeMessage {
 			return (string) $count;
 		}
 		$more = $count - count( $listed );
-		/* translators: 1: names of the listed items, separated by commas, 2: number of further items that are not listed. */
-		$text = 0 === $more ? wp_sprintf( '%l', $listed ) : sprintf( _n( '%1$s and %2$d more', '%1$s and %2$d more', $more, 'ran-booster' ), implode( ', ', $listed ), $more );
+		if ( 0 === $more ) {
+			// One name is used as is: wp_sprintf() would read a name such as "%l" as a directive.
+			$text = 1 === count( $listed ) ? $listed[0] : wp_sprintf( '%l', $listed );
+		} else {
+			/* translators: 1: names of the listed items, joined by the site's list separator, 2: number of further items that are not listed. */
+			$text = sprintf( _n( '%1$s and %2$d more', '%1$s and %2$d more', $more, 'ran-booster' ), implode( wp_get_list_item_separator(), $listed ), $more );
+		}
 		/* translators: 1: number of items exported, 2: their names. */
 		return sprintf( __( '%1$d (%2$s)', 'ran-booster' ), $count, $text );
 	}

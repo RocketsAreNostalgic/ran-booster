@@ -64,6 +64,8 @@ final class SiteActivityTest extends RANBoosterTestCase {
 			}
 		}
 		self::assertTrue( $this->store->complete( $id, 'succeeded', 'blueprint.exported', facts: array( 'exported_plugins' => "Ünïcödé\x1FBeta" . str_repeat( 'a', 1250 ) ) ) );
+		// Each name is checked on its own: a URL in one name and an @ in the next are not credentials in a URL.
+		self::assertTrue( $this->store->complete( $id, 'succeeded', 'blueprint.exported', facts: array( 'exported_credentials' => "Docs https://example.com\x1Fteam@example.com" ) ) );
 	}
 
 	public function test_export_counts_are_whole_numbers_from_zero_to_999999(): void {

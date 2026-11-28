@@ -108,4 +108,44 @@ final class PackageMutationGuardTest extends TestCase {
 			self::assertInstanceOf( RuntimeException::class, $failure );
 		}
 	}
+
+	public function test_only_a_plugin_folder_that_folds_to_booster_is_booster_folder(): void {
+		self::assertTrue( PackageMutationGuard::is_booster_folder( 'plugin', 'ran-booster' ) );
+		self::assertTrue( PackageMutationGuard::is_booster_folder( 'plugin', 'RAN-Booster' ) );
+		self::assertFalse( PackageMutationGuard::is_booster_folder( 'plugin', 'ran-booster-pro' ) );
+		self::assertFalse( PackageMutationGuard::is_booster_folder( 'theme', 'ran-booster' ) );
+	}
+
+	public function test_any_entry_at_a_plugin_install_destination_counts_as_existing(): void {
+		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
+			define( 'WP_PLUGIN_DIR', sys_get_temp_dir() . '/ran-booster-guard-plugins' );
+		}
+		$root = (string) constant( 'WP_PLUGIN_DIR' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Provide the disposable plugin root when no earlier suite did.
+		self::assertTrue( is_dir( $root ) || mkdir( $root, 0700, true ) );
+		$prefix  = 'ran-booster-guard-' . bin2hex( random_bytes( 6 ) );
+		$entries = array(
+			'folder' => $prefix . '-folder',
+			'file'   => $prefix . '-file',
+			'link'   => $prefix . '-link',
+		);
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable empty folder owned by this test.
+		mkdir( $root . '/' . $entries['folder'] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable file owned by this test.
+		file_put_contents( $root . '/' . $entries['file'], '' );
+		symlink( $root . '/' . $prefix . '-missing', $root . '/' . $entries['link'] );
+		try {
+			foreach ( $entries as $kind => $folder ) {
+				self::assertTrue( PackageMutationGuard::install_destination_exists( 'plugin', $folder ), $kind );
+			}
+			self::assertFalse( PackageMutationGuard::install_destination_exists( 'plugin', $prefix . '-absent' ) );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only the disposable folder owned by this test.
+			rmdir( $root . '/' . $entries['folder'] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the disposable entries owned by this test.
+			unlink( $root . '/' . $entries['file'] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the disposable entries owned by this test.
+			unlink( $root . '/' . $entries['link'] );
+		}
+	}
 }

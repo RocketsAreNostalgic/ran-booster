@@ -405,7 +405,8 @@ final class BoosterServiceProvider {
 			$container->make( ThemeRepository::class ),
 			$container->make( WordPressUpdaterLock::class ),
 			$container->make( ProviderRegistry::class ),
-			source_guard: new \RAN\Storage\RepositorySourceGuard( null, $database )
+			source_guard: new \RAN\Storage\RepositorySourceGuard( null, $database ),
+			unresolved_attempt: static fn ( string $type, string $identifier ): bool => $container->make( DeploymentAttemptRepository::class )->has_unresolved_target_attempt( $type, $identifier, true )
 		);
 		$container->bind( NativeProspectiveReleaseFacade::class, $prospective_facade );
 		$container->bind( ProspectiveReleaseFacade::class, $prospective_facade );

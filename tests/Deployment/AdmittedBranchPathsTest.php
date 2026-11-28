@@ -14,6 +14,7 @@ use RAN\Deployment\AdmittedBranchHostAdapter;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentRequest;
+use RAN\Deployment\PackageMutationGuard;
 use RAN\Deployment\ReleaseArtifactCustodian;
 use RAN\ManagedRepository;
 use RAN\PackageSource;
@@ -65,7 +66,7 @@ final class AdmittedBranchPathsTest extends TestCase {
 			$adapter,
 			new BranchDeploymentDeclaration( '1', 'theme', 'registered', 'owner/registered', 'R_registered', 'main', null, $operation, null, $installed )
 		);
-		$exists  = static fn ( string $slug ): bool => ( new \ReflectionMethod( $adapter, 'destination_exists' ) )->invoke( $adapter, 'theme', $slug );
+		$exists  = static fn ( string $slug ): bool => PackageMutationGuard::install_destination_exists( 'theme', $slug );
 
 		self::assertSame( $this->base . '/secondary', $root( 'update', 'registered' ) );
 		self::assertSame( $this->base . '/secondary', $root( 'install', null ) );

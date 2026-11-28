@@ -23,7 +23,6 @@ use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
-use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Archive\ArchiveOffer;
 use RAN\WPBranchUpdater\V1\Archive\ArchiveValidator;
@@ -357,10 +356,10 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 
 		try {
 			if ( 'install' === $data['operation'] ) {
-				if ( 'plugin' === $data['package_type'] && PackageDirectory::names_collide( 'ran-booster', $request->package_slug ) ) {
+				if ( PackageMutationGuard::is_booster_folder( (string) $data['package_type'], $request->package_slug ) ) {
 					$this->stage( DeploymentOutcome::CODE_DEPLOYMENT_SELF_UPDATE_BLOCKED );
 				}
-				if ( $this->destination_exists( (string) $data['package_type'], $request->package_slug ) ) {
+				if ( PackageMutationGuard::install_destination_exists( (string) $data['package_type'], $request->package_slug ) ) {
 					if ( $this->existing_management_matches_install_target() ) {
 						if ( $defer_existing ) {
 							return null;
@@ -867,12 +866,6 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 
 	private function package_from_identifier( string $type, string $identifier ): Package {
 		return 'plugin' === $type ? $this->plugins->booster_plugin_from_file( $identifier ) : $this->themes->booster_theme_from_stylesheet( $identifier );
-	}
-
-	private function destination_exists( string $type, string $slug ): bool {
-		// A full filesystem path: the filesystem decides, not the PackageDirectory folder-name rule.
-		$root = 'plugin' === $type ? WP_PLUGIN_DIR : get_theme_root( $slug );
-		return file_exists( $root . '/' . $slug ) || is_link( $root . '/' . $slug );
 	}
 
 	private function stage_package_storage_failure( PackageStorageFailure $failure ): never {

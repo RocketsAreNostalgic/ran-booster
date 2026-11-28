@@ -11,6 +11,7 @@ namespace RAN\Tests\AddOn;
 	require_once __DIR__ . '/../Logging/LoggingWordPressFunctions.php';
 	require_once __DIR__ . '/../Portability/WpPusherCoexistenceWordPressFunctions.php';
 	require_once __DIR__ . '/../Support/ProspectiveReleaseFacadeWordPressFunctions.php';
+	require_once __DIR__ . '/../Settings/GeneralPreferenceStoreWordPressFunctions.php';
 	require_once __DIR__ . '/../fixtures/ran-booster-release-capability-provider/src/Providers.php';
 
 	use PHPUnit\Framework\Attributes\DataProvider;
@@ -337,7 +338,19 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		$repository                                   = $this->repository_request();
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
-		$directory                                    = sys_get_temp_dir() . '/ran-booster-paused-log-' . bin2hex( random_bytes( 8 ) );
+		// The check reads the saved setting fresh; nothing is saved, so Preview releases stay paused.
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled test-only database boundary for the fresh preference read.
+		$GLOBALS['wpdb'] = new class() {
+			public string $options    = 'wp_options';
+			public string $last_error = '';
+			public function prepare( string $query ): string {
+				return $query;
+			}
+			public function get_var(): mixed {
+				return null;
+			}
+		};
+		$directory       = sys_get_temp_dir() . '/ran-booster-paused-log-' . bin2hex( random_bytes( 8 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
 		self::assertTrue( mkdir( $directory, 0700 ) );
 		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/capture.json', static fn (): int => strtotime( '2026-11-19T12:00:00Z' ) );
@@ -354,7 +367,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			}
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
 			rmdir( $directory );
-			unset( $GLOBALS['ran_booster_test_environment_type'], $GLOBALS['ran_booster_test_home_url'] );
+			unset( $GLOBALS['ran_booster_test_environment_type'], $GLOBALS['ran_booster_test_home_url'], $GLOBALS['wpdb'] );
 		}
 
 		self::assertSame( array( false, 'source_paused' ), array( $result->successful(), $result->code() ) );
@@ -2191,7 +2204,252 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 
 
 
-	private function set_ready_release( string $main_file = 'example.php' ): void {
+	public function test_the_first_pause_check_reads_the_saved_setting_past_the_request_cache(): void {
+		$plugins                                      = new ProspectivePluginRepository();
+		$executor                                     = new ProspectiveExecutor();
+		$facade                                       = $this->facade( $plugins, $executor );
+		$GLOBALS['ran_booster_test_environment_type'] = 'production';
+		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
+		// This request's option cache still allows Preview releases; the saved setting no longer does.
+		$GLOBALS['ran_booster_general_preference_cached_option'] = array(
+			'prerelease_sources'         => true,
+			'prerelease_sources_address' => 'example.com',
+		);
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled test-only database boundary for the fresh preference read.
+		$GLOBALS['wpdb'] = new class() {
+			public string $options    = 'wp_options';
+			public string $last_error = '';
+			public function prepare( string $query ): string {
+				return $query;
+			}
+			public function get_var(): mixed {
+				return null;
+			}
+		};
+		try {
+			$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'prerelease', 'valid-nonce' );
+		} finally {
+			unset( $GLOBALS['wpdb'], $GLOBALS['ran_booster_general_preference_cached_option'], $GLOBALS['ran_booster_test_environment_type'], $GLOBALS['ran_booster_test_home_url'] );
+		}
+
+		self::assertSame( 'source_paused', $result->code() );
+		self::assertSame( 0, ProspectiveRepositoryProvider::$resolve_calls );
+		self::assertSame( 0, $executor->install_calls );
+	}
+
+	/** @return iterable<string, array{string, 'stable'|'prerelease', ?string}> */
+	public static function preference_changes_after_handoff(): iterable {
+		yield 'Preview plugin' => array( 'plugin', 'prerelease', 'source_paused' );
+		yield 'Preview theme' => array( 'theme', 'prerelease', 'source_paused' );
+		yield 'Stable plugin control' => array( 'plugin', 'stable', null );
+		yield 'Stable theme control' => array( 'theme', 'stable', null );
+	}
+
+	/**
+	 * The saved Preview setting is read fresh after the provider hands over the artifact and before WordPress runs.
+	 *
+	 * @param 'stable'|'prerelease' $channel
+	 */
+	#[DataProvider( 'preference_changes_after_handoff' )]
+	public function test_a_pause_saved_during_handoff_refuses_before_wordpress( string $type, string $channel, ?string $refused ): void {
+		$plugins   = new ProspectivePluginRepository();
+		$executor  = new ProspectiveExecutor();
+		$lock      = new ProspectiveUpdaterLock();
+		$adoptions = 0;
+		$themes    = $this->themes_installed_by( $executor, $adoptions );
+		$facade    = $this->facade( $plugins, $executor, updater_lock: $lock, themes: $themes );
+		$this->set_ready_release( 'theme' === $type ? 'style.css' : 'example.php' );
+		self::assertNotNull( $this->acquisition );
+		$GLOBALS['ran_booster_test_environment_type']  = 'production';
+		$GLOBALS['ran_booster_test_home_url']          = 'https://example.com';
+		$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize(
+			array(
+				'prerelease_sources'         => true,
+				'prerelease_sources_address' => 'example.com',
+			)
+		);
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled test-only database boundary for the fresh preference read.
+		$GLOBALS['wpdb']               = new class() {
+			public string $options    = 'wp_options';
+			public string $last_error = '';
+			public function prepare( string $query ): string {
+				return $query;
+			}
+			public function get_var(): ?string {
+				return $GLOBALS['ran_booster_general_preference_raw'];
+			}
+		};
+		$this->acquisition->on_handoff = static function (): void {
+			// Another request turns Preview releases off while this one holds the artifact.
+			$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize( array() );
+		};
+		try {
+			$result = $facade->install( $type, $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, $channel, 'valid-nonce' );
+		} finally {
+			unset( $GLOBALS['wpdb'], $GLOBALS['ran_booster_general_preference_raw'], $GLOBALS['ran_booster_general_preference_cached_option'], $GLOBALS['ran_booster_test_environment_type'], $GLOBALS['ran_booster_test_home_url'] );
+		}
+
+		self::assertSame( $refused ?? 'installed', $result->code() );
+		self::assertSame( 1, $this->acquisition->handoff_calls );
+		self::assertSame( null === $refused ? 1 : 0, $executor->install_calls );
+		self::assertSame( null === $refused ? 1 : 0, $plugins->adoption_calls + $adoptions );
+		self::assertSame( 1, $lock->release_calls );
+		self::assertFileDoesNotExist( (string) $this->artifact_path );
+		$refusal = '[ran-booster] prospective release install refused {"step":"prospective_release_admission","operation":"' . $type . '","outcome_code":"source_paused","event":"source_paused"}';
+		self::assertSame( null !== $refused, in_array( $refusal, $this->captured_log_lines(), true ) );
+	}
+
+	/** @return iterable<string, array{string, bool, string, string}> */
+	public static function local_install_conflicts(): iterable {
+		yield 'Booster folder in another case' => array( 'booster_folder', false, 'package_already_exists', 'self_update_blocked' );
+		yield 'occupied folder' => array( 'destination', false, 'package_already_exists', 'destination_exists' );
+		yield 'occupied folder during handoff' => array( 'destination', true, 'package_already_exists', 'destination_exists' );
+		yield 'unresolved deployment' => array( 'attempt', false, 'operation_in_progress', 'unresolved_deployment' );
+		yield 'unresolved deployment during handoff' => array( 'attempt', true, 'operation_in_progress', 'unresolved_deployment' );
+	}
+
+	#[DataProvider( 'local_install_conflicts' )]
+	public function test_a_local_conflict_refuses_the_install_before_wordpress( string $conflict, bool $during_handoff, string $code, string $event ): void {
+		$plugins  = new ProspectivePluginRepository();
+		$executor = new ProspectiveExecutor();
+		$lock     = new ProspectiveUpdaterLock();
+		$blocked  = ! $during_handoff;
+		$checked  = array();
+		$check    = static function ( string $kind ) use ( $conflict, &$blocked, &$checked ): \Closure {
+			return static function ( string $type, string $target ) use ( $kind, $conflict, &$blocked, &$checked ): bool {
+				$checked[ $kind ] = array( $type, $target );
+				return $conflict === $kind && $blocked;
+			};
+		};
+		$facade   = $this->facade( $plugins, $executor, updater_lock: $lock, unresolved_attempt: $check( 'attempt' ), destination_exists: $check( 'destination' ) );
+		$this->set_ready_release( 'booster_folder' === $conflict ? 'ran-booster.php' : 'example.php', 'booster_folder' === $conflict ? 'RAN-Booster' : 'example' );
+		self::assertNotNull( $this->acquisition );
+		$this->acquisition->on_handoff = static function () use ( &$blocked ): void {
+			$blocked = true;
+		};
+
+		$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+
+		self::assertSame( $code, $result->code() );
+		self::assertSame( $during_handoff ? 1 : 0, $this->acquisition->handoff_calls );
+		self::assertSame( 0, $executor->install_calls );
+		self::assertSame( 0, $plugins->adoption_calls );
+		self::assertSame( 1, $lock->release_calls );
+		self::assertFileDoesNotExist( (string) $this->artifact_path );
+		self::assertContains( '[ran-booster] prospective release install refused {"step":"prospective_release_admission","operation":"plugin","outcome_code":"' . $code . '","event":"' . $event . '"}', $this->captured_log_lines() );
+		if ( 'booster_folder' !== $conflict ) {
+			// The folder check reads the package root; the attempt check reads the full plugin identifier.
+			self::assertSame( array( 'plugin', 'example' ), $checked['destination'] );
+			self::assertSame( array( 'plugin', 'example/example.php' ), $checked['attempt'] ?? array( 'plugin', 'example/example.php' ) );
+		}
+	}
+
+	public function test_a_facade_built_without_an_attempt_check_refuses_every_install(): void {
+		$plugins  = new ProspectivePluginRepository();
+		$executor = new ProspectiveExecutor();
+		$lock     = new ProspectiveUpdaterLock();
+		$facade   = $this->facade( $plugins, $executor, updater_lock: $lock, attempt_check: false );
+		$this->set_ready_release();
+		self::assertNotNull( $this->acquisition );
+
+		$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+
+		self::assertSame( 'operation_in_progress', $result->code() );
+		self::assertSame( 0, $this->acquisition->handoff_calls );
+		self::assertSame( 0, $executor->install_calls );
+		self::assertSame( 1, $lock->release_calls );
+	}
+
+	/** A partial write that ends in a throw still clears the cache, so the rest of the request reads the disk. */
+	public function test_the_package_cache_is_cleared_when_the_executor_throws(): void {
+		$plugins              = new ProspectivePluginRepository();
+		$executor             = new ProspectiveExecutor();
+		$executor->on_install = static function (): void {
+			throw new RuntimeException( 'The upgrader stopped after writing files.' );
+		};
+		$cleared              = array();
+		$GLOBALS['ran_booster_prospective_cache_cleaned'] = static function ( string $type, bool $clear_update_cache ) use ( &$cleared ): void {
+			$cleared[] = array( $type, $clear_update_cache );
+		};
+		$facade = $this->facade( $plugins, $executor );
+		$this->set_ready_release();
+		try {
+			$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+		} finally {
+			unset( $GLOBALS['ran_booster_prospective_cache_cleaned'] );
+		}
+
+		self::assertSame( 'install_failed', $result->code() );
+		self::assertSame( array( array( 'plugin', false ) ), $cleared );
+		self::assertSame( 0, $plugins->adoption_calls );
+	}
+
+	/** @return iterable<string, array{string}> */
+	public static function package_types(): iterable {
+		yield 'plugin' => array( 'plugin' );
+		yield 'theme' => array( 'theme' );
+	}
+
+	/** WordPress keeps its package list when an install fails, so a partly written package must not read as absent. */
+	#[DataProvider( 'package_types' )]
+	public function test_a_failed_install_reads_installed_state_after_clearing_the_package_cache( string $type ): void {
+		$plugins                  = new ProspectivePluginRepository();
+		$executor                 = new ProspectiveExecutor();
+		$executor->mark_installed = false;
+		$executor->result         = CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED );
+		$cleaned                  = false;
+		$themes                   = $this->createStub( ThemeRepository::class );
+		$theme                    = $this->createPartialMock( \RAN\Theme::class, array( 'get_identifier', 'get_version' ) );
+		$theme->method( 'get_identifier' )->willReturn( 'example' );
+		$theme->method( 'get_version' )->willReturn( '1.2.3' );
+		$themes->method( 'is_installed' )->willReturnCallback(
+			static function () use ( &$cleaned ): bool {
+				return $cleaned;
+			}
+		);
+		$themes->method( 'has_management_record' )->willReturn( false );
+		$themes->method( 'installed_theme_from_stylesheet' )->willReturn( $theme );
+		// The cached list still says absent after WordPress wrote files; only a cleared cache sees them.
+		$GLOBALS['ran_booster_prospective_cache_cleaned'] = static function ( string $cleared, bool $clear_update_cache ) use ( $type, $plugins, &$cleaned ): void {
+			self::assertSame( $type, $cleared );
+			// Clearing the update cache too would drop update offers for every other package.
+			self::assertFalse( $clear_update_cache );
+			$cleaned            = true;
+			$plugins->installed = true;
+		};
+		$facade = $this->facade( $plugins, $executor, themes: $themes );
+		$this->set_ready_release( 'theme' === $type ? 'style.css' : 'example.php' );
+		try {
+			$result = $facade->install( $type, $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+		} finally {
+			unset( $GLOBALS['ran_booster_prospective_cache_cleaned'] );
+		}
+
+		self::assertTrue( $cleaned );
+		self::assertSame( 1, $executor->install_calls );
+		self::assertSame( 'installed_but_unmanaged', $result->code() );
+		self::assertSame( 0, $plugins->adoption_calls );
+	}
+
+	/** A theme repository whose target appears once the executor runs, counting release adoptions. */
+	private function themes_installed_by( ProspectiveExecutor $executor, int &$adoptions ): ThemeRepository {
+		$themes = $this->createStub( ThemeRepository::class );
+		$theme  = $this->createPartialMock( \RAN\Theme::class, array( 'get_identifier', 'get_version' ) );
+		$theme->method( 'get_identifier' )->willReturn( 'example' );
+		$theme->method( 'get_version' )->willReturn( '1.2.3' );
+		$themes->method( 'is_installed' )->willReturnCallback( static fn (): bool => $executor->install_calls > 0 );
+		$themes->method( 'has_management_record' )->willReturn( false );
+		$themes->method( 'installed_theme_from_stylesheet' )->willReturn( $theme );
+		$themes->method( 'adopt_release' )->willReturnCallback(
+			static function () use ( &$adoptions ): PackageMutationResult {
+				++$adoptions;
+				return PackageMutationResult::changed( PackageStorageOperation::INSERT );
+			}
+		);
+		return $themes;
+	}
+
+	private function set_ready_release( string $main_file = 'example.php', string $root = 'example' ): void {
 		$artifact_path = tempnam( sys_get_temp_dir(), 'ran-booster-prospective-' );
 		if ( false === $artifact_path ) {
 			throw new RuntimeException( 'The test release artifact could not be created.' );
@@ -2203,7 +2461,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			$this->artifact_path,
 			'1.2.3',
 			str_repeat( 'a', 40 ),
-			'example',
+			$root,
 			$main_file
 		);
 		ProspectiveRepositoryProvider::$acquisition = $this->acquisition;
@@ -2218,7 +2476,10 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		RepositoryProvider|iterable|null $provider = null,
 		?RepositorySourceGuard $source_guard = null,
 		?ThemeRepository $themes = null,
-		?\Closure $verify_nonce = null
+		?\Closure $verify_nonce = null,
+		?\Closure $unresolved_attempt = null,
+		?\Closure $destination_exists = null,
+		bool $attempt_check = true
 	): NativeProspectiveReleaseFacade {
 		$providers         = null === $provider
 			? array( new ProspectiveRepositoryProvider() )
@@ -2239,7 +2500,9 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			$verify_nonce ?? static fn ( string $nonce, string $action ): bool => 'valid-nonce' === $nonce
 					&& str_starts_with( $action, 'ran-booster-prospective-release-' ),
 			static fn (): int => $user_id,
-			$source_guard
+			$source_guard,
+			$attempt_check ? ( $unresolved_attempt ?? static fn (): bool => false ) : null,
+			$destination_exists ?? static fn (): bool => false
 		);
 	}
 

@@ -7,6 +7,7 @@ namespace RAN\Deployment;
 use RAN\Logging\BoosterLogger;
 use RAN\Portability\WpPusherCoexistencePolicy;
 use RAN\Runtime\RuntimeSupport;
+use RAN\UpdaterSupport\V1\PackageDirectory;
 use RuntimeException;
 
 /**
@@ -108,6 +109,18 @@ final class PackageMutationGuard {
 			);
 			throw new RuntimeException( 'A webhook delivery matches too many managed packages.' );
 		}
+	}
+
+	/** A plugin install folder that a case-folding filesystem would treat as Booster's own. */
+	public static function is_booster_folder( string $type, string $folder ): bool {
+		return 'plugin' === $type && PackageDirectory::names_collide( 'ran-booster', $folder );
+	}
+
+	/** Anything already at an install destination, including an empty folder or a dangling link. */
+	public static function install_destination_exists( string $type, string $folder ): bool {
+		// A full filesystem path: the filesystem decides, not the PackageDirectory folder-name rule.
+		$root = 'plugin' === $type ? WP_PLUGIN_DIR : get_theme_root( $folder );
+		return file_exists( $root . '/' . $folder ) || is_link( $root . '/' . $folder );
 	}
 
 	public static function is_booster_plugin_file( mixed $identifier ): bool {

@@ -1280,6 +1280,7 @@ final class ReleaseManagementDisplay {
 			'invalid_request' => __( 'The published release request was invalid. No package was installed or adopted. Reload and try again.', 'ran-booster' ),
 			'service_unavailable' => __( 'Published release controls are temporarily unavailable. No package settings were changed. No package was installed.', 'ran-booster' ),
 			'package_already_exists' => __( 'That plugin or theme is already installed or managed. No package was overwritten.', 'ran-booster' ),
+			'operation_in_progress' => __( 'Another deployment is still running or needs attention. No package was installed.', 'ran-booster' ),
 			'installed_but_unmanaged' => __( 'A package is present, but Booster did not establish management for it.', 'ran-booster' ),
 			'management_state_uncertain' => __( 'Booster could not confirm the final installation or management state.', 'ran-booster' ),
 			'installation_cleanup_failed' => __( 'Booster could not confirm the installation or management state after finalization failed.', 'ran-booster' ),

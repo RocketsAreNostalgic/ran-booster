@@ -3156,6 +3156,115 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertSame( 0, $lock->acquires );
 	}
 
+	public function test_preflight_looks_past_one_release_built_for_another_folder_or_main_file(): void {
+		$package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+		$store     = new RuntimeReleaseStore();
+		$lock      = new RuntimeUpdaterLock();
+		$plan      = new \stdClass();
+		$inspected = array();
+		$providers = $this->release_metadata_registry(
+			list_releases: static fn (): RepositoryReleaseCandidateList => new RepositoryReleaseCandidateList(
+				array(
+					new RepositoryReleaseCandidate( '101', 'v3.0.0', '3.0.0', false, '2026-08-17T12:00:00Z', array( 'example.zip' ) ),
+					new RepositoryReleaseCandidate( '102', 'v2.5.0', '2.5.0', false, '2026-08-16T12:00:00Z', array( 'example.zip' ) ),
+					new RepositoryReleaseCandidate( '103', 'v2.0.0', '2.0.0', false, '2026-08-15T12:00:00Z', array( 'example.zip' ) ),
+				)
+			),
+			inspect: static function ( string $type, RepositoryReference $repository, string $release_id, string $tag, string $channel ) use ( $plan, &$inspected ): RepositoryReleaseInspection {
+				unset( $type, $repository, $channel );
+				$inspected[] = $release_id;
+				$shape       = $plan->value[ $release_id ] ?? 'ok';
+				if ( 'incompatible' === $shape ) {
+					throw RepositoryReleaseInspectionRejected::incompatible();
+				}
+
+				return new RepositoryReleaseInspection(
+					'id' === $shape ? '999' : $release_id,
+					'tag' === $shape ? 'v9.9.9' : $tag,
+					'version' === $shape ? '9.9.9' : ltrim( $tag, 'v' ),
+					str_repeat( 'a', 40 ),
+					'root' === $shape ? 'other' : 'example',
+					'main' === $shape ? 'other.php' : 'example.php',
+					'v1:' . str_repeat( 'b', 64 )
+				);
+			}
+		);
+		$facade    = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $this->registrar( $plugins, $this->createStub( ThemeRepository::class ), $store, $lock, $providers ), $lock, $providers, static fn (): bool => true, static fn (): bool => true, metadata_eligible: static fn (): bool => true );
+		$nonce     = $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 1, 'stable' );
+		$run       = static function ( array $shapes ) use ( $facade, $nonce, $plan, &$inspected ): ReleaseTrackingPreflight {
+			$plan->value = $shapes;
+			$inspected   = array();
+			$result      = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', $nonce );
+			self::assertNotNull( $result );
+
+			return $result;
+		};
+
+		$directory = sys_get_temp_dir() . '/ran-booster-layout-skip-log-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/capture.json', static fn (): int => strtotime( '2026-11-28T12:00:00Z' ) );
+		$capture->start();
+		\RAN\Logging\BoosterLogger::configure_capture( $capture );
+		try {
+			// A newest release built for another folder or main file is skipped; the next compatible release is offered.
+			foreach ( array( 'root', 'main' ) as $shape ) {
+				$result = $run( array( '101' => $shape ) );
+				self::assertSame( ReleaseTrackingPreflight::READY, $result->code(), $shape );
+				self::assertSame( array( 'v2.5.0', '102', 'release_identity_mismatch', '3.0.0' ), array( $result->release_tag(), $result->release_identity(), $result->reason_code(), $result->detail_text() ), $shape );
+				self::assertSame( array( '101', '102' ), $inspected, $shape );
+			}
+			$entries = array_column( $capture->snapshot()['entries'], 'line' );
+		} finally {
+			\RAN\Logging\BoosterLogger::configure_capture( null );
+			foreach ( (array) glob( $directory . '/*' ) as $path ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+				unlink( (string) $path );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $directory );
+		}
+		// Each skip writes one line holding only its codes.
+		self::assertSame( array_fill( 0, 2, '[ran-booster] release candidate skipped {"event":"release_candidate_skipped","outcome_code":"release_identity_mismatch"}' ), $entries );
+
+		// After a layout skip, a listing-versus-inspection disagreement still stops the check, without naming a layout.
+		foreach ( array( 'id', 'tag', 'version' ) as $shape ) {
+			$result = $run(
+				array(
+					'101' => 'root',
+					'102' => $shape,
+				)
+			);
+			self::assertSame( array( ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, 'release_identity_mismatch', '' ), array( $result->code(), $result->reason_code(), $result->detail_text() ), $shape );
+		}
+
+		// Within the two-inspection bound, the newest release names the failure: its layout ...
+		foreach ( array( 'main', 'incompatible' ) as $second ) {
+			$result = $run(
+				array(
+					'101' => 'root',
+					'102' => $second,
+				)
+			);
+			self::assertSame( array( ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, 'release_identity_mismatch', 'other/example.php' ), array( $result->code(), $result->reason_code(), $result->detail_text() ), $second );
+			self::assertSame( array( '101', '102' ), $inspected, $second );
+		}
+
+		// ... or the provider's rejection, as before.
+		$result = $run(
+			array(
+				'101' => 'incompatible',
+				'102' => 'root',
+			)
+		);
+		self::assertSame( array( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, 'release_incompatible', 'v3.0.0' ), array( $result->code(), $result->reason_code(), $result->detail_text() ) );
+		self::assertSame( array( '101', '102' ), $inspected );
+		self::assertSame( array(), $store->transitions );
+		self::assertSame( 0, $lock->acquires );
+	}
+
 	public function test_enable_reports_why_no_release_was_eligible_and_inspects_zip_less_releases(): void {
 		$package = $this->package(
 			'plugin',

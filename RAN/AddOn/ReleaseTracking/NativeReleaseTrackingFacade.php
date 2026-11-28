@@ -1417,6 +1417,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		$inspected = 0;
 		$newest    = null;
 		$detail    = null;
+		$layout    = '';
 		foreach ( $candidates as $candidate ) {
 			if ( 'stable' === $channel && $candidate->prerelease ) {
 				return new ReleaseTrackingPreflight( ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, $package_root, reason_code: 'invalid_release' );
@@ -1443,7 +1444,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 							: $failure->detail;
 					}
 					if ( 2 === $inspected ) {
-						return $this->rejected_release_preflight( $package_root, $newest, $detail );
+						return $this->rejected_release_preflight( $package_root, $newest, $detail, $layout );
 					}
 					continue;
 				}
@@ -1461,20 +1462,28 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 
 			if ( ! hash_equals( $candidate->provider_release_id, $inspection->provider_release_id )
 				|| ! hash_equals( $candidate->tag, $inspection->tag )
-				|| ! hash_equals( $candidate->version, $inspection->version )
-
-				|| ! hash_equals( $package_root, $inspection->package_root )
-
-				|| ! hash_equals( $header_file, $inspection->main_file ) ) {
-				$found = $inspection->package_root . '/' . $inspection->main_file;
-
-				return new ReleaseTrackingPreflight(
-					ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS,
-					$package_root,
-					reason_code: 'release_identity_mismatch',
-					// Name the ZIP's layout only when that is what differs, not a listing-versus-inspection mismatch.
-					detail: hash_equals( $package_root, $inspection->package_root ) && hash_equals( $header_file, $inspection->main_file ) ? '' : ReleaseTrackingPreflight::detail( $found )
+				|| ! hash_equals( $candidate->version, $inspection->version ) ) {
+				// Listing and inspection disagree about which release this is: stop.
+				return new ReleaseTrackingPreflight( ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, $package_root, reason_code: 'release_identity_mismatch' );
+			}
+			if ( ! hash_equals( $package_root, $inspection->package_root ) || ! hash_equals( $header_file, $inspection->main_file ) ) {
+				// A faithfully identified release built for another folder or main file does not fit this target: look past it as for a provider rejection.
+				BoosterLogger::log(
+					'release candidate skipped',
+					array(
+						'event'        => 'release_candidate_skipped',
+						'outcome_code' => 'release_identity_mismatch',
+					)
 				);
+				if ( null === $newest ) {
+					$newest = $candidate;
+					$detail = 'release_identity_mismatch';
+					$layout = ReleaseTrackingPreflight::detail( $inspection->package_root . '/' . $inspection->main_file );
+				}
+				if ( 2 === $inspected ) {
+					return $this->rejected_release_preflight( $package_root, $newest, $detail, $layout );
+				}
+				continue;
 			}
 
 			$relationship = class_exists( ReleaseVersion::class ) ? ReleaseVersion::relationship( $inspection->version, $package->get_version() ) : '';
@@ -1503,15 +1512,19 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			);
 		}
 
-		return $this->rejected_release_preflight( $package_root, $newest, $detail );
+		return $this->rejected_release_preflight( $package_root, $newest, $detail, $layout );
 	}
 
 	/**
 	 * The provider's own reason for the newest rejection wins when Core knows it. Otherwise the listing's
 	 * ZIP count chooses the wording, after inspection has rejected the release. One ZIP means the cause is
-	 * inside the archive, which only the provider can name.
+	 * inside the archive, which only the provider can name. A newest release built for another folder or
+	 * main file is named by the layout its ZIP holds.
 	 */
-	private function rejected_release_preflight( string $package_root, ?RepositoryReleaseCandidate $newest, ?string $provider_reason ): ReleaseTrackingPreflight {
+	private function rejected_release_preflight( string $package_root, ?RepositoryReleaseCandidate $newest, ?string $provider_reason, string $layout = '' ): ReleaseTrackingPreflight {
+		if ( '' !== $layout ) {
+			return new ReleaseTrackingPreflight( ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, $package_root, reason_code: 'release_identity_mismatch', detail: $layout );
+		}
 		$zips = null === $newest ? 1 : count( $newest->expected_asset_names );
 
 		return new ReleaseTrackingPreflight(

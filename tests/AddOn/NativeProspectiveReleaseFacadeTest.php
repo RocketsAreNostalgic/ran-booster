@@ -2344,6 +2344,46 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		}
 	}
 
+	public function test_a_facade_built_without_an_attempt_check_refuses_every_install(): void {
+		$plugins  = new ProspectivePluginRepository();
+		$executor = new ProspectiveExecutor();
+		$lock     = new ProspectiveUpdaterLock();
+		$facade   = $this->facade( $plugins, $executor, updater_lock: $lock, attempt_check: false );
+		$this->set_ready_release();
+		self::assertNotNull( $this->acquisition );
+
+		$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+
+		self::assertSame( 'operation_in_progress', $result->code() );
+		self::assertSame( 0, $this->acquisition->handoff_calls );
+		self::assertSame( 0, $executor->install_calls );
+		self::assertSame( 1, $lock->release_calls );
+	}
+
+	/** A partial write that ends in a throw still clears the cache, so the rest of the request reads the disk. */
+	public function test_the_package_cache_is_cleared_when_the_executor_throws(): void {
+		$plugins              = new ProspectivePluginRepository();
+		$executor             = new ProspectiveExecutor();
+		$executor->on_install = static function (): void {
+			throw new RuntimeException( 'The upgrader stopped after writing files.' );
+		};
+		$cleared              = array();
+		$GLOBALS['ran_booster_prospective_cache_cleaned'] = static function ( string $type, bool $clear_update_cache ) use ( &$cleared ): void {
+			$cleared[] = array( $type, $clear_update_cache );
+		};
+		$facade = $this->facade( $plugins, $executor );
+		$this->set_ready_release();
+		try {
+			$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+		} finally {
+			unset( $GLOBALS['ran_booster_prospective_cache_cleaned'] );
+		}
+
+		self::assertSame( 'install_failed', $result->code() );
+		self::assertSame( array( array( 'plugin', false ) ), $cleared );
+		self::assertSame( 0, $plugins->adoption_calls );
+	}
+
 	/** @return iterable<string, array{string}> */
 	public static function package_types(): iterable {
 		yield 'plugin' => array( 'plugin' );
@@ -2370,8 +2410,10 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		$themes->method( 'has_management_record' )->willReturn( false );
 		$themes->method( 'installed_theme_from_stylesheet' )->willReturn( $theme );
 		// The cached list still says absent after WordPress wrote files; only a cleared cache sees them.
-		$GLOBALS['ran_booster_prospective_cache_cleaned'] = static function ( string $cleared ) use ( $type, $plugins, &$cleaned ): void {
+		$GLOBALS['ran_booster_prospective_cache_cleaned'] = static function ( string $cleared, bool $clear_update_cache ) use ( $type, $plugins, &$cleaned ): void {
 			self::assertSame( $type, $cleared );
+			// Clearing the update cache too would drop update offers for every other package.
+			self::assertFalse( $clear_update_cache );
 			$cleaned            = true;
 			$plugins->installed = true;
 		};
@@ -2436,7 +2478,8 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		?ThemeRepository $themes = null,
 		?\Closure $verify_nonce = null,
 		?\Closure $unresolved_attempt = null,
-		?\Closure $destination_exists = null
+		?\Closure $destination_exists = null,
+		bool $attempt_check = true
 	): NativeProspectiveReleaseFacade {
 		$providers         = null === $provider
 			? array( new ProspectiveRepositoryProvider() )
@@ -2458,7 +2501,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 					&& str_starts_with( $action, 'ran-booster-prospective-release-' ),
 			static fn (): int => $user_id,
 			$source_guard,
-			$unresolved_attempt ?? static fn (): bool => false,
+			$attempt_check ? ( $unresolved_attempt ?? static fn (): bool => false ) : null,
 			$destination_exists ?? static fn (): bool => false
 		);
 	}

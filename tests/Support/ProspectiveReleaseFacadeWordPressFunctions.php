@@ -20,18 +20,16 @@ if ( ! function_exists( __NAMESPACE__ . '\\get_option' ) ) {
 
 if ( ! function_exists( __NAMESPACE__ . '\\wp_clean_plugins_cache' ) ) {
 	function wp_clean_plugins_cache( bool $clear_update_cache = true ): void {
-		unset( $clear_update_cache );
 		if ( isset( $GLOBALS['ran_booster_prospective_cache_cleaned'] ) ) {
-			( $GLOBALS['ran_booster_prospective_cache_cleaned'] )( 'plugin' );
+			( $GLOBALS['ran_booster_prospective_cache_cleaned'] )( 'plugin', $clear_update_cache );
 		}
 	}
 }
 
 if ( ! function_exists( __NAMESPACE__ . '\\wp_clean_themes_cache' ) ) {
 	function wp_clean_themes_cache( bool $clear_update_cache = true ): void {
-		unset( $clear_update_cache );
 		if ( isset( $GLOBALS['ran_booster_prospective_cache_cleaned'] ) ) {
-			( $GLOBALS['ran_booster_prospective_cache_cleaned'] )( 'theme' );
+			( $GLOBALS['ran_booster_prospective_cache_cleaned'] )( 'theme', $clear_update_cache );
 		}
 	}
 }

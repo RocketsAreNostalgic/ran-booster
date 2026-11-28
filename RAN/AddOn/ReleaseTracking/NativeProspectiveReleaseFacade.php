@@ -435,10 +435,14 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 						$outcome = $refusal;
 						break;
 					}
-					$result = 'plugin' === $type
-						? $this->executor->install_plugin( $artifact, $package_root, null )
-						: $this->executor->install_theme( $artifact, $package_root, null );
-					$this->clean_package_cache( $type );
+					try {
+						$result = 'plugin' === $type
+							? $this->executor->install_plugin( $artifact, $package_root, null )
+							: $this->executor->install_theme( $artifact, $package_root, null );
+					} finally {
+						// Also after a throw, so later reads in this request, such as a Blueprint's next item, see the disk.
+						$this->clean_package_cache( $type );
+					}
 					$exists               = $this->installed_state_or_null( $type, $identifier );
 					$package              = true === $exists ? $this->installed_package_or_null( $type, $identifier ) : null;
 					$is_active            = $this->active_state_or_null( $type, $identifier );

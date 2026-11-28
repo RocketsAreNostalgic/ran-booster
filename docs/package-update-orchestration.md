@@ -590,12 +590,13 @@ fail closed. Native Update does not create a Booster deployment attempt.
 3. Core acquires `auto_updater.lock` and rechecks that the derived plugin or
    theme identity is not installed, active, or already managed. It also refuses
    Booster's own folder, an occupied install folder, any unresolved Branch
-   deployment of that package type, and a Preview track that the saved site
-   setting, read fresh, now pauses.
-4. The updater transfers its claimed file once. Core repeats those checks,
-   because the handoff runs provider code. It then constructs the existing
-   `PreparedArtifact` from the retained digest and local file identity and hands
-   that local ZIP to Branch Updater's `WordPressCorePackageExecutor`.
+   install of that package type or unresolved Branch deployment of the same
+   folder, and a Preview track that the saved site setting, read fresh, now
+   pauses.
+4. The updater transfers its claimed file once. Core repeats all of the step 3
+   checks, because the handoff runs provider code. It then constructs the
+   existing `PreparedArtifact` from the retained digest and local file identity
+   and hands that local ZIP to Branch Updater's `WordPressCorePackageExecutor`.
 5. WordPress installs the package. Core clears WordPress's plugin or theme list
    cache, which a failed install leaves in place, verifies installed identity,
    version and unchanged activation state, then adopts the package as a Manual

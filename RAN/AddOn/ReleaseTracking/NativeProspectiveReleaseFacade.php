@@ -55,10 +55,18 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	/** @var \Closure(): int */
 	private \Closure $current_user_id;
 
+	/** @var \Closure(string, string): bool */
+	private \Closure $unresolved_attempt;
+
+	/** @var \Closure(string, string): bool */
+	private \Closure $destination_exists;
+
 	/**
 	 * @param callable(string): bool|null         $can_manage
 	 * @param callable(string, string): bool|null $verify_nonce
 	 * @param callable(): int|null                $current_user_id
+	 * @param callable(string, string): bool|null $unresolved_attempt Whether unresolved Branch work blocks this type and identifier; none refuses.
+	 * @param callable(string, string): bool|null $destination_exists Whether anything occupies this type's install folder.
 	 */
 	public function __construct(
 		private PackageRepositoryRequestResolver $repositories,
@@ -70,7 +78,9 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		?callable $can_manage = null,
 		?callable $verify_nonce = null,
 		?callable $current_user_id = null,
-		?RepositorySourceGuard $source_guard = null
+		?RepositorySourceGuard $source_guard = null,
+		?callable $unresolved_attempt = null,
+		?callable $destination_exists = null
 	) {
 		$this->candidate_reader = new ProspectiveReleaseCandidateReader( $repositories, $providers );
 
@@ -91,6 +101,11 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			? static fn (): int => get_current_user_id()
 
 			: \Closure::fromCallable( $current_user_id );
+
+		$this->unresolved_attempt = null === $unresolved_attempt ? static fn (): bool => true : \Closure::fromCallable( $unresolved_attempt );
+		$this->destination_exists = null === $destination_exists
+			? static fn ( string $type, string $folder ): bool => PackageMutationGuard::install_destination_exists( $type, $folder )
+			: \Closure::fromCallable( $destination_exists );
 	}
 
 
@@ -259,7 +274,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			|| ! $this->valid_fingerprint( $expected_fingerprint ) ) {
 			return ProspectiveReleaseResult::failure( 'forbidden' );
 		}
-		if ( PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, $channel ) ) {
+		if ( PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, $channel, fresh: true ) ) {
 			BoosterLogger::log(
 				'release operation refused',
 				array(
@@ -282,14 +297,11 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			$repository   = $this->resolve_repository( $repository_request );
 			$availability = $this->prospective_release_source_available( $type, $repository );
 			if ( true !== $availability ) {
-				return ProspectiveReleaseResult::failure(
-					false === $availability
-						? 'release_repository_conflict'
-						: 'release_unavailable'
-				);
+				return $this->refused( $type, false === $availability ? 'release_repository_conflict' : 'release_unavailable' );
 			}
 			$repository_reference = $this->repository_reference( $repository );
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception( 'prospective release install failed', $failure, array( 'step' => 'prospective_release_admission' ) );
 			return ProspectiveReleaseResult::failure( 'install_failed' );
 		}
 
@@ -303,7 +315,8 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				$channel
 			);
 		} catch ( RepositoryReleaseAcquisitionRejected $rejection ) {
-			return ProspectiveReleaseResult::failure(
+			return $this->refused(
+				$type,
 				match ( $rejection->reason ) {
 					RepositoryReleaseAcquisitionRejected::CLEANUP_FAILED => 'installation_cleanup_failed',
 					RepositoryReleaseAcquisitionRejected::CHANGED => 'release_changed',
@@ -368,12 +381,12 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				if ( ! $this->valid_package_identity( $type, $package_root, $metadata_file )
 					|| ! hash_equals( $identifier, 'plugin' === $type ? $package_root . '/' . $metadata_file : $package_root )
 					|| ( null !== $expected_identifier && ! hash_equals( $expected_identifier, $identifier ) ) ) {
-					$outcome = ProspectiveReleaseResult::failure( 'package_identity_mismatch' );
+					$outcome = $this->refused( $type, 'package_identity_mismatch' );
 					break;
 				}
 				$availability = $this->release_source_available( $type, $identifier, $repository );
 				if ( true !== $availability ) {
-					$outcome = ProspectiveReleaseResult::failure( false === $availability ? 'release_repository_conflict' : 'release_unavailable' );
+					$outcome = $this->refused( $type, false === $availability ? 'release_repository_conflict' : 'release_unavailable' );
 					break;
 				}
 				$configuration = new ManagedReleaseConfiguration(
@@ -386,15 +399,20 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				$lock_token   = $this->updater_lock->acquire();
 				$availability = $this->release_source_available( $type, $identifier, $repository );
 				if ( true !== $availability ) {
-					$outcome = ProspectiveReleaseResult::failure( false === $availability ? 'release_repository_conflict' : 'release_unavailable' );
+					$outcome = $this->refused( $type, false === $availability ? 'release_repository_conflict' : 'release_unavailable' );
 					break;
 				}
 				$was_active = $this->is_active( $type, $identifier );
 				if ( $this->is_installed( $type, $identifier )
 					|| $this->has_management_record( $type, $identifier )
 					|| $was_active ) {
-					$outcome = ProspectiveReleaseResult::failure( 'package_already_exists' );
+					$outcome = $this->refused( $type, 'package_already_exists' );
 				} else {
+					$refusal = $this->install_refusal( $type, $identifier, $package_root, $channel );
+					if ( null !== $refusal ) {
+						$outcome = $refusal;
+						break;
+					}
 					PackageMutationGuard::assert_filesystem_mutation_allowed();
 					$artifact = ReleaseArtifactCustodian::claim( $release->handoff_to_core() );
 					// Handoff is foreign code: repeat admission after custody with only captured scalars.
@@ -404,16 +422,23 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 					PackageMutationGuard::assert_filesystem_mutation_allowed();
 					$availability = $this->release_source_available( $type, $identifier, $repository );
 					if ( true !== $availability ) {
-						$outcome = ProspectiveReleaseResult::failure( false === $availability ? 'release_repository_conflict' : 'release_unavailable' );
+						$outcome = $this->refused( $type, false === $availability ? 'release_repository_conflict' : 'release_unavailable' );
 						break;
 					}
 					if ( $this->is_installed( $type, $identifier ) || $this->has_management_record( $type, $identifier ) || $this->is_active( $type, $identifier ) ) {
-						$outcome = ProspectiveReleaseResult::failure( 'package_already_exists' );
+						$outcome = $this->refused( $type, 'package_already_exists' );
 						break;
 					}
-					$result               = 'plugin' === $type
+					// Read again after foreign handoff code, including the saved preference, so a pause saved since the first check is honoured.
+					$refusal = $this->install_refusal( $type, $identifier, $package_root, $channel );
+					if ( null !== $refusal ) {
+						$outcome = $refusal;
+						break;
+					}
+					$result = 'plugin' === $type
 						? $this->executor->install_plugin( $artifact, $package_root, null )
 						: $this->executor->install_theme( $artifact, $package_root, null );
+					$this->clean_package_cache( $type );
 					$exists               = $this->installed_state_or_null( $type, $identifier );
 					$package              = true === $exists ? $this->installed_package_or_null( $type, $identifier ) : null;
 					$is_active            = $this->active_state_or_null( $type, $identifier );
@@ -488,7 +513,8 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				$failure,
 				array( 'step' => 'prospective_release_cleanup' )
 			);
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception( 'prospective release install failed', $failure, array( 'step' => 'prospective_release_install' ) );
 			$outcome = ProspectiveReleaseResult::failure( 'install_failed' );
 		} finally {
 			try {
@@ -538,6 +564,43 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		}
 
 		return $outcome;
+	}
+
+	/** The local refusals Branch install shares; null when none applies. */
+	private function install_refusal( string $type, string $identifier, string $package_root, string $channel ): ?ProspectiveReleaseResult {
+		$refusal = match ( true ) {
+			PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, $channel, fresh: true ) => array( DeploymentOutcome::CODE_SOURCE_PAUSED, 'source_paused' ),
+			PackageMutationGuard::is_booster_folder( $type, $package_root ) => array( 'package_already_exists', 'self_update_blocked' ),
+			( $this->destination_exists )( $type, $package_root ) => array( 'package_already_exists', 'destination_exists' ),
+			( $this->unresolved_attempt )( $type, $identifier ) => array( 'operation_in_progress', 'unresolved_deployment' ),
+			default => null,
+		};
+
+		return null === $refusal ? null : $this->refused( $type, $refusal[0], $refusal[1] );
+	}
+
+	/** A refused install, logged by its closed code and the check that refused it. */
+	private function refused( string $type, string $code, ?string $event = null ): ProspectiveReleaseResult {
+		BoosterLogger::log(
+			'prospective release install refused',
+			array(
+				'step'         => 'prospective_release_admission',
+				'operation'    => $type,
+				'outcome_code' => $code,
+				'event'        => $event ?? $code,
+			)
+		);
+
+		return ProspectiveReleaseResult::failure( $code );
+	}
+
+	/** WordPress keeps its package lists when an install fails, so state is read from disk again. */
+	private function clean_package_cache( string $type ): void {
+		if ( 'plugin' === $type && ( function_exists( __NAMESPACE__ . '\\wp_clean_plugins_cache' ) || function_exists( 'wp_clean_plugins_cache' ) ) ) {
+			wp_clean_plugins_cache( false );
+		} elseif ( 'theme' === $type && ( function_exists( __NAMESPACE__ . '\\wp_clean_themes_cache' ) || function_exists( 'wp_clean_themes_cache' ) ) ) {
+			wp_clean_themes_cache( false );
+		}
 	}
 
 	/** @param array<string, mixed> $repository */

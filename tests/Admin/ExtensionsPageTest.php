@@ -12,6 +12,7 @@ use RAN\Dashboard;
 use RAN\Internal\CoreContainer;
 
 require_once dirname( __DIR__ ) . '/Support/ProviderCredentialDispatcherWordPressFunctions.php';
+require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
 require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once __DIR__ . '/DashboardRoutingWordPressFunctions.php';
 require_once __DIR__ . '/BoosterAssetsWordPressFunctions.php';
@@ -546,6 +547,28 @@ final class ExtensionsPageTest extends TestCase {
 
 		self::assertStringContainsString( 'The selected version 0.1.0-beta.11 release is compatible with your version of Booster. The installed extension version could not be verified; review it in Plugins before updating.', $output );
 		self::assertSame( 1, substr_count( $output, 'https://example.test/wp-admin/plugins.php' ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_installed_extension_version_comparison_follows_the_release_updater_contract(): void {
+		$this->define_apis_compatible_with_existing_extension_catalogue();
+		$GLOBALS['ran_booster_extensions_plugins'] = array(
+			'ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php' => array(
+				'Name'    => 'WP Pusher Migrator',
+				'Version' => '0.1.0-beta.11-dev',
+			),
+			'ran-booster-bitbucket/ran-booster-bitbucket.php'                   => array(
+				'Name'    => 'Bitbucket',
+				'Version' => '0.1.0-beta.17+local',
+			),
+		);
+
+		$output = $this->render();
+
+		self::assertStringContainsString( 'The selected version 0.1.0-beta.11 release is compatible with your version of Booster. Your installed version 0.1.0-beta.11-dev is newer and has not been qualified for this catalogue. Review it in Plugins.', $output );
+		self::assertStringContainsString( 'The selected version 0.1.0-beta.17 release is compatible with your version of Booster. The installed extension version could not be verified; review it in Plugins before updating.', $output );
+		self::assertStringNotContainsString( 'update it in Plugins', $output );
 	}
 
 	#[RunInSeparateProcess]

@@ -741,9 +741,8 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 							<?php } ?>
 							<?php
 							$past_source  = $observed_check ?? ( is_array( $check_summary['earlier_observation'] ?? null ) ? $check_summary['earlier_observation'] : null );
-							$past_release = $policy_disabled && $release_managed && null !== $past_source ? \RAN\Admin\PastReleaseObservation::from_record( $past_source ) : null;
+							$past_release = $policy_disabled && $release_managed && null !== $past_source ? \RAN\Admin\PastReleaseObservation::from_record( $past_source, $installed_version ) : null;
 							?>
-							<?php $past_release = null !== $past_release && ( '' === $installed_version || version_compare( $past_release['version'], $installed_version, '>' ) ) ? $past_release : null; ?>
 							<?php if ( null !== $past_release ) { ?>
 								<div>
 									<dt><?php esc_html_e( 'Last observed newer release', 'ran-booster' ); ?></dt>

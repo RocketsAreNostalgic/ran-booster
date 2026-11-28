@@ -36,13 +36,16 @@ final readonly class PortabilityController {
 	public const EXPORT_NONCE_ACTION  = 'ran-booster-export-blueprint';
 	public const PREVIEW_NONCE_ACTION = 'ran-booster-preview-blueprint';
 	public const APPLY_NONCE_ACTION   = 'ran-booster-apply-blueprint';
+	/** The Activity store's secret-shape check for stored text; a name it would refuse is left to "and N more". */
+	private const SECRET_SHAPE = '/(?:https?:\/\/|[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s]*@|\b(?:authorization|bearer|token|secret|password|signature)\b\s*[:=]/i';
 
 	public function __construct(
 		private ManagedPackageBlueprintExporter $exporter,
 		private BlueprintArchive $archive,
 		private PortabilityApplicationService $application,
 		private ProviderSettingsPresenter $provider_settings,
-		private ?ProviderTabLinks $links = null
+		private ?ProviderTabLinks $links = null,
+		private ?\RAN\Activity\ActivityStore $activity = null
 	) {
 	}
 
@@ -123,14 +126,66 @@ final readonly class PortabilityController {
 			}
 		}
 
+		$this->record_export( $blueprint );
+		exit;
+	}
+
+	/** After delivery only: one site-level Activity row and one codes-only log line, each with the export's counts. */
+	private function record_export( PackageBlueprint $blueprint ): void {
+		$types  = array_count_values( array_map( static fn ( BlueprintPackage $package ): string => $package->type, $blueprint->packages ) );
+		$counts = array(
+			'plugin_count'     => $types['plugin'] ?? 0,
+			'theme_count'      => $types['theme'] ?? 0,
+			'credential_count' => count( $blueprint->credentials ),
+		);
+		$names  = array();
+		foreach ( $blueprint->packages as $package ) {
+			$names[ 'exported_' . $package->type . 's' ][] = $package->display_name;
+		}
+		foreach ( $blueprint->credentials as $credential ) {
+			$names['exported_credentials'][] = $credential->label;
+		}
+		$this->activity?->complete(
+			$this->activity->begin(
+				'',
+				new \RAN\Activity\ActivityRequest( 'blueprint.export' ),
+				array(
+					'subject_type'     => 'site',
+					'subject_identity' => 'site',
+					'adoption_token'   => null,
+					'context'          => '',
+					'purpose'          => null,
+					'provenance'       => 'core',
+					'actor'            => get_current_user_id(),
+				)
+			),
+			'succeeded',
+			'blueprint.exported',
+			facts: $counts + array_filter( array_map( self::export_names( ... ), $names ) )
+		);
 		BoosterLogger::log(
 			'Blueprint export finished.',
 			array(
 				'operation'    => 'portability_export',
 				'outcome_code' => 'exported',
-			)
+			) + $counts
 		);
-		exit;
+	}
+
+	/**
+	 * Names for the Activity details only, joined by \x1F while the list encodes to at most 1300 bytes.
+	 *
+	 * @param list<string> $names
+	 */
+	private static function export_names( array $names ): string {
+		$kept = '';
+		foreach ( $names as $name ) {
+			$next = '' === $kept ? $name : $kept . "\x1F" . $name;
+			if ( 1 !== preg_match( self::SECRET_SHAPE, $name ) && strlen( (string) wp_json_encode( $next ) ) <= 1300 ) {
+				$kept = $next;
+			}
+		}
+		return $kept;
 	}
 
 	private function export_filename( string $site_url, int $timestamp ): string {

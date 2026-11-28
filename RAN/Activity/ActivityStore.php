@@ -178,7 +178,12 @@ final class ActivityStore {
 		}
 		$coupled = null !== $correlation;
 		try {
-			ProviderCode::parse( $provider );
+			// Only a site row, Booster's own event, names no provider; it may never name one.
+			if ( 'site' !== $capture['subject_type'] ) {
+				ProviderCode::parse( $provider );
+			} elseif ( '' !== $provider ) {
+				return 'refused';
+			}
 			$this->validate_capture( $capture );
 			$correlation ??= bin2hex( random_bytes( 16 ) );
 			if ( 1 !== preg_match( '/\A[a-f0-9]{32}\z/', $correlation ) ) {
@@ -456,7 +461,8 @@ final class ActivityStore {
 		}
 		$provider_choices = array();
 		foreach ( $providers as $provider ) {
-			if ( is_string( $provider['provider'] ?? null ) && '' !== $provider['provider'] ) {
+			// Site rows group under provider '' and keep "Non-package events" offered; the presenter lists no provider for them.
+			if ( is_string( $provider['provider'] ?? null ) ) {
 				$provider_choices[] = array(
 					'provider'        => $provider['provider'],
 					'has_non_package' => 1 === (int) ( $provider['has_non_package'] ?? 0 ),
@@ -716,7 +722,7 @@ final class ActivityStore {
 
 	/** @param Capture $capture */
 	private function validate_capture( array $capture ): void {
-		if ( ! in_array( $capture['subject_type'], array( 'plugin', 'theme', 'repository', 'provider' ), true )
+		if ( ! in_array( $capture['subject_type'], array( 'plugin', 'theme', 'repository', 'provider', 'site' ), true )
 			|| '' === $capture['subject_identity'] || strlen( $capture['subject_identity'] ) > 255
 			|| preg_match( '/[\x00-\x1F\x7F]/', $capture['subject_identity'] )
 			|| strlen( $capture['context'] ) > 2048
@@ -756,6 +762,8 @@ final class ActivityStore {
 				'webhook_delivery' => in_array( $value, array( 'configured_pending_delivery', 'verified', 'unverified', 'unknown', 'absent' ), true ),
 				'webhook_persistence' => in_array( $value, array( 'partial', 'unconfirmed', 'confirmed', 'not_confirmed' ), true ),
 				'diagnostic_passed', 'diagnostic_warning', 'diagnostic_failed', 'diagnostic_not_configured' => is_int( $value ) && $value >= 0 && $value <= 8,
+				'plugin_count', 'theme_count', 'credential_count' => is_int( $value ) && $value >= 0 && $value <= 999999,
+				'exported_plugins', 'exported_themes', 'exported_credentials' => is_string( $value ) && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1E\x7F]/', $value ) && ! in_array( '', explode( "\x1F", $value ), true ) && strlen( (string) wp_json_encode( $value ) ) <= 1300 && ! preg_match( '/(?:https?:\/\/|[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s]*@|\b(?:authorization|bearer|token|secret|password|signature)\b\s*[:=]/i', $value ),
 				'partial_reason' => in_array( $value, array( null, 'local_incomplete', 'deadline_exhausted', 'remote_calls_exhausted', 'provider_unavailable', 'provider_results_invalid', 'result_limit_exhausted' ), true ),
 				'deployment_attempt_id' => is_int( $value ) && $value > 0,
 				'deployment_source' => in_array( $value, array( 'manual', 'webhook' ), true ),

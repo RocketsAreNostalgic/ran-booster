@@ -38,6 +38,7 @@ final class DeploymentOutcomeMessage {
 			return $unmatched . ' ' . __( 'Repeats within an hour are not listed; turn on debug logging to see them.', 'ran-booster' );
 		}
 		return match ( $reason ) {
+			'blueprint.exported' => __( 'Blueprint exported.', 'ran-booster' ),
 			'diagnostics.partial' => __( 'Diagnostics returned a partial report.', 'ran-booster' ),
 			'diagnostics.passed' => __( 'Diagnostics passed.', 'ran-booster' ),
 			'diagnostics.failed' => __( 'Diagnostics reported failures.', 'ran-booster' ),
@@ -83,6 +84,9 @@ final class DeploymentOutcomeMessage {
 		}
 		$details = array();
 		foreach ( array(
+			'plugin_count'              => array( __( 'Plugins', 'ran-booster' ), 'export_count' ),
+			'theme_count'               => array( __( 'Themes', 'ran-booster' ), 'export_count' ),
+			'credential_count'          => array( __( 'Credentials', 'ran-booster' ), 'export_count' ),
 			'diagnostic_passed'         => array( __( 'Diagnostics passed', 'ran-booster' ), 'count' ),
 			'diagnostic_warning'        => array( __( 'Diagnostic warnings', 'ran-booster' ), 'count' ),
 			'diagnostic_failed'         => array( __( 'Diagnostics failed', 'ran-booster' ), 'count' ),
@@ -98,10 +102,11 @@ final class DeploymentOutcomeMessage {
 			$value = $facts[ $key ] ?? null;
 			$date  = 'date' === $allowed && is_string( $value ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/', $value ) ? \DateTimeImmutable::createFromFormat( '!Y-m-d\TH:i:s\Z', $value ) : false;
 			if ( ( 'count' === $allowed && is_int( $value ) && $value >= 0 && $value <= 8 )
+				|| ( 'export_count' === $allowed && is_int( $value ) && $value >= 0 && $value <= 999999 )
 				|| ( 'date' === $allowed && is_string( $value ) && $date instanceof \DateTimeImmutable && $date->format( 'Y-m-d\TH:i:s\Z' ) === $value && 'known' === ( $facts['expiry_state'] ?? null ) )
 				|| ( 'code' === $allowed && is_string( $value ) && 1 === preg_match( '/\A[a-z0-9][a-z0-9_.-]{0,95}\z/', $value ) )
 				|| ( is_array( $allowed ) && is_string( $value ) && in_array( $value, $allowed, true ) ) ) {
-				$details[ $label ] = match ( $value ) {
+				$details[ $label ] = 'export_count' === $allowed ? self::export_list( (int) $value, $facts[ 'exported_' . str_replace( '_count', 's', $key ) ] ?? null ) : match ( $value ) {
 					'unknown' => __( 'Unknown', 'ran-booster' ), 'known' => __( 'Known', 'ran-booster' ), 'not_reported' => __( 'Not reported', 'ran-booster' ),
 					'succeeded' => __( 'Completed', 'ran-booster' ), 'failed' => __( 'Failed', 'ran-booster' ), 'partial' => __( 'Partially completed', 'ran-booster' ), 'ambiguous' => __( 'Outcome uncertain', 'ran-booster' ),
 					'configured_pending_delivery' => __( 'Configured; delivery not yet verified', 'ran-booster' ), 'verified' => __( 'Verified', 'ran-booster' ), 'unverified' => __( 'Not verified', 'ran-booster' ), 'absent' => __( 'Absent', 'ran-booster' ),
@@ -111,6 +116,19 @@ final class DeploymentOutcomeMessage {
 			}
 		}
 		return $details;
+	}
+
+	/** An export count, followed by the names recorded with it; never more names than the count. */
+	private static function export_list( int $count, mixed $names ): string {
+		$listed = array_slice( is_string( $names ) && '' !== $names ? explode( "\x1F", $names ) : array(), 0, $count );
+		if ( array() === $listed ) {
+			return (string) $count;
+		}
+		$more = $count - count( $listed );
+		/* translators: 1: names of the listed items, separated by commas, 2: number of further items that are not listed. */
+		$text = 0 === $more ? wp_sprintf( '%l', $listed ) : sprintf( _n( '%1$s and %2$d more', '%1$s and %2$d more', $more, 'ran-booster' ), implode( ', ', $listed ), $more );
+		/* translators: 1: number of items exported, 2: their names. */
+		return sprintf( __( '%1$d (%2$s)', 'ran-booster' ), $count, $text );
 	}
 
 	public static function for_code( string $code, mixed $encoded_facts = null ): string {

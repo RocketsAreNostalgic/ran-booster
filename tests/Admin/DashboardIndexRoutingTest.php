@@ -4435,6 +4435,46 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertStringNotContainsString( 'package_type IN', implode( "\n", $database->reads ) );
 	}
 
+	public function test_site_rows_offer_non_package_events_and_show_only_without_a_provider_filter(): void {
+		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
+		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = '1';
+		$database                  = new DashboardActivityWpdb();
+		$database->activity_rows[] = array(
+			'id'               => 1,
+			'sort_at'          => '2026-10-12 17:00:00',
+			'provider'         => '',
+			'subject_type'     => 'site',
+			'subject_identity' => 'site',
+			'status'           => 'succeeded',
+			'correlation'      => str_repeat( 'a', 32 ),
+			'operation'        => 'blueprint.export',
+		);
+		$presenter                 = new DeploymentAdminPresenter( attempts: $this->deployment_attempts( $database ), activity_store: new \RAN\Activity\ActivityStore( $database, 'wp_ran_booster_activity' ) );
+		$_GET                      = array();
+		$page                      = $presenter->activity( array( 'gh' => 'GitHub' ) );
+		self::assertSame( array(), $page['filter_options']['providers'] );
+		self::assertSame( array( 'Non-package events' ), array_column( $page['filter_options']['packages'], 'label' ) );
+
+		$database->activity_rows[] = array(
+			'id'               => 2,
+			'sort_at'          => '2026-10-12 17:00:00',
+			'provider'         => 'gh',
+			'subject_type'     => 'plugin',
+			'subject_identity' => 'example/example.php',
+			'status'           => 'succeeded',
+			'correlation'      => str_repeat( 'b', 32 ),
+			'operation'        => 'release.check',
+		);
+		$page                      = $presenter->activity( array( 'gh' => 'GitHub' ) );
+		self::assertSame( array( 'GitHub' ), array_column( $page['filter_options']['providers'], 'label' ) );
+		self::assertSame( array( 'blueprint.export', 'release.check' ), array_column( $page['items'], 'operation' ) );
+		$_GET = array( 'activity_package' => 'non-package' );
+		self::assertSame( array( 'blueprint.export' ), array_column( $presenter->activity( array( 'gh' => 'GitHub' ) )['items'], 'operation' ) );
+		$_GET = array( 'activity_provider' => 'gh' );
+		self::assertSame( array( 'release.check' ), array_column( $presenter->activity( array( 'gh' => 'GitHub' ) )['items'], 'operation' ) );
+		$_GET = array();
+	}
+
 	public function test_activity_filter_choices_are_exact_retained_tuples_and_reset_stale_controls(): void {
 		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
 		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = '1';

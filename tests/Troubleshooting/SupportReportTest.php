@@ -611,6 +611,31 @@ final class SupportReportTest extends TestCase {
 		self::assertSame( $rejected, array_column( array_slice( $records, 1 ), 'reason' ) );
 	}
 
+	public function test_a_blueprint_export_site_row_is_labelled_without_its_facts(): void {
+		$this->environment();
+		$connection                              = new ActivityConnection();
+		$connection->read_results                = array(
+			array(
+				(object) array(
+					'id'               => '5',
+					'subject_type'     => 'site',
+					'subject_identity' => 'site',
+					'provider'         => '',
+					'operation'        => 'blueprint.export',
+					'status'           => 'succeeded',
+					'reason'           => 'blueprint.exported',
+					'facts'            => '{"credential_count":0,"exported_plugins":"Private Plugin Name","plugin_count":2,"theme_count":1}',
+				),
+			),
+		);
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$text                                    = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), activity: new ActivityStore( $connection ) ) )->generate( array() )['text'];
+		$record                                  = json_decode( $text, true, 512, JSON_THROW_ON_ERROR )['sections']['activity']['data']['records'][0];
+		self::assertSame( array( 'Site', 'None', 'blueprint.export', 'succeeded', 'blueprint.exported' ), array( $record['subject'], $record['provider'], $record['operation'], $record['status'], $record['reason'] ) );
+		self::assertArrayNotHasKey( 'facts', $record );
+		self::assertStringNotContainsString( 'Private Plugin Name', $text );
+	}
+
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_recorded_core_provenance_and_known_updater_code_are_exported_without_discovery(): void {

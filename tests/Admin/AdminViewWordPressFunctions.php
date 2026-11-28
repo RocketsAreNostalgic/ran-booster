@@ -290,6 +290,19 @@ if ( ! function_exists( 'has_action' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_sprintf' ) ) {
+	/**
+	 * Supports only the `%l` list directive, as WordPress formats an English list.
+	 *
+	 * @param list<string> $items
+	 */
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
+	function wp_sprintf( string $pattern, array $items ): string {
+		$last = array_pop( $items );
+		return str_replace( '%l', array() === $items ? (string) $last : implode( ', ', $items ) . ( 1 === count( $items ) ? ' and ' : ', and ' ) . $last, $pattern );
+	}
+}
+
 if ( ! function_exists( 'wp_json_encode' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
 	function wp_json_encode( mixed $value ): string|false {

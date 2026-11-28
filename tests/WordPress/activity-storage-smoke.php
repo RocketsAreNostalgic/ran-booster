@@ -350,6 +350,53 @@ return static function ( wpdb $database ): void {
 		$expect( $all_subjects['available'] && 101 === count( $all_subjects['records'] ) && $all_remaining['available'] && 10 === count( $all_remaining['records'] ), 'all subjects remains bounded while including every retained event' );
 		$expect( $non_packages['available'] && 55 === count( $non_packages['records'] ), 'non-package subject is the complete non-package complement' );
 		$expect( $packages['available'] && 55 === count( $packages['records'] ), 'exact package subject remains provider scoped' );
+		$site_capture = array(
+			'subject_type'     => 'site',
+			'subject_identity' => 'site',
+			'adoption_token'   => null,
+			'context'          => '',
+			'purpose'          => null,
+			'provenance'       => 'core',
+		);
+		$site         = $store->begin( '', new ActivityRequest( 'blueprint.export' ), $site_capture );
+		$expect(
+			null !== $site && $store->complete(
+				$site,
+				'succeeded',
+				'blueprint.exported',
+				facts: array(
+					'credential_count' => 0,
+					'plugin_count'     => 1,
+					'theme_count'      => 0,
+				)
+			),
+			'a site row names no provider'
+		);
+		$expect(
+			null === $store->begin( 'gh', new ActivityRequest( 'blueprint.export' ), $site_capture ) && null === $store->begin(
+				'',
+				new ActivityRequest( 'blueprint.export' ),
+				array(
+					'subject_type'     => 'provider',
+					'subject_identity' => 'gh',
+				) + $site_capture
+			),
+			'a site row never names a provider and only a site row omits one'
+		);
+		$site_ids = static fn ( array $filters ): array => array_map( static fn ( array $record ): int => (int) $record['id'], $store->activity_history( $filters + array( 'subject_type' => 'site' ) )['records'] );
+		$expect( array( $site ) === $site_ids( array() ) && array( $site ) === $site_ids( array( 'non_package' => '1' ) ) && array() === $site_ids( array( 'provider' => 'gh' ) ), 'site rows show under every Git provider and non-package events, never under one provider' );
+		$expect(
+			in_array(
+				array(
+					'provider'        => '',
+					'has_non_package' => true,
+				),
+				$store->activity_filter_choices()['providers'],
+				true
+			),
+			'site rows keep the non-package choice offered'
+		);
+		$query( $database->prepare( 'DELETE FROM %i WHERE id = %d', $table, $site ) );
 		$view            = dirname( (string) ( new ReflectionClass( ActivityStore::class ) )->getFileName(), 3 ) . '/views/attempts/index.php';
 		$render_activity = static function ( array $activity ) use ( $view ): string {
 			$deployment_activity  = $activity;

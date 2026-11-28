@@ -140,6 +140,7 @@ $origin_labels = array(
 					'plugin' => __( 'Plugin', 'ran-booster' ) . ': ' . $subject_identity,
 					'theme' => __( 'Theme', 'ran-booster' ) . ': ' . $subject_identity,
 					'provider' => $provider_label,
+					'site' => __( 'This site', 'ran-booster' ),
 					default => $provider_label . ' · ' . __( 'Repository', 'ran-booster' ) . ': ' . $subject_identity,
 				};
 				$package_settings_url   = is_string( $settings_urls[ $package_type ][ $project_label ] ?? null )
@@ -149,6 +150,7 @@ $origin_labels = array(
 					? __( 'Open theme settings', 'ran-booster' )
 					: __( 'Open plugin settings', 'ran-booster' );
 				$activity_label         = match ( $item['operation'] ?? '' ) {
+					'blueprint.export' => __( 'Blueprint export', 'ran-booster' ),
 					'branch.check' => __( 'Branch check', 'ran-booster' ),
 					'release.check' => __( 'Release check', 'ran-booster' ),
 					'workflow.assessment' => __( 'Workflow assessment', 'ran-booster' ),
@@ -174,7 +176,7 @@ $origin_labels = array(
 						} else {
 							?>
 							<?php echo esc_html( $subject_label ); ?><?php } ?></td>
-						<td class="ran-booster-attempt-row__source" data-label="<?php esc_attr_e( 'Source', 'ran-booster' ); ?>"><?php echo esc_html( $recorded_check ? $provider_label : __( 'Branch deployment', 'ran-booster' ) ); ?></td>
+						<td class="ran-booster-attempt-row__source" data-label="<?php esc_attr_e( 'Source', 'ran-booster' ); ?>"><?php echo esc_html( $recorded_check ? ( 'site' === $package_type ? __( 'Booster', 'ran-booster' ) : $provider_label ) : __( 'Branch deployment', 'ran-booster' ) ); ?></td>
 						<td data-label="<?php esc_attr_e( 'Activity', 'ran-booster' ); ?>"><?php echo esc_html( $activity_label ); ?></td>
 						<td data-label="<?php esc_attr_e( 'Outcome', 'ran-booster' ); ?>"><span class="ran-booster-attempt-row__outcome"><?php $outcome_label = $state_labels[ $state ] ?? ( $recorded_check ? __( 'Unknown', 'ran-booster' ) : $state ); ?><?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $outcome_label, \RAN\Admin\Component\StatusBadge::intent_for( $state_tones[ $state ] ?? '' ), array( 'class' => 'ran-booster-deployment-state ran-booster-deployment-state--' . (string) $state ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?><?php if ( $recorded_check ) { ?>
 							<span class="ran-booster-attempt-row__message"><?php echo wp_kses_post( $summary ); ?></span>

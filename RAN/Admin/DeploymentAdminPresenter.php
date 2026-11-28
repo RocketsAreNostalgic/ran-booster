@@ -358,7 +358,7 @@ final class DeploymentAdminPresenter {
 			}
 		}
 		$provider_options = array();
-		foreach ( $providers as $provider ) {
+		foreach ( array_filter( $providers, static fn ( array $choice ): bool => '' !== $choice['provider'] ) as $provider ) {
 			$provider_options[] = array(
 				'value' => $provider['provider'],
 				'label' => $this->provider_label( $provider['provider'], $provider_labels ),

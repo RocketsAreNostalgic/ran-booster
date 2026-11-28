@@ -3166,10 +3166,14 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		$inspected = array();
 		$providers = $this->release_metadata_registry(
 			list_releases: static fn (): RepositoryReleaseCandidateList => new RepositoryReleaseCandidateList(
-				array(
-					new RepositoryReleaseCandidate( '101', 'v3.0.0', '3.0.0', false, '2026-08-17T12:00:00Z', array( 'example.zip' ) ),
-					new RepositoryReleaseCandidate( '102', 'v2.5.0', '2.5.0', false, '2026-08-16T12:00:00Z', array( 'example.zip' ) ),
-					new RepositoryReleaseCandidate( '103', 'v2.0.0', '2.0.0', false, '2026-08-15T12:00:00Z', array( 'example.zip' ) ),
+				array_slice(
+					array(
+						new RepositoryReleaseCandidate( '101', 'v3.0.0', '3.0.0', false, '2026-08-17T12:00:00Z', array( 'example.zip' ) ),
+						new RepositoryReleaseCandidate( '102', 'v2.5.0', '2.5.0', false, '2026-08-16T12:00:00Z', array( 'example.zip' ) ),
+						new RepositoryReleaseCandidate( '103', 'v2.0.0', '2.0.0', false, '2026-08-15T12:00:00Z', array( 'example.zip' ) ),
+					),
+					0,
+					$plan->releases ?? 3
 				)
 			),
 			inspect: static function ( string $type, RepositoryReference $repository, string $release_id, string $tag, string $channel ) use ( $plan, &$inspected ): RepositoryReleaseInspection {
@@ -3185,7 +3189,12 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 					'tag' === $shape ? 'v9.9.9' : $tag,
 					'version' === $shape ? '9.9.9' : ltrim( $tag, 'v' ),
 					str_repeat( 'a', 40 ),
-					'root' === $shape ? 'other' : 'example',
+					match ( $shape ) {
+						'root' => 'other',
+						// A valid folder whose layout is too long to show as detail.
+						'long' => str_repeat( 'a', 150 ),
+						default => 'example',
+					},
 					'main' === $shape ? 'other.php' : 'example.php',
 					'v1:' . str_repeat( 'b', 64 )
 				);
@@ -3193,10 +3202,11 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		);
 		$facade    = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $this->registrar( $plugins, $this->createStub( ThemeRepository::class ), $store, $lock, $providers ), $lock, $providers, static fn (): bool => true, static fn (): bool => true, metadata_eligible: static fn (): bool => true );
 		$nonce     = $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 1, 'stable' );
-		$run       = static function ( array $shapes ) use ( $facade, $nonce, $plan, &$inspected ): ReleaseTrackingPreflight {
-			$plan->value = $shapes;
-			$inspected   = array();
-			$result      = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', $nonce );
+		$run       = static function ( array $shapes, int $releases = 3 ) use ( $facade, $nonce, $plan, &$inspected ): ReleaseTrackingPreflight {
+			$plan->value    = $shapes;
+			$plan->releases = $releases;
+			$inspected      = array();
+			$result         = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', $nonce );
 			self::assertNotNull( $result );
 
 			return $result;
@@ -3227,7 +3237,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			rmdir( $directory );
 		}
 		// Each skip writes one line holding only its codes.
-		self::assertSame( array_fill( 0, 2, '[ran-booster] release candidate skipped {"event":"release_candidate_skipped","outcome_code":"release_identity_mismatch"}' ), $entries );
+		self::assertSame( array_fill( 0, 2, '[ran-booster] release layout mismatch {"event":"release_layout_mismatch","outcome_code":"release_identity_mismatch"}' ), $entries );
 
 		// After a layout skip, a listing-versus-inspection disagreement still stops the check, without naming a layout.
 		foreach ( array( 'id', 'tag', 'version' ) as $shape ) {
@@ -3250,6 +3260,31 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			);
 			self::assertSame( array( ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, 'release_identity_mismatch', 'other/example.php' ), array( $result->code(), $result->reason_code(), $result->detail_text() ), $second );
 			self::assertSame( array( '101', '102' ), $inspected, $second );
+		}
+
+		// A layout too long to show is still a layout rejection, never a provider-shaped result that workflow setup accepts.
+		foreach ( array(
+			'single release'           => array( array( '101' => 'long' ), 1, array( '101' ) ),
+			'exhausted fallback'       => array(
+				array(
+					'101' => 'long',
+					'102' => 'root',
+				),
+				3,
+				array( '101', '102' ),
+			),
+			'before a provider reject' => array(
+				array(
+					'101' => 'long',
+					'102' => 'incompatible',
+				),
+				3,
+				array( '101', '102' ),
+			),
+		) as $case => [ $shapes, $releases, $expected ] ) {
+			$result = $run( $shapes, $releases );
+			self::assertSame( array( ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, 'release_identity_mismatch', '' ), array( $result->code(), $result->reason_code(), $result->detail_text() ), $case );
+			self::assertSame( $expected, $inspected, $case );
 		}
 
 		// ... or the provider's rejection, as before.

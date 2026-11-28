@@ -413,6 +413,13 @@ final class WordPressPackageRemovalGatewayTest extends TestCase {
 		( new WordPressPackageRemovalGateway() )->invalidate_native_target( 'plugin', 'example/example.php' );
 	}
 
+	public function test_native_cleanup_detects_a_metadata_offer_that_did_not_persist(): void {
+		$GLOBALS['ran_booster_package_removal_transients']['update_plugins'] = (object) array( 'ran_wp_release_updater_metadata_offers' => array( 'example/example.php' => array( 'checked' => '1' ) ) );
+		$GLOBALS['ran_booster_package_removal_transient_failure']            = true;
+		$this->expectException( RuntimeException::class );
+		( new WordPressPackageRemovalGateway() )->invalidate_native_target( 'plugin', 'example/example.php' );
+	}
+
 	#[DataProvider( 'delete_results' )]
 	public function test_plugin_inventory_is_refreshed_after_every_completed_delete_attempt( mixed $result, bool $deleted ): void {
 		$GLOBALS['ran_booster_package_removal_gateway_result'] = $result;

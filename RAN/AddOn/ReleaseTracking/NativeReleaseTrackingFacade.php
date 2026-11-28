@@ -950,24 +950,37 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 				if ( null !== $answer ) {
 					return $answer;
 				}
+				// An unusable read-only answer leaves no observation that could vouch for the refresh.
+				$this->registrar->forget_check_outcome( $type, $identifier );
 			}
 			$report = ( $this->refresh_target )( $type, $identifier );
 			$status = is_array( $report ) ? ( $report['status'] ?? null ) : null;
 			$reason = is_array( $report ) ? ( $report['reason'] ?? null ) : null;
-			if ( ! is_string( $status ) || ! is_string( $reason ) ) {
+			if ( ! in_array( $status, array( 'succeeded', 'rejected', 'skipped', 'failed' ), true ) || ! is_string( $reason )
+				|| 1 !== preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/', $reason ) || ! is_bool( $report['offered'] ?? null ) ) {
 				// Null is an updater that did not answer; there is no type-wide fallback.
 				BoosterLogger::log( 'scoped release refresh unanswered', array( 'event' => 'release_refresh_unanswered' ) );
 
 				return ReleaseTrackingResult::failed( 'refresh_failed', 'Published release information could not be refreshed.' );
 			}
 			// A failure always wins: the observation qualifies it (rate limits), and the report covers a busy or displaced runtime.
+			// A success counts only when the observation the updater emitted says the same.
 			$observed = $this->registrar->check_outcome( $type, $identifier );
-			$check    = null !== $observed && ( 'succeeded' !== $observed['status'] || 'succeeded' === $status )
-				? $observed
-				: array(
+			$check    = match ( true ) {
+				null !== $observed && 'succeeded' !== $observed['status'] => $observed,
+				'succeeded' !== $status => array(
 					'status' => $status,
 					'reason' => $reason,
-				);
+				),
+				in_array( $reason, array( 'update_available', 'no_newer_candidate', 'no_candidates' ), true ) && ( $observed['reason'] ?? null ) === $reason => array(
+					'status' => 'succeeded',
+					'reason' => $reason,
+				),
+				default => array(
+					'status' => 'skipped',
+					'reason' => 'check_not_observed',
+				),
+			};
 			if ( 'succeeded' !== $check['status'] ) {
 				return ReleaseTrackingResult::failed(
 					match ( $check['reason'] ) {

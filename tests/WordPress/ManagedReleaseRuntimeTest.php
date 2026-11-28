@@ -3812,7 +3812,8 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertSame( '2.0.0', $status->latest_version() );
 		self::assertSame( 'stable', $status->channel() );
 		self::assertTrue( $status->update_available() );
-		self::assertTrue( $facade->refresh( 'theme', 'example-theme', 1, 'nonce' )->successful() );
+		// This fixture's updater emits no observation, so even its success report is not a completed check.
+		self::assertSame( 'refresh_unchecked', $facade->refresh( 'theme', 'example-theme', 1, 'nonce' )->code() );
 		self::assertSame( array( array( 'theme', 'example-theme' ) ), $refreshes );
 		$target = $registrar->target( 'theme', 'example-theme' );
 		self::assertInstanceOf( RuntimeUpdaterFacade::class, $target );
@@ -3844,6 +3845,44 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			'candidate_validation_code' => null,
 			'offered'                   => false,
 		);
+	}
+
+	/**
+	 * A scoped refresh as the updater runs it: it emits its check observation, then answers its report.
+	 *
+	 * @return \Closure(): array<string, mixed>
+	 */
+	private static function observed_refresh( ManagedReleaseTargetRegistrar $registrar, string $status = 'succeeded', string $reason = 'no_newer_candidate' ): \Closure {
+		return static function () use ( $registrar, $status, $reason ): array {
+			$check_id = str_repeat( 'f', 32 );
+			$registrar->activity_check_started(
+				array(
+					'check_id'            => $check_id,
+					'network_id'          => 1,
+					'blog_id'             => 1,
+					'target_type'         => 'plugin',
+					'installed_identity'  => self::NATIVE_PLUGIN,
+					'provider_code'       => 'github',
+					'repository_identity' => '123456789',
+					'channel'             => 'stable',
+					'binding_hash'        => str_repeat( 'b', 64 ),
+				)
+			);
+			$registrar->activity_check_completed(
+				array(
+					'check_id'                  => $check_id,
+					'status'                    => $status,
+					'reason'                    => $reason,
+					'relationship'              => null,
+					'installed_version'         => '1.0.0',
+					'candidate_version'         => null,
+					'offered_version'           => null,
+					'candidate_validation_code' => null,
+				)
+			);
+
+			return self::scoped_report( $status, $reason );
+		};
 	}
 
 	/** @return array<string, array{0:string, 1:string, 2:string, 3?:bool}> */
@@ -3974,9 +4013,26 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		);
 
 		self::assertSame( 'refresh_skipped_disabled', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' )->code() );
+
+		// A success the updater observed completes the check.
+		foreach ( array( 'update_available', 'no_newer_candidate', 'no_candidates' ) as $success ) {
+			$updater->observed = array( 'succeeded', $success );
+			$updater->report   = self::scoped_report( 'succeeded', $success );
+			self::assertSame( 'release_refreshed', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' )->code(), $success );
+		}
+
+		// An unobserved, mismatched or unknown success never reads as a completed check, and the previous outcome is not reused.
+		foreach ( array(
+			'unobserved' => array( null, 'update_available' ),
+			'mismatched' => array( array( 'succeeded', 'no_candidates' ), 'update_available' ),
+			'unknown'    => array( array( 'succeeded', 'something_new' ), 'something_new' ),
+		) as $case => [ $observed, $reported ] ) {
+			$updater->observed = $observed;
+			$updater->report   = self::scoped_report( 'succeeded', $reported );
+			$unchecked         = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' );
+			self::assertSame( array( 'refresh_unchecked', 'check_not_observed' ), array( $unchecked->code(), $unchecked->check_reason() ), $case );
+		}
 		$updater->observed = null;
-		$updater->report   = self::scoped_report();
-		self::assertSame( 'release_refreshed', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' )->code() );
 
 		// A busy runtime emits no observation; its report is the answer.
 		$updater->report = self::scoped_report( 'failed', 'runtime_busy' );
@@ -4060,9 +4116,23 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			$this->release_metadata_registry(),
 			static fn (): bool => true,
 			static fn (): bool => true,
-			static function () use ( &$native ): array {
+			static function () use ( &$native, $registrar, $identity ): array {
 				++$native;
-				return self::scoped_report();
+				// The scoped refresh emits its own observation, as a native check does.
+				$registrar->activity_check_started( array( 'check_id' => str_repeat( 'f', 32 ) ) + $identity );
+				$registrar->activity_check_completed(
+					array(
+						'check_id'                  => str_repeat( 'f', 32 ),
+						'status'                    => 'succeeded',
+						'reason'                    => 'no_newer_candidate',
+						'relationship'              => null,
+						'installed_version'         => '1.0.0',
+						'candidate_version'         => null,
+						'offered_version'           => null,
+						'candidate_validation_code' => null,
+					)
+				);
+				return self::scoped_report( 'succeeded', 'no_newer_candidate' );
 			},
 			null,
 			static function () use ( &$invalidated ): void {
@@ -4153,7 +4223,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		$plugins                                = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
 		$store  = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
-		$facade = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $registrar, new RuntimeUpdaterLock(), $this->release_metadata_registry(), static fn (): bool => true, static fn (): bool => true, static fn (): array => self::scoped_report(), null, static fn (): bool => true );
+		$facade = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $registrar, new RuntimeUpdaterLock(), $this->release_metadata_registry(), static fn (): bool => true, static fn (): bool => true, self::observed_refresh( $registrar ), null, static fn (): bool => true );
 		$state  = &$GLOBALS['ran_booster_read_only_check'];
 
 		// An updater that does not answer, or answers with something that is not a report, is not
@@ -4261,13 +4331,13 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_the_default_check_releases_asks_the_updater_to_refresh_only_its_target(): void {
 		require_once __DIR__ . '/ReadOnlyCheckWordPressFunctions.php';
+		$package                                = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
+		[$registrar]                            = $this->native_plugin_registrar( $package );
 		$GLOBALS['ran_booster_read_only_check'] = array(
 			'calls'      => array(),
 			'transients' => array(),
-			'answer'     => self::scoped_report(),
+			'answer'     => self::observed_refresh( $registrar ),
 		);
-		$package                                = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
-		[$registrar]                            = $this->native_plugin_registrar( $package );
 		$plugins                                = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
 		$store  = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
@@ -4280,6 +4350,76 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		$GLOBALS['ran_booster_read_only_check']['answer'] = null;
 		self::assertSame( 'refresh_failed', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' )->code() );
 		self::assertCount( 2, $GLOBALS['ran_booster_read_only_check']['calls'] );
+	}
+
+	public function test_check_releases_fails_closed_on_a_malformed_refresh_report(): void {
+		$package     = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
+		[$registrar] = $this->native_plugin_registrar( $package );
+		$plugins     = $this->createStub( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+		$store   = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
+		$answer  = new \stdClass();
+		$facade  = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $registrar, new RuntimeUpdaterLock(), $this->release_metadata_registry(), static fn (): bool => true, static fn (): bool => true, static fn (): mixed => $answer->value, null, static fn (): bool => true );
+		$reports = array(
+			'empty reason'        => array_replace( self::scoped_report( 'failed' ), array( 'reason' => '' ) ),
+			'empty success'       => array_replace( self::scoped_report(), array( 'reason' => '' ) ),
+			'non-identifier'      => self::scoped_report( 'failed', 'Bad Reason' ),
+			'unknown status'      => self::scoped_report( 'bogus', 'bogus' ),
+			'missing offered'     => array_diff_key( self::scoped_report(), array( 'offered' => true ) ),
+			'non-boolean offered' => array_replace( self::scoped_report(), array( 'offered' => 'yes' ) ),
+		);
+
+		$directory = sys_get_temp_dir() . '/ran-booster-refresh-log-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/capture.json', static fn (): int => strtotime( '2026-11-28T12:00:00Z' ) );
+		$capture->start();
+		\RAN\Logging\BoosterLogger::configure_capture( $capture );
+		try {
+			foreach ( $reports as $case => $report ) {
+				$answer->value = $report;
+				self::assertSame( 'refresh_failed', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' )->code(), $case );
+			}
+			$entries = array_column( $capture->snapshot()['entries'], 'line' );
+		} finally {
+			\RAN\Logging\BoosterLogger::configure_capture( null );
+			foreach ( (array) glob( $directory . '/*' ) as $path ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+				unlink( (string) $path );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $directory );
+		}
+		// Each refusal writes one line holding only its code.
+		self::assertSame( array_fill( 0, count( $reports ), '[ran-booster] scoped release refresh unanswered {"event":"release_refresh_unanswered"}' ), $entries );
+	}
+
+	public function test_a_refused_read_only_answer_never_vouches_for_the_refresh(): void {
+		$package     = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::DISABLED );
+		[$registrar] = $this->native_plugin_registrar( $package );
+		$plugins     = $this->createStub( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+		$store  = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
+		$facade = $this->facade(
+			$plugins,
+			$this->createStub( ThemeRepository::class ),
+			$store,
+			$registrar,
+			new RuntimeUpdaterLock(),
+			$this->release_metadata_registry(),
+			static fn (): bool => true,
+			static fn (): bool => true,
+			// The scoped refresh claims the same success but emits no observation of its own.
+			static fn (): array => self::scoped_report( 'succeeded', 'no_newer_candidate' ),
+			null,
+			static fn (): bool => true,
+			// The read-only check is observed, but its answer claims an offer, so it is refused.
+			check_without_offer: static fn (): array => array_replace( ( self::observed_refresh( $registrar ) )(), array( 'offered' => true ) )
+		);
+
+		$result = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' );
+
+		self::assertSame( array( 'refresh_unchecked', 'check_not_observed' ), array( $result->code(), $result->check_reason() ) );
 	}
 
 	public function test_the_vendored_updater_still_registers_the_read_only_check_this_adoption_consumes(): void {

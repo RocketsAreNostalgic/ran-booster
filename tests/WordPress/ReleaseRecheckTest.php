@@ -102,6 +102,21 @@ final class ReleaseRecheckTest extends TestCase {
 			null,
 			'1.0.0',
 		);
+		yield 'unsupported build metadata without installed version' => array(
+			array(
+				'sort_at' => $at,
+				'facts'   => '{"relationship":"newer","candidate_version":"1.2.0+build.1"}',
+			),
+			null,
+		);
+		yield 'invalid installed version' => array(
+			array(
+				'sort_at' => $at,
+				'facts'   => '{"relationship":"newer","candidate_version":"1.2.0"}',
+			),
+			null,
+			'1.0.0+local',
+		);
 		yield 'same release' => array(
 			array(
 				'sort_at' => $at,

@@ -501,12 +501,14 @@ class Booster {
 
 			$installed_release_status = ! $installed
 				? 'selected'
-				: match ( class_exists( ReleaseVersion::class ) ? ReleaseVersion::relationship( $installed_version, $release_version ) : '' ) {
-					'same'  => 'selected',
-					'older' => 'older',
-					'newer' => 'newer',
-					default => 'unknown',
-				};
+				: ( ! class_exists( ReleaseVersion::class, false )
+					? 'unknown'
+					: match ( ReleaseVersion::relationship( $installed_version, $release_version ) ) {
+						ReleaseVersion::RELATIONSHIP_SAME  => 'selected',
+						ReleaseVersion::RELATIONSHIP_OLDER => 'older',
+						ReleaseVersion::RELATIONSHIP_NEWER => 'newer',
+						default                            => 'unknown',
+					} );
 
 			$extension['installed_name']                = $installed && is_string( $installed_plugins[ $extension['plugin'] ]['Name'] ?? null ) ? $installed_plugins[ $extension['plugin'] ]['Name'] : $extension['name'];
 			$extension['installed']                     = $installed;

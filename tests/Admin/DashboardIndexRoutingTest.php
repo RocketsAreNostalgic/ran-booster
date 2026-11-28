@@ -72,6 +72,7 @@ use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 require_once __DIR__ . '/DevelopmentEnvironmentDetectorWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/FeedbackWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/ProviderCredentialDispatcherWordPressFunctions.php';
+require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
 require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';

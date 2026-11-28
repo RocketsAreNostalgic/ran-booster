@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin;
 
 require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
+require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
 require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -2004,11 +2005,11 @@ final class RepeatPackageViewTest extends TestCase {
 
 	public function test_disabled_release_package_shows_the_last_observed_newer_release_as_a_past_observation(): void {
 		$package_view = PackagePagePresenter::plugin();
-		$render       = function ( \RAN\Deployment\DeploymentPolicy $policy, \RAN\PackageSource $source, string $facts, bool $after_settings_save = false ) use ( $package_view ): string {
+		$render       = function ( \RAN\Deployment\DeploymentPolicy $policy, \RAN\PackageSource $source, string $facts, bool $after_settings_save = false, string $installed_version = '1.0.0' ) use ( $package_view ): string {
 			$package = $this->package( $package_view );
 			$package->set_deployment_policy( $policy );
 			$package->set_source( $source, 1 );
-			$package->version    = '1.0.0';
+			$package->version    = $installed_version;
 			$observation         = array(
 				'id'      => 7,
 				'sort_at' => '2026-11-01 10:00:00',
@@ -2050,6 +2051,9 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringContainsString( '1.2.0, seen 2026-11-01 10:00:00. Not an available update.', $disabled );
 
 		self::assertStringContainsString( '1.2.0, seen 2026-11-01 10:00:00.', $render( \RAN\Deployment\DeploymentPolicy::DISABLED, \RAN\PackageSource::RELEASE_ASSET, $newer, true ), 'The observation survives a settings save.' );
+		self::assertStringContainsString( '1.2.0-dev, seen 2026-11-01 10:00:00.', $render( \RAN\Deployment\DeploymentPolicy::DISABLED, \RAN\PackageSource::RELEASE_ASSET, '{"relationship":"newer","candidate_version":"1.2.0-dev"}', false, '1.2.0-alpha' ) );
+		self::assertStringNotContainsString( 'Last observed newer release', $render( \RAN\Deployment\DeploymentPolicy::DISABLED, \RAN\PackageSource::RELEASE_ASSET, '{"relationship":"newer","candidate_version":"1.2.0-alpha"}', false, '1.2.0-dev' ) );
+		self::assertStringNotContainsString( 'Last observed newer release', $render( \RAN\Deployment\DeploymentPolicy::DISABLED, \RAN\PackageSource::RELEASE_ASSET, '{"relationship":"newer","candidate_version":"1.0.0"}', false, '1.0' ) );
 		self::assertStringNotContainsString( 'Last observed newer release', $render( \RAN\Deployment\DeploymentPolicy::DISABLED, \RAN\PackageSource::RELEASE_ASSET, '{"relationship":"newer","candidate_version":"0.0.1"}' ) );
 		self::assertStringNotContainsString( 'Last observed newer release', $render( \RAN\Deployment\DeploymentPolicy::MANUAL, \RAN\PackageSource::RELEASE_ASSET, $newer ) );
 		self::assertStringNotContainsString( 'Last observed newer release', $render( \RAN\Deployment\DeploymentPolicy::DISABLED, \RAN\PackageSource::BRANCH, $newer ) );

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\Tests\WordPress;
 
 require_once __DIR__ . '/ReleaseRecheckWordPressFunctions.php';
+require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -53,7 +54,7 @@ final class ReleaseRecheckTest extends TestCase {
 		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
 	}
 
-	/** @return iterable<string, array{array<string, mixed>, array{version: string, at: string}|null}> */
+	/** @return iterable<string, array{array<string, mixed>, array{version: string, at: string}|null, 2?: string}> */
 	public static function observations(): iterable {
 		$at = '2026-11-13 10:00:00';
 		yield 'newer release' => array(
@@ -65,6 +66,56 @@ final class ReleaseRecheckTest extends TestCase {
 				'version' => '1.2.0',
 				'at'      => $at,
 			),
+		);
+		yield 'updater newer prerelease than installed' => array(
+			array(
+				'sort_at' => $at,
+				'facts'   => '{"relationship":"newer","candidate_version":"1.2.0-dev"}',
+			),
+			array(
+				'version' => '1.2.0-dev',
+				'at'      => $at,
+			),
+			'1.2.0-alpha',
+		);
+		yield 'updater older prerelease than installed' => array(
+			array(
+				'sort_at' => $at,
+				'facts'   => '{"relationship":"newer","candidate_version":"1.2.0-alpha"}',
+			),
+			null,
+			'1.2.0-dev',
+		);
+		yield 'normalized same version as installed' => array(
+			array(
+				'sort_at' => $at,
+				'facts'   => '{"relationship":"newer","candidate_version":"1.0.0"}',
+			),
+			null,
+			'1.0',
+		);
+		yield 'unsupported build metadata' => array(
+			array(
+				'sort_at' => $at,
+				'facts'   => '{"relationship":"newer","candidate_version":"1.2.0+build.1"}',
+			),
+			null,
+			'1.0.0',
+		);
+		yield 'unsupported build metadata without installed version' => array(
+			array(
+				'sort_at' => $at,
+				'facts'   => '{"relationship":"newer","candidate_version":"1.2.0+build.1"}',
+			),
+			null,
+		);
+		yield 'invalid installed version' => array(
+			array(
+				'sort_at' => $at,
+				'facts'   => '{"relationship":"newer","candidate_version":"1.2.0"}',
+			),
+			null,
+			'1.0.0+local',
 		);
 		yield 'same release' => array(
 			array(
@@ -101,7 +152,7 @@ final class ReleaseRecheckTest extends TestCase {
 	 * @param array{version: string, at: string}|null $expected
 	 */
 	#[DataProvider( 'observations' )]
-	public function test_past_observation_reads_only_a_newer_release_from_activity_facts( array $record, ?array $expected ): void {
-		self::assertSame( $expected, PastReleaseObservation::from_record( $record ) );
+	public function test_past_observation_reads_only_a_newer_release_from_activity_facts( array $record, ?array $expected, string $installed_version = '' ): void {
+		self::assertSame( $expected, PastReleaseObservation::from_record( $record, $installed_version ) );
 	}
 }

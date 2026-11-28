@@ -12,6 +12,7 @@ use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Storage\DatabaseCompatibilityFailure;
 use RAN\Storage\DatabaseLifecycleFailure;
+use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 
 class Booster {
 	private CoreContainer $container;
@@ -498,9 +499,16 @@ class Booster {
 				}
 			}
 
-			$installed_release_status = ! $installed || $release_version === $installed_version
+			$installed_release_status = ! $installed
 				? 'selected'
-				: ( '' === $installed_version ? 'unknown' : ( version_compare( $installed_version, $release_version, '<' ) ? 'older' : 'newer' ) );
+				: ( ! class_exists( ReleaseVersion::class, false )
+					? 'unknown'
+					: match ( ReleaseVersion::relationship( $installed_version, $release_version ) ) {
+						ReleaseVersion::RELATIONSHIP_SAME  => 'selected',
+						ReleaseVersion::RELATIONSHIP_OLDER => 'older',
+						ReleaseVersion::RELATIONSHIP_NEWER => 'newer',
+						default                            => 'unknown',
+					} );
 
 			$extension['installed_name']                = $installed && is_string( $installed_plugins[ $extension['plugin'] ]['Name'] ?? null ) ? $installed_plugins[ $extension['plugin'] ]['Name'] : $extension['name'];
 			$extension['installed']                     = $installed;

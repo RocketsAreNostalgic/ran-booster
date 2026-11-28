@@ -51,9 +51,14 @@ require_once __DIR__ . '/../Support/PackageOperationGlobalWordPressFunctions.php
 require_once __DIR__ . '/../Support/PackageOperationWordPressFunctions.php';
 require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
+require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 
 final class PortabilityControllerTest extends TestCase {
 	use \RAN\Tests\Support\CapturesBoosterLog;
+
+	/** The Activity connection behind the latest export_controller(); refused and failed exports must leave it empty. */
+	private ?\RAN\Tests\Activity\ActivityConnection $export_activity = null;
 
 	#[DataProvider( 'export_filename_sites' )]
 	public function test_export_filename_uses_the_site_host_and_utc( string $site_url, string $host ): void {
@@ -763,6 +768,8 @@ final class PortabilityControllerTest extends TestCase {
 		unset( $GLOBALS['ran_booster_repository_admin_file_read'] );
 		unset( $GLOBALS['ran_booster_repository_admin_temporary_files'] );
 		unset( $_SERVER['HTTP_HX_REQUEST'] );
+		unset( $GLOBALS['ran_booster_activity_options'] );
+		$this->export_activity = null;
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
@@ -776,6 +783,8 @@ final class PortabilityControllerTest extends TestCase {
 		unset( $GLOBALS['ran_booster_repository_admin_file_read'] );
 		unset( $GLOBALS['ran_booster_repository_admin_temporary_files'] );
 		unset( $_SERVER['HTTP_HX_REQUEST'] );
+		unset( $GLOBALS['ran_booster_activity_options'] );
+		$this->export_activity = null;
 
 		parent::tearDown();
 	}
@@ -1070,11 +1079,258 @@ final class PortabilityControllerTest extends TestCase {
 		self::assertSame( false, $result['success'] );
 		self::assertSame( 500, $result['status'] );
 		self::assertSame( 'Booster could not read the Blueprint ZIP. Try again.', $result['data']['message'] );
+		self::assertSame( array(), $this->export_activity?->inserted );
 		$paths = array_filter( $GLOBALS['ran_booster_repository_admin_temporary_files'] ?? array(), 'is_string' );
 		self::assertNotSame( array(), $paths );
 		foreach ( $paths as $path ) {
 			self::assertFileDoesNotExist( $path );
 		}
+	}
+
+	public function test_a_delivered_package_only_export_records_one_site_row_with_its_counts_and_names(): void {
+		$database = new \RAN\Tests\Activity\ActivityConnection();
+
+		$lines = $this->record_export( new PackageBlueprint( array( $this->named_package( 'plugin', 'one/one.php', 'Alpha' ), $this->named_package( 'plugin', 'two/two.php', 'Beta' ), $this->named_package( 'theme', 'three', 'Gamma' ) ) ), $database );
+
+		self::assertSame( array( '[ran-booster] Blueprint export finished. {"operation":"portability_export","outcome_code":"exported","plugin_count":2,"theme_count":1,"credential_count":0}' ), $lines );
+		$facts = $this->assert_one_site_row( $database );
+		self::assertSame(
+			array(
+				'credential_count' => 0,
+				'exported_plugins' => "Alpha\x1FBeta",
+				'exported_themes'  => 'Gamma',
+				'plugin_count'     => 2,
+				'theme_count'      => 1,
+			),
+			$facts
+		);
+		self::assertSame(
+			array(
+				'Plugins'     => '2 (Alpha and Beta)',
+				'Themes'      => '1 (Gamma)',
+				'Credentials' => '0',
+			),
+			\RAN\Admin\DeploymentOutcomeMessage::activity_facts( (string) wp_json_encode( $facts ) )
+		);
+	}
+
+	public function test_a_credential_export_lists_labels_only_in_activity_and_never_secrets(): void {
+		$database  = new \RAN\Tests\Activity\ActivityConnection();
+		$blueprint = new PackageBlueprint(
+			array( $this->named_package( 'plugin', 'one/one.php', 'Alpha', 'gh' ), $this->named_package( 'theme', 'two', 'Beta', 'gh' ), $this->named_package( 'plugin', 'three/three.php', 'Gamma', 'bb' ) ),
+			array(
+				$this->export_credential( 'gh', 'Work account', 'secret-alpha-canary', 'plugin', 'one/one.php' ),
+				$this->export_credential( 'bb', 'token: hidden-label-canary', 'secret-beta-canary', 'plugin', 'three/three.php' ),
+			)
+		);
+
+		$lines = $this->record_export( $blueprint, $database );
+
+		self::assertSame( array( '[ran-booster] Blueprint export finished. {"operation":"portability_export","outcome_code":"exported","plugin_count":2,"theme_count":1,"credential_count":2}' ), $lines );
+		$facts = $this->assert_one_site_row( $database );
+		self::assertSame( array( 2, 'Work account', "Alpha\x1FGamma", 'Beta' ), array( $facts['credential_count'], $facts['exported_credentials'], $facts['exported_plugins'], $facts['exported_themes'] ) );
+		self::assertSame( '2 (Work account and 1 more)', \RAN\Admin\DeploymentOutcomeMessage::activity_facts( (string) wp_json_encode( $facts ) )['Credentials'] );
+		$recorded = $this->recorded_text( array( $lines, $database->inserted, $database->prepared ) );
+		foreach ( array( 'secret-', 'hidden-label-canary', 'one/one.php', 'three/three.php', 'owner/repository', 'repository-id' ) as $private ) {
+			self::assertStringNotContainsString( $private, $recorded );
+		}
+		foreach ( array( 'Alpha', 'Beta', 'Gamma', 'Work account' ) as $name ) {
+			self::assertStringNotContainsString( $name, $this->recorded_text( $lines ) );
+		}
+	}
+
+	public function test_long_non_ascii_names_stay_within_budget_and_keep_the_details_visible(): void {
+		$database    = new \RAN\Tests\Activity\ActivityConnection();
+		$packages    = array();
+		$credentials = array();
+		for ( $index = 0; $index < 40; ++$index ) {
+			$name          = 'Ünïcödé 插件 ' . $index . ' ' . str_repeat( '名', 40 );
+			$packages[]    = $this->named_package( 'plugin', 'plugin-' . $index . '/plugin.php', $name );
+			$packages[]    = $this->named_package( 'theme', 'theme-' . $index, $name );
+			$credentials[] = $this->export_credential( 'gh', mb_substr( $name, 0, 40 ), 'secret-' . $index, 'plugin', 'plugin-' . $index . '/plugin.php' );
+		}
+
+		$this->record_export( new PackageBlueprint( $packages, $credentials ), $database );
+
+		$facts   = $this->assert_one_site_row( $database );
+		$encoded = (string) wp_json_encode( $facts );
+		self::assertLessThanOrEqual( 4096, strlen( $encoded ) );
+		foreach ( array( 'exported_plugins', 'exported_themes', 'exported_credentials' ) as $key ) {
+			self::assertIsString( $facts[ $key ] );
+			self::assertLessThanOrEqual( 1300, strlen( (string) wp_json_encode( $facts[ $key ] ) ) );
+			self::assertLessThan( 40, count( explode( "\x1F", $facts[ $key ] ) ) );
+		}
+		$details = \RAN\Admin\DeploymentOutcomeMessage::activity_facts( $encoded );
+		self::assertSame( array( 'Plugins', 'Themes', 'Credentials' ), array_keys( $details ) );
+		foreach ( $details as $value ) {
+			self::assertMatchesRegularExpression( '/\A40 \(Ünïcödé .* and \d+ more\)\z/u', $value );
+		}
+	}
+
+	public function test_names_stay_a_prefix_in_export_order_and_skip_token_shapes(): void {
+		$database = new \RAN\Tests\Activity\ActivityConnection();
+		$long     = static fn ( string $word ): string => trim( str_repeat( $word . ' ', 31 ) );
+		$packages = array( $this->named_package( 'plugin', 'one/one.php', 'Alpha' ) );
+		foreach ( array( 'bravo', 'charl', 'delta', 'echoo', 'foxtr', 'golfy', 'hotel' ) as $word ) {
+			$packages[] = $this->named_package( 'plugin', $word . '/' . $word . '.php', $long( $word ) );
+		}
+		$packages[]  = $this->named_package( 'plugin', 'eight/eight.php', 'Zed' );
+		$packages[]  = $this->named_package( 'theme', 'zero', '0' );
+		$credentials = array();
+		$labels      = array( 'ghp_abcdefghijklmnopqrstuvwxyz0123456789', 'Docs https://example.com', 'team@example.com', 'Work account' );
+		foreach ( $labels as $index => $label ) {
+			$credentials[] = $this->export_credential( 'gh', $label, 'secret-' . $index, 'plugin', $packages[ $index ]->identifier );
+		}
+
+		$this->record_export( new PackageBlueprint( $packages, $credentials ), $database );
+
+		$facts = $this->assert_one_site_row( $database );
+		self::assertSame( array( 'Alpha', $long( 'bravo' ), $long( 'charl' ), $long( 'delta' ), $long( 'echoo' ), $long( 'foxtr' ), $long( 'golfy' ) ), explode( "\x1F", $facts['exported_plugins'] ) );
+		self::assertSame( '0', $facts['exported_themes'] );
+		$details = \RAN\Admin\DeploymentOutcomeMessage::activity_facts( (string) wp_json_encode( $facts ) );
+		self::assertSame( '1 (0)', $details['Themes'] );
+		self::assertSame( "Docs https://example.com\x1Fteam@example.com\x1FWork account", $facts['exported_credentials'] );
+		self::assertSame( '4 (Docs https://example.com, team@example.com, Work account and 1 more)', $details['Credentials'] );
+		self::assertStringEndsWith( ' and 2 more)', $details['Plugins'] );
+	}
+
+	public function test_ordinary_names_are_listed_and_token_shaped_names_are_skipped(): void {
+		$database = new \RAN\Tests\Activity\ActivityConnection();
+		$names    = array( 'Health Check & Troubleshooting', 'Basic Theme', 'WooCommerce MailChimp', 'A/B Testing', 'Import/Export', 'Staging & Production', 'Plugin | Pro', '[Staging] GitHub', 'Café Menu' );
+		$tokens   = array( 'ghp_abcdefghijklmnopqrstuvwxyz0123456789', 'github_pat_11ABCDEFG0123456789abcdef', 'sk_live_abcdefghijklmnop1234', str_repeat( '0123456789', 4 ) );
+		$packages = array();
+		foreach ( array_merge( $names, $tokens ) as $index => $name ) {
+			$packages[] = $this->named_package( 'plugin', 'plugin-' . $index . '/plugin.php', $name );
+		}
+
+		$this->record_export( new PackageBlueprint( $packages ), $database );
+
+		$facts = $this->assert_one_site_row( $database );
+		self::assertSame( $names, explode( "\x1F", $facts['exported_plugins'] ) );
+		self::assertSame( 13, $facts['plugin_count'] );
+	}
+
+	public function test_a_failed_activity_write_after_the_download_prints_nothing_and_still_logs_the_export(): void {
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$database                                = new class() implements \RAN\Storage\DeploymentWriteConnection {
+			public function prepare( string $query, mixed ...$arguments ): mixed {
+				unset( $arguments );
+				return $query;
+			}
+
+			public function get_results( string $query ): mixed {
+				unset( $query );
+				return array();
+			}
+
+			public function query( string $query ): mixed {
+				unset( $query );
+				return 1;
+			}
+
+			public function insert( string $table, array $data ): mixed {
+				unset( $table, $data );
+				echo '<div id="error"><p class="wpdberror">Database error</p></div>';
+				throw new RuntimeException( 'Database unavailable.', 2006 );
+			}
+		};
+		$controller                              = new PortabilityController(
+			( new ReflectionClass( ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
+			new BlueprintArchive(),
+			( new ReflectionClass( PortabilityApplicationService::class ) )->newInstanceWithoutConstructor(),
+			( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
+			activity: new \RAN\Activity\ActivityStore( $database, 'test_activity' )
+		);
+		$this->start_log_capture();
+		$level = ob_get_level();
+		ob_start();
+		echo 'ZIP-BYTES';
+		try {
+			( new ReflectionClass( PortabilityController::class ) )->getMethod( 'record_export' )->invoke( $controller, new PackageBlueprint( array( $this->blueprint_package() ) ) );
+			$lines = $this->captured_log_lines();
+		} finally {
+			$open    = ob_get_level();
+			$printed = (string) ob_get_clean();
+			$this->stop_log_capture();
+		}
+
+		self::assertSame( $level + 1, $open, 'Only the buffer opened for the Activity write is closed.' );
+		self::assertSame( 'ZIP-BYTES', $printed );
+		self::assertSame(
+			array(
+				'[ran-booster] Blueprint export Activity not recorded. {"operation":"portability_export","step":"activity","exception_class":"RuntimeException","exception_code":"2006"}',
+				'[ran-booster] Blueprint export finished. {"operation":"portability_export","outcome_code":"exported","plugin_count":1,"theme_count":0,"credential_count":0}',
+			),
+			$lines
+		);
+	}
+
+	/** @return array<string, mixed> The one completed row's facts. */
+	private function assert_one_site_row( \RAN\Tests\Activity\ActivityConnection $database ): array {
+		self::assertCount( 1, $database->inserted );
+		$row = $database->inserted[0];
+		self::assertSame(
+			array( '', 'blueprint.export', 'site', 'site', '', 'core', null ),
+			array( $row['provider'], $row['operation'], $row['subject_type'], $row['subject_identity'], $row['context'], $row['provenance'], $row['purpose'] )
+		);
+		$completions = array_values( array_filter( $database->prepared, static fn ( array $query ): bool => str_contains( $query['sql'], 'SET status =' ) ) );
+		self::assertCount( 1, $completions );
+		self::assertSame( array( 'succeeded', 'blueprint.exported', '', '' ), array_slice( $completions[0]['args'], 0, 4 ) );
+		$facts = json_decode( (string) $completions[0]['args'][4], true );
+		self::assertIsArray( $facts );
+		return $facts;
+	}
+
+	/** @param array<array-key, mixed> $values */
+	private function recorded_text( array $values ): string {
+		$recorded = '';
+		array_walk_recursive(
+			$values,
+			static function ( mixed $value ) use ( &$recorded ): void {
+				$recorded .= is_scalar( $value ) ? "\n" . (string) $value : '';
+			}
+		);
+		return $recorded;
+	}
+
+	private function named_package( string $type, string $identifier, string $name, string $provider = 'gh' ): BlueprintPackage {
+		return new BlueprintPackage( $type, $identifier, $name, $provider, 'repository-id', 'owner/repository', 'main', null );
+	}
+
+	/** @return list<string> */
+	private function record_export( PackageBlueprint $blueprint, \RAN\Tests\Activity\ActivityConnection $database ): array {
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$controller                              = new PortabilityController(
+			( new ReflectionClass( ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
+			new BlueprintArchive(),
+			( new ReflectionClass( PortabilityApplicationService::class ) )->newInstanceWithoutConstructor(),
+			( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
+			activity: new \RAN\Activity\ActivityStore( $database, 'test_activity' )
+		);
+		$this->start_log_capture();
+		try {
+			( new ReflectionClass( PortabilityController::class ) )->getMethod( 'record_export' )->invoke( $controller, $blueprint );
+			return $this->captured_log_lines();
+		} finally {
+			$this->stop_log_capture();
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
+	}
+
+	private function export_credential( string $provider, string $label, string $secret, string $type, string $identifier ): BlueprintCredential {
+		return new BlueprintCredential(
+			$provider,
+			$label,
+			'api-key',
+			array(),
+			$secret,
+			array(
+				array(
+					'type'       => $type,
+					'identifier' => $identifier,
+				),
+			)
+		);
 	}
 
 	public function test_a_refused_export_password_logs_only_its_step(): void {
@@ -1094,6 +1350,7 @@ final class PortabilityControllerTest extends TestCase {
 
 		self::assertSame( 400, $result['status'] );
 		self::assertSame( array( '[ran-booster] Blueprint export failed. {"operation":"portability_export","step":"password","http_status":"400"}' ), $lines );
+		self::assertSame( array(), $this->export_activity?->inserted );
 	}
 
 	public function test_credential_export_needs_secret_authority_and_a_valid_password_before_secrets_are_read(): void {
@@ -1107,6 +1364,7 @@ final class PortabilityControllerTest extends TestCase {
 		$result = $this->export_controller()->handle_export();
 		self::assertSame( 403, $result['status'] );
 		self::assertSame( 'You do not have permission to export repository credentials.', $result['data']['message'] );
+		self::assertSame( array(), $this->export_activity?->inserted );
 
 		// With authority, a weak password is refused before the exporter reads unavailable secret storage (409).
 		unset( $GLOBALS['ran_booster_repository_admin_capabilities'] );
@@ -2053,11 +2311,15 @@ final class PortabilityControllerTest extends TestCase {
 		$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'example/example.php' => $package ) );
 		$themes->method( 'all_deployment_themes' )->willReturn( array() );
 
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$this->export_activity                   = new \RAN\Tests\Activity\ActivityConnection();
+
 		return new PortabilityController(
 			new ManagedPackageBlueprintExporter( $plugins, $themes, new SecretsFile( null, array() ) ),
 			new BlueprintArchive(),
 			( new ReflectionClass( PortabilityApplicationService::class ) )->newInstanceWithoutConstructor(),
-			( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor()
+			( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
+			activity: new \RAN\Activity\ActivityStore( $this->export_activity, 'test_activity' )
 		);
 	}
 
@@ -2097,12 +2359,12 @@ final class PortabilityControllerTest extends TestCase {
 		return $file;
 	}
 
-	private function blueprint_package( string $type = 'plugin', ?string $identifier = null ): BlueprintPackage {
+	private function blueprint_package( string $type = 'plugin', ?string $identifier = null, string $provider = 'gh' ): BlueprintPackage {
 		return new BlueprintPackage(
 			$type,
 			$identifier ?? ( 'plugin' === $type ? 'example/example.php' : 'example-theme' ),
 			'Example',
-			'gh',
+			$provider,
 			'repository-id',
 			'owner/repository',
 			'main',

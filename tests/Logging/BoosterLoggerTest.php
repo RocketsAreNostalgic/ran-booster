@@ -207,6 +207,10 @@ final class BoosterLoggerTest extends TestCase {
 				array( 'http_status', '1234567' ),
 				array( 'retry_after', '-1' ),
 				array( 'retry_after', 'soon' ),
+				array( 'credential_count', 'two' ),
+				array( 'credential_count', '1234567' ),
+				array( 'plugin_count', '-1' ),
+				array( 'theme_count', '2.5' ),
 			) as $case
 		) {
 			BoosterLogger::log(
@@ -225,12 +229,14 @@ final class BoosterLoggerTest extends TestCase {
 				'retry_after' => '30',
 			)
 		);
+		BoosterLogger::log( 'shape', array( 'credential_count' => '3' ) );
 
 		$entries = $this->capture->snapshot()['entries'];
-		foreach ( array_slice( $entries, 0, 7 ) as $entry ) {
+		foreach ( array_slice( $entries, 0, 11 ) as $entry ) {
 			self::assertSame( 1, preg_match( '/\{"step":"ok"\}\z/', $entry['line'] ), $entry['line'] );
 		}
-		self::assertStringEndsWith( '{"reason":"http_timeout","http_status":"504","retry_after":"30"}', $entries[7]['line'] );
+		self::assertStringEndsWith( '{"reason":"http_timeout","http_status":"504","retry_after":"30"}', $entries[11]['line'] );
+		self::assertStringEndsWith( '{"credential_count":"3"}', $entries[12]['line'] );
 	}
 
 	public function test_context_values_shaped_like_secrets_paths_urls_digests_or_markup_are_dropped(): void {
@@ -583,11 +589,18 @@ final class BoosterLoggerTest extends TestCase {
 		self::assertSame( '[ran-booster] forged []', $this->last_line() );
 	}
 
+	public function test_the_shared_token_prefixes_leave_the_stored_id_shape_unchanged(): void {
+		self::assertSame(
+			'/\A(?!.*(?<![a-z0-9])(?:gh[pousr][_-]|github_pat_|gl(?:pat|dt|rt|cbt|ptt|soat)-|xox[abprs]-|xapp-|npm_|(?:sk|pk|rk)_(?:live|test)_|sk-|shp(?:at|ca|pa|ss)_|dop_v1_|ya29\.|wordpress_(?:logged_in|sec|test_cookie)|wp-settings-|private[ _.-]?key|sha[ _-]?[0-9]|md5|blake2))(?!(?:[0-9a-f][._-]*){32})[a-z0-9][a-z0-9._-]{0,190}\z/',
+			( new \ReflectionClassConstant( BoosterLogger::class, 'STORED_ID' ) )->getValue()
+		);
+	}
+
 	public function test_the_context_allow_list_cannot_grow_without_changing_this_test(): void {
 		$keys = ( new \ReflectionClassConstant( BoosterLogger::class, 'SAFE_CONTEXT_KEYS' ) )->getValue();
 		self::assertIsArray( $keys );
 		self::assertSame(
-			array( 'attempt_id', 'branch_refusal', 'correlation_id', 'diagnostic_id', 'event', 'exception_class', 'exception_code', 'http_status', 'operation', 'outcome_code', 'package_slug', 'provider', 'reason', 'resolved_by', 'resolved_ref', 'retry_after', 'source', 'source_code', 'state', 'step', 'transition' ),
+			array( 'attempt_id', 'branch_refusal', 'correlation_id', 'credential_count', 'diagnostic_id', 'event', 'exception_class', 'exception_code', 'http_status', 'operation', 'outcome_code', 'package_slug', 'plugin_count', 'provider', 'reason', 'resolved_by', 'resolved_ref', 'retry_after', 'source', 'source_code', 'state', 'step', 'theme_count', 'transition' ),
 			array_keys( $keys )
 		);
 	}

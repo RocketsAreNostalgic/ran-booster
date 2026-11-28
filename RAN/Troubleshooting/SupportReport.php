@@ -17,7 +17,7 @@ use Throwable;
 final class SupportReport {
 
 	public const MAX_BYTES   = 1048576;
-	private const OPERATIONS = array( 'install', 'update', 'diagnostics.run', 'credential.validate', 'branch.check', 'release.check', 'workflow.assessment', 'webhook.install', 'webhook.update', 'webhook.delete', 'webhook.reconcile', 'deployment.manual', 'deployment.webhook', 'deployment.batch', 'webhook.push', 'webhook.delivery' );
+	private const OPERATIONS = array( 'install', 'update', 'diagnostics.run', 'credential.validate', 'blueprint.export', 'branch.check', 'release.check', 'workflow.assessment', 'webhook.install', 'webhook.update', 'webhook.delete', 'webhook.reconcile', 'deployment.manual', 'deployment.webhook', 'deployment.batch', 'webhook.push', 'webhook.delivery' );
 	private const PARTIAL    = array( 'local_incomplete', 'deadline_exhausted', 'remote_calls_exhausted', 'provider_unavailable', 'provider_results_invalid', 'result_limit_exhausted' );
 	/** Fixed codes emitted by Booster's native targets and the GitHub provider: 'github_updater_' plus the release updater's inactive codes, its bare failure codes, and Booster's own. */
 	private const UPDATER_CODES = array(
@@ -426,11 +426,12 @@ final class SupportReport {
 				'started_at'   => self::timestamp( $row['started_at'] ?? null ),
 				'completed_at' => self::timestamp( $row['completed_at'] ?? null ),
 				'correlation'  => self::hex( $row['correlation'] ?? null, 32 ),
-				'provider'     => $this->provider( $row['provider'] ?? '' ),
+				'provider'     => 'site' === ( $row['subject_type'] ?? null ) && '' === ( $row['provider'] ?? null ) ? 'None' : $this->provider( $row['provider'] ?? '' ),
 				'subject'      => match ( $row['subject_type'] ?? null ) {
 					'plugin', 'theme' => $this->identity( 'Package', $row['subject_identity'] ?? '' ),
 					'repository' => $this->identity( 'Repository', $row['subject_identity'] ?? '' ),
 					'provider' => $this->provider( $row['subject_identity'] ?? '' ),
+					'site' => 'Site',
 					default => $this->identity( 'Subject', $row['subject_identity'] ?? '' ),
 				},
 				'operation'    => self::choice( $row['operation'] ?? null, self::OPERATIONS ),
@@ -619,7 +620,7 @@ final class SupportReport {
 		$codes     = array_values( array_filter( ( new \ReflectionClass( DeploymentOutcome::class ) )->getConstants(), 'is_string' ) );
 		$unmatched = array_map( static fn ( string $code ): string => 'webhook.unmatched.' . $code, DeploymentCoordinator::UNMATCHED_REASONS );
 		$rejected  = array_map( static fn ( string $code ): string => 'webhook.rejected.' . $code, DeploymentCoordinator::REJECTED_DELIVERY_REASONS );
-		return self::choice( $value, array_merge( $codes, $unmatched, $rejected, array( 'diagnostics.passed', 'diagnostics.failed', 'diagnostics.partial', 'diagnostics.warning', 'diagnostics.not_configured', 'webhook.operation_succeeded', 'webhook.operation_failed', 'webhook.remote_unconfirmed', 'webhook.local_persistence_conflict', 'webhook.local_persistence_unconfirmed' ) ) );
+		return self::choice( $value, array_merge( $codes, $unmatched, $rejected, array( 'blueprint.exported', 'diagnostics.passed', 'diagnostics.failed', 'diagnostics.partial', 'diagnostics.warning', 'diagnostics.not_configured', 'webhook.operation_succeeded', 'webhook.operation_failed', 'webhook.remote_unconfirmed', 'webhook.local_persistence_conflict', 'webhook.local_persistence_unconfirmed' ) ) );
 	}
 
 	private function now(): float {

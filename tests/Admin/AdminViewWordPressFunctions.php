@@ -290,6 +290,31 @@ if ( ! function_exists( 'has_action' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_sprintf' ) ) {
+	/**
+	 * Core's `%l` list path in English. As in core, a result equal to the directive falls through to sprintf(), which
+	 * rejects the unknown `l` specifier.
+	 *
+	 * @param list<string> $items
+	 */
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
+	function wp_sprintf( string $pattern, array $items ): string {
+		$result = (string) array_shift( $items );
+		$result = 1 === count( $items ) ? $result . ' and ' . $items[0] : $result . ( array() === $items ? '' : ', ' . implode( ', ', array_slice( $items, 0, -1 ) ) . ( count( $items ) > 1 ? ', and ' : '' ) . end( $items ) );
+		if ( '%l' !== $pattern || '%l' === $result ) {
+			throw new \ValueError( 'Unknown format specifier "l"' );
+		}
+		return $result;
+	}
+}
+
+if ( ! function_exists( 'wp_get_list_item_separator' ) ) {
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
+	function wp_get_list_item_separator(): string {
+		return $GLOBALS['ran_booster_list_item_separator'] ?? ', ';
+	}
+}
+
 if ( ! function_exists( 'wp_json_encode' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
 	function wp_json_encode( mixed $value ): string|false {

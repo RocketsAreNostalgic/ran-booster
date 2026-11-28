@@ -42,7 +42,8 @@ final readonly class PortabilityController {
 		private BlueprintArchive $archive,
 		private PortabilityApplicationService $application,
 		private ProviderSettingsPresenter $provider_settings,
-		private ?ProviderTabLinks $links = null
+		private ?ProviderTabLinks $links = null,
+		private ?\RAN\Activity\ActivityStore $activity = null
 	) {
 	}
 
@@ -123,14 +124,91 @@ final readonly class PortabilityController {
 			}
 		}
 
+		$this->record_export( $blueprint );
+		exit;
+	}
+
+	/** After delivery only: one site-level Activity row and one codes-only log line, each with the export's counts. */
+	private function record_export( PackageBlueprint $blueprint ): void {
+		$names = array(
+			'exported_plugins'     => array(),
+			'exported_themes'      => array(),
+			'exported_credentials' => array_map( static fn ( $credential ): string => $credential->label, $blueprint->credentials ),
+		);
+		foreach ( $blueprint->packages as $package ) {
+			$names[ 'exported_' . $package->type . 's' ][] = $package->display_name;
+		}
+		$counts = array(
+			'plugin_count'     => count( $names['exported_plugins'] ),
+			'theme_count'      => count( $names['exported_themes'] ),
+			'credential_count' => count( $names['exported_credentials'] ),
+		);
+		// The ZIP is already sent: a recording failure, or a database error page it prints, must not reach the download.
+		$level     = ob_get_level();
+		$buffering = ob_start();
+		try {
+			$this->activity?->complete(
+				$this->activity->begin(
+					'',
+					new \RAN\Activity\ActivityRequest( 'blueprint.export' ),
+					array(
+						'subject_type'     => 'site',
+						'subject_identity' => 'site',
+						'adoption_token'   => null,
+						'context'          => '',
+						'purpose'          => null,
+						'provenance'       => 'core',
+						'actor'            => get_current_user_id(),
+					)
+				),
+				'succeeded',
+				'blueprint.exported',
+				facts: $counts + array_filter( array_map( self::export_names( ... ), $names ), static fn ( string $value ): bool => '' !== $value )
+			);
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Blueprint export Activity not recorded.',
+				$failure,
+				array(
+					'operation' => 'portability_export',
+					'step'      => 'activity',
+				)
+			);
+		} finally {
+			// Close only the buffer opened here; the outer buffers may still hold the ZIP bytes.
+			while ( $buffering && ob_get_level() > $level ) {
+				ob_end_clean();
+			}
+		}
 		BoosterLogger::log(
 			'Blueprint export finished.',
 			array(
 				'operation'    => 'portability_export',
 				'outcome_code' => 'exported',
-			)
+			) + $counts
 		);
-		exit;
+	}
+
+	/**
+	 * Names for the Activity details only, in export order, joined by \x1F until the list would encode past 1300
+	 * bytes. A name the Activity store would refuse as a secret or a token is skipped; skipped and unlisted names
+	 * read as "and N more".
+	 *
+	 * @param list<string> $names
+	 */
+	private static function export_names( array $names ): string {
+		$kept = '';
+		foreach ( $names as $name ) {
+			if ( 1 === preg_match( \RAN\Activity\ActivityStore::SECRET_SHAPE, $name ) || 1 === preg_match( \RAN\Activity\ActivityStore::TOKEN_SHAPE, $name ) ) {
+				continue;
+			}
+			$next = '' === $kept ? $name : $kept . "\x1F" . $name;
+			if ( strlen( (string) wp_json_encode( $next ) ) > 1300 ) {
+				break;
+			}
+			$kept = $next;
+		}
+		return $kept;
 	}
 
 	private function export_filename( string $site_url, int $timestamp ): string {

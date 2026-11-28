@@ -984,6 +984,41 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'provider_unavailable' ), \RAN\Admin\DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unavailable' ) );
 	}
 
+	public function test_blueprint_export_counts_show_in_the_details_even_when_zero_and_only_inside_their_bounds(): void {
+		self::assertSame( 'Blueprint exported.', \RAN\Admin\DeploymentOutcomeMessage::for_activity( 'succeeded', 'blueprint.exported' ) );
+		self::assertSame(
+			array(
+				'Plugins'     => '2',
+				'Themes'      => '0',
+				'Credentials' => '999999',
+			),
+			\RAN\Admin\DeploymentOutcomeMessage::activity_facts( '{"credential_count":999999,"plugin_count":2,"theme_count":0}' )
+		);
+		self::assertSame( array(), \RAN\Admin\DeploymentOutcomeMessage::activity_facts( '{"credential_count":-1,"plugin_count":1000000,"theme_count":"2"}' ) );
+		self::assertSame(
+			array(
+				'Plugins'     => '3 (Alpha, Beta, and Gamma)',
+				'Themes'      => '4 (Delta and 3 more)',
+				'Credentials' => '1 (Work)',
+			),
+			\RAN\Admin\DeploymentOutcomeMessage::activity_facts( '{"credential_count":1,"exported_credentials":"Work\\u001fExtra","exported_plugins":"Alpha\\u001fBeta\\u001fGamma","exported_themes":"Delta","plugin_count":3,"theme_count":4}' )
+		);
+		self::assertSame(
+			array(
+				'Plugins'     => '1 (%l)',
+				'Themes'      => '2 (%l and 0)',
+				'Credentials' => '1 (0)',
+			),
+			\RAN\Admin\DeploymentOutcomeMessage::activity_facts( '{"credential_count":1,"exported_credentials":"0","exported_plugins":"%l","exported_themes":"%l\\u001f0","plugin_count":1,"theme_count":2}' )
+		);
+		$GLOBALS['ran_booster_list_item_separator'] = '、';
+		try {
+			self::assertSame( array( 'Plugins' => '3 (Alpha、Beta and 1 more)' ), array_slice( \RAN\Admin\DeploymentOutcomeMessage::activity_facts( '{"exported_plugins":"Alpha\\u001fBeta","plugin_count":3}' ), 0, 1 ) );
+		} finally {
+			unset( $GLOBALS['ran_booster_list_item_separator'] );
+		}
+	}
+
 	public function test_activity_outcomes_separate_status_from_wrapping_message(): void {
 		foreach ( array(
 			array( 'queued', 'Queued', 'pending', 'informational', 'activity' ),
@@ -1698,6 +1733,42 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Support reference', $html );
 		self::assertStringContainsString( 'page=ran-booster-plugins&amp;package=plugin%2Fexample.php', $html );
 		self::assertStringContainsString( 'Open plugin settings', $html );
+	}
+
+	public function test_a_blueprint_export_site_row_names_this_site_booster_and_its_counts(): void {
+		$deployment_activity  = array(
+			'items' => array(
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '8',
+					'state'              => 'succeeded',
+					'provider_label'     => '',
+					'package_type'       => 'site',
+					'subject_identity'   => 'site',
+					'provenance'         => 'core',
+					'operation'          => 'blueprint.export',
+					'reason'             => 'blueprint.exported',
+					'facts'              => '{"credential_count":0,"plugin_count":2,"theme_count":1}',
+				),
+			),
+		);
+		$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( '<td data-label="Activity">Blueprint export</td>', $html );
+		self::assertMatchesRegularExpression( '#<td class="ran-booster-attempt-row__package" data-label="Subject">\s*This site</td>#', $html );
+		self::assertStringContainsString( '<td class="ran-booster-attempt-row__source" data-label="Source">Booster</td>', $html );
+		self::assertStringContainsString( 'Blueprint exported.', $html );
+		foreach ( array(
+			'Plugins'     => '2',
+			'Themes'      => '1',
+			'Credentials' => '0',
+		) as $label => $count ) {
+			self::assertMatchesRegularExpression( '#<dt>' . $label . '</dt>\s*<dd>' . $count . '</dd>#', $html );
+		}
 	}
 
 	/**

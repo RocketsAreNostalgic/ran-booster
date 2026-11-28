@@ -13,38 +13,44 @@ final class BoosterLogger {
 
 	private const PREFIX = '[ran-booster]';
 
+	/** Vendor credential token prefixes (a regex alternation), shared by STORED_ID and the Activity name screen. */
+	public const TOKEN_PREFIXES = 'gh[pousr][_-]|github_pat_|gl(?:pat|dt|rt|cbt|ptt|soat)-|xox[abprs]-|xapp-|npm_|(?:sk|pk|rk)_(?:live|test)_|sk-|shp(?:at|ca|pa|ss)_|dop_v1_|ya29\.';
+
 	/**
 	 * The shape Core stores package slugs and notice codes in (DeploymentAttempt::identifier, Dashboard diagnostic ids),
 	 * without the vendor token prefixes, digest words and 32 consecutive hex digits (separators ignored) that FailureText would also drop.
 	 * It is deliberately looser than identifier(): leading digits, long words and short hex-like slugs are real slugs.
 	 */
-	private const STORED_ID = '/\A(?!.*(?<![a-z0-9])(?:gh[pousr][_-]|github_pat_|gl(?:pat|dt|rt|cbt|ptt|soat)-|xox[abprs]-|xapp-|npm_|(?:sk|pk|rk)_(?:live|test)_|sk-|shp(?:at|ca|pa|ss)_|dop_v1_|ya29\.|wordpress_(?:logged_in|sec|test_cookie)|wp-settings-|private[ _.-]?key|sha[ _-]?[0-9]|md5|blake2))(?!(?:[0-9a-f][._-]*){32})[a-z0-9][a-z0-9._-]{0,190}\z/';
+	private const STORED_ID = '/\A(?!.*(?<![a-z0-9])(?:' . self::TOKEN_PREFIXES . '|wordpress_(?:logged_in|sec|test_cookie)|wp-settings-|private[ _.-]?key|sha[ _-]?[0-9]|md5|blake2))(?!(?:[0-9a-f][._-]*){32})[a-z0-9][a-z0-9._-]{0,190}\z/';
 
 	private static ?TemporaryDebugCapture $capture = null;
 
 	/** @var array<string, true> */
 	private const SAFE_CONTEXT_KEYS = array(
-		'attempt_id'      => true,
-		'branch_refusal'  => true,
-		'correlation_id'  => true,
-		'diagnostic_id'   => true,
-		'event'           => true,
-		'exception_class' => true,
-		'exception_code'  => true,
-		'http_status'     => true,
-		'operation'       => true,
-		'outcome_code'    => true,
-		'package_slug'    => true,
-		'provider'        => true,
-		'reason'          => true,
-		'resolved_by'     => true,
-		'resolved_ref'    => true,
-		'retry_after'     => true,
-		'source'          => true,
-		'source_code'     => true,
-		'state'           => true,
-		'step'            => true,
-		'transition'      => true,
+		'attempt_id'       => true,
+		'branch_refusal'   => true,
+		'correlation_id'   => true,
+		'credential_count' => true,
+		'diagnostic_id'    => true,
+		'event'            => true,
+		'exception_class'  => true,
+		'exception_code'   => true,
+		'http_status'      => true,
+		'operation'        => true,
+		'outcome_code'     => true,
+		'package_slug'     => true,
+		'plugin_count'     => true,
+		'provider'         => true,
+		'reason'           => true,
+		'resolved_by'      => true,
+		'resolved_ref'     => true,
+		'retry_after'      => true,
+		'source'           => true,
+		'source_code'      => true,
+		'state'            => true,
+		'step'             => true,
+		'theme_count'      => true,
+		'transition'       => true,
 	);
 
 	/** @param array<array-key, mixed> $context Untrusted context filtered to safe keys and scalar values. */
@@ -211,7 +217,7 @@ final class BoosterLogger {
 			'resolved_ref' => FailureText::commit_id( $line ) ?? FailureText::identifier( $line ),
 			'exception_class' => self::exact( '/\A(?!.*(?:gh[pousr]_|github_pat_|glpat-))(?!.*[A-Za-z0-9]{41})[A-Za-z_][A-Za-z0-9_]*(?:\\\\[A-Za-z_][A-Za-z0-9_]*)*\z/i', $line ),
 			'exception_code' => self::exact( '/\A-?[0-9]{1,10}\z/', $line ),
-			'http_status', 'retry_after' => self::exact( '/\A[0-9]{1,6}\z/', $line ),
+			'credential_count', 'http_status', 'plugin_count', 'retry_after', 'theme_count' => self::exact( '/\A[0-9]{1,6}\z/', $line ),
 			'reason' => in_array( $line, ProviderFailure::REASONS, true ) ? $line : null,
 			'transition' => self::transition( $line ),
 			'diagnostic_id', 'package_slug' => self::exact( self::STORED_ID, $line ),

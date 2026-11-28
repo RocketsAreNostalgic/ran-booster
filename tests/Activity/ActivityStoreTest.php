@@ -574,6 +574,10 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 						'provider'        => 'gh',
 						'has_non_package' => false,
 					),
+					array(
+						'provider'        => '',
+						'has_non_package' => true,
+					),
 				),
 				'packages'  => array(
 					array(

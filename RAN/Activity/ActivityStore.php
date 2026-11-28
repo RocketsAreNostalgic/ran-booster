@@ -22,7 +22,11 @@ final class ActivityStore {
 	public const TABLE_SUFFIX   = 'ran_booster_activity';
 	/** Seconds before a repeated background skip of the same kind is recorded again. */
 	public const SKIPPED_HEARTBEAT = 86400;
-	private const PURPOSES         = array( 'branch.check', 'release.check', 'workflow.assessment' );
+	/** Credentials embedded in a URL, or a credential word followed by a value: refused in any stored text fact. */
+	public const SECRET_SHAPE = '/(?:https?:\/\/|[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s]*@|\b(?:authorization|bearer|token|secret|password|signature)\b\s*[:=]/i';
+	/** A vendor token prefix, a Bitbucket token prefix or a run of 32 or more hex digits: refused in each stored name. */
+	public const TOKEN_SHAPE = '/(?<![a-z0-9])(?:' . BoosterLogger::TOKEN_PREFIXES . ')|AT(?:BB|CTT3|ATT3)|[0-9A-Fa-f]{32,}/';
+	private const PURPOSES   = array( 'branch.check', 'release.check', 'workflow.assessment' );
 	/** Failed deployment reasons that neither show nor clear a failed update. */
 	private const UPDATE_REFUSALS = array( 'lock_unavailable', 'policy_blocked', 'provider_rate_limited', 'provider_selection_changed', 'source_paused', 'stale_event' );
 	private const STATE           = "JSON_UNQUOTE(JSON_EXTRACT(facts, '$.deployment_state'))";
@@ -178,7 +182,12 @@ final class ActivityStore {
 		}
 		$coupled = null !== $correlation;
 		try {
-			ProviderCode::parse( $provider );
+			// Only a site row, Booster's own event, names no provider; it may never name one.
+			if ( 'site' !== $capture['subject_type'] ) {
+				ProviderCode::parse( $provider );
+			} elseif ( '' !== $provider ) {
+				return 'refused';
+			}
 			$this->validate_capture( $capture );
 			$correlation ??= bin2hex( random_bytes( 16 ) );
 			if ( 1 !== preg_match( '/\A[a-f0-9]{32}\z/', $correlation ) ) {
@@ -456,7 +465,8 @@ final class ActivityStore {
 		}
 		$provider_choices = array();
 		foreach ( $providers as $provider ) {
-			if ( is_string( $provider['provider'] ?? null ) && '' !== $provider['provider'] ) {
+			// Site rows group under provider '' and keep "Non-package events" offered; the presenter lists no provider for them.
+			if ( is_string( $provider['provider'] ?? null ) ) {
 				$provider_choices[] = array(
 					'provider'        => $provider['provider'],
 					'has_non_package' => 1 === (int) ( $provider['has_non_package'] ?? 0 ),
@@ -716,7 +726,7 @@ final class ActivityStore {
 
 	/** @param Capture $capture */
 	private function validate_capture( array $capture ): void {
-		if ( ! in_array( $capture['subject_type'], array( 'plugin', 'theme', 'repository', 'provider' ), true )
+		if ( ! in_array( $capture['subject_type'], array( 'plugin', 'theme', 'repository', 'provider', 'site' ), true )
 			|| '' === $capture['subject_identity'] || strlen( $capture['subject_identity'] ) > 255
 			|| preg_match( '/[\x00-\x1F\x7F]/', $capture['subject_identity'] )
 			|| strlen( $capture['context'] ) > 2048
@@ -756,13 +766,15 @@ final class ActivityStore {
 				'webhook_delivery' => in_array( $value, array( 'configured_pending_delivery', 'verified', 'unverified', 'unknown', 'absent' ), true ),
 				'webhook_persistence' => in_array( $value, array( 'partial', 'unconfirmed', 'confirmed', 'not_confirmed' ), true ),
 				'diagnostic_passed', 'diagnostic_warning', 'diagnostic_failed', 'diagnostic_not_configured' => is_int( $value ) && $value >= 0 && $value <= 8,
+				'plugin_count', 'theme_count', 'credential_count' => is_int( $value ) && $value >= 0 && $value <= 999999,
+				'exported_plugins', 'exported_themes', 'exported_credentials' => is_string( $value ) && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1E\x7F]/', $value ) && ! in_array( '', explode( "\x1F", $value ), true ) && strlen( (string) wp_json_encode( $value ) ) <= 1300 && array() === preg_grep( self::SECRET_SHAPE, explode( "\x1F", $value ) ) && array() === preg_grep( self::TOKEN_SHAPE, explode( "\x1F", $value ) ),
 				'partial_reason' => in_array( $value, array( null, 'local_incomplete', 'deadline_exhausted', 'remote_calls_exhausted', 'provider_unavailable', 'provider_results_invalid', 'result_limit_exhausted' ), true ),
 				'deployment_attempt_id' => is_int( $value ) && $value > 0,
 				'deployment_source' => in_array( $value, array( 'manual', 'webhook' ), true ),
 				'deployment_package_slug' => is_string( $value ) && '' !== $value && strlen( $value ) <= 191 && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1F\x7F]/', $value ),
 				'deployment_state' => in_array( $value, array( 'queued', 'running', 'succeeded', 'failed', 'needs_attention' ), true ),
-				'deployment_requested_ref' => null === $value || ( is_string( $value ) && strlen( $value ) <= 255 && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1F\x7F]/', $value ) && ! preg_match( '/(?:https?:\/\/|[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s]*@|\b(?:authorization|bearer|token|secret|password|signature)\b\s*[:=]/i', $value ) ),
-				'deployment_resolved_ref' => null === $value || ( is_string( $value ) && strlen( $value ) <= 191 && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1F\x7F]/', $value ) && ! preg_match( '/(?:https?:\/\/|[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s]*@|\b(?:authorization|bearer|token|secret|password|signature)\b\s*[:=]/i', $value ) ),
+				'deployment_requested_ref' => null === $value || ( is_string( $value ) && strlen( $value ) <= 255 && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1F\x7F]/', $value ) && ! preg_match( self::SECRET_SHAPE, $value ) ),
+				'deployment_resolved_ref' => null === $value || ( is_string( $value ) && strlen( $value ) <= 191 && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1F\x7F]/', $value ) && ! preg_match( self::SECRET_SHAPE, $value ) ),
 				'deployment_mutation_started_at', 'deployment_finished_at' => null === $value || ( is_string( $value ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $value ) ),
 				'deployment_resolved_at' => null === $value || ( is_string( $value ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $value ) ),
 				'deployment_resolved_by' => null === $value || ( is_int( $value ) && $value > 0 ),

@@ -83,6 +83,10 @@
 	background: var(--ran-booster-surface-subtle);
 }
 
+.ran-booster-admin .ran-booster-repository-webhook-section {
+	overflow-anchor: none;
+}
+
 /*
  * Steps reflow by the Card body's own width: one column when narrow, then the
  * whole process in as few rows as it divides into evenly, so a laptop-width

@@ -8,6 +8,7 @@ use RAN\Admin\CredentialAuthority;
 use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Admin\Interaction\AdminInteractionOutcome;
 use RAN\Admin\Interaction\AdminInteractionRequest;
+use RAN\Admin\Interaction\SignedAdminInteractionFlow;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
 use RAN\Admin\WebhookManagement\Operation\WebhookOperationCoordinator;
@@ -36,6 +37,12 @@ final class WebhookManagementController {
 	/** @var \Closure(string): string */
 	private \Closure $create_nonce;
 
+	/** @var \Closure(string, string): void */
+	private \Closure $hold_remediation;
+
+	/** @var \Closure(string): ?string */
+	private \Closure $claim_remediation;
+
 	private ?AdminInteractionFacade $admin_interaction = null;
 
 	public function __construct(
@@ -45,18 +52,28 @@ final class WebhookManagementController {
 		private readonly ManagedPackageWebhookAuthorityResolver $package_authorities,
 		?callable $can_manage = null,
 		?callable $verify_nonce = null,
-		?callable $create_nonce = null
+		?callable $create_nonce = null,
+		?callable $hold_remediation = null,
+		?callable $claim_remediation = null
 	) {
 		// Webhook operations read signing secrets and authenticate with saved credentials.
-		$this->can_manage   = null === $can_manage
+		$this->can_manage        = null === $can_manage
 			? static fn (): bool => CredentialAuthority::held()
 			: \Closure::fromCallable( $can_manage );
-		$this->verify_nonce = null === $verify_nonce
+		$this->verify_nonce      = null === $verify_nonce
 			? static fn ( string $nonce, string $action ): bool => 1 === wp_verify_nonce( $nonce, $action )
 			: \Closure::fromCallable( $verify_nonce );
-		$this->create_nonce = null === $create_nonce
+		$this->create_nonce      = null === $create_nonce
 			? static fn ( string $action ): string => wp_create_nonce( $action )
 			: \Closure::fromCallable( $create_nonce );
+		$this->hold_remediation  = null === $hold_remediation
+			? static function ( string $action, string $message ): void {
+				SignedAdminInteractionFlow::hold_message( $action, $message );
+			}
+			: \Closure::fromCallable( $hold_remediation );
+		$this->claim_remediation = null === $claim_remediation
+			? static fn ( string $action ): ?string => SignedAdminInteractionFlow::claim_message( $action )
+			: \Closure::fromCallable( $claim_remediation );
 	}
 
 	public function use_admin_interaction_facade( AdminInteractionFacade $admin_interaction ): void {
@@ -129,22 +146,20 @@ final class WebhookManagementController {
 		if ( null !== $this->admin_interaction
 			&& null !== $interaction_request
 			&& $metadata instanceof ProviderMetadata
-			&& true === $result['inline_safe'] ) {
-			$notice  = 'validate' === $result_op && null !== $ping
-				? $this->display->validation_notice( $result_code, $ping, $metadata->label, $result['remediation'], $result_state, $ping_state, $result['ping_remediation'] )
-				: $this->display->notice( $result_code, $metadata->label, $result['remediation'], $result_op, $result_state );
+			&& true === $result['inline_safe']
+			&& ! ( 'validate' === $result_op && null !== $ping ) ) {
+			$notice  = $this->display->notice( $result_code, $metadata->label, $result['remediation'], $result_op, $result_state );
 			$outcome = true === $result['successful']
 				? AdminInteractionOutcome::success( $interaction_request, $notice )
 				: AdminInteractionOutcome::validation_failure( $interaction_request, $notice );
 			$this->admin_interaction->respond( $outcome );
 		}
 
-		// Carry screened provider guidance on redirects that did not succeed cleanly (including a failed post-upsert ping).
-		$raw_remediation = true !== $result['successful']
-			? $result['remediation']
-			: ( null !== $ping && 'ping_requested' !== $ping ? $result['ping_remediation'] : null );
-		$remediation     = false === $result['inline_safe'] ? $this->safe_remediation( $raw_remediation ) : null;
-		$args            = array(
+		// Carry screened provider guidance off the URL (R16) via the per-user one-shot outcome row, bound to a fresh signed marker.
+		$remediation      = true !== $result['successful'] ? $this->safe_remediation( $result['remediation'] ) : null;
+		$ping_remediation = null !== $ping && 'ping_requested' !== $ping ? $this->safe_remediation( $result['ping_remediation'] ) : null;
+		$marker           = null !== $remediation || null !== $ping_remediation ? bin2hex( random_bytes( 16 ) ) : null;
+		$args             = array(
 			'webhook_management_result'    => $result_code,
 			'webhook_management_operation' => $result_op,
 			'webhook_management_state'     => $result_state,
@@ -158,14 +173,19 @@ final class WebhookManagementController {
 		if ( null !== $listen_since ) {
 			$args['webhook_management_since'] = $listen_since;
 		}
-		if ( null !== $remediation ) {
-			$args['webhook_management_remediation'] = $remediation;
+		if ( null !== $marker ) {
+			$args['webhook_management_marker'] = $marker;
 		}
-		$args['webhook_management_provider']       = $provider_code;
-		$args['webhook_management_repository']     = $safe_repository_id;
-		$args['_ran_booster_webhook_result_nonce'] = ( $this->create_nonce )(
-			self::result_nonce_action( $provider_code, $safe_repository_id, $result_code, $result_op, $result_state, $ping, $ping_state, $listen_since, $remediation )
-		);
+		$args['webhook_management_provider']   = $provider_code;
+		$args['webhook_management_repository'] = $safe_repository_id;
+		$nonce_action                          = self::result_nonce_action( $provider_code, $safe_repository_id, $result_code, $result_op, $result_state, $ping, $ping_state, $listen_since, $marker );
+		if ( null !== $marker ) {
+			$encoded = wp_json_encode( array( $remediation, $ping_remediation ) );
+			if ( is_string( $encoded ) ) {
+				( $this->hold_remediation )( $nonce_action, $encoded );
+			}
+		}
+		$args['_ran_booster_webhook_result_nonce'] = ( $this->create_nonce )( $nonce_action );
 
 		return add_query_arg( array_map( 'rawurlencode', $args ), $return_url );
 	}
@@ -211,17 +231,21 @@ final class WebhookManagementController {
 		return $this->capable_provider_metadata( $provider_code );
 	}
 
-	/** @return array{result:?string,operation:?string,state:string,ping:?string,ping_state:?string,since:?string,remediation:?string} */
+	/** @return array{result:?string,operation:?string,state:string,ping:?string,ping_state:?string,since:?string,remediation:?string,ping_remediation:?string} */
 	public function panel_context( ?string $expected_provider_code = null, ?string $expected_repository_id = null ): array {
 		$empty = array(
-			'result'      => null,
-			'operation'   => null,
-			'state'       => 'failed',
-			'ping'        => null,
-			'ping_state'  => null,
-			'since'       => null,
-			'remediation' => null,
+			'result'           => null,
+			'operation'        => null,
+			'state'            => 'failed',
+			'ping'             => null,
+			'ping_state'       => null,
+			'since'            => null,
+			'remediation'      => null,
+			'ping_remediation' => null,
 		);
+		if ( ! ( $this->can_manage )() ) {
+			return $empty;
+		}
 		$get   = $GLOBALS['_GET'] ?? null;
 		$query = is_array( $get ) ? wp_unslash( $get ) : array(); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified immediately below with _ran_booster_webhook_result_nonce.
 		$code  = $this->string_value( $query, 'webhook_management_result' );
@@ -250,9 +274,9 @@ final class WebhookManagementController {
 			return $empty;
 		}
 
-		$raw_remediation = $query['webhook_management_remediation'] ?? null;
-		$remediation     = null === $raw_remediation ? null : $this->safe_remediation( $raw_remediation );
-		if ( null !== $raw_remediation && null === $remediation ) {
+		$marker        = $this->string_value( $query, 'webhook_management_marker' );
+		$signed_marker = '' === $marker ? null : $marker;
+		if ( null !== $signed_marker && 1 !== preg_match( '/\A[a-f0-9]{32}\z/D', $signed_marker ) ) {
 			return $empty;
 		}
 
@@ -269,23 +293,32 @@ final class WebhookManagementController {
 			return $empty;
 		}
 
+		$nonce_action = self::result_nonce_action( $provider_code, $repository_id, $code, $operation, $state, $signed_ping, $signed_ping_st, $signed_since, $signed_marker );
 		$result_nonce = $this->string_value( $query, '_ran_booster_webhook_result_nonce' );
-		if ( '' === $result_nonce
-			|| ! ( $this->verify_nonce )(
-				$result_nonce,
-				self::result_nonce_action( $provider_code, $repository_id, $code, $operation, $state, $signed_ping, $signed_ping_st, $signed_since, $remediation )
-			) ) {
+		if ( '' === $result_nonce || ! ( $this->verify_nonce )( $result_nonce, $nonce_action ) ) {
 			return $empty;
 		}
 
+		$remediation      = null;
+		$ping_remediation = null;
+		if ( null !== $signed_marker ) {
+			$held    = ( $this->claim_remediation )( $nonce_action );
+			$decoded = is_string( $held ) ? json_decode( $held, true ) : null;
+			if ( is_array( $decoded ) && array_key_exists( 0, $decoded ) && array_key_exists( 1, $decoded ) ) {
+				$remediation      = $this->safe_remediation( $decoded[0] );
+				$ping_remediation = $this->safe_remediation( $decoded[1] );
+			}
+		}
+
 		return array(
-			'result'      => $this->safe_code( $code, 'request_completed' ),
-			'operation'   => $operation,
-			'state'       => $state,
-			'ping'        => null === $signed_ping ? null : $this->safe_code( $signed_ping, 'operation_failed' ),
-			'ping_state'  => $signed_ping_st,
-			'since'       => $signed_since,
-			'remediation' => $remediation,
+			'result'           => $this->safe_code( $code, 'request_completed' ),
+			'operation'        => $operation,
+			'state'            => $state,
+			'ping'             => null === $signed_ping ? null : $this->safe_code( $signed_ping, 'operation_failed' ),
+			'ping_state'       => $signed_ping_st,
+			'since'            => $signed_since,
+			'remediation'      => $remediation,
+			'ping_remediation' => $ping_remediation,
 		);
 	}
 
@@ -298,7 +331,7 @@ final class WebhookManagementController {
 		?string $ping = null,
 		?string $ping_state = null,
 		?string $since = null,
-		?string $remediation = null
+		?string $marker = null
 	): string {
 		$fields = array(
 			$provider_code,
@@ -309,7 +342,7 @@ final class WebhookManagementController {
 			null === $ping ? '' : $ping,
 			null === $ping_state ? '' : $ping_state,
 			null === $since ? '' : $since,
-			null === $remediation ? '' : $remediation,
+			null === $marker ? '' : $marker,
 		);
 
 		return 'ran_booster_repository_webhook_result_' . hash( 'sha256', implode( "\0", $fields ) );

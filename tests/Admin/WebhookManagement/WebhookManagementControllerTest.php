@@ -383,6 +383,103 @@ final class WebhookManagementControllerTest extends TestCase {
 		self::assertSame( array(), $provider->calls );
 	}
 
+	public function test_remediation_never_enters_redirect_url_and_is_claimed_once_behind_signed_marker_and_capability(): void {
+		$provider   = new ControllerTestLifecycleProvider(
+			upsert_result: self::op_result( 'ambiguous', 'custom_provider_code', 'unknown', 'unknown', null, 'Check webhook delivery logs on GitHub.' )
+		);
+		$can_manage = true;
+		$harness    = $this->harness(
+			$provider,
+			can_manage: static function () use ( &$can_manage ): bool {
+				return $can_manage;
+			}
+		);
+
+		$redirect = $harness['controller']->handle_admin_post(
+			$this->post_request( 'upsert', 'cred_1', self::SECRET_ID ),
+			$this->nonce( 'upsert' )
+		);
+		$query    = $this->query_of( $redirect );
+
+		self::assertArrayNotHasKey( 'webhook_management_remediation', $query );
+		self::assertStringNotContainsString( 'Check', $redirect );
+		self::assertMatchesRegularExpression( '/\A[a-f0-9]{32}\z/', $query['webhook_management_marker'] ?? '' );
+
+		// Spoofed URL remediation is ignored and missing capability cannot claim the held row.
+		$_GET       = array_merge( $query, array( 'webhook_management_remediation' => 'Spoofed text.' ) );
+		$can_manage = false;
+		$refused    = $harness['controller']->panel_context( 'gh', '101' );
+		self::assertNull( $refused['result'] );
+		self::assertNull( $refused['remediation'] );
+
+		// Authorized read claims the held remediation once and deletes it on read.
+		$can_manage = true;
+		$first      = $harness['controller']->panel_context( 'gh', '101' );
+		self::assertSame( 'custom_provider_code', $first['result'] );
+		self::assertSame( 'Check webhook delivery logs on GitHub.', $first['remediation'] );
+
+		$second = $harness['controller']->panel_context( 'gh', '101' );
+		self::assertSame( 'custom_provider_code', $second['result'] );
+		self::assertNull( $second['remediation'] );
+	}
+
+	public function test_validate_failures_bypass_single_paragraph_interaction_responder_while_upsert_failures_stay_inline(): void {
+		$responses = array();
+		$facade    = new class( $responses ) implements \RAN\Admin\Interaction\AdminInteractionFacade {
+			/** @param list<\RAN\Admin\Interaction\AdminInteractionOutcome> $responses */
+			public function __construct( public array &$responses ) {
+			}
+
+			public function render_form_attributes( \RAN\Admin\Interaction\AdminInteractionRequest $request ): void {
+				unset( $request );
+			}
+
+			public function is_enhanced_request( \RAN\Admin\Interaction\AdminInteractionRequest $request ): bool {
+				unset( $request );
+
+				return true;
+			}
+
+			public function respond( \RAN\Admin\Interaction\AdminInteractionOutcome $outcome ): never {
+				$this->responses[] = $outcome;
+				throw new \RuntimeException( 'responded' );
+			}
+		};
+
+		// Failed Validate check redirects so panel.php renders Settings and Ping as two labelled lines.
+		$validate_provider = new ControllerTestLifecycleProvider(
+			check_result: self::op_result( 'failed', 'permission_denied', 'unknown', 'unknown', null )
+		);
+		$validate_harness  = $this->harness( $validate_provider );
+		$validate_harness['controller']->use_admin_interaction_facade( $facade );
+		$redirect = $validate_harness['controller']->handle_admin_post(
+			$this->post_request( 'validate', 'cred_1', '' ),
+			$this->nonce( 'validate' )
+		);
+		$query    = $this->query_of( $redirect );
+		self::assertSame( array(), $responses );
+		self::assertSame( 'validate', $query['webhook_management_operation'] ?? null );
+		self::assertSame( 'permission_denied', $query['webhook_management_result'] ?? null );
+		self::assertSame( 'skipped', $query['webhook_management_ping'] ?? null );
+
+		// Failed inline-safe Upsert still uses the AdminInteractionFacade responder.
+		$upsert_provider = new ControllerTestLifecycleProvider(
+			upsert_result: self::op_result( 'failed', 'classic_scope_insufficient', 'unknown', 'unknown', null )
+		);
+		$upsert_harness  = $this->harness( $upsert_provider );
+		$upsert_harness['controller']->use_admin_interaction_facade( $facade );
+		try {
+			$upsert_harness['controller']->handle_admin_post(
+				$this->post_request( 'upsert', 'cred_1', self::SECRET_ID ),
+				$this->nonce( 'upsert' )
+			);
+			self::fail( 'Expected inline-safe upsert failure to respond via AdminInteractionFacade.' );
+		} catch ( \RuntimeException $responded ) {
+			self::assertSame( 'responded', $responded->getMessage() );
+		}
+		self::assertCount( 1, $responses );
+	}
+
 	public static function op_result(
 		string $state,
 		string $code,
@@ -410,6 +507,7 @@ final class WebhookManagementControllerTest extends TestCase {
 	/**
 	 * @param array<string, array<string, mixed>> $state_rows
 	 * @param (callable(): string)|null           $clock
+	 * @param (callable(): bool)|null             $can_manage
 	 * @return array{
 	 *   controller: WebhookManagementController,
 	 *   display: WebhookDisplayModel,
@@ -417,7 +515,7 @@ final class WebhookManagementControllerTest extends TestCase {
 	 *   secrets: ControllerTestSecretsFile
 	 * }
 	 */
-	private function harness( ControllerTestLifecycleProvider $provider, array $state_rows = array(), ?callable $clock = null ): array {
+	private function harness( ControllerTestLifecycleProvider $provider, array $state_rows = array(), ?callable $clock = null, ?callable $can_manage = null ): array {
 		$package = $this->createMock( Package::class );
 		$package->method( 'get_identifier' )->willReturn( 'owner/one.php' );
 		$package->method( 'get_provider_code' )->willReturn( 'gh' );
@@ -471,14 +569,28 @@ final class WebhookManagementControllerTest extends TestCase {
 			static fn (): bool => true,
 			$clock
 		);
-		$controller  = new WebhookManagementController(
+		/** @var array<string, string> $held_remediation */
+		$held_remediation = array();
+		$controller       = new WebhookManagementController(
 			$coordinator,
 			$display,
 			$registry,
 			new ManagedPackageWebhookAuthorityResolver( $plugin_repo, $theme_repo ),
-			static fn (): bool => true,
+			$can_manage ?? static fn (): bool => true,
 			static fn ( string $nonce, string $action ): bool => hash_equals( 'nonce:' . $action, $nonce ),
-			static fn ( string $action ): string => 'nonce:' . $action
+			static fn ( string $action ): string => 'nonce:' . $action,
+			static function ( string $action, string $payload ) use ( &$held_remediation ): void {
+				$held_remediation = array( $action => $payload );
+			},
+			static function ( string $action ) use ( &$held_remediation ): ?string {
+				if ( ! array_key_exists( $action, $held_remediation ) ) {
+					return null;
+				}
+				$value = $held_remediation[ $action ];
+				unset( $held_remediation[ $action ] );
+
+				return $value;
+			}
 		);
 
 		return array(

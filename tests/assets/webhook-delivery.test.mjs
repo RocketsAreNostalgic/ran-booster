@@ -28,26 +28,50 @@ const DELIVERED = {
 };
 
 // A notice node: its attributes, its listening text and its place in the page.
-function element(document, values, text) {
+function element(document, values, text, paragraphs = null) {
 	const target = { textContent: text };
+	const contentParagraphs = paragraphs
+		? paragraphs.map((line) => ({ textContent: line }))
+		: [target];
 	const node = {
 		isConnected: false,
 		target,
 		ownerDocument: document,
 		getAttribute: (name) => values.get(name) ?? null,
 		hasAttribute: (name) => values.has(name),
+		setAttribute: (name, value) => values.set(name, String(value)),
 		removeAttribute: (name) => values.delete(name),
 		matches: () => false,
+		closest: () => null,
+		focus(options) {
+			node.ownerDocument.focusedNodes.push({
+				node,
+				preventScroll: options?.preventScroll === true,
+			});
+			node.ownerDocument.activeElement = node;
+		},
 		querySelector(selector) {
 			if (selector === '[data-ran-booster-webhook-listen-text]') {
 				return target;
 			}
 			return selector === '[data-ran-booster-ui-notice-content]'
-				? { textContent: ` ${target.textContent} ` }
+				? {
+						textContent: ` ${contentParagraphs.map((p) => p.textContent).join(' ')} `,
+						querySelector: (child) =>
+							child === 'p' ? contentParagraphs[0] : null,
+						querySelectorAll: (child) =>
+							child === 'p' ? contentParagraphs : [],
+					}
 				: null;
 		},
 		contains: (other) => other === node,
-		cloneNode: () => element(document, new Map(values), target.textContent),
+		cloneNode: () =>
+			element(
+				document,
+				new Map(values),
+				target.textContent,
+				paragraphs ? [...paragraphs] : null
+			),
 		replaceWith(other) {
 			node.isConnected = false;
 			other.isConnected = true;
@@ -61,6 +85,8 @@ function install({
 	readyState = 'complete',
 	feedbackShows = true,
 	history = true,
+	confirmAlreadyTaken = false,
+	emitSwapEvents = false,
 } = {}) {
 	let clock = 0;
 	let timerId = 0;
@@ -72,9 +98,13 @@ function install({
 	const swaps = [];
 	const intents = [];
 	const spoken = [];
+	const spokenHosts = [];
 	const pointers = [];
 	const notices = [];
+	const settledNotices = [];
 	const focused = [];
+	const cleanedUrls = [];
+	const busyStatus = { textContent: 'Stale Set up busy message.' };
 	const missing = new Set();
 	const parts = new Map(
 		PARTS.filter((part) => history || part !== HISTORY).map((part) => [
@@ -82,10 +112,13 @@ function install({
 			{ part, contains: (node) => node?.inPart === part },
 		])
 	);
+	const body = { tagName: 'BODY' };
 	const document = {
 		readyState,
+		body,
 		activeElement: null,
 		replaced: [],
+		focusedNodes: [],
 		addEventListener: (name, callback) => {
 			(listeners[name] ||= []).push(callback);
 		},
@@ -93,14 +126,26 @@ function install({
 			if (selector === RESULT + ' [data-ran-booster-ui-notice]') {
 				return parts.get(RESULT).notice ?? null;
 			}
+			if (selector === '[data-ran-booster-submit-busy-status]') {
+				return busyStatus;
+			}
 			return parts.get(selector) ?? null;
 		},
-		querySelectorAll: (selector) =>
-			selector === '[' + LISTEN + ']'
-				? notices.filter(
-						(node) => node.isConnected && node.hasAttribute(LISTEN)
-					)
-				: [],
+		querySelectorAll: (selector) => {
+			if (selector === '[' + LISTEN + ']') {
+				return notices.filter(
+					(node) => node.isConnected && node.hasAttribute(LISTEN)
+				);
+			}
+			if (selector === '[data-ran-booster-webhook-result]') {
+				return settledNotices.filter(
+					(node) =>
+						node.isConnected &&
+						node.hasAttribute('data-ran-booster-webhook-result')
+				);
+			}
+			return [];
+		},
 	};
 	const window = {
 		setTimeout(callback, delay) {
@@ -146,25 +191,95 @@ function install({
 			swap(current, html, spec) {
 				swaps.push({ part: current.part, html, spec });
 				if (current.part === RESULT) {
-					parts.get(RESULT).notice = {
-						querySelector: () => ({
-							textContent: '  Signed delivery received ',
-						}),
-						setAttribute: (name, value) =>
-							focused.push(['attribute', name, value]),
-						focus: () => focused.push(['focus']),
+					const attrs = new Map([
+						['data-ran-booster-ui-notice-intent', 'success'],
+						[
+							'data-feedback-key',
+							'webhook_management_configured_pending_delivery',
+						],
+					]);
+					if (confirmAlreadyTaken) {
+						attrs.set('data-ran-booster-feedback-taken', '');
+					}
+					if (emitSwapEvents) {
+						attrs.set('data-ran-booster-webhook-result', 'upsert');
+					}
+					const swappedNotice = {
+						ownerDocument: document,
+						getAttribute: (name) => attrs.get(name) ?? null,
+						hasAttribute: (name) => attrs.has(name),
+						removeAttribute: (name) => attrs.delete(name),
+						closest: () => null,
+						querySelector: (selector) =>
+							selector === '[data-ran-booster-ui-notice-content]'
+								? {
+										textContent:
+											'  Signed delivery received ',
+										querySelector: () => ({
+											textContent:
+												'  Signed delivery received ',
+										}),
+										querySelectorAll: () => [
+											{
+												textContent:
+													'  Signed delivery received ',
+											},
+										],
+									}
+								: null,
+						setAttribute: (name, value) => {
+							attrs.set(name, String(value));
+							if (name === 'tabindex') {
+								focused.push(['attribute', name, value]);
+							}
+						},
+						focus: (options) =>
+							focused.push([
+								'focus',
+								options ? { ...options } : options,
+							]),
 					};
+					parts.get(RESULT).notice = swappedNotice;
+					if (emitSwapEvents) {
+						settledNotices.push(swappedNotice);
+						(listeners['htmx:afterSwap'] || []).forEach((cb) =>
+							cb({ detail: {} })
+						);
+						(listeners['htmx:load'] || []).forEach((cb) =>
+							cb({
+								detail: {
+									elt: {
+										matches: () => false,
+										querySelectorAll: (sel) =>
+											sel ===
+											'[data-ran-booster-webhook-result]'
+												? [swappedNotice]
+												: [],
+									},
+								},
+							})
+						);
+					}
 				}
 			},
 		},
 		ranBoosterNotice: {
 			setIntent: (host, intent) => intents.push({ host, intent }),
 		},
-		ranBoosterAnnounce: (message) => spoken.push(message),
+		ranBoosterAnnounce: (message, politeness = 'polite', host = null) => {
+			spoken.push({ message, politeness });
+			spokenHosts.push(host);
+		},
 		ranBoosterFeedback: {
 			show(message, options) {
-				pointers.push({ message, options });
+				pointers.push({
+					message,
+					options: options ? { ...options } : options,
+				});
 				return feedbackShows;
+			},
+			cleanResultUrl() {
+				cleanedUrls.push(true);
 			},
 		},
 	};
@@ -198,7 +313,7 @@ function install({
 
 	return {
 		// A result notice as the panel view prints it while a delivery is awaited.
-		add(attributes = {}) {
+		add(attributes = {}, { text = PENDING, paragraphs = null } = {}) {
 			const node = element(
 				document,
 				new Map(
@@ -210,10 +325,33 @@ function install({
 						...attributes,
 					})
 				),
-				PENDING
+				text,
+				paragraphs
 			);
 			node.isConnected = true;
 			notices.push(node);
+			return node;
+		},
+		addSettled(
+			attributes = {},
+			{ text = PENDING, paragraphs = null } = {}
+		) {
+			const node = element(
+				document,
+				new Map(
+					Object.entries({
+						'data-ran-booster-webhook-result': 'validate',
+						'data-ran-booster-ui-notice-intent': 'error',
+						'data-feedback-key':
+							'webhook_management_configuration_drift',
+						...attributes,
+					})
+				),
+				text,
+				paragraphs
+			);
+			node.isConnected = true;
+			settledNotices.push(node);
 			return node;
 		},
 		// The waiting copy standing in for a notice, if one does.
@@ -231,8 +369,11 @@ function install({
 		swaps,
 		intents,
 		spoken,
+		spokenHosts,
 		pointers,
 		focused,
+		cleanedUrls,
+		busyStatus,
 		missing,
 		document,
 		window,
@@ -306,7 +447,7 @@ test('no delivery: six record reads at 1, 2, 3, 5, 7 and 10 seconds, then the se
 	assert.equal(page.pointers[0].options.intent, 'warning');
 	assert.equal(page.pointers[0].options.target, node);
 	// The host's pointer is silent, so the settled sentence is announced once here.
-	assert.deepEqual(page.spoken, [PENDING]);
+	assert.deepEqual(page.spoken, [{ message: PENDING, politeness: 'polite' }]);
 	assert.deepEqual(page.swaps, []);
 });
 
@@ -318,7 +459,7 @@ test('without a feedback host the settled pending sentence is announced once', a
 		await page.tick();
 	}
 
-	assert.deepEqual(page.spoken, [PENDING]);
+	assert.deepEqual(page.spoken, [{ message: PENDING, politeness: 'polite' }]);
 });
 
 test('a hidden tab delays checks but never restarts the window', async () => {
@@ -358,7 +499,7 @@ test('a check held past the window is the one late read, then the result settles
 	assert.equal(page.pointers.length, 1);
 });
 
-test('a confirmed record renders the panel once, swaps every part showing the webhook and announces the result once', async () => {
+test('a confirmed record renders the panel once, swaps every part and shows a success toast without double-announcing', async () => {
 	const page = install();
 	const node = page.add();
 	page.responses.push(
@@ -378,13 +519,46 @@ test('a confirmed record renders the panel once, swaps every part showing the we
 		PARTS.map((part) => [part, 'new ' + part])
 	);
 	assert.equal(page.swaps[0].spec.swapStyle, 'outerHTML');
-	assert.deepEqual(page.spoken, ['Signed delivery received']);
-	assert.deepEqual(page.pointers, []);
+	assert.deepEqual(page.pointers, [
+		{
+			message: 'Signed delivery received',
+			options: {
+				intent: 'success',
+				id: 'webhook_management_configured_pending_delivery',
+			},
+		},
+	]);
+	// SnackbarList speaks the success toast politely; ranBoosterAnnounce is not called twice.
+	assert.deepEqual(page.spoken, []);
+	assert.equal(page.busyStatus.textContent, '');
 	assert.equal(page.timers.length, 0);
 	// The swap replaced the result, so the server's pending notice is not put back.
 	assert.equal(node.isConnected, false);
 	// Focus was outside the replaced parts, so it stays where it was.
 	assert.deepEqual(page.focused, []);
+});
+
+test('confirmed delivery falls back to ranBoosterAnnounce once when the feedback host cannot show', async () => {
+	const page = install({ feedbackShows: false });
+	page.add();
+	page.responses.push(DELIVERED);
+	page.run();
+	await page.tick();
+
+	assert.deepEqual(page.spoken, [
+		{ message: 'Signed delivery received', politeness: 'polite' },
+	]);
+});
+
+test('confirmed delivery skips duplicate toast when feedback consume already took the swapped notice', async () => {
+	const page = install({ confirmAlreadyTaken: true });
+	page.add();
+	page.responses.push(DELIVERED);
+	page.run();
+	await page.tick();
+
+	assert.deepEqual(page.pointers, []);
+	assert.deepEqual(page.spoken, []);
 });
 
 test('a screen without the sidebar history swaps the other parts', async () => {
@@ -399,10 +573,12 @@ test('a screen without the sidebar history swaps the other parts', async () => {
 		page.swaps.map(({ part }) => part),
 		PARTS.slice(0, 3)
 	);
-	assert.deepEqual(page.spoken, ['Signed delivery received']);
+	assert.equal(page.pointers.length, 1);
+	assert.equal(page.pointers[0].options.intent, 'success');
+	assert.deepEqual(page.spoken, []);
 });
 
-test('focus inside a replaced part moves to the new result', async () => {
+test('focus inside a replaced part moves to the new result without scrolling', async () => {
 	const page = install();
 	page.add();
 	page.document.activeElement = { inPart: PARTS[1] };
@@ -413,9 +589,11 @@ test('focus inside a replaced part moves to the new result', async () => {
 	assert.equal(page.swaps.length, 4);
 	assert.deepEqual(page.focused, [
 		['attribute', 'tabindex', '-1'],
-		['focus'],
+		['focus', { preventScroll: true }],
 	]);
-	// Focus reads the result, so it is not announced as well.
+	// Confirmed delivery still shows its success toast without double-announcing.
+	assert.equal(page.pointers.length, 1);
+	assert.equal(page.pointers[0].options.intent, 'success');
 	assert.deepEqual(page.spoken, []);
 });
 
@@ -548,4 +726,134 @@ test('a page that loads or swaps again starts one listener', () => {
 
 	assert.equal(page.document.replaced.length, 1);
 	assert.equal(page.timers.length, 1);
+});
+
+test('a multi-line Validate timeout uses its concise summary for the pointer instead of collapsing all lines', async () => {
+	const page = install();
+	const node = page.add(
+		{
+			'data-ran-booster-webhook-operation': 'validate',
+			'data-feedback-summary':
+				'Ping sent. Reload to check that it arrived.',
+		},
+		{
+			text: 'Ping sent. Reload to check that it arrived.',
+			paragraphs: [
+				'Settings: Match',
+				'Ping: Ping sent. Reload to check that it arrived.',
+			],
+		}
+	);
+	page.run();
+	for (let i = 0; i < 6; i++) {
+		await page.tick();
+	}
+
+	assert.equal(page.pointers.length, 1);
+	assert.equal(
+		page.pointers[0].message,
+		'Ping sent. Reload to check that it arrived.'
+	);
+	assert.equal(page.pointers[0].options.target, node);
+	assert.deepEqual(page.spoken, [
+		{
+			message:
+				'Settings: Match Ping: Ping sent. Reload to check that it arrived.',
+			politeness: 'polite',
+		},
+	]);
+});
+
+test('a swapped Validate failure clears stale busy text, announces once politely and focuses without scrolling', () => {
+	const page = install();
+	page.document.activeElement = page.document.body;
+	page.run();
+	const node = page.addSettled(
+		{
+			'data-ran-booster-webhook-result': 'validate',
+			'data-ran-booster-ui-notice-intent': 'error',
+			'data-feedback-key': 'webhook_management_configuration_drift',
+			'data-feedback-summary':
+				'The webhook settings on GitHub do not match this site. Repair it to update them.',
+		},
+		{
+			paragraphs: [
+				'Settings: The webhook settings on GitHub do not match this site. Repair it to update them.',
+				'Ping: Skipped because the settings did not match.',
+			],
+		}
+	);
+	page.fire('htmx:afterSwap');
+
+	assert.equal(page.busyStatus.textContent, '');
+	assert.equal(page.document.activeElement, node);
+	assert.equal(page.document.focusedNodes.length, 1);
+	assert.equal(page.document.focusedNodes[0].node, node);
+	assert.equal(page.document.focusedNodes[0].preventScroll, true);
+	assert.equal(page.pointers.length, 1);
+	assert.equal(
+		page.pointers[0].message,
+		'The webhook settings on GitHub do not match this site. Repair it to update them.'
+	);
+	assert.deepEqual(page.spoken, [
+		{
+			message:
+				'Settings: The webhook settings on GitHub do not match this site. Repair it to update them. Ping: Skipped because the settings did not match.',
+			politeness: 'polite',
+		},
+	]);
+	// Re-scanning does not duplicate the announcement or toast.
+	page.fire('htmx:afterSwap');
+	assert.equal(page.pointers.length, 1);
+	assert.equal(page.spoken.length, 1);
+});
+
+test('a redirect-delivered non-Validate failure announces once assertively and focuses without scrolling', () => {
+	const page = install();
+	page.document.activeElement = page.document.body;
+	const node = page.addSettled(
+		{
+			'data-ran-booster-webhook-result': 'remove',
+			'data-ran-booster-ui-notice-intent': 'error',
+			'data-feedback-key': 'webhook_management_remove_outcome_unknown',
+		},
+		{
+			paragraphs: [
+				'Webhook management could not confirm whether the remote hook was removed.',
+			],
+		}
+	);
+	page.run();
+
+	assert.equal(page.document.activeElement, node);
+	assert.equal(page.document.focusedNodes.length, 1);
+	assert.equal(page.document.focusedNodes[0].node, node);
+	assert.equal(page.document.focusedNodes[0].preventScroll, true);
+	assert.deepEqual(page.spoken, [
+		{
+			message:
+				'Webhook management could not confirm whether the remote hook was removed.',
+			politeness: 'assertive',
+		},
+	]);
+	assert.deepEqual(page.spokenHosts, [node]);
+});
+
+test('background delivery confirmation preserves focus on an unrelated control even when htmx.swap emits swap events', async () => {
+	const page = install({ emitSwapEvents: true });
+	page.add();
+	page.run();
+	const unrelatedControl = {
+		tagName: 'BUTTON',
+		isConnected: true,
+		inPart: null,
+	};
+	page.document.activeElement = unrelatedControl;
+	page.responses.push(DELIVERED, { ok: true, text: '<html></html>' });
+	await page.tick();
+
+	assert.equal(page.document.activeElement, unrelatedControl);
+	assert.deepEqual(page.focused, []);
+	assert.equal(page.pointers.length, 1);
+	assert.deepEqual(page.spoken, []);
 });

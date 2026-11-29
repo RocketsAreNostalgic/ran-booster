@@ -831,6 +831,21 @@ the grey surface), muted text at 4.5:1 or more on the fill, no opacity and no
 hover change. Where the button receives pointer events its cursor is
 `not-allowed`; a busy form keeps its progress cursor.
 
+### Off-site links
+
+Text links in administration screens that leave the WordPress site open in a new
+tab (`target="_blank" rel="noopener noreferrer"`) and end with the shared
+`RAN\Admin\Component\ExternalLinkMarker` (a decorative `↗` arrow followed by the
+screen-reader hint ` (opens in a new tab)`). Internal `wp-admin` links stay in
+the same tab without a marker, and anchors styled as Buttons are commands rather
+than text links and carry no marker.
+
+The shared sentence helper `WebhookDisplayModel::link_sentence()` applies
+`target="_blank" rel="noopener noreferrer"` and `ExternalLinkMarker::markup()`
+automatically whenever its resolved URL leaves the site's administration origin
+(or when explicitly marked external), while keeping same-site `wp-admin` links
+unmarked in the same tab.
+
 ## Add-on generation and service delivery
 
 An administration add-on must check the exact Add-on API generation before

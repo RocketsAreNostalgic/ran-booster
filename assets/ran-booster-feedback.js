@@ -428,8 +428,10 @@
 		const link = node.querySelector('a.ran-booster-feedback__activity');
 		const text =
 			(notice
-				? node.querySelector('[data-ran-booster-ui-notice-content] > p')
-						?.textContent
+				? node.getAttribute('data-feedback-summary') ||
+					node.querySelector(
+						'[data-ran-booster-ui-notice-content] > p'
+					)?.textContent
 				: Array.from(node.childNodes)
 						.filter((child) => child !== link)
 						.map((child) => child.textContent)
@@ -497,7 +499,7 @@
 	// again. The inline record of a failure stays in the page until the
 	// person leaves it. Swaps are left to the mutation handler.
 	const RESULT_ARGUMENT =
-		/^(ran_booster_result|ran_booster_package|_ran_booster_notice_nonce|ran_booster_extension_result|ran_booster_extension_id|_ran_booster_bulk_notice_nonce|ran_booster_bulk_.+|ran_booster_interaction_(?:operation|target|outcome|return|error_region)|_ran_booster_interaction_nonce|ran_booster_release_(?:result|success|type|package|result_nonce|channel|reason|detail|workflow_.+))$/;
+		/^(ran_booster_result|ran_booster_package|_ran_booster_notice_nonce|ran_booster_extension_result|ran_booster_extension_id|_ran_booster_bulk_notice_nonce|ran_booster_bulk_.+|ran_booster_interaction_(?:operation|target|outcome|return|error_region)|_ran_booster_interaction_nonce|ran_booster_release_(?:result|success|type|package|result_nonce|channel|reason|detail|workflow_.+)|webhook_management_(?:result|operation|state|ping|ping_state|since|provider|repository|marker)|_ran_booster_webhook_result_nonce)$/;
 
 	function cleanResultUrl() {
 		try {

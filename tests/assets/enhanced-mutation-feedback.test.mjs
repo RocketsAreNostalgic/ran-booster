@@ -245,6 +245,7 @@ function fixture() {
 		},
 	};
 	const document = {
+		documentElement: { style: { overflowAnchor: '' } },
 		addEventListener(name, handler) {
 			listeners.set(name, handler);
 		},
@@ -308,6 +309,7 @@ function fixture() {
 		scrollY: 0,
 		scrollTo(x, y) {
 			scrollCalls.push({ x, y });
+			this.scrollY = y;
 		},
 		requestAnimationFrame(callback) {
 			animationFrames.push(callback);
@@ -777,6 +779,13 @@ test('enhanced mutations preserve viewport and package disclosure states', () =>
 		state.listeners.get('htmx:beforeRequest')({
 			detail: { elt: state.form },
 		});
+		state.listeners.get('htmx:beforeSwap')({
+			detail: { elt: state.form, shouldSwap: true },
+		});
+		assert.equal(
+			state.document.documentElement.style.overflowAnchor,
+			'none'
+		);
 		state.setPackageDisclosures(replacementDetails);
 		state.window.scrollY = 900;
 		state.listeners.get('htmx:afterSwap')({
@@ -790,16 +799,70 @@ test('enhanced mutations preserve viewport and package disclosure states', () =>
 			replacementDetails.map((details) => details.open),
 			open
 		);
-		assert.deepEqual(state.scrollCalls, []);
+		// Restores immediately on afterSwap so the browser never paints a jumped frame.
+		assert.deepEqual(state.scrollCalls, [{ x: 0, y: 512 }]);
 
 		state.listeners.get('htmx:afterSettle')({
 			detail: { elt: state.swapTarget },
 		});
 
-		assert.deepEqual(state.scrollCalls, []);
+		assert.deepEqual(state.scrollCalls, [{ x: 0, y: 512 }]);
 		state.animationFrames.shift()();
 		assert.deepEqual(state.scrollCalls, [{ x: 0, y: 512 }]);
+		assert.equal(state.document.documentElement.style.overflowAnchor, '');
 	}
+});
+
+test('an enhanced swap with steady scroll suppresses scroll anchoring without jumping or fighting error scrollIntoView', () => {
+	const state = fixture();
+	const init = loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	});
+	state.window.scrollY = 420;
+	init();
+
+	const xhr = { status: 200 };
+	state.listeners.get('htmx:beforeRequest')({
+		detail: { elt: state.form, xhr },
+	});
+	state.listeners.get('htmx:beforeSwap')({
+		detail: { elt: state.form, xhr, shouldSwap: true },
+	});
+	assert.equal(state.document.documentElement.style.overflowAnchor, 'none');
+	state.listeners.get('htmx:afterSwap')({
+		detail: { elt: state.swapTarget, xhr },
+	});
+	state.listeners.get('htmx:afterSettle')({
+		detail: { elt: state.swapTarget, xhr },
+	});
+	state.listeners.get('htmx:afterRequest')({
+		detail: { elt: state.form, xhr },
+	});
+	state.animationFrames.shift()();
+	assert.deepEqual(state.scrollCalls, []);
+	assert.equal(state.document.documentElement.style.overflowAnchor, '');
+
+	// On a 422 inline failure, focusError scrolls to the error and afterSettle does not snap back.
+	const errorXhr = { status: 422 };
+	state.window.scrollY = 420;
+	state.listeners.get('htmx:beforeRequest')({
+		detail: { elt: state.form, xhr: errorXhr },
+	});
+	state.listeners.get('htmx:beforeSwap')({
+		detail: { elt: state.form, xhr: errorXhr, shouldSwap: true },
+	});
+	state.window.scrollY = 300;
+	state.listeners.get('htmx:afterSwap')({
+		detail: { elt: state.swapTarget, xhr: errorXhr },
+	});
+	assert.deepEqual(state.error.scrollOptions, { block: 'nearest' });
+	state.window.scrollY = 260;
+	state.listeners.get('htmx:afterSettle')({
+		detail: { elt: state.swapTarget, xhr: errorXhr },
+	});
+	assert.equal(state.window.scrollY, 260);
+	assert.equal(state.document.documentElement.style.overflowAnchor, '');
 });
 
 test('logging swaps restore the open details and viewport', () => {

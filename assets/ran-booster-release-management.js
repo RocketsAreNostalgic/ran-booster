@@ -1133,12 +1133,46 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		].forEach((name) => removeHiddenInput(form, name));
 	}
 
+	function clearReturnConfirmation(form) {
+		[
+			'confirm_return',
+			'confirmed_branch',
+			'confirmed_commit',
+			'confirmed_branch_version',
+			'confirmed_installed_version',
+			'confirmed_branch_older',
+			'confirmed_return_nonce',
+			'confirm_older_branch',
+		].forEach((name) => removeHiddenInput(form, name));
+	}
+
 	function submitSwitchForm(form, submitter, confirmed) {
 		if (confirmed) {
 			form.dataset.ranBoosterSwitchConfirmed = '1';
 		} else {
 			form.dataset.ranBoosterSwitchNativeFallback = '1';
 			clearSwitchConfirmation(form);
+		}
+		if (typeof form.requestSubmit === 'function') {
+			if (
+				submitter &&
+				(submitter.form === form || form.contains?.(submitter))
+			) {
+				form.requestSubmit(submitter);
+			} else {
+				form.requestSubmit();
+			}
+			return;
+		}
+		form.submit();
+	}
+
+	function submitReturnForm(form, submitter, confirmed) {
+		if (confirmed) {
+			form.dataset.ranBoosterReturnConfirmed = '1';
+		} else {
+			form.dataset.ranBoosterReturnNativeFallback = '1';
+			clearReturnConfirmation(form);
 		}
 		if (typeof form.requestSubmit === 'function') {
 			if (
@@ -1200,12 +1234,19 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			});
 	}
 
-	function showSwitchPreflightError(form, data) {
+	function showSwitchPreflightError(
+		form,
+		data,
+		fallbackMessage = '',
+		clearConfirmation = clearSwitchConfirmation
+	) {
 		const { __ } = wp.i18n;
-		const fallback = __(
-			'Published releases could not be checked. No package was installed and no package settings were changed.',
-			'ran-booster'
-		);
+		const fallback =
+			fallbackMessage ||
+			__(
+				'Published releases could not be checked. No package was installed and no package settings were changed.',
+				'ran-booster'
+			);
 		const appendRetry = (target) => {
 			if (typeof form.requestSubmit !== 'function') {
 				return;
@@ -1221,7 +1262,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					return;
 				}
 				button.disabled = true;
-				clearSwitchConfirmation(form);
+				clearConfirmation(form);
 				form.requestSubmit();
 			});
 			target.appendChild(button);
@@ -1245,9 +1286,11 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			}
 		}
 
-		const switchBar = document.querySelector(
-			'[data-ran-booster-source-switch-bar="branch"]'
-		);
+		const switchBar = form.matches?.('.ran-booster-release-return-form')
+			? form
+			: document.querySelector(
+					'[data-ran-booster-source-switch-bar="branch"]'
+				);
 		const host = switchBar?.parentNode || form.parentNode;
 		if (!host) {
 			return;
@@ -1777,12 +1820,357 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		);
 	}
 
+	function openReturnConfirmationDialog(form, submitter, payload) {
+		const { __, sprintf } = wp.i18n;
+		const branchFallback = __(
+			'The target branch could not be checked. No package was installed and no package settings were changed.',
+			'ran-booster'
+		);
+		const branch =
+			typeof payload?.branch === 'string' ? payload.branch : '';
+		const commit =
+			typeof payload?.commit === 'string' ? payload.commit : '';
+		const shortCommit =
+			typeof payload?.short_commit === 'string' && payload.short_commit
+				? payload.short_commit
+				: commit.slice(0, 7);
+		const branchVersion =
+			typeof payload?.branch_version === 'string'
+				? payload.branch_version
+				: '';
+		const installedVersion =
+			typeof payload?.installed_version === 'string'
+				? payload.installed_version
+				: '';
+		let relationship = 'newer';
+		if (typeof payload?.relationship === 'string') {
+			relationship = payload.relationship;
+		} else if (typeof payload?.version_relationship === 'string') {
+			relationship = payload.version_relationship;
+		}
+		const isOlder = relationship === 'older';
+		const confirmedNonce =
+			typeof payload?.confirmed_return_nonce === 'string'
+				? payload.confirmed_return_nonce
+				: '';
+		const returnNonce =
+			typeof payload?.return_nonce === 'string'
+				? payload.return_nonce
+				: '';
+		if (
+			!branch ||
+			!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit) ||
+			!branchVersion ||
+			!installedVersion ||
+			!confirmedNonce
+		) {
+			showSwitchPreflightError(
+				form,
+				null,
+				branchFallback,
+				clearReturnConfirmation
+			);
+			return;
+		}
+
+		const body = document.createElement('div');
+		body.className = 'ran-booster-switch-dialog';
+
+		const versions = document.createElement('p');
+		versions.className = 'ran-booster-switch-dialog__versions';
+		versions.textContent = sprintf(
+			/* translators: 1: currently installed version, 2: target branch name, 3: 7-character commit SHA, 4: branch package version. */
+			__('Installed: %1$s → Branch %2$s @ %3$s (%4$s).', 'ran-booster'),
+			installedVersion,
+			branch,
+			shortCommit,
+			branchVersion
+		);
+		body.appendChild(versions);
+
+		const databaseWarning = document.createElement('p');
+		databaseWarning.className = 'ran-booster-switch-dialog__database';
+		databaseWarning.textContent = __(
+			'Installs immediately. After switching, Updates will be set to Manual. Existing repository webhook configuration is unchanged.',
+			'ran-booster'
+		);
+		body.appendChild(databaseWarning);
+
+		if (relationship === 'same') {
+			const sameNotice = document.createElement('p');
+			sameNotice.className = 'ran-booster-switch-dialog__note';
+			sameNotice.textContent = __(
+				'Same version: this replaces the installed files with the branch code.',
+				'ran-booster'
+			);
+			body.appendChild(sameNotice);
+		} else if (isOlder) {
+			const olderNotice = document.createElement('p');
+			olderNotice.className = 'ran-booster-switch-dialog__note';
+			olderNotice.textContent = __(
+				"This branch version is older than what's installed. Switching replaces the code but cannot roll back database changes. Have a recent database backup ready.",
+				'ran-booster'
+			);
+			body.appendChild(olderNotice);
+		}
+
+		let olderCheckbox = null;
+		if (isOlder) {
+			const consentLabel = document.createElement('label');
+			consentLabel.className = 'ran-booster-switch-dialog__consent';
+			olderCheckbox = document.createElement('input');
+			olderCheckbox.type = 'checkbox';
+			olderCheckbox.setAttribute(
+				'data-ran-booster-return-older-consent',
+				''
+			);
+			const consentText = document.createElement('span');
+			consentText.textContent = __(
+				"I understand the database won't be rolled back.",
+				'ran-booster'
+			);
+			consentLabel.appendChild(olderCheckbox);
+			consentLabel.appendChild(consentText);
+			body.appendChild(consentLabel);
+		}
+
+		const footer = document.createElement('div');
+		footer.className = 'ran-booster-switch-dialog__actions';
+
+		const cancelButton = document.createElement('button');
+		cancelButton.type = 'button';
+		cancelButton.className =
+			'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-neutral is-outline';
+		cancelButton.setAttribute('data-ran-booster-return-cancel', '');
+		cancelButton.textContent = __('Cancel', 'ran-booster');
+
+		const confirmButton = document.createElement('button');
+		confirmButton.type = 'button';
+		confirmButton.className =
+			'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-neutral is-outline';
+		confirmButton.setAttribute('data-ran-booster-return-confirm', '');
+		if (relationship === 'same') {
+			confirmButton.textContent = sprintf(
+				/* translators: %s: branch version to install. */
+				__('Switch and reinstall %s', 'ran-booster'),
+				branchVersion
+			);
+		} else if (isOlder) {
+			confirmButton.textContent = sprintf(
+				/* translators: %s: branch version to install. */
+				__('Switch and downgrade to %s', 'ran-booster'),
+				branchVersion
+			);
+		} else {
+			confirmButton.textContent = sprintf(
+				/* translators: %s: branch version to install. */
+				__('Switch and update to %s', 'ran-booster'),
+				branchVersion
+			);
+		}
+		if (isOlder) {
+			confirmButton.disabled = true;
+		}
+		footer.appendChild(cancelButton);
+		footer.appendChild(confirmButton);
+
+		let host = form.querySelector('[data-ran-booster-switch-dialog-host]');
+		if (!host) {
+			host = document.createElement('div');
+			host.hidden = true;
+			host.setAttribute('data-ran-booster-switch-dialog-host', '');
+			form.appendChild(host);
+		}
+		host.replaceChildren(body, footer);
+
+		const handle = window.ranBoosterOpenDialog(submitter || form, body, {
+			title: __('Switch to Branch?', 'ran-booster'),
+			size: 'medium',
+			footer,
+		});
+		if (!handle) {
+			host.remove();
+			submitReturnForm(form, submitter, false);
+			return;
+		}
+
+		if (olderCheckbox) {
+			olderCheckbox.addEventListener('change', function () {
+				confirmButton.disabled = !olderCheckbox.checked;
+			});
+		}
+
+		cancelButton.addEventListener('click', function () {
+			if (typeof handle.close === 'function') {
+				handle.close();
+			} else {
+				handle.teardown?.();
+			}
+		});
+
+		confirmButton.addEventListener('click', function () {
+			if (isOlder && !olderCheckbox?.checked) {
+				return;
+			}
+			confirmButton.disabled = true;
+			cancelButton.disabled = true;
+			handle.teardown?.();
+			host.remove();
+			if (returnNonce) {
+				setHiddenInput(form, '_wpnonce', returnNonce);
+			}
+			setHiddenInput(form, 'confirm_return', '1');
+			setHiddenInput(form, 'confirmed_branch', branch);
+			setHiddenInput(form, 'confirmed_commit', commit);
+			setHiddenInput(form, 'confirmed_branch_version', branchVersion);
+			setHiddenInput(
+				form,
+				'confirmed_installed_version',
+				installedVersion
+			);
+			setHiddenInput(form, 'confirmed_branch_older', isOlder ? '1' : '0');
+			setHiddenInput(form, 'confirmed_return_nonce', confirmedNonce);
+			if (isOlder) {
+				setHiddenInput(form, 'confirm_older_branch', '1');
+			} else {
+				removeHiddenInput(form, 'confirm_older_branch');
+			}
+			submitReturnForm(form, submitter, true);
+		});
+	}
+
+	async function handleReturnToBranchSubmit(event) {
+		if (event.defaultPrevented) {
+			return;
+		}
+		const form = event.target;
+		if (!form?.matches?.('.ran-booster-release-return-form')) {
+			return;
+		}
+		if (form.dataset.ranBoosterReturnConfirmed === '1') {
+			delete form.dataset.ranBoosterReturnConfirmed;
+			return;
+		}
+		if (form.dataset.ranBoosterReturnNativeFallback === '1') {
+			delete form.dataset.ranBoosterReturnNativeFallback;
+			return;
+		}
+
+		const submitter =
+			event.submitter ||
+			form.querySelector('[data-ran-booster-use-branch]');
+		if (form.dataset.ranBoosterReturnChecking === '1') {
+			event.preventDefault();
+			event.stopPropagation();
+			return;
+		}
+		if (
+			submitter?.disabled ||
+			submitter?.getAttribute('aria-disabled') === 'true'
+		) {
+			event.preventDefault();
+			return;
+		}
+		if (
+			!form.matches?.(
+				'.ran-booster-release-return-form[data-ran-booster-return-preflight-url]'
+			) ||
+			typeof window.ranBoosterOpenDialog !== 'function' ||
+			typeof window.fetch !== 'function'
+		) {
+			return;
+		}
+
+		const preflightUrl =
+			form.getAttribute('data-ran-booster-return-preflight-url') || '';
+		const preflightAction =
+			form.getAttribute('data-ran-booster-return-preflight-action') ||
+			'ran_booster_branch_return_preflight';
+		const preflightNonce =
+			form.getAttribute('data-ran-booster-return-preflight-nonce') || '';
+		if (!preflightUrl || !preflightNonce) {
+			return;
+		}
+
+		event.preventDefault();
+		event.stopPropagation();
+		hideSwitchPreflightError();
+
+		const type =
+			form.querySelector('input[name="expected_type"]')?.value || '';
+		const identifier =
+			form.querySelector('input[name="expected_identifier"]')?.value ||
+			'';
+		const revision =
+			form.querySelector('input[name="expected_source_revision"]')
+				?.value || '';
+		const branchInput = form.querySelector('input[name="target_branch"]');
+		const targetBranch =
+			typeof branchInput?.value === 'string'
+				? branchInput.value.trim()
+				: '';
+		const body = new URLSearchParams({
+			action: preflightAction,
+			expected_type: type,
+			expected_identifier: identifier,
+			expected_source_revision: revision,
+			target_branch: targetBranch,
+			_wpnonce: preflightNonce,
+		});
+
+		const branchWasDisabled = Boolean(branchInput?.disabled);
+		if (branchInput && !branchWasDisabled) {
+			branchInput.disabled = true;
+		}
+		form.dataset.ranBoosterReturnChecking = '1';
+		submitter?.setAttribute('aria-busy', 'true');
+
+		let failed = false;
+		let payload = null;
+		try {
+			const response = await window.fetch(preflightUrl, {
+				method: 'POST',
+				credentials: 'same-origin',
+				headers: {
+					'Content-Type':
+						'application/x-www-form-urlencoded; charset=UTF-8',
+				},
+				body: body.toString(),
+			});
+			payload = response.ok ? await response.json() : null;
+		} catch {
+			failed = true;
+		} finally {
+			if (branchInput && !branchWasDisabled) {
+				branchInput.disabled = false;
+			}
+			delete form.dataset.ranBoosterReturnChecking;
+			submitter?.removeAttribute('aria-busy');
+		}
+
+		if (failed || !payload || payload.successful !== true) {
+			showSwitchPreflightError(
+				form,
+				payload?.data || null,
+				wp.i18n.__(
+					'The target branch could not be checked. No package was installed and no package settings were changed.',
+					'ran-booster'
+				),
+				clearReturnConfirmation
+			);
+			return;
+		}
+
+		openReturnConfirmationDialog(form, submitter, payload.data || {});
+	}
+
 	function registerSwitchDialogHandler() {
 		if (!document || boundSwitchDocuments.has(document)) {
 			return;
 		}
 		boundSwitchDocuments.add(document);
 		document.addEventListener('submit', handleReleaseSwitchSubmit, true);
+		document.addEventListener('submit', handleReturnToBranchSubmit, true);
 	}
 
 	registerSwitchDialogHandler();

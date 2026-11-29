@@ -214,3 +214,27 @@
 	justify-content: flex-end;
 	gap: var(--ran-booster-space-8);
 }
+
+.ran-booster-admin .ran-booster-release-return__controls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: var(--ran-booster-space-12);
+	inline-size: 100%;
+}
+
+.ran-booster-admin .ran-booster-release-return__branch {
+	display: grid;
+	gap: var(--ran-booster-space-5);
+	flex: 1 1 16rem;
+	min-inline-size: 0;
+}
+
+.ran-booster-admin .ran-booster-release-return__branch-label {
+	font-weight: 600;
+}
+
+.ran-booster-admin .ran-booster-release-return__branch input[type="text"] {
+	inline-size: 100%;
+	max-inline-size: 24rem;
+}

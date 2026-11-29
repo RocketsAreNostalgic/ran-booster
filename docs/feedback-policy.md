@@ -117,14 +117,17 @@ skipped row only when the package has no other result.
 The result also carries the updater's closed reason (`check_reason`, for
 example `policy_disabled`) so a caller other than the page can read it.
 
-Change release track and Use branch confirm through the same flash
-(`release_channel_changed`, `branch_restored`), with the sentence taken from
-`FeedbackFlash::release_operation_success()`, which the inline notice also
-uses. Their failures keep the signed inline result. Use releases confirms via a
-pre-switch dialog (or inline no-JS confirmation step) and replies before its
-source change commits at the end of that request, so its result always travels
-as the signed result. The top of the package settings page it lands on reads
-the stored source back and settles it into
+Change release track confirms through the same flash
+(`release_channel_changed`), and Use branch confirms through a pre-switch
+dialog (or signed inline no-JS confirmation step) before installing the chosen
+branch build and flashing `branch_restored` (`"Switched to Branch. The chosen
+branch build was installed and Updates are set to Manual."`), with both
+sentences taken from `FeedbackFlash::release_operation_success()`, which the
+inline notice also uses. Their failures keep the signed inline result. Use
+releases confirms via a pre-switch dialog (or inline no-JS confirmation step)
+and replies before its source change commits at the end of that request, so its
+result always travels as the signed result. The top of the package settings
+page it lands on reads the stored source back and settles it into
 `release_enabled` (`"Switched to releases. Version ... is installed."`),
 `switch_failed_unchanged`, or
 `switch_not_confirmed` (`"Booster hasn't confirmed the switch yet..."`). Only

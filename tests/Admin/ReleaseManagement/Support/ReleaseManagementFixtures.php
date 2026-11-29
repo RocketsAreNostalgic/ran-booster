@@ -34,7 +34,10 @@ final class ReleaseManagementFixture {
 			$links,
 			$updates_forced_off,
 			array( $tracking, 'enable' ),
-			array( $tracking, 'last_check' )
+			array( $tracking, 'last_check' ),
+			array( $tracking, 'return_to_branch' ),
+			array( $tracking, 'preview_return_to_branch' ),
+			array( $tracking, 'return_provider_available' )
 		);
 	}
 

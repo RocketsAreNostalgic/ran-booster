@@ -11,6 +11,7 @@ use InvalidArgumentException;
  */
 final readonly class AdminPackageProjection implements PackageDisplayProjection {
 	private string $subdirectory;
+	private string $branch;
 
 	public function __construct(
 		private string $type,
@@ -21,7 +22,8 @@ final readonly class AdminPackageProjection implements PackageDisplayProjection 
 		private int $source_revision,
 		private string $deployment_policy,
 		private string $settings_url,
-		string $subdirectory = ''
+		string $subdirectory = '',
+		string $branch = ''
 	) {
 		if ( ! in_array( $this->type, array( 'plugin', 'theme' ), true ) ) {
 			throw new InvalidArgumentException( 'Package projections require a known package type.' );
@@ -46,6 +48,11 @@ final readonly class AdminPackageProjection implements PackageDisplayProjection 
 		$this->subdirectory = trim( $subdirectory );
 		if ( strlen( $this->subdirectory ) > 255 ) {
 			throw new InvalidArgumentException( 'Package projections require a bounded repository subdirectory.' );
+		}
+
+		$this->branch = trim( $branch );
+		if ( strlen( $this->branch ) > 255 ) {
+			throw new InvalidArgumentException( 'Package projections require a bounded repository branch.' );
 		}
 
 		if ( ! in_array( $this->deployment_policy, array( 'disabled', 'manual', 'automatic' ), true ) ) {
@@ -90,6 +97,10 @@ final readonly class AdminPackageProjection implements PackageDisplayProjection 
 
 	public function subdirectory(): string {
 		return $this->subdirectory;
+	}
+
+	public function branch(): string {
+		return $this->branch;
 	}
 
 	public function deployment_policy(): string {

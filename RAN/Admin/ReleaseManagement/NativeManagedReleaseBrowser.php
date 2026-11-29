@@ -23,4 +23,21 @@ final class NativeManagedReleaseBrowser implements ManagedReleaseBrowser {
 	public function inspect_candidate( string $type, string $identifier, int $revision, string $release_id, string $tag, string $channel, string $nonce ): ?ReleaseTrackingPreflight {
 		return $this->releases->inspect_candidate( $type, $identifier, $revision, $release_id, $tag, $channel, $nonce );
 	}
+
+	/**
+	 * @return array{
+	 *   successful: bool,
+	 *   code: string,
+	 *   branch?: string,
+	 *   commit?: string,
+	 *   branch_version?: string,
+	 *   installed_version?: string,
+	 *   relationship?: 'newer'|'same'|'older',
+	 *   rate_limit?: array{provider:string,retry_at:int|null},
+	 *   rate_limited_provider?: string
+	 * }
+	 */
+	public function preview_return_to_branch( string $type, string $identifier, int $revision, string $target_branch, string $nonce ): array {
+		return $this->releases->preview_return_to_branch( $type, $identifier, $revision, $target_branch, $nonce );
+	}
 }

@@ -21,6 +21,7 @@ final class PackageBusyLabelContractTest extends TestCase {
 		yield 'recheck eligibility' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', "'Recheck eligibility'", 'Rechecking…' );
 		yield 'check releases' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', "'Check releases'", 'Checking…' );
 		yield 'use releases' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', 'data-ran-booster-use-releases ', 'Switching…' );
+		yield 'use branch' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', 'data-ran-booster-use-branch ', 'Switching…' );
 		yield 'install published release' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', 'data-ran-booster-release-install ', 'Installing…' );
 		yield 'check branch' => array( 'views/packages/branch-readiness.php', "'Check branch'", 'Checking…' );
 		yield 'save settings' => array( 'views/packages/edit.php', 'data-ran-booster-package-settings-save', 'Saving…' );
@@ -63,8 +64,8 @@ final class PackageBusyLabelContractTest extends TestCase {
 	public function test_release_view_has_a_status_in_each_busy_form(): void {
 		$source = $this->source( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php' );
 
-		// Recheck, Check releases, branch track form (literal), switch confirmation, and managed track (shared template).
-		self::assertSame( 5, substr_count( $source, 'role="status" aria-live="polite" data-ran-booster-submit-busy-status' ) );
+		// Recheck, Check releases, branch track form (literal), switch confirmation, return to branch, return confirmation, and managed track (shared template).
+		self::assertSame( 7, substr_count( $source, 'role="status" aria-live="polite" data-ran-booster-submit-busy-status' ) );
 		self::assertStringContainsString( "'branch' === \$mode", $source );
 	}
 

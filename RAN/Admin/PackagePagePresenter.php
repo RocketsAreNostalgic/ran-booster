@@ -729,7 +729,8 @@ final class PackagePagePresenter {
 				),
 				$this->get_admin_url()
 			),
-			$subdirectory
+			$subdirectory,
+			(string) $package->get_branch()
 		);
 	}
 

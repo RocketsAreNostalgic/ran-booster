@@ -1963,7 +1963,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		ob_start();
 		$branch_controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $branch_package, $branch_package->settings_url() );
 		$branch_html = (string) ob_get_clean();
-		self::assertStringContainsString( 'Switched to Branch. The installed files were kept. Review the Updates setting before enabling automatic branch deployments.', $branch_html );
+		self::assertStringContainsString( 'Switched to Branch. The chosen branch build was installed and Updates are set to Manual.', $branch_html );
 		self::assertStringNotContainsString( 'ran-booster-source-switch-bar', $branch_html );
 		self::assertStringNotContainsString( 'Use branch', $branch_html );
 	}
@@ -2337,6 +2337,9 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$controls = ReleaseManagementFixture::controls( $tracking );
 
 		foreach ( array( 'enable', 'change_channel', 'refresh', 'return_to_branch' ) as $operation ) {
+			if ( 'return_to_branch' === $operation ) {
+				$tracking->set_status( ReleaseManagementFixture::status( 'release_asset' ) );
+			}
 			$request = $this->request( $operation );
 			if ( 'refresh' === $operation ) {
 				$request['return_to_settings'] = '1';
@@ -2347,6 +2350,9 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			}
 			if ( 'change_channel' === $operation ) {
 				$request['release_channel'] = 'prerelease';
+			}
+			if ( 'return_to_branch' === $operation ) {
+				$request['confirm_return'] = '1';
 			}
 
 			$url = $controls->process_admin_post_request( $operation, $request );
@@ -2629,16 +2635,22 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	public static function settings_operation_successes(): array {
 		return array(
 			'change track'     => array( 'change_channel', 'release_channel_changed', 'Release track changed. The installed package was not changed and Automatic was reset to Manual.' ),
-			'return to branch' => array( 'return_to_branch', 'branch_restored', 'Switched to Branch. The installed files were kept. Review the Updates setting before enabling automatic branch deployments.' ),
+			'return to branch' => array( 'return_to_branch', 'branch_restored', 'Switched to Branch. The chosen branch build was installed and Updates are set to Manual.' ),
 		);
 	}
 
 	#[DataProvider( 'settings_operation_successes' )]
 	public function test_a_confirmed_settings_operation_travels_as_a_flash_with_the_shared_copy( string $operation, string $code, string $copy ): void {
 		$GLOBALS['ran_booster_feedback_test'] = array( 'meta' => array() );
-		$controls                             = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() ) );
+		$status                               = 'return_to_branch' === $operation
+			? ReleaseManagementFixture::status( 'release_asset' )
+			: ReleaseManagementFixture::status();
+		$controls                             = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( $status ) );
 		$request                              = $this->request( $operation );
 		$request['release_channel']           = 'stable';
+		if ( 'return_to_branch' === $operation ) {
+			$request['confirm_return'] = '1';
+		}
 
 		$url = $controls->process_admin_post_request( $operation, $request );
 
@@ -3426,7 +3438,32 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			'expected_identifier'      => 'example/example.php',
 			'expected_source_revision' => '3',
 			'_wpnonce'                 => $this->nonce( $operation ),
-		) + ( 'enable' === $operation ? $this->confirmed_release_fields( 'plugin', 'example/example.php', 'stable' ) : array() );
+		) + ( 'enable' === $operation ? $this->confirmed_release_fields( 'plugin', 'example/example.php', 'stable' ) : array() )
+		+ ( 'return_to_branch' === $operation ? $this->confirmed_return_fields( 'plugin', 'example/example.php' ) : array() );
+	}
+
+	/** @return array<string,string> */
+	private function confirmed_return_fields(
+		string $type,
+		string $identifier,
+		string $branch = 'main',
+		string $commit = 'abcdef1234567890abcdef1234567890abcdef12',
+		string $branch_version = '1.2.0',
+		string $installed_version = '1.0.0',
+		bool $older = false,
+		int $revision = 3
+	): array {
+		$return_nonce = 'nonce-for-release-tracking-return_to_branch-' . $type . '-' . $identifier . '-' . $revision;
+		$payload      = \RAN\Admin\ReleaseManagement\wp_json_encode( array( $type, $identifier, $revision, $branch, $commit, $branch_version, $installed_version, $older, $return_nonce ) );
+
+		return array(
+			'confirmed_branch'            => $branch,
+			'confirmed_commit'            => $commit,
+			'confirmed_branch_version'    => $branch_version,
+			'confirmed_installed_version' => $installed_version,
+			'confirmed_branch_older'      => $older ? '1' : '0',
+			'confirmed_return_nonce'      => \RAN\Admin\ReleaseManagement\wp_create_nonce( 'ran-booster-return-branch-' . hash( 'sha256', is_string( $payload ) ? $payload : '' ) ),
+		);
 	}
 
 	/** @return array<string,string> */
@@ -3712,5 +3749,193 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertSame( array( 'list_candidates' ), array_values( array_unique( array_column( $tracking->calls, 0 ) ) ) );
 		self::assertCount( 1, $tracking->stored_checks );
 		self::assertSame( 'The Git provider rate-limited this lookup. Try again later. Checked 2026-11-18 11:06.', $this->release_status_text( $html ) );
+	}
+
+	public function test_return_to_branch_form_renders_target_branch_default_and_blocked_tooltip_states(): void {
+		$tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
+		$controls = ReleaseManagementFixture::controls( $tracking );
+		$package  = new PackageProjection( 'release_asset', 'plugin', 3, '', 'develop' );
+
+		ob_start();
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
+		$ready_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'name="target_branch" value="develop"', $ready_html );
+		self::assertStringContainsString( 'Leave empty to use the repository’s default branch.', $ready_html );
+		self::assertStringContainsString( 'data-ran-booster-return-preflight-action="ran_booster_branch_return_preflight"', $ready_html );
+		self::assertStringContainsString( 'aria-disabled="false">Use branch', $ready_html );
+
+		// Policy disabled blocks Use branch with explicit Set Updates to Manual guidance.
+		$disabled_controls = ReleaseManagementFixture::controls(
+			new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', deployment_policy: 'disabled' ) )
+		);
+		ob_start();
+		$disabled_controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
+		$disabled_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'Set Updates to Manual to switch.', $disabled_html );
+		self::assertStringContainsString( 'aria-disabled="true"', $disabled_html );
+		self::assertStringNotContainsString( 'data-ran-booster-return-preflight-action=', $disabled_html );
+
+		// Provider unavailable blocks Use branch.
+		$unavail_tracking                            = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
+		$unavail_tracking->return_provider_available = false;
+		$unavail_controls                            = ReleaseManagementFixture::controls( $unavail_tracking );
+		ob_start();
+		$unavail_controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
+		$unavail_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'branch archive support is unavailable', $unavail_html );
+		self::assertStringContainsString( 'aria-disabled="true"', $unavail_html );
+
+		// Updates forced off (DISALLOW_FILE_MODS) blocks Use branch.
+		$forced_controls = ReleaseManagementFixture::controls(
+			new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) ),
+			updates_forced_off: static fn (): bool => true
+		);
+		ob_start();
+		$forced_controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
+		$forced_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'Updates are turned off by this site&#039;s configuration', $forced_html );
+		self::assertStringContainsString( 'aria-disabled="true"', $forced_html );
+	}
+
+	public function test_return_preflight_ajax_validates_inputs_and_signs_confirmation_payload(): void {
+		$tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
+		$controls = ReleaseManagementFixture::controls( $tracking );
+
+		$valid = $controls->process_return_preflight_request(
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'target_branch'            => 'release/2.x',
+				'_wpnonce'                 => $this->nonce( 'return_preflight' ),
+			)
+		);
+		self::assertTrue( $valid['successful'] );
+		self::assertSame( 'release/2.x', $valid['data']['branch'] );
+		self::assertSame( 'abcdef1', $valid['data']['short_commit'] );
+		self::assertSame( '1.2.0', $valid['data']['branch_version'] );
+		self::assertSame( '1.0.0', $valid['data']['installed_version'] );
+		self::assertSame( 'newer', $valid['data']['relationship'] );
+		self::assertNotSame( '', $valid['data']['confirmed_return_nonce'] );
+		self::assertNotSame( '', $valid['data']['return_nonce'] );
+
+		// Invalid branch syntax is rejected before calling preview.
+		$invalid_branch = $controls->process_return_preflight_request(
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'target_branch'            => 'bad..branch',
+				'_wpnonce'                 => $this->nonce( 'return_preflight' ),
+			)
+		);
+		self::assertFalse( $invalid_branch['successful'] );
+		self::assertSame( 'invalid_branch', $invalid_branch['code'] );
+
+		// Disabled policy is rejected.
+		$disabled_controls = ReleaseManagementFixture::controls(
+			new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', deployment_policy: 'disabled' ) )
+		);
+		$disabled          = $disabled_controls->process_return_preflight_request(
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'target_branch'            => 'main',
+				'_wpnonce'                 => $this->nonce( 'return_preflight' ),
+			)
+		);
+		self::assertFalse( $disabled['successful'] );
+		self::assertSame( 'policy_disabled', $disabled['code'] );
+	}
+
+	public function test_return_to_branch_post_rejects_tampering_and_enforces_older_branch_consent(): void {
+		$tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
+		$controls = ReleaseManagementFixture::controls( $tracking );
+
+		// 1. Tampered confirmed_branch fails closed without executing.
+		$tampered                     = $this->request( 'return_to_branch' );
+		$tampered['confirm_return']   = '1';
+		$tampered['confirmed_branch'] = 'tampered-branch';
+		$tampered_url                 = $controls->process_admin_post_request( 'return_to_branch', $tampered );
+		self::assertStringContainsString( 'ran_booster_release_result=branch_selection_changed', $tampered_url );
+		self::assertSame( array(), $tracking->calls );
+
+		// 2. Older branch without confirm_older_branch=1 fails closed without executing.
+		$older_missing     = array(
+			'expected_type'            => 'plugin',
+			'expected_identifier'      => 'example/example.php',
+			'expected_source_revision' => '3',
+			'_wpnonce'                 => $this->nonce( 'return_to_branch' ),
+			'confirm_return'           => '1',
+		) + $this->confirmed_return_fields( 'plugin', 'example/example.php', 'legacy', branch_version: '0.8.0', older: true );
+		$older_blocked_url = $controls->process_admin_post_request( 'return_to_branch', $older_missing );
+		self::assertStringContainsString( 'ran_booster_release_result=downgrade_blocked', $older_blocked_url );
+		self::assertSame( array(), $tracking->calls );
+
+		// 3. Non-older branch WITH unexpected confirm_older_branch=1 fails closed.
+		$unexpected_consent                         = $this->request( 'return_to_branch' );
+		$unexpected_consent['confirm_return']       = '1';
+		$unexpected_consent['confirm_older_branch'] = '1';
+		$unexpected_url                             = $controls->process_admin_post_request( 'return_to_branch', $unexpected_consent );
+		self::assertStringContainsString( 'ran_booster_release_result=downgrade_blocked', $unexpected_url );
+		self::assertSame( array(), $tracking->calls );
+
+		// 4. Older branch WITH confirm_older_branch=1 succeeds and forwards allow_older=true.
+		$older_confirmed                         = $older_missing;
+		$older_confirmed['confirm_older_branch'] = '1';
+		$GLOBALS['ran_booster_feedback_test']    = array( 'meta' => array() );
+		$ok_url                                  = $controls->process_admin_post_request( 'return_to_branch', $older_confirmed );
+		self::assertStringNotContainsString( 'ran_booster_release_', $ok_url );
+		self::assertNotNull( $tracking->last_confirmed_return );
+		self::assertSame( 'legacy', $tracking->last_confirmed_return['branch'] );
+		self::assertTrue( $tracking->last_confirmed_return['allow_older'] );
+	}
+
+	public function test_return_to_branch_without_js_uses_signed_prg_confirmation_flow(): void {
+		$tracking                        = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
+		$tracking->return_preview_result = array(
+			'successful'        => true,
+			'code'              => 'ready',
+			'branch'            => 'legacy',
+			'commit'            => 'abcdef1234567890abcdef1234567890abcdef12',
+			'branch_version'    => '0.8.0',
+			'installed_version' => '1.0.0',
+			'relationship'      => 'older',
+		);
+		$controls                        = ReleaseManagementFixture::controls( $tracking );
+
+		// Step 1: Unconfirmed POST redirects to signed return_choose PRG without executing return_to_branch.
+		$choose_url = $controls->process_admin_post_request(
+			'return_to_branch',
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'target_branch'            => 'legacy',
+				'_wpnonce'                 => $this->nonce( 'return_to_branch' ),
+			)
+		);
+		self::assertSame( array(), $tracking->calls );
+		$query = $this->query_of( $choose_url );
+		self::assertSame( 'return_choose', $query['ran_booster_release_result'] ?? null );
+		self::assertSame( 'legacy', $query['ran_booster_return_branch'] ?? null );
+
+		// Step 2: Rendering the landing page with that signed query shows inline confirmation with exact older copy & checkbox.
+		$_GET    = $query;
+		$package = new PackageProjection( 'release_asset', 'plugin', 3, '', 'main' );
+		ob_start();
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
+		$html = (string) ob_get_clean();
+		$_GET = array();
+
+		self::assertStringContainsString( 'data-ran-booster-return-confirmation', $html );
+		self::assertStringContainsString( 'Switch to Branch?', $html );
+		self::assertStringContainsString( 'Installed: 1.0.0 → Branch legacy @ abcdef1 (0.8.0).', $html );
+		self::assertStringContainsString( 'Installs immediately. After switching, Updates will be set to Manual. Existing repository webhook configuration is unchanged.', $html );
+		self::assertStringContainsString( 'This branch version is older than what&#039;s installed.', $html );
+		self::assertStringContainsString( 'name="confirm_older_branch" value="1" required', $html );
+		self::assertStringContainsString( 'Switch and downgrade to 0.8.0', $html );
 	}
 }

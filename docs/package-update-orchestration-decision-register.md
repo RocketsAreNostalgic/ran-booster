@@ -80,6 +80,7 @@ Release Deployments `main` at `986b8aa`, and updater `main` at `2d9300c`.
 | PU-037 | Current boundary | A switch from Branch to published releases that changes only the stored source (the 2026-11-16 fallback), and any Core installer, marker file, receipt, saga or stored switch state | The owner decided on #903 (2026-11-21) that the switch installs the chosen release. WordPress's native upgrader and the existing install custody already own installation and recovery. | The registrar admits the package for this request only. The updater's exact-release filter offers the chosen release, with no refresh before the upgrade, and one native upgrade runs. The source changes only on a verified install, inside the transaction that ends the install's custody. A refused or failed switch stays on Branch, and WordPress rechecks for updates at the end of the request. An uncertain or interrupted install keeps custody and uses the existing recovery. An older release is refused until the interface passes the "older is intended" argument after the operator confirms. A package whose Updates setting is Disabled or forced off by the site's configuration is refused; the operator sets Manual first. No failure message says the previous version was restored or implies a backup exists. | WordPress gains a supported way to install one exact version of one package; the completion can no longer stay inside the source transaction; or PU-036 changes. |
 | PU-038 | Current boundary / Deferred | A late Level B ownership hook, database named locks, arbitrary/shorter lock-age deletion, file-lock proof as P0 authority, per-package hold storage, or a third "refused before files changed" completion outcome (#987) | WordPress offers no hook between its backup move and file copy; database named locks give false proof across reconnects/pools; file locks do not generalize off single local disks; arbitrary lock deletion can remove a live update's lock; and per-package holds or a third outcome add stored/protocol complexity for rare cases. | Record `finished` vs `started` on the existing hold marker; offer in-place release on the package page for readable targets; keep removal verification on the GitHub page for missing, damaged, or unmanaged targets; carry the owner's `auto_updater.lock` token in `owner_tag` (omitted for WordPress automatic updates, which rely on WordPress's shared run lock) so confirmed release of an unfinished hold frees only its exact lock and inherits WordPress's one-hour stale-lock reclaim as fallback. | File-lock proof is justified by killed-request holds in practice (file lock), the "refused before files changed" case proves common (#987), or per-package holds are promoted (#1179). |
 | PU-039 | Current boundary | A second lock, a lock token carrying Booster data, an attempt-row lock field, or releasing a Booster lock by its age (#1180) | `auto_updater.lock` must keep the Branch updater's WordPress-compatible token, a second lock repeats PU-004's stale-owner machinery, and elapsed time never proves that a killed request stopped. | `WordPressUpdaterLock` writes one non-autoloaded `ran_booster_updater_lock_owner` option holding the token, operation and start time whenever Booster takes the lock and removes it on release. After a refused action, a record is shown with a confirmed Release action only while its token is both the refusing holder and the exact current lock row; any other lock keeps the hour-old reclaim. | A Booster lock path cannot write the record beside its acquisition, or WordPress gives `auto_updater.lock` its own owner metadata. |
+| PU-041 | Current boundary | A metadata-only return from Releases to Branch, a `DeploymentAttempt` row for source switching, a parallel branch downloader, or a persistent preview archive (#1273) | Mirroring PU-037, returning to Branch must install the chosen branch build rather than silently changing stored source authority while leaving release files on disk. Reusing `DeploymentAttempt` violates PU-003, duplicating archive validation weakens SSRF/custody checks, and keeping the preview ZIP across requests violates PU-024. | Preview downloads, validates and discards the branch ZIP through the shared `AdmittedBranchHostAdapter::prepare_validated_archive()` helper; the operator confirms the resolved branch, commit and version (with explicit consent when older). Confirmation fails closed if a native release target is registered (`should_register_targets()` skips registration on the return POST, and a request-local lock-token admission fences native download/mutation hooks without weakening PU-007), acquires `WordPressUpdaterLock::try_acquire_without_reclaim('return_to_branch')`, executes via `BranchUpdater::for_admitted_attempt()` with double defense-in-depth on `selected_commit` and no `DeploymentAttempt` row, and commits `ManagedReleaseStore::transition(..., branch:)` only on `'deployed'` while still holding the lock. Packages whose Updates setting is Disabled or forced off are refused; the operator sets Manual first. | Branch Updater exposes a native switch-preview primitive that removes the need for the shared archive helper, or WordPress gains a supported single-package branch-replacement seam. |
 
 PU-014 remains the historical reason Core must not simply omit its target
 registration. Its reconsideration trigger is satisfied by updater
@@ -566,3 +567,56 @@ case-variant root handling, and a thin Core wrapper around the shared executor.
 
 **Reconsider if:** Core needs an install behaviour the shared executor cannot
 provide without a Branch Updater release.
+
+## 2026-11-29 install on return to Branch (#1273)
+
+### PU-041: install chosen branch build on return to Branch
+
+Returning a managed package from published Releases to Branch now mirrors
+PU-037: the switch installs the chosen branch build rather than rewriting
+source metadata while leaving release files on disk.
+
+- **No metadata-only backdoor:** `Use branch` refuses while `Updates` is
+  Disabled or forced off by `DISALLOW_FILE_MODS` (the operator sets Updates to
+  Manual first), when Branch is paused, when the provider is unavailable or its
+  `archive_api_version < 2`, or while the updater lock or an unresolved branch
+  deployment attempt is busy. Broken or retired release configurations
+  (`release_configuration_invalid`, `target_registration_failed`),
+  `subdirectory_not_supported`, and `release_repository_conflict` still recover
+  cleanly onto any reachable branch (Unlink remains the offline escape hatch).
+- **Target branch choice:** The operator may keep the retained branch, name
+  another valid branch, or leave the input empty to resolve the repository's
+  default branch via `$provider->resolve_repository()` after verifying the
+  stored stable repository ID.
+- **Disposable preview archive (PU-024):** Step 1 preview downloads, validates
+  (SSRF, HTTPS, 1-redirect, auth-strip, size limit, retry, subdirectory and
+  WordPress/PHP compatibility), reads the package header version, and
+  unconditionally cleans up the temporary ZIP in `finally`, sharing
+  `AdmittedBranchHostAdapter::prepare_validated_archive()` with normal branch
+  deployments. Step 2 binds the resolved branch, commit, versions and
+  older-branch status in a SHA-256-signed confirmation nonce and requires an
+  explicit consent checkbox when the branch version is older than the installed
+  version.
+- **Hook-collision fence (PU-007) and lock custody:** `ManagedReleaseTargetRegistrar::should_register_targets()`
+  skips native release target registration on `POST admin-post.php?action=ran_booster_release_return_to_branch`,
+  and a request-local admission map (`admit_return_to_branch` /
+  `withdraw_return_to_branch`) lets `authorize_native_download()` and
+  `fence_native_mutation()` pass `$reply` through only when the lock token
+  matches the live `WordPressUpdaterLock` token and no native target is
+  registered for that package. `NativeReleaseTrackingFacade::return_to_branch()`
+  fails closed if a native target is registered, acquires
+  `WordPressUpdaterLock::try_acquire_without_reclaim('return_to_branch')`,
+  executes through `BranchUpdater::for_admitted_attempt()` with double
+  defense-in-depth on `selected_commit` and zero `DeploymentAttempt` rows
+  (PU-003), and commits `ManagedReleaseStore::transition(..., branch:)` only on
+  `'deployed'` while still holding the lock. A transition failure after files
+  were replaced returns `'management_state_uncertain'` without claiming the
+  switch succeeded.
+
+**Ruled out:** keeping a metadata-only return path, creating a
+`DeploymentAttempt` row for source switching, duplicating archive download and
+validation code, or persisting the preview ZIP between preflight and execution.
+
+**Reconsider if:** Branch Updater exposes a native switch-preview primitive
+that supersedes the shared archive helper, or WordPress gains a supported
+single-package branch-replacement seam.

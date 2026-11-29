@@ -342,10 +342,9 @@ final class ManagedReleaseStoreTest extends TestCase {
 		self::assertSame( array(), $database->updates );
 	}
 
-	public function test_source_transitions_preserve_disabled_and_manual_and_reset_automatic(): void {
-		// Disabled to release is refused; see the test below.
+	public function test_source_transitions_preserve_manual_and_reset_automatic(): void {
+		// Disabled is refused in both directions; see the tests below.
 		foreach ( array(
-			'disabled'  => 'disabled',
 			'manual'    => 'manual',
 			'automatic' => 'manual',
 		) as $policy => $expected_policy ) {
@@ -354,9 +353,6 @@ final class ManagedReleaseStoreTest extends TestCase {
 				array( PackageSource::RELEASE_ASSET, PackageSource::BRANCH, null ),
 			) as $transition ) {
 				list( $expected_source, $new_source, $configuration ) = $transition;
-				if ( 'disabled' === $policy && PackageSource::RELEASE_ASSET === $new_source ) {
-					continue;
-				}
 				$database = new ManagedReleaseStoreDatabase(
 					array(
 						'package_type'          => 1,
@@ -600,5 +596,120 @@ final class ManagedReleaseStoreTest extends TestCase {
 				}
 			}
 		}
+	}
+
+	public function test_a_disabled_package_never_switches_to_branch(): void {
+		$configuration = new ManagedReleaseConfiguration( 'installed', 'example.php' );
+		$database      = new ManagedReleaseStoreDatabase(
+			array(
+				'package_type'          => 1,
+				'package'               => 'installed/example.php',
+				'source'                => PackageSource::RELEASE_ASSET->value,
+				'source_revision'       => 4,
+				'source_previous'       => null,
+				'source_changed_at'     => null,
+				'source_changed_by'     => null,
+				'deployment_policy'     => DeploymentPolicy::DISABLED->value,
+				'release_configuration' => $configuration->to_json(),
+				'branch'                => 'main',
+			)
+		);
+		$store         = new ManagedReleaseStore( $database, $this->createStub( Database::class ) );
+
+		self::assertFalse(
+			$store->transition(
+				'plugin',
+				'installed/example.php',
+				PackageSource::RELEASE_ASSET,
+				4,
+				PackageSource::BRANCH,
+				null,
+				7,
+				'gh:fixture-repository:11111111-1111-4111-8111-111111111111',
+				'develop'
+			)
+		);
+		self::assertSame( array(), $database->updates );
+		self::assertSame( 'release_asset', $database->row['source'] );
+		self::assertSame( 'main', $database->row['branch'] );
+		self::assertContains( 'ROLLBACK', $database->queries );
+		self::assertNotContains( 'COMMIT', $database->queries );
+	}
+
+	public function test_returning_to_branch_writes_and_verifies_the_chosen_branch(): void {
+		$configuration = new ManagedReleaseConfiguration( 'installed', 'example.php' );
+		$database      = new ManagedReleaseStoreDatabase(
+			array(
+				'package_type'          => 1,
+				'package'               => 'installed/example.php',
+				'source'                => PackageSource::RELEASE_ASSET->value,
+				'source_revision'       => 4,
+				'source_previous'       => null,
+				'source_changed_at'     => null,
+				'source_changed_by'     => null,
+				'deployment_policy'     => DeploymentPolicy::AUTOMATIC->value,
+				'release_configuration' => $configuration->to_json(),
+				'branch'                => 'main',
+			)
+		);
+		$store         = new ManagedReleaseStore( $database, $this->createStub( Database::class ) );
+
+		self::assertTrue(
+			$store->transition(
+				'plugin',
+				'installed/example.php',
+				PackageSource::RELEASE_ASSET,
+				4,
+				PackageSource::BRANCH,
+				null,
+				7,
+				'gh:fixture-repository:11111111-1111-4111-8111-111111111111',
+				'release/2.x'
+			)
+		);
+		self::assertSame( 'branch', $database->row['source'] );
+		self::assertSame( 'manual', $database->row['deployment_policy'] );
+		self::assertSame( 'release/2.x', $database->row['branch'] );
+		self::assertSame( 'release/2.x', $database->updates[0][1]['branch'] );
+		self::assertContains( 'COMMIT', $database->queries );
+	}
+
+	public function test_transition_rejects_invalid_credential_shaped_or_misplaced_branch_argument(): void {
+		$database = new ManagedReleaseStoreDatabase(
+			array(
+				'package_type'          => 1,
+				'package'               => 'installed/example.php',
+				'source'                => PackageSource::RELEASE_ASSET->value,
+				'source_revision'       => 4,
+				'deployment_policy'     => DeploymentPolicy::MANUAL->value,
+				'release_configuration' => '{}',
+				'branch'                => 'main',
+			)
+		);
+		$store    = new ManagedReleaseStore( $database, $this->createStub( Database::class ) );
+		$token    = 'gh:fixture-repository:11111111-1111-4111-8111-111111111111';
+
+		foreach ( array( '', 'bad..branch', 'main.lock', '/leading', 'main~1', 'token=secretvalue', 'authorization:bearer', 'https://user:pass@github.com/o/r' ) as $bad_branch ) {
+			self::assertFalse(
+				$store->transition( 'plugin', 'installed/example.php', PackageSource::RELEASE_ASSET, 4, PackageSource::BRANCH, null, 7, $token, $bad_branch ),
+				'Expected refusal for branch: ' . $bad_branch
+			);
+			self::assertSame( array(), $database->updates );
+		}
+
+		self::assertFalse(
+			$store->transition(
+				'plugin',
+				'installed/example.php',
+				PackageSource::BRANCH,
+				4,
+				PackageSource::RELEASE_ASSET,
+				new ManagedReleaseConfiguration( 'installed', 'example.php' ),
+				7,
+				$token,
+				'main'
+			)
+		);
+		self::assertSame( array(), $database->updates );
 	}
 }

@@ -42,7 +42,8 @@ final class RuntimeReleaseStore extends ManagedReleaseStore {
 		PackageSource $new_source,
 		?ManagedReleaseConfiguration $configuration,
 		int $user_id,
-		string $expected_adoption_token
+		string $expected_adoption_token,
+		?string $branch = null
 	): bool {
 		if ( null !== $this->transition_failure ) {
 			throw $this->transition_failure;
@@ -56,6 +57,7 @@ final class RuntimeReleaseStore extends ManagedReleaseStore {
 			'configuration'     => $configuration,
 			'user_id'           => $user_id,
 			'adoption_token'    => $expected_adoption_token,
+			'branch'            => $branch,
 		);
 
 		return true;

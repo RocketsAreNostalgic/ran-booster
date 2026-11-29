@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin\ReleaseManagement;
 
+use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingResult;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
@@ -24,13 +25,74 @@ final class ReleaseTrackingOperations {
 	/** @var (\Closure(string,string):(array{id:int,status:string,reason:string,checked_at:int}|false|null))|null */
 	private readonly ?\Closure $stored_check;
 
+	/** @var (\Closure(string,string,int,string,?array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}):ReleaseTrackingResult)|null */
+	private readonly ?\Closure $confirmed_return;
+
+	/** @var (\Closure(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,branch_version?:string,installed_version?:string,relationship?:'newer'|'same'|'older',rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null */
+	private readonly ?\Closure $return_preview;
+
+	/** @var (\Closure(string,string):bool)|null */
+	private readonly ?\Closure $return_provider_check;
+
 	/**
 	 * @param (callable(string,string,int,string,string,string,string,?array{identity:string,tag:string,version:string,installed_version?:string,confirmation?:array{artifact_identity:string,artifact_sha256:string,installed_version:string}}):ReleaseTrackingResult)|null $confirmed_enable
 	 * @param (callable(string,string):(array{id:int,status:string,reason:string,checked_at:int}|false|null))|null $last_check The stored release check reader.
+	 * @param (callable(string,string,int,string,?array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}):ReleaseTrackingResult)|null $confirmed_return
+	 * @param (callable(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,branch_version?:string,installed_version?:string,relationship?:'newer'|'same'|'older',rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null $return_preview
+	 * @param (callable(string,string):bool)|null $return_provider_available
 	 */
-	public function __construct( private readonly ReleaseTrackingFacade $releases, ?callable $confirmed_enable = null, ?callable $last_check = null ) {
-		$this->confirmed_enable = null === $confirmed_enable ? null : \Closure::fromCallable( $confirmed_enable );
-		$this->stored_check     = null === $last_check ? null : \Closure::fromCallable( $last_check );
+	public function __construct(
+		private readonly ReleaseTrackingFacade $releases,
+		?callable $confirmed_enable = null,
+		?callable $last_check = null,
+		?callable $confirmed_return = null,
+		?callable $return_preview = null,
+		?callable $return_provider_available = null
+	) {
+		$this->confirmed_enable      = null === $confirmed_enable ? null : \Closure::fromCallable( $confirmed_enable );
+		$this->stored_check          = null === $last_check ? null : \Closure::fromCallable( $last_check );
+		$this->confirmed_return      = null !== $confirmed_return
+			? \Closure::fromCallable( $confirmed_return )
+			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->return_to_branch( ... ) : null );
+		$this->return_preview        = null !== $return_preview
+			? \Closure::fromCallable( $return_preview )
+			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->preview_return_to_branch( ... ) : null );
+		$this->return_provider_check = null !== $return_provider_available
+			? \Closure::fromCallable( $return_provider_available )
+			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->return_provider_available( ... ) : null );
+	}
+
+	/** Report whether the package's provider supports Branch archive return. */
+	public function return_provider_available( string $type, string $identifier ): bool {
+		if ( null === $this->return_provider_check ) {
+			return true;
+		}
+		try {
+			return ( $this->return_provider_check )( $type, $identifier );
+		} catch ( \Throwable ) {
+			return false;
+		}
+	}
+
+	/**
+	 * @return array{
+	 *   successful: bool,
+	 *   code: string,
+	 *   branch?: string,
+	 *   commit?: string,
+	 *   branch_version?: string,
+	 *   installed_version?: string,
+	 *   relationship?: 'newer'|'same'|'older',
+	 *   rate_limit?: array{provider:string,retry_at:int|null},
+	 *   rate_limited_provider?: string
+	 * }|null
+	 */
+	public function preview_return_to_branch( string $type, string $identifier, int $revision, string $target_branch, string $nonce ): ?array {
+		if ( null === $this->return_preview ) {
+			return null;
+		}
+
+		return ( $this->return_preview )( $type, $identifier, $revision, $target_branch, $nonce );
 	}
 
 	/**
@@ -130,15 +192,18 @@ final class ReleaseTrackingOperations {
 
 	/**
 	 * @param array{identity:string,tag:string,version:string,installed_version?:string,confirmation?:array{artifact_identity:string,artifact_sha256:string,installed_version:string}}|null $confirmed_release
+	 * @param array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}|null $confirmed_return
 	 * @return array{type:string,identifier:string,code:string,successful:bool,reason?:string,check_reason?:string,detail?:string}
 	 */
-	public function execute( string $operation, string $type, string $identifier, int $revision, string $channel, string $nonce, string $confirmed_older_release_identity = '', string $confirmed_older_release_tag = '', ?array $confirmed_release = null ): array {
+	public function execute( string $operation, string $type, string $identifier, int $revision, string $channel, string $nonce, string $confirmed_older_release_identity = '', string $confirmed_older_release_tag = '', ?array $confirmed_release = null, ?array $confirmed_return = null ): array {
 		$before = 'refresh' === $operation ? $this->last_check( $type, $identifier ) : false;
 		$result = match ( $operation ) {
 			'enable' => null === $this->confirmed_enable ? ReleaseTrackingResult::failed( 'service_unavailable', '' ) : ( $this->confirmed_enable )( $type, $identifier, $revision, $channel, $nonce, $confirmed_older_release_identity, $confirmed_older_release_tag, $confirmed_release ),
 			'change_channel' => $this->releases->change_channel( $type, $identifier, $revision, $channel, $nonce ),
 			'refresh' => $this->releases->refresh( $type, $identifier, $revision, $nonce ),
-			'return_to_branch' => $this->releases->return_to_branch( $type, $identifier, $revision, $nonce ),
+			'return_to_branch' => null !== $this->confirmed_return
+				? ( $this->confirmed_return )( $type, $identifier, $revision, $nonce, $confirmed_return )
+				: $this->releases->return_to_branch( $type, $identifier, $revision, $nonce ),
 			default => throw new \UnhandledMatchError( 'Unsupported release tracking operation.' ),
 		};
 		$code       = $result->code();

@@ -284,7 +284,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 		<?php if ( count( $packages ) > 0 ) { ?>
 		<form
 			id="<?php echo esc_attr( $bulk_form_id ); ?>"
-			class="alignleft actions bulkactions ran-booster-bulk-actions"
+			class="alignleft actions bulkactions ran-booster-bulk-actions hide-if-no-js"
 			action=""
 			method="POST"
 			data-ran-booster-package-mutation
@@ -333,7 +333,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 	<caption class="screen-reader-text"><?php echo esc_html( sprintf( /* translators: %s: Managed package type plural label, such as Plugins or Themes. */ __( 'Managed %s', 'ran-booster' ), $package_view->get_plural_label() ) ); ?></caption>
 	<thead>
 	<tr>
-		<th scope="col" class="manage-column column-cb check-column">
+		<th scope="col" class="manage-column column-cb check-column hide-if-no-js">
 			<?php if ( count( $packages ) > 0 ) { ?>
 				<input id="<?php echo esc_attr( $bulk_select_all_id ); ?>" type="checkbox" data-ran-booster-select-all>
 				<label class="screen-reader-text" for="<?php echo esc_attr( $bulk_select_all_id ); ?>"><?php echo esc_html( sprintf( /* translators: %s is plugins or themes. */ __( 'Select all %s', 'ran-booster' ), $bulk_type_label ) ); ?></label>
@@ -353,7 +353,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 				<?php if ( ! empty( $package_list_unavailable ) ) { ?>
 					<td colspan="4"><?php esc_html_e( 'Package settings could not be loaded. Review the notice above.', 'ran-booster' ); ?></td>
 				<?php } elseif ( $package_list_total > 0 ) { ?>
-					<td></td>
+					<td class="hide-if-no-js"></td>
 					<td colspan="3">
 						<?php echo esc_html( sprintf( /* translators: %s is plugins or themes. */ __( 'No managed %s match the current filters.', 'ran-booster' ), strtolower( $package_view->get_plural_label() ) ) ); ?>
 					</td>
@@ -418,25 +418,18 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 			$update_needs_attention    = ! $release_managed
 				&& $latest_attempt instanceof \RAN\Deployment\DeploymentAttempt
 				&& $latest_attempt->requires_operator_resolution();
-			if ( $policy_disabled ) {
-				$update_label = __( 'Deployment disabled', 'ran-booster' );
-			} elseif ( $provider_unavailable ) {
-				$update_label = __( 'Git provider unavailable', 'ran-booster' );
-			} elseif ( ! $credential_available ) {
-				$update_label = __( 'Credential unavailable', 'ran-booster' );
-			} else {
-				/* translators: %s is the managed package type, such as plugin or theme. */
-				$update_label = sprintf( __( 'Reinstall %s', 'ran-booster' ), $package_view->get_type() );
-			}
-			$idle_update_label = __( 'Reinstall', 'ran-booster' );
-			if ( ! $release_managed ) {
-				if ( 'queued' === $latest_activity_state ) {
-					$update_label = __( 'Reinstall queued', 'ran-booster' );
-				} elseif ( 'running' === $latest_activity_state ) {
-					$update_label = __( 'Reinstall in progress…', 'ran-booster' );
-				} elseif ( $update_needs_attention ) {
-					$update_label = __( 'Needs attention', 'ran-booster' );
-				}
+			$idle_update_label         = __( 'Reinstall', 'ran-booster' );
+			$reinstall_disabled        = ! $update_can_run || $update_in_progress || $update_needs_attention;
+			$reinstall_reason          = '';
+			if ( ! $release_managed && $reinstall_disabled ) {
+				$reinstall_reason = match ( true ) {
+					$update_in_progress     => __( 'A reinstall is already in progress.', 'ran-booster' ),
+					$provider_unavailable   => __( 'Restore the Git provider before reinstalling.', 'ran-booster' ),
+					! $provider_can_deploy  => __( 'This Git provider cannot deploy packages.', 'ran-booster' ),
+					! $credential_available => __( 'Restore the repository credential before reinstalling.', 'ran-booster' ),
+					$policy_disabled        => __( 'Set Updates to Manual or Automatic before reinstalling.', 'ran-booster' ),
+					default                 => __( 'Review the prior deployment in Activity before reinstalling.', 'ran-booster' ),
+				};
 			}
 			$provider_label = ! $provider_unavailable ? (string) $package_provider['label'] : $provider_code;
 			$source_label   = $release_managed
@@ -620,7 +613,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 				data-attempt-state="<?php echo esc_attr( $latest_activity_state ); ?>"
 			<?php } ?>
 		>
-			<th scope="row" rowspan="2" class="check-column">
+			<th scope="row" rowspan="2" class="check-column hide-if-no-js">
 				<?php $package_checkbox_id = 'ran-booster-select-' . $package_view->get_type() . '-' . $package_row_number; ?>
 				<input id="<?php echo esc_attr( $package_checkbox_id ); ?>" type="checkbox" name="ran_booster[identifiers][]" value="<?php echo esc_attr( $package_identifier ); ?>" form="<?php echo esc_attr( $bulk_form_id ); ?>" data-ran-booster-package-checkbox data-ran-booster-branch-reinstall-eligible="<?php echo esc_attr( ( ! $release_managed && ! $update_needs_attention ) ? '1' : '0' ); ?>">
 				<input type="hidden" name="ran_booster[adoption_tokens][<?php echo esc_attr( hash( 'sha256', $package_identifier ) ); ?>]" value="<?php echo esc_attr( \RAN\AdoptionIdentity::of( $package ) ?? '' ); ?>" form="<?php echo esc_attr( $bulk_form_id ); ?>">
@@ -682,9 +675,13 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 							<input type="hidden" name="ran_booster[repository]" value="<?php echo esc_attr( (string) $package->repository ); ?>">
 							<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo esc_attr( (string) $package->get_identifier() ); ?>">
 							<?php require __DIR__ . '/expected-package.php'; ?>
-							<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' button-update-package' . ( $update_in_progress ? ' ran-booster-update-is-active' : '' ) ); ?>" <?php disabled( ! $update_can_run || $update_in_progress || $update_needs_attention ); ?> data-ran-booster-update-button data-idle-label="<?php echo esc_attr( $idle_update_label ); ?>" data-update-can-run="<?php echo esc_attr( $update_can_run ? '1' : '0' ); ?>" data-reinstall-confirm-message="<?php esc_attr_e( 'Reinstall from the saved branch and overwrite local changes?', 'ran-booster' ); ?>"<?php echo $update_in_progress ? ' aria-busy="true"' : ''; ?>>
-								<span data-ran-booster-update-label><?php esc_html_e( 'Reinstall', 'ran-booster' ); ?></span>
-							</button>
+							<?php $reinstall_reason_id = 'ran-booster-reinstall-reason-' . $package_row_number; ?>
+							<span class="ran-booster-reason-tooltip"<?php echo $reinstall_disabled && '' !== $reinstall_reason ? ' data-ran-booster-reason-tooltip' : ''; ?>>
+								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' button-update-package' . ( $update_in_progress ? ' ran-booster-update-is-active' : '' ) ); ?>" <?php disabled( $reinstall_disabled ); ?> aria-disabled="<?php echo $reinstall_disabled ? 'true' : 'false'; ?>"<?php echo $reinstall_disabled && '' !== $reinstall_reason ? ' title="' . esc_attr( $reinstall_reason ) . '" aria-describedby="' . esc_attr( $reinstall_reason_id ) . '"' : ''; ?> data-ran-booster-update-button data-idle-label="<?php echo esc_attr( $idle_update_label ); ?>" data-update-can-run="<?php echo esc_attr( $update_can_run ? '1' : '0' ); ?>" data-reinstall-confirm-message="<?php esc_attr_e( 'Reinstall from the saved branch and overwrite local changes?', 'ran-booster' ); ?>"<?php echo $update_in_progress ? ' aria-busy="true"' : ''; ?>>
+									<span data-ran-booster-update-label><?php esc_html_e( 'Reinstall', 'ran-booster' ); ?></span>
+								</button>
+								<span id="<?php echo esc_attr( $reinstall_reason_id ); ?>" class="ran-booster-reason-tooltip__bubble" role="tooltip" hidden><?php echo esc_html( $reinstall_reason ); ?></span>
+							</span>
 							<span class="screen-reader-text" aria-live="polite" data-ran-booster-update-message></span>
 						</form>
 					<?php } ?>

@@ -80,6 +80,7 @@
 				}
 				button.addEventListener('click', function (event) {
 					if (
+						this.getAttribute('aria-disabled') === 'true' ||
 						!confirmPackageReinstall(this) ||
 						!markPackageUpdateSubmitting(this)
 					) {
@@ -89,9 +90,41 @@
 				});
 			});
 
+		initPackageRowReinstallTooltips();
 		initBulkPackageControls();
 		initConfirmedPackageRemovals();
 		initPackageUpdateProgress();
+	}
+
+	function initPackageRowReinstallTooltips() {
+		const sync = function () {
+			if (window.ranBoosterReasonTooltipInitialized !== true) {
+				return;
+			}
+			document
+				.querySelectorAll(
+					'.ran-booster-package-row__update-form [data-ran-booster-reason-tooltip] [data-ran-booster-update-button]'
+				)
+				.forEach(function (button) {
+					if (
+						button.getAttribute('aria-disabled') !== 'true' ||
+						button.getAttribute('aria-busy') === 'true'
+					) {
+						return;
+					}
+					button.disabled = false;
+					button.removeAttribute('title');
+				});
+		};
+
+		if (window.ranBoosterReasonTooltipInitialized !== true) {
+			document.addEventListener(
+				'ran-booster:reason-tooltip-ready',
+				sync,
+				{ once: true }
+			);
+		}
+		sync();
 	}
 
 	function initPackageLeaveGuard() {
@@ -487,10 +520,16 @@
 					'.ran-booster-reason-tooltip'
 				);
 				const reason = wrapper?.querySelector('[role="tooltip"]');
+				const save = document.querySelector?.(
+					'[data-ran-booster-package-settings-save][data-ran-booster-disable-updates-only="1"]'
+				);
 
 				const sync = function () {
 					if (notice) {
 						notice.hidden = select.value === 'disabled';
+					}
+					if (save) {
+						save.disabled = select.value !== 'disabled';
 					}
 					if (reinstall) {
 						const available =
@@ -1032,6 +1071,21 @@
 				} else {
 					button.removeAttribute('aria-busy');
 					button.removeAttribute('aria-disabled');
+					if (!button.disabled) {
+						button.removeAttribute('title');
+						button.removeAttribute('aria-describedby');
+						const wrapper = button.closest?.(
+							'.ran-booster-reason-tooltip'
+						);
+						wrapper?.removeAttribute(
+							'data-ran-booster-reason-tooltip'
+						);
+						const reason =
+							wrapper?.querySelector?.('[role="tooltip"]');
+						if (reason) {
+							reason.hidden = true;
+						}
+					}
 				}
 				button.classList.toggle(
 					'ran-booster-update-is-active',

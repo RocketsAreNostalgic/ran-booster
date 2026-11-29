@@ -2287,7 +2287,9 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( 'class="ran-booster-package-list-filters"', $view );
 		self::assertStringContainsString( 'class="ran-booster-package-list-search search-form"', $view );
 		self::assertStringContainsString( 'class="tablenav top ran-booster-package-toolbar"', $view );
-		self::assertStringContainsString( 'class="alignleft actions bulkactions ran-booster-bulk-actions"', $view );
+		self::assertStringContainsString( 'class="alignleft actions bulkactions ran-booster-bulk-actions hide-if-no-js"', $view );
+		self::assertStringContainsString( '.no-js .ran-booster-admin .ran-booster-bulk-actions,', $package_css );
+		self::assertMatchesRegularExpression( '/\.no-js\s+\.ran-booster-admin\s+\.ran-booster-package-toolbar\.tablenav\.top\s+\.actions \{\s+display: none;/', $package_css );
 		self::assertStringContainsString( 'class="tablenav-pages one-page"', $view );
 		self::assertStringContainsString( 'class="displaying-num"', $view );
 		self::assertStringNotContainsString( 'ran-booster-package-row__facts', $view );
@@ -2601,7 +2603,8 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertSame( 1, substr_count( $view, 'ran-booster-data-table-wrap' ) );
 		self::assertStringContainsString( '<caption class="screen-reader-text">', $table );
 		self::assertStringContainsString( '<tbody id="the-list">', $table );
-		self::assertStringContainsString( '<th scope="row" rowspan="2" class="check-column">', $table );
+		self::assertStringContainsString( '<th scope="col" class="manage-column column-cb check-column hide-if-no-js">', $table );
+		self::assertStringContainsString( '<th scope="row" rowspan="2" class="check-column hide-if-no-js">', $table );
 		self::assertStringContainsString( '<td colspan="3" class="ran-booster-package-row__details">', $table );
 		self::assertStringContainsString( 'data-ran-booster-select-all', $table );
 		self::assertStringContainsString( 'data-ran-booster-package-checkbox', $table );

@@ -41,15 +41,20 @@ final readonly class BulkPackageResult {
 		}
 	}
 
-	/** @param array{selected: int, changed: int, unchanged: int} $result */
-	public static function policy( string $operation, array $result ): self {
+	/**
+	 * @param array{selected: int, changed: int, unchanged: int} $result
+	 * @param array<string, int>                                 $skipped_by_reason
+	 */
+	public static function policy( string $operation, array $result, array $skipped_by_reason = array() ): self {
+		ksort( $skipped_by_reason, SORT_STRING );
+
 		return new self(
 			$operation,
-			$result['selected'],
+			$result['selected'] + array_sum( $skipped_by_reason ),
 			$result['changed'],
 			$result['unchanged'],
 			0,
-			array(),
+			$skipped_by_reason,
 			'not_required'
 		);
 	}

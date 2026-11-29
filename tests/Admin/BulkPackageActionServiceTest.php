@@ -271,6 +271,100 @@ final class BulkPackageActionServiceTest extends TestCase {
 		self::assertSame( array( 'package', 'repository', 'branch', 'deployment_policy', 'provider', 'provider_repository_id', 'private', 'credential_id', 'subdirectory', 'source', 'source_revision', 'adoption_token' ), array_keys( $plugins->snapshots[0] ) );
 	}
 
+	public function test_manual_and_automatic_policy_skip_unavailable_providers_while_updating_eligible_packages(): void {
+		$eligible = BulkActionPackage::make( 'eligible/eligible.php', 'fixture' );
+		$eligible->set_source( PackageSource::RELEASE_ASSET, 2 );
+		$missing = BulkActionPackage::make( 'missing/missing.php', 'missing-provider' );
+		$plugins = new BulkActionPluginRepository(
+			array(
+				'eligible/eligible.php' => $eligible,
+				'missing/missing.php'   => $missing,
+			)
+		);
+
+		$policy_operations = array(
+			'policy-manual'    => DeploymentPolicy::MANUAL,
+			'policy-automatic' => DeploymentPolicy::AUTOMATIC,
+		);
+		foreach ( $policy_operations as $operation => $expected ) {
+			$result = $this->service( $plugins, true )->execute(
+				self::action(
+					'plugin',
+					array(
+						'bulk_action' => $operation,
+						'identifiers' => array( 'eligible/eligible.php', 'missing/missing.php' ),
+					)
+				)
+			);
+
+			self::assertSame( 2, $result->selected, $operation );
+			self::assertSame( 1, $result->changed, $operation );
+			self::assertSame( 0, $result->unchanged, $operation );
+			self::assertSame( array( 'provider_unavailable' => 1 ), $result->skipped_by_reason, $operation );
+			self::assertSame( $expected, $plugins->policy, $operation );
+			self::assertCount( 1, $plugins->snapshots, $operation );
+			self::assertSame( 'eligible/eligible.php', $plugins->snapshots[0]['package'], $operation );
+		}
+	}
+
+	public function test_manual_and_automatic_policy_skip_without_writing_when_every_selection_has_an_unavailable_provider(): void {
+		$missing = BulkActionPackage::make( 'missing/missing.php', 'missing-provider' );
+		$missing->set_source( PackageSource::RELEASE_ASSET, 2 );
+		$missing->set_deployment_policy( DeploymentPolicy::DISABLED );
+		$plugins = new BulkActionPluginRepository( array( 'missing/missing.php' => $missing ) );
+
+		$result = $this->service( $plugins, true )->execute(
+			self::action(
+				'plugin',
+				array(
+					'bulk_action' => 'policy-manual',
+					'identifiers' => array( 'missing/missing.php' ),
+				)
+			)
+		);
+
+		self::assertSame( 1, $result->selected );
+		self::assertSame( 0, $result->changed );
+		self::assertSame( 0, $result->unchanged );
+		self::assertSame( array( 'provider_unavailable' => 1 ), $result->skipped_by_reason );
+		self::assertSame( array(), $plugins->snapshots );
+		self::assertNull( $plugins->policy );
+		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
+	}
+
+	public function test_wordpress_plugin_activation_remains_available_when_the_provider_is_unavailable(): void {
+		$missing = BulkActionPackage::make( 'missing/missing.php', 'missing-provider' );
+		$plugins = new BulkActionPluginRepository( array( 'missing/missing.php' => $missing ) );
+
+		$enabled = $this->service( $plugins )->execute(
+			self::action(
+				'plugin',
+				array(
+					'bulk_action' => BulkPackageAction::ACTIVATE_PLUGINS,
+					'identifiers' => array( 'missing/missing.php' ),
+				)
+			)
+		);
+
+		self::assertSame( 1, $enabled->changed );
+		self::assertSame( array(), $enabled->skipped_by_reason );
+		self::assertContains( 'missing/missing.php', $GLOBALS['ran_booster_bulk_active_plugins'] );
+
+		$disabled = $this->service( $plugins )->execute(
+			self::action(
+				'plugin',
+				array(
+					'bulk_action' => BulkPackageAction::DEACTIVATE_PLUGINS,
+					'identifiers' => array( 'missing/missing.php' ),
+				)
+			)
+		);
+
+		self::assertSame( 1, $disabled->changed );
+		self::assertSame( array(), $disabled->skipped_by_reason );
+		self::assertNotContains( 'missing/missing.php', $GLOBALS['ran_booster_bulk_active_plugins'] );
+	}
+
 	public function test_manual_and_automatic_policy_fail_atomically_when_readiness_is_unavailable(): void {
 		$plugin  = BulkActionPackage::make( 'example/example.php', 'fixture', true, 'missing-profile' );
 		$plugins = new BulkActionPluginRepository( array( 'example/example.php' => $plugin ) );

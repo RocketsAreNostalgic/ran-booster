@@ -12,6 +12,7 @@ defined( 'WPINC' ) || die;
 
 $push_to_deploy_documentation_url = admin_url( 'admin.php?page=ran-booster&tab=documentation#ran-booster-push-to-deploy' );
 $push_to_deploy_provider_url      = admin_url( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '#ran-booster-webhook-secrets-heading' );
+$provider_unavailable             = isset( $provider_unavailable ) && true === $provider_unavailable;
 $release_automation               = isset( $package_automation_source ) && 'release_asset' === $package_automation_source;
 $automatic_available              = $release_automation || $provider_webhook_available;
 $package_field_grid               = isset( $package_field_layout ) && 'grid' === $package_field_layout;
@@ -49,20 +50,22 @@ $render_development_safety_notice = static function () use ( $show_development_s
 	}
 };
 
-$render_policy_select = static function () use ( $deployment_policy, $automatic_available, $release_automation, $package_field_form ): void {
+$render_policy_select = static function () use ( $deployment_policy, $automatic_available, $provider_unavailable, $release_automation, $package_field_form ): void {
 	?>
 		<select name="ran_booster[deployment_policy]" id="ran-booster-deployment-policy" class="ran-booster-deployment-policy-input"<?php echo '' !== $package_field_form ? ' form="' . esc_attr( $package_field_form ) . '"' : ''; ?>>
 			<option value="<?php echo esc_attr( \RAN\Deployment\DeploymentPolicy::DISABLED->value ); ?>" <?php selected( $deployment_policy, \RAN\Deployment\DeploymentPolicy::DISABLED->value ); ?>><?php esc_html_e( 'Disabled — do not let Booster update this package', 'ran-booster' ); ?></option>
-			<option value="<?php echo esc_attr( \RAN\Deployment\DeploymentPolicy::MANUAL->value ); ?>" <?php selected( $deployment_policy, \RAN\Deployment\DeploymentPolicy::MANUAL->value ); ?>><?php esc_html_e( 'Manual — update only when requested', 'ran-booster' ); ?></option>
-			<option value="<?php echo esc_attr( \RAN\Deployment\DeploymentPolicy::AUTOMATIC->value ); ?>" <?php selected( $deployment_policy, \RAN\Deployment\DeploymentPolicy::AUTOMATIC->value ); ?> <?php disabled( ! $automatic_available ); ?>><?php echo esc_html( $release_automation ? __( 'Automatic — install validated releases through WordPress Updates', 'ran-booster' ) : __( 'Automatic — deploy signed repository pushes', 'ran-booster' ) ); ?></option>
+			<option value="<?php echo esc_attr( \RAN\Deployment\DeploymentPolicy::MANUAL->value ); ?>" <?php selected( $deployment_policy, \RAN\Deployment\DeploymentPolicy::MANUAL->value ); ?> <?php disabled( $provider_unavailable ); ?>><?php esc_html_e( 'Manual — update only when requested', 'ran-booster' ); ?></option>
+			<option value="<?php echo esc_attr( \RAN\Deployment\DeploymentPolicy::AUTOMATIC->value ); ?>" <?php selected( $deployment_policy, \RAN\Deployment\DeploymentPolicy::AUTOMATIC->value ); ?> <?php disabled( $provider_unavailable || ! $automatic_available ); ?>><?php echo esc_html( $release_automation ? __( 'Automatic — install validated releases through WordPress Updates', 'ran-booster' ) : __( 'Automatic — deploy signed repository pushes', 'ran-booster' ) ); ?></option>
 		</select>
 	<?php
 };
 
-$render_policy_description = static function () use ( $operation_layout, $policy_source_toggle, $branch_policy_description, $release_automation, $provider_webhook_available, $show_development_safety_notice, $push_to_deploy_documentation_url, $push_to_deploy_provider_url ): void {
+$render_policy_description = static function () use ( $operation_layout, $policy_source_toggle, $branch_policy_description, $provider_unavailable, $release_automation, $provider_webhook_available, $show_development_safety_notice, $push_to_deploy_documentation_url, $push_to_deploy_provider_url ): void {
 	$source_attribute = $policy_source_toggle ? ' data-ran-booster-policy-source="branch"' : '';
-	if ( $release_automation ) {
+	if ( $provider_unavailable ) {
 		?>
+			<p class="description"><?php esc_html_e( 'Only Disabled can be saved while the Git provider is unavailable.', 'ran-booster' ); ?></p>
+		<?php } elseif ( $release_automation ) { ?>
 			<p class="description"><?php esc_html_e( 'Manual waits for an administrator. Automatic installs validated releases.', 'ran-booster' ); ?></p>
 		<?php } elseif ( ! $provider_webhook_available ) { ?>
 			<p class="description"<?php echo $source_attribute; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static attribute. ?>>

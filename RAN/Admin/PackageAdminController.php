@@ -693,6 +693,37 @@ final class PackageAdminController {
 			BulkPackageAction::POLICY_AUTOMATIC => __( 'Automatic', 'ran-booster' ),
 			default => __( 'Manual', 'ran-booster' ),
 		};
+		if ( $result->skipped() > 0 ) {
+			$message = sprintf(
+				/* translators: 1: changed count, 2: package type, 3: policy label, 4: unchanged count, 5: skipped count. */
+				__( 'Changed %1$d %2$s to %3$s. Already in that state: %4$d. Skipped: %5$d.', 'ran-booster' ),
+				$result->changed,
+				$plural,
+				$policy_label,
+				$result->unchanged,
+				$result->skipped()
+			);
+			$message = $this->append_bulk_reasons(
+				$message,
+				$result->skipped_by_reason,
+				array(
+					'provider_unavailable' => __( 'Git provider unavailable', 'ran-booster' ),
+				)
+			);
+			$add_context_message(
+				array(
+					'type'     => 'warning',
+					'feedback' => 'bulk_policy',
+					'message'  => $message,
+					'code'     => 'bulk_policy',
+				),
+				array(
+					'operation' => $result->operation,
+					'step'      => 'bulk_package_action',
+				)
+			);
+			return;
+		}
 		$dashboard->add_message(
 			array(
 				'type'     => 'success',
@@ -725,10 +756,26 @@ final class PackageAdminController {
 			if ( ! $package instanceof Package ) {
 				throw new RuntimeException( 'The managed package repository is unavailable.' );
 			}
-			$this->providers->get( $package->get_provider_code() ?? throw new \TypeError( 'The managed package provider is unavailable.' ) );
-			return $package;
+			try {
+				$this->providers->get( $package->get_provider_code() ?? throw new \TypeError( 'The managed package provider is unavailable.' ) );
+				return $package;
+			} catch ( UnknownProvider $failure ) {
+				// Turning updates off is the one safe edit allowed while the stored provider is unavailable.
+				if ( 'disabled' === ( $request['deployment_policy'] ?? null )
+					&& ! $this->enabled( $request, 'reinstall_after_save' ) ) {
+					try {
+						$unchanged = $this->repositories?->resolve_unchanged( $request, $package );
+					} catch ( Throwable ) {
+						$unchanged = null;
+					}
+					if ( null !== $unchanged ) {
+						return $package;
+					}
+				}
+				throw $failure;
+			}
 		} catch ( InvalidProviderCode | UnknownProvider $failure ) {
-			$message = __( 'This package cannot be edited until its stored Git provider is registered again.', 'ran-booster' );
+			$message = __( 'Only turning updates off is allowed until this package\'s stored Git provider is registered again.', 'ran-booster' );
 		} catch ( Throwable $failure ) {
 			$message = __( 'Booster could not verify the managed package Git provider. No changes were made.', 'ran-booster' );
 		}

@@ -836,10 +836,10 @@ jobs:
             env:
                 RAN_BOOSTER_BITBUCKET_TEST_DISPOSABLE: '1'
                 RAN_BOOSTER_WORDPRESS_PATH: ${{ github.workspace }}/build/wordpress
-                RAN_BOOSTER_BITBUCKET_ARCHIVE: ${{ github.workspace }}/build/ran-booster-bitbucket-0.1.0-beta.17.zip
+                RAN_BOOSTER_BITBUCKET_ARCHIVE: ${{ github.workspace }}/build/ran-booster-bitbucket-0.1.0-beta.21.zip
             run: |
                 curl --fail --location --silent --show-error \
-                    'https://github.com/RocketsAreNostalgic/ran-booster-bitbucket/releases/download/v0.1.0-beta.17/ran-booster-bitbucket-0.1.0-beta.17.zip' \
+                    'https://github.com/RocketsAreNostalgic/ran-booster-bitbucket/releases/download/v0.1.0-beta.21/ran-booster-bitbucket-0.1.0-beta.21.zip' \
                     --output "$RAN_BOOSTER_BITBUCKET_ARCHIVE"
                 export PHP_BIN="$(command -v php)"
                 export WP_CLI_BIN="$(command -v wp)"

@@ -90,6 +90,12 @@
 	margin: 0;
 }
 
+/* Bulk actions require JavaScript for selection and Apply state; hide them without JS so no dead controls remain. */
+.no-js .ran-booster-admin .ran-booster-bulk-actions,
+.no-js .ran-booster-admin .ran-booster-package-table .hide-if-no-js {
+	display: none;
+}
+
 .ran-booster-admin .ran-booster-package-toolbar .ran-booster-bulk-actions {
 	padding: 0;
 }
@@ -322,6 +328,12 @@
 }
 
 .ran-booster-admin
+	.ran-booster-package-row__update-form
+	> .ran-booster-reason-tooltip {
+	display: contents;
+}
+
+.ran-booster-admin
 	.ran-booster-package-row__action-group
 	.button-update-package {
 	box-sizing: border-box;
@@ -442,6 +454,17 @@
 	> .check-column {
 	padding-inline-start: var(--ran-booster-space-5);
 	border-inline-start: 3px solid var(--wpds-color-stroke-interactive-brand);
+}
+
+@media screen and (min-width: 783px) {
+	.no-js
+		.ran-booster-admin
+		.ran-booster-package-table
+		.ran-booster-package-row--primary.ran-booster-package-row--wordpress-active
+		> .ran-booster-package-row__identity {
+		border-inline-start: 3px solid
+			var(--wpds-color-stroke-interactive-brand);
+	}
 }
 
 @media screen and (min-width: 783px) and (max-width: 1200px) {
@@ -623,6 +646,36 @@
 		display: block;
 		grid-column: 2;
 		inline-size: auto;
+	}
+
+	.no-js
+		.ran-booster-admin
+		.ran-booster-package-toolbar.tablenav.top
+		.actions {
+		display: none;
+	}
+
+	.no-js
+		.ran-booster-admin
+		.ran-booster-package-table
+		.ran-booster-package-row--primary,
+	.no-js
+		.ran-booster-admin
+		.ran-booster-package-table
+		.ran-booster-package-row--details {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.no-js
+		.ran-booster-admin
+		.ran-booster-package-table
+		:is(
+			.ran-booster-package-row__identity,
+			.ran-booster-package-row__summary,
+			.ran-booster-package-row__actions,
+			.ran-booster-package-row__details
+		) {
+		grid-column: 1;
 	}
 }
 

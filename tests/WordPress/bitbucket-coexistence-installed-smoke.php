@@ -33,7 +33,7 @@ foreach ( array( $ran_booster_bb_site, WP_CONTENT_DIR, WP_PLUGIN_DIR, $ran_boost
 }
 require_once ABSPATH . 'wp-admin/includes/plugin.php';
 $ran_booster_bb_headers = get_plugin_data( $ran_booster_bb_root . '/ran-booster-bitbucket.php', false, false );
-if ( '0.1.0-beta.17' !== $ran_booster_bb_headers['Version']
+if ( '0.1.0-beta.21' !== $ran_booster_bb_headers['Version']
 	|| ! is_plugin_active( 'ran-booster-bitbucket/ran-booster-bitbucket.php' )
 	|| ! is_plugin_active( 'ran-booster/ran-booster.php' ) ) {
 	throw new RuntimeException( 'The exact released Bitbucket and Core must be active.' );

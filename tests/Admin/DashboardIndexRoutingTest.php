@@ -3855,6 +3855,38 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertSame( 'bulk_policy', $dashboard->messages[0]['feedback'] );
 	}
 
+	public function test_signed_bulk_policy_notice_reports_skipped_unavailable_providers_as_a_warning(): void {
+		$dashboard = $this->dashboard( $this->throwing_secrets() );
+		$url       = $dashboard->bulk_package_redirect(
+			'theme',
+			BulkPackageResult::policy(
+				BulkPackageAction::POLICY_MANUAL,
+				array(
+					'selected'  => 2,
+					'changed'   => 1,
+					'unchanged' => 1,
+				),
+				array(
+					'provider_unavailable' => 1,
+				)
+			)
+		);
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.WP.AlternativeFunctions.parse_url_parse_url -- The test reconstructs the signed redirect query.
+		parse_str( (string) parse_url( $url, PHP_URL_QUERY ), $_GET );
+
+		$dashboard->get_themes();
+
+		self::assertCount( 1, $dashboard->messages );
+		self::assertSame( 'warning', $dashboard->messages[0]['type'] );
+		self::assertSame(
+			'Changed 1 themes to Manual. Already in that state: 1. Skipped: 1. Git provider unavailable: 1.',
+			$dashboard->messages[0]['message']
+		);
+		self::assertSame( 'bulk_policy', $dashboard->messages[0]['feedback'] );
+		self::assertSame( 'bulk_policy', $dashboard->messages[0]['code'] );
+	}
+
 	public function test_signed_bulk_error_is_an_inline_record_with_a_feedback_pointer_code(): void {
 		$dashboard = $this->dashboard( $this->throwing_secrets() );
 		$url       = $dashboard->bulk_package_redirect( 'plugin', BulkPackageResult::error( BulkPackageAction::QUEUE_UPDATE, 2, 'stale' ) );

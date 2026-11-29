@@ -7,6 +7,7 @@ namespace RAN\Admin;
 use InvalidArgumentException;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Package;
+use RAN\PackageSource;
 use RAN\InvalidPackageSubdirectory;
 use RAN\RepositoryProvider\ArchiveRequest;
 use RAN\RepositoryProvider\RepositoryReference;
@@ -121,7 +122,6 @@ final readonly class PackageRepositoryRequestResolver {
 			return null;
 		}
 
-		$this->providers->get( $provider );
 		$deployment_policy_input = $request['deployment_policy'] ?? DeploymentPolicy::MANUAL->value;
 		if ( ! is_string( $deployment_policy_input ) ) {
 			throw new InvalidArgumentException( 'Choose a valid deployment policy.' );
@@ -131,14 +131,19 @@ final readonly class PackageRepositoryRequestResolver {
 		} catch ( InvalidArgumentException ) {
 			throw new InvalidArgumentException( 'Choose a valid deployment policy.' );
 		}
+		if ( DeploymentPolicy::DISABLED !== $deployment_policy ) {
+			$this->providers->get( $provider );
+		}
 		if ( DeploymentPolicy::AUTOMATIC === $deployment_policy ) {
 			$this->providers->require_capability( $provider, WebhookNormalizer::class );
 		}
 
-		$branch_input = $request['branch'] ?? '';
-		$branch       = is_string( $branch_input ) ? trim( sanitize_text_field( wp_unslash( $branch_input ) ) ) : '';
+		$branch_input  = $request['branch'] ?? '';
+		$branch        = is_string( $branch_input ) ? trim( sanitize_text_field( wp_unslash( $branch_input ) ) ) : '';
+		$stored_branch = (string) $stored->get_branch();
 		// An empty field asks for the repository's default branch, which only the provider knows; a different branch needs it too.
-		if ( '' === $branch || $branch !== (string) $stored->get_branch() ) {
+		// A release-managed package with no stored branch keeps its empty stored branch without asking the provider.
+		if ( $branch !== $stored_branch || ( '' === $branch && PackageSource::RELEASE_ASSET !== $stored->get_source() ) ) {
 			return null;
 		}
 

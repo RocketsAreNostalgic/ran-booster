@@ -122,13 +122,22 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertStringContainsString( '<code>temporarily-offline</code>', $html );
 		self::assertStringContainsString( '<code>owner/exact-repository</code>', $html );
 		self::assertStringContainsString( '<code>stable-provider-id</code>', $html );
-		self::assertStringContainsString( 'until its Git provider is <a href="https://example.test/wp-admin/admin.php?page=ran-booster-extensions">registered again</a>.', $html );
+		self::assertStringContainsString( 'This package remains linked, but it cannot be deployed or changed except to turn updates off until its Git provider is <a href="https://example.test/wp-admin/admin.php?page=ran-booster-extensions">registered again</a>.', $html );
 		self::assertStringNotContainsString( 'tab=temporarily-offline', $html, 'No control may link to the not-found tab of an unregistered provider.' );
 		self::assertStringContainsString( '<fieldset  disabled="disabled"', $html );
 		self::assertStringContainsString( 'temporarily-offline — Git provider unavailable', $html );
 		self::assertStringNotContainsString( 'href="https://github.com/owner/exact-repository"', $html );
 		self::assertStringContainsString( 'id="ran-booster-package-edit-form"', $html );
 		self::assertStringContainsString( 'form="ran-booster-package-edit-form"', $html );
+		self::assertStringContainsString( 'name="ran_booster[credential_id]" value=""', $html );
+		self::assertStringContainsString( 'name="ran_booster[branch]" value="release"', $html );
+		self::assertStringContainsString( 'name="ran_booster[subdirectory]" value=""', $html );
+		self::assertStringContainsString( 'Only Disabled can be saved while the Git provider is unavailable.', $html );
+		self::assertMatchesRegularExpression( '/<option value="disabled"\s*>Disabled/', $html );
+		self::assertMatchesRegularExpression( '/<option value="manual"[^>]*disabled="disabled"/', $html );
+		self::assertMatchesRegularExpression( '/<option value="automatic"[^>]*disabled="disabled"/', $html );
+		self::assertMatchesRegularExpression( '/<button[^>]*data-ran-booster-package-settings-save(?![^>]*disabled="disabled")[^>]*data-ran-booster-disable-updates-only="1"/', $html );
+		self::assertStringContainsString( 'title="Restore the Git provider before reinstalling."', $html );
 		self::assertStringContainsString( 'ran-booster-package-settings__save-actions', $html );
 		self::assertStringContainsString( 'ran-booster-package-danger-zone', $html );
 		self::assertStringContainsString( 'value="unlink-plugin"', $html );
@@ -136,6 +145,14 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertSame( 2, substr_count( $html, 'name="ran_booster[confirm_package_removal]" value="1" required' ) );
 		self::assertSame( 3, substr_count( $html, 'name="ran_booster[expected_source_revision]" value="1"' ) );
 		self::assertStringContainsString( 'name="_ran_booster_reinstall_nonce"', $html );
+
+		// When Updates is already Disabled, Save stays disabled because nothing remains to turn off.
+		$package->set_deployment_policy( DeploymentPolicy::DISABLED );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+		$disabled_html = (string) ob_get_clean();
+		self::assertMatchesRegularExpression( '/<button[^>]*data-ran-booster-package-settings-save[^>]*disabled="disabled"/', $disabled_html );
+		self::assertStringNotContainsString( 'data-ran-booster-disable-updates-only="1"', $disabled_html );
 	}
 
 	/** @return array<string, array{bool, string}> */
@@ -314,6 +331,12 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Review management removal', $html );
 		self::assertStringContainsString( 'stable-provider-id', $html );
 		self::assertStringContainsString( 'button-update-package"  disabled="disabled"', $html );
+		self::assertStringContainsString( 'class="ran-booster-reason-tooltip" data-ran-booster-reason-tooltip', $html );
+		self::assertStringContainsString( 'aria-disabled="true" title="Restore the Git provider before reinstalling." aria-describedby="ran-booster-reinstall-reason-1"', $html );
+		self::assertStringContainsString( '<span id="ran-booster-reinstall-reason-1" class="ran-booster-reason-tooltip__bubble" role="tooltip" hidden>Restore the Git provider before reinstalling.</span>', $html );
+		self::assertStringContainsString( 'class="alignleft actions bulkactions ran-booster-bulk-actions hide-if-no-js"', $html );
+		self::assertStringContainsString( 'class="manage-column column-cb check-column hide-if-no-js"', $html );
+		self::assertStringContainsString( 'class="check-column hide-if-no-js"', $html );
 		foreach ( array(
 			'expected_provider'               => 'temporarily-offline',
 			'expected_provider_repository_id' => 'stable-provider-id',
@@ -407,6 +430,8 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertMatchesRegularExpression( '#The saved repository <a href="https://example\.test/wp-admin/admin\.php\?page=ran-booster&amp;tab=[a-z0-9_-]+&amp;view=credentials">credential</a> is unavailable; this private repository cannot be updated\.#', $html );
 		self::assertStringContainsString( 'data-ran-booster-update-label>Reinstall</span>', $html );
 		self::assertStringContainsString( 'button-update-package"  disabled="disabled"', $html );
+		self::assertStringContainsString( 'title="Restore the repository credential before reinstalling."', $html );
+		self::assertStringContainsString( 'role="tooltip" hidden>Restore the repository credential before reinstalling.</span>', $html );
 		self::assertMatchesRegularExpression( '/ran-booster-package-row__wordpress-state">\\s*<span class="ran-booster-package-row__state-label">WordPress<\\/span>\\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">Disabled<\\/span>/', $html );
 		self::assertStringContainsString( '>WordPress</span>', $html );
 		self::assertStringContainsString( '>Disabled</span>', $html );
@@ -453,6 +478,8 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertStringContainsString( 'ran-booster-package-row__update-form', $html );
 		self::assertStringContainsString( 'data-ran-booster-update-label>Reinstall</span>', $html );
 		self::assertStringContainsString( 'button-update-package"  disabled="disabled"', $html );
+		self::assertStringContainsString( 'title="Set Updates to Manual or Automatic before reinstalling."', $html );
+		self::assertStringContainsString( 'role="tooltip" hidden>Set Updates to Manual or Automatic before reinstalling.</span>', $html );
 		self::assertStringContainsString( 'data-update-can-run="0"', $html );
 		self::assertStringContainsString( '>Edit settings<span class="screen-reader-text">: ', $html );
 		self::assertMatchesRegularExpression(

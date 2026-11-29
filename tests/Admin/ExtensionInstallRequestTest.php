@@ -56,7 +56,7 @@ final class ExtensionInstallRequestTest extends TestCase {
 		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', $compatible ? 15 : 10 );
 		define( 'RAN_BOOSTER_ADDON_API_VERSION', 17 );
 		$plugin = 'ran-booster-bitbucket/ran-booster-bitbucket.php';
-		$GLOBALS['ran_booster_extension_request_plugins'][ $plugin ]              = array( 'Version' => '0.1.0-beta.17' );
+		$GLOBALS['ran_booster_extension_request_plugins'][ $plugin ]              = array( 'Version' => '0.1.0-beta.21' );
 		$GLOBALS['ran_booster_extension_request_capabilities']['activate_plugin'] = true;
 		$_POST = array(
 			'extension_id' => 'ran-booster-bitbucket',

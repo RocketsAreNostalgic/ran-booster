@@ -49,6 +49,14 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 
 	public ?ReleaseTrackingResult $refresh_result = null;
 
+	/** @var list<array{id:int,status:string,reason:string,checked_at:int}> Stored release checks, newest last, as the registrar reads Activity. */
+	public array $stored_checks = array();
+
+	public bool $stored_checks_unreadable = false;
+
+	/** @var array{status:string,reason:string}|null|false What a refresh stores: null derives a success from the status, false stores nothing. */
+	public array|false|null $refresh_stores = null;
+
 	/** @var null|callable():void */
 	public $after_candidate_list = null;
 
@@ -156,8 +164,38 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 
 	public function refresh( string $type, string $identifier, int $expected_source_revision, string $nonce ): ReleaseTrackingResult {
 		$this->calls[] = array( 'refresh', $type, $identifier, $expected_source_revision, $nonce );
+		$result        = $this->refresh_result ?? ReleaseTrackingResult::succeeded( 'release_refreshed', 'Release status refreshed.' );
+		// By default a successful check whose status carries a check time stores its row, as the updater's observation does.
+		$stored = $this->refresh_stores ?? ( $result->successful() && '' !== $this->release_status->last_checked_at()
+			? array(
+				'status' => 'succeeded',
+				'reason' => $this->release_status->update_available() ? 'update_available' : 'no_newer_candidate',
+			)
+			: false );
+		if ( false !== $stored ) {
+			$this->store_check( $stored['status'], $stored['reason'] );
+		}
 
-		return $this->refresh_result ?? ReleaseTrackingResult::succeeded( 'release_refreshed', 'Release status refreshed.' );
+		return $result;
+	}
+
+	public function store_check( string $status, string $reason, int $checked_at = 1795000000 ): void {
+		$this->stored_checks[] = array(
+			'id'         => count( $this->stored_checks ) + 1,
+			'status'     => $status,
+			'reason'     => $reason,
+			'checked_at' => $checked_at,
+		);
+	}
+
+	/** @return array{id:int,status:string,reason:string,checked_at:int}|false|null */
+	public function last_check( string $type, string $identifier ): array|false|null {
+		unset( $type, $identifier );
+		if ( $this->stored_checks_unreadable ) {
+			return false;
+		}
+
+		return array() === $this->stored_checks ? null : $this->stored_checks[ count( $this->stored_checks ) - 1 ];
 	}
 
 	public function return_to_branch( string $type, string $identifier, int $expected_source_revision, string $nonce ): ReleaseTrackingResult {

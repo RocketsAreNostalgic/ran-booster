@@ -63,6 +63,7 @@ final class DeploymentOutcomeMessage {
 			'policy_disabled', 'policy_forced_off' => __( 'Release checks are disabled by update policy.', 'ran-booster' ),
 			'discovery_not_admitted' => __( 'Release discovery could not start.', 'ran-booster' ),
 			'release_list_failed' => __( 'The available releases could not be retrieved.', 'ran-booster' ),
+			'rate_limited' => __( 'The Git provider rate-limited this lookup. Try again later.', 'ran-booster' ),
 			'runtime_identity_invalid' => __( 'The installed package identity could not be verified.', 'ran-booster' ),
 			'filesystem_unavailable' => __( 'The package filesystem is unavailable.', 'ran-booster' ),
 			'offer_token_unavailable' => __( 'The release offer could not be recorded.', 'ran-booster' ),

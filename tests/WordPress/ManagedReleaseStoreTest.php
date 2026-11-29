@@ -601,4 +601,97 @@ final class ManagedReleaseStoreTest extends TestCase {
 			}
 		}
 	}
+
+	public function test_return_to_branch_transition_preserves_branch_and_policy_rules_for_plugins_and_themes(): void {
+		$token = 'gh:fixture-repository:11111111-1111-4111-8111-111111111111';
+		/** @var list<array{string, int, string, string, string, string}> $cases */
+		$cases = array(
+			array( 'plugin', 1, 'installed/example.php', 'automatic', 'manual', 'release-line' ),
+			array( 'plugin', 1, 'installed/example.php', 'manual', 'manual', 'main' ),
+			array( 'plugin', 1, 'installed/example.php', 'disabled', 'disabled', '' ),
+			array( 'theme', 2, 'example-theme', 'automatic', 'manual', 'develop' ),
+			array( 'theme', 2, 'example-theme', 'manual', 'manual', 'main' ),
+			array( 'theme', 2, 'example-theme', 'disabled', 'disabled', '' ),
+		);
+		foreach ( $cases as list( $type, $type_id, $identifier, $before_policy, $expected_policy, $branch ) ) {
+			$config   = new ManagedReleaseConfiguration( 'installed', 'plugin' === $type ? 'example.php' : 'style.css' );
+			$database = new ManagedReleaseStoreDatabase(
+				array(
+					'package_type'          => $type_id,
+					'package'               => $identifier,
+					'branch'                => $branch,
+					'source'                => 'release_asset',
+					'source_revision'       => 3,
+					'source_previous'       => 'branch',
+					'deployment_policy'     => $before_policy,
+					'release_configuration' => $config->to_json(),
+					'adoption_token'        => $token,
+				)
+			);
+			$store    = new ManagedReleaseStore( $database, $this->createStub( Database::class ), static fn (): string => '2026-11-29 12:00:00' );
+
+			self::assertTrue(
+				$store->transition( $type, $identifier, PackageSource::RELEASE_ASSET, 3, PackageSource::BRANCH, null, 9, $token )
+			);
+			self::assertSame( 'branch', $database->row['source'] );
+			self::assertSame( 4, $database->row['source_revision'] );
+			self::assertSame( 'release_asset', $database->row['source_previous'] );
+			self::assertSame( '2026-11-29 12:00:00', $database->row['source_changed_at'] );
+			self::assertSame( $expected_policy, $database->row['deployment_policy'] );
+			self::assertNull( $database->row['release_configuration'] );
+			self::assertSame( $branch, $database->row['branch'] );
+			self::assertSame(
+				array(
+					'source_changed_at' => '2026-11-29 12:00:00',
+					'adoption_token'    => $token,
+				),
+				$store->branch_return_origin( $type, $identifier )
+			);
+		}
+	}
+
+	public function test_branch_return_origin_and_state_respect_settlement_downgrade_and_retention_window(): void {
+		$token = 'gh:fixture-repository:11111111-1111-4111-8111-111111111111';
+		$rows  = array(
+			array(
+				'source'            => 'release_asset',
+				'source_previous'   => 'branch',
+				'source_changed_at' => '2026-11-29 12:00:00',
+			),
+			array(
+				'source'            => 'branch',
+				'source_previous'   => null,
+				'source_changed_at' => '2026-11-29 12:00:00',
+			),
+			array(
+				'source'            => 'branch',
+				'source_previous'   => 'release_asset',
+				'source_changed_at' => null,
+			),
+		);
+		foreach ( $rows as $row ) {
+			$store = new ManagedReleaseStore( new ManagedReleaseStoreDatabase( $row + array( 'adoption_token' => $token ) ), $this->createStub( Database::class ) );
+			self::assertNull( $store->branch_return_origin( 'plugin', 'installed/example.php' ) );
+		}
+
+		$origin = array(
+			'source_changed_at' => '2026-11-20 12:00:00',
+			'adoption_token'    => $token,
+		);
+		$now    = new \DateTimeImmutable( '2026-11-29 12:00:00', new \DateTimeZone( 'UTC' ) );
+
+		self::assertNull( ManagedReleaseStore::branch_return_state( null, null, null, null, 30, $now ) );
+		self::assertSame( 'awaiting_branch_deployment', ManagedReleaseStore::branch_return_state( $origin, null, null, null, 30, $now ) );
+		self::assertSame( 'awaiting_branch_deployment', ManagedReleaseStore::branch_return_state( $origin, '2026-11-19 11:59:59', null, null, 30, $now ) );
+		self::assertNull( ManagedReleaseStore::branch_return_state( $origin, '2026-11-20 12:00:00', null, null, 30, $now ) );
+		self::assertNull( ManagedReleaseStore::branch_return_state( $origin, '2026-11-21 00:00:00', 'downgrade_blocked', '2026-11-22 00:00:00', 30, $now ) );
+		self::assertSame( 'downgrade_blocked', ManagedReleaseStore::branch_return_state( $origin, null, 'downgrade_blocked', '2026-11-20 12:05:00', 30, $now ) );
+		self::assertSame( 'awaiting_branch_deployment', ManagedReleaseStore::branch_return_state( $origin, null, 'downgrade_blocked', '2026-11-19 12:05:00', 30, $now ) );
+		// Past the active retention window (9 days elapsed vs 7-day window): pruned history must not resurface awaiting state.
+		self::assertNull( ManagedReleaseStore::branch_return_state( $origin, null, null, null, 7, $now ) );
+		// Exact retention boundary (9 days elapsed vs 9-day window) stays inside the window.
+		self::assertSame( 'awaiting_branch_deployment', ManagedReleaseStore::branch_return_state( $origin, null, null, null, 9, $now ) );
+		// Retained downgrade_blocked attempt still surfaces even if source_changed_at is older than the window.
+		self::assertSame( 'downgrade_blocked', ManagedReleaseStore::branch_return_state( $origin, null, 'downgrade_blocked', '2026-11-28 12:00:00', 7, $now ) );
+	}
 }

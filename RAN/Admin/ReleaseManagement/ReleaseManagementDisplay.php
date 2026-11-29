@@ -212,7 +212,7 @@ final class ReleaseManagementDisplay {
 					<?php } ?>
 					<?php echo $gate_notice_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured markup rendered by this class. ?>
 				<?php } elseif ( $status_available && 'release_asset' === $source && $subdirectory_incompatible ) { ?>
-					<?php $this->render_return_to_branch( $package, $nonce_actions['return_to_branch'] ?? null, '', $automatic_policy ); ?>
+					<?php $this->render_return_to_branch( $package, $nonce_actions['return_to_branch'] ?? null, '', $status ); ?>
 				<?php } ?>
 			<?php $pane_header = trim( (string) ob_get_clean() ); ?>
 			<?php if ( '' !== $pane_header ) { ?>
@@ -629,6 +629,7 @@ final class ReleaseManagementDisplay {
 	 * @param array{relationship:'newer'|'same'|'older',channel:'stable'|'prerelease',installed_version:string,release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,fallback_message:string,confirmed_installed_version?:string,matching_release?:array{relationship:'same',release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,confirmed_installed_version:string}}|null $switch_confirmation
 	 * @param list<array{version:string,tag:string,prerelease:bool}> $browse_candidates
 	 * @param array{id:int,status:string,reason:string,checked_at:int}|false|null $last_check The stored release check; false when it cannot be read.
+	 * @param 'awaiting_branch_deployment'|'downgrade_blocked'|null $branch_return_state Read-only post-return branch state.
 	 */
 	public function render_advanced_source_section(
 		string $mode,
@@ -649,7 +650,8 @@ final class ReleaseManagementDisplay {
 		string $readiness_message = '',
 		string $browse_channel = 'stable',
 		array $browse_candidates = array(),
-		array|false|null $last_check = null
+		array|false|null $last_check = null,
+		?string $branch_return_state = null
 	): void {
 		if ( ! in_array( $mode, array( 'create', 'edit' ), true )
 			|| ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
@@ -670,21 +672,42 @@ final class ReleaseManagementDisplay {
 		} elseif ( 'branch' === $selected_source && $this->is_projection( $package ) ) {
 			if ( 'release_asset' === $package->source() ) {
 
-				$this->render_return_to_branch( $package, $nonce_actions['return_to_branch'] ?? null, $operation_notice_html, null !== $status && 'automatic' === $status->deployment_policy() );
+				$this->render_return_to_branch( $package, $nonce_actions['return_to_branch'] ?? null, $operation_notice_html, $status );
 
-			} elseif ( '' !== $operation_notice_html ) {
-				?>
-				<div class="ran-booster-release-notices" data-ran-booster-release-notices>
-					<?php // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Retain the public named-parameter contract. Captured trusted admin operation notice. ?>
-					<?php echo $operation_notice_html; ?>
-				</div>
-				<?php
+			} else {
+				if ( '' !== $operation_notice_html ) {
+					?>
+					<div class="ran-booster-release-notices" data-ran-booster-release-notices>
+						<?php // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Retain the public named-parameter contract. Captured trusted admin operation notice. ?>
+						<?php echo $operation_notice_html; ?>
+					</div>
+					<?php
+				}
+				if ( null !== $branch_return_state ) {
+					$this->render_branch_return_state( $package, $status, $branch_return_state );
+				}
 			}
 		}
 	}
 
-	private function render_return_to_branch( PackageDisplayProjection $package, ?string $nonce_action, string $operation_notice_html = '', bool $automatic_policy = false ): void {
-		$enabled = null !== $nonce_action && 'release_asset' === $package->source();
+	private function render_return_to_branch( PackageDisplayProjection $package, ?string $nonce_action, string $operation_notice_html = '', ?ReleaseTrackingStatus $status = null ): void {
+		$enabled          = null !== $nonce_action && 'release_asset' === $package->source();
+		$automatic_policy = null !== $status && 'automatic' === $status->deployment_policy();
+		$installed        = null !== $status ? $this->bounded_string( trim( $status->installed_version() ), 64 ) : '';
+		$branch_label     = $this->package_branch_label( $package );
+		$notice_intent    = $automatic_policy ? 'warning' : 'info';
+		$summary_text     = '' !== $installed
+			? sprintf(
+				/* translators: 1: installed release version, 2: retained branch label such as "branch main" or "the repository's default branch". */
+				__( 'Releases currently active. Version %1$s remains installed; returning transfers update authority to %2$s without changing installed files.', 'ran-booster' ),
+				$installed,
+				$branch_label
+			)
+			: sprintf(
+				/* translators: %s: retained branch label such as "branch main" or "the repository's default branch". */
+				__( 'Releases currently active. Returning transfers update authority to %s without changing installed files.', 'ran-booster' ),
+				$branch_label
+			);
 		?>
 		<div class="ran-booster-release-return">
 			<div class="ran-booster-release-notices" data-ran-booster-release-notices>
@@ -694,20 +717,83 @@ final class ReleaseManagementDisplay {
 					<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'Branch cannot be selected because source transition controls are temporarily unavailable. No package settings were changed.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
 				<?php } ?>
 			</div>
-			<?php if ( $automatic_policy ) { ?>
-				<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-					<p><?php esc_html_e( 'Returning resets Automatic to Manual. Existing repository webhook configuration is unchanged.', 'ran-booster' ); ?></p>
-				</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
-			<?php } ?>
+			<div class="notice notice-<?php echo esc_attr( $notice_intent ); ?> inline ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $notice_intent ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $notice_intent ); ?>"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+				<p><?php echo esc_html( $automatic_policy ? __( 'Returning resets Automatic to Manual. Existing repository webhook configuration is unchanged and waits until you re-enable Automatic.', 'ran-booster' ) : __( 'Your Updates setting and existing repository webhook configuration are unchanged.', 'ran-booster' ) ); ?></p>
+				<p><?php esc_html_e( 'Previously installed release files stay in place until you deploy from the retained branch with Reinstall or Push-to-Deploy. If the branch’s Version header is lower than the installed version, Booster blocks the deployment before changing files.', 'ran-booster' ); ?></p>
+			</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( $notice_intent ); ?></div>
 			<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-source-switch-bar ran-booster-release-return-form ran-booster-source-transition" data-ran-booster-source-transition<?php echo $enabled ? ' data-ran-booster-package-mutation' : ''; ?>>
 				<?php if ( $enabled ) { ?>
 					<?php $this->admin_post_fields( 'return_to_branch', $package, $nonce_action ); ?>
 				<?php } ?>
-				<p><?php esc_html_e( 'Releases currently active.', 'ran-booster' ); ?></p>
+				<p><?php echo esc_html( $summary_text ); ?></p>
 				<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"<?php disabled( ! $enabled ); ?> aria-disabled="<?php echo $enabled ? 'false' : 'true'; ?>"><?php esc_html_e( 'Use branch', 'ran-booster' ); ?></button>
 			</form>
 		</div>
 		<?php
+	}
+
+	/** @param 'awaiting_branch_deployment'|'downgrade_blocked' $state */
+	private function render_branch_return_state( PackageDisplayProjection $package, ?ReleaseTrackingStatus $status, string $state ): void {
+		$branch_label = $this->package_branch_label( $package );
+		$installed    = null !== $status ? $this->bounded_string( trim( $status->installed_version() ), 64 ) : '';
+		$policy       = $status?->deployment_policy() ?? ( is_callable( array( $package, 'deployment_policy' ) ) && is_string( $package->deployment_policy() ) ? $package->deployment_policy() : 'manual' );
+		$intent       = 'downgrade_blocked' === $state ? 'warning' : 'info';
+		if ( 'downgrade_blocked' === $state ) {
+			$primary = '' !== $installed
+				? sprintf(
+					/* translators: 1: retained branch label, 2: installed release version. */
+					__( 'Configured source: %1$s. Previously installed release files (version %2$s) remain in place because the last branch deployment was blocked by a lower branch Version header.', 'ran-booster' ),
+					$branch_label,
+					$installed
+				)
+				: sprintf(
+					/* translators: %s: retained branch label. */
+					__( 'Configured source: %s. Previously installed release files remain in place because the last branch deployment was blocked by a lower branch Version header.', 'ran-booster' ),
+					$branch_label
+				);
+			$next = '' !== $installed
+				? sprintf(
+					/* translators: %s: installed release version. */
+					__( 'Raise the branch’s Version header to at least %s and run Reinstall, or restore a full-site backup or use a publisher-provided down-migration for intentional recovery.', 'ran-booster' ),
+					$installed
+				)
+				: __( 'Raise the branch’s Version header to match or exceed the installed version and run Reinstall, or restore a full-site backup or use a publisher-provided down-migration for intentional recovery.', 'ran-booster' );
+		} else {
+			$primary = '' !== $installed
+				? sprintf(
+					/* translators: 1: retained branch label, 2: installed release version. */
+					__( 'Configured source: %1$s. No Branch deployment is recorded since returning from Releases, so the previously installed release files (version %2$s) remain in place.', 'ran-booster' ),
+					$branch_label,
+					$installed
+				)
+				: sprintf(
+					/* translators: %s: retained branch label. */
+					__( 'Configured source: %s. No Branch deployment is recorded since returning from Releases, so the previously installed release files remain in place.', 'ran-booster' ),
+					$branch_label
+				);
+			$next = match ( $policy ) {
+				'disabled' => __( 'Set Updates to Manual or Automatic, then use Reinstall to deploy from the retained branch. If the branch’s Version header is lower than the installed version, Booster blocks the deployment before changing files.', 'ran-booster' ),
+				'automatic' => __( 'Use Reinstall in Package operation to deploy now, or push to the retained branch for Push-to-Deploy. If the branch’s Version header is lower than the installed version, Booster blocks the deployment before changing files.', 'ran-booster' ),
+				default => __( 'Use Reinstall in Package operation to deploy from the retained branch, or set Updates to Automatic to resume Push-to-Deploy with existing webhooks. If the branch’s Version header is lower than the installed version, Booster blocks the deployment before changing files.', 'ran-booster' ),
+			};
+		}
+		?>
+		<div class="notice notice-<?php echo esc_attr( $intent ); ?> inline ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $intent ); ?>" data-ran-booster-branch-return-state="<?php echo esc_attr( $state ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $intent ); ?>"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+			<p><?php echo esc_html( $primary ); ?></p>
+			<p><?php echo esc_html( $next ); ?></p>
+		</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( $intent ); ?></div>
+		<?php
+	}
+
+	private function package_branch_label( PackageDisplayProjection $package ): string {
+		$branch = is_callable( array( $package, 'branch' ) ) && is_string( $package->branch() )
+			? $this->bounded_string( trim( $package->branch() ), 255 )
+			: '';
+
+		return '' !== $branch
+			/* translators: %s: saved Git branch name. */
+			? sprintf( __( 'branch %s', 'ran-booster' ), $branch )
+			: __( 'the repository’s default branch', 'ran-booster' );
 	}
 
 
@@ -1299,6 +1385,7 @@ final class ReleaseManagementDisplay {
 			'lock_unavailable' => __( 'The WordPress package updater lock blocked the switch to Branch. Wait for any running update or deployment to finish, then choose Use branch again. If the lock remains, ask your site administrator to check for an interrupted update.', 'ran-booster' ),
 			'branch_switch_unavailable' => __( 'Booster could not verify the switch to Branch. Reload this page to check the current source. If the problem continues, ask your site administrator to check Booster’s storage.', 'ran-booster' ),
 			'source_paused' => __( 'Updates are paused by a site setting. No files were changed.', 'ran-booster' ),
+			'unsupported_runtime' => __( 'Published release operations are unavailable on WordPress Multisite. No package settings were changed.', 'ran-booster' ),
 			'target_already_uses_ran_updater' => __( 'This package already registers its own release updater. Use one release owner only.', 'ran-booster' ),
 			'forbidden' => __( 'You are not authorized to perform this published release operation. No package was installed or adopted.', 'ran-booster' ),
 			'unsupported_provider' => __( 'Published releases are not available for this Git provider. Use Branch tracking instead.', 'ran-booster' ),

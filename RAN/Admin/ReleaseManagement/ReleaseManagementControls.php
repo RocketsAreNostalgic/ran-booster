@@ -48,10 +48,14 @@ final class ReleaseManagementControls {
 	/** @var \Closure(): bool */
 	private \Closure $updates_forced_off;
 
+	/** @var (\Closure(string,string):('awaiting_branch_deployment'|'downgrade_blocked'|null))|null */
+	private readonly ?\Closure $branch_return_state;
+
 	/**
 	 * @param (callable(): bool)|null $updates_forced_off
 	 * @param (callable(string,string,int,string,string,string,string,?array{identity:string,tag:string,version:string,installed_version?:string,confirmation?:array{artifact_identity:string,artifact_sha256:string,installed_version:string}}):\RAN\AddOn\ReleaseTracking\ReleaseTrackingResult)|null $confirmed_enable
 	 * @param (callable(string,string):(array{id:int,status:string,reason:string,checked_at:int}|false|null))|null $last_check The stored release check reader.
+	 * @param (callable(string,string):('awaiting_branch_deployment'|'downgrade_blocked'|null))|null $branch_return_state Read-only post-return branch state reader.
 	 */
 	public function __construct(
 		ReleaseTrackingFacade $releases,
@@ -62,7 +66,8 @@ final class ReleaseManagementControls {
 		private readonly ?ProviderTabLinks $links = null,
 		?callable $updates_forced_off = null,
 		?callable $confirmed_enable = null,
-		?callable $last_check = null
+		?callable $last_check = null,
+		?callable $branch_return_state = null
 	) {
 		$this->display  = new ReleaseManagementDisplay();
 		$this->tracking = new ReleaseTrackingOperations( $releases, $confirmed_enable, $last_check );
@@ -71,8 +76,9 @@ final class ReleaseManagementControls {
 
 		$this->prospective_operations = new ProspectiveReleaseOperations( $prospective, $read_candidates );
 
-		$this->source_guard       = $source_guard ?? new RepositorySourceGuard();
-		$this->updates_forced_off = null === $updates_forced_off ? static fn (): bool => PackageMutationGuard::file_mods_disabled() : \Closure::fromCallable( $updates_forced_off );
+		$this->source_guard        = $source_guard ?? new RepositorySourceGuard();
+		$this->updates_forced_off  = null === $updates_forced_off ? static fn (): bool => PackageMutationGuard::file_mods_disabled() : \Closure::fromCallable( $updates_forced_off );
+		$this->branch_return_state = null === $branch_return_state ? null : \Closure::fromCallable( $branch_return_state );
 	}
 
 	public function register(): void {
@@ -326,8 +332,17 @@ final class ReleaseManagementControls {
 		$prospective    = $this->prospective_projection( $type );
 		$browse_channel = 'prerelease' === $list_request ? 'prerelease' : 'stable';
 
-		$last_check = $release_pane && null !== $status ? $this->tracking->last_check( $type, $status->identifier() ) : null;
-		$this->request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check ), null );
+		$last_check          = $release_pane && null !== $status ? $this->tracking->last_check( $type, $status->identifier() ) : null;
+		$branch_return_state = null;
+		if ( 'edit' === $mode && 'branch' === $selected_source && null !== $package
+			&& is_callable( array( $package, 'source' ) ) && 'branch' === $package->source()
+			&& is_callable( array( $package, 'identifier' ) ) && is_string( $package->identifier() )
+			&& null !== $this->branch_return_state ) {
+			$package_identifier  = $package->identifier();
+			$read_return_state   = $this->request_boundary( fn (): ?string => ( $this->branch_return_state )( $type, $package_identifier ), null );
+			$branch_return_state = in_array( $read_return_state, array( 'awaiting_branch_deployment', 'downgrade_blocked' ), true ) ? $read_return_state : null;
+		}
+		$this->request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $branch_return_state ), null );
 		if ( $release_pane ) {
 			?>
 			</div>
@@ -422,6 +437,7 @@ final class ReleaseManagementControls {
 				<p><?php esc_html_e( 'Install performs a fresh exact acquisition. Before WordPress changes files, Booster rechecks fingerprint continuity, archive shape and size, Git provider and local digests, headers and package identity. WordPress installs synchronously, then Booster verifies the installed identity and unchanged target activation before adoption.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'Open the package settings, choose Releases, review Release readiness, then choose Use releases. Booster checks and installs the release in one step; viewing settings changes nothing.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'Switching to releases installs the newest release on the selected track. A package with Updates set to Disabled can\'t switch to releases. Switching in either direction turns Automatic into Manual; Manual and Disabled stay as they are. Webhook settings don\'t change.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'Returning to Branch transfers update authority to the retained branch without replacing the previously installed release files. Use Reinstall (or re-enable Automatic for Push-to-Deploy) to deploy from the branch; if the branch’s Version header is lower than the installed version, Booster blocks the deployment before changing files.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'Use Check releases on the managed Plugins or Themes screen to refresh release metadata. Booster validates the candidate, but WordPress remains the installer. Open WordPress updates to use the administrator’s normal WordPress update workflow.', 'ran-booster' ); ?></p>
 				<h3><?php esc_html_e( 'Recovery and support', 'ran-booster' ); ?></h3>
 				<p><?php esc_html_e( 'Installed but unmanaged means a package now exists but Booster did not adopt it. Verify its installed version and activation state before using Link an already installed plugin (or theme) or retrying. An uncertain state or cleanup failure does not claim installation success: inspect installed packages and Booster management before retrying.', 'ran-booster' ); ?></p>

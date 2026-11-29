@@ -16,7 +16,8 @@ final class ReleaseManagementFixture {
 		?callable $read_candidates = null,
 		?\RAN\Storage\RepositorySourceGuard $source_guard = null,
 		?\RAN\Admin\ProviderTabLinks $links = null,
-		?callable $updates_forced_off = null
+		?callable $updates_forced_off = null,
+		?callable $branch_return_state = null
 	): ReleaseManagementControls {
 		$prospective ??= new ProspectiveReleaseFacadeDouble();
 		$tracking    ??= new ReleaseTrackingFacadeDouble( self::status() );
@@ -34,7 +35,8 @@ final class ReleaseManagementFixture {
 			$links,
 			$updates_forced_off,
 			array( $tracking, 'enable' ),
-			array( $tracking, 'last_check' )
+			array( $tracking, 'last_check' ),
+			$branch_return_state
 		);
 	}
 

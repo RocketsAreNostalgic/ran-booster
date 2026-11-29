@@ -25,7 +25,21 @@ final class AdminPackageProjectionTest extends TestCase {
 		$this->projection( str_repeat( 'a', 256 ) );
 	}
 
-	private function projection( string $subdirectory ): AdminPackageProjection {
+	public function test_branch_normalizes_and_enforces_bounds(): void {
+		self::assertSame( '', $this->projection( '', " \t\n " )->branch() );
+		self::assertSame( 'main', $this->projection( '', '  main  ' )->branch() );
+		self::assertSame( str_repeat( 'b', 255 ), $this->projection( '', str_repeat( 'b', 255 ) )->branch() );
+
+		$this->expectException( InvalidArgumentException::class );
+		$this->projection( '', str_repeat( 'b', 256 ) );
+	}
+
+	public function test_branch_rejects_control_characters(): void {
+		$this->expectException( InvalidArgumentException::class );
+		$this->projection( '', "main\nnext" );
+	}
+
+	private function projection( string $subdirectory, string $branch = '' ): AdminPackageProjection {
 		return new AdminPackageProjection(
 			'plugin',
 			'example/example.php',
@@ -35,7 +49,8 @@ final class AdminPackageProjectionTest extends TestCase {
 			1,
 			'manual',
 			'https://example.test/settings',
-			$subdirectory
+			$subdirectory,
+			$branch
 		);
 	}
 }

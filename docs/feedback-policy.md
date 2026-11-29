@@ -120,7 +120,9 @@ example `policy_disabled`) so a caller other than the page can read it.
 Change release track and Use branch confirm through the same flash
 (`release_channel_changed`, `branch_restored`), with the sentence taken from
 `FeedbackFlash::release_operation_success()`, which the inline notice also
-uses. Their failures keep the signed inline result. Use releases confirms via a
+uses (`branch_restored` confirms the authority transfer, notes that the
+previously installed release files remain in place, and points to **Reinstall**
+and **Updates**). Their failures keep the signed inline result. Use releases confirms via a
 pre-switch dialog (or inline no-JS confirmation step) and replies before its
 source change commits at the end of that request, so its result always travels
 as the signed result. The top of the package settings page it lands on reads

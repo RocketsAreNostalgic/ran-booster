@@ -433,7 +433,26 @@ final class BoosterServiceProvider {
 				new \RAN\Admin\ReleaseManagement\NativeManagedReleaseBrowser( $container->make( NativeReleaseTrackingFacade::class ) ),
 				links: $container->make( \RAN\Admin\ProviderTabLinks::class ),
 				confirmed_enable: $container->make( NativeReleaseTrackingFacade::class )->enable( ... ),
-				last_check: $container->make( ManagedReleaseTargetRegistrar::class )->last_check( ... )
+				last_check: $container->make( ManagedReleaseTargetRegistrar::class )->last_check( ... ),
+				branch_return_state: static function ( string $type, string $identifier ) use ( $container, $release_store ): ?string {
+					$origin = $release_store->branch_return_origin( $type, $identifier );
+					if ( null === $origin ) {
+						return null;
+					}
+					$slug       = 'plugin' === $type ? explode( '/', $identifier, 2 )[0] : $identifier;
+					$summary    = $container->make( DeploymentAttemptRepository::class )->package_activity_summary( $type, $slug, $origin['adoption_token'] );
+					$last_ok    = $summary['last_successful']?->safe_data()['finished_at'] ?? null;
+					$latest     = $summary['latest']?->safe_data() ?? null;
+					$latest_at  = is_array( $latest ) && is_string( $latest['created_at'] ?? null ) ? $latest['created_at'] : null;
+					$latest_out = is_array( $latest ) && is_string( $latest['outcome_code'] ?? null ) ? $latest['outcome_code'] : null;
+
+					return ManagedReleaseStore::branch_return_state(
+						$origin,
+						is_string( $last_ok ) ? $last_ok : null,
+						$latest_out,
+						$latest_at
+					);
+				}
 			)
 		);
 	}

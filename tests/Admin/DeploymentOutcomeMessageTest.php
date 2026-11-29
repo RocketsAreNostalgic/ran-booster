@@ -309,4 +309,12 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		self::assertStringContainsString( 'already manages', $message );
 		self::assertStringNotContainsString( 'requested package bytes', $message );
 	}
+
+	public function test_downgrade_blocked_message_explains_lower_branch_version_and_remediation(): void {
+		$message = DeploymentOutcomeMessage::for_code( 'downgrade_blocked' );
+
+		self::assertStringContainsString( 'Version header is lower than the installed version', $message );
+		self::assertStringContainsString( 'Raise the branch’s Version header to match or exceed the installed version', $message );
+		self::assertStringContainsString( 'Restore a full-site backup', $message );
+	}
 }

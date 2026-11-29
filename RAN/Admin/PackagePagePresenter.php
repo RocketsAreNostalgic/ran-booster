@@ -714,6 +714,9 @@ final class PackagePagePresenter {
 		$subdirectory = is_string( $package->get_subdirectory() )
 			? trim( $package->get_subdirectory() )
 			: '';
+		$branch       = is_string( $package->get_branch() )
+			? trim( $package->get_branch() )
+			: '';
 		return new AdminPackageProjection(
 			$this->type,
 			(string) $package->get_identifier(),
@@ -729,7 +732,8 @@ final class PackagePagePresenter {
 				),
 				$this->get_admin_url()
 			),
-			$subdirectory
+			$subdirectory,
+			$branch
 		);
 	}
 

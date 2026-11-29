@@ -83,7 +83,7 @@ is not a replacement public API.
 | Follow stable or preview releases | Choose the release track in package settings. Preview includes eligible prereleases and stable releases, never drafts. Changing track does not install or downgrade. |
 | Refresh an existing release-managed package | **Check releases** on managed Plugins or Themes; **Open WordPress updates** hands installation to WordPress. Disabled, Manual and Automatic retain their distinct authority. |
 | Install a not-yet-managed plugin or theme from a release | Use Core's Install Plugin or Install Theme release controls. Listing is metadata-only; inspection validates and discards the ZIP; Install freshly acquires it and verifies the inspected selection. Partial or uncertain outcomes do not claim adoption. |
-| Return to the retained branch | In the Branch view, **Use branch** changes source authority without deploying files or removing repository webhooks. Source switching preserves Disabled and Manual and resets Automatic to Manual. |
+| Return to the retained branch | In the Branch view, **Use branch** transfers update authority back to the retained branch without deploying files or removing repository webhooks. Source switching preserves Disabled and Manual and resets Automatic to Manual. Previously installed release files remain in place until a separate Branch deployment (**Reinstall** or Push-to-Deploy); if the branch's header `Version` is lower than the installed release version, Booster blocks the deployment before changing files. |
 | Prepare release automation for an eligible repository | Core's release-workflow helper assesses, previews and explicitly proposes an initial draft setup PR, with outcome readback. The maintainer owns merge and subsequent files. |
 
 The historical helper's template-update operations are deliberately absent
@@ -411,9 +411,56 @@ push. **Disabled** permits neither.
    superseded or cannot be verified, the page reports that explicitly.
 
 Changing Stable/Preview channel later updates eligibility and invalidates the
-native transient; it does not install or downgrade. Returning to Branch changes
-the source authority and invalidates release state; branch operations resume
-only against the new source revision.
+native transient; it does not install or downgrade.
+
+### Returning to Branch (plugins and themes)
+
+Returning a managed plugin or theme from Releases to Branch is an explicit
+transfer of update authority — it never installs a branch commit during the
+switch and makes zero remote HTTP requests:
+
+1. **Pre-switch disclosure.** On the package settings Branch tab (or in the
+   subdirectory recovery banner on the Releases tab), Booster shows the
+   currently active Releases state and installed version (when known), names
+   the retained branch (or the repository's default branch), explains that
+   installed release files stay on disk, states the policy and webhook effect,
+   identifies **Reinstall** / **Push-to-Deploy** as the next deployment action,
+   and warns that a lower branch header `Version` blocks deployment.
+2. **Authority transfer.** Choosing **Use branch** verifies capability,
+   adoption identity, source revision, Branch pause state, single-site runtime
+   and the WordPress updater lock (without reclaiming an occupied or expired
+   lock). Inside a serializable CAS transition, Core sets `source = 'branch'`,
+   increments `source_revision`, records `source_previous = 'release_asset'`
+   and `source_changed_at`, clears `release_configuration`, resets `Automatic`
+   to `Manual` while preserving `Manual` and `Disabled`, and leaves installed
+   files, retained branch/subdirectory settings and repository webhooks
+   untouched. Native release caches are invalidated best-effort.
+3. **Failure and recovery states.** If the transition fails (`lock_unavailable`,
+   `source_changed`, `branch_switch_unavailable`, `source_paused`,
+   `unsupported_runtime`, `forbidden`, `invalid_request` or
+   `service_unavailable`), the package remains on Releases with no files
+   changed and shows an inline recovery notice above **Use branch**.
+4. **Distinguishing configured source from installed files.** On success,
+   Booster confirms via the `branch_restored` flash and redirects to the Branch
+   pane. While `source = 'branch'` and `source_previous = 'release_asset'` with
+   no recorded successful Branch deployment since `source_changed_at` (bounded
+   to the active Activity retention window so pruned history never resurfaces a
+   stale notice), the Branch pane shows an inline notice naming the configured
+   retained branch, stating that previously installed release files remain in
+   place, and naming the policy-appropriate next deployment action (**Reinstall**
+   or re-enabling **Automatic** for Push-to-Deploy).
+5. **First subsequent Branch deployment and downgrade guard.** Branch
+   deployments run only against the new source revision and retain all existing
+   branch guards. If the retained branch is unavailable on the provider,
+   **Check branch** and deployment report that before touching files. If the
+   branch archive's plugin or theme header `Version` is lower than the
+   installed release version, the branch updater refuses the deployment before
+   filesystem mutation with `downgrade_blocked`, leaving the installed release
+   files intact and surfacing an inline warning in the Branch pane. Raising the
+   branch's `Version` header to match or exceed the installed version lets
+   **Reinstall** (or Push-to-Deploy) succeed and settle the package onto Branch
+   code; intentional downgrades require a full-site backup or a
+   publisher-provided down-migration.
 
 ### 2. Registration and normal release discovery
 

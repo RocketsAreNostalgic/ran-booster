@@ -126,12 +126,18 @@ $branch_check_known = match ( true ) {
 	default                                          => __( 'Booster hasn\'t checked it yet.', 'ran-booster' ),
 };
 $saved_repository_message = $identity_ready
-	? sprintf(
-		/* translators: 1: branch name, 2: what Booster knows about it. */
-		__( 'This package tracks the branch <code>%1$s</code>. %2$s', 'ran-booster' ),
-		esc_html( $saved_branch_value ),
-		esc_html( $branch_check_known )
-	)
+	? ( '' !== trim( $saved_branch_value )
+		? sprintf(
+			/* translators: 1: branch name, 2: what Booster knows about it. */
+			__( 'This package tracks the branch <code>%1$s</code>. %2$s', 'ran-booster' ),
+			esc_html( $saved_branch_value ),
+			esc_html( $branch_check_known )
+		)
+		: sprintf(
+			/* translators: %s: what Booster knows about the repository's default branch. */
+			__( 'This package tracks the repository’s default branch. %s', 'ran-booster' ),
+			esc_html( $branch_check_known )
+		) )
 	: __( 'The saved repository needs one stable Git provider identity.', 'ran-booster' );
 // The subfolder row uses this request's check, else a stored "not found" or "could not be checked"; a stored pass may have left the subfolder for later, so it says nothing.
 $subdirectory_check_outcome = $repository_branch_check_outcome

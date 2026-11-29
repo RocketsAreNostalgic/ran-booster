@@ -184,7 +184,7 @@ final class DeploymentOutcomeMessage {
 				__( 'Booster stopped the package before changing files, and no exact failed check was recorded. Check the package and settings, then retry once. If it repeats, turn on %s and retry to capture the cause.', 'ran-booster' ),
 				self::logging_label()
 			),
-			'downgrade_blocked'              => __( 'Booster blocked an older branch package before changing files. Restore a full-site backup or use a publisher-provided down-migration for intentional recovery.', 'ran-booster' ),
+			'downgrade_blocked'              => __( 'Booster blocked an older branch package before changing files because the branch’s Version header is lower than the installed version. Raise the branch’s Version header to match or exceed the installed version to deploy from the branch. Restore a full-site backup or use a publisher-provided down-migration for intentional recovery.', 'ran-booster' ),
 			'lock_unavailable'               => __( 'Another deployment is using the WordPress package lock. Wait for it to finish, check Activity for a pending recovery, then retry.', 'ran-booster' ),
 			'policy_blocked'                 => __( 'A package update policy blocked this deployment. Review the package Updates settings and WordPress file modification configuration, then retry.', 'ran-booster' ),
 			'repository_source_conflict'     => __( 'This repository conflicts with another managed package source. Review the repository package settings before retrying.', 'ran-booster' ),

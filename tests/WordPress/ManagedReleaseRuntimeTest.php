@@ -5065,6 +5065,64 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertCount( 1, $store->transitions );
 	}
 
+	public function test_returning_to_branch_transfers_authority_for_plugins_and_themes_without_remote_calls(): void {
+		foreach ( array( 'plugin', 'theme' ) as $type ) {
+			$identifier = 'theme' === $type ? 'example-theme' : 'example/example.php';
+			foreach ( array( DeploymentPolicy::AUTOMATIC, DeploymentPolicy::MANUAL, DeploymentPolicy::DISABLED ) as $policy ) {
+				$package = $this->package( $type, $identifier, 'example', $policy );
+				$plugins = $this->createStub( PluginRepository::class );
+				$plugins->method( 'all_deployment_plugins' )->willReturn( 'plugin' === $type ? array( $identifier => $package ) : array() );
+				$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+				$themes = $this->createStub( ThemeRepository::class );
+				$themes->method( 'all_deployment_themes' )->willReturn( 'theme' === $type ? array( $identifier => $package ) : array() );
+				$themes->method( 'booster_theme_from_stylesheet' )->willReturn( $package );
+				$store     = new RuntimeReleaseStore(
+					array(
+						$type . "\0" . $identifier => new ManagedReleaseConfiguration( 'example', 'plugin' === $type ? 'example.php' : 'style.css' ),
+					)
+				);
+				$registrar = $this->registrar(
+					$plugins,
+					$themes,
+					$store,
+					new RuntimeUpdaterLock(),
+					$this->release_metadata_registry(
+						target_factory: static fn ( mixed ...$options ): object => new RuntimeUpdaterFacade( $options )
+					)
+				);
+				$registrar->register();
+				$invalidated = array();
+				$lock        = new RuntimeUpdaterLock();
+				$facade      = $this->facade(
+					$plugins,
+					$themes,
+					$store,
+					$registrar,
+					$lock,
+					$this->release_metadata_registry(),
+					static fn (): bool => true,
+					static fn (): bool => true,
+					metadata_eligible: static fn (): bool => true,
+					invalidate_native: static function ( string $invalidated_type ) use ( &$invalidated ): void {
+						$invalidated[] = $invalidated_type;
+					}
+				);
+
+				$result = $facade->return_to_branch( $type, $identifier, 1, 'nonce' );
+
+				self::assertTrue( $result->successful(), $type . ':' . $policy->value );
+				self::assertSame( 'branch_restored', $result->code() );
+				self::assertCount( 1, $store->transitions );
+				self::assertSame( PackageSource::RELEASE_ASSET, $store->transitions[0]['expected_source'] );
+				self::assertSame( PackageSource::BRANCH, $store->transitions[0]['new_source'] );
+				self::assertNull( $store->transitions[0]['configuration'] );
+				self::assertSame( array( $type ), $invalidated );
+				self::assertSame( 1, $lock->acquires );
+				self::assertCount( 1, $lock->releases );
+			}
+		}
+	}
+
 	public function test_changing_release_channel_uses_same_source_cas_and_only_invalidates_native_state(): void {
 		$package = $this->package(
 			'plugin',

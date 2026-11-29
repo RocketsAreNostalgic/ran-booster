@@ -1139,4 +1139,33 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Local evidence refreshed.', $html );
 		self::assertStringNotContainsString( 'were verified', $html );
 	}
+
+	public function test_repository_default_branch_renders_explicit_copy_without_empty_code_tag(): void {
+		$provider_code              = 'gh';
+		$settings_url               = 'https://example.test/wp-admin/admin.php?page=ran-booster-themes&package=example-theme';
+		$provider_webhook_available = true;
+		$branch_value               = '';
+		$saved_branch_value         = '';
+		$deployment_policy          = DeploymentPolicy::MANUAL->value;
+		$is_package_edit            = true;
+		$package_branch_readiness   = array(
+			'site'       => array(
+				'status'       => 'ready',
+				'reason_codes' => array(),
+			),
+			'repository' => array(
+				'status'                => 'ready',
+				'reason_codes'          => array(),
+				'local_secret_coverage' => 'none',
+			),
+		);
+		[ $package_view, $identifier_value, $repository_branch_check_args ] = self::check_branch_bindings( 'theme' );
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'This package tracks the repository’s default branch. Booster hasn&#039;t checked it yet.', $html );
+		self::assertStringNotContainsString( '<code></code>', $html );
+	}
 }

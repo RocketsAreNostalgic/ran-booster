@@ -51,6 +51,67 @@ class ManagedReleaseStore {
 		return ManagedReleaseConfiguration::from_json( $value );
 	}
 
+	/**
+	 * Read recorded return-from-Releases transition facts for a Branch package.
+	 *
+	 * @return array{source_changed_at: string, adoption_token: string}|null
+	 */
+	public function branch_return_origin( string $type, string $identifier ): ?array {
+		$row = $this->row( $type, $identifier );
+		if ( PackageSource::BRANCH->value !== ( $row->source ?? null )
+			|| PackageSource::RELEASE_ASSET->value !== ( $row->source_previous ?? null ) ) {
+			return null;
+		}
+		$changed_at = is_string( $row->source_changed_at ?? null ) ? trim( $row->source_changed_at ) : '';
+		$token      = is_string( $row->adoption_token ?? null ) ? $row->adoption_token : '';
+		if ( 1 !== preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $changed_at ) || '' === $token ) {
+			return null;
+		}
+		\RAN\AdoptionIdentity::parse( $token );
+
+		return array(
+			'source_changed_at' => $changed_at,
+			'adoption_token'    => $token,
+		);
+	}
+
+	/**
+	 * Classify whether a Branch package returned from Releases is still awaiting its first recorded Branch deployment.
+	 *
+	 * @param array{source_changed_at: string, adoption_token: string}|null $origin
+	 * @return 'awaiting_branch_deployment'|'downgrade_blocked'|null
+	 */
+	public static function branch_return_state(
+		?array $origin,
+		?string $last_successful_at,
+		?string $latest_outcome_code,
+		?string $latest_created_at,
+		?int $retention_days = null,
+		?\DateTimeImmutable $now = null
+	): ?string {
+		if ( null === $origin ) {
+			return null;
+		}
+		$utc        = new \DateTimeZone( 'UTC' );
+		$changed_at = \DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $origin['source_changed_at'], $utc );
+		if ( ! $changed_at instanceof \DateTimeImmutable || $changed_at->format( 'Y-m-d H:i:s' ) !== $origin['source_changed_at'] ) {
+			return null;
+		}
+		if ( null !== $last_successful_at && $last_successful_at >= $origin['source_changed_at'] ) {
+			return null;
+		}
+		if ( \RAN\Deployment\DeploymentOutcome::CODE_DOWNGRADE_BLOCKED === $latest_outcome_code
+			&& null !== $latest_created_at
+			&& $latest_created_at >= $origin['source_changed_at'] ) {
+			return 'downgrade_blocked';
+		}
+		$days      = max( 1, $retention_days ?? \RAN\Activity\ActivityStore::retention_policy()['maximum_days'] );
+		$reference = null === $now ? new \DateTimeImmutable( 'now', $utc ) : $now->setTimezone( $utc );
+		$cutoff    = $reference->sub( new \DateInterval( 'P' . $days . 'D' ) );
+
+		return $changed_at >= $cutoff ? 'awaiting_branch_deployment' : null;
+	}
+
 	public function require_transition_ready(): void {
 		PackageMutationGuard::assert_package_mutation_allowed();
 		$this->write_connection();

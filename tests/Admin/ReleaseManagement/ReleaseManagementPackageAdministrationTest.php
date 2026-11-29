@@ -1963,9 +1963,101 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		ob_start();
 		$branch_controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $branch_package, $branch_package->settings_url() );
 		$branch_html = (string) ob_get_clean();
-		self::assertStringContainsString( 'Switched to Branch. The installed files were kept. Review the Updates setting before enabling automatic branch deployments.', $branch_html );
+		self::assertStringContainsString( 'Switched to Branch. The previously installed release files remain in place. Use Reinstall to deploy from the retained branch, or review Updates before enabling automatic deployments.', $branch_html );
 		self::assertStringNotContainsString( 'ran-booster-source-switch-bar', $branch_html );
 		self::assertStringNotContainsString( 'Use branch', $branch_html );
+	}
+
+	public function test_return_to_branch_discloses_retained_branch_installed_files_policy_webhooks_and_downgrade_guard(): void {
+		foreach ( array( 'plugin', 'theme' ) as $type ) {
+			foreach ( array(
+				array( 'automatic', 'release-line', '2.4.0', 'is-warning', 'Returning resets Automatic to Manual. Existing repository webhook configuration is unchanged and waits until you re-enable Automatic.', 'Version 2.4.0 remains installed; returning transfers update authority to branch release-line without changing installed files.' ),
+				array( 'manual', 'main', '1.8.0', 'is-info', 'Your Updates setting and existing repository webhook configuration are unchanged.', 'Version 1.8.0 remains installed; returning transfers update authority to branch main without changing installed files.' ),
+				array( 'disabled', '', '', 'is-info', 'Your Updates setting and existing repository webhook configuration are unchanged.', 'Returning transfers update authority to the repository’s default branch without changing installed files.' ),
+			) as [ $policy, $branch, $installed, $intent_class, $policy_sentence, $summary_sentence ] ) {
+				$tracking = new ReleaseTrackingFacadeDouble(
+					ReleaseManagementFixture::status(
+						'release_asset',
+						$type,
+						deployment_policy: $policy,
+						installed_version: $installed
+					)
+				);
+				$controls = ReleaseManagementFixture::controls( $tracking );
+				$package  = new PackageProjection( 'release_asset', $type, branch_value: $branch );
+
+				ob_start();
+				$controls->render_advanced_source_section( 'edit', $type, 'branch', $package, $package->settings_url() );
+				$html = (string) ob_get_clean();
+
+				self::assertStringContainsString( 'Releases currently active.', $html );
+				self::assertStringContainsString( $summary_sentence, $html );
+				self::assertStringContainsString( $policy_sentence, $html );
+				self::assertStringContainsString( $intent_class, $html );
+				self::assertStringContainsString( 'Previously installed release files stay in place until you deploy from the retained branch with Reinstall or Push-to-Deploy.', $html );
+				self::assertStringContainsString( 'If the branch’s Version header is lower than the installed version, Booster blocks the deployment before changing files.', $html );
+				self::assertSame( 1, substr_count( $html, 'Use branch' ) );
+			}
+		}
+	}
+
+	public function test_branch_pane_distinguishes_configured_source_from_installed_release_files_and_downgrade_blocks(): void {
+		foreach ( array( 'plugin', 'theme' ) as $type ) {
+			foreach ( array(
+				array( 'manual', 'awaiting_branch_deployment', 'main', '2.1.0', 'is-info', 'Configured source: branch main. No Branch deployment is recorded since returning from Releases, so the previously installed release files (version 2.1.0) remain in place.', 'Use Reinstall in Package operation to deploy from the retained branch, or set Updates to Automatic to resume Push-to-Deploy with existing webhooks.' ),
+				array( 'disabled', 'awaiting_branch_deployment', '', '2.1.0', 'is-info', 'Configured source: the repository’s default branch. No Branch deployment is recorded since returning from Releases, so the previously installed release files (version 2.1.0) remain in place.', 'Set Updates to Manual or Automatic, then use Reinstall to deploy from the retained branch.' ),
+				array( 'automatic', 'awaiting_branch_deployment', 'develop', '', 'is-info', 'Configured source: branch develop. No Branch deployment is recorded since returning from Releases, so the previously installed release files remain in place.', 'Use Reinstall in Package operation to deploy now, or push to the retained branch for Push-to-Deploy.' ),
+				array( 'manual', 'downgrade_blocked', 'main', '2.1.0', 'is-warning', 'Configured source: branch main. Previously installed release files (version 2.1.0) remain in place because the last branch deployment was blocked by a lower branch Version header.', 'Raise the branch’s Version header to at least 2.1.0 and run Reinstall' ),
+			) as [ $policy, $state, $branch, $installed, $intent_class, $primary, $next ] ) {
+				$tracking = new ReleaseTrackingFacadeDouble(
+					ReleaseManagementFixture::status(
+						'branch',
+						$type,
+						deployment_policy: $policy,
+						installed_version: $installed
+					)
+				);
+				$controls = ReleaseManagementFixture::controls(
+					$tracking,
+					branch_return_state: static fn (): string => $state
+				);
+				$package  = new PackageProjection( 'branch', $type, branch_value: $branch );
+
+				ob_start();
+				$controls->render_advanced_source_section( 'edit', $type, 'branch', $package, $package->settings_url() );
+				$html = (string) ob_get_clean();
+
+				self::assertStringContainsString( 'data-ran-booster-branch-return-state="' . $state . '"', $html );
+				self::assertStringContainsString( $intent_class, $html );
+				self::assertStringContainsString( $primary, $html );
+				self::assertStringContainsString( $next, $html );
+				self::assertStringNotContainsString( 'Use branch', $html );
+			}
+
+			// Settled (null) state renders no post-return notice.
+			$settled_controls = ReleaseManagementFixture::controls(
+				new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch', $type ) ),
+				branch_return_state: static fn (): ?string => null
+			);
+			$settled_package  = new PackageProjection( 'branch', $type );
+			ob_start();
+			$settled_controls->render_advanced_source_section( 'edit', $type, 'branch', $settled_package, $settled_package->settings_url() );
+			$settled_html = (string) ob_get_clean();
+			self::assertStringNotContainsString( 'data-ran-booster-branch-return-state', $settled_html );
+		}
+	}
+
+	public function test_return_to_branch_reports_multisite_unsupported_runtime_notice(): void {
+		$controls = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) ) );
+		$package  = new PackageProjection( 'release_asset' );
+		$this->set_conflict_result( 'unsupported_runtime' );
+
+		ob_start();
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'Published release operations are unavailable on WordPress Multisite. No package settings were changed.', $html );
+		self::assertStringContainsString( '>Use branch<', $html );
 	}
 
 	public function test_branch_release_status_row_is_neutral_only_while_releases_are_not_tracked(): void {
@@ -2629,7 +2721,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	public static function settings_operation_successes(): array {
 		return array(
 			'change track'     => array( 'change_channel', 'release_channel_changed', 'Release track changed. The installed package was not changed and Automatic was reset to Manual.' ),
-			'return to branch' => array( 'return_to_branch', 'branch_restored', 'Switched to Branch. The installed files were kept. Review the Updates setting before enabling automatic branch deployments.' ),
+			'return to branch' => array( 'return_to_branch', 'branch_restored', 'Switched to Branch. The previously installed release files remain in place. Use Reinstall to deploy from the retained branch, or review Updates before enabling automatic deployments.' ),
 		);
 	}
 

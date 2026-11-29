@@ -118,7 +118,7 @@ final class TagReleaseWorkflowSnippet {
 					<?php
 					printf(
 						/* translators: %s: workflow file path in the repository. */
-						esc_html__( 'Commit this standalone workflow to %s to build, verify and publish a release ZIP whenever you push a version tag:', 'ran-booster' ),
+						esc_html__( 'Commit this standalone workflow to %s to build, verify and publish a release ZIP whenever you push a version tag. It packages committed files only; adapt the build step if your package needs Composer dependencies or compiled assets.', 'ran-booster' ),
 						'<code>' . esc_html( self::WORKFLOW_FILENAME ) . '</code>'
 					);
 					?>
@@ -173,14 +173,17 @@ final class TagReleaseWorkflowSnippet {
 				'          VERSION="${GITHUB_REF_NAME#v}"',
 				"          SLUG='" . $slug . "'",
 				'          ZIP="${SLUG}-${VERSION}.zip"',
+				'          # Packages committed files only; adapt this step if your package requires Composer or a build step.',
 				'          git archive --format=zip --prefix="${SLUG}/" -o "$ZIP" HEAD',
 				'          STAGE="$(mktemp -d)"',
 				'          unzip -q "$ZIP" -d "$STAGE"',
-				'          HEADER="$(head -c 8192 "${STAGE}/${SLUG}/' . $header_file . '" | tr -d \'\r\')"',
-				'          HDR_VER="$(printf \'%s\n\' "$HEADER" | sed -nE \'s/^[[:space:]/*#]*Version:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p\' | head -n 1)"',
-				'          HDR_URI="$(printf \'%s\n\' "$HEADER" | sed -nE \'s/^[[:space:]/*#]*Update URI:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p\' | head -n 1)"',
-				'          test "$HDR_VER" = "$VERSION"',
-				"          test \"\$HDR_URI\" = '" . $update_uri . "'",
+				'          php -- "${STAGE}/${SLUG}/' . $header_file . '" "$VERSION" \'' . $update_uri . "' <<'PHP'",
+				'          <?php',
+				'          $h = str_replace("\r", "\n", (string) file_get_contents($argv[1], false, null, 0, 8192));',
+				'          $get = static fn (string $k): string => preg_match(\'/^[ \t\/*#@]*\' . preg_quote($k, \'/\') . \':(.*)$/mi\', $h, $m) ? trim((string) preg_replace(\'/\s*(?:\*\/|\?>).*/\', \'\', $m[1])) : \'\';',
+				'          if ($get(\'Version\') !== $argv[2]) { fwrite(STDERR, "::error::Header Version mismatch\n"); exit(1); }',
+				'          if ($get(\'Update URI\') !== $argv[3]) { fwrite(STDERR, "::error::Header Update URI mismatch\n"); exit(1); }',
+				'          PHP',
 				'          find "$STAGE" -type f -name \'*.php\' -print0 | xargs -0 -r -n 1 php -l >/dev/null',
 				'',
 				'      - name: Publish GitHub Release',
@@ -188,8 +191,13 @@ final class TagReleaseWorkflowSnippet {
 				'          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}',
 				'        run: |',
 				'          set -euo pipefail',
-				'          ZIP="' . $slug . '-${GITHUB_REF_NAME#v}.zip"',
-				'          gh release create "$GITHUB_REF_NAME" "$ZIP" --draft --verify-tag --generate-notes',
+				'          VERSION="${GITHUB_REF_NAME#v}"',
+				'          ZIP="' . $slug . '-${VERSION}.zip"',
+				'          CREATE_ARGS=(--draft --verify-tag --generate-notes)',
+				'          if [[ "${VERSION%%+*}" == *-* ]]; then',
+				'            CREATE_ARGS+=(--prerelease)',
+				'          fi',
+				'          gh release create "$GITHUB_REF_NAME" "$ZIP" "${CREATE_ARGS[@]}"',
 				'          gh release edit "$GITHUB_REF_NAME" --draft=false',
 			)
 		) . "\n";

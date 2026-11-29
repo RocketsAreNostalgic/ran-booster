@@ -44,11 +44,14 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 		self::assertStringContainsString( "on:\n  push:\n    tags:\n      - 'v*'", $yaml );
 		self::assertStringContainsString( 'runs-on: ubuntu-24.04', $yaml );
 		self::assertStringContainsString( "SLUG='my-plugin'", $yaml );
+		self::assertStringContainsString( 'Packages committed files only', $yaml );
 		self::assertStringContainsString( 'git archive --format=zip --prefix="${SLUG}/" -o "$ZIP" HEAD', $yaml );
 		self::assertStringContainsString( '${STAGE}/${SLUG}/my-plugin.php', $yaml );
-		self::assertStringContainsString( "test \"\$HDR_URI\" = 'https://github.com/acme-org/my-plugin'", $yaml );
+		self::assertStringContainsString( "'https://github.com/acme-org/my-plugin'", $yaml );
 		self::assertStringContainsString( 'php -l >/dev/null', $yaml );
-		self::assertStringContainsString( 'gh release create "$GITHUB_REF_NAME" "$ZIP" --draft --verify-tag --generate-notes', $yaml );
+		self::assertStringContainsString( 'CREATE_ARGS=(--draft --verify-tag --generate-notes)', $yaml );
+		self::assertStringContainsString( 'CREATE_ARGS+=(--prerelease)', $yaml );
+		self::assertStringContainsString( 'gh release create "$GITHUB_REF_NAME" "$ZIP" "${CREATE_ARGS[@]}"', $yaml );
 		self::assertStringContainsString( 'gh release edit "$GITHUB_REF_NAME" --draft=false', $yaml );
 		self::assertStringNotContainsString( 'pull_request_target', $yaml );
 		self::assertStringNotContainsString( 'RocketsAreNostalgic/.github', $yaml );
@@ -352,6 +355,17 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 
 			$mismatch = $this->run_process( array( '/bin/bash', '-c', $script ), $root, array( 'GITHUB_REF_NAME' => 'v9.9.9' ) );
 			self::assertNotSame( 0, $mismatch['code'] );
+			self::assertStringContainsString( '::error::Header Version mismatch', $mismatch['stderr'] );
+
+			$wp_variant_plugin = "<?php\n/*\n * plugin name: Demo\n * version: 2.0.0-beta.1\n * update uri: https://github.com/acme-org/demo-plugin */\n";
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Temporary WordPress header variation fixture.
+			self::assertNotFalse( file_put_contents( $root . '/demo-plugin.php', $wp_variant_plugin ) );
+			$this->run_process( array( 'git', 'add', 'demo-plugin.php' ), $root );
+			$this->run_process( array( 'git', 'commit', '--quiet', '-m', 'Lowercase headers and inline comment close' ), $root );
+
+			$variant_ok = $this->run_process( array( '/bin/bash', '-c', $script ), $root, array( 'GITHUB_REF_NAME' => 'v2.0.0-beta.1' ) );
+			self::assertSame( 0, $variant_ok['code'], $variant_ok['stderr'] );
+			self::assertFileExists( $root . '/demo-plugin-2.0.0-beta.1.zip' );
 
 			$bad_php = "<?php\n/**\n * Plugin Name: Demo\n * Version: 1.2.4\n * Update URI: https://github.com/acme-org/demo-plugin\n */\nfunction broken( {\n";
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Temporary invalid PHP fixture.
@@ -361,6 +375,72 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 
 			$syntax_fail = $this->run_process( array( '/bin/bash', '-c', $script ), $root, array( 'GITHUB_REF_NAME' => 'v1.2.4' ) );
 			self::assertNotSame( 0, $syntax_fail['code'] );
+		} finally {
+			$this->remove_tree( $root );
+		}
+	}
+
+	public function test_generated_publish_script_marks_prerelease_tags_and_keeps_stable_tags_regular(): void {
+		$built = TagReleaseWorkflowSnippet::build(
+			'plugin',
+			'demo-plugin/demo-plugin.php',
+			'https://github.com/acme-org/demo-plugin',
+			'demo-plugin',
+			'main'
+		);
+		self::assertNotNull( $built );
+
+		$matches = array();
+		self::assertSame(
+			1,
+			preg_match( '/- name: Publish GitHub Release\n\s+env:\n\s+GH_TOKEN: [^\n]+\n\s+run: \|\n((?: {10}.*\n)+)/', $built['yaml'], $matches )
+		);
+		if ( ! isset( $matches[1] ) ) {
+			self::fail( 'Expected the generated publish shell script.' );
+		}
+		$script = preg_replace( '/^ {10}/m', '', $matches[1] );
+		self::assertIsString( $script );
+
+		$root = sys_get_temp_dir() . '/ran-tag-yaml-publish-' . bin2hex( random_bytes( 6 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary publish fixture.
+		self::assertTrue( mkdir( $root . '/bin', 0700, true ) );
+		try {
+			$log_file = $root . '/gh.log';
+			$gh_stub  = "#!/bin/sh\n" . 'printf \'%s\n\' "$*" >> ' . escapeshellarg( $log_file ) . "\n";
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Temporary gh stub binary.
+			self::assertNotFalse( file_put_contents( $root . '/bin/gh', $gh_stub ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make temporary gh stub executable.
+			self::assertTrue( chmod( $root . '/bin/gh', 0700 ) );
+
+			$path = getenv( 'PATH' );
+			$env  = array(
+				'PATH' => $root . '/bin:' . ( is_string( $path ) && '' !== $path ? $path : '/usr/bin:/bin' ),
+			);
+
+			$stable = $this->run_process( array( '/bin/bash', '-c', $script ), $root, $env + array( 'GITHUB_REF_NAME' => 'v1.2.3' ) );
+			self::assertSame( 0, $stable['code'], $stable['stderr'] );
+
+			$preview = $this->run_process( array( '/bin/bash', '-c', $script ), $root, $env + array( 'GITHUB_REF_NAME' => 'v2.0.0-beta.1' ) );
+			self::assertSame( 0, $preview['code'], $preview['stderr'] );
+
+			$build_meta = $this->run_process( array( '/bin/bash', '-c', $script ), $root, $env + array( 'GITHUB_REF_NAME' => 'v1.2.3+build-1' ) );
+			self::assertSame( 0, $build_meta['code'], $build_meta['stderr'] );
+
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read temporary gh invocation log.
+			$log = file_get_contents( $log_file );
+			self::assertIsString( $log );
+			$lines = array_values( array_filter( explode( "\n", trim( $log ) ), static fn ( string $line ): bool => '' !== $line ) );
+			self::assertSame(
+				array(
+					'release create v1.2.3 demo-plugin-1.2.3.zip --draft --verify-tag --generate-notes',
+					'release edit v1.2.3 --draft=false',
+					'release create v2.0.0-beta.1 demo-plugin-2.0.0-beta.1.zip --draft --verify-tag --generate-notes --prerelease',
+					'release edit v2.0.0-beta.1 --draft=false',
+					'release create v1.2.3+build-1 demo-plugin-1.2.3+build-1.zip --draft --verify-tag --generate-notes',
+					'release edit v1.2.3+build-1 --draft=false',
+				),
+				$lines
+			);
 		} finally {
 			$this->remove_tree( $root );
 		}

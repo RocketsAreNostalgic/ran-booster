@@ -10,9 +10,4 @@
 			<directory suffix="Test.php">tests</directory>
 		</testsuite>
 	</testsuites>
-	<groups>
-		<exclude>
-			<group>published-template-pack</group>
-		</exclude>
-	</groups>
 </phpunit>

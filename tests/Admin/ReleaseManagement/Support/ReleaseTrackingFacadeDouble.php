@@ -54,6 +54,9 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 
 	public bool $stored_checks_unreadable = false;
 
+	/** @var list<array{id:int,status:string,reason:string,checked_at:int}|false|null> Answers the next reads return first, in order. */
+	public array $last_check_answers = array();
+
 	/** @var array{status:string,reason:string}|null|false What a refresh stores: null derives a success from the status, false stores nothing. */
 	public array|false|null $refresh_stores = null;
 
@@ -191,6 +194,9 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 	/** @return array{id:int,status:string,reason:string,checked_at:int}|false|null */
 	public function last_check( string $type, string $identifier ): array|false|null {
 		unset( $type, $identifier );
+		if ( array() !== $this->last_check_answers ) {
+			return array_shift( $this->last_check_answers );
+		}
 		if ( $this->stored_checks_unreadable ) {
 			return false;
 		}

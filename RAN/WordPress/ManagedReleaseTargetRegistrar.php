@@ -710,7 +710,7 @@ final class ManagedReleaseTargetRegistrar {
 	 * @return array{id:int,status:string,reason:string,checked_at:int}|false|null False when Activity cannot answer; null when no check is stored.
 	 */
 	public function last_check( string $type, string $identifier ): array|false|null {
-		if ( null === $this->activity ) {
+		if ( null === $this->activity || ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
 			return false;
 		}
 		try {
@@ -730,8 +730,10 @@ final class ManagedReleaseTargetRegistrar {
 		if ( null === $row ) {
 			return null;
 		}
-		$at = strtotime( (string) ( $row['completed_at'] ?? $row['started_at'] ?? '' ) . ' UTC' );
-		if ( ! is_numeric( $row['id'] ?? null ) || ! in_array( $row['status'] ?? null, array( 'succeeded', 'failed', 'rejected', 'skipped', 'incomplete' ), true )
+		// A missing or malformed time is unreadable, never "now".
+		$raw_at = is_string( $row['completed_at'] ?? null ) && '' !== $row['completed_at'] ? $row['completed_at'] : ( $row['started_at'] ?? null );
+		$at     = is_string( $raw_at ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $raw_at ) ? strtotime( $raw_at . ' UTC' ) : false;
+		if ( ! is_numeric( $row['id'] ?? null ) || (int) $row['id'] < 1 || ! in_array( $row['status'] ?? null, array( 'succeeded', 'failed', 'rejected', 'skipped', 'incomplete' ), true )
 			|| ! is_string( $row['reason'] ?? null ) || false === $at ) {
 			return false;
 		}

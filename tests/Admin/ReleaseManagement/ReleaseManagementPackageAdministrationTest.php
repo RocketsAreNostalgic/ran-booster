@@ -3468,38 +3468,133 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[DataProvider( 'stored_check_outcomes' )]
 	public function test_check_releases_notice_and_the_later_status_row_read_the_same_stored_check( ?string $failure, string $status, string $reason, string $notice, string $row, string $row_class ): void {
 		foreach ( array( 'edit page', 'plugins row' ) as $entry ) {
-			$GLOBALS['ran_booster_feedback_test'] = array( 'meta' => array() );
-			$_GET                                 = array();
-			$tracking                             = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', update_available: 'update_available' === $reason ) );
-			$tracking->refresh_result             = null === $failure ? null : \RAN\AddOn\ReleaseTracking\ReleaseTrackingResult::failed( $failure, 'Published release information was not checked.', check_reason: $reason );
-			$tracking->refresh_stores             = array(
+			$tracking                 = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', update_available: 'update_available' === $reason ) );
+			$tracking->refresh_result = null === $failure ? null : \RAN\AddOn\ReleaseTracking\ReleaseTrackingResult::failed( $failure, 'Published release information was not checked.', check_reason: $reason );
+			$tracking->refresh_stores = array(
 				'status' => $status,
 				'reason' => $reason,
 			);
-			$request                              = $this->request( 'refresh' ) + ( 'edit page' === $entry ? array( 'return_to_settings' => '1' ) : array() );
-			$url                                  = ReleaseManagementFixture::controls( $tracking )->process_admin_post_request( 'refresh', $request );
-
-			// The next page load: the updater's in-request check time is gone; only the stored row remains.
-			$fresh                = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', last_checked_at: '' ) );
-			$fresh->stored_checks = $tracking->stored_checks;
-			$controls             = ReleaseManagementFixture::controls( $fresh );
-			$query                = (string) parse_url( $url, PHP_URL_QUERY ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Local URL fixture.
-			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Parsing the already signed local PRG fixture.
-			parse_str( $query, $_GET );
-			ob_start();
-			\RAN\Admin\Feedback\FeedbackFlash::render();
-			if ( 'plugins row' === $entry ) {
-				$controls->render_operation_notice();
-			}
-			$package = new PackageProjection( 'release_asset' );
-			$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
-			$html = (string) ob_get_clean();
+			$html                     = $this->check_releases_round_trip( $tracking, $entry );
 
 			self::assertStringContainsString( $notice, $html, $entry );
 			self::assertSame( $row, $this->release_status_text( $html ), $entry );
 			self::assertSame( $row_class, $this->release_status_row_class( $html ), $entry );
 			self::assertSame( null === $failure, str_contains( $html, 'notice-success' ) || str_contains( $html, 'data-feedback-key="release_check_' ), $entry );
 		}
+	}
+
+	/** Posts Check releases from an entry point, then renders the notice and the Release status row as the next page load does. */
+	private function check_releases_round_trip( ReleaseTrackingFacadeDouble $tracking, string $entry ): string {
+		$GLOBALS['ran_booster_feedback_test'] = array( 'meta' => array() );
+		$_GET                                 = array();
+		$request                              = $this->request( 'refresh' ) + ( 'edit page' === $entry ? array( 'return_to_settings' => '1' ) : array() );
+		$url                                  = ReleaseManagementFixture::controls( $tracking )->process_admin_post_request( 'refresh', $request );
+
+		// The next page load: the updater's in-request check time is gone; only the stored row remains.
+		$fresh                = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', last_checked_at: '' ) );
+		$fresh->stored_checks = $tracking->stored_checks;
+		$controls             = ReleaseManagementFixture::controls( $fresh );
+		$query                = (string) parse_url( $url, PHP_URL_QUERY ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Local URL fixture.
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Parsing the already signed local PRG fixture.
+		parse_str( $query, $_GET );
+		ob_start();
+		\RAN\Admin\Feedback\FeedbackFlash::render();
+		if ( 'plugins row' === $entry ) {
+			$controls->render_operation_notice();
+		}
+		$package = new PackageProjection( 'release_asset' );
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+		$_GET = array();
+
+		return (string) ob_get_clean();
+	}
+
+	public function test_a_check_that_could_not_start_keeps_the_earlier_dated_result_on_the_row(): void {
+		foreach ( array( 'edit page', 'plugins row' ) as $entry ) {
+			$tracking                 = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
+			$tracking->refresh_result = \RAN\AddOn\ReleaseTracking\ReleaseTrackingResult::failed( 'refresh_failed', 'Published release information could not be refreshed.' );
+			$tracking->store_check( 'succeeded', 'no_newer_candidate' );
+			$html = $this->check_releases_round_trip( $tracking, $entry );
+
+			self::assertStringContainsString( 'The release check could not start.', $html, $entry );
+			self::assertStringNotContainsString( 'Release check complete.', $html, $entry );
+			self::assertCount( 1, $tracking->stored_checks, $entry );
+			self::assertSame( 'Version 1.0.0 is installed. No newer eligible release was found. Checked 2026-11-18 11:06.', $this->release_status_text( $html ), $entry );
+		}
+	}
+
+	public function test_an_unreadable_earlier_read_never_lets_an_old_row_vouch_for_completion(): void {
+		$tracking                     = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
+		$operations                   = new \RAN\Admin\ReleaseManagement\ReleaseTrackingOperations( $tracking, last_check: array( $tracking, 'last_check' ) );
+		$tracking->refresh_stores     = false;
+		$tracking->last_check_answers = array( false, self::stored_check() );
+		$directory                    = sys_get_temp_dir() . '/ran-booster-check-log-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/capture.json', static fn (): int => strtotime( '2026-11-29T12:00:00Z' ) );
+		$capture->start();
+		\RAN\Logging\BoosterLogger::configure_capture( $capture );
+		try {
+			$outcome = $operations->execute( 'refresh', 'plugin', 'example/example.php', 3, 'stable', $this->nonce( 'refresh' ) );
+			$entries = array_column( $capture->snapshot()['entries'], 'line' );
+		} finally {
+			\RAN\Logging\BoosterLogger::configure_capture( null );
+			foreach ( (array) glob( $directory . '/*' ) as $path ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+				unlink( (string) $path );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $directory );
+		}
+
+		self::assertSame( 'refresh_unchecked', $outcome['code'] );
+		self::assertFalse( $outcome['successful'] );
+		self::assertSame( array( '[ran-booster] release check not stored {"event":"release_check_unrecorded"}' ), $entries );
+	}
+
+	public function test_a_skip_reads_as_unchecked_once_updates_are_back_on(): void {
+		foreach ( array( 'policy_forced_off', 'policy_disabled' ) as $reason ) {
+			$html = $this->render_release_view( array( 'deployment_policy' => 'manual' ), last_check: self::stored_check( 'skipped', $reason ) );
+			self::assertSame( 'Use Check releases to look for a newer version.', $this->release_status_text( $html ), $reason );
+			self::assertSame( 'is-neutral', $this->release_status_row_class( $html ), $reason );
+			self::assertStringNotContainsString( '<time', $this->readiness_panel( $html ), $reason );
+		}
+		$disabled = $this->render_release_view( array( 'deployment_policy' => 'disabled' ), last_check: self::stored_check( 'skipped', 'policy_disabled' ) );
+		self::assertSame( 'is-neutral', $this->release_status_row_class( $disabled ) );
+	}
+
+	public function test_a_newer_release_seen_while_updates_were_off_stays_newer_once_they_are_on(): void {
+		$html = $this->render_release_view( array( 'deployment_policy' => 'manual' ), last_check: self::stored_check( 'succeeded', 'newer_release_observed' ) );
+
+		self::assertSame( 'Version 1.0.0 is installed. WordPress has no current update offer. Checked 2026-11-18 11:06.', $this->release_status_text( $html ) );
+		self::assertStringNotContainsString( 'No newer', $this->readiness_panel( $html ) );
+	}
+
+	public function test_a_status_failure_never_pairs_a_failed_check_with_a_no_newer_sentence(): void {
+		$failure = array(
+			'failure_code'     => 'release_unavailable',
+			'preflight_reason' => 'release_incompatible',
+		);
+		$failed  = $this->render_release_view( $failure, last_check: self::stored_check( 'failed', 'release_list_failed' ) );
+		self::assertSame( 'The release check failed. Checked 2026-11-18 11:06.', $this->release_status_text( $failed ) );
+		self::assertSame( 'is-warning', $this->release_status_row_class( $failed ) );
+
+		// A stored success does not date a row whose current status failed.
+		$succeeded = $this->render_release_view( $failure, last_check: self::stored_check() );
+		self::assertStringNotContainsString( '<time', $this->readiness_panel( $succeeded ) );
+	}
+
+	public function test_the_browser_listing_request_leaves_the_stored_check_alone(): void {
+		$tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
+		$tracking->store_check( 'failed', 'rate_limited' );
+		$tracking->candidate_list = new RepositoryReleaseCandidateList( array( new RepositoryReleaseCandidate( '42', 'v1.2.0', '1.2.0', false, '2026-08-20T09:00:00Z', array( 'example.zip' ) ) ) );
+
+		$list = ReleaseManagementFixture::controls( $tracking )->process_managed_browser_request( 'list_candidates', $this->managed_request( 'list_candidates' ) );
+
+		self::assertTrue( $list['successful'] );
+		self::assertNotContains( 'refresh', array_column( $tracking->calls, 0 ) );
+		self::assertSame( array( 'failed', 'rate_limited' ), array( $tracking->stored_checks[0]['status'], $tracking->stored_checks[0]['reason'] ) );
+		self::assertCount( 1, $tracking->stored_checks );
 	}
 
 	public function test_a_reported_success_with_no_stored_check_or_a_stored_failure_is_never_complete(): void {

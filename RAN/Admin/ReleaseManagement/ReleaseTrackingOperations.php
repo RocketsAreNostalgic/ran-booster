@@ -145,8 +145,9 @@ final class ReleaseTrackingOperations {
 		$successful = $result->successful();
 		if ( 'refresh' === $operation ) {
 			// Only a check stored by this request vouches for the notice, so it says what the status row will read.
-			$after  = $this->last_check( $type, $identifier );
-			$stored = is_array( $after ) && 'incomplete' !== $after['status'] && ( ! is_array( $before ) || $after['id'] > $before['id'] )
+			$after = $this->last_check( $type, $identifier );
+			// An unreadable earlier read cannot prove the row is new, so it vouches for nothing.
+			$stored = is_array( $after ) && 'incomplete' !== $after['status'] && ( null === $before || ( is_array( $before ) && $after['id'] > $before['id'] ) )
 				? self::check_code( $after, 'refresh_current_while_off' === $code || 'refresh_newer_while_off' === $code )
 				: '';
 			if ( $successful ) {

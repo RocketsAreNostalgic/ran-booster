@@ -5631,6 +5631,22 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertFalse( $registrar->last_check( 'plugin', self::NATIVE_PLUGIN ) );
 	}
 
+	public function test_last_check_never_reads_a_missing_or_malformed_time_as_now(): void {
+		[$registrar, , $connection] = $this->recording_world();
+		$this->emit_check( $registrar, 'succeeded', 'no_newer_candidate' );
+		$connection->rows[0]['started_at']   = '';
+		$connection->rows[0]['completed_at'] = '2026-11-18 11:06:40';
+		$dated                               = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
+		self::assertIsArray( $dated );
+		self::assertSame( 1795000000, $dated['checked_at'] );
+		self::assertFalse( $registrar->last_check( 'widget', self::NATIVE_PLUGIN ) );
+		foreach ( array( '', '2026-11-18', 'not a time', '2026-11-18 11:06:40 UTC' ) as $time ) {
+			$connection->rows[0]['completed_at'] = null;
+			$connection->rows[0]['started_at']   = $time;
+			self::assertFalse( $registrar->last_check( 'plugin', self::NATIVE_PLUGIN ), $time );
+		}
+	}
+
 	public function test_last_check_never_returns_a_check_for_an_earlier_track_or_settings_revision(): void {
 		[$registrar, $activity] = $this->recording_world();
 		$this->emit_check( $registrar, 'succeeded', 'update_available' );

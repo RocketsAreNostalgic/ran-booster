@@ -127,20 +127,26 @@ final class ReleaseManagementDisplay {
 		$offered_version       = $status_available && ! $updates_forced_off ? ManagedReleaseBrowserOperations::persisted_offer_version( $status ) : '';
 		$status_notice_visible = $status_available && 'release_asset' === $source && '' !== $failure_code && ! $repository_blocked && ! $this->eligibility_explains_failure( $status );
 		// The row reads the stored check the Check releases notice was derived from, so the two cannot disagree.
-		$check_code          = $status_available && 'release_asset' === $source && is_array( $last_check ) ? ReleaseTrackingOperations::check_code( $last_check, $updates_forced_off || 'disabled' === $status->deployment_policy() ) : '';
-		$check_failed        = in_array( $check_code, array( 'refresh_rate_limited', 'refresh_check_failed', 'refresh_rejected' ), true );
-		$release_unchecked   = $status_available && 'release_asset' === $source && '' === $failure_code && ( '' === $check_code || 'refresh_unchecked' === $check_code ) && '' === $offered_version && ! $status->update_available() && ! $updates_forced_off;
+		$check_code   = $status_available && 'release_asset' === $source && is_array( $last_check ) ? ReleaseTrackingOperations::check_code( $last_check, $updates_forced_off || 'disabled' === $status->deployment_policy() ) : '';
+		$check_failed = in_array( $check_code, array( 'refresh_rate_limited', 'refresh_check_failed', 'refresh_rejected' ), true );
+		// A skip found nothing, and its updates-off context may have changed since, so it reads as unchecked.
+		$no_result           = in_array( $check_code, array( '', 'refresh_unchecked', 'refresh_skipped_disabled', 'refresh_skipped_forced_off' ), true );
+		$release_unchecked   = $status_available && 'release_asset' === $source && '' === $failure_code && $no_result && '' === $offered_version && ! $status->update_available() && ! $updates_forced_off;
 		$release_status_text = ! $status_available ? '' : match ( true ) {
-			// A later failed check overrides a cached offer.
-			$check_failed && '' === $failure_code => FeedbackFlash::check_result( $check_code )[1] ?? '',
-			! $release_unchecked || 'disabled' === $status->deployment_policy() => $this->release_status_message( $status, $offered_version, $updates_forced_off, 'release_update_available' === $check_code ),
+			// A later failed check overrides a cached offer and is never paired with a no-newer sentence.
+			$check_failed => FeedbackFlash::check_result( $check_code )[1] ?? '',
+			! $release_unchecked || 'disabled' === $status->deployment_policy() => $this->release_status_message( $status, $offered_version, $updates_forced_off, in_array( $check_code, array( 'release_update_available', 'refresh_newer_while_off' ), true ) ),
 			false === $last_check => __( 'The last release check could not be read.', 'ran-booster' ),
 			'refresh_unchecked' === $check_code => FeedbackFlash::check_result( $check_code )[1] ?? '',
 			default => __( 'Use Check releases to look for a newer version.', 'ran-booster' ),
 		};
-		$checked_html = is_array( $last_check ) && ! in_array( $check_code, array( '', 'refresh_unchecked', 'refresh_skipped_disabled', 'refresh_skipped_forced_off' ), true )
+		// The time belongs to the stored result, so it is shown only beside a sentence that came from it.
+		$checked_on   = is_array( $last_check ) && ! $no_result && ( $check_failed || '' === $failure_code )
+			? (string) wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $last_check['checked_at'] )
+			: '';
+		$checked_html = is_array( $last_check ) && '' !== $checked_on
 			/* translators: %s is the date and time of the last release check. */
-			? ' ' . sprintf( esc_html__( 'Checked %s.', 'ran-booster' ), '<time datetime="' . esc_attr( gmdate( 'Y-m-d\TH:i:s\Z', $last_check['checked_at'] ) ) . '">' . esc_html( (string) wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $last_check['checked_at'] ) ) . '</time>' )
+			? ' ' . sprintf( esc_html__( 'Checked %s.', 'ran-booster' ), '<time datetime="' . esc_attr( gmdate( 'Y-m-d\TH:i:s\Z', $last_check['checked_at'] ) ) . '">' . esc_html( $checked_on ) . '</time>' )
 			: '';
 		$gate_notice           = $repository_conflict_code
 			? __( 'Releases require exclusive use of this repository. Stop managing the other packages in Booster before switching; their files can stay installed.', 'ran-booster' )

@@ -123,7 +123,46 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 	public function test_public_frontend_transient_read_lazily_registers_targets_once_and_suppresses_branch_and_unauthorized_offers(): void {
 		$this->load_runtime_shims( is_admin: false, doing_cron: false, doing_ajax: false );
 
-		$harness = $this->build_harness( 2, include_branch_packages: true, include_unauthorized_release: true );
+		$updater_filter_runs = array(
+			'registered'  => 0,
+			'plugin_runs' => 0,
+			'theme_runs'  => 0,
+		);
+		$harness             = $this->build_harness(
+			2,
+			include_branch_packages: true,
+			include_unauthorized_release: true,
+			on_target_created: static function () use ( &$updater_filter_runs ): void {
+				if ( 0 !== $updater_filter_runs['registered'] ) {
+					return;
+				}
+				$updater_filter_runs['registered'] = 1;
+				add_filter(
+					'site_transient_update_plugins',
+					static function ( mixed $transient ) use ( &$updater_filter_runs ): mixed {
+						++$updater_filter_runs['plugin_runs'];
+						if ( is_object( $transient ) && isset( $transient->response ) && is_array( $transient->response ) ) {
+							unset( $transient->response['updater-blocked/updater-blocked.php'] );
+						}
+
+						return $transient;
+					},
+					10
+				);
+				add_filter(
+					'site_transient_update_themes',
+					static function ( mixed $transient ) use ( &$updater_filter_runs ): mixed {
+						++$updater_filter_runs['theme_runs'];
+						if ( is_object( $transient ) && isset( $transient->response ) && is_array( $transient->response ) ) {
+							unset( $transient->response['updater-blocked-theme'] );
+						}
+
+						return $transient;
+					},
+					10
+				);
+			}
+		);
 		$harness['registrar']->register();
 
 		// Zero DB reads or target registrations before any transient is read.
@@ -133,20 +172,28 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		self::assertSame( 0, $harness['counts']['config_reads'] );
 		self::assertSame( 0, $harness['counts']['created_targets'] );
 
-		$plugin_filter = $this->hook_entry( 'site_transient_update_plugins', PHP_INT_MAX );
-		$theme_filter  = $this->hook_entry( 'site_transient_update_themes', PHP_INT_MAX );
+		// Lazy registration must run before priority 10 so NativePackageUpdater::filter_cached_update() executes on read 1.
+		$plugin_register = $this->hook_entry( 'site_transient_update_plugins', PHP_INT_MIN );
+		$theme_register  = $this->hook_entry( 'site_transient_update_themes', PHP_INT_MIN );
+		$this->hook_entry( 'site_transient_update_plugins', PHP_INT_MAX );
+		$this->hook_entry( 'site_transient_update_themes', PHP_INT_MAX );
+		self::assertLessThan( 10, $plugin_register['priority'] );
+		self::assertLessThan( 10, $theme_register['priority'] );
 
 		$plugin_transient = (object) array(
 			'response' => array(
-				'branch-plugin/branch-plugin.php' => (object) array( 'plugin' => 'branch-plugin/branch-plugin.php' ),
-				'plugin-1/plugin-1.php'           => (object) array( 'plugin' => 'plugin-1/plugin-1.php' ),
+				'branch-plugin/branch-plugin.php'     => (object) array( 'plugin' => 'branch-plugin/branch-plugin.php' ),
+				'plugin-1/plugin-1.php'               => (object) array( 'plugin' => 'plugin-1/plugin-1.php' ),
+				'updater-blocked/updater-blocked.php' => (object) array( 'plugin' => 'updater-blocked/updater-blocked.php' ),
 				'unauthorized-release/unauthorized-release.php' => (object) array( 'plugin' => 'unauthorized-release/unauthorized-release.php' ),
-				'unrelated/unrelated.php'         => (object) array( 'plugin' => 'unrelated/unrelated.php' ),
+				'unrelated/unrelated.php'             => (object) array( 'plugin' => 'unrelated/unrelated.php' ),
 			),
 		);
-		$filtered_plugins = $plugin_filter['callback']( $plugin_transient );
+		$filtered_plugins = $this->apply_filters_in_priority_order( 'site_transient_update_plugins', $plugin_transient );
 
 		self::assertSame( $plugin_transient, $filtered_plugins );
+		self::assertSame( 1, $updater_filter_runs['plugin_runs'], 'Priority-10 updater offer filter must execute on the first transient read.' );
+		self::assertArrayNotHasKey( 'updater-blocked/updater-blocked.php', $filtered_plugins->response, 'Priority-10 updater offer filter must strip blocked offers on read 1.' );
 		self::assertArrayNotHasKey( 'branch-plugin/branch-plugin.php', $filtered_plugins->response, 'Foreign offer for a branch-sourced plugin must be suppressed.' );
 		self::assertArrayNotHasKey( 'unauthorized-release/unauthorized-release.php', $filtered_plugins->response, 'Unauthorized release offer must be suppressed.' );
 		self::assertArrayHasKey( 'plugin-1/plugin-1.php', $filtered_plugins->response, 'Valid active release offer must be preserved.' );
@@ -158,21 +205,24 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		$hooks = array_column( $GLOBALS['ran_booster_runtime_actions'], 'hook' );
 		self::assertContains( 'ran_wp_release_updater_check_started_v1', $hooks );
 		self::assertContains( 'ran_wp_release_updater_check_completed_v1', $hooks );
-		self::assertSame( 1, count( array_keys( $hooks, 'site_transient_update_plugins', true ) ) );
-		self::assertSame( 1, count( array_keys( $hooks, 'site_transient_update_themes', true ) ) );
 
 		// Repeat plugin transient read and theme transient read must not re-run target registration.
-		$plugin_filter['callback']( $plugin_transient );
+		$this->apply_filters_in_priority_order( 'site_transient_update_plugins', $plugin_transient );
+		self::assertSame( 2, $updater_filter_runs['plugin_runs'] );
+
 		$theme_transient = (object) array(
 			'response' => array(
-				'branch-theme'    => array( 'theme' => 'branch-theme' ),
-				'theme-2'         => array( 'theme' => 'theme-2' ),
-				'unrelated-theme' => array( 'theme' => 'unrelated-theme' ),
+				'branch-theme'          => array( 'theme' => 'branch-theme' ),
+				'theme-2'               => array( 'theme' => 'theme-2' ),
+				'updater-blocked-theme' => array( 'theme' => 'updater-blocked-theme' ),
+				'unrelated-theme'       => array( 'theme' => 'unrelated-theme' ),
 			),
 		);
-		$filtered_themes = $theme_filter['callback']( $theme_transient );
+		$filtered_themes = $this->apply_filters_in_priority_order( 'site_transient_update_themes', $theme_transient );
 
 		self::assertSame( $theme_transient, $filtered_themes );
+		self::assertSame( 1, $updater_filter_runs['theme_runs'], 'Priority-10 theme updater filter must execute on the first theme read.' );
+		self::assertArrayNotHasKey( 'updater-blocked-theme', $filtered_themes->response );
 		self::assertArrayNotHasKey( 'branch-theme', $filtered_themes->response, 'Foreign offer for a branch-sourced theme must be suppressed.' );
 		self::assertArrayHasKey( 'theme-2', $filtered_themes->response, 'Valid active release theme offer must be preserved.' );
 		self::assertArrayHasKey( 'unrelated-theme', $filtered_themes->response, 'Unrelated theme offer must be preserved.' );
@@ -403,6 +453,39 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		return $matches[0];
 	}
 
+	/**
+	 * Dispatches registered filter callbacks in ascending priority order, matching WP_Hook:
+	 * callbacks added at a higher priority during dispatch run in the same pass, while
+	 * callbacks added at a priority already passed do not.
+	 */
+	private function apply_filters_in_priority_order( string $hook, mixed $value ): mixed {
+		$current_priority = null;
+		while ( true ) {
+			/** @var list<array{hook:string,callback:callable,priority:int,acceptedArgs:int}> $entries */
+			$entries    = is_array( $GLOBALS['ran_booster_runtime_actions'] ?? null ) ? $GLOBALS['ran_booster_runtime_actions'] : array();
+			$priorities = array();
+			foreach ( $entries as $entry ) {
+				if ( $hook !== $entry['hook'] ) {
+					continue;
+				}
+				if ( null !== $current_priority && $entry['priority'] <= $current_priority ) {
+					continue;
+				}
+				$priorities[ $entry['priority'] ] = $entry['priority'];
+			}
+			if ( array() === $priorities ) {
+				return $value;
+			}
+			sort( $priorities, SORT_NUMERIC );
+			$current_priority = $priorities[0];
+			foreach ( $entries as $entry ) {
+				if ( $hook === $entry['hook'] && $current_priority === $entry['priority'] ) {
+					$value = ( $entry['callback'] )( $value );
+				}
+			}
+		}
+	}
+
 	private function load_runtime_shims(
 		bool $is_admin,
 		bool $doing_cron,
@@ -431,6 +514,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 	}
 
 	/**
+	 * @param callable():void|null $on_target_created
 	 * @return array{
 	 *   registrar: ManagedReleaseTargetRegistrar,
 	 *   counts: array{plugin_list:int,theme_list:int,guard_queries:int,config_reads:int,created_targets:int}
@@ -439,7 +523,8 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 	private function build_harness(
 		int $target_count,
 		bool $include_branch_packages = false,
-		bool $include_unauthorized_release = false
+		bool $include_unauthorized_release = false,
+		?callable $on_target_created = null
 	): array {
 		$counts      = array(
 			'plugin_list'     => 0,
@@ -606,9 +691,12 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		$providers = new ProviderRegistry(
 			array(
 				new RuntimeReleaseProvider(
-					target_factory: static function ( mixed ...$options ) use ( &$counts ): object {
+					target_factory: static function ( mixed ...$options ) use ( &$counts, $on_target_created ): object {
 						unset( $options );
 						++$counts['created_targets'];
+						if ( null !== $on_target_created ) {
+							$on_target_created();
+						}
 
 						return new RuntimeUpdaterFacade();
 					}

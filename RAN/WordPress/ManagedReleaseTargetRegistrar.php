@@ -95,24 +95,15 @@ final class ManagedReleaseTargetRegistrar {
 				add_filter( 'upgrader_pre_download', array( $this, 'authorize_native_download' ), PHP_INT_MIN, 4 );
 				add_filter( 'upgrader_pre_install', array( $this, 'fence_native_mutation' ), 1, 2 );
 				add_action( 'upgrader_process_complete', array( $this, 'complete_native_mutation' ), PHP_INT_MAX, 2 );
-				add_filter(
-					'site_transient_update_plugins',
-					function ( mixed $transient ): mixed {
-						$this->register_targets( false );
+				$register_before_offer_filter = function ( mixed $transient ): mixed {
+					$this->register_targets( false );
 
-						return $this->suppress_unauthorized_plugin_offers( $transient );
-					},
-					PHP_INT_MAX
-				);
-				add_filter(
-					'site_transient_update_themes',
-					function ( mixed $transient ): mixed {
-						$this->register_targets( false );
-
-						return $this->suppress_unauthorized_theme_offers( $transient );
-					},
-					PHP_INT_MAX
-				);
+					return $transient;
+				};
+				add_filter( 'site_transient_update_plugins', $register_before_offer_filter, PHP_INT_MIN );
+				add_filter( 'site_transient_update_themes', $register_before_offer_filter, PHP_INT_MIN );
+				add_filter( 'site_transient_update_plugins', array( $this, 'suppress_unauthorized_plugin_offers' ), PHP_INT_MAX );
+				add_filter( 'site_transient_update_themes', array( $this, 'suppress_unauthorized_theme_offers' ), PHP_INT_MAX );
 				add_filter(
 					'rest_pre_dispatch',
 					function ( mixed $result ): mixed {

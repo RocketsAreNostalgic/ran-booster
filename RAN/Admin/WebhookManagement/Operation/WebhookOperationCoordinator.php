@@ -78,7 +78,7 @@ final class WebhookOperationCoordinator {
 			}
 			: Closure::fromCallable( $release_lock );
 		$this->clock        = null === $clock
-			? static fn (): string => gmdate( 'Y-m-d\TH:i:s\Z' )
+			? static fn (): string => WebhookStateStore::now_utc()
 			: Closure::fromCallable( $clock );
 	}
 
@@ -374,14 +374,26 @@ final class WebhookOperationCoordinator {
 			return $this->outcome( 'remove', $code, state: $state, remediation: $remediation, inline_safe: 'failed' === $state );
 		}
 
-		$record         = $this->state->find( $provider_code, $repository_id );
-		$release_failed = false;
+		$record = $this->state->find( $provider_code, $repository_id );
 		if ( null !== $record && null !== $record['created_secret_id'] && null !== $record['created_secret_revision'] ) {
-			$release_failed = ! $this->delete_created_secret_if_unchanged(
+			$released = $this->delete_created_secret_if_unchanged(
 				$provider_code,
 				$record['created_secret_id'],
 				$record['created_secret_revision']
 			);
+			if ( ! $released ) {
+				// Retain Booster-created secret provenance (clearing stale last_verified_at)
+				// so a retry Remove can delete the unchanged secret once storage recovers.
+				$this->state->record_upsert(
+					$provider_code,
+					$repository_id,
+					$record['created_secret_id'],
+					$record['created_secret_revision']
+				);
+				$this->complete_activity( $activity_id, 'remove', 'local_profile_release_failed', false, $remote );
+
+				return $this->outcome( 'remove', 'local_profile_release_failed', state: 'partial', remediation: $remediation, inline_safe: false );
+			}
 		}
 
 		$deleted_state = $this->state->delete( $provider_code, $repository_id );
@@ -389,12 +401,6 @@ final class WebhookOperationCoordinator {
 			$this->complete_activity( $activity_id, 'remove', 'record_update_failed', false, $remote );
 
 			return $this->outcome( 'remove', 'record_update_failed', state: 'partial', remediation: $remediation, inline_safe: false );
-		}
-
-		if ( $release_failed ) {
-			$this->complete_activity( $activity_id, 'remove', 'local_profile_release_failed', false, $remote );
-
-			return $this->outcome( 'remove', 'local_profile_release_failed', state: 'partial', remediation: $remediation, inline_safe: false );
 		}
 
 		$this->complete_activity( $activity_id, 'remove', 'removed', true, $remote );
@@ -456,17 +462,19 @@ final class WebhookOperationCoordinator {
 
 	/**
 	 * Compute the strict minimum UTC timestamp for a freshly requested Validate
-	 * ping so an earlier same-second `last_verified_at` never causes a false positive.
+	 * ping so an earlier verification never causes a false positive while fresh
+	 * deliveries arriving later in the same second still confirm immediately.
 	 */
 	private function next_listen_since( ?string $previous_verified ): string {
 		$now = ( $this->clock )();
-		if ( null === $previous_verified || $previous_verified < $now ) {
+		if ( null === $previous_verified || WebhookStateStore::compare_timestamps( $previous_verified, $now ) < 0 ) {
 			return $now;
 		}
 
-		$moment = \DateTimeImmutable::createFromFormat( '!Y-m-d\TH:i:s\Z', $previous_verified, new \DateTimeZone( 'UTC' ) );
+		$format = 20 === strlen( $previous_verified ) ? '!Y-m-d\TH:i:s\Z' : '!Y-m-d\TH:i:s.u\Z';
+		$moment = \DateTimeImmutable::createFromFormat( $format, $previous_verified, new \DateTimeZone( 'UTC' ) );
 
-		return false === $moment ? $now : $moment->modify( '+1 second' )->format( 'Y-m-d\TH:i:s\Z' );
+		return false === $moment ? $now : $moment->modify( '+1 microsecond' )->format( 'Y-m-d\TH:i:s.u\Z' );
 	}
 
 	/** @return RepositoryWebhookLifecycle&WebhookNormalizer */

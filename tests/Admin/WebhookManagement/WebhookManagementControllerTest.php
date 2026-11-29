@@ -178,6 +178,91 @@ final class WebhookManagementControllerTest extends TestCase {
 		self::assertSame( array( array( 'gh', self::SECRET_ID, 3 ) ), $harness['secrets']->deleted_revisions );
 	}
 
+	public function test_validate_confirms_fresh_same_second_delivery_without_skipping_a_full_second(): void {
+		$provider = new ControllerTestLifecycleProvider(
+			check_result: self::op_result( 'succeeded', 'configuration_confirmed', 'unverified', 'matched' ),
+			ping_result: self::op_result( 'succeeded', 'ping_requested', 'unverified', 'unknown' )
+		);
+		$harness  = $this->harness(
+			$provider,
+			array(
+				'gh:101' => array(
+					'schema_version'          => 5,
+					'last_verified_at'        => '2026-09-05T12:00:00.100000Z',
+					'created_secret_id'       => null,
+					'created_secret_revision' => null,
+				),
+			),
+			static fn (): string => '2026-09-05T12:00:00.100000Z'
+		);
+
+		$redirect = $harness['controller']->handle_admin_post(
+			$this->post_request( 'validate', 'cred_1', '' ),
+			$this->nonce( 'validate' )
+		);
+		$query    = $this->query_of( $redirect );
+		$since    = (string) ( $query['webhook_management_since'] ?? '' );
+
+		self::assertSame( '2026-09-05T12:00:00.100001Z', $since );
+		self::assertFalse( $harness['display']->delivery_confirmed( 'gh', '101', $since ) );
+
+		// A fresh ping arriving later in the same second is recorded and immediately confirmed.
+		self::assertSame(
+			WebhookStateStore::WRITE_APPLIED,
+			$harness['state']->record_verified( 'gh', '101', '2026-09-05T12:00:00.250000Z' )
+		);
+		self::assertTrue( $harness['display']->delivery_confirmed( 'gh', '101', $since ) );
+	}
+
+	public function test_remove_retains_secret_provenance_when_local_secret_deletion_fails_and_cleans_up_on_retry(): void {
+		$provider = new ControllerTestLifecycleProvider(
+			delete_result: self::op_result( 'succeeded', 'removed', 'absent', 'unknown', null )
+		);
+		$harness  = $this->harness(
+			$provider,
+			array(
+				'gh:101' => array(
+					'schema_version'          => 5,
+					'last_verified_at'        => '2026-09-05T12:00:00.000000Z',
+					'created_secret_id'       => self::SECRET_ID,
+					'created_secret_revision' => 3,
+				),
+			)
+		);
+
+		$harness['secrets']->fail_delete = true;
+		$first_redirect                  = $harness['controller']->handle_admin_post(
+			$this->post_request( 'remove', 'cred_1', '' ),
+			$this->nonce( 'remove' )
+		);
+		$first_query                     = $this->query_of( $first_redirect );
+
+		self::assertSame( 'local_profile_release_failed', $first_query['webhook_management_result'] ?? null );
+		self::assertSame( 'partial', $first_query['webhook_management_state'] ?? null );
+		self::assertSame(
+			array(
+				'schema_version'          => 5,
+				'last_verified_at'        => null,
+				'created_secret_id'       => self::SECRET_ID,
+				'created_secret_revision' => 3,
+			),
+			$harness['state']->find( 'gh', '101' )
+		);
+
+		// Once secret storage recovers, a retry Remove deletes the unchanged secret and clears state.
+		$harness['secrets']->fail_delete = false;
+		$retry_redirect                  = $harness['controller']->handle_admin_post(
+			$this->post_request( 'remove', 'cred_1', '' ),
+			$this->nonce( 'remove' )
+		);
+		$retry_query                     = $this->query_of( $retry_redirect );
+
+		self::assertSame( 'removed', $retry_query['webhook_management_result'] ?? null );
+		self::assertSame( 'succeeded', $retry_query['webhook_management_state'] ?? null );
+		self::assertNull( $harness['state']->find( 'gh', '101' ) );
+		self::assertSame( array( array( 'gh', self::SECRET_ID, 3 ) ), $harness['secrets']->deleted_revisions );
+	}
+
 	#[DataProvider( 'failure_mapping_cases' )]
 	public function test_provider_failure_codes_round_trip_through_signed_redirect_and_render_option_a_copy(
 		string $operation,
@@ -324,6 +409,7 @@ final class WebhookManagementControllerTest extends TestCase {
 
 	/**
 	 * @param array<string, array<string, mixed>> $state_rows
+	 * @param (callable(): string)|null           $clock
 	 * @return array{
 	 *   controller: WebhookManagementController,
 	 *   display: WebhookDisplayModel,
@@ -331,7 +417,7 @@ final class WebhookManagementControllerTest extends TestCase {
 	 *   secrets: ControllerTestSecretsFile
 	 * }
 	 */
-	private function harness( ControllerTestLifecycleProvider $provider, array $state_rows = array() ): array {
+	private function harness( ControllerTestLifecycleProvider $provider, array $state_rows = array(), ?callable $clock = null ): array {
 		$package = $this->createMock( Package::class );
 		$package->method( 'get_identifier' )->willReturn( 'owner/one.php' );
 		$package->method( 'get_provider_code' )->willReturn( 'gh' );
@@ -382,7 +468,8 @@ final class WebhookManagementControllerTest extends TestCase {
 			$registry,
 			null,
 			static fn (): bool => true,
-			static fn (): bool => true
+			static fn (): bool => true,
+			$clock
 		);
 		$controller  = new WebhookManagementController(
 			$coordinator,
@@ -505,6 +592,7 @@ final class ControllerTestLifecycleProvider implements RepositoryProvider, Repos
 final class ControllerTestSecretsFile extends SecretsFile {
 	/** @var list<array{string, string, int}> */
 	public array $deleted_revisions = array();
+	public bool $fail_delete        = false;
 
 	public function __construct( private readonly string $secret_id ) {
 		parent::__construct( '/unused/controller-secrets.php', array() );
@@ -565,6 +653,9 @@ final class ControllerTestSecretsFile extends SecretsFile {
 	}
 
 	public function delete_webhook_if_revision( ProviderCode|string $provider, string $profile_id, int $expected_revision ): bool {
+		if ( $this->fail_delete ) {
+			throw new \RuntimeException( 'Secrets file is not writable.' );
+		}
 		$code                      = $provider instanceof ProviderCode ? $provider->value : $provider;
 		$this->deleted_revisions[] = array( $code, $profile_id, $expected_revision );
 

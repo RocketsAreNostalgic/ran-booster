@@ -97,6 +97,20 @@ final class WebhookStateStoreTest extends TestCase {
 			$store->find( 'gh', '505' )
 		);
 		self::assertSame( WebhookStateStore::WRITE_UNCHANGED, $store->record_verified( 'gh', '505', '2026-09-03T10:00:00Z' ) );
+		// Same-second microsecond verification advances past whole-second and earlier microsecond timestamps.
+		self::assertSame( WebhookStateStore::WRITE_APPLIED, $store->record_verified( 'gh', '505', '2026-09-03T10:00:00.000001Z' ) );
+		self::assertSame( WebhookStateStore::WRITE_UNCHANGED, $store->record_verified( 'gh', '505', '2026-09-03T10:00:00Z' ) );
+		self::assertSame( WebhookStateStore::WRITE_APPLIED, $store->record_verified( 'gh', '505', '2026-09-03T10:00:00.500000Z' ) );
+		self::assertSame(
+			array(
+				'schema_version'          => 5,
+				'last_verified_at'        => '2026-09-03T10:00:00.500000Z',
+				'created_secret_id'       => null,
+				'created_secret_revision' => null,
+			),
+			$store->find( 'gh', '505' )
+		);
+		self::assertTrue( WebhookStateStore::valid_timestamp( WebhookStateStore::now_utc() ) );
 	}
 
 	public function test_cas_retries_transient_conflict_and_returns_failed_when_exhausted(): void {

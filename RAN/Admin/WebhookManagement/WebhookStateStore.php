@@ -134,7 +134,7 @@ final class WebhookStateStore {
 			$key,
 			static function ( ?array $current ) use ( $verified_at ): ?array {
 				$existing_verified = $current['last_verified_at'] ?? null;
-				if ( null !== $existing_verified && $existing_verified >= $verified_at ) {
+				if ( null !== $existing_verified && self::compare_timestamps( $existing_verified, $verified_at ) >= 0 ) {
 					return $current;
 				}
 
@@ -344,8 +344,19 @@ final class WebhookStateStore {
 		return 1 === preg_match( '/\Awh_[a-f0-9]{24}\z/D', $secret_id );
 	}
 
-	private static function valid_timestamp( string $timestamp ): bool {
-		return 1 === preg_match( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/D', $timestamp );
+	public static function now_utc(): string {
+		return ( new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) ) )->format( 'Y-m-d\TH:i:s.u\Z' );
+	}
+
+	public static function valid_timestamp( string $timestamp ): bool {
+		return 1 === preg_match( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{6})?Z\z/D', $timestamp );
+	}
+
+	public static function compare_timestamps( string $left, string $right ): int {
+		$normalized_left  = 20 === strlen( $left ) ? substr( $left, 0, 19 ) . '.000000Z' : $left;
+		$normalized_right = 20 === strlen( $right ) ? substr( $right, 0, 19 ) . '.000000Z' : $right;
+
+		return strcmp( $normalized_left, $normalized_right );
 	}
 
 	private function refresh_option_cache(): void {

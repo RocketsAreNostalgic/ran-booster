@@ -507,7 +507,7 @@ final class WebhookDisplayModel {
 
 		return null !== $record
 			&& null !== $record['last_verified_at']
-			&& $record['last_verified_at'] >= $since;
+			&& WebhookStateStore::compare_timestamps( $record['last_verified_at'], $since ) >= 0;
 	}
 
 	/** Inline (enhanced) text for a Validate result: both lines in one string. */

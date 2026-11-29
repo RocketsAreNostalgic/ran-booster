@@ -130,7 +130,7 @@ final readonly class WebhookProcessor {
 			$write = $this->webhook_state->record_verified(
 				$verification->get_provider()->value,
 				$repository_id,
-				gmdate( 'Y-m-d\TH:i:s\Z' )
+				WebhookStateStore::now_utc()
 			);
 		} catch ( Throwable ) {
 			// Recording is best effort; the delivery response never depends on it.

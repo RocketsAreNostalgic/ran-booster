@@ -403,7 +403,7 @@ final class WebhookManagementController {
 	}
 
 	private function valid_timestamp( string $timestamp ): bool {
-		return 1 === preg_match( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/D', $timestamp );
+		return WebhookStateStore::valid_timestamp( $timestamp );
 	}
 
 	/** @param array<string, mixed> $request */

@@ -33,6 +33,7 @@
 	const switchSelector = '[data-ran-booster-ui-switch="general-preference"]';
 	const mounted = 'data-ran-booster-ui-mounted';
 	const roots = new Map();
+	let switchBase, SwitchBoundary;
 	const navigationOwner =
 		'.ran-booster-admin[data-ran-booster-shell-navigation]';
 	const providerSelector =
@@ -333,9 +334,9 @@
 		);
 	}
 
-	function mountSwitch(host) {
+	function mountSwitch(host, update) {
 		const current = roots.get(host);
-		if (current?.recoveryPending) {
+		if (current?.recoveryPending || (current && update !== true)) {
 			return;
 		}
 		const parts = switchParts(host, current);
@@ -367,47 +368,45 @@
 		const focusedUI = mount.contains(input.ownerDocument.activeElement);
 		let entry = current;
 		try {
-			if (!entry) {
-				entry = {
-					root: element.createRoot(mount),
-					mount,
-					fallback,
-					switchInput: input,
-					label,
-				};
-				const owner = entry;
-				class SwitchBoundary extends element.Component {
-					constructor(props) {
-						super(props);
-						this.state = { failed: false };
-					}
+			if (switchBase !== element.Component) {
+				switchBase = element.Component;
+				SwitchBoundary = class extends switchBase {
+					state = { failed: false };
 					static getDerivedStateFromError() {
 						return { failed: true };
 					}
 					getSnapshotBeforeUpdate() {
-						owner.focusOwned = mount.contains(
-							input.ownerDocument.activeElement
+						const e = this.props.entry;
+						e.focusOwned = e.mount.contains(
+							e.switchInput.ownerDocument.activeElement
 						);
 						return null;
 					}
 					componentDidUpdate() {}
 					componentDidCatch() {
-						owner.recoveryPending = true;
-						owner.recoveryFocus = Boolean(owner.focusOwned);
+						const e = this.props.entry;
+						e.recoveryPending = true;
+						e.recoveryFocus = Boolean(e.focusOwned);
 						queueMicrotask(() => {
-							if (
-								roots.get(host) === owner &&
-								owner.mount === mount
-							) {
-								restore(host);
+							if (roots.get(e.host) === e) {
+								restore(e.host);
 							}
 						});
 					}
 					render() {
 						return this.state.failed ? null : this.props.children;
 					}
-				}
-				entry.boundary = SwitchBoundary;
+				};
+			}
+			if (!entry) {
+				entry = {
+					root: element.createRoot(mount),
+					host,
+					mount,
+					fallback,
+					switchInput: input,
+					label,
+				};
 				roots.set(host, entry);
 			}
 			const props = {
@@ -434,8 +433,8 @@
 			element.flushSync(() =>
 				entry.root.render(
 					element.createElement(
-						entry.boundary,
-						null,
+						SwitchBoundary,
+						{ entry },
 						element.createElement(Switch, props)
 					)
 				)
@@ -1073,7 +1072,7 @@
 	document.addEventListener('ran-booster:ui-switch-update', (event) => {
 		const host = event.target.closest?.(switchSelector);
 		if (host) {
-			mountSwitch(host);
+			mountSwitch(host, true);
 		}
 	});
 	document.addEventListener('htmx:beforeSwap', (event) => {

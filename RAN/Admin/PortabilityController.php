@@ -322,12 +322,12 @@ final readonly class PortabilityController {
 		}
 
 		try {
-			$target_credentials = $this->target_credential_ids();
-			$blueprint          = $this->archive->read_from( $upload['tmp_name'], $this->password_from_request( 'password' ) );
-			$package            = $blueprint->packages[ $row ] ?? null;
-			$ordinal            = $package instanceof BlueprintPackage ? $this->credential_ordinal_for_package( $blueprint, $package ) : null;
+			$blueprint = $this->archive->read_from( $upload['tmp_name'], $this->password_from_request( 'password' ) );
+			$package   = $blueprint->packages[ $row ] ?? null;
+			$ordinal   = $package instanceof BlueprintPackage ? $this->credential_ordinal_for_package( $blueprint, $package ) : null;
 			try {
-				$decisions = $this->credential_decisions( $blueprint );
+				$decisions          = $this->credential_decisions( $blueprint );
+				$target_credentials = $this->target_credential_ids();
 				if ( null !== $ordinal && isset( $target_credentials[ $row ] ) ) {
 					throw new InvalidArgumentException();
 				}

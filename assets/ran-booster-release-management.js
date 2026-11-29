@@ -1,4 +1,6 @@
 const managedReleaseBrowsers = new WeakSet();
+const createReleaseForms = new WeakSet();
+let activeCreateReleaseCleanup = null;
 let managedReleaseFormId = 0;
 
 const earlierReleasesDisclosure = (summaryText) => {
@@ -1075,6 +1077,12 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		);
 		if (managedBrowser) {
 			initializeManagedReleaseBrowser(managedBrowser);
+			activeCreateReleaseCleanup?.();
+			activeCreateReleaseCleanup = null;
+			return;
+		}
+		if (event.detail?.target?.id === 'wpbody-content') {
+			initializeCreateReleaseWorkflow();
 		}
 	};
 
@@ -1787,6 +1795,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		return;
 	}
 
+	initializeCreateReleaseWorkflow();
+})();
+
+function initializeCreateReleaseWorkflow() {
 	const form = document.querySelector('[data-ran-booster-package-create]');
 	const releaseChoice = document.querySelector(
 		'[data-ran-booster-source-choice="release_asset"]'
@@ -1823,8 +1835,16 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			: null);
 
 	if (!config || !form || !releaseChoice || !branchChoice || !setup) {
+		activeCreateReleaseCleanup?.();
+		activeCreateReleaseCleanup = null;
 		return;
 	}
+	if (createReleaseForms.has(form)) {
+		return;
+	}
+	activeCreateReleaseCleanup?.();
+	activeCreateReleaseCleanup = null;
+	createReleaseForms.add(form);
 
 	const heading = setup.querySelector(
 		'[data-ran-booster-release-status-heading]'
@@ -2482,25 +2502,52 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 		const branchAction = form.elements.namedItem('ran_booster[action]');
 		const branchActionWasDisabled = branchAction?.disabled === true;
-		const restoreBranchAction = () => {
+		const createPostUrl = form.getAttribute('hx-post');
+		const ownerDocument =
+			form.ownerDocument ||
+			(typeof document !== 'undefined' ? document : null);
+		let restored = false;
+		const restoreForm = () => {
+			if (restored) {
+				return;
+			}
+			restored = true;
+			if (createPostUrl === null) {
+				form.removeAttribute('hx-post');
+			} else {
+				form.setAttribute('hx-post', createPostUrl);
+			}
 			if (branchAction && 'disabled' in branchAction) {
 				branchAction.disabled = branchActionWasDisabled;
 			}
+			form.removeEventListener('htmx:afterRequest', restoreForm);
+			form.removeEventListener('htmx:sendAbort', restoreForm);
+			form.removeEventListener('htmx:beforeRequest', restoreOnCancel);
+			ownerDocument?.removeEventListener(
+				'htmx:beforeRequest',
+				restoreOnCancel
+			);
 		};
+		function restoreOnCancel(requestEvent) {
+			const target = requestEvent.detail?.elt || requestEvent.target;
+			if (target === form && requestEvent.defaultPrevented) {
+				restoreForm();
+			}
+		}
 		if (branchAction && 'disabled' in branchAction) {
 			branchAction.disabled = true;
 		}
-		const createPostUrl = form.getAttribute('hx-post');
 		form.setAttribute('hx-post', config.adminPostUrl);
-		form.addEventListener(
-			'htmx:afterRequest',
-			() => {
-				form.setAttribute('hx-post', createPostUrl);
-				restoreBranchAction();
-			},
-			{ once: true }
-		);
-		form.requestSubmit(install);
+		form.addEventListener('htmx:afterRequest', restoreForm);
+		form.addEventListener('htmx:sendAbort', restoreForm);
+		form.addEventListener('htmx:beforeRequest', restoreOnCancel);
+		ownerDocument?.addEventListener('htmx:beforeRequest', restoreOnCancel);
+		try {
+			form.requestSubmit(install);
+		} catch (error) {
+			restoreForm();
+			throw error;
+		}
 	};
 
 	const scheduleDiscovery = () => {
@@ -2551,9 +2598,39 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 	retry?.addEventListener('click', listCandidates);
 	install?.addEventListener('click', installRelease);
 	channelControl?.addEventListener('change', scheduleDiscovery);
+	const lifecycle =
+		typeof window.AbortController === 'function'
+			? new window.AbortController()
+			: null;
+	const cleanupCreateWorkflow = () => {
+		if (discoveryTimer) {
+			window.clearTimeout(discoveryTimer);
+			discoveryTimer = null;
+		}
+		if (lifecycle) {
+			lifecycle.abort();
+		} else {
+			document.removeEventListener(
+				'ran-booster:repository-context-changed',
+				handleRepositoryContextChanged
+			);
+		}
+		if (activeCreateReleaseCleanup === cleanupCreateWorkflow) {
+			activeCreateReleaseCleanup = null;
+		}
+	};
+	function handleRepositoryContextChanged() {
+		if (form.isConnected === false) {
+			cleanupCreateWorkflow();
+			return;
+		}
+		scheduleDiscovery();
+	}
+	activeCreateReleaseCleanup = cleanupCreateWorkflow;
 	document.addEventListener(
 		'ran-booster:repository-context-changed',
-		scheduleDiscovery
+		handleRepositoryContextChanged,
+		lifecycle ? { signal: lifecycle.signal } : undefined
 	);
 	const repositoryContextChanged = (event) => {
 		if (
@@ -2569,4 +2646,4 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 
 	scheduleDiscovery();
 	updateAdvancedSummary();
-})();
+}

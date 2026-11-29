@@ -430,7 +430,7 @@ test('running update becomes a visible success and restores its button', async (
 			row.button.classList.contains('ran-booster-update-is-active'),
 			true
 		);
-		assert.equal(row.label.textContent, '');
+		assert.equal(row.label.textContent, 'Reinstall in progress…');
 		assert.equal(row.badge.textContent, 'Deployment: Running');
 		assert.equal(
 			fixture.summaryMessage.textContent,
@@ -926,3 +926,130 @@ for (const [terminal, skipped, intent] of [
 		}
 	});
 }
+
+test('re-initializing cancels prior polling timers, aborts in-flight fetches, and ignores disconnected rows', async () => {
+	const firstRow = rowFixture(101);
+	const secondRow = rowFixture(102);
+	const cleared = [];
+	const signals = [];
+	let nextTimerId = 1;
+	const scheduled = new Map();
+	let resolveFirstFetch;
+
+	const firstFixture = environment(
+		[firstRow],
+		[
+			() =>
+				new Promise((resolve) => {
+					resolveFirstFetch = resolve;
+				}),
+		]
+	);
+	const origFetch = firstFixture.window.fetch;
+	firstFixture.window.AbortController = AbortController;
+	firstFixture.window.setTimeout = (callback) => {
+		const id = nextTimerId++;
+		scheduled.set(id, callback);
+		return id;
+	};
+	firstFixture.window.clearTimeout = (id) => {
+		cleared.push(id);
+		scheduled.delete(id);
+	};
+	firstFixture.window.fetch = (url, options) => {
+		signals.push(options.signal);
+		return origFetch(url, options);
+	};
+
+	const initPackageUpdateProgress = loadFunction('initPackageUpdateProgress');
+	globalThis.document = firstFixture.document;
+	globalThis.window = firstFixture.window;
+	try {
+		initPackageUpdateProgress();
+		assert.equal(scheduled.size, 1);
+		const firstTimer = scheduled.get(1);
+		scheduled.delete(1);
+		const inflight = firstTimer();
+		assert.equal(signals.length, 1);
+		assert.equal(signals[0].aborted, false);
+
+		// A swap re-initializes with a fresh row: the previous in-flight fetch must be aborted.
+		const secondFixture = environment(
+			[secondRow],
+			['running', 'succeeded']
+		);
+		const spoken = [];
+		secondFixture.window.AbortController = AbortController;
+		secondFixture.window.ranBoosterAnnounce = (msg) => spoken.push(msg);
+		secondFixture.window.setTimeout = firstFixture.window.setTimeout;
+		secondFixture.window.clearTimeout = firstFixture.window.clearTimeout;
+		globalThis.document = secondFixture.document;
+		globalThis.window = secondFixture.window;
+
+		initPackageUpdateProgress();
+		assert.equal(signals[0].aborted, true);
+		resolveFirstFetch({
+			ok: true,
+			async json() {
+				return { success: true, data: { items: {} } };
+			},
+		});
+		await inflight;
+
+		// Run poll 1 ('running') -> applies localized updatingButton label.
+		const secondTimerId = Array.from(scheduled.keys())[0];
+		const secondTimer = scheduled.get(secondTimerId);
+		scheduled.delete(secondTimerId);
+		await secondTimer();
+		assert.equal(secondRow.label.textContent, 'Reinstall in progress…');
+
+		// Run poll 2 ('succeeded') -> speaks via ranBoosterAnnounce and restores idle label.
+		const thirdTimerId = Array.from(scheduled.keys())[0];
+		const thirdTimer = scheduled.get(thirdTimerId);
+		scheduled.delete(thirdTimerId);
+		await thirdTimer();
+		assert.equal(secondRow.label.textContent, 'Reinstall plugin');
+		assert.deepEqual(spoken, ['Package reinstalled.']);
+		assert.equal(scheduled.size, 0);
+
+		// A disconnected row stops polling immediately without fetching.
+		const detachedRow = rowFixture(103);
+		const detachedFixture = environment([detachedRow], ['running']);
+		detachedFixture.window.setTimeout = firstFixture.window.setTimeout;
+		detachedFixture.window.clearTimeout = firstFixture.window.clearTimeout;
+		globalThis.document = detachedFixture.document;
+		globalThis.window = detachedFixture.window;
+		initPackageUpdateProgress();
+		assert.equal(scheduled.size, 1);
+		detachedRow.row.isConnected = false;
+		const detachedTimerId = Array.from(scheduled.keys())[0];
+		const detachedTimer = scheduled.get(detachedTimerId);
+		scheduled.delete(detachedTimerId);
+		await detachedTimer();
+		assert.equal(detachedFixture.requests.length, 0);
+		assert.equal(scheduled.size, 0);
+	} finally {
+		delete globalThis.document;
+		delete globalThis.window;
+	}
+});
+
+test('queued poll state applies localized queuedButton label', async () => {
+	const row = rowFixture(104, 'queued');
+	const fixture = environment([row], ['queued', 'succeeded']);
+	const spoken = [];
+	fixture.window.ranBoosterAnnounce = (message) => spoken.push(message);
+	globalThis.document = fixture.document;
+	globalThis.window = fixture.window;
+	try {
+		loadFunction('initPackageUpdateProgress')();
+		await runTimer(fixture.timers);
+		assert.equal(row.label.textContent, 'Reinstall queued');
+		await runTimer(fixture.timers);
+		assert.equal(row.label.textContent, 'Reinstall plugin');
+		assert.deepEqual(spoken, ['Package reinstalled.']);
+	} finally {
+		delete globalThis.document;
+		delete globalThis.window;
+	}
+});

@@ -181,8 +181,14 @@ class ProviderProfileAdminController {
 			$this->dashboard->set_credential_validation_feedback( $provider->value, $id, $message, $error );
 		}
 		$this->validation_response_provider = $provider;
-		if ( $htmx_request && $provider instanceof ProviderCode && is_string( $id ) ) {
-			$this->respond_to_htmx_credential_validation( $id, $message, $error, $status );
+		if ( $htmx_request ) {
+			if ( $provider instanceof ProviderCode && is_string( $id ) ) {
+				$this->respond_to_htmx_credential_validation( $id, $message, $error, $status );
+			}
+			$this->respond_to_htmx_error(
+				$error ?? __( 'Booster could not complete the credential request.', 'ran-booster' ),
+				$status >= 400 ? $status : 422
+			);
 		}
 	}
 
@@ -272,8 +278,14 @@ class ProviderProfileAdminController {
 			$status = $exception instanceof CredentialRequestException ? 422 : 500;
 		}
 
-		if ( $htmx_request && $provider instanceof ProviderCode ) {
-			$this->respond_to_htmx_public_lookup_profile( $provider->value, $message, $error, $status );
+		if ( $htmx_request ) {
+			if ( $provider instanceof ProviderCode ) {
+				$this->respond_to_htmx_public_lookup_profile( $provider->value, $message, $error, $status );
+			}
+			$this->respond_to_htmx_error(
+				$error ?? __( 'Booster could not complete the credential request.', 'ran-booster' ),
+				$status >= 400 ? $status : 422
+			);
 		}
 	}
 	/** @param array<string, mixed> $request Untrusted request fields, validated before use. */
@@ -580,19 +592,33 @@ class ProviderProfileAdminController {
 		?SignedAdminInteractionRequest $request,
 		\Throwable $exception
 	): void {
-		$error = $this->record_failure( $exception, $action, 'credential_profile' );
+		$error        = $this->record_failure( $exception, $action, 'credential_profile' );
+		$htmx_request = $this->is_htmx_request();
 		// Render the authorized native credential failure in this POST so its
 		// allowlisted draft never needs a redirect, URL payload or persisted store.
-		if ( 'save-access-profile' === $action && 'true' !== ( $_SERVER['HTTP_HX_REQUEST'] ?? '' ) ) {
+		if ( 'save-access-profile' === $action && ! $htmx_request ) {
 			return;
 		}
 		if ( null === $request || null === $this->interaction ) {
+			if ( $htmx_request ) {
+				$status = $exception instanceof CredentialRequestException
+					|| $exception instanceof InvalidCredentialInput
+					|| $exception instanceof InvalidWebhookInput
+					? 422
+					: 500;
+				$this->respond_to_htmx_error( $error, $status );
+			}
 			return;
 		}
 		if ( $exception instanceof CredentialRequestException || $exception instanceof InvalidCredentialInput || $exception instanceof InvalidWebhookInput ) {
 			$this->interaction->respond_to_provider_profile_validation_failure( $request, $error );
 		}
 		$this->interaction->respond_to_provider_profile_unexpected_failure( $request );
+	}
+	private function is_htmx_request(): bool {
+		$header = $_SERVER['HTTP_HX_REQUEST'] ?? null;
+
+		return is_string( $header ) && 'true' === strtolower( trim( $header ) );
 	}
 	private function record_failure( \Throwable $exception, string $operation, string $step ): string {
 		$error = $this->safe_error( $exception );
@@ -670,6 +696,15 @@ class ProviderProfileAdminController {
 		// The result fills its own row; the Health cell's short label is replaced out of band.
 		require dirname( __DIR__, 2 ) . '/views/provider-credential-health.php';
 		require dirname( __DIR__, 2 ) . '/views/provider-credential-health-label.php';
+		exit;
+	}
+	protected function respond_to_htmx_error( string $error, int $status ): never {
+		status_header( $status );
+		echo '<div data-ran-booster-admin-mutation-error tabindex="-1">';
+		echo '<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error">';
+		echo '<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>' . esc_html( $error ) . '</p></div>';
+		\RAN\Admin\Component\NoticeIcon::print_intent( 'error' );
+		echo '</div></div>';
 		exit;
 	}
 	private function emit_success_header( ?string $message ): void {

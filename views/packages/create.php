@@ -55,38 +55,43 @@ if ( array() === $provider_options ) {
 	return;
 }
 // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-$selected_credential_id = isset( $_POST['ran_booster']['credential_id'] )
+$submitted_package = isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_booster'] )
 	// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-	? sanitize_text_field( (string) $_POST['ran_booster']['credential_id'] )
+	? $_POST['ran_booster']
+	: array();
+$submitted_action         = isset( $submitted_package['action'] ) && is_scalar( $submitted_package['action'] )
+	? sanitize_key( wp_unslash( (string) $submitted_package['action'] ) )
 	: '';
-// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-$repository_value = isset( $_POST['ran_booster']['repository'] ) ? (string) $_POST['ran_booster']['repository'] : '';
-// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-$branch_value = isset( $_POST['ran_booster']['branch'] ) ? (string) $_POST['ran_booster']['branch'] : '';
-// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-$subdirectory_value = isset( $_POST['ran_booster']['subdirectory'] ) ? (string) $_POST['ran_booster']['subdirectory'] : '';
-// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-$public_lookup_profile_id = isset( $_POST['ran_booster']['public_lookup_profile_id'] ) && is_string( $_POST['ran_booster']['public_lookup_profile_id'] )
-	// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-	? sanitize_text_field( $_POST['ran_booster']['public_lookup_profile_id'] )
+$selected_credential_id   = isset( $submitted_package['credential_id'] ) && is_scalar( $submitted_package['credential_id'] )
+	? sanitize_text_field( wp_unslash( (string) $submitted_package['credential_id'] ) )
+	: '';
+$repository_value         = isset( $submitted_package['repository'] ) && is_scalar( $submitted_package['repository'] )
+	? wp_unslash( (string) $submitted_package['repository'] )
+	: '';
+$branch_value             = isset( $submitted_package['branch'] ) && is_scalar( $submitted_package['branch'] )
+	? wp_unslash( (string) $submitted_package['branch'] )
+	: '';
+$subdirectory_value       = isset( $submitted_package['subdirectory'] ) && is_scalar( $submitted_package['subdirectory'] )
+	? wp_unslash( (string) $submitted_package['subdirectory'] )
+	: '';
+$public_lookup_profile_id = isset( $submitted_package['public_lookup_profile_id'] ) && is_scalar( $submitted_package['public_lookup_profile_id'] )
+	? sanitize_text_field( wp_unslash( (string) $submitted_package['public_lookup_profile_id'] ) )
 	: '';
 if ( '' !== $public_lookup_profile_id && 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $public_lookup_profile_id ) ) {
 	$public_lookup_profile_id = '';
 }
 
-// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-$deployment_policy = isset( $_POST['ran_booster']['deployment_policy'] )
-	// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-	? sanitize_key( (string) $_POST['ran_booster']['deployment_policy'] )
+$deployment_policy                   = isset( $submitted_package['deployment_policy'] ) && is_scalar( $submitted_package['deployment_policy'] )
+	? sanitize_key( wp_unslash( (string) $submitted_package['deployment_policy'] ) )
 	: \RAN\Deployment\DeploymentPolicy::MANUAL->value;
-// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-$provider_code = isset( $_POST['ran_booster']['provider'] ) ? sanitize_key( (string) $_POST['ran_booster']['provider'] ) : $default_provider_code;
-// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-$provider_repository_id = isset( $_POST['ran_booster']['provider_repository_id'] ) ? wp_strip_all_tags( wp_unslash( (string) $_POST['ran_booster']['provider_repository_id'] ), true ) : '';
-// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-$provider_repository_identity_source = isset( $_POST['ran_booster']['provider_repository_identity_source'] )
-	// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-	? sanitize_key( (string) $_POST['ran_booster']['provider_repository_identity_source'] )
+$provider_code                       = isset( $submitted_package['provider'] ) && is_scalar( $submitted_package['provider'] )
+	? sanitize_key( wp_unslash( (string) $submitted_package['provider'] ) )
+	: $default_provider_code;
+$provider_repository_id              = isset( $submitted_package['provider_repository_id'] ) && is_scalar( $submitted_package['provider_repository_id'] )
+	? wp_strip_all_tags( wp_unslash( (string) $submitted_package['provider_repository_id'] ), true )
+	: '';
+$provider_repository_identity_source = isset( $submitted_package['provider_repository_identity_source'] ) && is_scalar( $submitted_package['provider_repository_identity_source'] )
+	? sanitize_key( wp_unslash( (string) $submitted_package['provider_repository_identity_source'] ) )
 	: 'manual';
 
 if ( ! in_array( $provider_repository_identity_source, array( 'picker', 'manual' ), true ) ) {
@@ -153,7 +158,7 @@ $managed_package_url        = '' === $managed_package_identifier
 			data-ran-booster-native-submit
 			data-ran-booster-submit-busy
 			<?php // phpcs:ignore WordPress.Security.NonceVerification.Missing -- The dispatcher verifies the action nonce before failed form repopulation. ?>
-			<?php echo isset( $_POST['ran_booster']['action'] ) && $_POST['ran_booster']['action'] === $package_view->get_action( 'install' ) ? 'data-ran-booster-attempted' : ''; ?>
+			<?php echo $submitted_action === $package_view->get_action( 'install' ) ? 'data-ran-booster-attempted' : ''; ?>
 			data-ran-booster-package-create="1"
 			data-ran-booster-explicit-provider="<?php echo esc_attr( $explicit_provider ? '1' : '0' ); ?>"
 			data-ran-booster-open-picker="<?php echo esc_attr( $open_repository_picker ? '1' : '0' ); ?>"

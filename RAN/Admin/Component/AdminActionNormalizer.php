@@ -41,7 +41,10 @@ final class AdminActionNormalizer {
 			$described_by  = $this->bounded_string( $action['described_by'] ?? '', 255, true );
 			$screen_reader = $this->bounded_string( $action['screen_reader'] ?? '', 255, true );
 			$busy_label    = $this->bounded_string( $action['busy_label'] ?? '', 96, true );
-			$confirm       = $this->bounded_string( $action['confirm_message'] ?? '', 255, true );
+			$confirm_input = array_key_exists( 'confirm_message', $action )
+				? $action['confirm_message']
+				: ( $action['confirm'] ?? '' );
+			$confirm       = $this->bounded_string( $confirm_input, 255, true );
 			$disabled      = true === ( $action['disabled'] ?? false );
 			$external      = true === ( $action['external'] ?? false );
 

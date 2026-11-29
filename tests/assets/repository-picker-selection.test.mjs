@@ -239,3 +239,73 @@ test('the picker closes and announces the change only after a full selection', (
 	);
 	assert.doesNotMatch(body, /activeForm\.querySelector\(/);
 });
+
+test('hidden credential input created when no select exists does not throw in updateProviderForm or selectCredential', () => {
+	function loadNestedFunction(name, dependencies = {}) {
+		const signature = `\t\tfunction ${name}(`;
+		const start = source.indexOf(signature);
+		assert.notEqual(start, -1, `The ${name} function must exist.`);
+		let depth = 0;
+		let end = -1;
+		for (
+			let index = source.indexOf('{', start);
+			index < source.length;
+			index++
+		) {
+			if (source[index] === '{') {
+				depth += 1;
+			} else if (source[index] === '}') {
+				depth -= 1;
+				if (depth === 0) {
+					end = index + 1;
+					break;
+				}
+			}
+		}
+		assert.notEqual(end, -1, `The ${name} function must be complete.`);
+		return Function(
+			...Object.keys(dependencies),
+			`"use strict"; return (${source.slice(start, end)});`
+		)(...Object.values(dependencies));
+	}
+
+	const selectCredential = loadNestedFunction('selectCredential');
+	const updateProviderForm = loadNestedFunction('updateProviderForm', {
+		findFormControl,
+		getFormProvider: () => ({
+			code: 'gh',
+			repository_url_base: 'https://github.com/',
+		}),
+		updateRepositoryPickerAvailability() {},
+		updateDeploymentPolicyAvailability() {},
+	});
+
+	const fixture = formFixture({ branch: 'inside' });
+	// Remove the pre-existing credential control so applyRepositorySelection creates a hidden <input>.
+	const filtered = fixture.form.elements.filter(
+		(el) => el !== fixture.controls.credential
+	);
+	fixture.form.elements = filtered;
+	const origQuery = fixture.form.querySelector;
+	fixture.form.querySelector = (selector) => {
+		if (selector === '.ran-booster-credential-input') {
+			return fixture.appended[0] || null;
+		}
+		return origQuery(selector);
+	};
+
+	const result = applyRepositorySelection(fixture.form, repository, {
+		publicLookupProfileId: 'public-api',
+		credentialId: 'classic-pat',
+		updateProviderForm,
+		selectCredential,
+	});
+
+	assert.equal(result, fixture.controls.repository);
+	assert.equal(fixture.appended.length, 1);
+	assert.equal(fixture.appended[0].type, 'hidden');
+	assert.equal(fixture.appended[0].value, 'classic-pat');
+
+	updateProviderForm(fixture.form, true);
+	assert.equal(fixture.appended[0].value, '');
+});

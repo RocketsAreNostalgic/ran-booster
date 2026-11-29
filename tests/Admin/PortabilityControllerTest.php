@@ -898,6 +898,31 @@ final class PortabilityControllerTest extends TestCase {
 		self::assertStringContainsString( 'changed since review', $result['data']['message'] );
 	}
 
+	public function test_preview_and_apply_reject_malformed_target_credentials_with_http_400_error(): void {
+		$file                        = $this->blueprint_archive( new PackageBlueprint( array( $this->blueprint_package() ) ) );
+		$_POST['row']                = '0';
+		$_POST['review_action']      = 'install';
+		$_POST['target_credentials'] = array( 0 => '<invalid>' );
+		$this->set_uploaded_blueprint( $file );
+
+		try {
+			$controller     = $this->preview_controller( new PortabilityReadinessSpySecretsFile( true ), provider: $provider );
+			$preview_result = $controller->handle_preview();
+			$apply_result   = $controller->handle_apply();
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test temporary file is outside WordPress media handling.
+			unlink( $file );
+		}
+
+		self::assertFalse( $preview_result['success'] );
+		self::assertSame( 400, $preview_result['status'] );
+		self::assertSame( 'The repository credential decisions are invalid. Review the Blueprint again.', $preview_result['data']['message'] );
+
+		self::assertFalse( $apply_result['success'] );
+		self::assertSame( 400, $apply_result['status'] );
+		self::assertSame( 'The repository credential decisions are invalid. Review the Blueprint again.', $apply_result['data']['message'] );
+	}
+
 	public function test_apply_row_bound_matches_the_blueprint_package_bound(): void {
 		$method = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'requested_row' );
 
@@ -2037,7 +2062,8 @@ final class PortabilityControllerTest extends TestCase {
 			self::assertFalse( $constant_preview['success'] );
 			self::assertSame( 400, $constant_preview['status'] );
 			$constant_apply = $controller->handle_apply();
-			self::assertSame( 'failed', $constant_apply['data']['status'] );
+			self::assertFalse( $constant_apply['success'] );
+			self::assertSame( 400, $constant_apply['status'] );
 			self::assertSame( array(), $provider_credential_ids );
 			unset( $_POST['target_credentials'] );
 			$initial = $controller->handle_preview();

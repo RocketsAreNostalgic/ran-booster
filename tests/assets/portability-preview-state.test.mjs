@@ -2448,3 +2448,47 @@ test('apply result keeps its message, credential and added recovery nodes across
 		cleanup();
 	}
 });
+
+test('review resets and preview updates use htmx.swap when available so nested controls clean up', async () => {
+	const swaps = [];
+	const state = importFixture(
+		() => success('<table>swapped-review</table>'),
+		{ '<table>swapped-review</table>': [['0', 'install', true]] }
+	);
+	globalThis.window.htmx = {
+		process(node) {
+			state.htmxProcesses.push(node);
+		},
+		swap(target, markup, spec) {
+			swaps.push({ target, markup, spec });
+			if (target === state.review) {
+				state.review.innerHTML = markup;
+			} else if (target === state.results && markup === '') {
+				state.results.replaceChildren();
+			}
+		},
+	};
+	try {
+		loadFunction('initPortabilityPreview')();
+		state.listeners.get('form:submit')({ preventDefault() {} });
+		await tick();
+
+		const reviewSwaps = swaps.filter(
+			(call) => call.target === state.review
+		);
+		assert.equal(reviewSwaps.length, 2);
+		assert.equal(reviewSwaps[0].markup, '<table>empty</table>');
+		assert.equal(reviewSwaps[1].markup, '<table>swapped-review</table>');
+		for (const call of reviewSwaps) {
+			assert.deepEqual(call.spec, {
+				swapStyle: 'innerHTML',
+				swapDelay: 0,
+				settleDelay: 0,
+				transition: false,
+				ignoreTitle: true,
+			});
+		}
+	} finally {
+		cleanup();
+	}
+});

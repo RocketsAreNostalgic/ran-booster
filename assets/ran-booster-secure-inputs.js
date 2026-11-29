@@ -317,11 +317,14 @@
 			return;
 		}
 
+		const region =
+			document.getElementById?.('ran-booster-provider-profile-region') ||
+			target;
 		document.body.classList.remove('ran-booster-repository-picker-open');
 		activeCredentialButton = null;
-		initWebhookSecretTools();
-		initAccessSecretTools(target);
-		initWebhookUrlCopy(target);
+		initWebhookSecretTools(region);
+		initAccessSecretTools(region);
+		initWebhookUrlCopy(region);
 		initCredentialSettings();
 	}
 
@@ -755,30 +758,37 @@
 		);
 	}
 
-	function initWebhookSecretTools() {
-		document
-			.querySelectorAll('[data-webhook-secret-tools]')
-			.forEach(function (root) {
-				const secret = root.querySelector(
+	function initWebhookSecretTools(root = document) {
+		root.querySelectorAll('[data-webhook-secret-tools]').forEach(
+			function (toolRoot) {
+				if (
+					toolRoot.dataset?.ranBoosterWebhookSecretBound === 'true' ||
+					webhookSecretToolResets.has(toolRoot)
+				) {
+					return;
+				}
+				const secret = toolRoot.querySelector(
 					'[data-webhook-secret-input]'
 				);
-				const visibility = root.querySelector(
+				const visibility = toolRoot.querySelector(
 					'[data-webhook-secret-visibility]'
 				);
-				const visibilityIcon = root.querySelector(
+				const visibilityIcon = toolRoot.querySelector(
 					'[data-webhook-secret-visibility-icon]'
 				);
-				const generate = root.querySelector(
+				const generate = toolRoot.querySelector(
 					'[data-webhook-secret-generate]'
 				);
-				const copy = root.querySelector('[data-webhook-secret-copy]');
-				const copyIcon = root.querySelector(
+				const copy = toolRoot.querySelector(
+					'[data-webhook-secret-copy]'
+				);
+				const copyIcon = toolRoot.querySelector(
 					'[data-webhook-secret-copy-icon]'
 				);
-				const copySuccessIcon = root.querySelector(
+				const copySuccessIcon = toolRoot.querySelector(
 					'[data-webhook-secret-copy-success-icon]'
 				);
-				const status = root.querySelector(
+				const status = toolRoot.querySelector(
 					'[data-webhook-secret-status]'
 				);
 
@@ -793,6 +803,9 @@
 					!status
 				) {
 					return;
+				}
+				if (toolRoot.dataset) {
+					toolRoot.dataset.ranBoosterWebhookSecretBound = 'true';
 				}
 				function updateVisibilityState() {
 					visibility.disabled = secret.value === '';
@@ -818,16 +831,17 @@
 					tools.reset();
 					updateVisibilityState();
 				}
-				webhookSecretToolResets.set(root, reset);
+				webhookSecretToolResets.set(toolRoot, reset);
 				reset();
 
-				const form = root.closest('form');
+				const form = toolRoot.closest('form');
 				if (form) {
 					form.addEventListener('submit', function () {
 						secret.value = secret.value.trim();
 					});
 				}
-			});
+			}
+		);
 	}
 
 	function initWebhookUrlCopy(root = document) {

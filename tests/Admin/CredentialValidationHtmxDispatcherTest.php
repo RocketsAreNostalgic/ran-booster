@@ -164,6 +164,61 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 		}
 	}
 
+	public function test_htmx_invalid_provider_or_profile_id_exits_with_bounded_error_instead_of_falling_through(): void {
+		$cases = array(
+			'invalid provider on validation'   => array(
+				array(
+					'action'   => 'validate-access-profile',
+					'provider' => 'unknown',
+					'id'       => 'credential_1',
+				),
+				'Choose a supported Git provider.',
+			),
+			'missing profile id on validation' => array(
+				array(
+					'action'   => 'validate-access-profile',
+					'provider' => 'bb',
+					'id'       => '',
+				),
+				'Choose a repository credential to validate.',
+			),
+			'invalid profile id on validation' => array(
+				array(
+					'action'   => 'validate-access-profile',
+					'provider' => 'bb',
+					'id'       => 'not valid!',
+				),
+				'Choose a valid credential profile.',
+			),
+			'invalid provider on profile save' => array(
+				array(
+					'action'   => 'save-access-profile',
+					'provider' => 'unknown',
+				),
+				'Choose a supported Git provider.',
+			),
+		);
+
+		foreach ( $cases as $label => $case ) {
+			$dashboard = $this->createMock( Dashboard::class );
+			$dashboard->expects( self::never() )->method( 'add_message' );
+			$dashboard->expects( self::once() )->method( 'add_failure_message' );
+			$dispatcher                 = $this->dispatcher( $dashboard, CredentialValidationResult::valid() );
+			$_SERVER['HTTP_HX_REQUEST'] = 'true';
+			$_POST['ran_booster']       = $case[0];
+
+			try {
+				$dispatcher->dispatch_post_requests();
+				self::fail( sprintf( 'HTMX case "%s" must terminate with a bounded error fragment.', $label ) );
+			} catch ( HtmxCredentialValidationResponse $response ) {
+				self::assertSame( '', $response->credential_id, $label );
+				self::assertNull( $response->toast_message, $label );
+				self::assertSame( $case[1], $response->error, $label );
+				self::assertSame( 422, $response->status, $label );
+			}
+		}
+	}
+
 	public function test_credential_activity_records_only_the_safe_original_failure_code(): void {
 		foreach ( array( 'abuse_detected', 'secret_orchid' ) as $code ) {
 			$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
@@ -535,5 +590,16 @@ final class HtmxCredentialValidationTestController extends ProviderProfileAdminC
 
 		// The test spy captures its fixed method arguments without output.
 		throw new HtmxCredentialValidationResponse( $credential_id, $message, $error, $status );
+	}
+
+	protected function respond_to_htmx_error( string $error, int $status ): never {
+		$this->response = array(
+			'id'      => '',
+			'message' => null,
+			'error'   => $error,
+			'status'  => $status,
+		);
+
+		throw new HtmxCredentialValidationResponse( '', null, $error, $status );
 	}
 }

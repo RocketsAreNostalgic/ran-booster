@@ -1044,3 +1044,55 @@ test('pending URL outcomes cannot overwrite changed, detached or newer state', a
 		}
 	}
 });
+
+test('initWebhookSecretTools binds each root once and scopes to the passed container', () => {
+	const state = fixture({
+		crypto: {
+			getRandomValues(bytes) {
+				bytes.fill(7);
+			},
+		},
+	});
+	state.root.dataset = {};
+	let clickBindings = 0;
+	let inputBindings = 0;
+	let submitBindings = 0;
+	const origGenAdd = state.generate.addEventListener;
+	state.generate.addEventListener = (type, listener) => {
+		if (type === 'click') {
+			clickBindings += 1;
+		}
+		origGenAdd.call(state.generate, type, listener);
+	};
+	const origSecretAdd = state.secret.addEventListener;
+	state.secret.addEventListener = (type, listener) => {
+		if (type === 'input') {
+			inputBindings += 1;
+		}
+		origSecretAdd.call(state.secret, type, listener);
+	};
+	const origFormAdd = state.form.addEventListener;
+	state.form.addEventListener = (type, listener) => {
+		if (type === 'submit') {
+			submitBindings += 1;
+		}
+		origFormAdd.call(state.form, type, listener);
+	};
+	const scopedContainer = {
+		querySelectorAll(selector) {
+			assert.equal(selector, '[data-webhook-secret-tools]');
+			return [state.root];
+		},
+	};
+	try {
+		initWebhookSecretTools(scopedContainer);
+		initWebhookSecretTools(scopedContainer);
+		initWebhookSecretTools();
+		assert.equal(state.root.dataset.ranBoosterWebhookSecretBound, 'true');
+		assert.equal(clickBindings, 1);
+		assert.equal(inputBindings, 1);
+		assert.equal(submitBindings, 1);
+	} finally {
+		cleanup();
+	}
+});

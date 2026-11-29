@@ -151,4 +151,28 @@ final class AdminActionNormalizerTest extends TestCase {
 
 		( new AdminActionNormalizer() )->normalize( array( 'fixture:manage' => $action ) );
 	}
+
+	public function test_normalization_preserves_confirm_message_across_repeated_passes(): void {
+		$normalizer = new AdminActionNormalizer();
+		$pass_one   = $normalizer->normalize(
+			array(
+				'fixture:remove' => array(
+					'label'           => 'Remove webhook',
+					'type'            => 'post',
+					'url'             => 'https://example.test/wp-admin/admin-post.php',
+					'confirm_message' => 'Remove this webhook from the repository?',
+					'hidden'          => array(
+						'action'   => 'fixture_remove',
+						'_wpnonce' => 'nonce',
+					),
+				),
+			)
+		);
+		$pass_two   = $normalizer->normalize( $pass_one );
+		$pass_three = $normalizer->normalize( $pass_two );
+
+		self::assertSame( 'Remove this webhook from the repository?', $pass_one['fixture:remove']['confirm'] );
+		self::assertSame( $pass_one, $pass_two );
+		self::assertSame( $pass_one, $pass_three );
+	}
 }

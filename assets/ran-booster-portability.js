@@ -515,18 +515,24 @@
 			}
 		}
 
-		function clearApplyResults() {
+		function swapRegionHtml(target, markup) {
 			if (window.htmx?.swap) {
-				window.htmx.swap(results, '', {
+				window.htmx.swap(target, markup, {
 					swapStyle: 'innerHTML',
 					swapDelay: 0,
 					settleDelay: 0,
 					transition: false,
 					ignoreTitle: true,
 				});
+			} else if (markup === '') {
+				target.replaceChildren();
 			} else {
-				results.replaceChildren();
+				target.innerHTML = markup;
 			}
+		}
+
+		function clearApplyResults() {
+			swapRegionHtml(results, '');
 		}
 
 		function resetReview(clearResults = true) {
@@ -536,7 +542,7 @@
 			supersededRefresh?.abort();
 			setPreviewBusy(false);
 			reviewConfirmed = false;
-			review.innerHTML = emptyReview;
+			swapRegionHtml(review, emptyReview);
 			review.removeAttribute('aria-busy');
 			review.classList.remove('is-updating');
 			if (apply) {
@@ -890,7 +896,7 @@
 							)
 					);
 				}
-				review.innerHTML = payload.data.html;
+				swapRegionHtml(review, payload.data.html);
 				prepareCredentialRefresh();
 				reviewConfirmed = true;
 				restoreSelections();

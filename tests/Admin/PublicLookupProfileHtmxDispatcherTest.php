@@ -156,6 +156,30 @@ final class PublicLookupProfileHtmxDispatcherTest extends TestCase {
 		}
 	}
 
+	public function test_htmx_invalid_provider_exits_with_bounded_error_instead_of_falling_through(): void {
+		$store     = new InMemoryPublicRepositoryLookupProfileStore();
+		$dashboard = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::once() )->method( 'add_failure_message' );
+		$dashboard->expects( self::never() )->method( 'add_message' );
+		$dispatcher                 = $this->dispatcher( $dashboard, $store );
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_POST['ran_booster']       = array(
+			'action'     => 'save-public-lookup-profile',
+			'provider'   => 'unknown',
+			'profile_id' => '',
+		);
+
+		try {
+			$dispatcher->dispatch_post_requests();
+			self::fail( 'An HTMX invalid provider request must terminate with a bounded error fragment.' );
+		} catch ( HtmxPublicLookupResponse $response ) {
+			self::assertSame( '', $response->provider );
+			self::assertNull( $response->toast_message );
+			self::assertSame( 'Choose a supported Git provider.', $response->error );
+			self::assertSame( 422, $response->status );
+		}
+	}
+
 	public function test_missing_database_does_not_change_the_public_lookup_preference(): void {
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install or restore the isolated test-owned database connection for the real advisory lock.
 		$GLOBALS['wpdb'] = null;
@@ -259,6 +283,17 @@ final class HtmxPublicLookupTestController extends ProviderProfileAdminControlle
 
 		// The test spy captures its fixed method arguments without output.
 		throw new HtmxPublicLookupResponse( $provider, $message, $error, $status );
+	}
+
+	protected function respond_to_htmx_error( string $error, int $status ): never {
+		$this->response = array(
+			'provider' => '',
+			'message'  => null,
+			'error'    => $error,
+			'status'   => $status,
+		);
+
+		throw new HtmxPublicLookupResponse( '', null, $error, $status );
 	}
 }
 

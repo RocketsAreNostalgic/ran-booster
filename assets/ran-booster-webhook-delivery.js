@@ -28,6 +28,7 @@
 	const TAKEN = 'data-ran-booster-feedback-taken';
 	const SPOKEN = 'data-ran-booster-feedback-spoken';
 	let active = null;
+	let confirmingSwap = false;
 
 	function normalize(value) {
 		return typeof value === 'string'
@@ -137,7 +138,8 @@
 		}
 		window.ranBoosterAnnounce?.(
 			announcement(state.notice),
-			politenessFor(state.notice, intent)
+			politenessFor(state.notice, intent),
+			state.notice
 		);
 	}
 
@@ -179,15 +181,20 @@
 		const focused = swaps.some(([current]) =>
 			current.contains(doc.activeElement)
 		);
-		swaps.forEach(([current, next]) =>
-			window.htmx.swap(current, next.outerHTML, {
-				swapStyle: 'outerHTML',
-				swapDelay: 0,
-				settleDelay: 0,
-				transition: false,
-				ignoreTitle: true,
-			})
-		);
+		confirmingSwap = true;
+		try {
+			swaps.forEach(([current, next]) =>
+				window.htmx.swap(current, next.outerHTML, {
+					swapStyle: 'outerHTML',
+					swapDelay: 0,
+					settleDelay: 0,
+					transition: false,
+					ignoreTitle: true,
+				})
+			);
+		} finally {
+			confirmingSwap = false;
+		}
 		const result = doc.querySelector(
 			RESULT + ' [data-ran-booster-ui-notice]'
 		);
@@ -233,7 +240,8 @@
 		) {
 			window.ranBoosterAnnounce?.(
 				announcement(result),
-				politenessFor(result, intent)
+				politenessFor(result, intent),
+				result
 			);
 		}
 	}
@@ -362,11 +370,14 @@
 				notice.setAttribute?.(TAKEN, '');
 			}
 		}
-		if (
-			fromSwap ||
-			!doc.activeElement ||
-			(doc.body && doc.activeElement === doc.body)
-		) {
+		const activeElement = doc.activeElement;
+		const canMoveFocus =
+			!activeElement ||
+			(doc.body && activeElement === doc.body) ||
+			activeElement.isConnected === false ||
+			(fromSwap &&
+				notice.closest?.(SECTION)?.contains?.(activeElement) === true);
+		if (canMoveFocus) {
 			focusNotice(notice);
 		}
 		const spokenText = announcement(notice);
@@ -378,12 +389,16 @@
 				spokenText,
 				operation === 'validate' || intent !== 'error'
 					? 'polite'
-					: 'assertive'
+					: 'assertive',
+				notice
 			);
 		}
 	}
 
 	function scan(root, fromSwap = false) {
+		if (confirmingSwap) {
+			return;
+		}
 		const found = root?.matches?.('[' + LISTEN + ']')
 			? [root]
 			: Array.from(root?.querySelectorAll?.('[' + LISTEN + ']') || []);

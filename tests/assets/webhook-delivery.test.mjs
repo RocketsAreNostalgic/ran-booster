@@ -86,6 +86,7 @@ function install({
 	feedbackShows = true,
 	history = true,
 	confirmAlreadyTaken = false,
+	emitSwapEvents = false,
 } = {}) {
 	let clock = 0;
 	let timerId = 0;
@@ -97,6 +98,7 @@ function install({
 	const swaps = [];
 	const intents = [];
 	const spoken = [];
+	const spokenHosts = [];
 	const pointers = [];
 	const notices = [];
 	const settledNotices = [];
@@ -199,10 +201,15 @@ function install({
 					if (confirmAlreadyTaken) {
 						attrs.set('data-ran-booster-feedback-taken', '');
 					}
-					parts.get(RESULT).notice = {
+					if (emitSwapEvents) {
+						attrs.set('data-ran-booster-webhook-result', 'upsert');
+					}
+					const swappedNotice = {
+						ownerDocument: document,
 						getAttribute: (name) => attrs.get(name) ?? null,
 						hasAttribute: (name) => attrs.has(name),
 						removeAttribute: (name) => attrs.delete(name),
+						closest: () => null,
 						querySelector: (selector) =>
 							selector === '[data-ran-booster-ui-notice-content]'
 								? {
@@ -232,14 +239,37 @@ function install({
 								options ? { ...options } : options,
 							]),
 					};
+					parts.get(RESULT).notice = swappedNotice;
+					if (emitSwapEvents) {
+						settledNotices.push(swappedNotice);
+						(listeners['htmx:afterSwap'] || []).forEach((cb) =>
+							cb({ detail: {} })
+						);
+						(listeners['htmx:load'] || []).forEach((cb) =>
+							cb({
+								detail: {
+									elt: {
+										matches: () => false,
+										querySelectorAll: (sel) =>
+											sel ===
+											'[data-ran-booster-webhook-result]'
+												? [swappedNotice]
+												: [],
+									},
+								},
+							})
+						);
+					}
 				}
 			},
 		},
 		ranBoosterNotice: {
 			setIntent: (host, intent) => intents.push({ host, intent }),
 		},
-		ranBoosterAnnounce: (message, politeness = 'polite') =>
-			spoken.push({ message, politeness }),
+		ranBoosterAnnounce: (message, politeness = 'polite', host = null) => {
+			spoken.push({ message, politeness });
+			spokenHosts.push(host);
+		},
 		ranBoosterFeedback: {
 			show(message, options) {
 				pointers.push({
@@ -339,6 +369,7 @@ function install({
 		swaps,
 		intents,
 		spoken,
+		spokenHosts,
 		pointers,
 		focused,
 		cleanedUrls,
@@ -805,4 +836,24 @@ test('a redirect-delivered non-Validate failure announces once assertively and f
 			politeness: 'assertive',
 		},
 	]);
+	assert.deepEqual(page.spokenHosts, [node]);
+});
+
+test('background delivery confirmation preserves focus on an unrelated control even when htmx.swap emits swap events', async () => {
+	const page = install({ emitSwapEvents: true });
+	page.add();
+	page.run();
+	const unrelatedControl = {
+		tagName: 'BUTTON',
+		isConnected: true,
+		inPart: null,
+	};
+	page.document.activeElement = unrelatedControl;
+	page.responses.push(DELIVERED, { ok: true, text: '<html></html>' });
+	await page.tick();
+
+	assert.equal(page.document.activeElement, unrelatedControl);
+	assert.deepEqual(page.focused, []);
+	assert.equal(page.pointers.length, 1);
+	assert.deepEqual(page.spoken, []);
 });

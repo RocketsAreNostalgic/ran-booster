@@ -562,25 +562,6 @@ final class WebhookDisplayModel {
 			&& WebhookStateStore::compare_timestamps( $record['last_verified_at'], $since ) >= 0;
 	}
 
-	/** Plain-text Validate result formatted as two labelled lines (Settings and Ping). */
-	public function validation_notice(
-		string $check_code,
-		string $ping_code,
-		string $provider_label = 'Git provider',
-		?string $remediation = null,
-		string $check_state = 'failed',
-		?string $ping_state = null,
-		?string $ping_remediation = null
-	): string {
-		return implode(
-			"\n",
-			array_map(
-				static fn ( array $line ): string => $line['label'] . ': ' . $line['text'],
-				$this->validation_lines( $check_code, $ping_code, $provider_label, $remediation, $check_state, $ping_state, $ping_remediation, false )
-			)
-		);
-	}
-
 	/**
 	 * Map a webhook operation machine code to its approved user-facing sentence (#933 Option A).
 	 */

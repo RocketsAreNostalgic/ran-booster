@@ -111,19 +111,6 @@ final class WebhookDisplayModelTest extends TestCase {
 		self::assertSame( 'See the delivery on GitHub.', $plain );
 	}
 
-	public function test_validation_notice_formats_settings_and_ping_as_two_labelled_lines_for_pass_and_fail(): void {
-		$model = $this->display_model();
-
-		self::assertSame(
-			"Settings: Match\nPing: Ping sent. Reload to check that it arrived.",
-			$model->validation_notice( 'configuration_confirmed', 'ping_requested', 'GitHub', null, 'succeeded', 'succeeded' )
-		);
-		self::assertSame(
-			"Settings: The selected credential cannot manage webhooks on this repository. Nothing was changed.\nPing: Skipped because the settings were not confirmed.",
-			$model->validation_notice( 'permission_denied', 'skipped', 'GitHub', null, 'failed' )
-		);
-	}
-
 	public function test_panel_result_exposes_stable_key_operation_and_concise_summary_for_validate_outcomes(): void {
 		$model = $this->display_model(
 			array(),

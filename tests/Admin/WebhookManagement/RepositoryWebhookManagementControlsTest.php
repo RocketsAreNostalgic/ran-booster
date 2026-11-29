@@ -172,7 +172,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		);
 		$controls->register();
 
-		// Failed Validate: role="alert", tabindex="-1", feedback key, concise summary, and two labelled <p> lines.
+		// Failed Validate: polite role="status" with aria-live="off" so JS is the single announcer, plus tabindex="-1", feedback key, concise summary, and two labelled <p> lines.
 		$fail_action = WebhookManagementController::result_nonce_action( 'gh', '101', 'permission_denied', 'validate', 'failed', 'skipped' );
 		$_GET        = array(
 			'webhook_management_result'         => 'permission_denied',
@@ -187,7 +187,9 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		$controls->render_repository_webhook_setup( 'gh', '101', 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101', true, 'owner/repo' );
 		$fail_html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'role="alert"', $fail_html );
+		self::assertStringContainsString( 'role="status"', $fail_html );
+		self::assertStringContainsString( 'aria-live="off"', $fail_html );
+		self::assertStringNotContainsString( 'role="alert"', $fail_html );
 		self::assertStringContainsString( 'tabindex="-1"', $fail_html );
 		self::assertStringContainsString( 'data-feedback-key="webhook_management_permission_denied"', $fail_html );
 		self::assertStringContainsString( 'data-feedback-summary="The selected credential cannot manage webhooks on this repository. Nothing was changed."', $fail_html );
@@ -195,7 +197,24 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertStringContainsString( '<p><strong>Settings:</strong> The selected credential cannot manage webhooks on this repository. Nothing was changed.</p>', $fail_html );
 		self::assertStringContainsString( '<p><strong>Ping:</strong> Skipped because the settings were not confirmed.</p>', $fail_html );
 
-		// Settled non-error (removed): role="status", tabindex="-1", feedback key and summary.
+		// Failed non-Validate (remove): role="alert" with aria-live="off" so JS announces assertively once without native double-speech.
+		$remove_fail_action = WebhookManagementController::result_nonce_action( 'gh', '101', 'remove_outcome_unknown', 'remove', 'ambiguous' );
+		$_GET               = array(
+			'webhook_management_result'         => 'remove_outcome_unknown',
+			'webhook_management_operation'      => 'remove',
+			'webhook_management_state'          => 'ambiguous',
+			'webhook_management_provider'       => 'gh',
+			'webhook_management_repository'     => '101',
+			'_ran_booster_webhook_result_nonce' => 'nonce-for-' . hash( 'sha256', $remove_fail_action ),
+		);
+		ob_start();
+		$controls->render_repository_webhook_setup( 'gh', '101', 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101', true, 'owner/repo' );
+		$remove_fail_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'role="alert"', $remove_fail_html );
+		self::assertStringContainsString( 'aria-live="off"', $remove_fail_html );
+
+		// Settled non-error (removed): role="status", aria-live="off", tabindex="-1", feedback key and summary.
 		$removed_action = WebhookManagementController::result_nonce_action( 'gh', '101', 'removed', 'remove', 'succeeded' );
 		$_GET           = array(
 			'webhook_management_result'         => 'removed',
@@ -210,6 +229,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		$removed_html = (string) ob_get_clean();
 
 		self::assertStringContainsString( 'role="status"', $removed_html );
+		self::assertStringContainsString( 'aria-live="off"', $removed_html );
 		self::assertStringContainsString( 'tabindex="-1"', $removed_html );
 		self::assertStringContainsString( 'data-feedback-key="webhook_management_removed"', $removed_html );
 		self::assertStringContainsString( 'data-feedback-summary="Webhook removed from GitHub."', $removed_html );

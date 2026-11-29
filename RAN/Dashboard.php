@@ -110,6 +110,8 @@ class Dashboard {
 	private ?SecretsStorageProvisioningResult $secrets_storage_result = null;
 	/** @var array<string,mixed>|null */
 	private ?array $storage_payload = null;
+	/** @var array<string,mixed>|null */
+	private ?array $plugin_headers = null;
 
 	/**
 	 * @param Database $db
@@ -192,6 +194,22 @@ class Dashboard {
 		$this->core_self_update_development_notice = $core_self_update_development_notice;
 	}
 
+
+	/**
+	 * @internal Core bootstrap composition only.
+	 * @param array<string, mixed> $headers
+	 */
+	public function set_plugin_headers( array $headers ): void {
+		$this->plugin_headers = $headers;
+	}
+
+	private function plugin_version(): string {
+		if ( null !== $this->plugin_headers ) {
+			return is_string( $this->plugin_headers['version'] ?? null ) ? $this->plugin_headers['version'] : '';
+		}
+
+		return (string) ( get_file_data( dirname( __DIR__ ) . '/ran-booster.php', array( 'version' => 'Version' ), 'plugin' )['version'] ?? '' );
+	}
 
 	/**
 	 * @return mixed The included template result, or an overridden renderer result.
@@ -619,9 +637,8 @@ class Dashboard {
 			return $html;
 		}
 		try {
-			$file    = dirname( __DIR__ ) . '/ran-booster.php';
-			$version = (string) ( get_file_data( $file, array( 'version' => 'Version' ), 'plugin' )['version'] ?? '' );
-			$policy  = \RAN\WordPress\CoreSelfUpdatePolicy::detect( $file, $version, true );
+			$file   = dirname( __DIR__ ) . '/ran-booster.php';
+			$policy = \RAN\WordPress\CoreSelfUpdatePolicy::detect( $file, $this->plugin_version(), true );
 		} catch ( Throwable ) {
 			// Keep the existing notice when fresh policy state is unavailable.
 			return $html;
@@ -662,8 +679,7 @@ class Dashboard {
 			// Unavailable local evidence keeps ordinary GitHub access visible.
 		}
 		$status                      = $this->core_updates?->diagnostics() ?? array();
-		$version                     = (string) ( get_file_data( dirname( __DIR__ ) . '/ran-booster.php', array( 'version' => 'Version' ), 'plugin' )['version'] ?? '' );
-		$status['installed_version'] = $version;
+		$status['installed_version'] = $this->plugin_version();
 		$url                         = null;
 		if ( 'enabled' === ( $status['effective_mode'] ?? null ) && 'active' === ( $status['updater_state'] ?? null )
 			&& is_string( $status['offered_version'] ?? null ) && current_user_can( 'update_plugins' ) ) {
@@ -748,7 +764,7 @@ class Dashboard {
 		$saved     = in_array( $result, array( 'saved', 'unchanged' ), true );
 		$sources   = in_array( $scope, array( 'branch_sources', 'prerelease_sources' ), true );
 		$discovery = $saved && in_array( $scope, array( 'all', 'self_update_discovery' ), true )
-			? \RAN\WordPress\CoreSelfUpdatePolicy::detect( dirname( __DIR__ ) . '/ran-booster.php', (string) ( get_file_data( dirname( __DIR__ ) . '/ran-booster.php', array( 'version' => 'Version' ), 'plugin' )['version'] ?? '' ), true )->allows_native_discovery()
+			? \RAN\WordPress\CoreSelfUpdatePolicy::detect( dirname( __DIR__ ) . '/ran-booster.php', $this->plugin_version(), true )->allows_native_discovery()
 			: null;
 		$paused    = $sources && ! \RAN\Deployment\PackageSourceGate::allows( $scope );
 		$state     = $sources ? ( $paused ? 'paused' : 'allowed' ) : ( null === $discovery ? null : ( $discovery ? 'discovery_allowed' : 'discovery_disabled' ) );
@@ -1850,6 +1866,9 @@ class Dashboard {
 
 		$data['core_self_update_development_notice'] = $this->core_self_update_development_notice;
 		$data['updater_lock_owner']                  = $this->updater_lock_owner;
+		if ( null !== $this->plugin_headers ) {
+			$data['plugin_headers'] = $this->plugin_headers;
+		}
 		if ( ! isset( $data['tabs'] ) ) {
 			$data['tabs'] = $this->tab_navigation( '' );
 		}

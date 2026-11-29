@@ -42,6 +42,7 @@ final class ManagedReleaseTargetRegistrar {
 	private array $failures = array();
 
 	private bool $registered                            = false;
+	private bool $targets_registered                    = false;
 	private ?string $core_self_update_plugin_identifier = null;
 	private RepositorySourceGuard $source_guard;
 
@@ -88,14 +89,48 @@ final class ManagedReleaseTargetRegistrar {
 		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
 			return;
 		}
+		if ( ! self::should_register_targets() ) {
+			// Keep mutation-boundary fences active on every request; they perform no database work unless an upgrader runs.
+			if ( function_exists( 'add_filter' ) ) {
+				add_filter( 'upgrader_pre_download', array( $this, 'authorize_native_download' ), PHP_INT_MIN, 4 );
+				add_filter( 'upgrader_pre_install', array( $this, 'fence_native_mutation' ), 1, 2 );
+				add_action( 'upgrader_process_complete', array( $this, 'complete_native_mutation' ), PHP_INT_MAX, 2 );
+			}
+			if ( function_exists( 'add_action' ) ) {
+				add_action(
+					'rest_api_init',
+					function (): void {
+						if ( self::constant_enabled( 'REST_REQUEST' ) ) {
+							$this->register_targets( false );
+						}
+					},
+					1,
+					0
+				);
+			}
+
+			return;
+		}
+		$this->register_targets( true );
+	}
+
+	private function register_targets( bool $include_mutation_fences ): void {
+		if ( $this->targets_registered ) {
+			return;
+		}
+		$this->targets_registered = true;
 		if ( function_exists( 'add_filter' ) ) {
 			add_action( 'ran_wp_release_updater_check_started_v1', array( $this, 'activity_check_started' ), 1 );
 			add_action( 'ran_wp_release_updater_check_completed_v1', array( $this, 'activity_check_completed' ), 1, 2 );
-			add_filter( 'upgrader_pre_download', array( $this, 'authorize_native_download' ), PHP_INT_MIN, 4 );
-			add_filter( 'upgrader_pre_install', array( $this, 'fence_native_mutation' ), 1, 2 );
+			if ( $include_mutation_fences ) {
+				add_filter( 'upgrader_pre_download', array( $this, 'authorize_native_download' ), PHP_INT_MIN, 4 );
+				add_filter( 'upgrader_pre_install', array( $this, 'fence_native_mutation' ), 1, 2 );
+			}
 			add_filter( 'site_transient_update_plugins', array( $this, 'suppress_unauthorized_plugin_offers' ), PHP_INT_MAX );
 			add_filter( 'site_transient_update_themes', array( $this, 'suppress_unauthorized_theme_offers' ), PHP_INT_MAX );
-			add_action( 'upgrader_process_complete', array( $this, 'complete_native_mutation' ), PHP_INT_MAX, 2 );
+			if ( $include_mutation_fences ) {
+				add_action( 'upgrader_process_complete', array( $this, 'complete_native_mutation' ), PHP_INT_MAX, 2 );
+			}
 		}
 
 		try {
@@ -129,6 +164,24 @@ final class ManagedReleaseTargetRegistrar {
 		$conflicts = $this->release_repository_conflicts( $plugins, $themes );
 		$this->register_packages( 'plugin', $plugins, $conflicts );
 		$this->register_packages( 'theme', $themes, $conflicts );
+	}
+
+	private static function should_register_targets(): bool {
+		if ( ! function_exists( 'is_admin' ) ) {
+			return true;
+		}
+
+		return is_admin()
+			|| ( function_exists( 'wp_doing_cron' ) ? wp_doing_cron() : self::constant_enabled( 'DOING_CRON' ) )
+			|| ( function_exists( 'wp_doing_ajax' ) ? wp_doing_ajax() : self::constant_enabled( 'DOING_AJAX' ) )
+			|| self::constant_enabled( 'WP_CLI' )
+			|| self::constant_enabled( 'XMLRPC_REQUEST' )
+			|| self::constant_enabled( 'REST_REQUEST' )
+			|| self::constant_enabled( 'ALTERNATE_WP_CRON' );
+	}
+
+	private static function constant_enabled( string $name ): bool {
+		return defined( $name ) && (bool) constant( $name );
 	}
 
 	public function reserve_core_self_update_target( string $installed_identifier ): void {

@@ -18,7 +18,8 @@ final class InstallationFacts {
 	public function __construct(
 		private readonly ProviderRegistry $providers,
 		private readonly ?CoreSelfUpdateStatus $updates = null,
-		private readonly ?AdminAddOnRegistry $add_ons = null
+		private readonly ?AdminAddOnRegistry $add_ons = null,
+		private readonly ?string $installed_version = null
 	) {
 	}
 
@@ -135,7 +136,10 @@ final class InstallationFacts {
 
 	/** @return array<string,int|string|null> */
 	public function core(): array {
-		return array( 'installed_version' => self::version( get_file_data( dirname( __DIR__, 2 ) . '/ran-booster.php', array( 'Version' => 'Version' ) )['Version'] ?? null ) )
+		$version = $this->installed_version
+			?? ( get_file_data( dirname( __DIR__, 2 ) . '/ran-booster.php', array( 'Version' => 'Version' ) )['Version'] ?? null );
+
+		return array( 'installed_version' => self::version( $version ) )
 			+ ( $this->updates?->diagnostics() ?? array() );
 	}
 

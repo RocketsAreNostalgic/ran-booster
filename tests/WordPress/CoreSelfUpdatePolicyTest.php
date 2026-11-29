@@ -221,6 +221,29 @@ final class CoreSelfUpdatePolicyTest extends TestCase {
 		self::assertSame( 'source_checkout', $core_policy()->diagnostics()['reason'] );
 	}
 
+	public function test_bootstrap_reads_plugin_headers_and_detects_policy_once_after_multisite_gate(): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect the local production bootstrap statements directly.
+		$bootstrap       = (string) file_get_contents( dirname( __DIR__, 2 ) . '/ran-booster.php' );
+		$multisite_abort = strpos( $bootstrap, '( new UnsupportedMultisiteBootstrap( __FILE__ ) )->register();' );
+		$header_read     = strpos( $bootstrap, '$ran_booster_headers            = get_file_data(' );
+		$policy_detect   = strpos( $bootstrap, '$ran_booster_self_update_policy = CoreSelfUpdatePolicy::detect(' );
+		$plugins_loaded  = strpos( $bootstrap, "'plugins_loaded'," );
+
+		self::assertIsInt( $multisite_abort );
+		self::assertIsInt( $header_read );
+		self::assertIsInt( $policy_detect );
+		self::assertIsInt( $plugins_loaded );
+		self::assertLessThan( $header_read, $multisite_abort );
+		self::assertLessThan( $policy_detect, $header_read );
+		self::assertLessThan( $plugins_loaded, $policy_detect );
+
+		$plugins_loaded_body = substr( $bootstrap, $plugins_loaded );
+		self::assertStringContainsString( '$core_channel        = str_contains( $ran_booster_version, \'-\' )', $plugins_loaded_body );
+		self::assertStringContainsString( '$update_policy = $ran_booster_self_update_policy->allows_native_discovery()', $plugins_loaded_body );
+		self::assertStringNotContainsString( '$current_policy = $core_policy();', $plugins_loaded_body );
+		self::assertStringNotContainsString( 'str_contains( $core_version()', $plugins_loaded_body );
+	}
+
 	/**
 	 * Builds the policy callback from the exact production bootstrap statements.
 	 *
@@ -237,7 +260,7 @@ final class CoreSelfUpdatePolicyTest extends TestCase {
 		self::assertIsInt( $end );
 		$statements = substr( $bootstrap, $start, $end - $start );
 		self::assertSame( 2, substr_count( $statements, '__FILE__' ) );
-		self::assertSame( 3, substr_count( $statements, ";\n" ) + 1 );
+		self::assertSame( 2, substr_count( $statements, ";\n" ) + 1 );
 
 		// The fresh preference read sees no saved General Settings row.
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- This isolated process supplies the bounded option-read database boundary.

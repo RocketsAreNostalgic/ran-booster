@@ -170,6 +170,8 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 	/** @return list<array{string}> */
 	public static function managed_operation_provider(): array {
 		return array(
+			array( 'has_available_credential' ),
+			array( 'has_available_credential_invalid_provider' ),
 			array( 'credential_material' ),
 			array( 'credential_write' ),
 			array( 'credential_delete' ),
@@ -192,6 +194,8 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 
 		try {
 			match ( $operation ) {
+				'has_available_credential' => $secrets->has_available_credential( 'gh', 'managed-id' ),
+				'has_available_credential_invalid_provider' => $secrets->has_available_credential( 'invalid-provider' ),
 				'credential_material' => $secrets->credential_material( 'gh', 'managed-id' ),
 				'credential_write'    => $secrets->save_credential( 'gh', null, array(), 'secret-canary' ),
 				'credential_delete'   => $secrets->delete_credential( 'gh', 'managed-id' ),
@@ -265,6 +269,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 			availability: new SecretsRuntimeAvailability( false, false )
 		);
 
+		self::assertTrue( $secrets->has_available_credential( 'gh', SecretsFile::CONSTANT_PROFILE ) );
 		$material = $secrets->credential_material( 'gh', SecretsFile::CONSTANT_PROFILE );
 		self::assertNotNull( $material );
 		self::assertSame(

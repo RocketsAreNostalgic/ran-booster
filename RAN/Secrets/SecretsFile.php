@@ -382,6 +382,13 @@ class SecretsFile {
 	}
 
 	/**
+	 * Report whether one credential, or the provider default when ID is null, is available under the current policy.
+	 */
+	public function has_available_credential( ProviderCode|string $provider, ?string $id = null ): bool {
+		return null !== $this->read_credential_material( $provider, $id );
+	}
+
+	/**
 	 * Return one secret-bearing credential, or the provider default when ID is null.
 	 *
 	 * @return array<string, mixed>|null

@@ -346,7 +346,7 @@ final readonly class BulkPackageActionService {
 
 		$credential_id = $package->get_credential_id();
 		if ( ( $package->get_private() || '' !== $credential_id )
-			&& null === $this->secrets->credential_material( $provider_code, '' === $credential_id ? null : $credential_id ) ) {
+			&& ! $this->secrets->has_available_credential( $provider_code, '' === $credential_id ? null : $credential_id ) ) {
 			throw BulkPackageActionFailure::unavailable_credential();
 		}
 	}

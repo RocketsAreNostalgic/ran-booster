@@ -78,8 +78,11 @@ final class BoosterServiceProvider {
 		$this->secrets_factory = null === $secrets_factory ? null : \Closure::fromCallable( $secrets_factory );
 	}
 
-	/** @internal Core bootstrap composition only. */
-	public function register( CoreContainer $container, Booster $runtime, object $release_updater, string $self_plugin_identifier ): void {
+	/**
+	 * @internal Core bootstrap composition only.
+	 * @param array<string, mixed> $plugin_headers
+	 */
+	public function register( CoreContainer $container, Booster $runtime, object $release_updater, string $self_plugin_identifier, array $plugin_headers = array() ): void {
 		global $wpdb;
 		$container->bind( NoticePreference::class, new NoticePreference() );
 		$database        = new Database();
@@ -336,12 +339,16 @@ final class BoosterServiceProvider {
 			)
 		);
 		$container->bind( \RAN\Troubleshooting\DiagnosticRunStore::class, new \RAN\Troubleshooting\DiagnosticRunStore() );
+		$installed_version = is_string( $plugin_headers['version'] ?? null ) && '' !== $plugin_headers['version']
+			? $plugin_headers['version']
+			: null;
 		$container->bind(
 			\RAN\Troubleshooting\InstallationFacts::class,
 			static fn ( CoreContainer $container ): \RAN\Troubleshooting\InstallationFacts => new \RAN\Troubleshooting\InstallationFacts(
 				$container->make( ProviderRegistry::class ),
 				$container->make( \RAN\Troubleshooting\CoreSelfUpdateStatus::class ),
-				$container->make( AdminAddOnRegistry::class )
+				$container->make( AdminAddOnRegistry::class ),
+				$installed_version
 			)
 		);
 		$container->bind(
@@ -381,6 +388,7 @@ final class BoosterServiceProvider {
 			$release_store,
 			$container->make( WordPressUpdaterLock::class ),
 			$container->make( ProviderRegistry::class ),
+			source_guard: new \RAN\Storage\RepositorySourceGuard( null, $database ),
 			bulk_forbidden_plugin_identifier: $self_plugin_identifier,
 			activity: $activity,
 			attempts: $container->make( DeploymentAttemptRepository::class )

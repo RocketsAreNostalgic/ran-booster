@@ -8,6 +8,7 @@
  * @var string $provider_view
  * @var array{label:string} $provider
  * @var string $overview_url
+ * @var array<string, mixed>|null $plugin_headers
  */
 
 // If this file is called directly, abort.
@@ -15,15 +16,17 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
-$footer_plugin_headers     = get_file_data(
-	dirname( __DIR__ ) . '/ran-booster.php',
-	array(
-		'author'     => 'Author',
-		'author_uri' => 'Author URI',
-		'version'    => 'Version',
-	),
-	'plugin'
-);
+$footer_plugin_headers     = isset( $plugin_headers ) && is_array( $plugin_headers )
+	? $plugin_headers
+	: get_file_data(
+		dirname( __DIR__ ) . '/ran-booster.php',
+		array(
+			'author'     => 'Author',
+			'author_uri' => 'Author URI',
+			'version'    => 'Version',
+		),
+		'plugin'
+	);
 $footer_plugin_author      = is_string( $footer_plugin_headers['author'] ?? null )
 	? trim( $footer_plugin_headers['author'] )
 	: '';

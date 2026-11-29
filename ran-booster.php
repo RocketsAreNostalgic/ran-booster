@@ -80,8 +80,6 @@ if ( ! function_exists( 'ran_booster_table_name' ) ) {
 	}
 }
 
-$ran_booster_version            = (string) ( get_file_data( __FILE__, array( 'version' => 'Version' ), 'plugin' )['version'] ?? '' );
-$ran_booster_self_update_policy = CoreSelfUpdatePolicy::detect( __FILE__, $ran_booster_version );
 add_action(
 	'init',
 	static function (): void {
@@ -101,6 +99,17 @@ if ( ! $ran_booster_runtime_support->allows_managed_operations() ) {
 
 	return;
 }
+$ran_booster_headers            = get_file_data(
+	__FILE__,
+	array(
+		'author'     => 'Author',
+		'author_uri' => 'Author URI',
+		'version'    => 'Version',
+	),
+	'plugin'
+);
+$ran_booster_version            = (string) ( $ran_booster_headers['version'] ?? '' );
+$ran_booster_self_update_policy = CoreSelfUpdatePolicy::detect( __FILE__, $ran_booster_version );
 BranchUpdaterBootstrap::register();
 $ran_booster_release_updater = ReleaseUpdaterBootstrap::register();
 if ( ! defined( 'RAN_BOOSTER_PORTABILITY_API_VERSION' ) ) {
@@ -111,12 +120,12 @@ if ( ! defined( 'RAN_BOOSTER_PORTABILITY_API_VERSION' ) ) {
 $ran_booster_core_development_notice = new CoreSelfUpdateDevelopmentNotice( $ran_booster_self_update_policy );
 $ran_booster_core_development_notice->register();
 
-( static function () use ( $ran_booster_core_development_notice, $ran_booster_self_update_policy, $ran_booster_release_updater ): void {
+( static function () use ( $ran_booster_core_development_notice, $ran_booster_headers, $ran_booster_self_update_policy, $ran_booster_release_updater, $ran_booster_version ): void {
 	$ran_booster_container             = new CoreContainer();
 	$ran_booster_runtime               = new Booster( $ran_booster_container );
 	$ran_booster_runtime->booster_path = plugin_dir_path( __FILE__ );
 	$ran_booster_runtime->booster_url  = plugin_dir_url( __FILE__ );
-	( new BoosterServiceProvider() )->register( $ran_booster_container, $ran_booster_runtime, $ran_booster_release_updater, plugin_basename( __FILE__ ) );
+	( new BoosterServiceProvider() )->register( $ran_booster_container, $ran_booster_runtime, $ran_booster_release_updater, plugin_basename( __FILE__ ), $ran_booster_headers );
 	$ran_booster_container->bind( CoreSelfUpdatePolicy::class, $ran_booster_self_update_policy );
 	$ran_booster_container->bind( CoreSelfUpdateDevelopmentNotice::class, $ran_booster_core_development_notice );
 	register_activation_hook( __FILE__, array( $ran_booster_runtime, 'activate' ) );
@@ -124,7 +133,7 @@ $ran_booster_core_development_notice->register();
 
 	add_action(
 		'plugins_loaded',
-		static function () use ( $ran_booster_container, $ran_booster_runtime, $ran_booster_self_update_policy ): void {
+		static function () use ( $ran_booster_container, $ran_booster_headers, $ran_booster_runtime, $ran_booster_self_update_policy, $ran_booster_version ): void {
 			// All plugins have now had an opportunity to attach their provider
 			// registration callback. No provider consumer is resolved before this
 			// extension seam closes and the registry is sealed.
@@ -132,18 +141,16 @@ $ran_booster_core_development_notice->register();
 			do_action( 'ran_booster_register_providers', $provider_registry );
 			$provider_registry->seal();
 
+			$core_channel        = str_contains( $ran_booster_version, '-' ) ? 'prerelease' : 'stable';
 			$core_version        = static fn (): string => (string) ( get_file_data( __FILE__, array( 'version' => 'Version' ), 'plugin' )['version'] ?? '' );
-			$core_channel        = str_contains( $core_version(), '-' ) ? 'prerelease' : 'stable';
 			$core_policy         = static fn (): CoreSelfUpdatePolicy => CoreSelfUpdatePolicy::detect( __FILE__, $core_version(), true );
 			$core_release_target = null;
 			$core_check          = null;
-			$current_policy      = $ran_booster_self_update_policy;
 			try {
-				$current_policy = $core_policy();
-				$update_policy  = $current_policy->allows_native_discovery()
+				$update_policy = $ran_booster_self_update_policy->allows_native_discovery()
 					? 'manual'
 					: ( defined( CoreSelfUpdatePolicy::CONFIGURATION ) ? 'forced-off' : 'disabled' );
-				$registrar      = $ran_booster_container->make( ManagedReleaseUpdaterRegistrar::class )->with_operation_guard(
+				$registrar     = $ran_booster_container->make( ManagedReleaseUpdaterRegistrar::class )->with_operation_guard(
 					static fn (): bool => $core_policy()->allows_native_discovery()
 				)->with_descriptor_admission(
 					static function ( mixed $descriptor = null ) use ( $core_policy ): bool {
@@ -315,7 +322,11 @@ $ran_booster_core_development_notice->register();
 				);
 			}
 
-			$ran_booster_container->bind( Dashboard::class, $ran_booster_container->make( Dashboard::class ) );
+			$ran_booster_dashboard = $ran_booster_container->make( Dashboard::class );
+			if ( $ran_booster_dashboard instanceof Dashboard ) {
+				$ran_booster_dashboard->set_plugin_headers( $ran_booster_headers );
+			}
+			$ran_booster_container->bind( Dashboard::class, $ran_booster_dashboard );
 			$ran_booster_runtime->init();
 		},
 		100

@@ -1423,4 +1423,8 @@ test('create-page release workflow re-initializes on wpbody-content HTMX swaps a
 	assert.match(source, /if \(createReleaseForms\.has\(form\)\)/);
 	assert.match(source, /if \(form\.isConnected === false\)/);
 	assert.match(source, /activeCreateReleaseCleanup\?\.\(\)/);
+	assert.match(
+		declaration('cleanupCreateWorkflow'),
+		/requestSequence \+= 1;/
+	);
 });

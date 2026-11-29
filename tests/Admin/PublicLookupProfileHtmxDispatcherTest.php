@@ -7,6 +7,7 @@ namespace RAN\Tests\Admin;
 require_once dirname( __DIR__ ) . '/Support/ProviderCredentialDispatcherWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/ProviderProfileAdminControllerWordPressFunctions.php';
+require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WPError.php';
 require_once __DIR__ . '/CredentialExpiryWordPressFunctions.php';
 
@@ -169,15 +170,31 @@ final class PublicLookupProfileHtmxDispatcherTest extends TestCase {
 			'profile_id' => '',
 		);
 
+		ob_start();
 		try {
 			$dispatcher->dispatch_post_requests();
 			self::fail( 'An HTMX invalid provider request must terminate with a bounded error fragment.' );
-		} catch ( HtmxPublicLookupResponse $response ) {
-			self::assertSame( '', $response->provider );
-			self::assertNull( $response->toast_message );
-			self::assertSame( 'Choose a supported Git provider.', $response->error );
-			self::assertSame( 422, $response->status );
+		} catch ( HtmxPublicLookupErrorTerminated ) {
+			$output = (string) ob_get_clean();
+		} catch ( \Throwable $unexpected ) {
+			ob_end_clean();
+			throw $unexpected;
 		}
+
+		self::assertSame( 422, $this->controller->error_status );
+		self::assertSame(
+			array(
+				'HX-Retarget' => '#ran-booster-public-lookup-profile-error',
+				'HX-Reselect' => 'unset',
+				'HX-Reswap'   => 'outerHTML',
+			),
+			$this->controller->error_headers
+		);
+		self::assertStringContainsString( 'id="ran-booster-public-lookup-profile-error"', $output );
+		self::assertStringContainsString( 'data-ran-booster-admin-mutation-error', $output );
+		self::assertStringContainsString( 'role="alert"', $output );
+		self::assertStringContainsString( 'tabindex="-1"', $output );
+		self::assertStringContainsString( 'Choose a supported Git provider.', $output );
 	}
 
 	public function test_missing_database_does_not_change_the_public_lookup_preference(): void {
@@ -267,11 +284,17 @@ final class HtmxPublicLookupResponse extends \RuntimeException {
 	}
 }
 
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused HTMX termination spy.
+final class HtmxPublicLookupErrorTerminated extends \RuntimeException {}
+
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused HTMX response spy.
 final class HtmxPublicLookupTestController extends ProviderProfileAdminController {
 
 	/** @var array{provider:string,message:?string,error:?string,status:int}|null */
-	public ?array $response = null;
+	public ?array $response   = null;
+	public ?int $error_status = null;
+	/** @var array<string, string> */
+	public array $error_headers = array();
 
 	protected function respond_to_htmx_public_lookup_profile( string $provider, ?string $message, ?string $error, int $status ): never {
 		$this->response = array(
@@ -285,15 +308,16 @@ final class HtmxPublicLookupTestController extends ProviderProfileAdminControlle
 		throw new HtmxPublicLookupResponse( $provider, $message, $error, $status );
 	}
 
-	protected function respond_to_htmx_error( string $error, int $status ): never {
-		$this->response = array(
-			'provider' => '',
-			'message'  => null,
-			'error'    => $error,
-			'status'   => $status,
-		);
+	protected function emit_htmx_status( int $status ): void {
+		$this->error_status = $status;
+	}
 
-		throw new HtmxPublicLookupResponse( '', null, $error, $status );
+	protected function emit_htmx_header( string $name, string $value ): void {
+		$this->error_headers[ $name ] = $value;
+	}
+
+	protected function terminate_htmx_response(): never {
+		throw new HtmxPublicLookupErrorTerminated( 'HTMX error response sent.' );
 	}
 }
 

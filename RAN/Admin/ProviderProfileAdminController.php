@@ -15,8 +15,14 @@ use RAN\Admin\Interaction\{CoreAdminInteractionFacade, SignedAdminInteractionReq
 
 /** @internal Core provider-profile request and response owner. */
 class ProviderProfileAdminController {
-	public const TARGET_KEY      = 'core_provider_profiles';
-	public const TARGET_SELECTOR = '#ran-booster-provider-profile-region';
+	public const TARGET_KEY             = 'core_provider_profiles';
+	public const TARGET_SELECTOR        = '#ran-booster-provider-profile-region';
+	private const PROFILE_ERROR_REGIONS = array(
+		'save-access-profile'    => 'ran-booster-access-profile-error',
+		'delete-access-profile'  => 'ran-booster-delete-access-profile-error',
+		'save-webhook-profile'   => 'ran-booster-webhook-profile-error',
+		'delete-webhook-profile' => 'ran-booster-delete-webhook-profile-error',
+	);
 	private RepositoryBranchCheckEvidenceStore $branch_check_evidence;
 	private ?ProviderCode $validation_response_provider = null;
 	public function __construct(
@@ -185,9 +191,17 @@ class ProviderProfileAdminController {
 			if ( $provider instanceof ProviderCode && is_string( $id ) ) {
 				$this->respond_to_htmx_credential_validation( $id, $message, $error, $status );
 			}
+			if ( null === $id ) {
+				try {
+					$id = $this->profile_id( $request );
+				} catch ( CredentialRequestException ) {
+					$id = null;
+				}
+			}
 			$this->respond_to_htmx_error(
+				$status >= 400 ? $status : 422,
 				$error ?? __( 'Booster could not complete the credential request.', 'ran-booster' ),
-				$status >= 400 ? $status : 422
+				is_string( $id ) && '' !== $id ? 'ran-booster-credential-validation-error-' . $id : null
 			);
 		}
 	}
@@ -283,8 +297,9 @@ class ProviderProfileAdminController {
 				$this->respond_to_htmx_public_lookup_profile( $provider->value, $message, $error, $status );
 			}
 			$this->respond_to_htmx_error(
+				$status >= 400 ? $status : 422,
 				$error ?? __( 'Booster could not complete the credential request.', 'ran-booster' ),
-				$status >= 400 ? $status : 422
+				'ran-booster-public-lookup-profile-error'
 			);
 		}
 	}
@@ -606,7 +621,11 @@ class ProviderProfileAdminController {
 					|| $exception instanceof InvalidWebhookInput
 					? 422
 					: 500;
-				$this->respond_to_htmx_error( $error, $status );
+				$this->respond_to_htmx_error(
+					$status,
+					$error,
+					self::PROFILE_ERROR_REGIONS[ $action ] ?? null
+				);
 			}
 			return;
 		}
@@ -698,13 +717,26 @@ class ProviderProfileAdminController {
 		require dirname( __DIR__, 2 ) . '/views/provider-credential-health-label.php';
 		exit;
 	}
-	protected function respond_to_htmx_error( string $error, int $status ): never {
+	protected function respond_to_htmx_error( int $status, string $message, ?string $error_region_id = null ): never {
+		$this->emit_htmx_status( $status );
+		if ( is_string( $error_region_id ) && 1 === preg_match( '/\A[A-Za-z][A-Za-z0-9_-]*\z/D', $error_region_id ) ) {
+			$this->emit_htmx_header( 'HX-Retarget', '#' . $error_region_id );
+			$this->emit_htmx_header( 'HX-Reselect', 'unset' );
+			$this->emit_htmx_header( 'HX-Reswap', 'outerHTML' );
+			echo '<div id="' . esc_attr( $error_region_id ) . '" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global" role="alert" tabindex="-1"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary>' . esc_html( $message ) . '</p></div>' . \RAN\Admin\Component\NoticeIcon::markup( 'error' ) . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- NoticeIcon::markup() escapes its path data; every other value is escaped here.
+			$this->terminate_htmx_response();
+		}
+
+		$this->emit_htmx_header( 'HX-Reswap', 'none' );
+		$this->terminate_htmx_response();
+	}
+	protected function emit_htmx_status( int $status ): void {
 		status_header( $status );
-		echo '<div data-ran-booster-admin-mutation-error tabindex="-1">';
-		echo '<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error">';
-		echo '<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>' . esc_html( $error ) . '</p></div>';
-		\RAN\Admin\Component\NoticeIcon::print_intent( 'error' );
-		echo '</div></div>';
+	}
+	protected function emit_htmx_header( string $name, string $value ): void {
+		header( $name . ': ' . $value );
+	}
+	protected function terminate_htmx_response(): never {
 		exit;
 	}
 	private function emit_success_header( ?string $message ): void {

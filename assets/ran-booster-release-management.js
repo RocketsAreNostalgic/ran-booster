@@ -2603,6 +2603,7 @@ function initializeCreateReleaseWorkflow() {
 			? new window.AbortController()
 			: null;
 	const cleanupCreateWorkflow = () => {
+		requestSequence += 1;
 		if (discoveryTimer) {
 			window.clearTimeout(discoveryTimer);
 			discoveryTimer = null;

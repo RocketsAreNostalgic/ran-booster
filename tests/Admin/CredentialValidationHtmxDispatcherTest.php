@@ -7,6 +7,7 @@ namespace RAN\Tests\Admin;
 require_once dirname( __DIR__ ) . '/Support/ProviderCredentialDispatcherWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/ProviderProfileAdminControllerWordPressFunctions.php';
+require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WPError.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/ProviderFailureWordPressFunctions.php';
@@ -173,6 +174,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 					'id'       => 'credential_1',
 				),
 				'Choose a supported Git provider.',
+				'ran-booster-credential-validation-error-credential_1',
 			),
 			'missing profile id on validation' => array(
 				array(
@@ -181,6 +183,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 					'id'       => '',
 				),
 				'Choose a repository credential to validate.',
+				null,
 			),
 			'invalid profile id on validation' => array(
 				array(
@@ -189,6 +192,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 					'id'       => 'not valid!',
 				),
 				'Choose a valid credential profile.',
+				null,
 			),
 			'invalid provider on profile save' => array(
 				array(
@@ -196,6 +200,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 					'provider' => 'unknown',
 				),
 				'Choose a supported Git provider.',
+				'ran-booster-access-profile-error',
 			),
 		);
 
@@ -207,16 +212,66 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 			$_SERVER['HTTP_HX_REQUEST'] = 'true';
 			$_POST['ran_booster']       = $case[0];
 
+			ob_start();
 			try {
 				$dispatcher->dispatch_post_requests();
 				self::fail( sprintf( 'HTMX case "%s" must terminate with a bounded error fragment.', $label ) );
-			} catch ( HtmxCredentialValidationResponse $response ) {
-				self::assertSame( '', $response->credential_id, $label );
-				self::assertNull( $response->toast_message, $label );
-				self::assertSame( $case[1], $response->error, $label );
-				self::assertSame( 422, $response->status, $label );
+			} catch ( HtmxCredentialValidationErrorTerminated ) {
+				$output = (string) ob_get_clean();
+			} catch ( \Throwable $unexpected ) {
+				ob_end_clean();
+				throw $unexpected;
+			}
+
+			self::assertSame( 422, $this->controller->error_status, $label );
+			if ( is_string( $case[2] ) ) {
+				self::assertSame(
+					array(
+						'HX-Retarget' => '#' . $case[2],
+						'HX-Reselect' => 'unset',
+						'HX-Reswap'   => 'outerHTML',
+					),
+					$this->controller->error_headers,
+					$label
+				);
+				self::assertStringContainsString( 'id="' . $case[2] . '"', $output, $label );
+				self::assertStringContainsString( 'data-ran-booster-admin-mutation-error', $output, $label );
+				self::assertStringContainsString( 'role="alert"', $output, $label );
+				self::assertStringContainsString( 'tabindex="-1"', $output, $label );
+				self::assertStringContainsString( $case[1], $output, $label );
+			} else {
+				self::assertSame(
+					array( 'HX-Reswap' => 'none' ),
+					$this->controller->error_headers,
+					$label
+				);
+				self::assertSame( '', $output, $label );
 			}
 		}
+
+		// An unrecognized profile action has no trustworthy error region ID and must emit HX-Reswap: none.
+		$dashboard = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::once() )->method( 'add_failure_message' );
+		$this->dispatcher( $dashboard, CredentialValidationResult::valid() );
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		ob_start();
+		try {
+			$this->controller->manage_credential_profiles(
+				array(
+					'action'   => 'unknown-profile-action',
+					'provider' => 'unknown',
+				)
+			);
+			self::fail( 'An unknown HTMX profile action must terminate with HX-Reswap: none.' );
+		} catch ( HtmxCredentialValidationErrorTerminated ) {
+			$output = (string) ob_get_clean();
+		} catch ( \Throwable $unexpected ) {
+			ob_end_clean();
+			throw $unexpected;
+		}
+		self::assertSame( 422, $this->controller->error_status );
+		self::assertSame( array( 'HX-Reswap' => 'none' ), $this->controller->error_headers );
+		self::assertSame( '', $output );
 	}
 
 	public function test_credential_activity_records_only_the_safe_original_failure_code(): void {
@@ -574,11 +629,17 @@ final class HtmxCredentialValidationResponse extends \RuntimeException {
 	}
 }
 
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused HTMX termination spy.
+final class HtmxCredentialValidationErrorTerminated extends \RuntimeException {}
+
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused HTMX response spy.
 final class HtmxCredentialValidationTestController extends ProviderProfileAdminController {
 
 	/** @var array{id:string,message:?string,error:?string,status:int}|null */
-	public ?array $response = null;
+	public ?array $response   = null;
+	public ?int $error_status = null;
+	/** @var array<string, string> */
+	public array $error_headers = array();
 
 	protected function respond_to_htmx_credential_validation( string $credential_id, ?string $message, ?string $error, int $status ): never {
 		$this->response = array(
@@ -592,14 +653,15 @@ final class HtmxCredentialValidationTestController extends ProviderProfileAdminC
 		throw new HtmxCredentialValidationResponse( $credential_id, $message, $error, $status );
 	}
 
-	protected function respond_to_htmx_error( string $error, int $status ): never {
-		$this->response = array(
-			'id'      => '',
-			'message' => null,
-			'error'   => $error,
-			'status'  => $status,
-		);
+	protected function emit_htmx_status( int $status ): void {
+		$this->error_status = $status;
+	}
 
-		throw new HtmxCredentialValidationResponse( '', null, $error, $status );
+	protected function emit_htmx_header( string $name, string $value ): void {
+		$this->error_headers[ $name ] = $value;
+	}
+
+	protected function terminate_htmx_response(): never {
+		throw new HtmxCredentialValidationErrorTerminated( 'HTMX error response sent.' );
 	}
 }

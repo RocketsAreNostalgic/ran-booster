@@ -63,11 +63,12 @@ final readonly class PackageRepositoryRequestResolver {
 	}
 
 	/**
-	 * @param array<string, mixed> $request Package form request.
+	 * @param array<string, mixed>           $request Package form request.
+	 * @param array{profile_id:?string}|null $trusted_public_lookup
 	 * @return array<string, mixed>
 	 */
-	public function resolve( array $request ): array {
-		return $this->resolve_request( $request );
+	public function resolve( array $request, ?array $trusted_public_lookup = null ): array {
+		return $this->resolve_request( $request, $trusted_public_lookup['profile_id'] ?? null, null !== $trusted_public_lookup );
 	}
 
 	/** @param array<string,mixed> $request

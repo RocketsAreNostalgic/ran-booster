@@ -16,6 +16,7 @@ require_once __DIR__ . '/DashboardRoutingWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/InMemoryPublicRepositoryLookupProfileStore.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -25,6 +26,7 @@ use RAN\Admin\BulkPackageResult;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\PackageAdminController;
 use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\Admin\PublicRepositoryLookupProfileStore;
 use RAN\Dashboard;
 use RAN\Dispatcher;
 use RAN\ManagedRepository;
@@ -44,6 +46,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
+use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use WP_Error;
 
 final class PackageAdminControllerDispatcherTest extends TestCase {
@@ -819,19 +822,22 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 
 	#[DataProvider( 'package_access' )]
 	public function test_a_save_looks_the_repository_up_with_the_package_access( bool $is_private ): void {
-		$package   = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh', $is_private, 'deployment-profile' );
-		$provider  = new CapturingPublicLookupProvider();
-		$providers = new ProviderRegistry( array( $provider ) );
-		$request   = array(
-			'action'            => 'edit-plugin',
-			'file'              => 'fixture/fixture.php',
-			'provider'          => 'gh',
-			'repository'        => 'owner/replacement',
-			'credential_id'     => 'deployment-profile',
-			'branch'            => 'main',
-			'deployment_policy' => 'manual',
+		$package          = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh', $is_private, 'deployment-profile' );
+		$provider         = new CapturingPublicLookupProvider();
+		$providers        = new ProviderRegistry( array( $provider ) );
+		$lookup           = new InMemoryPublicRepositoryLookupProfileStore();
+		$lookup->profiles = array( 'gh' => 'public-profile' );
+		$request          = array(
+			'action'                 => 'edit-plugin',
+			'file'                   => 'fixture/fixture.php',
+			'provider'               => 'gh',
+			'repository'             => 'owner/original',
+			'credential_id'          => 'deployment-profile',
+			'expected_credential_id' => 'deployment-profile',
+			'branch'                 => 'main',
+			'deployment_policy'      => 'manual',
 		);
-		$dashboard = $this->createMock( Dashboard::class );
+		$dashboard        = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::once() )
 			->method( 'post_package_operation' )
 			->with(
@@ -843,13 +849,20 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			)
 			->willReturn( 'https://example.test/redirect' );
 
-		$result = ( new PackageAdminController( repositories: new PackageRepositoryRequestResolver( $providers ), plugins: new EditBoundaryPluginRepository( $package ), themes: new EditBoundaryThemeRepository( $package ), providers: $providers ) )->manage( $dashboard, 'edit-plugin', $request, true );
+		$result = ( new PackageAdminController(
+			repositories: new PackageRepositoryRequestResolver( $providers ),
+			plugins: new EditBoundaryPluginRepository( $package ),
+			themes: new EditBoundaryThemeRepository( $package ),
+			providers: $providers,
+			public_lookup_profiles: $lookup
+		) )->manage( $dashboard, 'edit-plugin', $request, true );
 
-		// The branch check after the save uses its own public access; the save itself never borrows it.
 		self::assertSame( 'https://example.test/redirect', $result );
 		self::assertCount( 1, $provider->requests );
 		self::assertSame( 'deployment-profile', $provider->requests[0]->credential_id );
 		self::assertFalse( $provider->requests[0]->public_only );
+		self::assertCount( 1, $provider->archive_requests );
+		self::assertSame( 'deployment-profile', $provider->archive_requests[0]->repository->credential_id );
 	}
 
 	/** @return array<string, array{bool}> */
@@ -857,6 +870,195 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		return array(
 			'public package'  => array( false ),
 			'private package' => array( true ),
+		);
+	}
+
+	/** @return array<string, array{?string, ?string, bool, bool, string, ?string, bool}> */
+	public static function public_package_save_lookups(): array {
+		return array(
+			'public branch with lookup profile'            => array( null, 'public-profile', true, true, 'branch', 'public-profile', true ),
+			'public release with lookup profile'           => array( null, 'public-profile', true, true, 'release_asset', 'public-profile', true ),
+			'package credential before lookup profile'     => array( 'deployment-profile', 'public-profile', true, true, 'branch', 'deployment-profile', false ),
+			'package credential without secret authority'  => array( 'deployment-profile', 'public-profile', false, true, 'branch', 'deployment-profile', false ),
+			'no secret authority falls back to anonymous'  => array( null, 'public-profile', false, true, 'branch', null, false ),
+			'no lookup profile falls back to anonymous'    => array( null, null, true, true, 'branch', null, false ),
+			'provider without default lookup is anonymous' => array( null, 'public-profile', true, false, 'branch', null, false ),
+		);
+	}
+
+	#[DataProvider( 'public_package_save_lookups' )]
+	public function test_a_public_package_save_follows_package_credential_then_lookup_profile_then_anonymous(
+		?string $package_credential,
+		?string $lookup_profile,
+		bool $authority,
+		bool $supports_default_profile,
+		string $source,
+		?string $expected_lookup_credential,
+		bool $expected_public_only
+	): void {
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => $authority,
+		);
+		$package                                  = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh', false, $package_credential );
+		if ( 'release_asset' === $source ) {
+			$package->set_source( \RAN\PackageSource::RELEASE_ASSET, 1 );
+		}
+		$provider         = new CapturingPublicLookupProvider( $supports_default_profile );
+		$providers        = new ProviderRegistry( array( $provider ) );
+		$lookup           = new InMemoryPublicRepositoryLookupProfileStore();
+		$lookup->profiles = null === $lookup_profile ? array() : array( 'gh' => $lookup_profile );
+		$request          = array_merge(
+			$this->unchanged_edit_request(),
+			null === $package_credential
+				? array()
+				: array(
+					'credential_id'          => $package_credential,
+					'expected_credential_id' => $package_credential,
+				)
+		);
+		$dashboard        = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::once() )
+			->method( 'post_package_operation' )
+			->with(
+				'edit-plugin',
+				self::callback(
+					static fn ( array $resolved ): bool => ( $package_credential ?? '' ) === $resolved['credential_id']
+						&& '0' === $resolved['private']
+						&& ! array_key_exists( 'public_lookup_profile_id', $resolved )
+				)
+			)
+			->willReturn( 'https://example.test/redirect' );
+
+		$result = ( new PackageAdminController(
+			repositories: new PackageRepositoryRequestResolver( $providers ),
+			plugins: new EditBoundaryPluginRepository( $package ),
+			themes: new EditBoundaryThemeRepository( $package ),
+			providers: $providers,
+			public_lookup_profiles: $lookup
+		) )->manage( $dashboard, 'edit-plugin', $request, true );
+
+		self::assertSame( 'https://example.test/redirect', $result );
+		self::assertCount( 1, $provider->requests );
+		self::assertSame( $expected_lookup_credential, $provider->requests[0]->credential_id );
+		self::assertSame( $expected_public_only, $provider->requests[0]->public_only );
+		if ( 'branch' === $source ) {
+			self::assertCount( 1, $provider->archive_requests );
+			self::assertSame( $expected_lookup_credential, $provider->archive_requests[0]->repository->credential_id );
+			self::assertFalse( $provider->archive_requests[0]->repository->private );
+		} else {
+			self::assertSame( array(), $provider->archive_requests );
+		}
+	}
+
+	public function test_changing_the_branch_on_a_public_package_rechecks_with_the_saved_lookup_profile_and_checks_the_branch(): void {
+		$package          = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh' );
+		$provider         = new CapturingPublicLookupProvider();
+		$providers        = new ProviderRegistry( array( $provider ) );
+		$lookup           = new InMemoryPublicRepositoryLookupProfileStore();
+		$lookup->profiles = array( 'gh' => 'public-profile' );
+		$request          = array_merge( $this->unchanged_edit_request(), array( 'branch' => 'release/next' ) );
+		$dashboard        = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::once() )
+			->method( 'post_package_operation' )
+			->with(
+				'edit-plugin',
+				self::callback(
+					static fn ( array $resolved ): bool => 'release/next' === $resolved['branch']
+						&& '' === $resolved['credential_id']
+						&& '0' === $resolved['private']
+						&& ! array_key_exists( 'public_lookup_profile_id', $resolved )
+						&& ! array_key_exists( 'repository_check_skipped', $resolved )
+				)
+			)
+			->willReturn( 'https://example.test/redirect' );
+
+		$result = ( new PackageAdminController(
+			repositories: new PackageRepositoryRequestResolver( $providers ),
+			plugins: new EditBoundaryPluginRepository( $package ),
+			themes: new EditBoundaryThemeRepository( $package ),
+			providers: $providers,
+			public_lookup_profiles: $lookup
+		) )->manage( $dashboard, 'edit-plugin', $request, true );
+
+		self::assertSame( 'https://example.test/redirect', $result );
+		self::assertCount( 1, $provider->requests );
+		self::assertSame( 'public-profile', $provider->requests[0]->credential_id );
+		self::assertTrue( $provider->requests[0]->public_only );
+		self::assertCount( 1, $provider->archive_requests );
+		self::assertSame( 'release/next', $provider->archive_requests[0]->ref );
+		self::assertSame( 'public-profile', $provider->archive_requests[0]->repository->credential_id );
+		self::assertFalse( $provider->archive_requests[0]->repository->private );
+	}
+
+	public function test_a_rejected_package_credential_does_not_fall_through_to_the_lookup_profile_or_anonymous(): void {
+		$package          = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh', false, 'deployment-profile' );
+		$provider         = new FailingLookupProvider( 401 );
+		$providers        = new ProviderRegistry( array( $provider ) );
+		$lookup           = new InMemoryPublicRepositoryLookupProfileStore();
+		$lookup->profiles = array( 'gh' => 'public-profile' );
+		$request          = array_merge(
+			$this->unchanged_edit_request(),
+			array(
+				'credential_id'          => 'deployment-profile',
+				'expected_credential_id' => 'deployment-profile',
+			)
+		);
+		$dashboard        = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::once() )
+			->method( 'add_failure_message' )
+			->with(
+				self::callback(
+					static fn ( mixed $message ): bool => $message instanceof WP_Error
+						&& 'The Git provider rejected the selected credential.' === $message->get_error_message()
+				)
+			);
+		$dashboard->expects( self::never() )->method( 'post_package_operation' );
+
+		$result = ( new PackageAdminController(
+			repositories: new PackageRepositoryRequestResolver( $providers ),
+			plugins: new EditBoundaryPluginRepository( $package ),
+			themes: new EditBoundaryThemeRepository( $package ),
+			providers: $providers,
+			public_lookup_profiles: $lookup
+		) )->manage( $dashboard, 'edit-plugin', $request, true );
+
+		self::assertFalse( $result );
+		self::assertSame( 1, $provider->lookups );
+		self::assertSame( 'deployment-profile', $provider->requests[0]->credential_id );
+	}
+
+	public function test_the_container_supplies_the_public_lookup_profile_store_to_the_package_admin_controller(): void {
+		$container = new \RAN\Internal\CoreContainer();
+		$container->bind( Dashboard::class, $this->createStub( Dashboard::class ) );
+		$container->bind( ProviderRegistry::class, new ProviderRegistry() );
+		$container->bind( SecretsFile::class, new SecretsFile( null, array() ) );
+		foreach ( array(
+			\RAN\Activity\ActivityStore::class,
+			\RAN\Admin\BackgroundDeploymentFailureMonitor::class,
+			\RAN\Admin\BulkPackageActionService::class,
+			\RAN\Admin\Interaction\CoreAdminInteractionFacade::class,
+			\RAN\Admin\ProviderTabLinks::class,
+			\RAN\Deployment\DeploymentAttemptRepository::class,
+			\RAN\Deployment\DeploymentCoordinator::class,
+			\RAN\Logging\TemporaryDebugCapture::class,
+			\RAN\PackageOperationService::class,
+			\RAN\PackageRemoval\PackageRemovalService::class,
+			\RAN\Secrets\SecretsStorageProvisioner::class,
+			\RAN\Storage\CredentialUsageReader::class,
+			\RAN\Storage\Database::class,
+			WordPressUpdaterLock::class,
+		) as $service ) {
+			$container->bind( $service, ( new \ReflectionClass( $service ) )->newInstanceWithoutConstructor() );
+		}
+
+		$dispatcher = $container->make( Dispatcher::class );
+		$controller = ( new \ReflectionProperty( Dispatcher::class, 'package_admin' ) )->getValue( $dispatcher );
+
+		self::assertInstanceOf( PackageAdminController::class, $controller );
+		self::assertInstanceOf(
+			PublicRepositoryLookupProfileStore::class,
+			( new \ReflectionProperty( PackageAdminController::class, 'public_lookup_profiles' ) )->getValue( $controller )
 		);
 	}
 
@@ -1469,6 +1671,9 @@ final class CapturingPublicLookupProvider implements RepositoryProvider, Credent
 	/** @var list<RepositoryLookupRequest> */
 	public array $requests = array();
 
+	/** @var list<\RAN\RepositoryProvider\ArchiveRequest> */
+	public array $archive_requests = array();
+
 	public function __construct( private readonly bool $supports_default_public_profile = true ) {
 	}
 
@@ -1500,7 +1705,7 @@ final class CapturingPublicLookupProvider implements RepositoryProvider, Credent
 	}
 
 	public function prepare_archive( \RAN\RepositoryProvider\ArchiveRequest $request ): \RAN\RepositoryProvider\PreparedArchive {
-		unset( $request );
+		$this->archive_requests[] = $request;
 		return new \RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive( 'https://example.test/unused.zip', str_repeat( 'a', 40 ) );
 	}
 }
@@ -1512,6 +1717,9 @@ final class FailingLookupProvider implements RepositoryProvider {
 
 	public int $lookups = 0;
 
+	/** @var list<RepositoryLookupRequest> */
+	public array $requests = array();
+
 	public function __construct( private readonly int $code, private readonly ?\RAN\RepositoryProvider\ProviderFailure $failure = null, private readonly bool $after_lookup = false, private readonly string $text = 'Provider lookup failed.' ) {
 	}
 
@@ -1520,7 +1728,7 @@ final class FailingLookupProvider implements RepositoryProvider {
 	}
 
 	public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
-		unset( $request );
+		$this->requests[] = $request;
 		++$this->lookups;
 		if ( $this->after_lookup ) {
 			return new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/original', 'fixture', 'repository-id', false, 'main', null );

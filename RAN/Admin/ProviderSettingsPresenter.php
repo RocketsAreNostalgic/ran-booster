@@ -472,7 +472,7 @@ final readonly class ProviderSettingsPresenter {
 		$result  = 'unable_to_check';
 		try {
 			$repository = $package->get_repository()->reference;
-			if ( ! $repository->private ) {
+			if ( ! $repository->private && null === $repository->credential_id ) {
 				$credential_id = $provider instanceof CredentialedPublicRepositoryBrowser
 					&& $provider->get_public_repository_browse_metadata()->supports_provider_default_profile
 						? $profile_id
@@ -564,7 +564,7 @@ final readonly class ProviderSettingsPresenter {
 	}
 
 	private function effective_branch_check_profile( Package $package ): ?string {
-		if ( $package->is_private() ) {
+		if ( $package->is_private() || '' !== $package->get_credential_id() ) {
 			return $package->get_credential_id();
 		}
 		// The default lookup profile is a saved credential: without secret authority, the check stays anonymous (#1329).

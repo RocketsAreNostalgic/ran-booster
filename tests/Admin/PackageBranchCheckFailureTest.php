@@ -68,7 +68,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 		$presenter          = ( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor();
 		( new ReflectionProperty( ProviderSettingsPresenter::class, 'public_lookup_profiles' ) )->setValue( $presenter, $profiles );
 		$profile = new ReflectionMethod( ProviderSettingsPresenter::class, 'effective_branch_check_profile' );
-		$package = static function ( bool $is_private ): AbstractPackage {
+		$package = static function ( bool $is_private, ?string $credential_id = null ): AbstractPackage {
 			$package = new class() extends AbstractPackage {
 				public function get_identifier(): mixed {
 					return 'example/example.php';
@@ -78,20 +78,27 @@ final class PackageBranchCheckFailureTest extends TestCase {
 					return 'example';
 				}
 			};
-			$package->set_repository( new ManagedRepository( 'gh', 'owner/repository', 'repo-42', 'main', $is_private, $is_private ? 'own-profile' : null ) );
+			$package->set_repository( new ManagedRepository( 'gh', 'owner/repository', 'repo-42', 'main', $is_private, $credential_id ) );
 			return $package;
 		};
 		try {
 			foreach ( array(
-				true  => array( 'public-profile', 'own-profile' ),
-				false => array( null, 'own-profile' ),
+				true  => array( 'public-profile', 'own-profile', 'own-profile' ),
+				false => array( null, 'own-profile', 'own-profile' ),
 			) as $authority => $expected ) {
 				$GLOBALS['ran_booster_test_capabilities'] = array(
 					'manage_options'   => true,
 					'activate_plugins' => (bool) $authority,
 				);
 
-				self::assertSame( $expected, array( $profile->invoke( $presenter, $package( false ) ), $profile->invoke( $presenter, $package( true ) ) ) );
+				self::assertSame(
+					$expected,
+					array(
+						$profile->invoke( $presenter, $package( false ) ),
+						$profile->invoke( $presenter, $package( false, 'own-profile' ) ),
+						$profile->invoke( $presenter, $package( true, 'own-profile' ) ),
+					)
+				);
 			}
 		} finally {
 			unset( $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_test_capability_checks'] );

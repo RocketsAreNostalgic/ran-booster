@@ -415,7 +415,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 		}
 	}
 
-	public function test_repository_branch_check_uses_provider_default_public_lookup_profile_instead_of_package_credential(): void {
+	public function test_repository_branch_check_uses_package_credential_before_provider_default_public_lookup_profile(): void {
 		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
 		$provider         = new DashboardBranchCheckProvider();
 		$lookup           = new InMemoryPublicRepositoryLookupProfileStore();
@@ -425,20 +425,25 @@ final class DashboardIndexRoutingTest extends TestCase {
 			providers: new ProviderRegistry( array( $provider ) ),
 			public_lookup_profiles: $lookup
 		);
-		$package          = $this->managed_package( 'example/example.php', 'Example', 'repo-42', credential_id: 'deployment-profile' );
 		$check            = new ReflectionMethod( Dashboard::class, 'requested_package_repository_branch_check' );
-		$_GET             = array(
-			'ran_booster_repository_branch_check'  => '1',
-			'_ran_booster_repository_branch_nonce' => \RAN\wp_create_nonce(
-				\RAN\Admin\PackageAdminController::repository_branch_check_action( $package, 'plugin' )
-			),
-		);
+		foreach ( array(
+			'deployment-profile' => 'deployment-profile',
+			''                   => 'public-profile',
+		) as $package_credential => $expected ) {
+			$package = $this->managed_package( 'example/example.php', 'Example', 'repo-42', credential_id: $package_credential );
+			$_GET    = array(
+				'ran_booster_repository_branch_check'  => '1',
+				'_ran_booster_repository_branch_nonce' => \RAN\wp_create_nonce(
+					\RAN\Admin\PackageAdminController::repository_branch_check_action( $package, 'plugin' )
+				),
+			);
 
-		self::assertSame( 'verified', $check->invoke( $dashboard, $package, 'plugin' ) );
-		self::assertSame( 'owner/repository', $provider->request?->repository->locator );
-		self::assertSame( 'repo-42', $provider->request->repository->provider_repository_id );
-		self::assertFalse( $provider->request->repository->private );
-		self::assertSame( 'public-profile', $provider->request->repository->credential_id );
+			self::assertSame( 'verified', $check->invoke( $dashboard, $package, 'plugin' ) );
+			self::assertSame( 'owner/repository', $provider->request?->repository->locator );
+			self::assertSame( 'repo-42', $provider->request->repository->provider_repository_id );
+			self::assertFalse( $provider->request->repository->private );
+			self::assertSame( $expected, $provider->request->repository->credential_id );
+		}
 	}
 
 	public function test_repository_branch_check_replaces_earlier_evidence_when_the_provider_is_unavailable(): void {

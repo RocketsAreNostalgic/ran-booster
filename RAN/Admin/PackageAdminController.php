@@ -39,7 +39,8 @@ final class PackageAdminController {
 		private ?ProviderRegistry $providers = null,
 		private ?DeploymentAdminPresenter $deployments = null,
 		private ?BulkPackageActionService $bulk_actions = null,
-		private ?\RAN\PackageRemoval\PackageRemovalService $removals = null
+		private ?\RAN\PackageRemoval\PackageRemovalService $removals = null,
+		private ?PublicRepositoryLookupProfileStore $public_lookup_profiles = null
 	) {
 	}
 
@@ -758,10 +759,11 @@ final class PackageAdminController {
 			}
 		}
 		try {
+			$lookup_profile = $this->trusted_public_lookup_profile( $request, $stored_package );
 			// Only a branch-managed package or a new install deploys its branch, so only they verify it.
 			$resolved = ! $stored_package instanceof Package || PackageSource::BRANCH === $stored_package->get_source()
-				? $this->repositories?->resolve_branch( $request )
-				: $this->repositories?->resolve( $request );
+				? $this->repositories?->resolve_branch( $request, $lookup_profile )
+				: $this->repositories?->resolve( $request, $lookup_profile );
 			return $resolved ?? throw new RuntimeException( 'Package repository resolution is unavailable.' );
 		} catch ( InvalidProviderCode | UnknownProvider $failure ) {
 			$message = __( 'The selected Git provider is not available.', 'ran-booster' );
@@ -901,6 +903,28 @@ final class PackageAdminController {
 		$stored['repository_check_skipped'] = $marker;
 
 		return $stored;
+	}
+
+	/**
+	 * @param array<string, mixed> $request
+	 * @return array{profile_id: string}|null
+	 */
+	private function trusted_public_lookup_profile( array $request, ?Package $package ): ?array {
+		if ( ! $package instanceof Package
+			|| $package->is_private()
+			|| ! PackageRepositoryRequestResolver::anonymous_lookup( $request )
+			|| ! CredentialAuthority::held()
+			|| ! is_string( $request['provider'] ?? null )
+			|| $package->get_provider_code() !== trim( wp_unslash( $request['provider'] ) ) ) {
+			return null;
+		}
+		$provider = $this->providers?->all()[ (string) $package->get_provider_code() ] ?? null;
+		$profile  = $provider instanceof \RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser
+			&& $provider->get_public_repository_browse_metadata()->supports_provider_default_profile
+				? $this->public_lookup_profiles?->get( (string) $package->get_provider_code() )
+				: null;
+
+		return null === $profile ? null : array( 'profile_id' => $profile );
 	}
 
 	/**

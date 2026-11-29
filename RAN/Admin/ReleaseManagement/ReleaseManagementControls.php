@@ -51,6 +51,7 @@ final class ReleaseManagementControls {
 	/**
 	 * @param (callable(): bool)|null $updates_forced_off
 	 * @param (callable(string,string,int,string,string,string,string,?array{identity:string,tag:string,version:string,installed_version?:string,confirmation?:array{artifact_identity:string,artifact_sha256:string,installed_version:string}}):\RAN\AddOn\ReleaseTracking\ReleaseTrackingResult)|null $confirmed_enable
+	 * @param (callable(string,string):(array{id:int,status:string,reason:string,checked_at:int}|false|null))|null $last_check The stored release check reader.
 	 */
 	public function __construct(
 		ReleaseTrackingFacade $releases,
@@ -60,10 +61,11 @@ final class ReleaseManagementControls {
 		?RepositorySourceGuard $source_guard = null,
 		private readonly ?ProviderTabLinks $links = null,
 		?callable $updates_forced_off = null,
-		?callable $confirmed_enable = null
+		?callable $confirmed_enable = null,
+		?callable $last_check = null
 	) {
 		$this->display  = new ReleaseManagementDisplay();
-		$this->tracking = new ReleaseTrackingOperations( $releases, $confirmed_enable );
+		$this->tracking = new ReleaseTrackingOperations( $releases, $confirmed_enable, $last_check );
 
 		$this->managed_browser = new ManagedReleaseBrowserOperations( $managed_browser, $releases );
 
@@ -324,7 +326,8 @@ final class ReleaseManagementControls {
 		$prospective    = $this->prospective_projection( $type );
 		$browse_channel = 'prerelease' === $list_request ? 'prerelease' : 'stable';
 
-		$this->request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates ), null );
+		$last_check = $release_pane && null !== $status ? $this->tracking->last_check( $type, $status->identifier() ) : null;
+		$this->request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check ), null );
 		if ( $release_pane ) {
 			?>
 			</div>

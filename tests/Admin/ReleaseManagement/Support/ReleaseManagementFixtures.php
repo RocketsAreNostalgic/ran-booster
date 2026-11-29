@@ -33,7 +33,8 @@ final class ReleaseManagementFixture {
 			$source_guard,
 			$links,
 			$updates_forced_off,
-			array( $tracking, 'enable' )
+			array( $tracking, 'enable' ),
+			array( $tracking, 'last_check' )
 		);
 	}
 

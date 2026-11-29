@@ -5551,7 +5551,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	}
 
 	/** Emits the updater's start and completion actions for one check. */
-	private function emit_check( ManagedReleaseTargetRegistrar $registrar, string $status, string $reason ): void {
+	private function emit_check( ManagedReleaseTargetRegistrar $registrar, string $status, string $reason, bool $rate_limited = false ): void {
 		static $sequence = 0;
 		$check_id        = str_pad( dechex( ++$sequence ), 32, '0', STR_PAD_LEFT );
 		$registrar->activity_check_started(
@@ -5577,7 +5577,8 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 				'candidate_version'         => null,
 				'offered_version'           => null,
 				'candidate_validation_code' => null,
-			)
+			),
+			$rate_limited
 		);
 	}
 
@@ -5592,6 +5593,74 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		$latest = $activity->summary( 'plugin', $context['subject_identity'], $context['adoption_token'], $context['context'], 'release.check' )['latest'];
 
 		return null === $latest ? 'none' : $latest['status'] . ':' . $latest['reason'];
+	}
+
+	public function test_last_check_reads_the_stored_row_the_notice_and_the_status_row_share(): void {
+		[$registrar, , $connection] = $this->recording_world();
+		self::assertNull( $registrar->last_check( 'plugin', self::NATIVE_PLUGIN ) );
+
+		$this->emit_check( $registrar, 'succeeded', 'no_newer_candidate' );
+		$check = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
+		self::assertIsArray( $check );
+		self::assertSame( array( 1, 'succeeded', 'no_newer_candidate' ), array( $check['id'], $check['status'], $check['reason'] ) );
+		self::assertSame( strtotime( $connection->rows[0]['started_at'] . ' UTC' ), $check['checked_at'] );
+
+		// A rate-limited check stores the same qualified reason the request observed.
+		$this->emit_check( $registrar, 'failed', 'release_list_failed', true );
+		self::assertSame( 'failed:rate_limited', $this->recorded( $connection )[1] );
+		self::assertSame(
+			array(
+				'status' => 'failed',
+				'reason' => 'rate_limited',
+			),
+			$registrar->check_outcome( 'plugin', self::NATIVE_PLUGIN )
+		);
+		self::assertSame( array( 2, 'failed', 'rate_limited' ), array_slice( array_values( (array) $registrar->last_check( 'plugin', self::NATIVE_PLUGIN ) ), 0, 3 ) );
+		// Without the rate limit, the listing failure keeps its own reason.
+		$this->emit_check( $registrar, 'failed', 'release_list_failed' );
+		self::assertSame( 'failed:release_list_failed', $this->recorded( $connection )[2] );
+
+		// A later skip leaves the earlier dated result readable.
+		$this->emit_check( $registrar, 'skipped', 'discovery_not_admitted' );
+		$latest = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
+		self::assertIsArray( $latest );
+		self::assertSame( 3, $latest['id'] );
+
+		// An unreadable store is never read as an empty history.
+		$connection->fail_reads = true;
+		self::assertFalse( $registrar->last_check( 'plugin', self::NATIVE_PLUGIN ) );
+	}
+
+	public function test_last_check_never_reads_a_missing_or_malformed_time_as_now(): void {
+		[$registrar, , $connection] = $this->recording_world();
+		$this->emit_check( $registrar, 'succeeded', 'no_newer_candidate' );
+		$connection->rows[0]['started_at']   = '';
+		$connection->rows[0]['completed_at'] = '2026-11-18 11:06:40';
+		$dated                               = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
+		self::assertIsArray( $dated );
+		self::assertSame( 1795000000, $dated['checked_at'] );
+		self::assertFalse( $registrar->last_check( 'widget', self::NATIVE_PLUGIN ) );
+		foreach ( array( '', '2026-11-18', 'not a time', '2026-11-18 11:06:40 UTC' ) as $time ) {
+			$connection->rows[0]['completed_at'] = null;
+			$connection->rows[0]['started_at']   = $time;
+			self::assertFalse( $registrar->last_check( 'plugin', self::NATIVE_PLUGIN ), $time );
+		}
+	}
+
+	public function test_last_check_never_returns_a_check_for_an_earlier_track_or_settings_revision(): void {
+		[$registrar, $activity] = $this->recording_world();
+		$this->emit_check( $registrar, 'succeeded', 'update_available' );
+		self::assertIsArray( $registrar->last_check( 'plugin', self::NATIVE_PLUGIN ) );
+
+		// A track change commits a new source revision, which starts a new check context.
+		$changed     = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::DISABLED, source_revision: 2 );
+		[$after]     = $this->native_plugin_registrar( $changed, activity: $activity );
+		[$no_record] = $this->native_plugin_registrar( $changed );
+		self::assertNull( $after->last_check( 'plugin', self::NATIVE_PLUGIN ) );
+		self::assertFalse( $no_record->last_check( 'plugin', self::NATIVE_PLUGIN ) );
+		$branch      = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::DISABLED, source: PackageSource::BRANCH );
+		[$on_branch] = $this->native_plugin_registrar( $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::DISABLED ), $branch, $activity );
+		self::assertNull( $on_branch->last_check( 'plugin', self::NATIVE_PLUGIN ) );
 	}
 
 	public function test_background_skipped_checks_record_once_per_kind_inside_the_heartbeat(): void {

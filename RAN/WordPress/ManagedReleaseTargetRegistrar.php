@@ -688,9 +688,11 @@ final class ManagedReleaseTargetRegistrar {
 			}
 			$facts[ $field ] = $value;
 		}
+		// The stored row keeps the same qualified reason, so a later page reads what this request observed.
+		$reason                       = true === $rate_limited && in_array( $event['reason'], array( 'release_list_failed', 'candidate_inspection_failed' ), true ) ? 'rate_limited' : $event['reason'];
 		$this->check_outcomes[ $key ] = array(
 			'status' => $event['status'],
-			'reason' => true === $rate_limited && in_array( $event['reason'], array( 'release_list_failed', 'candidate_inspection_failed' ), true ) ? 'rate_limited' : $event['reason'],
+			'reason' => $reason,
 		);
 		if ( null === $this->activity || null === $id ) {
 			return;
@@ -698,7 +700,50 @@ final class ManagedReleaseTargetRegistrar {
 		if ( in_array( $event['reason'], array( 'policy_disabled', 'policy_forced_off' ), true ) && ! isset( $this->manual_checks[ $key ] ) && $this->activity->discard_repeated_skip( $id, $event['reason'] ) ) {
 			return;
 		}
-		$this->activity->complete( $id, $event['status'], $event['reason'], facts: $facts, effect: 'succeeded' === $event['status'] ? 'established' : 'none' );
+		$this->activity->complete( $id, $event['status'], $reason, facts: $facts, effect: 'succeeded' === $event['status'] ? 'established' : 'none' );
+	}
+
+	/**
+	 * The newest stored release check for the package's current target, from its Activity row.
+	 * A track or settings change starts a new context, so an earlier target's check is never returned.
+	 *
+	 * @return array{id:int,status:string,reason:string,checked_at:int}|false|null False when Activity cannot answer; null when no check is stored.
+	 */
+	public function last_check( string $type, string $identifier ): array|false|null {
+		if ( null === $this->activity || ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
+			return false;
+		}
+		try {
+			$package = 'plugin' === $type ? $this->plugins->booster_plugin_from_file( $identifier ) : $this->themes->booster_theme_from_stylesheet( $identifier );
+			if ( PackageSource::RELEASE_ASSET !== $package->get_source() || null === \RAN\AdoptionIdentity::of( $package ) ) {
+				return null;
+			}
+			$capture = ( new \RAN\Admin\RepositoryBranchCheckEvidenceStore() )->activity_context( $type, $package, 'release.check' );
+			$summary = $this->activity->summary( $type, $capture['subject_identity'], (string) $capture['adoption_token'], $capture['context'], 'release.check' );
+		} catch ( Throwable ) {
+			return false;
+		}
+		if ( true !== $summary['available'] ) {
+			return false;
+		}
+		$row = $summary['latest'];
+		if ( null === $row ) {
+			return null;
+		}
+		// A missing or malformed time is unreadable, never "now".
+		$raw_at = is_string( $row['completed_at'] ?? null ) && '' !== $row['completed_at'] ? $row['completed_at'] : ( $row['started_at'] ?? null );
+		$at     = is_string( $raw_at ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $raw_at ) ? strtotime( $raw_at . ' UTC' ) : false;
+		if ( ! is_numeric( $row['id'] ?? null ) || (int) $row['id'] < 1 || ! in_array( $row['status'] ?? null, array( 'succeeded', 'failed', 'rejected', 'skipped', 'incomplete' ), true )
+			|| ! is_string( $row['reason'] ?? null ) || false === $at ) {
+			return false;
+		}
+
+		return array(
+			'id'         => (int) $row['id'],
+			'status'     => $row['status'],
+			'reason'     => $row['reason'],
+			'checked_at' => $at,
+		);
 	}
 
 	/** A user-started check always records its row; only background skips are thinned. The mark lasts the request on purpose: one manual refresh can emit more than one check. */

@@ -22,6 +22,18 @@ if ( ! function_exists( __NAMESPACE__ . '\\_x' ) ) {
 	}
 }
 
+function wp_date( string $format, ?int $timestamp = null ): string {
+	return gmdate( $format, $timestamp ?? time() );
+}
+
+function get_option( string $option, mixed $fallback = false ): mixed {
+	return match ( $option ) {
+		'date_format' => 'Y-m-d',
+		'time_format' => 'H:i',
+		default => $fallback,
+	};
+}
+
 function _n( string $single, string $plural, int $number, string $domain = 'default' ): string {
 	unset( $domain );
 

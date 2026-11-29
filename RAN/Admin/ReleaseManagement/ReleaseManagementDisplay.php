@@ -25,6 +25,7 @@ final class ReleaseManagementDisplay {
 	 * @param list<array{name:string,url:string,type:string,view_all?:bool}> $repository_conflict
 	 * @param array{relationship:'newer'|'same'|'older',channel:'stable'|'prerelease',installed_version:string,release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,fallback_message:string,confirmed_installed_version?:string,matching_release?:array{relationship:'same',release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,confirmed_installed_version:string}}|null $switch_confirmation
 	 * @param list<array{version:string,tag:string,prerelease:bool}> $browse_candidates
+	 * @param array{id:int,status:string,reason:string,checked_at:int}|false|null $last_check The stored release check; false when it cannot be read.
 	 */
 	public function render_settings(
 		object $package,
@@ -40,7 +41,8 @@ final class ReleaseManagementDisplay {
 		string $browse_message = '',
 		string $readiness_message = '',
 		string $browse_channel = 'stable',
-		array $browse_candidates = array()
+		array $browse_candidates = array(),
+		array|false|null $last_check = null
 	): void {
 		unset( $eligibility_recheck ); // Retain the public named-parameter contract.
 		if ( ! $this->is_projection( $package ) ) {
@@ -124,7 +126,28 @@ final class ReleaseManagementDisplay {
 			&& ! $repository_blocked;
 		$offered_version       = $status_available && ! $updates_forced_off ? ManagedReleaseBrowserOperations::persisted_offer_version( $status ) : '';
 		$status_notice_visible = $status_available && 'release_asset' === $source && '' !== $failure_code && ! $repository_blocked && ! $this->eligibility_explains_failure( $status );
-		$release_unchecked     = $status_available && 'release_asset' === $source && '' === $failure_code && '' === $status->last_checked_at() && '' === $offered_version && ! $status->update_available() && ! $updates_forced_off;
+		// The row reads the stored check the Check releases notice was derived from, so the two cannot disagree.
+		$check_code   = $status_available && 'release_asset' === $source && is_array( $last_check ) ? ReleaseTrackingOperations::check_code( $last_check, $updates_forced_off || 'disabled' === $status->deployment_policy() ) : '';
+		$check_failed = in_array( $check_code, array( 'refresh_rate_limited', 'refresh_check_failed', 'refresh_rejected' ), true );
+		// A skip found nothing, and its updates-off context may have changed since, so it reads as unchecked.
+		$no_result           = in_array( $check_code, array( '', 'refresh_unchecked', 'refresh_skipped_disabled', 'refresh_skipped_forced_off' ), true );
+		$release_unchecked   = $status_available && 'release_asset' === $source && '' === $failure_code && $no_result && '' === $offered_version && ! $status->update_available() && ! $updates_forced_off;
+		$release_status_text = ! $status_available ? '' : match ( true ) {
+			// A later failed check overrides a cached offer and is never paired with a no-newer sentence.
+			$check_failed => FeedbackFlash::check_result( $check_code )[1] ?? '',
+			! $release_unchecked || 'disabled' === $status->deployment_policy() => $this->release_status_message( $status, $offered_version, $updates_forced_off, in_array( $check_code, array( 'release_update_available', 'refresh_newer_while_off' ), true ) ),
+			false === $last_check => __( 'The last release check could not be read.', 'ran-booster' ),
+			'refresh_unchecked' === $check_code => FeedbackFlash::check_result( $check_code )[1] ?? '',
+			default => __( 'Use Check releases to look for a newer version.', 'ran-booster' ),
+		};
+		// The time belongs to the stored result, so it is shown only beside a sentence that came from it.
+		$checked_on   = is_array( $last_check ) && ! $no_result && ( $check_failed || '' === $failure_code )
+			? (string) wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $last_check['checked_at'] )
+			: '';
+		$checked_html = is_array( $last_check ) && '' !== $checked_on
+			/* translators: %s is the date and time of the last release check. */
+			? ' ' . sprintf( esc_html__( 'Checked %s.', 'ran-booster' ), '<time datetime="' . esc_attr( gmdate( 'Y-m-d\TH:i:s\Z', $last_check['checked_at'] ) ) . '">' . esc_html( $checked_on ) . '</time>' )
+			: '';
 		$gate_notice           = $repository_conflict_code
 			? __( 'Releases require exclusive use of this repository. Stop managing the other packages in Booster before switching; their files can stay installed.', 'ran-booster' )
 			: ( $repository_source_blocked
@@ -212,10 +235,10 @@ final class ReleaseManagementDisplay {
 						<strong><?php esc_html_e( 'Installed identity and Update URI', 'ran-booster' ); ?></strong>
 						<span><?php echo esc_html( ! $status_available ? __( 'Cannot be checked until release status is available.', 'ran-booster' ) : ( $subdirectory_incompatible ? __( 'This package uses a repository subdirectory. Published releases require the repository root.', 'ran-booster' ) : ( $update_uri_ready ? __( 'Package identity and Update URI match the repository.', 'ran-booster' ) : $this->update_uri_readiness_message( $eligibility_code ) ) ) ); ?></span>
 					</li>
-					<li class="ran-booster-readiness-item <?php echo $status_available && 'release_asset' === $source && '' === $status->failure_code() ? ( $release_unchecked ? 'is-neutral' : 'is-ok' ) : ( $status_available && 'branch' === $source && ! $repository_blocked ? 'is-neutral' : 'is-warning' ); ?>">
+					<li class="ran-booster-readiness-item <?php echo $status_available && 'release_asset' === $source && '' === $status->failure_code() ? ( $check_failed ? 'is-warning' : ( $release_unchecked ? 'is-neutral' : 'is-ok' ) ) : ( $status_available && 'branch' === $source && ! $repository_blocked ? 'is-neutral' : 'is-warning' ); ?>">
 						<span class="ran-booster-readiness-icon" aria-hidden="true"></span>
 						<strong><?php esc_html_e( 'Release status', 'ran-booster' ); ?></strong>
-						<span><?php echo esc_html( ! $status_available ? __( 'Cannot be checked until release status is available.', 'ran-booster' ) : ( 'release_asset' === $source ? ( $release_unchecked && 'disabled' !== $status->deployment_policy() ? __( 'Use Check releases to look for a newer version.', 'ran-booster' ) : $this->release_status_message( $status, $offered_version, $updates_forced_off ) ) : __( 'Branch is active for updates.', 'ran-booster' ) . ' ' . ( '' !== $readiness_message ? $readiness_message : __( 'Use Recheck eligibility to check published versions on Stable and Preview.', 'ran-booster' ) ) ) ); ?></span>
+						<span><?php echo esc_html( ! $status_available ? __( 'Cannot be checked until release status is available.', 'ran-booster' ) : ( 'release_asset' === $source ? $release_status_text : __( 'Branch is active for updates.', 'ran-booster' ) . ' ' . ( '' !== $readiness_message ? $readiness_message : __( 'Use Recheck eligibility to check published versions on Stable and Preview.', 'ran-booster' ) ) ) ) . $checked_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- The check time is escaped where it is built. ?></span>
 					</li>
 				</ul>
 				<?php ob_start(); ?>
@@ -605,6 +628,7 @@ final class ReleaseManagementDisplay {
 	 * @param list<array{name:string,url:string,type:string,view_all?:bool}> $repository_conflict
 	 * @param array{relationship:'newer'|'same'|'older',channel:'stable'|'prerelease',installed_version:string,release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,fallback_message:string,confirmed_installed_version?:string,matching_release?:array{relationship:'same',release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,confirmed_installed_version:string}}|null $switch_confirmation
 	 * @param list<array{version:string,tag:string,prerelease:bool}> $browse_candidates
+	 * @param array{id:int,status:string,reason:string,checked_at:int}|false|null $last_check The stored release check; false when it cannot be read.
 	 */
 	public function render_advanced_source_section(
 		string $mode,
@@ -624,7 +648,8 @@ final class ReleaseManagementDisplay {
 		string $browse_message = '',
 		string $readiness_message = '',
 		string $browse_channel = 'stable',
-		array $browse_candidates = array()
+		array $browse_candidates = array(),
+		array|false|null $last_check = null
 	): void {
 		if ( ! in_array( $mode, array( 'create', 'edit' ), true )
 			|| ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
@@ -640,7 +665,7 @@ final class ReleaseManagementDisplay {
 
 		if ( 'release_asset' === $selected_source ) {
 
-			$this->render_settings( $package, $status, $page_url, $selected_channel, $nonce_actions, $eligibility_recheck, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates );
+			$this->render_settings( $package, $status, $page_url, $selected_channel, $nonce_actions, $eligibility_recheck, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check );
 
 		} elseif ( 'branch' === $selected_source && $this->is_projection( $package ) ) {
 			if ( 'release_asset' === $package->source() ) {
@@ -1448,7 +1473,7 @@ final class ReleaseManagementDisplay {
 			: FeedbackFlash::release_checked();
 	}
 
-	private function release_status_message( ReleaseTrackingStatus $status, string $offered_version, bool $updates_forced_off = false ): string {
+	private function release_status_message( ReleaseTrackingStatus $status, string $offered_version, bool $updates_forced_off = false, bool $newer_found = false ): string {
 		$installed = $this->bounded_string( $status->installed_version(), 64 );
 		$latest    = $this->bounded_string( $offered_version, 64 );
 		if ( '' !== $latest ) {
@@ -1464,7 +1489,7 @@ final class ReleaseManagementDisplay {
 			/* translators: %s is the installed version. */
 			$updates_forced_off, 'disabled' === $status->deployment_policy() => __( 'Version %s is installed. Updates are off for this package.', 'ran-booster' ),
 			/* translators: %s is the installed version. */
-			$status->update_available() => __( 'Version %s is installed. WordPress has no current update offer.', 'ran-booster' ),
+			$status->update_available() || $newer_found => __( 'Version %s is installed. WordPress has no current update offer.', 'ran-booster' ),
 			/* translators: %s is the installed version. */
 			default => __( 'Version %s is installed. No newer eligible release was found.', 'ran-booster' ),
 		};

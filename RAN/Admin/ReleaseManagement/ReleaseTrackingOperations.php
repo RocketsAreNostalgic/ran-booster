@@ -7,19 +7,70 @@ namespace RAN\Admin\ReleaseManagement;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingResult;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
+use RAN\Logging\BoosterLogger;
 use RAN\PackageSource;
 
 /** @internal Owns ordinary release status reads and exact typed release mutations. */
 final class ReleaseTrackingOperations {
+	/** Refresh failures that mean a check ran and should have stored its row. */
+	private const CHECKED_CODES = array( 'refresh_newer_while_off', 'refresh_current_while_off', 'refresh_rejected', 'refresh_rate_limited', 'refresh_check_failed' );
+
 	/** @var array<string, ReleaseTrackingStatus|null> */
 	private array $statuses = array();
 
 	/** @var (\Closure(string,string,int,string,string,string,string,?array{identity:string,tag:string,version:string,installed_version?:string,confirmation?:array{artifact_identity:string,artifact_sha256:string,installed_version:string}}):ReleaseTrackingResult)|null */
 	private readonly ?\Closure $confirmed_enable;
 
-	/** @param (callable(string,string,int,string,string,string,string,?array{identity:string,tag:string,version:string,installed_version?:string,confirmation?:array{artifact_identity:string,artifact_sha256:string,installed_version:string}}):ReleaseTrackingResult)|null $confirmed_enable */
-	public function __construct( private readonly ReleaseTrackingFacade $releases, ?callable $confirmed_enable = null ) {
+	/** @var (\Closure(string,string):(array{id:int,status:string,reason:string,checked_at:int}|false|null))|null */
+	private readonly ?\Closure $stored_check;
+
+	/**
+	 * @param (callable(string,string,int,string,string,string,string,?array{identity:string,tag:string,version:string,installed_version?:string,confirmation?:array{artifact_identity:string,artifact_sha256:string,installed_version:string}}):ReleaseTrackingResult)|null $confirmed_enable
+	 * @param (callable(string,string):(array{id:int,status:string,reason:string,checked_at:int}|false|null))|null $last_check The stored release check reader.
+	 */
+	public function __construct( private readonly ReleaseTrackingFacade $releases, ?callable $confirmed_enable = null, ?callable $last_check = null ) {
 		$this->confirmed_enable = null === $confirmed_enable ? null : \Closure::fromCallable( $confirmed_enable );
+		$this->stored_check     = null === $last_check ? null : \Closure::fromCallable( $last_check );
+	}
+
+	/**
+	 * The newest stored release check: the one record both the Check releases notice and the Release status row read.
+	 *
+	 * @return array{id:int,status:string,reason:string,checked_at:int}|false|null False when it cannot be read; null when none is stored.
+	 */
+	public function last_check( string $type, string $identifier ): array|false|null {
+		if ( null === $this->stored_check ) {
+			return false;
+		}
+		try {
+			return ( $this->stored_check )( $type, $identifier );
+		} catch ( \Throwable ) {
+			return false;
+		}
+	}
+
+	/**
+	 * The closed result code a stored check stands for, shared by the notice and the Release status row.
+	 *
+	 * @param array{status:string,reason:string} $check
+	 */
+	public static function check_code( array $check, bool $updates_off = false ): string {
+		return match ( $check['status'] ) {
+			'succeeded' => match ( true ) {
+				'newer_release_observed' === $check['reason'], $updates_off && 'update_available' === $check['reason'] => 'refresh_newer_while_off',
+				'update_available' === $check['reason'] => 'release_update_available',
+				in_array( $check['reason'], array( 'no_newer_candidate', 'no_candidates' ), true ) => $updates_off ? 'refresh_current_while_off' : 'release_current',
+				default => 'refresh_unchecked',
+			},
+			'rejected' => 'refresh_rejected',
+			'failed' => 'rate_limited' === $check['reason'] ? 'refresh_rate_limited' : 'refresh_check_failed',
+			'skipped' => match ( $check['reason'] ) {
+				'policy_disabled' => 'refresh_skipped_disabled',
+				'policy_forced_off' => 'refresh_skipped_forced_off',
+				default => 'refresh_unchecked',
+			},
+			default => 'refresh_unchecked',
+		};
 	}
 
 
@@ -82,6 +133,7 @@ final class ReleaseTrackingOperations {
 	 * @return array{type:string,identifier:string,code:string,successful:bool,reason?:string,check_reason?:string,detail?:string}
 	 */
 	public function execute( string $operation, string $type, string $identifier, int $revision, string $channel, string $nonce, string $confirmed_older_release_identity = '', string $confirmed_older_release_tag = '', ?array $confirmed_release = null ): array {
+		$before = 'refresh' === $operation ? $this->last_check( $type, $identifier ) : false;
 		$result = match ( $operation ) {
 			'enable' => null === $this->confirmed_enable ? ReleaseTrackingResult::failed( 'service_unavailable', '' ) : ( $this->confirmed_enable )( $type, $identifier, $revision, $channel, $nonce, $confirmed_older_release_identity, $confirmed_older_release_tag, $confirmed_release ),
 			'change_channel' => $this->releases->change_channel( $type, $identifier, $revision, $channel, $nonce ),
@@ -91,19 +143,31 @@ final class ReleaseTrackingOperations {
 		};
 		$code       = $result->code();
 		$successful = $result->successful();
-		if ( 'refresh' === $operation && $successful ) {
-			$status = $this->releases->status( $type, $identifier );
-			if ( ! $this->matches_identity( $status, $type, $identifier ) ) {
-				return $this->outcome( $type, $identifier, 'refresh_failed', false );
+		if ( 'refresh' === $operation ) {
+			// Only a check stored by this request vouches for the notice, so it says what the status row will read.
+			$after = $this->last_check( $type, $identifier );
+			// An unreadable earlier read cannot prove the row is new, so it vouches for nothing.
+			$stored = is_array( $after ) && 'incomplete' !== $after['status'] && ( null === $before || ( is_array( $before ) && $after['id'] > $before['id'] ) )
+				? self::check_code( $after, 'refresh_current_while_off' === $code || 'refresh_newer_while_off' === $code )
+				: '';
+			if ( $successful ) {
+				$status = $this->releases->status( $type, $identifier );
+				if ( ! $this->matches_identity( $status, $type, $identifier ) ) {
+					return $this->outcome( $type, $identifier, 'refresh_failed', false );
+				}
+				if ( '' !== $status->failure_code() ) {
+					return $this->outcome( $type, $identifier, $status->failure_code(), false );
+				}
+				// A stored failure wins over the updater's success report.
+				$code       = '' === $stored ? 'refresh_unchecked' : $stored;
+				$successful = in_array( $code, array( 'release_current', 'release_update_available' ), true );
+				if ( ! $successful ) {
+					BoosterLogger::log( 'release check not stored', array( 'event' => 'release_check_unrecorded' ) );
+				}
+			} elseif ( $code !== $stored && in_array( $code, self::CHECKED_CODES, true ) ) {
+				// The check ran but its stored row is missing or says otherwise; the notice keeps the observed result.
+				BoosterLogger::log( 'release check not stored', array( 'event' => 'release_check_unrecorded' ) );
 			}
-			if ( '' !== $status->failure_code() ) {
-				return $this->outcome( $type, $identifier, $status->failure_code(), false );
-			}
-			if ( '' === $status->last_checked_at() ) {
-				// The refresh ran but recorded no check, so claiming completion would contradict the status.
-				return $this->outcome( $type, $identifier, 'refresh_unchecked', false );
-			}
-			$code = $status->update_available() ? 'release_update_available' : 'release_current';
 		}
 
 		$outcome = $this->outcome( $type, $identifier, $code, $successful );

@@ -54,6 +54,11 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		self::assertSame( DeploymentOutcomeMessage::for_code( 'deployed' ), DeploymentOutcomeMessage::for_code( 'deployed', wp_json_encode( $facts ) ) );
 	}
 
+	public function test_a_rate_limited_release_check_reads_as_the_check_releases_notice(): void {
+		self::assertSame( 'The Git provider rate-limited this lookup. Try again later.', DeploymentOutcomeMessage::for_activity( 'failed', 'rate_limited' ) );
+		self::assertSame( 'The available releases could not be retrieved.', DeploymentOutcomeMessage::for_activity( 'failed', 'release_list_failed' ) );
+	}
+
 	public function test_each_unmatched_push_reason_has_its_own_sentence_and_the_shared_note(): void {
 		$note      = ' Repeats within an hour are not listed; turn on debug logging to see them.';
 		$sentences = array();

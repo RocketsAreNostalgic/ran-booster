@@ -1576,8 +1576,8 @@ final readonly class ProviderSettingsPresenter {
 	 */
 	private function credential_form( array $provider, array $rows, array $request, bool $file_mods_disabled = false ): array {
 		$form = array(
-			'open'          => ! $file_mods_disabled && ! empty( $request['open'] ),
-			'draft'         => ! $file_mods_disabled && ! empty( $request['draft'] ),
+			'open'          => false,
+			'draft'         => false,
 			'id'            => '',
 			'label'         => '',
 			'kind'          => $provider['credential_kinds'][0]['code'] ?? '',
@@ -1589,7 +1589,9 @@ final readonly class ProviderSettingsPresenter {
 		if ( $file_mods_disabled ) {
 			return $form;
 		}
-		$id = $request['id'] ?? '';
+		$form['open']  = ! empty( $request['open'] );
+		$form['draft'] = ! empty( $request['draft'] );
+		$id            = $request['id'] ?? '';
 		if ( '' !== $id ) {
 			$matches = array_values( array_filter( $rows, static fn ( array $row ): bool => $row['id'] === $id && ! empty( $row['editable'] ) ) );
 			if ( empty( $matches ) ) {

@@ -114,6 +114,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$empty_xpath = $this->xpath( $empty_html );
 
 		self::assertSame( 1, substr_count( $empty_html, self::PROVIDER_REASON ) );
+		self::assertSame( 1.0, $empty_xpath->evaluate( 'count(//*[@id="ran-booster-provider-file-mods-notice"])' ) );
 		self::assertSame( 1.0, $empty_xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-provider-file-mods-notice" and normalize-space(.)="Add credential"])' ) );
 		self::assertSame( 1.0, $empty_xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-provider-file-mods-notice" and normalize-space(.)="Add webhook secret"])' ) );
 		self::assertStringNotContainsString( 'ran-booster-open-credential-modal', $empty_html );
@@ -147,6 +148,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$xpath = $this->xpath( $html );
 
 		self::assertSame( 1, substr_count( $html, self::PROVIDER_REASON ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-provider-file-mods-notice"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-provider-file-mods-notice" and normalize-space(.)="Add credential"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-provider-file-mods-notice" and normalize-space(.)="Edit"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-provider-file-mods-notice" and normalize-space(.)="Delete"])' ) );
@@ -167,6 +169,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$xpath = $this->xpath( $html );
 
 		self::assertSame( 1, substr_count( $html, self::PROVIDER_REASON ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-provider-file-mods-notice"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-provider-file-mods-notice" and normalize-space(.)="Add webhook secret"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-provider-file-mods-notice" and normalize-space(.)="Edit"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-provider-file-mods-notice" and normalize-space(.)="Delete"])' ) );
@@ -197,6 +200,119 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertNotNull( $allowed );
 		self::assertTrue( $allowed['can_provision'] );
 		self::assertFalse( $allowed['file_mods_disabled'] );
+	}
+
+	public function test_repository_status_links_omit_add_secret_when_file_mods_are_disabled(): void {
+		$normalizer   = new ProviderRepositoryRowsNormalizer();
+		$provider_url = static fn ( array $args = array() ): string => 'https://example.test/wp-admin/admin.php?' . http_build_query(
+			array(
+				'page' => 'ran-booster',
+				'tab'  => 'fixture',
+			) + $args
+		);
+		$repositories = array(
+			array(
+				'repository_id'       => '101',
+				'target'              => 'acme/uncovered',
+				'repository_url'      => 'https://fixtures.example.test/acme/uncovered',
+				'source'              => 'branch',
+				'package_references'  => array( 'uncovered/uncovered.php' ),
+				'deployment_policies' => array(
+					'automatic' => 0,
+					'manual'    => 1,
+					'disabled'  => 0,
+				),
+			),
+			array(
+				'repository_id'       => '102',
+				'target'              => 'acme/covered',
+				'repository_url'      => 'https://fixtures.example.test/acme/covered',
+				'source'              => 'branch',
+				'package_references'  => array( 'covered/covered.php' ),
+				'deployment_policies' => array(
+					'automatic' => 0,
+					'manual'    => 1,
+					'disabled'  => 0,
+				),
+			),
+		);
+		$readiness    = array(
+			'by_id'         => array(
+				'101' => array(
+					'repository_id'         => '101',
+					'local_secret_coverage' => 'none',
+					'reason_codes'          => array(),
+				),
+				'102' => array(
+					'repository_id'         => '102',
+					'local_secret_coverage' => 'repository',
+					'reason_codes'          => array(),
+				),
+			),
+			'by_repository' => array(),
+		);
+		$view_urls    = array(
+			'status'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101&repository_view=status',
+			'branch'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101&repository_view=branch',
+			'releases' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101&repository_view=releases',
+		);
+
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+		$blocked_model = $normalizer->project(
+			$repositories,
+			'fixture',
+			'Fixture',
+			'Fixture webhooks',
+			'Owner secret',
+			'https://example.test/wp-json/ran-booster/v1/webhooks/fixture',
+			true,
+			$readiness,
+			null,
+			'101',
+			$provider_url,
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories'
+		);
+		$blocked_rows  = array_values( $blocked_model['rows'] );
+		self::assertSame( array(), $blocked_rows[0]['status_links'] );
+		self::assertCount( 1, $blocked_rows[1]['status_links'] );
+		self::assertSame( 'Review repository secret', $blocked_rows[1]['status_links'][0]['label'] );
+
+		ob_start();
+		( new RepositoryDetailRenderer() )->render(
+			$blocked_rows[0],
+			'Fixture',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=activity',
+			true,
+			'',
+			'status',
+			$view_urls,
+			$view_urls,
+			null,
+			null
+		);
+		$blocked_detail = (string) ob_get_clean();
+		self::assertStringNotContainsString( 'Add repository secret', $blocked_detail );
+		self::assertStringNotContainsString( 'add_webhook_secret=1', $blocked_detail );
+
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+		$allowed_model = $normalizer->project(
+			$repositories,
+			'fixture',
+			'Fixture',
+			'Fixture webhooks',
+			'Owner secret',
+			'https://example.test/wp-json/ran-booster/v1/webhooks/fixture',
+			true,
+			$readiness,
+			null,
+			'101',
+			$provider_url,
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories'
+		);
+		$allowed_rows  = array_values( $allowed_model['rows'] );
+		self::assertCount( 1, $allowed_rows[0]['status_links'] );
+		self::assertSame( 'Add repository secret', $allowed_rows[0]['status_links'][0]['label'] );
 	}
 
 	/**

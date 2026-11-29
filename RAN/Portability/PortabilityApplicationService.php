@@ -459,6 +459,7 @@ final readonly class PortabilityApplicationService {
 				'package_already_exists' => __( 'The target package appeared during installation, so Booster refused to manage it. Review the Blueprint before making another change.', 'ran-booster' ),
 				'release_repository_conflict' => __( 'The target has a conflicting managed package source, so Booster refused installation. Review the Blueprint before making another change.', 'ran-booster' ),
 				'operation_in_progress' => __( 'Another deployment is still running or needs attention. No package was installed. Apply the Blueprint again when it has finished.', 'ran-booster' ),
+				'source_paused' => __( 'Updates are paused by a site setting.', 'ran-booster' ),
 				'release_invalid', 'release_changed', 'package_identity_mismatch' => __( 'The reviewed release candidate is no longer valid. Review the Blueprint before making another change.', 'ran-booster' ),
 				default => __( 'Booster could not confirm installation of the reviewed release. Review the Blueprint again before making another change.', 'ran-booster' ),
 			};

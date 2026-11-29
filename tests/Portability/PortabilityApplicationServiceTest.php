@@ -982,6 +982,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		yield 'management state uncertain' => array( 'management_state_uncertain', 'management state' );
 		yield 'cleanup uncertain' => array( 'installation_cleanup_failed', 'cleanup' );
 		yield 'other deployment work unresolved' => array( 'operation_in_progress', 'Another deployment is still running or needs attention. No package was installed.' );
+		yield 'release source paused' => array( 'source_paused', 'Updates are paused by a site setting.' );
 	}
 
 	#[DataProvider( 'release_apply_modes' )]

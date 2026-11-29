@@ -116,7 +116,8 @@ final class RepositoryWebhookManagementControls {
 			$context['operation'],
 			$context['state'],
 			$context['ping_state'],
-			$context['since']
+			$context['since'],
+			$context['ping_remediation']
 		);
 	}
 

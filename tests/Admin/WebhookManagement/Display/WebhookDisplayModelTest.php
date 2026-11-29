@@ -78,6 +78,83 @@ final class WebhookDisplayModelTest extends TestCase {
 		self::assertNull( WebhookDisplayModel::site_reason_message( 'unknown_code', true ) );
 	}
 
+	public function test_link_sentence_marks_off_site_links_with_external_link_marker_and_leaves_wp_admin_links_unmarked(): void {
+		$GLOBALS['ran_booster_webhook_display_test_multisite'] = false;
+
+		$off_site = WebhookDisplayModel::link_sentence(
+			'See %1$sthe delivery on GitHub%2$s.',
+			'https://github.com/owner/repo/settings/hooks',
+			true
+		);
+		self::assertSame(
+			'See <a href="https://github.com/owner/repo/settings/hooks" target="_blank" rel="noopener noreferrer">the delivery on GitHub <span aria-hidden="true">↗</span><span class="screen-reader-text"> (opens in a new tab)</span></a>.',
+			$off_site
+		);
+
+		$internal = WebhookDisplayModel::link_sentence(
+			'Open %1$sSigning secrets%2$s.',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=signing-secrets',
+			true
+		);
+		self::assertSame(
+			'Open <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=signing-secrets">Signing secrets</a>.',
+			$internal
+		);
+		self::assertStringNotContainsString( 'target="_blank"', $internal );
+		self::assertStringNotContainsString( '↗', $internal );
+
+		$plain = WebhookDisplayModel::link_sentence(
+			'See %1$sthe delivery on GitHub%2$s.',
+			'https://github.com/owner/repo/settings/hooks',
+			false
+		);
+		self::assertSame( 'See the delivery on GitHub.', $plain );
+	}
+
+	public function test_validation_notice_formats_settings_and_ping_as_two_labelled_lines_for_pass_and_fail(): void {
+		$model = $this->display_model();
+
+		self::assertSame(
+			"Settings: Match\nPing: Ping sent. Reload to check that it arrived.",
+			$model->validation_notice( 'configuration_confirmed', 'ping_requested', 'GitHub', null, 'succeeded', 'succeeded' )
+		);
+		self::assertSame(
+			"Settings: The selected credential cannot manage webhooks on this repository. Nothing was changed.\nPing: Skipped because the settings were not confirmed.",
+			$model->validation_notice( 'permission_denied', 'skipped', 'GitHub', null, 'failed' )
+		);
+	}
+
+	public function test_panel_result_exposes_stable_key_operation_and_concise_summary_for_validate_outcomes(): void {
+		$model = $this->display_model(
+			array(),
+			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_1' ) ),
+			array(
+				'cred_1' => array(
+					'id'        => 'cred_1',
+					'label'     => 'Repo token',
+					'kind'      => 'fine_grained',
+					'source'    => 'file',
+					'immutable' => false,
+				),
+			)
+		);
+
+		$drift = $model->panel( 'gh', 'GitHub', '101', 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories', 'configuration_drift', true, null, null, 'skipped', 'validate', 'succeeded' );
+		self::assertIsArray( $drift );
+		self::assertIsArray( $drift['result'] );
+		self::assertSame( 'webhook_management_configuration_drift', $drift['result']['key'] ?? null );
+		self::assertSame( 'validate', $drift['result']['operation'] ?? null );
+		self::assertSame( 'The webhook settings on GitHub do not match this site. Repair it to update them.', $drift['result']['summary'] ?? null );
+		self::assertCount( 2, $drift['result']['lines'] ?? array() );
+
+		$ping_failed = $model->panel( 'gh', 'GitHub', '101', 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories', 'configuration_confirmed', true, null, null, 'operation_failed', 'validate', 'succeeded', 'failed', null, 'Retry ping from provider.' );
+		self::assertIsArray( $ping_failed );
+		self::assertIsArray( $ping_failed['result'] );
+		self::assertSame( 'notice-error', $ping_failed['result']['class'] );
+		self::assertSame( 'Match', $ping_failed['result']['lines'][0]['text'] ?? null );
+		self::assertSame( 'Webhook management could not confirm the operation outcome. Inspect the Git provider before retrying.', $ping_failed['result']['summary'] ?? null );
+	}
+
 	#[DataProvider( 'option_a_notice_cases' )]
 	public function test_option_a_failure_and_outcome_sentences_match_approved_copy(
 		string $code,

@@ -1829,3 +1829,57 @@ test('a linked action is focused and never followed automatically', () => {
 	assert.equal(env.document.activeElement, link);
 	assert.equal(clicks, 0);
 });
+
+test('a coded notice with data-feedback-summary uses the concise summary and offers Show details when extra paragraphs exist', () => {
+	const env = build();
+	const replaced = [];
+	env.window.history = {
+		state: { htmx: true },
+		replaceState: (state, title, url) =>
+			replaced.push([state, String(url)]),
+	};
+	env.window.location.href =
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101&webhook_management_result=configuration_drift&webhook_management_operation=validate&webhook_management_state=succeeded&webhook_management_ping=skipped&webhook_management_provider=gh&webhook_management_repository=101&webhook_management_marker=0123456789abcdef0123456789abcdef&_ran_booster_webhook_result_nonce=n';
+	const p1 = element({
+		textContent:
+			'Settings: The webhook settings on GitHub do not match this site. Repair it to update them.',
+		ownerDocument: env.document,
+	});
+	const p2 = element({
+		textContent: 'Ping: Skipped because the settings did not match.',
+		ownerDocument: env.document,
+	});
+	const notice = env.notice({
+		key: 'webhook_management_configuration_drift',
+		intent: 'error',
+		text: p1.textContent,
+	});
+	const baseGetAttribute = notice.getAttribute;
+	notice.getAttribute = (name) =>
+		name === 'data-feedback-summary'
+			? 'The webhook settings on GitHub do not match this site. Repair it to update them.'
+			: baseGetAttribute(name);
+	notice.querySelectorAll = (selector) => (selector === 'p' ? [p1, p2] : []);
+	const baseQuerySelector = notice.querySelector;
+	notice.querySelector = (selector) =>
+		selector === '[data-ran-booster-ui-notice-content]'
+			? {
+					querySelectorAll: (child) =>
+						child === 'p' ? [p1, p2] : [],
+				}
+			: baseQuerySelector(selector);
+	env.run();
+
+	assert.equal(env.notices.length, 1);
+	assert.equal(
+		env.notices[0].content,
+		'The webhook settings on GitHub do not match this site. Repair it to update them.'
+	);
+	assert.equal(env.notices[0].actions[0].label, 'Show details');
+	assert.deepEqual(replaced, [
+		[
+			{ htmx: true },
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101',
+		],
+	]);
+});

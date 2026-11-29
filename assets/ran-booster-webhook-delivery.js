@@ -24,15 +24,70 @@
 		'.ran-booster-repository-detail__history',
 	];
 	const LISTEN = 'data-ran-booster-webhook-listen';
+	const SETTLED = 'data-ran-booster-webhook-result';
+	const TAKEN = 'data-ran-booster-feedback-taken';
+	const SPOKEN = 'data-ran-booster-feedback-spoken';
 	let active = null;
 
-	function text(node) {
-		return (
-			node
-				?.querySelector('[data-ran-booster-ui-notice-content]')
-				?.textContent.replace(/\s+/g, ' ')
-				.trim() || ''
+	function normalize(value) {
+		return typeof value === 'string'
+			? value.replace(/\s+/g, ' ').trim()
+			: '';
+	}
+
+	function summary(node) {
+		const explicit = normalize(
+			node?.getAttribute?.('data-feedback-summary')
 		);
+		if (explicit) {
+			return explicit;
+		}
+		const content = node?.querySelector?.(
+			'[data-ran-booster-ui-notice-content]'
+		);
+		const first = normalize(content?.querySelector?.('p')?.textContent);
+		return first || normalize(content?.textContent);
+	}
+
+	function announcement(node) {
+		const content = node?.querySelector?.(
+			'[data-ran-booster-ui-notice-content]'
+		);
+		const paragraphs = Array.from(content?.querySelectorAll?.('p') || [])
+			.map((paragraph) => normalize(paragraph.textContent))
+			.filter(Boolean);
+		if (paragraphs.length) {
+			return paragraphs.join(' ');
+		}
+		return summary(node);
+	}
+
+	function clearBusyStatus(node) {
+		const status = (node?.closest?.(SECTION) || document).querySelector?.(
+			'[data-ran-booster-submit-busy-status]'
+		);
+		if (status) {
+			status.textContent = '';
+		}
+	}
+
+	function focusNotice(notice) {
+		if (!notice) {
+			return;
+		}
+		notice.setAttribute?.('tabindex', '-1');
+		notice.focus?.({ preventScroll: true });
+	}
+
+	function politenessFor(notice, intent) {
+		const operation =
+			notice?.getAttribute?.('data-ran-booster-webhook-result') ||
+			notice?.getAttribute?.('data-ran-booster-webhook-operation') ||
+			'';
+		if (operation === 'validate' || intent !== 'error') {
+			return 'polite';
+		}
+		return 'assertive';
 	}
 
 	// Ends listening and puts the pending sentence back. A settled warning
@@ -47,21 +102,43 @@
 		if (active === state) {
 			active = null;
 		}
+		const doc = state.waiting.ownerDocument || document;
+		const shouldFocus =
+			settled &&
+			(state.waiting.contains?.(doc.activeElement) ||
+				doc.activeElement === state.waiting ||
+				(doc.body && doc.activeElement === doc.body));
 		if (state.waiting.isConnected) {
 			state.waiting.replaceWith(state.notice);
 		}
 		if (!settled || !state.notice.isConnected) {
 			return;
 		}
-		const message = text(state.notice);
-		window.ranBoosterFeedback?.show(message, {
-			intent: state.notice.getAttribute(
-				'data-ran-booster-ui-notice-intent'
-			),
-			id: 'repository-webhook-management:delivery',
-			target: state.notice,
-		});
-		window.ranBoosterAnnounce?.(message);
+		clearBusyStatus(state.notice);
+		const message = summary(state.notice);
+		const intent = state.notice.getAttribute(
+			'data-ran-booster-ui-notice-intent'
+		);
+		const id =
+			state.notice.getAttribute('data-feedback-key') ||
+			'repository-webhook-management:delivery';
+		const shown =
+			window.ranBoosterFeedback?.show(message, {
+				intent,
+				id,
+				target: state.notice,
+			}) === true;
+		if (shown) {
+			state.notice.setAttribute?.(TAKEN, '');
+			window.ranBoosterFeedback?.cleanResultUrl?.();
+		}
+		if (shouldFocus) {
+			focusNotice(state.notice);
+		}
+		window.ranBoosterAnnounce?.(
+			announcement(state.notice),
+			politenessFor(state.notice, intent)
+		);
 	}
 
 	async function confirm(state) {
@@ -114,13 +191,50 @@
 		const result = doc.querySelector(
 			RESULT + ' [data-ran-booster-ui-notice]'
 		);
-		// Focus inside a replaced part would fall to the page, so it moves to
-		// the result, which is then read on focus rather than announced.
-		if (focused && result) {
-			result.setAttribute('tabindex', '-1');
-			result.focus();
-		} else {
-			window.ranBoosterAnnounce?.(text(result));
+		if (result) {
+			result.removeAttribute?.(SETTLED);
+		}
+		clearBusyStatus(result);
+		const message = summary(result);
+		const intent =
+			result?.getAttribute?.('data-ran-booster-ui-notice-intent') ||
+			'success';
+		const id =
+			result?.getAttribute?.('data-feedback-key') ||
+			'repository-webhook-management:delivery';
+		let shown = result?.hasAttribute?.(TAKEN) === true;
+		if (!shown && message) {
+			shown =
+				window.ranBoosterFeedback?.show(message, {
+					intent,
+					id,
+				}) === true;
+			if (shown) {
+				result?.setAttribute?.(TAKEN, '');
+			}
+		}
+		if (shown) {
+			window.ranBoosterFeedback?.cleanResultUrl?.();
+		}
+		// Focus inside a replaced part moves to the result without scrolling.
+		// A shown success toast announces politely through SnackbarList, so
+		// fall back to ranBoosterAnnounce only when no toast was shown.
+		if (
+			result &&
+			(focused || (doc.body && doc.activeElement === doc.body))
+		) {
+			focusNotice(result);
+		}
+		if (
+			result &&
+			!shown &&
+			!focused &&
+			result.hasAttribute?.(SPOKEN) !== true
+		) {
+			window.ranBoosterAnnounce?.(
+				announcement(result),
+				politenessFor(result, intent)
+			);
 		}
 	}
 
@@ -178,7 +292,7 @@
 		);
 	}
 
-	function listen(notice) {
+	function listen(notice, fromSwap) {
 		const statusUrl = notice.getAttribute(LISTEN);
 		const settleUrl = notice.getAttribute(
 			'data-ran-booster-webhook-settle'
@@ -201,6 +315,13 @@
 		target.textContent = label;
 		window.ranBoosterNotice?.setIntent(waiting, WAITING_INTENT);
 		notice.replaceWith(waiting);
+		const doc = waiting.ownerDocument || document;
+		if (
+			fromSwap &&
+			(!doc.activeElement || doc.activeElement === doc.body)
+		) {
+			focusNotice(waiting);
+		}
 		active = {
 			notice,
 			waiting,
@@ -214,13 +335,68 @@
 		schedule(active);
 	}
 
-	function scan(root) {
+	function settle(notice, fromSwap) {
+		if (!notice || !notice.hasAttribute?.(SETTLED)) {
+			return;
+		}
+		const operation = notice.getAttribute(SETTLED) || 'upsert';
+		notice.removeAttribute(SETTLED);
+		clearBusyStatus(notice);
+		const doc = notice.ownerDocument || document;
+		const intent =
+			notice.getAttribute('data-ran-booster-ui-notice-intent') || 'error';
+		const message = summary(notice);
+		const id =
+			notice.getAttribute('data-feedback-key') ||
+			'repository-webhook-management:' + operation;
+		const timed = intent === 'success' || intent === 'info';
+		let shown = notice.hasAttribute?.(TAKEN) === true;
+		if (!shown && message) {
+			shown =
+				window.ranBoosterFeedback?.show(message, {
+					intent,
+					id,
+					...(timed ? {} : { target: notice }),
+				}) === true;
+			if (shown) {
+				notice.setAttribute?.(TAKEN, '');
+			}
+		}
+		if (
+			fromSwap ||
+			!doc.activeElement ||
+			(doc.body && doc.activeElement === doc.body)
+		) {
+			focusNotice(notice);
+		}
+		const spokenText = announcement(notice);
+		if (
+			spokenText &&
+			(!timed || (!shown && notice.hasAttribute?.(SPOKEN) !== true))
+		) {
+			window.ranBoosterAnnounce?.(
+				spokenText,
+				operation === 'validate' || intent !== 'error'
+					? 'polite'
+					: 'assertive'
+			);
+		}
+	}
+
+	function scan(root, fromSwap = false) {
 		const found = root?.matches?.('[' + LISTEN + ']')
 			? [root]
 			: Array.from(root?.querySelectorAll?.('[' + LISTEN + ']') || []);
 		// Only the newest result listens.
 		if (found.length) {
-			listen(found[found.length - 1]);
+			listen(found[found.length - 1], fromSwap);
+			return;
+		}
+		const settled = root?.matches?.('[' + SETTLED + ']')
+			? [root]
+			: Array.from(root?.querySelectorAll?.('[' + SETTLED + ']') || []);
+		if (settled.length) {
+			settle(settled[settled.length - 1], fromSwap);
 		}
 	}
 
@@ -233,8 +409,10 @@
 	// htmx paints a swap before it settles and fires htmx:load, so a result
 	// is claimed as soon as it is swapped in, before the server's warning
 	// style can be painted.
-	document.addEventListener('htmx:afterSwap', () => scan(document));
-	document.addEventListener('htmx:load', (event) => scan(event.detail?.elt));
+	document.addEventListener('htmx:afterSwap', () => scan(document, true));
+	document.addEventListener('htmx:load', (event) =>
+		scan(event.detail?.elt, true)
+	);
 	document.addEventListener('htmx:beforeCleanupElement', (event) => {
 		if (active && event.detail?.elt?.contains?.(active.waiting)) {
 			stop(active, false);

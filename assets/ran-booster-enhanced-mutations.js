@@ -507,6 +507,33 @@
 			}
 		}
 
+		function releaseOverflowAnchor(state) {
+			if (!state?.overflowAnchorHeld) {
+				return;
+			}
+			state.overflowAnchorHeld = false;
+			if (document.documentElement?.style) {
+				document.documentElement.style.overflowAnchor =
+					state.previousOverflowAnchor;
+			}
+		}
+
+		function holdOverflowAnchor(xhr) {
+			const state = pendingInteractionState;
+			if (
+				!state ||
+				state.overflowAnchorHeld ||
+				(state.xhr && xhr && state.xhr !== xhr) ||
+				!document.documentElement?.style
+			) {
+				return;
+			}
+			state.previousOverflowAnchor =
+				document.documentElement.style.overflowAnchor || '';
+			state.overflowAnchorHeld = true;
+			document.documentElement.style.overflowAnchor = 'none';
+		}
+
 		function restoreInteractionState(complete = false) {
 			const state = pendingInteractionState;
 			if (!state) {
@@ -524,6 +551,12 @@
 				}
 			});
 			if (!complete) {
+				if (
+					typeof state.scrollY === 'number' &&
+					window.scrollY !== state.scrollY
+				) {
+					window.scrollTo(0, state.scrollY);
+				}
 				return;
 			}
 
@@ -541,9 +574,17 @@
 				window.ranBoosterUI.rememberedDisclosureStates = undefined;
 			}
 			if (typeof state.scrollY === 'number') {
-				window.requestAnimationFrame(function () {
+				if (window.scrollY !== state.scrollY) {
 					window.scrollTo(0, state.scrollY);
+				}
+				window.requestAnimationFrame(function () {
+					if (window.scrollY !== state.scrollY) {
+						window.scrollTo(0, state.scrollY);
+					}
+					releaseOverflowAnchor(state);
 				});
+			} else {
+				releaseOverflowAnchor(state);
 			}
 		}
 
@@ -862,6 +903,9 @@
 				}
 				syncCredentialResultRow(region);
 				region.removeAttribute?.('role');
+				if (pendingInteractionState) {
+					pendingInteractionState.scrollY = null;
+				}
 				region.focus?.({ preventScroll: true });
 				// Scroll-margin keeps the failure clear of the sticky Admin Shell.
 				region.scrollIntoView?.({ block: 'nearest' });
@@ -877,6 +921,9 @@
 					region.isConnected !== false &&
 					renderedFailureMessage(region) === message
 				) {
+					if (pendingInteractionState) {
+						pendingInteractionState.scrollY = null;
+					}
 					region.focus?.({ preventScroll: true });
 					region.scrollIntoView?.({ block: 'nearest' });
 				}
@@ -1182,6 +1229,7 @@
 				) {
 					// The conflict form carries the refreshed expected values for a retry.
 					event.detail.shouldSwap = true;
+					holdOverflowAnchor(event.detail.xhr);
 					return;
 				}
 				if (failed || !samePackage || attempted) {
@@ -1212,7 +1260,9 @@
 					if (owner) {
 						errorRegion(save.form)?.after(owner);
 					}
+					return;
 				}
+				holdOverflowAnchor(event.detail.xhr);
 				return;
 			}
 			const form = requestForm(event);
@@ -1220,6 +1270,9 @@
 				event.detail.shouldSwap = !form.hasAttribute?.(
 					'data-ran-booster-source-choice'
 				);
+			}
+			if (event.detail?.shouldSwap !== false) {
+				holdOverflowAnchor(event.detail?.xhr);
 			}
 		});
 
@@ -1573,6 +1626,7 @@
 					) {
 						return;
 					}
+					releaseOverflowAnchor(pendingInteractionState);
 					pendingInteractionState = null;
 					if (
 						isPackageMutation(form) ||

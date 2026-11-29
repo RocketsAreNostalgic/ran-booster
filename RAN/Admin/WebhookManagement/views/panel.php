@@ -20,10 +20,14 @@ $render_result_notices = static function () use ( $result_notices, $webhooks_url
 			<div class="ran-booster-repository-webhook-management__result">
 			<?php foreach ( $result_notices as $notice ) : ?>
 				<?php
-				$intent = substr( (string) $notice['class'], 7 );
-				$listen = is_array( $notice['listen'] ?? null ) ? $notice['listen'] : null;
+				$intent       = substr( (string) $notice['class'], 7 );
+				$listen       = is_array( $notice['listen'] ?? null ) ? $notice['listen'] : null;
+				$role         = 'error' === $intent ? 'alert' : 'status';
+				$feedback_key = null === $listen && is_string( $notice['key'] ?? null ) && '' !== $notice['key'] ? $notice['key'] : null;
+				$summary      = is_string( $notice['summary'] ?? null ) && '' !== $notice['summary'] ? $notice['summary'] : null;
+				$operation    = is_string( $notice['operation'] ?? null ) && '' !== $notice['operation'] ? $notice['operation'] : 'upsert';
 				?>
-				<div class="notice <?php echo esc_attr( $notice['class'] ); ?> inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $intent ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $intent ); ?>"<?php echo null === $listen ? '' : ' data-ran-booster-webhook-listen="' . esc_url( $listen['status'] ) . '" data-ran-booster-webhook-settle="' . esc_url( $listen['settle'] ) . '" data-ran-booster-webhook-listen-label="' . esc_attr( $listen['label'] ) . '"'; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+				<div class="notice <?php echo esc_attr( $notice['class'] ); ?> inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $intent ); ?>" role="<?php echo esc_attr( $role ); ?>" tabindex="-1" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $intent ); ?>"<?php echo null === $feedback_key ? '' : ' data-feedback-key="' . esc_attr( $feedback_key ) . '"'; ?><?php echo null === $summary ? '' : ' data-feedback-summary="' . esc_attr( $summary ) . '"'; ?><?php echo null === $listen ? ' data-ran-booster-webhook-result="' . esc_attr( $operation ) . '"' : ' data-ran-booster-webhook-listen="' . esc_url( $listen['status'] ) . '" data-ran-booster-webhook-settle="' . esc_url( $listen['settle'] ) . '" data-ran-booster-webhook-listen-label="' . esc_attr( $listen['label'] ) . '" data-ran-booster-webhook-operation="' . esc_attr( $operation ) . '"'; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
 					<?php if ( isset( $notice['heading'] ) ) : ?>
 						<p><strong><?php echo esc_html( $notice['heading'] ); ?></strong></p>
 					<?php endif; ?>

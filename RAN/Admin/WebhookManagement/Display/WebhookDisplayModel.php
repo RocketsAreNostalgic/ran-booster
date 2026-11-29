@@ -4,6 +4,7 @@ declare( strict_types = 1 );
 
 namespace RAN\Admin\WebhookManagement\Display;
 
+use RAN\Admin\Component\ExternalLinkMarker;
 use RAN\Admin\Interaction\AdminInteractionRequest;
 use RAN\Admin\WebhookManagement\WebhookManagementAdminUrl;
 use RAN\Admin\WebhookManagement\WebhookManagementController;
@@ -32,7 +33,7 @@ use RAN\Deployment\PackageMutationGuard;
  *   webhooks_url:?string,
  *   return_url:string,
  *   interaction_request:AdminInteractionRequest|null,
- *   result:array{class:string,message:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string}>,link_sentence?:string,listen?:array{status:string,settle:string,label:string}}|null,
+ *   result:array{class:string,message:string,key?:string,operation?:string,summary?:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string}>,link_sentence?:string,listen?:array{status:string,settle:string,label:string}}|null,
  *   management_credential_id:?string,
  *   credential_choices:list<array{id:string,label:string}>,
  *   webhook_profile_choices:list<array{id:string,label:string,scope:string}>,
@@ -104,15 +105,60 @@ final class WebhookDisplayModel {
 		};
 	}
 
-	/** Fill a sentence's %1$s and %2$s link slots: plain text, or escaped HTML with one link when $linked and a URL is known. */
-	public static function link_sentence( string $sentence, ?string $url, bool $linked ): string {
+	/**
+	 * Fill a sentence's %1$s and %2$s link slots: plain text, or escaped HTML with one link when $linked and a URL is known.
+	 * Off-site URLs open in a new tab with ExternalLinkMarker; internal wp-admin links stay in the same tab without one.
+	 */
+	public static function link_sentence( string $sentence, ?string $url, bool $linked, ?bool $external = null ): string {
 		if ( ! $linked ) {
 			return sprintf( $sentence, '', '' );
 		}
 
-		return null === $url
-			? sprintf( esc_html( $sentence ), '', '' )
-			: sprintf( esc_html( $sentence ), '<a href="' . esc_url( $url ) . '">', '</a>' );
+		if ( null === $url ) {
+			return sprintf( esc_html( $sentence ), '', '' );
+		}
+
+		if ( $external ?? self::is_off_site_url( $url ) ) {
+			return sprintf(
+				esc_html( $sentence ),
+				'<a href="' . esc_url( $url ) . '" target="_blank" rel="noopener noreferrer">',
+				' ' . ExternalLinkMarker::markup() . '</a>'
+			);
+		}
+
+		return sprintf( esc_html( $sentence ), '<a href="' . esc_url( $url ) . '">', '</a>' );
+	}
+
+	private static function is_off_site_url( string $url ): bool {
+		$parts = wp_parse_url( $url );
+		if ( ! is_array( $parts ) ) {
+			return false;
+		}
+		$host = strtolower( (string) ( $parts['host'] ?? '' ) );
+		if ( '' === $host ) {
+			return false;
+		}
+		$scheme = strtolower( (string) ( $parts['scheme'] ?? '' ) );
+		$port   = (int) ( $parts['port'] ?? ( 'https' === $scheme ? 443 : ( 'http' === $scheme ? 80 : 0 ) ) );
+
+		$site_urls = array( admin_url() );
+		if ( is_multisite() ) {
+			$site_urls[] = network_admin_url();
+		}
+		foreach ( $site_urls as $site_url ) {
+			$site_parts = wp_parse_url( $site_url );
+			if ( ! is_array( $site_parts ) ) {
+				continue;
+			}
+			$site_scheme = strtolower( (string) ( $site_parts['scheme'] ?? '' ) );
+			$site_host   = strtolower( (string) ( $site_parts['host'] ?? '' ) );
+			$site_port   = (int) ( $site_parts['port'] ?? ( 'https' === $site_scheme ? 443 : ( 'http' === $site_scheme ? 80 : 0 ) ) );
+			if ( '' !== $site_host && $scheme === $site_scheme && $host === $site_host && $port === $site_port ) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	/** Shared wording for the verified signed-delivery state. */
@@ -200,7 +246,8 @@ final class WebhookDisplayModel {
 		?string $operation = null,
 		string $state = 'failed',
 		?string $ping_state = null,
-		?string $since = null
+		?string $since = null,
+		?string $ping_remediation = null
 	): ?array {
 		if ( ! $can_manage || '' === trim( $repository_id ) ) {
 			return null;
@@ -255,8 +302,13 @@ final class WebhookDisplayModel {
 		$result    = null === $result_code
 			? null
 			: ( 'validate' === $operation && null !== $ping_code
-				? $this->validation_presentation( $result_code, $ping_code, $provider_label, $remediation, $state, $ping_state, $delivered )
-				: $this->settled_result( $result_code, $provider_label, $remediation, $operation, $state, $delivered, $ping_code, $ping_state ) );
+				? $this->validation_presentation( $result_code, $ping_code, $provider_label, $remediation, $state, $ping_state, $delivered, $ping_remediation )
+				: $this->settled_result( $result_code, $provider_label, $remediation, $operation, $state, $delivered, $ping_code, $ping_state, $ping_remediation ) );
+
+		if ( null !== $result && null !== $result_code ) {
+			$result['key']       = $this->feedback_key( $result_code );
+			$result['operation'] = $operation ?? 'upsert';
+		}
 
 		if ( null !== $result && null !== $result_code && null !== $since && $this->listens( $result_code, $ping_code, $delivered ) ) {
 			$result['listen'] = array(
@@ -510,7 +562,7 @@ final class WebhookDisplayModel {
 			&& WebhookStateStore::compare_timestamps( $record['last_verified_at'], $since ) >= 0;
 	}
 
-	/** Inline (enhanced) text for a Validate result: both lines in one string. */
+	/** Plain-text Validate result formatted as two labelled lines (Settings and Ping). */
 	public function validation_notice(
 		string $check_code,
 		string $ping_code,
@@ -521,7 +573,7 @@ final class WebhookDisplayModel {
 		?string $ping_remediation = null
 	): string {
 		return implode(
-			' ',
+			"\n",
 			array_map(
 				static fn ( array $line ): string => $line['label'] . ': ' . $line['text'],
 				$this->validation_lines( $check_code, $ping_code, $provider_label, $remediation, $check_state, $ping_state, $ping_remediation, false )
@@ -726,7 +778,7 @@ final class WebhookDisplayModel {
 			&& ( 'configuration_confirmed' === $code || in_array( $code, self::AWAITING_DELIVERY, true ) );
 	}
 
-	/** @return array{class:string,message:string,heading?:string} */
+	/** @return array{class:string,message:string,summary?:string,heading?:string} */
 	private function settled_result(
 		string $code,
 		string $provider_label,
@@ -735,7 +787,8 @@ final class WebhookDisplayModel {
 		string $state,
 		bool $delivered,
 		?string $ping_code,
-		?string $ping_state
+		?string $ping_state,
+		?string $ping_remediation = null
 	): array {
 		if ( $delivered && in_array( $code, self::AWAITING_DELIVERY, true ) ) {
 			return array(
@@ -745,11 +798,12 @@ final class WebhookDisplayModel {
 		}
 
 		if ( in_array( $code, self::AWAITING_DELIVERY, true ) && null !== $ping_code && 'ping_requested' !== $ping_code ) {
-			$verb = 'repaired_pending_delivery' === $code
+			$verb         = 'repaired_pending_delivery' === $code
 				? __( 'Webhook repaired', 'ran-booster' )
 				: __( 'Webhook set up', 'ran-booster' );
-			$tail = null !== $remediation && strlen( $remediation ) <= 255
-				? $remediation
+			$ping_message = $ping_remediation ?? $remediation;
+			$tail         = null !== $ping_message && strlen( $ping_message ) <= 255
+				? $ping_message
 				: ( 'hook_ownership_mismatch' === $ping_code || 'hook_absent' === $ping_code
 					/* translators: %s: repository provider name. */
 					? sprintf( __( 'it then changed on %s, so no ping was sent.', 'ran-booster' ), $provider_label )
@@ -766,7 +820,7 @@ final class WebhookDisplayModel {
 		return $this->result_presentation( $code, $provider_label, $remediation, $operation, $state );
 	}
 
-	/** @return array{class:string,message:string,heading?:string} */
+	/** @return array{class:string,message:string,summary?:string,heading?:string} */
 	private function result_presentation(
 		string $code,
 		string $provider_label,
@@ -780,12 +834,13 @@ final class WebhookDisplayModel {
 		);
 		if ( 'removed' === $code ) {
 			$result['heading'] = __( 'Webhook removed', 'ran-booster' );
+			$result['summary'] = $result['message'];
 		}
 
 		return $result;
 	}
 
-	/** @return array{class:string,message:string,lines:list<array{label:string,text:string}>} */
+	/** @return array{class:string,message:string,summary:string,lines:list<array{label:string,text:string}>} */
 	private function validation_presentation(
 		string $check_code,
 		string $ping_code,
@@ -793,9 +848,10 @@ final class WebhookDisplayModel {
 		?string $remediation,
 		string $check_state,
 		?string $ping_state,
-		bool $delivered
+		bool $delivered,
+		?string $ping_remediation = null
 	): array {
-		$lines = $this->validation_lines( $check_code, $ping_code, $provider_label, $remediation, $check_state, $ping_state, $remediation, $delivered );
+		$lines = $this->validation_lines( $check_code, $ping_code, $provider_label, $remediation, $check_state, $ping_state, $ping_remediation ?? $remediation, $delivered );
 		$class = 'configuration_confirmed' === $check_code ? 'notice-success' : $this->result_notice_class( $check_code );
 		if ( 'skipped' !== $ping_code && ! ( $delivered && 'configuration_confirmed' === $check_code && 'ping_requested' === $ping_code ) ) {
 			$ping_class = $this->result_notice_class( $ping_code );
@@ -804,11 +860,21 @@ final class WebhookDisplayModel {
 			}
 		}
 
+		$summary = 'configuration_confirmed' === $check_code ? $lines[1]['text'] : $lines[0]['text'];
+
 		return array(
 			'class'   => $class,
 			'message' => implode( ' ', array_column( $lines, 'text' ) ),
+			'summary' => $summary,
 			'lines'   => $lines,
 		);
+	}
+
+	private function feedback_key( string $code ): string {
+		$normalized = strtolower( (string) preg_replace( '/[^a-z0-9_]+/i', '_', $code ) );
+		$normalized = trim( $normalized, '_' );
+
+		return substr( 'webhook_management_' . ( '' !== $normalized ? $normalized : 'result' ), 0, 64 );
 	}
 
 	/** @return list<array{label:string,text:string}> */

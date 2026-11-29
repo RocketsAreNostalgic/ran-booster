@@ -154,6 +154,90 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertSame( array( 'delivered' => true ), $GLOBALS['ran_booster_repository_webhook_management_json'][0]['data'] );
 	}
 
+	public function test_redirect_delivered_panel_notices_carry_role_tabindex_feedback_key_and_two_line_validate_markup(): void {
+		$registry = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
+		$controls = $this->controls(
+			$registry,
+			array(),
+			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_1' ) ),
+			array(
+				'cred_1' => array(
+					'id'        => 'cred_1',
+					'label'     => 'Primary token',
+					'kind'      => 'fine_grained',
+					'source'    => 'file',
+					'immutable' => false,
+				),
+			)
+		);
+		$controls->register();
+
+		// Failed Validate: role="alert", tabindex="-1", feedback key, concise summary, and two labelled <p> lines.
+		$fail_action = WebhookManagementController::result_nonce_action( 'gh', '101', 'permission_denied', 'validate', 'failed', 'skipped' );
+		$_GET        = array(
+			'webhook_management_result'         => 'permission_denied',
+			'webhook_management_operation'      => 'validate',
+			'webhook_management_state'          => 'failed',
+			'webhook_management_ping'           => 'skipped',
+			'webhook_management_provider'       => 'gh',
+			'webhook_management_repository'     => '101',
+			'_ran_booster_webhook_result_nonce' => 'nonce-for-' . hash( 'sha256', $fail_action ),
+		);
+		ob_start();
+		$controls->render_repository_webhook_setup( 'gh', '101', 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101', true, 'owner/repo' );
+		$fail_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'role="alert"', $fail_html );
+		self::assertStringContainsString( 'tabindex="-1"', $fail_html );
+		self::assertStringContainsString( 'data-feedback-key="webhook_management_permission_denied"', $fail_html );
+		self::assertStringContainsString( 'data-feedback-summary="The selected credential cannot manage webhooks on this repository. Nothing was changed."', $fail_html );
+		self::assertStringContainsString( 'data-ran-booster-webhook-result="validate"', $fail_html );
+		self::assertStringContainsString( '<p><strong>Settings:</strong> The selected credential cannot manage webhooks on this repository. Nothing was changed.</p>', $fail_html );
+		self::assertStringContainsString( '<p><strong>Ping:</strong> Skipped because the settings were not confirmed.</p>', $fail_html );
+
+		// Settled non-error (removed): role="status", tabindex="-1", feedback key and summary.
+		$removed_action = WebhookManagementController::result_nonce_action( 'gh', '101', 'removed', 'remove', 'succeeded' );
+		$_GET           = array(
+			'webhook_management_result'         => 'removed',
+			'webhook_management_operation'      => 'remove',
+			'webhook_management_state'          => 'succeeded',
+			'webhook_management_provider'       => 'gh',
+			'webhook_management_repository'     => '101',
+			'_ran_booster_webhook_result_nonce' => 'nonce-for-' . hash( 'sha256', $removed_action ),
+		);
+		ob_start();
+		$controls->render_repository_webhook_setup( 'gh', '101', 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101', true, 'owner/repo' );
+		$removed_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'role="status"', $removed_html );
+		self::assertStringContainsString( 'tabindex="-1"', $removed_html );
+		self::assertStringContainsString( 'data-feedback-key="webhook_management_removed"', $removed_html );
+		self::assertStringContainsString( 'data-feedback-summary="Webhook removed from GitHub."', $removed_html );
+		self::assertStringContainsString( 'data-ran-booster-webhook-result="remove"', $removed_html );
+
+		// Listening Validate notice: no premature data-feedback-key, carries concise summary for timeout pointer.
+		$since         = '2026-09-05T12:00:00Z';
+		$listen_action = WebhookManagementController::result_nonce_action( 'gh', '101', 'configuration_confirmed', 'validate', 'succeeded', 'ping_requested', 'succeeded', $since );
+		$_GET          = array(
+			'webhook_management_result'         => 'configuration_confirmed',
+			'webhook_management_operation'      => 'validate',
+			'webhook_management_state'          => 'succeeded',
+			'webhook_management_ping'           => 'ping_requested',
+			'webhook_management_ping_state'     => 'succeeded',
+			'webhook_management_since'          => $since,
+			'webhook_management_provider'       => 'gh',
+			'webhook_management_repository'     => '101',
+			'_ran_booster_webhook_result_nonce' => 'nonce-for-' . hash( 'sha256', $listen_action ),
+		);
+		ob_start();
+		$controls->render_repository_webhook_setup( 'gh', '101', 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101', true, 'owner/repo' );
+		$listen_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-ran-booster-webhook-listen=', $listen_html );
+		self::assertStringNotContainsString( 'data-feedback-key=', $listen_html );
+		self::assertStringContainsString( 'data-feedback-summary="Ping sent. Reload to check that it arrived."', $listen_html );
+	}
+
 	/**
 	 * @param array<string, array<string, mixed>> $state_rows
 	 * @param list<Package>                       $plugins

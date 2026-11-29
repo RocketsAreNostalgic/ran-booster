@@ -316,7 +316,7 @@ final class ExtensionsPageTest extends TestCase {
 		self::assertStringContainsString( 'name="extension_id" value="ran-booster-wp-pusher-migrator"', $output );
 		self::assertStringContainsString( 'nonce-for-ran_booster_extension_install_ran-booster-bitbucket', $output );
 		self::assertStringContainsString( 'nonce-for-ran_booster_extension_install_ran-booster-wp-pusher-migrator', $output );
-		self::assertStringContainsString( 'https://github.com/RocketsAreNostalgic/ran-booster-bitbucket/releases/tag/v0.1.0-beta.17', $output );
+		self::assertStringContainsString( 'https://github.com/RocketsAreNostalgic/ran-booster-bitbucket/releases/tag/v0.1.0-beta.21', $output );
 		self::assertStringContainsString( 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/tag/v0.1.0-beta.11', $output );
 		self::assertSame( 2, substr_count( $output, '>Release page</a>' ) );
 		self::assertStringNotContainsString( 'Download the attached plugin ZIP', $output );
@@ -351,7 +351,7 @@ final class ExtensionsPageTest extends TestCase {
 		self::assertStringContainsString( '<img class="ran-booster-extension-banner__icon" src="https://example.test/wp-content/plugins/ran-booster/assets/extensions/bitbucket-cloud.svg" width="128" height="128" alt="">', $output );
 		self::assertStringNotContainsString( 'ran-booster-extension-banner__image', $output );
 		self::assertSame( 2, substr_count( $output, '>Version</dt>' ) );
-		self::assertStringContainsString( '<dd>0.1.0-beta.17</dd>', $output );
+		self::assertStringContainsString( '<dd>0.1.0-beta.21</dd>', $output );
 		self::assertStringContainsString( '<dd>0.1.0-beta.11</dd>', $output );
 		self::assertStringNotContainsString( 'Installed version', $output );
 		self::assertStringContainsString( '<dd><a href="https://github.com/RocketsAreNostalgic/ran-booster-bitbucket">RocketsAreNostalgic/ran-booster-bitbucket</a></dd>', $output );
@@ -396,7 +396,7 @@ final class ExtensionsPageTest extends TestCase {
 		$_GET['ran_booster_extension_result'] = 'installed';
 		$_GET['ran_booster_extension_id']     = 'ran-booster-bitbucket';
 		self::assertStringNotContainsString( 'Extension installed.', $this->render() );
-		$GLOBALS['ran_booster_extensions_plugins']['ran-booster-bitbucket/ran-booster-bitbucket.php'] = array( 'Version' => '0.1.0-beta.17' );
+		$GLOBALS['ran_booster_extensions_plugins']['ran-booster-bitbucket/ran-booster-bitbucket.php'] = array( 'Version' => '0.1.0-beta.21' );
 		$output = $this->render();
 		self::assertStringContainsString( 'Extension installed.', $output );
 		self::assertStringContainsString( 'data-feedback-key="extension_installed" data-intent="success" role="status">Extension installed.</div>', $output );
@@ -560,14 +560,14 @@ final class ExtensionsPageTest extends TestCase {
 			),
 			'ran-booster-bitbucket/ran-booster-bitbucket.php'                   => array(
 				'Name'    => 'Bitbucket',
-				'Version' => '0.1.0-beta.17+local',
+				'Version' => '0.1.0-beta.21+local',
 			),
 		);
 
 		$output = $this->render();
 
 		self::assertStringContainsString( 'The selected version 0.1.0-beta.11 release is compatible with your version of Booster. Your installed version 0.1.0-beta.11-dev is newer and has not been qualified for this catalogue. Review it in Plugins.', $output );
-		self::assertStringContainsString( 'The selected version 0.1.0-beta.17 release is compatible with your version of Booster. The installed extension version could not be verified; review it in Plugins before updating.', $output );
+		self::assertStringContainsString( 'The selected version 0.1.0-beta.21 release is compatible with your version of Booster. The installed extension version could not be verified; review it in Plugins before updating.', $output );
 		self::assertStringNotContainsString( 'update it in Plugins', $output );
 	}
 
@@ -666,7 +666,7 @@ final class ExtensionsPageTest extends TestCase {
 		$this->define_apis_compatible_with_existing_extension_catalogue();
 		$GLOBALS['ran_booster_extensions_plugins']['ran-booster-bitbucket/ran-booster-bitbucket.php'] = array(
 			'Name'    => 'RAN Booster Bitbucket Cloud',
-			'Version' => '0.1.0-beta.17',
+			'Version' => '0.1.0-beta.21',
 		);
 		$output = $this->render();
 		self::assertStringContainsString( 'name="action" value="ran_booster_extension_activate"', $output );
@@ -713,7 +713,7 @@ final class ExtensionsPageTest extends TestCase {
 		$GLOBALS['ran_booster_extensions_plugins'] = array(
 			$bitbucket => array(
 				'Name'    => 'RAN Booster Bitbucket Cloud',
-				'Version' => '0.1.0-beta.17',
+				'Version' => '0.1.0-beta.21',
 			),
 			$migrator  => array(
 				'Name'    => 'RAN Booster WP Pusher Migrator',
@@ -738,7 +738,7 @@ final class ExtensionsPageTest extends TestCase {
 	public function test_activation_success_notice_requires_active_word_press_state(): void {
 		$this->define_apis_compatible_with_existing_extension_catalogue();
 		$plugin = 'ran-booster-bitbucket/ran-booster-bitbucket.php';
-		$GLOBALS['ran_booster_extensions_plugins'][ $plugin ] = array( 'Version' => '0.1.0-beta.17' );
+		$GLOBALS['ran_booster_extensions_plugins'][ $plugin ] = array( 'Version' => '0.1.0-beta.21' );
 		$_GET['ran_booster_extension_result']                 = 'activated';
 		$_GET['ran_booster_extension_id']                     = 'ran-booster-bitbucket';
 		self::assertStringNotContainsString( 'Extension activated.', $this->render() );

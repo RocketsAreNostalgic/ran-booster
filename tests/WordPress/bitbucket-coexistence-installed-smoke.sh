@@ -8,7 +8,7 @@ unset UNZIP UNZIPOPT
 fail() { printf 'bitbucket-coexistence-installed: %s\n' "$*" >&2; exit 2; }
 [[ "${RAN_BOOSTER_BITBUCKET_TEST_DISPOSABLE:-}" == 1 ]] || fail 'Explicit disposable-site consent is required.'
 wordpress=${RAN_BOOSTER_WORDPRESS_PATH:?Set the exact disposable site path.}
-archive=${RAN_BOOSTER_BITBUCKET_ARCHIVE:?Set the immutable beta17 ZIP path.}
+archive=${RAN_BOOSTER_BITBUCKET_ARCHIVE:?Set the immutable beta21 ZIP path.}
 php_bin=${PHP_BIN:?Set PHP.}
 wp_cli=${WP_CLI_BIN:?Set WP-CLI.}
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
@@ -27,7 +27,7 @@ done
 [[ ! -e "$target" && ! -L "$target" ]] || fail 'Refusing an existing Bitbucket target.'
 [[ -f "$archive" && ! -L "$archive" ]] || fail 'Immutable archive must be a regular local file.'
 archive_hash=$(sha256_file "$archive")
-[[ "$archive_hash" == b7963f335c624cf08124040a24a9d51d80c26640faee46e75334783f0547bc5a ]] || fail 'Immutable Bitbucket beta17 ZIP digest mismatch.'
+[[ "$archive_hash" == 5f79fa367afb7a5389f81964c95a1cc8f5d2f9a7d7f314c34d399c9952acdaca ]] || fail 'Immutable Bitbucket beta21 ZIP digest mismatch.'
 unzip -tqq "$archive"
 diff -qr --exclude=vendor "$root/tests/fixtures/ran-booster-github-provider-extension" "$extension"
 diff -qr "$root/tests/fixtures/ran-booster-github-supersede-failing" "$claimant"

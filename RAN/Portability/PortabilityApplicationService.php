@@ -10,6 +10,7 @@ use RAN\AddOn\Portability\PortabilityCandidate;
 use RAN\AddOn\Portability\PortabilityReviewResult;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
+use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\PackageSourceGate;
 use RAN\Package;
@@ -452,17 +453,19 @@ final readonly class PortabilityApplicationService {
 			return $this->result( 'failed', __( 'Booster could not install the reviewed release. Review the Blueprint again.', 'ran-booster' ), $credential_state );
 		}
 		if ( ! $result->successful() ) {
-			$message = match ( $result->code() ) {
+			$code    = $result->code();
+			$message = match ( $code ) {
 				'installed_but_unmanaged' => __( 'The release files may have been installed, but Booster management was not established. Review the Blueprint before making another change.', 'ran-booster' ),
 				'management_state_uncertain' => __( 'Booster could not determine the release management state. Review the Blueprint before making another change.', 'ran-booster' ),
 				'installation_cleanup_failed' => __( 'Booster could not confirm cleanup after installing the reviewed release. Review the Blueprint before making another change.', 'ran-booster' ),
 				'package_already_exists' => __( 'The target package appeared during installation, so Booster refused to manage it. Review the Blueprint before making another change.', 'ran-booster' ),
 				'release_repository_conflict' => __( 'The target has a conflicting managed package source, so Booster refused installation. Review the Blueprint before making another change.', 'ran-booster' ),
 				'operation_in_progress' => __( 'Another deployment is still running or needs attention. No package was installed. Apply the Blueprint again when it has finished.', 'ran-booster' ),
+				DeploymentOutcome::CODE_SOURCE_PAUSED => __( 'Updates are paused by a site setting.', 'ran-booster' ),
 				'release_invalid', 'release_changed', 'package_identity_mismatch' => __( 'The reviewed release candidate is no longer valid. Review the Blueprint before making another change.', 'ran-booster' ),
 				default => __( 'Booster could not confirm installation of the reviewed release. Review the Blueprint again before making another change.', 'ran-booster' ),
 			};
-			return $this->result( 'failed', $message, $credential_state );
+			return $this->result( DeploymentOutcome::CODE_SOURCE_PAUSED === $code ? 'skipped' : 'failed', $message, $credential_state );
 		}
 		$managed = null;
 		$this->reviewer->review_package( $item->package, $managed );

@@ -355,7 +355,7 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 
 			$mismatch = $this->run_process( array( '/bin/bash', '-c', $script ), $root, array( 'GITHUB_REF_NAME' => 'v9.9.9' ) );
 			self::assertNotSame( 0, $mismatch['code'] );
-			self::assertStringContainsString( '::error::Header Version mismatch', $mismatch['stderr'] );
+			self::assertStringContainsString( '::error::Header Version mismatch', $mismatch['stdout'] );
 
 			$wp_variant_plugin = "<?php\n/*\n * plugin name: Demo\n * version: 2.0.0-beta.1\n * update uri: https://github.com/acme-org/demo-plugin */\n";
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Temporary WordPress header variation fixture.

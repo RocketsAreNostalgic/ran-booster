@@ -560,6 +560,33 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		);
 	}
 
+	#[DataProvider( 'branch_resolutions' )]
+	public function test_trusted_public_lookup_rejects_a_repository_that_turned_private( string $method ): void {
+		$provider = $this->credentialed_resolving_provider(
+			new RepositoryDescriptor(
+				ProviderCode::parse( 'gh' ),
+				'owner/private-repository',
+				'private-repository',
+				'1002',
+				true,
+				'main',
+				'public-profile'
+			)
+		);
+		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) );
+
+		$this->expectException( RuntimeException::class );
+		$this->expectExceptionMessage( 'Repository provider returned mismatched repository identity.' );
+
+		$resolver->$method(
+			array(
+				'provider'   => 'gh',
+				'repository' => 'owner/private-repository',
+			),
+			array( 'profile_id' => 'public-profile' )
+		);
+	}
+
 	public function test_unchanged_repository_edit_completes_from_the_stored_package_without_a_provider_lookup(): void {
 		$provider = $this->resolving_provider(
 			new RepositoryDescriptor( ProviderCode::parse( 'bb' ), 'workspace/repository', 'repository', 'provider-id-42', true, 'main', 'bitbucket-deploy' )

@@ -915,7 +915,7 @@ final class PackageAdminController {
 			|| ! PackageRepositoryRequestResolver::anonymous_lookup( $request )
 			|| ! CredentialAuthority::held()
 			|| ! is_string( $request['provider'] ?? null )
-			|| $package->get_provider_code() !== trim( wp_unslash( $request['provider'] ) ) ) {
+			|| $package->get_provider_code() !== wp_unslash( $request['provider'] ) ) {
 			return null;
 		}
 		$provider = $this->providers?->all()[ (string) $package->get_provider_code() ] ?? null;

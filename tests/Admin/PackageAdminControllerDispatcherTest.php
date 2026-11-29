@@ -991,18 +991,35 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		self::assertFalse( $provider->archive_requests[0]->repository->private );
 	}
 
-	public function test_a_rejected_package_credential_does_not_fall_through_to_the_lookup_profile_or_anonymous(): void {
-		$package          = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh', false, 'deployment-profile' );
-		$provider         = new FailingLookupProvider( 401 );
+	/** @return array<string, array{?string, ?\RAN\RepositoryProvider\ProviderFailure, string, bool, string}> */
+	public static function rejected_save_credentials(): array {
+		return array(
+			'rejected package credential' => array( 'deployment-profile', null, 'deployment-profile', false, 'The Git provider rejected the selected credential.' ),
+			'rejected lookup profile'     => array( null, new \RAN\RepositoryProvider\ProviderFailure( 'credential_rejected', 401 ), 'public-profile', true, 'The Git provider rejected the credential.' ),
+		);
+	}
+
+	#[DataProvider( 'rejected_save_credentials' )]
+	public function test_a_rejected_package_credential_or_lookup_profile_does_not_fall_through(
+		?string $package_credential,
+		?\RAN\RepositoryProvider\ProviderFailure $failure,
+		string $expected_credential,
+		bool $expected_public_only,
+		string $expected_message
+	): void {
+		$package          = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh', false, $package_credential );
+		$provider         = new FailingLookupProvider( 401, $failure );
 		$providers        = new ProviderRegistry( array( $provider ) );
 		$lookup           = new InMemoryPublicRepositoryLookupProfileStore();
 		$lookup->profiles = array( 'gh' => 'public-profile' );
 		$request          = array_merge(
 			$this->unchanged_edit_request(),
-			array(
-				'credential_id'          => 'deployment-profile',
-				'expected_credential_id' => 'deployment-profile',
-			)
+			null === $package_credential
+				? array()
+				: array(
+					'credential_id'          => $package_credential,
+					'expected_credential_id' => $package_credential,
+				)
 		);
 		$dashboard        = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::once() )
@@ -1010,7 +1027,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			->with(
 				self::callback(
 					static fn ( mixed $message ): bool => $message instanceof WP_Error
-						&& 'The Git provider rejected the selected credential.' === $message->get_error_message()
+						&& $expected_message === $message->get_error_message()
 				)
 			);
 		$dashboard->expects( self::never() )->method( 'post_package_operation' );
@@ -1025,7 +1042,8 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 
 		self::assertFalse( $result );
 		self::assertSame( 1, $provider->lookups );
-		self::assertSame( 'deployment-profile', $provider->requests[0]->credential_id );
+		self::assertSame( $expected_credential, $provider->requests[0]->credential_id );
+		self::assertSame( $expected_public_only, $provider->requests[0]->public_only );
 	}
 
 	public function test_the_container_supplies_the_public_lookup_profile_store_to_the_package_admin_controller(): void {
@@ -1711,7 +1729,7 @@ final class CapturingPublicLookupProvider implements RepositoryProvider, Credent
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused dispatcher fixtures stay beside their tests.
-final class FailingLookupProvider implements RepositoryProvider {
+final class FailingLookupProvider implements RepositoryProvider, CredentialedPublicRepositoryBrowser {
 
 	use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
@@ -1725,6 +1743,15 @@ final class FailingLookupProvider implements RepositoryProvider {
 
 	public function get_metadata(): ProviderMetadata {
 		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner' );
+	}
+
+	public function get_public_repository_browse_metadata(): PublicRepositoryBrowseMetadata {
+		return new PublicRepositoryBrowseMetadata( true );
+	}
+
+	public function browse_repositories( RepositoryBrowseRequest $request ): RepositoryBrowseResult {
+		unset( $request );
+		return new RepositoryBrowseResult( array() );
 	}
 
 	public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {

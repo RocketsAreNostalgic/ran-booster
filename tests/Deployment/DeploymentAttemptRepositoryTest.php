@@ -1509,6 +1509,94 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$this->repository->has_unresolved_target_attempt( 'plugin', 'example' );
 	}
 
+	public function test_may_have_pruned_since_normalizes_local_timestamps_and_checks_row_cap(): void {
+		$since_utc = new DateTimeImmutable( '2026-11-29 12:00:00', new \DateTimeZone( 'UTC' ) );
+
+		// Below row cap (199 < 200): cannot have row-cap pruned.
+		$this->seed_attempts( array_fill( 0, 199, 'succeeded' ) );
+		foreach ( $this->database->rows as &$row ) {
+			$row['created_at'] = '2026-11-29 08:00:00';
+		}
+		unset( $row );
+		$ny_clock = static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-11-29 09:00:00', new \DateTimeZone( 'America/New_York' ) );
+		$ny_repo  = new DeploymentAttemptRepository( $this->database, 'wp_ran_booster_deployment_attempts', $ny_clock, null, $this->database_lifecycle, 200 );
+		self::assertSame( 'America/New_York', $ny_repo->timezone()->getName() );
+		self::assertFalse( $ny_repo->may_have_pruned_since( $since_utc ) );
+
+		// At row cap (200 === 200) in America/New_York (UTC-5): 08:00 EST === 13:00 UTC > 12:00 UTC => pruned.
+		$this->seed_attempts( array( 'succeeded' ), first_id: 200 );
+		$this->database->rows[199]['created_at'] = '2026-11-29 08:00:00';
+		self::assertTrue( $ny_repo->may_have_pruned_since( $since_utc ) );
+
+		// Oldest settled at 06:30 EST === 11:30 UTC < 12:00 UTC => not pruned past since_utc.
+		$this->database->rows[0]['created_at'] = '2026-11-29 06:30:00';
+		self::assertFalse( $ny_repo->may_have_pruned_since( $since_utc ) );
+
+		// Positive offset Australia/Sydney (UTC+11 in Nov): 22:30 AEDT === 11:30 UTC < 12:00 UTC => not pruned.
+		$sydney_clock = static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-11-29 23:30:00', new \DateTimeZone( 'Australia/Sydney' ) );
+		$sydney_repo  = new DeploymentAttemptRepository( $this->database, 'wp_ran_booster_deployment_attempts', $sydney_clock, null, $this->database_lifecycle, 200 );
+		foreach ( $this->database->rows as &$row ) {
+			$row['created_at'] = '2026-11-29 23:10:00';
+		}
+		unset( $row );
+		self::assertTrue( $sydney_repo->may_have_pruned_since( $since_utc ) );
+		$this->database->rows[0]['created_at'] = '2026-11-29 22:30:00';
+		self::assertFalse( $sydney_repo->may_have_pruned_since( $since_utc ) );
+
+		// At capacity with only active/unresolved rows: cannot assume settled history is complete.
+		foreach ( $this->database->rows as &$row ) {
+			$row['state'] = 'queued';
+		}
+		unset( $row );
+		self::assertTrue( $sydney_repo->may_have_pruned_since( $since_utc ) );
+	}
+
+	public function test_service_provider_branch_return_state_normalizes_non_utc_timezones_and_row_cap(): void {
+		$token = 'gh:R_example:11111111-1111-4111-8111-111111111111';
+		$store = $this->createStub( \RAN\WordPress\ManagedReleaseStore::class );
+		$store->method( 'branch_return_origin' )->willReturn(
+			array(
+				'source_changed_at' => '2026-11-29 12:00:00',
+				'adoption_token'    => $token,
+			)
+		);
+		$now_utc = new DateTimeImmutable( '2026-11-29 13:00:00', new \DateTimeZone( 'UTC' ) );
+
+		// 1. Negative offset (America/New_York, UTC-5): 07:05 EST === 12:05 UTC (> 12:00 UTC) must settle!
+		$this->database->rows = array();
+		$ny_clock             = static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-11-29 07:05:00', new \DateTimeZone( 'America/New_York' ) );
+		$ny_repo              = new DeploymentAttemptRepository( $this->database, 'wp_ran_booster_deployment_attempts', $ny_clock, null, $this->database_lifecycle, 200 );
+		$attempt              = $ny_repo->admit_and_claim_manual( 'update', 'plugin', 'gh', 'R_example', $this->request( 'example' ), 'main', 'branch', 1 );
+		$ny_repo->finish( $attempt->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+		self::assertNull( \RAN\BoosterServiceProvider::resolve_branch_return_state( $store, $ny_repo, 'plugin', 'example/example.php', $now_utc ) );
+
+		// Negative offset post-return downgrade_blocked at 07:02 EST === 12:02 UTC (> 12:00 UTC) must surface downgrade_blocked.
+		$this->database->rows = array();
+		$ny_downgrade_clock   = static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-11-29 07:02:00', new \DateTimeZone( 'America/New_York' ) );
+		$ny_downgrade_repo    = new DeploymentAttemptRepository( $this->database, 'wp_ran_booster_deployment_attempts', $ny_downgrade_clock, null, $this->database_lifecycle, 200 );
+		$blocked              = $ny_downgrade_repo->admit_and_claim_manual( 'update', 'theme', 'gh', 'R_example', $this->request( 'example' ), 'main', 'branch', 1 );
+		$ny_downgrade_repo->finish( $blocked->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DOWNGRADE_BLOCKED ) );
+		self::assertSame( 'downgrade_blocked', \RAN\BoosterServiceProvider::resolve_branch_return_state( $store, $ny_downgrade_repo, 'theme', 'example', $now_utc ) );
+
+		// 2. Positive offset (Australia/Sydney, UTC+11 in Nov): pre-return success at 22:30 AEDT === 11:30 UTC (< 12:00 UTC) must NOT suppress awaiting state!
+		$this->database->rows = array();
+		$sydney_before_clock  = static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-11-29 22:30:00', new \DateTimeZone( 'Australia/Sydney' ) );
+		$sydney_repo          = new DeploymentAttemptRepository( $this->database, 'wp_ran_booster_deployment_attempts', $sydney_before_clock, null, $this->database_lifecycle, 200 );
+		$earlier              = $sydney_repo->admit_and_claim_manual( 'update', 'plugin', 'gh', 'R_example', $this->request( 'example' ), 'main', 'branch', 1 );
+		$sydney_repo->finish( $earlier->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+		self::assertSame( 'awaiting_branch_deployment', \RAN\BoosterServiceProvider::resolve_branch_return_state( $store, $sydney_repo, 'plugin', 'example/example.php', $now_utc ) );
+
+		// 3. Row-cap pruning guard: 200 settled attempts all created after source_changed_at (UTC) suppress stale awaiting notice.
+		$this->database->rows = array();
+		$this->seed_attempts( array_fill( 0, 200, 'succeeded' ) );
+		foreach ( $this->database->rows as &$row ) {
+			$row['created_at']  = '2026-11-29 23:10:00';
+			$row['finished_at'] = '2026-11-29 23:11:00';
+		}
+		unset( $row );
+		self::assertNull( \RAN\BoosterServiceProvider::resolve_branch_return_state( $store, $sydney_repo, 'plugin', 'example/example.php', $now_utc ) );
+	}
+
 	private function repository_with_maximum(
 		mixed $maximum_rows = null,
 		?Database $database_lifecycle = null

@@ -693,5 +693,33 @@ final class ManagedReleaseStoreTest extends TestCase {
 		self::assertSame( 'awaiting_branch_deployment', ManagedReleaseStore::branch_return_state( $origin, null, null, null, 9, $now ) );
 		// Retained downgrade_blocked attempt still surfaces even if source_changed_at is older than the window.
 		self::assertSame( 'downgrade_blocked', ManagedReleaseStore::branch_return_state( $origin, null, 'downgrade_blocked', '2026-11-28 12:00:00', 7, $now ) );
+		// Row-cap truncation suppresses awaiting_branch_deployment without hiding a retained downgrade_blocked attempt.
+		self::assertNull( ManagedReleaseStore::branch_return_state( $origin, null, null, null, 30, $now, new \DateTimeZone( 'UTC' ), true ) );
+		self::assertSame( 'downgrade_blocked', ManagedReleaseStore::branch_return_state( $origin, null, 'downgrade_blocked', '2026-11-28 12:00:00', 30, $now, new \DateTimeZone( 'UTC' ), true ) );
+	}
+
+	public function test_branch_return_state_normalizes_negative_and_positive_site_timezones_to_utc(): void {
+		$origin = array(
+			'source_changed_at' => '2026-11-29 12:00:00',
+			'adoption_token'    => 'gh:fixture-repository:11111111-1111-4111-8111-111111111111',
+		);
+		$now    = new \DateTimeImmutable( '2026-11-29 14:00:00', new \DateTimeZone( 'UTC' ) );
+
+		// Negative offset (America/New_York, UTC-5): 07:05 EST === 12:05 UTC (> 12:00 UTC) must settle; 06:55 EST === 11:55 UTC must stay awaiting.
+		$ny = new \DateTimeZone( 'America/New_York' );
+		self::assertNull( ManagedReleaseStore::branch_return_state( $origin, '2026-11-29 07:05:00', null, null, 30, $now, $ny ) );
+		self::assertSame( 'awaiting_branch_deployment', ManagedReleaseStore::branch_return_state( $origin, '2026-11-29 06:55:00', null, null, 30, $now, $ny ) );
+		self::assertSame( 'downgrade_blocked', ManagedReleaseStore::branch_return_state( $origin, null, 'downgrade_blocked', '2026-11-29 07:01:00', 30, $now, $ny ) );
+
+		// Positive offset (Australia/Sydney, UTC+11 in Nov; Australia/Brisbane, UTC+10): pre-return local timestamps with higher clock strings must NOT suppress awaiting state.
+		$sydney   = new \DateTimeZone( 'Australia/Sydney' );
+		$brisbane = new \DateTimeZone( 'Australia/Brisbane' );
+		self::assertSame( 'awaiting_branch_deployment', ManagedReleaseStore::branch_return_state( $origin, '2026-11-29 22:30:00', null, null, 30, $now, $sydney ) );
+		self::assertNull( ManagedReleaseStore::branch_return_state( $origin, '2026-11-29 23:05:00', null, null, 30, $now, $sydney ) );
+		self::assertSame( 'awaiting_branch_deployment', ManagedReleaseStore::branch_return_state( $origin, '2026-11-29 21:55:00', null, null, 30, $now, $brisbane ) );
+		self::assertNull( ManagedReleaseStore::branch_return_state( $origin, '2026-11-29 22:00:00', null, null, 30, $now, $brisbane ) );
+
+		// Malformed or invalid calendar timestamps never produce false settlement or false downgrade_blocked.
+		self::assertSame( 'awaiting_branch_deployment', ManagedReleaseStore::branch_return_state( $origin, '2026-02-30 12:00:00', 'downgrade_blocked', 'not-a-timestamp', 30, $now, $ny ) );
 	}
 }

@@ -443,12 +443,13 @@ switch and makes zero remote HTTP requests:
 4. **Distinguishing configured source from installed files.** On success,
    Booster confirms via the `branch_restored` flash and redirects to the Branch
    pane. While `source = 'branch'` and `source_previous = 'release_asset'` with
-   no recorded successful Branch deployment since `source_changed_at` (bounded
-   to the active Activity retention window so pruned history never resurfaces a
-   stale notice), the Branch pane shows an inline notice naming the configured
-   retained branch, stating that previously installed release files remain in
-   place, and naming the policy-appropriate next deployment action (**Reinstall**
-   or re-enabling **Automatic** for Push-to-Deploy).
+   no recorded successful Branch deployment since `source_changed_at` (comparing
+   attempt timestamps normalized to UTC and bounded by both the active Activity
+   day-retention window and row-cap truncation so pruned history never
+   resurfaces a stale notice), the Branch pane shows an inline notice naming the
+   configured retained branch, stating that previously installed release files
+   remain in place, and naming the policy-appropriate next deployment action
+   (**Reinstall** or re-enabling **Automatic** for Push-to-Deploy).
 5. **First subsequent Branch deployment and downgrade guard.** Branch
    deployments run only against the new source revision and retain all existing
    branch guards. If the retained branch is unavailable on the provider,

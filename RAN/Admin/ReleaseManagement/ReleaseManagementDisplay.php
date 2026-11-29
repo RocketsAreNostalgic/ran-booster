@@ -762,13 +762,13 @@ final class ReleaseManagementDisplay {
 			$primary = '' !== $installed
 				? sprintf(
 					/* translators: 1: retained branch label, 2: installed release version. */
-					__( 'Configured source: %1$s. No Branch deployment is recorded since returning from Releases, so the previously installed release files (version %2$s) remain in place.', 'ran-booster' ),
+					__( 'Configured source: %1$s. No successful Branch deployment is recorded since returning from Releases, so the previously installed release files (version %2$s) remain in place.', 'ran-booster' ),
 					$branch_label,
 					$installed
 				)
 				: sprintf(
 					/* translators: %s: retained branch label. */
-					__( 'Configured source: %s. No Branch deployment is recorded since returning from Releases, so the previously installed release files remain in place.', 'ran-booster' ),
+					__( 'Configured source: %s. No successful Branch deployment is recorded since returning from Releases, so the previously installed release files remain in place.', 'ran-booster' ),
 					$branch_label
 				);
 			$next = match ( $policy ) {

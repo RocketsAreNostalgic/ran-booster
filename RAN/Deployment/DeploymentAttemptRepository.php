@@ -612,6 +612,41 @@ final class DeploymentAttemptRepository {
 		return $latest;
 	}
 
+	public function timezone(): \DateTimeZone {
+		return $this->now()->getTimezone();
+	}
+
+	/**
+	 * Report whether row-cap retention may have evicted settled attempts at or after a UTC timestamp.
+	 */
+	public function may_have_pruned_since( DateTimeImmutable $since_utc ): bool {
+		$this->require_storage_support();
+		$rows = $this->read_rows(
+			$this->prepare(
+				"SELECT COUNT(*) AS total, MIN(CASE WHEN state IN ('succeeded','failed') OR (state = 'needs_attention' AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL) THEN created_at ELSE NULL END) AS oldest_settled FROM %i",
+				$this->table_name
+			)
+		);
+		if ( 1 !== count( $rows ) || ! is_numeric( $rows[0]->total ?? null ) ) {
+			throw DeploymentStorageFailure::inconsistent();
+		}
+		$total        = (int) $rows[0]->total;
+		$maximum_rows = $this->retention_configuration_status()['maximum_rows'];
+		if ( $total < $maximum_rows ) {
+			return false;
+		}
+		$oldest = is_string( $rows[0]->oldest_settled ?? null ) ? trim( $rows[0]->oldest_settled ) : '';
+		if ( '' === $oldest ) {
+			return true;
+		}
+		$parsed = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $oldest, $this->timezone() );
+		if ( ! $parsed instanceof DateTimeImmutable || $parsed->format( 'Y-m-d H:i:s' ) !== $oldest ) {
+			throw DeploymentStorageFailure::inconsistent();
+		}
+
+		return $parsed->setTimezone( new \DateTimeZone( 'UTC' ) ) >= $since_utc->setTimezone( new \DateTimeZone( 'UTC' ) );
+	}
+
 	/** @return array{valid: bool, maximum_rows: int, source: 'configured'|'default'} */
 	public function retention_configuration_status(): array {
 		if ( null !== $this->retention_configuration ) {

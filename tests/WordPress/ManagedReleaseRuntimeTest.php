@@ -5076,19 +5076,27 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 				$themes = $this->createStub( ThemeRepository::class );
 				$themes->method( 'all_deployment_themes' )->willReturn( 'theme' === $type ? array( $identifier => $package ) : array() );
 				$themes->method( 'booster_theme_from_stylesheet' )->willReturn( $package );
-				$store     = new RuntimeReleaseStore(
+				$store        = new RuntimeReleaseStore(
 					array(
 						$type . "\0" . $identifier => new ManagedReleaseConfiguration( 'example', 'plugin' === $type ? 'example.php' : 'style.css' ),
 					)
 				);
-				$registrar = $this->registrar(
+				$remote_calls = 0;
+				$remote_trap  = static function () use ( &$remote_calls ): never {
+					++$remote_calls;
+					throw new \RuntimeException( 'return_to_branch must not invoke remote provider lookups.' );
+				};
+				$registry     = $this->release_metadata_registry(
+					list_releases: $remote_trap,
+					inspect: $remote_trap,
+					target_factory: static fn ( mixed ...$options ): object => new RuntimeUpdaterFacade( $options )
+				);
+				$registrar    = $this->registrar(
 					$plugins,
 					$themes,
 					$store,
 					new RuntimeUpdaterLock(),
-					$this->release_metadata_registry(
-						target_factory: static fn ( mixed ...$options ): object => new RuntimeUpdaterFacade( $options )
-					)
+					$registry
 				);
 				$registrar->register();
 				$invalidated = array();
@@ -5099,7 +5107,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 					$store,
 					$registrar,
 					$lock,
-					$this->release_metadata_registry(),
+					$registry,
 					static fn (): bool => true,
 					static fn (): bool => true,
 					metadata_eligible: static fn (): bool => true,
@@ -5112,6 +5120,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 
 				self::assertTrue( $result->successful(), $type . ':' . $policy->value );
 				self::assertSame( 'branch_restored', $result->code() );
+				self::assertSame( 0, $remote_calls );
 				self::assertCount( 1, $store->transitions );
 				self::assertSame( PackageSource::RELEASE_ASSET, $store->transitions[0]['expected_source'] );
 				self::assertSame( PackageSource::BRANCH, $store->transitions[0]['new_source'] );

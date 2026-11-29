@@ -78,6 +78,9 @@ class ManagedReleaseStore {
 	/**
 	 * Classify whether a Branch package returned from Releases is still awaiting its first recorded Branch deployment.
 	 *
+	 * `source_changed_at` is stored in UTC while attempt timestamps use the site's local timezone;
+	 * every comparison normalizes both sides to UTC `DateTimeImmutable` values.
+	 *
 	 * @param array{source_changed_at: string, adoption_token: string}|null $origin
 	 * @return 'awaiting_branch_deployment'|'downgrade_blocked'|null
 	 */
@@ -87,29 +90,53 @@ class ManagedReleaseStore {
 		?string $latest_outcome_code,
 		?string $latest_created_at,
 		?int $retention_days = null,
-		?\DateTimeImmutable $now = null
+		?\DateTimeImmutable $now = null,
+		?\DateTimeZone $attempt_timezone = null,
+		bool $history_truncated = false
 	): ?string {
 		if ( null === $origin ) {
 			return null;
 		}
 		$utc        = new \DateTimeZone( 'UTC' );
-		$changed_at = \DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $origin['source_changed_at'], $utc );
-		if ( ! $changed_at instanceof \DateTimeImmutable || $changed_at->format( 'Y-m-d H:i:s' ) !== $origin['source_changed_at'] ) {
+		$changed_at = self::parse_timestamp_utc( $origin['source_changed_at'], $utc );
+		if ( null === $changed_at ) {
 			return null;
 		}
-		if ( null !== $last_successful_at && $last_successful_at >= $origin['source_changed_at'] ) {
+		$local_timezone = $attempt_timezone ?? ( function_exists( 'wp_timezone' ) ? wp_timezone() : $utc );
+		$last_ok        = self::parse_timestamp_utc( $last_successful_at, $local_timezone );
+		if ( null !== $last_ok && $last_ok >= $changed_at ) {
 			return null;
 		}
+		$latest_at = self::parse_timestamp_utc( $latest_created_at, $local_timezone );
 		if ( \RAN\Deployment\DeploymentOutcome::CODE_DOWNGRADE_BLOCKED === $latest_outcome_code
-			&& null !== $latest_created_at
-			&& $latest_created_at >= $origin['source_changed_at'] ) {
+			&& null !== $latest_at
+			&& $latest_at >= $changed_at ) {
 			return 'downgrade_blocked';
+		}
+		if ( $history_truncated ) {
+			return null;
 		}
 		$days      = max( 1, $retention_days ?? \RAN\Activity\ActivityStore::retention_policy()['maximum_days'] );
 		$reference = null === $now ? new \DateTimeImmutable( 'now', $utc ) : $now->setTimezone( $utc );
 		$cutoff    = $reference->sub( new \DateInterval( 'P' . $days . 'D' ) );
 
 		return $changed_at >= $cutoff ? 'awaiting_branch_deployment' : null;
+	}
+
+	private static function parse_timestamp_utc( ?string $value, \DateTimeZone $timezone ): ?\DateTimeImmutable {
+		if ( null === $value ) {
+			return null;
+		}
+		$trimmed = trim( $value );
+		if ( 1 !== preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $trimmed ) ) {
+			return null;
+		}
+		$parsed = \DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $trimmed, $timezone );
+		if ( ! $parsed instanceof \DateTimeImmutable || $parsed->format( 'Y-m-d H:i:s' ) !== $trimmed ) {
+			return null;
+		}
+
+		return $parsed->setTimezone( new \DateTimeZone( 'UTC' ) );
 	}
 
 	public function require_transition_ready(): void {

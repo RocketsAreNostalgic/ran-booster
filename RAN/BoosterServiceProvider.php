@@ -63,6 +63,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Troubleshooting\TroubleshootingService;
+use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\Webhook\SignedWebhookVerifier;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\ManagedReleaseStore;
@@ -434,27 +435,50 @@ final class BoosterServiceProvider {
 				links: $container->make( \RAN\Admin\ProviderTabLinks::class ),
 				confirmed_enable: $container->make( NativeReleaseTrackingFacade::class )->enable( ... ),
 				last_check: $container->make( ManagedReleaseTargetRegistrar::class )->last_check( ... ),
-				branch_return_state: static function ( string $type, string $identifier ) use ( $container, $release_store ): ?string {
-					$origin = $release_store->branch_return_origin( $type, $identifier );
-					if ( null === $origin ) {
-						return null;
-					}
-					$slug       = 'plugin' === $type ? explode( '/', $identifier, 2 )[0] : $identifier;
-					$summary    = $container->make( DeploymentAttemptRepository::class )->package_activity_summary( $type, $slug, $origin['adoption_token'] );
-					$last_ok    = $summary['last_successful']?->safe_data()['finished_at'] ?? null;
-					$latest     = $summary['latest']?->safe_data() ?? null;
-					$latest_at  = is_array( $latest ) && is_string( $latest['created_at'] ?? null ) ? $latest['created_at'] : null;
-					$latest_out = is_array( $latest ) && is_string( $latest['outcome_code'] ?? null ) ? $latest['outcome_code'] : null;
-
-					return ManagedReleaseStore::branch_return_state(
-						$origin,
-						is_string( $last_ok ) ? $last_ok : null,
-						$latest_out,
-						$latest_at
-					);
-				}
+				branch_return_state: static fn ( string $type, string $identifier ): ?string => self::resolve_branch_return_state(
+					$release_store,
+					$container->make( DeploymentAttemptRepository::class ),
+					$type,
+					$identifier
+				)
 			)
 		);
+	}
+
+	/** @return 'awaiting_branch_deployment'|'downgrade_blocked'|null */
+	public static function resolve_branch_return_state(
+		ManagedReleaseStore $store,
+		DeploymentAttemptRepository $attempts,
+		string $type,
+		string $identifier,
+		?\DateTimeImmutable $now = null
+	): ?string {
+		$origin = $store->branch_return_origin( $type, $identifier );
+		if ( null === $origin ) {
+			return null;
+		}
+		$slug       = PackageDirectory::installed_slug( $type, $identifier );
+		$summary    = $attempts->package_activity_summary( $type, $slug, $origin['adoption_token'] );
+		$last_ok    = $summary['last_successful']?->safe_data()['finished_at'] ?? null;
+		$latest     = $summary['latest']?->safe_data() ?? null;
+		$latest_at  = is_array( $latest ) && is_string( $latest['created_at'] ?? null ) ? $latest['created_at'] : null;
+		$latest_out = is_array( $latest ) && is_string( $latest['outcome_code'] ?? null ) ? $latest['outcome_code'] : null;
+		$state      = ManagedReleaseStore::branch_return_state(
+			$origin,
+			is_string( $last_ok ) ? $last_ok : null,
+			$latest_out,
+			$latest_at,
+			now: $now,
+			attempt_timezone: $attempts->timezone()
+		);
+		if ( 'awaiting_branch_deployment' !== $state ) {
+			return $state;
+		}
+		$since_utc = \DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $origin['source_changed_at'], new \DateTimeZone( 'UTC' ) );
+
+		return $since_utc instanceof \DateTimeImmutable && $attempts->may_have_pruned_since( $since_utc )
+			? null
+			: $state;
 	}
 	/** @return array{subject_type:string,subject_identity:string,adoption_token:?string,context:string,purpose:?string,provenance:string,actor?:int}|null */
 	private static function capture_activity_context( CoreContainer $container, ProviderCode $code, \RAN\Activity\ActivityRequest $request ): ?array {

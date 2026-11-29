@@ -481,6 +481,26 @@ namespace RAN\Tests\Deployment {
 					array_values( $totals )
 				);
 			}
+			if ( str_contains( $query, 'COUNT(*) AS total' ) && str_contains( $query, 'oldest_settled' ) ) {
+				$oldest = null;
+				foreach ( $this->rows as $row ) {
+					$state   = (string) ( $row['state'] ?? '' );
+					$settled = in_array( $state, array( 'succeeded', 'failed' ), true )
+						|| ( 'needs_attention' === $state
+							&& null !== ( $row['resolved_at'] ?? null )
+							&& null !== ( $row['resolved_by'] ?? null ) );
+					if ( $settled && is_string( $row['created_at'] ?? null ) && ( null === $oldest || $row['created_at'] < $oldest ) ) {
+						$oldest = $row['created_at'];
+					}
+				}
+
+				return array(
+					(object) array(
+						'total'          => count( $this->rows ),
+						'oldest_settled' => $oldest,
+					),
+				);
+			}
 			if ( str_contains( $query, 'COUNT(*) AS total' ) ) {
 				return array( (object) array( 'total' => count( $this->rows ) ) );
 			}

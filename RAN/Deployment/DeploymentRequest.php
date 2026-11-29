@@ -229,9 +229,10 @@ final readonly class DeploymentRequest {
 			|| preg_match( '/[[:cntrl:]]/', $value ) === 1 ) {
 			throw new InvalidArgumentException( 'A deployment request field is unsafe.' );
 		}
-		if ( preg_match( '/(?:https?:\/\/|[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s]*@/i', $value ) === 1
-			|| preg_match( '/\b(?:authorization|bearer|token|secret|password|signature)\b\s*[:=]/i', $value ) === 1 ) {
-			throw $is_ref ? new CredentialShapedRef() : new InvalidArgumentException( 'A deployment request field is unsafe.' );
+		try {
+			CredentialShapedRef::assert_safe( $value );
+		} catch ( CredentialShapedRef $failure ) {
+			throw $is_ref ? $failure : new InvalidArgumentException( 'A deployment request field is unsafe.' );
 		}
 	}
 }

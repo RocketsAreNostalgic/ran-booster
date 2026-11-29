@@ -64,6 +64,9 @@ final class ManagedReleaseTargetRegistrar {
 	/** @var array<string, array{configuration: ManagedReleaseConfiguration, revision: int, token: string, user: int, installed_version?:string}> This request's Branch-to-release switch, never stored. */
 	private array $switches = array();
 
+	/** @var array<string, string> Request-local lock token for an admitted Release-to-Branch return, never stored. */
+	private array $returning = array();
+
 	/** @var array<string,callable():bool> Active, request-local consent checks for chosen release installs. */
 	private static array $chosen_guards = array();
 
@@ -96,7 +99,9 @@ final class ManagedReleaseTargetRegistrar {
 				add_filter( 'upgrader_pre_install', array( $this, 'fence_native_mutation' ), 1, 2 );
 				add_action( 'upgrader_process_complete', array( $this, 'complete_native_mutation' ), PHP_INT_MAX, 2 );
 				$register_before_offer_filter = function ( mixed $transient ): mixed {
-					$this->register_targets( false );
+					if ( ! self::is_return_to_branch_post_request() ) {
+						$this->register_targets( false );
+					}
 
 					return $transient;
 				};
@@ -185,6 +190,9 @@ final class ManagedReleaseTargetRegistrar {
 	}
 
 	private static function should_register_targets(): bool {
+		if ( self::is_return_to_branch_post_request() ) {
+			return false;
+		}
 		if ( ! function_exists( 'is_admin' ) ) {
 			return true;
 		}
@@ -196,6 +204,20 @@ final class ManagedReleaseTargetRegistrar {
 			|| self::constant_enabled( 'XMLRPC_REQUEST' )
 			|| self::constant_enabled( 'REST_REQUEST' )
 			|| self::constant_enabled( 'ALTERNATE_WP_CRON' );
+	}
+
+	private static function is_return_to_branch_post_request(): bool {
+		if ( 'POST' !== strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? '' ) ) ) {
+			return false;
+		}
+		$script = basename( str_replace( '\\', '/', (string) ( $_SERVER['SCRIPT_NAME'] ?? '' ) ) );
+		if ( 'admin-post.php' !== ( $GLOBALS['pagenow'] ?? null ) && 'admin-post.php' !== $script ) {
+			return false;
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.NonceVerification.Missing -- Read-only request routing before the handler verifies capability and nonce; mutation fences remain active.
+		$action = $_POST['action'] ?? $_GET['action'] ?? null;
+
+		return is_string( $action ) && 'ran_booster_release_return_to_branch' === $action;
 	}
 
 	private static function constant_enabled( string $name ): bool {
@@ -315,6 +337,55 @@ final class ManagedReleaseTargetRegistrar {
 		unset( $this->switches[ self::key( $type, $identifier ) ] );
 	}
 
+	/** Report whether the target currently owns an unresolved branch deployment attempt. */
+	public function has_unresolved_attempt( string $type, string $identifier ): bool {
+		return true === $this->attempts?->has_unresolved_target_attempt( $type, $identifier, directory_scope: true );
+	}
+
+	/**
+	 * Admit one Release-to-Branch return for this request only, bound to the exact held updater lock token.
+	 * Fails closed if a native release target is already registered for that target in this request.
+	 */
+	public function admit_return_to_branch( string $type, string $identifier, string $lock_token ): bool {
+		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || '' === $identifier || '' === $lock_token ) {
+			return false;
+		}
+		$key = self::key( $type, $identifier );
+		if ( isset( $this->targets[ $key ] ) || isset( $this->switches[ $key ] ) || isset( $this->returning[ $key ] ) ) {
+			return false;
+		}
+		try {
+			$current = $this->updater_lock->current_token();
+		} catch ( Throwable ) {
+			return false;
+		}
+		if ( null === $current || ! hash_equals( $lock_token, $current ) ) {
+			return false;
+		}
+		$this->returning[ $key ] = $lock_token;
+
+		return true;
+	}
+
+	/** Remove request-local Release-to-Branch return admission. */
+	public function withdraw_return_to_branch( string $type, string $identifier ): void {
+		unset( $this->returning[ self::key( $type, $identifier ) ] );
+	}
+
+	private function is_admitted_return_to_branch( string $key ): bool {
+		$returning_token = $this->returning[ $key ] ?? null;
+		if ( null === $returning_token || isset( $this->targets[ $key ] ) ) {
+			return false;
+		}
+		try {
+			$current = $this->updater_lock->current_token();
+		} catch ( Throwable ) {
+			return false;
+		}
+
+		return null !== $current && hash_equals( $returning_token, $current );
+	}
+
 	public function suppress_unauthorized_plugin_offers( mixed $transient ): mixed {
 		return $this->suppress_unauthorized_offers( 'plugin', $transient );
 	}
@@ -352,6 +423,9 @@ final class ManagedReleaseTargetRegistrar {
 				unset( $this->native_updates[ $key ] );
 			}
 
+			return $reply;
+		}
+		if ( ! $bulk && $this->is_admitted_return_to_branch( $key ) ) {
 			return $reply;
 		}
 		try {
@@ -456,6 +530,9 @@ final class ManagedReleaseTargetRegistrar {
 				unset( $this->native_updates[ $key ] );
 			}
 
+			return $reply;
+		}
+		if ( $this->is_admitted_return_to_branch( $key ) ) {
 			return $reply;
 		}
 		if ( null === $pending ) {

@@ -83,7 +83,7 @@ is not a replacement public API.
 | Follow stable or preview releases | Choose the release track in package settings. Preview includes eligible prereleases and stable releases, never drafts. Changing track does not install or downgrade. |
 | Refresh an existing release-managed package | **Check releases** on managed Plugins or Themes; **Open WordPress updates** hands installation to WordPress. Disabled, Manual and Automatic retain their distinct authority. |
 | Install a not-yet-managed plugin or theme from a release | Use Core's Install Plugin or Install Theme release controls. Listing is metadata-only; inspection validates and discards the ZIP; Install freshly acquires it and verifies the inspected selection. Partial or uncertain outcomes do not claim adoption. |
-| Return to the retained branch | In the Branch view, **Use branch** changes source authority without deploying files or removing repository webhooks. Source switching preserves Disabled and Manual and resets Automatic to Manual. |
+| Return to a branch | In package settings → Branch, **Use branch** previews the chosen branch build (defaulting to the retained branch, or the repository's default branch when left empty), confirms the resolved version and commit (with explicit consent when older), installs that branch ZIP, records the branch, and leaves Updates on Manual without removing repository webhooks. Packages whose Updates setting is Disabled or forced off are refused; set Updates to Manual first. |
 | Prepare release automation for an eligible repository | Core's release-workflow helper assesses, previews and explicitly proposes an initial draft setup PR, with outcome readback. The maintainer owns merge and subsequent files. |
 
 The historical helper's template-update operations are deliberately absent
@@ -411,9 +411,16 @@ push. **Disabled** permits neither.
    superseded or cannot be verified, the page reports that explicitly.
 
 Changing Stable/Preview channel later updates eligibility and invalidates the
-native transient; it does not install or downgrade. Returning to Branch changes
-the source authority and invalidates release state; branch operations resume
-only against the new source revision.
+native transient; it does not install or downgrade. Returning to Branch mirrors
+the switch to Releases (PU-041): **Use branch** previews the chosen branch
+archive (disposable ZIP, cleaned up immediately), confirms the resolved branch,
+commit and version (requiring explicit consent when older), installs that exact
+branch build through `BranchUpdater::for_admitted_attempt()` under
+`WordPressUpdaterLock::try_acquire_without_reclaim('return_to_branch')` with no
+`DeploymentAttempt` row, commits the source and branch change atomically while
+still holding the lock, sets Updates to Manual, and invalidates release and
+WordPress update caches. Packages with Updates set to Disabled or forced off
+are refused. Branch operations resume only against the new source revision.
 
 ### 2. Registration and normal release discovery
 

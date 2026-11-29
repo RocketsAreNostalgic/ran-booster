@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace RAN\WordPress;
 
+use RAN\Deployment\CredentialShapedRef;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\PackageMutationGuard;
+use RAN\RepositoryProvider\GitReferenceSyntax;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\PackageSource;
 use RAN\Storage\Database;
@@ -64,10 +66,11 @@ class ManagedReleaseStore {
 		PackageSource $new_source,
 		?ManagedReleaseConfiguration $configuration,
 		int $user_id,
-		string $expected_adoption_token
+		string $expected_adoption_token,
+		?string $branch = null
 	): bool {
 		PackageMutationGuard::assert_package_mutation_allowed();
-		if ( ! $this->valid_transition_arguments( $type, $identifier, $expected_source, $expected_revision, $new_source, $configuration, $user_id, $expected_adoption_token ) ) {
+		if ( ! $this->valid_transition_arguments( $type, $identifier, $expected_source, $expected_revision, $new_source, $configuration, $user_id, $expected_adoption_token, $branch ) ) {
 			return false;
 		}
 
@@ -83,12 +86,12 @@ class ManagedReleaseStore {
 		}
 		try {
 			$before = $this->row( $type, $identifier, true, $expected_adoption_token );
+			// A disabled package never switches source, whoever asks (#1264, #1273).
+			if ( DeploymentPolicy::DISABLED->value === ( $before->deployment_policy ?? null ) ) {
+				$database->query( 'ROLLBACK' );
+				return false;
+			}
 			if ( PackageSource::RELEASE_ASSET === $new_source ) {
-				// A disabled package never switches to release, whoever asks (#1264).
-				if ( DeploymentPolicy::DISABLED->value === ( $before->deployment_policy ?? null ) ) {
-					$database->query( 'ROLLBACK' );
-					return false;
-				}
 				$this->assert_release_subdirectory( $before );
 			}
 			$context = $this->transition_before_context( $before, $expected_adoption_token, $expected_source, $expected_revision );
@@ -124,7 +127,10 @@ class ManagedReleaseStore {
 				'deployment_policy'     => $next_policy,
 				'release_configuration' => $configuration?->to_json(),
 			);
-			$where       = array(
+			if ( null !== $branch ) {
+				$data['branch'] = $branch;
+			}
+			$where = array(
 				'adoption_token'    => $expected_adoption_token,
 				'package_type'      => self::type_id( $type ),
 				'package'           => $identifier,
@@ -139,7 +145,7 @@ class ManagedReleaseStore {
 			}
 
 			$after    = $this->row( $type, $identifier, true, $expected_adoption_token );
-			$verified = $this->transition_after_matches( $after, $expected_adoption_token, $new_source, $expected_revision, $expected_source, $data['release_configuration'], $next_policy );
+			$verified = $this->transition_after_matches( $after, $expected_adoption_token, $new_source, $expected_revision, $expected_source, $data['release_configuration'], $next_policy, $branch );
 			if ( ! $verified || ! $this->commit_transition( $database, $pinned ) ) {
 				$database->query( 'ROLLBACK' );
 				return false;
@@ -299,12 +305,23 @@ class ManagedReleaseStore {
 		PackageSource $new_source,
 		?ManagedReleaseConfiguration $configuration,
 		int $user_id,
-		string $expected_adoption_token
+		string $expected_adoption_token,
+		?string $branch = null
 	): bool {
 		\RAN\AdoptionIdentity::parse( $expected_adoption_token );
 		$this->assert_identity( $type, $identifier );
 		if ( $expected_revision < 1 || PHP_INT_MAX === $expected_revision || $user_id < 0 || $expected_source === $new_source ) {
 			return false;
+		}
+		if ( null !== $branch ) {
+			if ( PackageSource::BRANCH !== $new_source || ! GitReferenceSyntax::is_valid_named_reference( $branch ) ) {
+				return false;
+			}
+			try {
+				CredentialShapedRef::assert_safe( $branch );
+			} catch ( CredentialShapedRef ) {
+				return false;
+			}
 		}
 		return ( PackageSource::RELEASE_ASSET === $new_source ) === ( null !== $configuration );
 	}
@@ -333,14 +350,16 @@ class ManagedReleaseStore {
 		int $expected_revision,
 		PackageSource $expected_source,
 		?string $config_json,
-		string $next_policy
+		string $next_policy,
+		?string $expected_branch = null
 	): bool {
 		return ( $after->adoption_token ?? null ) === $expected_adoption_token
 			&& ( $after->source ?? null ) === $new_source->value
 			&& (int) ( $after->source_revision ?? 0 ) === $expected_revision + 1
 			&& ( $after->source_previous ?? null ) === $expected_source->value
 			&& ( $after->release_configuration ?? null ) === $config_json
-			&& ( $after->deployment_policy ?? null ) === $next_policy;
+			&& ( $after->deployment_policy ?? null ) === $next_policy
+			&& ( null === $expected_branch || ( $after->branch ?? null ) === $expected_branch );
 	}
 
 	private static function next_transition_policy( string $policy ): string {

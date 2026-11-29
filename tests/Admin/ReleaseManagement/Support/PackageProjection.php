@@ -9,8 +9,13 @@ final readonly class PackageProjection implements \RAN\Admin\PackageDisplayProje
 		private string $source_value = 'branch',
 		private string $type_value = 'plugin',
 		private int $revision_value = 3,
-		private string $subdirectory_value = ''
+		private string $subdirectory_value = '',
+		private string $branch_value = ''
 	) {
+	}
+
+	public function branch(): string {
+		return $this->branch_value;
 	}
 
 	public function type(): string {

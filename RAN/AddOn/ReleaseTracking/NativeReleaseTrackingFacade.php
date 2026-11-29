@@ -7,6 +7,8 @@ namespace RAN\AddOn\ReleaseTracking;
 use RAN\Internal\AnonymousLookupCooldown;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use InvalidArgumentException;
+use RAN\Deployment\AdmittedBranchHostAdapter;
+use RAN\Deployment\CredentialShapedRef;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\PackageMutationGuard;
@@ -14,9 +16,14 @@ use RAN\Deployment\PackageSourceGate;
 use RAN\Admin\CredentialAuthority;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;
+use RAN\PackageArtifactLimit;
 use RAN\PackageSource;
+use RAN\RepositoryProvider\ArchiveRequest;
+use RAN\RepositoryProvider\GitReferenceSyntax;
+use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
 use RAN\RepositoryProvider\RepositoryReleaseInspectionRejected;
@@ -38,7 +45,12 @@ use RAN\WordPress\ManagedReleaseStore;
 use RAN\WordPress\ManagedReleaseSubdirectoryNotSupported;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
+use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
+use RAN\WPBranchUpdater\V1\Runtime\BranchUpdater;
+use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -87,6 +99,10 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 	/** @var \Closure(string, string, string, string, bool, string, ?array{artifact_identity:string,artifact_sha256:string,installed_version:string}): string */
 	private \Closure $switch_install;
 
+	private WordPressCorePackageExecutor $branch_executor;
+
+	private string $maintenance_path;
+
 	/**
 	 * @param callable(string): bool|null         $can_manage
 	 * @param callable(string, string): bool|null $verify_nonce
@@ -112,9 +128,15 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		?callable $public_lookup_profile = null,
 		?RepositorySourceGuard $source_guard = null,
 		?callable $check_without_offer = null,
-		?callable $switch_install = null
+		?callable $switch_install = null,
+		?WordPressCorePackageExecutor $branch_executor = null,
+		?string $maintenance_path = null
 	) {
-		$this->switch_install = null === $switch_install ? \Closure::fromCallable( array( ManagedReleaseTargetRegistrar::class, 'install_release' ) ) : \Closure::fromCallable( $switch_install );
+		$this->switch_install   = null === $switch_install ? \Closure::fromCallable( array( ManagedReleaseTargetRegistrar::class, 'install_release' ) ) : \Closure::fromCallable( $switch_install );
+		$this->branch_executor  = $branch_executor ?? new WordPressCorePackageExecutor();
+		$this->maintenance_path = null !== $maintenance_path && '' !== trim( $maintenance_path )
+			? $maintenance_path
+			: ( ( defined( 'ABSPATH' ) ? ABSPATH : sys_get_temp_dir() . '/' ) . '.maintenance' );
 
 		$this->updater_lock = $updater_lock;
 
@@ -190,7 +212,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 	private function nonce_scope( string $operation, string $type, string $identifier, int $source_revision, string $channel, Package $package ): string {
 		$token     = \RAN\AdoptionIdentity::of( $package ) ?? throw new InvalidArgumentException( 'The adoption identity is unavailable.' );
 		$preflight = in_array( $operation, array( 'preflight', 'assessment_preflight', 'list_candidates', 'inspect_candidate' ), true );
-		if ( ! in_array( $operation, array( 'preflight', 'assessment_preflight', 'list_candidates', 'inspect_candidate', 'enable', 'refresh', 'change_channel', 'return_to_branch' ), true )
+		if ( ! in_array( $operation, array( 'preflight', 'assessment_preflight', 'list_candidates', 'inspect_candidate', 'enable', 'refresh', 'change_channel', 'return_to_branch', 'return_preflight' ), true )
 			|| ! in_array( $type, array( 'plugin', 'theme' ), true )
 			|| '' === $identifier
 
@@ -1055,78 +1077,532 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		return 'ran_booster_check_off_' . md5( $type . "\0" . $identifier );
 	}
 
-	public function return_to_branch(
-		string $type,
-		string $identifier,
-		int $expected_source_revision,
-		string $nonce
-	): ReleaseTrackingResult {
+	/** Report whether the package's provider is available with Archive API v2+ support for Return to Branch. */
+	public function return_provider_available( string $type, string $identifier ): bool {
+		try {
+			return $this->has_v2_branch_provider( $this->package( $type, $identifier ) );
+		} catch ( Throwable ) {
+			return false;
+		}
+	}
+
+	private function has_v2_branch_provider( Package $package ): bool {
+		$provider_code = $package->get_provider_code();
+		if ( null === $provider_code || '' === $provider_code ) {
+			return false;
+		}
+		try {
+			$code = ProviderCode::parse( $provider_code );
+			$this->providers->get( $code );
+			$meta = $this->providers->metadata()[ $code->value ] ?? null;
+			return null !== $meta && $meta->archive_api_version >= 2;
+		} catch ( Throwable ) {
+			return false;
+		}
+	}
+
+	/**
+	 * Preview switching a release-managed package to a target branch by downloading,
+	 * validating, and unconditionally discarding the branch archive (PU-024).
+	 *
+	 * @return array{successful:bool,code:string,branch?:string,commit?:string,branch_version?:string,installed_version?:string,relationship?:'newer'|'same'|'older',rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string}
+	 */
+	public function preview_return_to_branch( string $type, string $identifier, int $expected_source_revision, string $target_branch, string $nonce ): array {
 		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
-			return ReleaseTrackingResult::failed(
-				UnsupportedRuntimeException::ERROR_CODE,
-				'Release tracking is unavailable on WordPress Multisite.'
-			);
+			return self::preview_error( UnsupportedRuntimeException::ERROR_CODE );
+		}
+		$package = $this->authorized( 'return_preflight', $type, $identifier, $expected_source_revision, $nonce );
+		if ( null === $package ) {
+			return self::preview_error( 'forbidden' );
+		}
+		$live = $this->recheck_return_package( $type, $identifier, $expected_source_revision, $package );
+		if ( null === $live ) {
+			return self::preview_error( 'source_changed' );
+		}
+		$blocker = $this->return_preflight_blocker( $type, $identifier, $expected_source_revision, $live );
+		return '' !== $blocker ? self::preview_error( $blocker ) : $this->resolve_and_preview_branch( $type, $identifier, $live, $target_branch, true );
+	}
+
+	/**
+	 * @param array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}|null $confirmed_return
+	 */
+	public function return_to_branch( string $type, string $identifier, int $expected_source_revision, string $nonce, ?array $confirmed_return = null ): ReleaseTrackingResult {
+		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
+			return ReleaseTrackingResult::failed( UnsupportedRuntimeException::ERROR_CODE, 'Release tracking is unavailable on WordPress Multisite.' );
 		}
 
 		$package = $this->authorized( 'return_to_branch', $type, $identifier, $expected_source_revision, $nonce );
 		if ( null === $package ) {
-			return ReleaseTrackingResult::failed( 'forbidden', 'The package source could not be changed.' );
+			return $this->return_failure_result( 'forbidden' );
 		}
-		if ( PackageSourceGate::pauses( PackageSource::BRANCH, fresh: true ) ) {
-			return self::source_paused();
+		$package = $this->recheck_return_package( $type, $identifier, $expected_source_revision, $package );
+		if ( null === $package ) {
+			return $this->return_failure_result( 'source_changed' );
+		}
+		$blocker = $this->return_preflight_blocker( $type, $identifier, $expected_source_revision, $package );
+		if ( '' !== $blocker ) {
+			return $this->return_failure_result( $blocker );
+		}
+		$adoption_token = \RAN\AdoptionIdentity::of( $package );
+		if ( null !== $this->registrar->target( $type, $identifier ) || null === $adoption_token ) {
+			return $this->return_failure_result( 'branch_switch_unavailable' );
+		}
+
+		// O1: Run programmatic fallback preview before acquiring the global updater lock.
+		if ( null === $confirmed_return ) {
+			$preview = $this->resolve_and_preview_branch( $type, $identifier, $package, (string) $package->get_branch(), false );
+			if ( ! $preview['successful'] ) {
+				return $this->return_failure_result( $preview['code'] );
+			}
+			if ( 'older' === ( $preview['relationship'] ?? '' ) ) {
+				return $this->return_failure_result( DeploymentOutcome::CODE_DOWNGRADE_BLOCKED );
+			}
+			$confirmed_return = array(
+				'branch'            => $preview['branch'] ?? '',
+				'commit'            => $preview['commit'] ?? '',
+				'branch_version'    => $preview['branch_version'] ?? '',
+				'installed_version' => $preview['installed_version'] ?? '',
+				'allow_older'       => false,
+			);
+		}
+
+		$validated = $this->validate_confirmed_return( $confirmed_return, $package );
+		if ( is_string( $validated ) ) {
+			return $this->return_failure_result( $validated );
+		}
+
+		try {
+			$lock_token = $this->updater_lock->try_acquire_without_reclaim( 'return_to_branch' );
+		} catch ( Throwable ) {
+			return $this->return_failure_result( 'branch_switch_unavailable' );
+		}
+		if ( null === $lock_token ) {
+			return $this->return_failure_result( DeploymentOutcome::CODE_LOCK_UNAVAILABLE );
+		}
+
+		$deployed     = false;
+		$transitioned = false;
+		try {
+			if ( $this->updater_lock->current_token() !== $lock_token || ! $this->registrar->admit_return_to_branch( $type, $identifier, $lock_token ) ) {
+				return $this->return_failure_result( 'branch_switch_unavailable' );
+			}
+
+			$outcome = $this->execute_confirmed_return( $type, $identifier, $expected_source_revision, $package, $adoption_token, $lock_token, $validated );
+			if ( 'deployed' !== $outcome ) {
+				return $this->return_failure_result( $outcome );
+			}
+			$deployed = true;
+
+			if ( $this->updater_lock->current_token() !== $lock_token ) {
+				return $this->return_failure_result( 'management_state_uncertain' );
+			}
+
+			try {
+				$this->store->require_transition_ready();
+				$transitioned = $this->store->transition(
+					$type,
+					$identifier,
+					PackageSource::RELEASE_ASSET,
+					$expected_source_revision,
+					PackageSource::BRANCH,
+					null,
+					function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0,
+					$adoption_token,
+					$validated['branch']
+				);
+			} catch ( Throwable ) {
+				$transitioned = false;
+			}
+			if ( ! $transitioned ) {
+				return $this->return_failure_result( 'management_state_uncertain' );
+			}
+		} catch ( Throwable ) {
+			return $this->return_failure_result( $deployed ? 'management_state_uncertain' : 'branch_switch_unavailable' );
+		} finally {
+			$this->registrar->withdraw_return_to_branch( $type, $identifier );
+			try {
+				if ( ! $this->updater_lock->release( $lock_token ) ) {
+					BoosterLogger::log( 'Managed release mutation lock could not be released.' );
+				}
+			} catch ( Throwable $failure ) {
+				BoosterLogger::log_exception( 'Managed release mutation lock release failed.', $failure );
+			}
+		}
+
+		try {
+			( $this->invalidate_native )( $type );
+		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed source transition is authoritative; cache cleanup is best effort.
+		} catch ( Throwable ) {
 		}
 		try {
-			if ( PackageSource::RELEASE_ASSET !== $package->get_source()
-
-				|| $expected_source_revision !== $package->get_source_revision() ) {
-				return ReleaseTrackingResult::failed( 'source_changed', self::SOURCE_CHANGED_MESSAGE );
+			if ( 'plugin' === $type && function_exists( 'wp_clean_plugins_cache' ) ) {
+				wp_clean_plugins_cache( true );
+			} elseif ( 'theme' === $type && function_exists( 'wp_clean_themes_cache' ) ) {
+				wp_clean_themes_cache( true );
 			}
-			$changed = $this->mutate_with_updater_lock(
-				function () use ( $type, $identifier, $expected_source_revision, $package ): bool {
-					$token = \RAN\AdoptionIdentity::of( $package );
-					if ( null === $token || \RAN\AdoptionIdentity::of( $this->package( $type, $identifier ) ) !== $token ) {
-						return false;
-					}
-					return $this->store->transition(
-						$type,
-						$identifier,
-						PackageSource::RELEASE_ASSET,
-						$expected_source_revision,
-						PackageSource::BRANCH,
-						null,
-						function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0,
-						$token
-					);
-				}
-			);
-			if ( ! is_bool( $changed ) ) {
-				return match ( $changed ) {
-					DeploymentOutcome::CODE_LOCK_UNAVAILABLE => ReleaseTrackingResult::failed( $changed, 'The WordPress package updater lock is occupied.' ),
-					default => ReleaseTrackingResult::failed( 'branch_switch_unavailable', 'Booster could not verify the switch to Branch.' ),
-				};
-			}
-
-			if ( ! $changed ) {
-				return ReleaseTrackingResult::failed( 'source_changed', self::SOURCE_CHANGED_MESSAGE );
-			}
-			$target = $this->registrar->target( $type, $identifier );
-			if ( null !== $target ) {
-				try {
-					$target->refresh();
-				// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed source transition is authoritative; cache cleanup is best effort.
-				} catch ( Throwable ) {
-				}
-			}
-			try {
-				( $this->invalidate_native )( $type );
-			// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed source transition is authoritative; cache cleanup is best effort.
-			} catch ( Throwable ) {
-			}
-
-			return ReleaseTrackingResult::succeeded( 'branch_restored', 'Branch-based package management is restored.' );
+		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed source transition is authoritative; WordPress package cache cleanup is best effort.
 		} catch ( Throwable ) {
-			return ReleaseTrackingResult::failed( 'branch_switch_unavailable', 'Booster could not verify the switch to Branch.' );
 		}
+
+		return ReleaseTrackingResult::succeeded( 'branch_restored', 'Branch-based package management is restored.' );
+	}
+
+	private function recheck_return_package( string $type, string $identifier, int $expected_source_revision, Package $authorized_package ): ?Package {
+		try {
+			$live = $this->package( $type, $identifier );
+		} catch ( Throwable ) {
+			return null;
+		}
+		$authorized_token = \RAN\AdoptionIdentity::of( $authorized_package );
+		$live_token       = \RAN\AdoptionIdentity::of( $live );
+		return null !== $authorized_token && null !== $live_token
+			&& hash_equals( $authorized_token, $live_token )
+			&& PackageSource::RELEASE_ASSET === $live->get_source()
+			&& $expected_source_revision === $live->get_source_revision()
+			? $live
+			: null;
+	}
+
+	private function return_preflight_blocker( string $type, string $identifier, int $expected_source_revision, Package $package ): string {
+		$slug  = (string) $package->get_slug();
+		$basic = match ( true ) {
+			PackageSource::RELEASE_ASSET !== $package->get_source() || $expected_source_revision !== $package->get_source_revision() => 'source_changed',
+			PackageSourceGate::pauses( PackageSource::BRANCH, fresh: true ) => DeploymentOutcome::CODE_SOURCE_PAUSED,
+			PackageMutationGuard::file_mods_disabled() => 'policy_forced_off',
+			DeploymentPolicy::DISABLED === $package->get_deployment_policy() => 'policy_disabled',
+			PackageMutationGuard::is_booster_folder( $type, $slug ) || PackageMutationGuard::is_booster_plugin_file( $identifier ) => 'forbidden',
+			! PackageDirectory::is_valid_name( $slug ) => 'invalid_request',
+			'plugin' === $type && ! str_contains( $identifier, '/' ) => DeploymentOutcome::CODE_PACKAGE_SINGLE_FILE_UNSUPPORTED,
+			default => '',
+		};
+		if ( '' !== $basic ) {
+			return $basic;
+		}
+		try {
+			if ( $this->registrar->has_unresolved_attempt( $type, $identifier ) ) {
+				return 'operation_in_progress';
+			}
+			if ( $this->updater_lock->is_occupied() ) {
+				return DeploymentOutcome::CODE_LOCK_UNAVAILABLE;
+			}
+		} catch ( Throwable ) {
+			return 'branch_switch_unavailable';
+		}
+
+		return '' === (string) $package->get_provider_repository_id() || ! $this->has_v2_branch_provider( $package )
+			? 'provider_unavailable'
+			: '';
+	}
+
+	/** @return array{successful:false,code:string} */
+	private static function preview_error( string $code ): array {
+		return array(
+			'successful' => false,
+			'code'       => $code,
+		);
+	}
+
+	private static function is_valid_branch_ref( string $branch ): bool {
+		if ( ! GitReferenceSyntax::is_valid_named_reference( $branch ) ) {
+			return false;
+		}
+		try {
+			CredentialShapedRef::assert_safe( $branch );
+			return true;
+		} catch ( CredentialShapedRef ) {
+			return false;
+		}
+	}
+
+	/**
+	 * @return array{
+	 *   successful: bool,
+	 *   code: string,
+	 *   branch?: string,
+	 *   commit?: string,
+	 *   branch_version?: string,
+	 *   installed_version?: string,
+	 *   relationship?: 'newer'|'same'|'older',
+	 *   rate_limit?: array{provider:string,retry_at:int|null},
+	 *   rate_limited_provider?: string
+	 * }
+	 */
+	private function resolve_and_preview_branch(
+		string $type,
+		string $identifier,
+		Package $package,
+		string $target_branch,
+		bool $allow_public_lookup_profile
+	): array {
+		$provider_code_str = (string) $package->get_provider_code();
+		$stored_repo_id    = (string) $package->get_provider_repository_id();
+		$slug              = (string) $package->get_slug();
+		$installed_version = trim( $package->get_version() );
+		if ( '' === $installed_version ) {
+			return self::preview_error( 'version_comparison_unavailable' );
+		}
+		$trimmed_branch = trim( $target_branch );
+		if ( '' !== $trimmed_branch && ! self::is_valid_branch_ref( $trimmed_branch ) ) {
+			return self::preview_error( 'invalid_branch' );
+		}
+
+		$subdirectory = null;
+		$raw_subdir   = $package->get_subdirectory();
+		if ( is_string( $raw_subdir ) && '' !== trim( $raw_subdir ) ) {
+			try {
+				$subdirectory = PackageDirectory::normalize( $raw_subdir );
+			} catch ( InvalidArgumentException ) {
+				return self::preview_error( 'invalid_request' );
+			}
+		}
+
+		try {
+			$provider_code = ProviderCode::parse( $provider_code_str );
+			$provider      = $this->providers->get( $provider_code );
+		} catch ( Throwable ) {
+			return self::preview_error( 'provider_unavailable' );
+		}
+
+		$repositories = $allow_public_lookup_profile
+			? $this->release_browser_repositories( $package )
+			: array( $package->get_repository()->reference );
+		if ( array() === $repositories ) {
+			return self::preview_error( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_UNAVAILABLE );
+		}
+
+		$maximum_artifact_bytes = PackageArtifactLimit::resolve();
+		$last_failure           = self::preview_error( 'unable_to_check' );
+
+		foreach ( $repositories as $repository ) {
+			if ( $repository->private && null === $repository->credential_id ) {
+				return self::preview_error( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_UNAVAILABLE );
+			}
+			$branch = $trimmed_branch;
+			if ( '' === $branch ) {
+				try {
+					$descriptor = $provider->resolve_repository(
+						new RepositoryLookupRequest( $repository->locator, $repository->credential_id, ! $repository->private )
+					);
+				} catch ( Throwable $failure ) {
+					$last_failure = $this->branch_preview_provider_failure( $failure, $repository, $provider_code->value );
+					continue;
+				}
+				if ( ! hash_equals( $stored_repo_id, $descriptor->provider_repository_id ) ) {
+					return self::preview_error( DeploymentOutcome::CODE_PROVIDER_REPOSITORY_CHANGED );
+				}
+				$branch = trim( $descriptor->default_branch );
+				if ( ! self::is_valid_branch_ref( $branch ) ) {
+					return self::preview_error( 'invalid_branch' );
+				}
+			}
+
+			$declaration               = new BranchDeploymentDeclaration( 'return-preview', $type, $slug, $repository->locator, $stored_repo_id, $branch, null, 'update', $subdirectory, $identifier );
+			$captured_provider_failure = null;
+			try {
+				$prepared = AdmittedBranchHostAdapter::prepare_validated_archive(
+					$this->providers,
+					$provider_code,
+					new ArchiveRequest( $repository, $branch ),
+					$declaration,
+					$maximum_artifact_bytes,
+					array(
+						'operation' => 'return_to_branch_preview',
+						'provider'  => $provider_code->value,
+					),
+					static function ( Throwable $failure ) use ( &$captured_provider_failure ): never {
+						$captured_provider_failure = $failure;
+						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Only the closed outcome code is transported.
+						throw new AdmittedBranchStageFailure( DeploymentOutcome::from_provider_failure( $failure )->get_code() );
+					},
+					false
+				);
+				$artifact = $prepared['artifact'];
+			} catch ( AdmittedBranchStageFailure $stage ) {
+				if ( null !== $captured_provider_failure ) {
+					$last_failure = $this->branch_preview_provider_failure( $captured_provider_failure, $repository, $provider_code->value );
+					continue;
+				}
+
+				return self::preview_error( $stage->outcome_code );
+			} catch ( Throwable ) {
+				return self::preview_error( 'unable_to_check' );
+			}
+
+			$cleanup_failed = false;
+			try {
+				$resolved_ref   = $artifact->resolved_ref();
+				$branch_version = $artifact->expected_version();
+			} finally {
+				try {
+					$artifact->cleanup();
+				} catch ( Throwable ) {
+					$cleanup_failed = true;
+				}
+			}
+			if ( $cleanup_failed ) {
+				return self::preview_error( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED );
+			}
+			if ( 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $resolved_ref ) ) {
+				return self::preview_error( DeploymentOutcome::CODE_ARCHIVE_REVISION_INVALID );
+			}
+
+			$cmp = version_compare( $branch_version, $installed_version );
+
+			return array(
+				'successful'        => true,
+				'code'              => 'ready',
+				'branch'            => $branch,
+				'commit'            => $resolved_ref,
+				'branch_version'    => $branch_version,
+				'installed_version' => $installed_version,
+				'relationship'      => $cmp > 0 ? 'newer' : ( $cmp < 0 ? 'older' : 'same' ),
+			);
+		}
+
+		return $last_failure;
+	}
+
+	/**
+	 * @return array{successful:false,code:string,rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string}
+	 */
+	private function branch_preview_provider_failure( Throwable $failure, RepositoryReference $repository, string $provider ): array {
+		$code       = DeploymentOutcome::from_provider_failure( $failure )->get_code();
+		$rate_limit = ProviderFailure::from_throwable( $failure )?->rate_limit( $this->providers->metadata()[ $provider ]->label ?? '', time() );
+		$result     = self::preview_error( null !== $rate_limit ? 'rate_limited' : $code );
+		if ( null !== $rate_limit ) {
+			$result['rate_limit'] = $rate_limit;
+			if ( ! $repository->private && null === $repository->credential_id ) {
+				$result['rate_limited_provider'] = $provider;
+			}
+		}
+
+		return $result;
+	}
+
+	/**
+	 * @param array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool} $confirmed_return
+	 * @return array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}|string
+	 */
+	private function validate_confirmed_return( array $confirmed_return, Package $package ): array|string {
+		$branch            = trim( $confirmed_return['branch'] );
+		$commit            = $confirmed_return['commit'];
+		$branch_version    = $confirmed_return['branch_version'];
+		$installed_version = $confirmed_return['installed_version'];
+		$allow_older       = $confirmed_return['allow_older'];
+
+		if ( ! self::is_valid_branch_ref( $branch ) ) {
+			return 'invalid_branch';
+		}
+		if ( 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $commit )
+			|| '' === $branch_version || strlen( $branch_version ) > 64
+			|| '' === $installed_version || strlen( $installed_version ) > 64
+			|| ! hash_equals( $installed_version, $package->get_version() ) ) {
+			return 'branch_selection_changed';
+		}
+		if ( ! $allow_older && version_compare( $branch_version, $installed_version, '<' ) ) {
+			return DeploymentOutcome::CODE_DOWNGRADE_BLOCKED;
+		}
+
+		return array(
+			'branch'            => $branch,
+			'commit'            => $commit,
+			'branch_version'    => $branch_version,
+			'installed_version' => $installed_version,
+			'allow_older'       => $allow_older,
+		);
+	}
+
+	/**
+	 * @param array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool} $confirmed
+	 */
+	private function execute_confirmed_return(
+		string $type,
+		string $identifier,
+		int $expected_source_revision,
+		Package $package,
+		string $adoption_token,
+		string $lock_token,
+		array $confirmed
+	): string {
+		$provider_code  = ProviderCode::parse( (string) $package->get_provider_code() );
+		$stored_repo_id = (string) $package->get_provider_repository_id();
+		$reference      = $package->get_repository()->reference;
+		$raw_subdir     = $package->get_subdirectory();
+		$subdirectory   = is_string( $raw_subdir ) && '' !== trim( $raw_subdir ) ? PackageDirectory::normalize( $raw_subdir ) : null;
+		$declaration    = new BranchDeploymentDeclaration(
+			'return-' . $expected_source_revision,
+			$type,
+			(string) $package->get_slug(),
+			$reference->locator,
+			$stored_repo_id,
+			$confirmed['branch'],
+			null,
+			'update',
+			$subdirectory,
+			$identifier,
+			// Double defense-in-depth: declaration selected_commit is set ONLY when operator confirmed downgrade.
+			selected_commit: $confirmed['allow_older'] ? $confirmed['commit'] : null
+		);
+		$adapter = new ReturnToBranchHostAdapter(
+			$this->plugins,
+			$this->themes,
+			$this->registrar,
+			$this->updater_lock,
+			$this->providers,
+			$this->branch_executor,
+			$this->maintenance_path,
+			$type,
+			$identifier,
+			$expected_source_revision,
+			$adoption_token,
+			$lock_token,
+			$package,
+			$provider_code,
+			$reference,
+			$confirmed,
+			PackageArtifactLimit::resolve()
+		);
+
+		try {
+			$branches = BranchUpdater::for_admitted_attempt( $declaration, $adapter, $adapter, $adapter, $adapter, $adapter );
+			$outcome  = 'plugin' === $type
+				? $branches->plugin( $reference->locator, $stored_repo_id, $confirmed['branch'], plugin_file: $identifier, subdirectory: $subdirectory )->deploy()
+				: $branches->theme( $reference->locator, $stored_repo_id, $confirmed['branch'], $identifier, $subdirectory )->deploy();
+		} catch ( Throwable ) {
+			return $adapter->fenced() ? 'management_state_uncertain' : 'branch_switch_unavailable';
+		}
+
+		return match ( $outcome ) {
+			'deployed' => 'deployed',
+			'interrupted', 'restoration_uncertain', 'maintenance_remaining', 'installed_version_mismatch', 'activation_state_changed', 'persistence_uncertain' => 'management_state_uncertain',
+			'upgrader_failed' => 'wordpress_failed',
+			'provider_rate_limited' => 'rate_limited',
+			'deployment_file_mods_disabled' => 'policy_forced_off',
+			default => $outcome,
+		};
+	}
+
+	private function return_failure_result( string $code ): ReleaseTrackingResult {
+		if ( DeploymentOutcome::CODE_SOURCE_PAUSED === $code ) {
+			return self::source_paused();
+		}
+
+		$message = match ( $code ) {
+			'source_changed' => self::SOURCE_CHANGED_MESSAGE,
+			'policy_forced_off' => 'Updates are turned off by this site configuration.',
+			'policy_disabled' => 'Updates are disabled for this package.',
+			DeploymentOutcome::CODE_LOCK_UNAVAILABLE => 'The WordPress package updater lock is occupied.',
+			DeploymentOutcome::CODE_DOWNGRADE_BLOCKED => 'The branch build is older than the installed version.',
+			'management_state_uncertain' => 'Booster could not confirm the final installation or management state.',
+			'operation_in_progress' => 'Another deployment is still running or needs attention.',
+			'invalid_branch' => 'The target branch name is invalid.',
+			'branch_selection_changed' => 'The branch build or installed version changed after confirmation.',
+			'provider_unavailable' => 'The Git provider or branch archive support is unavailable.',
+			'forbidden' => 'The package source could not be changed.',
+			default => 'Booster could not switch this package to Branch.',
+		};
+
+		return ReleaseTrackingResult::failed( $code, $message );
 	}
 
 	/**

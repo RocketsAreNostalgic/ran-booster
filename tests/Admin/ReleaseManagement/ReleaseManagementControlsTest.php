@@ -70,6 +70,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 				'wp_ajax_ran_booster_release_list_candidates',
 				'wp_ajax_ran_booster_release_inspect',
 				'wp_ajax_ran_booster_release_switch_preflight',
+				'wp_ajax_ran_booster_branch_return_preflight',
 				'wp_ajax_ran_booster_managed_release_list_candidates',
 				'wp_ajax_ran_booster_managed_release_inspect',
 			),
@@ -180,7 +181,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 		self::assertSame( 'Releases', $sections[0]['summary'] );
 		self::assertStringContainsString( 'choose Releases, review Release readiness, then choose Use releases', $html );
 		self::assertStringContainsString( 'Booster checks and installs the release in one step; viewing settings changes nothing.', $html );
-		self::assertStringContainsString( 'Updates set to Disabled can&#039;t switch to releases', $html );
+		self::assertStringContainsString( 'Updates set to Disabled can&#039;t switch in either direction', $html );
 		self::assertStringContainsString( 'Use Check releases on the managed Plugins or Themes screen', $html );
 		self::assertStringNotContainsString( 'Release Deployments', $html );
 		self::assertStringNotContainsString( 'ran-booster-release-deployments', $html );

@@ -204,8 +204,42 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 		return array() === $this->stored_checks ? null : $this->stored_checks[ count( $this->stored_checks ) - 1 ];
 	}
 
-	public function return_to_branch( string $type, string $identifier, int $expected_source_revision, string $nonce ): ReleaseTrackingResult {
-		$this->calls[] = array( 'return_to_branch', $type, $identifier, $expected_source_revision, $nonce );
+	/** @var array{successful:bool,code:string,branch?:string,commit?:string,branch_version?:string,installed_version?:string,relationship?:'newer'|'same'|'older',rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string}|null */
+	public ?array $return_preview_result = null;
+
+	public bool $return_provider_available = true;
+
+	/** @var array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}|null */
+	public ?array $last_confirmed_return = null;
+
+	public function return_provider_available( string $type, string $identifier ): bool {
+		unset( $type, $identifier );
+		return $this->return_provider_available;
+	}
+
+	/**
+	 * @return array{successful:bool,code:string,branch?:string,commit?:string,branch_version?:string,installed_version?:string,relationship?:'newer'|'same'|'older',rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string}
+	 */
+	public function preview_return_to_branch( string $type, string $identifier, int $expected_source_revision, string $target_branch, string $nonce ): array {
+		$this->calls[] = array( 'preview_return_to_branch', $type, $identifier, $expected_source_revision, $target_branch, $nonce );
+
+		return $this->return_preview_result ?? array(
+			'successful'        => true,
+			'code'              => 'ready',
+			'branch'            => '' === $target_branch ? 'main' : $target_branch,
+			'commit'            => 'abcdef1234567890abcdef1234567890abcdef12',
+			'branch_version'    => '1.2.0',
+			'installed_version' => '1.0.0',
+			'relationship'      => 'newer',
+		);
+	}
+
+	/**
+	 * @param array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}|null $confirmed_return
+	 */
+	public function return_to_branch( string $type, string $identifier, int $expected_source_revision, string $nonce, ?array $confirmed_return = null ): ReleaseTrackingResult {
+		$this->calls[]               = array( 'return_to_branch', $type, $identifier, $expected_source_revision, $nonce );
+		$this->last_confirmed_return = $confirmed_return;
 
 		return ReleaseTrackingResult::succeeded( 'branch_restored', 'Branch management restored.' );
 	}

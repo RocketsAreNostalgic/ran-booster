@@ -44,7 +44,7 @@ global $wpdb;
 $ran_booster_wait_for_peer_contention = static function ( string $dir, WP_Filesystem_Direct $filesystem, string $expected_info_fragment ): void {
 	$attempting_value = $filesystem->get_contents( $dir . '/attempting' );
 	if ( ! is_string( $attempting_value ) || 1 !== preg_match( '/\A[1-9]\d*\z/D', trim( $attempting_value ) ) ) {
-		return;
+		throw new RuntimeException( 'Race peer connection ID is unavailable.' );
 	}
 	$peer_id = (int) trim( $attempting_value );
 	if ( ! defined( 'DB_USER' ) || ! defined( 'DB_PASSWORD' ) || ! defined( 'DB_NAME' ) || ! defined( 'DB_HOST' )
@@ -161,13 +161,17 @@ if ( ! is_array( $ran_booster_race_confirmation )
 	|| ! is_string( $ran_booster_race_confirmation['installed_digest'] ?? null ) ) {
 	throw new RuntimeException( 'Race confirmation is unavailable.' );
 }
-$ran_booster_race_owner  = str_ends_with( $ran_booster_race_action, '-owner' );
+$ran_booster_race_owner   = str_ends_with( $ran_booster_race_action, '-owner' );
+$ran_booster_race_peer_id = $ran_booster_race_owner ? 0 : (int) $wpdb->get_var( 'SELECT CONNECTION_ID()' );
+if ( ! $ran_booster_race_owner && $ran_booster_race_peer_id <= 0 ) {
+	throw new RuntimeException( 'Race peer connection ID is unavailable.' );
+}
 $ran_booster_race_paused = false;
-$ran_booster_race_filter = static function ( string $query ) use ( &$ran_booster_race_paused, $ran_booster_race_owner, $ran_booster_race_dir, $ran_booster_race_filesystem, $ran_booster_wait_for_peer_contention ): string {
+$ran_booster_race_filter = static function ( string $query ) use ( &$ran_booster_race_paused, $ran_booster_race_owner, $ran_booster_race_peer_id, $ran_booster_race_dir, $ran_booster_race_filesystem, $ran_booster_wait_for_peer_contention ): string {
 	$target = $ran_booster_race_owner ? Database::attempt_table_name() : ran_booster_table_name();
 	if ( ! $ran_booster_race_paused && str_contains( $query, $target ) && str_contains( $query, 'FOR UPDATE' ) ) {
 		$ran_booster_race_paused = true;
-		if ( ! $ran_booster_race_filesystem->put_contents( $ran_booster_race_dir . ( $ran_booster_race_owner ? '/locked' : '/attempting' ), 'ready', 0600 ) ) {
+		if ( ! $ran_booster_race_filesystem->put_contents( $ran_booster_race_dir . ( $ran_booster_race_owner ? '/locked' : '/attempting' ), $ran_booster_race_owner ? 'ready' : (string) $ran_booster_race_peer_id, 0600 ) ) {
 			throw new RuntimeException( 'Race barrier unavailable.' );
 		}
 		if ( $ran_booster_race_owner ) {
@@ -189,8 +193,7 @@ $ran_booster_race_result = 'success';
 try {
 	if ( str_starts_with( $ran_booster_race_action, 'recovery-' ) ) {
 		if ( ! $ran_booster_race_owner ) {
-			$ran_booster_race_peer_id = (int) $wpdb->get_var( 'SELECT CONNECTION_ID()' );
-			if ( $ran_booster_race_peer_id <= 0 || ! $ran_booster_race_filesystem->put_contents( $ran_booster_race_dir . '/attempting', (string) $ran_booster_race_peer_id, 0600 ) ) {
+			if ( ! $ran_booster_race_filesystem->put_contents( $ran_booster_race_dir . '/attempting', (string) $ran_booster_race_peer_id, 0600 ) ) {
 				throw new RuntimeException( 'Recovery peer race barrier unavailable.' );
 			}
 			$ran_booster_race_paused = true;

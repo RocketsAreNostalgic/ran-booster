@@ -929,7 +929,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	}
 
 	#[DataProvider( 'release_install_failure_outcomes' )]
-	public function test_release_install_apply_reports_uncertain_native_outcomes_without_adoption( string $code, string $message ): void {
+	public function test_release_install_apply_reports_uncertain_native_outcomes_without_adoption( string $code, string $message, string $expected_status ): void {
 		$plugins = $this->createStub( PluginRepository::class );
 		$plugins->method( 'is_installed' )->willReturn( false );
 		$plugins->method( 'has_management_record' )->willReturn( false );
@@ -970,19 +970,19 @@ final class PortabilityApplicationServiceTest extends TestCase {
 
 		$result = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, prospective: $facade )->apply( new PackageBlueprint( array( $package ) ), 0, 'install', array(), null, false, true, null, $this->release_review() );
 
-		self::assertSame( 'failed', $result['status'] );
+		self::assertSame( $expected_status, $result['status'] );
 		self::assertStringContainsString( $message, $result['message'] );
 		self::assertNotSame( 'installed', $result['status'] );
 		self::assertNotSame( 'adopted', $result['status'] );
 	}
 
-	/** @return iterable<string,array{string,string}> */
+	/** @return iterable<string,array{string,string,string}> */
 	public static function release_install_failure_outcomes(): iterable {
-		yield 'files installed but management missing' => array( 'installed_but_unmanaged', 'management was not established' );
-		yield 'management state uncertain' => array( 'management_state_uncertain', 'management state' );
-		yield 'cleanup uncertain' => array( 'installation_cleanup_failed', 'cleanup' );
-		yield 'other deployment work unresolved' => array( 'operation_in_progress', 'Another deployment is still running or needs attention. No package was installed.' );
-		yield 'release source paused' => array( 'source_paused', 'Updates are paused by a site setting.' );
+		yield 'files installed but management missing' => array( 'installed_but_unmanaged', 'management was not established', 'failed' );
+		yield 'management state uncertain' => array( 'management_state_uncertain', 'management state', 'failed' );
+		yield 'cleanup uncertain' => array( 'installation_cleanup_failed', 'cleanup', 'failed' );
+		yield 'other deployment work unresolved' => array( 'operation_in_progress', 'Another deployment is still running or needs attention. No package was installed.', 'failed' );
+		yield 'release source paused' => array( 'source_paused', 'Updates are paused by a site setting.', 'skipped' );
 	}
 
 	#[DataProvider( 'release_apply_modes' )]

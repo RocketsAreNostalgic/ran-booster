@@ -338,7 +338,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			'repository_detail_renderer'         => new RepositoryDetailRenderer(),
 			'repository_table_renderer'          => new RepositoryTableRenderer(),
 		);
-		$data      = array_merge( $data, ( new ProviderRepositoryRowsNormalizer() )->project_page( $data, null, null ) );
+		$data      = array_merge( $data, ( new ProviderRepositoryRowsNormalizer() )->project_page( $data, null ) );
 		$data      = array_merge( $data, $presenter->build_profile_list_projection( $data ) );
 
 		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Bind the fixed presenter projection to its production view.

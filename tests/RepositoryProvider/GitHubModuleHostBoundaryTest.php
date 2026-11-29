@@ -13,8 +13,6 @@ final class GitHubModuleHostBoundaryTest extends TestCase {
 		'tests/Deployment/AdmittedBranchHostAdapterParityTest.php',
 		// The real normalizer's tag, deletion and non-push results must stop before Core's admission.
 		'tests/Deployment/UnmatchedPushTest.php',
-		'tests/Runtime/Support/GitHubWorkflowAssistanceWordPressFunctions.php',
-		'tests/Uninstall/LocalDataRemoverTest.php',
 		'tests/Admin/Support/ExpiryReminderProvider.php',
 		// Actual admin form metadata/policy must cross Core's canonical credential-access guard.
 		'tests/Admin/CredentialProfileInteractionDispatcherTest.php',
@@ -31,13 +29,10 @@ final class GitHubModuleHostBoundaryTest extends TestCase {
 		// Proves the real readiness message keeps its delivery time through the display screen.
 		'tests/RepositoryProvider/GitHubWebhookReadinessMessageTest.php',
 		'tests/RepositoryProvider/Support/ShippedSecretPolicyCatalog.php',
-		'tests/Runtime/ReleaseManagementCutoverBootstrapTest.php',
 		// Proves the installation report shows every value the shipped provider declares.
 		'tests/Webhook/SignedWebhookVerifierTest.php',
 		'tests/Webhook/WebhookProcessorTest.php',
 		'tests/WordPress/ManagedReleaseRuntimeTest.php',
-		// The installed database proof verifies the real provider's isolated workflow storage.
-		'tests/WordPress/database-storage-smoke.php',
 		'tests/WordPress/github-provider-installed-readback.php',
 		'tests/WordPress/native-lifecycle-installed-smoke.php',
 		// The offline portability fixture supplies gh with the shipped GitHub credential policy.
@@ -47,8 +42,7 @@ final class GitHubModuleHostBoundaryTest extends TestCase {
 
 	public function test_core_references_only_the_named_git_hub_composition_seam(): void {
 		$allowed    = array(
-			'RAN/BoosterServiceProvider.php'     => 'use RAN\BoosterGitHubProvider\V1\GitHubProvider;',
-			'RAN/Uninstall/LocalDataRemover.php' => 'use RAN\BoosterGitHubProvider\V1\ReleaseDeployments\WorkflowAssistance\WorkflowAssistanceState;',
+			'RAN/BoosterServiceProvider.php' => 'use RAN\BoosterGitHubProvider\V1\GitHubProvider;',
 		);
 		$references = array();
 		$root       = dirname( __DIR__, 2 ) . '/RAN';

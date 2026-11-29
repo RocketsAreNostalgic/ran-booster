@@ -622,3 +622,48 @@ validation code, or persisting the preview ZIP between preflight and execution.
 **Reconsider if:** Branch Updater exposes a native switch-preview primitive
 that supersedes the shared archive helper, or WordPress gains a supported
 single-package branch-replacement seam.
+
+## 2026-11-29 retire workflow-provisioning bot for standalone tag YAML (#1252)
+
+### PU-042: replace automated workflow-provisioning bot with standalone tag-triggered `.github/workflows/release.yml` snippet
+
+Core's automated release-workflow provisioning bot (`ReleaseWorkflowControls`,
+`ReleaseWorkflowDisplay`, `ReleaseWorkflowPresenter`,
+`ReleaseWorkflowProviderProjection`, `ReleaseWorkflowRequestController`, and
+`RepositoryReleaseWorkflowManagementV3`/`V4` plus its DTOs, superseding PU-034's
+initial-setup PR bot) is retired before 1.0 alongside `ran/booster-github-provider`
+`1.0.0-beta.32`.
+
+- **No remote write bot in Core or provider:** Booster no longer fetches remote
+  template packs, creates setup branches, opens draft PRs, stores preview or
+  setup-record state, or passes the 14-query-arg workflow PRG redirect payload.
+  `LocalDataRemover` drops the retired `WorkflowAssistanceState` cleanup call
+  cleanly without hardcoding retired provider option names in Core.
+- **Standalone tag-triggered workflow UI:** Package settings → Releases keeps
+  all read-only release readiness diagnostics and adds a compact, personalized
+  `.github/workflows/release.yml` onboarding disclosure for GitHub
+  repository-root packages only (omitted for non-GitHub providers and
+  subdirectory packages).
+- **Security and immutability posture:** The generated ~35-line workflow
+  triggers only on `push: tags: ['v*']`, uses `permissions: contents: write`,
+  pins `actions/checkout` to the reviewed 40-character commit SHA with
+  `persist-credentials: false`, relies strictly on preinstalled `ubuntu-24.04`
+  tooling (`git archive`, `unzip`, `php -l`, `gh`), validates the WordPress
+  `Version` and `Update URI` headers (plugin main file or theme `style.css`),
+  and publishes via draft→publish (`gh release create ... --draft --verify-tag`
+  followed by `gh release edit ... --draft=false`) so GitHub seals immutable
+  releases and SHA-256 digests when enabled. All interpolated repository, slug,
+  header-file and branch inputs are strictly validated before rendering.
+- **Copy + 1-click GitHub flow:** Reuses Booster's shared copy-snippet control
+  (`views/copy-setup-snippet.php` / `ran-booster-secure-inputs.js`) for **Copy
+  YAML** alongside a 1-click **Open in GitHub** new-file link targeting
+  `.github/workflows/release.yml` on the validated branch (defaulting to
+  `main`).
+
+**Ruled out:** keeping automated PR-opening workflow setup, depending on remote
+template packs or reusable `RocketsAreNostalgic/.github` workflows from user
+repositories, or hardcoding retired provider option names in Core's uninstaller.
+
+**Reconsider if:** a later release demonstrates a concrete operator requirement
+that a copy-and-commit tag workflow cannot satisfy without automated repository
+writes.

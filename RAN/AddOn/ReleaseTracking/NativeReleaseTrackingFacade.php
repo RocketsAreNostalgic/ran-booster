@@ -211,8 +211,8 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 
 	private function nonce_scope( string $operation, string $type, string $identifier, int $source_revision, string $channel, Package $package ): string {
 		$token     = \RAN\AdoptionIdentity::of( $package ) ?? throw new InvalidArgumentException( 'The adoption identity is unavailable.' );
-		$preflight = in_array( $operation, array( 'preflight', 'assessment_preflight', 'list_candidates', 'inspect_candidate' ), true );
-		if ( ! in_array( $operation, array( 'preflight', 'assessment_preflight', 'list_candidates', 'inspect_candidate', 'enable', 'refresh', 'change_channel', 'return_to_branch', 'return_preflight' ), true )
+		$preflight = in_array( $operation, array( 'preflight', 'list_candidates', 'inspect_candidate' ), true );
+		if ( ! in_array( $operation, array( 'preflight', 'list_candidates', 'inspect_candidate', 'enable', 'refresh', 'change_channel', 'return_to_branch', 'return_preflight' ), true )
 			|| ! in_array( $type, array( 'plugin', 'theme' ), true )
 			|| '' === $identifier
 
@@ -398,46 +398,6 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 				$channel,
 				$package,
 				$this->eligibility( $type, $identifier, $package )
-			);
-		} catch ( Throwable ) {
-			return null;
-		}
-	}
-
-
-	public function assessment_preflight(
-		string $type,
-		string $identifier,
-		int $expected_source_revision,
-		string $channel,
-		string $nonce
-	): ?ReleaseTrackingPreflight {
-		$package = $this->authorized( 'assessment_preflight', $type, $identifier, $expected_source_revision, $nonce, $channel );
-		if ( ! RuntimeSupport::current()->allows_managed_operations()
-			|| ! $this->valid_channel( $channel )
-
-			|| null === $package ) {
-			return null;
-		}
-
-		try {
-			if ( true !== $this->release_source_available( $type, $package ) ) {
-				return null;
-			}
-			$eligibility = $this->eligibility( $type, $identifier, $package );
-			if ( ! in_array( $package->get_source(), array( PackageSource::BRANCH, PackageSource::RELEASE_ASSET ), true )
-
-				|| $expected_source_revision !== $package->get_source_revision()
-				|| ! $eligibility->eligible() ) {
-				return null;
-			}
-
-			return $this->provider_preflight(
-				$type,
-				$package,
-				$eligibility->package_root(),
-				$this->header_file( $type, $identifier ),
-				$channel
 			);
 		} catch ( Throwable ) {
 			return null;

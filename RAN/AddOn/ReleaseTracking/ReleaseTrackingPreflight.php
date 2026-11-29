@@ -6,12 +6,11 @@ namespace RAN\AddOn\ReleaseTracking;
 
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use InvalidArgumentException;
-use RAN\RepositoryProvider\RepositoryReleaseWorkflowPreflight;
 
 /**
  * Bounded result of a read-only repository release artifact preflight.
  */
-final readonly class ReleaseTrackingPreflight extends RepositoryReleaseWorkflowPreflight {
+final readonly class ReleaseTrackingPreflight {
 
 	public const READY                      = 'ready';
 	public const RELEASE_UNAVAILABLE        = 'release_unavailable';
@@ -23,21 +22,21 @@ final readonly class ReleaseTrackingPreflight extends RepositoryReleaseWorkflowP
 	public const RELEASE_ARCHIVE_UNREADABLE = 'release_archive_unreadable';
 
 	public function __construct(
-		string $code,
+		private string $code,
 		private string $package_root,
 		private string $latest_version = '',
 		private string $release_url = '',
 		private string $release_tag = '',
 		private string $package_header_version = '',
 		private string $version_relationship = '',
-		string $reason_code = '',
+		private string $reason_code = '',
 		private string $detail = '',
 		private string $release_identity = '',
 		public string $artifact_identity = '',
 		public string $artifact_sha256 = ''
 	) {
 		if ( ! in_array(
-			$code,
+			$this->code,
 			array(
 				self::READY,
 				self::RELEASE_UNAVAILABLE,
@@ -63,9 +62,9 @@ final readonly class ReleaseTrackingPreflight extends RepositoryReleaseWorkflowP
 
 			|| ! in_array( $this->version_relationship, array( '', 'newer', 'same', 'older', 'invalid' ), true )
 
-			|| ( '' !== $reason_code && ! in_array( $reason_code, self::reason_codes(), true ) )
+			|| ( '' !== $this->reason_code && ! in_array( $this->reason_code, self::reason_codes(), true ) )
 
-			|| ( self::READY === $code && '' !== $this->detail
+			|| ( self::READY === $this->code && '' !== $this->detail
 				? 1 !== preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\z/D', $this->detail )
 				: self::detail( $this->detail ) !== $this->detail )
 
@@ -74,12 +73,18 @@ final readonly class ReleaseTrackingPreflight extends RepositoryReleaseWorkflowP
 			|| ( '' !== $this->release_url && ! $this->valid_release_url( $this->release_url ) ) ) {
 			throw new InvalidArgumentException( 'Release tracking preflight is invalid.' );
 		}
+	}
 
-		parent::__construct( $code, $reason_code );
+	public function code(): string {
+		return $this->code;
+	}
+
+	public function reason_code(): string {
+		return $this->reason_code;
 	}
 
 	public function ready(): bool {
-		return self::READY === $this->code();
+		return self::READY === $this->code;
 	}
 
 

@@ -7,7 +7,6 @@ namespace RAN\Tests\AddOn\ReleaseTracking;
 use PHPUnit\Framework\TestCase;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
-use RAN\RepositoryProvider\RepositoryReleaseWorkflowPreflight;
 
 final class ReleaseTrackingEligibilityTest extends TestCase {
 
@@ -111,8 +110,7 @@ final class ReleaseTrackingEligibilityTest extends TestCase {
 			version_relationship: 'newer'
 		);
 
-		self::assertInstanceOf( RepositoryReleaseWorkflowPreflight::class, $preflight );
-		$this->assert_parent_preflight_facts( $preflight, 'release_version_mismatch', 'release_version_mismatch' );
+		$this->assert_preflight_facts( $preflight, 'release_version_mismatch', 'release_version_mismatch' );
 		self::assertFalse( $preflight->ready() );
 		self::assertSame( 'example', $preflight->package_root() );
 		self::assertSame( '2.0.0', $preflight->latest_version() );
@@ -125,7 +123,7 @@ final class ReleaseTrackingEligibilityTest extends TestCase {
 	public function test_default_preflight_arguments_preserve_parent_facts_and_readiness(): void {
 		$preflight = new ReleaseTrackingPreflight( code: ReleaseTrackingPreflight::READY, package_root: 'example' );
 
-		$this->assert_parent_preflight_facts( $preflight, 'ready', '' );
+		$this->assert_preflight_facts( $preflight, 'ready', '' );
 		self::assertTrue( $preflight->ready() );
 		self::assertSame( '', $preflight->latest_version() );
 		self::assertSame( '', $preflight->release_url() );
@@ -134,7 +132,7 @@ final class ReleaseTrackingEligibilityTest extends TestCase {
 		self::assertSame( '', $preflight->version_relationship() );
 	}
 
-	private function assert_parent_preflight_facts( RepositoryReleaseWorkflowPreflight $preflight, string $code, string $reason_code ): void {
+	private function assert_preflight_facts( ReleaseTrackingPreflight $preflight, string $code, string $reason_code ): void {
 		self::assertSame( $code, $preflight->code() );
 		self::assertSame( $reason_code, $preflight->reason_code() );
 	}

@@ -126,7 +126,7 @@ final class RepositoryDetailRenderer {
 			$output = '';
 		}
 		if ( '' !== trim( $output ) ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- The provider view invokes the repository-release action; Core ReleaseWorkflowControls renders its bounded presenter through the escaping display.
+			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- The provider view invokes the repository-release action callback, which renders escaped markup.
 			echo $output;
 			return;
 		}

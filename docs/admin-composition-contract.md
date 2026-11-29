@@ -1434,25 +1434,16 @@ plain-text badge labels of no more than 255 characters each, and a plain-text
 status of no more than 40 characters. An invalid or throwing projection falls
 back to the Core baseline; invalid badge labels and status values are dropped.
 
-Repository-scoped release workflow management belongs on the selected repository
-page. Core composes `ReleaseWorkflowControls` directly with the repository
-renderer; there is no provider HTML action or competing provider-rendered shell.
-The optional `RepositoryReleaseWorkflowManagementV3` capability supplies bounded
-immutable status, preview and result values to the current workflow helper. It is
-the initial-only release-workflow contract in the API13 draft; the earlier API 1
-facet was retired before 1.0 after the maintained-repository audit found no
-current consumer. Core keeps
-the heading, setup-status line, credential selector, labels and help links
-stable, varying only values, notices and enabled states. Rendering uses local
-evidence only.
-
-Core validates the exact provider, repository, package and source revision before
-each fixed operation. Package settings retain source, track, candidate selection,
-installation and update-policy controls. Repository history uses normalized
-`webhook` and `release_workflow` categories, not provider key prefixes or English
-headings; only exact current summary projections contribute to review counts.
-See the [workflow capability contract](provider-extension-contract.md#optional-release-workflow-management)
-and the [initial-only V3 and current Provider API contract](provider-release-workflow-api.md).
+Package settings retain source, track, candidate selection, installation,
+update-policy controls, and (for GitHub repository-root packages) a compact
+read-only disclosure presenting the standalone tag-triggered
+`.github/workflows/release.yml` snippet with Copy YAML and Open in GitHub
+controls (`TagReleaseWorkflowSnippet`). The earlier automated workflow
+provisioning bot (`ReleaseWorkflowControls` and
+`RepositoryReleaseWorkflowManagementV3`/`V4`) was retired before 1.0 (#1252).
+Repository history retains normalized `webhook` and `release_workflow`
+categories for bounded provider-supplied facts. See the
+[retired workflow capability note](provider-extension-contract.md#retired-release-workflow-management-capability).
 
 ## Structured administration actions
 

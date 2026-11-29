@@ -332,32 +332,6 @@
 	padding-inline: 0;
 }
 
-.ran-booster-admin .ran-booster-repository-release-automation__notices {
-	display: grid;
-	gap: var(--ran-booster-space-12);
-	margin-block-end: var(--ran-booster-space-12);
-}
-
-.ran-booster-admin .ran-booster-repository-release-automation__notices .notice {
-	margin: 0;
-}
-
-.ran-booster-admin
-	.ran-booster-repository-release-automation__notices
-	.notice-info {
-	background: var(--ran-booster-surface-info);
-}
-
-.ran-booster-admin .ran-booster-repository-release-automation__provenance {
-	margin-block: 0 var(--ran-booster-space-12);
-}
-
-.ran-booster-admin
-	.ran-booster-repository-release-automation
-	.ran-booster-release-workflow__body {
-	padding: 0;
-}
-
 @media screen and (max-width: 782px) {
 	.ran-booster-admin .ran-booster-repository-webhook-management__actions {
 		align-items: stretch;

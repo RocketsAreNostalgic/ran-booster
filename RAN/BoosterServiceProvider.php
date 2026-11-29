@@ -41,7 +41,6 @@ use RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls;
 use RAN\Internal\CoreContainer;
 use RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader;
 use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
-use RAN\Admin\ReleaseManagement\ReleaseWorkflowControls;
 use RAN\RepositoryProvider\ProviderCredentialStore;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderCode;
@@ -236,16 +235,6 @@ final class BoosterServiceProvider {
 		$preferences = new \RAN\Settings\GeneralPreferenceStore();
 		$container->bind( \RAN\Settings\GeneralPreferenceStore::class, $preferences );
 		$container->bind( \RAN\Admin\GitHubVisibility::class, new \RAN\Admin\GitHubVisibility( $preferences, $providers, $wpdb ) );
-		$container->bind(
-			ReleaseWorkflowControls::class,
-			static fn ( CoreContainer $container ): ReleaseWorkflowControls => new ReleaseWorkflowControls(
-				$container->make( ReleaseTrackingFacade::class ),
-				$container->make( PluginRepository::class ),
-				$container->make( ThemeRepository::class ),
-				$container->make( ProviderRegistry::class ),
-				activity: $container->make( \RAN\Activity\ActivityStore::class )
-			)
-		);
 		$webhook_controls = new RepositoryWebhookManagementControls(
 			$container->make( WebhookReadiness::class ),
 			$webhook_state,

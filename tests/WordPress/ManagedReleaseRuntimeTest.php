@@ -2361,23 +2361,19 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 1, 'prerelease', $plugin_nonce ) );
 		$allowed = true;
 
-		$plugin           = $this->package(
+		$plugin = $this->package(
 			'plugin',
 			'example/example.php',
 			'example',
 			DeploymentPolicy::MANUAL,
 			source: PackageSource::RELEASE_ASSET
 		);
-		$assessment_nonce = $facade->nonce_action( 'assessment_preflight', 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 1, 'stable', $plugin_nonce ) );
-		self::assertTrue( $facade->assessment_preflight( 'plugin', 'example/example.php', 1, 'stable', $assessment_nonce )?->ready() );
-		self::assertNull( $facade->assessment_preflight( 'plugin', 'example/example.php', 2, 'stable', $facade->nonce_action( 'assessment_preflight', 'plugin', 'example/example.php', 2, 'stable' ) ) );
-		self::assertNull( $facade->assessment_preflight( 'plugin', 'example/example.php', 1, 'stable', $plugin_nonce ) );
 
-		self::assertSame( array( 'plugin', 'theme', 'plugin' ), array_column( $listings, 'type' ) );
-		self::assertSame( array( 'prerelease', 'stable', 'stable' ), array_column( $listings, 'channel' ) );
-		self::assertSame( array( '101', '102', '201', '101', '102' ), array_column( $inspections, 'releaseId' ) );
-		self::assertSame( array( 'prerelease', 'prerelease', 'stable', 'stable', 'stable' ), array_column( $inspections, 'channel' ) );
+		self::assertSame( array( 'plugin', 'theme' ), array_column( $listings, 'type' ) );
+		self::assertSame( array( 'prerelease', 'stable' ), array_column( $listings, 'channel' ) );
+		self::assertSame( array( '101', '102', '201' ), array_column( $inspections, 'releaseId' ) );
+		self::assertSame( array( 'prerelease', 'prerelease', 'stable' ), array_column( $inspections, 'channel' ) );
 		self::assertSame( array(), $store->transitions );
 		self::assertSame( array(), $invalidations );
 		self::assertSame( 0, $lock->acquires );

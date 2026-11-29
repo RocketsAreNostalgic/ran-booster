@@ -244,6 +244,24 @@ for removed_webhook_type in \
 	fi
 done
 
+for removed_release_workflow_type in \
+	RAN/Admin/ReleaseManagement/ReleaseWorkflowControls.php \
+	RAN/Admin/ReleaseManagement/ReleaseWorkflowDisplay.php \
+	RAN/Admin/ReleaseManagement/ReleaseWorkflowPresenter.php \
+	RAN/Admin/ReleaseManagement/ReleaseWorkflowProviderProjection.php \
+	RAN/Admin/ReleaseManagement/ReleaseWorkflowRequestController.php \
+	RAN/RepositoryProvider/RepositoryReleaseWorkflowManagementV3.php \
+	RAN/RepositoryProvider/RepositoryReleaseWorkflowManagementV4.php \
+	RAN/RepositoryProvider/RepositoryReleaseWorkflowPreflight.php \
+	RAN/RepositoryProvider/RepositoryReleaseWorkflowPreview.php \
+	RAN/RepositoryProvider/RepositoryReleaseWorkflowResult.php \
+	RAN/RepositoryProvider/RepositoryReleaseWorkflowStatus.php \
+	RAN/RepositoryProvider/RepositoryReleaseWorkflowTarget.php; do
+	if git cat-file -e "$commit:$removed_release_workflow_type" 2>/dev/null; then
+		fail "release ref retains retired release workflow type: $removed_release_workflow_type"
+	fi
+done
+
 for required_webhook_type in \
 	RAN/RepositoryProvider/RepositoryWebhookLifecycle.php \
 	RAN/RepositoryProvider/RepositoryWebhookOperationResult.php; do

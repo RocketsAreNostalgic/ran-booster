@@ -104,7 +104,6 @@ final class ProviderApiLifecycleTest extends TestCase {
 		$provider_seal         = strpos( $bootstrap, '$provider_registry->seal()' );
 		$target_registration   = strpos( $bootstrap, 'ManagedReleaseTargetRegistrar::class )->register()' );
 		$release_controls      = strpos( $bootstrap, 'make( ReleaseManagementControls::class )->register()' );
-		$workflow_controls     = strpos( $bootstrap, 'make( ReleaseWorkflowControls::class )->register()' );
 
 		self::assertIsInt( $provider_registration );
 		self::assertIsInt( $provider_seal );
@@ -112,13 +111,10 @@ final class ProviderApiLifecycleTest extends TestCase {
 		self::assertTrue( $provider_registration < $provider_seal );
 		self::assertTrue( $provider_seal < $target_registration );
 		self::assertIsInt( $release_controls );
-		self::assertIsInt( $workflow_controls );
 		self::assertTrue( $target_registration < $release_controls );
-		self::assertTrue( $target_registration < $workflow_controls );
-		self::assertTrue( $workflow_controls < $release_controls );
 		self::assertSame( 1, substr_count( $bootstrap, 'ManagedReleaseTargetRegistrar::class )->register()' ) );
 		self::assertSame( 1, substr_count( $bootstrap, 'make( ReleaseManagementControls::class )->register()' ) );
-		self::assertSame( 1, substr_count( $bootstrap, 'make( ReleaseWorkflowControls::class )->register()' ) );
+		self::assertStringNotContainsString( 'ReleaseWorkflowControls', $bootstrap );
 		self::assertStringNotContainsString( 'RAN_BOOSTER_PROSPECTIVE_RELEASE_API_VERSION', $bootstrap );
 		self::assertStringNotContainsString( 'ran_booster_release_tracking_ready', $bootstrap );
 		self::assertStringNotContainsString( 'ran_booster_prospective_release_ready', $bootstrap );

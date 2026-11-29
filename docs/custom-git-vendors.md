@@ -138,10 +138,7 @@ placeholders, descriptions, scope names, and web hook guidance within the
 constructor limits.
 
 Admin metadata remains optional for ordinary provider registration and other
-capabilities. A provider opting into the current
-`RepositoryReleaseWorkflowManagementV3` helper must expose non-null
-`ProviderAdminMetadata` on its registered aggregate; otherwise Core does not
-expose workflow-helper controls or calls for that provider.
+capabilities.
 
 Use an optional `ProviderNavigationPlacement` when the provider should declare
 its position in Core's provider navigation. Choose the ordinary `git-host` or
@@ -265,26 +262,10 @@ them:
   eligible for managed published-release tracking. Core retains installed
   package enumeration, authority snapshots, mutation fences, locks and source
   transitions.
-- `RAN\RepositoryProvider\RepositoryReleaseWorkflowManagementV3` for optional
-  release workflow assessment, initial draft setup pull requests and outcome checks. Current Core resolves this standalone workflow API 3 facet directly.
-  API 3 is the initial-only release-workflow baseline; the earlier Core-bound API 1 facet
-  was retired before 1.0 after the maintained-repository audit found no current
-  consumer. It requires all five release-consumption
-  contracts and non-null `ProviderAdminMetadata` on the same provider aggregate.
-  The projected expected Update URI may be empty; when present it must be an
-  HTTPS URL with a host and no userinfo. A non-HTTPS canonical Update URI may
-  remain valid for ordinary release tracking, but makes that provider/package
-  ineligible for current workflow-helper calls. Core owns the shared controls
-  and authorization; providers return immutable evidence and own their remote
-  operations. See the
-  [workflow capability contract](provider-extension-contract.md#optional-release-workflow-management).
 
-Provider API 14 hosts publish
-`RepositoryReleaseWorkflowManagementV3` as the current optional workflow
-management facet. Providers targeting API 14 may implement that interface
-directly; providers that do not adopt workflow API 3 need no additional feature
-check. See the
-[dedicated workflow API contract](provider-release-workflow-api.md).
+The earlier pre-1.0 release-workflow provisioning capability
+(`RepositoryReleaseWorkflowManagementV3`/`V4`) was retired (#1252); custom
+providers do not implement workflow-provisioning endpoints.
 
 Each optional capability stays behind Booster's capability gate. If the provider
 omits an automation helper, Booster omits that helper's setup component without
@@ -346,9 +327,6 @@ shape check.
    single-use `RepositoryReleaseArtifact`. Do not return a path, URL, archive
    bytes, provider result payload or reusable claim. Report a bounded cleanup
    failure when provider-owned bytes cannot be discarded before handoff.
-1. When targeting Provider API 14, `RepositoryReleaseWorkflowManagementV3` is
-   available as the current optional workflow facet; older Booster releases that
-   advertise Provider API 10 remain outside this API-13 contract.
 1. Test registration from the main plugin file with the version guard in place.
 1. Verify the provider registers cleanly, seals cleanly, and surfaces the
    correct optional capabilities.

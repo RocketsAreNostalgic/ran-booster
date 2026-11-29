@@ -107,7 +107,6 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		self::assertSame( 1, substr_count( $workflow, 'PHPSTAN_DEVELOPMENT_SHARD:' ) );
 		self::assertStringContainsString( 'run: composer analyze:development', $development );
 		self::assertStringContainsString( 'run: composer check:repository', $jobs['repository-quality'] );
-		self::assertStringContainsString( 'run: composer test:published-template-pack', $jobs['repository-quality'] );
 		self::assertStringContainsString( 'run: pnpm check', $jobs['repository-quality'] );
 	}
 

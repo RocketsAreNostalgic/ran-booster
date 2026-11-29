@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace RAN\Webhook;
 
 use InvalidArgumentException;
-use RAN\Admin\WebhookManagement\Installation\InstallationStore;
+use RAN\Admin\WebhookManagement\WebhookStateStore;
 use RAN\Deployment\CredentialShapedRef;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Logging\BoosterLogger;
@@ -28,7 +28,7 @@ final readonly class WebhookProcessor {
 		private ProviderRegistry $providers,
 		private DeploymentCoordinator $coordinator,
 		private SignedWebhookVerifier $verifier,
-		private ?InstallationStore $installations = null
+		private ?WebhookStateStore $webhook_state = null
 	) {
 	}
 
@@ -118,31 +118,29 @@ final readonly class WebhookProcessor {
 	}
 
 	/**
-	 * A signed delivery proves a Booster-recorded webhook works only when that
-	 * record's own signing profile verified it for the record's repository.
-	 * It never creates a record, never overrides another status and writes
-	 * only the needs_verification to configured transition.
+	 * Record a passive inbound verification timestamp whenever Core cryptographically
+	 * verifies a signed ping or push for this repository (works identically for
+	 * Booster-created and hand-made webhooks).
 	 */
 	private function mark_delivery_verified( SignedWebhookVerification $verification, ?string $repository_id ): void {
-		if ( null === $this->installations || null === $repository_id ) {
+		if ( null === $this->webhook_state || null === $repository_id || '' === trim( $repository_id ) ) {
 			return;
 		}
 		try {
-			$record = $this->installations->find( $verification->get_provider()->value, $repository_id );
-			if ( null === $record || 'needs_verification' !== $record->status() || $record->requires_hook_identification()
-				|| ! in_array( $record->webhook_profile_id(), array_column( $verification->get_profiles(), 'id' ), true ) ) {
-				return;
-			}
-			$write = $this->installations->save_if_current( $record->with_check( 'configured', gmdate( 'Y-m-d\TH:i:s\Z' ) ), $record );
+			$write = $this->webhook_state->record_verified(
+				$verification->get_provider()->value,
+				$repository_id,
+				WebhookStateStore::now_utc()
+			);
 		} catch ( Throwable ) {
 			// Recording is best effort; the delivery response never depends on it.
-			$write = InstallationStore::WRITE_FAILED;
+			$write = WebhookStateStore::WRITE_FAILED;
 		}
-		if ( InstallationStore::WRITE_UNCHANGED === $write ) {
+		if ( WebhookStateStore::WRITE_UNCHANGED === $write ) {
 			return;
 		}
 		BoosterLogger::log(
-			InstallationStore::WRITE_APPLIED === $write ? 'Webhook delivery verified the recorded webhook.' : 'Webhook delivery verification could not be recorded.',
+			WebhookStateStore::WRITE_APPLIED === $write ? 'Webhook delivery verified the repository webhook.' : 'Webhook delivery verification could not be recorded.',
 			array( 'provider' => $verification->get_provider()->value )
 		);
 	}

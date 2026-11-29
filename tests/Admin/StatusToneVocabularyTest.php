@@ -231,13 +231,16 @@ final class StatusToneVocabularyTest extends TestCase {
 			}
 		}
 		$source = $this->read( 'RAN/Admin/WebhookManagement/Display/WebhookDisplayModel.php' );
-		if ( 1 !== preg_match( '/function historical_status_tone\(.*?\n\t\}\n/s', $source, $method ) ) {
-			self::fail( 'The historical status tone method was not found.' );
+		if ( 1 !== preg_match( '/function history_details\(.*?\n\t\}\n/s', $source, $method ) ) {
+			self::fail( 'The history details method was not found.' );
 		}
-		preg_match_all( '/=>\s*\'([a-z]+)\'/', $method[0], $tones );
-		foreach ( $tones[1] as $tone ) {
-			++$checked;
-			self::assertArrayHasKey( $tone, StatusBadge::INTENTS, 'The historical status tone "' . $tone . '" is not in the vocabulary.' );
+		preg_match_all( "/'tone'\s*=>\s*[^,\n]+/", $method[0], $tone_lines );
+		foreach ( $tone_lines[0] as $line ) {
+			preg_match_all( "/'([a-z]+)'/", substr( $line, (int) strpos( $line, '=>' ) ), $tones );
+			foreach ( $tones[1] as $tone ) {
+				++$checked;
+				self::assertArrayHasKey( $tone, StatusBadge::INTENTS, 'The history detail tone "' . $tone . '" is not in the vocabulary.' );
+			}
 		}
 		self::assertGreaterThan( 8, $checked );
 	}

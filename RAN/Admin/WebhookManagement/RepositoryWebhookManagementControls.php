@@ -4,21 +4,21 @@ declare( strict_types = 1 );
 
 namespace RAN\Admin\WebhookManagement;
 
-use RAN\AddOn\WebhookAssistance\WebhookAssistanceFacade;
 use RAN\Admin\Component\NoticeIcon;
 use RAN\Admin\Component\RepositoryPublishing;
 use RAN\Admin\Component\StatusBadge;
 use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
-use RAN\Admin\WebhookManagement\Installation\WordPressInstallationStore;
 use RAN\Admin\WebhookManagement\Operation\WebhookOperationCoordinator;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\RepositoryWebhookSettingsLink;
+use RAN\Secrets\SecretsFile;
 
 /**
- * @internal Core placement for providers offering the complete webhook-management capability.
+ * @internal Core placement for providers offering the stateless webhook-lifecycle capability.
  * @phpstan-import-type WebhookPanel from WebhookDisplayModel
  */
 final class RepositoryWebhookManagementControls {
@@ -26,28 +26,27 @@ final class RepositoryWebhookManagementControls {
 	private const DELIVERY_SCRIPT_HANDLE = 'ran-booster-webhook-delivery';
 
 	private readonly WebhookManagementController $controller;
-
 	private readonly WebhookDisplayModel $display;
-	private readonly WordPressInstallationStore $installation_store;
-	private readonly WebhookAssistanceFacade $assistance;
+	private readonly WebhookStateStore $state;
+	private readonly WebhookReadiness $readiness;
 	private bool $enabled = false;
 
 	public function __construct(
-		WebhookAssistanceFacade $facade,
+		WebhookReadiness $readiness,
+		WebhookStateStore $state,
+		SecretsFile $secrets,
 		private readonly AdminInteractionFacade $admin_interaction,
 		private readonly ProviderRegistry $providers,
 		private readonly string $plugin_path,
 		private readonly string $plugin_url,
 		ManagedPackageWebhookAuthorityResolver $authorities,
-		?\RAN\Activity\ActivityStore $activity = null,
-		?\Closure $verified_deliveries = null
+		?\RAN\Activity\ActivityStore $activity = null
 	) {
-		$this->assistance         = $facade;
-		$store                    = new WordPressInstallationStore();
-		$this->installation_store = $store;
-		$this->display            = new WebhookDisplayModel( $facade, $store, $verified_deliveries );
-		$this->controller         = new WebhookManagementController(
-			new WebhookOperationCoordinator( $facade, $store, activity: $activity ),
+		$this->readiness  = $readiness;
+		$this->state      = $state;
+		$this->display    = new WebhookDisplayModel( $readiness, $state );
+		$this->controller = new WebhookManagementController(
+			new WebhookOperationCoordinator( $readiness, $state, $secrets, $providers, activity: $activity ),
 			$this->display,
 			$providers,
 			$authorities
@@ -76,7 +75,7 @@ final class RepositoryWebhookManagementControls {
 		return $this->enabled && $this->controller->provider_metadata( $provider_code ) instanceof ProviderMetadata;
 	}
 
-	/** Whether a registered provider claims either webhook-management facet. */
+	/** Whether a registered provider claims the stateless webhook-lifecycle capability. */
 	public function has_management_capability( string $provider_code ): bool {
 		return $this->enabled && $this->claimed_provider_metadata( $provider_code ) instanceof ProviderMetadata;
 	}
@@ -92,7 +91,7 @@ final class RepositoryWebhookManagementControls {
 			return $this->display->enrich_historical_rows( $rows, $provider_code, $repository_projections );
 		}
 
-		return $this->display->enrich_rows( $rows, $provider_code, $metadata->label, $metadata->repository_url_base, $repository_projections, $return_url );
+		return $this->display->enrich_rows( $rows, $provider_code, $repository_projections, $return_url );
 	}
 
 	/** @return WebhookPanel|null */
@@ -103,7 +102,22 @@ final class RepositoryWebhookManagementControls {
 		}
 
 		$context = $this->controller->panel_context( $provider_code, $repository_id );
-		return $this->display->panel( $provider_code, $metadata->label, $repository_id, $return_url, $context['result'], $context['recovery'], current_user_can( 'manage_options' ), $context['remediation'], null, $context['ping'] );
+
+		return $this->display->panel(
+			$provider_code,
+			$metadata->label,
+			$repository_id,
+			$return_url,
+			$context['result'],
+			current_user_can( 'manage_options' ),
+			$context['remediation'],
+			null,
+			$context['ping'],
+			$context['operation'],
+			$context['state'],
+			$context['ping_state'],
+			$context['since']
+		);
 	}
 
 	/** @param array<string,mixed> $model */
@@ -116,6 +130,7 @@ final class RepositoryWebhookManagementControls {
 		$form_attributes = (string) ob_get_clean();
 		ob_start();
 		require __DIR__ . '/views/panel.php';
+
 		return (string) ob_get_clean();
 	}
 
@@ -150,7 +165,6 @@ final class RepositoryWebhookManagementControls {
 		$model           = $has_branch_consumer ? $this->repository_webhook_panel_model( $provider_code, $repository_id, $return_url ) : null;
 		$notices         = array();
 		if ( ! is_array( $model ) && $metadata instanceof ProviderMetadata ) {
-			// The Branch demand step already says no Branch package uses this webhook, so that reason titles the buttons without a notice.
 			list( $reason, $notice ) = ! $has_branch_consumer
 				? array( __( 'Webhook operations are unavailable while no eligible Branch package uses this repository.', 'ran-booster' ), null )
 				: $this->repository_webhook_unavailable_reason( $provider_code, $repository_id );
@@ -163,7 +177,6 @@ final class RepositoryWebhookManagementControls {
 				$reason,
 				$this->repository_webhook_settings_url( $provider_code, ( '' !== trim( $repository ) ) ? $repository : null )
 			);
-			// The receiver step already names the site's primary reason; the notice adds only a different one.
 			if ( null !== $notice && ( 'is-ok' === ( $readiness_items[2]['state'] ?? '' ) || ( $readiness_items[2]['message'] ?? '' ) !== $notice ) ) {
 				$notices[] = array(
 					'class'        => 'notice-warning',
@@ -172,32 +185,33 @@ final class RepositoryWebhookManagementControls {
 				);
 			}
 		}
-		$manual_at        = $this->display->manual_delivery_time( $provider_code, $repository_id );
 		$operation_notice = false;
 		if ( is_array( $model ) ) {
-			// The unavailable panel is built without the delivery-evidence state, so carry its notice here too.
-			if ( null !== $manual_at && ! is_array( $model['manual_notice'] ?? null ) ) {
-				$model['manual_notice'] = WebhookDisplayModel::manual_notice( $manual_at );
-			}
 			$model['webhooks_url'] = $this->repository_webhook_settings_url( $provider_code, $model['repository'] );
-			// The panel renders the operation result directly under the Webhook group; the section only keeps the disclosure open for it,
-			// and for any available action, such as Forget on a site the provider cannot reach.
-			$operation_notice = is_array( $model['result'] ?? null ) || is_array( $model['recovery_warning'] ?? null ) || in_array( false, array_column( $model['operations'], 'disabled' ), true );
+			$operation_notice      = is_array( $model['result'] ?? null );
 		}
 
-		// The webhook actions are the footer band of the Webhook setup disclosure, after the management form, so they span the disclosure body.
-		$this->render_repository_webhook_section( $readiness_items, is_array( $model ) ? $this->render_repository_webhook_panel_model( $model, 'form' ) : '', $has_branch_consumer, $notices, true, $operation_notice, $row, null !== $manual_at, is_array( $model ) ? $this->render_repository_webhook_panel_model( $model, 'actions' ) : '' );
+		$this->render_repository_webhook_section(
+			$readiness_items,
+			is_array( $model ) ? $this->render_repository_webhook_panel_model( $model, 'form' ) : '',
+			$has_branch_consumer,
+			$notices,
+			true,
+			$operation_notice,
+			$row,
+			is_array( $model ) ? $this->render_repository_webhook_panel_model( $model, 'actions' ) : ''
+		);
+
 		return $model['webhooks_url'] ?? null;
 	}
 
 	private function repository_webhook_settings_url( string $provider_code, ?string $fallback_repository ): ?string {
 		try {
-			$repository = $fallback_repository;
-			if ( null === $repository ) {
+			if ( null === $fallback_repository ) {
 				return null;
 			}
 			$provider = $this->providers->require_capability( $provider_code, RepositoryWebhookSettingsLink::class );
-			$url      = trim( $provider->repository_webhook_settings_url( $repository ) );
+			$url      = trim( $provider->repository_webhook_settings_url( $fallback_repository ) );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Provider returns an external display URL which is checked before rendering.
 			$parts = parse_url( $url );
 			if ( '' === $url || strlen( $url ) > 2048 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $url ) || false === filter_var( $url, FILTER_VALIDATE_URL ) || false === $parts || 'https' !== strtolower( $parts['scheme'] ?? '' ) || '' === ( $parts['host'] ?? '' ) || array_intersect_key( $parts, array_flip( array( 'user', 'pass', 'query', 'fragment' ) ) ) ) {
@@ -216,7 +230,6 @@ final class RepositoryWebhookManagementControls {
 	 * @return array{0:string,1:string} Plain text for button titles, and escaped HTML with its one link for the notice.
 	 */
 	private function repository_webhook_unavailable_reason( string $provider_code, string $repository_id ): array {
-		// Identity problems are fixed in package settings, reached from this repository's package table.
 		$packages = WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '&panel=repositories&repository=' . rawurlencode( $repository_id ) . '&repository_view=status' ) . '#ran-booster-repository-packages-heading';
 		$messages = array(
 			/* translators: 1: opening link tag to this repository's packages; 2: closing link tag. */
@@ -226,15 +239,11 @@ final class RepositoryWebhookManagementControls {
 			/* translators: 1: opening link tag to this repository's packages; 2: closing link tag. */
 			'repository_locator_invalid'      => __( 'Webhook setup is unavailable because the saved %1$srepository address%2$s is invalid.', 'ran-booster' ),
 		);
-		// No destination gives a next step for this state yet, so it stays unlinked.
 		$fallback = __( 'Webhook setup is unavailable until Booster can confirm this managed repository.', 'ran-booster' );
 		try {
-			$readiness = $this->assistance->readiness( $provider_code )->to_array();
-			$codes     = $readiness['site']['reason_codes'] ?? array();
-			foreach ( $readiness['repositories'] ?? array() as $repository ) {
-				if ( ! is_array( $repository ) ) {
-					continue;
-				}
+			$readiness = $this->readiness->evaluate( $provider_code );
+			$codes     = $readiness['site']['reason_codes'];
+			foreach ( $readiness['repositories'] as $repository ) {
 				if ( ( $repository['repository_id'] ?? null ) === $repository_id ) {
 					$codes = array_merge( $codes, is_array( $repository['reason_codes'] ?? null ) ? $repository['reason_codes'] : array() );
 				}
@@ -266,22 +275,21 @@ final class RepositoryWebhookManagementControls {
 
 	/**
 	 * @param list<array{label:string,message:string,state:string}> $items
-	 * @param list<array{class:string,message:string,message_html?:string,heading?:string,details?:list<string>}> $notices Plain text, except Core's own escaped message_html with its one link.
-	 * @param array<array-key, mixed> $row Repository row carrying package_summaries.
+	 * @param list<array{class:string,message:string,message_html?:string,heading?:string,details?:list<string>}> $notices
+	 * @param array<array-key, mixed> $row
 	 */
-	private function render_repository_webhook_section( array $items, string $panel, bool $has_branch_consumer, array $notices, bool $setup_available = true, bool $operation_notice = false, array $row = array(), bool $manual = false, string $actions = '' ): void {
+	private function render_repository_webhook_section( array $items, string $panel, bool $has_branch_consumer, array $notices, bool $setup_available = true, bool $operation_notice = false, array $row = array(), string $actions = '' ): void {
 		$usage    = RepositoryPublishing::usage( $row );
 		$in_use   = is_array( $row['package_summaries'] ?? null ) && array() !== $row['package_summaries'] ? 0 < $usage['branch'] : $has_branch_consumer;
 		$link     = RepositoryPublishing::settings_link( $row );
 		$inactive = ! $has_branch_consumer || ! $setup_available;
-		// Setup opens once the receiver can accept deliveries, and always for an operation result or validation error.
-		$open = 'is-ok' === ( $items[2]['state'] ?? '' ) || $operation_notice;
+		$open     = 'is-ok' === ( $items[2]['state'] ?? '' ) || $operation_notice;
 		?>
 		<section class="ran-booster-settings-section ran-booster-repository-webhook-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-webhook-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 				<?php echo RepositoryPublishing::header( __( 'Branch publishing', 'ran-booster' ), 'ran-booster-repository-webhook-heading', $in_use, $link['url'], $link['label'], $in_use ? __( 'Manual updates work without setting up Push-to-deploy.', 'ran-booster' ) : '' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Shared header escapes its parts. ?>
 			<div class="ran-booster-settings-section__body">
 				<div class="ran-booster-repository-publishing__tier">
-				<h4 id="ran-booster-repository-webhook-automation-heading" class="ran-booster-repository-publishing__subheading"><?php esc_html_e( 'Push-to-deploy', 'ran-booster' ); ?><?php echo $this->automation_badge( $items, $in_use, $manual ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes its label. ?></h4>
+				<h4 id="ran-booster-repository-webhook-automation-heading" class="ran-booster-repository-publishing__subheading"><?php esc_html_e( 'Push-to-deploy', 'ran-booster' ); ?><?php echo $this->automation_badge( $items, $in_use ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes its label. ?></h4>
 				<p class="ran-booster-section__description ran-booster-repository-publishing__strapline"><?php esc_html_e( 'Automatic updates remain configured separately for each package.', 'ran-booster' ); ?></p>
 				<?php if ( array() !== $notices ) { ?>
 				<div class="ran-booster-repository-webhook-management__notices">
@@ -316,22 +324,10 @@ final class RepositoryWebhookManagementControls {
 		<?php
 	}
 
-	/**
-	 * Automation badge for the Push-to-deploy tier, from the existing step states.
-	 *
-	 * Items are demand [0], secret [1], receiver [2], hook [3]. Not in use: neutral Not in use.
-	 * Receiver or secret not ok, or hook a warning: amber Not ready. Hook and automatic packages ok: green Active.
-	 * Delivery evidence (verified delivery, no Booster record) in use: green Signed delivery received, ahead of the readiness badges.
-	 * Otherwise (receiver and secret ok, hook or automatic packages not yet): neutral Ready.
-	 *
-	 * @param list<array{label:string,message:string,state:string}> $items
-	 */
-	private function automation_badge( array $items, bool $in_use, bool $manual = false ): string {
+	/** @param list<array{label:string,message:string,state:string}> $items */
+	private function automation_badge( array $items, bool $in_use ): string {
 		if ( ! $in_use ) {
 			return StatusBadge::for_intent( __( 'Not in use', 'ran-booster' ), 'none' );
-		}
-		if ( $manual ) {
-			return StatusBadge::for_intent( WebhookDisplayModel::manual_status_label(), StatusBadge::INTENTS['ok'] );
 		}
 		$state = static fn ( int $index ): string => $items[ $index ]['state'] ?? 'is-pending';
 		if ( 'is-ok' !== $state( 2 ) || 'is-ok' !== $state( 1 ) || 'is-warning' === $state( 3 ) ) {
@@ -340,13 +336,14 @@ final class RepositoryWebhookManagementControls {
 		if ( 'is-ok' === $state( 3 ) && 'is-ok' === $state( 0 ) ) {
 			return StatusBadge::for_intent( __( 'Active', 'ran-booster' ), 'stable' );
 		}
+		if ( 'is-ok' === $state( 3 ) ) {
+			return StatusBadge::for_intent( WebhookDisplayModel::manual_status_label(), StatusBadge::INTENTS['ok'] );
+		}
 
 		return StatusBadge::for_intent( __( 'Ready', 'ran-booster' ), 'none' );
 	}
 
 	/**
-	 * Steps keep their text but never warn for a method nobody uses.
-	 *
 	 * @param list<array{label:string,message:string,state:string}> $items
 	 * @return list<array{label:string,message:string,state:string}>
 	 */
@@ -392,22 +389,20 @@ final class RepositoryWebhookManagementControls {
 
 		return $metadata instanceof ProviderMetadata
 			&& hash_equals( $provider_code, $metadata->code->value )
-			&& ( $provider instanceof \RAN\RepositoryProvider\RepositoryWebhookFitness || $provider instanceof \RAN\RepositoryProvider\RepositoryWebhookManagement )
+			&& $provider instanceof RepositoryWebhookLifecycle
 			? $metadata
 			: null;
 	}
 
-	/**
-	 * @return list<array{label:string,message:string,state:string}>
-	 */
+	/** @return list<array{label:string,message:string,state:string}> */
 	private function repository_webhook_readiness_items( string $provider_code, string $repository_id, bool $has_branch_consumer ): array {
 		$site       = null;
 		$repository = null;
 		try {
-			$readiness = $this->assistance->readiness( $provider_code )->to_array();
-			$site      = is_array( $readiness['site'] ?? null ) ? $readiness['site'] : null;
-			foreach ( is_array( $readiness['repositories'] ?? null ) ? $readiness['repositories'] : array() as $candidate ) {
-				if ( is_array( $candidate ) && ( $candidate['repository_id'] ?? null ) === $repository_id ) {
+			$readiness = $this->readiness->evaluate( $provider_code );
+			$site      = $readiness['site'];
+			foreach ( $readiness['repositories'] as $candidate ) {
+				if ( ( $candidate['repository_id'] ?? null ) === $repository_id ) {
 					$repository = $candidate;
 					break;
 				}
@@ -419,18 +414,11 @@ final class RepositoryWebhookManagementControls {
 
 		$policies        = is_array( $repository['deployment_policies'] ?? null ) ? $repository['deployment_policies'] : array();
 		$automatic_count = is_int( $policies['automatic'] ?? null ) ? $policies['automatic'] : 0;
-		$record          = $this->installation_store->find( $provider_code, $repository_id );
-		$manual_at       = $this->display->manual_delivery_time( $provider_code, $repository_id );
-		$secret_coverage = is_string( $repository['local_secret_coverage'] ?? null )
-			? $repository['local_secret_coverage']
-			: ( null === $record ? 'unknown' : 'recorded-' . $record->webhook_profile_scope() );
-		$receiver_ready  = 'ready' === ( $site['status'] ?? null );
-		$site_reason     = WebhookDisplayModel::primary_site_reason( is_array( $site['reason_codes'] ?? null ) ? $site['reason_codes'] : array() );
-		$provider_label  = $this->controller->provider_metadata( $provider_code )?->label;
-		$record_healthy  = null !== $record
-			&& 'configured' === $record->status()
-			&& is_string( $site['callback_url'] ?? null )
-			&& hash_equals( $record->endpoint(), (string) $site['callback_url'] );
+		$record          = $this->state->find( $provider_code, $repository_id );
+		$verified_at     = is_array( $record ) ? $record['last_verified_at'] : null;
+		$secret_coverage = is_string( $repository['local_secret_coverage'] ?? null ) ? $repository['local_secret_coverage'] : 'unknown';
+		$receiver_ready  = null !== $site && WebhookReadiness::READY === $site['status'];
+		$site_reason     = WebhookDisplayModel::primary_site_reason( null !== $site ? $site['reason_codes'] : array() );
 
 		return array(
 			array(
@@ -438,57 +426,44 @@ final class RepositoryWebhookManagementControls {
 				'message' => ! $has_branch_consumer
 					? __( 'Published-release packages ignore pushes; no Branch package currently uses this repository webhook.', 'ran-booster' )
 					: ( 0 < $automatic_count
-					? sprintf(
-						/* translators: %d: number of Automatic Branch packages using the repository webhook. */
-						_n( '%d Automatic Branch package uses this repository webhook.', '%d Automatic Branch packages use this repository webhook.', $automatic_count, 'ran-booster' ),
-						$automatic_count
-					)
-					: __( 'No package uses this webhook yet. You can set it up before turning on Automatic updates.', 'ran-booster' ) ),
+						? sprintf(
+							/* translators: %d: number of Automatic Branch packages using the repository webhook. */
+							_n( '%d Automatic Branch package uses this repository webhook.', '%d Automatic Branch packages use this repository webhook.', $automatic_count, 'ran-booster' ),
+							$automatic_count
+						)
+						: __( 'No package uses this webhook yet. You can set it up before turning on Automatic updates.', 'ran-booster' ) ),
 				'state'   => 0 < $automatic_count ? 'is-ok' : 'is-pending',
 			),
 			array(
 				'label'   => __( 'Signing profile', 'ran-booster' ),
 				'message' => match ( $secret_coverage ) {
 					'repository', 'shared' => __( 'A signing secret is ready for this repository.', 'ran-booster' ),
-					'recorded-repository', 'recorded-owner' => __( 'A signing secret was available when Booster last checked.', 'ran-booster' ),
 					/* translators: 1: opening link tag to the provider's signing secrets; 2: closing link tag. */
 					'none' => WebhookDisplayModel::link_sentence( __( 'This repository needs a %1$ssigning secret%2$s.', 'ran-booster' ), $this->display->provider_settings_url( $provider_code, 'signing-secrets' ), true ),
 					/* translators: 1: opening link tag to the provider's signing secrets; 2: closing link tag. */
 					default => WebhookDisplayModel::link_sentence( __( 'Booster could not confirm the %1$ssigning secret%2$s.', 'ran-booster' ), $this->display->provider_settings_url( $provider_code, 'signing-secrets' ), true ),
 				},
-				'state'   => in_array( $secret_coverage, array( 'repository', 'shared', 'recorded-repository', 'recorded-owner' ), true ) ? 'is-ok' : ( 'none' === $secret_coverage ? 'is-warning' : 'is-pending' ),
+				'state'   => in_array( $secret_coverage, array( 'repository', 'shared' ), true ) ? 'is-ok' : ( 'none' === $secret_coverage ? 'is-warning' : 'is-pending' ),
 			),
 			array(
 				'label'   => __( 'Git provider receiver', 'ran-booster' ),
 				'message' => $receiver_ready
 					? __( 'This site can receive webhook deliveries.', 'ran-booster' )
-					// An unknown cause has no destination yet, so it keeps the unlinked confirmation sentence.
 					: ( null !== $site_reason ? (string) WebhookDisplayModel::site_reason_message( $site_reason, true ) : esc_html__( 'Webhook setup is unavailable until Booster can confirm this managed repository.', 'ran-booster' ) ),
 				'state'   => $receiver_ready ? 'is-ok' : ( null === $site ? 'is-pending' : 'is-warning' ),
 			),
 			array(
 				'label'   => __( 'Remote hook', 'ran-booster' ),
-				'message' => null === $record
-					? ( null === $manual_at
-						? __( 'Booster has not set up a webhook for this repository.', 'ran-booster' )
-						: __( 'Not recorded by Booster; a signed delivery was received.', 'ran-booster' ) )
-					: ( $record_healthy && $receiver_ready
-						? sprintf(
-							/* translators: %s: UTC time a signed delivery or a later Validate last confirmed the webhook. */
-							__( 'Signed delivery received; last confirmed on %s.', 'ran-booster' ),
-							esc_html( $record->checked_at() )
-						)
-						: match ( true ) {
-							// The step names the state; the operational panel's warning, when it renders, says what to do.
-							$record->requires_hook_identification() => __( 'Setup not confirmed', 'ran-booster' ),
-							/* translators: %s: repository provider name. */
-							'remote_missing' === $record->status() && null !== $provider_label => sprintf( __( 'This webhook was deleted on %s.', 'ran-booster' ), esc_html( $provider_label ) ),
-							// Nothing can be validated while the provider cannot reach this site; Forget stays available.
-							! $receiver_ready => __( 'Booster has a record of this webhook.', 'ran-booster' ),
-							'needs_verification' === $record->status() => __( 'Booster hasn\'t received a signed delivery yet. Validate to trigger one.', 'ran-booster' ),
-							default => __( 'The recorded remote webhook needs review. Validate or inspect it at the Git provider.', 'ran-booster' ),
-						} ),
-				'state'   => $record_healthy ? 'is-ok' : ( null === $record ? ( null === $manual_at ? 'is-pending' : 'is-ok' ) : 'is-warning' ),
+				'message' => null !== $verified_at
+					? sprintf(
+						/* translators: %s: UTC time of the most recent verified signed webhook delivery. */
+						__( 'Signed delivery received; last verified on %s.', 'ran-booster' ),
+						esc_html( $verified_at )
+					)
+					: ( null !== $record && null !== $record['created_secret_id']
+						? __( 'Booster hasn\'t received a signed delivery yet. Validate to trigger one.', 'ran-booster' )
+						: __( 'No signed delivery recorded yet. Set up or Validate to test delivery.', 'ran-booster' ) ),
+				'state'   => null !== $verified_at ? 'is-ok' : ( null !== $record && null !== $record['created_secret_id'] ? 'is-warning' : 'is-pending' ),
 			),
 		);
 	}
@@ -523,7 +498,6 @@ final class RepositoryWebhookManagementControls {
 				<li class="ran-booster-webhook-step <?php echo esc_attr( $state ); ?>">
 					<span aria-hidden="true"></span>
 					<strong><?php echo esc_html( $step['label'] ); ?></strong>
-					<?php // Interpolated values are escaped where step messages are built; kses keeps only safe markup, their one link. ?>
 					<p><?php echo wp_kses_post( is_array( $item ) && is_string( $item['message'] ?? null ) ? $item['message'] : __( 'Booster could not confirm this step.', 'ran-booster' ) ); ?></p>
 				</li>
 		<?php } ?>
@@ -558,7 +532,6 @@ final class RepositoryWebhookManagementControls {
 	}
 
 	public function handle_admin_post(): void {
-		// Integrations can replace request globals; retain the malformed-value fallback.
 		$post     = $GLOBALS['_POST'] ?? null;
 		$get      = $GLOBALS['_GET'] ?? null;
 		$request  = is_array( $post ) ? wp_unslash( $post ) : array(); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- The controller verifies the operation-bound nonce before dispatch.
@@ -570,10 +543,10 @@ final class RepositoryWebhookManagementControls {
 		exit;
 	}
 
-	/** Answer a result listening for its delivery: whether the stored record is verified, or 403. */
+	/** Answer a result listening for its delivery: whether a signed delivery arrived since its ping, or 403. */
 	public function handle_delivery_status(): void {
 		$get       = $GLOBALS['_GET'] ?? null;
-		$query     = is_array( $get ) ? wp_unslash( $get ) : array(); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The controller verifies the delivery-status nonce before reading the record.
+		$query     = is_array( $get ) ? wp_unslash( $get ) : array(); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The controller verifies the delivery-status nonce before reading state.
 		$delivered = $this->controller->delivery_status( $query );
 		if ( null === $delivered ) {
 			wp_send_json_error( array(), 403 );
@@ -606,7 +579,6 @@ final class RepositoryWebhookManagementControls {
 			$style_version
 		);
 		if ( $provider_screen ) {
-			// The panel renders only on a provider screen; the script lets a result listen for its delivery.
 			$script_path = $this->plugin_path . 'assets/ran-booster-webhook-delivery.js';
 			wp_enqueue_script(
 				self::DELIVERY_SCRIPT_HANDLE,

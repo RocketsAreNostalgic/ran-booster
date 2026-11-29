@@ -1217,9 +1217,9 @@ hook.
 
 Core owns and renders the provider repository table. Its internal webhook
 controls enrich rows and render the selected-repository panel only when the
-selected provider resolves both `RepositoryWebhookFitness` and
-`RepositoryWebhookManagement`, plus `WebhookNormalizer`, to the same registered
-aggregate. Core validates the resulting rows and preserves the fixed
+selected provider resolves both `RepositoryWebhookLifecycle` and
+`WebhookNormalizer` to the same registered aggregate. Core validates the
+resulting rows and preserves the fixed
 `core:webhook-management` action. Providers and administration add-ons may
 extend those normalized rows through one structured filter:
 

@@ -5,8 +5,7 @@ declare(strict_types=1);
 namespace RAN\Tests\Webhook;
 
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\WebhookManagement\Installation\InstallationRecord;
-use RAN\Admin\WebhookManagement\Installation\InstallationStore;
+use RAN\Admin\WebhookManagement\WebhookStateStore;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentStorageFailure;
 use RAN\BoosterGitHubProvider\V1\WebhookNormalizer as GitHubWebhookNormalizer;
@@ -1008,7 +1007,7 @@ final class WebhookProcessorTest extends TestCase {
 		ProviderRegistry $registry,
 		DeploymentCoordinator $coordinator,
 		?array $materials = null,
-		?InstallationStore $installations = null
+		?WebhookStateStore $state = null
 	): WebhookProcessor {
 		$secrets = new class($materials) extends SecretsFile {
 			/** @var array<string, array{scope: string, target: string, authority_id: string, secret: string}> */
@@ -1033,14 +1032,50 @@ final class WebhookProcessorTest extends TestCase {
 			}
 		};
 
-		return new WebhookProcessor( $registry, $coordinator, new SignedWebhookVerifier( $secrets ), $installations );
+		return new WebhookProcessor( $registry, $coordinator, new SignedWebhookVerifier( $secrets ), $state );
 	}
 
-	private function installation( string $status, string $profile_id = 'test-profile' ): InstallationRecord {
-		return new InstallationRecord( 'gh', '4001', 'owner/example', '77', 'credential_1', $profile_id, 'owner', 1, 'reused', 'https://example.test/wp-json/ran-booster/v1/webhooks/gh', $status, '2026-07-23T16:00:00Z', '2026-07-23T17:00:00Z' );
+	/**
+	 * @param array<string, array<string, mixed>> $initial
+	 * @return array{store: WebhookStateStore, get: \Closure(): array<string, array<string, mixed>>, writes: \Closure(): int}
+	 */
+	private function state_store( array $initial = array(), bool $succeed = true ): array {
+		$exists  = array() !== $initial;
+		$records = $initial;
+		$writes  = 0;
+
+		$store = new WebhookStateStore(
+			static function ( string $option, mixed $expected, mixed $replacement, bool $was_present ) use ( &$exists, &$records, &$writes, $succeed ): bool {
+				unset( $option, $expected, $was_present );
+				++$writes;
+				if ( ! $succeed || ! is_array( $replacement ) ) {
+					return false;
+				}
+				$exists  = true;
+				$records = $replacement;
+
+				return true;
+			},
+			static function () use ( &$exists, &$records ): array {
+				return array(
+					'exists' => $exists,
+					'value'  => $records,
+				);
+			}
+		);
+
+		return array(
+			'store'  => $store,
+			'get'    => static function () use ( &$records ): array {
+				return $records;
+			},
+			'writes' => static function () use ( &$writes ): int {
+				return $writes;
+			},
+		);
 	}
 
-	private function event_processor( WebhookProcessorCoordinator $coordinator, ?InstallationStore $installations = null ): WebhookProcessor {
+	private function event_processor( WebhookProcessorCoordinator $coordinator, ?WebhookStateStore $state = null ): WebhookProcessor {
 		$event = new PushEvent(
 			ProviderCode::parse( 'gh' ),
 			'owner/example',
@@ -1056,49 +1091,66 @@ final class WebhookProcessorTest extends TestCase {
 			),
 			$coordinator,
 			null,
-			$installations
+			$state
 		);
 	}
 
-	public function test_a_signed_delivery_marks_only_its_own_pending_record_configured(): void {
+	public function test_a_signed_delivery_records_passive_verification_for_booster_and_manual_hooks(): void {
 		$body    = '{"zen":"Keep it logically awesome."}';
 		$request = $this->request( $body, $this->signed_headers( $body ) );
 		$probe   = static fn ( ?string $repository_id ): ProviderRegistry => new ProviderRegistry( array( new WebhookProcessorProvider( static fn (): WebhookEnvelope => WebhookEnvelope::probe( $repository_id ) ) ) );
 
-		$store = new WebhookProcessorInstallationStore( $this->installation( 'needs_verification' ) );
-		self::assertSame( 200, $this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), null, $store )->handle( 'gh', $request )->get_status() );
-		self::assertSame( 'configured', $store->record?->status() );
-		self::assertSame( 1, $store->saves );
-		// A replayed or repeated signed delivery finds the record already configured and writes nothing.
-		self::assertSame( 200, $this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), null, $store )->handle( 'gh', $request )->get_status() );
-		self::assertSame( 1, $store->saves );
-
-		$push = new WebhookProcessorInstallationStore( $this->installation( 'needs_verification' ) );
-		self::assertSame( 202, $this->event_processor( new WebhookProcessorCoordinator(), $push )->handle( 'gh', $request )->get_status() );
-		self::assertSame( 'configured', $push->record?->status() );
-
-		$unchanged = array(
-			'another repository secret' => array( $this->installation( 'needs_verification', 'other-profile' ), '4001', $request, 200 ),
-			'repository id mismatch'    => array( $this->installation( 'needs_verification' ), '4002', $request, 200 ),
-			'probe without repository'  => array( $this->installation( 'needs_verification' ), null, $request, 200 ),
-			'drift stays out'           => array( $this->installation( 'configuration_drift' ), '4001', $request, 200 ),
-			'unsigned delivery'         => array( $this->installation( 'needs_verification' ), '4001', $this->request( $body, array( 'X-Hub-Signature-256' => 'sha256=' . str_repeat( '0', 64 ) ) ), 401 ),
+		// Booster-created hook with secret provenance preserves secret fields while setting last_verified_at.
+		$existing = $this->state_store(
+			array(
+				'gh:4001' => array(
+					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
+					'last_verified_at'        => null,
+					'created_secret_id'       => 'wh_0123456789abcdef01234567',
+					'created_secret_revision' => 2,
+				),
+			)
 		);
-		foreach ( $unchanged as $name => list( $record, $repository_id, $case_request, $status ) ) {
-			$case_store = new WebhookProcessorInstallationStore( $record );
-			self::assertSame( $status, $this->processor( $probe( $repository_id ), new WebhookProcessorCoordinator(), null, $case_store )->handle( 'gh', $case_request )->get_status(), $name );
-			self::assertSame( $record, $case_store->record, $name );
-			self::assertSame( 0, $case_store->saves, $name );
-		}
+		self::assertSame( 200, $this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), null, $existing['store'] )->handle( 'gh', $request )->get_status() );
+		$saved = $existing['store']->find( 'gh', '4001' );
+		self::assertIsArray( $saved );
+		self::assertIsString( $saved['last_verified_at'] );
+		self::assertSame( 'wh_0123456789abcdef01234567', $saved['created_secret_id'] );
+		self::assertSame( 2, $saved['created_secret_revision'] );
+		self::assertSame( 1, ( $existing['writes'] )() );
 
-		$failing = new WebhookProcessorInstallationStore( $this->installation( 'needs_verification' ), InstallationStore::WRITE_FAILED );
-		$failed  = $this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), null, $failing )->handle( 'gh', $request );
+		// Hand-made hook with no prior row also records passive last_verified_at on push.
+		$manual = $this->state_store();
+		self::assertSame( 202, $this->event_processor( new WebhookProcessorCoordinator(), $manual['store'] )->handle( 'gh', $request )->get_status() );
+		$manual_saved = $manual['store']->find( 'gh', '4001' );
+		self::assertIsArray( $manual_saved );
+		self::assertIsString( $manual_saved['last_verified_at'] );
+		self::assertNull( $manual_saved['created_secret_id'] );
+		self::assertNull( $manual_saved['created_secret_revision'] );
+
+		// Probe without repository_id or unsigned delivery writes nothing.
+		$no_repo = $this->state_store();
+		self::assertSame( 200, $this->processor( $probe( null ), new WebhookProcessorCoordinator(), null, $no_repo['store'] )->handle( 'gh', $request )->get_status() );
+		self::assertSame( 0, ( $no_repo['writes'] )() );
+
+		$unsigned = $this->state_store();
+		self::assertSame(
+			401,
+			$this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), null, $unsigned['store'] )
+				->handle( 'gh', $this->request( $body, array( 'X-Hub-Signature-256' => 'sha256=' . str_repeat( '0', 64 ) ) ) )
+				->get_status()
+		);
+		self::assertSame( 0, ( $unsigned['writes'] )() );
+
+		// Store write failures never affect the webhook HTTP response.
+		$failing = $this->state_store( array(), false );
+		$failed  = $this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), null, $failing['store'] )->handle( 'gh', $request );
 		self::assertSame( 200, $failed->get_status() );
 		self::assertSame( array( 'message' => 'Webhook verified.' ), $failed->get_data() );
-		self::assertSame( 'needs_verification', $failing->record?->status() );
+		self::assertNull( $failing['store']->find( 'gh', '4001' ) );
 	}
 
-	public function test_marking_a_record_configured_logs_one_bounded_line(): void {
+	public function test_marking_a_delivery_verified_logs_one_bounded_line(): void {
 		$body      = '{"zen":"Keep it logically awesome."}';
 		$request   = $this->request( $body, $this->signed_headers( $body ) );
 		$probe     = static fn (): ProviderRegistry => new ProviderRegistry( array( new WebhookProcessorProvider( static fn (): WebhookEnvelope => WebhookEnvelope::probe( '4001' ) ) ) );
@@ -1109,16 +1161,15 @@ final class WebhookProcessorTest extends TestCase {
 		$capture->start();
 		\RAN\Logging\BoosterLogger::configure_capture( $capture );
 		try {
-			$store = new WebhookProcessorInstallationStore( $this->installation( 'needs_verification' ) );
-			$this->processor( $probe(), new WebhookProcessorCoordinator(), null, $store )->handle( 'gh', $request );
-			// The repeat finds the record configured and logs nothing more.
-			$this->processor( $probe(), new WebhookProcessorCoordinator(), null, $store )->handle( 'gh', $request );
-			$this->processor( $probe(), new WebhookProcessorCoordinator(), null, new WebhookProcessorInstallationStore( $this->installation( 'needs_verification' ), InstallationStore::WRITE_FAILED ) )->handle( 'gh', $request );
+			$ok      = $this->state_store();
+			$failing = $this->state_store( array(), false );
+			$this->processor( $probe(), new WebhookProcessorCoordinator(), null, $ok['store'] )->handle( 'gh', $request );
+			$this->processor( $probe(), new WebhookProcessorCoordinator(), null, $failing['store'] )->handle( 'gh', $request );
 
 			$lines = array_values( array_filter( array_column( $capture->snapshot()['entries'], 'line' ), static fn ( string $line ): bool => str_contains( $line, 'Webhook delivery' ) ) );
 			self::assertSame(
 				array(
-					'[ran-booster] Webhook delivery verified the recorded webhook. {"provider":"gh"}',
+					'[ran-booster] Webhook delivery verified the repository webhook. {"provider":"gh"}',
 					'[ran-booster] Webhook delivery verification could not be recorded. {"provider":"gh"}',
 				),
 				$lines
@@ -1257,35 +1308,4 @@ final class WebhookProcessorCoordinatorSpy {
 	public string $authenticated_body_digest = '';
 	/** @var list<array{string, string}> */
 	public array $rejected = array();
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Keep this private fixture beside the only test that consumes it.
-final class WebhookProcessorInstallationStore implements InstallationStore {
-	public int $saves = 0;
-
-	/** @param self::WRITE_APPLIED|self::WRITE_UNCHANGED|self::WRITE_CONFLICT|self::WRITE_FAILED $write */
-	public function __construct( public ?InstallationRecord $record, private string $write = self::WRITE_APPLIED ) {
-	}
-
-	public function all(): array {
-		return null === $this->record ? array() : array( $this->record->storage_key() => $this->record );
-	}
-
-	public function find( string $provider_code, string $repository_id ): ?InstallationRecord {
-		return null !== $this->record && $this->record->storage_key() === InstallationRecord::key( $provider_code, $repository_id ) ? $this->record : null;
-	}
-
-	public function save_if_current( InstallationRecord $record, ?InstallationRecord $expected ): string {
-		++$this->saves;
-		if ( self::WRITE_APPLIED === $this->write && $expected === $this->record ) {
-			$this->record = $record;
-		}
-
-		return $this->write;
-	}
-
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- The fixture never deletes; the processor must not call it.
-	public function delete_if_current( string $provider_code, string $repository_id, ?InstallationRecord $expected ): string {
-		throw new RuntimeException( 'The webhook receiver must never delete an installation record.' );
-	}
 }

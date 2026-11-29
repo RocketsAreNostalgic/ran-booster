@@ -17,7 +17,7 @@ use RAN\Admin\CredentialExpiryNotice;
 use RAN\Admin\CredentialExpiryObservationStore;
 use RAN\Admin\DevelopmentSafetyNoticeController;
 use RAN\Admin\PublicRepositoryLookupProfileStore;
-use RAN\Admin\WebhookManagement\Installation\WordPressInstallationStore;
+use RAN\Admin\WebhookManagement\WebhookStateStore;
 use RAN\BoosterGitHubProvider\V1\ReleaseDeployments\WorkflowAssistance\WorkflowAssistanceState;
 use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Logging\TemporaryDebugCapture;
@@ -74,7 +74,7 @@ final class LocalDataRemoverTest extends TestCase {
 			'ran_booster_release_deployments_failure_history' => array( array( 'correlation_reference' => str_repeat( 'a', 32 ) ) ),
 			$this->updater_authority_option()             => 'owned-updater-state',
 			SiteKeyStore::OPTION_NAME                     => 'encoded-key',
-			WordPressInstallationStore::OPTION_NAME       => array( 'current-webhook-record' ),
+			WebhookStateStore::OPTION_NAME                => array( 'current-webhook-record' ),
 			GeneralPreferenceStore::OPTION_NAME           => array( 'hide_github' => true ),
 			CoreSelfUpdateCheck::OPTION_NAME              => array( 'claim' => str_repeat( 'a', 32 ) ),
 			\RAN\WordPress\WordPressUpdaterLock::OWNER_OPTION => '1700000000.000000000000000000000000000|package_operation|1700000000',
@@ -480,7 +480,7 @@ final class LocalDataRemoverTest extends TestCase {
 		}
 
 		self::assertArrayHasKey( Database::VERSION_OPTION, $GLOBALS['ran_booster_uninstall_options'] );
-		self::assertArrayHasKey( WordPressInstallationStore::OPTION_NAME, $GLOBALS['ran_booster_uninstall_options'] );
+		self::assertArrayHasKey( WebhookStateStore::OPTION_NAME, $GLOBALS['ran_booster_uninstall_options'] );
 		self::assertArrayHasKey( DevelopmentSafetyNoticeController::USER_META_KEY, $this->database->user_meta );
 		self::assertContains( 'wp_ran_booster_packages', $this->database->tables );
 	}

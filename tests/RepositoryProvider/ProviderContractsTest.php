@@ -31,9 +31,7 @@ use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTargetStatus;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
-use RAN\RepositoryProvider\RepositoryWebhookFitness;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
-use RAN\RepositoryProvider\RepositoryWebhookManagement;
 use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
 
 final class ProviderContractsTest extends TestCase {
@@ -702,40 +700,6 @@ final class ProviderContractsTest extends TestCase {
 		);
 		self::assertTrue( ( new PublicRepositoryBrowseMetadata( true ) )->supports_provider_default_profile );
 		self::assertFalse( ( new PublicRepositoryBrowseMetadata( false ) )->supports_provider_default_profile );
-	}
-
-	public function test_repository_webhook_operation_has_only_the_five_fixed_actions(): void {
-		$fitness_methods    = get_class_methods( RepositoryWebhookFitness::class );
-		$management_methods = get_class_methods( RepositoryWebhookManagement::class );
-		sort( $fitness_methods );
-		sort( $management_methods );
-
-		self::assertSame( array( 'assess_check', 'assess_reconfigure', 'assess_remove', 'assess_setup', 'assess_test' ), $fitness_methods );
-		self::assertSame( array( 'check', 'reconfigure', 'remove', 'setup', 'test' ), $management_methods );
-		self::assertSame( 'repository-webhook-management', RepositoryWebhookFitness::OPERATION );
-		self::assertSame( 3, RepositoryWebhookFitness::VERSION );
-		self::assertSame( RepositoryWebhookFitness::OPERATION, RepositoryWebhookManagement::OPERATION );
-		self::assertSame( RepositoryWebhookFitness::VERSION, RepositoryWebhookManagement::VERSION );
-		self::assertSame(
-			array( 'repository_id', 'repository', 'credential_profile_id' ),
-			array_map( static fn ( \ReflectionParameter $parameter ): string => $parameter->name, ( new \ReflectionMethod( RepositoryWebhookFitness::class, 'assess_setup' ) )->getParameters() )
-		);
-		self::assertSame(
-			array( 'repository_id', 'repository', 'credential_profile_id', 'hook_id' ),
-			array_map( static fn ( \ReflectionParameter $parameter ): string => $parameter->name, ( new \ReflectionMethod( RepositoryWebhookFitness::class, 'assess_remove' ) )->getParameters() )
-		);
-
-		foreach ( array( 'check', 'remove' ) as $method ) {
-			$names = array_map(
-				static fn ( \ReflectionParameter $parameter ): string => $parameter->name,
-				( new \ReflectionMethod( RepositoryWebhookManagement::class, $method ) )->getParameters()
-			);
-			self::assertSame(
-				array( 'repository_id', 'repository', 'hook_id', 'callback_url', 'credential_profile_id' ),
-				$names,
-				'Exact endpoint ownership requires the Core-derived callback URL.'
-			);
-		}
 	}
 
 	public function test_repository_webhook_lifecycle_has_only_four_callback_matched_actions(): void {

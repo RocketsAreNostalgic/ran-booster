@@ -8,15 +8,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /** @var array<string, mixed> $model */
 /** @var string $form_attributes */
-$disabled         = true === ( $model['disabled'] ?? false );
-$profile_disabled = $disabled || true === ( $model['webhook_profile_disabled'] ?? false );
-$result_notices   = array_values( array_filter( array( $model['result'] ?? null, $model['recovery_warning'] ?? null ), 'is_array' ) );
-// The persistent signed-delivery evidence notice is static page content; a fresh operation result or recovery notice replaces it for this load.
-if ( array() === $result_notices && is_array( $model['manual_notice'] ?? null ) ) {
-	$result_notices = array( $model['manual_notice'] );
-}
-// A result sentence with a link slot links the provider's webhooks page when one is known, else reads as plain text.
-$webhooks_url          = is_string( $model['webhooks_url'] ?? null ) && '' !== $model['webhooks_url'] ? $model['webhooks_url'] : null;
+$disabled           = true === ( $model['disabled'] ?? false );
+$file_mods_disabled = true === ( $model['file_mods_disabled'] ?? false );
+$profile_disabled   = $disabled || true === ( $model['webhook_profile_disabled'] ?? false );
+$result_notices     = is_array( $model['result'] ?? null ) ? array( $model['result'] ) : array();
+$webhooks_url       = is_string( $model['webhooks_url'] ?? null ) && '' !== $model['webhooks_url'] ? $model['webhooks_url'] : null;
+
 $render_result_notices = static function () use ( $result_notices, $webhooks_url ): void {
 	?>
 		<?php if ( array() !== $result_notices ) : ?>
@@ -24,7 +21,6 @@ $render_result_notices = static function () use ( $result_notices, $webhooks_url
 			<?php foreach ( $result_notices as $notice ) : ?>
 				<?php
 				$intent = substr( (string) $notice['class'], 7 );
-				// A result awaiting its delivery carries what the script needs to listen; the text it swaps is the message, or the Ping line.
 				$listen = is_array( $notice['listen'] ?? null ) ? $notice['listen'] : null;
 				?>
 				<div class="notice <?php echo esc_attr( $notice['class'] ); ?> inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $intent ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $intent ); ?>"<?php echo null === $listen ? '' : ' data-ran-booster-webhook-listen="' . esc_url( $listen['status'] ) . '" data-ran-booster-webhook-settle="' . esc_url( $listen['settle'] ) . '" data-ran-booster-webhook-listen-label="' . esc_attr( $listen['label'] ) . '"'; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
@@ -54,8 +50,6 @@ $render_result_notices = static function () use ( $result_notices, $webhooks_url
 	<?php
 };
 
-// 'form' and 'actions' render the management form and its footer band as two parts so the band can finish the Webhook setup disclosure
-// outside the form and span its body; the band's buttons then name the form with form=.
 $panel_part = isset( $panel_part ) && 'actions' === $panel_part ? 'actions' : 'form';
 $form_id    = 'repository-webhook-management-form';
 
@@ -95,6 +89,8 @@ if ( 'actions' === $panel_part ) {
 	<?php
 	return;
 }
+
+$selected_profile = is_string( $model['webhook_profile_id'] ?? null ) ? $model['webhook_profile_id'] : '';
 ?>
 <div class="ran-booster-repository-webhook-management">
 	<div class="ran-booster-repository-webhook-management__panel">
@@ -108,7 +104,7 @@ if ( 'actions' === $panel_part ) {
 					<div class="ran-booster-repository-webhook-management__field ran-booster-repository-webhook-management__field--wide">
 						<label class="ran-booster-public-lookup-profile__label" for="repository-webhook-management-saved-credential"><?php esc_html_e( 'Management credential', 'ran-booster' ); ?></label>
 						<div class="ran-booster-repository-webhook-management__select-action">
-							<select id="repository-webhook-management-saved-credential" name="booster_credential_id"<?php disabled( $disabled ); ?><?php echo $disabled ? '' : ' required'; ?>>
+							<select id="repository-webhook-management-saved-credential" name="booster_credential_id" aria-describedby="repository-webhook-management-saved-credential-hint"<?php disabled( $disabled ); ?><?php echo $disabled ? '' : ' required'; ?>>
 								<option value=""><?php esc_html_e( 'Choose a saved credential', 'ran-booster' ); ?></option>
 								<?php foreach ( $model['credential_choices'] as $choice ) : ?>
 									<option value="<?php echo esc_attr( $choice['id'] ); ?>"<?php selected( $model['management_credential_id'] ?? null, $choice['id'] ); ?>><?php echo esc_html( $choice['label'] ); ?></option>
@@ -116,29 +112,24 @@ if ( 'actions' === $panel_part ) {
 							</select>
 							<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $model['credentials_url'] ); ?>"><?php esc_html_e( 'Manage credentials', 'ran-booster' ); ?></a>
 						</div>
-						<span class="description"><?php esc_html_e( 'Choose the saved credential used to manage this repository webhook. A current selection does not prove Git provider authority until the operation checks it.', 'ran-booster' ); ?></span>
+						<span class="description" id="repository-webhook-management-saved-credential-hint"><?php esc_html_e( 'Choose the saved credential used to manage this repository webhook. A current selection does not prove Git provider authority until the operation checks it.', 'ran-booster' ); ?></span>
 					</div>
 
 					<div class="ran-booster-repository-webhook-management__field ran-booster-repository-webhook-management__field--wide">
 						<label class="ran-booster-public-lookup-profile__label" for="repository-webhook-management-webhook-profile"><?php esc_html_e( 'Signing secret', 'ran-booster' ); ?></label>
 						<div class="ran-booster-repository-webhook-management__select-action">
-							<select id="repository-webhook-management-webhook-profile" name="webhook_profile_id"<?php disabled( $profile_disabled ); ?><?php echo $profile_disabled ? '' : ' required'; ?>>
-								<option value="" selected disabled><?php echo esc_html( $model['webhook_profile_placeholder'] ); ?></option>
-								<option value="create_repository_secret"><?php esc_html_e( 'Create a repository signing secret', 'ran-booster' ); ?></option>
+							<select id="repository-webhook-management-webhook-profile" name="webhook_profile_id" aria-describedby="repository-webhook-management-webhook-profile-hint"<?php disabled( $profile_disabled ); ?>>
+								<option value=""<?php selected( $selected_profile, '' ); ?>><?php echo esc_html( $model['webhook_profile_placeholder'] ); ?></option>
+								<option value="create_repository_secret"<?php disabled( $file_mods_disabled ); ?>><?php esc_html_e( 'Create a repository signing secret', 'ran-booster' ); ?></option>
 								<?php foreach ( $model['webhook_profile_choices'] as $choice ) : ?>
-									<option value="<?php echo esc_attr( $choice['id'] ); ?>"><?php echo esc_html( $choice['label'] . ' (' . $choice['scope'] . ')' ); ?></option>
+									<option value="<?php echo esc_attr( $choice['id'] ); ?>"<?php selected( $selected_profile, $choice['id'] ); ?>><?php echo esc_html( $choice['label'] . ' (' . $choice['scope'] . ')' ); ?></option>
 								<?php endforeach; ?>
 							</select>
 							<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $model['secrets_url'] ); ?>"><?php esc_html_e( 'Manage signing secrets', 'ran-booster' ); ?></a>
 						</div>
-						<span class="description"><?php esc_html_e( 'Choose an applicable saved signing secret, or create one only for this repository.', 'ran-booster' ); ?></span>
+						<span class="description" id="repository-webhook-management-webhook-profile-hint"><?php esc_html_e( 'Choose an applicable saved signing secret, or create one only for this repository.', 'ran-booster' ); ?></span>
 					</div>
 
-				<?php foreach ( $model['operations'] as $operation ) : ?>
-					<?php if ( is_array( $operation['companion_nonce'] ?? null ) ) : ?>
-						<input type="hidden" name="<?php echo esc_attr( $operation['companion_nonce']['name'] ); ?>" value="<?php echo esc_attr( $operation['companion_nonce']['value'] ); ?>">
-					<?php endif; ?>
-				<?php endforeach; ?>
 				<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 				<?php $render_result_notices(); ?>
 				<?php if ( is_string( $model['action_help'] ) ) : ?>

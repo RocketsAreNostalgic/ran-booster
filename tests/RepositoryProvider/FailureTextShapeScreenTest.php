@@ -10,7 +10,6 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\RepositoryProvider\InvalidCredentialInput;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
-use RAN\RepositoryProvider\RepositoryWebhookFitnessResult;
 use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
 use RAN\UpdaterSupport\V1\FailureText;
 
@@ -22,7 +21,6 @@ use RAN\UpdaterSupport\V1\FailureText;
 #[CoversClass( ProviderDiagnosticResult::class )]
 #[CoversClass( InvalidCredentialInput::class )]
 #[CoversClass( RepositoryWebhookOperationResult::class )]
-#[CoversClass( RepositoryWebhookFitnessResult::class )]
 final class FailureTextShapeScreenTest extends TestCase {
 
 	/** @return array<string, array<string, string>> */
@@ -124,7 +122,6 @@ final class FailureTextShapeScreenTest extends TestCase {
 		);
 		try {
 			$operation = new RepositoryWebhookOperationResult( 'succeeded', 'configured_pending_delivery', '2026-08-02T20:00:00Z', '77', $configuration, 'configured_pending_delivery', $text );
-			$fitness   = new RepositoryWebhookFitnessResult( 'supported', 'suitable', 'appropriate', 'observed', 'fitness_ok', '2026-08-02T20:00:00Z', $text );
 		} catch ( InvalidArgumentException ) {
 			// Empty, over-long and control-character text is a structural failure of the result, not guidance to drop.
 			self::assertTrue( '' === $text || strlen( $text ) > 512 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $text ) );
@@ -133,7 +130,6 @@ final class FailureTextShapeScreenTest extends TestCase {
 		}
 
 		self::assertSame( '', $operation->to_array()['remediation'] );
-		self::assertSame( '', $fitness->to_array()['remediation'] );
 		self::assertSame( 'configured_pending_delivery', $operation->to_array()['code'], 'The confirmed operation facts survive.' );
 	}
 
@@ -148,9 +144,7 @@ final class FailureTextShapeScreenTest extends TestCase {
 		$partial       = $result->as_partial( 'operation_lock_release_failed', 'Retry later.' )->to_array();
 		self::assertSame( 'Retry later.', $partial['remediation'] );
 		self::assertSame( '', $result->to_array()['remediation'] );
-		$profile = new \RAN\AddOn\WebhookAssistance\WebhookProfileMetadata( 'wh_0123456789abcdef01234567', 'gh', 'repository', 'owner/repository', '1234', 1, 'created', 'file', false );
-		self::assertSame( '', $result->with_profile( $profile )->to_array()['remediation'] );
-		self::assertSame( 'configured_pending_delivery', $result->with_profile( $profile )->to_array()['code'] );
+		self::assertSame( 'configured_pending_delivery', $result->to_array()['code'] );
 	}
 
 	#[DataProvider( 'benign' )]

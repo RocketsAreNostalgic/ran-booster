@@ -38,8 +38,7 @@ use RAN\RepositoryProvider\RepositoryReleaseMetadata;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
 use RAN\RepositoryProvider\RepositoryReleaseWorkflowManagementV4;
 use RAN\RepositoryProvider\RepositoryReleaseWorkflowTarget;
-use RAN\RepositoryProvider\RepositoryWebhookFitness;
-use RAN\RepositoryProvider\RepositoryWebhookManagement;
+use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\Secrets\SecretsFile;
 use RAN_Booster_GitHubProviderExtensionFixture\ReleaseUpdaterRegistrar;
 use RuntimeException;
@@ -218,8 +217,7 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 			foreach (
 				array(
 					CredentialedPublicRepositoryBrowser::class,
-					RepositoryWebhookFitness::class,
-					RepositoryWebhookManagement::class,
+					RepositoryWebhookLifecycle::class,
 					RepositoryReleaseMetadata::class,
 					RepositoryReleaseCandidateListing::class,
 					RepositoryReleaseInspector::class,

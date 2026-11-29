@@ -15,8 +15,8 @@ final class ReleaseScriptContractTest extends TestCase {
 				.gitattributes .release-please-manifest.json composer.{json,lock} runtime-packaging-policy.json \
 				release-files.txt NOTICE.md autoload.php index.php license.txt ran-booster.php readme.txt uninstall.php \
 				RAN/{Booster,BoosterServiceProvider}.php RAN/Secrets/SecretsFile.php \
-				RAN/AddOn/Portability/PortabilityFacade.php RAN/AddOn/WebhookAssistance/WebhookAssistanceFacade.php \
-				RAN/RepositoryProvider/RepositoryWebhook{Fitness,FitnessResult,Management,OperationResult}.php; do
+				RAN/AddOn/Portability/PortabilityFacade.php \
+				RAN/RepositoryProvider/RepositoryWebhook{Lifecycle,OperationResult}.php; do
 				mkdir -p "$(dirname "$path")"
 				cp "$source_root/$path" "$path"
 			done

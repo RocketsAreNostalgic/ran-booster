@@ -1,0 +1,524 @@
+<?php
+
+declare( strict_types = 1 );
+
+namespace RAN\Admin\WebhookManagement;
+
+use Closure;
+use RAN\Package;
+use RAN\PackageSource;
+use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\RepositoryLocator;
+use RAN\Secrets\SecretsFile;
+use RAN\Storage\Database;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
+use Throwable;
+
+/**
+ * Evaluates local site/repository readiness, credential choices, signing-secret
+ * choices, and package credential preselection for Core webhook management.
+ *
+ * @internal Core webhook management readiness and target projection.
+ * @phpstan-type ReadinessProjection array{
+ *   site: array{status: string, reason_codes: list<string>, callback_url: string},
+ *   repositories: list<array<string, mixed>>
+ * }
+ * @phpstan-type WebhookTarget array{
+ *   provider_code: string,
+ *   repository_id: string,
+ *   repository: string,
+ *   label: string,
+ *   package_references: list<string>,
+ *   deployment_policies: array{automatic: int, manual: int, disabled: int},
+ *   endpoint: string,
+ *   preselected_credential_id: ?string
+ * }
+ */
+final class WebhookReadiness {
+	public const READY   = 'ready';
+	public const BLOCKED = 'blocked';
+
+	public const SECRET_REPOSITORY = 'repository';
+	public const SECRET_SHARED     = 'shared';
+	public const SECRET_NONE       = 'none';
+	public const SECRET_UNKNOWN    = 'unknown';
+
+	/** @var Closure(): bool */
+	private Closure $can_manage;
+
+	/** @var Closure(string): string */
+	private Closure $endpoint;
+
+	/**
+	 * @param callable(): bool|null        $can_manage
+	 * @param callable(string): string|null $endpoint
+	 */
+	public function __construct(
+		private readonly PluginRepository $plugins,
+		private readonly ThemeRepository $themes,
+		private readonly SecretsFile $secrets,
+		private readonly Database $database,
+		?callable $can_manage = null,
+		?callable $endpoint = null
+	) {
+		$this->can_manage = null === $can_manage
+			? static fn (): bool => current_user_can( 'manage_options' )
+			: Closure::fromCallable( $can_manage );
+		$this->endpoint   = null === $endpoint
+			? static fn ( string $provider_code ): string => rest_url( 'ran-booster/v1/webhooks/' . rawurlencode( $provider_code ) )
+			: Closure::fromCallable( $endpoint );
+	}
+
+	/** @return ReadinessProjection */
+	public function evaluate( string $provider, ?string $callback_url = null ): array {
+		$provider_code = ProviderCode::parse( $provider )->value;
+		$callback_url  = $callback_url ?? ( $this->endpoint )( $provider_code );
+
+		if ( ! ( $this->can_manage )() ) {
+			return array(
+				'site'         => array(
+					'status'       => self::BLOCKED,
+					'reason_codes' => array( 'managed_packages_unavailable' ),
+					'callback_url' => $callback_url,
+				),
+				'repositories' => array(),
+			);
+		}
+
+		$site_reasons   = array();
+		$database_ready = true;
+		try {
+			$this->database->require_ready();
+		} catch ( Throwable ) {
+			$database_ready = false;
+			$site_reasons[] = 'database_unavailable';
+		}
+
+		$profiles = null;
+		try {
+			$this->secrets->assert_managed_storage_ready();
+			$profiles = $this->secrets->webhook_profiles( $provider_code );
+		} catch ( Throwable ) {
+			$site_reasons[] = 'secrets_storage_unavailable';
+		}
+
+		if ( ! $this->is_structurally_public_https( $callback_url, $provider_code ) ) {
+			$site_reasons[] = 'callback_requires_public_https';
+		}
+
+		$repositories = array();
+		if ( $database_ready ) {
+			try {
+				$repositories = $this->repository_readiness( $provider_code, $site_reasons, $profiles );
+			} catch ( Throwable ) {
+				$site_reasons[] = 'managed_packages_unavailable';
+			}
+		}
+
+		return array(
+			'site'         => array(
+				'status'       => array() === $site_reasons ? self::READY : self::BLOCKED,
+				'reason_codes' => $site_reasons,
+				'callback_url' => $callback_url,
+			),
+			'repositories' => $repositories,
+		);
+	}
+
+	/** @return WebhookTarget|null */
+	public function target( string $provider_code, string $repository_id ): ?array {
+		$provider_code = ProviderCode::parse( $provider_code )->value;
+		if ( ! $this->valid_repository_id( $repository_id ) ) {
+			return null;
+		}
+
+		$readiness = $this->evaluate( $provider_code );
+		if ( self::READY !== $readiness['site']['status'] ) {
+			return null;
+		}
+
+		foreach ( $readiness['repositories'] as $repository ) {
+			if ( is_string( $repository['repository_id'] ?? null )
+				&& hash_equals( $repository_id, $repository['repository_id'] )
+				&& true === ( $repository['eligible'] ?? false ) ) {
+				return array(
+					'provider_code'             => $provider_code,
+					'repository_id'             => $repository_id,
+					'repository'                => (string) $repository['repository'],
+					'label'                     => (string) $repository['label'],
+					'package_references'        => is_array( $repository['package_references'] ?? null ) ? array_values( array_filter( $repository['package_references'], 'is_string' ) ) : array(),
+					'deployment_policies'       => is_array( $repository['deployment_policies'] ?? null )
+						? array(
+							'automatic' => (int) ( $repository['deployment_policies']['automatic'] ?? 0 ),
+							'manual'    => (int) ( $repository['deployment_policies']['manual'] ?? 0 ),
+							'disabled'  => (int) ( $repository['deployment_policies']['disabled'] ?? 0 ),
+						)
+						: array(
+							'automatic' => 0,
+							'manual'    => 0,
+							'disabled'  => 0,
+						),
+					'endpoint'                  => $readiness['site']['callback_url'],
+					'preselected_credential_id' => $this->preselected_credential_id(
+						$provider_code,
+						is_array( $repository['credential_ids'] ?? null ) ? array_values( array_filter( $repository['credential_ids'], 'is_string' ) ) : array()
+					),
+				);
+			}
+		}
+
+		return null;
+	}
+
+	/** @return list<array{id:string,label:string,kind:string,destroy_on:?string}> */
+	public function credential_choices( string $provider_code ): array {
+		$provider_code = ProviderCode::parse( $provider_code )->value;
+		if ( ! ( $this->can_manage )() || ! $this->managed_storage_available() ) {
+			return array();
+		}
+
+		try {
+			$choices = array();
+			foreach ( $this->secrets->credential_profiles( $provider_code ) as $profile ) {
+				if ( 'file' !== ( $profile['source'] ?? null )
+					|| ! empty( $profile['immutable'] )
+					|| ! is_string( $profile['id'] ?? null )
+					|| ! is_string( $profile['label'] ?? null )
+					|| ! is_string( $profile['kind'] ?? null ) ) {
+					continue;
+				}
+				$choices[] = array(
+					'id'         => $profile['id'],
+					'label'      => $profile['label'],
+					'kind'       => $profile['kind'],
+					'destroy_on' => is_string( $profile['destroy_on'] ?? null ) ? $profile['destroy_on'] : null,
+				);
+			}
+
+			return $choices;
+		} catch ( Throwable ) {
+			return array();
+		}
+	}
+
+	public function credential_profile_available( string $provider_code, string $credential_id ): bool {
+		$provider_code = ProviderCode::parse( $provider_code )->value;
+		if ( 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $credential_id ) ) {
+			return false;
+		}
+
+		try {
+			$profile = $this->secrets->credential_profiles( $provider_code )[ $credential_id ] ?? null;
+
+			return is_array( $profile ) && 'file' === ( $profile['source'] ?? null ) && empty( $profile['immutable'] );
+		} catch ( Throwable ) {
+			return false;
+		}
+	}
+
+	/** @return list<array{id:string,label:string,scope:string}> */
+	public function webhook_profile_choices( string $provider_code, string $repository_id ): array {
+		$provider_code = ProviderCode::parse( $provider_code )->value;
+		if ( ! ( $this->can_manage )() || ! $this->managed_storage_available() || ! $this->valid_repository_id( $repository_id ) ) {
+			return array();
+		}
+
+		$target = $this->target( $provider_code, $repository_id );
+		if ( null === $target ) {
+			return array();
+		}
+
+		try {
+			$choices = array();
+			foreach ( $this->secrets->webhook_profiles( $provider_code ) as $profile_id => $profile ) {
+				if ( ! is_string( $profile_id )
+					|| ! $this->valid_mutable_webhook_profile_id( $profile_id )
+					|| ! is_array( $profile )
+					|| 'file' !== ( $profile['source'] ?? null )
+					|| ! empty( $profile['immutable'] )
+					|| ! $this->applies_to( $target['repository_id'], $target['repository'], $profile )
+					|| ! is_string( $profile['label'] ?? null ) ) {
+					continue;
+				}
+				$choices[] = array(
+					'id'    => $profile_id,
+					'label' => $profile['label'],
+					'scope' => (string) $profile['scope'],
+				);
+			}
+
+			return $choices;
+		} catch ( Throwable ) {
+			return array();
+		}
+	}
+
+	/**
+	 * Resolve a selected mutable signing secret and its secret material for upsert.
+	 *
+	 * @return array{id:string,revision:int,created_by_booster:bool,secret:string}|null
+	 */
+	public function resolve_webhook_secret( string $provider_code, string $repository_id, string $repository, string $profile_id ): ?array {
+		$provider_code = ProviderCode::parse( $provider_code )->value;
+		if ( ! $this->valid_mutable_webhook_profile_id( $profile_id ) ) {
+			return null;
+		}
+
+		try {
+			$material = $this->secrets->webhook_materials( $provider_code )[ $profile_id ] ?? null;
+			if ( ! is_array( $material )
+				|| 'file' !== ( $material['source'] ?? null )
+				|| ! empty( $material['immutable'] )
+				|| ! is_string( $material['secret'] ?? null )
+				|| '' === $material['secret']
+				|| ! $this->applies_to( $repository_id, $repository, $material ) ) {
+				return null;
+			}
+
+			$revision = (int) ( $material['revision'] ?? 1 );
+			if ( $revision < 1 ) {
+				return null;
+			}
+
+			return array(
+				'id'                 => $profile_id,
+				'revision'           => $revision,
+				'created_by_booster' => 'assisted' === ( $material['origin'] ?? 'manual' ) && 'repository' === ( $material['scope'] ?? null ),
+				'secret'             => $material['secret'],
+			);
+		} catch ( Throwable ) {
+			return null;
+		}
+	}
+
+	/**
+	 * The callback URL alone decides whether a provider can reach this site; the
+	 * environment type never does. Accepts pretty permalinks, WordPress plain
+	 * `?rest_route=` permalinks for this provider's exact webhook route, and
+	 * explicit non-default HTTPS ports (#1129).
+	 */
+	public function is_structurally_public_https( string $callback_url, string $provider_code ): bool {
+		$parts = wp_parse_url( $callback_url );
+
+		if ( ! is_array( $parts )
+			|| 'https' !== ( $parts['scheme'] ?? null )
+			|| ! is_string( $parts['host'] ?? null )
+			|| '' === $parts['host']
+			|| isset( $parts['user'] )
+			|| isset( $parts['pass'] )
+			|| isset( $parts['fragment'] ) ) {
+			return false;
+		}
+
+		if ( isset( $parts['port'] ) && ( ! is_int( $parts['port'] ) || 1 > $parts['port'] || 65535 < $parts['port'] ) ) {
+			return false;
+		}
+
+		if ( isset( $parts['query'] ) ) {
+			if ( ! is_string( $parts['query'] ) || '' === $parts['query'] || 1 === preg_match( '/[\x00-\x1F\x7F]/', $parts['query'] ) ) {
+				return false;
+			}
+			parse_str( $parts['query'], $query );
+			$expected_route = '/ran-booster/v1/webhooks/' . rawurlencode( ProviderCode::parse( $provider_code )->value );
+			if ( array( 'rest_route' ) !== array_keys( $query )
+				|| ! is_string( $query['rest_route'] )
+				|| ! hash_equals( $expected_route, $query['rest_route'] ) ) {
+				return false;
+			}
+		}
+
+		$host    = rtrim( strtolower( $parts['host'] ), '.' );
+		$ip_host = trim( $host, '[]' );
+
+		return ! in_array( $ip_host, array( 'localhost', '::1' ), true )
+			&& ! str_ends_with( $host, '.local' )
+			&& ! str_ends_with( $host, '.localhost' )
+			&& ! str_ends_with( $host, '.test' )
+			&& ( ! filter_var( $ip_host, FILTER_VALIDATE_IP ) || false !== filter_var( $ip_host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) );
+	}
+
+	private function managed_storage_available(): bool {
+		try {
+			$this->database->require_ready();
+			$this->secrets->assert_managed_storage_ready();
+
+			return true;
+		} catch ( Throwable ) {
+			return false;
+		}
+	}
+
+	/**
+	 * Preselect the package credential when the repository's Branch packages
+	 * reference exactly one stored, mutable credential profile (#974).
+	 *
+	 * @param list<string> $credential_ids
+	 */
+	private function preselected_credential_id( string $provider_code, array $credential_ids ): ?string {
+		$distinct = array_values(
+			array_unique(
+				array_filter(
+					array_map( 'trim', $credential_ids ),
+					static fn ( string $id ): bool => '' !== $id
+				)
+			)
+		);
+		if ( 1 !== count( $distinct ) ) {
+			return null;
+		}
+
+		return $this->credential_profile_available( $provider_code, $distinct[0] ) ? $distinct[0] : null;
+	}
+
+	/**
+	 * @param list<string>                             $site_reasons
+	 * @param array<string, array<string, mixed>>|null $profiles
+	 * @return list<array<string, mixed>>
+	 */
+	private function repository_readiness( string $provider, array $site_reasons, ?array $profiles ): array {
+		$repositories = array();
+		foreach ( array_merge( $this->plugins->all_deployment_plugins(), $this->themes->all_deployment_themes() ) as $package ) {
+			if ( ! $package instanceof Package
+				|| PackageSource::BRANCH !== $package->get_source()
+				|| $provider !== $package->get_provider_code() ) {
+				continue;
+			}
+
+			$repository            = (string) $package->get_repository();
+			$key                   = strtolower( trim( $repository, '/' ) );
+			$entry                 = $repositories[ $key ] ?? array(
+				'repository'     => $repository,
+				'packages'       => array(),
+				'identities'     => array(),
+				'credential_ids' => array(),
+				'automatic'      => 0,
+				'manual'         => 0,
+				'disabled'       => 0,
+			);
+			$repository_id         = $package->get_provider_repository_id();
+			$entry['identities'][] = is_string( $repository_id ) && $this->valid_repository_id( $repository_id )
+				? $repository_id
+				: null;
+			$entry['packages'][]   = (string) $package->get_identifier();
+			$credential_id         = trim( $package->get_credential_id() );
+			if ( '' !== $credential_id ) {
+				$entry['credential_ids'][] = $credential_id;
+			}
+			++$entry[ $package->get_deployment_policy()->value ];
+			$repositories[ $key ] = $entry;
+		}
+
+		$identity_owners = array();
+		foreach ( $repositories as $key => $entry ) {
+			foreach ( array_unique( array_filter( $entry['identities'], 'is_string' ) ) as $identity ) {
+				$identity_owners[ $identity ][ $key ] = true;
+			}
+		}
+
+		ksort( $repositories, SORT_NATURAL | SORT_FLAG_CASE );
+		$readiness = array();
+		foreach ( $repositories as $entry ) {
+			$reasons       = array();
+			$identities    = array_values( array_unique( $entry['identities'], SORT_REGULAR ) );
+			$valid_ids     = array_values( array_filter( $identities, 'is_string' ) );
+			$repository_id = 1 === count( $valid_ids ) ? $valid_ids[0] : null;
+
+			if ( ! $this->safe_repository( $entry['repository'] ) ) {
+				$reasons[] = 'repository_locator_invalid';
+			}
+			if ( array() === $valid_ids ) {
+				$reasons[] = 'repository_identity_unavailable';
+			} elseif ( 1 !== count( $identities )
+				|| 1 !== count( $valid_ids )
+				|| 1 < count( $identity_owners[ $repository_id ] ?? array() )
+			) {
+				$reasons[]     = 'repository_identity_conflict';
+				$repository_id = null;
+			}
+
+			sort( $entry['packages'], SORT_STRING );
+			$eligible    = array() === $site_reasons && array() === $reasons;
+			$readiness[] = array(
+				'provider_code'         => $provider,
+				'repository_id'         => $repository_id,
+				'repository'            => $entry['repository'],
+				'label'                 => $entry['repository'],
+				'package_references'    => $entry['packages'],
+				'credential_ids'        => $entry['credential_ids'],
+				'deployment_policies'   => array(
+					'automatic' => $entry['automatic'],
+					'manual'    => $entry['manual'],
+					'disabled'  => $entry['disabled'],
+				),
+				'status'                => $eligible ? self::READY : self::BLOCKED,
+				'reason_codes'          => $reasons,
+				'local_secret_coverage' => $this->local_secret_coverage( $entry['repository'], $repository_id, $profiles ),
+				'eligible'              => $eligible,
+			);
+		}
+
+		return $readiness;
+	}
+
+	/** @param array<string, array<string, mixed>>|null $profiles */
+	private function local_secret_coverage( string $repository, ?string $repository_id, ?array $profiles ): string {
+		if ( null === $profiles ) {
+			return self::SECRET_UNKNOWN;
+		}
+
+		$owner  = strtolower( explode( '/', trim( $repository, '/' ), 2 )[0] );
+		$shared = false;
+		foreach ( $profiles as $profile ) {
+			if ( false === ( $profile['configured'] ?? true ) ) {
+				continue;
+			}
+			$scope = strtolower( trim( (string) ( $profile['scope'] ?? '' ) ) );
+			if ( 'repository' === $scope
+				&& null !== $repository_id
+				&& is_string( $profile['authority_id'] ?? null )
+				&& hash_equals( $repository_id, $profile['authority_id'] )
+			) {
+				return self::SECRET_REPOSITORY;
+			}
+			$target = strtolower( trim( (string) ( $profile['target'] ?? '' ), " \t\n\r\0\x0B/" ) );
+			if ( 'owner' === $scope && '' !== $owner && $owner === $target ) {
+				$shared = true;
+			}
+		}
+
+		return $shared ? self::SECRET_SHARED : self::SECRET_NONE;
+	}
+
+	/** @param array<string, mixed> $profile */
+	private function applies_to( string $repository_id, string $repository, array $profile ): bool {
+		if ( false === ( $profile['configured'] ?? true ) ) {
+			return false;
+		}
+		if ( 'repository' === ( $profile['scope'] ?? null ) ) {
+			return is_string( $profile['authority_id'] ?? null ) && hash_equals( $repository_id, $profile['authority_id'] );
+		}
+
+		return 'owner' === ( $profile['scope'] ?? null )
+			&& is_string( $profile['target'] ?? null )
+			&& 0 === strcasecmp( explode( '/', trim( $repository, '/' ), 2 )[0], trim( $profile['target'], '/' ) );
+	}
+
+	private function valid_repository_id( string $repository_id ): bool {
+		return '' !== trim( $repository_id ) && strlen( $repository_id ) <= 191 && 1 !== preg_match( '/[\x00-\x1F\x7F]/', $repository_id );
+	}
+
+	private function valid_mutable_webhook_profile_id( string $profile_id ): bool {
+		return 1 === preg_match( '/\Awh_[a-f0-9]{24}\z/D', $profile_id );
+	}
+
+	private function safe_repository( string $repository ): bool {
+		try {
+			RepositoryLocator::require_valid( $repository );
+
+			return true;
+		} catch ( \InvalidArgumentException ) {
+			return false;
+		}
+	}
+}

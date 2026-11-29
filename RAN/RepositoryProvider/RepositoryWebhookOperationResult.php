@@ -4,7 +4,6 @@ namespace RAN\RepositoryProvider;
 
 use InvalidArgumentException;
 use RAN\UpdaterSupport\V1\FailureText;
-use RAN\AddOn\WebhookAssistance\WebhookProfileMetadata;
 /** Bounded, non-secret truth about one fixed webhook operation. */
 final readonly class RepositoryWebhookOperationResult {
 	private string $remediation;
@@ -16,8 +15,7 @@ final readonly class RepositoryWebhookOperationResult {
 		private ?string $hook_id,
 		private array $configuration,
 		private string $delivery,
-		string $remediation,
-		private ?WebhookProfileMetadata $profile = null
+		string $remediation
 	) {
 		$this->assert_value( $state, array( 'succeeded', 'partial', 'ambiguous', 'failed' ) );
 		$this->assert_text( $code, 96, '/\A[a-z0-9][a-z0-9._-]*\z/D' );
@@ -56,18 +54,11 @@ final readonly class RepositoryWebhookOperationResult {
 	public function hook_id(): ?string {
 		return $this->hook_id;
 	}
-	public function profile(): ?WebhookProfileMetadata {
-		return $this->profile;
-	}
-
-	public function with_profile( WebhookProfileMetadata $profile ): self {
-		return new self( $this->state, $this->code, $this->observed_at, $this->hook_id, $this->configuration, $this->delivery, $this->remediation, $profile );
-	}
 
 	public function as_partial( string $code, string $remediation ): self {
-		return new self( 'partial', $code, $this->observed_at, $this->hook_id, $this->configuration, $this->delivery, $remediation, $this->profile );
+		return new self( 'partial', $code, $this->observed_at, $this->hook_id, $this->configuration, $this->delivery, $remediation );
 	}
-	/** @return array{state:string,code:string,observed_at:string,hook_id:?string,configuration:array{endpoint:string,events:string,content_type:string,active:string},delivery:string,remediation:string,profile:?array<string,mixed>} */
+	/** @return array{state:string,code:string,observed_at:string,hook_id:?string,configuration:array{endpoint:string,events:string,content_type:string,active:string},delivery:string,remediation:string} */
 
 	public function to_array(): array {
 		return array(
@@ -78,7 +69,6 @@ final readonly class RepositoryWebhookOperationResult {
 			'configuration' => $this->configuration,
 			'delivery'      => $this->delivery,
 			'remediation'   => $this->remediation,
-			'profile'       => $this->profile?->to_array(),
 		);
 	}
 	/** @param list<string> $allowed */

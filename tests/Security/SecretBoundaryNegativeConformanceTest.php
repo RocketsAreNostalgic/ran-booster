@@ -8,7 +8,6 @@ use PHPUnit\Framework\TestCase;
 use RAN\AddOn\Portability\PortabilityFacade;
 use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingFacade;
-use RAN\AddOn\WebhookAssistance\WebhookAssistanceFacade;
 use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Booster;
 use RAN\Internal\CoreContainer;
@@ -30,7 +29,6 @@ final class SecretBoundaryNegativeConformanceTest extends TestCase {
 		PortabilityFacade::class,
 		ProspectiveReleaseFacade::class,
 		ReleaseTrackingFacade::class,
-		WebhookAssistanceFacade::class,
 	);
 
 	/** @var list<string> */
@@ -106,10 +104,8 @@ final class SecretBoundaryNegativeConformanceTest extends TestCase {
 	}
 
 	public function test_global_and_bulk_acquisition_paths_are_closed(): void {
-		$webhook_assistance = new ReflectionClass( WebhookAssistanceFacade::class );
-		foreach ( array( 'provision', 'releaseProfile', 'release_profile', 'withCredential', 'with_credential' ) as $removed_method ) {
-			self::assertFalse( $webhook_assistance->hasMethod( $removed_method ) );
-		}
+		self::assertFalse( interface_exists( 'RAN\\AddOn\\WebhookAssistance\\WebhookAssistanceFacade' ) );
+		self::assertFalse( class_exists( 'RAN\\AddOn\\WebhookAssistance\\AssistedWebhookFacade' ) );
 		self::assertFalse( interface_exists( 'RAN\\AddOn\\WebhookAssistance\\WebhookCleanupFacade' ) );
 
 		$booster = new ReflectionClass( Booster::class );

@@ -1,0 +1,528 @@
+<?php
+
+declare(strict_types=1);
+
+namespace RAN\Tests\Admin;
+
+use DOMDocument;
+use DOMXPath;
+use LogicException;
+use PHPUnit\Framework\TestCase;
+use RAN\Admin\Component\AdminStatusSummaryRenderer;
+use RAN\Admin\Component\ProviderManagementTableRenderer;
+use RAN\Admin\Component\RepositoryDetailRenderer;
+use RAN\Admin\Component\RepositoryTableRenderer;
+use RAN\Admin\ProviderRepositoryRowsNormalizer;
+use RAN\Admin\ProviderSettingsPresenter;
+use RAN\Dashboard;
+use RAN\RepositoryProvider\Admin\CredentialFieldMetadata;
+use RAN\RepositoryProvider\Admin\CredentialKindMetadata;
+use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
+use RAN\RepositoryProvider\Admin\WebhookScopeMetadata;
+use RAN\RepositoryProvider\ArchiveRequest;
+use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
+use RAN\RepositoryProvider\CredentialValidationResult;
+use RAN\RepositoryProvider\CredentialValidator;
+use RAN\RepositoryProvider\PreparedArchive;
+use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderCredentialPolicy;
+use RAN\RepositoryProvider\ProviderCredentialPolicySupplier;
+use RAN\RepositoryProvider\ProviderDiagnosticResult;
+use RAN\RepositoryProvider\ProviderDiagnostics;
+use RAN\RepositoryProvider\ProviderMetadata;
+use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
+use RAN\RepositoryProvider\ProviderWebhookPolicy;
+use RAN\RepositoryProvider\PublicRepositoryBrowseMetadata;
+use RAN\RepositoryProvider\RepositoryBrowseRequest;
+use RAN\RepositoryProvider\RepositoryBrowseResult;
+use RAN\RepositoryProvider\RepositoryDescriptor;
+use RAN\RepositoryProvider\RepositoryLookupRequest;
+use RAN\RepositoryProvider\RepositoryProvider;
+use RAN\RepositoryProvider\WebhookEnvelope;
+use RAN\RepositoryProvider\WebhookNormalizer;
+use RAN\RepositoryProvider\WebhookRequest;
+use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageProvisioningResult;
+use RAN\Storage\CredentialUsageReader;
+use RAN\Tests\RepositoryProvider\Support\ExternalFixtureCredentialPolicy;
+use RAN\Tests\Support\CredentialUsageDatabase;
+use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
+use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
+use ReflectionClass;
+
+require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
+
+final class ProviderFileModsUnavailableViewTest extends TestCase {
+
+	private const PROVIDER_REASON = 'This site does not allow file changes, so Booster cannot change saved credentials.';
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
+	protected function tearDown(): void {
+		unset(
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'],
+			$GLOBALS['ran_booster_package_mutation_guard_contexts']
+		);
+
+		parent::tearDown();
+	}
+
+	public function test_projection_blocks_editor_opening_when_file_mods_are_disabled(): void {
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+
+		$presenter = $this->presenter( $this->saved_credentials(), array() );
+		$base      = $presenter->build( 'fixture' );
+		foreach (
+			array(
+				array(
+					'id'   => '',
+					'open' => true,
+				),
+				array(
+					'id'   => 'saved_cred',
+					'open' => false,
+				),
+				array(
+					'id'    => '',
+					'open'  => true,
+					'draft' => true,
+					'label' => 'Unsaved draft',
+				),
+			) as $request
+		) {
+			$projection = $presenter->build_profile_list_projection(
+				$base + array(
+					'provider_view'           => 'credentials',
+					'provider_list_state'     => $this->list_state(),
+					'replace_credential'      => $request['id'],
+					'credential_form_request' => $request,
+				)
+			);
+
+			self::assertTrue( $projection['file_mods_disabled'] );
+			self::assertFalse( $projection['credential_form']['open'] );
+			self::assertFalse( $projection['credential_form']['draft'] );
+		}
+	}
+
+	public function test_provider_overview_disables_empty_add_controls_and_keeps_read_only_and_public_lookup(): void {
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+
+		$empty_html  = $this->render_provider( 'overview', array(), array() );
+		$empty_xpath = $this->xpath( $empty_html );
+
+		self::assertSame( 1, substr_count( $empty_html, self::PROVIDER_REASON ) );
+		self::assertSame( 1.0, $empty_xpath->evaluate( 'count(//*[@id="ran-booster-provider-file-mods-notice"])' ) );
+		self::assertSame( 1.0, $empty_xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-provider-file-mods-notice" and normalize-space(.)="Add credential"])' ) );
+		self::assertSame( 1.0, $empty_xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-provider-file-mods-notice" and normalize-space(.)="Add webhook secret"])' ) );
+		self::assertStringNotContainsString( 'ran-booster-open-credential-modal', $empty_html );
+		self::assertStringNotContainsString( 'ran-booster-credential-editor', $empty_html );
+		self::assertStringNotContainsString( 'save-access-profile', $empty_html );
+		self::assertStringNotContainsString( 'save-webhook-profile', $empty_html );
+		self::assertSame( 1.0, $empty_xpath->evaluate( 'count(//form[input[@name="ran_booster[action]" and @value="save-public-lookup-profile"]]//button[@type="submit" and not(@disabled)])' ) );
+
+		$populated_html  = $this->render_provider( 'overview', $this->saved_credentials(), $this->saved_webhooks() );
+		$populated_xpath = $this->xpath( $populated_html );
+
+		self::assertSame( 1, substr_count( $populated_html, self::PROVIDER_REASON ) );
+		self::assertSame( 1.0, $populated_xpath->evaluate( 'count(//a[normalize-space(.)="Manage credentials"])' ) );
+		self::assertSame( 1.0, $populated_xpath->evaluate( 'count(//a[normalize-space(.)="Manage signing secrets"])' ) );
+		self::assertSame( 1.0, $populated_xpath->evaluate( 'count(//form[input[@name="ran_booster[action]" and @value="save-public-lookup-profile"]]//button[@type="submit" and not(@disabled)])' ) );
+		self::assertStringNotContainsString( 'ran-booster-open-credential-modal', $populated_html );
+	}
+
+	public function test_credentials_view_disables_mutations_while_keeping_validate_and_constant_labels(): void {
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+
+		$html  = $this->render_provider(
+			'credentials',
+			$this->saved_credentials(),
+			array(),
+			array(
+				'id'   => 'saved_cred',
+				'open' => true,
+			)
+		);
+		$xpath = $this->xpath( $html );
+
+		self::assertSame( 1, substr_count( $html, self::PROVIDER_REASON ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-provider-file-mods-notice"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-provider-file-mods-notice" and normalize-space(.)="Add credential"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-provider-file-mods-notice" and normalize-space(.)="Edit"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-provider-file-mods-notice" and normalize-space(.)="Delete"])' ) );
+		self::assertSame( 2.0, $xpath->evaluate( 'count(//form[input[@name="ran_booster[action]" and @value="validate-access-profile"]]//button[@type="submit" and not(@disabled)])' ) );
+		self::assertSame( 1, substr_count( $html, 'Managed by deployment configuration' ) );
+		self::assertStringNotContainsString( 'ran-booster-open-credential-modal', $html );
+		self::assertStringNotContainsString( 'ran-booster-open-delete-credential-modal', $html );
+		self::assertStringNotContainsString( 'ran-booster-credential-editor', $html );
+		self::assertStringNotContainsString( 'save-access-profile', $html );
+		self::assertStringNotContainsString( 'delete-access-profile', $html );
+		self::assertStringContainsString( 'ran-booster-credential-search', $html );
+	}
+
+	public function test_signing_secrets_view_disables_mutations_while_keeping_read_only_list_and_constant_labels(): void {
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+
+		$html  = $this->render_provider( 'signing-secrets', array(), $this->saved_webhooks() );
+		$xpath = $this->xpath( $html );
+
+		self::assertSame( 1, substr_count( $html, self::PROVIDER_REASON ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-provider-file-mods-notice"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-provider-file-mods-notice" and normalize-space(.)="Add webhook secret"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-provider-file-mods-notice" and normalize-space(.)="Edit"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-provider-file-mods-notice" and normalize-space(.)="Delete"])' ) );
+		self::assertSame( 1, substr_count( $html, 'Managed by deployment configuration' ) );
+		self::assertStringNotContainsString( 'ran-booster-open-credential-modal', $html );
+		self::assertStringNotContainsString( 'save-webhook-profile', $html );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//form[input[@name="ran_booster[action]" and @value="delete-webhook-profile"]])' ) );
+		self::assertStringNotContainsString( 'value="delete-webhook-profile"', $html );
+		self::assertStringNotContainsString( 'data-confirm=', $html );
+		self::assertStringNotContainsString( 'data-credential-modal="webhook"', $html );
+		self::assertStringContainsString( 'ran-booster-secret-search', $html );
+	}
+
+	public function test_dashboard_storage_summary_gates_can_provision_on_file_mods_policy(): void {
+		$dashboard = ( new ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+		$dashboard->set_secrets_storage_provisioning_result(
+			SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json' )
+		);
+
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+		$blocked = $dashboard->storage_summary();
+		self::assertNotNull( $blocked );
+		self::assertFalse( $blocked['can_provision'] );
+		self::assertTrue( $blocked['file_mods_disabled'] );
+
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+		$allowed = $dashboard->storage_summary();
+		self::assertNotNull( $allowed );
+		self::assertTrue( $allowed['can_provision'] );
+		self::assertFalse( $allowed['file_mods_disabled'] );
+	}
+
+	public function test_repository_status_links_omit_add_secret_when_file_mods_are_disabled(): void {
+		$normalizer   = new ProviderRepositoryRowsNormalizer();
+		$provider_url = static fn ( array $args = array() ): string => 'https://example.test/wp-admin/admin.php?' . http_build_query(
+			array(
+				'page' => 'ran-booster',
+				'tab'  => 'fixture',
+			) + $args
+		);
+		$repositories = array(
+			array(
+				'repository_id'       => '101',
+				'target'              => 'acme/uncovered',
+				'repository_url'      => 'https://fixtures.example.test/acme/uncovered',
+				'source'              => 'branch',
+				'package_references'  => array( 'uncovered/uncovered.php' ),
+				'deployment_policies' => array(
+					'automatic' => 0,
+					'manual'    => 1,
+					'disabled'  => 0,
+				),
+			),
+			array(
+				'repository_id'       => '102',
+				'target'              => 'acme/covered',
+				'repository_url'      => 'https://fixtures.example.test/acme/covered',
+				'source'              => 'branch',
+				'package_references'  => array( 'covered/covered.php' ),
+				'deployment_policies' => array(
+					'automatic' => 0,
+					'manual'    => 1,
+					'disabled'  => 0,
+				),
+			),
+		);
+		$readiness    = array(
+			'by_id'         => array(
+				'101' => array(
+					'repository_id'         => '101',
+					'local_secret_coverage' => 'none',
+					'reason_codes'          => array(),
+				),
+				'102' => array(
+					'repository_id'         => '102',
+					'local_secret_coverage' => 'repository',
+					'reason_codes'          => array(),
+				),
+			),
+			'by_repository' => array(),
+		);
+		$view_urls    = array(
+			'status'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101&repository_view=status',
+			'branch'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101&repository_view=branch',
+			'releases' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101&repository_view=releases',
+		);
+
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+		$blocked_model = $normalizer->project(
+			$repositories,
+			'fixture',
+			'Fixture',
+			'Fixture webhooks',
+			'Owner secret',
+			'https://example.test/wp-json/ran-booster/v1/webhooks/fixture',
+			true,
+			$readiness,
+			null,
+			'101',
+			$provider_url,
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories'
+		);
+		$blocked_rows  = array_values( $blocked_model['rows'] );
+		self::assertSame( array(), $blocked_rows[0]['status_links'] );
+		self::assertCount( 1, $blocked_rows[1]['status_links'] );
+		self::assertSame( 'Review repository secret', $blocked_rows[1]['status_links'][0]['label'] );
+
+		ob_start();
+		( new RepositoryDetailRenderer() )->render(
+			$blocked_rows[0],
+			'Fixture',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=activity',
+			true,
+			'',
+			'status',
+			$view_urls,
+			$view_urls,
+			null,
+			null
+		);
+		$blocked_detail = (string) ob_get_clean();
+		self::assertStringNotContainsString( 'Add repository secret', $blocked_detail );
+		self::assertStringNotContainsString( 'add_webhook_secret=1', $blocked_detail );
+
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+		$allowed_model = $normalizer->project(
+			$repositories,
+			'fixture',
+			'Fixture',
+			'Fixture webhooks',
+			'Owner secret',
+			'https://example.test/wp-json/ran-booster/v1/webhooks/fixture',
+			true,
+			$readiness,
+			null,
+			'101',
+			$provider_url,
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories'
+		);
+		$allowed_rows  = array_values( $allowed_model['rows'] );
+		self::assertCount( 1, $allowed_rows[0]['status_links'] );
+		self::assertSame( 'Add repository secret', $allowed_rows[0]['status_links'][0]['label'] );
+	}
+
+	/**
+	 * @param list<array<string, mixed>> $credentials
+	 * @param list<array<string, mixed>> $webhooks
+	 * @param array<string, mixed> $form_request
+	 */
+	private function render_provider( string $view, array $credentials, array $webhooks, array $form_request = array() ): string {
+		$presenter = $this->presenter( $credentials, $webhooks );
+		$data      = $presenter->build( 'fixture' );
+		$data     += array(
+			'credential_validation_feedback'     => null,
+			'provider_view'                      => $view,
+			'provider_task'                      => 'status',
+			'repository_view'                    => 'status',
+			'provider_list_state'                => $this->list_state(),
+			'replace_credential'                 => is_string( $form_request['id'] ?? null ) ? $form_request['id'] : '',
+			'credential_form_request'            => $form_request,
+			'requested_repository_id'            => '',
+			'webhook_management'                 => null,
+			'status_summary_renderer'            => new AdminStatusSummaryRenderer(),
+			'provider_management_table_renderer' => new ProviderManagementTableRenderer(),
+			'repository_detail_renderer'         => new RepositoryDetailRenderer(),
+			'repository_table_renderer'          => new RepositoryTableRenderer(),
+		);
+		$data      = array_merge( $data, ( new ProviderRepositoryRowsNormalizer() )->project_page( $data, null, null ) );
+		$data      = array_merge( $data, $presenter->build_profile_list_projection( $data ) );
+
+		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Bind the fixed presenter projection to its production view.
+		extract( $data );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider.php';
+		return (string) ob_get_clean();
+	}
+
+	/**
+	 * @param list<array<string, mixed>> $credentials
+	 * @param list<array<string, mixed>> $webhooks
+	 */
+	private function presenter( array $credentials, array $webhooks ): ProviderSettingsPresenter {
+		$secrets = $this->createStub( SecretsFile::class );
+		$secrets->method( 'credential_profiles' )->willReturn( $credentials );
+		$secrets->method( 'webhook_profiles' )->willReturn( $webhooks );
+
+		$policies = new ProviderSecretPolicyCatalog();
+		$registry = new ProviderRegistry( array( $this->fixture_provider() ), $policies );
+
+		return new ProviderSettingsPresenter(
+			$registry,
+			$secrets,
+			new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages' ),
+			new InMemoryPublicRepositoryLookupProfileStore(),
+			new InMemoryCredentialExpiryObservationStore()
+		);
+	}
+
+	private function fixture_provider(): RepositoryProvider {
+		$code              = ProviderCode::parse( 'fixture' );
+		$credential_policy = new ExternalFixtureCredentialPolicy( $code );
+		$webhook_policy    = $this->createStub( ProviderWebhookPolicy::class );
+		$webhook_policy->method( 'get_provider' )->willReturn( $code );
+		$diagnostics = $this->createStub( ProviderDiagnostics::class );
+
+		return new class( $code, $credential_policy, $webhook_policy, $diagnostics ) implements RepositoryProvider, ProviderCredentialPolicySupplier, CredentialValidator, WebhookNormalizer, CredentialedPublicRepositoryBrowser {
+			public function __construct(
+				private ProviderCode $code,
+				private ProviderCredentialPolicy $credential_policy,
+				private ProviderWebhookPolicy $webhook_policy,
+				private ProviderDiagnostics $diagnostics
+			) {}
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata(
+					$this->code,
+					'Fixture',
+					'https://fixtures.example.test/',
+					'Owner',
+					new ProviderAdminMetadata(
+						array(
+							new CredentialKindMetadata(
+								'api-key',
+								'Fixture API key',
+								'API key',
+								'',
+								array( new CredentialFieldMetadata( 'tenant', 'Tenant', 'text', true ) )
+							),
+						),
+						array(
+							new WebhookScopeMetadata( 'owner', 'Fixture owner', true, 'Owner' ),
+							new WebhookScopeMetadata( 'repository', 'Fixture repository', true, 'Repository' ),
+						)
+					)
+				);
+			}
+
+			public function get_provider_diagnostics(): ProviderDiagnostics {
+				return $this->diagnostics;
+			}
+
+			public function get_credential_policy(): ProviderCredentialPolicy {
+				return $this->credential_policy;
+			}
+
+			public function validate_credential( string $credential_id ): CredentialValidationResult {
+				unset( $credential_id );
+				return CredentialValidationResult::valid();
+			}
+
+			public function get_webhook_policy(): ProviderWebhookPolicy {
+				return $this->webhook_policy;
+			}
+
+			public function diagnose_webhook_readiness(): ProviderDiagnosticResult {
+				throw new LogicException( 'Not used in presentation test.' );
+			}
+
+			public function normalize_webhook( WebhookRequest $request ): WebhookEnvelope {
+				unset( $request );
+				throw new LogicException( 'Not used in presentation test.' );
+			}
+
+			public function get_public_repository_browse_metadata(): PublicRepositoryBrowseMetadata {
+				return new PublicRepositoryBrowseMetadata( true );
+			}
+
+			public function browse_repositories( RepositoryBrowseRequest $request ): RepositoryBrowseResult {
+				unset( $request );
+				throw new LogicException( 'Not used in presentation test.' );
+			}
+
+			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
+				unset( $request );
+				throw new LogicException( 'Not used in presentation test.' );
+			}
+
+			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
+				unset( $request );
+				throw new LogicException( 'Not used in presentation test.' );
+			}
+		};
+	}
+
+	/** @return list<array<string, mixed>> */
+	private function saved_credentials(): array {
+		return array(
+			array(
+				'id'            => 'saved_cred',
+				'label'         => 'Saved token',
+				'kind'          => 'api-key',
+				'configuration' => array( 'tenant' => 'acme' ),
+				'source'        => 'file',
+				'immutable'     => false,
+				'configured'    => true,
+			),
+			array(
+				'id'            => SecretsFile::CONSTANT_PROFILE,
+				'label'         => 'Constant token',
+				'kind'          => 'api-key',
+				'configuration' => array( 'tenant' => 'acme-const' ),
+				'source'        => 'constant',
+				'immutable'     => true,
+				'configured'    => true,
+			),
+		);
+	}
+
+	/** @return list<array<string, mixed>> */
+	private function saved_webhooks(): array {
+		return array(
+			array(
+				'id'         => 'saved_hook',
+				'label'      => 'Saved secret',
+				'scope'      => 'owner',
+				'target'     => 'acme',
+				'source'     => 'file',
+				'immutable'  => false,
+				'configured' => true,
+			),
+			array(
+				'id'         => 'constant_hook',
+				'label'      => 'Constant secret',
+				'scope'      => 'owner',
+				'target'     => 'acme-const',
+				'source'     => 'constant',
+				'immutable'  => true,
+				'configured' => true,
+			),
+		);
+	}
+
+	/** @return array<string, mixed> */
+	private function list_state(): array {
+		return array(
+			'search'   => '',
+			'kind'     => '',
+			'scope'    => '',
+			'status'   => '',
+			'orderby'  => 'name',
+			'order'    => 'asc',
+			'per_page' => 20,
+			'paged'    => 1,
+		);
+	}
+
+	private function xpath( string $html ): DOMXPath {
+		$document = new DOMDocument();
+		$previous = libxml_use_internal_errors( true );
+		$document->loadHTML( $html );
+		libxml_clear_errors();
+		libxml_use_internal_errors( $previous );
+		return new DOMXPath( $document );
+	}
+}

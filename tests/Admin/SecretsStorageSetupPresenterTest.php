@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin;
 
 require_once __DIR__ . '/CredentialExpiryWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Secrets/SecretsStorageWordPressFunctions.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -25,7 +26,13 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
-		unset( $GLOBALS['ran_booster_admin_test_translations'], $GLOBALS['ran_booster_repository_admin_translations'], $GLOBALS['ran_booster_secrets_test_translations'] );
+		unset(
+			$GLOBALS['ran_booster_admin_test_translations'],
+			$GLOBALS['ran_booster_repository_admin_translations'],
+			$GLOBALS['ran_booster_secrets_test_translations'],
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'],
+			$GLOBALS['ran_booster_package_mutation_guard_contexts']
+		);
 
 		parent::tearDown();
 	}
@@ -321,5 +328,66 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 			)
 		);
 		self::assertNull( $redacted['recovery'] );
+	}
+
+	public function test_file_mods_disabled_blocks_setup_adoption_and_reset_while_keeping_manual_instructions(): void {
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+		$candidate = '/private/.ran-booster/0123456789abcdef/ran-booster-store.json';
+		$root      = (string) realpath( dirname( __DIR__, 2 ) );
+
+		$setup = ( new SecretsStorageSetupPresenter() )->build(
+			SecretsStorageProvisioningResult::setup_available( $candidate ),
+			'/admin',
+			$root
+		);
+		self::assertTrue( $setup['file_mods_disabled'] );
+		self::assertFalse( $setup['can_provision'] );
+		self::assertSame( $candidate, $setup['candidate_path'] );
+		self::assertNotNull( $setup['manual_preflight'] );
+		self::assertCount( 1, $setup['directory_commands'] );
+		self::assertNotNull( $setup['config_alternatives'] );
+
+		$adopt = ( new SecretsStorageSetupPresenter() )->build(
+			SecretsStorageProvisioningResult::storage_needs_attention(
+				$candidate,
+				SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC
+			),
+			'/admin',
+			$root,
+			true,
+			array(
+				'state'          => 'available',
+				'message'        => 'Authenticated prior storage found.',
+				'candidate_path' => '/private/.ran-booster/abcdef0123456789/ran-booster-store.json',
+				'token'          => str_repeat( 'a', 64 ),
+			)
+		);
+		self::assertTrue( $adopt['file_mods_disabled'] );
+		self::assertNotNull( $adopt['recovery'] );
+		self::assertSame( 'available', $adopt['recovery']['state'] );
+		self::assertFalse( $adopt['recovery']['can_adopt'] );
+		self::assertFalse( $adopt['recovery']['can_reset'] );
+		self::assertSame( '/private/.ran-booster/abcdef0123456789', $adopt['recovery']['candidate_directory'] );
+
+		$reset = ( new SecretsStorageSetupPresenter() )->build(
+			SecretsStorageProvisioningResult::storage_needs_attention(
+				$candidate,
+				SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC,
+				'storage_file_missing'
+			),
+			'/admin',
+			$root,
+			true,
+			array(
+				'state'        => 'reset_available',
+				'message'      => 'One storage half is missing.',
+				'confirmation' => SecretsStorageProvisioner::RESET_CONFIRMATION,
+			)
+		);
+		self::assertTrue( $reset['file_mods_disabled'] );
+		self::assertNotNull( $reset['recovery'] );
+		self::assertSame( 'reset_available', $reset['recovery']['state'] );
+		self::assertFalse( $reset['recovery']['can_adopt'] );
+		self::assertFalse( $reset['recovery']['can_reset'] );
 	}
 }

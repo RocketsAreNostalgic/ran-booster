@@ -7,6 +7,7 @@
  * @var string $credentials_url
  * @var bool $has_credential_settings
  * @var bool $has_webhook_settings
+ * @var bool|null $file_mods_disabled
  * @var array<string, mixed> $provider
  * @var list<array<string, mixed>> $webhook_profiles
  */
@@ -27,7 +28,9 @@ $provider_profile_interaction_values = static function ( string $action ): strin
 	return is_string( $values ) ? $values : '{}';
 };
 
-if ( $has_credential_settings ) {
+$credentials_read_only = isset( $file_mods_disabled ) && true === $file_mods_disabled;
+
+if ( $has_credential_settings && ! $credentials_read_only ) {
 	$credential_authorisation_description = sprintf(
 		/* translators: 1: provider label, 2: provider code. */
 		__( 'Saving this credential authorizes the active %1$s provider to read every credential saved under Git provider code %2$s. Booster does not authenticate a third-party publisher.', 'ran-booster' ),
@@ -131,7 +134,7 @@ if ( $has_credential_settings ) {
 	<?php
 }
 
-if ( $has_webhook_settings ) {
+if ( $has_webhook_settings && ! $credentials_read_only ) {
 	$configured_webhook_targets = array();
 	foreach ( $webhook_profiles as $webhook_profile ) {
 		$scope      = is_string( $webhook_profile['scope'] ?? null ) ? $webhook_profile['scope'] : '';

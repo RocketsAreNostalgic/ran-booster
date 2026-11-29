@@ -10,6 +10,7 @@ use RAN\Admin\Component\StatusBadge;
 use RAN\Admin\ReleaseManagement\ReleaseWorkflowControls;
 use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
 use RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls;
+use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
 use Throwable;
 
@@ -413,7 +414,7 @@ final class ProviderRepositoryRowsNormalizer {
 				? $this->webhook_management_action( $locator, $described_by )
 				: array();
 			$secret_target     = 'shared' === $coverage ? (string) strtok( $locator, '/' ) : $locator;
-			$secret_link       = 'none' === $coverage ? array(
+			$secret_link       = 'none' === $coverage && ! PackageMutationGuard::file_mods_disabled() ? array(
 				'label'  => __( 'Add repository secret', 'ran-booster' ),
 				'url'    => $provider_url(
 					array_filter(

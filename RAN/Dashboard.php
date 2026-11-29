@@ -29,6 +29,7 @@ use RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls;
 use RAN\Admin\ReleaseManagement\ReleaseWorkflowControls;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\Secrets\SecretsStorageProvisioner;
@@ -828,16 +829,18 @@ class Dashboard {
 		return $this->secrets_storage_result;
 	}
 
-	/** @return array{status:string,reason_code:string,message:string,url:string,can_provision:bool,action_url:string}|null */
+	/** @return array{status:string,reason_code:string,message:string,url:string,can_provision:bool,file_mods_disabled:bool,action_url:string}|null */
 	public function storage_summary(): ?array {
-		$result = $this->storage_status();
+		$result             = $this->storage_status();
+		$file_mods_disabled = PackageMutationGuard::file_mods_disabled();
 		return null === $result ? null : array(
-			'status'        => $result->status(),
-			'reason_code'   => $result->code(),
-			'message'       => $result->message(),
-			'url'           => admin_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' ),
-			'can_provision' => $result->can_provision_automatically(),
-			'action_url'    => admin_url( 'admin.php?page=ran-booster&tab=overview' ),
+			'status'             => $result->status(),
+			'reason_code'        => $result->code(),
+			'message'            => $result->message(),
+			'url'                => admin_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' ),
+			'can_provision'      => ! $file_mods_disabled && $result->can_provision_automatically(),
+			'file_mods_disabled' => $file_mods_disabled,
+			'action_url'         => admin_url( 'admin.php?page=ran-booster&tab=overview' ),
 		);
 	}
 

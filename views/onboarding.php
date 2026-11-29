@@ -181,6 +181,11 @@ $provider_attention         = array_filter(
 				<input type="hidden" name="ran_booster[action]" value="create-secure-storage">
 				<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"><?php esc_html_e( 'Set up default storage', 'ran-booster' ); ?></button>
 			</form>
+		<?php } elseif ( 'onboarding' === $overview_view && 'setup_available' === $overview_storage_status && ! empty( $overview_storage_summary['file_mods_disabled'] ) ) { ?>
+			<p id="ran-booster-onboarding-storage-file-mods-reason" class="description" data-ran-booster-storage-file-mods-reason><?php esc_html_e( 'This site does not allow file changes, so Booster cannot change its secure storage.', 'ran-booster' ); ?></p>
+			<p class="ran-booster-onboarding__storage-actions">
+				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" disabled aria-disabled="true" aria-describedby="ran-booster-onboarding-storage-file-mods-reason"><?php esc_html_e( 'Set up default storage', 'ran-booster' ); ?></button>
+			</p>
 		<?php } ?>
 		<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $overview_storage_url ); ?>"><?php esc_html_e( 'Review secure credential storage', 'ran-booster' ); ?></a></p>
 	</div></div></section>

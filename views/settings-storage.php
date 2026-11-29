@@ -54,6 +54,14 @@ $storage_recovery             = null === $secrets_storage || ! is_array( $secret
 	? null
 	: $secrets_storage['recovery'];
 $storage_can_reset            = null !== $storage_recovery && true === ( $storage_recovery['can_reset'] ?? false );
+$storage_file_mods_disabled   = null !== $secrets_storage && true === ( $secrets_storage['file_mods_disabled'] ?? false );
+$storage_setup_unavailable    = $storage_file_mods_disabled && 'setup_available' === $storage_status && empty( $secrets_storage['can_provision'] );
+$storage_recovery_state       = null !== $storage_recovery && is_string( $storage_recovery['state'] ?? null )
+	? $storage_recovery['state']
+	: '';
+$storage_adopt_unavailable    = $storage_file_mods_disabled && 'available' === $storage_recovery_state && empty( $storage_recovery['can_adopt'] );
+$storage_reset_unavailable    = $storage_file_mods_disabled && 'reset_available' === $storage_recovery_state && ! $storage_can_reset;
+$storage_is_reset             = $storage_can_reset || $storage_reset_unavailable;
 $storage_discarded_candidates = null === $secrets_storage || ! is_array( $secrets_storage['discarded_candidates'] ?? null )
 	? array()
 	: $secrets_storage['discarded_candidates'];
@@ -77,6 +85,10 @@ $storage_card_open = 'storage_healthy' !== $storage_status || null !== $storage_
 				<p class="description"><?php esc_html_e( 'When you configure credential storage yourself, you are responsible for keeping it private. Choose a directory outside every location the web server serves, including aliases, and verify it stays private.', 'ran-booster' ); ?></p>
 			<?php } ?>
 
+			<?php if ( $storage_setup_unavailable || $storage_adopt_unavailable || $storage_reset_unavailable ) { ?>
+				<p id="ran-booster-storage-file-mods-reason" class="description" data-ran-booster-storage-file-mods-reason><?php esc_html_e( 'This site does not allow file changes, so Booster cannot change its secure storage.', 'ran-booster' ); ?></p>
+			<?php } ?>
+
 			<?php if ( $secrets_storage['can_provision'] ) { ?>
 				<p class="description"><?php esc_html_e( 'Booster checks a private location and, if it is safe, updates wp-config.php. The encrypted file and its separate database key are created when you save the first credential.', 'ran-booster' ); ?></p>
 				<form class="ran-booster-onboarding__storage-actions" method="post" action="<?php echo esc_url( $secrets_storage['action_url'] ); ?>">
@@ -84,38 +96,54 @@ $storage_card_open = 'storage_healthy' !== $storage_status || null !== $storage_
 					<input type="hidden" name="ran_booster[action]" value="create-secure-storage">
 					<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"><?php esc_html_e( 'Set up default storage', 'ran-booster' ); ?></button>
 				</form>
+			<?php } elseif ( $storage_setup_unavailable ) { ?>
+				<p class="ran-booster-onboarding__storage-actions">
+					<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" disabled aria-disabled="true" aria-describedby="ran-booster-storage-file-mods-reason"><?php esc_html_e( 'Set up default storage', 'ran-booster' ); ?></button>
+				</p>
 			<?php } ?>
 
 			<?php if ( null !== $storage_recovery ) { ?>
 				<div class="ran-booster-onboarding__storage-recovery">
-						<h4><?php echo esc_html( $storage_can_reset ? __( 'Start over with empty credential storage', 'ran-booster' ) : __( 'Existing Booster storage found', 'ran-booster' ) ); ?></h4>
+						<h4><?php echo esc_html( $storage_is_reset ? __( 'Start over with empty credential storage', 'ran-booster' ) : __( 'Existing Booster storage found', 'ran-booster' ) ); ?></h4>
 						<p><?php echo esc_html( $storage_recovery['message'] ); ?></p>
-						<?php if ( $storage_recovery['can_adopt'] ) { ?>
-							<?php if ( null !== $storage_recovery['candidate_directory'] ) { ?>
+						<?php if ( $storage_recovery['can_adopt'] || $storage_adopt_unavailable ) { ?>
+							<?php if ( null !== ( $storage_recovery['candidate_directory'] ?? null ) ) { ?>
 								<p class="description"><strong><?php esc_html_e( 'Verified storage directory:', 'ran-booster' ); ?></strong> <code><?php echo esc_html( $storage_recovery['candidate_directory'] ); ?></code></p>
 							<?php } ?>
-							<p class="description"><?php esc_html_e( 'This proves decryption, canonical storage and the current registered Git provider credential shape. It does not contact a Git provider or prove that a credential is still active. Adoption changes only Booster’s owned wp-config.php pointer; it does not move or delete files.', 'ran-booster' ); ?></p>
-							<form class="ran-booster-onboarding__storage-actions" method="post" action="<?php echo esc_url( $secrets_storage['action_url'] ); ?>">
-								<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-adopt-secure-storage' ); ?>
-								<input type="hidden" name="ran_booster[action]" value="adopt-secure-storage">
-								<input type="hidden" name="ran_booster[recovery_token]" value="<?php echo esc_attr( $storage_recovery['token'] ); ?>">
-								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"><?php esc_html_e( 'Adopt existing storage', 'ran-booster' ); ?></button>
-							</form>
-						<?php } elseif ( $storage_can_reset ) { ?>
+							<?php if ( $storage_recovery['can_adopt'] ) { ?>
+								<p class="description"><?php esc_html_e( 'This proves decryption, canonical storage and the current registered Git provider credential shape. It does not contact a Git provider or prove that a credential is still active. Adoption changes only Booster’s owned wp-config.php pointer; it does not move or delete files.', 'ran-booster' ); ?></p>
+								<form class="ran-booster-onboarding__storage-actions" method="post" action="<?php echo esc_url( $secrets_storage['action_url'] ); ?>">
+									<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-adopt-secure-storage' ); ?>
+									<input type="hidden" name="ran_booster[action]" value="adopt-secure-storage">
+									<input type="hidden" name="ran_booster[recovery_token]" value="<?php echo esc_attr( $storage_recovery['token'] ); ?>">
+									<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"><?php esc_html_e( 'Adopt existing storage', 'ran-booster' ); ?></button>
+								</form>
+							<?php } else { ?>
+								<p class="ran-booster-onboarding__storage-actions">
+									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" disabled aria-disabled="true" aria-describedby="ran-booster-storage-file-mods-reason"><?php esc_html_e( 'Adopt existing storage', 'ran-booster' ); ?></button>
+								</p>
+							<?php } ?>
+						<?php } elseif ( $storage_can_reset || $storage_reset_unavailable ) { ?>
 							<p><strong><?php esc_html_e( 'Permanent reset:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Restore the matching ran-booster-store.json and database key from the same backup first if they are available. Resetting abandons every repository credential and webhook secret that cannot be recovered from that matching pair.', 'ran-booster' ); ?></p>
 							<p class="description"><?php esc_html_e( 'A Transporter Blueprint is not a complete credential backup. It may transfer selected repository credentials for applicable package rows, including explicit credential-only recovery for an already-managed package, but it never contains webhook secrets.', 'ran-booster' ); ?></p>
-							<form class="ran-booster-onboarding__storage-actions" method="post" action="<?php echo esc_url( $secrets_storage['action_url'] ); ?>">
-								<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-reset-empty-storage' ); ?>
-								<input type="hidden" name="ran_booster[action]" value="reset-empty-storage">
-								<label for="ran-booster-reset-confirmation">
-									<?php
-									// translators: %s is the exact confirmation phrase the administrator must type.
-									echo esc_html( sprintf( __( 'Type %s to confirm:', 'ran-booster' ), $storage_recovery['reset_confirmation'] ) );
-									?>
-								</label>
-								<input id="ran-booster-reset-confirmation" type="text" name="ran_booster[reset_confirmation]" required autocomplete="off" pattern="<?php echo esc_attr( $storage_recovery['reset_confirmation'] ); ?>">
-								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"><?php esc_html_e( 'Reset credential storage', 'ran-booster' ); ?></button>
-							</form>
+							<?php if ( $storage_can_reset ) { ?>
+								<form class="ran-booster-onboarding__storage-actions" method="post" action="<?php echo esc_url( $secrets_storage['action_url'] ); ?>">
+									<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-reset-empty-storage' ); ?>
+									<input type="hidden" name="ran_booster[action]" value="reset-empty-storage">
+									<label for="ran-booster-reset-confirmation">
+										<?php
+										// translators: %s is the exact confirmation phrase the administrator must type.
+										echo esc_html( sprintf( __( 'Type %s to confirm:', 'ran-booster' ), $storage_recovery['reset_confirmation'] ) );
+										?>
+									</label>
+									<input id="ran-booster-reset-confirmation" type="text" name="ran_booster[reset_confirmation]" required autocomplete="off" pattern="<?php echo esc_attr( $storage_recovery['reset_confirmation'] ); ?>">
+									<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"><?php esc_html_e( 'Reset credential storage', 'ran-booster' ); ?></button>
+								</form>
+							<?php } else { ?>
+								<p class="ran-booster-onboarding__storage-actions">
+									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="ran-booster-storage-file-mods-reason"><?php esc_html_e( 'Reset credential storage', 'ran-booster' ); ?></button>
+								</p>
+							<?php } ?>
 						<?php } else { ?>
 							<p class="description"><?php esc_html_e( 'Automatic adoption remains disabled. Booster will not bypass private-path checks or rewrite an operator-managed storage definition.', 'ran-booster' ); ?></p>
 						<?php } ?>

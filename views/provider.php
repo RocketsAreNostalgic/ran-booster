@@ -36,6 +36,7 @@
  * @var bool $repository_inventory_available
  * @var bool $repository_integration_available
  * @var bool $storage_unavailable
+ * @var bool|null $file_mods_disabled
  * @var bool $webhook_assistance_provider_capable
  * @var bool $webhook_assistance_site_ready
  * @var bool $webhook_has_hard_failure
@@ -77,6 +78,8 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
+$credentials_read_only          = isset( $file_mods_disabled ) && true === $file_mods_disabled;
+$file_mods_notice_id            = 'ran-booster-provider-file-mods-notice';
 $credential_validation_feedback = isset( $credential_validation_feedback ) && is_array( $credential_validation_feedback ) ? $credential_validation_feedback : null;
 $credential_feedback_for        = static function ( array $profile ) use ( $provider, $credential_validation_feedback ): array {
 	$matches = ( $credential_validation_feedback['provider'] ?? null ) === $provider['code'] && ( $credential_validation_feedback['id'] ?? null ) === (string) $profile['id'];
@@ -94,7 +97,7 @@ $credential_result_visibility   = static function ( array $profile ) use ( $prov
 
 	return null !== $feedback['message'] || null !== $feedback['error'];
 };
-$render_credential_cell         = static function ( array $profile, string $column ) use ( $package_type_labels, $provider, $credentials_url, $provider_mutation_fields, $credential_feedback_for ): void {
+$render_credential_cell         = static function ( array $profile, string $column ) use ( $package_type_labels, $provider, $credentials_url, $provider_mutation_fields, $credential_feedback_for, $credentials_read_only, $file_mods_notice_id ): void {
 	if ( 'name' === $column ) {
 		?>
 		<strong><?php echo esc_html( $profile['label'] ); ?></strong>
@@ -157,6 +160,12 @@ $render_credential_cell         = static function ( array $profile, string $colu
 		<?php
 		return;
 	}
+	if ( $credentials_read_only ) {
+		?>
+		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></button><button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>
+		<?php
+		return;
+	}
 	?>
 	<a href="<?php echo esc_url( add_query_arg( 'replace_credential', $profile['id'], $credentials_url ) . '#ran-booster-credential-editor' ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="access" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-kind="<?php echo esc_attr( $profile['kind'] ); ?>" data-configuration="<?php echo esc_attr( $profile['configuration_json'] ); ?>" data-expires-on="<?php echo esc_attr( $profile['expiry']['manual_expires_on'] ?? '' ); ?>" data-provider-expires-on="<?php echo esc_attr( $profile['provider_expires_on'] ); ?>" data-self-destruct="<?php echo ! empty( $profile['self_destruct'] ) ? '1' : '0'; ?>" data-destroy-on="<?php echo esc_attr( $profile['destroy_on'] ?? '' ); ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></a><button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) . ' ran-booster-open-delete-credential-modal' ); ?>" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-usage-total="<?php echo esc_attr( $usage['available'] ? (string) $usage['total'] : '' ); ?>" data-usage-listed="<?php echo esc_attr( (string) $profile['usage_listed'] ); ?>" data-usage-template="<?php echo esc_attr( $usage_template_id ); ?>" data-public-lookup-default="<?php echo ! empty( $profile['public_lookup_default'] ) ? '1' : '0'; ?>" aria-haspopup="dialog" aria-controls="ran-booster-delete-access-modal" <?php disabled( ! $usage['available'] ); ?>><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>
 	<template id="<?php echo esc_attr( $usage_template_id ); ?>">
@@ -174,7 +183,7 @@ $render_credential_cell         = static function ( array $profile, string $colu
 	</template>
 	<?php
 };
-$render_webhook_cell  = static function ( array $profile, string $column ) use ( $provider, $delete_webhook_interaction_values, $provider_mutation_fields ): void {
+$render_webhook_cell    = static function ( array $profile, string $column ) use ( $provider, $delete_webhook_interaction_values, $provider_mutation_fields, $credentials_read_only, $file_mods_notice_id ): void {
 	if ( 'name' === $column ) {
 		?>
 		<strong><?php echo esc_html( $profile['label'] ); ?></strong>
@@ -207,6 +216,13 @@ $render_webhook_cell  = static function ( array $profile, string $column ) use (
 		return;
 	}
 
+	if ( $credentials_read_only ) {
+		?>
+		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></button><button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>
+		<?php
+		return;
+	}
+
 	?>
 	<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-scope="<?php echo esc_attr( $profile['scope'] ); ?>" data-target="<?php echo esc_attr( $profile['target'] ); ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></button><form method="post" action="" class="ran-booster-inline-form" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-delete-webhook-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-vals="<?php echo esc_attr( $delete_webhook_interaction_values ); ?>">
 	<?php
@@ -215,8 +231,13 @@ $render_webhook_cell  = static function ( array $profile, string $column ) use (
 		<input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="<?php echo esc_attr( $value ); ?>"><?php } ?><input type="hidden" name="ran_booster[action]" value="delete-webhook-profile"><input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $provider['code'] ); ?>"><input type="hidden" name="ran_booster[id]" value="<?php echo esc_attr( $profile['id'] ); ?>"><button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) ); ?>" data-confirm="<?php echo esc_attr( $profile['delete_confirmation'] ); ?>"><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button></form>
 	<?php
 };
-$is_repository_detail = 'overview' === $provider_view && 'repositories' === $provider_task && '' !== $requested_repository_id;
-$provider_is_card     = in_array( $provider_view, \RAN\Admin\AdminRoutes::PROVIDER_MANAGEMENT_VIEWS, true );
+$is_repository_detail   = 'overview' === $provider_view && 'repositories' === $provider_task && '' !== $requested_repository_id;
+$provider_is_card       = in_array( $provider_view, \RAN\Admin\AdminRoutes::PROVIDER_MANAGEMENT_VIEWS, true );
+$shows_file_mods_notice = $credentials_read_only && ! $is_repository_detail && (
+	( 'overview' === $provider_view && ( $has_credential_settings || $has_webhook_settings ) )
+	|| ( 'credentials' === $provider_view && $has_credential_settings )
+	|| ( 'signing-secrets' === $provider_view && $has_webhook_settings )
+);
 /*
  * One shared "delivery not ready" notice, printed at the top of every
  * repository integrations sub-panel while the site cannot receive webhook
@@ -259,9 +280,17 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			</p>
 		</div>
 		<?php if ( 'credentials' === $provider_view && $has_credential_settings ) { ?>
-			<a href="<?php echo esc_url( $add_credential_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="access"><?php esc_html_e( 'Add credential', 'ran-booster' ); ?></a>
+			<?php if ( $credentials_read_only ) { ?>
+				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Add credential', 'ran-booster' ); ?></button>
+			<?php } else { ?>
+				<a href="<?php echo esc_url( $add_credential_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="access"><?php esc_html_e( 'Add credential', 'ran-booster' ); ?></a>
+			<?php } ?>
 		<?php } elseif ( 'signing-secrets' === $provider_view && $has_webhook_settings ) { ?>
-			<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
+			<?php if ( $credentials_read_only ) { ?>
+				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
+			<?php } else { ?>
+				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
+			<?php } ?>
 		<?php } ?>
 	</header>
 <?php } ?>
@@ -293,6 +322,12 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 		<div class="notice notice-error inline ran-booster-provider__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-provider-storage-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
 			<p><strong><?php esc_html_e( 'Saved credentials are unavailable.', 'ran-booster' ); ?></strong> <a href="<?php echo esc_url( ( function_exists( 'is_network_admin' ) && is_network_admin() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster-settings#ran-booster-storage' ); ?>"><?php esc_html_e( 'Review Secure credential storage in Settings', 'ran-booster' ); ?></a></p>
 		</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+	<?php } ?>
+
+	<?php if ( $shows_file_mods_notice ) { ?>
+		<div id="<?php echo esc_attr( $file_mods_notice_id ); ?>" class="notice notice-info inline ran-booster-provider__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-file-mods-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+			<p><?php esc_html_e( 'This site does not allow file changes, so Booster cannot change saved credentials.', 'ran-booster' ); ?></p>
+		</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
 	<?php } ?>
 
 	<?php if ( $is_repository_detail ) { ?>
@@ -337,11 +372,17 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 					$credential_summary['tone'],
 					$credential_summary['heading'],
 					$credential_summary['description'],
-					static function () use ( $credential_row_count, $credentials_url, $add_credential_url, $has_credential_settings, $storage_unavailable ): void {
+					static function () use ( $credential_row_count, $credentials_url, $add_credential_url, $has_credential_settings, $storage_unavailable, $credentials_read_only, $file_mods_notice_id ): void {
 						if ( 0 === $credential_row_count && $has_credential_settings ) {
-							?>
-							<a href="<?php echo esc_url( $add_credential_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="access"><?php esc_html_e( 'Add credential', 'ran-booster' ); ?></a>
-							<?php
+							if ( $credentials_read_only ) {
+								?>
+								<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Add credential', 'ran-booster' ); ?></button>
+								<?php
+							} else {
+								?>
+								<a href="<?php echo esc_url( $add_credential_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="access"><?php esc_html_e( 'Add credential', 'ran-booster' ); ?></a>
+								<?php
+							}
 						} elseif ( ! $storage_unavailable ) {
 							?>
 							<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $credentials_url ); ?>"><?php esc_html_e( 'Manage credentials', 'ran-booster' ); ?></a>
@@ -371,11 +412,17 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 						$webhook_summary['tone'],
 						$webhook_summary['heading'],
 						$webhook_summary['description'],
-						static function () use ( $secrets_url, $storage_unavailable, $webhook_row_count ): void {
+						static function () use ( $secrets_url, $storage_unavailable, $webhook_row_count, $credentials_read_only, $file_mods_notice_id ): void {
 							if ( 0 === $webhook_row_count ) {
-								?>
-								<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
+								if ( $credentials_read_only ) {
+									?>
+									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
 									<?php
+								} else {
+									?>
+									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
+									<?php
+								}
 							} elseif ( ! $storage_unavailable ) {
 								?>
 								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $secrets_url ); ?>"><?php esc_html_e( 'Manage signing secrets', 'ran-booster' ); ?></a>

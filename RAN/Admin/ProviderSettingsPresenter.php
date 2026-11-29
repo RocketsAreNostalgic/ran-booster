@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\Admin;
 
 use RAN\AddOn\WebhookAssistance\WebhookAssistanceReadinessEvaluator;
+use RAN\Deployment\PackageMutationGuard;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ArchiveRequest;
@@ -1502,6 +1503,7 @@ final readonly class ProviderSettingsPresenter {
 		$webhook_list          = $this->filter_and_page( $webhook_rows, 'secrets', $state );
 		$urls                  = $this->list_urls( $provider_url, $provider_code, $state, $credential_list, $webhook_list );
 		$storage_unavailable   = ! empty( $data['secrets_storage_unavailable'] );
+		$file_mods_disabled    = PackageMutationGuard::file_mods_disabled();
 		$has_credentials       = ! $storage_unavailable && ! empty( $provider['credential_kinds'] );
 		$provider_has_webhooks = ! empty( $provider['capabilities']['webhooks'] ) && ! empty( $provider['webhook_scopes'] );
 		$summaries             = $this->profile_summaries(
@@ -1529,6 +1531,7 @@ final readonly class ProviderSettingsPresenter {
 			'public_lookup_profile'             => is_array( $data['public_lookup_profile'] ?? null ) ? $data['public_lookup_profile'] : null,
 			'webhook_setup'                     => is_array( $provider['webhook_setup'] ?? null ) ? $provider['webhook_setup'] : null,
 			'storage_unavailable'               => $storage_unavailable,
+			'file_mods_disabled'                => $file_mods_disabled,
 			'has_credential_settings'           => $has_credentials,
 			'provider_has_webhook_settings'     => $provider_has_webhooks,
 			'has_webhook_settings'              => ! $storage_unavailable && $provider_has_webhooks,
@@ -1539,7 +1542,7 @@ final readonly class ProviderSettingsPresenter {
 			),
 			'overview_url'                      => $provider_url(),
 			'credentials_url'                   => $provider_url( array( 'view' => 'credentials' ) ),
-			'credential_form'                   => $this->credential_form( $provider, $credential_projection['rows'], $data['credential_form_request'] ?? array() ),
+			'credential_form'                   => $this->credential_form( $provider, $credential_projection['rows'], $data['credential_form_request'] ?? array(), $file_mods_disabled ),
 			'add_credential_url'                => $provider_url(
 				array(
 					'view'           => 'credentials',
@@ -1571,10 +1574,10 @@ final readonly class ProviderSettingsPresenter {
 	 * @param array<string, mixed> $request Allowlisted form selection and native draft.
 	 * @return array<string, mixed>
 	 */
-	private function credential_form( array $provider, array $rows, array $request ): array {
+	private function credential_form( array $provider, array $rows, array $request, bool $file_mods_disabled = false ): array {
 		$form = array(
-			'open'          => ! empty( $request['open'] ),
-			'draft'         => ! empty( $request['draft'] ),
+			'open'          => false,
+			'draft'         => false,
 			'id'            => '',
 			'label'         => '',
 			'kind'          => $provider['credential_kinds'][0]['code'] ?? '',
@@ -1583,7 +1586,12 @@ final readonly class ProviderSettingsPresenter {
 			'provider_max'  => '',
 			'self_destruct' => false,
 		);
-		$id   = $request['id'] ?? '';
+		if ( $file_mods_disabled ) {
+			return $form;
+		}
+		$form['open']  = ! empty( $request['open'] );
+		$form['draft'] = ! empty( $request['draft'] );
+		$id            = $request['id'] ?? '';
 		if ( '' !== $id ) {
 			$matches = array_values( array_filter( $rows, static fn ( array $row ): bool => $row['id'] === $id && ! empty( $row['editable'] ) ) );
 			if ( empty( $matches ) ) {

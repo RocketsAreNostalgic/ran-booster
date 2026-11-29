@@ -21,15 +21,20 @@ use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
+use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderCredentialPolicy;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
+use RAN\Secrets\EncryptedSecretsEnvelopeCodec;
 use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SiteKeyStore;
 use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeNotFound;
 use RAN\Storage\ThemeRepository;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
+use RAN\Tests\Secrets\InMemorySiteKeyStore;
 
 final class BulkPackageActionServiceTest extends TestCase {
 
@@ -1008,13 +1013,349 @@ final class BulkPackageActionServiceTest extends TestCase {
 		self::assertSame( DeploymentPolicy::MANUAL, $plugins->policy );
 	}
 
+	public function test_bulk_credential_readiness_never_requests_credential_material(): void {
+		$private_explicit = BulkActionPackage::make( 'private-explicit/private-explicit.php', 'fixture', true, 'stored-id' );
+		$private_default  = BulkActionPackage::make( 'private-default/private-default.php', 'fixture', true, '' );
+		$public_explicit  = BulkActionPackage::make( 'public-explicit/public-explicit.php', 'fixture', false, 'stored-id' );
+		$public_anonymous = BulkActionPackage::make( 'public-anon/public-anon.php', 'fixture', false, '' );
+		$plugins          = new BulkActionPluginRepository(
+			array(
+				'private-explicit/private-explicit.php' => $private_explicit,
+				'private-default/private-default.php'   => $private_default,
+				'public-explicit/public-explicit.php'   => $public_explicit,
+				'public-anon/public-anon.php'           => $public_anonymous,
+			)
+		);
+
+		$observed_calls = array();
+		$secrets        = $this->createMock( SecretsFile::class );
+		$secrets->expects( self::never() )->method( 'credential_material' );
+		$secrets->expects( self::exactly( 6 ) )
+			->method( 'has_available_credential' )
+			->willReturnCallback(
+				static function ( ProviderCode|string $provider, ?string $id = null ) use ( &$observed_calls ): bool {
+					$observed_calls[] = array( $provider instanceof ProviderCode ? $provider->value : $provider, $id );
+					return true;
+				}
+			);
+		$coordinator                   = new BulkActionCoordinator();
+		$coordinator->result['queued'] = 4;
+		$service                       = $this->service( $plugins, true, $coordinator, $secrets );
+
+		$policy_result = $service->execute(
+			self::action(
+				'plugin',
+				array(
+					'bulk_action' => 'policy-manual',
+					'identifiers' => array(
+						'private-explicit/private-explicit.php',
+						'private-default/private-default.php',
+						'public-explicit/public-explicit.php',
+						'public-anon/public-anon.php',
+					),
+				)
+			)
+		);
+		self::assertSame( 4, $policy_result->changed );
+
+		$queue_result = $service->execute(
+			self::action(
+				'plugin',
+				array(
+					'bulk_action' => 'queue-update',
+					'identifiers' => array(
+						'private-explicit/private-explicit.php',
+						'private-default/private-default.php',
+						'public-explicit/public-explicit.php',
+						'public-anon/public-anon.php',
+					),
+				)
+			)
+		);
+		self::assertSame( 4, $queue_result->queued );
+		self::assertCount( 4, $coordinator->targets );
+		self::assertSame(
+			array(
+				array( 'fixture', null ),
+				array( 'fixture', 'stored-id' ),
+				array( 'fixture', 'stored-id' ),
+				array( 'fixture', null ),
+				array( 'fixture', 'stored-id' ),
+				array( 'fixture', 'stored-id' ),
+			),
+			$observed_calls
+		);
+
+		$missing_secrets = $this->createMock( SecretsFile::class );
+		$missing_secrets->expects( self::never() )->method( 'credential_material' );
+		$missing_secrets->expects( self::exactly( 2 ) )->method( 'has_available_credential' )->willReturn( false );
+		$missing_service = $this->service( $plugins, true, new BulkActionCoordinator(), $missing_secrets );
+
+		try {
+			$missing_service->execute(
+				self::action(
+					'plugin',
+					array(
+						'bulk_action' => 'policy-manual',
+						'identifiers' => array( 'private-default/private-default.php' ),
+					)
+				)
+			);
+			self::fail( 'Unavailable credentials must refuse bulk policy changes.' );
+		} catch ( BulkPackageActionFailure $failure ) {
+			self::assertSame( 'credential_unavailable', $failure->reason );
+		}
+
+		$skipped_queue = $missing_service->execute(
+			self::action(
+				'plugin',
+				array(
+					'bulk_action' => 'queue-update',
+					'identifiers' => array( 'private-default/private-default.php' ),
+				)
+			)
+		);
+		self::assertSame( array( 'credential_unavailable' => 1 ), $skipped_queue->skipped_by_reason );
+	}
+
+	public function test_bulk_credential_readiness_preserves_stored_default_constant_and_policy_drift_cases(): void {
+		$directory = sys_get_temp_dir() . '/ran-booster-bulk-credentials-' . bin2hex( random_bytes( 8 ) );
+		$path      = $directory . '/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable sidecar directory owned by this fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+
+		$inner_keys = new InMemorySiteKeyStore( $path );
+		$key_loads  = 0;
+		$spy_keys   = new class( $inner_keys, $key_loads ) extends SiteKeyStore {
+			/** @param int $loads */
+			public function __construct(
+				private InMemorySiteKeyStore $inner,
+				private int &$loads
+			) {
+			}
+
+			public function load( bool $repair_autoload = true ): ?string {
+				++$this->loads;
+				return $this->inner->load( $repair_autoload );
+			}
+
+			public function load_or_create(): array {
+				return $this->inner->load_or_create();
+			}
+
+			public function delete_exact( #[\SensitiveParameter] string $key ): bool {
+				return $this->inner->delete_exact( $key );
+			}
+		};
+
+		try {
+			$policies = new ProviderSecretPolicyCatalog();
+			$policies->register( ProviderCode::parse( 'fixture' ), self::bulk_credential_policy(), null );
+			$codec = new EncryptedSecretsEnvelopeCodec();
+
+			$make_service = function ( BulkActionPluginRepository $plugins, array $constants = array(), ?ProviderSecretPolicyCatalog $override_policies = null ) use ( $path, $policies, $spy_keys, $codec ): BulkPackageActionService {
+				$secrets = new SecretsFile( $path, $constants, $override_policies ?? $policies, $spy_keys, $codec );
+				return $this->service( $plugins, true, new BulkActionCoordinator(), $secrets );
+			};
+
+			$default_pkg  = BulkActionPackage::make( 'default/default.php', 'fixture', true, '' );
+			$constant_pkg = BulkActionPackage::make( 'constant/constant.php', 'fixture', true, SecretsFile::CONSTANT_PROFILE );
+			$stored_pkg   = BulkActionPackage::make( 'stored/stored.php', 'fixture', true, 'stored-one' );
+			$expired_pkg  = BulkActionPackage::make( 'expired/expired.php', 'fixture', true, 'expired-one' );
+			$missing_pkg  = BulkActionPackage::make( 'missing/missing.php', 'fixture', true, 'missing-one' );
+			$plugins      = new BulkActionPluginRepository(
+				array(
+					'default/default.php'   => $default_pkg,
+					'constant/constant.php' => $constant_pkg,
+					'stored/stored.php'     => $stored_pkg,
+					'expired/expired.php'   => $expired_pkg,
+					'missing/missing.php'   => $missing_pkg,
+				)
+			);
+
+			// 0 stored credentials and no constant: default refuses with credential_unavailable.
+			$this->expect_unavailable_credential( $make_service( $plugins ), 'default/default.php' );
+
+			// Explicit constant and default-with-constant succeed with zero site-key loads (and zero decryptions).
+			$key_loads       = 0;
+			$constant_result = $make_service( $plugins, array( 'RAN_BOOSTER_FIXTURE_TOKEN' => 'synthetic-constant-token' ) )->execute(
+				self::action(
+					'plugin',
+					array(
+						'bulk_action' => 'policy-manual',
+						'identifiers' => array( 'constant/constant.php', 'default/default.php' ),
+					)
+				)
+			);
+			self::assertSame( 2, $constant_result->changed );
+			self::assertSame( 0, $key_loads );
+
+			// Seed one live stored credential and one expired self-destruct credential.
+			$seed_secrets = new SecretsFile( $path, array(), $policies, $inner_keys, $codec );
+			$seed_secrets->save_credential(
+				'fixture',
+				'stored-one',
+				array(
+					'label'         => 'Stored one',
+					'kind'          => 'api-key',
+					'configuration' => array( 'tenant' => 'fixture' ),
+				),
+				'synthetic-stored-one'
+			);
+			$seed_secrets->save_credential(
+				'fixture',
+				'expired-one',
+				array(
+					'label'         => 'Expired one',
+					'kind'          => 'api-key',
+					'configuration' => array( 'tenant' => 'fixture' ),
+					'self_destruct' => true,
+					'destroy_on'    => '2020-01-01',
+				),
+				'synthetic-expired-one'
+			);
+
+			// Sole live stored credential satisfies both explicit ID and default credential.
+			$single_result = $make_service( $plugins )->execute(
+				self::action(
+					'plugin',
+					array(
+						'bulk_action' => 'policy-manual',
+						'identifiers' => array( 'stored/stored.php', 'default/default.php' ),
+					)
+				)
+			);
+			self::assertSame( 2, $single_result->changed );
+
+			// Missing and expired credentials refuse with credential_unavailable.
+			$this->expect_unavailable_credential( $make_service( $plugins ), 'missing/missing.php' );
+			$this->expect_unavailable_credential( $make_service( $plugins ), 'expired/expired.php' );
+
+			// Adding a second live stored credential makes default ambiguous without a constant, while constant still wins with zero key loads.
+			$seed_secrets->save_credential(
+				'fixture',
+				'stored-two',
+				array(
+					'label'         => 'Stored two',
+					'kind'          => 'api-key',
+					'configuration' => array( 'tenant' => 'fixture' ),
+				),
+				'synthetic-stored-two'
+			);
+			$this->expect_unavailable_credential( $make_service( $plugins ), 'default/default.php' );
+
+			$key_loads                = 0;
+			$constant_override_result = $make_service( $plugins, array( 'RAN_BOOSTER_FIXTURE_TOKEN' => 'synthetic-constant-token' ) )->execute(
+				self::action(
+					'plugin',
+					array(
+						'bulk_action' => 'policy-manual',
+						'identifiers' => array( 'default/default.php' ),
+					)
+				)
+			);
+			self::assertSame( 1, $constant_override_result->changed );
+			self::assertSame( 0, $key_loads );
+
+			// Policy drift on a stored credential preserves current RuntimeException propagation.
+			$drift_policies = new ProviderSecretPolicyCatalog();
+			$drift_policies->register( ProviderCode::parse( 'fixture' ), self::bulk_credential_policy( true ), null );
+			try {
+				$make_service( $plugins, array(), $drift_policies )->execute(
+					self::action(
+						'plugin',
+						array(
+							'bulk_action' => 'policy-manual',
+							'identifiers' => array( 'stored/stored.php' ),
+						)
+					)
+				);
+				self::fail( 'Policy drift must propagate a RuntimeException.' );
+			} catch ( \RuntimeException $failure ) {
+				self::assertNotInstanceOf( BulkPackageActionFailure::class, $failure );
+			}
+		} finally {
+			InMemorySiteKeyStore::reset( $path );
+			foreach ( array( $path, $path . '.lock' ) as $file ) {
+				if ( is_file( $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable fixture files owned by this test.
+					unlink( $file );
+				}
+			}
+			if ( is_dir( $directory ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only the disposable fixture directory owned by this test.
+				rmdir( $directory );
+			}
+		}
+	}
+
+	private function expect_unavailable_credential( BulkPackageActionService $service, string $identifier ): void {
+		try {
+			$service->execute(
+				self::action(
+					'plugin',
+					array(
+						'bulk_action' => 'policy-manual',
+						'identifiers' => array( $identifier ),
+					)
+				)
+			);
+			self::fail( 'Expected BulkPackageActionFailure::unavailable_credential() for ' . $identifier );
+		} catch ( BulkPackageActionFailure $failure ) {
+			self::assertSame( 'credential_unavailable', $failure->reason );
+		}
+	}
+
+	private static function bulk_credential_policy( bool $reject = false ): ProviderCredentialPolicy {
+		return new class( $reject ) implements ProviderCredentialPolicy {
+			public function __construct( private readonly bool $reject ) {
+			}
+
+			public function get_provider(): ProviderCode {
+				return ProviderCode::parse( 'fixture' );
+			}
+
+			public function normalize_credential( array $metadata, mixed $secret ): array {
+				if ( $this->reject ) {
+					throw new \RuntimeException( 'Policy drifted.' );
+				}
+
+				return array(
+					'label'         => is_string( $metadata['label'] ?? null ) ? trim( $metadata['label'] ) : '',
+					'kind'          => is_string( $metadata['kind'] ?? null ) ? $metadata['kind'] : '',
+					'configuration' => is_array( $metadata['configuration'] ?? null ) ? $metadata['configuration'] : array(),
+					'secret'        => is_string( $secret ) ? trim( $secret ) : '',
+				);
+			}
+
+			public function get_constant_names(): array {
+				return array( 'RAN_BOOSTER_FIXTURE_TOKEN' );
+			}
+
+			public function credential_from_constants( array $constants ): ?array {
+				$secret = $constants['RAN_BOOSTER_FIXTURE_TOKEN'] ?? null;
+				if ( ! is_string( $secret ) || '' === trim( $secret ) ) {
+					return null;
+				}
+
+				return array(
+					'label'         => 'Fixture constant',
+					'kind'          => 'api-key',
+					'configuration' => array( 'tenant' => 'constant' ),
+					'secret'        => $secret,
+				);
+			}
+		};
+	}
+
 	private function service(
 		?BulkActionPluginRepository $plugins = null,
 		bool $register_provider = false,
-		?BulkActionCoordinator $coordinator = null
+		?BulkActionCoordinator $coordinator = null,
+		?SecretsFile $secrets = null
 	): BulkPackageActionService {
 		$policies = new ProviderSecretPolicyCatalog();
-		$secrets  = new SecretsFile( null, array(), $policies );
+		$secrets  = $secrets ?? new SecretsFile( null, array(), $policies );
 		$registry = new ProviderRegistry( array(), $policies );
 		if ( $register_provider ) {
 			$registry->register( new ExternalFixtureProvider( 'fixture' ) );

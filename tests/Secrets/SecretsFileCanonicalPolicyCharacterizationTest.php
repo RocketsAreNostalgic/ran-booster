@@ -221,6 +221,102 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		self::assertSame( array(), $this->calls->counts() );
 	}
 
+	public function test_credential_availability_check_preserves_exact_default_constant_expiry_and_policy_drift_semantics(): void {
+		$this->seed_representative_document();
+		$this->calls->reset();
+
+		self::assertTrue( $this->secrets->has_available_credential( 'alpha', 'alpha-credential' ) );
+		self::assertSame( array( 'alpha:credential:normalize' => 1 ), $this->calls->counts() );
+		self::assertSame( 0, $this->calls->events_under_lock() );
+
+		$this->calls->reset();
+		self::assertFalse( $this->secrets->has_available_credential( 'alpha', 'missing-credential' ) );
+		self::assertSame( array(), $this->calls->counts() );
+
+		$this->calls->reset();
+		self::assertTrue( $this->secrets->has_available_credential( 'alpha' ) );
+		self::assertSame(
+			array(
+				'alpha:credential:constants' => 1,
+				'alpha:credential:normalize' => 1,
+			),
+			$this->calls->counts()
+		);
+		self::assertSame( 0, $this->calls->events_under_lock() );
+
+		$this->secrets->save_credential(
+			'alpha',
+			'expired-credential',
+			$this->credential_metadata( 'Expired credential' ) + array(
+				'self_destruct' => true,
+				'destroy_on'    => '2020-01-01',
+			),
+			'synthetic-expired-value'
+		);
+		$this->calls->reset();
+		self::assertFalse( $this->secrets->has_available_credential( 'alpha', 'expired-credential' ) );
+		self::assertSame( array(), $this->calls->counts() );
+
+		$this->secrets->save_credential(
+			'alpha',
+			'another-credential',
+			$this->credential_metadata( 'Another credential' ),
+			'synthetic-another-value'
+		);
+		$this->calls->reset();
+		self::assertFalse( $this->secrets->has_available_credential( 'alpha' ) );
+		self::assertSame( array( 'alpha:credential:constants' => 1 ), $this->calls->counts() );
+		self::assertSame( 0, $this->calls->events_under_lock() );
+
+		$key_loads        = 0;
+		$spy_store        = new class( $this->key_store, $key_loads ) extends \RAN\Secrets\SiteKeyStore {
+			/** @param int $loads */
+			public function __construct(
+				private InMemorySiteKeyStore $inner,
+				private int &$loads
+			) {
+			}
+
+			public function load( bool $repair_autoload = true ): ?string {
+				++$this->loads;
+				return $this->inner->load( $repair_autoload );
+			}
+		};
+		$constant_secrets = new SecretsFile(
+			$this->path,
+			array( 'RAN_BOOSTER_ALPHA_TOKEN' => 'synthetic-alpha-overlay-value' ),
+			$this->policies,
+			$spy_store,
+			$this->codec
+		);
+		$this->calls->reset();
+		self::assertTrue( $constant_secrets->has_available_credential( 'alpha', SecretsFile::CONSTANT_PROFILE ) );
+		self::assertTrue( $constant_secrets->has_available_credential( 'alpha' ) );
+		self::assertSame( 0, $key_loads );
+		self::assertSame(
+			array(
+				'alpha:credential:constants' => 2,
+				'alpha:credential:normalize' => 2,
+			),
+			$this->calls->counts()
+		);
+		self::assertSame( 0, $this->calls->events_under_lock() );
+
+		$before         = hash_file( 'sha256', $this->path );
+		$drift_calls    = new CanonicalPolicyCallRecorder( $this->path . '.lock' );
+		$drift_policies = new ProviderSecretPolicyCatalog();
+		$drift_policies->register(
+			ProviderCode::parse( 'alpha' ),
+			new RecordingCredentialPolicy( 'alpha', $drift_calls, true ),
+			null
+		);
+		$drifted = $this->new_secrets( array(), $drift_policies );
+		$this->expect_runtime_failure( fn (): bool => $drifted->has_available_credential( 'alpha', 'alpha-credential' ) );
+		self::assertSame( array( 'alpha:credential:normalize' => 1 ), $drift_calls->counts() );
+		self::assertSame( 0, $drift_calls->events_under_lock() );
+		self::assertSame( $before, hash_file( 'sha256', $this->path ) );
+	}
+
 	public function test_provider_bound_store_cannot_select_or_enumerate_another_provider(): void {
 		$this->seed_representative_document();
 		$store    = $this->secrets->credentials_for( 'alpha' );

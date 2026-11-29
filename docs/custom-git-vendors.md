@@ -209,14 +209,13 @@ them:
   normalization and signing policy.
 - `RAN\RepositoryProvider\RepositoryWebhookSettingsLink` to link a managed
   repository directly to its provider-owned webhook settings screen.
-- `RAN\RepositoryProvider\RepositoryWebhookFitness` and
-  `RAN\RepositoryProvider\RepositoryWebhookManagement` together for the exact
-  `repository-webhook-management/3` setup, check, reconfigure, remove and test
-  operation, with matching read-only `assess_setup`, `assess_check`,
-  `assess_reconfigure`, `assess_remove` and `assess_test` methods. The provider
-  owns its fixed vendor calls; Core owns authorization, binding, secret custody
-  and bounded results. Core does not generate a
-  management form, credential schema or route from the backend capability.
+- `RAN\RepositoryProvider\RepositoryWebhookLifecycle` (alongside
+  `WebhookNormalizer`) for the exact `repository-webhook-management/4`
+  stateless `upsert`, `check`, `ping` and `delete` operations matched verbatim
+  by callback URL. The provider owns its fixed vendor calls; Core owns
+  authorization, binding, secret custody and bounded results. Core does not
+  generate a management form, credential schema or route from the backend
+  capability.
 - `RAN\RepositoryProvider\RepositoryReleaseMetadata` for the provider's
   canonical Update URI and public release-details URL. This is local metadata
   only; it does not opt the provider into discovery, archive inspection,
@@ -326,11 +325,11 @@ shape check.
 1. Add `RepositoryWebhookSettingsLink` only if the provider has a stable HTTPS
    webhook-settings route. Validate its repository locator inside the provider;
    Booster will omit invalid or unsafe URLs instead of guessing.
-1. Add `RepositoryWebhookFitness` and `RepositoryWebhookManagement` together
-   only when the provider implements the complete fixed webhook-management
-   operation, including bounded assessment, authoritative readback and
-   ambiguous/partial outcomes. Do not add an operation dispatcher or generic
-   authenticated transport.
+1. Add `RepositoryWebhookLifecycle` only when the provider implements the
+   complete stateless callback-URL-matched `upsert`, `check`, `ping` and
+   `delete` contract, including authoritative readback and ambiguous/partial
+   outcomes. Do not add an operation dispatcher or generic authenticated
+   transport.
 1. Add `RepositoryBrowser` only if you want in-WordPress repository discovery.
 1. Add `CredentialedPublicRepositoryBrowser` only if the provider can
    authenticate public-owner browsing without returning private repositories or
@@ -406,9 +405,7 @@ The main types you will usually touch while adding a new vendor are:
 - `RAN\RepositoryProvider\SubmittedCredentialValidator`
 - `RAN\RepositoryProvider\InvalidCredentialInput`
 - `RAN\RepositoryProvider\ProviderWebhookPolicy`
-- `RAN\RepositoryProvider\RepositoryWebhookFitness`
-- `RAN\RepositoryProvider\RepositoryWebhookManagement`
-- `RAN\RepositoryProvider\RepositoryWebhookFitnessResult`
+- `RAN\RepositoryProvider\RepositoryWebhookLifecycle`
 - `RAN\RepositoryProvider\RepositoryWebhookOperationResult`
 - `RAN\RepositoryProvider\PreparedArchive`
 - `RAN\RepositoryProvider\AuthenticatedPreparedArchive`

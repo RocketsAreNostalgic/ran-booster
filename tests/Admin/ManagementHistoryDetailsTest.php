@@ -11,7 +11,6 @@ use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\RepositoryDetailRenderer;
 use RAN\Admin\Component\RepositoryTableRenderer;
 use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
-use RAN\Admin\WebhookManagement\Installation\InstallationRecord;
 use ReflectionClass;
 use ReflectionMethod;
 
@@ -23,39 +22,23 @@ final class ManagementHistoryDetailsTest extends TestCase {
 	private const LABEL_CLASS = 'class="ran-booster-repository-detail__fact-label"';
 
 	/** Rows that only the Management history card shows. */
-	private const HISTORY_LABELS = array( 'Recorded hook status', 'Observation', 'Management credential', 'Recorded signing secret', 'Last checked', 'Release workflow' );
+	private const HISTORY_LABELS = array( 'Webhook verification', 'Last verified', 'Release workflow' );
 
-	public function test_no_record_state_renders_every_short_state_value_as_a_badge(): void {
-		$html = $this->history( $this->details( 'not_configured', null ) );
+	public function test_unverified_state_renders_every_short_state_value_as_a_badge(): void {
+		$html = $this->history( $this->details( null ) );
 
-		foreach ( array( 'Recorded hook status', 'Observation', 'Management credential', 'Recorded signing secret', 'Last checked' ) as $label ) {
-			self::assertSame( 1, preg_match( $this->row_pattern( $label, 'badge' ), $html ), $label . ' must be a Badge.' );
-		}
-		self::assertSame( 1, preg_match( $this->row_pattern( 'Last checked', 'badge', 'neutral', 'Never' ), $html ) );
-		self::assertSame( 1, preg_match( $this->row_pattern( 'Observation', 'badge', 'neutral', 'None' ), $html ) );
-		self::assertSame( 1, preg_match( $this->row_pattern( 'Management credential', 'badge', 'neutral', 'None' ), $html ) );
-		self::assertSame( 1, preg_match( $this->row_pattern( 'Recorded signing secret', 'badge', 'neutral', 'None' ), $html ) );
-		self::assertSame( 1, substr_count( $html, 'Managed hook not yet set' ) );
-		foreach ( array( 'No historical observation', 'Webhook has not been managed yet' ) as $sentence ) {
-			self::assertStringNotContainsString( $sentence, $html );
-		}
+		self::assertSame( 1, preg_match( $this->row_pattern( 'Webhook verification', 'badge', 'warning', 'Not verified' ), $html ) );
+		self::assertSame( 1, preg_match( $this->row_pattern( 'Last verified', 'badge', 'neutral', 'Never' ), $html ) );
 		self::assertStringNotContainsString( '<time', $html );
 	}
 
-	public function test_recorded_and_drift_states_keep_badges_and_render_data_as_plain_text_or_time(): void {
-		foreach ( array( 'configured', 'profile_revision_stale', 'configuration_drift' ) as $state ) {
-			$html = $this->history( $this->details( $state, $this->record() ) );
+	public function test_verified_state_keeps_badge_and_renders_last_verified_as_time(): void {
+		$html = $this->history( $this->details( '2026-08-20T01:02:03Z' ) );
 
-			self::assertSame( 1, preg_match( $this->row_pattern( 'Recorded hook status', 'badge' ), $html ), $state );
-			self::assertSame( 1, preg_match( $this->row_pattern( 'Observation', 'badge', 'neutral', 'Historical only' ), $html ), $state );
-			self::assertSame( 1, preg_match( $this->row_pattern( 'Management credential', 'plain' ), $html ), $state );
-			self::assertSame( 1, preg_match( $this->row_pattern( 'Recorded signing secret', 'plain' ), $html ), $state );
-			self::assertSame( 1, preg_match( $this->row_pattern( 'Last checked', 'time' ), $html ), $state );
-			self::assertStringContainsString( '<time datetime="2026-08-20T01:02:03Z">2026-08-20T01:02:03Z</time>', $html );
-			self::assertStringNotContainsString( '>Never<', $html );
-			self::assertStringNotContainsString( 'not live readiness or a signed delivery', $html );
-		}
-		self::assertSame( 1, preg_match( $this->row_pattern( 'Current local warning', 'badge' ), $this->history( $this->details( 'configuration_drift', $this->record() ) ) ) );
+		self::assertSame( 1, preg_match( $this->row_pattern( 'Webhook verification', 'badge', 'ok', 'Signed delivery received' ), $html ) );
+		self::assertSame( 1, preg_match( $this->row_pattern( 'Last verified', 'time' ), $html ) );
+		self::assertStringContainsString( '<time datetime="2026-08-20T01:02:03Z">2026-08-20T01:02:03Z</time>', $html );
+		self::assertStringNotContainsString( '>Never<', $html );
 	}
 
 	public function test_a_single_release_workflow_row_is_labelled_status_under_its_group_heading(): void {
@@ -66,7 +49,7 @@ final class ManagementHistoryDetailsTest extends TestCase {
 			'tone'     => 'warning',
 			'category' => 'release_workflow',
 		);
-		$html     = $this->history( array_merge( $this->details( 'not_configured', null ), array( $workflow ) ) );
+		$html     = $this->history( array_merge( $this->details( null ), array( $workflow ) ) );
 
 		self::assertStringContainsString( '<h4 class="ran-booster-repository-detail__group-heading">Webhook</h4>', $html );
 		self::assertStringContainsString( '<h4 class="ran-booster-repository-detail__group-heading">Release workflow</h4>', $html );
@@ -74,7 +57,7 @@ final class ManagementHistoryDetailsTest extends TestCase {
 		self::assertSame( 0, preg_match( '#<dt[^>]*>Release workflow</dt>#', $html ) );
 
 		$multiple = array_merge( $workflow, array( 'label' => 'Release workflow — owner/plugin.php' ) );
-		$html     = $this->history( array_merge( $this->details( 'not_configured', null ), array( $multiple ) ) );
+		$html     = $this->history( array_merge( $this->details( null ), array( $multiple ) ) );
 		self::assertSame( 1, preg_match( '#<dt[^>]*>Release workflow — owner/plugin\.php</dt>#', $html ) );
 		self::assertSame( 0, preg_match( '#<dt[^>]*>Status</dt>#', $html ) );
 	}
@@ -87,8 +70,8 @@ final class ManagementHistoryDetailsTest extends TestCase {
 			'tone'     => 'warning',
 			'category' => 'release_workflow',
 		);
-		foreach ( array( array( 'not_configured', null ), array( 'configuration_drift', $this->record() ) ) as $case ) {
-			$card = $this->integration( array_merge( $this->details( $case[0], $case[1] ), array( $workflow ) ), 1, 1 );
+		foreach ( array( null, '2026-08-20T01:02:03Z' ) as $verified_at ) {
+			$card = $this->integration( array_merge( $this->details( $verified_at ), array( $workflow ) ), 1, 1 );
 
 			self::assertSame( array( 'Branch demand', 'Recorded release usage' ), $this->labels( $card ) );
 			foreach ( self::HISTORY_LABELS as $label ) {
@@ -106,7 +89,7 @@ final class ManagementHistoryDetailsTest extends TestCase {
 		self::assertSame( array( 'Branch demand', 'Recorded release usage' ), $this->labels( $this->integration( array(), 1, 0 ) ) );
 	}
 
-	public function test_the_sidebar_history_card_renders_the_six_rows_on_every_tab_and_no_card_repeats_a_label(): void {
+	public function test_the_sidebar_history_card_renders_the_history_rows_on_every_tab_and_no_card_repeats_a_label(): void {
 		$workflow = array(
 			'key'      => 'core:release-workflow-abc',
 			'label'    => 'Release workflow',
@@ -114,21 +97,21 @@ final class ManagementHistoryDetailsTest extends TestCase {
 			'tone'     => 'warning',
 			'category' => 'release_workflow',
 		);
-		$details  = array_merge( $this->details( 'configuration_drift', $this->record() ), array( $workflow ) );
+		$details  = array_merge( $this->details( '2026-08-20T01:02:03Z' ), array( $workflow ) );
 		foreach ( array( 'status', 'branch', 'releases' ) as $view ) {
 			$html = $this->render( $details, $view );
 			if ( 1 !== preg_match( '#ran-booster-repository-activity-heading.*?</section>#s', $html, $m ) ) {
 				self::fail( 'The Management history card was not rendered on ' . $view . '.' );
 			}
 			$history_labels = $this->labels( $m[0] );
-			foreach ( array( 'Recorded hook status', 'Observation', 'Management credential', 'Recorded signing secret', 'Last checked', 'Status' ) as $label ) {
+			foreach ( array( 'Webhook verification', 'Last verified', 'Status' ) as $label ) {
 				self::assertContains( $label, $history_labels, $view . ': ' . $label );
 			}
 			self::assertSame( $history_labels, array_values( array_unique( $history_labels ) ), $view . ' repeats a row.' );
 			if ( 'status' === $view ) {
 				self::assertSame( array(), array_intersect( $history_labels, $this->labels( $this->integration( $details ) ) ) );
 			}
-			self::assertSame( 1, substr_count( $html, 'Recorded hook status' ), $view . ' shows the hook status twice.' );
+			self::assertSame( 1, substr_count( $html, 'Webhook verification' ), $view . ' shows the verification status twice.' );
 		}
 	}
 
@@ -145,7 +128,7 @@ final class ManagementHistoryDetailsTest extends TestCase {
 	}
 
 	public function test_the_repository_list_renders_the_same_short_values_as_badges(): void {
-		foreach ( array( array( 'not_configured', null ), array( 'configuration_drift', $this->record() ) ) as $case ) {
+		foreach ( array( null, '2026-08-20T01:02:03Z' ) as $verified_at ) {
 			ob_start();
 			( new RepositoryTableRenderer() )->render(
 				'managed-repositories-heading',
@@ -154,21 +137,16 @@ final class ManagementHistoryDetailsTest extends TestCase {
 						'provider_label' => 'GitHub',
 						'repository'     => 'owner/repository',
 						'historical'     => true,
-						'details'        => $this->details( $case[0], $case[1] ),
+						'details'        => $this->details( $verified_at ),
 						'actions'        => array(),
 					),
 				)
 			);
 			$html = (string) ob_get_clean();
 
-			foreach ( array( 'Recorded hook status', 'Observation' ) as $label ) {
-				self::assertSame( 1, preg_match( '#<strong>' . preg_quote( $label, '#' ) . '</strong>\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge #', $html ), $label );
-			}
-			if ( null === $case[1] ) {
-				foreach ( array( 'Management credential', 'Recorded signing secret', 'Last checked' ) as $label ) {
-					self::assertSame( 1, preg_match( '#<strong>' . preg_quote( $label, '#' ) . '</strong>\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent"[^>]*>(None|Never)</span>#', $html ), $label );
-				}
-				self::assertStringNotContainsString( 'No historical observation', $html );
+			self::assertSame( 1, preg_match( '#<strong>Webhook verification</strong>\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge #', $html ) );
+			if ( null === $verified_at ) {
+				self::assertSame( 1, preg_match( '#<strong>Last verified</strong>\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent"[^>]*>Never</span>#', $html ) );
 			} else {
 				self::assertStringContainsString( '<time datetime="2026-08-20T01:02:03Z">', $html );
 			}
@@ -212,17 +190,13 @@ final class ManagementHistoryDetailsTest extends TestCase {
 	}
 
 	/** @return list<array<string, mixed>> */
-	private function details( string $state, ?InstallationRecord $record ): array {
+	private function details( ?string $verified_at ): array {
 		$method = new ReflectionMethod( WebhookDisplayModel::class, 'history_details' );
 		$model  = ( new ReflectionClass( WebhookDisplayModel::class ) )->newInstanceWithoutConstructor();
-		$result = $method->invoke( $model, $state, $record );
+		$result = $method->invoke( $model, $verified_at );
 		self::assertIsArray( $result );
 
 		return array_values( $result );
-	}
-
-	private function record(): InstallationRecord {
-		return new InstallationRecord( 'gh', 'repo-42', 'owner/example', '77', 'credential_1', 'wh_0123456789abcdef01234567', 'repository', 1, 'created', 'https://hooks.example.test/webhook', 'configured', '2026-08-19T23:01:02Z', '2026-08-20T01:02:03Z' );
 	}
 
 	/** @param list<array<string, mixed>> $details */

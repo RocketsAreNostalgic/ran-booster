@@ -1,0 +1,324 @@
+<?php
+
+declare(strict_types=1);
+
+namespace RAN\Tests\Admin\WebhookManagement;
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use RAN\Admin\WebhookManagement\WebhookReadiness;
+use RAN\Deployment\DeploymentPolicy;
+use RAN\ManagedRepository;
+use RAN\Package;
+use RAN\PackageSource;
+use RAN\Secrets\SecretsFile;
+use RAN\Storage\Database;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
+
+final class WebhookReadinessTest extends TestCase {
+	#[DataProvider( 'accepted_callback_urls' )]
+	public function test_is_structurally_public_https_accepts_pretty_plain_and_non_default_port_urls( string $url, string $provider ): void {
+		$readiness = $this->readiness();
+
+		self::assertTrue( $readiness->is_structurally_public_https( $url, $provider ), $url );
+	}
+
+	/** @return array<string, array{string, string}> */
+	public static function accepted_callback_urls(): array {
+		return array(
+			'pretty permalink'                 => array( 'https://example.com/wp-json/ran-booster/v1/webhooks/gh', 'gh' ),
+			'plain permalink raw slashes'      => array( 'https://example.com/?rest_route=/ran-booster/v1/webhooks/gh', 'gh' ),
+			'plain permalink encoded slashes'  => array( 'https://example.com/?rest_route=%2Fran-booster%2Fv1%2Fwebhooks%2Fgh', 'gh' ),
+			'plain permalink on index.php'     => array( 'https://example.com/index.php?rest_route=%2Fran-booster%2Fv1%2Fwebhooks%2Fgh', 'gh' ),
+			'plain permalink on subdirectory'  => array( 'https://example.com/subsite/?rest_route=/ran-booster/v1/webhooks/bb', 'bb' ),
+			'explicit non-default port pretty' => array( 'https://example.com:8443/wp-json/ran-booster/v1/webhooks/gh', 'gh' ),
+			'explicit non-default port plain'  => array( 'https://example.com:8443/?rest_route=/ran-booster/v1/webhooks/gh', 'gh' ),
+			'public ipv4 address'              => array( 'https://203.0.113.10/wp-json/ran-booster/v1/webhooks/gh', 'gh' ),
+		);
+	}
+
+	#[DataProvider( 'rejected_callback_urls' )]
+	public function test_is_structurally_public_https_rejects_non_public_or_hostile_urls( string $url, string $provider ): void {
+		$readiness = $this->readiness();
+
+		self::assertFalse( $readiness->is_structurally_public_https( $url, $provider ), $url );
+	}
+
+	/** @return array<string, array{string, string}> */
+	public static function rejected_callback_urls(): array {
+		return array(
+			'plain http'                  => array( 'http://example.com/wp-json/ran-booster/v1/webhooks/gh', 'gh' ),
+			'localhost'                   => array( 'https://localhost/wp-json/ran-booster/v1/webhooks/gh', 'gh' ),
+			'dot local'                   => array( 'https://site.local/wp-json/ran-booster/v1/webhooks/gh', 'gh' ),
+			'dot test'                    => array( 'https://site.test/wp-json/ran-booster/v1/webhooks/gh', 'gh' ),
+			'dot localhost'               => array( 'https://app.localhost/wp-json/ran-booster/v1/webhooks/gh', 'gh' ),
+			'loopback ipv4'               => array( 'https://127.0.0.1/wp-json/ran-booster/v1/webhooks/gh', 'gh' ),
+			'private ipv4'                => array( 'https://192.168.1.50/wp-json/ran-booster/v1/webhooks/gh', 'gh' ),
+			'loopback ipv6'               => array( 'https://[::1]/wp-json/ran-booster/v1/webhooks/gh', 'gh' ),
+			'userinfo'                    => array( 'https://user:pass@example.com/wp-json/ran-booster/v1/webhooks/gh', 'gh' ),
+			'fragment'                    => array( 'https://example.com/wp-json/ran-booster/v1/webhooks/gh#frag', 'gh' ),
+			'arbitrary query'             => array( 'https://example.com/wp-json/ran-booster/v1/webhooks/gh?foo=bar', 'gh' ),
+			'extra param with rest_route' => array( 'https://example.com/?rest_route=/ran-booster/v1/webhooks/gh&extra=1', 'gh' ),
+			'wrong provider in query'     => array( 'https://example.com/?rest_route=/ran-booster/v1/webhooks/bb', 'gh' ),
+			'wrong route in query'        => array( 'https://example.com/?rest_route=/wp/v2/posts', 'gh' ),
+			'array rest_route'            => array( 'https://example.com/?rest_route[]=/ran-booster/v1/webhooks/gh', 'gh' ),
+			'port zero'                   => array( 'https://example.com:0/wp-json/ran-booster/v1/webhooks/gh', 'gh' ),
+		);
+	}
+
+	public function test_target_preselects_credential_only_when_packages_share_one_stored_mutable_credential(): void {
+		$credentials = array(
+			'cred_file_one' => array(
+				'label'     => 'Primary token',
+				'kind'      => 'fine_grained',
+				'source'    => 'file',
+				'immutable' => false,
+			),
+			'cred_file_two' => array(
+				'label'     => 'Secondary token',
+				'kind'      => 'classic',
+				'source'    => 'file',
+				'immutable' => false,
+			),
+			'cred_config'   => array(
+				'label'     => 'Config token',
+				'kind'      => 'fine_grained',
+				'source'    => 'config',
+				'immutable' => true,
+			),
+		);
+
+		// Single stored mutable credential -> preselected.
+		$single = $this->readiness(
+			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_file_one' ) ),
+			array(),
+			$credentials
+		)->target( 'gh', '101' );
+		self::assertIsArray( $single );
+		self::assertSame( 'cred_file_one', $single['preselected_credential_id'] );
+
+		// Two packages on the same repository referencing the exact same stored credential -> preselected.
+		$shared = $this->readiness(
+			array(
+				$this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_file_one' ),
+				$this->branch_package( 'owner/two.php', 'owner/repo', '101', 'cred_file_one' ),
+			),
+			array(),
+			$credentials
+		)->target( 'gh', '101' );
+		self::assertIsArray( $shared );
+		self::assertSame( 'cred_file_one', $shared['preselected_credential_id'] );
+
+		// Public repository (no package credential) -> null.
+		$public = $this->readiness(
+			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', '' ) ),
+			array(),
+			$credentials
+		)->target( 'gh', '101' );
+		self::assertIsArray( $public );
+		self::assertNull( $public['preselected_credential_id'] );
+
+		// Two packages referencing different credentials -> null.
+		$conflict = $this->readiness(
+			array(
+				$this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_file_one' ),
+				$this->branch_package( 'owner/two.php', 'owner/repo', '101', 'cred_file_two' ),
+			),
+			array(),
+			$credentials
+		)->target( 'gh', '101' );
+		self::assertIsArray( $conflict );
+		self::assertNull( $conflict['preselected_credential_id'] );
+
+		// wp-config / immutable credential -> null.
+		$config = $this->readiness(
+			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_config' ) ),
+			array(),
+			$credentials
+		)->target( 'gh', '101' );
+		self::assertIsArray( $config );
+		self::assertNull( $config['preselected_credential_id'] );
+
+		// Deleted / missing credential -> null.
+		$missing = $this->readiness(
+			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_deleted' ) ),
+			array(),
+			$credentials
+		)->target( 'gh', '101' );
+		self::assertIsArray( $missing );
+		self::assertNull( $missing['preselected_credential_id'] );
+	}
+
+	public function test_evaluate_reports_site_and_repository_readiness_with_plain_permalink_callback(): void {
+		$readiness  = $this->readiness(
+			array(
+				$this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_1' ),
+				$this->branch_package( 'owner/noid.php', 'owner/no-id', '', '' ),
+			),
+			array(),
+			array(),
+			array(),
+			'https://example.com/?rest_route=/ran-booster/v1/webhooks/gh'
+		);
+		$projection = $readiness->evaluate( 'gh' );
+
+		self::assertSame( WebhookReadiness::READY, $projection['site']['status'] );
+		self::assertSame( array(), $projection['site']['reason_codes'] );
+		self::assertCount( 2, $projection['repositories'] );
+		self::assertTrue( $projection['repositories'][1]['eligible'] );
+		self::assertFalse( $projection['repositories'][0]['eligible'] );
+		self::assertSame( array( 'repository_identity_unavailable' ), $projection['repositories'][0]['reason_codes'] );
+	}
+
+	public function test_webhook_profile_choices_filters_to_mutable_file_profiles_applicable_to_repository(): void {
+		$matching_repo_id  = 'wh_' . str_repeat( 'a', 24 );
+		$matching_owner_id = 'wh_' . str_repeat( 'b', 24 );
+		$other_repo_id     = 'wh_' . str_repeat( 'c', 24 );
+		$config_id         = 'wh_' . str_repeat( 'd', 24 );
+		$readiness         = $this->readiness(
+			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_1' ) ),
+			array(),
+			array(),
+			array(
+				$matching_repo_id  => array(
+					'label'        => 'Repo secret',
+					'scope'        => 'repository',
+					'target'       => 'owner/repo',
+					'authority_id' => '101',
+					'source'       => 'file',
+					'immutable'    => false,
+					'configured'   => true,
+				),
+				$matching_owner_id => array(
+					'label'        => 'Owner secret',
+					'scope'        => 'owner',
+					'target'       => 'owner',
+					'authority_id' => '',
+					'source'       => 'file',
+					'immutable'    => false,
+					'configured'   => true,
+				),
+				$other_repo_id     => array(
+					'label'        => 'Other repo secret',
+					'scope'        => 'repository',
+					'target'       => 'owner/other',
+					'authority_id' => '202',
+					'source'       => 'file',
+					'immutable'    => false,
+					'configured'   => true,
+				),
+				$config_id         => array(
+					'label'        => 'Config secret',
+					'scope'        => 'repository',
+					'target'       => 'owner/repo',
+					'authority_id' => '101',
+					'source'       => 'config',
+					'immutable'    => true,
+					'configured'   => true,
+				),
+			)
+		);
+
+		$choices = $readiness->webhook_profile_choices( 'gh', '101' );
+		self::assertSame(
+			array(
+				array(
+					'id'    => $matching_repo_id,
+					'label' => 'Repo secret',
+					'scope' => 'repository',
+				),
+				array(
+					'id'    => $matching_owner_id,
+					'label' => 'Owner secret',
+					'scope' => 'owner',
+				),
+			),
+			$choices
+		);
+	}
+
+	/**
+	 * @param list<Package>                       $plugins
+	 * @param list<Package>                       $themes
+	 * @param array<string, array<string, mixed>> $credentials
+	 * @param array<string, array<string, mixed>> $webhook_profiles
+	 */
+	private function readiness(
+		array $plugins = array(),
+		array $themes = array(),
+		array $credentials = array(),
+		array $webhook_profiles = array(),
+		string $callback_url = 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
+	): WebhookReadiness {
+		$plugin_repo = $this->createMock( PluginRepository::class );
+		$plugin_repo->method( 'all_deployment_plugins' )->willReturn( $plugins );
+		$theme_repo = $this->createMock( ThemeRepository::class );
+		$theme_repo->method( 'all_deployment_themes' )->willReturn( $themes );
+		$database = $this->createMock( Database::class );
+
+		$secrets = new class( $credentials, $webhook_profiles ) extends SecretsFile {
+			/**
+			 * @param array<string, array<string, mixed>> $credentials
+			 * @param array<string, array<string, mixed>> $webhook_profiles
+			 */
+			public function __construct(
+				private readonly array $credentials,
+				private readonly array $webhook_profiles
+			) {
+				parent::__construct( '/unused/readiness-secrets.php', array() );
+			}
+
+			public function assert_managed_storage_ready(): void {
+			}
+
+			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Test double returns fixed credential profiles.
+			public function credential_profiles( \RAN\RepositoryProvider\ProviderCode|string $provider ): array {
+				$profiles = array();
+				foreach ( $this->credentials as $id => $entry ) {
+					$profiles[ $id ] = array(
+						'id'            => is_string( $entry['id'] ?? null ) ? $entry['id'] : $id,
+						'provider'      => 'gh',
+						'label'         => is_string( $entry['label'] ?? null ) ? $entry['label'] : $id,
+						'kind'          => is_string( $entry['kind'] ?? null ) ? $entry['kind'] : 'fine_grained',
+						'configuration' => array(),
+						'source'        => 'constant' === ( $entry['source'] ?? null ) ? 'constant' : ( 'file' === ( $entry['source'] ?? null ) ? 'file' : 'constant' ),
+						'immutable'     => (bool) ( $entry['immutable'] ?? false ),
+						'configured'    => true,
+						'self_destruct' => false,
+						'destroy_on'    => null,
+					);
+				}
+
+				return $profiles;
+			}
+
+			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Test double returns fixed webhook profiles.
+			public function webhook_profiles( \RAN\RepositoryProvider\ProviderCode|string $provider ): array {
+				return $this->webhook_profiles;
+			}
+		};
+
+		return new WebhookReadiness(
+			$plugin_repo,
+			$theme_repo,
+			$secrets,
+			$database,
+			static fn (): bool => true,
+			static fn (): string => $callback_url
+		);
+	}
+
+	private function branch_package( string $identifier, string $repository, string $repository_id, string $credential_id ): Package {
+		$package = $this->createMock( Package::class );
+		$package->method( 'get_identifier' )->willReturn( $identifier );
+		$package->method( 'get_provider_code' )->willReturn( 'gh' );
+		$package->method( 'get_repository' )->willReturn( new ManagedRepository( 'gh', $repository, '' === $repository_id ? 'placeholder-id' : $repository_id, 'main', '' !== $credential_id, '' === $credential_id ? null : $credential_id ) );
+		$package->method( 'get_provider_repository_id' )->willReturn( '' === $repository_id ? null : $repository_id );
+		$package->method( 'get_source' )->willReturn( PackageSource::BRANCH );
+		$package->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::AUTOMATIC );
+		$package->method( 'get_credential_id' )->willReturn( $credential_id );
+
+		return $package;
+	}
+}

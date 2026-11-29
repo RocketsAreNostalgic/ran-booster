@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
-use RAN\AddOn\WebhookAssistance\WebhookAssistanceReadinessEvaluator;
+use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Package;
 use RAN\PackageSource;
@@ -69,7 +69,7 @@ final readonly class ProviderSettingsPresenter {
 		?CredentialExpiryReminder $expiry_reminders = null,
 		private ?PluginRepository $plugins = null,
 		private ?ThemeRepository $themes = null,
-		private ?WebhookAssistanceReadinessEvaluator $webhook_assistance = null,
+		private ?WebhookReadiness $webhook_assistance = null,
 		?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null,
 		?WordPressUpdaterLock $branch_check_lock = null,
 		private ?GitHubSupplierNotice $github_supplier = null
@@ -269,7 +269,7 @@ final readonly class ProviderSettingsPresenter {
 		try {
 			$endpoint = rest_url( 'ran-booster/v1/webhooks/' . rawurlencode( $provider_code ) );
 
-			return $this->webhook_assistance->evaluate( $provider_code, $endpoint )->to_array();
+			return $this->webhook_assistance->evaluate( $provider_code, $endpoint );
 		} catch ( Throwable ) {
 			return null;
 		}

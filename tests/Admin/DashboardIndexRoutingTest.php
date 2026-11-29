@@ -12,7 +12,7 @@ use RAN\Admin\AdminAddOnTab;
 use RAN\Admin\BulkPackageAction;
 use RAN\Admin\BulkPackageResult;
 use RAN\Admin\AdminTabRegistry;
-use RAN\AddOn\WebhookAssistance\WebhookAssistanceReadinessEvaluator;
+use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Admin\DevelopmentSafetyNoticeController;
 use RAN\Admin\DeploymentAdminPresenter;
 use RAN\Admin\ProviderDocumentationPresenter;
@@ -2518,7 +2518,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 		$provider->expects( self::never() )->method( 'prepare_archive' );
 		self::assertInstanceOf( \RAN\RepositoryProvider\WebhookNormalizer::class, $provider );
 		self::assertInstanceOf( RepositoryProvider::class, $provider );
-		$evaluator = new WebhookAssistanceReadinessEvaluator( $plugins, $themes, $secrets, new ReadyDashboardDatabase(), static fn (): bool => true );
+		$evaluator = new WebhookReadiness( $plugins, $themes, $secrets, new ReadyDashboardDatabase(), static fn (): bool => true );
 		$dashboard = $this->dashboard(
 			$secrets,
 			plugins: $plugins,
@@ -4818,7 +4818,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 		?ProviderRegistry $providers = null,
 		?PublicRepositoryLookupProfileStore $public_lookup_profiles = null,
 		?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null,
-		?WebhookAssistanceReadinessEvaluator $webhook_assistance = null,
+		?WebhookReadiness $webhook_assistance = null,
 		?WordPressUpdaterLock $branch_check_lock = null,
 		?\RAN\Admin\GitHubSupplierNotice $github_supplier = null,
 		?PackageRemovalService $removals = null,

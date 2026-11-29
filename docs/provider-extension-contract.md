@@ -136,23 +136,23 @@ capabilities and state.
 
 ### Optional repository-webhook operation
 
-A provider may implement both `RepositoryWebhookFitness` and
-`RepositoryWebhookManagement` for the exact operation
-`repository-webhook-management/3`. These interfaces expose only the five
-closed actions `setup`, `check`, `reconfigure`, `remove` and `test`, with
-matching read-only `assess_setup`, `assess_check`, `assess_reconfigure`,
-`assess_remove` and `assess_test` methods. There is no operation dispatcher,
-callable, provider client, transport or credential handle in the public contract.
-Core presents them as three fixed buttons, Set up (Repair when a recorded hook
-needs reconfiguring), Validate and Remove. Validate runs `check` and then, only
-if the settings are confirmed, `test`. Core derives the labels and unavailable
-reasons in the webhook display model that provider add-ons receive; the old
-separate Check, Test and Update labels no longer exist.
+A provider may implement `RepositoryWebhookLifecycle` (alongside
+`WebhookNormalizer`) for the exact operation `repository-webhook-management/4`.
+This interface exposes only the four closed, callback-URL-matched actions
+`upsert`, `check`, `ping` and `delete`. There is no hook ID in the contract, no
+separate preflight fitness interface, and no operation dispatcher, callable,
+provider client, transport or credential handle in the public contract. Core
+presents them as three fixed buttons: Set up (Repair when a hook matches),
+Validate (`check`, followed by `ping` only when settings match) and Remove
+(`delete`). `upsert()` never self-pings; Core calls `ping()` explicitly after
+a succeeded upsert.
 
 Saved credential IDs are display-safe inputs. The provider resolves their
 plaintext only through its already-bound `ProviderCredentialStore` and only
 inside the selected fixed call. Webhook management accepts one saved credential
-ID. Setup may select one applicable saved signing-secret profile or request a
+ID (preselecting the repository's sole stored package credential when
+applicable). Set up / Repair may select one applicable saved signing-secret
+profile or request a
 new repository-scoped secret; only setup and reconfigure receive the Core-held
 signing secret.
 The fixed management placement also requires `WebhookNormalizer` on that same
@@ -248,7 +248,7 @@ rejected text whole; it never redacts or truncates. Core uses it by mode:
 
 | Mode                                        | Core sink                                                                                                                                                                                                                                                            |
 | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `display( $text, $max )`                    | `ProviderDiagnosticResult` message and remediation (512), `InvalidCredentialInput` message (512), `RepositoryWebhookOperationResult` and `RepositoryWebhookFitnessResult` remediation (512), the webhook controller (255) and the release workflow result text (512) |
+| `display( $text, $max )`                    | `ProviderDiagnosticResult` message and remediation (512), `InvalidCredentialInput` message (512), `RepositoryWebhookOperationResult` remediation (512), the webhook controller (255) and the release workflow result text (512) |
 | `identifier( $text )`, `commit_id( $text )` | `BoosterLogger` closed ids and commit ids                                                                                                                                                                                                                            |
 | `strict( $text, $max )`                     | `BoosterLogger` string values that are not ids                                                                                                                                                                                                                       |
 
@@ -410,16 +410,18 @@ single registered aggregate implements both webhook operation facets and the
 signing-policy normalizer. Core derives only
 the bounded provider code and label from metadata; providers cannot supply
 fields, HTML, callbacks or route behavior. The fixed host owns authorization,
-credential-source choice, result bounds and the schema-4 recovery record, while
-the provider facets own credential use, remote behavior and bounded plain-text
+credential-source choice, result bounds, passive `last_verified_at` delivery
+timestamps and minimal Booster-created signing-secret provenance, while the
+provider facet owns credential use, remote behavior and bounded plain-text
 remediation. Core publishes no renderer registry, callable transport, generic
 dispatcher or raw credential handle.
 
-`RepositoryWebhookFitnessResult` and `RepositoryWebhookOperationResult` admit
-only bounded, closed, non-secret evidence. Setup and reconfigure can establish
-`configured_pending_delivery`, not delivery verification. Remove confirms
-success only after exact `404` absence readback. Providers must preserve the
-documented call, byte and timeout ceilings in the
+`RepositoryWebhookOperationResult` admits only bounded, closed, non-secret
+evidence. `upsert()` establishes `configured_pending_delivery` or
+`repaired_pending_delivery`, never delivery verification. `delete()` confirms
+success only after reading a complete hook list with no callback-URL match
+(`delivery: absent`). Providers must preserve the documented call, byte and
+timeout ceilings in the
 [fitness characterization](characterization/provider-owned-repository-webhook-fitness.md).
 
 Core serializes each target's assisted operations with a nonblocking advisory

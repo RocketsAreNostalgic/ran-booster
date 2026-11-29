@@ -23,9 +23,7 @@ use RAN\RepositoryProvider\ProviderWebhookPolicy;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryProvider;
-use RAN\RepositoryProvider\RepositoryWebhookFitness;
-use RAN\RepositoryProvider\RepositoryWebhookFitnessResult;
-use RAN\RepositoryProvider\RepositoryWebhookManagement;
+use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
 use RAN\RepositoryProvider\StaleDeployment;
 use RAN\RepositoryProvider\WebhookEnvelope;
@@ -34,9 +32,7 @@ use RAN\RepositoryProvider\WebhookRejected;
 use RAN\RepositoryProvider\WebhookRequest;
 use RuntimeException;
 
-final readonly class Provider implements RepositoryProvider, ProviderCredentialPolicySupplier, CredentialValidator, WebhookNormalizer, RepositoryWebhookFitness, RepositoryWebhookManagement {
-	public const OPERATION = 'repository-webhook-management';
-	public const VERSION   = 3;
+final readonly class Provider implements RepositoryProvider, ProviderCredentialPolicySupplier, CredentialValidator, WebhookNormalizer, RepositoryWebhookLifecycle {
 
 	private ProviderCode $code;
 	private Client $client;
@@ -182,69 +178,32 @@ final readonly class Provider implements RepositoryProvider, ProviderCredentialP
 		return null !== $this->delivery_evidence->latest_authenticated_delivery();
 	}
 
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceBeforeLastUsed -- The fixture implementation of assess_setup retains the production method contract; these inputs do not affect this controlled result.
-	public function assess_setup( string $repository_id, string $repository, ?string $credential_profile_id ): RepositoryWebhookFitnessResult {
-		return $this->fitness( $credential_profile_id );
-	}
-
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceAfterLastUsed,Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceBeforeLastUsed -- The fixture implementation of assess_check retains the production method contract; these inputs do not affect this controlled result.
-	public function assess_check( string $repository_id, string $repository, ?string $credential_profile_id, string $hook_id ): RepositoryWebhookFitnessResult {
-		return $this->fitness( $credential_profile_id );
-	}
-
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceAfterLastUsed,Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceBeforeLastUsed -- The fixture implementation of assess_reconfigure retains the production method contract; these inputs do not affect this controlled result.
-	public function assess_reconfigure( string $repository_id, string $repository, ?string $credential_profile_id, string $hook_id ): RepositoryWebhookFitnessResult {
-		return $this->fitness( $credential_profile_id );
-	}
-
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceAfterLastUsed,Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceBeforeLastUsed -- The fixture implementation of assess_remove retains the production method contract; these inputs do not affect this controlled result.
-	public function assess_remove( string $repository_id, string $repository, ?string $credential_profile_id, string $hook_id ): RepositoryWebhookFitnessResult {
-		return $this->fitness( $credential_profile_id );
-	}
-
-	public function assess_test( string $repository_id, string $repository, ?string $credential_profile_id, string $hook_id ): RepositoryWebhookFitnessResult {
-		return $this->assess_remove( $repository_id, $repository, $credential_profile_id, $hook_id );
-	}
-
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceAfterLastUsed,Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceBeforeLastUsed -- The fixture implementation of setup retains the production method contract; these inputs do not affect this controlled result.
-	public function setup( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id, string $signing_secret ): RepositoryWebhookOperationResult {
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceAfterLastUsed,Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceBeforeLastUsed -- The fixture implementation of upsert retains the production method contract; these inputs do not affect this controlled result.
+	public function upsert( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id, #[\SensitiveParameter] string $signing_secret ): RepositoryWebhookOperationResult {
 		$this->credential( $credential_profile_id );
 
 		return $this->operation( 'configured_pending_delivery', 'configured_pending_delivery' );
 	}
 
 	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceBeforeLastUsed -- The fixture implementation of check retains the production method contract; these inputs do not affect this controlled result.
-	public function check( string $repository_id, string $repository, string $hook_id, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
+	public function check( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
 		$this->credential( $credential_profile_id );
 
 		return $this->operation( 'configuration_confirmed', 'unknown' );
 	}
 
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceAfterLastUsed,Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceBeforeLastUsed -- The fixture implementation of reconfigure retains the production method contract; these inputs do not affect this controlled result.
-	public function reconfigure( string $repository_id, string $repository, string $hook_id, string $callback_url, ?string $credential_profile_id, string $signing_secret ): RepositoryWebhookOperationResult {
-		$this->credential( $credential_profile_id );
-
-		return $this->operation( 'configured_pending_delivery', 'configured_pending_delivery' );
-	}
-
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceBeforeLastUsed -- The fixture implementation of remove retains the production method contract; these inputs do not affect this controlled result.
-	public function remove( string $repository_id, string $repository, string $hook_id, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
-		$this->credential( $credential_profile_id );
-
-		return $this->operation( 'fixture_absence_confirmed', 'absent' );
-	}
-
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceBeforeLastUsed -- The fixture implementation of test retains the production method contract; these inputs do not affect this controlled result.
-	public function test( string $repository_id, string $repository, string $hook_id, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceBeforeLastUsed -- The fixture implementation of ping retains the production method contract; these inputs do not affect this controlled result.
+	public function ping( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
 		$this->credential( $credential_profile_id );
 
 		return $this->operation( 'ping_requested', 'unknown' );
 	}
 
-	private function fitness( ?string $credential_id ): RepositoryWebhookFitnessResult {
-		$this->credential( $credential_id );
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceBeforeLastUsed -- The fixture implementation of delete retains the production method contract; these inputs do not affect this controlled result.
+	public function delete( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
+		$this->credential( $credential_profile_id );
 
-		return new RepositoryWebhookFitnessResult( 'supported', 'suitable', 'appropriate', 'observed', 'fixture.permission.webhook_exact', gmdate( 'Y-m-d\TH:i:s\Z' ), 'No fixture remediation is required.' );
+		return $this->operation( 'absence_confirmed', 'absent' );
 	}
 
 	private function credential( ?string $credential_id ): void {

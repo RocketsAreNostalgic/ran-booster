@@ -15,7 +15,7 @@ use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\Interaction\SignedAdminInteractionFlow;
 use RAN\Admin\PublicRepositoryLookupProfileStore;
 use RAN\Admin\RepositoryBranchCheckEvidenceStore;
-use RAN\Admin\WebhookManagement\Installation\WordPressInstallationStore;
+use RAN\Admin\WebhookManagement\WebhookStateStore;
 use RAN\BoosterGitHubProvider\V1\ReleaseDeployments\WorkflowAssistance\WorkflowAssistanceState;
 use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Logging\TemporaryDebugCapture;
@@ -38,7 +38,7 @@ class LocalDataRemover {
 		CredentialExpiryObservationStore::OPTION_NAME,
 		PublicRepositoryLookupProfileStore::OPTION_NAME,
 		RepositoryBranchCheckEvidenceStore::OPTION_NAME,
-		WordPressInstallationStore::OPTION_NAME,
+		WebhookStateStore::OPTION_NAME,
 		GeneralPreferenceStore::OPTION_NAME,
 		\RAN\Troubleshooting\DiagnosticRunStore::OPTION_NAME,
 		\RAN\WordPress\CoreSelfUpdateCheck::OPTION_NAME,

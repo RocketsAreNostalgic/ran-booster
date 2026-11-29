@@ -28,9 +28,8 @@ use RAN\RepositoryProvider\ProviderRegistry;
 	use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\RepositoryReference;
 	use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
-	use RAN\RepositoryProvider\RepositoryWebhookFitness;
-	use RAN\RepositoryProvider\RepositoryWebhookFitnessResult;
-	use RAN\RepositoryProvider\RepositoryWebhookManagement;
+	use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
+	use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
 	use RAN\RepositoryProvider\SignedWebhookVerification;
 	use RAN\RepositoryProvider\UnsupportedProviderCapability;
 	use RAN\RepositoryProvider\WebhookNormalizer;
@@ -54,7 +53,7 @@ final class ExternalFixturePluginTest extends TestCase {
 			$this->run_registration_hook( $registry );
 			$provider = $registry->get( 'fixture-provider' );
 			self::assertInstanceOf( Provider::class, $provider );
-			$partial = new class( $provider ) implements \RAN\RepositoryProvider\RepositoryProvider, RepositoryWebhookFitness {
+			$partial = new class( $provider ) implements \RAN\RepositoryProvider\RepositoryProvider, RepositoryWebhookLifecycle {
 				public function __construct( private Provider $provider ) {
 				}
 
@@ -74,24 +73,20 @@ final class ExternalFixturePluginTest extends TestCase {
 					return $this->provider->prepare_archive( $request );
 				}
 
-				public function assess_setup( string $repository_id, string $repository, ?string $credential_profile_id ): RepositoryWebhookFitnessResult {
-					return $this->provider->assess_setup( $repository_id, $repository, $credential_profile_id );
+				public function upsert( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id, #[\SensitiveParameter] string $signing_secret ): RepositoryWebhookOperationResult {
+					return $this->provider->upsert( $repository_id, $repository, $callback_url, $credential_profile_id, $signing_secret );
 				}
 
-				public function assess_check( string $repository_id, string $repository, ?string $credential_profile_id, string $hook_id ): RepositoryWebhookFitnessResult {
-					return $this->provider->assess_check( $repository_id, $repository, $credential_profile_id, $hook_id );
+				public function check( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
+					return $this->provider->check( $repository_id, $repository, $callback_url, $credential_profile_id );
 				}
 
-				public function assess_reconfigure( string $repository_id, string $repository, ?string $credential_profile_id, string $hook_id ): RepositoryWebhookFitnessResult {
-					return $this->provider->assess_reconfigure( $repository_id, $repository, $credential_profile_id, $hook_id );
+				public function ping( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
+					return $this->provider->ping( $repository_id, $repository, $callback_url, $credential_profile_id );
 				}
 
-				public function assess_remove( string $repository_id, string $repository, ?string $credential_profile_id, string $hook_id ): RepositoryWebhookFitnessResult {
-					return $this->provider->assess_remove( $repository_id, $repository, $credential_profile_id, $hook_id );
-				}
-
-				public function assess_test( string $repository_id, string $repository, ?string $credential_profile_id, string $hook_id ): RepositoryWebhookFitnessResult {
-					return $this->provider->assess_test( $repository_id, $repository, $credential_profile_id, $hook_id );
+				public function delete( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
+					return $this->provider->delete( $repository_id, $repository, $callback_url, $credential_profile_id );
 				}
 			};
 
@@ -249,13 +244,8 @@ final class ExternalFixturePluginTest extends TestCase {
 				self::assertSame( 409, $exception->getCode() );
 			}
 
-			$fitness = $registry->require_capability( 'fixture-provider', RepositoryWebhookFitness::class );
-			self::assertSame(
-				'fixture.permission.webhook_exact',
-				$fitness->assess_setup( $resolved['provider_repository_id'], $resolved['repository'], $credential_id )->to_array()['code']
-			);
-			$management = $registry->require_capability( 'fixture-provider', RepositoryWebhookManagement::class );
-			$operation  = $management->setup( $resolved['provider_repository_id'], $resolved['repository'], 'https://site.example/webhook', $credential_id, str_repeat( 's', 32 ) );
+			$lifecycle = $registry->require_capability( 'fixture-provider', RepositoryWebhookLifecycle::class );
+			$operation = $lifecycle->upsert( $resolved['provider_repository_id'], $resolved['repository'], 'https://site.example/webhook', $credential_id, str_repeat( 's', 32 ) );
 			self::assertSame( 'configured_pending_delivery', $operation->code() );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON encoding preserves the exact fixture payload or secret-containment evidence without a WordPress runtime.
 			self::assertStringNotContainsString( 'fixture_not-a-real-secret', json_encode( $operation->to_array(), JSON_THROW_ON_ERROR ) );

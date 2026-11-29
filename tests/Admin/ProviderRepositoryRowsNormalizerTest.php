@@ -7,7 +7,6 @@ namespace RAN\Tests\Admin;
 require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once __DIR__ . '/../Support/PackageViewWordPressFunctions.php';
 require_once __DIR__ . '/../Support/DocumentationHookWordPressFunctions.php';
-require_once __DIR__ . '/WebhookManagement/WordPressInstallationStoreWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/RAN/Admin/Component/AdminActionNormalizer.php';
 require_once dirname( __DIR__, 2 ) . '/RAN/Admin/ProviderRepositoryRowsNormalizer.php';
 
@@ -15,12 +14,15 @@ use LogicException;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
-use RAN\AddOn\WebhookAssistance\WebhookAssistanceFacade;
 use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\ProviderRepositoryRowsNormalizer;
 use RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls;
+use RAN\Admin\WebhookManagement\WebhookReadiness;
+use RAN\Admin\WebhookManagement\WebhookStateStore;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\Secrets\SecretsFile;
+use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 
@@ -113,25 +115,15 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 	}
 
 	public function test_project_retains_core_and_webhook_rows_when_provider_row_extension_throws(): void {
-		$GLOBALS['ran_booster_repository_webhook_management_test_options']['ran_booster_assisted_hooks_installations'] = array(
+		$GLOBALS['ran_booster_repository_webhook_management_test_options'][ WebhookStateStore::OPTION_NAME ] = array(
 			'gh:101' => array(
-				'schema_version'              => 4,
-				'provider_code'               => 'gh',
-				'repository_id'               => '101',
-				'repository'                  => 'example/example',
-				'hook_id'                     => '77',
-				'management_credential_id'    => 'credential_1',
-				'webhook_profile_id'          => 'wh_0123456789abcdef01234567',
-				'webhook_profile_scope'       => 'repository',
-				'webhook_profile_revision'    => 1,
-				'webhook_profile_disposition' => 'created',
-				'endpoint'                    => 'https://hooks.example.test/webhook',
-				'status'                      => 'configured',
-				'created_at'                  => '2026-08-20T01:02:03Z',
-				'checked_at'                  => '2026-08-20T01:02:03Z',
+				'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
+				'last_verified_at'        => '2026-08-20T01:02:03Z',
+				'created_secret_id'       => 'wh_0123456789abcdef01234567',
+				'created_secret_revision' => 1,
 			),
 		);
-		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_provider_repository_rows'][]                   = static function (): array {
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_provider_repository_rows'][]         = static function (): array {
 			throw new \RuntimeException( 'Extension unavailable.' );
 		};
 
@@ -139,30 +131,20 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		$row    = $result['repository_table_rows'][0];
 
 		self::assertArrayHasKey( 'core:package-' . substr( hash( 'sha256', 'example/example.php' ), 0, 16 ), $row['actions'] );
-		self::assertContains( 'Recorded hook status', array_column( $row['details'], 'label' ) );
-		self::assertContains( 'Configured at last check', array_column( $row['details'], 'value' ) );
+		self::assertContains( 'Webhook verification', array_column( $row['details'], 'label' ) );
+		self::assertContains( 'Signed delivery received', array_column( $row['details'], 'value' ) );
 	}
 
 	public function test_project_retains_webhook_evidence_when_provider_extension_removes_it(): void {
-		$GLOBALS['ran_booster_repository_webhook_management_test_options']['ran_booster_assisted_hooks_installations'] = array(
+		$GLOBALS['ran_booster_repository_webhook_management_test_options'][ WebhookStateStore::OPTION_NAME ] = array(
 			'gh:101' => array(
-				'schema_version'              => 4,
-				'provider_code'               => 'gh',
-				'repository_id'               => '101',
-				'repository'                  => 'example/example',
-				'hook_id'                     => '77',
-				'management_credential_id'    => 'credential_1',
-				'webhook_profile_id'          => 'wh_0123456789abcdef01234567',
-				'webhook_profile_scope'       => 'repository',
-				'webhook_profile_revision'    => 1,
-				'webhook_profile_disposition' => 'created',
-				'endpoint'                    => 'https://hooks.example.test/webhook',
-				'status'                      => 'configured',
-				'created_at'                  => '2026-08-20T01:02:03Z',
-				'checked_at'                  => '2026-08-20T01:02:03Z',
+				'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
+				'last_verified_at'        => '2026-08-20T01:02:03Z',
+				'created_secret_id'       => 'wh_0123456789abcdef01234567',
+				'created_secret_revision' => 1,
 			),
 		);
-		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_provider_repository_rows'][]                   = static function ( array $rows ): array {
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_provider_repository_rows'][]         = static function ( array $rows ): array {
 			$rows['101']['details'] = array();
 
 			return $rows;
@@ -171,7 +153,7 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		$result = $this->project_single_repository_page( $this->webhook_management_controls() );
 
 		self::assertSame( 'core:webhook-recorded-status', $result['repository_table_rows'][0]['details'][0]['key'] );
-		self::assertSame( 'Configured at last check', $result['repository_table_rows'][0]['details'][0]['value'] );
+		self::assertSame( 'Signed delivery received', $result['repository_table_rows'][0]['details'][0]['value'] );
 	}
 
 	public function test_project_rejects_extension_forged_webhook_evidence(): void {
@@ -856,16 +838,32 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 	}
 
 	private function webhook_management_controls(): RepositoryWebhookManagementControls {
+		$plugins  = $this->createMock( PluginRepository::class );
+		$themes   = $this->createMock( ThemeRepository::class );
+		$secrets  = new SecretsFile( '/unused/normalizer-secrets.php', array() );
+		$database = $this->createMock( Database::class );
+		$state    = new WebhookStateStore(
+			static fn (): bool => true,
+			static function (): array {
+				$options = $GLOBALS['ran_booster_repository_webhook_management_test_options'] ?? array();
+				$exists  = is_array( $options ) && array_key_exists( WebhookStateStore::OPTION_NAME, $options );
+
+				return array(
+					'exists' => $exists,
+					'value'  => $exists ? $options[ WebhookStateStore::OPTION_NAME ] : array(),
+				);
+			}
+		);
+
 		return new RepositoryWebhookManagementControls(
-			$this->createMock( WebhookAssistanceFacade::class ),
+			new WebhookReadiness( $plugins, $themes, $secrets, $database ),
+			$state,
+			$secrets,
 			$this->createMock( AdminInteractionFacade::class ),
 			new ProviderRegistry(),
 			dirname( __DIR__, 2 ) . '/',
 			'https://example.test/wp-content/plugins/ran-booster/',
-			new ManagedPackageWebhookAuthorityResolver(
-				$this->createMock( PluginRepository::class ),
-				$this->createMock( ThemeRepository::class )
-			)
+			new ManagedPackageWebhookAuthorityResolver( $plugins, $themes )
 		);
 	}
 

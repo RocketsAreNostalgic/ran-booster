@@ -5,28 +5,25 @@ declare( strict_types = 1 );
 namespace RAN\Admin\WebhookManagement;
 
 use RAN\Admin\CredentialAuthority;
-use RAN\UpdaterSupport\V1\FailureText;
 use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Admin\Interaction\AdminInteractionOutcome;
 use RAN\Admin\Interaction\AdminInteractionRequest;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
 use RAN\Admin\WebhookManagement\Operation\WebhookOperationCoordinator;
-use RAN\Admin\WebhookManagement\Operation\WebhookValidationWrapper;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\RepositoryProvider\RepositoryWebhookFitness;
-use RAN\RepositoryProvider\RepositoryWebhookManagement;
+use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\WebhookNormalizer;
+use RAN\UpdaterSupport\V1\FailureText;
 
 /** @internal Owns the registered request boundary and response transport. */
 final class WebhookManagementController {
-	public const ADMIN_POST_ACTION         = 'ran_booster_repository_webhook_management_operation';
-	public const CREATE_REPOSITORY_SECRET  = 'create_repository_secret';
-	public const VALIDATE_TEST_NONCE_FIELD = '_wpnonce_test';
-	public const DELIVERY_STATUS_ACTION    = 'ran_booster_repository_webhook_delivery_status';
+	public const ADMIN_POST_ACTION        = 'ran_booster_repository_webhook_management_operation';
+	public const CREATE_REPOSITORY_SECRET = 'create_repository_secret';
+	public const DELIVERY_STATUS_ACTION   = 'ran_booster_repository_webhook_delivery_status';
 
 	private const NONCE_ACTION_PREFIX = 'ran_booster_repository_webhook_';
 
@@ -41,8 +38,6 @@ final class WebhookManagementController {
 
 	private ?AdminInteractionFacade $admin_interaction = null;
 
-	private readonly WebhookValidationWrapper $validation;
-
 	public function __construct(
 		private readonly WebhookOperationCoordinator $operations,
 		private readonly WebhookDisplayModel $display,
@@ -52,7 +47,6 @@ final class WebhookManagementController {
 		?callable $verify_nonce = null,
 		?callable $create_nonce = null
 	) {
-		$this->validation = new WebhookValidationWrapper( $operations );
 		// Webhook operations read signing secrets and authenticate with saved credentials.
 		$this->can_manage   = null === $can_manage
 			? static fn (): bool => CredentialAuthority::held()
@@ -75,28 +69,29 @@ final class WebhookManagementController {
 	 * @param array<string, mixed> $request
 	 */
 	public function handle_admin_post( #[\SensitiveParameter] array $request, string $nonce ): string {
-		$operation     = $this->string_value( $request, 'repository_webhook_management_operation' );
-		$provider_code = $this->string_value( $request, 'provider_code' );
-		$repository_id = $this->string_value( $request, 'repository_id' );
-		$credential_id = $this->string_value( $request, 'booster_credential_id' );
-		$profile_id    = $this->string_value( $request, 'webhook_profile_id' );
-		$metadata      = $this->provider_metadata( $provider_code );
-		$result        = array(
-			'code'        => 'invalid_request',
-			'recovery'    => null,
-			'remediation' => null,
-			'successful'  => false,
-			'inline_safe' => true,
+		$operation      = $this->string_value( $request, 'repository_webhook_management_operation' );
+		$provider_code  = $this->string_value( $request, 'provider_code' );
+		$repository_id  = $this->string_value( $request, 'repository_id' );
+		$credential_id  = $this->string_value( $request, 'booster_credential_id' );
+		$profile_id     = $this->string_value( $request, 'webhook_profile_id' );
+		$metadata       = $this->provider_metadata( $provider_code );
+		$safe_operation = in_array( $operation, array( 'upsert', 'validate', 'remove' ), true ) ? $operation : 'upsert';
+		$result         = array(
+			'operation'        => $safe_operation,
+			'code'             => 'invalid_request',
+			'state'            => 'failed',
+			'ping_code'        => null,
+			'ping_state'       => null,
+			'remediation'      => null,
+			'ping_remediation' => null,
+			'successful'       => false,
+			'inline_safe'      => true,
+			'listen_since'     => null,
 		);
-
-		$inline_safe = true;
-		$successful  = false;
-		// Null unless a ping ran, or a Validate skipped it ('skipped'): then the ping operation's own code.
-		$ping = null;
 
 		if ( ! ( $this->can_manage )() ) {
 			$result['code'] = 'forbidden';
-		} elseif ( ( in_array( $operation, array( 'remove', 'forget' ), true ) || ( 'setup' === $operation && self::CREATE_REPOSITORY_SECRET === $profile_id ) )
+		} elseif ( ( 'remove' === $operation || ( 'upsert' === $operation && self::CREATE_REPOSITORY_SECRET === $profile_id ) )
 			&& PackageMutationGuard::file_mods_disabled() ) {
 			// These can create or delete a stored signing secret; refuse before any remote change, so the two never diverge.
 			BoosterLogger::log(
@@ -107,62 +102,61 @@ final class WebhookManagementController {
 				)
 			);
 			$result['code'] = 'forbidden';
-		} elseif ( 'setup' === $operation && '' === $profile_id ) {
+		} elseif ( 'upsert' === $operation && '' === $profile_id ) {
 			$result['code'] = 'invalid_request';
-		} elseif ( in_array( $operation, array( 'validate', 'reconfigure' ), true ) ) {
-			// Validate checks the settings and Repair reconfigures the hook, then each asks for a ping. Both operation
-			// nonces are verified up front so a bad second nonce never leaves a half-run chain.
-			$first = 'validate' === $operation ? 'check' : 'reconfigure';
-			if ( $metadata instanceof ProviderMetadata
-				&& ( $this->verify_nonce )( $nonce, $this->nonce_action( $first, $provider_code, $repository_id ) )
-				&& ( $this->verify_nonce )( $this->string_value( $request, self::VALIDATE_TEST_NONCE_FIELD ), $this->nonce_action( 'test', $provider_code, $repository_id ) ) ) {
-				$validation  = $this->validation->then_ping( $first, $provider_code, $repository_id, '' === $credential_id ? null : $credential_id, $nonce, $this->string_value( $request, self::VALIDATE_TEST_NONCE_FIELD ) );
-				$result      = $validation['operation'];
-				$inline_safe = $result['inline_safe'] && ( null === $validation['ping'] || $validation['ping']['inline_safe'] );
-				// A failed Repair keeps its own result, while Validate's Ping line names the skipped ping.
-				$ping = $validation['ping']['code'] ?? ( 'validate' === $operation ? 'skipped' : null );
-				// Validate succeeds only when its ping does too; a Repair has succeeded once the hook is repaired.
-				$successful           = $result['successful'] && ( 'reconfigure' === $operation || ( null !== $validation['ping'] && $validation['ping']['successful'] ) );
-				$result['recovery'] ??= $validation['ping']['recovery'] ?? null;
-			}
 		} elseif ( $metadata instanceof ProviderMetadata
-			&& in_array( $operation, array( 'setup', 'check', 'remove', 'test', 'forget' ), true )
+			&& in_array( $operation, array( 'upsert', 'validate', 'remove' ), true )
 			&& ( $this->verify_nonce )( $nonce, $this->nonce_action( $operation, $provider_code, $repository_id ) ) ) {
-			$result = $this->operations->execute( $operation, $provider_code, $repository_id, '' === $credential_id ? null : $credential_id, 'setup' === $operation ? ( self::CREATE_REPOSITORY_SECRET === $profile_id ? null : $profile_id ) : null, $nonce );
+			$result = $this->operations->execute(
+				$operation,
+				$provider_code,
+				$repository_id,
+				'' === $credential_id ? null : $credential_id,
+				'upsert' === $operation ? $profile_id : null
+			);
 		}
-		if ( null === $ping ) {
-			$inline_safe = $result['inline_safe'];
-			$successful  = $result['successful'];
-		}
-		$result_code = $result['code'];
 
+		$result_code         = $result['code'];
+		$result_state        = $result['state'];
+		$result_op           = $result['operation'];
+		$ping                = $result['ping_code'];
+		$ping_state          = $result['ping_state'];
+		$listen_since        = $result['listen_since'];
 		$safe_repository_id  = strlen( $repository_id ) <= 191 && 0 === preg_match( '/[\x00-\x1F\x7F]/', $repository_id ) ? $repository_id : '';
 		$return_url          = $this->safe_return_url( $this->string_value( $request, 'return_url' ), $provider_code, $safe_repository_id );
 		$interaction_request = $this->interaction_request( $return_url );
+
 		if ( null !== $this->admin_interaction
 			&& null !== $interaction_request
 			&& $metadata instanceof ProviderMetadata
-			&& true === $inline_safe ) {
-			$notice  = null === $ping
-				? $this->display->notice( $result_code, $result['recovery'], $result['remediation'] )
-				: $this->display->validation_notice( $result_code, $ping, $result['recovery'], $result['remediation'] );
-			$outcome = true === $successful
+			&& true === $result['inline_safe'] ) {
+			$notice  = 'validate' === $result_op && null !== $ping
+				? $this->display->validation_notice( $result_code, $ping, $metadata->label, $result['remediation'], $result_state, $ping_state, $result['ping_remediation'] )
+				: $this->display->notice( $result_code, $metadata->label, $result['remediation'], $result_op, $result_state );
+			$outcome = true === $result['successful']
 				? AdminInteractionOutcome::success( $interaction_request, $notice )
 				: AdminInteractionOutcome::validation_failure( $interaction_request, $notice );
 			$this->admin_interaction->respond( $outcome );
 		}
 
-		// A successful result has its own fixed sentence, so provider guidance rides only on the redirect of one that is not.
-		$remediation = false === $result['inline_safe'] && true !== $successful ? $this->safe_remediation( $result['remediation'] ) : null;
-		$hook_id     = null !== $result['recovery'] ? $result['recovery']['hook_id'] : null;
-		$profile_id  = null !== $result['recovery'] ? $result['recovery']['profile_id'] : null;
-		$args        = array( 'webhook_management_result' => $result_code );
+		// Carry screened provider guidance on redirects that did not succeed cleanly (including a failed post-upsert ping).
+		$raw_remediation = true !== $result['successful']
+			? $result['remediation']
+			: ( null !== $ping && 'ping_requested' !== $ping ? $result['ping_remediation'] : null );
+		$remediation     = false === $result['inline_safe'] ? $this->safe_remediation( $raw_remediation ) : null;
+		$args            = array(
+			'webhook_management_result'    => $result_code,
+			'webhook_management_operation' => $result_op,
+			'webhook_management_state'     => $result_state,
+		);
 		if ( null !== $ping ) {
 			$args['webhook_management_ping'] = $ping;
 		}
-		if ( null !== $hook_id && null !== $profile_id ) {
-			$args['recovery_hook']    = $hook_id;
-			$args['recovery_profile'] = $profile_id;
+		if ( null !== $ping_state ) {
+			$args['webhook_management_ping_state'] = $ping_state;
+		}
+		if ( null !== $listen_since ) {
+			$args['webhook_management_since'] = $listen_since;
 		}
 		if ( null !== $remediation ) {
 			$args['webhook_management_remediation'] = $remediation;
@@ -170,28 +164,34 @@ final class WebhookManagementController {
 		$args['webhook_management_provider']       = $provider_code;
 		$args['webhook_management_repository']     = $safe_repository_id;
 		$args['_ran_booster_webhook_result_nonce'] = ( $this->create_nonce )(
-			self::result_nonce_action( $provider_code, $safe_repository_id, $result_code, $ping, $hook_id, $profile_id, $remediation )
+			self::result_nonce_action( $provider_code, $safe_repository_id, $result_code, $result_op, $result_state, $ping, $ping_state, $listen_since, $remediation )
 		);
 
 		return add_query_arg( array_map( 'rawurlencode', $args ), $return_url );
 	}
 
 	/**
-	 * Whether a signed delivery has verified the stored record, for a result listening after its ping; null when refused.
-	 * It reads Booster's record and the site's signing secrets only, never the Git provider.
+	 * Whether a signed delivery arrived at or after `$since`, for a result listening
+	 * after its ping; null when refused. Reads only Booster's local state store.
 	 *
 	 * @param array<string, mixed> $query
 	 */
 	public function delivery_status( array $query ): ?bool {
 		$provider_code = $this->string_value( $query, 'provider_code' );
 		$repository_id = $this->string_value( $query, 'repository_id' );
+		$since         = $this->string_value( $query, 'since' );
 		if ( ! ( $this->can_manage )()
 			|| ! $this->provider_metadata( $provider_code ) instanceof ProviderMetadata
-			|| ! ( $this->verify_nonce )( $this->string_value( $query, '_wpnonce' ), $this->nonce_action( 'delivery', $provider_code, $repository_id ) ) ) {
+			|| ! $this->valid_timestamp( $since )
+			|| ! ( $this->verify_nonce )( $this->string_value( $query, '_wpnonce' ), self::delivery_nonce_action( $provider_code, $repository_id, $since ) ) ) {
 			return null;
 		}
 
-		return $this->display->delivery_confirmed( $provider_code, $repository_id );
+		return $this->display->delivery_confirmed( $provider_code, $repository_id, $since );
+	}
+
+	public static function delivery_nonce_action( string $provider_code, string $repository_id, string $since ): string {
+		return self::NONCE_ACTION_PREFIX . 'delivery_' . hash( 'sha256', implode( "\0", array( $provider_code, $repository_id, $since ) ) );
 	}
 
 	/** @return list<ProviderMetadata> */
@@ -211,12 +211,15 @@ final class WebhookManagementController {
 		return $this->capable_provider_metadata( $provider_code );
 	}
 
-	/** @return array{result:?string,ping:?string,recovery:array{hook_id:string,profile_id:string}|null,remediation:?string} */
+	/** @return array{result:?string,operation:?string,state:string,ping:?string,ping_state:?string,since:?string,remediation:?string} */
 	public function panel_context( ?string $expected_provider_code = null, ?string $expected_repository_id = null ): array {
 		$empty = array(
 			'result'      => null,
+			'operation'   => null,
+			'state'       => 'failed',
 			'ping'        => null,
-			'recovery'    => null,
+			'ping_state'  => null,
+			'since'       => null,
 			'remediation' => null,
 		);
 		$get   = $GLOBALS['_GET'] ?? null;
@@ -237,17 +240,13 @@ final class WebhookManagementController {
 			return $empty;
 		}
 
-		$safe_reference = static fn ( mixed $value ): ?string => is_string( $value )
-			&& 1 === preg_match( '/^[A-Za-z0-9][A-Za-z0-9._:-]{0,190}$/', $value )
-			? $value
-			: null;
-		$raw_hook       = $query['recovery_hook'] ?? null;
-		$raw_profile    = $query['recovery_profile'] ?? null;
-		$hook_id        = null === $raw_hook ? null : $safe_reference( $raw_hook );
-		$profile_id     = null === $raw_profile ? null : $safe_reference( $raw_profile );
-		if ( ( null !== $raw_hook && null === $hook_id )
-			|| ( null !== $raw_profile && null === $profile_id )
-			|| ( null === $hook_id ) !== ( null === $profile_id ) ) {
+		$operation = $this->string_value( $query, 'webhook_management_operation' );
+		if ( ! in_array( $operation, array( 'upsert', 'validate', 'remove' ), true ) ) {
+			return $empty;
+		}
+
+		$state = $this->string_value( $query, 'webhook_management_state' );
+		if ( ! in_array( $state, array( 'succeeded', 'partial', 'ambiguous', 'failed' ), true ) ) {
 			return $empty;
 		}
 
@@ -257,24 +256,35 @@ final class WebhookManagementController {
 			return $empty;
 		}
 
-		$ping         = $this->string_value( $query, 'webhook_management_ping' );
-		$signed_ping  = '' === $ping ? null : $ping;
+		$ping           = $this->string_value( $query, 'webhook_management_ping' );
+		$signed_ping    = '' === $ping ? null : $ping;
+		$ping_state     = $this->string_value( $query, 'webhook_management_ping_state' );
+		$signed_ping_st = '' === $ping_state ? null : $ping_state;
+		if ( null !== $signed_ping_st && ! in_array( $signed_ping_st, array( 'succeeded', 'partial', 'ambiguous', 'failed' ), true ) ) {
+			return $empty;
+		}
+		$since        = $this->string_value( $query, 'webhook_management_since' );
+		$signed_since = '' === $since ? null : $since;
+		if ( null !== $signed_since && ! $this->valid_timestamp( $signed_since ) ) {
+			return $empty;
+		}
+
 		$result_nonce = $this->string_value( $query, '_ran_booster_webhook_result_nonce' );
 		if ( '' === $result_nonce
 			|| ! ( $this->verify_nonce )(
 				$result_nonce,
-				self::result_nonce_action( $provider_code, $repository_id, $code, $signed_ping, $hook_id, $profile_id, $remediation )
+				self::result_nonce_action( $provider_code, $repository_id, $code, $operation, $state, $signed_ping, $signed_ping_st, $signed_since, $remediation )
 			) ) {
 			return $empty;
 		}
 
 		return array(
 			'result'      => $this->safe_code( $code, 'request_completed' ),
+			'operation'   => $operation,
+			'state'       => $state,
 			'ping'        => null === $signed_ping ? null : $this->safe_code( $signed_ping, 'operation_failed' ),
-			'recovery'    => null !== $hook_id && null !== $profile_id ? array(
-				'hook_id'    => $hook_id,
-				'profile_id' => $profile_id,
-			) : null,
+			'ping_state'  => $signed_ping_st,
+			'since'       => $signed_since,
 			'remediation' => $remediation,
 		);
 	}
@@ -283,18 +293,22 @@ final class WebhookManagementController {
 		string $provider_code,
 		string $repository_id,
 		string $code,
+		string $operation = 'upsert',
+		string $state = 'failed',
 		?string $ping = null,
-		?string $hook_id = null,
-		?string $profile_id = null,
+		?string $ping_state = null,
+		?string $since = null,
 		?string $remediation = null
 	): string {
 		$fields = array(
 			$provider_code,
 			$repository_id,
 			$code,
+			$operation,
+			$state,
 			null === $ping ? '' : $ping,
-			null === $hook_id ? '' : $hook_id,
-			null === $profile_id ? '' : $profile_id,
+			null === $ping_state ? '' : $ping_state,
+			null === $since ? '' : $since,
 			null === $remediation ? '' : $remediation,
 		);
 
@@ -309,7 +323,7 @@ final class WebhookManagementController {
 	}
 
 	private function interaction_request( string $return_url ): ?AdminInteractionRequest {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- The URL has already been reconstructed by safeReturnUrl().
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- The URL has already been reconstructed by safe_return_url().
 		$query = parse_url( $return_url, PHP_URL_QUERY );
 		parse_str( is_string( $query ) ? $query : '', $arguments );
 		if ( 'ran-booster' !== ( $arguments['page'] ?? '' ) ) {
@@ -366,15 +380,15 @@ final class WebhookManagementController {
 
 	private function capable_provider_metadata( string $provider_code ): ?ProviderMetadata {
 		try {
-			$fitness    = $this->providers->require_capability( $provider_code, RepositoryWebhookFitness::class );
-			$management = $this->providers->require_capability( $provider_code, RepositoryWebhookManagement::class );
+			$lifecycle  = $this->providers->require_capability( $provider_code, RepositoryWebhookLifecycle::class );
 			$normalizer = $this->providers->require_capability( $provider_code, WebhookNormalizer::class );
 			$metadata   = $this->providers->metadata()[ $provider_code ] ?? null;
 		} catch ( \Throwable ) {
 			return null;
 		}
 
-		return $fitness === $management && $management === $normalizer && $metadata instanceof ProviderMetadata
+		return $lifecycle === $normalizer
+			&& $metadata instanceof ProviderMetadata
 			&& hash_equals( $provider_code, $metadata->code->value )
 			? $metadata
 			: null;
@@ -385,7 +399,11 @@ final class WebhookManagementController {
 	}
 
 	private function safe_code( mixed $code, string $fallback ): string {
-		return is_string( $code ) && 1 === preg_match( '/^[a-z0-9][a-z0-9._-]{0,95}$/', $code ) ? $code : $fallback;
+		return is_string( $code ) && 1 === preg_match( '/\A[a-z0-9][a-z0-9._-]{0,95}\z/D', $code ) ? $code : $fallback;
+	}
+
+	private function valid_timestamp( string $timestamp ): bool {
+		return 1 === preg_match( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/D', $timestamp );
 	}
 
 	/** @param array<string, mixed> $request */

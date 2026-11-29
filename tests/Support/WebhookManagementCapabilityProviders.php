@@ -15,9 +15,7 @@ use RAN\RepositoryProvider\ProviderWebhookPolicy;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryProvider;
-use RAN\RepositoryProvider\RepositoryWebhookFitness;
-use RAN\RepositoryProvider\RepositoryWebhookFitnessResult;
-use RAN\RepositoryProvider\RepositoryWebhookManagement;
+use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
 use RAN\RepositoryProvider\RepositoryWebhookSettingsLink;
 use RAN\RepositoryProvider\WebhookEnvelope;
@@ -63,62 +61,24 @@ abstract class WebhookManagementCapabilityProvider implements RepositoryProvider
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-trait SuppliesWebhookFitness {
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The fixture implementation of assess_setup retains the production method contract; these inputs do not affect this controlled result.
-	public function assess_setup( string $repository_id, string $repository, ?string $credential_profile_id ): RepositoryWebhookFitnessResult {
-		return $this->unexpected_fitness_operation();
-	}
-
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The fixture implementation of assess_check retains the production method contract; these inputs do not affect this controlled result.
-	public function assess_check( string $repository_id, string $repository, ?string $credential_profile_id, string $hook_id ): RepositoryWebhookFitnessResult {
-		return $this->unexpected_fitness_operation();
-	}
-
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The fixture implementation of assess_reconfigure retains the production method contract; these inputs do not affect this controlled result.
-	public function assess_reconfigure( string $repository_id, string $repository, ?string $credential_profile_id, string $hook_id ): RepositoryWebhookFitnessResult {
-		return $this->unexpected_fitness_operation();
-	}
-
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The fixture implementation of assess_remove retains the production method contract; these inputs do not affect this controlled result.
-	public function assess_remove( string $repository_id, string $repository, ?string $credential_profile_id, string $hook_id ): RepositoryWebhookFitnessResult {
-		return $this->unexpected_fitness_operation();
-	}
-
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The fixture implementation of assess_test retains the production method contract; these inputs do not affect this controlled result.
-	public function assess_test( string $repository_id, string $repository, ?string $credential_profile_id, string $hook_id ): RepositoryWebhookFitnessResult {
-		return $this->unexpected_fitness_operation();
-	}
-
-	private function unexpected_fitness_operation(): RepositoryWebhookFitnessResult {
-		++$this->provider_operation_calls;
-		throw new RuntimeException( 'Capability presence checks must not assess provider credentials.' );
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-trait SuppliesWebhookManagement {
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The fixture implementation of setup retains the production method contract; these inputs do not affect this controlled result.
-	public function setup( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id, string $signing_secret ): RepositoryWebhookOperationResult {
+trait SuppliesWebhookLifecycle {
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The fixture implementation of upsert retains the production method contract; these inputs do not affect this controlled result.
+	public function upsert( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id, #[\SensitiveParameter] string $signing_secret ): RepositoryWebhookOperationResult {
 		return $this->unexpected_management_operation();
 	}
 
 	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The fixture implementation of check retains the production method contract; these inputs do not affect this controlled result.
-	public function check( string $repository_id, string $repository, string $hook_id, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
+	public function check( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
 		return $this->unexpected_management_operation();
 	}
 
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The fixture implementation of reconfigure retains the production method contract; these inputs do not affect this controlled result.
-	public function reconfigure( string $repository_id, string $repository, string $hook_id, string $callback_url, ?string $credential_profile_id, string $signing_secret ): RepositoryWebhookOperationResult {
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The fixture implementation of ping retains the production method contract; these inputs do not affect this controlled result.
+	public function ping( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
 		return $this->unexpected_management_operation();
 	}
 
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The fixture implementation of remove retains the production method contract; these inputs do not affect this controlled result.
-	public function remove( string $repository_id, string $repository, string $hook_id, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
-		return $this->unexpected_management_operation();
-	}
-
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The fixture implementation of test retains the production method contract; these inputs do not affect this controlled result.
-	public function test( string $repository_id, string $repository, string $hook_id, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The fixture implementation of delete retains the production method contract; these inputs do not affect this controlled result.
+	public function delete( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
 		return $this->unexpected_management_operation();
 	}
 
@@ -129,12 +89,8 @@ trait SuppliesWebhookManagement {
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-final class CompleteWebhookManagementCapabilityProvider extends WebhookManagementCapabilityProvider implements RepositoryWebhookFitness, RepositoryWebhookManagement, RepositoryWebhookSettingsLink, WebhookNormalizer {
-	use SuppliesWebhookFitness;
-	use SuppliesWebhookManagement;
-
-	public const OPERATION = RepositoryWebhookFitness::OPERATION;
-	public const VERSION   = RepositoryWebhookFitness::VERSION;
+final class CompleteWebhookManagementCapabilityProvider extends WebhookManagementCapabilityProvider implements RepositoryWebhookLifecycle, RepositoryWebhookSettingsLink, WebhookNormalizer {
+	use SuppliesWebhookLifecycle;
 
 	public function get_webhook_policy(): ProviderWebhookPolicy {
 		return new InertWebhookPolicy( $this->get_metadata()->code );
@@ -156,22 +112,8 @@ final class CompleteWebhookManagementCapabilityProvider extends WebhookManagemen
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-final class UnnormalizedWebhookManagementCapabilityProvider extends WebhookManagementCapabilityProvider implements RepositoryWebhookFitness, RepositoryWebhookManagement {
-	use SuppliesWebhookFitness;
-	use SuppliesWebhookManagement;
-
-	public const OPERATION = RepositoryWebhookFitness::OPERATION;
-	public const VERSION   = RepositoryWebhookFitness::VERSION;
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-final class FitnessOnlyWebhookManagementCapabilityProvider extends WebhookManagementCapabilityProvider implements RepositoryWebhookFitness {
-	use SuppliesWebhookFitness;
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-final class ManagementOnlyWebhookManagementCapabilityProvider extends WebhookManagementCapabilityProvider implements RepositoryWebhookManagement {
-	use SuppliesWebhookManagement;
+final class UnnormalizedWebhookManagementCapabilityProvider extends WebhookManagementCapabilityProvider implements RepositoryWebhookLifecycle {
+	use SuppliesWebhookLifecycle;
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.

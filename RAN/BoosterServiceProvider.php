@@ -12,11 +12,10 @@ use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingFacade;
-use RAN\AddOn\WebhookAssistance\AssistedWebhookFacade;
-use RAN\AddOn\WebhookAssistance\WebhookAssistanceFacade;
 use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Admin\Interaction\CoreAdminInteractionFacade;
-use RAN\AddOn\WebhookAssistance\WebhookAssistanceReadinessEvaluator;
+use RAN\Admin\WebhookManagement\WebhookReadiness;
+use RAN\Admin\WebhookManagement\WebhookStateStore;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\WordPressWorkerWakeup;
@@ -157,8 +156,8 @@ final class BoosterServiceProvider {
 		$container->bind( AdminInteractionFacade::class, $admin_interaction );
 		$container->bind( CoreAdminInteractionFacade::class, $admin_interaction );
 		$container->bind(
-			WebhookAssistanceReadinessEvaluator::class,
-			static fn ( CoreContainer $container ): WebhookAssistanceReadinessEvaluator => new WebhookAssistanceReadinessEvaluator(
+			WebhookReadiness::class,
+			static fn ( CoreContainer $container ): WebhookReadiness => new WebhookReadiness(
 				$container->make( PluginRepository::class ),
 				$container->make( ThemeRepository::class ),
 				$container->make( SecretsFile::class ),
@@ -179,7 +178,8 @@ final class BoosterServiceProvider {
 		$container->bind( BlueprintArchive::class, new BlueprintArchive() );
 		$container->bind( CredentialUsageReader::class, new CredentialUsageReader( null, null, $database ) );
 		$container->bind( SignedWebhookVerifier::class, new SignedWebhookVerifier( $secrets ) );
-		$container->bind( \RAN\Admin\WebhookManagement\Installation\InstallationStore::class, new \RAN\Admin\WebhookManagement\Installation\WordPressInstallationStore() );
+		$webhook_state = new WebhookStateStore();
+		$container->bind( WebhookStateStore::class, $webhook_state );
 		$container->bind(
 			DeploymentAttemptRepository::class,
 			static function ( CoreContainer $container ): DeploymentAttemptRepository {
@@ -246,16 +246,10 @@ final class BoosterServiceProvider {
 				activity: $container->make( \RAN\Activity\ActivityStore::class )
 			)
 		);
-		$container->bind(
-			WebhookAssistanceFacade::class,
-			static fn ( CoreContainer $container ): WebhookAssistanceFacade => new AssistedWebhookFacade(
-				$container->make( WebhookAssistanceReadinessEvaluator::class ),
-				$container->make( SecretsFile::class ),
-				$container->make( ProviderRegistry::class )
-			)
-		);
 		$webhook_controls = new RepositoryWebhookManagementControls(
-			$container->make( WebhookAssistanceFacade::class ),
+			$container->make( WebhookReadiness::class ),
+			$webhook_state,
+			$secrets,
 			$container->make( AdminInteractionFacade::class ),
 			$container->make( ProviderRegistry::class ),
 			(string) $runtime->booster_path,
@@ -264,10 +258,7 @@ final class BoosterServiceProvider {
 				$container->make( PluginRepository::class ),
 				$container->make( ThemeRepository::class )
 			),
-			activity: $activity,
-			verified_deliveries: static fn ( string $provider_code, array $repository_ids ): array => $container
-				->make( DeploymentAttemptRepository::class )
-				->latest_verified_repository_deliveries( ProviderCode::parse( $provider_code ), $repository_ids )
+			activity: $activity
 		);
 		$container->bind( RepositoryWebhookManagementControls::class, $webhook_controls );
 		$expiry_reminders = new CredentialExpiryReminder(

@@ -231,29 +231,24 @@ if git ls-tree -r --name-only "$commit" -- RAN/AddOn/Logging | grep -q .; then
 	fail 'release ref retains the removed public add-on Logging API.'
 fi
 
+if git ls-tree -r --name-only "$commit" -- RAN/AddOn/WebhookAssistance | grep -q .; then
+	fail 'release ref retains the removed public add-on WebhookAssistance API.'
+fi
+
 for removed_webhook_type in \
-	RAN/AddOn/WebhookAssistance/ProvisioningCallbackResult.php \
-	RAN/AddOn/WebhookAssistance/ProvisioningResult.php \
-	RAN/AddOn/WebhookAssistance/WebhookCleanupFacade.php; do
+	RAN/RepositoryProvider/RepositoryWebhookFitness.php \
+	RAN/RepositoryProvider/RepositoryWebhookFitnessResult.php \
+	RAN/RepositoryProvider/RepositoryWebhookManagement.php; do
 	if git cat-file -e "$commit:$removed_webhook_type" 2>/dev/null; then
-		fail "release ref retains removed webhook assistance type: $removed_webhook_type"
+		fail "release ref retains removed v3 webhook type: $removed_webhook_type"
 	fi
 done
 
 for required_webhook_type in \
-	RAN/RepositoryProvider/RepositoryWebhookFitness.php \
-	RAN/RepositoryProvider/RepositoryWebhookFitnessResult.php \
-	RAN/RepositoryProvider/RepositoryWebhookManagement.php \
+	RAN/RepositoryProvider/RepositoryWebhookLifecycle.php \
 	RAN/RepositoryProvider/RepositoryWebhookOperationResult.php; do
 	git cat-file -e "$commit:$required_webhook_type" 2>/dev/null \
 		|| fail "release ref is missing fixed webhook operation type: $required_webhook_type"
-done
-
-webhook_facade_source=$(git show "$commit:RAN/AddOn/WebhookAssistance/WebhookAssistanceFacade.php")
-for removed_webhook_method in withCredential provision releaseProfile; do
-	if grep -Eq "function[[:space:]]+${removed_webhook_method}[[:space:]]*\\(" <<< "$webhook_facade_source"; then
-		fail "release ref retains removed secret-bearing webhook method: $removed_webhook_method"
-	fi
 done
 
 if grep -Eq 'function[[:space:]]+ran_booster[[:space:]]*\(' <<< "$bootstrap_source"; then

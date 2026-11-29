@@ -14,7 +14,7 @@ use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryProvider;
-use RAN\RepositoryProvider\RepositoryWebhookFitness;
+use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\UnsupportedProviderCapability;
 use ReflectionClass;
 use Stringable;
@@ -78,7 +78,7 @@ final class ProviderCapabilityContractTest extends TestCase {
 		$registry = new ProviderRegistry( array( $provider ) );
 
 		try {
-			$registry->require_capability( 'facet-fixture', RepositoryWebhookFitness::class );
+			$registry->require_capability( 'facet-fixture', RepositoryWebhookLifecycle::class );
 			self::fail( 'A valid capability absent from the provider must be rejected.' );
 		} catch ( UnsupportedProviderCapability $exception ) {
 			self::assertSame( 'Repository provider does not support the requested capability.', $exception->getMessage() );

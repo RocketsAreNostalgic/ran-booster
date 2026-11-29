@@ -175,23 +175,19 @@ rule exclusions retain only the parity-checked generated Admin Shell binding.
 - Never commit or print personal access tokens, Bitbucket tokens, webhook
   secrets, the site-owned secrets sidecar, logs, `vendor`, or `node_modules`.
 - Keep GitHub and Bitbucket behavior behind provider contracts.
-- Core owns the fixed webhook-management control surface under
-  `RAN\Admin\WebhookManagement`. It resolves the selected provider's exact
-  webhook fitness and management facets, reuses the existing admin-interaction
-  services and owns the provider-neutral schema4 webhook installation records
-  stored in `ran_booster_assisted_hooks_installations`. Closed #150 completed
-  this ownership reconciliation: GitHub-specific workflow-assistance state and
-  cleanup belong to the provider package, while this installation store stays
-  Core-owned. The historical option name does not require a migration or restore
-  an Assisted Hooks runtime boundary. Keep #150's controlled-site deployment
-  prerequisites separate: remove any pre-retirement Assisted Hooks runtime and
-  inspect/reset obsolete prerelease workflow-assistance records if present.
-  Providers own webhook operations and bounded remediation; they do not supply
-  Core UI, routes or schemas. Booster is pre-release: do not add or restore
-  runtime adapters, coexistence markers, notices or dispatch branches for the
-  retired Assisted Hooks add-on. Any historical persisted-record migration must
-  be justified separately by concrete state that the controlled installations
-  deliberately need to retain.
+- Core owns the fixed stateless webhook-management control surface under
+  `RAN\Admin\WebhookManagement`. It resolves the selected provider's
+  `RepositoryWebhookLifecycle` v4 capability (`upsert`, `check`, `ping`,
+  `delete` matched verbatim by callback URL, alongside `WebhookNormalizer`),
+  reuses the existing admin-interaction services, and stores only minimal
+  per-repository passive verification (`last_verified_at`) and Booster-created
+  signing-secret provenance without storing remote hook IDs or an installation
+  ledger. Providers own remote webhook operations and bounded remediation; they
+  do not supply Core UI, routes or schemas. Booster is pre-release: do not add
+  or restore runtime adapters, coexistence markers, notices, add-on bridges or
+  dispatch branches for the retired Assisted Hooks add-on. Any persisted-record
+  migration must be justified separately by concrete state that controlled
+  installations deliberately need to retain.
 - Extend existing administration surfaces only through the documented
   WordPress-native actions and filters. Preserve the separate, bounded public
   add-on tab registry for add-ons that genuinely need their own dashboard

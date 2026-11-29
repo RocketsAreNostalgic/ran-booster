@@ -43,7 +43,6 @@ if ( ! defined( 'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION' ) ) {
 
 require __DIR__ . '/autoload.php';
 
-use RAN\AddOn\WebhookAssistance\WebhookAssistanceFacade;
 use RAN\AddOn\Portability\PortabilityFacade;
 use RAN\Admin\AdminAddOnRegistry;
 use RAN\Admin\CoreSelfUpdateDevelopmentNotice;

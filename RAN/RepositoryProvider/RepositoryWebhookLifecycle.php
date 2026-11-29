@@ -9,10 +9,6 @@ use RAN\Provider\ProviderCapability;
 /**
  * Stateless webhook lifecycle for repository-webhook-management/4.
  *
- * A provider implements either this interface or the version 3 pair
- * (RepositoryWebhookFitness and RepositoryWebhookManagement), never both: their
- * OPERATION and VERSION constants and their check() signatures conflict.
- *
  * Every action that contacts the provider follows the same order before it
  * lists or changes any hook:
  *

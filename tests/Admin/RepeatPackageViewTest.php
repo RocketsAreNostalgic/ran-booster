@@ -2231,6 +2231,94 @@ final class RepeatPackageViewTest extends TestCase {
 		return trim( $matches[1] );
 	}
 
+	public function test_create_and_edit_views_unslash_and_guard_non_scalar_post_repopulation(): void {
+		$package_view              = PackagePagePresenter::plugin();
+		$package                   = $this->package( $package_view );
+		$package_provider_settings = $this->provider_settings( true );
+		$package_provider_settings['providers'][0]['credential_profiles'] = array(
+			$this->credential_profile( 'cred-1' ),
+		);
+		$package_provider_settings['providers'][0]['public_lookup']       = array(
+			'supports_default' => true,
+			'configured_id'    => 'cred-1',
+			'configured_label' => 'cred-1',
+			'stale'            => false,
+		);
+		$explicit_provider      = false;
+		$open_repository_picker = false;
+		$package_source         = array();
+		$package_working_copy   = false;
+
+		// 1. Both templates must read repopulated fields through $submitted_package with is_scalar() and wp_unslash().
+		foreach ( array( 'create.php', 'edit.php' ) as $template ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads local template source to verify repopulation contracts.
+			$source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/views/packages/' . $template );
+			self::assertDoesNotMatchRegularExpression( '/\$_POST\[\s*\'ran_booster\'\s*\]\[\s*\'(?:credential_id|repository|branch|subdirectory|public_lookup_profile_id|deployment_policy|provider|provider_repository_id|provider_repository_identity_source|action)\'\s*\]/', $source, $template );
+			self::assertStringContainsString( "is_scalar( \$submitted_package['credential_id'] )", $source, $template );
+			self::assertStringContainsString( "wp_unslash( (string) \$submitted_package['credential_id'] )", $source, $template );
+			self::assertStringContainsString( "is_scalar( \$submitted_package['public_lookup_profile_id'] )", $source, $template );
+			self::assertStringContainsString( "wp_unslash( (string) \$submitted_package['public_lookup_profile_id'] )", $source, $template );
+			self::assertStringContainsString( "is_scalar( \$submitted_package['provider_repository_id'] )", $source, $template );
+			self::assertStringContainsString( "wp_unslash( (string) \$submitted_package['provider_repository_id'] )", $source, $template );
+			self::assertStringContainsString( "is_scalar( \$submitted_package['provider_repository_identity_source'] )", $source, $template );
+			self::assertStringContainsString( "wp_unslash( (string) \$submitted_package['provider_repository_identity_source'] )", $source, $template );
+		}
+
+		// 2. Scalar inputs repopulate both views cleanly.
+		$_POST['ran_booster'] = array(
+			'action'                              => 'install-plugin',
+			'credential_id'                       => 'cred-1',
+			'repository'                          => 'owner/example',
+			'branch'                              => 'feature/work',
+			'subdirectory'                        => 'packages/plugin',
+			'public_lookup_profile_id'            => 'cred-1',
+			'deployment_policy'                   => 'manual',
+			'provider'                            => 'gh',
+			'provider_repository_id'              => 'repo-42',
+			'provider_repository_identity_source' => 'picker',
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$create_scalar = (string) ob_get_clean();
+		self::assertStringContainsString( 'value="owner/example"', $create_scalar );
+		self::assertStringContainsString( 'value="feature/work"', $create_scalar );
+		self::assertStringContainsString( 'value="packages/plugin"', $create_scalar );
+		self::assertStringContainsString( 'value="repo-42"', $create_scalar );
+		self::assertStringContainsString( 'data-ran-booster-attempted', $create_scalar );
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+		$edit_scalar = (string) ob_get_clean();
+		self::assertStringContainsString( 'value="repo-42"', $edit_scalar );
+
+		// 3. Non-scalar array inputs must fall back safely without warnings or "Array" values.
+		$_POST['ran_booster'] = array(
+			'action'                              => array( 'install-plugin' ),
+			'credential_id'                       => array( 'cred-1' ),
+			'repository'                          => array( 'owner/repo' ),
+			'branch'                              => array( 'main' ),
+			'subdirectory'                        => array( 'sub' ),
+			'public_lookup_profile_id'            => array( 'cred-1' ),
+			'deployment_policy'                   => array( 'manual' ),
+			'provider'                            => array( 'gh' ),
+			'provider_repository_id'              => array( '42' ),
+			'provider_repository_identity_source' => array( 'picker' ),
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$create_non_scalar = (string) ob_get_clean();
+		self::assertStringNotContainsString( 'value="Array"', $create_non_scalar );
+		self::assertStringNotContainsString( 'data-ran-booster-attempted', $create_non_scalar );
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+		$edit_non_scalar = (string) ob_get_clean();
+		self::assertStringNotContainsString( 'value="Array"', $edit_non_scalar );
+		self::assertStringContainsString( 'value="provider-id"', $edit_non_scalar );
+	}
+
 	private function action_group_by_class( string $html, string $css_class ): string {
 		self::assertMatchesRegularExpression( '/<div[^>]*class="[^"]*' . preg_quote( $css_class, '/' ) . '[^"]*"[^>]*>.*?<\/div>/s', $html );
 		preg_match( '/<div[^>]*class="[^"]*' . preg_quote( $css_class, '/' ) . '[^"]*"[^>]*>.*?<\/div>/s', $html, $matches );

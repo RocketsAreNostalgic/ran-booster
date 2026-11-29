@@ -35,13 +35,11 @@ $submitted_package = isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_boo
 	// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
 	? $_POST['ran_booster']
 	: array();
-$submitted_action = isset( $submitted_package['action'] ) && is_scalar( $submitted_package['action'] )
+$submitted_action            = isset( $submitted_package['action'] ) && is_scalar( $submitted_package['action'] )
 	? sanitize_key( wp_unslash( (string) $submitted_package['action'] ) )
 	: '';
-// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-$selected_credential_id = isset( $_POST['ran_booster']['credential_id'] )
-	// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-	? sanitize_text_field( (string) $_POST['ran_booster']['credential_id'] )
+$selected_credential_id      = isset( $submitted_package['credential_id'] ) && is_scalar( $submitted_package['credential_id'] )
+	? sanitize_text_field( wp_unslash( (string) $submitted_package['credential_id'] ) )
 	: $package->get_credential_id();
 $repository_value            = (string) $package->repository;
 $branch_value                = isset( $submitted_package['branch'] ) && is_scalar( $submitted_package['branch'] )
@@ -59,21 +57,15 @@ $deployment_policy           = ( $submitted_deployment_policy ?? $package->get_d
 $identifier_value            = (string) $package->get_identifier();
 $stored_provider_code        = (string) ( $package->get_provider_code() ?? '' );
 // The Git provider and repository are fixed once installed, so a failed save never repopulates them.
-$provider_code = $stored_provider_code;
-// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-$provider_repository_id = isset( $_POST['ran_booster']['provider_repository_id'] )
-	// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-	? wp_strip_all_tags( wp_unslash( (string) $_POST['ran_booster']['provider_repository_id'] ), true )
+$provider_code                       = $stored_provider_code;
+$provider_repository_id              = isset( $submitted_package['provider_repository_id'] ) && is_scalar( $submitted_package['provider_repository_id'] )
+	? wp_strip_all_tags( wp_unslash( (string) $submitted_package['provider_repository_id'] ), true )
 	: (string) ( $package->get_provider_repository_id() ?? '' );
-// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-$provider_repository_identity_source = isset( $_POST['ran_booster']['provider_repository_identity_source'] )
-	// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-	? sanitize_key( (string) $_POST['ran_booster']['provider_repository_identity_source'] )
+$provider_repository_identity_source = isset( $submitted_package['provider_repository_identity_source'] ) && is_scalar( $submitted_package['provider_repository_identity_source'] )
+	? sanitize_key( wp_unslash( (string) $submitted_package['provider_repository_identity_source'] ) )
 	: 'stored';
-// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-$public_lookup_profile_id = isset( $_POST['ran_booster']['public_lookup_profile_id'] ) && is_string( $_POST['ran_booster']['public_lookup_profile_id'] )
-	// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-	? sanitize_text_field( $_POST['ran_booster']['public_lookup_profile_id'] )
+$public_lookup_profile_id            = isset( $submitted_package['public_lookup_profile_id'] ) && is_scalar( $submitted_package['public_lookup_profile_id'] )
+	? sanitize_text_field( wp_unslash( (string) $submitted_package['public_lookup_profile_id'] ) )
 	: '';
 if ( '' !== $public_lookup_profile_id && 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $public_lookup_profile_id ) ) {
 	$public_lookup_profile_id = '';

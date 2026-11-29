@@ -15,8 +15,14 @@ use RAN\Admin\Interaction\{CoreAdminInteractionFacade, SignedAdminInteractionReq
 
 /** @internal Core provider-profile request and response owner. */
 class ProviderProfileAdminController {
-	public const TARGET_KEY      = 'core_provider_profiles';
-	public const TARGET_SELECTOR = '#ran-booster-provider-profile-region';
+	public const TARGET_KEY             = 'core_provider_profiles';
+	public const TARGET_SELECTOR        = '#ran-booster-provider-profile-region';
+	private const PROFILE_ERROR_REGIONS = array(
+		'save-access-profile'    => 'ran-booster-access-profile-error',
+		'delete-access-profile'  => 'ran-booster-delete-access-profile-error',
+		'save-webhook-profile'   => 'ran-booster-webhook-profile-error',
+		'delete-webhook-profile' => 'ran-booster-delete-webhook-profile-error',
+	);
 	private RepositoryBranchCheckEvidenceStore $branch_check_evidence;
 	private ?ProviderCode $validation_response_provider = null;
 	public function __construct(
@@ -181,8 +187,22 @@ class ProviderProfileAdminController {
 			$this->dashboard->set_credential_validation_feedback( $provider->value, $id, $message, $error );
 		}
 		$this->validation_response_provider = $provider;
-		if ( $htmx_request && $provider instanceof ProviderCode && is_string( $id ) ) {
-			$this->respond_to_htmx_credential_validation( $id, $message, $error, $status );
+		if ( $htmx_request ) {
+			if ( $provider instanceof ProviderCode && is_string( $id ) ) {
+				$this->respond_to_htmx_credential_validation( $id, $message, $error, $status );
+			}
+			if ( null === $id ) {
+				try {
+					$id = $this->profile_id( $request );
+				} catch ( CredentialRequestException ) {
+					$id = null;
+				}
+			}
+			$this->respond_to_htmx_error(
+				$status >= 400 ? $status : 422,
+				$error ?? __( 'Booster could not complete the credential request.', 'ran-booster' ),
+				is_string( $id ) && '' !== $id ? 'ran-booster-credential-validation-error-' . $id : null
+			);
 		}
 	}
 
@@ -272,8 +292,15 @@ class ProviderProfileAdminController {
 			$status = $exception instanceof CredentialRequestException ? 422 : 500;
 		}
 
-		if ( $htmx_request && $provider instanceof ProviderCode ) {
-			$this->respond_to_htmx_public_lookup_profile( $provider->value, $message, $error, $status );
+		if ( $htmx_request ) {
+			if ( $provider instanceof ProviderCode ) {
+				$this->respond_to_htmx_public_lookup_profile( $provider->value, $message, $error, $status );
+			}
+			$this->respond_to_htmx_error(
+				$status >= 400 ? $status : 422,
+				$error ?? __( 'Booster could not complete the credential request.', 'ran-booster' ),
+				'ran-booster-public-lookup-profile-error'
+			);
 		}
 	}
 	/** @param array<string, mixed> $request Untrusted request fields, validated before use. */
@@ -580,19 +607,37 @@ class ProviderProfileAdminController {
 		?SignedAdminInteractionRequest $request,
 		\Throwable $exception
 	): void {
-		$error = $this->record_failure( $exception, $action, 'credential_profile' );
+		$error        = $this->record_failure( $exception, $action, 'credential_profile' );
+		$htmx_request = $this->is_htmx_request();
 		// Render the authorized native credential failure in this POST so its
 		// allowlisted draft never needs a redirect, URL payload or persisted store.
-		if ( 'save-access-profile' === $action && 'true' !== ( $_SERVER['HTTP_HX_REQUEST'] ?? '' ) ) {
+		if ( 'save-access-profile' === $action && ! $htmx_request ) {
 			return;
 		}
 		if ( null === $request || null === $this->interaction ) {
+			if ( $htmx_request ) {
+				$status = $exception instanceof CredentialRequestException
+					|| $exception instanceof InvalidCredentialInput
+					|| $exception instanceof InvalidWebhookInput
+					? 422
+					: 500;
+				$this->respond_to_htmx_error(
+					$status,
+					$error,
+					self::PROFILE_ERROR_REGIONS[ $action ] ?? null
+				);
+			}
 			return;
 		}
 		if ( $exception instanceof CredentialRequestException || $exception instanceof InvalidCredentialInput || $exception instanceof InvalidWebhookInput ) {
 			$this->interaction->respond_to_provider_profile_validation_failure( $request, $error );
 		}
 		$this->interaction->respond_to_provider_profile_unexpected_failure( $request );
+	}
+	private function is_htmx_request(): bool {
+		$header = $_SERVER['HTTP_HX_REQUEST'] ?? null;
+
+		return is_string( $header ) && 'true' === strtolower( trim( $header ) );
 	}
 	private function record_failure( \Throwable $exception, string $operation, string $step ): string {
 		$error = $this->safe_error( $exception );
@@ -670,6 +715,28 @@ class ProviderProfileAdminController {
 		// The result fills its own row; the Health cell's short label is replaced out of band.
 		require dirname( __DIR__, 2 ) . '/views/provider-credential-health.php';
 		require dirname( __DIR__, 2 ) . '/views/provider-credential-health-label.php';
+		exit;
+	}
+	protected function respond_to_htmx_error( int $status, string $message, ?string $error_region_id = null ): never {
+		$this->emit_htmx_status( $status );
+		if ( is_string( $error_region_id ) && 1 === preg_match( '/\A[A-Za-z][A-Za-z0-9_-]*\z/D', $error_region_id ) ) {
+			$this->emit_htmx_header( 'HX-Retarget', '#' . $error_region_id );
+			$this->emit_htmx_header( 'HX-Reselect', 'unset' );
+			$this->emit_htmx_header( 'HX-Reswap', 'outerHTML' );
+			echo '<div id="' . esc_attr( $error_region_id ) . '" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global" role="alert" tabindex="-1"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary>' . esc_html( $message ) . '</p></div>' . \RAN\Admin\Component\NoticeIcon::markup( 'error' ) . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- NoticeIcon::markup() escapes its path data; every other value is escaped here.
+			$this->terminate_htmx_response();
+		}
+
+		$this->emit_htmx_header( 'HX-Reswap', 'none' );
+		$this->terminate_htmx_response();
+	}
+	protected function emit_htmx_status( int $status ): void {
+		status_header( $status );
+	}
+	protected function emit_htmx_header( string $name, string $value ): void {
+		header( $name . ': ' . $value );
+	}
+	protected function terminate_htmx_response(): never {
 		exit;
 	}
 	private function emit_success_header( ?string $message ): void {

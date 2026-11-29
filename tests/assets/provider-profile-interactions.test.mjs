@@ -39,8 +39,16 @@ function loadFunction(name, dependencies = {}) {
 	)(...Object.values(dependencies));
 }
 
-test('authoritative provider profile swaps rebind only the replaced controls', () => {
+test('authoritative provider profile swaps rebind the live post-swap region instead of the detached target', () => {
 	const calls = [];
+	const liveRegion = {
+		id: 'ran-booster-provider-profile-region',
+		role: 'live',
+	};
+	const detachedTarget = {
+		id: 'ran-booster-provider-profile-region',
+		role: 'detached',
+	};
 	const handleProviderProfileSwap = loadFunction(
 		'handleProviderProfileSwap',
 		{
@@ -53,18 +61,23 @@ test('authoritative provider profile swaps rebind only the replaced controls', (
 						},
 					},
 				},
+				getElementById(id) {
+					return id === 'ran-booster-provider-profile-region'
+						? liveRegion
+						: null;
+				},
 			},
 			initCredentialSettings() {
 				calls.push(['credentials']);
 			},
 			initAccessSecretTools(target) {
-				calls.push(['access-tools', target.id]);
+				calls.push(['access-tools', target.id, target.role]);
 			},
-			initWebhookSecretTools() {
-				calls.push(['secret-tools']);
+			initWebhookSecretTools(target) {
+				calls.push(['secret-tools', target.id, target.role]);
 			},
 			initWebhookUrlCopy(target) {
-				calls.push(['webhook-copy', target.id]);
+				calls.push(['webhook-copy', target.id, target.role]);
 			},
 		}
 	);
@@ -75,13 +88,13 @@ test('authoritative provider profile swaps rebind only the replaced controls', (
 	assert.deepEqual(calls, []);
 
 	handleProviderProfileSwap({
-		detail: { target: { id: 'ran-booster-provider-profile-region' } },
+		detail: { target: detachedTarget },
 	});
 	assert.deepEqual(calls, [
 		['body-class-remove', 'ran-booster-repository-picker-open'],
-		['secret-tools'],
-		['access-tools', 'ran-booster-provider-profile-region'],
-		['webhook-copy', 'ran-booster-provider-profile-region'],
+		['secret-tools', 'ran-booster-provider-profile-region', 'live'],
+		['access-tools', 'ran-booster-provider-profile-region', 'live'],
+		['webhook-copy', 'ran-booster-provider-profile-region', 'live'],
 		['credentials'],
 	]);
 });

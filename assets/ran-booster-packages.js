@@ -855,6 +855,8 @@
 	}
 
 	function initPackageUpdateProgress() {
+		initPackageUpdateProgress.activePoll?.stop();
+		initPackageUpdateProgress.activePoll = null;
 		const settings = window.ranBoosterPackageProgress || {};
 		if (
 			!settings.ajaxUrl ||
@@ -879,6 +881,7 @@
 		let observedFailure = false;
 
 		function announceSuccess(message) {
+			window.ranBoosterAnnounce?.(message);
 			if (typeof window.CustomEvent !== 'function') {
 				return;
 			}
@@ -960,9 +963,42 @@
 		const maxPolls = Math.max(1, Number(settings.maxPolls) || 200);
 		let failures = 0;
 		let polls = 0;
+		let stopped = false;
+		let timerId = null;
+		let activeController = null;
+
+		function stopPolling() {
+			stopped = true;
+			if (timerId !== null) {
+				window.clearTimeout?.(timerId);
+				timerId = null;
+			}
+			if (activeController) {
+				activeController.abort();
+				activeController = null;
+			}
+			if (initPackageUpdateProgress.activePoll === poller) {
+				initPackageUpdateProgress.activePoll = null;
+			}
+		}
+
+		const poller = { stop: stopPolling };
+		initPackageUpdateProgress.activePoll = poller;
+
+		function pruneDisconnected() {
+			tracked.forEach(function ({ row }, id) {
+				if (row.isConnected === false) {
+					tracked.delete(id);
+				}
+			});
+		}
 
 		function stopWithMessage(message) {
+			stopPolling();
 			tracked.forEach(function ({ row }) {
+				if (row.isConnected === false) {
+					return;
+				}
 				const status = row.querySelector(
 					'[data-ran-booster-update-message]'
 				);
@@ -1092,12 +1128,23 @@
 					inProgress
 				);
 			}
-			if (buttonLabel && !inProgress) {
-				let nextLabel = button?.getAttribute('data-idle-label') || '';
-				if (state === 'needs_attention') {
-					nextLabel = labels.needsAttention;
+			if (buttonLabel) {
+				if (inProgress) {
+					const activeLabel =
+						state === 'running'
+							? labels.updatingButton
+							: labels.queuedButton;
+					if (activeLabel) {
+						buttonLabel.textContent = activeLabel;
+					}
+				} else {
+					let nextLabel =
+						button?.getAttribute('data-idle-label') || '';
+					if (state === 'needs_attention') {
+						nextLabel = labels.needsAttention;
+					}
+					buttonLabel.textContent = nextLabel;
 				}
-				buttonLabel.textContent = nextLabel;
 			}
 			if (message) {
 				let nextMessage = '';
@@ -1120,14 +1167,29 @@
 		}
 
 		function schedule() {
+			if (stopped) {
+				return;
+			}
+			pruneDisconnected();
 			if (tracked.size && polls < maxPolls) {
-				window.setTimeout(poll, interval);
+				timerId = window.setTimeout(poll, interval);
 			} else if (tracked.size) {
 				stopWithMessage(settings.labels.unavailableMessage);
+			} else {
+				stopPolling();
 			}
 		}
 
 		async function poll() {
+			timerId = null;
+			if (stopped) {
+				return;
+			}
+			pruneDisconnected();
+			if (!tracked.size) {
+				stopPolling();
+				return;
+			}
 			if (document.hidden) {
 				schedule();
 				return;
@@ -1136,6 +1198,9 @@
 			++polls;
 			const entries = Array.from(tracked);
 			for (let offset = 0; offset < entries.length; offset += 20) {
+				if (stopped) {
+					return;
+				}
 				const batch = entries.slice(offset, offset + 20);
 				const body = new window.URLSearchParams();
 				body.set('action', settings.action);
@@ -1151,7 +1216,11 @@
 				});
 
 				try {
-					const response = await window.fetch(settings.ajaxUrl, {
+					activeController =
+						typeof window.AbortController === 'function'
+							? new window.AbortController()
+							: null;
+					const fetchOptions = {
 						method: 'POST',
 						credentials: 'same-origin',
 						headers: {
@@ -1159,8 +1228,19 @@
 								'application/x-www-form-urlencoded; charset=UTF-8',
 						},
 						body: body.toString(),
-					});
+					};
+					if (activeController) {
+						fetchOptions.signal = activeController.signal;
+					}
+					const response = await window.fetch(
+						settings.ajaxUrl,
+						fetchOptions
+					);
 					const payload = await response.json();
+					activeController = null;
+					if (stopped) {
+						return;
+					}
 					if (
 						!response.ok ||
 						!payload.success ||
@@ -1170,6 +1250,10 @@
 					}
 
 					batch.forEach(function ([id, entry]) {
+						if (entry.row.isConnected === false) {
+							tracked.delete(id);
+							return;
+						}
 						const item = payload.data.items[id];
 						if (
 							!item ||
@@ -1186,7 +1270,11 @@
 						}
 					});
 					updateSummary();
-				} catch {
+				} catch (error) {
+					activeController = null;
+					if (stopped || error?.name === 'AbortError') {
+						return;
+					}
 					++failures;
 					if (failures >= 3) {
 						stopWithMessage(settings.labels.unavailableMessage);
@@ -1194,6 +1282,9 @@
 					schedule();
 					return;
 				}
+			}
+			if (stopped) {
+				return;
 			}
 			failures = 0;
 			schedule();

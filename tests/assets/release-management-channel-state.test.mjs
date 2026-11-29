@@ -1313,3 +1313,118 @@ test('the script watches the ready flag so readiness changes reach the switch ba
 		/attributeFilter: \['data-ran-booster-use-releases-ready'\]/
 	);
 });
+
+test('installRelease removes hx-post when absent and restores state if htmx:beforeRequest cancels', () => {
+	for (const scenario of ['null-after-request', 'cancelled', 'aborted']) {
+		const attrs = new Map(
+			scenario === 'null-after-request'
+				? []
+				: [['hx-post', '/wp-admin/admin.php?page=ran-booster-create']]
+		);
+		const formListeners = new Map();
+		const docListeners = new Map();
+		const hiddenInputs = new Map(
+			[
+				'release_id',
+				'release_tag',
+				'release_fingerprint',
+				'ran_booster_release_install_nonce',
+				'release_channel',
+			].map((name) => [name, { value: '' }])
+		);
+		const branchAction = { disabled: false };
+		hiddenInputs.set('ran_booster[action]', branchAction);
+
+		const form = {
+			elements: {
+				namedItem: (name) => hiddenInputs.get(name) ?? null,
+			},
+			getAttribute: (name) => attrs.get(name) ?? null,
+			setAttribute: (name, value) => attrs.set(name, String(value)),
+			removeAttribute: (name) => attrs.delete(name),
+			addEventListener: (type, fn) => formListeners.set(type, fn),
+			removeEventListener: (type, fn) => {
+				if (formListeners.get(type) === fn) {
+					formListeners.delete(type);
+				}
+			},
+			requestSubmit() {
+				assert.equal(
+					attrs.get('hx-post'),
+					'/wp-admin/admin-post.php',
+					scenario
+				);
+				assert.equal(branchAction.disabled, true, scenario);
+				if (scenario === 'cancelled') {
+					docListeners.get('htmx:beforeRequest')?.({
+						target: form,
+						defaultPrevented: true,
+					});
+				} else if (scenario === 'aborted') {
+					formListeners.get('htmx:sendAbort')?.();
+				} else {
+					formListeners.get('htmx:afterRequest')?.();
+				}
+			},
+		};
+		const doc = {
+			addEventListener: (type, fn) => docListeners.set(type, fn),
+			removeEventListener: (type, fn) => {
+				if (docListeners.get(type) === fn) {
+					docListeners.delete(type);
+				}
+			},
+		};
+		const installRelease = Function(
+			'document',
+			'form',
+			'install',
+			'config',
+			'selectedRelease',
+			'validFingerprint',
+			'showUnavailable',
+			`${declaration('installRelease')}\nreturn installRelease;`
+		)(
+			doc,
+			form,
+			{ type: 'submit' },
+			{ adminPostUrl: '/wp-admin/admin-post.php' },
+			{
+				id: '42',
+				tag: 'v1.0.0',
+				fingerprint: 'v2:' + 'a'.repeat(64),
+				installNonce: 'nonce-123',
+				channel: 'stable',
+			},
+			() => true,
+			() => assert.fail('Should not mark unavailable')
+		);
+
+		installRelease({ preventDefault() {} });
+		assert.equal(branchAction.disabled, false, scenario);
+		assert.equal(
+			attrs.get('hx-post') ?? null,
+			scenario === 'null-after-request'
+				? null
+				: '/wp-admin/admin.php?page=ran-booster-create',
+			scenario
+		);
+		assert.equal(formListeners.size, 0, scenario);
+		assert.equal(docListeners.size, 0, scenario);
+	}
+});
+
+test('create-page release workflow re-initializes on wpbody-content HTMX swaps and cleans up detached listeners', () => {
+	assert.match(
+		source,
+		/if \(event\.detail\?\.target\?\.id === 'wpbody-content'\) \{\s*initializeCreateReleaseWorkflow\(\);/
+	);
+	assert.match(source, /function initializeCreateReleaseWorkflow\(\) \{/);
+	assert.match(source, /if \(createReleaseForms\.has\(form\)\)/);
+	assert.match(source, /if \(form\.isConnected === false\)/);
+	assert.match(source, /activeCreateReleaseCleanup\?\.\(\)/);
+	assert.match(
+		declaration('cleanupCreateWorkflow'),
+		/requestSequence \+= 1;/
+	);
+});

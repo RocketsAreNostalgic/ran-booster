@@ -1735,24 +1735,28 @@
 				: null;
 
 			if (credentialInput) {
-				credentialInput
-					.querySelectorAll('option')
-					.forEach(function (option) {
-						const optionProvider =
-							option.getAttribute('data-provider');
-						const available =
-							!optionProvider ||
-							(provider && optionProvider === provider.code);
-						option.disabled = !available;
-						option.hidden = !available;
-					});
+				if (credentialInput.options) {
+					credentialInput
+						.querySelectorAll('option')
+						.forEach(function (option) {
+							const optionProvider =
+								option.getAttribute('data-provider');
+							const available =
+								!optionProvider ||
+								(provider && optionProvider === provider.code);
+							option.disabled = !available;
+							option.hidden = !available;
+						});
 
-				const selectedOption =
-					credentialInput.options[credentialInput.selectedIndex];
-				if (
-					clearSelection ||
-					(selectedOption && selectedOption.disabled)
-				) {
+					const selectedOption =
+						credentialInput.options[credentialInput.selectedIndex];
+					if (
+						clearSelection ||
+						(selectedOption && selectedOption.disabled)
+					) {
+						credentialInput.value = '';
+					}
+				} else if (clearSelection) {
 					credentialInput.value = '';
 				}
 			}
@@ -1799,6 +1803,13 @@
 		}
 
 		function selectCredential(select, providerCode, credentialId) {
+			if (!select) {
+				return;
+			}
+			if (!select.options) {
+				select.value = credentialId || '';
+				return;
+			}
 			const match = Array.from(select.options).find(function (option) {
 				return (
 					option.value === credentialId &&

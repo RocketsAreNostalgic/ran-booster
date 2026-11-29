@@ -235,6 +235,7 @@ function fixture({ runtime = true, fail = false, moveFail = false } = {}) {
 						boundaryTypes.push(value.type);
 						if (!this.boundary) {
 							this.boundary = new value.type({
+								...(value.props || {}),
 								children: value.children[0],
 							});
 						}
@@ -718,4 +719,33 @@ test('a static Settings Card never moves its switch during a native gesture', ()
 		assert.equal(s.form.parentElement, card, gesture);
 		assert.equal(s.input.checked, true);
 	}
+});
+
+test('global pointer, keyboard, focusout, and htmx events do not re-render already-mounted switches', () => {
+	const f = fixture();
+	const first = f.generalSwitch({ scope: 'hide_github' });
+	const second = f.generalSwitch({ scope: 'branch_sources' });
+	f.run();
+	f.flush();
+	const mountedRenders = f.counts().renders;
+	assert.equal(mountedRenders, 2);
+	// Both switches share one module-scoped SwitchBoundary class.
+	assert.equal(f.boundaryTypes.length, 2);
+	assert.equal(f.boundaryTypes[0], f.boundaryTypes[1]);
+
+	f.emit('focusout', first.host);
+	f.emit('pointerup', first.host);
+	f.emit('pointercancel', first.host);
+	f.emit('keyup', first.host, { key: 'Enter' });
+	f.emit('keyup', second.host, { key: ' ' });
+	f.emit('htmx:afterRequest', first.host);
+	f.flushTimers();
+	f.flush();
+	assert.equal(f.counts().renders, mountedRenders);
+
+	// Explicit ui-switch-update still re-renders the updated switch.
+	first.input.checked = true;
+	f.emit('ran-booster:ui-switch-update', first.input);
+	assert.equal(f.counts().renders, mountedRenders + 1);
+	assert.equal(f.tree().props.checked, true);
 });

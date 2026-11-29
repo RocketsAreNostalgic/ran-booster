@@ -302,6 +302,30 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		self::assertSame( array( 'unbounded' => str_repeat( 'x', 128 ) ), $rows['repo-42']['details'][1]['kind'] );
 	}
 
+	public function test_sequential_normalization_passes_preserve_action_confirm_messages(): void {
+		$normalizer = new ProviderRepositoryRowsNormalizer();
+		$base       = $this->base_rows();
+		$enriched   = $base;
+		$enriched['repo-42']['actions']['fixture:remove'] = array(
+			'label'           => 'Remove hook',
+			'type'            => 'post',
+			'url'             => 'https://example.test/wp-admin/admin-post.php',
+			'confirm_message' => 'Remove this webhook from the repository?',
+			'hidden'          => array(
+				'action'   => 'fixture_remove',
+				'_wpnonce' => 'nonce',
+			),
+		);
+
+		$pass_one   = $normalizer->normalize( $base, $enriched, 'gh', true );
+		$pass_two   = $normalizer->normalize( $pass_one, $pass_one, 'gh', true );
+		$pass_three = $normalizer->normalize( $pass_two, $pass_two, 'gh', false );
+
+		self::assertSame( 'Remove this webhook from the repository?', $pass_one['repo-42']['actions']['fixture:remove']['confirm'] );
+		self::assertSame( 'Remove this webhook from the repository?', $pass_two['repo-42']['actions']['fixture:remove']['confirm'] );
+		self::assertSame( 'Remove this webhook from the repository?', $pass_three['repo-42']['actions']['fixture:remove']['confirm'] );
+	}
+
 	public function test_rejects_historical_post_actions(): void {
 		$presented                              = $this->base_rows();
 		$presented['fixture:historical:abc123'] = array(

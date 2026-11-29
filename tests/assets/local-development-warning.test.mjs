@@ -300,3 +300,109 @@ test('with the guard installed an unavailable reinstall is focusable and an avai
 		delete globalThis.window;
 	}
 });
+
+test('an unavailable-provider save button stays disabled until Disabled is selected', () => {
+	const state = fixture('automatic', false);
+	const save = { disabled: false };
+	globalThis.document.querySelector = (selector) =>
+		selector ===
+		'[data-ran-booster-package-settings-save][data-ran-booster-disable-updates-only="1"]'
+			? save
+			: null;
+
+	try {
+		loadInitializer()();
+		assert.equal(save.disabled, true);
+
+		state.select.value = 'disabled';
+		state.listeners.get('change')();
+		assert.equal(save.disabled, false);
+
+		state.select.value = 'manual';
+		state.listeners.get('change')();
+		assert.equal(save.disabled, true);
+	} finally {
+		delete globalThis.document;
+		delete globalThis.window;
+	}
+});
+
+test('row reinstall tooltips swap native disabled for aria-disabled once the guard is ready', () => {
+	const signature = '\tfunction initPackageRowReinstallTooltips() {';
+	const start = source.indexOf(signature);
+	assert.notEqual(start, -1, 'The row reinstall tooltip helper must exist.');
+	let depth = 0;
+	let end = -1;
+	for (
+		let index = source.indexOf('{', start);
+		index < source.length;
+		index++
+	) {
+		if (source[index] === '{') {
+			depth += 1;
+		} else if (source[index] === '}') {
+			depth -= 1;
+			if (depth === 0) {
+				end = index + 1;
+				break;
+			}
+		}
+	}
+	const initRowTooltips = Function(
+		`"use strict"; return (${source.slice(start, end)});`
+	)();
+
+	const button = (attrs) => {
+		const map = new Map(Object.entries(attrs));
+		return {
+			disabled: true,
+			getAttribute: (name) => map.get(name) ?? null,
+			removeAttribute: (name) => map.delete(name),
+		};
+	};
+	const unavailable = button({
+		'aria-disabled': 'true',
+		title: 'Restore the Git provider before reinstalling.',
+	});
+	const busy = button({
+		'aria-disabled': 'true',
+		'aria-busy': 'true',
+		title: 'A reinstall is already in progress.',
+	});
+	const docListeners = new Map();
+	globalThis.document = {
+		addEventListener(type, listener) {
+			docListeners.set(type, listener);
+		},
+		querySelectorAll(selector) {
+			return selector ===
+				'.ran-booster-package-row__update-form [data-ran-booster-reason-tooltip] [data-ran-booster-update-button]'
+				? [unavailable, busy]
+				: [];
+		},
+	};
+	globalThis.window = { ranBoosterReasonTooltipInitialized: false };
+
+	try {
+		initRowTooltips();
+		assert.equal(unavailable.disabled, true);
+		assert.equal(
+			unavailable.getAttribute('title'),
+			'Restore the Git provider before reinstalling.'
+		);
+		assert.equal(busy.disabled, true);
+
+		globalThis.window.ranBoosterReasonTooltipInitialized = true;
+		docListeners.get('ran-booster:reason-tooltip-ready')();
+		assert.equal(unavailable.disabled, false);
+		assert.equal(unavailable.getAttribute('title'), null);
+		assert.equal(busy.disabled, true);
+		assert.equal(
+			busy.getAttribute('title'),
+			'A reinstall is already in progress.'
+		);
+	} finally {
+		delete globalThis.document;
+		delete globalThis.window;
+	}
+});

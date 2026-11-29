@@ -10,11 +10,16 @@
 
 defined( 'WPINC' ) || die;
 
-$package_paused      = true === ( $package_paused ?? false );
-$reinstall_capable   = $package_mutation_available && ! $package_paused;
-$reinstall_available = $reinstall_capable
+$provider_unavailable = isset( $provider_unavailable ) && true === $provider_unavailable;
+$package_paused       = true === ( $package_paused ?? false );
+$reinstall_capable    = $package_mutation_available && ! $package_paused;
+$reinstall_available  = $reinstall_capable
 	&& \RAN\Deployment\DeploymentPolicy::DISABLED->value !== $deployment_policy;
-$reinstall_reason    = $package_paused ? wp_strip_all_tags( (string) ( $package_paused_text ?? '' ) ) : __( 'Set Updates to Manual or Automatic before reinstalling.', 'ran-booster' );
+$reinstall_reason     = match ( true ) {
+	$provider_unavailable => __( 'Restore the Git provider before reinstalling.', 'ran-booster' ),
+	$package_paused       => wp_strip_all_tags( (string) ( $package_paused_text ?? '' ) ),
+	default               => __( 'Set Updates to Manual or Automatic before reinstalling.', 'ran-booster' ),
+};
 
 ?>
 <span class="ran-booster-reason-tooltip"<?php echo $reinstall_available ? '' : ' data-ran-booster-reason-tooltip'; ?>>

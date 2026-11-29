@@ -178,22 +178,43 @@ final readonly class BulkPackageActionService {
 
 	private function change_policy( BulkPackageAction $action, DeploymentPolicy $policy ): BulkPackageResult {
 		$snapshots = array();
+		$skipped   = array();
 		$resetting = false;
 		foreach ( $action->identifiers as $identifier ) {
 			if ( 'plugin' === $action->package_type ) {
 				PackageMutationGuard::assert_plugin_file_allowed( $identifier );
 			}
 			$package = $this->find( $action->package_type, $identifier );
-				$this->assert_lifetime( $action, $package );
+			$this->assert_lifetime( $action, $package );
 			if ( DeploymentPolicy::DISABLED !== $policy ) {
-				$this->assert_ready(
-					$package,
-					DeploymentPolicy::AUTOMATIC === $policy
-						&& PackageSource::BRANCH === $package->get_source()
-				);
+				try {
+					$this->assert_ready(
+						$package,
+						DeploymentPolicy::AUTOMATIC === $policy
+							&& PackageSource::BRANCH === $package->get_source()
+					);
+				} catch ( BulkPackageActionFailure $failure ) {
+					if ( 'provider_unavailable' !== $failure->reason ) {
+						throw $failure;
+					}
+					$this->increment( $skipped, $failure->reason );
+					continue;
+				}
 			}
 			$snapshots[] = $this->snapshot( $package );
 			$resetting   = $resetting || ReleaseRecheck::would_reset( $package->get_source(), $package->get_deployment_policy(), $policy );
+		}
+
+		if ( array() === $snapshots ) {
+			return BulkPackageResult::policy(
+				$action->operation,
+				array(
+					'selected'  => 0,
+					'changed'   => 0,
+					'unchanged' => 0,
+				),
+				$skipped
+			);
 		}
 
 		$result = 'plugin' === $action->package_type
@@ -203,7 +224,7 @@ final readonly class BulkPackageActionService {
 			ReleaseRecheck::request( $action->package_type );
 		}
 
-		return BulkPackageResult::policy( $action->operation, $result );
+		return BulkPackageResult::policy( $action->operation, $result, $skipped );
 	}
 
 	private function queue_updates( BulkPackageAction $action ): BulkPackageResult {

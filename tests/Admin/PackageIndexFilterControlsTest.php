@@ -256,7 +256,7 @@ final class PackageIndexFilterControlsTest extends TestCase {
 
 		self::assertStringContainsString( '<table class="wp-list-table widefat plugins ran-booster-package-table" data-package-type="' . $type . '">', $html );
 		self::assertStringContainsString( '<thead>', $html );
-		self::assertMatchesRegularExpression( '/<tr>\s*<td><\/td>\s*<td colspan="3">\s*No managed ' . $plural . ' match the current filters\./', $html );
+		self::assertMatchesRegularExpression( '/<tr>\s*<td class="hide-if-no-js"><\/td>\s*<td colspan="3">\s*No managed ' . $plural . ' match the current filters\./', $html );
 		self::assertStringNotContainsString( 'ran-booster-package-empty-state', $html );
 		self::assertStringNotContainsString( 'Add your first ' . $type, $html );
 	}

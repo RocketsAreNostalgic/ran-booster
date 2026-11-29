@@ -266,6 +266,17 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-reinstall-capable="0"', $html );
 		self::assertStringContainsString( 'title="Updates are paused by a site setting."', $html );
 		self::assertStringContainsString( 'role="tooltip" hidden>Updates are paused by a site setting.</span>', $html );
+
+		// An unavailable provider states that reason instead of telling the operator to change Updates.
+		$package_paused             = false;
+		$provider_unavailable       = true;
+		$package_mutation_available = false;
+		$deployment_policy          = 'manual';
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/reinstall.php';
+		$html = (string) ob_get_clean();
+		self::assertStringContainsString( 'title="Restore the Git provider before reinstalling."', $html );
+		self::assertStringContainsString( 'role="tooltip" hidden>Restore the Git provider before reinstalling.</span>', $html );
 	}
 
 	public function test_failed_package_submission_marks_form_for_leave_warning(): void {
@@ -719,7 +730,7 @@ final class RepeatPackageViewTest extends TestCase {
 		$notice_text = $xpath->evaluate( 'string(.)', $notice_content );
 		self::assertIsString( $notice_text );
 		self::assertStringContainsString( 'Git provider unavailable.', $notice_text );
-		self::assertStringContainsString( 'This package remains linked but cannot be edited or deployed until its Git provider is registered again.', $notice_text );
+		self::assertStringContainsString( 'This package remains linked, but it cannot be deployed or changed except to turn updates off until its Git provider is registered again.', $notice_text );
 		self::assertStringContainsString( 'owner/example', $notice_text );
 		self::assertStringContainsString( 'provider-id', $notice_text );
 		self::assertStringContainsString( 'id="ran-booster-package-edit-form"', $html );

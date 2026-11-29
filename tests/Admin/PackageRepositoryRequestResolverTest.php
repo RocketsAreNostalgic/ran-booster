@@ -27,6 +27,7 @@ use RAN\RepositoryProvider\RepositoryBrowseResult;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryProvider;
+use RAN\RepositoryProvider\UnknownProvider;
 use RAN\RepositoryProvider\UnsupportedProviderCapability;
 use RAN\RepositoryProvider\WebhookEnvelope;
 use RAN\RepositoryProvider\WebhookNormalizer;
@@ -722,6 +723,72 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 			),
 			$this->stored_plugin( 'owner/repository', null, false, 'gh', 'provider-id-1', '' )
 		);
+	}
+
+	public function test_unchanged_disabled_edit_succeeds_without_a_registered_provider(): void {
+		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry() );
+		$result   = $resolver->resolve_unchanged(
+			array_merge(
+				$this->edit_request(),
+				array(
+					'branch'            => 'trunk',
+					'deployment_policy' => DeploymentPolicy::DISABLED->value,
+				)
+			),
+			$this->stored_plugin( 'workspace/repository', 'bitbucket-deploy', true )
+		);
+
+		self::assertIsArray( $result );
+		self::assertSame( 'bb', $result['provider'] );
+		self::assertSame( DeploymentPolicy::DISABLED->value, $result['deployment_policy'] );
+		self::assertSame( 'bitbucket-deploy', $result['credential_id'] );
+		self::assertSame( '1', $result['private'] );
+	}
+
+	public function test_unchanged_manual_edit_still_requires_a_registered_provider(): void {
+		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry() );
+
+		$this->expectException( UnknownProvider::class );
+
+		$resolver->resolve_unchanged(
+			array_merge(
+				$this->edit_request(),
+				array(
+					'branch'            => 'trunk',
+					'deployment_policy' => DeploymentPolicy::MANUAL->value,
+				)
+			),
+			$this->stored_plugin( 'workspace/repository', 'bitbucket-deploy', true )
+		);
+	}
+
+	public function test_unchanged_release_edit_accepts_an_empty_stored_branch(): void {
+		$stored = new class() extends Plugin {
+			public function get_branch(): mixed {
+				return '';
+			}
+		};
+		$stored->set_repository( new ManagedRepository( 'bb', 'workspace/repository', 'provider-id-42', 'main', false, null ) );
+		$stored->set_subdirectory( '' );
+		$stored->set_source( \RAN\PackageSource::RELEASE_ASSET, 1 );
+		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry() );
+
+		$result = $resolver->resolve_unchanged(
+			array_merge(
+				$this->edit_request(),
+				array(
+					'branch'            => '',
+					'credential_id'     => '',
+					'subdirectory'      => '',
+					'deployment_policy' => DeploymentPolicy::DISABLED->value,
+				)
+			),
+			$stored
+		);
+
+		self::assertIsArray( $result );
+		self::assertSame( '', $result['branch'] );
+		self::assertSame( DeploymentPolicy::DISABLED->value, $result['deployment_policy'] );
 	}
 
 	/** @return array<string, mixed> */

@@ -437,6 +437,57 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		self::assertNull( $uncertain_lock->current_token() );
 	}
 
+	public function test_return_preflight_and_execution_fail_closed_on_fresh_and_expired_lock_and_preview_runs_before_lock(): void {
+		$package = $this->package( 'plugin', 'example/example.php', 'example', '1.0.0', branch: 'main' );
+		$lock    = new WordPressUpdaterLock();
+
+		// R1: Fresh AND expired auto_updater.lock rows fail closed before any provider/HTTP call and preserve the exact lock token.
+		foreach ( array( (string) time(), (string) ( time() - 7200 ) ) as $token ) {
+			$this->database->option_rows['auto_updater.lock'] = $token;
+			$provider_calls                                   = 0;
+			$store    = new RuntimeReleaseStore();
+			$provider = $this->archive_provider(
+				resolved_commit: self::COMMIT_A,
+				on_prepare: static function () use ( &$provider_calls ): void {
+					++$provider_calls;
+				}
+			);
+			$facade   = $this->build_facade( $package, $provider, $store, $this->succeeding_executor(), null, $lock );
+
+			$preview = $facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, 'main', 'nonce' );
+			self::assertFalse( $preview['successful'] );
+			self::assertSame( DeploymentOutcome::CODE_LOCK_UNAVAILABLE, $preview['code'] );
+			self::assertSame( 0, $provider_calls );
+			self::assertSame( $token, $this->database->option_rows['auto_updater.lock'] );
+
+			$result = $facade->return_to_branch( 'plugin', 'example/example.php', 1, 'nonce' );
+			self::assertFalse( $result->successful() );
+			self::assertSame( DeploymentOutcome::CODE_LOCK_UNAVAILABLE, $result->code() );
+			self::assertSame( 0, $provider_calls );
+			self::assertSame( $token, $this->database->option_rows['auto_updater.lock'] );
+			self::assertSame( array(), $store->transitions );
+		}
+		unset( $this->database->option_rows['auto_updater.lock'] );
+
+		// O1: Programmatic 4-arg return_to_branch() runs preview BEFORE acquiring auto_updater.lock, then holds the lock during execution.
+		$lock_states_during_prepare = array();
+		$o1_store                   = new RuntimeReleaseStore();
+		$o1_provider                = $this->archive_provider(
+			resolved_commit: self::COMMIT_A,
+			on_prepare: static function () use ( $lock, &$lock_states_during_prepare ): void {
+				$lock_states_during_prepare[] = $lock->is_occupied();
+			}
+		);
+		$o1_facade                  = $this->build_facade( $package, $o1_provider, $o1_store, $this->succeeding_executor(), null, $lock );
+		$GLOBALS['ran_booster_admitted_download_fixture'] = $this->plugin_zip( 'example', 'example.php', '1.2.0' );
+		$GLOBALS['ran_booster_admitted_http_responses']   = array( 200, 200 );
+
+		$o1_result = $o1_facade->return_to_branch( 'plugin', 'example/example.php', 1, 'nonce' );
+		self::assertTrue( $o1_result->successful(), $o1_result->code() );
+		self::assertSame( array( false, true ), $lock_states_during_prepare, 'Preview must run before acquiring auto_updater.lock; execution must hold it.' );
+		self::assertFalse( $lock->is_occupied() );
+	}
+
 	/**
 	 * @param (callable(string): ?string)|null $public_profiles
 	 */

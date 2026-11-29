@@ -88,6 +88,20 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 		}
 	}
 
+	/**
+	 * Report whether any auto_updater.lock row is currently present (fresh, expired,
+	 * or malformed) without writing or reclaiming it.
+	 */
+	public function is_occupied(): bool {
+		$holder = $this->read_lock_value( $this->require_options_table() );
+		if ( null !== $holder ) {
+			self::$refused_by = $holder;
+			return true;
+		}
+
+		return false;
+	}
+
 	public function try_acquire_without_reclaim( string $owner_operation = self::DEFAULT_OPERATION ): ?string {
 		self::$refused_by = null;
 		// The read that finds a row present refuses and names its holder; an insert lost to a racing owner names none.

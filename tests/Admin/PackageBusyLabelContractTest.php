@@ -64,8 +64,8 @@ final class PackageBusyLabelContractTest extends TestCase {
 	public function test_release_view_has_a_status_in_each_busy_form(): void {
 		$source = $this->source( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php' );
 
-		// Recheck, Check releases, branch track form (literal), switch confirmation, return to branch, return confirmation, and managed track (shared template).
-		self::assertSame( 7, substr_count( $source, 'role="status" aria-live="polite" data-ran-booster-submit-busy-status' ) );
+		// Recheck, Check releases, branch track form (literal), switch/return confirmation (shared template), return to branch, and managed track (shared template).
+		self::assertSame( 6, substr_count( $source, 'role="status" aria-live="polite" data-ran-booster-submit-busy-status' ) );
 		self::assertStringContainsString( "'branch' === \$mode", $source );
 	}
 

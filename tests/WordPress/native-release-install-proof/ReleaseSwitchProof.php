@@ -10,6 +10,7 @@ use RAN\Admin\AdminPackageProjection;
 use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
 use RAN\PackageOperation;
 use RAN\PackageRemoval\PackageRemovalService;
+use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
 
 if ( ! defined( 'RAN_BOOSTER_RELEASE_SWITCH_PROOF_LIBRARY_ONLY' ) ) {
@@ -90,6 +91,23 @@ final class RAN_Booster_ReleaseSwitchProof {
 
 	private function archive( int $number ): string {
 		return $this->archive_root . '/' . $this->slug . '-' . $number . '.zip';
+	}
+
+	private function branch_archive(): string {
+		return $this->archive_root . '/' . $this->slug . '-branch.zip';
+	}
+
+	private function seed_branch_archive(): void {
+		$zip = new ZipArchive();
+		if ( true !== $zip->open( $this->branch_archive(), ZipArchive::CREATE | ZipArchive::OVERWRITE ) ) {
+			throw new RuntimeException( 'Fixture branch archive could not be written.' );
+		}
+		$root = 'switch-proof-' . $this->slug . '-aaaaaaa';
+		$zip->addFromString( $root . '/' . $this->metadata, $this->contents( '2.1.0', false ) );
+		if ( 'theme' === $this->kind ) {
+			$zip->addFromString( $root . '/index.php', '<?php' );
+		}
+		$zip->close();
 	}
 
 	private function branch_version(): string {
@@ -278,6 +296,12 @@ final class RAN_Booster_ReleaseSwitchProof {
 			++$this->streams;
 			if ( ! copy( $this->archive( $number - 200 ), $args['filename'] ) ) {
 				throw new RuntimeException( 'Synthetic HTTP asset stream failed.' );
+			}
+			$body = '';
+		} elseif ( str_contains( $path, '/zipball/' ) && true === ( $args['stream'] ?? false ) && is_string( $args['filename'] ?? null ) ) {
+			++$this->streams;
+			if ( ! copy( $this->branch_archive(), $args['filename'] ) ) {
+				throw new RuntimeException( 'Synthetic HTTP branch zipball stream failed.' );
 			}
 			$body = '';
 		} elseif ( str_ends_with( $path, '/releases' ) ) {
@@ -626,14 +650,11 @@ final class RAN_Booster_ReleaseSwitchProof {
 		);
 
 		$remote_requests = 0;
-		add_filter(
-			'pre_http_request',
-			static function () use ( &$remote_requests ): WP_Error {
-				++$remote_requests;
-				return new WP_Error( 'branch_return_proof_unexpected_http' );
-			},
-			PHP_INT_MIN
-		);
+		$deny_http       = static function () use ( &$remote_requests ): WP_Error {
+			++$remote_requests;
+			return new WP_Error( 'branch_return_proof_unexpected_http' );
+		};
+		add_filter( 'pre_http_request', $deny_http, PHP_INT_MIN );
 
 		foreach ( array( time(), time() - HOUR_IN_SECONDS - 60 ) as $time ) {
 			$token = (string) $time;
@@ -663,17 +684,121 @@ final class RAN_Booster_ReleaseSwitchProof {
 				}
 			}
 		}
-		$controls->process_admin_post_request( 'return_to_branch', $request );
+		if ( 0 !== $remote_requests ) {
+			throw new RuntimeException( 'Occupied updater lock triggered remote HTTP during Return to Branch.' );
+		}
+		remove_filter( 'pre_http_request', $deny_http, PHP_INT_MIN );
+
+		$this->seed_branch_archive();
+		add_filter( 'pre_http_request', $this->http( ... ), PHP_INT_MIN, 3 );
+		$choose_url = $controls->process_admin_post_request( 'return_to_branch', $request );
+		parse_str( (string) wp_parse_url( $choose_url, PHP_URL_QUERY ), $choose_query );
+		if ( 'return_choose' !== ( $choose_query['ran_booster_release_result'] ?? null ) ) {
+			throw new RuntimeException( 'Unconfirmed Use branch did not redirect to the confirmation step: ' . wp_json_encode( $choose_query ) );
+		}
+		$this->assert_row( true );
+		$this->assert_files( '2.0.0', true, $this->directory );
+
+		$package = new AdminPackageProjection( $this->kind, $this->identity, $this->slug, 'gh', 'release_asset', 2, 'manual', admin_url( 'admin.php' ) );
+		$get     = $_GET; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Restore the CLI fixture's request after rendering the signed redirect.
+		$_GET    = $choose_query;
+		ob_start();
+		try {
+			$controls->render_advanced_source_section( 'edit', $this->kind, 'branch', $package, $package->settings_url() );
+		} finally {
+			$confirm_html = (string) ob_get_clean();
+			$_GET         = $get;
+		}
+		if ( ! str_contains( $confirm_html, 'Switch and update to 2.1.0' ) || str_contains( $confirm_html, 'confirm_older_branch' ) ) {
+			throw new RuntimeException( 'Return-to-Branch confirmation form did not render the expected 2.1.0 upgrade preview.' );
+		}
+		$dom = new DOMDocument();
+		$dom->loadHTML( $confirm_html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath  = new DOMXPath( $dom );
+		$inputs = $xpath->query( '//form[contains(@class, "ran-booster-switch-confirmation__form")]//input[@type="hidden"]' );
+		if ( false === $inputs || 0 === $inputs->length ) {
+			throw new RuntimeException( 'No Return-to-Branch confirmation form hidden fields were rendered.' );
+		}
+		$confirmed_post = array();
+		foreach ( $inputs as $input ) {
+			if ( $input instanceof DOMElement ) {
+				$confirmed_post[ $input->getAttribute( 'name' ) ] = $input->getAttribute( 'value' );
+			}
+		}
+
+		// Execute the confirmed POST in a fresh WP-CLI request whose bootstrap mirrors admin-post.php so ManagedReleaseTargetRegistrar skips native target registration.
+		$bootstrap = $this->archive_root . '/' . $this->slug . '-return-post-bootstrap.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Temporary WP-CLI --require bootstrap outside ran-booster/.
+		file_put_contents(
+			$bootstrap,
+			"<?php\nWP_CLI::add_wp_hook( 'muplugins_loaded', static function (): void {\n\t\$_SERVER['REQUEST_METHOD'] = 'POST';\n\t\$_SERVER['SCRIPT_NAME']    = '/wp-admin/admin-post.php';\n\t\$_POST['action']           = 'ran_booster_release_return_to_branch';\n}, PHP_INT_MIN );\n"
+		);
+		try {
+			$command = array( (string) getenv( 'PHP_BIN' ), '-d', 'memory_limit=512M', (string) getenv( 'WP_CLI_BIN' ), '--require=' . $bootstrap, 'eval-file', __FILE__, '--path=' . ABSPATH, '--user=' . (string) getenv( 'RAN_RELEASE_SWITCH_PROOF_USER' ) );
+			$env     = array_merge(
+				getenv(),
+				array(
+					'RAN_RELEASE_SWITCH_PROOF_PHASE'       => 'branch-return-confirm',
+					'RAN_RELEASE_SWITCH_PROOF_RETURN_POST' => (string) wp_json_encode( $confirmed_post ),
+				)
+			);
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Confirmed Return-to-Branch must run in a fresh admin-post.php-shaped request without native target registration.
+			$process = proc_open(
+				$command,
+				array(
+					1 => array( 'pipe', 'w' ),
+					2 => array( 'pipe', 'w' ),
+				),
+				$pipes,
+				null,
+				$env
+			);
+			if ( ! is_resource( $process ) ) {
+				throw new RuntimeException( 'Confirmed Return-to-Branch request could not start.' );
+			}
+			$output = (string) stream_get_contents( $pipes[1] );
+			$errors = (string) stream_get_contents( $pipes[2] );
+			if ( 0 !== proc_close( $process ) ) {
+				throw new RuntimeException( 'Confirmed Return-to-Branch request failed: ' . $errors . "\n" . $output );
+			}
+		} finally {
+			if ( is_file( $bootstrap ) ) {
+				wp_delete_file( $bootstrap );
+			}
+		}
+
 		$row = $this->managed_row();
 		if ( 'branch' !== ( $row['source'] ?? null ) || '3' !== (string) ( $row['source_revision'] ?? '' )
-			|| null !== ( $row['release_configuration'] ?? null ) || null !== $this->lock_row() || 0 !== $remote_requests ) {
-			throw new RuntimeException( 'Use branch did not commit locally after the fixture freed the lock.' );
+			|| null !== ( $row['release_configuration'] ?? null ) || 'main' !== ( $row['branch'] ?? null ) || null !== $this->lock_row() ) {
+			throw new RuntimeException( 'Use branch did not install and commit Branch after the fixture freed the lock: ' . wp_json_encode( $row ) );
 		}
-		$this->assert_files( '2.0.0', true, $this->directory );
+		$this->assert_files( '2.1.0', false, $this->directory );
 		$this->assert_activation();
 		$this->attest();
-		$this->report( 'branch_restored_after_lock', '2.0.0' );
+		$this->report( 'branch_restored_after_lock', '2.1.0' );
 		$this->cleanup();
+	}
+
+	public function branch_return_confirm(): void {
+		$this->attest();
+		$container = require dirname( __DIR__ ) . '/core-container-fixture.php';
+		$registrar = $container->make( ManagedReleaseTargetRegistrar::class );
+		if ( null !== $registrar->target( $this->kind, $this->identity ) ) {
+			throw new RuntimeException( 'Native target must not be registered during a confirmed return_to_branch POST.' );
+		}
+		$raw_post = getenv( 'RAN_RELEASE_SWITCH_PROOF_RETURN_POST' );
+		$post     = is_string( $raw_post ) ? json_decode( $raw_post, true ) : null;
+		if ( ! is_array( $post ) ) {
+			throw new RuntimeException( 'Confirmed Return-to-Branch POST payload is missing.' );
+		}
+		add_filter( 'pre_http_request', $this->http( ... ), PHP_INT_MIN, 3 );
+		$controls = $container->make( ReleaseManagementControls::class );
+		$url      = $controls->process_admin_post_request( 'return_to_branch', $post );
+		parse_str( (string) wp_parse_url( $url, PHP_URL_QUERY ), $query );
+		if ( isset( $query['ran_booster_release_result'] ) ) {
+			throw new RuntimeException( 'Confirmed Return-to-Branch returned error: ' . (string) wp_json_encode( $query['ran_booster_release_result'] ) );
+		}
+		$this->report( 'branch_restored', '2.1.0' );
 	}
 
 	public function competing(): void {
@@ -1139,6 +1264,7 @@ if ( ! defined( 'RAN_BOOSTER_RELEASE_SWITCH_PROOF_LIBRARY_ONLY' ) ) {
 		'run' => $ran_booster_release_switch_proof->run(),
 		'compete' => $ran_booster_release_switch_proof->competing(),
 		'branch-return' => $ran_booster_release_switch_proof->branch_return(),
+		'branch-return-confirm' => $ran_booster_release_switch_proof->branch_return_confirm(),
 		'readback' => $ran_booster_release_switch_proof->readback(),
 		'release' => $ran_booster_release_switch_proof->release_after_interruption(),
 		'retry' => $ran_booster_release_switch_proof->retry_switch(),

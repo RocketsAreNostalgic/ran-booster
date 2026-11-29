@@ -3938,4 +3938,66 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'name="confirm_older_branch" value="1" required', $html );
 		self::assertStringContainsString( 'Switch and downgrade to 0.8.0', $html );
 	}
+
+	public function test_return_to_branch_preflight_and_unconfirmed_post_fail_closed_when_updater_lock_is_occupied(): void {
+		$original_wpdb = $GLOBALS['wpdb'] ?? null;
+		try {
+			foreach ( array( (string) time(), (string) ( time() - 7200 ) ) as $token ) {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated test assigns a wpdb double to prove occupied-lock refusal.
+				$GLOBALS['wpdb'] = new class( $token ) {
+					public string $options = 'wp_options';
+					public function __construct( public string $lock_value ) {
+					}
+					public function prepare( string $query, mixed ...$args ): string {
+						unset( $args );
+						return $query;
+					}
+					public function query( string $query ): int {
+						unset( $query );
+						return 0;
+					}
+					public function get_var( string $query ): string {
+						unset( $query );
+						return $this->lock_value;
+					}
+				};
+				$tracking        = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
+				$controls        = ReleaseManagementFixture::controls( $tracking );
+
+				$post_url = $controls->process_admin_post_request(
+					'return_to_branch',
+					array(
+						'expected_type'            => 'plugin',
+						'expected_identifier'      => 'example/example.php',
+						'expected_source_revision' => '3',
+						'_wpnonce'                 => $this->nonce( 'return_to_branch' ),
+					)
+				);
+				$query    = $this->query_of( $post_url );
+				self::assertSame( 'lock_unavailable', $query['ran_booster_release_result'] ?? null );
+				self::assertSame( array(), $tracking->calls );
+
+				$ajax = $controls->process_return_preflight_request(
+					array(
+						'expected_type'            => 'plugin',
+						'expected_identifier'      => 'example/example.php',
+						'expected_source_revision' => '3',
+						'target_branch'            => 'main',
+						'_wpnonce'                 => $this->nonce( 'return_preflight' ),
+					)
+				);
+				self::assertFalse( $ajax['successful'] );
+				self::assertSame( 'lock_unavailable', $ajax['code'] );
+				self::assertSame( array(), $tracking->calls );
+				self::assertSame( $token, $GLOBALS['wpdb']->lock_value );
+			}
+		} finally {
+			if ( null === $original_wpdb ) {
+				unset( $GLOBALS['wpdb'] );
+			} else {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the saved wpdb global after the isolated test.
+				$GLOBALS['wpdb'] = $original_wpdb;
+			}
+		}
+	}
 }

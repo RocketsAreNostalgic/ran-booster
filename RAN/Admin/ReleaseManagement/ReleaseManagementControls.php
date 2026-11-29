@@ -20,6 +20,7 @@ use RAN\PackageSource;
 use RAN\RepositoryProvider\GitReferenceSyntax;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\Storage\RepositorySourceGuard;
+use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use Throwable;
 
@@ -267,9 +268,7 @@ final class ReleaseManagementControls {
 						$blocker = 'unable_to_check';
 					}
 					if ( '' !== $blocker ) {
-						ob_start();
-						$this->display->render_operation_notice( $blocker, false, $type, $result['identifier'] );
-						$operation_notice_html = (string) ob_get_clean();
+						$operation_notice_html = $this->capture_operation_notice( $blocker, false, $type, $result['identifier'] );
 					} elseif ( null !== $status ) {
 						$chooser = $this->switch_choices( $type, $status->identifier(), $status->source_revision(), $result['channel'], $status, $nonces['enable'] );
 						if ( $chooser['successful'] ) {
@@ -290,26 +289,20 @@ final class ReleaseManagementControls {
 						$blocker = 'unable_to_check';
 					}
 					if ( '' !== $blocker ) {
-						ob_start();
-						$this->display->render_operation_notice( $blocker, false, $type, $result['identifier'] );
-						$operation_notice_html = (string) ob_get_clean();
+						$operation_notice_html = $this->capture_operation_notice( $blocker, false, $type, $result['identifier'] );
 					} elseif ( null !== $status ) {
 						$preview = $this->return_preview_payload( $type, $status->identifier(), $status->source_revision(), $target_branch, $nonces['return_preflight'], $nonces['return_to_branch'] );
 						if ( $preview['successful'] ) {
 							$return_confirmation = $preview['data'];
 						} else {
-							ob_start();
-							$this->display->render_operation_notice( $preview['code'], false, $type, $result['identifier'] );
-							$operation_notice_html = (string) ob_get_clean();
+							$operation_notice_html = $this->capture_operation_notice( $preview['code'], false, $type, $result['identifier'] );
 						}
 					}
 				}
 			} elseif ( ! $this->is_top_level_switch_outcome( $code ) ) {
 				[ $code, $successful ] = ReleaseTrackingOperations::settled( $code, $result['successful'], $status, $result['detail'] );
 				$reload_url            = '' !== $result['identifier'] ? $this->return_url( $result['type'], $result['identifier'], true ) : '';
-				ob_start();
-				$this->request_boundary( fn () => $this->display->render_operation_notice( $code, $successful, $result['type'], $result['identifier'], $result['channel'], $status, $result['reason'], $result['detail'], $reload_url ), null );
-				$operation_notice_html = (string) ob_get_clean();
+				$operation_notice_html = $this->capture_operation_notice( $code, $successful, $result['type'], $result['identifier'], $result['channel'], $status, $result['reason'], $result['detail'], $reload_url );
 			}
 		}
 		$browse_candidates = array();
@@ -522,9 +515,7 @@ final class ReleaseManagementControls {
 
 	public function handle_prospective_install(): never {
 		// This controller selects and validates the exact purpose nonce before reading prospective domain values.
-		// Read the mutable global defensively: another plugin may have replaced it.
-		$request = $GLOBALS['_POST'] ?? null;
-		$request = is_array( $request ) ? $request : array();
+		$request = $this->post_request();
 		$outcome = $this->process_prospective_request( 'install', $request );
 		$url     = 'installed' === $outcome['code'] && $outcome['successful']
 			? $this->return_url( $outcome['type'], $outcome['identifier'], true )
@@ -608,12 +599,40 @@ final class ReleaseManagementControls {
 
 	private function handle_admin_post( string $operation ): never {
 		// This controller validates local authority and the operation-specific nonce before optional values.
+		$this->redirect_to( $this->process_admin_post_request( $operation, $this->post_request() ) );
+	}
+
+	/** @return array<string, mixed> */
+	private function post_request(): array {
 		// Read the mutable global defensively: another plugin may have replaced it.
 		$request = $GLOBALS['_POST'] ?? null;
-		$request = is_array( $request ) ? $request : array();
-		$url     = $this->process_admin_post_request( $operation, $request );
+		return is_array( $request ) ? $request : array();
+	}
 
-		$this->redirect_to( $url );
+	/** @param array<string, mixed> $request */
+	private function string_field( array $request, string $key, bool $trim = false ): string {
+		$value = is_string( $request[ $key ] ?? null ) ? wp_unslash( $request[ $key ] ) : '';
+		return $trim ? trim( $value ) : $value;
+	}
+
+	private function can_manage_package( string $type ): bool {
+		return current_user_can( 'manage_options' ) && current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' );
+	}
+
+	private function capture_operation_notice(
+		string $code,
+		bool $successful,
+		string $type,
+		string $identifier,
+		string $channel = '',
+		?ReleaseTrackingStatus $status = null,
+		string $reason = '',
+		string $detail = '',
+		string $reload_url = ''
+	): string {
+		ob_start();
+		$this->request_boundary( fn () => $this->display->render_operation_notice( $code, $successful, $type, $identifier, $channel, $status, $reason, $detail, $reload_url ), null );
+		return (string) ob_get_clean();
 	}
 
 	private function redirect_to( string $url ): never {
@@ -720,40 +739,35 @@ final class ReleaseManagementControls {
 							}
 						}
 					} elseif ( 'return_to_branch' === $operation ) {
-						$confirmed = is_string( $request['confirm_return'] ?? null ) && '1' === wp_unslash( $request['confirm_return'] );
-						if ( ! $confirmed ) {
-							$target_branch = is_string( $request['target_branch'] ?? null ) ? trim( wp_unslash( $request['target_branch'] ) ) : '';
+						if ( '1' !== $this->string_field( $request, 'confirm_return' ) ) {
+							$target_branch = $this->string_field( $request, 'target_branch', true );
 							if ( '' !== $target_branch && ! $this->valid_target_branch( $target_branch ) ) {
 								$outcome = $this->package_outcome( $type, $identifier, 'invalid_branch', false );
 							} else {
-								$status                    = $this->request_boundary( fn () => $this->tracking->status( $type, $identifier, $revision ), null );
-								$policy                    = $this->request_boundary( $this->updates_forced_off, null );
-								$return_provider_available = $this->request_boundary( fn (): bool => $this->tracking->return_provider_available( $type, $identifier ), false );
-								$blocker                   = $this->return_blocker( $type, $status, $policy, $return_provider_available );
-								if ( '' !== $blocker || null === $status ) {
-									$outcome = $this->package_outcome( $type, $identifier, '' !== $blocker ? $blocker : 'source_changed', false );
-								} else {
-									$outcome = $this->package_outcome( $type, $identifier, 'return_choose', false ) + array(
+								$status  = $this->request_boundary( fn () => $this->tracking->status( $type, $identifier, $revision ), null );
+								$policy  = $this->request_boundary( $this->updates_forced_off, null );
+								$avail   = $this->request_boundary( fn (): bool => $this->tracking->return_provider_available( $type, $identifier ), false );
+								$blocker = $this->return_blocker( $type, $status, $policy, $avail );
+								$outcome = '' !== $blocker || null === $status
+									? $this->package_outcome( $type, $identifier, '' !== $blocker ? $blocker : 'source_changed', false )
+									: $this->package_outcome( $type, $identifier, 'return_choose', false ) + array(
 										'detail'        => hash( 'sha256', $nonce . '|' . $status->installed_version() . '|' . $target_branch ),
 										'return_branch' => $target_branch,
 									);
-								}
 							}
 						} else {
-							$branch          = is_string( $request['confirmed_branch'] ?? null ) ? trim( wp_unslash( $request['confirmed_branch'] ) ) : '';
-							$commit          = is_string( $request['confirmed_commit'] ?? null ) ? trim( wp_unslash( $request['confirmed_commit'] ) ) : '';
-							$branch_version  = $this->bounded_release_token( is_string( $request['confirmed_branch_version'] ?? null ) ? wp_unslash( $request['confirmed_branch_version'] ) : '', 64 );
-							$installed_proof = $this->bounded_release_token( is_string( $request['confirmed_installed_version'] ?? null ) ? wp_unslash( $request['confirmed_installed_version'] ) : '', 64 );
-							$older_value     = is_string( $request['confirmed_branch_older'] ?? null ) ? wp_unslash( $request['confirmed_branch_older'] ) : '';
-							$return_nonce    = is_string( $request['confirmed_return_nonce'] ?? null ) ? sanitize_text_field( wp_unslash( $request['confirmed_return_nonce'] ) ) : '';
-							$older_confirmed = is_string( $request['confirm_older_branch'] ?? null ) && '1' === wp_unslash( $request['confirm_older_branch'] );
+							$branch          = $this->string_field( $request, 'confirmed_branch', true );
+							$commit          = $this->string_field( $request, 'confirmed_commit', true );
+							$branch_version  = $this->bounded_release_token( $this->string_field( $request, 'confirmed_branch_version' ), 64 );
+							$installed_proof = $this->bounded_release_token( $this->string_field( $request, 'confirmed_installed_version' ), 64 );
+							$older_value     = $this->string_field( $request, 'confirmed_branch_older' );
+							$return_nonce    = sanitize_text_field( $this->string_field( $request, 'confirmed_return_nonce' ) );
+							$older_confirmed = '1' === $this->string_field( $request, 'confirm_older_branch' );
 							$return_action   = $this->confirmed_return_nonce_action( $type, $identifier, $revision, $branch, $commit, $branch_version, $installed_proof, '1' === $older_value, $nonce );
 
 							if ( ! $this->valid_target_branch( $branch )
 								|| 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $commit )
-								|| '' === $branch_version
-								|| '' === $installed_proof
-								|| '' === $return_nonce
+								|| '' === $branch_version || '' === $installed_proof || '' === $return_nonce
 								|| ! in_array( $older_value, array( '0', '1' ), true )
 								|| 1 !== wp_verify_nonce( $return_nonce, $return_action ) ) {
 								$outcome = $this->package_outcome( $type, $identifier, 'branch_selection_changed', false );
@@ -822,17 +836,35 @@ final class ReleaseManagementControls {
 	}
 
 	public function handle_switch_preflight(): void {
-		$request = $GLOBALS['_POST'] ?? null;
-		$request = is_array( $request ) ? $request : array();
-
-		wp_send_json( $this->process_switch_preflight_request( $request ) );
+		wp_send_json( $this->process_switch_preflight_request( $this->post_request() ) );
 	}
 
 	public function handle_return_preflight(): void {
-		$request = $GLOBALS['_POST'] ?? null;
-		$request = is_array( $request ) ? $request : array();
+		wp_send_json( $this->process_return_preflight_request( $this->post_request() ) );
+	}
 
-		wp_send_json( $this->process_return_preflight_request( $request ) );
+	/**
+	 * @param array<string, mixed> $request
+	 * @return array{type:string,identifier:string,revision:int,nonce:string,mutation_action:string}|string
+	 */
+	private function validate_preflight_request( array $request, string $preflight_op, string $mutation_op, string $channel = '' ): array|string {
+		$type       = $this->strict_requested_type( $request );
+		$identifier = $this->requested_identifier( $request );
+		$revision   = $this->requested_revision( $request );
+		$nonce      = sanitize_text_field( $this->string_field( $request, '_wpnonce' ) );
+		if ( '' === $type || '' === $identifier || $revision < 1 ) {
+			return 'invalid_request';
+		}
+		if ( ! $this->can_manage_package( $type ) ) {
+			return 'forbidden';
+		}
+		$mutation_action = $this->request_boundary( fn (): string => $this->tracking->nonce_action( $mutation_op, $type, $identifier, $revision ), '' );
+		$action          = $this->request_boundary( fn (): string => $this->tracking->nonce_action( $preflight_op, $type, $identifier, $revision, $channel ), '' );
+		if ( '' === $mutation_action || '' === $action || '' === $nonce || 1 !== wp_verify_nonce( $nonce, $action ) ) {
+			return 'invalid_request';
+		}
+
+		return compact( 'type', 'identifier', 'revision', 'nonce', 'mutation_action' );
 	}
 
 	/**
@@ -842,35 +874,25 @@ final class ReleaseManagementControls {
 	 * @return array{successful:true,code:string,data:ReturnOption}|SwitchError
 	 */
 	public function process_return_preflight_request( array $request ): array {
-		$type          = $this->strict_requested_type( $request );
-		$identifier    = $this->requested_identifier( $request );
-		$revision      = $this->requested_revision( $request );
-		$nonce         = is_string( $request['_wpnonce'] ?? null ) ? sanitize_text_field( wp_unslash( $request['_wpnonce'] ) ) : '';
-		$target_branch = is_string( $request['target_branch'] ?? null ) ? trim( wp_unslash( $request['target_branch'] ) ) : '';
-		if ( '' === $type || '' === $identifier || $revision < 1 ) {
-			return $this->preflight_error_payload( 'invalid_request' );
+		$validated = $this->validate_preflight_request( $request, 'return_preflight', 'return_to_branch' );
+		if ( is_string( $validated ) ) {
+			return $this->preflight_error_payload( $validated );
 		}
-		if ( ! current_user_can( 'manage_options' ) || ! current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) ) {
-			return $this->preflight_error_payload( 'forbidden' );
-		}
-		$return_action = $this->request_boundary( fn (): string => $this->tracking->nonce_action( 'return_to_branch', $type, $identifier, $revision ), '' );
-		$action        = $this->request_boundary( fn (): string => $this->tracking->nonce_action( 'return_preflight', $type, $identifier, $revision ), '' );
-		if ( '' === $return_action || '' === $action || '' === $nonce || 1 !== wp_verify_nonce( $nonce, $action ) ) {
-			return $this->preflight_error_payload( 'invalid_request' );
-		}
+		$target_branch = $this->string_field( $request, 'target_branch', true );
 		if ( '' !== $target_branch && ! $this->valid_target_branch( $target_branch ) ) {
 			return $this->preflight_error_payload( 'invalid_branch' );
 		}
 
-		$status                    = $this->request_boundary( fn (): ?ReleaseTrackingStatus => $this->tracking->status( $type, $identifier, $revision ), null );
-		$policy                    = $this->request_boundary( $this->updates_forced_off, null );
-		$return_provider_available = $this->request_boundary( fn (): bool => $this->tracking->return_provider_available( $type, $identifier ), false );
-		$blocker                   = $this->return_blocker( $type, $status, $policy, $return_provider_available );
+		[ 'type' => $type, 'identifier' => $identifier, 'revision' => $revision ] = $validated;
+		$status  = $this->request_boundary( fn (): ?ReleaseTrackingStatus => $this->tracking->status( $type, $identifier, $revision ), null );
+		$policy  = $this->request_boundary( $this->updates_forced_off, null );
+		$avail   = $this->request_boundary( fn (): bool => $this->tracking->return_provider_available( $type, $identifier ), false );
+		$blocker = $this->return_blocker( $type, $status, $policy, $avail );
 		if ( '' !== $blocker || null === $status ) {
 			return $this->preflight_error_payload( '' !== $blocker ? $blocker : 'unable_to_check' );
 		}
 
-		return $this->return_preview_payload( $type, $identifier, $revision, $target_branch, $nonce, wp_create_nonce( $return_action ) );
+		return $this->return_preview_payload( $type, $identifier, $revision, $target_branch, $validated['nonce'], wp_create_nonce( $validated['mutation_action'] ) );
 	}
 
 	/** @return array{successful:true,code:string,data:ReturnOption}|SwitchError */
@@ -895,26 +917,13 @@ final class ReleaseManagementControls {
 		$relationship      = $preview['relationship'] ?? '';
 		if ( ! $this->valid_target_branch( $branch )
 			|| 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $commit )
-			|| '' === $branch_version
-			|| '' === $installed_version
+			|| '' === $branch_version || '' === $installed_version
 			|| ! in_array( $relationship, array( 'newer', 'same', 'older' ), true ) ) {
 			return $this->preflight_error_payload( 'unable_to_check' );
 		}
 
 		$is_older        = 'older' === $relationship;
-		$confirmed_nonce = wp_create_nonce(
-			$this->confirmed_return_nonce_action(
-				$type,
-				$identifier,
-				$revision,
-				$branch,
-				$commit,
-				$branch_version,
-				$installed_version,
-				$is_older,
-				$return_nonce
-			)
-		);
+		$confirmed_nonce = wp_create_nonce( $this->confirmed_return_nonce_action( $type, $identifier, $revision, $branch, $commit, $branch_version, $installed_version, $is_older, $return_nonce ) );
 
 		return array(
 			'successful' => true,
@@ -941,24 +950,17 @@ final class ReleaseManagementControls {
 	 * @return array{successful:bool,code:string,data:array<string, mixed>}
 	 */
 	public function process_switch_preflight_request( array $request ): array {
-		$type       = $this->strict_requested_type( $request );
-		$identifier = $this->requested_identifier( $request );
-		$revision   = $this->requested_revision( $request );
-		$channel    = $this->release_channel_from( $request );
-		$nonce      = is_string( $request['_wpnonce'] ?? null ) ? sanitize_text_field( wp_unslash( $request['_wpnonce'] ) ) : '';
-		$choice     = $request['switch_release_choice'] ?? 'latest';
-		if ( ! in_array( $choice, array( 'latest', 'installed' ), true ) || '' === $type || '' === $identifier || $revision < 1 || '' === $channel ) {
+		$channel = $this->release_channel_from( $request );
+		$choice  = $request['switch_release_choice'] ?? 'latest';
+		if ( ! in_array( $choice, array( 'latest', 'installed' ), true ) || '' === $channel ) {
 			return $this->preflight_error_payload( 'invalid_request' );
 		}
-		if ( ! current_user_can( 'manage_options' ) || ! current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) ) {
-			return $this->preflight_error_payload( 'forbidden' );
-		}
-		$enable_action = $this->request_boundary( fn (): string => $this->tracking->nonce_action( 'enable', $type, $identifier, $revision ), '' );
-		$action        = $this->request_boundary( fn (): string => $this->tracking->nonce_action( 'preflight', $type, $identifier, $revision, $channel ), '' );
-		if ( '' === $enable_action || '' === $action || '' === $nonce || 1 !== wp_verify_nonce( $nonce, $action ) ) {
-			return $this->preflight_error_payload( 'invalid_request' );
+		$validated = $this->validate_preflight_request( $request, 'preflight', 'enable', $channel );
+		if ( is_string( $validated ) ) {
+			return $this->preflight_error_payload( $validated );
 		}
 
+		[ 'type' => $type, 'identifier' => $identifier, 'revision' => $revision ] = $validated;
 		$status  = $this->request_boundary( fn (): ?ReleaseTrackingStatus => $this->tracking->status( $type, $identifier, $revision ), null );
 		$policy  = $this->request_boundary( $this->updates_forced_off, null );
 		$blocker = $this->switch_blocker( $type, $status, $channel, $policy );
@@ -966,7 +968,7 @@ final class ReleaseManagementControls {
 			return $this->preflight_error_payload( $blocker );
 		}
 
-		return $this->switch_choices( $type, $identifier, $revision, $channel, $status, wp_create_nonce( $enable_action ) );
+		return $this->switch_choices( $type, $identifier, $revision, $channel, $status, wp_create_nonce( $validated['mutation_action'] ) );
 	}
 
 	/** @return array{successful:true,code:string,data:SwitchOption&array{matching_release?:(SwitchOption&array{relationship:'same'})}}|SwitchError */
@@ -1127,7 +1129,7 @@ final class ReleaseManagementControls {
 
 	private function switch_blocker( string $type, ?ReleaseTrackingStatus $status, string $channel, ?bool $policy ): string {
 		return match ( true ) {
-			! current_user_can( 'manage_options' ) || ! current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) => 'forbidden',
+			! $this->can_manage_package( $type ) => 'forbidden',
 			null === $status || null === $policy => 'unable_to_check',
 			PackageSource::BRANCH->value !== $status->source() || ! $status->eligible() => 'source_changed',
 			$policy => 'policy_forced_off',
@@ -1138,16 +1140,30 @@ final class ReleaseManagementControls {
 	}
 
 	private function return_blocker( string $type, ?ReleaseTrackingStatus $status, ?bool $policy, bool $provider_available = true ): string {
+		$lock_blocker = $this->return_lock_blocker();
+
 		return match ( true ) {
-			! current_user_can( 'manage_options' ) || ! current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) => 'forbidden',
+			! $this->can_manage_package( $type ) => 'forbidden',
 			null === $status || null === $policy => 'unable_to_check',
 			PackageSource::RELEASE_ASSET->value !== $status->source() => 'source_changed',
 			$policy => 'policy_forced_off',
 			'disabled' === $status->deployment_policy() => 'policy_disabled',
 			PackageSourceGate::pauses( PackageSource::BRANCH, fresh: true ) => 'source_paused',
 			! $provider_available => 'provider_unavailable',
+			'' !== $lock_blocker => $lock_blocker,
 			default => '',
 		};
+	}
+
+	private function return_lock_blocker(): string {
+		if ( ! isset( $GLOBALS['wpdb'] ) ) {
+			return '';
+		}
+		try {
+			return ( new WordPressUpdaterLock() )->is_occupied() ? 'lock_unavailable' : '';
+		} catch ( Throwable ) {
+			return 'branch_switch_unavailable';
+		}
 	}
 
 	private function valid_target_branch( string $branch ): bool {
@@ -1164,11 +1180,7 @@ final class ReleaseManagementControls {
 
 	private function handle_prospective_ajax( string $operation ): never {
 		// This controller selects and validates the exact purpose nonce before reading prospective domain values.
-		// Read the mutable global defensively: another plugin may have replaced it.
-		$request = $GLOBALS['_POST'] ?? null;
-		$request = is_array( $request ) ? $request : array();
-		$outcome = $this->process_prospective_request( $operation, $request );
-
+		$outcome = $this->process_prospective_request( $operation, $this->post_request() );
 		wp_send_json(
 			array(
 				'successful' => $outcome['successful'],
@@ -1180,11 +1192,7 @@ final class ReleaseManagementControls {
 
 	private function handle_managed_browser_ajax( string $operation ): never {
 		// This route reads only identity/revision values until the purpose nonce is proven.
-		// Read the mutable global defensively: another plugin may have replaced it.
-		$request = $GLOBALS['_POST'] ?? null;
-		$request = is_array( $request ) ? $request : array();
-		$outcome = $this->process_managed_browser_request( $operation, $request );
-
+		$outcome = $this->process_managed_browser_request( $operation, $this->post_request() );
 		wp_send_json(
 			array(
 				'successful' => $outcome['successful'],
@@ -1700,20 +1708,8 @@ final class ReleaseManagementControls {
 		return 'ran-booster-older-switch-' . hash( 'sha256', is_string( $payload ) ? $payload : '' );
 	}
 
-	private function confirmed_return_nonce_action(
-		string $type,
-		string $identifier,
-		int $revision,
-		string $branch,
-		string $commit,
-		string $branch_version,
-		string $installed_version,
-		bool $is_older,
-		string $return_nonce
-	): string {
-		$facts   = array( $type, $identifier, $revision, $branch, $commit, $branch_version, $installed_version, $is_older, $return_nonce );
-		$payload = wp_json_encode( $facts );
-
+	private function confirmed_return_nonce_action( string $type, string $identifier, int $revision, string $branch, string $commit, string $branch_version, string $installed_version, bool $is_older, string $return_nonce ): string {
+		$payload = wp_json_encode( array( $type, $identifier, $revision, $branch, $commit, $branch_version, $installed_version, $is_older, $return_nonce ) );
 		return 'ran-booster-return-branch-' . hash( 'sha256', is_string( $payload ) ? $payload : '' );
 	}
 

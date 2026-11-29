@@ -611,7 +611,9 @@ source metadata while leaving release files on disk.
   (PU-003), and commits `ManagedReleaseStore::transition(..., branch:)` only on
   `'deployed'` while still holding the lock. A transition failure after files
   were replaced returns `'management_state_uncertain'` without claiming the
-  switch succeeded.
+  switch succeeded. Programmatic `return_to_branch()` calls without
+  `$confirmed_return` run preview before acquiring the updater lock and refuse
+  downgrades by construction (`allow_older = false`).
 
 **Ruled out:** keeping a metadata-only return path, creating a
 `DeploymentAttempt` row for source switching, duplicating archive download and

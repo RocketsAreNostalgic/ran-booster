@@ -6315,7 +6315,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertSame( 'operation_in_progress', $facade_busy->preview_return_to_branch( 'plugin', self::NATIVE_PLUGIN, 1, 'main', 'nonce' )['code'] );
 		self::assertSame( 'operation_in_progress', $facade_busy->return_to_branch( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' )->code() );
 
-		// 4. Busy updater lock fails closed without reclaiming.
+		// 4. Busy updater lock fails closed on both preview and execution without reclaiming (R1).
 		$busy_lock                   = new RuntimeUpdaterLock();
 		$busy_lock->try_acquire_busy = true;
 		$facade_lock                 = $this->facade(
@@ -6328,7 +6328,10 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			static fn (): bool => true,
 			static fn (): bool => true
 		);
-		$lock_res                    = $facade_lock->return_to_branch( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' );
+		$lock_preview                = $facade_lock->preview_return_to_branch( 'plugin', self::NATIVE_PLUGIN, 1, 'main', 'nonce' );
+		self::assertFalse( $lock_preview['successful'] );
+		self::assertSame( 'lock_unavailable', $lock_preview['code'] );
+		$lock_res = $facade_lock->return_to_branch( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' );
 		self::assertFalse( $lock_res->successful() );
 		self::assertSame( 'lock_unavailable', $lock_res->code() );
 		self::assertSame( array(), $store->transitions );
@@ -6350,6 +6353,10 @@ final class RuntimeUpdaterLock extends WordPressUpdaterLock {
 	public array $releases = array();
 
 	public ?string $token = '1700000001';
+
+	public function is_occupied(): bool {
+		return $this->try_acquire_busy;
+	}
 
 	public function current_token(): ?string {
 		++$this->token_reads;

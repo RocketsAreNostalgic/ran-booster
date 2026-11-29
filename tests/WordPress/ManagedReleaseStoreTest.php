@@ -693,9 +693,6 @@ final class ManagedReleaseStoreTest extends TestCase {
 		self::assertSame( 'awaiting_branch_deployment', ManagedReleaseStore::branch_return_state( $origin, null, null, null, 9, $now ) );
 		// Retained downgrade_blocked attempt still surfaces even if source_changed_at is older than the window.
 		self::assertSame( 'downgrade_blocked', ManagedReleaseStore::branch_return_state( $origin, null, 'downgrade_blocked', '2026-11-28 12:00:00', 7, $now ) );
-		// Row-cap truncation suppresses awaiting_branch_deployment without hiding a retained downgrade_blocked attempt.
-		self::assertNull( ManagedReleaseStore::branch_return_state( $origin, null, null, null, 30, $now, new \DateTimeZone( 'UTC' ), true ) );
-		self::assertSame( 'downgrade_blocked', ManagedReleaseStore::branch_return_state( $origin, null, 'downgrade_blocked', '2026-11-28 12:00:00', 30, $now, new \DateTimeZone( 'UTC' ), true ) );
 	}
 
 	public function test_branch_return_state_normalizes_negative_and_positive_site_timezones_to_utc(): void {

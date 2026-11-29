@@ -618,6 +618,9 @@ final class DeploymentAttemptRepository {
 
 	/**
 	 * Report whether row-cap retention may have evicted settled attempts at or after a UTC timestamp.
+	 *
+	 * Best-effort check against the current row cap and oldest retained settled attempt; does not
+	 * detect historical prunes if the row cap was later raised or if an older unresolved row settled later.
 	 */
 	public function may_have_pruned_since( DateTimeImmutable $since_utc ): bool {
 		$this->require_storage_support();

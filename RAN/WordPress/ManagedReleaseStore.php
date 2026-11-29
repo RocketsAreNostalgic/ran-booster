@@ -91,8 +91,7 @@ class ManagedReleaseStore {
 		?string $latest_created_at,
 		?int $retention_days = null,
 		?\DateTimeImmutable $now = null,
-		?\DateTimeZone $attempt_timezone = null,
-		bool $history_truncated = false
+		?\DateTimeZone $attempt_timezone = null
 	): ?string {
 		if ( null === $origin ) {
 			return null;
@@ -112,9 +111,6 @@ class ManagedReleaseStore {
 			&& null !== $latest_at
 			&& $latest_at >= $changed_at ) {
 			return 'downgrade_blocked';
-		}
-		if ( $history_truncated ) {
-			return null;
 		}
 		$days      = max( 1, $retention_days ?? \RAN\Activity\ActivityStore::retention_policy()['maximum_days'] );
 		$reference = null === $now ? new \DateTimeImmutable( 'now', $utc ) : $now->setTimezone( $utc );

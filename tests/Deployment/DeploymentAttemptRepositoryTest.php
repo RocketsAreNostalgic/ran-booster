@@ -1595,6 +1595,13 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		}
 		unset( $row );
 		self::assertNull( \RAN\BoosterServiceProvider::resolve_branch_return_state( $store, $sydney_repo, 'plugin', 'example/example.php', $now_utc ) );
+
+		// 4. Retained post-return downgrade_blocked still surfaces when the table is at the row cap.
+		$sydney_after_clock = static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-11-29 23:12:00', new \DateTimeZone( 'Australia/Sydney' ) );
+		$sydney_after_repo  = new DeploymentAttemptRepository( $this->database, 'wp_ran_booster_deployment_attempts', $sydney_after_clock, null, $this->database_lifecycle, 200 );
+		$blocked_at_cap     = $sydney_after_repo->admit_and_claim_manual( 'update', 'plugin', 'gh', 'R_example', $this->request( 'example' ), 'main', 'branch', 1 );
+		$sydney_after_repo->finish( $blocked_at_cap->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DOWNGRADE_BLOCKED ) );
+		self::assertSame( 'downgrade_blocked', \RAN\BoosterServiceProvider::resolve_branch_return_state( $store, $sydney_after_repo, 'plugin', 'example/example.php', $now_utc ) );
 	}
 
 	private function repository_with_maximum(

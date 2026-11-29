@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\Deployment\PackageMutationGuard;
 use RAN\Secrets\SecretsStorageProvisioningResult;
 
 /**
@@ -23,6 +24,7 @@ final readonly class SecretsStorageSetupPresenter {
 	 *     path_source: string|null,
 	 *     discarded_candidates: list<array{directory:string,code:string,reason:string,component:string|null}>,
 	 *     can_provision: bool,
+	 *     file_mods_disabled: bool,
 	 *     action_url: string,
 	 *     recovery: array{
 	 *         state: string,
@@ -47,6 +49,7 @@ final readonly class SecretsStorageSetupPresenter {
 		?array $recovery = null
 	): array {
 
+		$file_mods_disabled  = PackageMutationGuard::file_mods_disabled();
 		$candidate           = $include_sensitive_details ? $result->candidate_path() : null;
 		$directory_commands  = array();
 		$config_alternatives = null;
@@ -98,10 +101,12 @@ final readonly class SecretsStorageSetupPresenter {
 				'candidate_path'      => $recovery_candidate,
 				'candidate_directory' => null === $recovery_candidate ? null : dirname( $recovery_candidate ),
 				'token'               => $recovery_token,
-				'can_adopt'           => 'available' === $recovery_state
+				'can_adopt'           => ! $file_mods_disabled
+					&& 'available' === $recovery_state
 					&& null !== $recovery_candidate
 					&& null !== $recovery_token,
-				'can_reset'           => 'reset_available' === $recovery_state
+				'can_reset'           => ! $file_mods_disabled
+					&& 'reset_available' === $recovery_state
 					&& null !== $reset_confirmation,
 				'reset_confirmation'  => $reset_confirmation,
 			);
@@ -121,7 +126,8 @@ final readonly class SecretsStorageSetupPresenter {
 			'path_source'          => $include_sensitive_details ? $result->path_source() : null,
 			'discarded_candidates' => $discarded_candidates,
 
-			'can_provision'        => $include_sensitive_details && $result->can_provision_automatically(),
+			'can_provision'        => ! $file_mods_disabled && $include_sensitive_details && $result->can_provision_automatically(),
+			'file_mods_disabled'   => $file_mods_disabled,
 
 			'action_url'           => $action_url,
 			'recovery'             => $recovery_payload,

@@ -1543,4 +1543,130 @@ final class OnboardingViewTest extends TestCase {
 
 		return (string) ob_get_clean();
 	}
+
+	public function test_storage_view_renders_setup_adoption_and_reset_unavailable_without_file_mods(): void {
+		$reason = 'This site does not allow file changes, so Booster cannot change its secure storage.';
+
+		$setup_html  = $this->render_view(
+			null,
+			array(
+				'status'              => 'setup_available',
+				'reason_code'         => 'setup_available',
+				'message'             => 'Booster can create secure encrypted secrets storage.',
+				'candidate_path'      => '/private/canary/ran-booster-store.json',
+				'path_source'         => 'automatic',
+				'can_provision'       => false,
+				'file_mods_disabled'  => true,
+				'action_url'          => '/admin',
+				'manual_preflight'    => 'Verify path components.',
+				'directory_commands'  => array( "install -d -m 700 -- '/private/canary'" ),
+				'config_alternatives' => array(
+					'define' => "define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/private/canary' );",
+					'wp_cli' => '',
+				),
+			)
+		);
+		$setup_xpath = $this->storage_xpath( $setup_html );
+		self::assertSame( 1, substr_count( $setup_html, $reason ) );
+		self::assertSame( 1.0, $setup_xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-storage-file-mods-reason" and normalize-space(.)="Set up default storage"])' ) );
+		self::assertStringNotContainsString( 'create-secure-storage', $setup_html );
+		self::assertStringNotContainsString( 'ran-booster-create-secure-storage', $setup_html );
+		self::assertStringContainsString( 'Manual setup instructions', $setup_html );
+		self::assertStringContainsString( 'aria-label="Copy wp-config.php line"', $setup_html );
+
+		$adopt_html  = $this->render_view(
+			null,
+			array(
+				'status'              => 'storage_needs_attention',
+				'reason_code'         => 'storage_directory_unavailable',
+				'message'             => 'Current storage is missing.',
+				'candidate_path'      => '/private/current/ran-booster-store.json',
+				'path_source'         => 'automatic',
+				'can_provision'       => false,
+				'file_mods_disabled'  => true,
+				'action_url'          => '/admin',
+				'manual_preflight'    => null,
+				'directory_commands'  => array(),
+				'config_alternatives' => null,
+				'recovery'            => array(
+					'state'               => 'available',
+					'message'             => 'Authenticated prior storage found.',
+					'candidate_path'      => '/private/prior/ran-booster-store.json',
+					'candidate_directory' => '/private/prior',
+					'token'               => str_repeat( 'b', 64 ),
+					'can_adopt'           => false,
+					'can_reset'           => false,
+					'reset_confirmation'  => null,
+				),
+			)
+		);
+		$adopt_xpath = $this->storage_xpath( $adopt_html );
+		self::assertSame( 1, substr_count( $adopt_html, $reason ) );
+		self::assertSame( 1.0, $adopt_xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-storage-file-mods-reason" and normalize-space(.)="Adopt existing storage"])' ) );
+		self::assertStringContainsString( '/private/prior', $adopt_html );
+		self::assertStringNotContainsString( 'adopt-secure-storage', $adopt_html );
+		self::assertStringNotContainsString( 'recovery_token', $adopt_html );
+		self::assertStringNotContainsString( 'Automatic adoption remains disabled.', $adopt_html );
+
+		$reset_html  = $this->render_view(
+			null,
+			array(
+				'status'              => 'storage_needs_attention',
+				'reason_code'         => 'storage_file_missing',
+				'message'             => 'Storage file is missing.',
+				'candidate_path'      => '/private/current/ran-booster-store.json',
+				'path_source'         => 'automatic',
+				'can_provision'       => false,
+				'file_mods_disabled'  => true,
+				'action_url'          => '/admin',
+				'manual_preflight'    => null,
+				'directory_commands'  => array(),
+				'config_alternatives' => null,
+				'recovery'            => array(
+					'state'               => 'reset_available',
+					'message'             => 'One storage half is missing.',
+					'candidate_path'      => null,
+					'candidate_directory' => null,
+					'token'               => null,
+					'can_adopt'           => false,
+					'can_reset'           => false,
+					'reset_confirmation'  => 'RESET STORAGE',
+				),
+			)
+		);
+		$reset_xpath = $this->storage_xpath( $reset_html );
+		self::assertSame( 1, substr_count( $reset_html, $reason ) );
+		self::assertStringContainsString( 'Start over with empty credential storage', $reset_html );
+		self::assertSame( 1.0, $reset_xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-storage-file-mods-reason" and normalize-space(.)="Reset credential storage"])' ) );
+		self::assertStringNotContainsString( 'reset-empty-storage', $reset_html );
+		self::assertStringNotContainsString( 'reset_confirmation', $reset_html );
+		self::assertStringNotContainsString( 'Automatic adoption remains disabled.', $reset_html );
+	}
+
+	public function test_onboarding_renders_storage_setup_unavailable_without_file_mods(): void {
+		$reason = 'This site does not allow file changes, so Booster cannot change its secure storage.';
+		$html   = $this->render_view(
+			null,
+			null,
+			array(
+				'view'            => 'onboarding',
+				'storage_summary' => array(
+					'status'             => 'setup_available',
+					'reason_code'        => 'setup_available',
+					'message'            => 'Booster can create secure encrypted secrets storage.',
+					'url'                => 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage',
+					'can_provision'      => false,
+					'file_mods_disabled' => true,
+					'action_url'         => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=overview',
+				),
+			)
+		);
+		$xpath  = $this->storage_xpath( $html );
+
+		self::assertSame( 1, substr_count( $html, $reason ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-onboarding-storage-file-mods-reason" and normalize-space(.)="Set up default storage"])' ) );
+		self::assertStringNotContainsString( 'create-secure-storage', $html );
+		self::assertStringNotContainsString( 'ran-booster-create-secure-storage', $html );
+		self::assertStringContainsString( 'Review secure credential storage', $html );
+	}
 }

@@ -203,8 +203,12 @@ $settings_save_url          = $package_source_view !== $package_current_source ?
 $show_branch_settings       = 'branch' === $package_source_view;
 $show_branch_operations     = $show_branch_settings && ! $release_managed;
 $repository_read_only       = true;
-$branch_read_only           = $release_managed;
+$branch_read_only           = $release_managed || $provider_unavailable;
 $package_mutation_available = $package_mutation_available && ! $package_source_unavailable;
+$can_disable_updates_only   = $provider_unavailable
+	&& ! $package_source_unavailable
+	&& \RAN\Deployment\DeploymentPolicy::DISABLED !== $package->get_deployment_policy();
+$can_save_package_settings  = $package_mutation_available || $can_disable_updates_only;
 $word_press_enabled         = 'plugin' === $package_view->get_type()
 	? ( function_exists( 'is_plugin_active' ) && is_plugin_active( $identifier_value ) )
 	: ( function_exists( 'wp_get_theme' ) && wp_get_theme()->get_stylesheet() === $identifier_value );
@@ -275,7 +279,7 @@ $automation_summary = match ( $package->get_deployment_policy()->value ) {
 				echo wp_kses_post(
 					sprintf(
 						/* translators: 1: opening link tag to where the provider is restored, or nothing; 2: closing link tag, or nothing. */
-						esc_html__( 'This package remains linked but cannot be edited or deployed until its Git provider is %1$sregistered again%2$s.', 'ran-booster' ),
+						esc_html__( 'This package remains linked, but it cannot be deployed or changed except to turn updates off until its Git provider is %1$sregistered again%2$s.', 'ran-booster' ),
 						current_user_can( 'manage_options' ) ? '<a href="' . esc_url( add_query_arg( $package_provider_settings['restore_args'] ?? array( 'page' => 'ran-booster-extensions' ), $package_view->get_admin_url() ) ) . '">' : '',
 						current_user_can( 'manage_options' ) ? '</a>' : ''
 					)
@@ -338,10 +342,10 @@ $automation_summary = match ( $package->get_deployment_policy()->value ) {
 						<input type="hidden" name="ran_booster[public_lookup_profile_id]" class="ran-booster-public-lookup-profile-input" value="<?php echo esc_attr( $public_lookup_profile_id ); ?>">
 						<input type="hidden" name="ran_booster[provider]" class="ran-booster-provider-input" value="<?php echo esc_attr( $provider_code ); ?>">
 						<input type="hidden" name="ran_booster[repository]" value="<?php echo esc_attr( $repository_value ); ?>">
-						<?php if ( $release_managed ) { ?>
-							<input type="hidden" name="ran_booster[branch]" value="<?php echo esc_attr( $branch_value ); ?>">
-							<input type="hidden" name="ran_booster[subdirectory]" value="<?php echo esc_attr( $subdirectory_value ); ?>">
-						<?php } elseif ( ! $show_branch_settings ) { ?>
+						<?php if ( $provider_unavailable ) { ?>
+							<input type="hidden" name="ran_booster[credential_id]" value="<?php echo esc_attr( $selected_credential_id ); ?>">
+						<?php } ?>
+						<?php if ( $release_managed || $provider_unavailable || ! $show_branch_settings ) { ?>
 							<input type="hidden" name="ran_booster[branch]" value="<?php echo esc_attr( $branch_value ); ?>">
 							<input type="hidden" name="ran_booster[subdirectory]" value="<?php echo esc_attr( $subdirectory_value ); ?>">
 						<?php } ?>
@@ -403,7 +407,7 @@ $automation_summary = match ( $package->get_deployment_policy()->value ) {
 
 			<div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-package-settings__save-card">
 				<div class="ran-wp-ui-card__content ran-booster-package-settings__save-actions" role="group" aria-label="<?php esc_attr_e( 'Package settings actions', 'ran-booster' ); ?>">
-					<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" form="ran-booster-package-edit-form" id="ran-booster-package-settings-save" data-ran-booster-package-settings-save data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-package-mutation-error" data-ran-booster-package-mutation hx-post="<?php echo esc_url( wp_make_link_relative( $settings_save_url ) ); ?>" hx-target="#ran-booster-package-edit-region" hx-select="#ran-booster-package-edit-region" hx-swap="outerHTML show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-include="#ran-booster-package-edit-form, [form=&quot;ran-booster-package-edit-form&quot;]" <?php disabled( ! $package_mutation_available ); ?> data-ran-booster-busy-label="<?php echo esc_attr( __( 'Saving…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Saving package settings. This can take a few seconds.', 'ran-booster' ) ); ?>"><?php echo esc_html( $package_settings_save_label ); ?></button>
+					<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" form="ran-booster-package-edit-form" id="ran-booster-package-settings-save" data-ran-booster-package-settings-save data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-package-mutation-error" data-ran-booster-package-mutation hx-post="<?php echo esc_url( wp_make_link_relative( $settings_save_url ) ); ?>" hx-target="#ran-booster-package-edit-region" hx-select="#ran-booster-package-edit-region" hx-swap="outerHTML show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-include="#ran-booster-package-edit-form, [form=&quot;ran-booster-package-edit-form&quot;]" <?php disabled( ! $can_save_package_settings ); ?><?php echo $can_disable_updates_only ? ' data-ran-booster-disable-updates-only="1"' : ''; ?> data-ran-booster-busy-label="<?php echo esc_attr( __( 'Saving…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Saving package settings. This can take a few seconds.', 'ran-booster' ) ); ?>"><?php echo esc_html( $package_settings_save_label ); ?></button>
 					<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $install_another_url ); ?>"><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Install another %s', 'ran-booster' ), $package_view->get_type() ) ); ?></a>
 				</div>
 			</div>

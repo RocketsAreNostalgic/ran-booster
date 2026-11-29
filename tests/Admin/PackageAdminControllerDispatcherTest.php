@@ -780,6 +780,103 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		self::assertSame( 1, $plugins->lookups + $themes->lookups );
 	}
 
+	/** @return array<string, array{string, string, string}> */
+	public static function unavailable_provider_disable_edits(): array {
+		return array(
+			'plugin' => array( 'edit-plugin', 'file', 'fixture/fixture.php' ),
+			'theme'  => array( 'edit-theme', 'stylesheet', 'fixture-theme' ),
+		);
+	}
+
+	#[DataProvider( 'unavailable_provider_disable_edits' )]
+	public function test_unavailable_stored_provider_allows_turning_updates_off_without_provider_lookup(
+		string $action,
+		string $identifier_field,
+		string $identifier
+	): void {
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => false,
+			'activate_plugins' => false,
+		);
+		$package                                  = EditBoundaryPackage::make( $identifier, 'temporarily-offline', true, 'deployment-profile' );
+		$plugins                                  = new EditBoundaryPluginRepository( $package );
+		$themes                                   = new EditBoundaryThemeRepository( $package );
+		$submitted                                = new ExternalFixtureProvider( 'gh' );
+		$providers                                = new ProviderRegistry( array( $submitted ) );
+		$request                                  = array(
+			'action'                 => $action,
+			$identifier_field        => $identifier,
+			'provider'               => 'temporarily-offline',
+			'repository'             => 'owner/original',
+			'credential_id'          => 'deployment-profile',
+			'expected_credential_id' => 'deployment-profile',
+			'branch'                 => 'main',
+			'subdirectory'           => '',
+			'deployment_policy'      => 'disabled',
+		);
+
+		$dashboard = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'add_failure_message' );
+		$dashboard->expects( self::never() )->method( 'add_message' );
+		$dashboard->expects( self::once() )
+			->method( 'post_package_operation' )
+			->with(
+				$action,
+				self::callback(
+					static fn ( array $resolved ): bool => 'updates_disabled' === $resolved['repository_check_skipped']
+						&& 'disabled' === $resolved['deployment_policy']
+						&& 'temporarily-offline' === $resolved['provider']
+						&& 'deployment-profile' === $resolved['credential_id']
+				)
+			)
+			->willReturn( 'https://example.test/redirect' );
+
+		$result = ( new PackageAdminController(
+			repositories: new PackageRepositoryRequestResolver( $providers ),
+			plugins: $plugins,
+			themes: $themes,
+			providers: $providers
+		) )->manage( $dashboard, $action, $request, true );
+
+		self::assertSame( 'https://example.test/redirect', $result );
+		self::assertSame( 0, $submitted->get_client()->get_requests() );
+		self::assertSame( 1, $plugins->lookups + $themes->lookups );
+	}
+
+	public function test_unavailable_stored_provider_rejects_disabled_edit_when_any_source_field_changes(): void {
+		$package              = EditBoundaryPackage::make( 'fixture/fixture.php', 'temporarily-offline' );
+		$plugins              = new EditBoundaryPluginRepository( $package );
+		$themes               = new EditBoundaryThemeRepository( $package );
+		$submitted            = new ExternalFixtureProvider( 'gh' );
+		$providers            = new ProviderRegistry( array( $submitted ) );
+		$_POST['ran_booster'] = array(
+			'action'            => 'edit-plugin',
+			'file'              => 'fixture/fixture.php',
+			'provider'          => 'temporarily-offline',
+			'repository'        => 'owner/original',
+			'credential_id'     => '',
+			'branch'            => 'changed-branch',
+			'subdirectory'      => '',
+			'deployment_policy' => 'disabled',
+		);
+
+		$dashboard = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::once() )
+			->method( 'add_failure_message' )
+			->with(
+				self::callback(
+					static fn ( mixed $message ): bool => $message instanceof WP_Error
+						&& 'ran_booster_unavailable_package_provider' === $message->get_error_code()
+						&& 'Only turning updates off is allowed until this package\'s stored Git provider is registered again.' === $message->get_error_message()
+				)
+			);
+		$dashboard->expects( self::never() )->method( 'post_package_operation' );
+
+		$this->dispatcher( $dashboard, $providers, $plugins, $themes )->dispatch_post_requests();
+
+		self::assertSame( 0, $submitted->get_client()->get_requests() );
+	}
+
 	public function test_unlink_remains_available_when_the_stored_provider_is_unavailable(): void {
 		$package              = EditBoundaryPackage::make( 'fixture/fixture.php', 'temporarily-offline' );
 		$plugins              = new EditBoundaryPluginRepository( $package );

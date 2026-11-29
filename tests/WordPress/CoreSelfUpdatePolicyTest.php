@@ -224,24 +224,28 @@ final class CoreSelfUpdatePolicyTest extends TestCase {
 	public function test_bootstrap_reads_plugin_headers_and_detects_policy_once_after_multisite_gate(): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect the local production bootstrap statements directly.
 		$bootstrap       = (string) file_get_contents( dirname( __DIR__, 2 ) . '/ran-booster.php' );
-		$multisite_abort = strpos( $bootstrap, '( new UnsupportedMultisiteBootstrap( __FILE__ ) )->register();' );
-		$header_read     = strpos( $bootstrap, '$ran_booster_headers            = get_file_data(' );
-		$policy_detect   = strpos( $bootstrap, '$ran_booster_self_update_policy = CoreSelfUpdatePolicy::detect(' );
-		$plugins_loaded  = strpos( $bootstrap, "'plugins_loaded'," );
+		$multisite_abort = $this->match_offset( '/\(\s*new\s+UnsupportedMultisiteBootstrap\(\s*__FILE__\s*\)\s*\)->register\(\);/', $bootstrap );
+		$header_read     = $this->match_offset( '/\$ran_booster_headers\s*=\s*get_file_data\(/', $bootstrap );
+		$policy_detect   = $this->match_offset( '/\$ran_booster_self_update_policy\s*=\s*CoreSelfUpdatePolicy::detect\(/', $bootstrap );
+		$plugins_loaded  = $this->match_offset( "/'plugins_loaded',/", $bootstrap );
 
-		self::assertIsInt( $multisite_abort );
-		self::assertIsInt( $header_read );
-		self::assertIsInt( $policy_detect );
-		self::assertIsInt( $plugins_loaded );
 		self::assertLessThan( $header_read, $multisite_abort );
 		self::assertLessThan( $policy_detect, $header_read );
 		self::assertLessThan( $plugins_loaded, $policy_detect );
 
 		$plugins_loaded_body = substr( $bootstrap, $plugins_loaded );
-		self::assertStringContainsString( '$core_channel        = str_contains( $ran_booster_version, \'-\' )', $plugins_loaded_body );
-		self::assertStringContainsString( '$update_policy = $ran_booster_self_update_policy->allows_native_discovery()', $plugins_loaded_body );
-		self::assertStringNotContainsString( '$current_policy = $core_policy();', $plugins_loaded_body );
-		self::assertStringNotContainsString( 'str_contains( $core_version()', $plugins_loaded_body );
+		self::assertMatchesRegularExpression( '/\$core_channel\s*=\s*str_contains\(\s*\$ran_booster_version,\s*\'-\'\s*\)/', $plugins_loaded_body );
+		self::assertMatchesRegularExpression( '/\$update_policy\s*=\s*\$ran_booster_self_update_policy->allows_native_discovery\(\)/', $plugins_loaded_body );
+		self::assertDoesNotMatchRegularExpression( '/\$current_policy\s*=\s*\$core_policy\(\);/', $plugins_loaded_body );
+		self::assertDoesNotMatchRegularExpression( '/str_contains\(\s*\$core_version\(\)/', $plugins_loaded_body );
+	}
+
+	private function match_offset( string $pattern, string $subject ): int {
+		if ( 1 !== preg_match( $pattern, $subject, $matches, PREG_OFFSET_CAPTURE ) ) {
+			self::fail( 'Expected bootstrap pattern did not match: ' . $pattern );
+		}
+
+		return $matches[0][1];
 	}
 
 	/**

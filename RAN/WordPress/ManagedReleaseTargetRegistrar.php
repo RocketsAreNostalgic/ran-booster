@@ -95,6 +95,35 @@ final class ManagedReleaseTargetRegistrar {
 				add_filter( 'upgrader_pre_download', array( $this, 'authorize_native_download' ), PHP_INT_MIN, 4 );
 				add_filter( 'upgrader_pre_install', array( $this, 'fence_native_mutation' ), 1, 2 );
 				add_action( 'upgrader_process_complete', array( $this, 'complete_native_mutation' ), PHP_INT_MAX, 2 );
+				add_filter(
+					'site_transient_update_plugins',
+					function ( mixed $transient ): mixed {
+						$this->register_targets( false );
+
+						return $this->suppress_unauthorized_plugin_offers( $transient );
+					},
+					PHP_INT_MAX
+				);
+				add_filter(
+					'site_transient_update_themes',
+					function ( mixed $transient ): mixed {
+						$this->register_targets( false );
+
+						return $this->suppress_unauthorized_theme_offers( $transient );
+					},
+					PHP_INT_MAX
+				);
+				add_filter(
+					'rest_pre_dispatch',
+					function ( mixed $result ): mixed {
+						if ( self::constant_enabled( 'REST_REQUEST' ) ) {
+							$this->register_targets( false );
+						}
+
+						return $result;
+					},
+					PHP_INT_MIN
+				);
 			}
 			if ( function_exists( 'add_action' ) ) {
 				add_action(
@@ -114,7 +143,7 @@ final class ManagedReleaseTargetRegistrar {
 		$this->register_targets( true );
 	}
 
-	private function register_targets( bool $include_mutation_fences ): void {
+	private function register_targets( bool $attach_deferred_hooks ): void {
 		if ( $this->targets_registered ) {
 			return;
 		}
@@ -122,13 +151,11 @@ final class ManagedReleaseTargetRegistrar {
 		if ( function_exists( 'add_filter' ) ) {
 			add_action( 'ran_wp_release_updater_check_started_v1', array( $this, 'activity_check_started' ), 1 );
 			add_action( 'ran_wp_release_updater_check_completed_v1', array( $this, 'activity_check_completed' ), 1, 2 );
-			if ( $include_mutation_fences ) {
+			if ( $attach_deferred_hooks ) {
 				add_filter( 'upgrader_pre_download', array( $this, 'authorize_native_download' ), PHP_INT_MIN, 4 );
 				add_filter( 'upgrader_pre_install', array( $this, 'fence_native_mutation' ), 1, 2 );
-			}
-			add_filter( 'site_transient_update_plugins', array( $this, 'suppress_unauthorized_plugin_offers' ), PHP_INT_MAX );
-			add_filter( 'site_transient_update_themes', array( $this, 'suppress_unauthorized_theme_offers' ), PHP_INT_MAX );
-			if ( $include_mutation_fences ) {
+				add_filter( 'site_transient_update_plugins', array( $this, 'suppress_unauthorized_plugin_offers' ), PHP_INT_MAX );
+				add_filter( 'site_transient_update_themes', array( $this, 'suppress_unauthorized_theme_offers' ), PHP_INT_MAX );
 				add_action( 'upgrader_process_complete', array( $this, 'complete_native_mutation' ), PHP_INT_MAX, 2 );
 			}
 		}

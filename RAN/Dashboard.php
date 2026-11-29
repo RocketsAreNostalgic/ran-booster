@@ -204,8 +204,8 @@ class Dashboard {
 	}
 
 	private function plugin_version(): string {
-		if ( null !== $this->plugin_headers ) {
-			return is_string( $this->plugin_headers['version'] ?? null ) ? $this->plugin_headers['version'] : '';
+		if ( is_string( $this->plugin_headers['version'] ?? null ) && '' !== $this->plugin_headers['version'] ) {
+			return $this->plugin_headers['version'];
 		}
 
 		return (string) ( get_file_data( dirname( __DIR__ ) . '/ran-booster.php', array( 'version' => 'Version' ), 'plugin' )['version'] ?? '' );

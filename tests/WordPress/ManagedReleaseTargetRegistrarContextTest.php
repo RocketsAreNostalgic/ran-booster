@@ -70,9 +70,10 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		self::assertContains( 'upgrader_pre_download', $hooks );
 		self::assertContains( 'upgrader_pre_install', $hooks );
 		self::assertContains( 'upgrader_process_complete', $hooks );
+		self::assertContains( 'site_transient_update_plugins', $hooks );
+		self::assertContains( 'site_transient_update_themes', $hooks );
+		self::assertContains( 'rest_pre_dispatch', $hooks );
 		self::assertContains( 'rest_api_init', $hooks );
-		self::assertNotContains( 'site_transient_update_plugins', $hooks );
-		self::assertNotContains( 'site_transient_update_themes', $hooks );
 		self::assertNotContains( 'ran_wp_release_updater_check_started_v1', $hooks );
 		self::assertNotContains( 'ran_wp_release_updater_check_completed_v1', $hooks );
 
@@ -119,34 +120,91 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		}
 	}
 
-	public function test_deferred_rest_api_init_registers_targets_only_when_rest_request_is_active(): void {
+	public function test_public_frontend_transient_read_lazily_registers_targets_once_and_suppresses_branch_and_unauthorized_offers(): void {
 		$this->load_runtime_shims( is_admin: false, doing_cron: false, doing_ajax: false );
 
-		$harness = $this->build_harness( 4 );
+		$harness = $this->build_harness( 2, include_branch_packages: true, include_unauthorized_release: true );
 		$harness['registrar']->register();
 
-		$rest_listeners = array_values(
-			array_filter(
-				$GLOBALS['ran_booster_runtime_actions'],
-				static fn ( array $entry ): bool => 'rest_api_init' === ( $entry['hook'] ?? null )
-			)
-		);
-		self::assertCount( 1, $rest_listeners );
-		self::assertSame( 1, $rest_listeners[0]['priority'] );
-		self::assertSame( 0, $rest_listeners[0]['acceptedArgs'] );
-
-		// Firing rest_api_init without REST_REQUEST defined (e.g. internal server preload) stays zero-query.
-		$rest_listeners[0]['callback']();
+		// Zero DB reads or target registrations before any transient is read.
 		self::assertSame( 0, $harness['counts']['plugin_list'] );
 		self::assertSame( 0, $harness['counts']['theme_list'] );
 		self::assertSame( 0, $harness['counts']['guard_queries'] );
 		self::assertSame( 0, $harness['counts']['config_reads'] );
 		self::assertSame( 0, $harness['counts']['created_targets'] );
 
-		// Once WordPress defines REST_REQUEST during rest_api_loaded(), rest_api_init registers all targets once.
+		$plugin_filter = $this->hook_entry( 'site_transient_update_plugins', PHP_INT_MAX );
+		$theme_filter  = $this->hook_entry( 'site_transient_update_themes', PHP_INT_MAX );
+
+		$plugin_transient = (object) array(
+			'response' => array(
+				'branch-plugin/branch-plugin.php' => (object) array( 'plugin' => 'branch-plugin/branch-plugin.php' ),
+				'plugin-1/plugin-1.php'           => (object) array( 'plugin' => 'plugin-1/plugin-1.php' ),
+				'unauthorized-release/unauthorized-release.php' => (object) array( 'plugin' => 'unauthorized-release/unauthorized-release.php' ),
+				'unrelated/unrelated.php'         => (object) array( 'plugin' => 'unrelated/unrelated.php' ),
+			),
+		);
+		$filtered_plugins = $plugin_filter['callback']( $plugin_transient );
+
+		self::assertSame( $plugin_transient, $filtered_plugins );
+		self::assertArrayNotHasKey( 'branch-plugin/branch-plugin.php', $filtered_plugins->response, 'Foreign offer for a branch-sourced plugin must be suppressed.' );
+		self::assertArrayNotHasKey( 'unauthorized-release/unauthorized-release.php', $filtered_plugins->response, 'Unauthorized release offer must be suppressed.' );
+		self::assertArrayHasKey( 'plugin-1/plugin-1.php', $filtered_plugins->response, 'Valid active release offer must be preserved.' );
+		self::assertArrayHasKey( 'unrelated/unrelated.php', $filtered_plugins->response, 'Unrelated WordPress.org offer must be preserved.' );
+
+		self::assertSame( 1, $harness['counts']['plugin_list'] );
+		self::assertSame( 1, $harness['counts']['theme_list'] );
+		self::assertSame( 2, $harness['counts']['created_targets'] );
+		$hooks = array_column( $GLOBALS['ran_booster_runtime_actions'], 'hook' );
+		self::assertContains( 'ran_wp_release_updater_check_started_v1', $hooks );
+		self::assertContains( 'ran_wp_release_updater_check_completed_v1', $hooks );
+		self::assertSame( 1, count( array_keys( $hooks, 'site_transient_update_plugins', true ) ) );
+		self::assertSame( 1, count( array_keys( $hooks, 'site_transient_update_themes', true ) ) );
+
+		// Repeat plugin transient read and theme transient read must not re-run target registration.
+		$plugin_filter['callback']( $plugin_transient );
+		$theme_transient = (object) array(
+			'response' => array(
+				'branch-theme'    => array( 'theme' => 'branch-theme' ),
+				'theme-2'         => array( 'theme' => 'theme-2' ),
+				'unrelated-theme' => array( 'theme' => 'unrelated-theme' ),
+			),
+		);
+		$filtered_themes = $theme_filter['callback']( $theme_transient );
+
+		self::assertSame( $theme_transient, $filtered_themes );
+		self::assertArrayNotHasKey( 'branch-theme', $filtered_themes->response, 'Foreign offer for a branch-sourced theme must be suppressed.' );
+		self::assertArrayHasKey( 'theme-2', $filtered_themes->response, 'Valid active release theme offer must be preserved.' );
+		self::assertArrayHasKey( 'unrelated-theme', $filtered_themes->response, 'Unrelated theme offer must be preserved.' );
+		self::assertSame( 1, $harness['counts']['plugin_list'] );
+		self::assertSame( 1, $harness['counts']['theme_list'] );
+		self::assertSame( 2, $harness['counts']['created_targets'] );
+	}
+
+	public function test_deferred_rest_pre_dispatch_recovers_after_early_rest_api_init_without_rest_request(): void {
+		$this->load_runtime_shims( is_admin: false, doing_cron: false, doing_ajax: false );
+
+		$harness = $this->build_harness( 4 );
+		$harness['registrar']->register();
+
+		$rest_init     = $this->hook_entry( 'rest_api_init', 1 );
+		$rest_dispatch = $this->hook_entry( 'rest_pre_dispatch', PHP_INT_MIN );
+		self::assertSame( 0, $rest_init['acceptedArgs'] );
+
+		// Early rest_api_init (e.g. a plugin calling rest_get_server() during init) stays zero-query.
+		$rest_init['callback']();
+		$sentinel = new \stdClass();
+		self::assertSame( $sentinel, $rest_dispatch['callback']( $sentinel ) );
+		self::assertSame( 0, $harness['counts']['plugin_list'] );
+		self::assertSame( 0, $harness['counts']['theme_list'] );
+		self::assertSame( 0, $harness['counts']['guard_queries'] );
+		self::assertSame( 0, $harness['counts']['config_reads'] );
+		self::assertSame( 0, $harness['counts']['created_targets'] );
+
+		// Once WordPress defines REST_REQUEST during rest_api_loaded(), rest_pre_dispatch registers all targets once.
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress's own REST request constant.
 		define( 'REST_REQUEST', true );
-		$rest_listeners[0]['callback']();
+		self::assertSame( $sentinel, $rest_dispatch['callback']( $sentinel ) );
 		self::assertSame( 1, $harness['counts']['plugin_list'] );
 		self::assertSame( 1, $harness['counts']['theme_list'] );
 		self::assertSame( 4, $harness['counts']['guard_queries'] );
@@ -154,13 +212,34 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		self::assertSame( 4, $harness['counts']['created_targets'] );
 
 		$hooks = array_column( $GLOBALS['ran_booster_runtime_actions'], 'hook' );
-		self::assertContains( 'site_transient_update_plugins', $hooks );
-		self::assertContains( 'site_transient_update_themes', $hooks );
 		self::assertContains( 'ran_wp_release_updater_check_started_v1', $hooks );
 		self::assertContains( 'ran_wp_release_updater_check_completed_v1', $hooks );
 
-		// Repeat invocations are idempotent.
-		$rest_listeners[0]['callback']();
+		// Repeat invocations remain idempotent.
+		self::assertSame( $sentinel, $rest_dispatch['callback']( $sentinel ) );
+		$rest_init['callback']();
+		self::assertSame( 1, $harness['counts']['plugin_list'] );
+		self::assertSame( 4, $harness['counts']['created_targets'] );
+	}
+
+	public function test_deferred_rest_api_init_registers_targets_once_when_rest_request_is_defined(): void {
+		$this->load_runtime_shims( is_admin: false, doing_cron: false, doing_ajax: false );
+
+		$harness = $this->build_harness( 4 );
+		$harness['registrar']->register();
+
+		$rest_init     = $this->hook_entry( 'rest_api_init', 1 );
+		$rest_dispatch = $this->hook_entry( 'rest_pre_dispatch', PHP_INT_MIN );
+
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress's own REST request constant.
+		define( 'REST_REQUEST', true );
+		$rest_init['callback']();
+		self::assertSame( 1, $harness['counts']['plugin_list'] );
+		self::assertSame( 1, $harness['counts']['theme_list'] );
+		self::assertSame( 4, $harness['counts']['created_targets'] );
+
+		$sentinel = new \stdClass();
+		self::assertSame( $sentinel, $rest_dispatch['callback']( $sentinel ) );
 		self::assertSame( 1, $harness['counts']['plugin_list'] );
 		self::assertSame( 4, $harness['counts']['created_targets'] );
 	}
@@ -209,6 +288,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 
 		$hooks = array_column( $GLOBALS['ran_booster_runtime_actions'], 'hook' );
 		self::assertNotContains( 'rest_api_init', $hooks, $context );
+		self::assertNotContains( 'rest_pre_dispatch', $hooks, $context );
 		self::assertContains( 'site_transient_update_plugins', $hooks, $context );
 		self::assertContains( 'site_transient_update_themes', $hooks, $context );
 	}
@@ -297,6 +377,30 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		$dashboard->set_plugin_headers( $plugin_headers );
 		$version_method = new \ReflectionMethod( Dashboard::class, 'plugin_version' );
 		self::assertSame( '1.0.0-beta.51', $version_method->invoke( $dashboard ) );
+
+		// Partial headers lacking a non-empty version fall back to get_file_data().
+		$dashboard->set_plugin_headers( array( 'author' => 'Partial Only' ) );
+		self::assertSame( '9.9.9-disk', $version_method->invoke( $dashboard ) );
+		$dashboard->set_plugin_headers( array( 'version' => '' ) );
+		self::assertSame( '9.9.9-disk', $version_method->invoke( $dashboard ) );
+	}
+
+	/** @return array{hook:string,callback:callable,priority:int,acceptedArgs:int} */
+	private function hook_entry( string $hook, int $priority ): array {
+		$matches = array_values(
+			array_filter(
+				$GLOBALS['ran_booster_runtime_actions'],
+				static function ( array $entry ) use ( $hook, $priority ): bool {
+					$entry_hook     = $entry['hook'] ?? null;
+					$entry_priority = $entry['priority'] ?? null;
+
+					return $entry_hook === $hook && $entry_priority === $priority;
+				}
+			)
+		);
+		self::assertCount( 1, $matches, 'Expected one registration for ' . $hook );
+
+		return $matches[0];
 	}
 
 	private function load_runtime_shims(
@@ -332,18 +436,24 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 	 *   counts: array{plugin_list:int,theme_list:int,guard_queries:int,config_reads:int,created_targets:int}
 	 * }
 	 */
-	private function build_harness( int $target_count ): array {
-		$counts  = array(
+	private function build_harness(
+		int $target_count,
+		bool $include_branch_packages = false,
+		bool $include_unauthorized_release = false
+	): array {
+		$counts      = array(
 			'plugin_list'     => 0,
 			'theme_list'      => 0,
 			'guard_queries'   => 0,
 			'config_reads'    => 0,
 			'created_targets' => 0,
 		);
-		$plugins = array();
-		$themes  = array();
-		$configs = array();
-		$rows    = array();
+		$plugins     = array();
+		$themes      = array();
+		$all_plugins = array();
+		$all_themes  = array();
+		$configs     = array();
+		$rows        = array();
 
 		for ( $index = 1; $index <= $target_count; ++$index ) {
 			$is_plugin  = 1 === $index % 2;
@@ -354,9 +464,11 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			$package    = $this->stub_package( $identifier, $slug, $repo_id, $index );
 			if ( $is_plugin ) {
 				$plugins[ $identifier ]              = $package;
+				$all_plugins[ $identifier ]          = $package;
 				$configs[ "plugin\0" . $identifier ] = new ManagedReleaseConfiguration( $slug, $slug . '.php' );
 			} else {
 				$themes[ $identifier ]              = $package;
+				$all_themes[ $identifier ]          = $package;
 				$configs[ "theme\0" . $identifier ] = new ManagedReleaseConfiguration( $slug, 'style.css' );
 			}
 			$rows[ $type . "\0" . $identifier ] = (object) array(
@@ -367,18 +479,52 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 				'provider_repository_id' => $repo_id,
 			);
 		}
+		if ( $include_branch_packages ) {
+			$branch_plugin                                   = $this->stub_package( 'branch-plugin/branch-plugin.php', 'branch-plugin', '200001', 901, PackageSource::BRANCH );
+			$branch_theme                                    = $this->stub_package( 'branch-theme', 'branch-theme', '200002', 902, PackageSource::BRANCH );
+			$all_plugins['branch-plugin/branch-plugin.php']  = $branch_plugin;
+			$all_themes['branch-theme']                      = $branch_theme;
+			$rows["plugin\0branch-plugin/branch-plugin.php"] = (object) array(
+				'type'                   => '1',
+				'package'                => 'branch-plugin/branch-plugin.php',
+				'source'                 => PackageSource::BRANCH->value,
+				'provider'               => 'gh',
+				'provider_repository_id' => '200001',
+			);
+			$rows["theme\0branch-theme"]                     = (object) array(
+				'type'                   => '2',
+				'package'                => 'branch-theme',
+				'source'                 => PackageSource::BRANCH->value,
+				'provider'               => 'gh',
+				'provider_repository_id' => '200002',
+			);
+		}
+		if ( $include_unauthorized_release ) {
+			$unauthorized = $this->stub_package( 'unauthorized-release/unauthorized-release.php', 'unauthorized-release', '200003', 903 );
+			$all_plugins['unauthorized-release/unauthorized-release.php']  = $unauthorized;
+			$rows["plugin\0unauthorized-release/unauthorized-release.php"] = (object) array(
+				'type'                   => '1',
+				'package'                => 'unauthorized-release/unauthorized-release.php',
+				'source'                 => PackageSource::RELEASE_ASSET->value,
+				'provider'               => 'gh',
+				'provider_repository_id' => '200003',
+			);
+		}
 
 		$plugin_repo = $this->createStub( PluginRepository::class );
 		$plugin_repo->method( 'all_deployment_plugins' )->willReturnCallback(
-			static function () use ( &$counts, $plugins ): array {
-				++$counts['plugin_list'];
-				return $plugins;
+			static function ( ?PackageSource $source = null ) use ( &$counts, $plugins, $all_plugins ): array {
+				if ( PackageSource::RELEASE_ASSET === $source ) {
+					++$counts['plugin_list'];
+					return $plugins;
+				}
+				return $all_plugins;
 			}
 		);
 		$plugin_repo->method( 'booster_plugin_from_file' )->willReturnCallback(
-			static function ( string $identifier ) use ( $plugins ): Package {
-				if ( isset( $plugins[ $identifier ] ) ) {
-					return $plugins[ $identifier ];
+			static function ( string $identifier ) use ( $all_plugins ): Package {
+				if ( isset( $all_plugins[ $identifier ] ) ) {
+					return $all_plugins[ $identifier ];
 				}
 				throw new PluginNotFound( 'Not found' );
 			}
@@ -386,15 +532,18 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 
 		$theme_repo = $this->createStub( ThemeRepository::class );
 		$theme_repo->method( 'all_deployment_themes' )->willReturnCallback(
-			static function () use ( &$counts, $themes ): array {
-				++$counts['theme_list'];
-				return $themes;
+			static function ( ?PackageSource $source = null ) use ( &$counts, $themes, $all_themes ): array {
+				if ( PackageSource::RELEASE_ASSET === $source ) {
+					++$counts['theme_list'];
+					return $themes;
+				}
+				return $all_themes;
 			}
 		);
 		$theme_repo->method( 'booster_theme_from_stylesheet' )->willReturnCallback(
-			static function ( string $identifier ) use ( $themes ): Package {
-				if ( isset( $themes[ $identifier ] ) ) {
-					return $themes[ $identifier ];
+			static function ( string $identifier ) use ( $all_themes ): Package {
+				if ( isset( $all_themes[ $identifier ] ) ) {
+					return $all_themes[ $identifier ];
 				}
 				throw new ThemeNotFound( 'Not found' );
 			}
@@ -484,14 +633,20 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		);
 	}
 
-	private function stub_package( string $identifier, string $slug, string $repository_id, int $index ): Package {
+	private function stub_package(
+		string $identifier,
+		string $slug,
+		string $repository_id,
+		int $index,
+		PackageSource $source = PackageSource::RELEASE_ASSET
+	): Package {
 		$package = $this->createStub( \RAN\AbstractPackage::class );
 		$uuid    = sprintf( '11111111-1111-4111-8111-%012d', $index );
 		$package->method( 'get_adoption_token' )->willReturn( 'gh:' . $repository_id . ':' . $uuid );
 		$package->method( 'get_identifier' )->willReturn( $identifier );
 		$package->method( 'get_slug' )->willReturn( $slug );
 		$package->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::MANUAL );
-		$package->method( 'get_source' )->willReturn( PackageSource::RELEASE_ASSET );
+		$package->method( 'get_source' )->willReturn( $source );
 		$package->method( 'get_source_revision' )->willReturn( 1 );
 		$package->method( 'get_provider_code' )->willReturn( 'gh' );
 		$package->method( 'get_repository' )->willReturn(

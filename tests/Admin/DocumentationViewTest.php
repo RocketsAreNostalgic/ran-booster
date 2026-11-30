@@ -960,6 +960,24 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringContainsString( 'GitHub release inspection, installation and managed updates also use the compressed limit', $html );
 	}
 
+	public function test_documents_tag_release_workflow_and_stateless_webhook_management_accurately(): void {
+		$html = $this->render_view( $this->provider_documentation() );
+
+		self::assertStringContainsString( 'Set up automated releases with GitHub Actions', $html );
+		self::assertStringContainsString( '.github/workflows/release.yml', $html );
+		self::assertStringContainsString( 'builds a ZIP from committed files only', $html );
+		self::assertStringContainsString( 'marking hyphenated tags such as v1.2.3-rc.1 as prereleases', $html );
+		self::assertStringContainsString( 'matches the repository’s remote webhook by this site’s exact callback URL', $html );
+		self::assertStringContainsString( 'whether Booster set it up or you created it yourself — without storing remote hook IDs', $html );
+		self::assertStringContainsString( 'Set up (shown as Repair when a matching hook is known), Validate and Remove', $html );
+		self::assertStringContainsString( 'clears Booster’s local verification timestamp, and removes any unchanged signing secret Booster created for it', $html );
+		self::assertStringContainsString( 'removing a webhook clears its verification timestamp on the repository row while earlier deliveries remain in Activity history', $html );
+		self::assertStringNotContainsString( 'cannot be validated by Booster', $html );
+		self::assertStringNotContainsString( 'local recovery record', $html );
+		self::assertStringNotContainsString( 'Remove becomes Forget', $html );
+		self::assertStringNotContainsString( 'cannot be repaired or removed from Booster', $html );
+	}
+
 	public function test_static_copy_uses_the_plugin_text_domain(): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local fixture source is inspected without a WordPress runtime.
 		$source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/views/documentation.php' );

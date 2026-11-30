@@ -83,6 +83,8 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 	/** @var \Closure(string, string): void */
 	private \Closure $invalidate_native;
 
+	private bool $invalidate_native_overridden = false;
+
 	/** @var \Closure(string): ?string */
 	private \Closure $public_lookup_profile;
 	private WordPressUpdaterLock $updater_lock;
@@ -184,6 +186,8 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			: \Closure::fromCallable( $metadata_eligible );
 
 		$this->metadata_eligibility_overridden = null !== $metadata_eligible;
+
+		$this->invalidate_native_overridden = null !== $invalidate_native;
 
 		$this->invalidate_native = null === $invalidate_native
 			? static function ( string $type, string $identifier ): void {
@@ -1201,7 +1205,11 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		}
 
 		try {
-			( $this->invalidate_native )( $type, $identifier );
+			if ( $this->invalidate_native_overridden ) {
+				( $this->invalidate_native )( $type, $identifier );
+			} else {
+				ReleaseRecheck::evict( $type, $identifier );
+			}
 		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed source transition is authoritative; cache cleanup is best effort.
 		} catch ( Throwable ) {
 		}

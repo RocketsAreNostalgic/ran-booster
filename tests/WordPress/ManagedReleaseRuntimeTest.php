@@ -6361,8 +6361,9 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	}
 
 	public function test_preflight_blocks_zip_inspection_on_unresolved_branch_attempt_and_mutation_boundary_rechecks(): void {
-		$branch  = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
-		$plugins = $this->createStub( PluginRepository::class );
+		$GLOBALS['ran_booster_storage_test_options'] = array();
+		$branch                                      = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
+		$plugins                                     = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $branch );
 		$plugins->method( 'all_deployment_plugins' )->willReturn( array() );
 		$themes       = $this->createStub( ThemeRepository::class );

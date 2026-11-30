@@ -874,7 +874,7 @@ final class RAN_Booster_ReleaseSwitchProof {
 			add_filter( 'pre_http_request', static fn ( mixed ...$request ): mixed => self::wordpress_org( (string) $request[2] ), PHP_INT_MIN, 3 );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound, WordPress.NamingConventions.ValidHookName.UseUnderscores -- The WordPress-owned hostname update hook, with its exact native spelling.
 			add_filter( $this->transient() . '_github.com', fn ( mixed ...$check ): mixed => $this->identity === $check[2] ? $this->ordinary_offer( 'fresh' ) : $check[0], PHP_INT_MAX, 3 );
-			'plugin' === $this->kind ? wp_update_plugins() : wp_update_themes();
+			'plugin' === $this->kind ? _maybe_update_plugins() : _maybe_update_themes();
 			$this->assert_stored_check( $start );
 		}
 		$this->report( $clean_refusal ? 'refused_without_switch' : ( $switched ? 'switched' : ( $interrupted ? 'interrupted' : 'ordinary_offer_restored' ) ), $version );
@@ -1123,8 +1123,8 @@ final class RAN_Booster_ReleaseSwitchProof {
 		global $wpdb;
 		$raw   = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", '_site_transient_' . $this->transient() ) );
 		$check = is_string( $raw ) ? maybe_unserialize( $raw ) : null;
-		if ( ! is_object( $check ) || ! is_int( $check->last_checked ?? null ) ) {
-			throw new RuntimeException( 'Single-target invalidation unexpectedly removed the whole update transient.' );
+		if ( ! is_object( $check ) || ! is_array( $check->checked ?? null ) || isset( $check->last_checked ) ) {
+			throw new RuntimeException( 'Single-target invalidation did not preserve the update transient while clearing last_checked.' );
 		}
 		if ( is_array( $check->response ?? null ) && array_key_exists( $this->identity, $check->response ) ) {
 			throw new RuntimeException( 'The failed switch left its target offer in the stored update transient.' );

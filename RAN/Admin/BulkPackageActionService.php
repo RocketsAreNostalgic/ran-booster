@@ -223,7 +223,11 @@ final readonly class BulkPackageActionService {
 			? $this->plugins->set_plugin_deployment_policies( $snapshots, $policy )
 			: $this->themes->set_theme_deployment_policies( $snapshots, $policy );
 		if ( array() !== $resetting_identifiers && $result['changed'] > 0 ) {
-			ReleaseRecheck::request( $action->package_type, ...$resetting_identifiers );
+			if ( DeploymentPolicy::DISABLED === $policy ) {
+				ReleaseRecheck::evict( $action->package_type, ...$resetting_identifiers );
+			} else {
+				ReleaseRecheck::request( $action->package_type, ...$resetting_identifiers );
+			}
 		}
 
 		return BulkPackageResult::policy( $action->operation, $result, $skipped );

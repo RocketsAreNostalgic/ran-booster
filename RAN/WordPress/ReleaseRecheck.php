@@ -20,11 +20,26 @@ final class ReleaseRecheck {
 	}
 
 	/**
-	 * Remove cached update offers for the named targets while keeping `checked` and unrelated packages intact.
+	 * Remove cached update offers for the named targets and mark the type transient stale so
+	 * the next WordPress administration load runs a fresh update check, while keeping `checked`,
+	 * `translations`, and unrelated packages' offers intact until that check replaces them.
 	 * Falls back to deleting the type transient only when no target identifier is given or persistence fails.
 	 * Failure never blocks a committed policy or source change.
 	 */
 	public static function request( string $package_type, string ...$identifiers ): void {
+		self::update_transient( $package_type, true, ...$identifiers );
+	}
+
+	/**
+	 * Remove cached update offers for the named targets without forcing a fresh site-wide check,
+	 * keeping `checked`, `last_checked`, `translations`, and unrelated packages' offers intact.
+	 * Falls back to deleting the type transient only when no target identifier is given or persistence fails.
+	 */
+	public static function evict( string $package_type, string ...$identifiers ): void {
+		self::update_transient( $package_type, false, ...$identifiers );
+	}
+
+	private static function update_transient( string $package_type, bool $schedule_recheck, string ...$identifiers ): void {
 		$transient_name = 'plugin' === $package_type ? 'update_plugins' : 'update_themes';
 		$targets        = array_values( array_unique( array_filter( $identifiers, static fn ( string $id ): bool => '' !== $id ) ) );
 		if ( array() === $targets ) {
@@ -33,7 +48,7 @@ final class ReleaseRecheck {
 			return;
 		}
 		try {
-			$transient = get_site_transient( $transient_name );
+			$transient = self::read_raw_transient( $transient_name );
 			if ( ! is_object( $transient ) ) {
 				return;
 			}
@@ -50,18 +65,56 @@ final class ReleaseRecheck {
 					}
 				}
 			}
+			if ( $schedule_recheck && isset( $copy->last_checked ) ) {
+				unset( $copy->last_checked );
+				$changed = true;
+			}
 			if ( ! $changed ) {
 				return;
 			}
-			if ( ! set_site_transient( $transient_name, $copy ) ) {
-				$stored = get_site_transient( $transient_name );
-				if ( is_object( $stored ) && self::has_any_target( $stored, $targets ) ) {
+			if ( ! self::write_raw_transient( $transient_name, $copy ) ) {
+				$stored = self::read_raw_transient( $transient_name );
+				if ( is_object( $stored ) && ( self::has_any_target( $stored, $targets ) || ( $schedule_recheck && isset( $stored->last_checked ) ) ) ) {
 					self::delete_transient( $transient_name );
 				}
 			}
 		} catch ( Throwable ) {
 			self::delete_transient( $transient_name );
 		}
+	}
+
+	/**
+	 * Read the stored update transient without running offer-projection read filters
+	 * (`site_transient_update_*`), which may already hide unauthorized targets in memory.
+	 */
+	private static function read_raw_transient( string $transient_name ): mixed {
+		if ( ( function_exists( __NAMESPACE__ . '\\wp_using_ext_object_cache' ) || function_exists( 'wp_using_ext_object_cache' ) )
+			&& wp_using_ext_object_cache()
+			&& ( function_exists( __NAMESPACE__ . '\\wp_cache_get' ) || function_exists( 'wp_cache_get' ) ) ) {
+			return wp_cache_get( $transient_name, 'site-transient' );
+		}
+		if ( function_exists( __NAMESPACE__ . '\\get_site_option' ) || function_exists( 'get_site_option' ) ) {
+			return get_site_option( '_site_transient_' . $transient_name );
+		}
+
+		return get_site_transient( $transient_name );
+	}
+
+	/**
+	 * Persist the updated snapshot without firing `pre_set_site_transient_update_*`
+	 * check hooks, falling back to `set_site_transient()` when raw option APIs are absent.
+	 */
+	private static function write_raw_transient( string $transient_name, object $value ): bool {
+		if ( ( function_exists( __NAMESPACE__ . '\\wp_using_ext_object_cache' ) || function_exists( 'wp_using_ext_object_cache' ) )
+			&& wp_using_ext_object_cache()
+			&& ( function_exists( __NAMESPACE__ . '\\wp_cache_set' ) || function_exists( 'wp_cache_set' ) ) ) {
+			return wp_cache_set( $transient_name, $value, 'site-transient', 0 );
+		}
+		if ( function_exists( __NAMESPACE__ . '\\update_site_option' ) || function_exists( 'update_site_option' ) ) {
+			return update_site_option( '_site_transient_' . $transient_name, $value );
+		}
+
+		return set_site_transient( $transient_name, $value );
 	}
 
 	/** @param list<string> $targets */

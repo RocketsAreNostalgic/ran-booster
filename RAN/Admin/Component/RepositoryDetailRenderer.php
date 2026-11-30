@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin\Component;
 
+use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
 
 /** Renders the Core-owned selected-repository relationship view. */
@@ -79,7 +80,7 @@ final class RepositoryDetailRenderer {
 			<div class="ran-booster-repository-detail__layout">
 				<main class="ran-booster-repository-detail__main">
 					<?php if ( 'status' === $active_view ) { ?>
-						<?php $this->render_status( $row, $packages, $omitted ); ?>
+						<?php $this->render_status( $row, $packages, $omitted, $receiver_ready, is_string( $view_urls['branch'] ?? null ) ? $view_urls['branch'] : '' ); ?>
 					<?php } elseif ( 'branch' === $active_view && 0 < $omitted ) { ?>
 						<?php $this->render_incomplete_workflow_controls( 'branch', $omitted ); ?>
 					<?php } elseif ( 'branch' === $active_view ) { ?>
@@ -138,9 +139,11 @@ final class RepositoryDetailRenderer {
 	 * @param array<string, mixed> $row
 	 * @param list<array<string, mixed>> $packages
 	 */
-	private function render_status( array $row, array $packages, int $omitted ): void {
-		$branch_count  = count( array_filter( $packages, static fn ( array $package ): bool => 'branch' === ( $package['source'] ?? null ) ) );
-		$release_count = count( $packages ) - $branch_count;
+	private function render_status( array $row, array $packages, int $omitted, bool $receiver_ready = false, string $branch_view_url = '' ): void {
+		$branch_count            = count( array_filter( $packages, static fn ( array $package ): bool => 'branch' === ( $package['source'] ?? null ) ) );
+		$release_count           = count( $packages ) - $branch_count;
+		$verified_push_available = true === ( $row['verified_push_available'] ?? false );
+		$verified_push_at        = $verified_push_available && is_string( $row['verified_push_at'] ?? null ) ? $row['verified_push_at'] : null;
 		?>
 		<?php if ( 'mixed' === ( $row['source_key'] ?? null ) ) { ?>
 			<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><strong><?php esc_html_e( 'Conflicting sources.', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Review the package settings before using release workflow.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
@@ -157,7 +160,7 @@ final class RepositoryDetailRenderer {
 					<thead><tr><th scope="col"><?php esc_html_e( 'Package', 'ran-booster' ); ?></th><th scope="col"><?php esc_html_e( 'Source', 'ran-booster' ); ?></th><th scope="col"><?php esc_html_e( 'Updates', 'ran-booster' ); ?></th><th scope="col"><?php esc_html_e( 'Settings', 'ran-booster' ); ?></th></tr></thead>
 					<tbody>
 					<?php foreach ( $packages as $package ) { ?>
-						<?php $this->render_package( $package ); ?>
+						<?php $this->render_package( $package, $receiver_ready, $verified_push_available, $verified_push_at, $branch_view_url ); ?>
 					<?php } ?>
 					</tbody>
 				</table>
@@ -295,9 +298,17 @@ final class RepositoryDetailRenderer {
 	}
 
 	/** @param array<string, mixed> $package */
-	private function render_package( array $package ): void {
-		$release = 'release_asset' === $package['source'];
-		$source  = $release ? __( 'Releases', 'ran-booster' ) : __( 'Branch', 'ran-booster' );
+	private function render_package( array $package, bool $receiver_ready = false, bool $verified_push_available = false, ?string $verified_push_at = null, string $branch_view_url = '' ): void {
+		$release             = 'release_asset' === $package['source'];
+		$source              = $release ? __( 'Releases', 'ran-booster' ) : __( 'Branch', 'ran-booster' );
+		$awaiting_first_push = PackagePagePresenter::awaiting_first_push(
+			(string) ( $package['source'] ?? '' ),
+			(string) ( $package['deployment_policy'] ?? '' ),
+			$receiver_ready,
+			$verified_push_available,
+			$verified_push_at
+		);
+		$push_url            = '' !== trim( $branch_view_url ) && current_user_can( 'manage_options' ) ? $branch_view_url : null;
 		if ( ! $release && '' !== $package['branch'] ) {
 			$source .= ' · ' . $package['branch'];
 		}
@@ -312,7 +323,23 @@ final class RepositoryDetailRenderer {
 			if ( $release ) {
 				?>
 				<br><span class="description"><?php esc_html_e( 'Ignores pushes', 'ran-booster' ); ?></span><?php } ?></div></td>
-			<td data-label="<?php esc_attr_e( 'Updates', 'ran-booster' ); ?>"><?php echo esc_html( $this->policy_label( $package['deployment_policy'] ?? null ) ); ?></td>
+			<td data-label="<?php esc_attr_e( 'Updates', 'ran-booster' ); ?>">
+			<?php
+			if ( $awaiting_first_push ) {
+				?>
+				<div><?php echo esc_html( $this->policy_label( $package['deployment_policy'] ?? null ) ); ?><br><span class="description">
+				<?php
+				if ( null !== $push_url ) {
+					?>
+				<a href="<?php echo esc_url( $push_url ); ?>"><?php esc_html_e( 'No push received yet', 'ran-booster' ); ?></a>
+					<?php
+				} else {
+					?>
+					<?php esc_html_e( 'No push received yet', 'ran-booster' ); ?><?php } ?></span></div>
+					<?php
+			} else {
+				?>
+					<?php echo esc_html( $this->policy_label( $package['deployment_policy'] ?? null ) ); ?><?php } ?></td>
 			<td data-label="<?php esc_attr_e( 'Settings', 'ran-booster' ); ?>"><a href="<?php echo esc_url( $package['settings_url'] ); ?>"><?php echo esc_html( 'plugin' === $package['type'] ? __( 'Plugin settings', 'ran-booster' ) : __( 'Theme settings', 'ran-booster' ) ); ?></a></td>
 		</tr>
 		<?php

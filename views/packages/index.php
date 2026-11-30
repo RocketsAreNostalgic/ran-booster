@@ -13,20 +13,20 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
-$package_providers_by_code    = array_column( $package_providers, null, 'code' );
-$provider_restore_args        = isset( $provider_restore_args ) && is_array( $provider_restore_args ) ? $provider_restore_args : array();
-$package_activity_payload     = isset( $package_activity ) && is_array( $package_activity ) ? $package_activity : array();
-$package_activity_unavailable = true === ( $package_activity_payload['unavailable'] ?? false );
-$package_activity             = isset( $package_activity_payload['items'] ) && is_array( $package_activity_payload['items'] )
+$package_providers_by_code       = array_column( $package_providers, null, 'code' );
+$provider_restore_args           = isset( $provider_restore_args ) && is_array( $provider_restore_args ) ? $provider_restore_args : array();
+$package_activity_payload        = isset( $package_activity ) && is_array( $package_activity ) ? $package_activity : array();
+$package_activity_unavailable    = true === ( $package_activity_payload['unavailable'] ?? false );
+$package_activity                = isset( $package_activity_payload['items'] ) && is_array( $package_activity_payload['items'] )
 	? $package_activity_payload['items']
 	: array();
-$package_extension_rows       = isset( $package_extension_rows ) && is_array( $package_extension_rows )
+$package_extension_rows          = isset( $package_extension_rows ) && is_array( $package_extension_rows )
 	? $package_extension_rows
 	: array();
-$package_extension_actions    = isset( $package_extension_actions ) && is_array( $package_extension_actions )
+$package_extension_actions       = isset( $package_extension_actions ) && is_array( $package_extension_actions )
 	? $package_extension_actions
 	: array();
-$package_list_state           = isset( $package_list_state ) && is_array( $package_list_state )
+$package_list_state              = isset( $package_list_state ) && is_array( $package_list_state )
 	? array_merge(
 		array(
 			'search'    => '',
@@ -44,20 +44,21 @@ $package_list_state           = isset( $package_list_state ) && is_array( $packa
 		'policy'    => '',
 		'attention' => '',
 	);
-$package_attention_enabled    = true === ( $package_attention_enabled ?? false );
-$package_paused               = isset( $package_paused ) && is_array( $package_paused ) ? $package_paused : array();
-$package_working_copies       = isset( $package_working_copies ) && is_array( $package_working_copies ) ? $package_working_copies : array();
-$package_settings_linked      = current_user_can( 'manage_options' );
-$status_link_tags             = static fn ( string $url ): array => $package_settings_linked ? array( '<a href="' . esc_url( $url ) . '">', '</a>' ) : array( '', '' );
-$package_list_total           = isset( $package_list_total ) && is_int( $package_list_total )
+$package_attention_enabled       = true === ( $package_attention_enabled ?? false );
+$package_paused                  = isset( $package_paused ) && is_array( $package_paused ) ? $package_paused : array();
+$package_awaiting_first_push_ids = isset( $package_awaiting_first_push ) && is_array( $package_awaiting_first_push ) ? $package_awaiting_first_push : array();
+$package_working_copies          = isset( $package_working_copies ) && is_array( $package_working_copies ) ? $package_working_copies : array();
+$package_settings_linked         = current_user_can( 'manage_options' );
+$status_link_tags                = static fn ( string $url ): array => $package_settings_linked ? array( '<a href="' . esc_url( $url ) . '">', '</a>' ) : array( '', '' );
+$package_list_total              = isset( $package_list_total ) && is_int( $package_list_total )
 	? max( count( $packages ), $package_list_total )
 	: count( $packages );
-$package_provider_options     = isset( $package_provider_options ) && is_array( $package_provider_options )
+$package_provider_options        = isset( $package_provider_options ) && is_array( $package_provider_options )
 	? $package_provider_options
 	: array();
-$extension_action_renderer    = new \RAN\Admin\Component\AdminActionRenderer();
-$package_admin_url            = $package_view->get_admin_url();
-$activity_detail_base_url     = add_query_arg(
+$extension_action_renderer       = new \RAN\Admin\Component\AdminActionRenderer();
+$package_admin_url               = $package_view->get_admin_url();
+$activity_detail_base_url        = add_query_arg(
 	array(
 		'page'  => 'ran-booster',
 		'tab'   => 'troubleshooting',
@@ -364,63 +365,72 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 		<?php foreach ( $packages as $package ) { ?>
 			<?php
 			++$package_row_number;
-			$provider_code             = (string) ( $package->get_provider_code() ?? '' );
-			$package_provider          = $package_providers_by_code[ $provider_code ] ?? null;
-			$provider_unavailable      = null === $package_provider;
-			$deployment_policy         = $package->get_deployment_policy();
-			$policy_disabled           = \RAN\Deployment\DeploymentPolicy::DISABLED === $deployment_policy;
-			$package_identifier        = (string) $package->get_identifier();
-			$release_managed           = \RAN\PackageSource::RELEASE_ASSET === $package->get_source();
-			$package_extension_row     = isset( $package_extension_rows[ $package_identifier ] ) && is_array( $package_extension_rows[ $package_identifier ] )
+			$provider_code                  = (string) ( $package->get_provider_code() ?? '' );
+			$package_provider               = $package_providers_by_code[ $provider_code ] ?? null;
+			$provider_unavailable           = null === $package_provider;
+			$deployment_policy              = $package->get_deployment_policy();
+			$policy_disabled                = \RAN\Deployment\DeploymentPolicy::DISABLED === $deployment_policy;
+			$package_identifier             = (string) $package->get_identifier();
+			$release_managed                = \RAN\PackageSource::RELEASE_ASSET === $package->get_source();
+			$package_extension_row          = isset( $package_extension_rows[ $package_identifier ] ) && is_array( $package_extension_rows[ $package_identifier ] )
 				? $package_extension_rows[ $package_identifier ]
 				: array();
-			$package_is_paused         = in_array( $package->get_identifier(), $package_paused, true );
-			$package_actions           = isset( $package_extension_actions[ $package_identifier ] ) && is_array( $package_extension_actions[ $package_identifier ] )
+			$package_is_paused              = in_array( $package->get_identifier(), $package_paused, true );
+			$package_is_awaiting_first_push = in_array( $package_identifier, $package_awaiting_first_push_ids, true );
+			$package_push_setup_url         = $package_is_awaiting_first_push
+				? \RAN\Admin\PackagePagePresenter::push_to_deploy_url(
+					$package_admin_url,
+					$provider_code,
+					(string) ( $package->get_provider_repository_id() ?? '' ),
+					! $provider_unavailable
+				)
+				: null;
+			$package_actions                = isset( $package_extension_actions[ $package_identifier ] ) && is_array( $package_extension_actions[ $package_identifier ] )
 				? $package_extension_actions[ $package_identifier ]
 				: array();
-			$word_press_plugin_active  = $is_plugin_list && is_plugin_active( $package_identifier );
-			$package_activity_summary  = isset( $package_activity[ $package_identifier ] ) && is_array( $package_activity[ $package_identifier ] )
+			$word_press_plugin_active       = $is_plugin_list && is_plugin_active( $package_identifier );
+			$package_activity_summary       = isset( $package_activity[ $package_identifier ] ) && is_array( $package_activity[ $package_identifier ] )
 				? $package_activity[ $package_identifier ]
 				: array();
-			$check_summary             = is_array( $package_activity_summary['check'] ?? null ) ? $package_activity_summary['check'] : null;
-			$latest_check              = is_array( $check_summary['latest'] ?? null ) ? $check_summary['latest'] : null;
-			$observed_check            = is_array( $check_summary['observation'] ?? null ) ? $check_summary['observation'] : null;
-			$earlier_check             = is_array( $check_summary['earlier'] ?? null ) ? $check_summary['earlier'] : null;
-			$latest_attempt            = $package_activity_summary['latest'] ?? null;
-			$last_successful_attempt   = $package_activity_summary['last_successful'] ?? null;
-			$latest_activity           = $latest_attempt instanceof \RAN\Deployment\DeploymentAttempt ? $latest_attempt->safe_data() : null;
-			$last_successful_activity  = $last_successful_attempt instanceof \RAN\Deployment\DeploymentAttempt ? $last_successful_attempt->safe_data() : null;
-			$latest_activity_state     = is_array( $latest_activity ) && is_string( $latest_activity['state'] ?? null )
+			$check_summary                  = is_array( $package_activity_summary['check'] ?? null ) ? $package_activity_summary['check'] : null;
+			$latest_check                   = is_array( $check_summary['latest'] ?? null ) ? $check_summary['latest'] : null;
+			$observed_check                 = is_array( $check_summary['observation'] ?? null ) ? $check_summary['observation'] : null;
+			$earlier_check                  = is_array( $check_summary['earlier'] ?? null ) ? $check_summary['earlier'] : null;
+			$latest_attempt                 = $package_activity_summary['latest'] ?? null;
+			$last_successful_attempt        = $package_activity_summary['last_successful'] ?? null;
+			$latest_activity                = $latest_attempt instanceof \RAN\Deployment\DeploymentAttempt ? $latest_attempt->safe_data() : null;
+			$last_successful_activity       = $last_successful_attempt instanceof \RAN\Deployment\DeploymentAttempt ? $last_successful_attempt->safe_data() : null;
+			$latest_activity_state          = is_array( $latest_activity ) && is_string( $latest_activity['state'] ?? null )
 				? \RAN\Admin\DeploymentOutcomeMessage::display_state( $latest_activity['state'], is_string( $latest_activity['outcome_code'] ?? null ) ? $latest_activity['outcome_code'] : null )
 				: '';
-			$latest_activity_id        = is_array( $latest_activity ) && is_int( $latest_activity['id'] ?? null )
+			$latest_activity_id             = is_array( $latest_activity ) && is_int( $latest_activity['id'] ?? null )
 				? $latest_activity['id']
 				: 0;
-			$latest_activity_reference = is_array( $latest_activity ) && is_string( $latest_activity['correlation_id'] ?? null )
+			$latest_activity_reference      = is_array( $latest_activity ) && is_string( $latest_activity['correlation_id'] ?? null )
 				? $latest_activity['correlation_id']
 				: '';
-			$last_successful_at        = is_array( $last_successful_activity ) && is_string( $last_successful_activity['finished_at'] ?? null )
+			$last_successful_at             = is_array( $last_successful_activity ) && is_string( $last_successful_activity['finished_at'] ?? null )
 				? $last_successful_activity['finished_at']
 				: '';
-			$installed_version         = $package->get_version();
-			$credential_profiles       = is_array( $package_provider['credential_profiles'] ?? null ) ? $package_provider['credential_profiles'] : array();
-			$credentials_by_id         = array_column( $credential_profiles, null, 'id' );
-			$stored_credential_id      = $package->get_credential_id();
-			$effective_credential_id   = '' !== $stored_credential_id
+			$installed_version              = $package->get_version();
+			$credential_profiles            = is_array( $package_provider['credential_profiles'] ?? null ) ? $package_provider['credential_profiles'] : array();
+			$credentials_by_id              = array_column( $credential_profiles, null, 'id' );
+			$stored_credential_id           = $package->get_credential_id();
+			$effective_credential_id        = '' !== $stored_credential_id
 				? $stored_credential_id
 				: (string) ( $package_provider['default_credential_id'] ?? '' );
-			$configured_credential     = $credentials_by_id[ $effective_credential_id ] ?? null;
-			$credential_available      = ! $package->get_private() || is_array( $configured_credential );
-			$provider_can_deploy       = ! $provider_unavailable && true === $package_provider['deploy'];
-			$deployment_available      = $provider_can_deploy && $credential_available;
-			$update_can_run            = $deployment_available && ! $policy_disabled;
-			$update_in_progress        = ! $release_managed && in_array( $latest_activity_state, array( 'queued', 'running' ), true );
-			$update_needs_attention    = ! $release_managed
+			$configured_credential          = $credentials_by_id[ $effective_credential_id ] ?? null;
+			$credential_available           = ! $package->get_private() || is_array( $configured_credential );
+			$provider_can_deploy            = ! $provider_unavailable && true === $package_provider['deploy'];
+			$deployment_available           = $provider_can_deploy && $credential_available;
+			$update_can_run                 = $deployment_available && ! $policy_disabled;
+			$update_in_progress             = ! $release_managed && in_array( $latest_activity_state, array( 'queued', 'running' ), true );
+			$update_needs_attention         = ! $release_managed
 				&& $latest_attempt instanceof \RAN\Deployment\DeploymentAttempt
 				&& $latest_attempt->requires_operator_resolution();
-			$idle_update_label         = __( 'Reinstall', 'ran-booster' );
-			$reinstall_disabled        = ! $update_can_run || $update_in_progress || $update_needs_attention;
-			$reinstall_reason          = '';
+			$idle_update_label              = __( 'Reinstall', 'ran-booster' );
+			$reinstall_disabled             = ! $update_can_run || $update_in_progress || $update_needs_attention;
+			$reinstall_reason               = '';
 			if ( ! $release_managed && $reinstall_disabled ) {
 				$reinstall_reason = match ( true ) {
 					$update_in_progress     => __( 'A reinstall is already in progress.', 'ran-booster' ),
@@ -634,6 +644,13 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 					<p class="ran-booster-package-row__state ran-booster-package-row__update-state">
 						<span class="ran-booster-package-row__state-label"><?php esc_html_e( 'Updates', 'ran-booster' ); ?></span>
 						<?php \RAN\Admin\Component\StatusBadge::print_intent( $automation_state_label, $automation_state_intent ); ?>
+						<?php if ( $package_is_awaiting_first_push ) { ?>
+							<?php if ( null !== $package_push_setup_url ) { ?>
+								<a class="ran-booster-package-row__push-state" href="<?php echo esc_url( $package_push_setup_url ); ?>"><?php esc_html_e( 'No push received yet', 'ran-booster' ); ?></a>
+							<?php } else { ?>
+								<span class="ran-booster-package-row__push-state"><?php esc_html_e( 'No push received yet', 'ran-booster' ); ?></span>
+							<?php } ?>
+						<?php } ?>
 						<?php if ( $package_is_paused ) { ?>
 							<?php \RAN\Admin\Component\StatusBadge::print_tone( __( 'Paused', 'ran-booster' ), 'warning' ); ?>
 						<?php } ?>

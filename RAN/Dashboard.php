@@ -31,6 +31,7 @@ use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
+use RAN\RepositoryProvider\ProviderCode;
 use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Storage\Database;
@@ -89,7 +90,8 @@ class Dashboard {
 	private ?CoreSelfUpdateDevelopmentNotice $core_self_update_development_notice;
 
 	private ?ProviderDocumentationPresenter $provider_documentation;
-	private ?PackageAdminController $package_admin = null;
+	private ?PackageAdminController $package_admin            = null;
+	private ?DeploymentAttemptRepository $deployment_attempts = null;
 	private DeploymentAdminPresenter $deployment_admin;
 	private ?\RAN\Activity\ActivityStore $overview_activity = null;
 	private PackagePagePresenter $plugin_pages;
@@ -165,6 +167,7 @@ class Dashboard {
 		$this->admin_tabs = $admin_tabs;
 
 		$this->provider_documentation = $provider_documentation;
+		$this->deployment_attempts    = $deployment_attempts;
 		$this->deployment_admin       = new DeploymentAdminPresenter(
 			attempts: $deployment_attempts,
 			plugins: $plugins,
@@ -310,6 +313,12 @@ class Dashboard {
 			$data['credential_form_request']        = $this->requested_credential_form( $data['provider'] );
 
 			$data['requested_repository_id']            = $this->requested_provider_repository_id();
+			$data['verified_repository_pushes']         = null === $provider || 'overview' !== $provider_view
+				? null
+				: $this->verified_repository_pushes(
+					$provider,
+					$this->repository_ids_from_inventory( $data['provider_repositories'] ?? null )
+				);
 			$data                                       = array_merge( $data, ( new ProviderRepositoryRowsNormalizer() )->project_page( $data, $this->webhook_management ) );
 			$data                                       = array_merge( $data, $this->provider_settings->build_profile_list_projection( $data ) );
 			$data['webhook_management']                 = $this->webhook_management;
@@ -986,11 +995,19 @@ class Dashboard {
 							)
 						);
 					}
-					$repository_branch_check_evidence              = $this->provider_settings->package_repository_branch_evidence( $type, $package );
+					$repository_branch_check_evidence = $this->provider_settings->package_repository_branch_evidence( $type, $package );
+					$package_branch_readiness         = $this->provider_settings->build_package_branch_readiness( $package );
+					if ( is_array( $package_branch_readiness ) && PackageSource::BRANCH === $package->get_source() ) {
+						$verified_push = $this->package_verified_push_delivery( $package, $package_branch_readiness );
+						if ( $verified_push['available'] ) {
+							$package_branch_readiness['verified_push_available'] = true;
+							$package_branch_readiness['verified_push_at']        = $verified_push['received_at'];
+						}
+					}
 					$edit_data                                     = $package_view->edit(
 						$package,
 						CredentialAuthority::package_choices( $this->provider_settings->build_existing_package_form( (string) ( $package->get_provider_code() ?? '' ) ), (string) ( $package->get_provider_code() ?? '' ), $package->get_credential_id() ),
-						$this->provider_settings->build_package_branch_readiness( $package ),
+						$package_branch_readiness,
 						$this->requested_package_source_view(),
 						$this->requested_advanced_settings_open() || null !== $save_check_sentences
 					);
@@ -1191,7 +1208,13 @@ class Dashboard {
 	 */
 	private function package_index_data( array $packages, PackagePagePresenter $package_view ): array {
 		$providers = $this->provider_settings->build_package_list();
-		$data      = $package_view->index( $packages, $providers, $this->requested_package_list_state(), $this->deployment_admin );
+		$data      = $package_view->index(
+			$packages,
+			$providers,
+			$this->requested_package_list_state(),
+			$this->deployment_admin,
+			$this->package_push_delivery_evidence( $packages, $providers )
+		);
 		// Only a provider that is not registered has a restore link, so only its page is looked up.
 		$registered = array_column( $providers, 'code' );
 		foreach ( $packages as $package ) {
@@ -1202,6 +1225,171 @@ class Dashboard {
 		}
 
 		return $data;
+	}
+
+	/**
+	 * Read verified signed push timestamps per repository from deployment attempts.
+	 *
+	 * @param list<string> $repository_ids
+	 * @return array<string, string>|null Null when delivery history is unavailable.
+	 */
+	private function verified_repository_pushes( ProviderCode $provider, array $repository_ids ): ?array {
+		if ( null === $this->deployment_attempts ) {
+			return null;
+		}
+		$ids = array();
+		foreach ( $repository_ids as $repository_id ) {
+			$trimmed = trim( $repository_id );
+			if ( '' !== $trimmed && strlen( $trimmed ) <= 191 ) {
+				$ids[ $trimmed ] = $trimmed;
+			}
+		}
+		$ids = array_values( $ids );
+		if ( array() === $ids ) {
+			return array();
+		}
+
+		try {
+			$deliveries = array();
+			foreach ( array_chunk( $ids, 200 ) as $chunk ) {
+				$deliveries += $this->deployment_attempts->latest_verified_repository_deliveries( $provider, $chunk );
+			}
+
+			return $deliveries;
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'verified repository push deliveries unavailable',
+				$failure,
+				array(
+					'source'   => 'admin',
+					'step'     => 'verified_repository_pushes',
+					'provider' => $provider->value,
+				)
+			);
+
+			return null;
+		}
+	}
+
+	/** @return list<string> */
+	private function repository_ids_from_inventory( mixed $inventory ): array {
+		if ( ! is_array( $inventory ) || ! is_array( $inventory['repositories'] ?? null ) ) {
+			return array();
+		}
+		$ids = array();
+		foreach ( $inventory['repositories'] as $repository ) {
+			if ( ! is_array( $repository ) || PackageSource::RELEASE_ASSET->value === ( $repository['source'] ?? null ) ) {
+				continue;
+			}
+			$id = is_string( $repository['repository_id'] ?? null ) ? trim( $repository['repository_id'] ) : '';
+			if ( '' !== $id ) {
+				$ids[] = $id;
+			}
+		}
+
+		return $ids;
+	}
+
+	/**
+	 * @param array<string, mixed> $branch_readiness
+	 * @return array{available: bool, received_at: ?string}
+	 */
+	private function package_verified_push_delivery( Package $package, array $branch_readiness ): array {
+		if ( null === $this->deployment_attempts
+			|| ! is_array( $branch_readiness['site'] ?? null )
+			|| 'ready' !== ( $branch_readiness['site']['status'] ?? null ) ) {
+			return array(
+				'available'   => false,
+				'received_at' => null,
+			);
+		}
+		try {
+			$provider = ProviderCode::parse( (string) ( $package->get_provider_code() ?? '' ) );
+		} catch ( Throwable ) {
+			return array(
+				'available'   => false,
+				'received_at' => null,
+			);
+		}
+		$repository    = is_array( $branch_readiness['repository'] ?? null ) ? $branch_readiness['repository'] : array();
+		$reasons       = is_array( $repository['reason_codes'] ?? null ) ? $repository['reason_codes'] : array();
+		$readiness_id  = is_string( $repository['repository_id'] ?? null ) ? trim( $repository['repository_id'] ) : '';
+		$repository_id = '' !== $readiness_id
+			? $readiness_id
+			: ( array() === array_intersect( array( 'repository_identity_conflict', 'repository_locator_invalid' ), $reasons )
+				? trim( (string) ( $package->get_provider_repository_id() ?? '' ) )
+				: '' );
+		$deliveries    = $this->verified_repository_pushes( $provider, '' === $repository_id ? array() : array( $repository_id ) );
+		if ( null === $deliveries ) {
+			return array(
+				'available'   => false,
+				'received_at' => null,
+			);
+		}
+
+		return array(
+			'available'   => true,
+			'received_at' => '' !== $repository_id && is_string( $deliveries[ $repository_id ] ?? null ) ? $deliveries[ $repository_id ] : null,
+		);
+	}
+
+	/**
+	 * @param array<string, Package>|list<Package> $packages
+	 * @param list<array<string, mixed>>           $providers
+	 * @return array<string, array{receiver_ready: bool, available: bool, deliveries: array<string, string>}>
+	 */
+	private function package_push_delivery_evidence( array $packages, array $providers ): array {
+		if ( null === $this->deployment_attempts ) {
+			return array();
+		}
+		$providers_by_code = array_column( $providers, null, 'code' );
+		$representatives   = array();
+		$repository_ids    = array();
+		foreach ( $packages as $package ) {
+			if ( ! $package instanceof Package
+				|| PackageSource::BRANCH !== $package->get_source()
+				|| DeploymentPolicy::AUTOMATIC !== $package->get_deployment_policy() ) {
+				continue;
+			}
+			$code = (string) ( $package->get_provider_code() ?? '' );
+			if ( '' === $code || true !== ( $providers_by_code[ $code ]['webhooks'] ?? false ) ) {
+				continue;
+			}
+			$representatives[ $code ] ??= $package;
+			$repository_ids[ $code ]  ??= array();
+			$repository_id              = trim( (string) ( $package->get_provider_repository_id() ?? '' ) );
+			if ( '' !== $repository_id ) {
+				$repository_ids[ $code ][] = $repository_id;
+			}
+		}
+
+		$evidence = array();
+		foreach ( $representatives as $code => $representative ) {
+			$readiness      = $this->provider_settings->build_package_branch_readiness( $representative );
+			$receiver_ready = is_array( $readiness )
+				&& is_array( $readiness['site'] ?? null )
+				&& 'ready' === ( $readiness['site']['status'] ?? null );
+			if ( ! $receiver_ready ) {
+				$evidence[ $code ] = array(
+					'receiver_ready' => false,
+					'available'      => false,
+					'deliveries'     => array(),
+				);
+				continue;
+			}
+			try {
+				$deliveries = $this->verified_repository_pushes( ProviderCode::parse( $code ), $repository_ids[ $code ] );
+			} catch ( Throwable ) {
+				$deliveries = null;
+			}
+			$evidence[ $code ] = array(
+				'receiver_ready' => true,
+				'available'      => null !== $deliveries,
+				'deliveries'     => $deliveries ?? array(),
+			);
+		}
+
+		return $evidence;
 	}
 
 	/**

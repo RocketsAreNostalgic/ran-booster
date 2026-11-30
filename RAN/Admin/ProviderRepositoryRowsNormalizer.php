@@ -60,6 +60,7 @@ final class ProviderRepositoryRowsNormalizer {
 		}
 		$shared_label                 = sprintf( /* translators: %s is the repository owner label. */ __( '%s secret', 'ran-booster' ), $owner_label );
 		$webhook_label                = sprintf( /* translators: %s is the repository provider name. */ __( '%s webhooks', 'ran-booster' ), $provider_label );
+		$verified_pushes              = is_array( $data['verified_repository_pushes'] ?? null ) ? $data['verified_repository_pushes'] : null;
 		$model                        = $this->project(
 			$repositories['repositories'],
 			$provider_code,
@@ -72,7 +73,8 @@ final class ProviderRepositoryRowsNormalizer {
 			$webhook_management,
 			is_string( $data['requested_repository_id'] ?? null ) ? $data['requested_repository_id'] : '',
 			$provider_url,
-			$task_urls['repositories']
+			$task_urls['repositories'],
+			$verified_pushes
 		);
 		$repository_summary           = $this->repository_summary( $model['rows'] );
 		$repository_view              = in_array( $data['repository_view'] ?? null, array( 'status', 'branch', 'releases' ), true ) ? $data['repository_view'] : 'status';
@@ -234,6 +236,7 @@ final class ProviderRepositoryRowsNormalizer {
 	 * @param list<array<string,mixed>> $repositories
 	 * @param array{by_id:array<array-key,array<string,mixed>>,by_repository:array<string,array<string,mixed>>} $readiness
 	 * @param callable(array<string,mixed>):string $provider_url
+	 * @param array<string, string>|null $verified_pushes Verified signed push timestamps keyed by repository ID, or null when unavailable.
 	 * @return array{requested_id:string,list_url:string,return_url:string,webhook_rows:array<array-key,array<string,mixed>>,rows:array<array-key,array<string,mixed>>,selected:array<string,mixed>|null}
 	 */
 	public function project(
@@ -248,7 +251,8 @@ final class ProviderRepositoryRowsNormalizer {
 		?RepositoryWebhookManagementControls $webhook_management,
 		string $requested_id,
 		callable $provider_url,
-		string $list_url
+		string $list_url,
+		?array $verified_pushes = null
 	): array {
 		$return_url   = '' === $requested_id ? $list_url : $provider_url(
 			array(
@@ -452,7 +456,11 @@ final class ProviderRepositoryRowsNormalizer {
 			if ( ! $inventory_incomplete && ! $historical ) {
 				$this->append_repository_actions( $actions, $repository, $references, $is_release, $coverage, $provider_webhook_settings_label, $release_reason_id, $locator, $detail_url );
 			}
-			$rows[ $row_key ] = array(
+			$verified_push_available = null !== $verified_pushes;
+			$verified_push_at        = $verified_push_available && '' !== $repository_id && is_string( $verified_pushes[ $repository_id ] ?? null )
+				? $verified_pushes[ $repository_id ]
+				: null;
+			$rows[ $row_key ]        = array(
 				'key'                           => $row_key,
 				'provider_code'                 => $provider_code,
 				'repository_id'                 => $repository_id,
@@ -478,6 +486,8 @@ final class ProviderRepositoryRowsNormalizer {
 				'package_references'            => $references,
 				'has_branch_consumer'           => array() !== $branch_references,
 				'has_automatic_branch_consumer' => ! $inventory_incomplete && true === ( $repository['has_automatic_branch_consumer'] ?? false ),
+				'verified_push_available'       => $verified_push_available,
+				'verified_push_at'              => $verified_push_at,
 				'package_summaries'             => $package_summaries,
 				'package_summaries_omitted'     => $package_summaries_omitted,
 				'statuses'                      => $statuses,

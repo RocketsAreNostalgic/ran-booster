@@ -9,6 +9,7 @@ use LogicException;
 use RAN\Admin\Component\AdminActionNormalizer;
 use RAN\Admin\Component\AdminPackageSourceChoiceNormalizer;
 use RAN\Admin\Component\StatusBadge;
+use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\PackageSourceGate;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;
@@ -86,16 +87,70 @@ final class PackagePagePresenter {
 	}
 
 	/**
+	 * Whether an Automatic Branch package on a push-capable site has no signed push on record.
+	 *
+	 * Uses only verified push delivery evidence (never ping timestamps); returns false when
+	 * delivery evidence is unavailable so absence is never guessed.
+	 */
+	public static function awaiting_first_push(
+		string $source,
+		string $policy,
+		bool $receiver_ready,
+		bool $delivery_evidence_available,
+		?string $verified_push_at
+	): bool {
+		return PackageSource::BRANCH->value === $source
+			&& DeploymentPolicy::AUTOMATIC->value === $policy
+			&& $receiver_ready
+			&& $delivery_evidence_available
+			&& ( null === $verified_push_at || '' === trim( $verified_push_at ) );
+	}
+
+	/**
+	 * Internal admin URL to a repository's Push-to-Deploy (Branch) view when valid and authorised.
+	 */
+	public static function push_to_deploy_url(
+		string $admin_url,
+		string $provider_code,
+		string $repository_id,
+		bool $provider_available = true
+	): ?string {
+		$provider_code = trim( $provider_code );
+		$repository_id = trim( $repository_id );
+		if ( '' === $provider_code
+			|| '' === $repository_id
+			|| strlen( $repository_id ) > 191
+			|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $repository_id )
+			|| ! $provider_available
+			|| ! current_user_can( 'manage_options' ) ) {
+			return null;
+		}
+
+		return add_query_arg(
+			array(
+				'page'            => 'ran-booster',
+				'tab'             => rawurlencode( $provider_code ),
+				'panel'           => 'repositories',
+				'repository'      => rawurlencode( $repository_id ),
+				'repository_view' => 'branch',
+			),
+			$admin_url
+		);
+	}
+
+	/**
 	 * @param array<string, Package>|list<Package> $packages
 	 * @param list<array<string, mixed>> $package_providers
 	 * @param array{search: string, provider: string, source: string, policy: string, attention: string} $package_list_state
+	 * @param array<string, array{receiver_ready: bool, available: bool, deliveries: array<string, string>}> $push_delivery_evidence
 	 * @return array<string, mixed>
 	 */
 	public function index(
 		array $packages,
 		array $package_providers,
 		array $package_list_state,
-		DeploymentAdminPresenter $deployments
+		DeploymentAdminPresenter $deployments,
+		array $push_delivery_evidence = array()
 	): array {
 		$package_provider_options = $this->provider_filter_options( $packages, $package_providers );
 		if ( '' !== $package_list_state['provider']
@@ -109,22 +164,44 @@ final class PackagePagePresenter {
 			// Unreadable Activity is never "none failed": its option is disabled and the filter dropped.
 			$package_list_state['attention'] = '';
 		}
-		$paused            = array_values( array_map( static fn ( Package $package ): mixed => $package->get_identifier(), array_filter( $managed, fn ( Package $package ): bool => PackageSourceGate::pauses_package( $package, $this->type ) ) ) );
-		$filtered_packages = $this->filter_packages( $packages, $package_list_state, $package_provider_options, $failed ?? array(), $paused );
+		$paused              = array_values( array_map( static fn ( Package $package ): mixed => $package->get_identifier(), array_filter( $managed, fn ( Package $package ): bool => PackageSourceGate::pauses_package( $package, $this->type ) ) ) );
+		$filtered_packages   = $this->filter_packages( $packages, $package_list_state, $package_provider_options, $failed ?? array(), $paused );
+		$awaiting_first_push = array();
+		foreach ( $filtered_packages as $package ) {
+			$provider_code     = (string) ( $package->get_provider_code() ?? '' );
+			$provider_evidence = $push_delivery_evidence[ $provider_code ] ?? null;
+			if ( ! is_array( $provider_evidence ) ) {
+				continue;
+			}
+			$repository_id    = trim( (string) ( $package->get_provider_repository_id() ?? '' ) );
+			$verified_push_at = '' !== $repository_id && is_string( $provider_evidence['deliveries'][ $repository_id ] ?? null )
+				? $provider_evidence['deliveries'][ $repository_id ]
+				: null;
+			if ( self::awaiting_first_push(
+				$package->get_source()->value,
+				$package->get_deployment_policy()->value,
+				true === $provider_evidence['receiver_ready'],
+				true === $provider_evidence['available'],
+				$verified_push_at
+			) ) {
+				$awaiting_first_push[] = (string) $package->get_identifier();
+			}
+		}
 
 		return array(
-			'packages'                  => $filtered_packages,
-			'package_list_total'        => count( $packages ),
-			'package_list_state'        => $package_list_state,
-			'package_attention_enabled' => null !== $failed,
-			'package_paused'            => $paused,
-			'package_working_copies'    => array_values( array_map( static fn ( Package $package ): mixed => $package->get_identifier(), array_filter( $filtered_packages, fn ( Package $package ): bool => $this->is_working_copy( $package ) ) ) ),
-			'package_provider_options'  => $package_provider_options,
-			'package_view'              => $this,
-			'package_providers'         => $package_providers,
-			'package_activity'          => $deployments->package_activity( $filtered_packages, $this->type ),
-			'package_extension_rows'    => $this->extension_rows( $filtered_packages ),
-			'package_extension_actions' => $this->extension_actions( $filtered_packages ),
+			'packages'                    => $filtered_packages,
+			'package_list_total'          => count( $packages ),
+			'package_list_state'          => $package_list_state,
+			'package_attention_enabled'   => null !== $failed,
+			'package_paused'              => $paused,
+			'package_awaiting_first_push' => $awaiting_first_push,
+			'package_working_copies'      => array_values( array_map( static fn ( Package $package ): mixed => $package->get_identifier(), array_filter( $filtered_packages, fn ( Package $package ): bool => $this->is_working_copy( $package ) ) ) ),
+			'package_provider_options'    => $package_provider_options,
+			'package_view'                => $this,
+			'package_providers'           => $package_providers,
+			'package_activity'            => $deployments->package_activity( $filtered_packages, $this->type ),
+			'package_extension_rows'      => $this->extension_rows( $filtered_packages ),
+			'package_extension_actions'   => $this->extension_actions( $filtered_packages ),
 		);
 	}
 

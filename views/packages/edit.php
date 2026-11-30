@@ -251,6 +251,42 @@ $automation_summary = match ( $package->get_deployment_policy()->value ) {
 	\RAN\Deployment\DeploymentPolicy::AUTOMATIC->value => __( 'Automatic', 'ran-booster' ),
 	default => __( 'Manual', 'ran-booster' ),
 };
+$package_receiver_ready          = ! $provider_unavailable
+	&& $provider_webhook_available
+	&& is_array( $package_branch_readiness )
+	&& is_array( $package_branch_readiness['site'] ?? null )
+	&& 'ready' === ( $package_branch_readiness['site']['status'] ?? null );
+$package_verified_push_available = is_array( $package_branch_readiness )
+	&& true === ( $package_branch_readiness['verified_push_available'] ?? false );
+$package_verified_push_at        = $package_verified_push_available
+	&& is_string( $package_branch_readiness['verified_push_at'] ?? null )
+	? $package_branch_readiness['verified_push_at']
+	: null;
+$stored_deployment_policy        = $package->get_deployment_policy()->value;
+$package_awaiting_first_push     = \RAN\Admin\PackagePagePresenter::awaiting_first_push(
+	$package->get_source()->value,
+	$stored_deployment_policy,
+	$package_receiver_ready,
+	$package_verified_push_available,
+	$package_verified_push_at
+);
+$edit_readiness_repository       = is_array( $package_branch_readiness['repository'] ?? null )
+	? $package_branch_readiness['repository']
+	: null;
+$edit_readiness_reasons          = is_array( $edit_readiness_repository['reason_codes'] ?? null )
+	? $edit_readiness_repository['reason_codes']
+	: array();
+$edit_readiness_repository_id    = is_string( $edit_readiness_repository['repository_id'] ?? null )
+	? trim( $edit_readiness_repository['repository_id'] )
+	: '';
+$edit_push_repository_id         = '' !== $edit_readiness_repository_id
+	? $edit_readiness_repository_id
+	: ( array() === array_intersect( array( 'repository_identity_conflict', 'repository_locator_invalid' ), $edit_readiness_reasons )
+		? (string) ( $package->get_provider_repository_id() ?? '' )
+		: '' );
+$package_push_setup_url          = $package_awaiting_first_push
+	? \RAN\Admin\PackagePagePresenter::push_to_deploy_url( $admin_url, $stored_provider_code, $edit_push_repository_id, ! $provider_unavailable )
+	: null;
 
 ?>
 <div class="ran-booster-package-settings__heading">
@@ -436,6 +472,15 @@ $automation_summary = match ( $package->get_deployment_policy()->value ) {
 				?>
 			</p>
 			<p class="ran-booster-package-summary__value"><?php echo esc_html( $automation_summary ); ?></p>
+			<?php if ( $package_awaiting_first_push ) { ?>
+				<p class="ran-booster-package-summary__meta ran-booster-package-summary__push-state">
+					<?php if ( null !== $package_push_setup_url ) { ?>
+						<a href="<?php echo esc_url( $package_push_setup_url ); ?>"><?php esc_html_e( 'No push received yet', 'ran-booster' ); ?></a>
+					<?php } else { ?>
+						<?php esc_html_e( 'No push received yet', 'ran-booster' ); ?>
+					<?php } ?>
+				</p>
+			<?php } ?>
 			<p class="ran-booster-package-summary__meta"><?php esc_html_e( 'Source changes reset Automatic to Manual', 'ran-booster' ); ?></p>
 		</div>
 		<div>

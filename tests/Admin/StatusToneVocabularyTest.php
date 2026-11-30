@@ -6,7 +6,6 @@ namespace RAN\Tests\Admin;
 
 require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
 require_once __DIR__ . '/ReleaseManagement/Support/ReleaseManagementWordPressFunctions.php';
-require_once __DIR__ . '/ReleaseManagement/GitHub/Support/GitHubReleaseWorkflowWordPressFunctions.php';
 
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -16,7 +15,6 @@ use RAN\Admin\Component\RepositoryTableRenderer;
 use RAN\Admin\Component\StatusBadge;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\ProviderRepositoryRowsNormalizer;
-use RAN\Admin\ReleaseManagement\ReleaseWorkflowDisplay;
 use ReflectionMethod;
 
 /**
@@ -162,19 +160,6 @@ final class StatusToneVocabularyTest extends TestCase {
 			)
 		);
 		self::assertStringContainsString( $marker, (string) ob_get_clean() );
-
-		self::assertStringContainsString(
-			$marker,
-			( new ReleaseWorkflowDisplay() )->repository_section(
-				array(
-					'show_automation' => true,
-					'automation'      => array(
-						'tone'  => $tone,
-						'label' => 'Value',
-					),
-				)
-			)
-		);
 		self::assertStringContainsString( 'data-ran-booster-badge-intent="' . StatusBadge::intent_for( $tone ) . '"', StatusBadge::markup( 'Value', $tone ) );
 	}
 

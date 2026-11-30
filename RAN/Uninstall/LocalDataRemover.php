@@ -16,7 +16,6 @@ use RAN\Admin\Interaction\SignedAdminInteractionFlow;
 use RAN\Admin\PublicRepositoryLookupProfileStore;
 use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\Admin\WebhookManagement\WebhookStateStore;
-use RAN\BoosterGitHubProvider\V1\ReleaseDeployments\WorkflowAssistance\WorkflowAssistanceState;
 use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\Settings\GeneralPreferenceStore;
@@ -98,9 +97,6 @@ class LocalDataRemover {
 		$this->secrets->delete_managed_storage();
 		$this->clear_scheduled_work();
 		$this->clear_updater_state();
-		if ( ! ( new WorkflowAssistanceState() )->remove_durable_state() ) {
-			throw new RuntimeException( 'Bundled GitHub provider state could not be removed.' );
-		}
 		$this->clear_user_metadata();
 		$this->delete_options();
 		$this->drop_tables();

@@ -13,7 +13,7 @@ pnpm check
 
 Full CI runs `Repository quality` and `Development analysis` in parallel after
 `Runtime archive`, both at its exact source commit. Repository quality runs
-`composer check:repository`, immutable template-pack verification and unchanged
+`composer check:repository` and unchanged
 `pnpm check`. Both `check` and `check:repository` run `i18n:check` first, which checks that
 the strings extract cleanly (the translation template is generated in the release build and is
 not committed), then the shared `check:common` stages; the former ends with complete `analyze`, the latter

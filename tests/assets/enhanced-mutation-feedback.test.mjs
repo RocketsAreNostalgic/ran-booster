@@ -1842,44 +1842,6 @@ test('a package mutation retains its success notice and cleans its result URL', 
 	]);
 });
 
-test('a rendered provider release workflow result consumes only its signed PRG query values', () => {
-	const state = fixture();
-	attachCleanup(state);
-	state.window.location.href =
-		'https://example.test/wp-admin/admin.php?page=ran-booster&keep=present&ran_booster_release_workflow_result=workflow_preflight_unavailable&ran_booster_release_workflow_success=0&ran_booster_release_workflow_type=plugin&ran_booster_release_workflow_package=example%2Fexample.php&ran_booster_release_workflow_failure_stage=release_preflight&ran_booster_release_workflow_diagnostic=provider_unavailable&ran_booster_release_workflow_diagnostic_available=1&ran_booster_release_workflow_reference=abc&ran_booster_release_workflow_channel=github&ran_booster_release_workflow_preview=none&ran_booster_release_workflow_source_revision=3&ran_booster_release_workflow_provider=fixture&ran_booster_release_workflow_repository=repo123&ran_booster_release_workflow_message=Provider%20unavailable&ran_booster_release_workflow_remediation=Reconnect%20the%20provider&ran_booster_release_workflow_marker=12345678-1234-4123-8123-123456789abc&ran_booster_release_workflow_result_nonce=signed&unrelated=retained';
-	state.document.querySelector = (selector) =>
-		selector ===
-		'#wpbody-content [data-ran-booster-release-workflow-result]'
-			? {}
-			: null;
-
-	loadFunction('initEnhancedMutationFeedback', {
-		document: state.document,
-		window: state.window,
-	})();
-
-	assert.deepEqual(state.replacedUrls, [
-		{
-			state: { htmx: true },
-			title: '',
-			url: 'https://example.test/wp-admin/admin.php?page=ran-booster&keep=present&unrelated=retained',
-		},
-	]);
-});
-
-test('an ordinary visit does not rewrite a provider release workflow result URL', () => {
-	const state = fixture();
-	state.window.location.href =
-		'https://example.test/wp-admin/admin.php?ran_booster_release_workflow_result=workflow_inspected';
-
-	loadFunction('initEnhancedMutationFeedback', {
-		document: state.document,
-		window: state.window,
-	})();
-
-	assert.deepEqual(state.replacedUrls, []);
-});
-
 test('an enhanced read action retains an explicit success notice', () => {
 	const state = fixture();
 	const init = loadFunction('initEnhancedMutationFeedback', {

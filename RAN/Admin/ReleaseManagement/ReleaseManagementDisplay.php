@@ -393,6 +393,7 @@ final class ReleaseManagementDisplay {
 				<?php } ?>
 			</div>
 		</details></div>
+		<?php TagReleaseWorkflowSnippet::render_disclosure( $package, $status ); ?>
 		<?php
 	}
 

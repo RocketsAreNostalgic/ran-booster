@@ -1108,18 +1108,6 @@
 			return !!confirmed;
 		}
 
-		function consumeReleaseWorkflowResult() {
-			if (
-				document.querySelector(
-					'#wpbody-content [data-ran-booster-release-workflow-result]'
-				) === null
-			) {
-				return;
-			}
-
-			window.ranBoosterFeedback?.cleanResultUrl();
-		}
-
 		document.addEventListener(
 			'submit',
 			function (event) {
@@ -1139,8 +1127,6 @@
 			},
 			true
 		);
-
-		consumeReleaseWorkflowResult();
 
 		document.addEventListener('click', function (event) {
 			const submitter = enhancedFormFrom(event.target);
@@ -1325,7 +1311,6 @@
 			) {
 				restoreInteractionState();
 			}
-			consumeReleaseWorkflowResult();
 			const save = requests.get(event.detail?.xhr);
 			if (
 				save?.packageType &&

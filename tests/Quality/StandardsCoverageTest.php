@@ -10,11 +10,8 @@ use PHP_CodeSniffer\Files\FileList;
 use PHP_CodeSniffer\Runner;
 
 final class StandardsCoverageTest extends TestCase {
-	/** Immutable branding and published test archives with incidental short-tag bytes; changed identities require discovery review. */
+	/** Immutable branding assets with incidental short-tag bytes; changed identities require discovery review. */
 	public const INERT_BINARY_FILES = array(
-		// These archive identities are already verified by tests/published-template-pack.sh before native quality checks.
-		'build/test-artifacts/published-template-packs/v0.2.0.zip' => '2c223e14287a1fab28aa91e92d6a454b27e647cfb33f1bb3df965ed995cd89db',
-		'build/test-artifacts/published-template-packs/v0.2.1.zip' => '7518b7c30b23fe95fb6c3c5211607657394ffcf440d258323d55c20b15bb5b14',
 		'branding/assets/banner-1544x500.png' => '241f337c9c41b9b2d456a40a5cc1740977a9f3176fd4c2e1e4bb3f97fecb8af8',
 		'branding/assets/banner-772x250.png'  => '853a6688b55ed881ed3fa89a2a9a586318865ffd1ea2e21bd568311ed5b76df9',
 		'branding/assets/drafts/2026-07-20-staging-booster/banner-source.png' => 'b155379aac8e517e56866f1925c178ac518539873b014e80403cd22876f2e3b1',

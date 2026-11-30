@@ -7,7 +7,6 @@ namespace RAN\Admin;
 use LogicException;
 use RAN\Admin\Component\AdminActionNormalizer;
 use RAN\Admin\Component\StatusBadge;
-use RAN\Admin\ReleaseManagement\ReleaseWorkflowControls;
 use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
 use RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls;
 use RAN\Deployment\PackageMutationGuard;
@@ -24,7 +23,7 @@ final class ProviderRepositoryRowsNormalizer {
 	 * @param array<string, mixed> $data Provider settings and repository inventory.
 	 * @return array<string, mixed>
 	 */
-	public function project_page( array $data, ?RepositoryWebhookManagementControls $webhook_management = null, ?ReleaseWorkflowControls $release_workflow = null ): array {
+	public function project_page( array $data, ?RepositoryWebhookManagementControls $webhook_management = null ): array {
 		$provider       = is_array( $data['provider'] ?? null ) ? $data['provider'] : array();
 		$provider_code  = is_string( $provider['code'] ?? null ) ? $provider['code'] : '';
 		$provider_label = is_string( $provider['label'] ?? null ) ? $provider['label'] : '';
@@ -73,8 +72,7 @@ final class ProviderRepositoryRowsNormalizer {
 			$webhook_management,
 			is_string( $data['requested_repository_id'] ?? null ) ? $data['requested_repository_id'] : '',
 			$provider_url,
-			$task_urls['repositories'],
-			$release_workflow
+			$task_urls['repositories']
 		);
 		$repository_summary           = $this->repository_summary( $model['rows'] );
 		$repository_view              = in_array( $data['repository_view'] ?? null, array( 'status', 'branch', 'releases' ), true ) ? $data['repository_view'] : 'status';
@@ -250,8 +248,7 @@ final class ProviderRepositoryRowsNormalizer {
 		?RepositoryWebhookManagementControls $webhook_management,
 		string $requested_id,
 		callable $provider_url,
-		string $list_url,
-		?ReleaseWorkflowControls $release_workflow = null
+		string $list_url
 	): array {
 		$return_url   = '' === $requested_id ? $list_url : $provider_url(
 			array(
@@ -513,16 +510,9 @@ final class ProviderRepositoryRowsNormalizer {
 			'webhook_repository_row_enrichment',
 			true
 		);
-		$core_rows    = $this->contained_pass(
-			$webhook_rows,
-			static fn (): mixed => null !== $release_workflow ? $release_workflow->enrich_repository_rows( $webhook_rows, $provider_code, $projections, $return_url ) : $webhook_rows,
-			$provider_code,
-			'release_workflow_repository_row_enrichment',
-			true
-		);
 		$rows         = $this->contained_pass(
-			$core_rows,
-			static fn (): mixed => apply_filters( 'ran_booster_provider_repository_rows', $core_rows, $provider_code, $projections, $return_url ),
+			$webhook_rows,
+			static fn (): mixed => apply_filters( 'ran_booster_provider_repository_rows', $webhook_rows, $provider_code, $projections, $return_url ),
 			$provider_code,
 			'provider_repository_row_enrichment',
 			false

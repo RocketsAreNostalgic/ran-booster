@@ -293,110 +293,20 @@ Core's own translated copy does not pass through `FailureText`. It is shown
 through Core's own escaped output and may use any Unicode punctuation. Only text
 that a provider supplied reaches these sinks.
 
-### Optional release workflow management
+### Retired release workflow management capability
 
-`RepositoryReleaseWorkflowManagementV4` is the release-workflow management
-contract in the v1 baseline, with `RELEASE_WORKFLOW_API_VERSION = 4`. The earlier
-Core-bound API 1 facet was retired before 1.0 after the maintained-repository
-audit found no current consumer.
+The pre-1.0 optional `RepositoryReleaseWorkflowManagementV3`/`V4` workflow
+provisioning contracts and Core's automated workflow-provisioning helper
+(`ReleaseWorkflowControls`) were retired before 1.0 (#1252). Core now renders a
+read-only standalone tag-triggered `.github/workflows/release.yml` onboarding
+snippet for GitHub root packages in package settings → Releases, with no remote
+workflow-write capability on providers.
 
-The current helper resolves `RepositoryReleaseWorkflowManagementV4` directly.
-Its provider-neutral contract does not load Core `ReleaseTrackingStatus` or
-`ReleaseTrackingPreflight` parameter types into an external provider runtime.
-
-API 4 keeps the same fixed workflow operation shape and accepts only neutral
-inputs, plus an optional trailing `?RAN\Activity\ActivityProgress $progress = null`
-parameter on `workflow_inspect()`, `workflow_setup()` and `workflow_outcome()`.
-`RepositoryReleaseWorkflowTarget` carries the bounded package identity,
-source revision, stable provider repository ID, package root, installed version
-and expected Update URI required by provider workflow logic. The expected Update
-URI may be empty; when present it must be an HTTPS URL with a host and no
-userinfo. Ordinary release tracking may retain a non-HTTPS canonical Update URI,
-but Core cannot project that value into an API 4 target, so that
-provider/package is not eligible for current workflow-helper calls until the URI
-satisfies this stricter workflow boundary.
-`RepositoryReleaseWorkflowPreflight` carries only the bounded preflight machine
-code and reason code needed by inspection and setup. Core constructs fresh
-neutral values at the provider call boundary.
-
-A provider implementing API 4 must also implement all five release-consumption
-contracts on the same registered aggregate: `RepositoryReleaseMetadata`,
-`RepositoryReleaseCandidateListing`, `RepositoryReleaseInspector`,
-`RepositoryReleaseAcquirer` and `RepositoryReleaseNativeTargets`. Current Core
-workflow-helper controls and calls also require that aggregate's
-`ProviderMetadata` to expose non-null `ProviderAdminMetadata`. Admin metadata
-remains optional for ordinary provider registration and other capabilities.
-
-The dependencies are one-way. A provider may support releases without workflow
-setup, or Branch deployments without assisted webhooks. A Branch package may be
-assessed for release workflow setup before it switches to Releases. Package
-eligibility and repository exclusivity still apply; package source is not a
-substitute for provider capability.
-
-The API 4 interface exposes local `workflow_status()` and validated
-`workflow_preview()` reads plus three operations: `workflow_inspect()`,
-`workflow_setup()` and `workflow_outcome()`. There are no later template updates. Providers return bounded immutable status, preview and
-result values, not HTML, callbacks, clients or storage handles. Available
-releases, detected automation, verified configuration, recorded setup pull
-requests and latest outcomes remain separate evidence.
-
-See [Provider release-workflow capability](provider-release-workflow-api.md) for
-the v1 API 4 baseline and feature-detection boundary.
-
-`RepositoryReleaseWorkflowResult::failure_stage()` is a closed, Core-owned
-display category, never a provider-defined value. Successful results must use
-an empty failure stage. A failed result may use an empty stage or only
-`credential_authorisation`, `release_preflight`, `repository_snapshot`,
-`template_pack`, `preview_storage`, `repository_mutation`,
-`local_persistence` or `unexpected`.
-
-Core admits one fixed workflow endpoint. It checks administrator permissions,
-provider dependencies, exact repository/package/source revision, repository
-admission, operation nonce, preview identity and credential-profile eligibility
-before calling the operation. Assessment and setup each receive fresh Core
-release preflight evidence projected into the neutral API 4 preflight value for
-that exact target. Setup takes its channel from the provider's validated,
-current-user preview, never a submitted channel.
-
-Operations receive only a saved credential profile ID. The provider resolves
-secret material through its bound credential store after authorization. Public
-inspection may be anonymous; private inspection and write operations require
-an eligible saved credential. Neither credential IDs nor secrets belong in
-workflow records, previews or failure history.
-
-Core renders the shared component from local evidence only. Missing workflow
-capability omits its setup component and management links. An implemented helper
-with incomplete dependencies or unavailable state stays visible but disabled
-with an actionable notice; direct requests fail before secrets or remote work.
-Deployment tabs and independently supported release consumption remain usable.
-Remote inspection requires an explicit action. Outcomes return to the exact
-repository Releases tab, with diagnostics inside its notice area.
-
-These optional workflow facets do not further widen Provider API 15's bounded
-registration context and introduce no repository settings object or shared
-workflow storage.
-
-Provider API 15 completes the breaking snake_case method, parameter, property
-and DTO contract migration with initial-only V4 behavior. Providers
-must check this exact marker before loading their implementation. API11, API12,
-API13 and API14 providers remain unregistered; there is no V2 or V3 compatibility
-shim.
-The registration factory still receives three arguments. Add-on API17 and Admin
-Interaction API3 are separate connected boundaries. See the
-[coordinated compatibility boundary](provider-release-workflow-api.md#provider-api-15-compatibility-boundary).
-
-**Historical qualification:** Core #224 pinned immutable GitHub Provider `v1.0.0-beta.12`
-(`c90777b7a23b7e07244a94c7ccbf3c4faf4fdc2c`), the published API14 consumer,
-in both its package constraint and dependency lock. Provider source #53 and
-release #54 are merged; the inherited beta.11/API13 tuple is historical.
-Merged Core #177 passed repository, archive and installed checks for its
-historical beta.8 composition (`556f19923f6564f1bbd5cecee089d6b136afc5cd`).
-That older evidence does not qualify the current lock. The corrected Core #224
-merged tree passed native, archive and installed WordPress/database qualification
-with beta.12. At that checkpoint, Core publication and matching Bitbucket/Migrator
-release-backed certification were separate pending gates; see the historical
-[current recovery and landing record](beta31-naming-recovery.md#remaining-gates-and-landing-order)
-and the [qualification boundary](provider-release-workflow-api.md#qualification-and-delivery-boundary).
+Provider API 15 remains the current registration marker (`RAN_BOOSTER_PROVIDER_API_VERSION = 15`).
+Providers must check this exact marker before loading their implementation.
+API11, API12, API13 and API14 providers remain unregistered; there is no
+compatibility shim. The registration factory still receives three arguments.
+Add-on API17 and Admin Interaction API3 are separate connected boundaries.
 
 Check and remove deliberately receive Core's canonical callback URL as well as
 the recorded hook ID. This is the minimum input needed for the provider to

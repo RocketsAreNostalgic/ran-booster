@@ -48,7 +48,6 @@ use RAN\Admin\AdminAddOnRegistry;
 use RAN\Admin\CoreSelfUpdateDevelopmentNotice;
 use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
-use RAN\Admin\ReleaseManagement\ReleaseWorkflowControls;
 use RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls;
 use RAN\Booster;
 use RAN\BoosterServiceProvider;
@@ -278,7 +277,6 @@ $ran_booster_core_development_notice->register();
 				'plugins_loaded',
 				static function () use ( $ran_booster_container ): void {
 					// Provider release controls remain available even when native updater activation fails.
-					$ran_booster_container->make( ReleaseWorkflowControls::class )->register();
 					$ran_booster_container->make( ReleaseManagementControls::class )->register();
 				},
 				PHP_INT_MAX

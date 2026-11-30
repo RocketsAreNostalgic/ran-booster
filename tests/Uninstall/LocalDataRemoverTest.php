@@ -18,7 +18,6 @@ use RAN\Admin\CredentialExpiryObservationStore;
 use RAN\Admin\DevelopmentSafetyNoticeController;
 use RAN\Admin\PublicRepositoryLookupProfileStore;
 use RAN\Admin\WebhookManagement\WebhookStateStore;
-use RAN\BoosterGitHubProvider\V1\ReleaseDeployments\WorkflowAssistance\WorkflowAssistanceState;
 use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\Secrets\SecretsFile;
@@ -80,13 +79,6 @@ final class LocalDataRemoverTest extends TestCase {
 			\RAN\WordPress\WordPressUpdaterLock::OWNER_OPTION => '1700000000.000000000000000000000000000|package_operation|1700000000',
 			'unrelated_option'                            => 'preserved',
 		);
-		foreach (
-			array(
-				WorkflowAssistanceState::SETUP_OPTION,
-			) as $provider_option
-		) {
-			$GLOBALS['ran_booster_uninstall_options'][ $provider_option ] = array( 'current-provider-state' );
-		}
 		$GLOBALS['ran_booster_uninstall_options']['ran_booster_release_deployments_setup_records'] = array( 'obsolete-provider-state' );
 		$this->database->tables    = array(
 			'wp_ran_booster_packages',
@@ -461,28 +453,6 @@ final class LocalDataRemoverTest extends TestCase {
 		self::assertSame( $tables, $this->database->tables );
 		self::assertSame( array(), $GLOBALS['ran_booster_uninstall_deleted_options'] );
 		self::assertSame( array(), $GLOBALS['ran_booster_uninstall_cron_calls'] );
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_provider_cleanup_failure_stops_before_core_database_cleanup(): void {
-		$this->setUp();
-		$GLOBALS['ran_booster_uninstall_undeletable_option'] = WorkflowAssistanceState::SETUP_OPTION;
-
-		try {
-			$this->remover(
-				$this->secrets( null ),
-				$this->createStub( WpConfigSecretsPathWriter::class )
-			)->remove();
-			self::fail( 'An unverifiable bundled-provider cleanup must abort uninstall.' );
-		} catch ( RuntimeException $failure ) {
-			self::assertSame( 'Bundled GitHub provider state could not be removed.', $failure->getMessage() );
-		}
-
-		self::assertArrayHasKey( Database::VERSION_OPTION, $GLOBALS['ran_booster_uninstall_options'] );
-		self::assertArrayHasKey( WebhookStateStore::OPTION_NAME, $GLOBALS['ran_booster_uninstall_options'] );
-		self::assertArrayHasKey( DevelopmentSafetyNoticeController::USER_META_KEY, $this->database->user_meta );
-		self::assertContains( 'wp_ran_booster_packages', $this->database->tables );
 	}
 
 	#[RunInSeparateProcess]

@@ -84,22 +84,21 @@ is not a replacement public API.
 | Refresh an existing release-managed package | **Check releases** on managed Plugins or Themes; **Open WordPress updates** hands installation to WordPress. Disabled, Manual and Automatic retain their distinct authority. |
 | Install a not-yet-managed plugin or theme from a release | Use Core's Install Plugin or Install Theme release controls. Listing is metadata-only; inspection validates and discards the ZIP; Install freshly acquires it and verifies the inspected selection. Partial or uncertain outcomes do not claim adoption. |
 | Return to a branch | In package settings → Branch, **Use branch** previews the chosen branch build (defaulting to the retained branch, or the repository's default branch when left empty), confirms the resolved version and commit (with explicit consent when older), installs that branch ZIP, records the branch, and leaves Updates on Manual without removing repository webhooks. Packages whose Updates setting is Disabled or forced off are refused; set Updates to Manual first. |
-| Prepare release automation for an eligible repository | Core's release-workflow helper assesses, previews and explicitly proposes an initial draft setup PR, with outcome readback. The maintainer owns merge and subsequent files. |
+| Prepare release automation for an eligible GitHub repository | In package settings → Releases, copy the personalized standalone `.github/workflows/release.yml` snippet (or use **Open in GitHub**), commit it to the repository, and publish releases by pushing a version tag (`git tag vX.Y.Z && git push origin vX.Y.Z`). |
 
-The historical helper's template-update operations are deliberately absent
-from the current [initial-only workflow contract](provider-release-workflow-api.md#initial-only-contract).
-They are not a remaining retirement task. Providers without the required
-capabilities remain unavailable for the affected controls; ordinary provider
-registration does not promise release parity.
+The earlier automated workflow-provisioning bot (`ReleaseWorkflowControls` and
+`RepositoryReleaseWorkflowManagementV3`/`V4`) was retired before 1.0 (#1252) in
+favor of this standalone tag-triggered workflow snippet. Providers without the
+release-consumption capabilities remain unavailable for published release
+tracking; ordinary provider registration does not promise release parity.
 
 ### Retained installations and custody
 
 An archived checkout, old ZIP or compatibility fixture is historical evidence,
 not a supported current extension or an instruction to activate it. Core's
 [hard-cut regression](../tests/Runtime/ReleaseManagementCutoverBootstrapTest.php)
-checks removal of the old seams and leaves obsolete
-`ran_booster_release_deployments_setup_records` untouched without reading or
-migrating them into current workflow authority. Historical record names do not
+checks removal of the old seams and verifies Core uninstall retains no retired
+workflow-bot state references. Historical record names do not
 establish current ownership or permission to delete them.
 
 Before any separately authorized cleanup, inventory the exact installed Core,

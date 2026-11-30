@@ -8,6 +8,11 @@ use RuntimeException;
 
 require_once dirname( __DIR__, 3 ) . '/Support/FeedbackWordPressFunctions.php';
 
+if ( ! defined( 'WPINC' ) ) {
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WordPress core constant required by included views.
+	define( 'WPINC', 'test' );
+}
+
 function __( string $text, string $domain = 'default' ): string {
 	unset( $domain );
 
@@ -58,6 +63,10 @@ function esc_attr( mixed $value ): string {
 
 function esc_url( mixed $value ): string {
 	return esc_attr( $value );
+}
+
+function esc_textarea( mixed $value ): string {
+	return esc_html( $value );
 }
 
 function esc_html__( string $text, string $domain = 'default' ): string {

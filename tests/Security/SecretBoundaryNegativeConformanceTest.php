@@ -107,6 +107,9 @@ final class SecretBoundaryNegativeConformanceTest extends TestCase {
 		self::assertFalse( interface_exists( 'RAN\\AddOn\\WebhookAssistance\\WebhookAssistanceFacade' ) );
 		self::assertFalse( class_exists( 'RAN\\AddOn\\WebhookAssistance\\AssistedWebhookFacade' ) );
 		self::assertFalse( interface_exists( 'RAN\\AddOn\\WebhookAssistance\\WebhookCleanupFacade' ) );
+		self::assertFalse( interface_exists( 'RAN\\RepositoryProvider\\RepositoryReleaseWorkflowManagementV3' ) );
+		self::assertFalse( interface_exists( 'RAN\\RepositoryProvider\\RepositoryReleaseWorkflowManagementV4' ) );
+		self::assertFalse( class_exists( 'RAN\\Admin\\ReleaseManagement\\ReleaseWorkflowControls' ) );
 
 		$booster = new ReflectionClass( Booster::class );
 		self::assertFalse( $booster->hasMethod( 'getInstance' ) );

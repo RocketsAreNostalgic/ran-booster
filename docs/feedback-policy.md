@@ -304,7 +304,7 @@ helper is counted once. The Disposition column states where each category goes.
   flash code; see the exception under Server-to-page transport.
 - **D.** Extension install and activate (`ran_booster_extension_result`),
   package results (`ran_booster_result`), bulk results (`ran_booster_bulk_*`),
-  release management and release workflow redirects, webhook management
+  release management redirects, webhook management
   redirect, and the dispatcher `redirect_to`. Package and bulk results already
   carry closed tokens only.
 - **E.** Consumers are General Settings saves, package plugin and theme settings
@@ -384,16 +384,9 @@ operation, target and destination. The row is presentation only: it is never
 an Activity, incident or recovery source, and it does not widen `FeedbackFlash`,
 which stays closed-code only. No new catalogue or API 4 is introduced.
 
-Release workflow results share this row. Each redirect carries a fresh random
-identifier bound into its nonce action; the row holds that action and a JSON
-pair of bounded message and remediation text. Identical results therefore do
-not share a marker, and a failed write cannot make the new marker read an older
-row. Missing, expired, replaced, malformed or consumed text falls back to the
-fixed Core copy for a known code. An unknown code uses the unavailable-details
-message without inferring a failed operation. A result with no message or
-remediation writes no row, preserving any earlier unread result. The newest
-interaction or workflow result that carries text replaces the previous unread row. Expired rows
-are reaped on an administration load, and uninstall removes the key.
+The earlier release-workflow provisioning bot that previously shared this row
+was retired before 1.0 (#1252). Expired rows are reaped on an administration
+load, and uninstall removes the key.
 
 Claims and stale-row cleanup use one conditional database delete scoped to the
 user, metadata key and exact serialized value, followed by user metadata cache

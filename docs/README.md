@@ -52,9 +52,6 @@ reconciliation, Abilities and whole-site V3 remain outside this delivery.
 - [Provider registration and coexistence](provider-registration-and-coexistence.md)
   preserves the historical Provider API 15/beta.36 released baseline; use the
   replacement operator guide above for beta.37's selection flow.
-- [Provider release-workflow capability](provider-release-workflow-api.md)
-  records the provider-neutral initial-only API 4 contract, the pre-1.0 API 2 retirement,
-  and the Provider API 15 registration seam.
 
 Core architecture, release, portability, and security contracts remain in the
 named documents beside this index.

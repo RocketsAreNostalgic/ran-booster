@@ -26,7 +26,6 @@ use RAN\Admin\Component\RepositoryDetailRenderer;
 use RAN\Admin\Component\RepositoryTableRenderer;
 use RAN\Admin\SecretsStorageSetupPresenter;
 use RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls;
-use RAN\Admin\ReleaseManagement\ReleaseWorkflowControls;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\PackageMutationGuard;
@@ -87,7 +86,6 @@ class Dashboard {
 	private ?ProviderTabLinks $tab_links = null;
 	private ?AdminAddOnRegistry $admin_add_ons;
 	private ?RepositoryWebhookManagementControls $webhook_management;
-	private ?ReleaseWorkflowControls $release_workflow;
 	private ?CoreSelfUpdateDevelopmentNotice $core_self_update_development_notice;
 
 	private ?ProviderDocumentationPresenter $provider_documentation;
@@ -144,7 +142,6 @@ class Dashboard {
 		?AdminAddOnRegistry $admin_add_ons = null,
 		?RepositoryWebhookManagementControls $webhook_management = null,
 		?CoreSelfUpdateDevelopmentNotice $core_self_update_development_notice = null,
-		?ReleaseWorkflowControls $release_workflow = null,
 		private ?\RAN\PackageRemoval\PackageRemovalService $removals = null,
 		?\RAN\Activity\ActivityStore $activity = null,
 		?\RAN\Settings\GeneralPreferenceStore $general_preferences = null,
@@ -188,8 +185,6 @@ class Dashboard {
 		$this->admin_add_ons = $admin_add_ons;
 
 		$this->webhook_management = $webhook_management;
-
-		$this->release_workflow = $release_workflow;
 
 		$this->core_self_update_development_notice = $core_self_update_development_notice;
 	}
@@ -315,10 +310,9 @@ class Dashboard {
 			$data['credential_form_request']        = $this->requested_credential_form( $data['provider'] );
 
 			$data['requested_repository_id']            = $this->requested_provider_repository_id();
-			$data                                       = array_merge( $data, ( new ProviderRepositoryRowsNormalizer() )->project_page( $data, $this->webhook_management, $this->release_workflow ) );
+			$data                                       = array_merge( $data, ( new ProviderRepositoryRowsNormalizer() )->project_page( $data, $this->webhook_management ) );
 			$data                                       = array_merge( $data, $this->provider_settings->build_profile_list_projection( $data ) );
 			$data['webhook_management']                 = $this->webhook_management;
-			$data['releaseWorkflow']                    = $this->release_workflow;
 			$data['status_summary_renderer']            = new AdminStatusSummaryRenderer();
 			$data['provider_management_table_renderer'] = new ProviderManagementTableRenderer();
 			$data['repository_detail_renderer']         = new RepositoryDetailRenderer();

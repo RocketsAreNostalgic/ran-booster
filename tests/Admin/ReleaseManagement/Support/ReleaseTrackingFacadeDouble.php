@@ -115,12 +115,6 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 		return $this->preflight ?? $this->release_status->preflight();
 	}
 
-	public function assessment_preflight( string $type, string $identifier, int $expected_source_revision, string $channel, string $nonce ): ?ReleaseTrackingPreflight {
-		$this->calls[] = array( 'assessment_preflight', $type, $identifier, $expected_source_revision, $channel, $nonce );
-
-		return $this->release_status->preflight();
-	}
-
 	public function list_candidates( string $type, string $identifier, int $expected_source_revision, string $channel, string $nonce ): ?RepositoryReleaseCandidateList {
 		$this->calls[] = array( 'list_candidates', $type, $identifier, $expected_source_revision, $channel, $nonce );
 		if ( is_callable( $this->after_candidate_list ) ) {

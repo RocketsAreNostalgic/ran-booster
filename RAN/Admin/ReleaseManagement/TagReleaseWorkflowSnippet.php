@@ -129,11 +129,9 @@ final class TagReleaseWorkflowSnippet {
 				</p>
 				<p><?php esc_html_e( 'To publish a new release, push a version tag:', 'ran-booster' ); ?></p>
 				<?php
-				$snippet_value      = 'git tag vX.Y.Z && git push origin vX.Y.Z';
-				$snippet_label      = __( 'Git tag and push command', 'ran-booster' );
-				$snippet_copy_label = __( 'Copy tag command', 'ran-booster' );
-				$snippet_rows       = 2;
-				include dirname( __DIR__, 3 ) . '/views/copy-setup-snippet.php';
+				$copy_value = 'git tag vX.Y.Z && git push origin vX.Y.Z';
+				$copy_label = __( 'Copy tag command', 'ran-booster' );
+				include dirname( __DIR__, 3 ) . '/views/copy-displayed-value.php';
 				?>
 			</div>
 		</details>

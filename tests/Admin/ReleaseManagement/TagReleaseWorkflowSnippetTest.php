@@ -237,6 +237,8 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 		self::assertStringContainsString( 'data-support-report-tools', $html );
 		self::assertStringContainsString( 'data-support-report-copy', $html );
 		self::assertStringContainsString( 'aria-label="Copy YAML"', $html );
+		self::assertStringContainsString( 'data-copy-value-tools', $html );
+		self::assertStringContainsString( 'data-copy-value-button', $html );
 		self::assertStringContainsString( 'aria-label="Copy tag command"', $html );
 		self::assertStringContainsString( 'actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2', $html );
 		self::assertStringContainsString(
@@ -246,7 +248,7 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 		self::assertStringContainsString( 'target="_blank" rel="noopener noreferrer"', $html );
 		self::assertStringContainsString( ExternalLinkMarker::markup(), $html );
 		self::assertStringContainsString( 'To publish a new release, push a version tag:', $html );
-		self::assertStringContainsString( 'git tag vX.Y.Z &amp;&amp; git push origin vX.Y.Z', $html );
+		self::assertStringContainsString( '<code data-copy-value>git tag vX.Y.Z &amp;&amp; git push origin vX.Y.Z</code>', $html );
 	}
 
 	public function test_display_omits_workflow_disclosure_for_non_github_and_subdirectory_packages(): void {

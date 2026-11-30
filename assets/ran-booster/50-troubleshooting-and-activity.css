@@ -650,6 +650,19 @@
 	white-space: nowrap;
 }
 
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure="package-release-workflow-yaml"]
+	.ran-booster-copy-value
+	> code[data-copy-value] {
+	display: block;
+	margin-inline: 0;
+	padding-block: var(--ran-booster-space-6);
+	padding-inline: var(--ran-booster-space-8);
+	border: 1px solid var(--ran-booster-divider);
+	border-radius: var(--ran-booster-radius-control);
+	background: var(--ran-booster-surface);
+}
+
 .no-js .ran-booster-admin .ran-booster-copy-value > code[data-copy-value] {
 	overflow: visible;
 	overflow-wrap: anywhere;

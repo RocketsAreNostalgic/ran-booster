@@ -167,18 +167,47 @@ $subdirectory_state_class = '' === $saved_subdirectory_value
 		'subdirectory_unavailable', 'subdirectory_unverified' => 'is-warning',
 		default => 'is-pending',
 	};
+$verified_push_available = true === ( $package_branch_readiness['verified_push_available'] ?? false );
+$verified_push_at        = $verified_push_available && is_string( $package_branch_readiness['verified_push_at'] ?? null )
+	? trim( $package_branch_readiness['verified_push_at'] )
+	: null;
+$has_verified_push       = $verified_push_available && null !== $verified_push_at && '' !== $verified_push_at;
+$branch_awaiting_push    = \RAN\Admin\PackagePagePresenter::awaiting_first_push(
+	$published_release_source ? \RAN\PackageSource::RELEASE_ASSET->value : \RAN\PackageSource::BRANCH->value,
+	is_string( $deployment_policy ?? null ) ? $deployment_policy : '',
+	$receiver_ready && true === ( $provider_webhook_available ?? false ),
+	$verified_push_available,
+	$verified_push_at
+);
+$push_setup_url          = $repository_detail_available && current_user_can( 'manage_options' ) ? $provider_settings_url : null;
 $automatic_updates_ready = $receiver_ready && $identity_ready && $secret_ready;
 $webhook_state_class     = match ( true ) {
 	$published_release_source => 'is-pending',
-	$automatic_updates_ready  => 'is-ok',
-	default                 => 'is-warning',
+	! $automatic_updates_ready => 'is-warning',
+	$branch_awaiting_push     => 'is-neutral',
+	default                   => 'is-ok',
 };
-// Escaped HTML; the attention state links to the repository's webhook setup, which the Manage webhooks button also opens.
+// Escaped HTML; the attention and no-push states link to the repository's webhook setup, which the Manage webhooks button also opens.
 $webhook_message = match ( true ) {
 	$published_release_source => esc_html__( 'Pushes are ignored while Releases is active.', 'ran-booster' ),
-	$automatic_updates_ready  => esc_html__( 'Local webhook requirements are ready.', 'ran-booster' ),
-	/* translators: 1: opening link tag to the repository's webhook setup; 2: closing link tag. */
-	default                 => \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( __( 'Local %1$swebhook requirements%2$s need attention.', 'ran-booster' ), $repository_detail_available ? $provider_settings_url : null, true ),
+	! $automatic_updates_ready => \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
+		/* translators: 1: opening link tag to the repository's webhook setup; 2: closing link tag. */
+		__( 'Local %1$swebhook requirements%2$s need attention.', 'ran-booster' ),
+		$repository_detail_available ? $provider_settings_url : null,
+		true
+	),
+	$branch_awaiting_push     => \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence(
+		/* translators: 1: opening link tag to the repository's Push-to-Deploy section; 2: closing link tag. */
+		__( 'Local webhook requirements are ready. %1$sNo push received yet%2$s.', 'ran-booster' ),
+		$push_setup_url,
+		true
+	),
+	$has_verified_push        => sprintf(
+		/* translators: %s: UTC time of the most recent verified signed push delivery. */
+		esc_html__( 'Signed delivery received; last push recorded on %s.', 'ran-booster' ),
+		esc_html( (string) $verified_push_at )
+	),
+	default                   => esc_html__( 'Local webhook requirements are ready.', 'ran-booster' ),
 };
 $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 

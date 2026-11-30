@@ -222,6 +222,7 @@
 
 .ran-booster-admin .ran-booster-package-row__state {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--ran-booster-space-6);
 	margin: 0;
@@ -232,6 +233,16 @@
 
 .ran-booster-admin .ran-booster-package-row__state-label {
 	min-inline-size: 72px;
+}
+
+.ran-booster-admin span.ran-booster-package-row__push-state {
+	color: var(--ran-booster-text-muted);
+	font-weight: 400;
+}
+
+.ran-booster-admin a.ran-booster-package-row__push-state {
+	font-weight: 400;
+	text-decoration: underline;
 }
 
 .ran-booster-admin .ran-booster-package-row__summary {

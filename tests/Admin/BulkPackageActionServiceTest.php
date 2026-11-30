@@ -52,7 +52,14 @@ final class BulkPackageActionServiceTest extends TestCase {
 		$GLOBALS['ran_booster_bulk_plugins_with_active_dependents']      = array();
 		$GLOBALS['ran_booster_repository_admin_capabilities']            = array();
 		$GLOBALS['ran_booster_recheck_deleted']                          = array();
-		unset( $GLOBALS['ran_booster_recheck_failure'] );
+		$GLOBALS['ran_booster_recheck_set']                              = array();
+		$GLOBALS['ran_booster_recheck_transients']                       = array();
+		unset(
+			$GLOBALS['ran_booster_recheck_failure'],
+			$GLOBALS['ran_booster_recheck_read_failure'],
+			$GLOBALS['ran_booster_recheck_write_failure'],
+			$GLOBALS['ran_booster_recheck_write_result']
+		);
 		$this->updater_lock = $this->createStub( WordPressUpdaterLock::class );
 		$this->updater_lock->method( 'acquire' )->willReturn( 'bulk-fixture-lock' );
 		$this->updater_lock->method( 'release' )->willReturn( true );
@@ -71,7 +78,12 @@ final class BulkPackageActionServiceTest extends TestCase {
 			$GLOBALS['ran_booster_bulk_plugins_with_active_dependents'],
 			$GLOBALS['ran_booster_repository_admin_capabilities'],
 			$GLOBALS['ran_booster_recheck_deleted'],
-			$GLOBALS['ran_booster_recheck_failure']
+			$GLOBALS['ran_booster_recheck_set'],
+			$GLOBALS['ran_booster_recheck_transients'],
+			$GLOBALS['ran_booster_recheck_failure'],
+			$GLOBALS['ran_booster_recheck_read_failure'],
+			$GLOBALS['ran_booster_recheck_write_failure'],
+			$GLOBALS['ran_booster_recheck_write_result']
 		);
 	}
 
@@ -847,6 +859,18 @@ final class BulkPackageActionServiceTest extends TestCase {
 	}
 
 	public function test_enabling_a_disabled_release_package_requests_exactly_one_fresh_check(): void {
+		$GLOBALS['ran_booster_recheck_transients']['update_plugins'] = (object) array(
+			'checked'  => array(
+				'release/release.php'     => '1.0.0',
+				'other/other.php'         => '1.0.0',
+				'unrelated/unrelated.php' => '2.0.0',
+			),
+			'response' => array(
+				'release/release.php'     => (object) array( 'new_version' => '1.1.0' ),
+				'other/other.php'         => (object) array( 'new_version' => '1.2.0' ),
+				'unrelated/unrelated.php' => (object) array( 'new_version' => '2.1.0' ),
+			),
+		);
 		$release = BulkActionPackage::make( 'release/release.php', 'fixture' );
 		$release->set_source( PackageSource::RELEASE_ASSET, 2 );
 		$release->set_deployment_policy( DeploymentPolicy::DISABLED );
@@ -870,7 +894,13 @@ final class BulkPackageActionServiceTest extends TestCase {
 			)
 		);
 
-		self::assertSame( array( 'update_plugins' ), $GLOBALS['ran_booster_recheck_deleted'] );
+		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
+		self::assertCount( 1, $GLOBALS['ran_booster_recheck_set'] );
+		$stored = $GLOBALS['ran_booster_recheck_transients']['update_plugins'];
+		self::assertArrayNotHasKey( 'release/release.php', $stored->response );
+		self::assertArrayNotHasKey( 'other/other.php', $stored->response );
+		self::assertArrayHasKey( 'unrelated/unrelated.php', $stored->response );
+		self::assertSame( '1.0.0', $stored->checked['release/release.php'] );
 	}
 
 	/** @return iterable<string, array{PackageSource, DeploymentPolicy, string}> */
@@ -883,6 +913,9 @@ final class BulkPackageActionServiceTest extends TestCase {
 
 	#[\PHPUnit\Framework\Attributes\DataProvider( 'no_recheck_cases' )]
 	public function test_other_policy_changes_do_not_request_a_check( PackageSource $source, DeploymentPolicy $before, string $bulk_action ): void {
+		$GLOBALS['ran_booster_recheck_transients']['update_plugins'] = (object) array(
+			'response' => array( 'release/release.php' => (object) array( 'new_version' => '1.1.0' ) ),
+		);
 		$package = BulkActionPackage::make( 'release/release.php', 'fixture' );
 		if ( PackageSource::RELEASE_ASSET === $source ) {
 			$package->set_source( $source, 2 );
@@ -900,6 +933,7 @@ final class BulkPackageActionServiceTest extends TestCase {
 			)
 		);
 
+		self::assertSame( array(), $GLOBALS['ran_booster_recheck_set'] );
 		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
 	}
 
@@ -911,6 +945,18 @@ final class BulkPackageActionServiceTest extends TestCase {
 
 	#[\PHPUnit\Framework\Attributes\DataProvider( 'disabling_cases' )]
 	public function test_disabling_release_packages_clears_the_update_cache_once( DeploymentPolicy $before ): void {
+		$GLOBALS['ran_booster_recheck_transients']['update_plugins'] = (object) array(
+			'checked'  => array(
+				'release/release.php'     => '1.0.0',
+				'other/other.php'         => '1.0.0',
+				'unrelated/unrelated.php' => '2.0.0',
+			),
+			'response' => array(
+				'release/release.php'     => (object) array( 'new_version' => '1.1.0' ),
+				'other/other.php'         => (object) array( 'new_version' => '1.2.0' ),
+				'unrelated/unrelated.php' => (object) array( 'new_version' => '2.1.0' ),
+			),
+		);
 		$packages = array();
 		foreach ( array( 'release/release.php', 'other/other.php' ) as $file ) {
 			$packages[ $file ] = BulkActionPackage::make( $file, 'fixture' );
@@ -928,7 +974,12 @@ final class BulkPackageActionServiceTest extends TestCase {
 			)
 		);
 
-		self::assertSame( array( 'update_plugins' ), $GLOBALS['ran_booster_recheck_deleted'] );
+		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
+		self::assertCount( 1, $GLOBALS['ran_booster_recheck_set'] );
+		$stored = $GLOBALS['ran_booster_recheck_transients']['update_plugins'];
+		self::assertArrayNotHasKey( 'release/release.php', $stored->response );
+		self::assertArrayNotHasKey( 'other/other.php', $stored->response );
+		self::assertArrayHasKey( 'unrelated/unrelated.php', $stored->response );
 	}
 
 	public function test_an_unchanged_policy_does_not_request_a_check(): void {

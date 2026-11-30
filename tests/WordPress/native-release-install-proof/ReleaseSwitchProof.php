@@ -863,12 +863,13 @@ final class RAN_Booster_ReleaseSwitchProof {
 			$this->assert_files( '0.2.2', true, $this->directory );
 			$this->assert_row( true );
 		}
-		$no_install = in_array( $this->scenario, array( 'stale-confirmation', 'prerelease-no-consent' ), true );
-		if ( $no_install ) {
+		$clean_refusal = in_array( $this->scenario, array( 'stale-confirmation', 'prerelease-no-consent', 'choice-disappeared', 'replaced-asset', 'missing', 'failed-download', 'incompatible-zip', 'disabled' ), true );
+		if ( $clean_refusal ) {
 			$this->assert_stored_check( null, true );
 		}
-		if ( ! $switched && ! $no_install && ! in_array( $this->scenario, array_merge( self::KILLED, array( 'conflict', 'disabled' ) ), true ) ) {
-			// The next admin load: WordPress must check again, and the ordinary offer returns.
+		if ( ! $switched && ! $clean_refusal && ! in_array( $this->scenario, array_merge( self::KILLED, array( 'conflict' ) ), true ) ) {
+			// Failed or uncertain installs evict only this target's offer while keeping the transient and unrelated offers intact.
+			$this->assert_target_evicted_from_stored_check();
 			$start = time();
 			add_filter( 'pre_http_request', static fn ( mixed ...$request ): mixed => self::wordpress_org( (string) $request[2] ), PHP_INT_MIN, 3 );
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound, WordPress.NamingConventions.ValidHookName.UseUnderscores -- The WordPress-owned hostname update hook, with its exact native spelling.
@@ -876,7 +877,7 @@ final class RAN_Booster_ReleaseSwitchProof {
 			'plugin' === $this->kind ? _maybe_update_plugins() : _maybe_update_themes();
 			$this->assert_stored_check( $start );
 		}
-		$this->report( $no_install ? 'refused_without_switch' : ( $switched ? 'switched' : ( $interrupted ? 'interrupted' : 'ordinary_offer_restored' ) ), $version );
+		$this->report( $clean_refusal ? 'refused_without_switch' : ( $switched ? 'switched' : ( $interrupted ? 'interrupted' : 'ordinary_offer_restored' ) ), $version );
 		if ( $interrupted ) {
 			// The release phase needs the managed row it keeps.
 			return;
@@ -1116,6 +1117,18 @@ final class RAN_Booster_ReleaseSwitchProof {
 
 	private function transient(): string {
 		return 'plugin' === $this->kind ? 'update_plugins' : 'update_themes';
+	}
+
+	private function assert_target_evicted_from_stored_check(): void {
+		global $wpdb;
+		$raw   = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", '_site_transient_' . $this->transient() ) );
+		$check = is_string( $raw ) ? maybe_unserialize( $raw ) : null;
+		if ( ! is_object( $check ) || ! is_array( $check->checked ?? null ) || isset( $check->last_checked ) ) {
+			throw new RuntimeException( 'Single-target invalidation did not preserve the update transient while clearing last_checked.' );
+		}
+		if ( is_array( $check->response ?? null ) && array_key_exists( $this->identity, $check->response ) ) {
+			throw new RuntimeException( 'The failed switch left its target offer in the stored update transient.' );
+		}
 	}
 
 	/** The stored row itself, past every read filter: never the one-off offer; after a recheck, the fresh ordinary offer. */

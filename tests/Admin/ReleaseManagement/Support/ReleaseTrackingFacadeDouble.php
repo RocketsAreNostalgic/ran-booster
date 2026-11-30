@@ -203,12 +203,25 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 
 	public bool $return_provider_available = true;
 
+	public bool $unresolved_attempt = false;
+
+	public bool $throw_on_unresolved_attempt = false;
+
 	/** @var array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}|null */
 	public ?array $last_confirmed_return = null;
 
 	public function return_provider_available( string $type, string $identifier ): bool {
 		unset( $type, $identifier );
 		return $this->return_provider_available;
+	}
+
+	public function has_unresolved_attempt( string $type, string $identifier ): bool {
+		unset( $type, $identifier );
+		if ( $this->throw_on_unresolved_attempt ) {
+			throw new RuntimeException( 'attempt-check-failure' );
+		}
+
+		return $this->unresolved_attempt;
 	}
 
 	/**

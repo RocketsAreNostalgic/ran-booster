@@ -37,7 +37,8 @@ final class ReleaseManagementFixture {
 			array( $tracking, 'last_check' ),
 			array( $tracking, 'return_to_branch' ),
 			array( $tracking, 'preview_return_to_branch' ),
-			array( $tracking, 'return_provider_available' )
+			array( $tracking, 'return_provider_available' ),
+			array( $tracking, 'has_unresolved_attempt' )
 		);
 	}
 

@@ -506,8 +506,19 @@ final class PackageOperationServiceTest extends TestCase {
 
 	#[DataProvider( 'recheck_edit_cases' )]
 	public function test_edit_clears_the_update_cache_only_when_updates_are_turned_on_or_off_for_a_release_package( PackageSource $source, DeploymentPolicy $before, DeploymentPolicy $after, bool $expected ): void {
-		$GLOBALS['ran_booster_recheck_deleted'] = array();
-		unset( $GLOBALS['ran_booster_recheck_failure'] );
+		$GLOBALS['ran_booster_recheck_deleted']                      = array();
+		$GLOBALS['ran_booster_recheck_set']                          = array();
+		$GLOBALS['ran_booster_recheck_transients']['update_plugins'] = (object) array(
+			'checked'  => array(
+				'example/example.php'     => '1.0.0',
+				'unrelated/unrelated.php' => '2.0.0',
+			),
+			'response' => array(
+				'example/example.php'     => (object) array( 'new_version' => '1.1.0' ),
+				'unrelated/unrelated.php' => (object) array( 'new_version' => '2.1.0' ),
+			),
+		);
+		unset( $GLOBALS['ran_booster_recheck_failure'], $GLOBALS['ran_booster_recheck_write_failure'], $GLOBALS['ran_booster_recheck_write_result'] );
 		$plugin = $this->plugin();
 		$plugin->set_source( $source, 1 );
 		$plugin->set_deployment_policy( $before );
@@ -526,7 +537,12 @@ final class PackageOperationServiceTest extends TestCase {
 		);
 
 		self::assertSame( 'edited', $service->execute( $edit )['status'] );
-		self::assertSame( $expected ? array( 'update_plugins' ) : array(), $GLOBALS['ran_booster_recheck_deleted'] );
+		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
+		$stored = $GLOBALS['ran_booster_recheck_transients']['update_plugins'];
+		self::assertSame( $expected ? 1 : 0, count( $GLOBALS['ran_booster_recheck_set'] ) );
+		self::assertSame( ! $expected, array_key_exists( 'example/example.php', $stored->response ) );
+		self::assertArrayHasKey( 'unrelated/unrelated.php', $stored->response );
+		self::assertSame( '1.0.0', $stored->checked['example/example.php'] );
 	}
 
 	/** @return iterable<string, array{PackageSource, DeploymentPolicy, DeploymentPolicy, bool}> */

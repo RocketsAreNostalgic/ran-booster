@@ -1594,7 +1594,9 @@ final class ReleaseManagementDisplay {
 			'release_header_invalid' => __( 'The published package has an invalid WordPress version header.', 'ran-booster' ),
 			'release_archive_unreadable' => __( 'The published release archive could not be inspected.', 'ran-booster' ),
 			'invalid_release_assets' => __( 'The published release assets could not be validated.', 'ran-booster' ),
-			'preflight_unavailable' => __( 'Published release validation is temporarily unavailable.', 'ran-booster' ),
+			'preflight_unavailable' => 'operation_in_progress' === $reason
+				? __( 'Another deployment is still running or needs attention. No package was installed.', 'ran-booster' )
+				: __( 'Published release validation is temporarily unavailable.', 'ran-booster' ),
 			'release_runtime_unavailable' => __( 'This server cannot currently run the published-release validator.', 'ran-booster' ),
 			'package_update_uri_missing' => __( 'The published ZIP is missing the required Update URI header.', 'ran-booster' ),
 			'package_update_uri_invalid' => __( 'The published ZIP’s Update URI does not match its configured repository.', 'ran-booster' ),
@@ -1670,6 +1672,9 @@ final class ReleaseManagementDisplay {
 			'package_zip_extension_unavailable' => __( 'Ask the site administrator to restore the required PHP and temporary-file runtime support, then retry.', 'ran-booster' ),
 			'release_configuration_invalid',
 			'target_registration_failed' => __( 'Return the package to Branch, verify its repository settings, then validate and switch it back to Published releases.', 'ran-booster' ),
+			'preflight_unavailable' => 'operation_in_progress' === $reason
+				? __( 'Wait for the running deployment to finish or resolve it before switching this package to releases.', 'ran-booster' )
+				: __( 'Review the release, repository access and packaged WordPress headers, then retry. If it still fails, open Troubleshooting with the error code below.', 'ran-booster' ),
 			default => __( 'Review the release, repository access and packaged WordPress headers, then retry. If it still fails, open Troubleshooting with the error code below.', 'ran-booster' ),
 		};
 	}

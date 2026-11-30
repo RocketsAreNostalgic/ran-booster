@@ -3073,19 +3073,23 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			'policy disabled'    => array( 'disabled', 'Updates are disabled for this package.' ),
 			'status read failed' => array( 'status-error', 'Published releases could not be checked.' ),
 			'permission revoked' => array( 'forbidden', 'You are not authorized' ),
+			'unresolved attempt' => array( 'unresolved-attempt', 'Another deployment is still running or needs attention. No package was installed.' ),
+			'attempt read error' => array( 'attempt-error', 'Published releases could not be checked.' ),
 		);
 	}
 
 	#[DataProvider( 'native_chooser_blockers' )]
 	public function test_native_switch_explains_blockers_before_listing( string $blocker, string $expected ): void {
-		$tracking                  = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( deployment_policy: 'disabled' === $blocker ? 'disabled' : 'manual' ) );
-		$controls                  = ReleaseManagementFixture::controls(
+		$tracking                              = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( deployment_policy: 'disabled' === $blocker ? 'disabled' : 'manual' ) );
+		$tracking->unresolved_attempt          = 'unresolved-attempt' === $blocker;
+		$tracking->throw_on_unresolved_attempt = 'attempt-error' === $blocker;
+		$controls                              = ReleaseManagementFixture::controls(
 			$tracking,
 			updates_forced_off: static fn (): bool => 'policy-error' === $blocker ? throw new \RuntimeException( 'Policy read failed.' ) : 'forced-off' === $blocker
 		);
-		$url                       = $controls->process_admin_post_request( 'enable', $this->request( 'enable' ) );
-		$_GET                      = $this->query_of( $url );
-		$tracking->throw_on_status = 'status-error' === $blocker;
+		$url                                   = $controls->process_admin_post_request( 'enable', $this->request( 'enable' ) );
+		$_GET                                  = $this->query_of( $url );
+		$tracking->throw_on_status             = 'status-error' === $blocker;
 		if ( 'forbidden' === $blocker ) {
 			$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array( 'update_plugins' );
 		}
@@ -3096,6 +3100,15 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( $expected, $html );
 		self::assertStringNotContainsString( 'data-ran-booster-switch-confirmation', $html );
 		self::assertSame( array(), $tracking->calls );
+
+		// Interactive AJAX preflight enforces the same unresolved-attempt blocker before listing candidates.
+		if ( in_array( $blocker, array( 'unresolved-attempt', 'attempt-error' ), true ) ) {
+			$ajax = $controls->process_switch_preflight_request( $this->managed_request( 'preflight' ) );
+			self::assertFalse( $ajax['successful'] );
+			self::assertSame( 'unresolved-attempt' === $blocker ? 'operation_in_progress' : 'unable_to_check', $ajax['code'] );
+			self::assertStringContainsString( $expected, $ajax['data']['message'] );
+			self::assertSame( array(), $tracking->calls );
+		}
 	}
 
 	public function test_native_preview_requires_the_original_adoption_and_installed_version(): void {

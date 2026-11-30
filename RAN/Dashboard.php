@@ -313,7 +313,7 @@ class Dashboard {
 			$data['credential_form_request']        = $this->requested_credential_form( $data['provider'] );
 
 			$data['requested_repository_id']            = $this->requested_provider_repository_id();
-			$data['verified_repository_pushes']         = null === $provider
+			$data['verified_repository_pushes']         = null === $provider || 'overview' !== $provider_view
 				? null
 				: $this->verified_repository_pushes(
 					$provider,
@@ -1241,10 +1241,10 @@ class Dashboard {
 		foreach ( $repository_ids as $repository_id ) {
 			$trimmed = trim( $repository_id );
 			if ( '' !== $trimmed && strlen( $trimmed ) <= 191 ) {
-				$ids[ $trimmed ] = true;
+				$ids[ $trimmed ] = $trimmed;
 			}
 		}
-		$ids = array_keys( $ids );
+		$ids = array_values( $ids );
 		if ( array() === $ids ) {
 			return array();
 		}

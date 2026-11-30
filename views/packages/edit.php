@@ -262,9 +262,10 @@ $package_verified_push_at        = $package_verified_push_available
 	&& is_string( $package_branch_readiness['verified_push_at'] ?? null )
 	? $package_branch_readiness['verified_push_at']
 	: null;
+$stored_deployment_policy        = $package->get_deployment_policy()->value;
 $package_awaiting_first_push     = \RAN\Admin\PackagePagePresenter::awaiting_first_push(
 	$package->get_source()->value,
-	$package->get_deployment_policy()->value,
+	$stored_deployment_policy,
 	$package_receiver_ready,
 	$package_verified_push_available,
 	$package_verified_push_at

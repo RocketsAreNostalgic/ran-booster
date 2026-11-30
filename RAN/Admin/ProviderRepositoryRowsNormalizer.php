@@ -460,18 +460,6 @@ final class ProviderRepositoryRowsNormalizer {
 			$verified_push_at        = $verified_push_available && '' !== $repository_id && is_string( $verified_pushes[ $repository_id ] ?? null )
 				? $verified_pushes[ $repository_id ]
 				: null;
-			$has_automatic_branch    = array_key_exists( 'has_automatic_branch_consumer', $repository )
-				? true === $repository['has_automatic_branch_consumer']
-				: ( ! $is_mixed && 0 < $automatic );
-			$awaiting_first_push     = ! $is_release
-				&& ! $inventory_incomplete
-				&& PackagePagePresenter::awaiting_first_push(
-					'branch',
-					$has_automatic_branch ? 'automatic' : 'manual',
-					$site_ready,
-					$verified_push_available,
-					$verified_push_at
-				);
 			$rows[ $row_key ]        = array(
 				'key'                           => $row_key,
 				'provider_code'                 => $provider_code,
@@ -500,7 +488,6 @@ final class ProviderRepositoryRowsNormalizer {
 				'has_automatic_branch_consumer' => ! $inventory_incomplete && true === ( $repository['has_automatic_branch_consumer'] ?? false ),
 				'verified_push_available'       => $verified_push_available,
 				'verified_push_at'              => $verified_push_at,
-				'awaiting_first_push'           => $awaiting_first_push,
 				'package_summaries'             => $package_summaries,
 				'package_summaries_omitted'     => $package_summaries_omitted,
 				'statuses'                      => $statuses,

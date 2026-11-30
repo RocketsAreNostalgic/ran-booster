@@ -5,6 +5,7 @@
  *
  * @var string $branch_value
  * @var string $deployment_policy
+ * @var string|null $stored_deployment_policy
  * @var string $identifier_value
  * @var array<string, mixed>|null $package_branch_readiness
  * @var \RAN\Admin\PackagePagePresenter $package_view
@@ -172,9 +173,12 @@ $verified_push_at        = $verified_push_available && is_string( $package_branc
 	? trim( $package_branch_readiness['verified_push_at'] )
 	: null;
 $has_verified_push       = $verified_push_available && null !== $verified_push_at && '' !== $verified_push_at;
+$branch_policy           = is_string( $stored_deployment_policy ?? null )
+	? $stored_deployment_policy
+	: ( is_string( $deployment_policy ?? null ) ? $deployment_policy : '' );
 $branch_awaiting_push    = \RAN\Admin\PackagePagePresenter::awaiting_first_push(
 	$published_release_source ? \RAN\PackageSource::RELEASE_ASSET->value : \RAN\PackageSource::BRANCH->value,
-	is_string( $deployment_policy ?? null ) ? $deployment_policy : '',
+	$branch_policy,
 	$receiver_ready && true === ( $provider_webhook_available ?? false ),
 	$verified_push_available,
 	$verified_push_at
@@ -204,7 +208,7 @@ $webhook_message = match ( true ) {
 	),
 	$has_verified_push        => sprintf(
 		/* translators: %s: UTC time of the most recent verified signed push delivery. */
-		esc_html__( 'Signed delivery received; last push recorded on %s.', 'ran-booster' ),
+		esc_html__( 'Signed delivery received; last push recorded on %s UTC.', 'ran-booster' ),
 		esc_html( (string) $verified_push_at )
 	),
 	default                   => esc_html__( 'Local webhook requirements are ready.', 'ran-booster' ),

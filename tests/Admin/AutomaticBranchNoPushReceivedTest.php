@@ -238,7 +238,7 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 		$delivered                               = $this->render_package_edit( $package_view, $automatic, $providers, $delivered_readiness );
 		self::assertStringNotContainsString( 'No push received yet', $delivered );
 		self::assertMatchesRegularExpression(
-			'/<li class="ran-booster-readiness-item is-ok">\s*<span class="ran-booster-readiness-icon" aria-hidden="true"><\/span>\s*<strong>Webhook health<\/strong>\s*<span>\s*Signed delivery received; last push recorded on 2026-11-29 14:30:00\./s',
+			'/<li class="ran-booster-readiness-item is-ok">\s*<span class="ran-booster-readiness-icon" aria-hidden="true"><\/span>\s*<strong>Webhook health<\/strong>\s*<span>\s*Signed delivery received; last push recorded on 2026-11-29 14:30:00 UTC\./s',
 			$delivered
 		);
 
@@ -353,7 +353,7 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 		self::assertIsArray( $row );
 		self::assertTrue( $row['verified_push_available'] );
 		self::assertNull( $row['verified_push_at'] );
-		self::assertTrue( $row['awaiting_first_push'] );
+		self::assertArrayNotHasKey( 'awaiting_first_push', $row );
 
 		$branch_url = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=repo-42&repository_view=branch';
 		$html       = $this->render_repository_detail( $row, true, $branch_url );
@@ -372,7 +372,7 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 		$data['verified_repository_pushes'] = array( 'repo-42' => '2026-11-29 14:30:00' );
 		$delivered                          = $normalizer->project_page( $data )['selected_repository_row'];
 		self::assertIsArray( $delivered );
-		self::assertFalse( $delivered['awaiting_first_push'] );
+		self::assertSame( '2026-11-29 14:30:00', $delivered['verified_push_at'] );
 		self::assertStringNotContainsString( 'No push received yet', $this->render_repository_detail( $delivered, true, $branch_url ) );
 
 		// Without manage_options capability, the hint stays plain neutral text.
@@ -383,9 +383,10 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 	}
 
 	public function test_dashboard_uses_signed_push_deliveries_only_and_ignores_ping_only_webhook_state_store(): void {
+		// Use numeric GitHub repository IDs to prove deduplication preserves string IDs for strict-mode queries.
 		// Seed a ping-only verification timestamp in WebhookStateStore: pings MUST NOT clear "No push received yet".
 		$GLOBALS['ran_booster_repository_webhook_management_test_options'][ WebhookStateStore::OPTION_NAME ] = array(
-			'gh:repo-ping-only' => array(
+			'gh:565105478' => array(
 				'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
 				'last_verified_at'        => '2026-11-29T12:00:00Z',
 				'created_secret_id'       => 'wh_0123456789abcdef01234567',
@@ -393,8 +394,8 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 			),
 		);
 
-		$ping_only_plugin = $this->plugin( 'ping-only/plugin.php', 'Ping Only Plugin', 'gh', 'repo-ping-only', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH );
-		$handmade_plugin  = $this->plugin( 'handmade/plugin.php', 'Handmade Webhook Plugin', 'gh', 'repo-handmade', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH );
+		$ping_only_plugin = $this->plugin( 'ping-only/plugin.php', 'Ping Only Plugin', 'gh', '565105478', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH );
+		$handmade_plugin  = $this->plugin( 'handmade/plugin.php', 'Handmade Webhook Plugin', 'gh', '565105479', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH );
 
 		$attempt_db = new class() implements \RAN\Storage\SqlReadConnection {
 			/** @var list<object> */
@@ -416,7 +417,7 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 		// Only the hand-made webhook repository has a verified signed push; the ping-only repository has none.
 		$attempt_db->rows = array(
 			(object) array(
-				'provider_repository_id' => 'repo-handmade',
+				'provider_repository_id' => '565105479',
 				'received_at'            => '2026-11-29 13:45:00',
 			),
 		);
@@ -442,17 +443,23 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 		self::assertTrue( $edit_handmade['verified_push_available'] );
 		self::assertSame( '2026-11-29 13:45:00', $edit_handmade['verified_push_at'] );
 
-		// 4. Repository page: ping-only row still awaits first push; hand-made row clears it.
+		// 4. Repository page: rendered detail shows "No push received yet" for ping-only repo and clears it for hand-made push.
 		$_GET       = array(
 			'tab'   => 'gh',
 			'panel' => 'repositories',
 		);
 		$repo_rows  = $dashboard->get_index( 'gh' )['data']['repository_table_rows'];
 		$rows_by_id = array_column( $repo_rows, null, 'repository_id' );
-		self::assertTrue( $rows_by_id['repo-ping-only']['awaiting_first_push'] );
-		self::assertNull( $rows_by_id['repo-ping-only']['verified_push_at'] );
-		self::assertFalse( $rows_by_id['repo-handmade']['awaiting_first_push'] );
-		self::assertSame( '2026-11-29 13:45:00', $rows_by_id['repo-handmade']['verified_push_at'] );
+		self::assertArrayNotHasKey( 'awaiting_first_push', $rows_by_id['565105478'] );
+		self::assertTrue( $rows_by_id['565105478']['verified_push_available'] );
+		self::assertNull( $rows_by_id['565105478']['verified_push_at'] );
+		self::assertTrue( $rows_by_id['565105479']['verified_push_available'] );
+		self::assertSame( '2026-11-29 13:45:00', $rows_by_id['565105479']['verified_push_at'] );
+
+		$ping_html     = $this->render_repository_detail( $rows_by_id['565105478'], true, 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=565105478&repository_view=branch' );
+		$handmade_html = $this->render_repository_detail( $rows_by_id['565105479'], true, 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=565105479&repository_view=branch' );
+		self::assertStringContainsString( 'No push received yet', $ping_html );
+		self::assertStringNotContainsString( 'No push received yet', $handmade_html );
 
 		// 5. Pruned / empty history: both repositories report awaiting first push (neutral).
 		$attempt_db->rows = array();
@@ -466,6 +473,49 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 		$no_webhook_dashboard = $this->build_dashboard( array( $ping_only_plugin ), $attempt_db, false );
 		$_GET                 = array();
 		self::assertSame( array(), $no_webhook_dashboard->get_plugins()['data']['package_awaiting_first_push'] );
+	}
+
+	public function test_dashboard_fails_closed_when_delivery_history_read_fails(): void {
+		$plugin = $this->plugin( 'fail-closed/plugin.php', 'Fail Closed Plugin', 'gh', '565105480', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH );
+
+		$failing_db = new class() implements \RAN\Storage\SqlReadConnection {
+			public function prepare( string $query, mixed ...$arguments ): string {
+				unset( $arguments );
+
+				return $query;
+			}
+
+			public function get_results( string $query ): mixed {
+				unset( $query );
+
+				throw new \RuntimeException( 'Database unavailable.' );
+			}
+		};
+
+		$dashboard = $this->build_dashboard( array( $plugin ), $failing_db );
+
+		$_GET = array();
+		self::assertSame( array(), $dashboard->get_plugins()['data']['package_awaiting_first_push'] );
+
+		$_GET           = array( 'package' => 'fail-closed/plugin.php' );
+		$edit_readiness = $dashboard->get_plugins()['data']['package_branch_readiness'];
+		self::assertIsArray( $edit_readiness );
+		self::assertArrayNotHasKey( 'verified_push_available', $edit_readiness );
+
+		$_GET      = array(
+			'tab'   => 'gh',
+			'panel' => 'repositories',
+		);
+		$repo_rows = $dashboard->get_index( 'gh' )['data']['repository_table_rows'];
+		self::assertNotEmpty( $repo_rows );
+		foreach ( $repo_rows as $repo_row ) {
+			self::assertFalse( $repo_row['verified_push_available'] );
+			self::assertNull( $repo_row['verified_push_at'] );
+			self::assertStringNotContainsString(
+				'No push received yet',
+				$this->render_repository_detail( $repo_row, true, 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=565105480&repository_view=branch' )
+			);
+		}
 	}
 
 	private function plugin(

@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.0.0-beta.52](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.51...v1.0.0-beta.52) (2026-11-30)
+
+
+### Features
+
+* **packages:** show when Automatic branch has no push ([#1406](https://github.com/RocketsAreNostalgic/ran-booster/issues/1406)) ([7567e27](https://github.com/RocketsAreNostalgic/ran-booster/commit/7567e276f73d1e6cee903bb853b4bd220cdcebb7))
+* **releases:** install chosen branch on return to Branch ([#1399](https://github.com/RocketsAreNostalgic/ran-booster/issues/1399)) ([94161b6](https://github.com/RocketsAreNostalgic/ran-booster/commit/94161b664231fb8bd66ce63251ebea4b48f7942d))
+* **releases:** replace workflow bot with tag release YAML ([#1401](https://github.com/RocketsAreNostalgic/ran-booster/issues/1401)) ([b9e15e8](https://github.com/RocketsAreNostalgic/ran-booster/commit/b9e15e8e6e6662c6219d17c934844f660039f31d))
+
+
+### Bug Fixes
+
+* **admin-ui:** align bulk, edit and Reinstall without provider ([#1389](https://github.com/RocketsAreNostalgic/ran-booster/issues/1389)) ([dae5bee](https://github.com/RocketsAreNostalgic/ran-booster/commit/dae5beee85bd6b435e88b487ca2d62ef80799070))
+* **admin-ui:** harden HTMX swaps, pollers and controllers ([#1396](https://github.com/RocketsAreNostalgic/ran-booster/issues/1396)) ([fa049a6](https://github.com/RocketsAreNostalgic/ran-booster/commit/fa049a624ea45cdf0848c1028402b1e18b508b21))
+* **blueprint:** show pause message on paused release install ([#1380](https://github.com/RocketsAreNostalgic/ran-booster/issues/1380)) ([453b0c8](https://github.com/RocketsAreNostalgic/ran-booster/commit/453b0c84b04732b0162a32ca67592ba4d2602525))
+* **credentials:** show controls unavailable without file mods ([#1382](https://github.com/RocketsAreNostalgic/ran-booster/issues/1382)) ([77ebe89](https://github.com/RocketsAreNostalgic/ran-booster/commit/77ebe89f688fbf50bd97c8a216fb05cd4d3def1f))
+* **releases:** derive check notice and status from one record ([#1383](https://github.com/RocketsAreNostalgic/ran-booster/issues/1383)) ([39a262b](https://github.com/RocketsAreNostalgic/ran-booster/commit/39a262bf27e339352e4952db1dd674da39138cf4))
+* **webhooks:** harden panel feedback, focus, scroll and links ([#1400](https://github.com/RocketsAreNostalgic/ran-booster/issues/1400)) ([c5b04ad](https://github.com/RocketsAreNostalgic/ran-booster/commit/c5b04adadfc09866b95e36f8d24ea0ff03a3c434))
+
+
+### Performance
+
+* **core:** skip front-end release target bootstrap ([#1388](https://github.com/RocketsAreNostalgic/ran-booster/issues/1388)) ([9079820](https://github.com/RocketsAreNostalgic/ran-booster/commit/9079820d3697842eb7609aece2706b62b9cdeaf5))
+* **packages:** avoid redundant work during source switches ([#1405](https://github.com/RocketsAreNostalgic/ran-booster/issues/1405)) ([41038b1](https://github.com/RocketsAreNostalgic/ran-booster/commit/41038b1de9a34af5182b2ceb3c54d571f5bde078))
+
 ## [1.0.0-beta.51](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.50...v1.0.0-beta.51) (2026-11-29)
 
 

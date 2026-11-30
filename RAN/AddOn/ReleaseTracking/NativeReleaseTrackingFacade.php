@@ -44,6 +44,7 @@ use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\ManagedReleaseStore;
 use RAN\WordPress\ManagedReleaseSubdirectoryNotSupported;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
+use RAN\WordPress\ReleaseRecheck;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure;
 use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
@@ -79,7 +80,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 	private \Closure $metadata_eligible;
 	private bool $metadata_eligibility_overridden;
 
-	/** @var \Closure(string): void */
+	/** @var \Closure(string, string): void */
 	private \Closure $invalidate_native;
 
 	/** @var \Closure(string): ?string */
@@ -108,7 +109,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 	 * @param callable(string, string): bool|null $verify_nonce
 	 * @param callable(string, string): mixed|null $refresh_target
 	 * @param callable(): bool|null $metadata_eligible
-	 * @param callable(string): void|null         $invalidate_native
+	 * @param callable(string, string): void|null $invalidate_native
 	 * @param callable(string): ?string|null      $public_lookup_profile
 	 * @param callable(string, string): mixed|null $check_without_offer
 	 * @param callable(string, string, string, string, bool, string, ?array{artifact_identity:string,artifact_sha256:string,installed_version:string}): string|null $switch_install Installs one exact release.
@@ -185,8 +186,8 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		$this->metadata_eligibility_overridden = null !== $metadata_eligible;
 
 		$this->invalidate_native = null === $invalidate_native
-			? static function ( string $type ): void {
-				delete_site_transient( 'plugin' === $type ? 'update_plugins' : 'update_themes' );
+			? static function ( string $type, string $identifier ): void {
+				ReleaseRecheck::request( $type, $identifier );
 			}
 
 			: \Closure::fromCallable( $invalidate_native );
@@ -670,13 +671,9 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			return self::source_paused();
 		}
 		if ( PackageMutationGuard::file_mods_disabled() ) {
-			$this->schedule_native_recheck( $type );
-
 			return ReleaseTrackingResult::failed( 'policy_forced_off', 'Updates are turned off by this site configuration.' );
 		}
 		if ( DeploymentPolicy::DISABLED === $package->get_deployment_policy() ) {
-			$this->schedule_native_recheck( $type );
-
 			return ReleaseTrackingResult::failed( 'policy_disabled', 'Updates are disabled for this package.' );
 		}
 		try {
@@ -713,6 +710,9 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			}
 			if ( isset( $confirmed_release['installed_version'] ) && $confirmed_release['installed_version'] !== $live->get_version() ) {
 				return ReleaseTrackingResult::failed( 'release_selection_changed', 'The installed version changed.' );
+			}
+			if ( $this->registrar->has_unresolved_attempt( $type, $identifier ) ) {
+				return ReleaseTrackingResult::failed( 'operation_in_progress', 'Another deployment is still running or needs attention.' );
 			}
 			if ( ! $this->registrar->admit_switch( $type, $live, $configuration, function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0, $confirmed_release['installed_version'] ?? '' ) ) {
 				return ReleaseTrackingResult::failed( 'release_unavailable', 'Release tracking could not be enabled.' );
@@ -765,7 +765,9 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 					if ( 'uncertain' !== $installed ) {
 						$this->registrar->withdraw_switch( $type, $identifier );
 					}
-					$this->schedule_native_recheck( $type );
+					if ( in_array( $installed, array( 'failed', 'uncertain' ), true ) ) {
+						$this->schedule_native_recheck( $type, $identifier );
+					}
 				}
 			}
 			$code = match ( $installed ) {
@@ -797,8 +799,8 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		}
 	}
 
-	private function schedule_native_recheck( string $type ): void {
-		add_action( 'shutdown', fn () => ( $this->invalidate_native )( $type ), PHP_INT_MAX, 0 );
+	private function schedule_native_recheck( string $type, string $identifier ): void {
+		add_action( 'shutdown', fn () => ( $this->invalidate_native )( $type, $identifier ), PHP_INT_MAX, 0 );
 	}
 
 
@@ -862,7 +864,11 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 						$token
 					);
 					if ( $changed ) {
-						( $this->invalidate_native )( $type );
+						try {
+							( $this->invalidate_native )( $type, $identifier );
+						// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed channel change is authoritative; cache cleanup is best effort.
+						} catch ( Throwable ) {
+						}
 					}
 
 					return $changed;
@@ -1046,6 +1052,11 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		}
 	}
 
+	/** @internal Report whether the target currently owns an unresolved branch deployment attempt. */
+	public function has_unresolved_attempt( string $type, string $identifier ): bool {
+		return $this->registrar->has_unresolved_attempt( $type, $identifier );
+	}
+
 	private function has_v2_branch_provider( Package $package ): bool {
 		$provider_code = $package->get_provider_code();
 		if ( null === $provider_code || '' === $provider_code ) {
@@ -1190,15 +1201,15 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		}
 
 		try {
-			( $this->invalidate_native )( $type );
+			( $this->invalidate_native )( $type, $identifier );
 		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed source transition is authoritative; cache cleanup is best effort.
 		} catch ( Throwable ) {
 		}
 		try {
 			if ( 'plugin' === $type && function_exists( 'wp_clean_plugins_cache' ) ) {
-				wp_clean_plugins_cache( true );
+				wp_clean_plugins_cache( false );
 			} elseif ( 'theme' === $type && function_exists( 'wp_clean_themes_cache' ) ) {
-				wp_clean_themes_cache( true );
+				wp_clean_themes_cache( false );
 			}
 		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed source transition is authoritative; WordPress package cache cleanup is best effort.
 		} catch ( Throwable ) {
@@ -1779,6 +1790,13 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			|| $expected_source_revision !== $package->get_source_revision()
 			|| ! $eligibility->eligible() ) {
 			return null;
+		}
+		if ( $this->registrar->has_unresolved_attempt( $type, $identifier ) ) {
+			return new ReleaseTrackingPreflight(
+				ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE,
+				$eligibility->package_root(),
+				reason_code: 'operation_in_progress'
+			);
 		}
 
 		return $this->provider_preflight(

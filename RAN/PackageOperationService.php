@@ -389,7 +389,7 @@ final readonly class PackageOperationService {
 			: $this->themes->edit_theme( $identifier, $this->edit_input( $operation, $repository, $existing, $release_managed ) );
 		$result->require_success();
 		if ( $resetting ) {
-			ReleaseRecheck::request( $operation->package_type );
+			ReleaseRecheck::request( $operation->package_type, $identifier );
 		}
 
 		return array(

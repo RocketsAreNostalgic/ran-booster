@@ -224,8 +224,8 @@ final class ReturnToBranchExecutionTest extends TestCase {
 				$executor,
 				$public_profiles,
 				$lock,
-				static function ( string $t ) use ( &$invalidated ): void {
-					$invalidated[] = $t;
+				static function ( string $t, string $id = '' ) use ( &$invalidated ): void {
+					$invalidated[] = array( $t, $id );
 					throw new RuntimeException( 'native cache cleanup failed' );
 				}
 			);
@@ -252,10 +252,90 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			self::assertCount( 1, $store->transitions );
 			self::assertSame( PackageSource::BRANCH, $store->transitions[0]['new_source'] );
 			self::assertSame( 'develop', $store->transitions[0]['branch'] );
-			self::assertSame( array( $type ), $invalidated );
+			self::assertSame( array( array( $type, $identifier ) ), $invalidated );
 			self::assertSame( array(), $this->database->rows, 'Return to Branch must create NO DeploymentAttempt row (PU-003).' );
 			self::assertSame( array(), $this->remaining_temp_files() );
 		}
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_return_to_branch_invalidates_only_target_once_without_double_invalidating_update_cache(): void {
+		require_once dirname( __DIR__ ) . '/WordPress/ReleaseRecheckWordPressFunctions.php';
+		require_once __DIR__ . '/ReturnToBranchCacheWordPressFunctions.php';
+		$cleaned = array();
+
+		foreach ( array( 'plugin', 'theme' ) as $type ) {
+			$transient_name                            = 'plugin' === $type ? 'update_plugins' : 'update_themes';
+			$identifier                                = 'plugin' === $type ? 'example/example.php' : 'example-theme';
+			$unrelated                                 = 'plugin' === $type ? 'unrelated/unrelated.php' : 'unrelated-theme';
+			$slug                                      = 'plugin' === $type ? 'example' : 'example-theme';
+			$GLOBALS['ran_booster_recheck_deleted']    = array();
+			$GLOBALS['ran_booster_recheck_set']        = array();
+			$GLOBALS['ran_booster_return_clean_calls'] = array();
+			$GLOBALS['ran_booster_recheck_transients'][ $transient_name ] = (object) array(
+				'last_checked'                           => 1700000000,
+				'checked'                                => array(
+					$identifier => '1.0.0',
+					$unrelated  => '2.0.0',
+				),
+				'response'                               => array(
+					$identifier => (object) array( 'new_version' => '2.0.0' ),
+					$unrelated  => (object) array( 'new_version' => '2.5.0' ),
+				),
+				'no_update'                              => array(
+					$identifier => (object) array( 'new_version' => '1.0.0' ),
+					$unrelated  => (object) array( 'new_version' => '2.0.0' ),
+				),
+				'ran_wp_release_updater_metadata_offers' => array(
+					$identifier => array( 'checked' => '1.0.0' ),
+					$unrelated  => array( 'checked' => '2.0.0' ),
+				),
+			);
+			$GLOBALS['ran_booster_admitted_download_fixture']             = 'plugin' === $type
+				? $this->plugin_zip( 'example', 'example.php', '1.3.0' )
+				: $this->theme_zip( 'example-theme', '1.3.0' );
+			$GLOBALS['ran_booster_admitted_http_responses']               = array( 200 );
+
+			$package = $this->package( $type, $identifier, $slug, '1.0.0', branch: 'main' );
+			$store   = new RuntimeReleaseStore();
+			$facade  = $this->build_facade(
+				$package,
+				$this->archive_provider( resolved_commit: self::COMMIT_A ),
+				$store,
+				$this->succeeding_executor(),
+				use_default_invalidate: true
+			);
+
+			$result = $facade->return_to_branch(
+				$type,
+				$identifier,
+				1,
+				'nonce',
+				array(
+					'branch'            => 'main',
+					'commit'            => self::COMMIT_A,
+					'branch_version'    => '1.3.0',
+					'installed_version' => '1.0.0',
+					'allow_older'       => false,
+				)
+			);
+
+			self::assertTrue( $result->successful(), $type . ': ' . $result->code() );
+			self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'], 'Whole update transient must not be deleted.' );
+			self::assertCount( 1, $GLOBALS['ran_booster_recheck_set'], 'Target eviction must write the update transient once.' );
+			self::assertSame( array( array( $type, false ) ), $GLOBALS['ran_booster_return_clean_calls'], 'Package cache cleanup must pass clear_update_cache=false to avoid double invalidation.' );
+			$stored = $GLOBALS['ran_booster_recheck_transients'][ $transient_name ];
+			self::assertArrayNotHasKey( $identifier, $stored->response );
+			self::assertArrayNotHasKey( $identifier, $stored->no_update );
+			self::assertArrayNotHasKey( $identifier, $stored->ran_wp_release_updater_metadata_offers );
+			self::assertArrayHasKey( $unrelated, $stored->response );
+			self::assertArrayHasKey( $unrelated, $stored->no_update );
+			self::assertArrayHasKey( $unrelated, $stored->ran_wp_release_updater_metadata_offers );
+			self::assertSame( '1.0.0', $stored->checked[ $identifier ] );
+			$cleaned[] = $type;
+		}
+		self::assertSame( array( 'plugin', 'theme' ), $cleaned );
 	}
 
 	public function test_confirmed_return_enforces_older_consent_commit_drift_and_direct_four_arg_call(): void {
@@ -500,7 +580,8 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		WordPressCorePackageExecutor $executor,
 		?callable $public_profiles = null,
 		?WordPressUpdaterLock $lock = null,
-		?callable $invalidate_native = null
+		?callable $invalidate_native = null,
+		bool $use_default_invalidate = false
 	): NativeReleaseTrackingFacade {
 		$this->live_installed_version = (string) $package->get_version();
 		$plugins                      = $this->createStub( PluginRepository::class );
@@ -536,7 +617,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			$registry,
 			static fn (): bool => true,
 			static fn (): bool => true,
-			invalidate_native: $invalidate_native ?? static function (): void {},
+			invalidate_native: $use_default_invalidate ? null : ( $invalidate_native ?? static function (): void {} ),
 			public_lookup_profile: $public_profiles,
 			source_guard: $this->source_guard,
 			branch_executor: $executor,

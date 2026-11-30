@@ -60,6 +60,7 @@ final class ReleaseManagementControls {
 	 * @param (callable(string,string,int,string,?array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}):\RAN\AddOn\ReleaseTracking\ReleaseTrackingResult)|null $confirmed_return
 	 * @param (callable(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,branch_version?:string,installed_version?:string,relationship?:'newer'|'same'|'older',rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null $return_preview
 	 * @param (callable(string,string):bool)|null $return_provider_available
+	 * @param (callable(string,string):bool)|null $has_unresolved_attempt
 	 */
 	public function __construct(
 		ReleaseTrackingFacade $releases,
@@ -73,7 +74,8 @@ final class ReleaseManagementControls {
 		?callable $last_check = null,
 		?callable $confirmed_return = null,
 		?callable $return_preview = null,
-		?callable $return_provider_available = null
+		?callable $return_provider_available = null,
+		?callable $has_unresolved_attempt = null
 	) {
 		$this->display  = new ReleaseManagementDisplay();
 		$this->tracking = new ReleaseTrackingOperations(
@@ -82,7 +84,8 @@ final class ReleaseManagementControls {
 			$last_check,
 			$confirmed_return,
 			$return_preview ?? ( $managed_browser instanceof NativeManagedReleaseBrowser ? $managed_browser->preview_return_to_branch( ... ) : null ),
-			$return_provider_available
+			$return_provider_available,
+			$has_unresolved_attempt
 		);
 
 		$this->managed_browser = new ManagedReleaseBrowserOperations( $managed_browser, $releases );
@@ -1128,7 +1131,7 @@ final class ReleaseManagementControls {
 	}
 
 	private function switch_blocker( string $type, ?ReleaseTrackingStatus $status, string $channel, ?bool $policy ): string {
-		return match ( true ) {
+		$basic = match ( true ) {
 			! $this->can_manage_package( $type ) => 'forbidden',
 			null === $status || null === $policy => 'unable_to_check',
 			PackageSource::BRANCH->value !== $status->source() || ! $status->eligible() => 'source_changed',
@@ -1137,6 +1140,12 @@ final class ReleaseManagementControls {
 			PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, $channel ) => 'source_paused',
 			default => '',
 		};
+		if ( '' !== $basic || null === $status ) {
+			return '' !== $basic ? $basic : 'unable_to_check';
+		}
+		$unresolved = $this->tracking->has_unresolved_attempt( $type, $status->identifier() );
+
+		return null === $unresolved ? 'unable_to_check' : ( $unresolved ? 'operation_in_progress' : '' );
 	}
 
 	private function return_blocker( string $type, ?ReleaseTrackingStatus $status, ?bool $policy, bool $provider_available = true ): string {

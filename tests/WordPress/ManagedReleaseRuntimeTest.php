@@ -1874,25 +1874,53 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	}
 
 	/** @return iterable<string, array{string, string}> */
-	public static function refused_switches(): iterable {
+	public static function clean_refused_switches(): iterable {
 		yield 'older release' => array( 'release_older', 'release_older' );
 		yield 'updates off' => array( 'policy_disabled', 'policy_disabled' );
 		yield 'forced off' => array( 'policy_forced_off', 'policy_forced_off' );
 		yield 'updater refusal' => array( 'candidate_not_eligible', 'release_unavailable' );
 		yield 'older updater copy' => array( 'unsupported', 'service_unavailable' );
 		yield 'updater busy' => array( 'runtime_busy', 'service_unavailable' );
-		yield 'install failed' => array( 'failed', 'wordpress_failed' );
+		yield 'confirmation changed' => array( 'confirmation_changed', 'release_selection_changed' );
+		yield 'pre-install refusal' => array( 'refused', 'switch_refused' );
 	}
 
-	#[DataProvider( 'refused_switches' )]
+	#[DataProvider( 'clean_refused_switches' )]
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_refused_or_failed_switch_withdraws_and_rechecks_updates_at_shutdown( string $install, string $code ): void {
+	public function test_clean_refused_switch_withdraws_without_invalidating_unrelated_offers( string $install, string $code ): void {
 		$invalidated                    = array();
 		[ $facade, $store, $registrar ] = $this->switch_facade(
 			static fn (): string => $install,
-			invalidate_native: static function ( string $type ) use ( &$invalidated ): void {
-				$invalidated[] = $type;
+			invalidate_native: static function ( string $type, string $identifier = '' ) use ( &$invalidated ): void {
+				$invalidated[] = array( $type, $identifier );
+			}
+		);
+
+		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+		self::assertFalse( $result->successful() );
+		self::assertSame( $code, $result->code() );
+		self::assertSame( array(), $store->transitions );
+		self::assertSame( array(), $invalidated );
+		self::assertSame( array(), $this->shutdown_rechecks() );
+		$this->assert_native_authority_error( $registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA ) );
+	}
+
+	/** @return iterable<string, array{string, string}> */
+	public static function failed_or_uncertain_switches(): iterable {
+		yield 'install failed' => array( 'failed', 'wordpress_failed' );
+		yield 'install uncertain' => array( 'uncertain', 'management_state_uncertain' );
+	}
+
+	#[DataProvider( 'failed_or_uncertain_switches' )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_failed_or_uncertain_switch_schedules_single_target_invalidation_at_shutdown( string $install, string $code ): void {
+		$invalidated                    = array();
+		[ $facade, $store, $registrar ] = $this->switch_facade(
+			static fn (): string => $install,
+			invalidate_native: static function ( string $type, string $identifier = '' ) use ( &$invalidated ): void {
+				$invalidated[] = array( $type, $identifier );
 			}
 		);
 
@@ -1905,8 +1933,10 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertCount( 1, $rechecks );
 		self::assertSame( PHP_INT_MAX, $rechecks[0]['priority'] );
 		( $rechecks[0]['callback'] )();
-		self::assertSame( array( 'plugin' ), $invalidated );
-		$this->assert_native_authority_error( $registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA ) );
+		self::assertSame( array( array( 'plugin', 'example/example.php' ) ), $invalidated );
+		if ( 'failed' === $install ) {
+			$this->assert_native_authority_error( $registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA ) );
+		}
 	}
 
 	#[RunInSeparateProcess]
@@ -2138,7 +2168,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	/**
 	 * @param (callable(string, string, string, string, bool, string): string)|null $switch_install Null uses the published exact-install filter.
 	 * @param (callable(string, string): bool)|null            $verify_nonce
-	 * @param (callable(string): void)|null                    $invalidate_native
+	 * @param (callable(string, string): void)|null            $invalidate_native
 	 * @param RuntimeReleaseStore|null                         $store             Shared with an earlier request's facade.
 	 * @return array{NativeReleaseTrackingFacade, RuntimeReleaseStore, ManagedReleaseTargetRegistrar, RuntimeUpdaterLock}
 	 */
@@ -5136,8 +5166,8 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			static fn (): bool => true,
 			static fn ( string $nonce, string $action ): bool =>
 				'valid' === $nonce && $expected_nonce === $action,
-			invalidate_native: static function ( string $type ) use ( &$invalidated ): void {
-				$invalidated[] = $type;
+			invalidate_native: static function ( string $type, string $identifier = '' ) use ( &$invalidated ): void {
+				$invalidated[] = array( $type, $identifier );
 			},
 			metadata_eligible: static fn (): bool => true
 		);
@@ -5167,7 +5197,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			),
 			$store->channel_changes
 		);
-		self::assertSame( array( 'plugin' ), $invalidated );
+		self::assertSame( array( array( 'plugin', 'example/example.php' ) ), $invalidated );
 		$target = $registrar->target( 'plugin', 'example/example.php' );
 		self::assertInstanceOf( RuntimeUpdaterFacade::class, $target );
 		self::assertSame( 0, $target->refreshes() );
@@ -5965,7 +5995,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		$refused = $facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
 		self::assertFalse( $refused->successful() );
 		self::assertSame( 'release_older', $refused->code() );
-		self::assertCount( 1, $this->shutdown_rechecks() );
+		self::assertSame( array(), $this->shutdown_rechecks() );
 		$GLOBALS['ran_booster_runtime_actions'] = array();
 
 		// Mismatched older identity or tag fails closed before admission or updater offer.
@@ -5973,7 +6003,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		$mismatched            = $mismatched_facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid', 'wrong-id', 'v2.0.0' );
 		self::assertFalse( $mismatched->successful() );
 		self::assertSame( 'release_older', $mismatched->code() );
-		self::assertCount( 1, $this->shutdown_rechecks() );
+		self::assertSame( array(), $this->shutdown_rechecks() );
 		$GLOBALS['ran_booster_runtime_actions'] = array();
 
 		$GLOBALS['ran_booster_read_only_check']['answer'] = array(
@@ -6030,10 +6060,8 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertFalse( $disabled_result->successful() );
 		self::assertSame( 'policy_disabled', $disabled_result->code() );
 		self::assertSame( 0, $installs );
-		$disabled_rechecks = $this->shutdown_rechecks();
-		self::assertCount( 1, $disabled_rechecks );
-		( $disabled_rechecks[0]['callback'] )();
-		self::assertSame( array( 'plugin' ), $invalidated );
+		self::assertSame( array(), $this->shutdown_rechecks() );
+		self::assertSame( array(), $invalidated );
 	}
 
 	#[RunInSeparateProcess]
@@ -6056,10 +6084,8 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'policy_forced_off', $result->code() );
 		self::assertSame( 0, $installs );
-		$rechecks = $this->shutdown_rechecks();
-		self::assertCount( 1, $rechecks );
-		( $rechecks[0]['callback'] )();
-		self::assertSame( array( 'plugin' ), $invalidated );
+		self::assertSame( array(), $this->shutdown_rechecks() );
+		self::assertSame( array(), $invalidated );
 	}
 
 	public function test_registrar_skips_target_registration_on_return_to_branch_post_requests(): void {
@@ -6332,6 +6358,220 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertSame( 'lock_unavailable', $lock_res->code() );
 		self::assertSame( array(), $store->transitions );
 		self::assertSame( 0, $busy_lock->acquires );
+	}
+
+	public function test_preflight_blocks_zip_inspection_on_unresolved_branch_attempt_and_mutation_boundary_rechecks(): void {
+		$branch  = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $branch );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( array() );
+		$themes       = $this->createStub( ThemeRepository::class );
+		$store        = new RuntimeReleaseStore();
+		$listings     = 0;
+		$inspections  = 0;
+		$installs     = 0;
+		$invalidated  = array();
+		$providers    = $this->release_metadata_registry(
+			list_releases: static function () use ( &$listings ): RepositoryReleaseCandidateList {
+				++$listings;
+
+				return new RepositoryReleaseCandidateList(
+					array(
+						new RepositoryReleaseCandidate(
+							'101',
+							'v2.0.0',
+							'2.0.0',
+							false,
+							'2026-08-17T12:00:00Z',
+							array( 'example.zip' )
+						),
+					)
+				);
+			},
+			inspect: static function () use ( &$inspections ): RepositoryReleaseInspection {
+				++$inspections;
+
+				return new RepositoryReleaseInspection(
+					'101',
+					'v2.0.0',
+					'2.0.0',
+					str_repeat( 'a', 40 ),
+					'example',
+					'example.php',
+					'v1:' . str_repeat( 'b', 64 )
+				);
+			}
+		);
+		$request_json = ( new DeploymentRequest(
+			'owner/example',
+			null,
+			false,
+			'main',
+			'example',
+			null,
+			DeploymentPolicy::MANUAL,
+			1,
+			null,
+			self::NATIVE_PLUGIN,
+			(string) \RAN\AdoptionIdentity::of( $branch )
+		) )->to_json();
+		$attempt_row  = (object) array(
+			'id'                      => '9',
+			'correlation_id'          => str_repeat( 'b', 32 ),
+			'source'                  => 'manual',
+			'operation'               => 'update',
+			'package_type'            => 'plugin',
+			'package_slug'            => 'example',
+			'package_source'          => 'branch',
+			'package_source_revision' => '1',
+			'provider'                => 'gh',
+			'provider_repository_id'  => '123456789',
+			'requested_ref'           => 'main',
+			'resolved_ref'            => null,
+			'delivery_id'             => null,
+			'delivery_digest'         => null,
+			'state'                   => 'queued',
+			'mutation_started_at'     => null,
+			'outcome_code'            => null,
+			'request_json'            => $request_json,
+			'created_at'              => '2026-11-29 12:00:00',
+			'finished_at'             => null,
+			'resolved_at'             => null,
+			'resolved_by'             => null,
+		);
+		$has_attempt  = true;
+		$attempt_db   = new class( $attempt_row, $has_attempt ) implements \RAN\Storage\SqlReadConnection {
+			public string $last_error = '';
+			public function __construct( private object $row, private bool &$active ) {
+			}
+			public function prepare( string $query, mixed ...$args ): string {
+				unset( $args );
+				return $query;
+			}
+			public function get_row( string $query, string $output = 'OBJECT', int $y = 0 ): ?object {
+				unset( $query, $output, $y );
+				return $this->active ? $this->row : null;
+			}
+			/** @return list<object> */
+			public function get_results( string $query, string $output = 'OBJECT' ): array {
+				unset( $query, $output );
+				return $this->active ? array( $this->row ) : array();
+			}
+			public function get_var( ?string $query = null, int $x = 0, int $y = 0 ): string {
+				unset( $query, $x, $y );
+				return 'wp_ran_booster_deployment_attempts';
+			}
+		};
+		$attempts     = new DeploymentAttemptRepository(
+			$attempt_db,
+			'wp_ran_booster_deployment_attempts',
+			null,
+			null,
+			$this->createStub( Database::class )
+		);
+		$registrar    = new ManagedReleaseTargetRegistrar(
+			$plugins,
+			$themes,
+			$store,
+			new RuntimeUpdaterLock(),
+			$providers,
+			attempts: $attempts,
+			source_guard: $this->repository_guard()
+		);
+		$facade       = $this->facade(
+			$plugins,
+			$themes,
+			$store,
+			$registrar,
+			new RuntimeUpdaterLock(),
+			$providers,
+			static fn (): bool => true,
+			static fn (): bool => true,
+			metadata_eligible: static fn (): bool => true,
+			invalidate_native: static function ( string $type, string $identifier = '' ) use ( &$invalidated ): void {
+				$invalidated[] = array( $type, $identifier );
+			},
+			switch_install: static function () use ( &$installs ): string {
+				++$installs;
+				return 'installed';
+			}
+		);
+
+		// 1. Known unresolved Branch attempt blocks preflight before any release listing or ZIP inspection.
+		$blocked = $facade->preflight( 'plugin', self::NATIVE_PLUGIN, 1, 'stable', 'nonce' );
+		self::assertNotNull( $blocked );
+		self::assertFalse( $blocked->ready() );
+		self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $blocked->code() );
+		self::assertSame( 'operation_in_progress', $blocked->reason_code() );
+		self::assertSame( 0, $listings );
+		self::assertSame( 0, $inspections );
+
+		// 2. When no attempt exists at preflight, inspection succeeds; an attempt admitted afterwards is still refused at the mutation boundary.
+		$has_attempt = false;
+		$ready       = $facade->preflight( 'plugin', self::NATIVE_PLUGIN, 1, 'stable', 'nonce' );
+		self::assertNotNull( $ready );
+		self::assertTrue( $ready->ready() );
+		self::assertSame( 1, $listings );
+		self::assertSame( 1, $inspections );
+
+		$has_attempt = true;
+		$enable      = $facade->enable(
+			'plugin',
+			self::NATIVE_PLUGIN,
+			1,
+			'stable',
+			'nonce',
+			confirmed_release: array(
+				'identity' => '101',
+				'tag'      => 'v2.0.0',
+				'version'  => '2.0.0',
+			)
+		);
+		self::assertFalse( $enable->successful() );
+		self::assertSame( 'operation_in_progress', $enable->code() );
+		self::assertSame( 0, $installs );
+		self::assertSame( array(), $invalidated );
+		self::assertSame( array(), $this->shutdown_rechecks() );
+		self::assertFalse( $registrar->admit_switch( 'plugin', $branch, new ManagedReleaseConfiguration( 'example', 'example.php' ), 1 ) );
+	}
+
+	public function test_stale_release_offer_cannot_be_used_after_return_to_branch_even_if_cache_cleanup_fails(): void {
+		$returned = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
+		$plugins  = $this->createStub( PluginRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( array( self::NATIVE_PLUGIN => $returned ) );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $returned );
+		$themes = $this->createStub( ThemeRepository::class );
+		$themes->method( 'all_deployment_themes' )->willReturn( array() );
+		$store     = new RuntimeReleaseStore();
+		$registrar = $this->registrar( $plugins, $themes, $store, new RuntimeUpdaterLock(), $this->release_metadata_registry() );
+		$registrar->register();
+
+		// Stale release offer survived in the update transient after return_to_branch cache cleanup failed.
+		$transient = (object) array(
+			'checked'  => array(
+				self::NATIVE_PLUGIN       => '2.1.0',
+				'unrelated/unrelated.php' => '1.0.0',
+			),
+			'response' => array(
+				self::NATIVE_PLUGIN       => (object) array(
+					'plugin'      => self::NATIVE_PLUGIN,
+					'new_version' => '3.0.0',
+					'package'     => 'ran-wp-release-updater:v1:stale-token',
+				),
+				'unrelated/unrelated.php' => (object) array(
+					'plugin'      => 'unrelated/unrelated.php',
+					'new_version' => '1.5.0',
+					'package'     => 'https://downloads.wordpress.org/plugin/unrelated.1.5.0.zip',
+				),
+			),
+		);
+
+		$filtered = $registrar->suppress_unauthorized_plugin_offers( $transient );
+
+		self::assertInstanceOf( \stdClass::class, $filtered );
+		self::assertArrayNotHasKey( self::NATIVE_PLUGIN, $filtered->response );
+		self::assertArrayHasKey( 'unrelated/unrelated.php', $filtered->response );
+		self::assertSame( '2.1.0', $filtered->checked[ self::NATIVE_PLUGIN ] );
 	}
 }
 

@@ -177,9 +177,9 @@ final readonly class BulkPackageActionService {
 	}
 
 	private function change_policy( BulkPackageAction $action, DeploymentPolicy $policy ): BulkPackageResult {
-		$snapshots = array();
-		$skipped   = array();
-		$resetting = false;
+		$snapshots             = array();
+		$skipped               = array();
+		$resetting_identifiers = array();
 		foreach ( $action->identifiers as $identifier ) {
 			if ( 'plugin' === $action->package_type ) {
 				PackageMutationGuard::assert_plugin_file_allowed( $identifier );
@@ -202,7 +202,9 @@ final readonly class BulkPackageActionService {
 				}
 			}
 			$snapshots[] = $this->snapshot( $package );
-			$resetting   = $resetting || ReleaseRecheck::would_reset( $package->get_source(), $package->get_deployment_policy(), $policy );
+			if ( ReleaseRecheck::would_reset( $package->get_source(), $package->get_deployment_policy(), $policy ) ) {
+				$resetting_identifiers[] = $identifier;
+			}
 		}
 
 		if ( array() === $snapshots ) {
@@ -220,8 +222,8 @@ final readonly class BulkPackageActionService {
 		$result = 'plugin' === $action->package_type
 			? $this->plugins->set_plugin_deployment_policies( $snapshots, $policy )
 			: $this->themes->set_theme_deployment_policies( $snapshots, $policy );
-		if ( $resetting && $result['changed'] > 0 ) {
-			ReleaseRecheck::request( $action->package_type );
+		if ( array() !== $resetting_identifiers && $result['changed'] > 0 ) {
+			ReleaseRecheck::request( $action->package_type, ...$resetting_identifiers );
 		}
 
 		return BulkPackageResult::policy( $action->operation, $result, $skipped );

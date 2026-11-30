@@ -34,12 +34,16 @@ final class ReleaseTrackingOperations {
 	/** @var (\Closure(string,string):bool)|null */
 	private readonly ?\Closure $return_provider_check;
 
+	/** @var (\Closure(string,string):bool)|null */
+	private readonly ?\Closure $unresolved_attempt_check;
+
 	/**
 	 * @param (callable(string,string,int,string,string,string,string,?array{identity:string,tag:string,version:string,installed_version?:string,confirmation?:array{artifact_identity:string,artifact_sha256:string,installed_version:string}}):ReleaseTrackingResult)|null $confirmed_enable
 	 * @param (callable(string,string):(array{id:int,status:string,reason:string,checked_at:int}|false|null))|null $last_check The stored release check reader.
 	 * @param (callable(string,string,int,string,?array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}):ReleaseTrackingResult)|null $confirmed_return
 	 * @param (callable(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,branch_version?:string,installed_version?:string,relationship?:'newer'|'same'|'older',rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null $return_preview
 	 * @param (callable(string,string):bool)|null $return_provider_available
+	 * @param (callable(string,string):bool)|null $has_unresolved_attempt
 	 */
 	public function __construct(
 		private readonly ReleaseTrackingFacade $releases,
@@ -47,19 +51,35 @@ final class ReleaseTrackingOperations {
 		?callable $last_check = null,
 		?callable $confirmed_return = null,
 		?callable $return_preview = null,
-		?callable $return_provider_available = null
+		?callable $return_provider_available = null,
+		?callable $has_unresolved_attempt = null
 	) {
-		$this->confirmed_enable      = null === $confirmed_enable ? null : \Closure::fromCallable( $confirmed_enable );
-		$this->stored_check          = null === $last_check ? null : \Closure::fromCallable( $last_check );
-		$this->confirmed_return      = null !== $confirmed_return
+		$this->confirmed_enable         = null === $confirmed_enable ? null : \Closure::fromCallable( $confirmed_enable );
+		$this->stored_check             = null === $last_check ? null : \Closure::fromCallable( $last_check );
+		$this->confirmed_return         = null !== $confirmed_return
 			? \Closure::fromCallable( $confirmed_return )
 			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->return_to_branch( ... ) : null );
-		$this->return_preview        = null !== $return_preview
+		$this->return_preview           = null !== $return_preview
 			? \Closure::fromCallable( $return_preview )
 			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->preview_return_to_branch( ... ) : null );
-		$this->return_provider_check = null !== $return_provider_available
+		$this->return_provider_check    = null !== $return_provider_available
 			? \Closure::fromCallable( $return_provider_available )
 			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->return_provider_available( ... ) : null );
+		$this->unresolved_attempt_check = null !== $has_unresolved_attempt
+			? \Closure::fromCallable( $has_unresolved_attempt )
+			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->has_unresolved_attempt( ... ) : null );
+	}
+
+	/** Report whether the target currently owns an unresolved branch deployment attempt; null if unreadable. */
+	public function has_unresolved_attempt( string $type, string $identifier ): ?bool {
+		if ( null === $this->unresolved_attempt_check ) {
+			return false;
+		}
+		try {
+			return ( $this->unresolved_attempt_check )( $type, $identifier );
+		} catch ( \Throwable ) {
+			return null;
+		}
 	}
 
 	/** Report whether the package's provider supports Branch archive return. */

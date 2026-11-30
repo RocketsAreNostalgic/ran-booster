@@ -338,7 +338,6 @@ final class ReleaseManagementDisplay {
 				</div>
 			</div>
 		</section>
-		<?php TagReleaseWorkflowSnippet::render_disclosure( $package, $status ); ?>
 		<div data-ran-booster-ui-disclosure="package-release-track" data-ran-booster-ui-disclosure-density="prominent">
 		<details id="ran-booster-release-track-settings" class="ran-booster-settings-disclosure ran-booster-release-track-section ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure<?php echo '' !== $browse_message || array() !== $browse_candidates ? ' open' : ''; ?>>
 			<summary>
@@ -394,6 +393,7 @@ final class ReleaseManagementDisplay {
 				<?php } ?>
 			</div>
 		</details></div>
+		<?php TagReleaseWorkflowSnippet::render_disclosure( $package, $status ); ?>
 		<?php
 	}
 

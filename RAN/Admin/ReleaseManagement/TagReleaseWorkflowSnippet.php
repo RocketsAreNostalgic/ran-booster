@@ -111,7 +111,7 @@ final class TagReleaseWorkflowSnippet {
 		<div data-ran-booster-ui-disclosure="package-release-workflow-yaml" data-ran-booster-ui-disclosure-density="compact">
 		<details id="ran-booster-release-workflow-yaml" class="ran-booster-settings-disclosure ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure>
 			<summary>
-				<h3 class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Publish releases with GitHub Actions', 'ran-booster' ); ?></h3>
+				<h3 class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Set up automated releases with GitHub Actions', 'ran-booster' ); ?></h3>
 			</summary>
 			<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-disclosure__body ran-booster-disclosure__body">
 				<p>
@@ -127,15 +127,14 @@ final class TagReleaseWorkflowSnippet {
 				<p class="ran-booster-standalone-link-row">
 					<a class="<?php echo esc_attr( ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $model['github_url'] ); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'Open in GitHub', 'ran-booster' ); ?> <?php echo ExternalLinkMarker::markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- ExternalLinkMarker::markup() returns constant markup around an escaped translation. ?></a>
 				</p>
-				<p>
-					<?php
-					printf(
-						/* translators: %s: git tag and push command. */
-						esc_html__( 'Publish a new release by pushing a version tag: %s', 'ran-booster' ),
-						'<code>git tag vX.Y.Z &amp;&amp; git push origin vX.Y.Z</code>'
-					);
-					?>
-				</p>
+				<p><?php esc_html_e( 'To publish a new release, push a version tag:', 'ran-booster' ); ?></p>
+				<?php
+				$snippet_value      = 'git tag vX.Y.Z && git push origin vX.Y.Z';
+				$snippet_label      = __( 'Git tag and push command', 'ran-booster' );
+				$snippet_copy_label = __( 'Copy tag command', 'ran-booster' );
+				$snippet_rows       = 2;
+				include dirname( __DIR__, 3 ) . '/views/copy-setup-snippet.php';
+				?>
 			</div>
 		</details>
 		</div>

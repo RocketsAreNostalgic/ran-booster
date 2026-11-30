@@ -228,10 +228,16 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-release-workflow-yaml"', $html );
-		self::assertStringContainsString( 'Publish releases with GitHub Actions', $html );
+		$track_pos    = strpos( $html, 'data-ran-booster-ui-disclosure="package-release-track"' );
+		$workflow_pos = strpos( $html, 'data-ran-booster-ui-disclosure="package-release-workflow-yaml"' );
+		self::assertIsInt( $track_pos );
+		self::assertIsInt( $workflow_pos );
+		self::assertGreaterThan( $track_pos, $workflow_pos );
+		self::assertStringContainsString( 'Set up automated releases with GitHub Actions', $html );
 		self::assertStringContainsString( 'data-support-report-tools', $html );
 		self::assertStringContainsString( 'data-support-report-copy', $html );
 		self::assertStringContainsString( 'aria-label="Copy YAML"', $html );
+		self::assertStringContainsString( 'aria-label="Copy tag command"', $html );
 		self::assertStringContainsString( 'actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2', $html );
 		self::assertStringContainsString(
 			'href="https://github.com/acme-org/example-plugin/new/trunk?filename=.github/workflows/release.yml"',
@@ -239,7 +245,8 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 		);
 		self::assertStringContainsString( 'target="_blank" rel="noopener noreferrer"', $html );
 		self::assertStringContainsString( ExternalLinkMarker::markup(), $html );
-		self::assertStringContainsString( '<code>git tag vX.Y.Z &amp;&amp; git push origin vX.Y.Z</code>', $html );
+		self::assertStringContainsString( 'To publish a new release, push a version tag:', $html );
+		self::assertStringContainsString( 'git tag vX.Y.Z &amp;&amp; git push origin vX.Y.Z', $html );
 	}
 
 	public function test_display_omits_workflow_disclosure_for_non_github_and_subdirectory_packages(): void {

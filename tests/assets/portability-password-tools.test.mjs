@@ -324,6 +324,33 @@ test('copy preserves the exact manual password and tracks empty input', async ()
 	}
 });
 
+test('the inset secret field also works outside the admin shell in the credential dialog portal', () => {
+	const css = fs.readFileSync(
+		new URL('../../assets/ran-booster-onboarding.css', import.meta.url),
+		'utf8'
+	);
+	assert.match(css, /^\.ran-booster-secret-field \{\s*position: relative;/m);
+	assert.match(
+		css,
+		/^\.ran-booster-secret-field > button\.wp-hide-pw \{[^}]*position: absolute;[^}]*inline-size: 40px;/m
+	);
+	assert.match(
+		css,
+		/^\.wp-pwd\.ran-booster-secret-field > input \{[^}]*padding-inline-end: 44px;/m
+	);
+	assert.match(
+		css,
+		/^\.ran-booster-secret-field:dir\(rtl\) > input \{\s*padding-inline: 44px /m
+	);
+	for (const selector of ['::-ms-reveal', '::-ms-clear']) {
+		assert.ok(
+			css.includes(
+				`\n.ran-booster-secret-field > input${selector} {\n\tdisplay: none;`
+			)
+		);
+	}
+});
+
 test('the visibility control reveals and re-masks only the primary field', () => {
 	const state = initialize({
 		crypto: { getRandomValues() {} },

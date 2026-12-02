@@ -102,6 +102,7 @@ final class ReleaseManagementControls {
 		add_filter( 'ran_booster_admin_package_source_choices', array( $this, 'filter_source_choices' ), 10, 5 );
 		add_filter( 'ran_booster_admin_package_advanced_source_summary', array( $this, 'filter_advanced_source_summary' ), 10, 5 );
 		add_filter( 'ran_booster_admin_package_advanced_source_summary_projection', array( $this, 'filter_advanced_source_summary_projection' ), 10, 5 );
+		add_filter( 'ran_booster_admin_package_save_release_check', array( $this, 'filter_post_save_release_check' ), 10, 4 );
 		add_filter( 'ran_booster_documentation_sections_before_about', array( $this, 'filter_documentation_sections' ), 10, 3 );
 		add_action( 'ran_booster_admin_package_advanced_source_sections', array( $this, 'render_advanced_source_section' ), 10, 5 );
 		add_action( 'ran_booster_admin_package_operation_actions', array( $this, 'render_package_operation_actions' ), 10, 5 );
@@ -415,6 +416,48 @@ final class ReleaseManagementControls {
 				null === $package ? null : $this->package_status( $package )
 			),
 			$projection
+		);
+	}
+
+	/**
+	 * Refresh published release status after a non-skipped release package save.
+	 *
+	 * @return array{type:string,identifier:string,code:string,successful:bool,reason?:string,check_reason?:string,detail?:string}|null
+	 */
+	public function filter_post_save_release_check( mixed $outcome, string $type, string $identifier, int $revision ): ?array {
+		unset( $outcome );
+		if ( ! in_array( $type, array( 'plugin', 'theme' ), true )
+			|| '' === $identifier
+			|| $revision < 1
+			|| ! current_user_can( 'manage_options' )
+			|| ! current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) ) {
+			return null;
+		}
+
+		$status = $this->request_boundary( fn (): ?ReleaseTrackingStatus => $this->tracking->fresh_status( $type, $identifier ), null );
+		if ( null === $status
+			|| $revision !== $status->source_revision()
+			|| PackageSource::RELEASE_ASSET->value !== $status->source() ) {
+			return $this->package_outcome( $type, $identifier, 'refresh_failed', false );
+		}
+
+		$blocker = ReleaseTrackingOperations::repository_blocker( $status );
+		if ( '' !== $blocker ) {
+			return $this->package_outcome( $type, $identifier, $blocker, false );
+		}
+		if ( ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED === $status->eligibility()->code() ) {
+			return $this->package_outcome( $type, $identifier, ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED, false );
+		}
+
+		$nonce_action = $this->request_boundary( fn (): string => $this->tracking->nonce_action( 'refresh', $type, $identifier, $revision ), '' );
+		if ( '' === $nonce_action ) {
+			return $this->package_outcome( $type, $identifier, 'refresh_failed', false );
+		}
+
+		$nonce = wp_create_nonce( $nonce_action );
+		return $this->request_boundary(
+			fn (): array => $this->tracking->execute( 'refresh', $type, $identifier, $revision, '', $nonce, after_save: true ),
+			$this->package_outcome( $type, $identifier, 'refresh_failed', false )
 		);
 	}
 

@@ -237,23 +237,33 @@ class Dispatcher {
 	}
 
 	protected function redirect_to( string $url ): never {
-		// A scoped package save follows the native redirect in the same XMLHttpRequest.
-		if ( $this->is_htmx_request() && 'ran-booster-package-edit-region' !== ( $_SERVER['HTTP_HX_TARGET'] ?? null ) ) {
-			$location = wp_json_encode(
-				array(
-					'path'   => wp_make_link_relative( $url ),
-					'target' => '#wpbody-content',
-					'select' => '#wpbody-content',
-					'swap'   => 'outerHTML show:none',
-				)
-			);
-			if ( is_string( $location ) ) {
-				header( 'HX-Location: ' . $location );
-				exit;
-			}
+		$location = $this->htmx_location_header( $url );
+		if ( is_string( $location ) ) {
+			header( 'HX-Location: ' . $location );
+			exit;
 		}
 		wp_safe_redirect( $url );
 		exit;
+	}
+
+	protected function htmx_location_header( string $url ): ?string {
+		if ( ! $this->is_htmx_request() ) {
+			return null;
+		}
+		$scoped_edit = 'ran-booster-package-edit-region' === ( $_SERVER['HTTP_HX_TARGET'] ?? null );
+		$target      = $scoped_edit ? '#ran-booster-package-edit-region' : '#wpbody-content';
+		$payload     = array(
+			'path'   => wp_make_link_relative( $url ),
+			'target' => $target,
+			'select' => $target,
+			'swap'   => 'outerHTML show:none',
+		);
+		if ( $scoped_edit ) {
+			$payload['push'] = 'false';
+		}
+		$location = wp_json_encode( $payload );
+
+		return is_string( $location ) ? $location : null;
 	}
 
 	/** @param array<string,mixed> $request */

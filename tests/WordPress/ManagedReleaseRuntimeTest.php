@@ -4490,11 +4490,20 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			$second = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' );
 
 			self::assertSame( $code, $first->code() );
-			self::assertCount( 13 + $index, $state['calls'], 'The second click inside the minute never reaches the updater.' );
+			self::assertCount( 13 + ( 2 * $index ), $state['calls'], 'The second click inside the minute never reaches the updater.' );
 			self::assertCount( 1, $state['transients'] );
 			self::assertSame( 60, current( $state['transients'] ) );
 			self::assertSame( 'refresh_recent', $second->code() );
 			self::assertSame( 'cooldown_active', $second->check_reason() );
+
+			// A non-skipped settings save bypasses the standalone cooldown to verify its saved inputs, then keeps the standalone cooldown active.
+			$after_save  = $facade->refresh_after_save( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' );
+			$third_click = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' );
+
+			self::assertSame( $code, $after_save->code() );
+			self::assertCount( 14 + ( 2 * $index ), $state['calls'], 'A post-save refresh must bypass the updates-off cooldown and reach the updater.' );
+			self::assertSame( 'refresh_recent', $third_click->code() );
+			self::assertSame( 'cooldown_active', $third_click->check_reason() );
 		}
 	}
 

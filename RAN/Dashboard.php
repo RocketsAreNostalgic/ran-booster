@@ -995,6 +995,52 @@ class Dashboard {
 							)
 						);
 					}
+					$release_save_check_code    = $this->requested_package_release_save_check( $package, $type );
+					$release_save_check_warning = false;
+					if ( 'edit' === ( $saved['operation'] ?? null ) && ( $saved['identifier'] ?? null ) === $identifier && is_string( $release_save_check_code ) ) {
+						$release_check_notice = \RAN\Admin\Feedback\FeedbackFlash::check_result( $release_save_check_code );
+						$release_notice_type  = null;
+						$release_notice_lead  = '';
+						$release_notice_tail  = '';
+						if ( is_array( $release_check_notice )
+							&& ( in_array( $release_check_notice[0], array( 'warning', 'error' ), true )
+								|| in_array( $release_save_check_code, array( 'refresh_skipped_disabled', 'refresh_skipped_forced_off' ), true ) ) ) {
+							$release_notice_type = $release_check_notice[0];
+							$release_notice_lead = $release_check_notice[1];
+							$release_notice_tail = $release_check_notice[2];
+						} elseif ( null === $release_check_notice && ! in_array( $release_save_check_code, array( 'release_current', 'release_update_available' ), true ) ) {
+							$release_notice_type = 'warning';
+							$release_notice_lead = __( 'Published release status needs attention.', 'ran-booster' );
+						}
+						if ( null !== $release_notice_type ) {
+							$release_save_check_warning = true;
+							$return_args                = array( 'return_type' => $type );
+							foreach ( $this->package_return_context( $type ) as $key => $value ) {
+								$return_args[ 'return_' . $key ] = $value;
+							}
+							$card_url = add_query_arg(
+								array_map(
+									'rawurlencode',
+									array(
+										'page'        => $package_view->get_page_slug(),
+										'package'     => $identifier,
+										'source_view' => 'release_asset',
+										'ran_booster_open_advanced' => '1',
+									) + $return_args
+								),
+								$package_view->get_admin_url()
+							);
+							$this->add_message(
+								array(
+									'type'     => $release_notice_type,
+									'code'     => 'ran_booster_package_release_check',
+									'feedback' => 'package_release_check',
+									'message'  => '<a href="' . esc_url( $card_url . '#ran-booster-advanced-source-settings' ) . '">' . esc_html( $release_notice_lead ) . '</a>'
+										. ( '' === $release_notice_tail ? '' : ' ' . esc_html( $release_notice_tail ) ),
+								)
+							);
+						}
+					}
 					$repository_branch_check_evidence = $this->provider_settings->package_repository_branch_evidence( $type, $package );
 					$package_branch_readiness         = $this->provider_settings->build_package_branch_readiness( $package );
 					if ( is_array( $package_branch_readiness ) && PackageSource::BRANCH === $package->get_source() ) {
@@ -1009,7 +1055,7 @@ class Dashboard {
 						CredentialAuthority::package_choices( $this->provider_settings->build_existing_package_form( (string) ( $package->get_provider_code() ?? '' ) ), (string) ( $package->get_provider_code() ?? '' ), $package->get_credential_id() ),
 						$package_branch_readiness,
 						$this->requested_package_source_view(),
-						$this->requested_advanced_settings_open() || null !== $save_check_sentences
+						$this->requested_advanced_settings_open() || null !== $save_check_sentences || $release_save_check_warning
 					);
 					$edit_data['repository_branch_check_outcome']  = $repository_branch_check_outcome;
 					$edit_data['repository_branch_check_evidence'] = $repository_branch_check_evidence;
@@ -1200,6 +1246,75 @@ class Dashboard {
 			)
 		);
 		return $outcome;
+	}
+
+	private function requested_package_release_save_check( Package $package, string $type ): ?string {
+		if ( PackageSource::RELEASE_ASSET !== $package->get_source()
+			|| ! isset( $_GET['ran_booster_release_save_check'] )
+			|| ! is_string( $_GET['ran_booster_release_save_check'] )
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- This one-time token (or signed failure sentinel) is bound into the action-specific nonce verified below before any release refresh.
+			|| 1 !== preg_match( '/^(?:failed|[a-f0-9]{16})$/D', $_GET['ran_booster_release_save_check'] )
+			|| ! current_user_can( 'manage_options' )
+			|| ! current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' )
+			|| ! isset( $_GET['_ran_booster_release_save_nonce'] )
+			|| ! is_string( $_GET['_ran_booster_release_save_nonce'] )
+		) {
+			return null;
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Bound into the action-specific nonce verified immediately below.
+		$token  = $_GET['ran_booster_release_save_check'];
+		$action = PackageAdminController::release_check_action( $package, $type, $token );
+		$nonce  = wp_unslash( $_GET['_ran_booster_release_save_nonce'] );
+		if ( ! wp_verify_nonce( $nonce, $action ) ) {
+			return null;
+		}
+		if ( 'failed' === $token ) {
+			return 'refresh_failed';
+		}
+		$user_id   = get_current_user_id();
+		$marker    = 'ran_booster_rsc_r_' . hash(
+			'sha256',
+			$user_id . "\0" . $action . "\0" . $nonce . "\0"
+			. $this->provider_settings->package_repository_branch_check_access_fingerprint( $package )
+		);
+		$completed = get_transient( $marker );
+		if ( is_string( $completed ) && 1 === preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/D', $completed ) ) {
+			return $completed;
+		}
+
+		// Claim the issued save ticket atomically before invoking the provider so concurrent
+		// loads and reloads after the result cache expires cannot repeat the refresh.
+		$ticket = PackageAdminController::release_check_ticket_key( $user_id, $action );
+		if ( 'pending' !== get_transient( $ticket ) || ! delete_transient( $ticket ) ) {
+			return 'refresh_unchecked';
+		}
+
+		$outcome = apply_filters(
+			'ran_booster_admin_package_save_release_check',
+			null,
+			$type,
+			(string) $package->get_identifier(),
+			$package->get_source_revision()
+		);
+		if ( ! is_array( $outcome ) || ! is_string( $outcome['code'] ?? null ) || 1 !== preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/D', $outcome['code'] ) ) {
+			return null;
+		}
+
+		$code = $outcome['code'];
+		set_transient( $marker, $code, 3600 );
+		BoosterLogger::log(
+			'release save check completed',
+			array(
+				'event'        => 'release_save_checked',
+				'operation'    => 'release_save_check',
+				'outcome_code' => $code,
+				'package_slug' => (string) $package->get_slug(),
+				'provider'     => (string) $package->get_provider_code(),
+				'source'       => $package->get_source()->value,
+				'step'         => 'package_release_check',
+			)
+		);
+		return $code;
 	}
 
 	/**

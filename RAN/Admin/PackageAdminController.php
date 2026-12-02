@@ -344,12 +344,15 @@ final class PackageAdminController {
 			$check_skipped = 'edited' === $status ? match ( $request['repository_check_skipped'] ?? null ) {
 				'1' => 'edit-unverified',
 				'rate_limited' => 'edit-rate-limited',
-				'updates_disabled' => 'edit-unchecked',
 				default => null,
 			} : null;
 
-			// A saved branch is checked on the settings page it returns to, unless the save skipped the provider.
-			$check_branch = 'edited' === $status && null === $check_skipped && PackageSource::BRANCH === $result['package']->get_source();
+			// A saved package runs its non-blocking readiness check on the settings page it returns to,
+			// including when Updates = Disabled skipped the blocking pre-save lookup; only a rate-limited
+			// or unreachable pre-save fallback skips the follow-up check.
+			$check_source  = 'edited' === $status && null === $check_skipped;
+			$check_branch  = $check_source && PackageSource::BRANCH === $result['package']->get_source();
+			$check_release = $check_source && PackageSource::RELEASE_ASSET === $result['package']->get_source();
 
 			// Only stored_repository_fallback() sets these facts; manage() drops any browser-supplied copy.
 			$carried    = $request['repository_check_rate_limit'] ?? null;
@@ -362,7 +365,7 @@ final class PackageAdminController {
 				)
 				: null;
 
-			return $this->success_redirect( $operation, $result['package'], $list_arguments, $install_another, $return_to_settings || 'edited' === $status, $check_skipped, $check_branch, $rate_limit );
+			return $this->success_redirect( $operation, $result['package'], $list_arguments, $install_another, $return_to_settings || 'edited' === $status, $check_skipped, $check_branch, $rate_limit, $check_release );
 		}
 		if ( in_array( $status, array( 'unlinked', 'deleted' ), true ) ) {
 
@@ -410,7 +413,7 @@ final class PackageAdminController {
 		$nonce      = wp_unslash( (string) $_GET['_ran_booster_notice_nonce'] );
 		// The provider code and retry time are signed with the result, so a changed or added value fails verification.
 		$retry = self::requested_retry();
-		if ( ! in_array( $operation, array( 'install', 'update', 'edit', 'edit-unverified', 'edit-rate-limited', 'edit-unchecked', 'unlink', 'unlink-absent', 'unlink-on-disk', 'unlink-and-delete', 'already-managed' ), true )
+		if ( ! in_array( $operation, array( 'install', 'update', 'edit', 'edit-unverified', 'edit-rate-limited', 'unlink', 'unlink-absent', 'unlink-on-disk', 'unlink-and-delete', 'already-managed' ), true )
 			|| false === wp_verify_nonce( $nonce, self::success_nonce_action( $type, $operation, $identifier, $retry ) ) ) {
 			return null;
 		}
@@ -434,10 +437,6 @@ final class PackageAdminController {
 				'operation'  => 'edit',
 				'identifier' => $identifier,
 			);
-		}
-		$repository_not_checked = 'edit-unchecked' === $operation;
-		if ( $repository_not_checked ) {
-			$operation = 'edit';
 		}
 		if ( in_array( $operation, array( 'unlink-absent', 'unlink-on-disk' ), true ) ) {
 			$slug = PackageDirectory::installed_slug( $type, $identifier );
@@ -503,9 +502,6 @@ final class PackageAdminController {
 				$completed
 			),
 		);
-		if ( $repository_not_checked ) {
-			$message['message'] = 'plugin' === $type ? __( 'Plugin was saved. The repository was not checked.', 'ran-booster' ) : __( 'Theme was saved. The repository was not checked.', 'ran-booster' );
-		}
 		if ( 'edit' === $operation ) {
 			$message['saved_package'] = $identifier;
 			$message['saved_type']    = $type;
@@ -978,7 +974,7 @@ final class PackageAdminController {
 	 * @param array<string, string>                   $list_arguments
 	 * @param array{code:string,retry_at:int|null}|null $rate_limit Provider code and retry time for a save that skipped a rate-limited check.
 	 */
-	private function success_redirect( PackageOperation $operation, Package|string $package, array $list_arguments, bool $install_another = false, bool $return_to_settings = false, ?string $result_operation = null, bool $check_branch = false, ?array $rate_limit = null ): string {
+	private function success_redirect( PackageOperation $operation, Package|string $package, array $list_arguments, bool $install_another = false, bool $return_to_settings = false, ?string $result_operation = null, bool $check_branch = false, ?array $rate_limit = null, bool $check_release = false ): string {
 		$identifier = $package instanceof Package ? $package->get_identifier() : $package;
 		if ( ! is_string( $identifier ) || '' === $identifier ) {
 			throw new LogicException( 'The deployed package identity is unavailable.' );
@@ -1003,6 +999,8 @@ final class PackageAdminController {
 			$args['package'] = $identifier;
 			if ( $check_branch && $package instanceof Package ) {
 				$args += self::repository_branch_check_args( $package, $type );
+			} elseif ( $check_release && $package instanceof Package ) {
+				$args += self::release_check_args( $package, $type );
 			}
 		} else {
 			$args = array_merge( $list_arguments, $args );
@@ -1051,6 +1049,46 @@ final class PackageAdminController {
 			. $type . '|' . (string) $package->get_identifier() . '|'
 			. $package->get_source()->value . '|' . $package->get_source_revision() . '|'
 			. ( \RAN\AdoptionIdentity::of( $package ) ?? throw new LogicException( 'The adoption identity is unavailable.' ) );
+	}
+
+	/**
+	 * Query values that run a post-save release refresh on the settings page. Each save binds a
+	 * fresh token into the nonce and records a single-claim pending ticket so the redirect runs
+	 * the refresh once even across concurrent loads or an expired result cache.
+	 *
+	 * @return array{ran_booster_release_save_check: string, _ran_booster_release_save_nonce: string}
+	 */
+	public static function release_check_args( Package $package, string $type ): array {
+		$token  = bin2hex( random_bytes( 8 ) );
+		$action = self::release_check_action( $package, $type, $token );
+		if ( ! set_transient(
+			self::release_check_ticket_key( get_current_user_id(), $action ),
+			'pending',
+			900
+		) ) {
+			return array(
+				'ran_booster_release_save_check'  => 'failed',
+				'_ran_booster_release_save_nonce' => wp_create_nonce( self::release_check_action( $package, $type, 'failed' ) ),
+			);
+		}
+
+		return array(
+			'ran_booster_release_save_check'  => $token,
+			'_ran_booster_release_save_nonce' => wp_create_nonce( $action ),
+		);
+	}
+
+	public static function release_check_action( Package $package, string $type, string $token ): string {
+		return 'ran-booster-release-save-check|'
+			. $type . '|' . (string) $package->get_identifier() . '|'
+			. $package->get_source()->value . '|' . $package->get_source_revision() . '|'
+			. $token . '|'
+			. ( \RAN\AdoptionIdentity::of( $package ) ?? throw new LogicException( 'The adoption identity is unavailable.' ) );
+	}
+
+	/** @internal */
+	public static function release_check_ticket_key( int $user_id, string $action ): string {
+		return 'ran_booster_rsc_p_' . hash( 'sha256', $user_id . "\0" . $action );
 	}
 
 	/** @param array<string, mixed> $request */

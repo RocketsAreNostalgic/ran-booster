@@ -99,6 +99,36 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		self::assertSame( 'https://example.test/redirect', $result );
 	}
 
+	public function test_release_managed_credential_edit_refuses_a_definite_failure_for_plugins_and_themes(): void {
+		foreach ( array( 'plugin', 'theme' ) as $type ) {
+			$identifier = 'plugin' === $type ? 'fixture/fixture.php' : 'fixture';
+			$package    = EditBoundaryPackage::make( $identifier, 'gh', true, 'old-profile' );
+			$package->set_source( \RAN\PackageSource::RELEASE_ASSET, 2 );
+			$provider  = new FailingLookupProvider( 401 );
+			$providers = new ProviderRegistry( array( $provider ) );
+			$dashboard = $this->createMock( Dashboard::class );
+			$dashboard->expects( self::once() )->method( 'add_failure_message' );
+			$dashboard->expects( self::never() )->method( 'post_package_operation' );
+
+			$request = array_merge(
+				$this->unchanged_edit_request(),
+				array(
+					'action'                 => 'edit-' . $type,
+					'file'                   => 'fixture/fixture.php',
+					'stylesheet'             => 'fixture',
+					'credential_id'          => 'new-rejected-profile',
+					'expected_credential_id' => 'old-profile',
+					'deployment_policy'      => 'manual',
+				)
+			);
+
+			$result = ( new PackageAdminController( repositories: new PackageRepositoryRequestResolver( $providers ), plugins: new EditBoundaryPluginRepository( $package ), themes: new EditBoundaryThemeRepository( $package ), providers: $providers ) )->manage( $dashboard, 'edit-' . $type, $request, true );
+
+			self::assertFalse( $result, $type );
+			self::assertSame( 1, $provider->lookups, $type );
+		}
+	}
+
 	/** @return array<string, array{string, string, int, ?string}> */
 	public static function disabled_unchanged_saves(): array {
 		return array(
@@ -1693,6 +1723,97 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			themes: new EditBoundaryThemeRepository( $package ),
 			providers: $providers
 		) )->manage( $dashboard, 'edit-plugin', array_merge( $this->unchanged_edit_request(), array( 'repository_check_skipped' => $marker ) ), true );
+	}
+
+	public function test_scoped_package_edit_htmx_redirect_emits_hx_location_without_pushing_history(): void {
+		$package   = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh' );
+		$providers = new ProviderRegistry( array( new CapturingPublicLookupProvider() ) );
+		$dashboard = $this->createStub( Dashboard::class );
+		$dashboard->method( 'post_package_operation' )->willReturn( 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&action=edit&package=fixture%2Ffixture.php&saved=1' );
+
+		$dispatcher = new class(
+			$dashboard,
+			$providers,
+			new SecretsFile( null, array() ),
+			new ManagedPackageWebhookAuthorityResolver( new EditBoundaryPluginRepository( $package ), new EditBoundaryThemeRepository( $package ) ),
+			new PackageAdminController(
+				repositories: new PackageRepositoryRequestResolver( $providers ),
+				plugins: new EditBoundaryPluginRepository( $package ),
+				themes: new EditBoundaryThemeRepository( $package ),
+				providers: $providers
+			),
+			$this->createStub( WordPressUpdaterLock::class )
+		) extends Dispatcher {
+			public ?string $captured_url      = null;
+			public ?string $captured_location = null;
+
+			protected function redirect_to( string $url ): never {
+				$this->captured_url      = $url;
+				$this->captured_location = $this->htmx_location_header( $url );
+				throw new \RuntimeException( 'captured-redirect' );
+			}
+		};
+
+		$previous_server = $_SERVER;
+		try {
+			$_POST['ran_booster']       = $this->unchanged_edit_request();
+			$_SERVER['REQUEST_METHOD']  = 'POST';
+			$_SERVER['HTTP_HX_REQUEST'] = 'true';
+			$_SERVER['HTTP_HX_TARGET']  = 'ran-booster-package-edit-region';
+
+			try {
+				$dispatcher->dispatch_post_requests();
+				self::fail( 'Expected scoped package save to redirect.' );
+			} catch ( \RuntimeException $exception ) {
+				self::assertSame( 'captured-redirect', $exception->getMessage() );
+			}
+
+			self::assertIsString( $dispatcher->captured_location );
+			$scoped = json_decode( $dispatcher->captured_location, true );
+			self::assertSame(
+				array(
+					'path'   => '/wp-admin/admin.php?page=ran-booster-plugins&action=edit&package=fixture%2Ffixture.php&saved=1',
+					'target' => '#ran-booster-package-edit-region',
+					'select' => '#ran-booster-package-edit-region',
+					'swap'   => 'outerHTML show:none',
+					'push'   => 'false',
+				),
+				$scoped
+			);
+
+			unset( $_SERVER['HTTP_HX_TARGET'] );
+			try {
+				$dispatcher->dispatch_post_requests();
+				self::fail( 'Expected full-page HTMX redirect.' );
+			} catch ( \RuntimeException $exception ) {
+				self::assertSame( 'captured-redirect', $exception->getMessage() );
+			}
+
+			self::assertIsString( $dispatcher->captured_location );
+			$full = json_decode( $dispatcher->captured_location, true );
+			self::assertSame(
+				array(
+					'path'   => '/wp-admin/admin.php?page=ran-booster-plugins&action=edit&package=fixture%2Ffixture.php&saved=1',
+					'target' => '#wpbody-content',
+					'select' => '#wpbody-content',
+					'swap'   => 'outerHTML show:none',
+				),
+				$full
+			);
+
+			unset( $_SERVER['HTTP_HX_REQUEST'] );
+			try {
+				$dispatcher->dispatch_post_requests();
+				self::fail( 'Expected native redirect.' );
+			} catch ( \RuntimeException $exception ) {
+				self::assertSame( 'captured-redirect', $exception->getMessage() );
+			}
+
+			self::assertNull( $dispatcher->captured_location );
+		} finally {
+			unset( $_POST['ran_booster'] );
+			$_SERVER = $previous_server;
+		}
 	}
 
 	/** @return array<string, mixed> */

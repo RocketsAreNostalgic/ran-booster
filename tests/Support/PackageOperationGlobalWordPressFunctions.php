@@ -51,7 +51,22 @@ if ( ! function_exists( 'wp_create_nonce' ) ) {
 if ( ! function_exists( 'get_current_user_id' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
 	function get_current_user_id(): int {
-		return (int) ( $GLOBALS['ran_booster_package_operation_user_id'] ?? 1 );
+		return (int) ( $GLOBALS['ran_booster_package_operation_user_id']
+			?? $GLOBALS['ran_booster_dashboard_test_user_id']
+			?? 1 );
+	}
+}
+
+if ( ! function_exists( 'set_transient' ) ) {
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
+	function set_transient( string $key, mixed $value, int $expiration ): bool {
+		unset( $expiration );
+		if ( $GLOBALS['ran_booster_dashboard_test_transient_write_failure'] ?? false ) {
+			return false;
+		}
+		$GLOBALS['ran_booster_dashboard_test_transients'][ $key ] = $value;
+
+		return true;
 	}
 }
 

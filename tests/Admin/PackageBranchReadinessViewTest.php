@@ -1139,4 +1139,62 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Local evidence refreshed.', $html );
 		self::assertStringNotContainsString( 'were verified', $html );
 	}
+
+	public function test_check_branch_button_carries_save_and_check_marker_for_plugins_and_themes(): void {
+		$previous_capabilities = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		try {
+			foreach ( array(
+				array( 'plugin', 'update_plugins' ),
+				array( 'theme', 'update_themes' ),
+			) as [$type, $edit_capability] ) {
+				$provider_code              = 'gh';
+				$settings_url               = 'https://example.test/wp-admin/admin.php?page=ran-booster-' . $type . 's&package=example';
+				$provider_webhook_available = true;
+				$branch_value               = 'main';
+				$deployment_policy          = DeploymentPolicy::MANUAL->value;
+				$is_package_edit            = true;
+				$package_branch_readiness   = null;
+				[ $package_view, $identifier_value, $repository_branch_check_args ] = self::check_branch_bindings( $type );
+
+				$GLOBALS['ran_booster_test_capabilities'] = array(
+					'manage_options' => true,
+					$edit_capability => true,
+				);
+				ob_start();
+				require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+				$editable_html = (string) ob_get_clean();
+
+				self::assertMatchesRegularExpression(
+					'/<button\b[^>]*\bid="ran-booster-branch-readiness-check"[^>]*\bdata-ran-booster-save-and-check\b[^>]*>Check branch<\/button>/s',
+					$editable_html,
+					'Branch readiness Check branch button must expose the Save and check enhancement hook when the user can edit ' . $type . 's.'
+				);
+
+				$GLOBALS['ran_booster_test_capabilities'] = array(
+					'manage_options' => true,
+					$edit_capability => false,
+				);
+				ob_start();
+				require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+				$readonly_html = (string) ob_get_clean();
+
+				self::assertMatchesRegularExpression(
+					'/<button\b[^>]*\bid="ran-booster-branch-readiness-check"[^>]*>Check branch<\/button>/s',
+					$readonly_html,
+					'Standalone Check branch button must remain available for ' . $type . 's without edit capability.'
+				);
+				self::assertStringNotContainsString(
+					'data-ran-booster-save-and-check',
+					$readonly_html,
+					'Check branch must not expose Save and check when the user lacks ' . $edit_capability . '.'
+				);
+			}
+		} finally {
+			if ( null === $previous_capabilities ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $previous_capabilities;
+			}
+		}
+	}
 }

@@ -7466,3 +7466,283 @@ test('holdSaveThroughRedirect dispatches package-settings-saved on 2xx HX-Locati
 	assert.equal(savedEvent.detail.target, saveButton);
 	assert.equal(savedEvent.detail.xhr, savedXhr);
 });
+
+test('scoped package settings save disables form inputs while saving, delivers snackbar on 200 follow-up, and recovers on 503 follow-up', () => {
+	for (const followUpStatus of [200, 503]) {
+		const state = fixture();
+		const assigned = [];
+		const shown = [];
+		const dispatched = [];
+		state.window.CustomEvent = class CustomEvent {
+			constructor(type, init = {}) {
+				this.type = type;
+				this.detail = init.detail;
+			}
+		};
+		state.window.location = {
+			href: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&action=edit&package=demo%2Fdemo.php',
+			assign: (url) => assigned.push(url),
+		};
+		state.window.ranBoosterFeedback = {
+			show: (message) => {
+				shown.push(message);
+				return true;
+			},
+		};
+		state.document.dispatchEvent = (event) => {
+			dispatched.push(event);
+			return true;
+		};
+
+		const branchInput = {
+			name: 'ran_booster[branch]',
+			type: 'text',
+			value: 'submitted',
+			disabled: false,
+			attributes: new Map(),
+			getAttribute(name) {
+				return this.attributes.get(name) ?? null;
+			},
+			setAttribute(name, value) {
+				this.attributes.set(name, String(value));
+			},
+			removeAttribute(name) {
+				this.attributes.delete(name);
+			},
+		};
+		const actionInput = {
+			name: 'ran_booster[action]',
+			type: 'hidden',
+			value: 'edit-plugin',
+			disabled: false,
+		};
+		const fileInput = {
+			name: 'ran_booster[file]',
+			type: 'hidden',
+			value: 'demo/demo.php',
+			disabled: false,
+		};
+		const editFormElements = [actionInput, fileInput, branchInput];
+		editFormElements.namedItem = (name) =>
+			editFormElements.find((item) => item.name === name) || null;
+		const editForm = {
+			id: 'ran-booster-package-edit-form',
+			elements: editFormElements,
+			hasAttribute: () => false,
+		};
+
+		const saveAttrs = new Map([
+			['data-ran-booster-enhanced-mutation', ''],
+			['data-ran-booster-package-settings-save', ''],
+			['data-ran-booster-package-mutation', ''],
+			['data-ran-booster-busy-label', 'Saving…'],
+		]);
+		const saveClasses = new Set();
+		const saveButton = {
+			id: 'ran-booster-package-settings-save',
+			form: editForm,
+			disabled: false,
+			isConnected: true,
+			textContent: 'Save plugin settings',
+			style: { minInlineSize: '' },
+			childNodes: [],
+			getBoundingClientRect: () => ({ width: 120 }),
+			replaceChildren(...nodes) {
+				this.textContent = nodes.join('');
+			},
+			dataset: {
+				ranBoosterErrorTarget: '#ran-booster-package-mutation-error',
+				ranBoosterBusyLabel: 'Saving…',
+			},
+			classList: {
+				add: (name) => saveClasses.add(name),
+				remove: (name) => saveClasses.delete(name),
+			},
+			hasAttribute: (name) => saveAttrs.has(name),
+			getAttribute: (name) => saveAttrs.get(name) ?? null,
+			setAttribute: (name, value) => saveAttrs.set(name, String(value)),
+			removeAttribute: (name) => saveAttrs.delete(name),
+			matches: (selector) =>
+				selector.includes('button') ||
+				selector.includes('data-ran-booster-enhanced-mutation') ||
+				selector.includes('data-ran-booster-package-settings-save'),
+			closest: (selector) =>
+				selector === '[data-ran-booster-enhanced-mutation]'
+					? saveButton
+					: null,
+			addEventListener() {},
+			removeEventListener() {},
+			ownerDocument: state.document,
+		};
+
+		const oldRegion = {
+			id: 'ran-booster-package-edit-region',
+			isConnected: true,
+		};
+		let noticeRemoved = false;
+		const savedNotice = {
+			isConnected: true,
+			textContent: 'Plugin settings saved.',
+			dataset: {
+				ranBoosterSavedPackage: 'demo/demo.php',
+				ranBoosterSavedType: 'plugin',
+			},
+			remove: () => {
+				noticeRemoved = true;
+			},
+		};
+		const newRegion = {
+			id: 'ran-booster-package-edit-region',
+			isConnected: true,
+			querySelector: (selector) => {
+				if (selector === '[data-ran-booster-package-saved]') {
+					return savedNotice;
+				}
+				if (selector === '#ran-booster-package-edit-form') {
+					return editForm;
+				}
+				return null;
+			},
+		};
+		let activeRegion = oldRegion;
+		state.document.getElementById = (id) => {
+			if (id === 'ran-booster-package-edit-region') {
+				return activeRegion;
+			}
+			if (id === 'ran-booster-package-mutation-error') {
+				return state.error;
+			}
+			return null;
+		};
+		state.window.DOMParser = class {
+			parseFromString() {
+				return {
+					getElementById: (id) =>
+						id === 'ran-booster-package-edit-region'
+							? newRegion
+							: null,
+					querySelectorAll: () => [],
+				};
+			}
+		};
+
+		loadFunction('initEnhancedMutationFeedback', {
+			document: state.document,
+			window: state.window,
+		})();
+
+		const redirectPath =
+			'/wp-admin/admin.php?page=ran-booster-plugins&action=edit&package=demo%2Fdemo.php&saved=1';
+		const postXhr = {
+			status: 200,
+			addEventListener() {},
+			removeEventListener() {},
+			getResponseHeader: (header) =>
+				header === 'HX-Location'
+					? JSON.stringify({
+							path: redirectPath,
+							target: '#ran-booster-package-edit-region',
+							select: '#ran-booster-package-edit-region',
+							swap: 'outerHTML show:none',
+							push: 'false',
+						})
+					: null,
+		};
+		const followUpXhr = {
+			status: followUpStatus,
+			responseText: '<div id="ran-booster-package-edit-region"></div>',
+			addEventListener() {},
+			removeEventListener() {},
+			getResponseHeader: () => null,
+		};
+
+		// 1. Save POST starts and locks both the save button and the edit form's inputs.
+		state.listeners.get('htmx:beforeRequest')({
+			defaultPrevented: false,
+			detail: { elt: saveButton, target: oldRegion, xhr: postXhr },
+			preventDefault() {},
+		});
+		state.listeners.get('htmx:beforeSend')({
+			detail: { elt: saveButton, target: oldRegion, xhr: postXhr },
+		});
+		assert.equal(branchInput.disabled, true);
+		assert.equal(saveButton.disabled, true);
+		assert.equal(saveButton.getAttribute('aria-busy'), 'true');
+
+		// 2. Scoped Save POST responds 200 + HX-Location; form stays locked during follow-up GET.
+		state.listeners.get('htmx:beforeOnLoad')({
+			defaultPrevented: false,
+			detail: { elt: saveButton, xhr: postXhr },
+		});
+		assert.equal(
+			dispatched.some(
+				(event) => event.type === 'ran-booster:package-settings-saved'
+			),
+			true
+		);
+		state.listeners.get('htmx:beforeSend')({
+			detail: {
+				elt: state.document.body,
+				target: oldRegion,
+				pathInfo: { requestPath: redirectPath },
+				xhr: followUpXhr,
+			},
+		});
+		state.listeners.get('htmx:afterRequest')({
+			detail: { elt: saveButton, xhr: postXhr },
+		});
+		assert.equal(branchInput.disabled, true);
+		assert.equal(saveButton.getAttribute('aria-busy'), 'true');
+
+		// 3. Follow-up GET finishes.
+		state.listeners.get('htmx:beforeOnLoad')({
+			defaultPrevented: false,
+			detail: { elt: state.document.body, xhr: followUpXhr },
+		});
+		const swapDetail = {
+			elt: state.document.body,
+			target: oldRegion,
+			xhr: followUpXhr,
+			shouldSwap: followUpStatus === 200,
+		};
+		state.listeners.get('htmx:beforeSwap')({ detail: swapDetail });
+
+		if (followUpStatus === 200) {
+			assert.equal(swapDetail.shouldSwap, true);
+			activeRegion = newRegion;
+			oldRegion.isConnected = false;
+			state.listeners.get('htmx:afterSwap')({
+				target: newRegion,
+				detail: {
+					elt: state.document.body,
+					target: newRegion,
+					xhr: followUpXhr,
+				},
+			});
+			state.listeners.get('htmx:afterSettle')({
+				target: newRegion,
+				detail: {
+					elt: state.document.body,
+					target: newRegion,
+					xhr: followUpXhr,
+				},
+			});
+			assert.deepEqual(shown, ['Plugin settings saved.']);
+			assert.equal(noticeRemoved, true);
+			assert.deepEqual(assigned, []);
+		} else {
+			assert.equal(swapDetail.shouldSwap, false);
+			assert.equal(state.error.hidden, true);
+			state.listeners.get('htmx:afterRequest')({
+				detail: { elt: state.document.body, xhr: followUpXhr },
+			});
+			state.listeners.get('htmx:responseError')({
+				detail: { elt: state.document.body, xhr: followUpXhr },
+			});
+			assert.equal(branchInput.disabled, false);
+			assert.equal(saveButton.disabled, false);
+			assert.equal(saveButton.getAttribute('aria-busy'), null);
+			assert.deepEqual(assigned, [redirectPath]);
+		}
+	}
+});

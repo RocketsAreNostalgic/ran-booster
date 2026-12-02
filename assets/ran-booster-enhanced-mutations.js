@@ -932,8 +932,17 @@
 				'prerelease_sources',
 			].includes(form.dataset?.ranBoosterSettingsScope);
 			const controls = Array.from(
-				form.elements ||
-					(submitter === form ? [submitter] : [form, submitter])
+				new Set([
+					...Array.from(
+						form.elements ||
+							(form.hasAttribute?.(
+								'data-ran-booster-package-settings-save'
+							)
+								? form.form?.elements || []
+								: [])
+					),
+					...(submitter === form ? [submitter] : [form, submitter]),
+				])
 			)
 				.filter(
 					(control) =>
@@ -990,6 +999,18 @@
 			const xhr = event.detail?.xhr;
 			if (isSupersededPackageCheck(xhr)) {
 				event.preventDefault();
+				return;
+			}
+			if (!event.defaultPrevented && xhr && heldSave?.followUp === xhr) {
+				const save = requests.get(xhr);
+				if (
+					save?.packageType &&
+					document.getElementById(save.target.id) === save.target &&
+					save.target.isConnected &&
+					requests.get(save.target) === save
+				) {
+					save.ready = true;
+				}
 				return;
 			}
 			const form = requestForm(event);
@@ -1056,6 +1077,15 @@
 				samePage(requestPath, heldSave.path)
 			) {
 				heldSave.followUp = followUpXhr;
+				const saveRecord = requests.get(heldSave.xhr);
+				if (saveRecord?.packageType && followUpXhr) {
+					saveRecord.xhr = followUpXhr;
+					requests.set(followUpXhr, saveRecord);
+					requests.delete(heldSave.xhr);
+				}
+				if (followUpXhr && requestSeqs.has(heldSave.xhr)) {
+					requestSeqs.set(followUpXhr, requestSeqs.get(heldSave.xhr));
+				}
 				if (
 					pendingInteractionState &&
 					pendingInteractionState.xhr === heldSave.xhr
@@ -1819,6 +1849,14 @@
 			}
 			const save = requests.get(event.detail?.xhr);
 			if (save?.packageType) {
+				if (
+					heldSave?.followUp === event.detail.xhr &&
+					(event.detail.xhr.status < 200 ||
+						event.detail.xhr.status >= 300)
+				) {
+					event.detail.shouldSwap = false;
+					return;
+				}
 				const response = new window.DOMParser().parseFromString(
 					event.detail.xhr.responseText,
 					'text/html'
@@ -1851,6 +1889,10 @@
 				}
 				if (failed || !samePackage || attempted) {
 					event.detail.shouldSwap = false;
+					if (heldSave?.followUp === event.detail.xhr) {
+						releaseHeldSave(true);
+						return;
+					}
 					if (
 						pendingInteractionState &&
 						(!pendingInteractionState.xhr ||

@@ -160,6 +160,7 @@
 		}
 		form.dataset.ranBoosterLeaveGuardBound = 'true';
 		packageLeaveForm = form;
+		packageSaveAndCheckSync = undefined;
 		const fingerprint = () =>
 			JSON.stringify(
 				Array.from(form.elements)
@@ -214,10 +215,11 @@
 			);
 		});
 
+		if (!settingsForm || !saveButton || !buttons.length) {
+			packageSaveAndCheckSync = undefined;
+			return;
+		}
 		if (
-			!settingsForm ||
-			!saveButton ||
-			!buttons.length ||
 			settingsForm.dataset?.ranBoosterSaveAndCheckBound === 'true' ||
 			packageLeaveForm !== settingsForm ||
 			typeof packageLeaveState?.changed !== 'function'

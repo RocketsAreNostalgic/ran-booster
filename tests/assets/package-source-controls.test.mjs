@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import v8 from 'node:v8';
 import vm from 'node:vm';
 
 const source = fs.readFileSync(
@@ -1457,4 +1458,178 @@ test('htmx:historyRestore recovers original check copy when a snapshot was taken
 	state.subdirectory.value = 'foo';
 	state.emitControl(state.subdirectory, 'input');
 	assert.equal(state.checkButton.textContent, 'Check branch');
+});
+
+test('switching to a source pane without an eligible check button releases the previous form, Save button, and check button', async () => {
+	v8.setFlagsFromString('--expose_gc');
+	const gc = vm.runInNewContext('gc');
+	const documentListeners = new Map();
+	let activeForm = null;
+	let activeSaveButton = null;
+	let activeCheckButtons = [];
+	const document = {
+		readyState: 'complete',
+		addEventListener(name, fn) {
+			const list = documentListeners.get(name) ?? [];
+			list.push(fn);
+			documentListeners.set(name, list);
+		},
+		dispatchEvent() {
+			return true;
+		},
+		querySelector(selector) {
+			if (
+				selector ===
+					'#ran-booster-package-edit-form, #ran-booster-package-create-form' ||
+				selector === '#ran-booster-package-edit-form'
+			) {
+				return activeForm;
+			}
+			if (selector === '[data-ran-booster-package-settings-save]') {
+				return activeSaveButton;
+			}
+			return null;
+		},
+		querySelectorAll(selector) {
+			if (selector === '[data-ran-booster-save-and-check]') {
+				return activeCheckButtons;
+			}
+			return [];
+		},
+		getElementById() {
+			return null;
+		},
+	};
+	const window = {
+		location: {
+			href: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
+		},
+		addEventListener() {},
+		CustomEvent: class {
+			constructor(type, options) {
+				this.type = type;
+				this.detail = options?.detail;
+			}
+		},
+		wp: { i18n: { __: (text) => text } },
+	};
+	vm.runInNewContext(source, {
+		document,
+		window,
+		wp: window.wp,
+		URL,
+		console,
+	});
+
+	const makePane = (withCheckButton) => {
+		const formListeners = [];
+		const form = {
+			id: 'ran-booster-package-edit-form',
+			dataset: {},
+			elements: [
+				{
+					name: 'ran_booster[branch]',
+					type: 'text',
+					value: 'main',
+					disabled: false,
+					addEventListener() {},
+				},
+			],
+			contains: () => false,
+			hasAttribute: () => false,
+			addEventListener(name, fn) {
+				formListeners.push([name, fn]);
+			},
+			querySelectorAll: () => [],
+		};
+		const saveAttrs = new Map([
+			['data-ran-booster-busy-label', 'Saving…'],
+			[
+				'data-ran-booster-busy-message',
+				'Saving package settings. This can take a few seconds.',
+			],
+		]);
+		const saveButton = {
+			id: 'ran-booster-package-settings-save',
+			disabled: false,
+			getAttribute: (name) => saveAttrs.get(name) ?? null,
+			setAttribute: (name, value) => saveAttrs.set(name, String(value)),
+		};
+		const checkButton = withCheckButton
+			? (() => {
+					const attrs = new Map([
+						['data-ran-booster-save-and-check', ''],
+						['data-ran-booster-busy-label', 'Checking…'],
+						[
+							'data-ran-booster-busy-message',
+							'Checking the branch. This can take a few seconds.',
+						],
+					]);
+					return {
+						id: 'ran-booster-branch-readiness-check',
+						dataset: {},
+						disabled: false,
+						textContent: 'Check branch',
+						hasAttribute: (name) => attrs.has(name),
+						getAttribute: (name) => attrs.get(name) ?? null,
+						setAttribute: (name, value) =>
+							attrs.set(name, String(value)),
+						removeAttribute: (name) => attrs.delete(name),
+						addEventListener() {},
+						closest: () => null,
+					};
+				})()
+			: null;
+		return { form, saveButton, checkButton };
+	};
+
+	const refs = (() => {
+		const branchPane = makePane(true);
+		activeForm = branchPane.form;
+		activeSaveButton = branchPane.saveButton;
+		activeCheckButtons = [branchPane.checkButton];
+		(documentListeners.get('htmx:afterSwap') ?? []).forEach((fn) =>
+			fn({ detail: { target: { id: 'wpbody-content' } } })
+		);
+		return {
+			formRef: new WeakRef(branchPane.form),
+			saveRef: new WeakRef(branchPane.saveButton),
+			checkRef: new WeakRef(branchPane.checkButton),
+		};
+	})();
+
+	// Switch to a Releases preview pane whose edit form has no eligible check button.
+	const previewPane = makePane(false);
+	activeForm = previewPane.form;
+	activeSaveButton = previewPane.saveButton;
+	activeCheckButtons = [];
+	(documentListeners.get('htmx:afterSwap') ?? []).forEach((fn) =>
+		fn({ detail: { target: { id: 'wpbody-content' } } })
+	);
+
+	// Dispatching idle after the swap must not hold or call into the detached Branch pane.
+	(documentListeners.get('ran-booster:enhanced-mutation-idle') ?? []).forEach(
+		(fn) => fn({ detail: { target: previewPane.saveButton } })
+	);
+
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	gc();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	gc();
+
+	assert.equal(
+		refs.formRef.deref(),
+		undefined,
+		'Detached edit form must be collectible after switching to a pane without a check button.'
+	);
+	assert.equal(
+		refs.saveRef.deref(),
+		undefined,
+		'Detached Save button must be collectible after switching to a pane without a check button.'
+	);
+	assert.equal(
+		refs.checkRef.deref(),
+		undefined,
+		'Detached Check branch button must be collectible after switching to a pane without a check button.'
+	);
 });

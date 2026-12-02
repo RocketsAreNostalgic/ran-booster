@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import test from 'node:test';
 
@@ -188,6 +189,63 @@ test('Settings anchors the native chevron to the first title line even with a st
 	assert.match(icon.selector, /"settings-configuration"/);
 	assert.match(icon.selector, /"settings-storage"/);
 	assert.match(icon.body, /align-self: start/);
+});
+
+test('wide Settings keeps the configured_path_unsafe message and Storage needs attention badge on one flex row', () => {
+	const message =
+		'Booster could not verify this configured storage location. Review the manual storage instructions and the path against your server configuration before continuing.';
+	const storage = execFileSync(
+		'php',
+		[
+			'-r',
+			`require 'tests/Admin/AdminViewWordPressFunctions.php';
+			require 'RAN/Admin/Component/StatusBadge.php';
+			$secrets_storage = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+			$credential_storage_documentation_url = '/documentation';
+			require 'views/settings-storage.php';`,
+		],
+		{
+			cwd: new URL('../../', import.meta.url),
+			encoding: 'utf8',
+			input: JSON.stringify({
+				status: 'storage_needs_attention',
+				reason_code: 'configured_path_unsafe',
+				message,
+				can_provision: false,
+				config_alternatives: null,
+				candidate_path: null,
+			}),
+		}
+	);
+	const [header] = storage.split('</summary>');
+	assert.match(header, /data-ran-booster-ui-disclosure="settings-card"/);
+	assert.ok(header.includes(message));
+	assert.match(
+		header,
+		/data-ran-booster-storage-status="storage_needs_attention">Storage needs attention</
+	);
+
+	// The storage description wraps within the heading. The badge must never
+	// wrap onto a new flex line when the prominent disclosure mounts.
+	const wide = packageSettings.match(
+		/@container \(width > 40rem\)\s*\{([^{}]*\{[^{}]*\})\s*\}/
+	);
+	assert.ok(wide, 'Settings needs a wide-container header rule');
+	const [mounted] = parse(wide[1]);
+	assert.equal(
+		mounted.selector,
+		'.ran-booster-admin [data-ran-booster-ui-disclosure="settings-card"] > * > .ran-booster-ui-disclosure > .ran-booster-ui-disclosure__header > [role="button"] > :first-child'
+	);
+	assert.match(mounted.body, /flex-wrap: nowrap;/);
+	const native = parse(troubleshooting).find((r) =>
+		r.selector.endsWith(
+			'.ran-booster-troubleshooting__installation-entry > details[data-ran-booster-ui-disclosure-fallback] > summary'
+		)
+	);
+	assert.ok(native);
+	for (const row of [native, mounted]) {
+		assert.match(row.body, /gap: var\(--ran-booster-space-8\);/);
+	}
 });
 
 test('Edit retains its original fallback grid and meta rules', () => {

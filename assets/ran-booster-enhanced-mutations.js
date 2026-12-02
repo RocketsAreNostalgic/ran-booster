@@ -1010,13 +1010,13 @@
 			}
 			if (!event.defaultPrevented && xhr && heldSave?.followUp === xhr) {
 				const save = requests.get(xhr);
-				if (
-					save?.packageType &&
-					document.getElementById(save.target.id) === save.target &&
-					save.target.isConnected &&
-					requests.get(save.target) === save
-				) {
-					save.ready = true;
+				if (save?.packageType) {
+					if (heldSaveOwnsTarget(heldSave)) {
+						save.ready = true;
+					} else {
+						event.preventDefault();
+						releaseHeldSave(false);
+					}
 				}
 				return;
 			}
@@ -1152,10 +1152,26 @@
 			);
 		}
 
+		function heldSaveOwnsTarget(held = heldSave) {
+			if (!held) {
+				return false;
+			}
+			const record =
+				(held.followUp && requests.get(held.followUp)) ||
+				requests.get(held.xhr);
+			return (
+				!record ||
+				(document.getElementById(record.target.id) === record.target &&
+					record.target.isConnected &&
+					requests.get(record.target) === record)
+			);
+		}
+
 		function releaseHeldSave(failed = false) {
 			if (!heldSave) {
 				return false;
 			}
+			const ownsTarget = heldSaveOwnsTarget(heldSave);
 			const { form, xhr, followUp, path } = heldSave;
 			heldSave = null;
 			resetBusy(form, xhr);
@@ -1179,7 +1195,7 @@
 			}
 			// The save went through but the page load that follows it failed:
 			// load that address the ordinary way rather than keep the stale page.
-			if (failed && path) {
+			if (failed && path && ownsTarget) {
 				window.location.assign(path);
 				return true;
 			}
@@ -1872,6 +1888,14 @@
 			if (save?.packageType) {
 				if (
 					heldSave?.followUp === event.detail.xhr &&
+					!heldSaveOwnsTarget(heldSave)
+				) {
+					event.detail.shouldSwap = false;
+					releaseHeldSave(false);
+					return;
+				}
+				if (
+					heldSave?.followUp === event.detail.xhr &&
 					(event.detail.xhr.status < 200 ||
 						event.detail.xhr.status >= 300)
 				) {
@@ -2417,18 +2441,12 @@
 				const followUpStatus = afterXhr?.status;
 				queueMicrotask(() => {
 					if (heldSave === held) {
-						const saveRecord = held.followUp
-							? requests.get(held.followUp)
-							: null;
-						const stillOwned =
-							!saveRecord ||
-							requests.get(saveRecord.target) === saveRecord;
 						const missedExpectedSwap =
 							!held.swapped &&
 							typeof followUpStatus === 'number' &&
 							followUpStatus >= 200 &&
 							followUpStatus < 300 &&
-							stillOwned;
+							heldSaveOwnsTarget(held);
 						releaseHeldSave(missedExpectedSwap);
 					}
 				});
@@ -2487,10 +2505,8 @@
 		].forEach(function (eventName) {
 			document.addEventListener(eventName, function (event) {
 				const errorXhr = event.detail?.xhr;
-				if (
-					isHeldFollowUp(event, 'htmx:targetError' === eventName) &&
-					releaseHeldSave(true)
-				) {
+				if (isHeldFollowUp(event, 'htmx:targetError' === eventName)) {
+					releaseHeldSave(true);
 					releaseRequestRecord(errorXhr);
 					return;
 				}

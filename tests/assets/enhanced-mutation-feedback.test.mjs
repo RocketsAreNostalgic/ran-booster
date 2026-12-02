@@ -7759,6 +7759,9 @@ test('a queued Save HX-Location follow-up GET keeps inputs locked and delivers s
 		'dequeued-before-onload-vetoed',
 		'dequeued-before-swap-vetoed',
 		'dequeued-before-swap-superseded',
+		'superseded-valid-200',
+		'superseded-missing-region-200',
+		'superseded-503',
 	]) {
 		const state = fixture();
 		const assigned = [];
@@ -8114,6 +8117,91 @@ test('a queued Save HX-Location follow-up GET keeps inputs locked and delivers s
 				xhr: followUpXhr,
 			},
 		});
+		if (
+			[
+				'superseded-valid-200',
+				'superseded-missing-region-200',
+				'superseded-503',
+			].includes(scenario)
+		) {
+			const newerForm = {
+				id: 'ran-booster-package-other-save',
+				disabled: false,
+				isConnected: true,
+				style: { minInlineSize: '' },
+				childNodes: [],
+				getBoundingClientRect: () => ({ width: 100 }),
+				replaceChildren() {},
+				dataset: {},
+				classList: { add() {}, remove() {} },
+				hasAttribute: (name) =>
+					name === 'data-ran-booster-enhanced-mutation',
+				getAttribute: () => null,
+				setAttribute() {},
+				removeAttribute() {},
+				matches: (selector) => selector.includes('button'),
+				closest: (selector) =>
+					selector === '[data-ran-booster-enhanced-mutation]'
+						? newerForm
+						: null,
+				addEventListener() {},
+				removeEventListener() {},
+				ownerDocument: state.document,
+			};
+			const newerXhr = {
+				addEventListener() {},
+				removeEventListener() {},
+			};
+			state.listeners.get('htmx:beforeRequest')({
+				defaultPrevented: false,
+				detail: {
+					elt: newerForm,
+					target: oldRegion,
+					xhr: newerXhr,
+				},
+				preventDefault() {},
+			});
+			if (scenario === 'superseded-valid-200') {
+				let beforeOnLoadPrevented = false;
+				state.listeners.get('htmx:beforeOnLoad')({
+					defaultPrevented: false,
+					detail: { elt: state.document.body, xhr: followUpXhr },
+					preventDefault() {
+						beforeOnLoadPrevented = true;
+					},
+				});
+				assert.equal(beforeOnLoadPrevented, true, scenario);
+			} else if (scenario === 'superseded-missing-region-200') {
+				const missingSwap = {
+					elt: state.document.body,
+					target: oldRegion,
+					xhr: followUpXhr,
+					shouldSwap: true,
+				};
+				state.window.DOMParser = class {
+					parseFromString() {
+						return {
+							getElementById: () => null,
+							querySelectorAll: () => [],
+						};
+					}
+				};
+				state.listeners.get('htmx:beforeSwap')({ detail: missingSwap });
+				assert.equal(missingSwap.shouldSwap, false, scenario);
+			} else if (scenario === 'superseded-503') {
+				followUpXhr.status = 503;
+				state.listeners.get('htmx:responseError')({
+					detail: { elt: state.document.body, xhr: followUpXhr },
+				});
+			}
+			state.listeners.get('htmx:afterRequest')({
+				detail: { elt: state.document.body, xhr: followUpXhr },
+			});
+			await Promise.resolve();
+			assert.equal(policySelect.disabled, false, scenario);
+			assert.deepEqual(assigned, [], scenario);
+			continue;
+		}
 		if (scenario === 'dequeued-before-onload-vetoed') {
 			state.listeners.get('htmx:beforeOnLoad')({
 				defaultPrevented: true,

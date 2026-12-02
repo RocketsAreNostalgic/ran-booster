@@ -4034,4 +4034,35 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			);
 		}
 	}
+
+	public function test_post_save_release_check_refreshes_with_saved_revision_for_plugins_and_themes_and_skips_blocked_targets(): void {
+		foreach ( array( 'plugin', 'theme' ) as $type ) {
+			$identifier = 'theme' === $type ? 'example-theme' : 'example/example.php';
+			$tracking   = new ReleaseTrackingFacadeDouble(
+				ReleaseManagementFixture::status( 'release_asset', type: $type, revision: 4 )
+			);
+			$controls   = ReleaseManagementFixture::controls( $tracking );
+
+			$outcome = $controls->filter_post_save_release_check( null, $type, $identifier, 4 );
+			self::assertIsArray( $outcome );
+			self::assertTrue( $outcome['successful'] );
+			self::assertSame( 'release_current', $outcome['code'] );
+			self::assertCount( 1, $tracking->calls );
+			self::assertSame( 'refresh', $tracking->calls[0][0] );
+			self::assertSame( $type, $tracking->calls[0][1] );
+			self::assertSame( $identifier, $tracking->calls[0][2] );
+			self::assertSame( 4, $tracking->calls[0][3] );
+
+			// Mismatched revision or blocked repository returns null without invoking refresh.
+			self::assertNull( $controls->filter_post_save_release_check( null, $type, $identifier, 3 ) );
+			self::assertCount( 1, $tracking->calls );
+		}
+
+		$blocked_tracking = new ReleaseTrackingFacadeDouble(
+			ReleaseManagementFixture::status( 'release_asset', failure_code: 'repository_source_unavailable', revision: 4 )
+		);
+		$blocked_controls = ReleaseManagementFixture::controls( $blocked_tracking );
+		self::assertNull( $blocked_controls->filter_post_save_release_check( null, 'plugin', 'example/example.php', 4 ) );
+		self::assertSame( array(), $blocked_tracking->calls );
+	}
 }

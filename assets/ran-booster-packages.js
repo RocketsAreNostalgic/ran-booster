@@ -3,6 +3,11 @@
 	const { __, _n, sprintf } = wp.i18n;
 	let packageLeaveState;
 	let packageLeaveForm;
+	let packageSaveAndCheckSync;
+
+	document.addEventListener('ran-booster:enhanced-mutation-idle', (event) => {
+		packageSaveAndCheckSync?.(event.detail?.target);
+	});
 
 	function onDomReady(callback) {
 		if (document.readyState === 'loading') {
@@ -147,6 +152,7 @@
 		if (!form) {
 			packageLeaveForm = undefined;
 			packageLeaveState = undefined;
+			packageSaveAndCheckSync = undefined;
 			return;
 		}
 		if (form.dataset.ranBoosterLeaveGuardBound === 'true') {
@@ -239,21 +245,44 @@
 			packageLeaveState.changed();
 
 		const states = buttons.map(function (button) {
+			if (!button.hasAttribute('data-ran-booster-check-label')) {
+				button.setAttribute(
+					'data-ran-booster-check-label',
+					button.textContent
+				);
+			}
+			if (!button.hasAttribute('data-ran-booster-check-busy-label')) {
+				button.setAttribute(
+					'data-ran-booster-check-busy-label',
+					button.getAttribute('data-ran-booster-busy-label') || ''
+				);
+			}
+			if (!button.hasAttribute('data-ran-booster-check-busy-message')) {
+				button.setAttribute(
+					'data-ran-booster-check-busy-message',
+					button.getAttribute('data-ran-booster-busy-message') || ''
+				);
+			}
 			return {
 				button,
-				checkLabel: button.textContent,
+				checkLabel:
+					button.getAttribute('data-ran-booster-check-label') ||
+					button.textContent,
 				checkBusyLabel:
-					button.getAttribute('data-ran-booster-busy-label') || '',
+					button.getAttribute('data-ran-booster-check-busy-label') ||
+					'',
 				checkBusyMessage:
-					button.getAttribute('data-ran-booster-busy-message') || '',
-				morphed: false,
+					button.getAttribute(
+						'data-ran-booster-check-busy-message'
+					) || '',
+				morphed: null,
 			};
 		});
 
 		const syncButton = function (entry) {
 			const { button } = entry;
 			if (button.getAttribute('aria-busy') === 'true') {
-				return entry.morphed;
+				return Boolean(entry.morphed);
 			}
 			const morph = shouldSaveAndCheck();
 			if (morph === entry.morphed) {
@@ -261,7 +290,9 @@
 			}
 			entry.morphed = morph;
 			if (morph) {
-				button.textContent = saveLabel;
+				if (button.textContent !== saveLabel) {
+					button.textContent = saveLabel;
+				}
 				button.setAttribute(
 					'data-ran-booster-busy-label',
 					saveBusyLabel()
@@ -271,7 +302,9 @@
 					saveBusyMessage()
 				);
 			} else {
-				button.textContent = entry.checkLabel;
+				if (button.textContent !== entry.checkLabel) {
+					button.textContent = entry.checkLabel;
+				}
 				if (entry.checkBusyLabel) {
 					button.setAttribute(
 						'data-ran-booster-busy-label',
@@ -296,6 +329,12 @@
 			states.forEach(syncButton);
 		};
 
+		packageSaveAndCheckSync = function (target) {
+			if (target === saveButton || target === settingsForm) {
+				syncAll();
+			}
+		};
+
 		const dispatchSaveSubmitter = function (submitter) {
 			if (
 				typeof document.dispatchEvent !== 'function' ||
@@ -306,6 +345,20 @@
 			document.dispatchEvent(
 				new window.CustomEvent('ran-booster:package-save-submitter', {
 					detail: { target: saveButton, submitter },
+				})
+			);
+		};
+
+		const dispatchNativeSubmitBusy = function (mode, submitter) {
+			if (
+				typeof document.dispatchEvent !== 'function' ||
+				typeof window?.CustomEvent !== 'function'
+			) {
+				return;
+			}
+			document.dispatchEvent(
+				new window.CustomEvent('ran-booster:native-submit-busy', {
+					detail: { form: settingsForm, mode, submitter },
 				})
 			);
 		};
@@ -345,9 +398,21 @@
 					return;
 				}
 				if (typeof settingsForm.requestSubmit === 'function') {
-					settingsForm.requestSubmit(saveButton);
+					dispatchNativeSubmitBusy('arm', button);
+					try {
+						settingsForm.requestSubmit(saveButton);
+					} finally {
+						dispatchNativeSubmitBusy('arm', null);
+					}
 					return;
 				}
+				if (
+					typeof settingsForm.reportValidity === 'function' &&
+					!settingsForm.reportValidity()
+				) {
+					return;
+				}
+				dispatchNativeSubmitBusy('apply', button);
 				if (packageLeaveState) {
 					packageLeaveState.submitting = true;
 				}

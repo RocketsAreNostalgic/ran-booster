@@ -99,6 +99,36 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		self::assertSame( 'https://example.test/redirect', $result );
 	}
 
+	public function test_release_managed_credential_edit_refuses_a_definite_failure_for_plugins_and_themes(): void {
+		foreach ( array( 'plugin', 'theme' ) as $type ) {
+			$identifier = 'plugin' === $type ? 'fixture/fixture.php' : 'fixture';
+			$package    = EditBoundaryPackage::make( $identifier, 'gh', true, 'old-profile' );
+			$package->set_source( \RAN\PackageSource::RELEASE_ASSET, 2 );
+			$provider  = new FailingLookupProvider( 401 );
+			$providers = new ProviderRegistry( array( $provider ) );
+			$dashboard = $this->createMock( Dashboard::class );
+			$dashboard->expects( self::once() )->method( 'add_failure_message' );
+			$dashboard->expects( self::never() )->method( 'post_package_operation' );
+
+			$request = array_merge(
+				$this->unchanged_edit_request(),
+				array(
+					'action'                 => 'edit-' . $type,
+					'file'                   => 'fixture/fixture.php',
+					'stylesheet'             => 'fixture',
+					'credential_id'          => 'new-rejected-profile',
+					'expected_credential_id' => 'old-profile',
+					'deployment_policy'      => 'manual',
+				)
+			);
+
+			$result = ( new PackageAdminController( repositories: new PackageRepositoryRequestResolver( $providers ), plugins: new EditBoundaryPluginRepository( $package ), themes: new EditBoundaryThemeRepository( $package ), providers: $providers ) )->manage( $dashboard, 'edit-' . $type, $request, true );
+
+			self::assertFalse( $result, $type );
+			self::assertSame( 1, $provider->lookups, $type );
+		}
+	}
+
 	/** @return array<string, array{string, string, int, ?string}> */
 	public static function disabled_unchanged_saves(): array {
 		return array(

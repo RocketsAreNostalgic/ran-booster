@@ -348,8 +348,10 @@ final class PackageAdminController {
 				default => null,
 			} : null;
 
-			// A saved branch is checked on the settings page it returns to, unless the save skipped the provider.
-			$check_branch = 'edited' === $status && null === $check_skipped && PackageSource::BRANCH === $result['package']->get_source();
+			// A saved package is checked on the settings page it returns to, unless the save skipped the provider.
+			$check_source  = 'edited' === $status && null === $check_skipped;
+			$check_branch  = $check_source && PackageSource::BRANCH === $result['package']->get_source();
+			$check_release = $check_source && PackageSource::RELEASE_ASSET === $result['package']->get_source();
 
 			// Only stored_repository_fallback() sets these facts; manage() drops any browser-supplied copy.
 			$carried    = $request['repository_check_rate_limit'] ?? null;
@@ -362,7 +364,7 @@ final class PackageAdminController {
 				)
 				: null;
 
-			return $this->success_redirect( $operation, $result['package'], $list_arguments, $install_another, $return_to_settings || 'edited' === $status, $check_skipped, $check_branch, $rate_limit );
+			return $this->success_redirect( $operation, $result['package'], $list_arguments, $install_another, $return_to_settings || 'edited' === $status, $check_skipped, $check_branch, $rate_limit, $check_release );
 		}
 		if ( in_array( $status, array( 'unlinked', 'deleted' ), true ) ) {
 
@@ -978,7 +980,7 @@ final class PackageAdminController {
 	 * @param array<string, string>                   $list_arguments
 	 * @param array{code:string,retry_at:int|null}|null $rate_limit Provider code and retry time for a save that skipped a rate-limited check.
 	 */
-	private function success_redirect( PackageOperation $operation, Package|string $package, array $list_arguments, bool $install_another = false, bool $return_to_settings = false, ?string $result_operation = null, bool $check_branch = false, ?array $rate_limit = null ): string {
+	private function success_redirect( PackageOperation $operation, Package|string $package, array $list_arguments, bool $install_another = false, bool $return_to_settings = false, ?string $result_operation = null, bool $check_branch = false, ?array $rate_limit = null, bool $check_release = false ): string {
 		$identifier = $package instanceof Package ? $package->get_identifier() : $package;
 		if ( ! is_string( $identifier ) || '' === $identifier ) {
 			throw new LogicException( 'The deployed package identity is unavailable.' );
@@ -1003,6 +1005,8 @@ final class PackageAdminController {
 			$args['package'] = $identifier;
 			if ( $check_branch && $package instanceof Package ) {
 				$args += self::repository_branch_check_args( $package, $type );
+			} elseif ( $check_release && $package instanceof Package ) {
+				$args += self::release_check_args( $package, $type );
 			}
 		} else {
 			$args = array_merge( $list_arguments, $args );
@@ -1048,6 +1052,26 @@ final class PackageAdminController {
 
 	public static function repository_branch_check_action( Package $package, string $type ): string {
 		return 'ran-booster-repository-branch-check|'
+			. $type . '|' . (string) $package->get_identifier() . '|'
+			. $package->get_source()->value . '|' . $package->get_source_revision() . '|'
+			. ( \RAN\AdoptionIdentity::of( $package ) ?? throw new LogicException( 'The adoption identity is unavailable.' ) );
+	}
+
+	/**
+	 * Query values that run a post-save release refresh on the settings page. The fresh value makes
+	 * each save refresh once; reloading the same address reuses its stored result.
+	 *
+	 * @return array{ran_booster_release_save_check: string, _ran_booster_release_save_nonce: string}
+	 */
+	public static function release_check_args( Package $package, string $type ): array {
+		return array(
+			'ran_booster_release_save_check'  => bin2hex( random_bytes( 8 ) ),
+			'_ran_booster_release_save_nonce' => wp_create_nonce( self::release_check_action( $package, $type ) ),
+		);
+	}
+
+	public static function release_check_action( Package $package, string $type ): string {
+		return 'ran-booster-release-save-check|'
 			. $type . '|' . (string) $package->get_identifier() . '|'
 			. $package->get_source()->value . '|' . $package->get_source_revision() . '|'
 			. ( \RAN\AdoptionIdentity::of( $package ) ?? throw new LogicException( 'The adoption identity is unavailable.' ) );

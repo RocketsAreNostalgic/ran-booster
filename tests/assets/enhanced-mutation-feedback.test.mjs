@@ -4593,6 +4593,17 @@ test('package-save-submitter routes busy label and disable state to the triggeri
 		'Saving package settings. This can take a few seconds.'
 	);
 
+	const idleEvents = [];
+	state.document.dispatchEvent = (event) => {
+		idleEvents.push(event);
+	};
+	state.window.CustomEvent = class {
+		constructor(type, options) {
+			this.type = type;
+			this.detail = options?.detail;
+		}
+	};
+
 	state.listeners.get('htmx:afterRequest')({
 		detail: { elt: saveButton, xhr },
 	});
@@ -4602,6 +4613,9 @@ test('package-save-submitter routes busy label and disable state to the triggeri
 	assert.equal(checkButton.getAttribute('aria-busy'), null);
 	assert.equal(checkButton.childNodes[0].nodeValue, 'Save and check');
 	assert.equal(status.textContent, '');
+	assert.equal(idleEvents.length, 1);
+	assert.equal(idleEvents[0].type, 'ran-booster:enhanced-mutation-idle');
+	assert.equal(idleEvents[0].detail.target, saveButton);
 
 	// A subsequent save without the handoff uses saveButton itself.
 	const secondXhr = { status: 200, addEventListener() {} };
@@ -4611,4 +4625,138 @@ test('package-save-submitter routes busy label and disable state to the triggeri
 	assert.equal(saveButton.childNodes[0].textContent, 'Saving…');
 	assert.equal(checkButton.disabled, false);
 	assert.equal(checkButton.childNodes[0].nodeValue, 'Save and check');
+});
+
+test('initSubmitBusy applies and restores busy feedback for armed and fallback native Save and check submits', () => {
+	const documentListeners = new Map();
+	const windowListeners = new Map();
+	const dispatched = [];
+	const status = { textContent: '' };
+	const makeButton = (label, busyLabel, busyMessage) => {
+		const attrs = new Map([
+			['data-ran-booster-busy-label', busyLabel],
+			['data-ran-booster-busy-message', busyMessage],
+		]);
+		return {
+			classList: classList(),
+			disabled: false,
+			style: { minInlineSize: '' },
+			childNodes: [{ nodeValue: label }],
+			matches: (selector) => selector === 'button[type="submit"]',
+			getBoundingClientRect: () => ({ width: 120 }),
+			replaceChildren(...nodes) {
+				this.childNodes = nodes;
+			},
+			getAttribute: (name) => attrs.get(name) ?? null,
+			setAttribute: (name, value) => attrs.set(name, String(value)),
+			removeAttribute: (name) => attrs.delete(name),
+		};
+	};
+	const saveButton = makeButton(
+		'Save plugin settings',
+		'Saving…',
+		'Saving package settings. This can take a few seconds.'
+	);
+	const checkButton = makeButton(
+		'Save and check',
+		'Saving…',
+		'Saving package settings. This can take a few seconds.'
+	);
+	const formAttrs = new Map();
+	const editForm = {
+		id: 'ran-booster-package-edit-form',
+		classList: classList(),
+		elements: [saveButton],
+		matches: () => false,
+		contains: () => false,
+		querySelector: (selector) =>
+			selector === '[data-ran-booster-submit-busy-status]'
+				? status
+				: null,
+		querySelectorAll: () => [],
+		setAttribute: (name, value) => formAttrs.set(name, String(value)),
+		removeAttribute: (name) => formAttrs.delete(name),
+		getAttribute: (name) => formAttrs.get(name) ?? null,
+	};
+	const document = {
+		addEventListener: (name, fn) => documentListeners.set(name, fn),
+		dispatchEvent: (event) => dispatched.push(event),
+		querySelectorAll: () => [],
+		getElementById: (id) =>
+			id === 'ran-booster-package-edit-form' ? editForm : null,
+		createElement: (tag) => ({
+			tagName: tag.toUpperCase(),
+			attributes: new Map(),
+			textContent: '',
+			setAttribute(name, value) {
+				this.attributes.set(name, String(value));
+			},
+		}),
+	};
+	const window = {
+		CustomEvent: class {
+			constructor(type, options) {
+				this.type = type;
+				this.detail = options?.detail;
+			}
+		},
+		addEventListener: (name, fn) => windowListeners.set(name, fn),
+	};
+
+	loadFunction('initSubmitBusy', { document, window })();
+
+	// Cancelled submit does not apply busy state.
+	documentListeners.get('ran-booster:native-submit-busy')({
+		detail: { form: editForm, mode: 'arm', submitter: checkButton },
+	});
+	documentListeners.get('submit')({
+		target: editForm,
+		submitter: saveButton,
+		defaultPrevented: true,
+		preventDefault() {},
+	});
+	assert.equal(checkButton.getAttribute('aria-busy'), null);
+	assert.equal(saveButton.disabled, false);
+
+	// Valid armed requestSubmit applies busy state to the clicked button and disables Save.
+	documentListeners.get('submit')({
+		target: editForm,
+		submitter: saveButton,
+		defaultPrevented: false,
+		preventDefault() {},
+	});
+	documentListeners.get('ran-booster:native-submit-busy')({
+		detail: { form: editForm, mode: 'arm', submitter: null },
+	});
+	assert.equal(editForm.getAttribute('aria-busy'), 'true');
+	assert.equal(checkButton.getAttribute('aria-busy'), 'true');
+	assert.equal(checkButton.childNodes[0].textContent, 'Saving…');
+	assert.equal(
+		status.textContent,
+		'Saving package settings. This can take a few seconds.'
+	);
+	assert.equal(saveButton.disabled, true);
+
+	// Persisted pageshow restores both buttons and dispatches idle.
+	windowListeners.get('pageshow')({ persisted: true });
+	assert.equal(editForm.getAttribute('aria-busy'), null);
+	assert.equal(checkButton.getAttribute('aria-busy'), null);
+	assert.equal(checkButton.childNodes[0].nodeValue, 'Save and check');
+	assert.equal(saveButton.disabled, false);
+	assert.equal(status.textContent, '');
+	assert.equal(dispatched.at(-1).type, 'ran-booster:enhanced-mutation-idle');
+	assert.equal(dispatched.at(-1).detail.target, editForm);
+
+	// Legacy submit() fallback uses mode: 'apply' directly and also resets on persisted pageshow.
+	documentListeners.get('ran-booster:native-submit-busy')({
+		detail: { form: editForm, mode: 'apply', submitter: checkButton },
+	});
+	assert.equal(editForm.getAttribute('aria-busy'), 'true');
+	assert.equal(checkButton.getAttribute('aria-busy'), 'true');
+	assert.equal(checkButton.childNodes[0].textContent, 'Saving…');
+	assert.equal(saveButton.disabled, true);
+
+	windowListeners.get('pageshow')({ persisted: true });
+	assert.equal(checkButton.getAttribute('aria-busy'), null);
+	assert.equal(saveButton.disabled, false);
 });

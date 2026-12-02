@@ -198,6 +198,23 @@
 
 		const formSelector = 'form[data-ran-booster-submit-busy]';
 		const states = new WeakMap();
+		const nativeSubmitters = new WeakMap();
+
+		function dispatchIdle(form) {
+			if (
+				typeof document.dispatchEvent === 'function' &&
+				typeof window.CustomEvent === 'function'
+			) {
+				document.dispatchEvent(
+					new window.CustomEvent(
+						'ran-booster:enhanced-mutation-idle',
+						{
+							detail: { target: form },
+						}
+					)
+				);
+			}
+		}
 
 		function resetSubmitBusy(form) {
 			const state = states.get(form);
@@ -225,30 +242,21 @@
 			);
 			form.removeAttribute('aria-busy');
 			form.classList.remove('ran-booster-enhanced-mutation-is-busy');
+			dispatchIdle(form);
 		}
 
-		function startSubmitBusy(event) {
-			const form = event.target;
-			if (event.defaultPrevented || !form?.matches?.(formSelector)) {
-				return;
-			}
-			if (states.has(form)) {
-				// A second submit while the first is in flight.
-				event.preventDefault();
-				return;
-			}
-			const submitter = event.submitter;
-			// A submitter outside the form (a footer band) names it with form=.
+		function applySubmitBusy(form, submitter) {
 			if (
-				!submitter?.getAttribute?.('data-ran-booster-busy-label') ||
-				!(form.contains(submitter) || submitter.form === form)
+				!form ||
+				states.has(form) ||
+				!submitter?.getAttribute?.('data-ran-booster-busy-label')
 			) {
-				return;
+				return false;
 			}
 
 			const others = Array.from(
 				new Set([
-					...form.querySelectorAll('button[type="submit"]'),
+					...(form.querySelectorAll?.('button[type="submit"]') || []),
 					...Array.from(form.elements || []).filter(
 						function (control) {
 							return control.matches?.('button[type="submit"]');
@@ -282,15 +290,67 @@
 				'ran-booster-enhanced-mutation__submitter--busy',
 				'ran-booster-update-is-active'
 			);
+			return true;
+		}
+
+		function startSubmitBusy(event) {
+			const form = event.target;
+			const armedSubmitter = form ? nativeSubmitters.get(form) : null;
+			if (
+				event.defaultPrevented ||
+				(!form?.matches?.(formSelector) && !armedSubmitter)
+			) {
+				return;
+			}
+			if (states.has(form)) {
+				// A second submit while the first is in flight.
+				event.preventDefault();
+				return;
+			}
+			const submitter = armedSubmitter || event.submitter;
+			// A submitter outside the form (a footer band) names it with form=.
+			if (
+				!armedSubmitter &&
+				!(form.contains(submitter) || submitter?.form === form)
+			) {
+				return;
+			}
+
+			applySubmitBusy(form, submitter);
 		}
 
 		document.addEventListener('submit', startSubmitBusy);
+		document.addEventListener(
+			'ran-booster:native-submit-busy',
+			function (event) {
+				const form = event.detail?.form;
+				const submitter = event.detail?.submitter || null;
+				if (!form) {
+					return;
+				}
+				if (event.detail?.mode === 'apply') {
+					applySubmitBusy(form, submitter);
+					return;
+				}
+				if (submitter) {
+					nativeSubmitters.set(form, submitter);
+				} else {
+					nativeSubmitters.delete(form);
+				}
+			}
+		);
 		// Back/forward cache restores the page exactly as it was left.
 		window.addEventListener('pageshow', function (event) {
 			if (!event.persisted) {
 				return;
 			}
 			document.querySelectorAll(formSelector).forEach(resetSubmitBusy);
+			const editForm = document.getElementById?.(
+				'ran-booster-package-edit-form'
+			);
+			if (editForm) {
+				resetSubmitBusy(editForm);
+			}
 		});
 	}
 
@@ -804,6 +864,19 @@
 
 			form.removeAttribute('aria-busy');
 			form.classList.remove('ran-booster-enhanced-mutation-is-busy');
+			if (
+				typeof document.dispatchEvent === 'function' &&
+				typeof window.CustomEvent === 'function'
+			) {
+				document.dispatchEvent(
+					new window.CustomEvent(
+						'ran-booster:enhanced-mutation-idle',
+						{
+							detail: { target: form },
+						}
+					)
+				);
+			}
 		}
 
 		// A credential result fills its own table row, shown only with a result.

@@ -226,6 +226,7 @@ final class ReleaseTrackingOperations {
 				: $this->releases->return_to_branch( $type, $identifier, $revision, $nonce ),
 			default => throw new \UnhandledMatchError( 'Unsupported release tracking operation.' ),
 		};
+		unset( $this->statuses[ $type . ':' . $identifier . ':' . $revision ] );
 		$code       = $result->code();
 		$successful = $result->successful();
 		if ( 'refresh' === $operation ) {

@@ -1213,8 +1213,22 @@ test('Save and check re-evaluates freshly on click, hands off HTMX save with cli
 	const busyClick = state.clickCheck();
 	assert.equal(busyClick.defaultPrevented, true);
 	assert.equal(state.htmxTriggers.length, 1);
+
+	// Releasing busy after a failed request resyncs a reverted form back to Check branch.
 	state.checkButton.removeAttribute('aria-busy');
 	state.checkButton.textContent = 'Save and check';
+	state.documentListeners.get('ran-booster:enhanced-mutation-idle')({
+		detail: { target: state.saveButton },
+	});
+	assert.equal(state.checkButton.textContent, 'Check branch');
+	assert.equal(
+		state.checkButton.getAttribute('data-ran-booster-busy-label'),
+		'Checking…'
+	);
+	assert.equal(
+		state.checkButton.getAttribute('data-ran-booster-busy-message'),
+		'Checking the branch. This can take a few seconds.'
+	);
 
 	// Programmatic revert without firing an event restores Check branch at click time.
 	state.subdirectory.value = 'changed';
@@ -1259,7 +1273,7 @@ test('Save and check respects disabled save and disabled check buttons', () => {
 	assert.equal(disabledCheck.checkButton.disabled, true);
 });
 
-test('Save and check submits natively without triggering beforeunload when HTMX is absent', async () => {
+test('Save and check submits natively with shared busy handoff and without beforeunload when HTMX is absent', async () => {
 	const withRequestSubmit = saveAndCheckFixture({ withHtmx: false });
 	withRequestSubmit.context.initializeLeaveGuard();
 	withRequestSubmit.context.initializeSaveAndCheck();
@@ -1275,11 +1289,33 @@ test('Save and check submits natively without triggering beforeunload when HTMX 
 		withRequestSubmit.saveButton,
 	]);
 	assert.equal(withRequestSubmit.beforeUnloadPrevented(), false);
+	assert.equal(withRequestSubmit.dispatchedEvents.length, 2);
+	assert.equal(
+		withRequestSubmit.dispatchedEvents[0].type,
+		'ran-booster:native-submit-busy'
+	);
+	assert.equal(
+		withRequestSubmit.dispatchedEvents[0].detail.form,
+		withRequestSubmit.form
+	);
+	assert.equal(withRequestSubmit.dispatchedEvents[0].detail.mode, 'arm');
+	assert.equal(
+		withRequestSubmit.dispatchedEvents[0].detail.submitter,
+		withRequestSubmit.checkButton
+	);
+	assert.equal(
+		withRequestSubmit.dispatchedEvents[1].detail.form,
+		withRequestSubmit.form
+	);
+	assert.equal(withRequestSubmit.dispatchedEvents[1].detail.mode, 'arm');
+	assert.equal(withRequestSubmit.dispatchedEvents[1].detail.submitter, null);
 
 	const withoutRequestSubmit = saveAndCheckFixture({
 		withHtmx: false,
 		withRequestSubmit: false,
 	});
+	let valid = false;
+	withoutRequestSubmit.form.reportValidity = () => valid;
 	withoutRequestSubmit.context.initializeLeaveGuard();
 	withoutRequestSubmit.context.initializeSaveAndCheck();
 
@@ -1288,18 +1324,50 @@ test('Save and check submits natively without triggering beforeunload when HTMX 
 		withoutRequestSubmit.subdirectory,
 		'input'
 	);
+	// Invalid native fallback cancels before applying busy feedback or suppressing beforeunload.
+	const invalidClick = withoutRequestSubmit.clickCheck();
+	assert.equal(invalidClick.defaultPrevented, true);
+	assert.equal(withoutRequestSubmit.nativeSubmitCalls, 0);
+	assert.deepEqual(withoutRequestSubmit.dispatchedEvents, []);
+	assert.equal(withoutRequestSubmit.beforeUnloadPrevented(), true);
+
+	valid = true;
 	const fallbackClick = withoutRequestSubmit.clickCheck();
 	assert.equal(fallbackClick.defaultPrevented, true);
 	assert.equal(withoutRequestSubmit.nativeSubmitCalls, 1);
 	assert.equal(withoutRequestSubmit.beforeUnloadPrevented(), false);
+	assert.equal(withoutRequestSubmit.dispatchedEvents.length, 1);
+	assert.equal(
+		withoutRequestSubmit.dispatchedEvents[0].type,
+		'ran-booster:native-submit-busy'
+	);
+	assert.equal(
+		withoutRequestSubmit.dispatchedEvents[0].detail.form,
+		withoutRequestSubmit.form
+	);
+	assert.equal(withoutRequestSubmit.dispatchedEvents[0].detail.mode, 'apply');
+	assert.equal(
+		withoutRequestSubmit.dispatchedEvents[0].detail.submitter,
+		withoutRequestSubmit.checkButton
+	);
 });
 
-test('htmx:historyRestore rebinds Save and check on a cloned edit form', () => {
+test('htmx:historyRestore recovers original check copy when a snapshot was taken while morphed', () => {
 	const state = saveAndCheckFixture();
 	state.context.initializeLeaveGuard();
 	state.context.initializeSaveAndCheck();
 
-	// Clone form and check button with surviving dataset markers, simulating history restore.
+	// Edit so the DOM is morphed when HTMX captures a history snapshot.
+	state.subdirectory.value = '';
+	state.emitControl(state.subdirectory, 'input');
+	assert.equal(state.checkButton.textContent, 'Save and check');
+	assert.equal(
+		state.checkButton.getAttribute('data-ran-booster-busy-label'),
+		'Saving…'
+	);
+
+	// Restore the snapshot back onto clean form values with surviving morphed text and dataset markers.
+	state.subdirectory.value = 'foo';
 	state.form = {
 		...state.form,
 		dataset: {
@@ -1314,7 +1382,21 @@ test('htmx:historyRestore rebinds Save and check on a cloned edit form', () => {
 	};
 	state.documentListeners.get('htmx:historyRestore')();
 
+	assert.equal(state.checkButton.textContent, 'Check branch');
+	assert.equal(
+		state.checkButton.getAttribute('data-ran-booster-busy-label'),
+		'Checking…'
+	);
+	assert.equal(
+		state.checkButton.getAttribute('data-ran-booster-busy-message'),
+		'Checking the branch. This can take a few seconds.'
+	);
+
 	state.subdirectory.value = '';
 	state.emitControl(state.subdirectory, 'input');
 	assert.equal(state.checkButton.textContent, 'Save and check');
+
+	state.subdirectory.value = 'foo';
+	state.emitControl(state.subdirectory, 'input');
+	assert.equal(state.checkButton.textContent, 'Check branch');
 });

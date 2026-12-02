@@ -757,6 +757,87 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertSame( 1, $provider->cleanup_calls );
 	}
 
+	public function test_a_release_save_runs_the_post_save_release_check_once_and_warns_on_failure_for_plugins_and_themes(): void {
+		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
+		$GLOBALS['ran_booster_test_capabilities']['update_plugins'] = true;
+		$GLOBALS['ran_booster_test_capabilities']['update_themes']  = true;
+
+		foreach ( array(
+			array( 'plugin', 'example/example.php', 'release_current', '' ),
+			array( 'theme', 'example-theme', 'refresh_rejected', 'warning' ),
+			array( 'plugin', 'example/example.php', 'refresh_check_failed', 'error' ),
+		) as [$type, $identifier, $outcome_code, $expected_notice_type] ) {
+			$GLOBALS['ran_booster_dashboard_test_transients'] = array();
+			$package = $this->managed_package(
+				$identifier,
+				'plugin' === $type ? 'Example' : 'Example Theme',
+				'repo-42',
+				source: \RAN\PackageSource::RELEASE_ASSET,
+				credential_id: 'edited-cred'
+			);
+
+			$plugins = $this->createStub( PluginRepository::class );
+			$themes  = $this->createStub( ThemeRepository::class );
+			if ( 'plugin' === $type ) {
+				$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+			} else {
+				$themes->method( 'booster_theme_from_stylesheet' )->willReturn( $package );
+			}
+
+			$calls = array();
+			$GLOBALS['ran_booster_dashboard_test_filters']['ran_booster_admin_package_save_release_check'] = array(
+				static function ( mixed $value, string $seen_type, string $seen_identifier, int $seen_revision ) use ( &$calls, $outcome_code ): array {
+					unset( $value );
+					$calls[] = array( $seen_type, $seen_identifier, $seen_revision );
+					return array(
+						'type'       => $seen_type,
+						'identifier' => $seen_identifier,
+						'code'       => $outcome_code,
+						'successful' => 'release_current' === $outcome_code,
+					);
+				},
+			);
+
+			try {
+				$dashboard = $this->dashboard(
+					$this->throwing_secrets(),
+					plugins: $plugins,
+					themes: $themes
+				);
+				$check     = \RAN\Admin\PackageAdminController::release_check_args( $package, $type );
+				$saved     = array(
+					'package'                   => $identifier,
+					'ran_booster_result'        => 'edit',
+					'ran_booster_package'       => $identifier,
+					'_ran_booster_notice_nonce' => \RAN\wp_create_nonce( 'ran-booster-package-success|' . $type . '|edit|' . $identifier ),
+				);
+				$_GET      = $saved + $check;
+				$data      = 'plugin' === $type ? $dashboard->get_plugins()['data'] : $dashboard->get_themes()['data'];
+
+				self::assertSame( array( array( $type, $identifier, 1 ) ), $calls );
+				if ( '' === $expected_notice_type ) {
+					self::assertCount( 1, $dashboard->messages );
+					self::assertFalse( $data['package_source']['advanced_open'] );
+				} else {
+					self::assertCount( 2, $dashboard->messages );
+					self::assertSame( $expected_notice_type, $dashboard->messages[1]['type'] );
+					self::assertSame( 'ran_booster_package_release_check', $dashboard->messages[1]['code'] );
+					self::assertSame( 'package_release_check', $dashboard->messages[1]['feedback'] );
+					self::assertStringContainsString( '#ran-booster-advanced-source-settings', $dashboard->messages[1]['message'] );
+					self::assertTrue( $data['package_source']['advanced_open'] );
+				}
+
+				// Reloading the exact same URL reuses the stored completion marker without re-running the refresh.
+				$dashboard->messages = array();
+				$_GET                = array( 'package' => $identifier ) + $check;
+				'plugin' === $type ? $dashboard->get_plugins() : $dashboard->get_themes();
+				self::assertCount( 1, $calls, 'Reloading the same check token must not re-run the release refresh.' );
+			} finally {
+				unset( $GLOBALS['ran_booster_dashboard_test_filters']['ran_booster_admin_package_save_release_check'] );
+			}
+		}
+	}
+
 	public function test_local_guidance_requires_the_canonical_overview_projection(): void {
 		$predicate = new ReflectionMethod( Dashboard::class, 'is_local_development_overview' );
 		$dashboard = $this->dashboard( $this->throwing_secrets() );

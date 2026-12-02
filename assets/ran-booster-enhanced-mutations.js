@@ -62,6 +62,7 @@
 		return (
 			form.querySelector?.(selector) ||
 			submitter.form?.querySelector?.(selector) ||
+			form.form?.querySelector?.(selector) ||
 			null
 		);
 	}
@@ -627,7 +628,10 @@
 				'branch_sources',
 				'prerelease_sources',
 			].includes(form.dataset?.ranBoosterSettingsScope);
-			const controls = Array.from(form.elements || [submitter])
+			const controls = Array.from(
+				form.elements ||
+					(submitter === form ? [submitter] : [form, submitter])
+			)
 				.filter(
 					(control) =>
 						!(
@@ -1134,6 +1138,25 @@
 				event.preventDefault();
 			}
 		});
+
+		document.addEventListener(
+			'ran-booster:package-save-submitter',
+			function (event) {
+				const target = enhancedFormFrom(event.detail?.target);
+				if (
+					!target?.matches?.(
+						'[data-ran-booster-package-settings-save]'
+					)
+				) {
+					return;
+				}
+				if (event.detail?.submitter) {
+					submitters.set(target, event.detail.submitter);
+				} else {
+					submitters.delete(target);
+				}
+			}
+		);
 
 		document.addEventListener('htmx:beforeRequest', function (event) {
 			const form = requestForm(event);

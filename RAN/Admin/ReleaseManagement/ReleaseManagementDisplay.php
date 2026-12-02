@@ -319,7 +319,7 @@ final class ReleaseManagementDisplay {
 								<?php $this->admin_post_fields( 'refresh', $package, $refresh_nonce_action ); ?>
 								<input type="hidden" name="return_to_settings" value="1">
 							<?php } ?>
-							<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"<?php disabled( ! $refresh_enabled ); ?> aria-disabled="<?php echo $refresh_enabled ? 'false' : 'true'; ?>" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Checking…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Checking for published releases. This can take a few seconds.', 'ran-booster' ) ); ?>"><?php esc_html_e( 'Check releases', 'ran-booster' ); ?></button>
+							<button type="submit" id="ran-booster-release-readiness-check" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"<?php disabled( ! $refresh_enabled ); ?> aria-disabled="<?php echo $refresh_enabled ? 'false' : 'true'; ?>"<?php echo $refresh_enabled ? ' data-ran-booster-save-and-check' : ''; ?> data-ran-booster-busy-label="<?php echo esc_attr( __( 'Checking…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Checking for published releases. This can take a few seconds.', 'ran-booster' ) ); ?>"><?php esc_html_e( 'Check releases', 'ran-booster' ); ?></button>
 							<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 						</form>
 					<?php } ?>

@@ -4504,3 +4504,111 @@ test('a coded or excluded notice does not override a server confirmation', () =>
 		assert.equal(result, true);
 	}
 });
+
+test('package-save-submitter routes busy label and disable state to the triggering Save and check button', () => {
+	const state = fixture();
+	const saveButton = state.button;
+	saveButton.dataset = {};
+	saveButton.isConnected = true;
+	saveButton.style = { minInlineSize: '' };
+	saveButton.childNodes = [{ nodeValue: 'Save plugin settings' }];
+	saveButton.getBoundingClientRect = () => ({ width: 150 });
+	saveButton.replaceChildren = (...nodes) => {
+		saveButton.childNodes = nodes;
+	};
+	saveButton.setAttribute('data-ran-booster-busy-label', 'Saving…');
+	saveButton.setAttribute(
+		'data-ran-booster-busy-message',
+		'Saving package settings. This can take a few seconds.'
+	);
+	saveButton.matches = (selector) =>
+		[
+			'[data-ran-booster-enhanced-mutation]',
+			'[data-ran-booster-package-settings-save]',
+			'a, button',
+		].includes(selector);
+	saveButton.hasAttribute = () => false;
+
+	const status = { textContent: '' };
+	const checkAttributes = new Map([
+		['data-ran-booster-busy-label', 'Saving…'],
+		[
+			'data-ran-booster-busy-message',
+			'Saving package settings. This can take a few seconds.',
+		],
+	]);
+	const checkButton = {
+		classList: classList(),
+		disabled: false,
+		style: { minInlineSize: '' },
+		childNodes: [{ nodeValue: 'Save and check' }],
+		form: {
+			querySelector: (selector) =>
+				selector === '[data-ran-booster-submit-busy-status]'
+					? status
+					: null,
+		},
+		getBoundingClientRect: () => ({ width: 120 }),
+		replaceChildren(...nodes) {
+			this.childNodes = nodes;
+		},
+		getAttribute: (name) => checkAttributes.get(name) ?? null,
+		setAttribute: (name, value) => checkAttributes.set(name, String(value)),
+		removeAttribute: (name) => checkAttributes.delete(name),
+	};
+
+	state.document.createElement = (tag) => ({
+		tagName: tag.toUpperCase(),
+		attributes: new Map(),
+		textContent: '',
+		setAttribute(name, value) {
+			this.attributes.set(name, String(value));
+		},
+	});
+
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+
+	const xhr = { status: 200, addEventListener() {} };
+	state.listeners.get('ran-booster:package-save-submitter')({
+		detail: { target: saveButton, submitter: checkButton },
+	});
+	state.listeners.get('htmx:beforeRequest')({
+		detail: { elt: saveButton, xhr },
+	});
+	state.listeners.get('ran-booster:package-save-submitter')({
+		detail: { target: saveButton, submitter: null },
+	});
+
+	assert.equal(saveButton.disabled, true);
+	assert.equal(saveButton.getAttribute('aria-busy'), 'true');
+	assert.equal(saveButton.childNodes[0].nodeValue, 'Save plugin settings');
+	assert.equal(checkButton.disabled, true);
+	assert.equal(checkButton.getAttribute('aria-busy'), 'true');
+	assert.equal(checkButton.childNodes[0].textContent, 'Saving…');
+	assert.equal(
+		status.textContent,
+		'Saving package settings. This can take a few seconds.'
+	);
+
+	state.listeners.get('htmx:afterRequest')({
+		detail: { elt: saveButton, xhr },
+	});
+	assert.equal(saveButton.disabled, false);
+	assert.equal(saveButton.getAttribute('aria-busy'), null);
+	assert.equal(checkButton.disabled, false);
+	assert.equal(checkButton.getAttribute('aria-busy'), null);
+	assert.equal(checkButton.childNodes[0].nodeValue, 'Save and check');
+	assert.equal(status.textContent, '');
+
+	// A subsequent save without the handoff uses saveButton itself.
+	const secondXhr = { status: 200, addEventListener() {} };
+	state.listeners.get('htmx:beforeRequest')({
+		detail: { elt: saveButton, xhr: secondXhr },
+	});
+	assert.equal(saveButton.childNodes[0].textContent, 'Saving…');
+	assert.equal(checkButton.disabled, false);
+	assert.equal(checkButton.childNodes[0].nodeValue, 'Save and check');
+});

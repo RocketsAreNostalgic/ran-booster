@@ -805,3 +805,516 @@ test('Use releases stays disabled for the readiness gate whatever the form state
 		delete globalThis.document;
 	}
 });
+
+function saveAndCheckFixture({
+	attempted = false,
+	buttonLabel = 'Check branch',
+	buttonBusyLabel = 'Checking…',
+	buttonBusyMessage = 'Checking the branch. This can take a few seconds.',
+	buttonDisabled = false,
+	saveDisabled = false,
+	withHtmx = true,
+	withRequestSubmit = true,
+} = {}) {
+	const documentListeners = new Map();
+	const windowListeners = new Map();
+	const formListeners = new Map();
+	const controlListeners = new Map();
+	const buttonListeners = new Map();
+	const dispatchedEvents = [];
+	const htmxTriggers = [];
+	const requestSubmitCalls = [];
+	let nativeSubmitCalls = 0;
+
+	const addControlListener = (control, type, listener) => {
+		const key = `${control.name}:${type}`;
+		const list = controlListeners.get(key) || [];
+		list.push(listener);
+		controlListeners.set(key, list);
+	};
+	const emitControl = (control, type) => {
+		(controlListeners.get(`${control.name}:${type}`) || []).forEach((fn) =>
+			fn()
+		);
+	};
+
+	const credential = {
+		name: 'ran_booster[credential_id]',
+		type: 'select-one',
+		value: 'cred_1',
+		disabled: false,
+		addEventListener(type, listener) {
+			addControlListener(this, type, listener);
+		},
+	};
+	const branch = {
+		name: 'ran_booster[branch]',
+		type: 'text',
+		value: 'main',
+		disabled: false,
+		addEventListener(type, listener) {
+			addControlListener(this, type, listener);
+		},
+	};
+	const subdirectory = {
+		name: 'ran_booster[subdirectory]',
+		type: 'text',
+		value: 'foo',
+		disabled: false,
+		addEventListener(type, listener) {
+			addControlListener(this, type, listener);
+		},
+	};
+	const policy = {
+		name: 'ran_booster[deployment_policy]',
+		type: 'select-one',
+		value: 'manual',
+		disabled: false,
+		addEventListener(type, listener) {
+			addControlListener(this, type, listener);
+		},
+	};
+	const nonce = {
+		name: '_wpnonce',
+		type: 'hidden',
+		value: 'abc',
+		disabled: false,
+	};
+
+	let form = {
+		id: 'ran-booster-package-edit-form',
+		dataset: {},
+		elements: [credential, branch, subdirectory, policy, nonce],
+		contains: (node) => node === credential,
+		hasAttribute: (name) =>
+			name === 'data-ran-booster-attempted' && attempted,
+		addEventListener(type, listener) {
+			const list = formListeners.get(type) || [];
+			list.push(listener);
+			formListeners.set(type, list);
+		},
+		submit() {
+			nativeSubmitCalls += 1;
+		},
+	};
+	if (withRequestSubmit) {
+		form.requestSubmit = (submitter) => {
+			requestSubmitCalls.push(submitter);
+			const submitEvent = {
+				defaultPrevented: false,
+				submitter,
+				preventDefault() {
+					this.defaultPrevented = true;
+				},
+			};
+			(formListeners.get('submit') || []).forEach((fn) =>
+				fn(submitEvent)
+			);
+		};
+	}
+
+	const makeAttributes = (entries) => {
+		const map = new Map(entries);
+		return {
+			map,
+			getAttribute: (name) => map.get(name) ?? null,
+			setAttribute: (name, value) => map.set(name, String(value)),
+			removeAttribute: (name) => map.delete(name),
+			hasAttribute: (name) => map.has(name),
+		};
+	};
+
+	const saveAttrs = makeAttributes([
+		['hx-post', '/wp-admin/admin.php?page=ran-booster-plugins&package=a'],
+		['data-ran-booster-busy-label', 'Saving…'],
+		[
+			'data-ran-booster-busy-message',
+			'Saving package settings. This can take a few seconds.',
+		],
+	]);
+	const saveButton = {
+		id: 'ran-booster-package-settings-save',
+		disabled: saveDisabled,
+		...saveAttrs,
+	};
+
+	const checkAttrs = makeAttributes([
+		['data-ran-booster-busy-label', buttonBusyLabel],
+		['data-ran-booster-busy-message', buttonBusyMessage],
+		['aria-disabled', buttonDisabled ? 'true' : 'false'],
+	]);
+	let checkButton = {
+		id: 'ran-booster-check-button',
+		dataset: {},
+		disabled: buttonDisabled,
+		textContent: buttonLabel,
+		...checkAttrs,
+		addEventListener(type, listener) {
+			const list = buttonListeners.get(type) || [];
+			list.push(listener);
+			buttonListeners.set(type, list);
+		},
+	};
+
+	const document = {
+		readyState: 'loading',
+		querySelector(selector) {
+			if (
+				selector === '#ran-booster-package-edit-form' ||
+				selector ===
+					'#ran-booster-package-edit-form, #ran-booster-package-create-form'
+			) {
+				return form;
+			}
+			if (selector === '[data-ran-booster-package-settings-save]') {
+				return saveButton;
+			}
+			return null;
+		},
+		querySelectorAll(selector) {
+			return selector === '[data-ran-booster-save-and-check]'
+				? [checkButton]
+				: [];
+		},
+		addEventListener(name, fn) {
+			documentListeners.set(name, fn);
+		},
+		dispatchEvent(event) {
+			dispatchedEvents.push(event);
+		},
+	};
+	const window = {
+		CustomEvent: class {
+			constructor(type, options) {
+				this.type = type;
+				this.detail = options?.detail;
+			}
+		},
+		addEventListener(name, fn) {
+			windowListeners.set(name, fn);
+		},
+	};
+	if (withHtmx) {
+		window.htmx = {
+			trigger(target, eventName) {
+				htmxTriggers.push({
+					target,
+					eventName,
+					pendingSubmitter:
+						dispatchedEvents.at(-1)?.detail?.submitter ?? null,
+				});
+			},
+		};
+	}
+
+	const instrumented = source.replace(
+		/\}\)\(\);\s*$/,
+		'globalThis.initializeLeaveGuard = initPackageLeaveGuard; globalThis.initializeSaveAndCheck = initPackageSaveAndCheck; })();'
+	);
+	const context = {
+		document,
+		window,
+		wp: { i18n: { __: (text) => text } },
+		queueMicrotask,
+	};
+	vm.runInNewContext(instrumented, context);
+
+	const clickCheck = () => {
+		const event = {
+			defaultPrevented: false,
+			propagationStopped: false,
+			preventDefault() {
+				this.defaultPrevented = true;
+			},
+			stopImmediatePropagation() {
+				this.propagationStopped = true;
+			},
+		};
+		(buttonListeners.get('click') || []).forEach((fn) => fn(event));
+		return event;
+	};
+	const emitForm = (type) => {
+		(formListeners.get(type) || []).forEach((fn) => fn());
+	};
+	const beforeUnloadPrevented = () => {
+		const event = {
+			prevented: false,
+			preventDefault() {
+				this.prevented = true;
+			},
+		};
+		windowListeners.get('beforeunload')(event);
+		return event.prevented;
+	};
+
+	return {
+		beforeUnloadPrevented,
+		branch,
+		buttonListeners,
+		checkAttrs,
+		get checkButton() {
+			return checkButton;
+		},
+		set checkButton(next) {
+			checkButton = next;
+		},
+		clickCheck,
+		context,
+		credential,
+		dispatchedEvents,
+		documentListeners,
+		emitControl,
+		emitForm,
+		get form() {
+			return form;
+		},
+		set form(next) {
+			form = next;
+		},
+		htmxTriggers,
+		get nativeSubmitCalls() {
+			return nativeSubmitCalls;
+		},
+		policy,
+		requestSubmitCalls,
+		saveButton,
+		subdirectory,
+	};
+}
+
+test('Check branch and Check releases morph to Save and check for inside and external form edits and revert cleanly', () => {
+	for (const scenario of [
+		{
+			buttonLabel: 'Check branch',
+			buttonBusyLabel: 'Checking…',
+			buttonBusyMessage:
+				'Checking the branch. This can take a few seconds.',
+		},
+		{
+			buttonLabel: 'Check releases',
+			buttonBusyLabel: 'Checking…',
+			buttonBusyMessage:
+				'Checking for published releases. This can take a few seconds.',
+		},
+	]) {
+		const state = saveAndCheckFixture(scenario);
+		state.context.initializeLeaveGuard();
+		state.context.initializeSaveAndCheck();
+
+		assert.equal(state.checkButton.textContent, scenario.buttonLabel);
+		assert.equal(
+			state.checkButton.getAttribute('data-ran-booster-busy-label'),
+			scenario.buttonBusyLabel
+		);
+		assert.equal(
+			state.checkButton.getAttribute('data-ran-booster-busy-message'),
+			scenario.buttonBusyMessage
+		);
+
+		// External form-associated control (outside <form>) triggers morph.
+		state.subdirectory.value = '';
+		state.emitControl(state.subdirectory, 'input');
+		assert.equal(state.checkButton.textContent, 'Save and check');
+		assert.equal(
+			state.checkButton.getAttribute('data-ran-booster-busy-label'),
+			'Saving…'
+		);
+		assert.equal(
+			state.checkButton.getAttribute('data-ran-booster-busy-message'),
+			'Saving package settings. This can take a few seconds.'
+		);
+
+		// Repeated initialization while dirty preserves the original check label.
+		state.context.initializeSaveAndCheck();
+		state.subdirectory.value = 'foo';
+		state.emitControl(state.subdirectory, 'input');
+		assert.equal(state.checkButton.textContent, scenario.buttonLabel);
+		assert.equal(
+			state.checkButton.getAttribute('data-ran-booster-busy-label'),
+			scenario.buttonBusyLabel
+		);
+		assert.equal(
+			state.checkButton.getAttribute('data-ran-booster-busy-message'),
+			scenario.buttonBusyMessage
+		);
+
+		// Control inside <form> and deployment_policy also trigger morph.
+		state.credential.value = 'cred_2';
+		state.emitForm('change');
+		assert.equal(state.checkButton.textContent, 'Save and check');
+
+		state.credential.value = 'cred_1';
+		state.emitForm('ran-booster:repository-context-changed');
+		assert.equal(state.checkButton.textContent, scenario.buttonLabel);
+
+		state.policy.value = 'automatic';
+		state.emitControl(state.policy, 'change');
+		assert.equal(state.checkButton.textContent, 'Save and check');
+	}
+});
+
+test('Save and check compares fingerprints only and ignores data-ran-booster-attempted', () => {
+	const state = saveAndCheckFixture({ attempted: true });
+	state.context.initializeLeaveGuard();
+	state.context.initializeSaveAndCheck();
+
+	// Attempted keeps the leave warning, but does not morph the check button with no new edit.
+	assert.equal(state.beforeUnloadPrevented(), true);
+	assert.equal(state.checkButton.textContent, 'Check branch');
+
+	state.branch.value = 'develop';
+	state.emitControl(state.branch, 'input');
+	assert.equal(state.checkButton.textContent, 'Save and check');
+
+	state.branch.value = 'main';
+	state.emitControl(state.branch, 'input');
+	assert.equal(state.checkButton.textContent, 'Check branch');
+});
+
+test('Save and check re-evaluates freshly on click, hands off HTMX save with clicked submitter and clears it', () => {
+	const state = saveAndCheckFixture();
+	state.context.initializeLeaveGuard();
+	state.context.initializeSaveAndCheck();
+
+	// Clean click lets the original check form proceed untouched.
+	const cleanClick = state.clickCheck();
+	assert.equal(cleanClick.defaultPrevented, false);
+	assert.deepEqual(state.htmxTriggers, []);
+
+	// Programmatic edit without firing input/change is still caught at click time.
+	state.subdirectory.value = '';
+	assert.equal(state.checkButton.textContent, 'Check branch');
+	const dirtyClick = state.clickCheck();
+	assert.equal(dirtyClick.defaultPrevented, true);
+	assert.equal(dirtyClick.propagationStopped, true);
+	assert.equal(state.checkButton.textContent, 'Save and check');
+	assert.equal(
+		state.checkButton.getAttribute('data-ran-booster-busy-label'),
+		'Saving…'
+	);
+	assert.equal(state.htmxTriggers.length, 1);
+	assert.equal(state.htmxTriggers[0].target, state.saveButton);
+	assert.equal(state.htmxTriggers[0].eventName, 'click');
+	assert.equal(state.htmxTriggers[0].pendingSubmitter, state.checkButton);
+	assert.equal(state.dispatchedEvents.length, 2);
+	assert.equal(
+		state.dispatchedEvents[0].type,
+		'ran-booster:package-save-submitter'
+	);
+	assert.equal(state.dispatchedEvents[0].detail.submitter, state.checkButton);
+	assert.equal(state.dispatchedEvents[1].detail.submitter, null);
+
+	// Busy state blocks duplicate clicks and protects the busy label from input sync.
+	state.checkButton.setAttribute('aria-busy', 'true');
+	state.checkButton.textContent = 'Saving…';
+	state.subdirectory.value = 'foo';
+	state.emitControl(state.subdirectory, 'input');
+	assert.equal(state.checkButton.textContent, 'Saving…');
+	const busyClick = state.clickCheck();
+	assert.equal(busyClick.defaultPrevented, true);
+	assert.equal(state.htmxTriggers.length, 1);
+	state.checkButton.removeAttribute('aria-busy');
+	state.checkButton.textContent = 'Save and check';
+
+	// Programmatic revert without firing an event restores Check branch at click time.
+	state.subdirectory.value = 'changed';
+	state.emitControl(state.subdirectory, 'input');
+	assert.equal(state.checkButton.textContent, 'Save and check');
+	state.subdirectory.value = 'foo';
+	const revertedClick = state.clickCheck();
+	assert.equal(revertedClick.defaultPrevented, false);
+	assert.equal(state.checkButton.textContent, 'Check branch');
+	assert.equal(
+		state.checkButton.getAttribute('data-ran-booster-busy-label'),
+		'Checking…'
+	);
+	assert.equal(state.htmxTriggers.length, 1);
+});
+
+test('Save and check respects disabled save and disabled check buttons', () => {
+	const disabledSave = saveAndCheckFixture({ saveDisabled: true });
+	disabledSave.context.initializeLeaveGuard();
+	disabledSave.context.initializeSaveAndCheck();
+
+	disabledSave.policy.value = 'automatic';
+	disabledSave.emitControl(disabledSave.policy, 'change');
+	assert.equal(disabledSave.checkButton.textContent, 'Check branch');
+	assert.equal(disabledSave.clickCheck().defaultPrevented, false);
+
+	disabledSave.saveButton.disabled = false;
+	disabledSave.policy.value = 'disabled';
+	disabledSave.emitControl(disabledSave.policy, 'change');
+	assert.equal(disabledSave.checkButton.textContent, 'Save and check');
+
+	const disabledCheck = saveAndCheckFixture({
+		buttonLabel: 'Check releases',
+		buttonDisabled: true,
+	});
+	disabledCheck.context.initializeLeaveGuard();
+	disabledCheck.context.initializeSaveAndCheck();
+
+	disabledCheck.policy.value = 'disabled';
+	disabledCheck.emitControl(disabledCheck.policy, 'change');
+	assert.equal(disabledCheck.checkButton.textContent, 'Check releases');
+	assert.equal(disabledCheck.checkButton.disabled, true);
+});
+
+test('Save and check submits natively without triggering beforeunload when HTMX is absent', async () => {
+	const withRequestSubmit = saveAndCheckFixture({ withHtmx: false });
+	withRequestSubmit.context.initializeLeaveGuard();
+	withRequestSubmit.context.initializeSaveAndCheck();
+
+	withRequestSubmit.subdirectory.value = '';
+	withRequestSubmit.emitControl(withRequestSubmit.subdirectory, 'input');
+	assert.equal(withRequestSubmit.beforeUnloadPrevented(), true);
+
+	const click = withRequestSubmit.clickCheck();
+	await Promise.resolve();
+	assert.equal(click.defaultPrevented, true);
+	assert.deepEqual(withRequestSubmit.requestSubmitCalls, [
+		withRequestSubmit.saveButton,
+	]);
+	assert.equal(withRequestSubmit.beforeUnloadPrevented(), false);
+
+	const withoutRequestSubmit = saveAndCheckFixture({
+		withHtmx: false,
+		withRequestSubmit: false,
+	});
+	withoutRequestSubmit.context.initializeLeaveGuard();
+	withoutRequestSubmit.context.initializeSaveAndCheck();
+
+	withoutRequestSubmit.subdirectory.value = '';
+	withoutRequestSubmit.emitControl(
+		withoutRequestSubmit.subdirectory,
+		'input'
+	);
+	const fallbackClick = withoutRequestSubmit.clickCheck();
+	assert.equal(fallbackClick.defaultPrevented, true);
+	assert.equal(withoutRequestSubmit.nativeSubmitCalls, 1);
+	assert.equal(withoutRequestSubmit.beforeUnloadPrevented(), false);
+});
+
+test('htmx:historyRestore rebinds Save and check on a cloned edit form', () => {
+	const state = saveAndCheckFixture();
+	state.context.initializeLeaveGuard();
+	state.context.initializeSaveAndCheck();
+
+	// Clone form and check button with surviving dataset markers, simulating history restore.
+	state.form = {
+		...state.form,
+		dataset: {
+			ranBoosterLeaveGuardBound: 'true',
+			ranBoosterSourceUnsavedGuardBound: 'true',
+			ranBoosterSaveAndCheckBound: 'true',
+		},
+	};
+	state.checkButton = {
+		...state.checkButton,
+		dataset: { ranBoosterSaveAndCheckBound: 'true' },
+	};
+	state.documentListeners.get('htmx:historyRestore')();
+
+	state.subdirectory.value = '';
+	state.emitControl(state.subdirectory, 'input');
+	assert.equal(state.checkButton.textContent, 'Save and check');
+});

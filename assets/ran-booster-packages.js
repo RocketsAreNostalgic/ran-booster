@@ -44,12 +44,24 @@
 		const form = document.querySelector(
 			'#ran-booster-package-edit-form, #ran-booster-package-create-form'
 		);
-		if (form && form !== packageLeaveForm) {
+		const restored = Boolean(form && form !== packageLeaveForm);
+		if (restored) {
 			delete form.dataset.ranBoosterLeaveGuardBound;
 			delete form.dataset.ranBoosterSourceUnsavedGuardBound;
-			initPackageSourceUnsavedGuard();
+			delete form.dataset.ranBoosterSaveAndCheckBound;
+			document
+				.querySelectorAll?.('[data-ran-booster-save-and-check]')
+				.forEach(function (button) {
+					if (button.dataset) {
+						delete button.dataset.ranBoosterSaveAndCheckBound;
+					}
+				});
 		}
 		initPackageLeaveGuard();
+		if (restored) {
+			initPackageSourceUnsavedGuard();
+			initPackageSaveAndCheck();
+		}
 	});
 
 	function consumeAdvancedSettingsOpenRequest() {
@@ -68,6 +80,7 @@
 		initPackageSourceControls();
 		initPackageSourceUnsavedGuard();
 		initPackageLeaveGuard();
+		initPackageSaveAndCheck();
 
 		document
 			.querySelectorAll('.button-update-package')
@@ -166,6 +179,7 @@
 		const initial = fingerprint();
 		const attempted = form.hasAttribute('data-ran-booster-attempted');
 		packageLeaveState = {
+			changed: () => fingerprint() !== initial,
 			dirty: () => attempted || fingerprint() !== initial,
 			submitting: false,
 		};
@@ -175,6 +189,194 @@
 				state.submitting = !event.defaultPrevented;
 			});
 		});
+	}
+
+	function initPackageSaveAndCheck() {
+		const settingsForm = document.querySelector(
+			'#ran-booster-package-edit-form'
+		);
+		const saveButton = document.querySelector(
+			'[data-ran-booster-package-settings-save]'
+		);
+		const buttons = Array.from(
+			document.querySelectorAll?.('[data-ran-booster-save-and-check]') ||
+				[]
+		).filter(function (button) {
+			return (
+				!button.disabled &&
+				button.getAttribute('aria-disabled') !== 'true'
+			);
+		});
+
+		if (
+			!settingsForm ||
+			!saveButton ||
+			!buttons.length ||
+			settingsForm.dataset?.ranBoosterSaveAndCheckBound === 'true' ||
+			packageLeaveForm !== settingsForm ||
+			typeof packageLeaveState?.changed !== 'function'
+		) {
+			return;
+		}
+
+		if (settingsForm.dataset) {
+			settingsForm.dataset.ranBoosterSaveAndCheckBound = 'true';
+		}
+
+		const saveLabel = __('Save and check', 'ran-booster');
+		const saveBusyLabel = () =>
+			saveButton.getAttribute('data-ran-booster-busy-label') ||
+			__('Saving…', 'ran-booster');
+		const saveBusyMessage = () =>
+			saveButton.getAttribute('data-ran-booster-busy-message') ||
+			__(
+				'Saving package settings. This can take a few seconds.',
+				'ran-booster'
+			);
+		const shouldSaveAndCheck = () =>
+			!saveButton.disabled &&
+			saveButton.getAttribute('aria-disabled') !== 'true' &&
+			packageLeaveState.changed();
+
+		const states = buttons.map(function (button) {
+			return {
+				button,
+				checkLabel: button.textContent,
+				checkBusyLabel:
+					button.getAttribute('data-ran-booster-busy-label') || '',
+				checkBusyMessage:
+					button.getAttribute('data-ran-booster-busy-message') || '',
+				morphed: false,
+			};
+		});
+
+		const syncButton = function (entry) {
+			const { button } = entry;
+			if (button.getAttribute('aria-busy') === 'true') {
+				return entry.morphed;
+			}
+			const morph = shouldSaveAndCheck();
+			if (morph === entry.morphed) {
+				return morph;
+			}
+			entry.morphed = morph;
+			if (morph) {
+				button.textContent = saveLabel;
+				button.setAttribute(
+					'data-ran-booster-busy-label',
+					saveBusyLabel()
+				);
+				button.setAttribute(
+					'data-ran-booster-busy-message',
+					saveBusyMessage()
+				);
+			} else {
+				button.textContent = entry.checkLabel;
+				if (entry.checkBusyLabel) {
+					button.setAttribute(
+						'data-ran-booster-busy-label',
+						entry.checkBusyLabel
+					);
+				} else {
+					button.removeAttribute('data-ran-booster-busy-label');
+				}
+				if (entry.checkBusyMessage) {
+					button.setAttribute(
+						'data-ran-booster-busy-message',
+						entry.checkBusyMessage
+					);
+				} else {
+					button.removeAttribute('data-ran-booster-busy-message');
+				}
+			}
+			return morph;
+		};
+
+		const syncAll = function () {
+			states.forEach(syncButton);
+		};
+
+		const dispatchSaveSubmitter = function (submitter) {
+			if (
+				typeof document.dispatchEvent !== 'function' ||
+				typeof window?.CustomEvent !== 'function'
+			) {
+				return;
+			}
+			document.dispatchEvent(
+				new window.CustomEvent('ran-booster:package-save-submitter', {
+					detail: { target: saveButton, submitter },
+				})
+			);
+		};
+
+		states.forEach(function (entry) {
+			const { button } = entry;
+			if (button.dataset?.ranBoosterSaveAndCheckBound === 'true') {
+				return;
+			}
+			if (button.dataset) {
+				button.dataset.ranBoosterSaveAndCheckBound = 'true';
+			}
+			button.addEventListener('click', function (event) {
+				if (
+					saveButton.getAttribute('aria-busy') === 'true' ||
+					button.getAttribute('aria-busy') === 'true'
+				) {
+					event.preventDefault();
+					event.stopImmediatePropagation?.();
+					return;
+				}
+				if (!syncButton(entry)) {
+					return;
+				}
+				event.preventDefault();
+				event.stopImmediatePropagation?.();
+				if (
+					typeof window?.htmx?.trigger === 'function' &&
+					saveButton.hasAttribute?.('hx-post')
+				) {
+					dispatchSaveSubmitter(button);
+					try {
+						window.htmx.trigger(saveButton, 'click');
+					} finally {
+						dispatchSaveSubmitter(null);
+					}
+					return;
+				}
+				if (typeof settingsForm.requestSubmit === 'function') {
+					settingsForm.requestSubmit(saveButton);
+					return;
+				}
+				if (packageLeaveState) {
+					packageLeaveState.submitting = true;
+				}
+				settingsForm.submit?.();
+			});
+		});
+
+		settingsForm.addEventListener('input', syncAll);
+		settingsForm.addEventListener('change', syncAll);
+		settingsForm.addEventListener(
+			'ran-booster:repository-context-changed',
+			syncAll
+		);
+		Array.from(settingsForm.elements || []).forEach(function (control) {
+			if (
+				control.disabled ||
+				!control.name?.startsWith('ran_booster[') ||
+				['hidden', 'button', 'submit', 'reset', 'image'].includes(
+					control.type
+				) ||
+				settingsForm.contains?.(control)
+			) {
+				return;
+			}
+			control.addEventListener('input', syncAll);
+			control.addEventListener('change', syncAll);
+		});
+
+		syncAll();
 	}
 
 	window.addEventListener('pageshow', () => {

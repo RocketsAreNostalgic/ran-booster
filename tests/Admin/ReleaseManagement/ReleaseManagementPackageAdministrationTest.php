@@ -302,6 +302,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'Booster could not safely read this package&#039;s repository storage. Check package storage and retry.', $html );
 		self::assertStringContainsString( '<fieldset class="ran-booster-release-track-control is-disabled" disabled="disabled"', $html );
 		self::assertMatchesRegularExpression( '/button[^>]+disabled[^>]*>Check releases<\/button>/', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-save-and-check', $html );
 		self::assertStringNotContainsString( 'Open WordPress updates', $this->readiness_actions( $html ) );
 		self::assertStringContainsString( 'data-ran-booster-managed-release-browser-disabled="true"', $html );
 		self::assertStringNotContainsString( 'Conflicting packages', $html );
@@ -4011,6 +4012,26 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the saved wpdb global after the isolated test.
 				$GLOBALS['wpdb'] = $original_wpdb;
 			}
+		}
+	}
+
+	public function test_check_releases_button_carries_save_and_check_marker_for_plugins_and_themes(): void {
+		foreach ( array( 'plugin', 'theme' ) as $type ) {
+			$tracking = new ReleaseTrackingFacadeDouble(
+				ReleaseManagementFixture::status( 'release_asset', type: $type )
+			);
+			$controls = ReleaseManagementFixture::controls( $tracking );
+			$package  = new PackageProjection( 'release_asset', $type );
+
+			ob_start();
+			$controls->render_advanced_source_section( 'edit', $type, 'release_asset', $package, $package->settings_url() );
+			$html = (string) ob_get_clean();
+
+			self::assertMatchesRegularExpression(
+				'/<button\b[^>]*\bid="ran-booster-release-readiness-check"[^>]*\bdata-ran-booster-save-and-check\b[^>]*>Check releases<\/button>/s',
+				$html,
+				'Release readiness Check releases button must expose the Save and check enhancement hook for ' . $type . 's.'
+			);
 		}
 	}
 }

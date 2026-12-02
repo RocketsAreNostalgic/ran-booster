@@ -202,30 +202,56 @@
 		form.dataset.ranBoosterLeaveGuardBound = 'true';
 		packageLeaveForm = form;
 		packageSaveAndCheckSync = undefined;
+		const editableControls = () =>
+			Array.from(form.elements).filter(
+				(control) =>
+					!control.disabled &&
+					control.name?.startsWith('ran_booster[') &&
+					!['hidden', 'button', 'submit', 'reset', 'image'].includes(
+						control.type
+					)
+			);
+		const controlValue = (control) =>
+			['checkbox', 'radio'].includes(control.type)
+				? control.checked
+				: control.value;
 		const fingerprint = () =>
 			JSON.stringify(
-				Array.from(form.elements)
-					.filter(
-						(control) =>
-							!control.disabled &&
-							control.name?.startsWith('ran_booster[') &&
-							![
-								'hidden',
-								'button',
-								'submit',
-								'reset',
-								'image',
-							].includes(control.type)
-					)
-					.map((control) => [
-						control.name,
-						['checkbox', 'radio'].includes(control.type)
-							? control.checked
-							: control.value,
-					])
+				editableControls().map((control) => [
+					control.name,
+					controlValue(control),
+				])
 			);
-		let initial = fingerprint();
+		const expectedValue = (name) => {
+			if (!name.startsWith('ran_booster[') || !name.endsWith(']')) {
+				return undefined;
+			}
+			const field = name.slice('ran_booster['.length, -1);
+			const expectedName = `ran_booster[expected_${field}]`;
+			const expected =
+				typeof form.elements.namedItem === 'function'
+					? form.elements.namedItem(expectedName)
+					: Array.from(form.elements).find(
+							(item) => item.name === expectedName
+						);
+			return typeof expected?.value === 'string'
+				? expected.value
+				: undefined;
+		};
 		let attempted = form.hasAttribute('data-ran-booster-attempted');
+		let initial = attempted
+			? JSON.stringify(
+					editableControls().map((control) => {
+						const expected = expectedValue(control.name);
+						return [
+							control.name,
+							expected !== undefined
+								? expected
+								: controlValue(control),
+						];
+					})
+				)
+			: fingerprint();
 		packageLeaveState = {
 			fingerprint,
 			changed: () => fingerprint() !== initial,

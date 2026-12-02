@@ -7746,3 +7746,294 @@ test('scoped package settings save disables form inputs while saving, delivers s
 		}
 	}
 });
+
+test('a queued Save HX-Location follow-up GET keeps inputs locked and delivers snackbar when dequeued, and recovers if evicted', () => {
+	for (const scenario of ['dequeued', 'evicted', 'confirm-cancelled']) {
+		const state = fixture();
+		const assigned = [];
+		const shown = [];
+		state.window.CustomEvent = class CustomEvent {
+			constructor(type, init = {}) {
+				this.type = type;
+				this.detail = init.detail;
+			}
+		};
+		state.window.location = {
+			href: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&action=edit&package=demo%2Fdemo.php',
+			assign: (url) => assigned.push(url),
+		};
+		state.window.ranBoosterFeedback = {
+			show: (message) => {
+				shown.push(message);
+				return true;
+			},
+		};
+		state.document.dispatchEvent = () => true;
+
+		const policySelect = {
+			name: 'ran_booster[deployment_policy]',
+			type: 'select-one',
+			value: 'disabled',
+			disabled: false,
+			attributes: new Map(),
+			getAttribute(name) {
+				return this.attributes.get(name) ?? null;
+			},
+			setAttribute(name, value) {
+				this.attributes.set(name, String(value));
+			},
+			removeAttribute(name) {
+				this.attributes.delete(name);
+			},
+		};
+		const editFormElements = [
+			{
+				name: 'ran_booster[action]',
+				type: 'hidden',
+				value: 'edit-plugin',
+				disabled: false,
+			},
+			{
+				name: 'ran_booster[file]',
+				type: 'hidden',
+				value: 'demo/demo.php',
+				disabled: false,
+			},
+			policySelect,
+		];
+		editFormElements.namedItem = (name) =>
+			editFormElements.find((item) => item.name === name) || null;
+		const editForm = {
+			id: 'ran-booster-package-edit-form',
+			elements: editFormElements,
+			hasAttribute: () => false,
+		};
+
+		const saveAttrs = new Map([
+			['data-ran-booster-enhanced-mutation', ''],
+			['data-ran-booster-package-settings-save', ''],
+			['data-ran-booster-package-mutation', ''],
+			['data-ran-booster-busy-label', 'Saving…'],
+		]);
+		const saveButton = {
+			id: 'ran-booster-package-settings-save',
+			form: editForm,
+			disabled: false,
+			isConnected: true,
+			textContent: 'Save plugin settings',
+			style: { minInlineSize: '' },
+			childNodes: [],
+			getBoundingClientRect: () => ({ width: 120 }),
+			replaceChildren(...nodes) {
+				this.textContent = nodes.join('');
+			},
+			dataset: {
+				ranBoosterErrorTarget: '#ran-booster-package-mutation-error',
+				ranBoosterBusyLabel: 'Saving…',
+			},
+			classList: { add() {}, remove() {} },
+			hasAttribute: (name) => saveAttrs.has(name),
+			getAttribute: (name) => saveAttrs.get(name) ?? null,
+			setAttribute: (name, value) => saveAttrs.set(name, String(value)),
+			removeAttribute: (name) => saveAttrs.delete(name),
+			matches: (selector) =>
+				selector.includes('button') ||
+				selector.includes('data-ran-booster-enhanced-mutation') ||
+				selector.includes('data-ran-booster-package-settings-save'),
+			closest: (selector) =>
+				selector === '[data-ran-booster-enhanced-mutation]'
+					? saveButton
+					: null,
+			addEventListener() {},
+			removeEventListener() {},
+			ownerDocument: state.document,
+		};
+
+		const oldRegion = {
+			id: 'ran-booster-package-edit-region',
+			isConnected: true,
+		};
+		let noticeRemoved = false;
+		const savedNotice = {
+			isConnected: true,
+			textContent: 'Plugin settings saved.',
+			dataset: {
+				ranBoosterSavedPackage: 'demo/demo.php',
+				ranBoosterSavedType: 'plugin',
+			},
+			remove: () => {
+				noticeRemoved = true;
+			},
+		};
+		const newRegion = {
+			id: 'ran-booster-package-edit-region',
+			isConnected: true,
+			querySelector(selector) {
+				if (selector === '[data-ran-booster-package-saved]') {
+					return savedNotice;
+				}
+				if (selector === '#ran-booster-package-edit-form') {
+					return editForm;
+				}
+				return null;
+			},
+		};
+		let activeRegion = oldRegion;
+		state.document.getElementById = (id) => {
+			if (id === 'ran-booster-package-edit-region') {
+				return activeRegion;
+			}
+			if (id === 'ran-booster-package-mutation-error') {
+				return state.error;
+			}
+			return null;
+		};
+		state.window.DOMParser = class {
+			parseFromString() {
+				return {
+					getElementById: (id) =>
+						id === 'ran-booster-package-edit-region'
+							? newRegion
+							: null,
+					querySelectorAll: () => [],
+				};
+			}
+		};
+
+		loadFunction('initEnhancedMutationFeedback', {
+			document: state.document,
+			window: state.window,
+		})();
+
+		const redirectPath =
+			'/wp-admin/admin.php?page=ran-booster-plugins&action=edit&package=demo%2Fdemo.php&saved=1';
+		const postXhr = {
+			status: 200,
+			addEventListener() {},
+			removeEventListener() {},
+			getResponseHeader: (header) =>
+				header === 'HX-Location'
+					? JSON.stringify({
+							path: redirectPath,
+							target: '#ran-booster-package-edit-region',
+							select: '#ran-booster-package-edit-region',
+							swap: 'outerHTML show:none',
+							push: 'false',
+						})
+					: null,
+		};
+		const followUpXhr = {
+			status: 200,
+			responseText: '<div id="ran-booster-package-edit-region"></div>',
+			addEventListener() {},
+			removeEventListener() {},
+			getResponseHeader: () => null,
+		};
+
+		// 1. Save POST starts and locks policySelect.
+		state.listeners.get('htmx:beforeRequest')({
+			defaultPrevented: false,
+			detail: { elt: saveButton, target: oldRegion, xhr: postXhr },
+			preventDefault() {},
+		});
+		state.listeners.get('htmx:beforeSend')({
+			detail: { elt: saveButton, target: oldRegion, xhr: postXhr },
+		});
+		assert.equal(policySelect.disabled, true);
+
+		// 2. Save POST returns 200 + HX-Location while another document.body GET is in flight:
+		// htmx:confirm fires, HTMX queues the GET, and POST afterRequest fires BEFORE follow-up beforeSend.
+		state.listeners.get('htmx:beforeOnLoad')({
+			defaultPrevented: false,
+			detail: { elt: saveButton, xhr: postXhr },
+		});
+		const confirmEvent = {
+			defaultPrevented: scenario === 'confirm-cancelled',
+			detail: {
+				elt: state.document.body,
+				verb: 'get',
+				path: redirectPath,
+			},
+		};
+		state.listeners.get('htmx:confirm')(confirmEvent);
+		state.listeners.get('htmx:afterRequest')({
+			detail: { elt: saveButton, xhr: postXhr },
+		});
+
+		if (scenario === 'confirm-cancelled') {
+			assert.equal(policySelect.disabled, false);
+			assert.equal(saveButton.getAttribute('aria-busy'), null);
+			assert.deepEqual(assigned, []);
+			continue;
+		}
+
+		// Form must remain locked while the Save follow-up GET is queued behind an in-flight GET.
+		assert.equal(policySelect.disabled, true, scenario);
+		assert.equal(saveButton.getAttribute('aria-busy'), 'true', scenario);
+
+		if (scenario === 'evicted') {
+			state.listeners.get('htmx:confirm')({
+				defaultPrevented: false,
+				detail: {
+					elt: state.document.body,
+					verb: 'get',
+					path: '/wp-admin/admin.php?page=ran-booster-plugins&other=1',
+				},
+			});
+			assert.equal(policySelect.disabled, false);
+			assert.deepEqual(assigned, [redirectPath]);
+			continue;
+		}
+
+		// 3. Blocking GET finishes and HTMX dequeues Save's follow-up GET.
+		state.listeners.get('htmx:confirm')({
+			defaultPrevented: false,
+			detail: {
+				elt: state.document.body,
+				verb: 'get',
+				path: redirectPath,
+			},
+		});
+		state.listeners.get('htmx:beforeSend')({
+			detail: {
+				elt: state.document.body,
+				target: oldRegion,
+				pathInfo: { requestPath: redirectPath },
+				xhr: followUpXhr,
+			},
+		});
+		state.listeners.get('htmx:beforeOnLoad')({
+			defaultPrevented: false,
+			detail: { elt: state.document.body, xhr: followUpXhr },
+		});
+		const swapDetail = {
+			elt: state.document.body,
+			target: oldRegion,
+			xhr: followUpXhr,
+			shouldSwap: true,
+		};
+		state.listeners.get('htmx:beforeSwap')({ detail: swapDetail });
+		assert.equal(swapDetail.shouldSwap, true);
+		activeRegion = newRegion;
+		oldRegion.isConnected = false;
+		state.listeners.get('htmx:afterSwap')({
+			target: newRegion,
+			detail: {
+				elt: state.document.body,
+				target: newRegion,
+				xhr: followUpXhr,
+			},
+		});
+		state.listeners.get('htmx:afterSettle')({
+			target: newRegion,
+			detail: {
+				elt: state.document.body,
+				target: newRegion,
+				xhr: followUpXhr,
+			},
+		});
+		assert.deepEqual(shown, ['Plugin settings saved.']);
+		assert.equal(noticeRemoved, true);
+		assert.deepEqual(assigned, []);
+	}
+});

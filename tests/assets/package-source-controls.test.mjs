@@ -1788,3 +1788,42 @@ test('recovery navigation after a successful Save and check bypasses beforeunloa
 		'beforeunload must still guard edits made after the successful Save submission.'
 	);
 });
+
+test('a 409 conflict form with repopulated unsaved values keeps Save and check against persisted expected_* inputs', () => {
+	const state = saveAndCheckFixture({ attempted: true });
+	// Simulate a 409 conflict swap: persisted expected_branch is "main", repopulated branch is "submitted".
+	state.branch.value = 'submitted';
+	state.form.elements.push({
+		name: 'ran_booster[expected_branch]',
+		type: 'hidden',
+		value: 'main',
+		disabled: false,
+	});
+	state.form.elements.push({
+		name: 'ran_booster[expected_subdirectory]',
+		type: 'hidden',
+		value: state.subdirectory.value,
+		disabled: false,
+	});
+	state.form.elements.push({
+		name: 'ran_booster[expected_deployment_policy]',
+		type: 'hidden',
+		value: state.policy.value,
+		disabled: false,
+	});
+	state.context.initializeLeaveGuard();
+	state.context.initializeSaveAndCheck();
+
+	assert.equal(state.beforeUnloadPrevented(), true);
+	assert.equal(
+		state.checkButton.textContent,
+		'Save and check',
+		'A 409 conflict repopulating unsaved values must still offer Save and check.'
+	);
+
+	// Reverting back to the persisted expected_branch restores Check branch while attempted keeps beforeunload.
+	state.branch.value = 'main';
+	state.emitControl(state.branch, 'input');
+	assert.equal(state.checkButton.textContent, 'Check branch');
+	assert.equal(state.beforeUnloadPrevented(), true);
+});

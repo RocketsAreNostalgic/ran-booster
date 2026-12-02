@@ -1032,6 +1032,8 @@
 						xhr,
 						path: parseHxLocationPath(location),
 						followUp: null,
+						queued: false,
+						confirmEvent: null,
 					};
 					if (
 						typeof document.dispatchEvent === 'function' &&
@@ -1077,6 +1079,8 @@
 				samePage(requestPath, heldSave.path)
 			) {
 				heldSave.followUp = followUpXhr;
+				heldSave.queued = false;
+				heldSave.confirmEvent = null;
 				const saveRecord = requests.get(heldSave.xhr);
 				if (saveRecord?.packageType && followUpXhr) {
 					saveRecord.xhr = followUpXhr;
@@ -1584,12 +1588,23 @@
 					event.detail?.requestConfig?.path;
 				if (
 					followUpPath &&
-					!(
-						heldSave &&
-						!heldSave.followUp &&
-						samePage(followUpPath, heldSave.path)
-					)
+					heldSave &&
+					!heldSave.followUp &&
+					samePage(followUpPath, heldSave.path)
 				) {
+					const held = heldSave;
+					queueMicrotask(() => {
+						if (
+							event.defaultPrevented &&
+							heldSave === held &&
+							!heldSave.followUp
+						) {
+							releaseHeldSave(true);
+						}
+					});
+					return;
+				}
+				if (followUpPath) {
 					const entry = matchPendingCheckFollowUp(followUpPath);
 					if (entry) {
 						if (event.detail?.xhr) {
@@ -2296,6 +2311,24 @@
 		);
 
 		document.addEventListener('htmx:beforeOnLoad', holdSaveThroughRedirect);
+		document.addEventListener('htmx:confirm', function (event) {
+			if (
+				!heldSave ||
+				heldSave.followUp ||
+				event.detail?.verb !== 'get'
+			) {
+				return;
+			}
+			const confirmPath = event.detail?.path;
+			if (confirmPath && samePage(confirmPath, heldSave.path)) {
+				heldSave.confirmEvent = event;
+				return;
+			}
+			// Another GET queued on document.body uses queue:last and evicts a queued save follow-up.
+			if (heldSave.queued && event.detail?.elt === document.body) {
+				releaseHeldSave(true);
+			}
+		});
 		// beforeSend fires only for a request nothing cancelled, so a held save is never waiting on one that was.
 		document.addEventListener('htmx:beforeSend', function (event) {
 			if (event.detail?.xhr) {
@@ -2314,8 +2347,14 @@
 				showSourceProgress(false);
 			}
 			if (heldSave && afterXhr === heldSave.xhr && !heldSave.followUp) {
-				// No follow-up was started, so there is nothing to wait for.
-				releaseHeldSave();
+				const confirmEvent = heldSave.confirmEvent;
+				heldSave.confirmEvent = null;
+				if (confirmEvent && !confirmEvent.defaultPrevented) {
+					heldSave.queued = true;
+				} else {
+					// No follow-up was started or queued, so there is nothing to wait for.
+					releaseHeldSave();
+				}
 			} else if (isHeldFollowUp(event, false)) {
 				// htmx raises a transport error right after afterRequest, so let that take the failed path first.
 				const held = heldSave;

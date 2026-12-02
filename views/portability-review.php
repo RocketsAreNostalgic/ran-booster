@@ -294,6 +294,43 @@ $has_credential_decisions         = array() !== array_filter(
 				$comparison                        = is_array( $row['comparison'] ?? null ) ? $row['comparison'] : null;
 				$requirement_check_exceptions      = is_array( $requirements ) ? array_filter( $requirements['checks'] ?? array(), static fn( string $state ): bool => in_array( $state, array( 'failed', 'not_supplied', 'not_checked' ), true ) ) : array();
 				$requirement_dependency_exceptions = is_array( $requirements ) ? array_filter( $requirements['dependencies'] ?? array(), static fn( string $state ): bool => ! in_array( $state, array( 'active', 'present' ), true ) ) : array();
+				$source_summary                    = '';
+				if ( is_array( $row['source'] ?? null ) ) {
+					$source_parts    = array();
+					$source_provider = is_string( $row['source']['provider_label'] ?? null ) ? $row['source']['provider_label'] : '';
+					$source_repo     = is_string( $row['source']['repository'] ?? null ) ? $row['source']['repository'] : '';
+					if ( '' !== $source_provider && '' !== $source_repo ) {
+						$source_parts[] = $source_provider . ': ' . $source_repo;
+					} elseif ( '' !== $source_repo ) {
+						$source_parts[] = $source_repo;
+					}
+					if ( 'release_asset' === ( $row['source']['kind'] ?? null ) ) {
+						$source_channel = is_string( $row['source']['channel'] ?? null ) ? $row['source']['channel'] : '';
+						$channel_label  = match ( $source_channel ) {
+							'stable' => __( 'Stable', 'ran-booster' ),
+							'prerelease' => __( 'Prerelease', 'ran-booster' ),
+							default => $source_channel,
+						};
+						if ( '' !== $channel_label ) {
+							/* translators: %s: release channel label (Stable or Prerelease). */
+							$source_parts[] = sprintf( __( 'Releases (%s)', 'ran-booster' ), $channel_label );
+						}
+					} else {
+						$source_branch = is_string( $row['source']['branch'] ?? null ) ? $row['source']['branch'] : '';
+						if ( '' !== $source_branch ) {
+							/* translators: %s is the repository branch name. */
+							$source_parts[] = sprintf( __( 'Branch: %s', 'ran-booster' ), $source_branch );
+						}
+						$source_subdirectory = is_string( $row['source']['subdirectory'] ?? null ) ? $row['source']['subdirectory'] : '';
+						if ( '' !== $source_subdirectory ) {
+							/* translators: %s: repository subdirectory path. */
+							$source_parts[] = sprintf( __( 'Subdirectory: %s', 'ran-booster' ), $source_subdirectory );
+						} else {
+							$source_parts[] = __( 'Repository root', 'ran-booster' );
+						}
+					}
+					$source_summary = implode( ' · ', $source_parts );
+				}
 				?>
 				<tbody>
 				<tr data-portability-row="<?php echo esc_attr( (string) $row_index ); ?>" data-portability-action="<?php echo esc_attr( $review_action ); ?>"
@@ -308,7 +345,12 @@ $has_credential_decisions         = array() !== array_filter(
 				if ( null !== $credential_ordinal ) :
 					?>
 					data-portability-credential-ordinal="<?php echo esc_attr( (string) $credential_ordinal ); ?>"<?php endif; ?> data-portability-package-name="<?php echo esc_attr( $package_name ); ?>" data-portability-package-type="<?php echo esc_attr( (string) ( $row['type'] ?? __( 'Package', 'ran-booster' ) ) ); ?>" data-portability-package-identifier="<?php echo esc_attr( (string) ( $row['identifier'] ?? '' ) ); ?>">
-					<td data-label="<?php esc_attr_e( 'Package', 'ran-booster' ); ?>"><strong><?php echo esc_html( $row['name'] ?? '' ); ?></strong><code><?php echo esc_html( $row['identifier'] ?? '' ); ?></code></td>
+					<td data-label="<?php esc_attr_e( 'Package', 'ran-booster' ); ?>">
+						<strong><?php echo esc_html( $row['name'] ?? '' ); ?></strong><code><?php echo esc_html( $row['identifier'] ?? '' ); ?></code>
+						<?php if ( '' !== $source_summary ) : ?>
+							<span class="ran-booster-portability__status-detail"><?php echo esc_html( $source_summary ); ?></span>
+						<?php endif; ?>
+					</td>
 					<td data-label="<?php esc_attr_e( 'Type', 'ran-booster' ); ?>"><?php echo esc_html( $row['type'] ?? '' ); ?></td>
 					<td class="ran-booster-portability__review-state" data-label="<?php esc_attr_e( 'Target state', 'ran-booster' ); ?>"><?php \RAN\Admin\Component\StatusBadge::print_tone( $portability_action_labels[ $review_action ][0], $portability_action_pills[ $review_action ] ); ?><span class="ran-booster-portability__status-detail"><?php echo esc_html( $row['reason'] ?? '' ); ?></span>
 					<?php if ( null !== $release_review ) : ?>
@@ -420,6 +462,35 @@ $has_credential_decisions         = array() !== array_filter(
 							</section>
 						<?php else : ?>
 							<p class="description"><?php esc_html_e( 'The Blueprint specifies no exact version or commit; the latest has not been determined.', 'ran-booster' ); ?></p>
+						<?php endif; ?>
+						<?php if ( ( in_array( $review_action, array( 'install', 'adopt' ), true ) || in_array( $comparison['state'], array( 'absent', 'unmanaged' ), true ) ) && is_array( $comparison['requested'] ?? null ) ) : ?>
+							<?php
+							$requested_config = $comparison['requested'];
+							$requested_source = is_array( $requested_config['source'] ?? null ) ? $requested_config['source'] : array();
+							$requested_items  = array(
+								'provider'   => is_string( $row['source']['provider_label'] ?? null ) && '' !== $row['source']['provider_label']
+									? $row['source']['provider_label']
+									: ( $requested_config['provider'] ?? null ),
+								'repository' => $requested_config['repository'] ?? null,
+								'kind'       => $requested_source['kind'] ?? null,
+							);
+							if ( 'release_asset' === ( $requested_source['kind'] ?? null ) ) {
+								$requested_items['channel'] = $requested_source['channel'] ?? null;
+							} else {
+								$requested_items['branch']       = $requested_source['branch'] ?? null;
+								$requested_items['subdirectory'] = $requested_source['subdirectory'] ?? null;
+							}
+							?>
+							<section>
+								<h6><?php esc_html_e( 'Requested configuration', 'ran-booster' ); ?></h6>
+								<ul>
+									<?php foreach ( $requested_items as $key => $value ) : ?>
+										<?php if ( is_scalar( $value ) || ( null === $value && 'subdirectory' === $key ) ) : ?>
+											<li><?php echo esc_html( $portability_configuration_labels[ $key ] ?? $key ); ?>: <code><?php echo esc_html( null === $value ? __( 'None', 'ran-booster' ) : ( 'kind' === $key ? ( 'branch' === $value ? __( 'Branch', 'ran-booster' ) : __( 'Release asset', 'ran-booster' ) ) : (string) $value ) ); ?></code></li>
+										<?php endif; ?>
+									<?php endforeach; ?>
+								</ul>
+							</section>
 						<?php endif; ?>
 						<?php if ( 'different' === $comparison['state'] ) : ?>
 							<section>

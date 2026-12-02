@@ -90,6 +90,12 @@ final readonly class ProviderSettingsPresenter {
 		$this->branch_check_lock = $branch_check_lock ?? new WordPressUpdaterLock();
 	}
 
+	public function provider_label( string $provider_code ): string {
+		$metadata = $this->providers->metadata()[ $provider_code ] ?? null;
+
+		return null !== $metadata && '' !== $metadata->label ? $metadata->label : $provider_code;
+	}
+
 	/**
 	 * @return array<string, mixed>
 	 */

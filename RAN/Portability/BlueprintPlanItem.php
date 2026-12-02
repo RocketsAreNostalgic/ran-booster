@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\Portability;
 
 use InvalidArgumentException;
+use RAN\RepositoryProvider\RepositoryLocator;
 
 final readonly class BlueprintPlanItem {
 	/** @param array{release_id:string,tag:string,version:string,channel:string,fingerprint:string,package_root:string,main_file:string}|null $release_review */
@@ -12,7 +13,8 @@ final readonly class BlueprintPlanItem {
 		public BlueprintPackage $package,
 		public TargetPackageAction $action,
 		public TargetPackageReason $reason,
-		public ?array $release_review = null
+		public ?array $release_review = null,
+		public ?string $verified_repository = null
 	) {
 		$valid_reasons = match ( $action ) {
 			TargetPackageAction::INSTALL,
@@ -47,6 +49,12 @@ final readonly class BlueprintPlanItem {
 			|| array_keys( $release_review ) !== array( 'release_id', 'tag', 'version', 'channel', 'fingerprint', 'package_root', 'main_file' )
 			|| ! $this->valid_release_review( $release_review ) ) ) {
 			throw new InvalidArgumentException( 'The portability release review is invalid.' );
+		}
+		if ( null !== $verified_repository ) {
+			if ( ! in_array( $action, array( TargetPackageAction::INSTALL, TargetPackageAction::ADOPT, TargetPackageAction::MANAGED ), true ) ) {
+				throw new InvalidArgumentException( 'The verified repository applies only to verified portability items.' );
+			}
+			RepositoryLocator::require_valid( $verified_repository );
 		}
 	}
 

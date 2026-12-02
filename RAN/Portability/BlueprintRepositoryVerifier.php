@@ -16,7 +16,7 @@ use Throwable;
 /** Verifies package changes and explicit managed-row credential recovery. */
 final class BlueprintRepositoryVerifier {
 
-	/** @var array<string, array{id:string,private:bool}>|null */
+	/** @var array<string, array{id:string,private:bool,locator:string}>|null */
 	private ?array $observations = null;
 
 	/** @var array<string, true> */
@@ -243,6 +243,7 @@ final class BlueprintRepositoryVerifier {
 			$observation = array(
 				'id'      => $descriptor->provider_repository_id,
 				'private' => $descriptor->private,
+				'locator' => $descriptor->locator,
 			);
 		}
 		$repository_private = $observation['private'];
@@ -256,7 +257,8 @@ final class BlueprintRepositoryVerifier {
 		if ( ! $matches ) {
 			return new BlueprintPlanItem( $package, TargetPackageAction::BLOCKED, TargetPackageReason::REPOSITORY_IDENTITY_MISMATCH );
 		}
-		return null === $release_reviewer ? $item : $release_reviewer( $item, $credential_id, $repository_private );
+		$verified = new BlueprintPlanItem( $item->package, $item->action, $item->reason, $item->release_review, $observation['locator'] );
+		return null === $release_reviewer ? $verified : $release_reviewer( $verified, $credential_id, $repository_private );
 	}
 
 	private function requires_credential( Throwable $failure ): bool {

@@ -162,7 +162,8 @@ final readonly class PortabilityApplicationService {
 				'fingerprint'  => $data['fingerprint'],
 				'package_root' => $configuration->package_root(),
 				'main_file'    => $configuration->metadata_file(),
-			)
+			),
+			$item->verified_repository
 		);
 	}
 

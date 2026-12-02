@@ -767,11 +767,15 @@ final readonly class PortabilityController {
 	 */
 	private function row( BlueprintPlanItem $item, ?int $credential_ordinal = null, ?string $selected_credential_id = null, bool $credential_recovery = false, ?array &$provider_list = null ): array {
 		$reason = $item->reason->message();
-		if ( TargetPackageAction::ADOPT === $item->action
-			&& TargetPackageReason::NONE === $item->reason
-			&& null !== $item->package->release_configuration
-			&& null === $item->package->selection ) {
-			$reason = __( 'Repository verified. Release readiness will be checked when applying; files and activation will be preserved.', 'ran-booster' );
+		if ( TargetPackageAction::ADOPT === $item->action && TargetPackageReason::NONE === $item->reason ) {
+			$verified_repository = $item->verified_repository ?? $item->package->repository;
+			if ( null !== $item->package->release_configuration && null === $item->package->selection ) {
+				/* translators: %s: verified repository reference. */
+				$reason = sprintf( __( 'Repository %s verified. Release readiness will be checked when applying; files and activation will be preserved.', 'ran-booster' ), $verified_repository );
+			} else {
+				/* translators: %s: verified repository reference. */
+				$reason = sprintf( __( 'Repository %s verified; ready to adopt. Existing files and activation will be preserved.', 'ran-booster' ), $verified_repository );
+			}
 		}
 		$row = array(
 			'name'       => $item->package->display_name,
@@ -779,6 +783,14 @@ final readonly class PortabilityController {
 			'type'       => 'plugin' === $item->package->type ? __( 'Plugin', 'ran-booster' ) : __( 'Theme', 'ran-booster' ),
 			'action'     => $item->action->value,
 			'reason'     => $reason,
+			'source'     => array(
+				'provider_label' => $this->provider_label( $item->package->provider ),
+				'repository'     => $item->package->repository,
+				'kind'           => null === $item->package->release_configuration ? 'branch' : 'release_asset',
+				'branch'         => null === $item->package->release_configuration ? $item->package->branch : null,
+				'subdirectory'   => $item->package->subdirectory,
+				'channel'        => $item->package->release_configuration?->channel(),
+			),
 		);
 		if ( null !== $item->release_review ) {
 			$row['release_review'] = $item->release_review;
@@ -854,6 +866,14 @@ final readonly class PortabilityController {
 				? $failure->getMessage()
 				: __( 'Booster could not apply this package. Review the Blueprint again and check repository access.', 'ran-booster' ),
 		);
+	}
+
+	private function provider_label( string $provider_code ): string {
+		try {
+			return $this->provider_settings->provider_label( $provider_code );
+		} catch ( Throwable ) {
+			return $provider_code;
+		}
 	}
 
 	/**

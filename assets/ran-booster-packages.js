@@ -4,9 +4,50 @@
 	let packageLeaveState;
 	let packageLeaveForm;
 	let packageSaveAndCheckSync;
+	const submittedPackageFingerprints = new WeakMap();
 
 	document.addEventListener('ran-booster:enhanced-mutation-idle', (event) => {
 		packageSaveAndCheckSync?.(event.detail?.target);
+	});
+
+	document.addEventListener(
+		'htmx:beforeRequest',
+		(event) => {
+			const elt = event.detail?.elt || event.target;
+			const xhr = event.detail?.xhr;
+			if (
+				!xhr ||
+				!packageLeaveState ||
+				!elt?.hasAttribute?.(
+					'data-ran-booster-package-settings-save'
+				) ||
+				(elt.form || elt) !== packageLeaveForm
+			) {
+				return;
+			}
+			submittedPackageFingerprints.set(
+				xhr,
+				packageLeaveState.fingerprint()
+			);
+		},
+		true
+	);
+
+	document.addEventListener('ran-booster:package-settings-saved', (event) => {
+		const target = event.detail?.target;
+		const xhr = event.detail?.xhr;
+		if (
+			!xhr ||
+			!packageLeaveState ||
+			(target?.form || target) !== packageLeaveForm
+		) {
+			return;
+		}
+		const saved = submittedPackageFingerprints.get(xhr);
+		if (saved !== undefined) {
+			packageLeaveState.markSaved(saved);
+			packageSaveAndCheckSync?.(target);
+		}
 	});
 
 	function onDomReady(callback) {
@@ -183,11 +224,16 @@
 							: control.value,
 					])
 			);
-		const initial = fingerprint();
-		const attempted = form.hasAttribute('data-ran-booster-attempted');
+		let initial = fingerprint();
+		let attempted = form.hasAttribute('data-ran-booster-attempted');
 		packageLeaveState = {
+			fingerprint,
 			changed: () => fingerprint() !== initial,
 			dirty: () => attempted || fingerprint() !== initial,
+			markSaved: (savedFingerprint) => {
+				initial = savedFingerprint;
+				attempted = false;
+			},
 			submitting: false,
 		};
 		const state = packageLeaveState;

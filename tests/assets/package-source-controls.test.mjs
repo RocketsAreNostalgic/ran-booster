@@ -1633,3 +1633,158 @@ test('switching to a source pane without an eligible check button releases the p
 		'Detached Check branch button must be collectible after switching to a pane without a check button.'
 	);
 });
+
+test('recovery navigation after a successful Save and check bypasses beforeunload until another edit is made', () => {
+	const documentListeners = new Map();
+	const windowListeners = new Map();
+	const formListeners = new Map();
+	const branchInput = {
+		name: 'ran_booster[branch]',
+		type: 'text',
+		value: 'main',
+		disabled: false,
+	};
+	const formAttrs = new Map([['data-ran-booster-attempted', '1']]);
+	const form = {
+		id: 'ran-booster-package-edit-form',
+		dataset: {},
+		elements: [branchInput],
+		contains: () => true,
+		hasAttribute: (name) => formAttrs.has(name),
+		getAttribute: (name) => formAttrs.get(name) ?? null,
+		addEventListener(name, fn) {
+			const list = formListeners.get(name) ?? [];
+			list.push(fn);
+			formListeners.set(name, list);
+		},
+	};
+	const saveAttrs = new Map([
+		['data-ran-booster-package-settings-save', ''],
+		['hx-post', '/wp-admin/admin.php?page=ran-booster'],
+		['data-ran-booster-busy-label', 'Saving…'],
+		[
+			'data-ran-booster-busy-message',
+			'Saving package settings. This can take a few seconds.',
+		],
+	]);
+	const saveButton = {
+		id: 'ran-booster-package-settings-save',
+		form,
+		disabled: false,
+		hasAttribute: (name) => saveAttrs.has(name),
+		getAttribute: (name) => saveAttrs.get(name) ?? null,
+		setAttribute: (name, value) => saveAttrs.set(name, String(value)),
+	};
+	const checkAttrs = new Map([
+		['data-ran-booster-save-and-check', ''],
+		['data-ran-booster-busy-label', 'Checking…'],
+		[
+			'data-ran-booster-busy-message',
+			'Checking for published releases. This can take a few seconds.',
+		],
+	]);
+	const checkButton = {
+		id: 'ran-booster-release-readiness-check',
+		dataset: {},
+		disabled: false,
+		textContent: 'Check releases',
+		hasAttribute: (name) => checkAttrs.has(name),
+		getAttribute: (name) => checkAttrs.get(name) ?? null,
+		setAttribute: (name, value) => checkAttrs.set(name, String(value)),
+		removeAttribute: (name) => checkAttrs.delete(name),
+		addEventListener() {},
+		closest: () => null,
+	};
+
+	const doc = {
+		readyState: 'complete',
+		addEventListener(name, fn) {
+			const list = documentListeners.get(name) ?? [];
+			list.push(fn);
+			documentListeners.set(name, list);
+		},
+		dispatchEvent() {},
+		querySelector: (selector) => {
+			if (selector.includes('#ran-booster-package-edit-form')) {
+				return form;
+			}
+			if (selector === '[data-ran-booster-package-settings-save]') {
+				return saveButton;
+			}
+			return null;
+		},
+		querySelectorAll: (selector) => {
+			if (selector === '[data-ran-booster-save-and-check]') {
+				return [checkButton];
+			}
+			return [];
+		},
+	};
+	const win = {
+		location: { href: 'https://example.test/wp-admin/admin.php' },
+		history: { replaceState() {}, state: null },
+		addEventListener(name, fn) {
+			const list = windowListeners.get(name) ?? [];
+			list.push(fn);
+			windowListeners.set(name, list);
+		},
+		CustomEvent: class CustomEvent {
+			constructor(type, init = {}) {
+				this.type = type;
+				this.detail = init.detail;
+			}
+		},
+	};
+
+	vm.runInNewContext(source, {
+		window: win,
+		document: doc,
+		URL,
+		wp: { i18n: { __: (text) => text, _n: (s) => s, sprintf: (t) => t } },
+	});
+
+	const fireBeforeUnload = () => {
+		const event = {
+			defaultPrevented: false,
+			returnValue: undefined,
+			preventDefault() {
+				this.defaultPrevented = true;
+			},
+		};
+		(windowListeners.get('beforeunload') ?? []).forEach((fn) => fn(event));
+		return event;
+	};
+
+	// 1. User edits a field -> Save and check morphs and beforeunload is active.
+	branchInput.value = 'release';
+	(formListeners.get('input') ?? []).forEach((fn) => fn());
+	assert.equal(checkButton.textContent, 'Save and check');
+	assert.equal(fireBeforeUnload().defaultPrevented, true);
+
+	// 2. Enhanced Save starts: capture-phase htmx:beforeRequest records the submitted fingerprint before controls are disabled.
+	const saveXhr = { id: 'save-xhr' };
+	(documentListeners.get('htmx:beforeRequest') ?? []).forEach((fn) =>
+		fn({ target: saveButton, detail: { elt: saveButton, xhr: saveXhr } })
+	);
+	branchInput.disabled = true;
+
+	// 3. Save POST succeeds with HX-Location, dispatching package-settings-saved; follow-up GET later fails and re-enables controls before recovery navigation.
+	(documentListeners.get('ran-booster:package-settings-saved') ?? []).forEach(
+		(fn) => fn({ detail: { target: saveButton, xhr: saveXhr } })
+	);
+	branchInput.disabled = false;
+
+	assert.equal(
+		fireBeforeUnload().defaultPrevented,
+		false,
+		'Recovery navigation after a successful Save POST must not be blocked by beforeunload when values still match.'
+	);
+
+	// 4. Editing a field afterward must re-arm the leave guard.
+	branchInput.value = 'hotfix';
+	assert.equal(
+		fireBeforeUnload().defaultPrevented,
+		true,
+		'beforeunload must still guard edits made after the successful Save submission.'
+	);
+});

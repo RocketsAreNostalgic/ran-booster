@@ -7398,3 +7398,71 @@ test('an overlapping settings Save does not cancel a release-track change respon
 		'The release-track change HX-Location GET must swap normally to display Preview.'
 	);
 });
+
+test('holdSaveThroughRedirect dispatches package-settings-saved on 2xx HX-Location so recovery navigation clears the leave guard', () => {
+	const state = fixture();
+	const dispatched = [];
+	state.window.CustomEvent = class CustomEvent {
+		constructor(type, init = {}) {
+			this.type = type;
+			this.detail = init.detail;
+		}
+	};
+	state.document.dispatchEvent = (event) => {
+		dispatched.push(event);
+		return true;
+	};
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+
+	const attrs = new Map([
+		['data-ran-booster-enhanced-mutation', ''],
+		['data-ran-booster-package-settings-save', ''],
+	]);
+	const saveButton = {
+		id: 'ran-booster-package-settings-save',
+		hasAttribute: (name) => attrs.has(name),
+		getAttribute: (name) => attrs.get(name) ?? null,
+		closest: (selector) =>
+			selector === '[data-ran-booster-enhanced-mutation]'
+				? saveButton
+				: null,
+	};
+	const failedXhr = {
+		status: 422,
+		getResponseHeader: () => null,
+	};
+	state.listeners.get('htmx:beforeOnLoad')({
+		defaultPrevented: false,
+		detail: { elt: saveButton, xhr: failedXhr },
+	});
+	assert.equal(
+		dispatched.some(
+			(event) => event.type === 'ran-booster:package-settings-saved'
+		),
+		false
+	);
+
+	const savedXhr = {
+		status: 200,
+		getResponseHeader: (header) =>
+			header === 'HX-Location'
+				? JSON.stringify({
+						path: '/wp-admin/admin.php?page=ran-booster&saved=1',
+						target: '#wpbody-content',
+					})
+				: null,
+	};
+	state.listeners.get('htmx:beforeOnLoad')({
+		defaultPrevented: false,
+		detail: { elt: saveButton, xhr: savedXhr },
+	});
+	const savedEvent = dispatched.find(
+		(event) => event.type === 'ran-booster:package-settings-saved'
+	);
+	assert.ok(savedEvent);
+	assert.equal(savedEvent.detail.target, saveButton);
+	assert.equal(savedEvent.detail.xhr, savedXhr);
+});

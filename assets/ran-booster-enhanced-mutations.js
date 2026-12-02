@@ -1012,6 +1012,19 @@
 						path: parseHxLocationPath(location),
 						followUp: null,
 					};
+					if (
+						typeof document.dispatchEvent === 'function' &&
+						typeof window.CustomEvent === 'function'
+					) {
+						document.dispatchEvent(
+							new window.CustomEvent(
+								'ran-booster:package-settings-saved',
+								{
+									detail: { target: form, xhr },
+								}
+							)
+						);
+					}
 				} else if (isStandalonePackageCheck(form)) {
 					// HTMX retains only the latest queued HX-Location GET per target, so keep one slot.
 					pendingCheckFollowUp = {

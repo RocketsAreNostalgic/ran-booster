@@ -381,6 +381,79 @@
 		const pendingBeforeRequestRollbacks = new WeakMap();
 		let armedSuccess = null;
 		let sourceProgressVisible = false;
+		let packageSaveEpoch = 0;
+		const packageCheckEpochs = new WeakMap();
+		const pendingCheckFollowUps = [];
+		let nextRequestSeq = 0;
+		const requestSeqs = new WeakMap();
+		const errorRegionSeqsById = new Map();
+		const errorRegionSeqs = new WeakMap();
+
+		function parseHxLocationPath(location) {
+			let path = location;
+			try {
+				path = JSON.parse(location).path || location;
+			} catch {
+				// A plain path is the header's other form.
+			}
+			return path;
+		}
+
+		function isSupersededPackageCheck(xhr) {
+			return Boolean(
+				xhr &&
+				packageCheckEpochs.has(xhr) &&
+				packageCheckEpochs.get(xhr) < packageSaveEpoch
+			);
+		}
+
+		function clearPendingCheckFollowUp(xhr) {
+			const seq = xhr ? requestSeqs.get(xhr) : undefined;
+			if (!seq) {
+				return;
+			}
+			for (let i = pendingCheckFollowUps.length - 1; i >= 0; i--) {
+				if (pendingCheckFollowUps[i].seq === seq) {
+					pendingCheckFollowUps.splice(i, 1);
+				}
+			}
+		}
+
+		function getErrorRegionSeq(region) {
+			if (!region) {
+				return 0;
+			}
+			return region.id
+				? errorRegionSeqsById.get(region.id) || 0
+				: errorRegionSeqs.get(region) || 0;
+		}
+
+		function setErrorRegionSeq(region, seq) {
+			if (!region) {
+				return;
+			}
+			if (region.id) {
+				if (seq) {
+					errorRegionSeqsById.set(region.id, seq);
+				} else {
+					errorRegionSeqsById.delete(region.id);
+				}
+			} else if (seq) {
+				errorRegionSeqs.set(region, seq);
+			} else {
+				errorRegionSeqs.delete(region);
+			}
+		}
+
+		function isStaleErrorOwner(form, xhr) {
+			if (!form || !xhr || !requestSeqs.has(xhr)) {
+				return false;
+			}
+			const region = errorRegion(form);
+			return Boolean(
+				region && getErrorRegionSeq(region) > requestSeqs.get(xhr)
+			);
+		}
 
 		function showSourceProgress(visible) {
 			sourceProgressVisible = Boolean(visible);
@@ -530,6 +603,7 @@
 		}
 
 		function releaseTerminalRequestState(xhr) {
+			clearPendingCheckFollowUp(xhr);
 			if (!xhr || heldSave?.xhr === xhr || heldSave?.followUp === xhr) {
 				return;
 			}
@@ -591,6 +665,7 @@
 		function isStaleSourceRequest(event, form) {
 			const record = requests.get(event.detail?.xhr);
 			return (
+				isSupersededPackageCheck(event.detail?.xhr) ||
 				(form?.hasAttribute?.('data-ran-booster-source-choice') &&
 					event.detail?.xhr !== sourceRequest) ||
 				(record && requests.get(record.target) !== record)
@@ -736,7 +811,7 @@
 		}
 
 		function errorRegion(form) {
-			const target = form.dataset.ranBoosterErrorTarget || '';
+			const target = form.dataset?.ranBoosterErrorTarget || '';
 			if (/^#[A-Za-z][A-Za-z0-9_-]*$/.test(target)) {
 				return document.getElementById(target.slice(1));
 			}
@@ -826,26 +901,38 @@
 		// issues the follow-up, which then ends with afterRequest however it ends, or
 		// with an error event if it cannot start. Other saves reset as before.
 		function holdSaveThroughRedirect(event) {
-			const form = requestForm(event);
 			const xhr = event.detail?.xhr;
+			if (isSupersededPackageCheck(xhr)) {
+				event.preventDefault();
+				return;
+			}
+			const form = requestForm(event);
 			// A cancelled load (a stale request) issues no follow-up to wait for.
 			const location = xhr?.getResponseHeader?.('HX-Location');
 			if (
 				!event.defaultPrevented &&
-				form?.hasAttribute?.(
-					'data-ran-booster-package-settings-save'
-				) &&
 				xhr?.status >= 200 &&
 				xhr.status < 300 &&
 				location
 			) {
-				let path = location;
-				try {
-					path = JSON.parse(location).path || location;
-				} catch {
-					// A plain path is the header's other form.
+				if (
+					form?.hasAttribute?.(
+						'data-ran-booster-package-settings-save'
+					)
+				) {
+					heldSave = {
+						form,
+						xhr,
+						path: parseHxLocationPath(location),
+						followUp: null,
+					};
+				} else if (isPackageMutation(form)) {
+					pendingCheckFollowUps.push({
+						path: parseHxLocationPath(location),
+						epoch: packageCheckEpochs.get(xhr) ?? packageSaveEpoch,
+						seq: requestSeqs.get(xhr) || 0,
+					});
 				}
-				heldSave = { form, xhr, path, followUp: null };
 			}
 		}
 
@@ -862,17 +949,56 @@
 		// htmx issues the follow-up from the save's own response, before the save's
 		// afterRequest, so it is the first request for the saved address sent until then.
 		function captureFollowUp(event) {
+			const requestPath = event.detail?.pathInfo?.requestPath;
+			const followUpXhr = event.detail?.xhr;
 			if (
 				heldSave &&
 				!heldSave.followUp &&
-				samePage(event.detail?.pathInfo?.requestPath, heldSave.path)
+				samePage(requestPath, heldSave.path)
 			) {
-				heldSave.followUp = event.detail.xhr;
+				heldSave.followUp = followUpXhr;
 				if (
 					pendingInteractionState &&
 					pendingInteractionState.xhr === heldSave.xhr
 				) {
-					pendingInteractionState.xhr = event.detail.xhr;
+					pendingInteractionState.xhr = followUpXhr;
+				}
+				return;
+			}
+			if (followUpXhr && requestPath && pendingCheckFollowUps.length) {
+				const index = pendingCheckFollowUps.findIndex((entry) =>
+					samePage(requestPath, entry.path)
+				);
+				if (index !== -1) {
+					const [{ epoch }] = pendingCheckFollowUps.splice(index, 1);
+					packageCheckEpochs.set(followUpXhr, epoch);
+					const followUpElt = event.detail?.elt || event.target;
+					if (followUpElt?.addEventListener) {
+						const guardFollowUp = (loadEvent) => {
+							if (
+								loadEvent.detail?.xhr === followUpXhr &&
+								isSupersededPackageCheck(followUpXhr)
+							) {
+								loadEvent.preventDefault();
+							}
+						};
+						followUpElt.addEventListener(
+							'htmx:beforeOnLoad',
+							guardFollowUp,
+							true
+						);
+						followUpXhr.addEventListener?.(
+							'loadend',
+							() => {
+								followUpElt.removeEventListener?.(
+									'htmx:beforeOnLoad',
+									guardFollowUp,
+									true
+								);
+							},
+							{ once: true }
+						);
+					}
 				}
 			}
 		}
@@ -1362,6 +1488,29 @@
 					sourceRequest = event.detail.xhr;
 					showSourceProgress(true);
 				}
+				const xhr = event.detail?.xhr;
+				const isPackageSave = Boolean(
+					form.hasAttribute?.(
+						'data-ran-booster-package-settings-save'
+					)
+				);
+				const isPackageCheck =
+					!isPackageSave && isPackageMutation(form);
+				const previousPackageSaveEpoch = packageSaveEpoch;
+				const assignedPackageSaveEpoch = isPackageSave
+					? ++packageSaveEpoch
+					: previousPackageSaveEpoch;
+				if (isPackageCheck && xhr) {
+					packageCheckEpochs.set(xhr, packageSaveEpoch);
+				}
+				const seq = ++nextRequestSeq;
+				if (xhr) {
+					requestSeqs.set(xhr, seq);
+				}
+				let rollbackErrorRegion = errorRegion(form);
+				const previousErrorRegionSeq =
+					getErrorRegionSeq(rollbackErrorRegion);
+				setErrorRegionSeq(rollbackErrorRegion, seq);
 				let previousInteractionState = pendingInteractionState;
 				const target = event.detail?.target;
 				let previousTargetRecord = target
@@ -1372,13 +1521,13 @@
 					captureInteractionState(form, event.detail.xhr);
 				}
 				setBusy(form, event.detail.xhr);
-				const xhr = event.detail?.xhr;
 				const rollbackKey = xhr || form;
 				let settled = false;
 				const clearPending = function () {
 					previousTargetRecord = undefined;
 					previousSourceRequest = undefined;
 					previousInteractionState = undefined;
+					rollbackErrorRegion = undefined;
 					if (
 						pendingBeforeRequestRollbacks.get(rollbackKey) === entry
 					) {
@@ -1403,7 +1552,29 @@
 						const priorSourceProgressVisible =
 							previousSourceProgressVisible;
 						const priorInteractionState = previousInteractionState;
+						const priorErrorRegion = rollbackErrorRegion;
 						clearPending();
+						if (
+							isPackageSave &&
+							packageSaveEpoch === assignedPackageSaveEpoch
+						) {
+							packageSaveEpoch = previousPackageSaveEpoch;
+						}
+						if (isPackageCheck && xhr) {
+							packageCheckEpochs.delete(xhr);
+						}
+						if (xhr) {
+							requestSeqs.delete(xhr);
+						}
+						if (
+							priorErrorRegion &&
+							getErrorRegionSeq(priorErrorRegion) === seq
+						) {
+							setErrorRegionSeq(
+								priorErrorRegion,
+								previousErrorRegionSeq
+							);
+						}
 						if (captured) {
 							captured.cleanup();
 							if (requests.get(xhr) === captured.record) {
@@ -1533,6 +1704,10 @@
 		}
 
 		document.addEventListener('htmx:beforeSwap', function (event) {
+			if (isSupersededPackageCheck(event.detail?.xhr)) {
+				event.detail.shouldSwap = false;
+				return;
+			}
 			const save = requests.get(event.detail?.xhr);
 			if (save?.packageType) {
 				const response = new window.DOMParser().parseFromString(
@@ -1567,7 +1742,16 @@
 				}
 				if (failed || !samePackage || attempted) {
 					event.detail.shouldSwap = false;
-					restoreInteractionState(true);
+					if (
+						pendingInteractionState &&
+						(!pendingInteractionState.xhr ||
+							pendingInteractionState.xhr === event.detail.xhr)
+					) {
+						restoreInteractionState(true);
+					}
+					if (isStaleErrorOwner(save.form, event.detail.xhr)) {
+						return;
+					}
 					const notice = renderedFailureNotice(
 						save.form,
 						region || response,
@@ -1941,6 +2125,7 @@
 		document.addEventListener('htmx:configRequest', boundFollowUp);
 		document.addEventListener('htmx:afterRequest', function (event) {
 			const afterXhr = event.detail?.xhr;
+			clearPendingCheckFollowUp(afterXhr);
 			if (afterXhr === sourceRequest && sourceRequest) {
 				showSourceProgress(false);
 			}
@@ -2053,30 +2238,34 @@
 								undefined;
 						}
 					}
-					if (
-						isPackageMutation(form) ||
-						form.hasAttribute?.('data-ran-booster-source-choice') ||
-						errorRegion(form)?.id ===
-							'ran-booster-package-mutation-error'
-					) {
-						// This failure names no lock owner, so an earlier refusal's notice goes.
-						clearLockOwner();
-					}
-					focusError(
-						form,
-						wp.i18n.__(
-							'We could not complete that request. Please try again.',
-							'ran-booster'
-						)
-					);
-					// The generic sentence replaced any coded failure shown there.
-					const region = errorRegion(form);
-					if (
-						region?.hasAttribute?.(
-							'data-ran-booster-admin-mutation-error'
-						)
-					) {
-						pointToFailure(region, null);
+					if (!isStaleErrorOwner(form, errorXhr)) {
+						if (
+							isPackageMutation(form) ||
+							form.hasAttribute?.(
+								'data-ran-booster-source-choice'
+							) ||
+							errorRegion(form)?.id ===
+								'ran-booster-package-mutation-error'
+						) {
+							// This failure names no lock owner, so an earlier refusal's notice goes.
+							clearLockOwner();
+						}
+						focusError(
+							form,
+							wp.i18n.__(
+								'We could not complete that request. Please try again.',
+								'ran-booster'
+							)
+						);
+						// The generic sentence replaced any coded failure shown there.
+						const region = errorRegion(form);
+						if (
+							region?.hasAttribute?.(
+								'data-ran-booster-admin-mutation-error'
+							)
+						) {
+							pointToFailure(region, null);
+						}
 					}
 					if (
 						form.hasAttribute?.('data-ran-booster-source-choice') &&

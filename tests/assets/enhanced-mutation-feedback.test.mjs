@@ -6179,3 +6179,390 @@ test('a transport error on an older Check releases request preserves a newer Sav
 		undefined
 	);
 });
+
+test('a newer Save supersedes an older Check releases POST and its in-flight HX-Location GET', () => {
+	const state = fixture();
+	state.window.ranBoosterUI = {};
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+
+	const makePackageForm = (id, isSave) => {
+		const attrs = new Map([
+			['data-ran-booster-enhanced-mutation', ''],
+			['data-ran-booster-package-mutation', ''],
+		]);
+		if (isSave) {
+			attrs.set('data-ran-booster-package-settings-save', '');
+		}
+		const button = {
+			disabled: false,
+			classList: { add() {}, remove() {}, contains: () => false },
+			style: { minInlineSize: '' },
+			childNodes: [{ nodeValue: isSave ? 'Save' : 'Check releases' }],
+			getAttribute: () => null,
+			setAttribute() {},
+			removeAttribute() {},
+		};
+		const elements = [button];
+		elements.namedItem = (name) => {
+			if (name === 'ran_booster[action]') {
+				return { value: isSave ? 'edit-plugin' : 'check-releases' };
+			}
+			if (name === 'ran_booster[file]') {
+				return { value: 'demo/demo.php' };
+			}
+			return null;
+		};
+		const form = {
+			id,
+			isConnected: true,
+			dataset: {
+				ranBoosterErrorTarget: '#ran-booster-package-mutation-error',
+			},
+			ownerDocument: state.document,
+			elements,
+			classList: { add() {}, remove() {}, contains: () => false },
+			querySelector: () => button,
+			matches: (selector) =>
+				isSave
+					? selector === '[data-ran-booster-package-settings-save]'
+					: false,
+			closest: (selector) =>
+				selector === '[data-ran-booster-enhanced-mutation]'
+					? form
+					: null,
+			hasAttribute: (name) => attrs.has(name),
+			getAttribute: (name) => attrs.get(name) ?? null,
+			setAttribute: (name, value) => attrs.set(name, String(value)),
+			removeAttribute: (name) => attrs.delete(name),
+			addEventListener() {},
+			removeEventListener() {},
+		};
+		form.form = form;
+		return form;
+	};
+
+	const checkForm = makePackageForm('ran-booster-check-releases-form', false);
+	const saveForm = makePackageForm('ran-booster-package-edit-form', true);
+	const pageBeforeOnLoadListeners = new Set();
+	const pageTarget = {
+		id: 'wpbody-content',
+		isConnected: true,
+		addEventListener(name, fn) {
+			if (name === 'htmx:beforeOnLoad') {
+				pageBeforeOnLoadListeners.add(fn);
+			}
+		},
+		removeEventListener(name, fn) {
+			if (name === 'htmx:beforeOnLoad') {
+				pageBeforeOnLoadListeners.delete(fn);
+			}
+		},
+	};
+	const editTarget = {
+		id: 'ran-booster-package-edit-region',
+		isConnected: true,
+	};
+	const checkRedirectPath =
+		'/wp-admin/admin.php?page=ran-booster&tab=plugins&action=edit&package=demo%2Fdemo.php&release_check=1';
+	const checkPostXhr = {
+		status: 200,
+		addEventListener() {},
+		removeEventListener() {},
+		getResponseHeader: (header) =>
+			header === 'HX-Location'
+				? JSON.stringify({
+						path: checkRedirectPath,
+						target: '#wpbody-content',
+					})
+				: null,
+	};
+	const checkGetLoadend = [];
+	const checkGetXhr = {
+		status: 200,
+		addEventListener(name, fn) {
+			if (name === 'loadend') {
+				checkGetLoadend.push(fn);
+			}
+		},
+		removeEventListener() {},
+		getResponseHeader: () => null,
+	};
+	const saveXhr = {
+		status: 200,
+		addEventListener() {},
+		removeEventListener() {},
+		getResponseHeader: () => null,
+	};
+
+	// 1. Check releases POST returns HX-Location and starts its follow-up GET for #wpbody-content.
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: { elt: checkForm, target: pageTarget, xhr: checkPostXhr },
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:beforeSend')({
+		detail: { elt: checkForm, target: pageTarget, xhr: checkPostXhr },
+	});
+	let checkPostPrevented = false;
+	state.listeners.get('htmx:beforeOnLoad')({
+		defaultPrevented: false,
+		detail: { elt: checkForm, xhr: checkPostXhr },
+		preventDefault() {
+			checkPostPrevented = true;
+		},
+	});
+	assert.equal(checkPostPrevented, false);
+	state.listeners.get('htmx:beforeSend')({
+		detail: {
+			elt: pageTarget,
+			pathInfo: { requestPath: checkRedirectPath },
+			xhr: checkGetXhr,
+		},
+	});
+	assert.equal(pageBeforeOnLoadListeners.size, 1);
+	state.listeners.get('htmx:afterRequest')({
+		detail: { elt: checkForm, xhr: checkPostXhr },
+	});
+
+	// 2. User edits the form and triggers Save and check (which submits #ran-booster-package-settings-save).
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: { elt: saveForm, target: editTarget, xhr: saveXhr },
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:beforeSend')({
+		detail: { elt: saveForm, target: editTarget, xhr: saveXhr },
+	});
+
+	// 3. The late Check releases HX-Location GET finishes after Save started; both beforeOnLoad and beforeSwap block it.
+	let eltBeforeOnLoadPrevented = false;
+	pageBeforeOnLoadListeners.forEach((fn) =>
+		fn({
+			detail: { elt: pageTarget, xhr: checkGetXhr },
+			preventDefault() {
+				eltBeforeOnLoadPrevented = true;
+			},
+		})
+	);
+	assert.equal(
+		eltBeforeOnLoadPrevented,
+		true,
+		'Direct elt beforeOnLoad listener must cancel a superseded Check HX-Location GET even if detached.'
+	);
+
+	let docBeforeOnLoadPrevented = false;
+	state.listeners.get('htmx:beforeOnLoad')({
+		defaultPrevented: false,
+		detail: { elt: pageTarget, xhr: checkGetXhr },
+		preventDefault() {
+			docBeforeOnLoadPrevented = true;
+		},
+	});
+	assert.equal(
+		docBeforeOnLoadPrevented,
+		true,
+		'Document beforeOnLoad must cancel a superseded Check HX-Location GET.'
+	);
+
+	const swapDetail = {
+		elt: pageTarget,
+		xhr: checkGetXhr,
+		shouldSwap: true,
+	};
+	state.listeners.get('htmx:beforeSwap')({ detail: swapDetail });
+	assert.equal(
+		swapDetail.shouldSwap,
+		false,
+		'Document beforeSwap must refuse swapping a superseded Check HX-Location GET.'
+	);
+
+	checkGetLoadend.forEach((fn) => fn());
+	assert.equal(pageBeforeOnLoadListeners.size, 0);
+});
+
+test('a late Check releases transport error does not overwrite a newer Save failure on #ran-booster-package-mutation-error', async () => {
+	const state = fixture();
+	state.window.ranBoosterUI = {};
+	const disclosure = {
+		id: 'ran-booster-advanced-source-settings',
+		open: true,
+		hasAttribute: () => false,
+	};
+	const primary = {
+		textContent: 'The package changed.',
+		childElementCount: 0,
+	};
+	const sharedErrorAttrs = new Map([
+		['data-ran-booster-admin-mutation-error', ''],
+		['data-ran-booster-ui-notice', ''],
+		['data-ran-booster-error-code', 'package_edit_failed'],
+		['data-ran-booster-feedback-pointer', 'save-pointer'],
+	]);
+	const sharedErrorRegion = {
+		id: 'ran-booster-package-mutation-error',
+		hidden: false,
+		textContent: 'The package changed.',
+		hasAttribute: (name) => sharedErrorAttrs.has(name),
+		getAttribute: (name) => sharedErrorAttrs.get(name) ?? null,
+		setAttribute: (name, value) =>
+			sharedErrorAttrs.set(name, String(value)),
+		removeAttribute: (name) => sharedErrorAttrs.delete(name),
+		querySelector: (selector) =>
+			selector === '[data-ran-booster-ui-notice-primary]'
+				? primary
+				: null,
+		querySelectorAll: () => [],
+		focus() {},
+		scrollIntoView() {},
+	};
+	let lockOwnerRemoved = false;
+	state.document.querySelectorAll = (selector) =>
+		selector.includes('data-ran-booster-package-disclosure')
+			? [disclosure]
+			: [];
+	state.document.getElementById = (id) => {
+		if (id === 'ran-booster-package-mutation-error') {
+			return sharedErrorRegion;
+		}
+		if (id === 'ran-booster-updater-lock-owner') {
+			return {
+				remove() {
+					lockOwnerRemoved = true;
+				},
+			};
+		}
+		return null;
+	};
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+
+	const makeSharedErrorForm = (id, isSave) => {
+		const attrs = new Map([
+			['data-ran-booster-enhanced-mutation', ''],
+			['data-ran-booster-package-mutation', ''],
+		]);
+		if (isSave) {
+			attrs.set('data-ran-booster-package-settings-save', '');
+		}
+		const button = {
+			disabled: false,
+			classList: { add() {}, remove() {}, contains: () => false },
+			style: { minInlineSize: '' },
+			childNodes: [{ nodeValue: isSave ? 'Save' : 'Check releases' }],
+			getAttribute: () => null,
+			setAttribute() {},
+			removeAttribute() {},
+		};
+		const elements = [button];
+		elements.namedItem = (name) => {
+			if (name === 'ran_booster[action]') {
+				return { value: isSave ? 'edit-plugin' : 'check-releases' };
+			}
+			if (name === 'ran_booster[file]') {
+				return { value: 'demo/demo.php' };
+			}
+			return null;
+		};
+		const form = {
+			id,
+			isConnected: true,
+			dataset: {
+				ranBoosterErrorTarget: '#ran-booster-package-mutation-error',
+			},
+			ownerDocument: state.document,
+			elements,
+			classList: { add() {}, remove() {}, contains: () => false },
+			querySelector: () => button,
+			matches: (selector) =>
+				isSave
+					? selector === '[data-ran-booster-package-settings-save]'
+					: false,
+			closest: (selector) =>
+				selector === '[data-ran-booster-enhanced-mutation]'
+					? form
+					: null,
+			hasAttribute: (name) => attrs.has(name),
+			getAttribute: (name) => attrs.get(name) ?? null,
+			setAttribute: (name, value) => attrs.set(name, String(value)),
+			removeAttribute: (name) => attrs.delete(name),
+			addEventListener() {},
+			removeEventListener() {},
+		};
+		form.form = form;
+		return form;
+	};
+
+	const checkForm = makeSharedErrorForm(
+		'ran-booster-check-releases-form',
+		false
+	);
+	const saveForm = makeSharedErrorForm('ran-booster-package-edit-form', true);
+	const pageTarget = { id: 'wpbody-content', isConnected: true };
+	const editTarget = {
+		id: 'ran-booster-package-edit-region',
+		isConnected: true,
+	};
+	const checkXhr = {
+		status: 0,
+		addEventListener() {},
+		removeEventListener() {},
+		getResponseHeader: () => null,
+	};
+	const saveXhr = {
+		status: 409,
+		addEventListener() {},
+		removeEventListener() {},
+		getResponseHeader: () => null,
+	};
+
+	// 1. Check releases starts targeting #wpbody-content with #ran-booster-package-mutation-error.
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: { elt: checkForm, target: pageTarget, xhr: checkXhr },
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:beforeSend')({
+		detail: { elt: checkForm, target: pageTarget, xhr: checkXhr },
+	});
+
+	// 2. Save starts targeting #ran-booster-package-edit-region with the same shared error target.
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: { elt: saveForm, target: editTarget, xhr: saveXhr },
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:beforeSend')({
+		detail: { elt: saveForm, target: editTarget, xhr: saveXhr },
+	});
+
+	// 3. Late Check releases transport error arrives; Save's error notice and pointer must stay intact.
+	state.listeners.get('htmx:sendError')({
+		detail: { elt: checkForm, xhr: checkXhr },
+	});
+	state.listeners.get('htmx:afterRequest')({
+		detail: { elt: checkForm, xhr: checkXhr },
+	});
+	await new Promise((resolve) => setTimeout(resolve, 0));
+
+	assert.equal(primary.textContent, 'The package changed.');
+	assert.equal(
+		sharedErrorRegion.getAttribute('data-ran-booster-error-code'),
+		'package_edit_failed'
+	);
+	assert.equal(
+		sharedErrorRegion.getAttribute('data-ran-booster-feedback-pointer'),
+		'save-pointer'
+	);
+	assert.equal(lockOwnerRemoved, false);
+	assert.equal(
+		state.window.ranBoosterUI.rememberedDisclosureStates?.[
+			'ran-booster-advanced-source-settings'
+		],
+		true
+	);
+});

@@ -5500,3 +5500,133 @@ test('vetoing a source-choice navigation after an earlier one completed keeps so
 		'Rollback must not re-show source progress after the earlier navigation already finished.'
 	);
 });
+
+test('completed source-choice navigation releases the previous #wpbody-content target and its detached controls after settlement', async () => {
+	v8.setFlagsFromString('--expose_gc');
+	const gc = vm.runInNewContext('gc');
+	const state = fixture();
+	const progress = { hidden: true };
+	state.document.querySelector = (selector) =>
+		selector === '[data-ran-booster-source-progress]' ? progress : null;
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+
+	const refs = (() => {
+		const detachedForm = { id: 'ran-booster-package-edit-form' };
+		const detachedSave = { id: 'ran-booster-package-settings-save' };
+		const detachedCheck = { id: 'ran-booster-branch-readiness-check' };
+		const oldTarget = {
+			id: 'wpbody-content',
+			isConnected: true,
+			children: [detachedForm, detachedSave, detachedCheck],
+		};
+		const attrs = new Map([
+			['data-ran-booster-enhanced-mutation', ''],
+			['data-ran-booster-source-choice', 'release_asset'],
+		]);
+		const beforeOnLoadListeners = new Set();
+		const sourceLink = {
+			isConnected: true,
+			disabled: false,
+			ownerDocument: state.document,
+			classList: { add() {}, remove() {}, contains: () => false },
+			style: { minInlineSize: '' },
+			childNodes: [{ nodeValue: 'Published releases' }],
+			matches: (selector) => selector.includes('a'),
+			closest: (selector) =>
+				selector === '[data-ran-booster-enhanced-mutation]'
+					? sourceLink
+					: null,
+			hasAttribute: (name) => attrs.has(name),
+			getAttribute: (name) => attrs.get(name) ?? null,
+			setAttribute: (name, value) => attrs.set(name, String(value)),
+			removeAttribute: (name) => attrs.delete(name),
+			addEventListener: (name, fn) => {
+				if (name === 'htmx:beforeOnLoad') {
+					beforeOnLoadListeners.add(fn);
+				}
+			},
+			removeEventListener: (name, fn) => {
+				if (name === 'htmx:beforeOnLoad') {
+					beforeOnLoadListeners.delete(fn);
+				}
+			},
+		};
+		const loadendListeners = [];
+		const xhr = {
+			id: 'source-nav-1',
+			status: 200,
+			addEventListener: (name, fn) => {
+				if (name === 'loadend') {
+					loadendListeners.push(fn);
+				}
+			},
+			getResponseHeader: () => null,
+		};
+
+		state.listeners.get('htmx:beforeRequest')({
+			defaultPrevented: false,
+			detail: { elt: sourceLink, target: oldTarget, xhr },
+			preventDefault() {},
+		});
+		state.listeners.get('htmx:beforeSend')({
+			detail: { elt: sourceLink, target: oldTarget, xhr },
+		});
+		oldTarget.isConnected = false;
+		sourceLink.isConnected = false;
+		state.listeners.get('htmx:afterSwap')({
+			detail: { elt: sourceLink, xhr },
+		});
+		state.listeners.get('htmx:afterRequest')({
+			detail: { elt: sourceLink, xhr },
+		});
+		loadendListeners.forEach((fn) => fn());
+		state.listeners.get('htmx:afterSettle')({
+			detail: { elt: sourceLink, xhr },
+		});
+		while (state.animationFrames.length > 0) {
+			state.animationFrames.shift()();
+		}
+
+		return {
+			targetRef: new WeakRef(oldTarget),
+			formRef: new WeakRef(detachedForm),
+			saveRef: new WeakRef(detachedSave),
+			checkRef: new WeakRef(detachedCheck),
+			xhrRef: new WeakRef(xhr),
+		};
+	})();
+
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	gc();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	gc();
+
+	assert.equal(
+		refs.xhrRef.deref(),
+		undefined,
+		'Completed source-choice XHR must be released after settlement.'
+	);
+	assert.equal(
+		refs.targetRef.deref(),
+		undefined,
+		'Previous #wpbody-content target must be collectible after settlement.'
+	);
+	assert.equal(
+		refs.formRef.deref(),
+		undefined,
+		'Detached edit form must be collectible after enhanced source navigation settles.'
+	);
+	assert.equal(
+		refs.saveRef.deref(),
+		undefined,
+		'Detached Save button must be collectible after enhanced source navigation settles.'
+	);
+	assert.equal(
+		refs.checkRef.deref(),
+		undefined,
+		'Detached Check branch button must be collectible after enhanced source navigation settles.'
+	);
+});

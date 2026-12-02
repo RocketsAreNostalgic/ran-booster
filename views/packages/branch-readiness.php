@@ -306,7 +306,9 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 						type="submit"
 						id="ran-booster-branch-readiness-check"
 						class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"
+						<?php if ( current_user_can( 'plugin' === $package_view->get_type() ? 'update_plugins' : 'update_themes' ) ) { ?>
 						data-ran-booster-save-and-check
+						<?php } ?>
 						data-ran-booster-busy-label="<?php echo esc_attr( __( 'Checking…', 'ran-booster' ) ); ?>"
 						data-ran-booster-busy-message="<?php echo esc_attr( __( 'Checking the branch. This can take a few seconds.', 'ran-booster' ) ); ?>"
 						><?php esc_html_e( 'Check branch', 'ran-booster' ); ?></button>

@@ -1717,6 +1717,12 @@
 					restoreInteractionState(true);
 				}
 				if (
+					form.hasAttribute?.('data-ran-booster-source-choice') &&
+					event.detail?.xhr === sourceRequest
+				) {
+					sourceRequest = null;
+				}
+				if (
 					save?.resultMessage &&
 					!save.consumed &&
 					requests.get(save.target) === save &&
@@ -1931,8 +1937,22 @@
 					) {
 						pointToFailure(region, null);
 					}
+					if (
+						form.hasAttribute?.('data-ran-booster-source-choice') &&
+						event.detail?.xhr === sourceRequest
+					) {
+						sourceRequest = null;
+						showSourceProgress(false);
+					}
 				}
 			});
+		});
+
+		document.addEventListener('htmx:sendAbort', function (event) {
+			if (event.detail?.xhr === sourceRequest && sourceRequest) {
+				sourceRequest = null;
+				showSourceProgress(false);
+			}
 		});
 
 		window.ranBoosterEnhancedMutationFeedbackInitialized = true;

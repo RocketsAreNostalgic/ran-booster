@@ -5501,132 +5501,279 @@ test('vetoing a source-choice navigation after an earlier one completed keeps so
 	);
 });
 
-test('completed source-choice navigation releases the previous #wpbody-content target and its detached controls after settlement', async () => {
+test('completed, aborted, and 204 no-swap source-choice navigations release the previous #wpbody-content target and its detached controls', async () => {
 	v8.setFlagsFromString('--expose_gc');
 	const gc = vm.runInNewContext('gc');
-	const state = fixture();
-	const progress = { hidden: true };
-	state.document.querySelector = (selector) =>
-		selector === '[data-ran-booster-source-progress]' ? progress : null;
-	loadFunction('initEnhancedMutationFeedback', {
-		document: state.document,
-		window: state.window,
-	})();
 
-	const refs = (() => {
-		const detachedForm = { id: 'ran-booster-package-edit-form' };
-		const detachedSave = { id: 'ran-booster-package-settings-save' };
-		const detachedCheck = { id: 'ran-booster-branch-readiness-check' };
-		const oldTarget = {
-			id: 'wpbody-content',
-			isConnected: true,
-			children: [detachedForm, detachedSave, detachedCheck],
-		};
-		const attrs = new Map([
-			['data-ran-booster-enhanced-mutation', ''],
-			['data-ran-booster-source-choice', 'release_asset'],
-		]);
-		const beforeOnLoadListeners = new Set();
-		const sourceLink = {
-			isConnected: true,
-			disabled: false,
-			ownerDocument: state.document,
-			classList: { add() {}, remove() {}, contains: () => false },
-			style: { minInlineSize: '' },
-			childNodes: [{ nodeValue: 'Published releases' }],
-			matches: (selector) => selector.includes('a'),
-			closest: (selector) =>
-				selector === '[data-ran-booster-enhanced-mutation]'
-					? sourceLink
-					: null,
-			hasAttribute: (name) => attrs.has(name),
-			getAttribute: (name) => attrs.get(name) ?? null,
-			setAttribute: (name, value) => attrs.set(name, String(value)),
-			removeAttribute: (name) => attrs.delete(name),
-			addEventListener: (name, fn) => {
-				if (name === 'htmx:beforeOnLoad') {
-					beforeOnLoadListeners.add(fn);
+	for (const outcome of ['swap', 'abort', 'no-swap-204']) {
+		const state = fixture();
+		state.window.ranBoosterUI = {};
+		const progress = { hidden: true };
+		state.document.querySelector = (selector) =>
+			selector === '[data-ran-booster-source-progress]' ? progress : null;
+		loadFunction('initEnhancedMutationFeedback', {
+			document: state.document,
+			window: state.window,
+		})();
+
+		const refs = (() => {
+			const detachedForm = { id: 'ran-booster-package-edit-form' };
+			const detachedSave = { id: 'ran-booster-package-settings-save' };
+			const detachedCheck = { id: 'ran-booster-branch-readiness-check' };
+			const oldTarget = {
+				id: 'wpbody-content',
+				isConnected: true,
+				children: [detachedForm, detachedSave, detachedCheck],
+			};
+			const attrs = new Map([
+				['data-ran-booster-enhanced-mutation', ''],
+				['data-ran-booster-source-choice', 'release_asset'],
+			]);
+			const beforeOnLoadListeners = new Set();
+			const sourceLink = {
+				isConnected: true,
+				disabled: false,
+				ownerDocument: state.document,
+				classList: { add() {}, remove() {}, contains: () => false },
+				style: { minInlineSize: '' },
+				childNodes: [{ nodeValue: 'Published releases' }],
+				matches: (selector) => selector === 'a, button',
+				closest: (selector) =>
+					selector === '[data-ran-booster-enhanced-mutation]'
+						? sourceLink
+						: null,
+				hasAttribute: (name) => attrs.has(name),
+				getAttribute: (name) => attrs.get(name) ?? null,
+				setAttribute: (name, value) => attrs.set(name, String(value)),
+				removeAttribute: (name) => attrs.delete(name),
+				addEventListener: (name, fn) => {
+					if (name === 'htmx:beforeOnLoad') {
+						beforeOnLoadListeners.add(fn);
+					}
+				},
+				removeEventListener: (name, fn) => {
+					if (name === 'htmx:beforeOnLoad') {
+						beforeOnLoadListeners.delete(fn);
+					}
+				},
+			};
+			const loadendListeners = [];
+			const xhr = {
+				id: `source-nav-${outcome}`,
+				status: outcome === 'no-swap-204' ? 204 : 200,
+				addEventListener: (name, fn) => {
+					if (name === 'loadend') {
+						loadendListeners.push(fn);
+					}
+				},
+				getResponseHeader: () => null,
+			};
+
+			state.listeners.get('htmx:beforeRequest')({
+				defaultPrevented: false,
+				detail: { elt: sourceLink, target: oldTarget, xhr },
+				preventDefault() {},
+			});
+			assert.equal(
+				beforeOnLoadListeners.size,
+				1,
+				`captureRequest must register the #wpbody-content request record for ${outcome}.`
+			);
+			state.listeners.get('htmx:beforeSend')({
+				detail: { elt: sourceLink, target: oldTarget, xhr },
+			});
+			oldTarget.isConnected = false;
+			sourceLink.isConnected = false;
+
+			if (outcome === 'swap') {
+				state.listeners.get('htmx:afterSwap')({
+					detail: { elt: sourceLink, xhr },
+				});
+				state.listeners.get('htmx:afterRequest')({
+					detail: { elt: sourceLink, xhr },
+				});
+				loadendListeners.forEach((fn) => fn());
+				state.listeners.get('htmx:afterSettle')({
+					detail: { elt: sourceLink, xhr },
+				});
+				while (state.animationFrames.length > 0) {
+					state.animationFrames.shift()();
 				}
-			},
-			removeEventListener: (name, fn) => {
-				if (name === 'htmx:beforeOnLoad') {
-					beforeOnLoadListeners.delete(fn);
-				}
-			},
+			} else if (outcome === 'abort') {
+				state.listeners.get('htmx:afterRequest')({
+					detail: { elt: sourceLink, xhr },
+				});
+				state.listeners.get('htmx:sendAbort')({
+					detail: { elt: sourceLink, xhr },
+				});
+				loadendListeners.forEach((fn) => fn());
+			} else {
+				// HTTP 204 no-swap emits afterRequest + loadend with no afterSwap or afterSettle.
+				state.listeners.get('htmx:afterRequest')({
+					detail: { elt: sourceLink, xhr },
+				});
+				loadendListeners.forEach((fn) => fn());
+			}
+
+			assert.equal(beforeOnLoadListeners.size, 0);
+			return {
+				targetRef: new WeakRef(oldTarget),
+				formRef: new WeakRef(detachedForm),
+				saveRef: new WeakRef(detachedSave),
+				checkRef: new WeakRef(detachedCheck),
+				xhrRef: new WeakRef(xhr),
+			};
+		})();
+
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		gc();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		gc();
+
+		assert.equal(
+			state.window.ranBoosterUI.rememberedDisclosureStates,
+			undefined,
+			`rememberedDisclosureStates must clear on ${outcome}.`
+		);
+		assert.equal(
+			refs.xhrRef.deref(),
+			undefined,
+			`Source-choice XHR must be released on ${outcome}.`
+		);
+		assert.equal(
+			refs.targetRef.deref(),
+			undefined,
+			`Previous #wpbody-content target must be collectible on ${outcome}.`
+		);
+		assert.equal(
+			refs.formRef.deref(),
+			undefined,
+			`Detached edit form must be collectible on ${outcome}.`
+		);
+		assert.equal(
+			refs.saveRef.deref(),
+			undefined,
+			`Detached Save button must be collectible on ${outcome}.`
+		);
+		assert.equal(
+			refs.checkRef.deref(),
+			undefined,
+			`Detached Check branch button must be collectible on ${outcome}.`
+		);
+	}
+});
+
+test('aborting or 204-completing a superseded source-choice request preserves the newer active request', async () => {
+	for (const staleOutcome of ['abort', 'no-swap-204']) {
+		const state = fixture();
+		state.window.ranBoosterUI = {};
+		const progress = { hidden: true };
+		state.document.querySelector = (selector) =>
+			selector === '[data-ran-booster-source-progress]' ? progress : null;
+		loadFunction('initEnhancedMutationFeedback', {
+			document: state.document,
+			window: state.window,
+		})();
+
+		const makeLink = (choice) => {
+			const attrs = new Map([
+				['data-ran-booster-enhanced-mutation', ''],
+				['data-ran-booster-source-choice', choice],
+			]);
+			const link = {
+				isConnected: true,
+				disabled: false,
+				ownerDocument: state.document,
+				classList: { add() {}, remove() {}, contains: () => false },
+				style: { minInlineSize: '' },
+				childNodes: [{ nodeValue: choice }],
+				matches: (selector) => selector === 'a, button',
+				closest: (selector) =>
+					selector === '[data-ran-booster-enhanced-mutation]'
+						? link
+						: null,
+				hasAttribute: (name) => attrs.has(name),
+				getAttribute: (name) => attrs.get(name) ?? null,
+				setAttribute: (name, value) => attrs.set(name, String(value)),
+				removeAttribute: (name) => attrs.delete(name),
+				addEventListener() {},
+				removeEventListener() {},
+			};
+			return link;
 		};
-		const loadendListeners = [];
-		const xhr = {
-			id: 'source-nav-1',
+
+		const target = { id: 'wpbody-content', isConnected: true };
+		const firstLink = makeLink('release_asset');
+		const secondLink = makeLink('branch');
+		const firstXhr = {
+			id: `stale-${staleOutcome}`,
+			status: staleOutcome === 'no-swap-204' ? 204 : 0,
+			addEventListener() {},
+			getResponseHeader: () => null,
+		};
+		const secondXhr = {
+			id: `active-${staleOutcome}`,
 			status: 200,
-			addEventListener: (name, fn) => {
-				if (name === 'loadend') {
-					loadendListeners.push(fn);
-				}
-			},
+			addEventListener() {},
 			getResponseHeader: () => null,
 		};
 
 		state.listeners.get('htmx:beforeRequest')({
 			defaultPrevented: false,
-			detail: { elt: sourceLink, target: oldTarget, xhr },
+			detail: { elt: firstLink, target, xhr: firstXhr },
 			preventDefault() {},
 		});
 		state.listeners.get('htmx:beforeSend')({
-			detail: { elt: sourceLink, target: oldTarget, xhr },
+			detail: { elt: firstLink, target, xhr: firstXhr },
 		});
-		oldTarget.isConnected = false;
-		sourceLink.isConnected = false;
+
+		state.listeners.get('htmx:beforeRequest')({
+			defaultPrevented: false,
+			detail: { elt: secondLink, target, xhr: secondXhr },
+			preventDefault() {},
+		});
+		state.listeners.get('htmx:beforeSend')({
+			detail: { elt: secondLink, target, xhr: secondXhr },
+		});
+		const activeDisclosureStates =
+			state.window.ranBoosterUI.rememberedDisclosureStates;
+		assert.notEqual(activeDisclosureStates, undefined);
+		assert.equal(progress.hidden, false);
+
+		state.listeners.get('htmx:afterRequest')({
+			detail: { elt: firstLink, xhr: firstXhr },
+		});
+		if (staleOutcome === 'abort') {
+			state.listeners.get('htmx:sendAbort')({
+				detail: { elt: firstLink, xhr: firstXhr },
+			});
+		}
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		assert.equal(
+			progress.hidden,
+			false,
+			`Stale ${staleOutcome} must not hide progress for the active request.`
+		);
+		assert.equal(
+			state.window.ranBoosterUI.rememberedDisclosureStates,
+			activeDisclosureStates,
+			`Stale ${staleOutcome} must not clear remembered disclosures for the active request.`
+		);
+
 		state.listeners.get('htmx:afterSwap')({
-			detail: { elt: sourceLink, xhr },
+			detail: { elt: secondLink, xhr: secondXhr },
 		});
 		state.listeners.get('htmx:afterRequest')({
-			detail: { elt: sourceLink, xhr },
+			detail: { elt: secondLink, xhr: secondXhr },
 		});
-		loadendListeners.forEach((fn) => fn());
 		state.listeners.get('htmx:afterSettle')({
-			detail: { elt: sourceLink, xhr },
+			detail: { elt: secondLink, xhr: secondXhr },
 		});
-		while (state.animationFrames.length > 0) {
-			state.animationFrames.shift()();
-		}
-
-		return {
-			targetRef: new WeakRef(oldTarget),
-			formRef: new WeakRef(detachedForm),
-			saveRef: new WeakRef(detachedSave),
-			checkRef: new WeakRef(detachedCheck),
-			xhrRef: new WeakRef(xhr),
-		};
-	})();
-
-	await new Promise((resolve) => setTimeout(resolve, 0));
-	gc();
-	await new Promise((resolve) => setTimeout(resolve, 0));
-	gc();
-
-	assert.equal(
-		refs.xhrRef.deref(),
-		undefined,
-		'Completed source-choice XHR must be released after settlement.'
-	);
-	assert.equal(
-		refs.targetRef.deref(),
-		undefined,
-		'Previous #wpbody-content target must be collectible after settlement.'
-	);
-	assert.equal(
-		refs.formRef.deref(),
-		undefined,
-		'Detached edit form must be collectible after enhanced source navigation settles.'
-	);
-	assert.equal(
-		refs.saveRef.deref(),
-		undefined,
-		'Detached Save button must be collectible after enhanced source navigation settles.'
-	);
-	assert.equal(
-		refs.checkRef.deref(),
-		undefined,
-		'Detached Check branch button must be collectible after enhanced source navigation settles.'
-	);
+		assert.equal(progress.hidden, true);
+		assert.equal(
+			state.window.ranBoosterUI.rememberedDisclosureStates,
+			undefined
+		);
+	}
 });

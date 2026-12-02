@@ -842,9 +842,21 @@
 			if (!heldSave) {
 				return false;
 			}
-			const { form, xhr, path } = heldSave;
+			const { form, xhr, followUp, path } = heldSave;
 			heldSave = null;
 			resetBusy(form, xhr);
+			if (
+				pendingInteractionState &&
+				!pendingInteractionState.awaitingSettle &&
+				(pendingInteractionState.xhr === xhr ||
+					(followUp && pendingInteractionState.xhr === followUp))
+			) {
+				releaseOverflowAnchor(pendingInteractionState);
+				pendingInteractionState = null;
+				if (window.ranBoosterUI) {
+					window.ranBoosterUI.rememberedDisclosureStates = undefined;
+				}
+			}
 			// The save went through but the page load that follows it failed:
 			// load that address the ordinary way rather than keep the stale page.
 			if (failed && path) {
@@ -1590,9 +1602,11 @@
 				syncCredentialResultRow(result);
 			}
 			if (
-				!pendingInteractionState?.xhr ||
-				pendingInteractionState.xhr === event.detail?.xhr
+				pendingInteractionState &&
+				(!pendingInteractionState.xhr ||
+					pendingInteractionState.xhr === event.detail?.xhr)
 			) {
+				pendingInteractionState.awaitingSettle = true;
 				restoreInteractionState();
 			}
 			const save = requests.get(event.detail?.xhr);
@@ -1850,14 +1864,11 @@
 		});
 		document.addEventListener('htmx:configRequest', boundFollowUp);
 		document.addEventListener('htmx:afterRequest', function (event) {
-			if (event.detail?.xhr === sourceRequest && sourceRequest) {
+			const afterXhr = event.detail?.xhr;
+			if (afterXhr === sourceRequest && sourceRequest) {
 				showSourceProgress(false);
 			}
-			if (
-				heldSave &&
-				event.detail?.xhr === heldSave.xhr &&
-				!heldSave.followUp
-			) {
+			if (heldSave && afterXhr === heldSave.xhr && !heldSave.followUp) {
 				// No follow-up was started, so there is nothing to wait for.
 				releaseHeldSave();
 			} else if (isHeldFollowUp(event, false)) {
@@ -1871,7 +1882,49 @@
 			}
 			const form = requestForm(event);
 			if (form && heldSave?.form !== form) {
-				resetBusy(form, event.detail?.xhr);
+				resetBusy(form, afterXhr);
+			}
+			// A no-swap completion (such as HTTP 204) emits no afterSettle; release the matching
+			// sourceRequest and interaction state after any synchronous error/swap listeners finish.
+			const isCurrentSource =
+				Boolean(sourceRequest) && afterXhr === sourceRequest;
+			const capturedInteraction =
+				pendingInteractionState &&
+				(!pendingInteractionState.xhr ||
+					pendingInteractionState.xhr === afterXhr)
+					? pendingInteractionState
+					: null;
+			if (
+				(isCurrentSource || capturedInteraction) &&
+				!capturedInteraction?.awaitingSettle &&
+				heldSave?.xhr !== afterXhr &&
+				heldSave?.followUp !== afterXhr
+			) {
+				queueMicrotask(() => {
+					const awaitingSettle = Boolean(
+						pendingInteractionState?.awaitingSettle &&
+						(!pendingInteractionState.xhr ||
+							pendingInteractionState.xhr === afterXhr)
+					);
+					if (afterXhr === sourceRequest && !awaitingSettle) {
+						sourceRequest = null;
+						showSourceProgress(false);
+					}
+					if (
+						capturedInteraction &&
+						pendingInteractionState === capturedInteraction &&
+						!capturedInteraction.awaitingSettle &&
+						heldSave?.xhr !== afterXhr &&
+						heldSave?.followUp !== afterXhr
+					) {
+						releaseOverflowAnchor(pendingInteractionState);
+						pendingInteractionState = null;
+						if (window.ranBoosterUI) {
+							window.ranBoosterUI.rememberedDisclosureStates =
+								undefined;
+						}
+					}
+				});
 			}
 		});
 
@@ -1912,6 +1965,10 @@
 					}
 					releaseOverflowAnchor(pendingInteractionState);
 					pendingInteractionState = null;
+					if (window.ranBoosterUI) {
+						window.ranBoosterUI.rememberedDisclosureStates =
+							undefined;
+					}
 					if (
 						isPackageMutation(form) ||
 						form.hasAttribute?.('data-ran-booster-source-choice') ||
@@ -1949,9 +2006,32 @@
 		});
 
 		document.addEventListener('htmx:sendAbort', function (event) {
-			if (event.detail?.xhr === sourceRequest && sourceRequest) {
+			const abortedXhr = event.detail?.xhr;
+			if (
+				heldSave &&
+				(abortedXhr === heldSave.xhr ||
+					abortedXhr === heldSave.followUp)
+			) {
+				releaseHeldSave();
+			}
+			if (abortedXhr === sourceRequest && sourceRequest) {
 				sourceRequest = null;
 				showSourceProgress(false);
+			}
+			if (
+				pendingInteractionState &&
+				(!pendingInteractionState.xhr ||
+					pendingInteractionState.xhr === abortedXhr)
+			) {
+				releaseOverflowAnchor(pendingInteractionState);
+				pendingInteractionState = null;
+				if (window.ranBoosterUI) {
+					window.ranBoosterUI.rememberedDisclosureStates = undefined;
+				}
+			}
+			const form = requestForm(event);
+			if (form && heldSave?.form !== form) {
+				resetBusy(form, abortedXhr);
 			}
 		});
 

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 
 const source = fs.readFileSync(
 	new URL('../../assets/ran-booster-enhanced-mutations.js', import.meta.url),
@@ -5160,16 +5162,18 @@ test('a vetoed later Save restores an earlier in-flight request record and clean
 	assert.deepEqual(announced, ['Plugin settings saved.']);
 });
 
-test('repeated committed Saves on a retained target release predecessor records on beforeSend', async () => {
+test('repeated committed Saves on a retained target release predecessor records on beforeSend while in flight', async () => {
+	v8.setFlagsFromString('--expose_gc');
+	const gc = vm.runInNewContext('gc');
 	const state = fixture();
 	const announced = [];
 	state.window.ranBoosterAnnounce = (message) => announced.push(message);
-	const capturedRecords = new WeakMap();
+	const recordRefs = [];
 	const OrigWeakMap = globalThis.WeakMap;
 	class InspectableWeakMap extends OrigWeakMap {
 		set(key, value) {
 			if (key?.id === 'ran-booster-package-edit-region') {
-				capturedRecords.set(key, value);
+				recordRefs.push(new WeakRef(value));
 			}
 			return super.set(key, value);
 		}
@@ -5231,11 +5235,11 @@ test('repeated committed Saves on a retained target release predecessor records 
 		WeakMap: InspectableWeakMap,
 	})();
 
-	const sentXhrs = [];
-	for (let i = 0; i < 10; i += 1) {
+	const xhrRefs = [];
+	const runSave = (index, finish) => {
 		const loadendListeners = [];
 		const xhr = {
-			id: `retry-${i}`,
+			id: `retry-${index}`,
 			status: 422,
 			addEventListener: (name, fn) => {
 				if (name === 'loadend') {
@@ -5244,7 +5248,7 @@ test('repeated committed Saves on a retained target release predecessor records 
 			},
 			getResponseHeader: () => null,
 		};
-		sentXhrs.push(xhr);
+		xhrRefs.push(new WeakRef(xhr));
 		state.listeners.get('htmx:beforeRequest')({
 			defaultPrevented: false,
 			detail: { elt: trigger, target, xhr },
@@ -5253,36 +5257,43 @@ test('repeated committed Saves on a retained target release predecessor records 
 		state.listeners.get('htmx:beforeSend')({
 			detail: { elt: trigger, target, xhr },
 		});
-		state.listeners.get('htmx:afterRequest')({
-			detail: { elt: trigger, target, xhr },
-		});
-		loadendListeners.forEach((fn) => fn());
-	}
+		if (finish) {
+			state.listeners.get('htmx:afterRequest')({
+				detail: { elt: trigger, target, xhr },
+			});
+			loadendListeners.forEach((fn) => fn());
+			return null;
+		}
+		return { xhr, loadendListeners };
+	};
 
-	assert.equal(beforeOnLoadListeners.size, 0);
-	const latestRecord = capturedRecords.get(target);
-	assert.equal(latestRecord.xhr, sentXhrs[9]);
-	// The retained target record holds no link to any earlier XHR or record.
-	for (const value of Object.values(latestRecord)) {
-		assert.equal(
-			sentXhrs.slice(0, 9).includes(value),
-			false,
-			'Committed request record must not retain earlier XHR instances.'
-		);
+	for (let i = 0; i < 9; i += 1) {
+		runSave(i, true);
 	}
+	// Keep the 10th request in flight (after beforeSend, before loadend) to prove zero
+	// completed predecessors remain reachable through listener closures or target records.
+	const inFlight = runSave(9, false);
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	gc();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	gc();
+
 	assert.equal(
-		Object.prototype.hasOwnProperty.call(
-			latestRecord,
-			'previousTargetRecord'
-		),
-		false
+		xhrRefs.slice(0, 9).filter((ref) => ref.deref() !== undefined).length,
+		0,
+		'No earlier completed XHR may remain reachable while the 10th request is in flight.'
+	);
+	assert.equal(
+		recordRefs.slice(0, 9).filter((ref) => ref.deref() !== undefined)
+			.length,
+		0,
+		'No earlier completed request record may remain reachable while the 10th request is in flight.'
 	);
 
-	// A late before-request cancellation for an already-committed request is a no-op
-	// because beforeSend already released its rollback closure.
+	// A late before-request cancellation for the committed 10th request is a no-op.
 	const lateCancel = {
 		defaultPrevented: false,
-		detail: { elt: trigger, target, xhr: sentXhrs[9] },
+		detail: { elt: trigger, target, xhr: inFlight.xhr },
 		preventDefault() {
 			this.defaultPrevented = true;
 		},
@@ -5290,7 +5301,13 @@ test('repeated committed Saves on a retained target release predecessor records 
 	state.listeners.get('htmx:before-request')(lateCancel);
 	lateCancel.preventDefault();
 	await Promise.resolve();
-	assert.equal(capturedRecords.get(target), latestRecord);
+	assert.equal(beforeOnLoadListeners.size, 1);
+
+	state.listeners.get('htmx:afterRequest')({
+		detail: { elt: trigger, target, xhr: inFlight.xhr },
+	});
+	inFlight.loadendListeners.forEach((fn) => fn());
+	assert.equal(beforeOnLoadListeners.size, 0);
 	assert.deepEqual(announced, []);
 });
 

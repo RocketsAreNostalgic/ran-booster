@@ -428,13 +428,6 @@
 			) {
 				return;
 			}
-			const previousTargetRecord = requests.get(detail.target);
-			const previousSourceRequest = packageType
-				? sourceRequest
-				: undefined;
-			const previousSourceProgressVisible = packageType
-				? sourceProgressVisible
-				: undefined;
 			if (packageType) {
 				// An earlier source-choice read targets the enclosing WordPress page.
 				sourceRequest = null;
@@ -507,27 +500,11 @@
 			};
 			const cleanup = () => {
 				form.removeEventListener('htmx:beforeOnLoad', onLoad, true);
-				pendingBeforeRequestRollbacks.delete(detail.xhr);
+				pendingBeforeRequestRollbacks.get(detail.xhr)?.commit();
 			};
 			form.addEventListener('htmx:beforeOnLoad', onLoad, true);
 			detail.xhr.addEventListener('loadend', cleanup, { once: true });
-			return function rollbackCapturedRequest() {
-				cleanup();
-				if (requests.get(detail.xhr) === record) {
-					requests.delete(detail.xhr);
-				}
-				if (requests.get(detail.target) === record) {
-					if (previousTargetRecord) {
-						requests.set(detail.target, previousTargetRecord);
-					} else {
-						requests.delete(detail.target);
-					}
-				}
-				if (previousSourceRequest && !sourceRequest) {
-					sourceRequest = previousSourceRequest;
-					showSourceProgress(Boolean(previousSourceProgressVisible));
-				}
-			};
+			return { record, cleanup, packageType };
 		}
 
 		function enhancedFormFrom(element) {
@@ -1291,7 +1268,7 @@
 					return;
 				}
 
-				const previousSourceRequest = sourceRequest;
+				let previousSourceRequest = sourceRequest;
 				const previousSourceProgressVisible = sourceProgressVisible;
 				if (form.hasAttribute?.('data-ran-booster-source-choice')) {
 					if (
@@ -1305,58 +1282,106 @@
 					sourceRequest = event.detail.xhr;
 					showSourceProgress(true);
 				}
-				const previousInteractionState = pendingInteractionState;
-				const rollbackCapturedRequest = captureRequest(event, form);
+				let previousInteractionState = pendingInteractionState;
+				const target = event.detail?.target;
+				let previousTargetRecord = target
+					? requests.get(target)
+					: undefined;
+				const captured = captureRequest(event, form);
 				if (!form.dataset?.ranBoosterSettingsScope) {
 					captureInteractionState(form, event.detail.xhr);
 				}
 				setBusy(form, event.detail.xhr);
 				const xhr = event.detail?.xhr;
 				const rollbackKey = xhr || form;
-				let rolledBack = false;
-				const rollback = function () {
-					if (rolledBack) {
-						return;
-					}
-					rolledBack = true;
+				let settled = false;
+				const clearPending = function () {
+					previousTargetRecord = undefined;
+					previousSourceRequest = undefined;
+					previousInteractionState = undefined;
 					if (
-						pendingBeforeRequestRollbacks.get(rollbackKey) ===
-						rollback
+						pendingBeforeRequestRollbacks.get(rollbackKey) === entry
 					) {
 						pendingBeforeRequestRollbacks.delete(rollbackKey);
 					}
-					rollbackCapturedRequest?.();
-					if (
-						pendingInteractionState &&
-						pendingInteractionState.form === form &&
-						(!xhr || pendingInteractionState.xhr === xhr)
-					) {
-						releaseOverflowAnchor(pendingInteractionState);
-						pendingInteractionState = previousInteractionState;
-						if (window.ranBoosterUI) {
-							window.ranBoosterUI.rememberedDisclosureStates =
-								previousInteractionState?.disclosureStates;
-						}
-					}
-					if (
-						form.hasAttribute?.('data-ran-booster-source-choice') &&
-						sourceRequest === xhr
-					) {
-						sourceRequest = previousSourceRequest;
-						showSourceProgress(previousSourceProgressVisible);
-					}
-					resetBusy(form, xhr);
 				};
-				pendingBeforeRequestRollbacks.set(rollbackKey, rollback);
+				const entry = {
+					commit() {
+						if (settled) {
+							return;
+						}
+						settled = true;
+						clearPending();
+					},
+					rollback() {
+						if (settled) {
+							return;
+						}
+						settled = true;
+						const priorTargetRecord = previousTargetRecord;
+						const priorSourceRequest = previousSourceRequest;
+						const priorSourceProgressVisible =
+							previousSourceProgressVisible;
+						const priorInteractionState = previousInteractionState;
+						clearPending();
+						if (captured) {
+							captured.cleanup();
+							if (requests.get(xhr) === captured.record) {
+								requests.delete(xhr);
+							}
+							if (
+								target &&
+								requests.get(target) === captured.record
+							) {
+								if (priorTargetRecord) {
+									requests.set(target, priorTargetRecord);
+								} else {
+									requests.delete(target);
+								}
+							}
+							if (
+								captured.packageType &&
+								priorSourceRequest &&
+								!sourceRequest
+							) {
+								sourceRequest = priorSourceRequest;
+								showSourceProgress(priorSourceProgressVisible);
+							}
+						}
+						if (
+							pendingInteractionState &&
+							pendingInteractionState.form === form &&
+							(!xhr || pendingInteractionState.xhr === xhr)
+						) {
+							releaseOverflowAnchor(pendingInteractionState);
+							pendingInteractionState = priorInteractionState;
+							if (window.ranBoosterUI) {
+								window.ranBoosterUI.rememberedDisclosureStates =
+									priorInteractionState?.disclosureStates;
+							}
+						}
+						if (
+							form.hasAttribute?.(
+								'data-ran-booster-source-choice'
+							) &&
+							sourceRequest === xhr
+						) {
+							sourceRequest = priorSourceRequest;
+							showSourceProgress(priorSourceProgressVisible);
+						}
+						resetBusy(form, xhr);
+					},
+				};
+				pendingBeforeRequestRollbacks.set(rollbackKey, entry);
 				queueMicrotask(function () {
 					if (
 						event.defaultPrevented ||
 						(window.htmx &&
 							typeof xhr?.send === 'function' &&
 							pendingBeforeRequestRollbacks.get(rollbackKey) ===
-								rollback)
+								entry)
 					) {
-						rollback();
+						entry.rollback();
 					}
 				});
 			}
@@ -1367,17 +1392,17 @@
 			if (!rollbackKey) {
 				return;
 			}
-			const rollback = pendingBeforeRequestRollbacks.get(rollbackKey);
-			if (!rollback) {
+			const entry = pendingBeforeRequestRollbacks.get(rollbackKey);
+			if (!entry) {
 				return;
 			}
 			if (event.defaultPrevented) {
-				rollback();
+				entry.rollback();
 				return;
 			}
 			queueMicrotask(function () {
 				if (event.defaultPrevented) {
-					rollback();
+					entry.rollback();
 				}
 			});
 		});
@@ -1809,11 +1834,11 @@
 		// beforeSend fires only for a request nothing cancelled, so a held save is never waiting on one that was.
 		document.addEventListener('htmx:beforeSend', function (event) {
 			if (event.detail?.xhr) {
-				pendingBeforeRequestRollbacks.delete(event.detail.xhr);
+				pendingBeforeRequestRollbacks.get(event.detail.xhr)?.commit();
 			}
 			const form = requestForm(event);
 			if (form) {
-				pendingBeforeRequestRollbacks.delete(form);
+				pendingBeforeRequestRollbacks.get(form)?.commit();
 			}
 			captureFollowUp(event);
 		});

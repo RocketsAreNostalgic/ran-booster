@@ -5160,6 +5160,140 @@ test('a vetoed later Save restores an earlier in-flight request record and clean
 	assert.deepEqual(announced, ['Plugin settings saved.']);
 });
 
+test('repeated committed Saves on a retained target release predecessor records on beforeSend', async () => {
+	const state = fixture();
+	const announced = [];
+	state.window.ranBoosterAnnounce = (message) => announced.push(message);
+	const capturedRecords = new WeakMap();
+	const OrigWeakMap = globalThis.WeakMap;
+	class InspectableWeakMap extends OrigWeakMap {
+		set(key, value) {
+			if (key?.id === 'ran-booster-package-edit-region') {
+				capturedRecords.set(key, value);
+			}
+			return super.set(key, value);
+		}
+	}
+	const target = {
+		id: 'ran-booster-package-edit-region',
+		isConnected: true,
+	};
+	const editFields = {
+		'ran_booster[action]': { value: 'edit-plugin' },
+		'ran_booster[file]': { value: 'example/example.php' },
+	};
+	const editForm = {
+		id: 'ran-booster-package-edit-form',
+		elements: {
+			namedItem: (name) => editFields[name] ?? null,
+		},
+	};
+	const attrs = new Map([
+		['id', 'ran-booster-package-settings-save'],
+		['data-ran-booster-enhanced-mutation', ''],
+		['data-ran-booster-package-settings-save', ''],
+	]);
+	const beforeOnLoadListeners = new Set();
+	const trigger = {
+		id: 'ran-booster-package-settings-save',
+		form: editForm,
+		isConnected: true,
+		disabled: false,
+		classList: { add() {}, remove() {}, contains: () => false },
+		style: { minInlineSize: '' },
+		childNodes: [{ nodeValue: 'Save' }],
+		matches: (selector) =>
+			selector.includes('button') ||
+			selector === '[data-ran-booster-package-settings-save]',
+		closest: (selector) =>
+			selector === '[data-ran-booster-enhanced-mutation]'
+				? trigger
+				: null,
+		hasAttribute: (name) => attrs.has(name),
+		getAttribute: (name) => attrs.get(name) ?? null,
+		setAttribute: (name, value) => attrs.set(name, String(value)),
+		removeAttribute: (name) => attrs.delete(name),
+		addEventListener: (name, fn) => {
+			if (name === 'htmx:beforeOnLoad') {
+				beforeOnLoadListeners.add(fn);
+			}
+		},
+		removeEventListener: (name, fn) => {
+			if (name === 'htmx:beforeOnLoad') {
+				beforeOnLoadListeners.delete(fn);
+			}
+		},
+	};
+	state.document.getElementById = (id) => (id === target.id ? target : null);
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+		WeakMap: InspectableWeakMap,
+	})();
+
+	const sentXhrs = [];
+	for (let i = 0; i < 10; i += 1) {
+		const loadendListeners = [];
+		const xhr = {
+			id: `retry-${i}`,
+			status: 422,
+			addEventListener: (name, fn) => {
+				if (name === 'loadend') {
+					loadendListeners.push(fn);
+				}
+			},
+			getResponseHeader: () => null,
+		};
+		sentXhrs.push(xhr);
+		state.listeners.get('htmx:beforeRequest')({
+			defaultPrevented: false,
+			detail: { elt: trigger, target, xhr },
+			preventDefault() {},
+		});
+		state.listeners.get('htmx:beforeSend')({
+			detail: { elt: trigger, target, xhr },
+		});
+		state.listeners.get('htmx:afterRequest')({
+			detail: { elt: trigger, target, xhr },
+		});
+		loadendListeners.forEach((fn) => fn());
+	}
+
+	assert.equal(beforeOnLoadListeners.size, 0);
+	const latestRecord = capturedRecords.get(target);
+	assert.equal(latestRecord.xhr, sentXhrs[9]);
+	// The retained target record holds no link to any earlier XHR or record.
+	for (const value of Object.values(latestRecord)) {
+		assert.equal(
+			sentXhrs.slice(0, 9).includes(value),
+			false,
+			'Committed request record must not retain earlier XHR instances.'
+		);
+	}
+	assert.equal(
+		Object.prototype.hasOwnProperty.call(
+			latestRecord,
+			'previousTargetRecord'
+		),
+		false
+	);
+
+	// A late before-request cancellation for an already-committed request is a no-op
+	// because beforeSend already released its rollback closure.
+	const lateCancel = {
+		defaultPrevented: false,
+		detail: { elt: trigger, target, xhr: sentXhrs[9] },
+		preventDefault() {
+			this.defaultPrevented = true;
+		},
+	};
+	state.listeners.get('htmx:before-request')(lateCancel);
+	lateCancel.preventDefault();
+	await Promise.resolve();
+	assert.equal(capturedRecords.get(target), latestRecord);
+	assert.deepEqual(announced, []);
+});
+
 test('cancelling htmx:before-request or an extension veto rolls back Save busy state, while beforeSend commits it', async () => {
 	const state = fixture();
 	const dispatched = [];

@@ -428,6 +428,7 @@
 			) {
 				return;
 			}
+			const previousTargetRecord = requests.get(detail.target);
 			const previousSourceRequest = packageType
 				? sourceRequest
 				: undefined;
@@ -449,10 +450,6 @@
 				identifierField,
 				identifier,
 				operation,
-				previousTargetRecord: requests.get(detail.target),
-				previousSourceRequest,
-				previousSourceProgressVisible,
-				cleanup: null,
 			};
 			requests.set(detail.xhr, record);
 			requests.set(detail.target, record);
@@ -510,10 +507,27 @@
 			};
 			const cleanup = () => {
 				form.removeEventListener('htmx:beforeOnLoad', onLoad, true);
+				pendingBeforeRequestRollbacks.delete(detail.xhr);
 			};
-			record.cleanup = cleanup;
 			form.addEventListener('htmx:beforeOnLoad', onLoad, true);
 			detail.xhr.addEventListener('loadend', cleanup, { once: true });
+			return function rollbackCapturedRequest() {
+				cleanup();
+				if (requests.get(detail.xhr) === record) {
+					requests.delete(detail.xhr);
+				}
+				if (requests.get(detail.target) === record) {
+					if (previousTargetRecord) {
+						requests.set(detail.target, previousTargetRecord);
+					} else {
+						requests.delete(detail.target);
+					}
+				}
+				if (previousSourceRequest && !sourceRequest) {
+					sourceRequest = previousSourceRequest;
+					showSourceProgress(Boolean(previousSourceProgressVisible));
+				}
+			};
 		}
 
 		function enhancedFormFrom(element) {
@@ -1292,7 +1306,7 @@
 					showSourceProgress(true);
 				}
 				const previousInteractionState = pendingInteractionState;
-				captureRequest(event, form);
+				const rollbackCapturedRequest = captureRequest(event, form);
 				if (!form.dataset?.ranBoosterSettingsScope) {
 					captureInteractionState(form, event.detail.xhr);
 				}
@@ -1311,34 +1325,7 @@
 					) {
 						pendingBeforeRequestRollbacks.delete(rollbackKey);
 					}
-					if (xhr) {
-						const pending = requests.get(xhr);
-						if (pending) {
-							pending.cleanup?.();
-							requests.delete(xhr);
-							if (requests.get(pending.target) === pending) {
-								if (pending.previousTargetRecord) {
-									requests.set(
-										pending.target,
-										pending.previousTargetRecord
-									);
-								} else {
-									requests.delete(pending.target);
-								}
-							}
-							if (
-								pending.previousSourceRequest &&
-								!sourceRequest
-							) {
-								sourceRequest = pending.previousSourceRequest;
-								showSourceProgress(
-									Boolean(
-										pending.previousSourceProgressVisible
-									)
-								);
-							}
-						}
-					}
+					rollbackCapturedRequest?.();
 					if (
 						pendingInteractionState &&
 						pendingInteractionState.form === form &&

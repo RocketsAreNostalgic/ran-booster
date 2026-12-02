@@ -7,6 +7,7 @@ namespace RAN\Tests\Admin;
 require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
 
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\ProviderManagementTableRenderer;
 
@@ -35,7 +36,6 @@ final class ProviderManagementTableRendererTest extends TestCase {
 		self::assertStringContainsString( '<span class="screen-reader-text">Actions</span>', $html );
 		self::assertStringContainsString( 'Profile &lt;one&gt;', $html );
 		self::assertStringContainsString( 'orderby=name&amp;next=&lt;unsafe&gt;', $html );
-		self::assertSame( 2, substr_count( $html, 'aria-disabled="true" tabindex="-1"' ) );
 	}
 
 	public function test_it_renders_the_webhook_schema_without_access_only_columns(): void {
@@ -220,6 +220,60 @@ final class ProviderManagementTableRendererTest extends TestCase {
 		self::assertStringContainsString( 'paged=1&amp;mode=&lt;unsafe&gt;', $html );
 		self::assertStringContainsString( 'paged=3&amp;mode=&lt;unsafe&gt;', $html );
 		self::assertStringNotContainsString( 'aria-disabled="true"', $html );
+	}
+
+	#[TestWith( array( 0 ) )]
+	#[TestWith( array( 1 ) )]
+	public function test_a_single_page_keeps_only_the_count_and_rows_form( int $pages ): void {
+		$html = $this->render( ProviderManagementTableRenderer::ACCESS, array(), static function (): void {}, 'Empty', array( 'pages' => $pages ) );
+
+		self::assertStringContainsString( '<div class="ran-booster-provider-table-navigation">', $html );
+		self::assertStringContainsString( '<span>1 item</span>', $html );
+		self::assertStringContainsString( '<label for="ran-booster-credential-page-size">Rows</label>', $html );
+		self::assertStringContainsString( 'name="per_page"', $html );
+		self::assertStringNotContainsString( 'Page 1 of 1', $html );
+		self::assertStringNotContainsString( 'paged=', $html );
+		self::assertStringNotContainsString( '<svg', $html );
+		self::assertStringNotContainsString( 'Previous page', $html );
+		self::assertStringNotContainsString( 'Next page', $html );
+	}
+
+	#[TestWith( array( 1 ) )]
+	#[TestWith( array( 2 ) )]
+	#[TestWith( array( 3 ) )]
+	public function test_page_controls_have_named_chevrons_and_only_available_destinations_are_links( int $current ): void {
+		$html = $this->render(
+			ProviderManagementTableRenderer::WEBHOOK,
+			array(),
+			static function (): void {},
+			'Empty',
+			array(
+				'current'      => $current,
+				'pages'        => 3,
+				'page_label'   => "Page {$current} of 3",
+				'previous_url' => 'https://example.test/list?paged=' . ( $current - 1 ),
+				'next_url'     => 'https://example.test/list?paged=' . ( $current + 1 ),
+			)
+		);
+
+		$document = new \DOMDocument();
+		self::assertTrue( $document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING ) );
+		$xpath = new \DOMXPath( $document );
+		$nav   = '//div[@class="ran-booster-provider-table-navigation"]';
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $nav . '//span[text()="Page ' . $current . ' of 3"])' ) );
+		foreach ( array(
+			'Previous page' => $current - 1,
+			'Next page'     => $current + 1,
+		) as $label => $target ) {
+			$control = $nav . '//*[span[@class="screen-reader-text" and text()="' . $label . '"]]';
+			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $control . '/svg[@aria-hidden="true" and @focusable="false"]/path[@d])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $control . '[contains(@class,"ran-wp-ui-button is-neutral is-outline") and not(contains(@class,"is-compact"))])' ) );
+			if ( $target >= 1 && $target <= 3 ) {
+				self::assertSame( 1.0, $xpath->evaluate( 'count(' . $control . '[self::a and @href="https://example.test/list?paged=' . $target . '" and not(@aria-disabled) and not(@tabindex)])' ) );
+			} else {
+				self::assertSame( 1.0, $xpath->evaluate( 'count(' . $control . '[self::span and @role="link" and @aria-disabled="true" and not(@href) and not(@tabindex)])' ) );
+			}
+		}
 	}
 
 	public function test_it_rejects_unsupported_table_types_before_rendering(): void {

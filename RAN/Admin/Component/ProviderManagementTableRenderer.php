@@ -225,11 +225,30 @@ final class ProviderManagementTableRenderer {
 					</select>
 					<button type="submit" class="<?php echo esc_attr( ButtonClasses::for( 'neutral', 'outline', true ) . ' screen-reader-text' ); ?>"><?php esc_html_e( 'Apply', 'ran-booster' ); ?></button>
 				</form>
-				<a class="<?php echo esc_attr( ButtonClasses::for( 'neutral', 'outline', true, true ) . ( 1 >= $current ? ' disabled' : '' ) ); ?>" href="<?php echo esc_url( $pagination['previous_url'] ); ?>" aria-disabled="<?php echo 1 >= $current ? 'true' : 'false'; ?>" <?php echo 1 >= $current ? 'tabindex="-1"' : ''; ?>>&lsaquo;</a>
-				<span><?php echo esc_html( $pagination['page_label'] ); ?></span>
-				<a class="<?php echo esc_attr( ButtonClasses::for( 'neutral', 'outline', true, true ) . ( $current >= $pages ? ' disabled' : '' ) ); ?>" href="<?php echo esc_url( $pagination['next_url'] ); ?>" aria-disabled="<?php echo $current >= $pages ? 'true' : 'false'; ?>" <?php echo $current >= $pages ? 'tabindex="-1"' : ''; ?>>&rsaquo;</a>
+				<?php if ( $pages > 1 ) { ?>
+					<?php $this->render_page_control( true, $current > 1 ? $pagination['previous_url'] : null ); ?>
+					<span><?php echo esc_html( $pagination['page_label'] ); ?></span>
+					<?php $this->render_page_control( false, $current < $pages ? $pagination['next_url'] : null ); ?>
+				<?php } ?>
 			</div>
 		</div>
 		<?php
+	}
+
+	private function render_page_control( bool $previous, ?string $url ): void {
+		if ( null === $url ) {
+			?>
+			<span role="link" aria-disabled="true" class="<?php echo esc_attr( ButtonClasses::for( 'neutral', 'outline' ) ); ?>">
+			<?php
+		} else {
+			?>
+			<a href="<?php echo esc_url( $url ); ?>" class="<?php echo esc_attr( ButtonClasses::for( 'neutral', 'outline', false, true ) ); ?>">
+			<?php
+		}
+		?>
+			<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="<?php echo $previous ? 'M12 4l-6 6 6 6' : 'M8 4l6 6-6 6'; ?>"/></svg>
+			<span class="screen-reader-text"><?php echo $previous ? esc_html__( 'Previous page', 'ran-booster' ) : esc_html__( 'Next page', 'ran-booster' ); ?></span>
+		<?php
+		echo null === $url ? '</span>' : '</a>';
 	}
 }

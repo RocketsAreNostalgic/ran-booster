@@ -98,7 +98,7 @@ $origin_labels = array(
 					<?php } ?>
 				<?php } ?>
 			</select>
-			<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"><?php esc_html_e( 'Filter', 'ran-booster' ); ?></button>
+			<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' ) ); ?>"><?php esc_html_e( 'Filter', 'ran-booster' ); ?></button>
 			<?php if ( '' !== $selected_provider || '' !== $selected_package ) { ?>
 				<a class="ran-booster-package-list-filters__clear" href="<?php echo esc_url( $troubleshooting_base . '&panel=activity' ); ?>"><?php esc_html_e( 'Clear filters', 'ran-booster' ); ?></a>
 			<?php } ?>

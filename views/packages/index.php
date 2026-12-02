@@ -257,7 +257,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 				<option value="failed" <?php selected( 'failed', $package_list_state['attention'] ); ?><?php disabled( ! $package_attention_enabled ); ?>><?php esc_html_e( 'Update failed', 'ran-booster' ); ?></option>
 				<option value="paused" <?php selected( 'paused', $package_list_state['attention'] ); ?>><?php esc_html_e( 'Paused', 'ran-booster' ); ?></option>
 			</select>
-			<button class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" type="submit"><?php esc_html_e( 'Filter', 'ran-booster' ); ?></button>
+			<button class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' ) ); ?>" type="submit"><?php esc_html_e( 'Filter', 'ran-booster' ); ?></button>
 			<?php if ( $has_package_list_filters ) { ?>
 				<a class="ran-booster-package-list-filters__clear" href="<?php echo esc_url( $clear_filters_url ); ?>"><?php esc_html_e( 'Clear filters', 'ran-booster' ); ?></a>
 			<?php } ?>
@@ -274,7 +274,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 				<?php $package_search_label = sprintf( /* translators: %s is plugins or themes. */ __( 'Search managed %s', 'ran-booster' ), strtolower( $package_view->get_plural_label() ) ); ?>
 				<label class="screen-reader-text" for="ran-booster-<?php echo esc_attr( $package_view->get_type() ); ?>-search"><?php echo esc_html( $package_search_label ); ?></label>
 				<input id="ran-booster-<?php echo esc_attr( $package_view->get_type() ); ?>-search" class="wp-filter-search" type="search" name="s" value="<?php echo esc_attr( $package_list_state['search'] ); ?>" placeholder="<?php echo esc_attr( $package_search_label ); ?>">
-				<button class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" type="submit"><?php esc_html_e( 'Search', 'ran-booster' ); ?></button>
+				<button class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' ) ); ?>" type="submit"><?php esc_html_e( 'Search', 'ran-booster' ); ?></button>
 			</p>
 		</form>
 	</div>

@@ -1080,6 +1080,18 @@
 	margin-block: 0 var(--ran-booster-card-gap);
 }
 
+/* The mounted icon is anchored to the first line even when the header wraps. */
+.ran-booster-admin
+	:is(
+		[data-ran-booster-ui-disclosure="settings-card"],
+		[data-ran-booster-ui-disclosure="settings-configuration"],
+		[data-ran-booster-ui-disclosure="settings-storage"]
+	)
+	> details[data-ran-booster-ui-disclosure-fallback]
+	> summary::after {
+	align-self: start;
+}
+
 .ran-booster-admin
 	.ran-booster-settings__card-body.ran-booster-disclosure__body {
 	padding-block: var(--ran-booster-space-16)

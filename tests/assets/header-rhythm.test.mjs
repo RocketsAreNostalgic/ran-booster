@@ -102,97 +102,92 @@ const narrowMedia = () => {
 	assert.fail('the 480px media block is not closed');
 };
 
-test('the narrow advanced fallback grid outranks the generic fallback flex', () => {
+test('Install lays out the native summary and mounted trigger on the same grid', () => {
 	const grid = rules.find(
 		(r) =>
-			r.selector.includes('package-advanced-settings') &&
 			r.selector.includes(createScope) &&
-			r.body.includes('display: grid')
-	);
-	const flex = rules.find(
-		(r) =>
-			r.selector.endsWith('> summary') && r.body.includes('display: flex')
+			r.selector.includes(':is(summary, [role="button"])') &&
+			r.selector.includes(':has(.ran-booster-advanced-source-summary)')
 	);
 	assert.ok(grid);
-	assert.ok(flex);
-	const createGrid = branches(grid.selector).find((s) =>
-		s.includes(createScope)
-	);
-	assert.ok(createGrid);
-	assert.ok(outranks(specificity(createGrid), specificity(flex.selector)));
+	assert.match(grid.body, /display: grid/);
+	assert.match(grid.body, /fit-content\(50%\) minmax\(0, 1fr\) auto/);
 	assert.match(grid.body, /align-items: start/);
-	assert.match(grid.body, /row-gap: var\(--ran-booster-space-4\)/);
-	assert.ok(parse(narrowMedia()).some((r) => r.selector === grid.selector));
+	assert.match(
+		grid.body,
+		/gap: var\(--ran-booster-space-4\) var\(--wpds-dimension-gap-sm\)/
+	);
+	const wrappers = rules.find(
+		(r) =>
+			r.selector.includes(createScope) &&
+			r.body.includes('display: contents')
+	);
+	assert.ok(wrappers);
+	assert.match(wrappers.selector, /\[role="button"\] > :first-child/);
+	assert.match(wrappers.selector, /, \.ran-booster-ui-disclosure__meta\)/);
 });
 
-test('advanced summary typography applies only at the narrow breakpoint', () => {
-	const summaries = rules.filter(
+test('Install uses the same note typography and title line height at every width', () => {
+	const note = rules.find(
 		(r) =>
-			r.selector.includes('package-advanced-settings') &&
-			r.selector.endsWith('.ran-booster-advanced-source-summary') &&
-			r.body.includes('font-size:')
+			r.selector.includes(createScope) &&
+			r.selector.endsWith('.ran-booster-advanced-source-summary')
 	);
-	assert.equal(summaries.length, 1, 'one scoped font-size correction exists');
-	const [summary] = summaries;
-	const fallback = parse(packageSettings).find(
-		(r) =>
-			r.selector.endsWith(
-				'.ran-booster-settings-disclosure > summary small'
-			) && r.body.includes('font-size:')
-	);
-	assert.ok(summary);
-	assert.ok(fallback);
-	assert.match(summary.body, /font-size: var\(--ran-booster-font-size-sm\)/);
-	assert.match(summary.body, /overflow-wrap: anywhere/);
-	assert.ok(summary.selector.includes(createScope));
-	assert.ok(
-		parse(narrowMedia()).some((r) => r.selector === summary.selector),
-		'the font-size correction must not apply at 512px'
-	);
-	assert.ok(
-		outranks(specificity(summary.selector), specificity(fallback.selector))
-	);
-});
-
-test('the narrow fallback title and metadata keep the mounted row geometry', () => {
+	assert.ok(note);
+	assert.match(note.body, /display: flex/);
+	assert.match(note.body, /margin: 0/);
+	assert.match(note.body, /font-size: var\(--ran-booster-font-size-sm\)/);
+	assert.match(note.body, /overflow-wrap: anywhere/);
 	const title = rules.find(
 		(r) =>
-			r.selector.includes('package-advanced-settings') &&
 			r.selector.includes(createScope) &&
 			r.selector.endsWith('> .ran-booster-section__title')
 	);
-	const meta = rules.find(
-		(r) =>
-			r.selector.includes('package-advanced-settings') &&
-			r.selector.includes(createScope) &&
-			r.selector.endsWith('> [data-ran-booster-ui-disclosure-meta]')
-	);
-	const small = parse(packageSettings).filter((r) =>
-		r.selector.endsWith('.ran-booster-settings-disclosure > summary small')
-	);
 	assert.ok(title);
-	assert.ok(meta);
-	assert.equal(
-		rules.filter(
-			(r) =>
-				r.selector.includes('package-advanced-settings') &&
-				r.selector.endsWith('> .ran-booster-section__title') &&
-				r.body.includes('line-height: inherit')
-		).length,
-		1,
-		'the title correction must not escape the Create scope'
-	);
-	assert.ok(parse(narrowMedia()).some((r) => r.selector === title.selector));
-	assert.ok(parse(narrowMedia()).some((r) => r.selector === meta.selector));
 	assert.match(title.body, /line-height: inherit/);
-	assert.match(meta.body, /display: flex/);
-	assert.match(meta.body, /grid-column: 1;/);
-	assert.match(meta.body, /margin-block-start: 0/);
-	for (const rule of small) {
-		assert.ok(
-			outranks(specificity(meta.selector), specificity(rule.selector))
-		);
-	}
+	assert.ok(
+		!parse(narrowMedia()).some(
+			(r) => r.selector === note.selector || r.selector === title.selector
+		)
+	);
+});
+
+test('the narrow Install grid puts the note under the title and keeps the chevron beside it', () => {
+	const narrow = parse(narrowMedia());
+	const grid = narrow.find((r) => r.body.includes('display: grid'));
+	assert.ok(grid);
+	assert.match(
+		grid.selector,
+		/details\[data-ran-booster-ui-disclosure-fallback\] > summary/
+	);
+	assert.match(
+		grid.selector,
+		/\[role="button"\]:has\(\.ran-booster-advanced-source-summary\)/
+	);
+	assert.match(grid.body, /grid-template-columns: minmax\(0, 1fr\) auto/);
+	const icon = narrow.find((r) => r.selector.includes('summary::after'));
+	assert.ok(icon);
+	assert.match(icon.selector, /> :last-child$/);
+	assert.match(icon.body, /grid-column: 2; grid-row: 1;/);
+	const note = narrow.find(
+		(r) =>
+			r.selector.includes(createScope) &&
+			r.body.includes('justify-self: start')
+	);
+	assert.ok(note);
+	assert.match(note.body, /grid-column: 1;/);
+});
+
+test('Settings anchors the native chevron to the first title line even with a strapline or badge', () => {
+	const icon = parse(packageSettings).find(
+		(r) =>
+			r.selector.includes('"settings-card"') &&
+			r.selector.endsWith('> summary::after')
+	);
+	assert.ok(icon);
+	assert.match(icon.selector, /"settings-configuration"/);
+	assert.match(icon.selector, /"settings-storage"/);
+	assert.match(icon.body, /align-self: start/);
 });
 
 test('Edit retains its original fallback grid and meta rules', () => {

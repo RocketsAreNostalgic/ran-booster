@@ -6929,3 +6929,279 @@ test('removing a settling edit region before htmx:afterSettle releases the compl
 		);
 	}
 });
+
+test('three pre-Save Check clicks do not cancel a fresh post-Save Check GET and cancelled queued GETs release their XHR', async () => {
+	v8.setFlagsFromString('--expose_gc');
+	const gc = vm.runInNewContext('gc');
+
+	const state = fixture();
+	state.window.ranBoosterUI = {};
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+
+	const makePackageForm = (id, isSave) => {
+		const attrs = new Map([
+			['data-ran-booster-enhanced-mutation', ''],
+			['data-ran-booster-package-mutation', ''],
+		]);
+		if (isSave) {
+			attrs.set('data-ran-booster-package-settings-save', '');
+		}
+		const button = {
+			disabled: false,
+			classList: { add() {}, remove() {}, contains: () => false },
+			style: { minInlineSize: '' },
+			childNodes: [{ nodeValue: isSave ? 'Save' : 'Check releases' }],
+			getAttribute: () => null,
+			setAttribute() {},
+			removeAttribute() {},
+		};
+		const elements = [button];
+		elements.namedItem = (name) => {
+			if (name === 'ran_booster[action]') {
+				return { value: isSave ? 'edit-plugin' : 'check-releases' };
+			}
+			if (name === 'ran_booster[file]') {
+				return { value: 'demo/demo.php' };
+			}
+			return null;
+		};
+		const form = {
+			id,
+			isConnected: true,
+			dataset: {
+				ranBoosterErrorTarget: '#ran-booster-package-mutation-error',
+			},
+			ownerDocument: state.document,
+			elements,
+			classList: { add() {}, remove() {}, contains: () => false },
+			querySelector: () => button,
+			matches: (selector) =>
+				isSave
+					? selector === '[data-ran-booster-package-settings-save]'
+					: false,
+			closest: (selector) =>
+				selector === '[data-ran-booster-enhanced-mutation]'
+					? form
+					: null,
+			hasAttribute: (name) => attrs.has(name),
+			getAttribute: (name) => attrs.get(name) ?? null,
+			setAttribute: (name, value) => attrs.set(name, String(value)),
+			removeAttribute: (name) => attrs.delete(name),
+			addEventListener() {},
+			removeEventListener() {},
+		};
+		form.form = form;
+		return form;
+	};
+
+	const checkForm = makePackageForm('ran-booster-check-releases-form', false);
+	const saveForm = makePackageForm('ran-booster-package-edit-form', true);
+	const bodyBeforeOnLoadListeners = new Set();
+	const bodyElt = {
+		id: 'wpbody-content',
+		isConnected: true,
+		addEventListener(name, fn) {
+			if (name === 'htmx:beforeOnLoad') {
+				bodyBeforeOnLoadListeners.add(fn);
+			}
+		},
+		removeEventListener(name, fn) {
+			if (name === 'htmx:beforeOnLoad') {
+				bodyBeforeOnLoadListeners.delete(fn);
+			}
+		},
+	};
+	const editTarget = {
+		id: 'ran-booster-package-edit-region',
+		isConnected: true,
+	};
+	const checkRedirectPath =
+		'/wp-admin/admin.php?page=ran-booster&tab=plugins&action=edit&package=demo%2Fdemo.php&release_check=1';
+	const makeCheckPostXhr = () => ({
+		status: 200,
+		addEventListener() {},
+		removeEventListener() {},
+		getResponseHeader: (header) =>
+			header === 'HX-Location'
+				? JSON.stringify({
+						path: checkRedirectPath,
+						target: '#wpbody-content',
+					})
+				: null,
+	});
+	const runCheckPost = () => {
+		const postXhr = makeCheckPostXhr();
+		state.listeners.get('htmx:beforeRequest')({
+			defaultPrevented: false,
+			detail: { elt: checkForm, target: bodyElt, xhr: postXhr },
+			preventDefault() {},
+		});
+		state.listeners.get('htmx:beforeSend')({
+			detail: { elt: checkForm, target: bodyElt, xhr: postXhr },
+		});
+		state.listeners.get('htmx:beforeOnLoad')({
+			defaultPrevented: false,
+			detail: { elt: checkForm, xhr: postXhr },
+			preventDefault() {},
+		});
+		state.listeners.get('htmx:afterRequest')({
+			detail: { elt: checkForm, xhr: postXhr },
+		});
+	};
+
+	// 1. Check click #1 starts GET #1 (sent and still pending).
+	const get1Loadend = [];
+	const get1 = {
+		status: 200,
+		addEventListener(name, fn) {
+			if (name === 'loadend') {
+				get1Loadend.push(fn);
+			}
+		},
+		removeEventListener() {},
+		getResponseHeader: () => null,
+	};
+	runCheckPost();
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: {
+			elt: bodyElt,
+			pathInfo: { requestPath: checkRedirectPath },
+			xhr: get1,
+		},
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:beforeSend')({
+		detail: {
+			elt: bodyElt,
+			pathInfo: { requestPath: checkRedirectPath },
+			xhr: get1,
+		},
+	});
+	assert.equal(bodyBeforeOnLoadListeners.size, 1);
+
+	// 2. Check click #2 and click #3 while GET #1 is still pending (HTMX replaces queued #2 with #3).
+	runCheckPost();
+	runCheckPost();
+
+	// 3. Edit and click Save and check (advances packageSaveEpoch).
+	const saveXhr = {
+		status: 200,
+		addEventListener() {},
+		removeEventListener() {},
+		getResponseHeader: () => null,
+	};
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: { elt: saveForm, target: editTarget, xhr: saveXhr },
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:beforeSend')({
+		detail: { elt: saveForm, target: editTarget, xhr: saveXhr },
+	});
+
+	// 4. GET #1 completes (blocked and cleaned up), then HTMX dequeues ONLY GET #3, which cancels at beforeRequest without attaching a listener.
+	const get1Swap = { elt: bodyElt, xhr: get1, shouldSwap: true };
+	state.listeners.get('htmx:beforeSwap')({ detail: get1Swap });
+	assert.equal(get1Swap.shouldSwap, false);
+	get1Loadend.forEach((fn) => fn());
+	assert.equal(bodyBeforeOnLoadListeners.size, 0);
+
+	const cancelledGet3Ref = (() => {
+		const get3 = {
+			id: 'queued-get-3',
+			status: 0,
+			addEventListener() {},
+			removeEventListener() {},
+			getResponseHeader: () => null,
+		};
+		let get3Prevented = false;
+		state.listeners.get('htmx:beforeRequest')({
+			defaultPrevented: false,
+			detail: {
+				elt: bodyElt,
+				pathInfo: { requestPath: checkRedirectPath },
+				xhr: get3,
+			},
+			preventDefault() {
+				get3Prevented = true;
+			},
+		});
+		assert.equal(
+			get3Prevented,
+			true,
+			'Queued pre-Save GET #3 must be cancelled at beforeRequest.'
+		);
+		assert.equal(
+			bodyBeforeOnLoadListeners.size,
+			0,
+			'Cancelled queued GET #3 must not attach a beforeOnLoad listener to the live body element.'
+		);
+		return new WeakRef(get3);
+	})();
+
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	gc();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	gc();
+	assert.equal(
+		bodyElt.isConnected,
+		true,
+		'Keep bodyElt strongly referenced across GC.'
+	);
+	assert.equal(
+		cancelledGet3Ref.deref(),
+		undefined,
+		'Cancelled queued GET XHR must be collectible without firing loadend.'
+	);
+
+	// 5. Fresh Check click #4 AFTER Save must proceed and swap normally!
+	runCheckPost();
+	const get4Loadend = [];
+	const get4 = {
+		status: 200,
+		addEventListener(name, fn) {
+			if (name === 'loadend') {
+				get4Loadend.push(fn);
+			}
+		},
+		removeEventListener() {},
+		getResponseHeader: () => null,
+	};
+	let get4Prevented = false;
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: {
+			elt: bodyElt,
+			pathInfo: { requestPath: checkRedirectPath },
+			xhr: get4,
+		},
+		preventDefault() {
+			get4Prevented = true;
+		},
+	});
+	assert.equal(
+		get4Prevented,
+		false,
+		'Fresh post-Save Check GET #4 must NOT be cancelled by an overwritten pre-Save redirect.'
+	);
+	state.listeners.get('htmx:beforeSend')({
+		detail: {
+			elt: bodyElt,
+			pathInfo: { requestPath: checkRedirectPath },
+			xhr: get4,
+		},
+	});
+	const get4Swap = { elt: bodyElt, xhr: get4, shouldSwap: true };
+	state.listeners.get('htmx:beforeSwap')({ detail: get4Swap });
+	assert.equal(
+		get4Swap.shouldSwap,
+		true,
+		'Fresh post-Save Check GET #4 must swap normally.'
+	);
+	get4Loadend.forEach((fn) => fn());
+	assert.equal(bodyBeforeOnLoadListeners.size, 0);
+});

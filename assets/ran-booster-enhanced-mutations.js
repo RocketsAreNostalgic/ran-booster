@@ -383,7 +383,7 @@
 		let sourceProgressVisible = false;
 		let packageSaveEpoch = 0;
 		const packageCheckEpochs = new WeakMap();
-		const pendingCheckFollowUps = [];
+		let pendingCheckFollowUp = null;
 		let nextRequestSeq = 0;
 		const requestSeqs = new WeakMap();
 		const errorRegionSeqsById = new Map();
@@ -408,51 +408,47 @@
 		}
 
 		function matchPendingCheckFollowUp(requestPath) {
-			if (!requestPath || !pendingCheckFollowUps.length) {
+			if (
+				!requestPath ||
+				!pendingCheckFollowUp ||
+				!samePage(requestPath, pendingCheckFollowUp.path)
+			) {
 				return null;
 			}
-			const index = pendingCheckFollowUps.findIndex((entry) =>
-				samePage(requestPath, entry.path)
-			);
-			if (index === -1) {
-				return null;
-			}
-			return pendingCheckFollowUps.splice(index, 1)[0];
+			const entry = pendingCheckFollowUp;
+			pendingCheckFollowUp = null;
+			return entry;
 		}
 
-		function trackCheckFollowUp(event, entry) {
-			const followUpXhr = event.detail?.xhr;
-			if (!followUpXhr || !entry) {
+		function attachCheckFollowUpGuard(event, followUpXhr) {
+			const followUpElt = event.detail?.elt || event.target;
+			if (!followUpElt?.addEventListener) {
 				return;
 			}
-			packageCheckEpochs.set(followUpXhr, entry.epoch);
-			const followUpElt = event.detail?.elt || event.target;
-			if (followUpElt?.addEventListener) {
-				const guardFollowUp = (loadEvent) => {
-					if (
-						loadEvent.detail?.xhr === followUpXhr &&
-						isSupersededPackageCheck(followUpXhr)
-					) {
-						loadEvent.preventDefault();
-					}
-				};
-				followUpElt.addEventListener(
-					'htmx:beforeOnLoad',
-					guardFollowUp,
-					true
-				);
-				followUpXhr.addEventListener?.(
-					'loadend',
-					() => {
-						followUpElt.removeEventListener?.(
-							'htmx:beforeOnLoad',
-							guardFollowUp,
-							true
-						);
-					},
-					{ once: true }
-				);
-			}
+			const guardFollowUp = (loadEvent) => {
+				if (
+					loadEvent.detail?.xhr === followUpXhr &&
+					isSupersededPackageCheck(followUpXhr)
+				) {
+					loadEvent.preventDefault();
+				}
+			};
+			followUpElt.addEventListener(
+				'htmx:beforeOnLoad',
+				guardFollowUp,
+				true
+			);
+			followUpXhr.addEventListener?.(
+				'loadend',
+				() => {
+					followUpElt.removeEventListener?.(
+						'htmx:beforeOnLoad',
+						guardFollowUp,
+						true
+					);
+				},
+				{ once: true }
+			);
 		}
 
 		function getErrorRegionSeq(region) {
@@ -999,13 +995,11 @@
 						followUp: null,
 					};
 				} else if (isPackageMutation(form)) {
-					if (pendingCheckFollowUps.length >= 20) {
-						pendingCheckFollowUps.shift();
-					}
-					pendingCheckFollowUps.push({
+					// HTMX retains only the latest queued HX-Location GET per target, so keep one slot.
+					pendingCheckFollowUp = {
 						path: parseHxLocationPath(location),
 						epoch: packageCheckEpochs.get(xhr) ?? packageSaveEpoch,
-					});
+					};
 				}
 			}
 		}
@@ -1046,8 +1040,15 @@
 			) {
 				const entry = matchPendingCheckFollowUp(requestPath);
 				if (entry) {
-					trackCheckFollowUp(event, entry);
+					packageCheckEpochs.set(followUpXhr, entry.epoch);
 				}
+			}
+			if (
+				followUpXhr &&
+				!requestForm(event) &&
+				packageCheckEpochs.has(followUpXhr)
+			) {
+				attachCheckFollowUpGuard(event, followUpXhr);
 			}
 		}
 
@@ -1530,7 +1531,12 @@
 				) {
 					const entry = matchPendingCheckFollowUp(followUpPath);
 					if (entry) {
-						trackCheckFollowUp(event, entry);
+						if (event.detail?.xhr) {
+							packageCheckEpochs.set(
+								event.detail.xhr,
+								entry.epoch
+							);
+						}
 						if (entry.epoch < packageSaveEpoch) {
 							event.preventDefault();
 						}

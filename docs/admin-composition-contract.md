@@ -669,16 +669,18 @@ WordPress core's `.button`. Markup takes its classes from
 
 - `primary()` is brand solid, for the one main action of a form or panel;
   `secondary()` is brand outline, for every other action. A control that sits
-  with native form controls (the provider table's pagination and page-size
-  Apply, the bulk-action Apply) asks for `for( 'neutral', 'outline' )`
-  explicitly, so that cluster keeps the neutral control border.
+  with native form controls uses `for( 'neutral', 'outline' )`. This includes
+  provider table pagination and page-size Apply, bulk-action Apply, and the
+  collection toolbar Search and Filter buttons on Credentials, Signing secrets,
+  Plugins, Themes and Activity.
   `for( $tone, $variant )` takes `brand`, `neutral` or `danger` and `solid`,
   `outline` or `minimal`.
 - The brand tone is the user's admin colour; see "Brand seam" below.
 - The default is the library's 40px, the height of WordPress 7.1's own buttons.
-  Pass `$compact` (32px) only where the button sits with 32px controls: the bulk
-  action Apply and the provider table pagination. At 782px and below a compact
-  Button grows to 40px, as wp-admin grows the controls beside it.
+  Previous and Next use this height to match the provider table's Rows select.
+  Pass `$compact` (32px) for controls such as bulk-action Apply that sit beside
+  32px controls. At 782px and below a compact Button grows to 40px, as wp-admin
+  grows the controls beside it.
 - Pass `$anchor` for an `a`. It takes the library's anchor reset instead of the
   button reset, and `10-buttons.css` gives it the Button's colour, corners and
   box-sizing, which wp-admin's unlayered link rules would otherwise take over.

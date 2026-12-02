@@ -228,6 +228,11 @@
 		padding-inline: var(--ran-booster-space-18);
 	}
 
+	/* At wp-admin's 16px font size, 38px plus both borders is 40px. */
+	.ran-booster-admin .ran-booster-provider-table-navigation select {
+		line-height: 2.375;
+	}
+
 	.ran-booster-admin .ran-booster-public-lookup-profile__layout {
 		grid-template-columns: minmax(0, 1fr);
 	}

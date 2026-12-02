@@ -6050,8 +6050,11 @@ test('a transport error on an older Check releases request preserves a newer Sav
 		};
 		const elements = [button];
 		elements.namedItem = (name) => {
+			if (!isSave && name === 'action') {
+				return { value: 'ran_booster_release_change_channel' };
+			}
 			if (name === 'ran_booster[action]') {
-				return { value: isSave ? 'edit-plugin' : 'check-releases' };
+				return { value: isSave ? 'edit-plugin' : 'change-channel' };
 			}
 			if (name === 'ran_booster[file]') {
 				return { value: 'demo/demo.php' };
@@ -6065,7 +6068,8 @@ test('a transport error on an older Check releases request preserves a newer Sav
 			ownerDocument: state.document,
 			elements,
 			classList: { add() {}, remove() {}, contains: () => false },
-			querySelector: () => button,
+			querySelector: (selector) =>
+				selector === '[type="submit"]:not([disabled])' ? button : null,
 			matches: (selector) =>
 				isSave
 					? selector === '[data-ran-booster-package-settings-save]'
@@ -6207,6 +6211,9 @@ test('a newer Save supersedes an older Check releases POST and its in-flight HX-
 		};
 		const elements = [button];
 		elements.namedItem = (name) => {
+			if (!isSave && name === 'action') {
+				return { value: 'ran_booster_release_refresh' };
+			}
 			if (name === 'ran_booster[action]') {
 				return { value: isSave ? 'edit-plugin' : 'check-releases' };
 			}
@@ -6460,6 +6467,9 @@ test('a late Check releases transport error does not overwrite a newer Save fail
 		};
 		const elements = [button];
 		elements.namedItem = (name) => {
+			if (!isSave && name === 'action') {
+				return { value: 'ran_booster_release_refresh' };
+			}
 			if (name === 'ran_booster[action]') {
 				return { value: isSave ? 'edit-plugin' : 'check-releases' };
 			}
@@ -6594,6 +6604,9 @@ test('two Check releases redirects to the same URL keep their Save epoch across 
 		};
 		const elements = [button];
 		elements.namedItem = (name) => {
+			if (!isSave && name === 'action') {
+				return { value: 'ran_booster_release_refresh' };
+			}
 			if (name === 'ran_booster[action]') {
 				return { value: isSave ? 'edit-plugin' : 'check-releases' };
 			}
@@ -6960,6 +6973,9 @@ test('three pre-Save Check clicks do not cancel a fresh post-Save Check GET and 
 		};
 		const elements = [button];
 		elements.namedItem = (name) => {
+			if (!isSave && name === 'action') {
+				return { value: 'ran_booster_release_refresh' };
+			}
 			if (name === 'ran_booster[action]') {
 				return { value: isSave ? 'edit-plugin' : 'check-releases' };
 			}
@@ -7204,4 +7220,181 @@ test('three pre-Save Check clicks do not cancel a fresh post-Save Check GET and 
 	);
 	get4Loadend.forEach((fn) => fn());
 	assert.equal(bodyBeforeOnLoadListeners.size, 0);
+});
+
+test('an overlapping settings Save does not cancel a release-track change response or its HX-Location GET', () => {
+	const state = fixture();
+	state.window.ranBoosterUI = {};
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+
+	const makeForm = (id, actionName, isSave) => {
+		const attrs = new Map([
+			['data-ran-booster-enhanced-mutation', ''],
+			['data-ran-booster-package-mutation', ''],
+		]);
+		if (isSave) {
+			attrs.set('data-ran-booster-package-settings-save', '');
+		}
+		const button = {
+			disabled: false,
+			classList: { add() {}, remove() {}, contains: () => false },
+			style: { minInlineSize: '' },
+			childNodes: [
+				{ nodeValue: isSave ? 'Save' : 'Switch to Preview releases' },
+			],
+			getAttribute: () => null,
+			setAttribute() {},
+			removeAttribute() {},
+		};
+		const elements = [button];
+		elements.namedItem = (name) => {
+			if (!isSave && name === 'action') {
+				return { value: actionName };
+			}
+			if (isSave && name === 'ran_booster[action]') {
+				return { value: 'edit-plugin' };
+			}
+			if (isSave && name === 'ran_booster[file]') {
+				return { value: 'demo/demo.php' };
+			}
+			return null;
+		};
+		const form = {
+			id,
+			isConnected: true,
+			dataset: {
+				ranBoosterErrorTarget: '#ran-booster-package-mutation-error',
+			},
+			ownerDocument: state.document,
+			elements,
+			classList: { add() {}, remove() {}, contains: () => false },
+			querySelector: (selector) =>
+				selector === '[type="submit"]:not([disabled])' ? button : null,
+			matches: (selector) =>
+				isSave
+					? selector === '[data-ran-booster-package-settings-save]'
+					: false,
+			closest: (selector) =>
+				selector === '[data-ran-booster-enhanced-mutation]'
+					? form
+					: null,
+			hasAttribute: (name) => attrs.has(name),
+			getAttribute: (name) => attrs.get(name) ?? null,
+			setAttribute: (name, value) => attrs.set(name, String(value)),
+			removeAttribute: (name) => attrs.delete(name),
+			addEventListener() {},
+			removeEventListener() {},
+		};
+		form.form = form;
+		return form;
+	};
+
+	const trackForm = makeForm(
+		'ran-booster-release-channel-form',
+		'ran_booster_release_change_channel',
+		false
+	);
+	const saveForm = makeForm('ran-booster-package-edit-form', null, true);
+	const pageTarget = { id: 'wpbody-content', isConnected: true };
+	const editTarget = {
+		id: 'ran-booster-package-edit-region',
+		isConnected: true,
+	};
+	const trackRedirectPath =
+		'/wp-admin/admin.php?page=ran-booster&tab=plugins&action=edit&package=demo%2Fdemo.php&release_channel=prerelease';
+	const trackPostXhr = {
+		status: 200,
+		addEventListener() {},
+		removeEventListener() {},
+		getResponseHeader: (header) =>
+			header === 'HX-Location'
+				? JSON.stringify({
+						path: trackRedirectPath,
+						target: '#wpbody-content',
+					})
+				: null,
+	};
+	const trackGetXhr = {
+		status: 200,
+		addEventListener() {},
+		removeEventListener() {},
+		getResponseHeader: () => null,
+	};
+	const saveXhr = {
+		status: 422,
+		responseText: '<div id="ran-booster-package-edit-region"></div>',
+		addEventListener() {},
+		removeEventListener() {},
+		getResponseHeader: () => null,
+	};
+
+	// 1. User clicks Switch to Preview releases.
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: { elt: trackForm, target: pageTarget, xhr: trackPostXhr },
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:beforeSend')({
+		detail: { elt: trackForm, target: pageTarget, xhr: trackPostXhr },
+	});
+
+	// 2. While the track-change POST is held, an overlapping Save runs and returns HTTP 422.
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: { elt: saveForm, target: editTarget, xhr: saveXhr },
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:beforeSend')({
+		detail: { elt: saveForm, target: editTarget, xhr: saveXhr },
+	});
+	state.listeners.get('htmx:afterRequest')({
+		detail: { elt: saveForm, xhr: saveXhr },
+	});
+
+	// 3. The held track-change POST succeeds with HX-Location; Booster must NOT cancel it or its follow-up GET.
+	let trackPostPrevented = false;
+	state.listeners.get('htmx:beforeOnLoad')({
+		defaultPrevented: false,
+		detail: { elt: trackForm, xhr: trackPostXhr },
+		preventDefault() {
+			trackPostPrevented = true;
+		},
+	});
+	assert.equal(
+		trackPostPrevented,
+		false,
+		'An overlapping Save must not cancel a release-track change POST response.'
+	);
+
+	let trackGetPrevented = false;
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: {
+			elt: pageTarget,
+			pathInfo: { requestPath: trackRedirectPath },
+			xhr: trackGetXhr,
+		},
+		preventDefault() {
+			trackGetPrevented = true;
+		},
+	});
+	assert.equal(
+		trackGetPrevented,
+		false,
+		'The release-track change HX-Location GET must not be cancelled.'
+	);
+	const trackGetSwap = {
+		elt: pageTarget,
+		xhr: trackGetXhr,
+		shouldSwap: true,
+	};
+	state.listeners.get('htmx:beforeSwap')({ detail: trackGetSwap });
+	assert.equal(
+		trackGetSwap.shouldSwap,
+		true,
+		'The release-track change HX-Location GET must swap normally to display Preview.'
+	);
 });

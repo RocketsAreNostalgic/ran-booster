@@ -707,6 +707,24 @@
 			return form?.hasAttribute?.('data-ran-booster-package-mutation');
 		}
 
+		function isStandalonePackageCheck(form) {
+			if (
+				!form ||
+				form.hasAttribute?.('data-ran-booster-package-settings-save')
+			) {
+				return false;
+			}
+			const adminPostAction = (form.form || form).elements?.namedItem?.(
+				'action'
+			)?.value;
+			return (
+				adminPostAction === 'ran_booster_release_refresh' ||
+				Boolean(
+					form.querySelector?.('[data-ran-booster-save-and-check]')
+				)
+			);
+		}
+
 		function isScopedFailureStatus(status) {
 			return (
 				status === 400 ||
@@ -994,7 +1012,7 @@
 						path: parseHxLocationPath(location),
 						followUp: null,
 					};
-				} else if (isPackageMutation(form)) {
+				} else if (isStandalonePackageCheck(form)) {
 					// HTMX retains only the latest queued HX-Location GET per target, so keep one slot.
 					pendingCheckFollowUp = {
 						path: parseHxLocationPath(location),
@@ -1570,8 +1588,7 @@
 						'data-ran-booster-package-settings-save'
 					)
 				);
-				const isPackageCheck =
-					!isPackageSave && isPackageMutation(form);
+				const isPackageCheck = isStandalonePackageCheck(form);
 				const previousPackageSaveEpoch = packageSaveEpoch;
 				const assignedPackageSaveEpoch = isPackageSave
 					? ++packageSaveEpoch

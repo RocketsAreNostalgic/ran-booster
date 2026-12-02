@@ -6566,3 +6566,366 @@ test('a late Check releases transport error does not overwrite a newer Save fail
 		true
 	);
 });
+
+test('two Check releases redirects to the same URL keep their Save epoch across HTMX queueing', () => {
+	const state = fixture();
+	state.window.ranBoosterUI = {};
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+
+	const makePackageForm = (id, isSave) => {
+		const attrs = new Map([
+			['data-ran-booster-enhanced-mutation', ''],
+			['data-ran-booster-package-mutation', ''],
+		]);
+		if (isSave) {
+			attrs.set('data-ran-booster-package-settings-save', '');
+		}
+		const button = {
+			disabled: false,
+			classList: { add() {}, remove() {}, contains: () => false },
+			style: { minInlineSize: '' },
+			childNodes: [{ nodeValue: isSave ? 'Save' : 'Check releases' }],
+			getAttribute: () => null,
+			setAttribute() {},
+			removeAttribute() {},
+		};
+		const elements = [button];
+		elements.namedItem = (name) => {
+			if (name === 'ran_booster[action]') {
+				return { value: isSave ? 'edit-plugin' : 'check-releases' };
+			}
+			if (name === 'ran_booster[file]') {
+				return { value: 'demo/demo.php' };
+			}
+			return null;
+		};
+		const form = {
+			id,
+			isConnected: true,
+			dataset: {
+				ranBoosterErrorTarget: '#ran-booster-package-mutation-error',
+			},
+			ownerDocument: state.document,
+			elements,
+			classList: { add() {}, remove() {}, contains: () => false },
+			querySelector: () => button,
+			matches: (selector) =>
+				isSave
+					? selector === '[data-ran-booster-package-settings-save]'
+					: false,
+			closest: (selector) =>
+				selector === '[data-ran-booster-enhanced-mutation]'
+					? form
+					: null,
+			hasAttribute: (name) => attrs.has(name),
+			getAttribute: (name) => attrs.get(name) ?? null,
+			setAttribute: (name, value) => attrs.set(name, String(value)),
+			removeAttribute: (name) => attrs.delete(name),
+			addEventListener() {},
+			removeEventListener() {},
+		};
+		form.form = form;
+		return form;
+	};
+
+	const checkForm = makePackageForm('ran-booster-check-releases-form', false);
+	const saveForm = makePackageForm('ran-booster-package-edit-form', true);
+	const pageTarget = {
+		id: 'wpbody-content',
+		isConnected: true,
+		addEventListener() {},
+		removeEventListener() {},
+	};
+	const editTarget = {
+		id: 'ran-booster-package-edit-region',
+		isConnected: true,
+	};
+	const checkRedirectPath =
+		'/wp-admin/admin.php?page=ran-booster&tab=plugins&action=edit&package=demo%2Fdemo.php&release_check=1';
+	const makeCheckPostXhr = () => ({
+		status: 200,
+		addEventListener() {},
+		removeEventListener() {},
+		getResponseHeader: (header) =>
+			header === 'HX-Location'
+				? JSON.stringify({
+						path: checkRedirectPath,
+						target: '#wpbody-content',
+					})
+				: null,
+	});
+	const checkPost1 = makeCheckPostXhr();
+	const checkPost2 = makeCheckPostXhr();
+	const checkGet1 = {
+		status: 200,
+		addEventListener() {},
+		removeEventListener() {},
+		getResponseHeader: () => null,
+	};
+	const checkGet2 = {
+		status: 200,
+		addEventListener() {},
+		removeEventListener() {},
+		getResponseHeader: () => null,
+	};
+	const saveXhr = {
+		status: 200,
+		addEventListener() {},
+		removeEventListener() {},
+		getResponseHeader: () => null,
+	};
+
+	// 1. First Check POST returns HX-Location and immediately issues GET #1.
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: { elt: checkForm, target: pageTarget, xhr: checkPost1 },
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:beforeSend')({
+		detail: { elt: checkForm, target: pageTarget, xhr: checkPost1 },
+	});
+	state.listeners.get('htmx:beforeOnLoad')({
+		defaultPrevented: false,
+		detail: { elt: checkForm, xhr: checkPost1 },
+		preventDefault() {},
+	});
+	let get1Prevented = false;
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: {
+			elt: pageTarget,
+			pathInfo: { requestPath: checkRedirectPath },
+			xhr: checkGet1,
+		},
+		preventDefault() {
+			get1Prevented = true;
+		},
+	});
+	assert.equal(get1Prevented, false);
+	state.listeners.get('htmx:beforeSend')({
+		detail: {
+			elt: pageTarget,
+			pathInfo: { requestPath: checkRedirectPath },
+			xhr: checkGet1,
+		},
+	});
+	state.listeners.get('htmx:afterRequest')({
+		detail: { elt: checkForm, xhr: checkPost1 },
+	});
+
+	// 2. While GET #1 is still pending, second Check POST returns HX-Location to the same URL;
+	// HTMX queues GET #2 so checkPost2's afterRequest finishes BEFORE GET #2 reaches beforeRequest/beforeSend.
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: { elt: checkForm, target: pageTarget, xhr: checkPost2 },
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:beforeSend')({
+		detail: { elt: checkForm, target: pageTarget, xhr: checkPost2 },
+	});
+	state.listeners.get('htmx:beforeOnLoad')({
+		defaultPrevented: false,
+		detail: { elt: checkForm, xhr: checkPost2 },
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:afterRequest')({
+		detail: { elt: checkForm, xhr: checkPost2 },
+	});
+
+	// 3. User edits the form and clicks Save and check.
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: { elt: saveForm, target: editTarget, xhr: saveXhr },
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:beforeSend')({
+		detail: { elt: saveForm, target: editTarget, xhr: saveXhr },
+	});
+
+	// 4. GET #1 finishes -> blocked. HTMX dequeues GET #2 -> cancelled on beforeRequest and blocked on beforeSwap.
+	const get1Swap = { elt: pageTarget, xhr: checkGet1, shouldSwap: true };
+	state.listeners.get('htmx:beforeSwap')({ detail: get1Swap });
+	assert.equal(get1Swap.shouldSwap, false);
+
+	let get2Prevented = false;
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: {
+			elt: pageTarget,
+			pathInfo: { requestPath: checkRedirectPath },
+			xhr: checkGet2,
+		},
+		preventDefault() {
+			get2Prevented = true;
+		},
+	});
+	assert.equal(
+		get2Prevented,
+		true,
+		'Queued Check GET #2 must retain its pre-Save epoch and cancel on beforeRequest.'
+	);
+	const get2Swap = { elt: pageTarget, xhr: checkGet2, shouldSwap: true };
+	state.listeners.get('htmx:beforeSwap')({ detail: get2Swap });
+	assert.equal(
+		get2Swap.shouldSwap,
+		false,
+		'Queued Check GET #2 must also refuse swapping on beforeSwap.'
+	);
+});
+
+test('removing a settling edit region before htmx:afterSettle releases the completed Save XHR', async () => {
+	v8.setFlagsFromString('--expose_gc');
+	const gc = vm.runInNewContext('gc');
+
+	for (const removalMode of ['beforeCleanupElement', 'detached-settle']) {
+		const state = fixture();
+		state.window.ranBoosterUI = {};
+		loadFunction('initEnhancedMutationFeedback', {
+			document: state.document,
+			window: state.window,
+		})();
+
+		const xhrRef = (() => {
+			const attrs = new Map([
+				['data-ran-booster-enhanced-mutation', ''],
+				['data-ran-booster-package-mutation', ''],
+				['data-ran-booster-package-settings-save', ''],
+			]);
+			const button = {
+				disabled: false,
+				classList: { add() {}, remove() {}, contains: () => false },
+				style: { minInlineSize: '' },
+				childNodes: [{ nodeValue: 'Save' }],
+				getAttribute: () => null,
+				setAttribute() {},
+				removeAttribute() {},
+			};
+			const elements = [button];
+			elements.namedItem = (name) => {
+				if (name === 'ran_booster[action]') {
+					return { value: 'edit-plugin' };
+				}
+				if (name === 'ran_booster[file]') {
+					return { value: 'demo/demo.php' };
+				}
+				return null;
+			};
+			const saveForm = {
+				id: 'ran-booster-package-edit-form',
+				isConnected: true,
+				dataset: {},
+				ownerDocument: state.document,
+				elements,
+				classList: { add() {}, remove() {}, contains: () => false },
+				querySelector: () => button,
+				matches: (selector) =>
+					selector === '[data-ran-booster-package-settings-save]',
+				closest: (selector) =>
+					selector === '[data-ran-booster-enhanced-mutation]'
+						? saveForm
+						: null,
+				hasAttribute: (name) => attrs.has(name),
+				getAttribute: (name) => attrs.get(name) ?? null,
+				setAttribute: (name, value) => attrs.set(name, String(value)),
+				removeAttribute: (name) => attrs.delete(name),
+				addEventListener() {},
+				removeEventListener() {},
+			};
+			saveForm.form = saveForm;
+
+			const oldEditRegion = {
+				id: 'ran-booster-package-edit-region',
+				isConnected: true,
+			};
+			const settleListeners = new Set();
+			const newEditRegion = {
+				id: 'ran-booster-package-edit-region',
+				isConnected: true,
+				addEventListener(name, fn) {
+					if (name === 'htmx:afterSettle') {
+						settleListeners.add(fn);
+					}
+				},
+				removeEventListener(name, fn) {
+					if (name === 'htmx:afterSettle') {
+						settleListeners.delete(fn);
+					}
+				},
+			};
+			const enclosingPage = {
+				id: 'wpbody-content',
+				contains: (node) => node === newEditRegion,
+			};
+			const loadendListeners = [];
+			const saveXhr = {
+				id: `save-detached-${removalMode}`,
+				status: 200,
+				addEventListener(name, fn) {
+					if (name === 'loadend') {
+						loadendListeners.push(fn);
+					}
+				},
+				removeEventListener() {},
+				getResponseHeader: () => null,
+			};
+
+			state.listeners.get('htmx:beforeRequest')({
+				defaultPrevented: false,
+				detail: { elt: saveForm, target: oldEditRegion, xhr: saveXhr },
+				preventDefault() {},
+			});
+			state.listeners.get('htmx:beforeSend')({
+				detail: { elt: saveForm, target: oldEditRegion, xhr: saveXhr },
+			});
+			state.listeners.get('htmx:afterSwap')({
+				target: newEditRegion,
+				detail: { elt: saveForm, xhr: saveXhr },
+			});
+			state.listeners.get('htmx:afterRequest')({
+				detail: { elt: saveForm, xhr: saveXhr },
+			});
+			loadendListeners.forEach((fn) => fn());
+
+			assert.equal(settleListeners.size, 1);
+
+			if (removalMode === 'beforeCleanupElement') {
+				newEditRegion.isConnected = false;
+				state.listeners.get('htmx:beforeCleanupElement')({
+					target: enclosingPage,
+				});
+				assert.equal(settleListeners.size, 0);
+			} else {
+				// Detached element receives htmx:afterSettle directly without bubbling to document.
+				newEditRegion.isConnected = false;
+				Array.from(settleListeners).forEach((fn) => {
+					settleListeners.delete(fn);
+					fn({
+						target: newEditRegion,
+						detail: { elt: saveForm, xhr: saveXhr },
+					});
+				});
+			}
+
+			return new WeakRef(saveXhr);
+		})();
+
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		gc();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		gc();
+
+		assert.equal(
+			state.window.ranBoosterUI.rememberedDisclosureStates,
+			undefined,
+			`rememberedDisclosureStates must clear on ${removalMode}.`
+		);
+		assert.equal(
+			xhrRef.deref(),
+			undefined,
+			`Completed Save XHR must be collectible when settling region is removed via ${removalMode}.`
+		);
+	}
+});

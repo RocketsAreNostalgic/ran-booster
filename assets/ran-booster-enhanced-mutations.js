@@ -407,15 +407,51 @@
 			);
 		}
 
-		function clearPendingCheckFollowUp(xhr) {
-			const seq = xhr ? requestSeqs.get(xhr) : undefined;
-			if (!seq) {
+		function matchPendingCheckFollowUp(requestPath) {
+			if (!requestPath || !pendingCheckFollowUps.length) {
+				return null;
+			}
+			const index = pendingCheckFollowUps.findIndex((entry) =>
+				samePage(requestPath, entry.path)
+			);
+			if (index === -1) {
+				return null;
+			}
+			return pendingCheckFollowUps.splice(index, 1)[0];
+		}
+
+		function trackCheckFollowUp(event, entry) {
+			const followUpXhr = event.detail?.xhr;
+			if (!followUpXhr || !entry) {
 				return;
 			}
-			for (let i = pendingCheckFollowUps.length - 1; i >= 0; i--) {
-				if (pendingCheckFollowUps[i].seq === seq) {
-					pendingCheckFollowUps.splice(i, 1);
-				}
+			packageCheckEpochs.set(followUpXhr, entry.epoch);
+			const followUpElt = event.detail?.elt || event.target;
+			if (followUpElt?.addEventListener) {
+				const guardFollowUp = (loadEvent) => {
+					if (
+						loadEvent.detail?.xhr === followUpXhr &&
+						isSupersededPackageCheck(followUpXhr)
+					) {
+						loadEvent.preventDefault();
+					}
+				};
+				followUpElt.addEventListener(
+					'htmx:beforeOnLoad',
+					guardFollowUp,
+					true
+				);
+				followUpXhr.addEventListener?.(
+					'loadend',
+					() => {
+						followUpElt.removeEventListener?.(
+							'htmx:beforeOnLoad',
+							guardFollowUp,
+							true
+						);
+					},
+					{ once: true }
+				);
 			}
 		}
 
@@ -603,7 +639,6 @@
 		}
 
 		function releaseTerminalRequestState(xhr) {
-			clearPendingCheckFollowUp(xhr);
 			if (!xhr || heldSave?.xhr === xhr || heldSave?.followUp === xhr) {
 				return;
 			}
@@ -740,6 +775,38 @@
 			document.documentElement.style.overflowAnchor = 'none';
 		}
 
+		function clearPendingInteractionState(state = pendingInteractionState) {
+			if (!state) {
+				return;
+			}
+			state.detachSettleListener?.();
+			state.detachSettleListener = null;
+			state.settlingTarget = null;
+			state.form = null;
+			state.xhr = null;
+			releaseOverflowAnchor(state);
+			if (pendingInteractionState === state) {
+				pendingInteractionState = null;
+				if (window.ranBoosterUI) {
+					window.ranBoosterUI.rememberedDisclosureStates = undefined;
+				}
+			}
+		}
+
+		function releaseSettlingInteractionOnCleanup(element) {
+			const settlingTarget = pendingInteractionState?.settlingTarget;
+			if (
+				pendingInteractionState?.awaitingSettle &&
+				settlingTarget &&
+				(element === settlingTarget ||
+					element?.contains?.(settlingTarget))
+			) {
+				const settlingXhr = pendingInteractionState.xhr;
+				clearPendingInteractionState(pendingInteractionState);
+				releaseRequestRecord(settlingXhr);
+			}
+		}
+
 		function restoreInteractionState(complete = false) {
 			const state = pendingInteractionState;
 			if (!state) {
@@ -779,6 +846,9 @@
 			}
 
 			pendingInteractionState = null;
+			state.detachSettleListener?.();
+			state.detachSettleListener = null;
+			state.settlingTarget = null;
 			if (
 				state.focusId &&
 				state.form.ownerDocument.activeElement ===
@@ -788,6 +858,8 @@
 					.getElementById(state.focusId)
 					?.focus({ preventScroll: true });
 			}
+			state.form = null;
+			state.xhr = null;
 			if (window.ranBoosterUI) {
 				window.ranBoosterUI.rememberedDisclosureStates = undefined;
 			}
@@ -927,10 +999,12 @@
 						followUp: null,
 					};
 				} else if (isPackageMutation(form)) {
+					if (pendingCheckFollowUps.length >= 20) {
+						pendingCheckFollowUps.shift();
+					}
 					pendingCheckFollowUps.push({
 						path: parseHxLocationPath(location),
 						epoch: packageCheckEpochs.get(xhr) ?? packageSaveEpoch,
-						seq: requestSeqs.get(xhr) || 0,
 					});
 				}
 			}
@@ -965,40 +1039,14 @@
 				}
 				return;
 			}
-			if (followUpXhr && requestPath && pendingCheckFollowUps.length) {
-				const index = pendingCheckFollowUps.findIndex((entry) =>
-					samePage(requestPath, entry.path)
-				);
-				if (index !== -1) {
-					const [{ epoch }] = pendingCheckFollowUps.splice(index, 1);
-					packageCheckEpochs.set(followUpXhr, epoch);
-					const followUpElt = event.detail?.elt || event.target;
-					if (followUpElt?.addEventListener) {
-						const guardFollowUp = (loadEvent) => {
-							if (
-								loadEvent.detail?.xhr === followUpXhr &&
-								isSupersededPackageCheck(followUpXhr)
-							) {
-								loadEvent.preventDefault();
-							}
-						};
-						followUpElt.addEventListener(
-							'htmx:beforeOnLoad',
-							guardFollowUp,
-							true
-						);
-						followUpXhr.addEventListener?.(
-							'loadend',
-							() => {
-								followUpElt.removeEventListener?.(
-									'htmx:beforeOnLoad',
-									guardFollowUp,
-									true
-								);
-							},
-							{ once: true }
-						);
-					}
+			if (
+				followUpXhr &&
+				!packageCheckEpochs.has(followUpXhr) &&
+				requestPath
+			) {
+				const entry = matchPendingCheckFollowUp(requestPath);
+				if (entry) {
+					trackCheckFollowUp(event, entry);
 				}
 			}
 		}
@@ -1468,6 +1516,28 @@
 				return;
 			}
 			const form = requestForm(event);
+			if (!form) {
+				const followUpPath =
+					event.detail?.pathInfo?.requestPath ||
+					event.detail?.requestConfig?.path;
+				if (
+					followUpPath &&
+					!(
+						heldSave &&
+						!heldSave.followUp &&
+						samePage(followUpPath, heldSave.path)
+					)
+				) {
+					const entry = matchPendingCheckFollowUp(followUpPath);
+					if (entry) {
+						trackCheckFollowUp(event, entry);
+						if (entry.epoch < packageSaveEpoch) {
+							event.preventDefault();
+						}
+					}
+				}
+				return;
+			}
 			if (form) {
 				if (form.getAttribute('aria-busy') === 'true') {
 					event.preventDefault();
@@ -1669,6 +1739,9 @@
 				) {
 					window.htmx?.trigger(element, 'htmx:abort');
 				}
+				if (typeof releaseSettlingInteractionOnCleanup === 'function') {
+					releaseSettlingInteractionOnCleanup(element);
+				}
 			}
 		);
 
@@ -1864,7 +1937,41 @@
 				(!pendingInteractionState.xhr ||
 					pendingInteractionState.xhr === event.detail?.xhr)
 			) {
-				pendingInteractionState.awaitingSettle = true;
+				const state = pendingInteractionState;
+				const settlingTarget = event.target;
+				const settlingXhr = event.detail?.xhr;
+				state.detachSettleListener?.();
+				state.awaitingSettle = true;
+				state.settlingTarget = settlingTarget || null;
+				if (settlingTarget?.addEventListener) {
+					const onDetachedSettle = (settleEvent) => {
+						if (
+							settleEvent.detail?.xhr &&
+							settlingXhr &&
+							settleEvent.detail.xhr !== settlingXhr
+						) {
+							return;
+						}
+						if (
+							settlingTarget.isConnected === false &&
+							pendingInteractionState === state
+						) {
+							clearPendingInteractionState(state);
+							releaseRequestRecord(settlingXhr);
+						}
+					};
+					settlingTarget.addEventListener(
+						'htmx:afterSettle',
+						onDetachedSettle,
+						{ once: true }
+					);
+					state.detachSettleListener = () => {
+						settlingTarget.removeEventListener?.(
+							'htmx:afterSettle',
+							onDetachedSettle
+						);
+					};
+				}
 				restoreInteractionState();
 			}
 			const save = requests.get(event.detail?.xhr);
@@ -2125,7 +2232,6 @@
 		document.addEventListener('htmx:configRequest', boundFollowUp);
 		document.addEventListener('htmx:afterRequest', function (event) {
 			const afterXhr = event.detail?.xhr;
-			clearPendingCheckFollowUp(afterXhr);
 			if (afterXhr === sourceRequest && sourceRequest) {
 				showSourceProgress(false);
 			}

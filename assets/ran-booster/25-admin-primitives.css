@@ -1203,6 +1203,50 @@
 }
 
 /*
+ * The Advanced settings summary is a direct child of the native trigger.
+ * Let the mounted title, note and chevron participate in the same grid.
+ * The package still owns the trigger, its focus ring and the chevron SVG.
+ */
+
+.ran-booster-admin
+	.ran-booster-package-settings--create
+	:is(details, .ran-booster-ui-disclosure__header)
+	> :is(summary, [role="button"]):has(.ran-booster-advanced-source-summary) {
+	display: grid;
+	grid-template-columns: fit-content(50%) minmax(0, 1fr) auto;
+	align-items: start;
+	gap: var(--ran-booster-space-4) var(--wpds-dimension-gap-sm);
+}
+
+.ran-booster-admin
+	.ran-booster-package-settings--create
+	.ran-booster-ui-disclosure__header:has(.ran-booster-advanced-source-summary)
+	:is([role="button"] > :first-child, .ran-booster-ui-disclosure__meta) {
+	display: contents;
+}
+
+.ran-booster-admin
+	.ran-booster-package-settings--create
+	[data-ran-booster-ui-disclosure="package-advanced-settings"]
+	.ran-booster-advanced-source-summary {
+	display: flex;
+	max-inline-size: 100%;
+	margin: 0;
+	justify-self: end;
+	font-size: var(--ran-booster-font-size-sm);
+	text-align: start;
+	overflow-wrap: anywhere;
+}
+
+.ran-booster-admin
+	.ran-booster-package-settings--create
+	.ran-booster-advanced-source-settings
+	> summary
+	> .ran-booster-section__title {
+	line-height: inherit;
+}
+
+/*
  * A multi-part summary (title, then a status line of badges) stacks on narrow
  * screens: the title keeps its row with the chevron and the status line takes
  * the next row, start-aligned. The native fallback summary does the same with a
@@ -1220,23 +1264,6 @@
 	}
 
 	.ran-booster-admin
-		.ran-booster-package-settings--create
-		[data-ran-booster-ui-disclosure="package-advanced-settings"]
-		.ran-booster-advanced-source-summary {
-		font-size: var(--ran-booster-font-size-sm);
-		overflow-wrap: anywhere;
-	}
-
-	.ran-booster-admin
-		.ran-booster-package-settings--create
-		[data-ran-booster-ui-disclosure="package-advanced-settings"]
-		> details[data-ran-booster-ui-disclosure-fallback]
-		> summary
-		> .ran-booster-section__title {
-		line-height: inherit;
-	}
-
-	.ran-booster-admin
 		[data-ran-booster-ui-disclosure="package-advanced-settings"]
 		> details[data-ran-booster-ui-disclosure-fallback]
 		> summary,
@@ -1244,7 +1271,11 @@
 		.ran-booster-package-settings--create
 		[data-ran-booster-ui-disclosure="package-advanced-settings"][data-ran-booster-ui-disclosure-density][data-ran-booster-ui-disclosure]
 		> details[data-ran-booster-ui-disclosure-fallback]
-		> summary {
+		> summary,
+	.ran-booster-admin
+		.ran-booster-package-settings--create
+		.ran-booster-ui-disclosure__header
+		> [role="button"]:has(.ran-booster-advanced-source-summary) {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) auto;
 		align-items: start;
@@ -1254,7 +1285,12 @@
 	.ran-booster-admin
 		[data-ran-booster-ui-disclosure="package-advanced-settings"]
 		> details[data-ran-booster-ui-disclosure-fallback]
-		> summary::after {
+		> summary::after,
+	.ran-booster-admin
+		.ran-booster-package-settings--create
+		.ran-booster-ui-disclosure__header
+		> [role="button"]:has(.ran-booster-advanced-source-summary)
+		> :last-child {
 		grid-column: 2;
 		grid-row: 1;
 	}
@@ -1271,12 +1307,9 @@
 	.ran-booster-admin
 		.ran-booster-package-settings--create
 		[data-ran-booster-ui-disclosure="package-advanced-settings"]
-		> details[data-ran-booster-ui-disclosure-fallback]
-		> summary
-		> [data-ran-booster-ui-disclosure-meta] {
-		display: flex;
+		.ran-booster-advanced-source-summary[data-ran-booster-ui-disclosure-meta] {
 		grid-column: 1;
-		margin-block-start: 0;
+		justify-self: start;
 	}
 }
 

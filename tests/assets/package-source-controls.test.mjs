@@ -1767,12 +1767,23 @@ test('recovery navigation after a successful Save and check bypasses beforeunloa
 		fn({ target: saveButton, detail: { elt: saveButton, xhr: saveXhr } })
 	);
 	branchInput.disabled = true;
+	branchInput.hasAttribute = (name) =>
+		name === 'data-ran-booster-busy-disabled';
 
-	// 3. Save POST succeeds with HX-Location, dispatching package-settings-saved; follow-up GET later fails and re-enables controls before recovery navigation.
+	// 3. Save POST succeeds with HX-Location, dispatching package-settings-saved;
+	// even while fields remain busy-locked waiting on a queued Check GET, beforeunload must not block.
 	(documentListeners.get('ran-booster:package-settings-saved') ?? []).forEach(
 		(fn) => fn({ detail: { target: saveButton, xhr: saveXhr } })
 	);
+	assert.equal(
+		fireBeforeUnload().defaultPrevented,
+		false,
+		'Navigating away after server save acknowledgement while busy-locked must not trigger beforeunload.'
+	);
+
+	// Re-enabling controls after follow-up failure keeps beforeunload clear.
 	branchInput.disabled = false;
+	branchInput.hasAttribute = () => false;
 
 	assert.equal(
 		fireBeforeUnload().defaultPrevented,

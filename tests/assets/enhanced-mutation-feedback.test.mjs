@@ -7756,6 +7756,9 @@ test('a queued Save HX-Location follow-up GET keeps inputs locked and delivers s
 		'dequeued-capture-before-request-cancelled',
 		'dequeued-config-request-cancelled',
 		'immediate-vetoed',
+		'dequeued-before-onload-vetoed',
+		'dequeued-before-swap-vetoed',
+		'dequeued-before-swap-superseded',
 	]) {
 		const state = fixture();
 		const assigned = [];
@@ -7784,6 +7787,9 @@ test('a queued Save HX-Location follow-up GET keeps inputs locked and delivers s
 			value: 'disabled',
 			disabled: false,
 			attributes: new Map(),
+			hasAttribute(name) {
+				return this.attributes.has(name);
+			},
 			getAttribute(name) {
 				return this.attributes.get(name) ?? null;
 			},
@@ -8010,6 +8016,11 @@ test('a queued Save HX-Location follow-up GET keeps inputs locked and delivers s
 
 		// Form must remain locked while the Save follow-up GET is queued behind blockingXhr.
 		assert.equal(policySelect.disabled, true, scenario);
+		assert.equal(
+			policySelect.getAttribute('data-ran-booster-busy-disabled'),
+			'1',
+			scenario
+		);
 		assert.equal(saveButton.getAttribute('aria-busy'), 'true', scenario);
 
 		if (scenario === 'competing-extension-cancelled') {
@@ -8103,6 +8114,23 @@ test('a queued Save HX-Location follow-up GET keeps inputs locked and delivers s
 				xhr: followUpXhr,
 			},
 		});
+		if (scenario === 'dequeued-before-onload-vetoed') {
+			state.listeners.get('htmx:beforeOnLoad')({
+				defaultPrevented: true,
+				detail: { elt: state.document.body, xhr: followUpXhr },
+			});
+			state.listeners.get('htmx:afterRequest')({
+				detail: { elt: state.document.body, xhr: followUpXhr },
+			});
+			await Promise.resolve();
+			assert.equal(policySelect.disabled, false);
+			assert.equal(
+				policySelect.getAttribute('data-ran-booster-busy-disabled'),
+				null
+			);
+			assert.deepEqual(assigned, [redirectPath]);
+			continue;
+		}
 		state.listeners.get('htmx:beforeOnLoad')({
 			defaultPrevented: false,
 			detail: { elt: state.document.body, xhr: followUpXhr },
@@ -8115,6 +8143,68 @@ test('a queued Save HX-Location follow-up GET keeps inputs locked and delivers s
 		};
 		state.listeners.get('htmx:beforeSwap')({ detail: swapDetail });
 		assert.equal(swapDetail.shouldSwap, true);
+		if (
+			scenario === 'dequeued-before-swap-vetoed' ||
+			scenario === 'dequeued-before-swap-superseded'
+		) {
+			if (scenario === 'dequeued-before-swap-superseded') {
+				// A newer mutation takes ownership of oldRegion before followUpXhr finishes.
+				const newerForm = {
+					id: 'ran-booster-package-other-save',
+					disabled: false,
+					isConnected: true,
+					style: { minInlineSize: '' },
+					childNodes: [],
+					getBoundingClientRect: () => ({ width: 100 }),
+					replaceChildren() {},
+					dataset: {},
+					classList: { add() {}, remove() {} },
+					hasAttribute: (name) =>
+						name === 'data-ran-booster-enhanced-mutation',
+					getAttribute: () => null,
+					setAttribute() {},
+					removeAttribute() {},
+					matches: (selector) => selector.includes('button'),
+					closest: (selector) =>
+						selector === '[data-ran-booster-enhanced-mutation]'
+							? newerForm
+							: null,
+					addEventListener() {},
+					removeEventListener() {},
+					ownerDocument: state.document,
+				};
+				const newerXhr = {
+					addEventListener() {},
+					removeEventListener() {},
+				};
+				state.listeners.get('htmx:beforeRequest')({
+					defaultPrevented: false,
+					detail: {
+						elt: newerForm,
+						target: oldRegion,
+						xhr: newerXhr,
+					},
+					preventDefault() {},
+				});
+			}
+			// External listener sets shouldSwap=false so htmx:afterSwap never fires.
+			state.listeners.get('htmx:afterRequest')({
+				detail: { elt: state.document.body, xhr: followUpXhr },
+			});
+			await Promise.resolve();
+			assert.equal(policySelect.disabled, false);
+			assert.equal(
+				policySelect.getAttribute('data-ran-booster-busy-disabled'),
+				null
+			);
+			assert.deepEqual(
+				assigned,
+				scenario === 'dequeued-before-swap-superseded'
+					? []
+					: [redirectPath]
+			);
+			continue;
+		}
 		activeRegion = newRegion;
 		oldRegion.isConnected = false;
 		state.listeners.get('htmx:afterSwap')({

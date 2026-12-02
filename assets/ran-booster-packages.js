@@ -205,7 +205,10 @@
 		const editableControls = () =>
 			Array.from(form.elements).filter(
 				(control) =>
-					!control.disabled &&
+					(!control.disabled ||
+						control.hasAttribute?.(
+							'data-ran-booster-busy-disabled'
+						)) &&
 					control.name?.startsWith('ran_booster[') &&
 					!['hidden', 'button', 'submit', 'reset', 'image'].includes(
 						control.type

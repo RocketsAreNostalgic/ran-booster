@@ -980,6 +980,12 @@
 			controls.forEach(function (state) {
 				state.control.disabled = true;
 				state.control.setAttribute?.('aria-disabled', 'true');
+				if (!state.disabled) {
+					state.control.setAttribute?.(
+						'data-ran-booster-busy-disabled',
+						'1'
+					);
+				}
 			});
 			submitter.setAttribute('aria-busy', 'true');
 			if (!switchScope) {
@@ -1035,6 +1041,7 @@
 						followUp: null,
 						queued: false,
 						started: false,
+						swapped: false,
 						confirmEvent: null,
 						blockingXhr: activeBodyXhr,
 					};
@@ -1187,6 +1194,11 @@
 			if (state) {
 				state.controls.forEach(function (controlState) {
 					controlState.control.disabled = controlState.disabled;
+					if (!controlState.disabled) {
+						controlState.control.removeAttribute?.(
+							'data-ran-booster-busy-disabled'
+						);
+					}
 					if (controlState.ariaDisabled === null) {
 						controlState.control.removeAttribute?.('aria-disabled');
 					} else {
@@ -1972,6 +1984,16 @@
 
 		document.addEventListener('htmx:afterSwap', function (event) {
 			const general = requests.get(event.detail?.xhr);
+			if (
+				heldSave &&
+				event.detail?.xhr &&
+				heldSave.followUp === event.detail.xhr &&
+				(!general?.packageType ||
+					document.getElementById(general.target.id) !==
+						general.target)
+			) {
+				heldSave.swapped = true;
+			}
 			const region = document.getElementById(
 				general?.target.id || 'ran-booster-general-region'
 			);
@@ -2392,9 +2414,22 @@
 			} else if (isHeldFollowUp(event, false)) {
 				// htmx raises a transport error right after afterRequest, so let that take the failed path first.
 				const held = heldSave;
+				const followUpStatus = afterXhr?.status;
 				queueMicrotask(() => {
 					if (heldSave === held) {
-						releaseHeldSave();
+						const saveRecord = held.followUp
+							? requests.get(held.followUp)
+							: null;
+						const stillOwned =
+							!saveRecord ||
+							requests.get(saveRecord.target) === saveRecord;
+						const missedExpectedSwap =
+							!held.swapped &&
+							typeof followUpStatus === 'number' &&
+							followUpStatus >= 200 &&
+							followUpStatus < 300 &&
+							stillOwned;
+						releaseHeldSave(missedExpectedSwap);
 					}
 				});
 			}

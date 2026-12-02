@@ -1593,11 +1593,14 @@
 					samePage(followUpPath, heldSave.path)
 				) {
 					const held = heldSave;
+					const followUpXhr = event.detail?.xhr;
 					queueMicrotask(() => {
 						if (
-							event.defaultPrevented &&
 							heldSave === held &&
-							!heldSave.followUp
+							!heldSave.followUp &&
+							(event.defaultPrevented ||
+								(window.htmx &&
+									typeof followUpXhr?.send === 'function'))
 						) {
 							releaseHeldSave(true);
 						}
@@ -1790,10 +1793,36 @@
 		});
 
 		document.addEventListener('htmx:before-request', function (event) {
-			const rollbackKey = event.detail?.xhr || requestForm(event);
-			if (!rollbackKey) {
+			const form = requestForm(event);
+			if (!form) {
+				const followUpPath =
+					event.detail?.pathInfo?.requestPath ||
+					event.detail?.requestConfig?.path;
+				if (
+					followUpPath &&
+					heldSave &&
+					!heldSave.followUp &&
+					samePage(followUpPath, heldSave.path)
+				) {
+					const held = heldSave;
+					const recoverIfVetoed = () => {
+						if (
+							event.defaultPrevented &&
+							heldSave === held &&
+							!heldSave.followUp
+						) {
+							releaseHeldSave(true);
+						}
+					};
+					if (event.defaultPrevented) {
+						recoverIfVetoed();
+					} else {
+						queueMicrotask(recoverIfVetoed);
+					}
+				}
 				return;
 			}
+			const rollbackKey = event.detail?.xhr || form;
 			const entry = pendingBeforeRequestRollbacks.get(rollbackKey);
 			if (!entry) {
 				return;
@@ -2322,11 +2351,33 @@
 			const confirmPath = event.detail?.path;
 			if (confirmPath && samePage(confirmPath, heldSave.path)) {
 				heldSave.confirmEvent = event;
+				if (heldSave.queued) {
+					const held = heldSave;
+					queueMicrotask(() => {
+						if (
+							event.defaultPrevented &&
+							heldSave === held &&
+							!heldSave.followUp
+						) {
+							releaseHeldSave(true);
+						}
+					});
+				}
 				return;
 			}
 			// Another GET queued on document.body uses queue:last and evicts a queued save follow-up.
 			if (heldSave.queued && event.detail?.elt === document.body) {
-				releaseHeldSave(true);
+				const held = heldSave;
+				queueMicrotask(() => {
+					if (
+						!event.defaultPrevented &&
+						heldSave === held &&
+						heldSave.queued &&
+						!heldSave.followUp
+					) {
+						releaseHeldSave(true);
+					}
+				});
 			}
 		});
 		// beforeSend fires only for a request nothing cancelled, so a held save is never waiting on one that was.

@@ -7747,8 +7747,15 @@ test('scoped package settings save disables form inputs while saving, delivers s
 	}
 });
 
-test('a queued Save HX-Location follow-up GET keeps inputs locked and delivers snackbar when dequeued, and recovers if evicted', () => {
-	for (const scenario of ['dequeued', 'evicted', 'confirm-cancelled']) {
+test('a queued Save HX-Location follow-up GET keeps inputs locked and delivers snackbar when dequeued, and recovers on eviction or dequeue veto', async () => {
+	for (const scenario of [
+		'dequeued',
+		'evicted',
+		'competing-confirm-cancelled',
+		'dequeued-confirm-cancelled',
+		'dequeued-before-request-cancelled',
+		'confirm-cancelled',
+	]) {
 		const state = fixture();
 		const assigned = [];
 		const shown = [];
@@ -7980,20 +7987,72 @@ test('a queued Save HX-Location follow-up GET keeps inputs locked and delivers s
 					path: '/wp-admin/admin.php?page=ran-booster-plugins&other=1',
 				},
 			});
+			await Promise.resolve();
 			assert.equal(policySelect.disabled, false);
 			assert.deepEqual(assigned, [redirectPath]);
 			continue;
 		}
 
+		if (scenario === 'competing-confirm-cancelled') {
+			const competingConfirm = {
+				defaultPrevented: false,
+				detail: {
+					elt: state.document.body,
+					verb: 'get',
+					path: '/wp-admin/admin.php?page=ran-booster-plugins&other=1',
+				},
+			};
+			state.listeners.get('htmx:confirm')(competingConfirm);
+			// A listener registered after ours cancels the competing GET at htmx:confirm.
+			competingConfirm.defaultPrevented = true;
+			await Promise.resolve();
+			assert.equal(policySelect.disabled, true);
+			assert.deepEqual(assigned, []);
+		}
+
 		// 3. Blocking GET finishes and HTMX dequeues Save's follow-up GET.
-		state.listeners.get('htmx:confirm')({
+		const dequeuedConfirm = {
 			defaultPrevented: false,
 			detail: {
 				elt: state.document.body,
 				verb: 'get',
 				path: redirectPath,
 			},
-		});
+		};
+		state.listeners.get('htmx:confirm')(dequeuedConfirm);
+		if (scenario === 'dequeued-confirm-cancelled') {
+			dequeuedConfirm.defaultPrevented = true;
+			await Promise.resolve();
+			assert.equal(policySelect.disabled, false);
+			assert.equal(saveButton.getAttribute('aria-busy'), null);
+			assert.deepEqual(assigned, [redirectPath]);
+			continue;
+		}
+		if (scenario === 'dequeued-before-request-cancelled') {
+			state.listeners.get('htmx:beforeRequest')({
+				defaultPrevented: false,
+				detail: {
+					elt: state.document.body,
+					pathInfo: { requestPath: redirectPath },
+					xhr: followUpXhr,
+				},
+			});
+			const kebabBeforeRequest = {
+				defaultPrevented: false,
+				detail: {
+					elt: state.document.body,
+					pathInfo: { requestPath: redirectPath },
+					xhr: followUpXhr,
+				},
+			};
+			state.listeners.get('htmx:before-request')(kebabBeforeRequest);
+			kebabBeforeRequest.defaultPrevented = true;
+			await Promise.resolve();
+			assert.equal(policySelect.disabled, false);
+			assert.equal(saveButton.getAttribute('aria-busy'), null);
+			assert.deepEqual(assigned, [redirectPath]);
+			continue;
+		}
 		state.listeners.get('htmx:beforeSend')({
 			detail: {
 				elt: state.document.body,

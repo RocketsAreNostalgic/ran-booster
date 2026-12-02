@@ -344,11 +344,12 @@ final class PackageAdminController {
 			$check_skipped = 'edited' === $status ? match ( $request['repository_check_skipped'] ?? null ) {
 				'1' => 'edit-unverified',
 				'rate_limited' => 'edit-rate-limited',
-				'updates_disabled' => 'edit-unchecked',
 				default => null,
 			} : null;
 
-			// A saved package is checked on the settings page it returns to, unless the save skipped the provider.
+			// A saved package runs its non-blocking readiness check on the settings page it returns to,
+			// including when Updates = Disabled skipped the blocking pre-save lookup; only a rate-limited
+			// or unreachable pre-save fallback skips the follow-up check.
 			$check_source  = 'edited' === $status && null === $check_skipped;
 			$check_branch  = $check_source && PackageSource::BRANCH === $result['package']->get_source();
 			$check_release = $check_source && PackageSource::RELEASE_ASSET === $result['package']->get_source();
@@ -412,7 +413,7 @@ final class PackageAdminController {
 		$nonce      = wp_unslash( (string) $_GET['_ran_booster_notice_nonce'] );
 		// The provider code and retry time are signed with the result, so a changed or added value fails verification.
 		$retry = self::requested_retry();
-		if ( ! in_array( $operation, array( 'install', 'update', 'edit', 'edit-unverified', 'edit-rate-limited', 'edit-unchecked', 'unlink', 'unlink-absent', 'unlink-on-disk', 'unlink-and-delete', 'already-managed' ), true )
+		if ( ! in_array( $operation, array( 'install', 'update', 'edit', 'edit-unverified', 'edit-rate-limited', 'unlink', 'unlink-absent', 'unlink-on-disk', 'unlink-and-delete', 'already-managed' ), true )
 			|| false === wp_verify_nonce( $nonce, self::success_nonce_action( $type, $operation, $identifier, $retry ) ) ) {
 			return null;
 		}
@@ -436,10 +437,6 @@ final class PackageAdminController {
 				'operation'  => 'edit',
 				'identifier' => $identifier,
 			);
-		}
-		$repository_not_checked = 'edit-unchecked' === $operation;
-		if ( $repository_not_checked ) {
-			$operation = 'edit';
 		}
 		if ( in_array( $operation, array( 'unlink-absent', 'unlink-on-disk' ), true ) ) {
 			$slug = PackageDirectory::installed_slug( $type, $identifier );
@@ -505,9 +502,6 @@ final class PackageAdminController {
 				$completed
 			),
 		);
-		if ( $repository_not_checked ) {
-			$message['message'] = 'plugin' === $type ? __( 'Plugin was saved. The repository was not checked.', 'ran-booster' ) : __( 'Theme was saved. The repository was not checked.', 'ran-booster' );
-		}
 		if ( 'edit' === $operation ) {
 			$message['saved_package'] = $identifier;
 			$message['saved_type']    = $type;

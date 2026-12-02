@@ -165,7 +165,6 @@ final class PackageOperationServiceTest extends TestCase {
 	/** @return array<string, array{string, string}> */
 	public static function skipped_check_saves(): array {
 		return array(
-			'updates disabled'     => array( 'updates_disabled', 'edit-unchecked' ),
 			'provider unavailable' => array( '1', 'edit-unverified' ),
 			'provider rate limit'  => array( 'rate_limited', 'edit-rate-limited' ),
 		);
@@ -252,25 +251,55 @@ final class PackageOperationServiceTest extends TestCase {
 		);
 	}
 
-	/** @return array<string, array{string, string, string}> */
-	public static function unchecked_save_notices(): array {
+	/** @return array<string, array{string, string}> */
+	public static function disabled_save_packages(): array {
 		return array(
-			'plugin' => array( 'plugin', 'example/example.php', 'Plugin was saved. The repository was not checked.' ),
-			'theme'  => array( 'theme', 'example', 'Theme was saved. The repository was not checked.' ),
+			'plugin' => array( 'plugin', 'example/example.php' ),
+			'theme'  => array( 'theme', 'example' ),
 		);
 	}
 
-	#[DataProvider( 'unchecked_save_notices' )]
-	public function test_signed_unchecked_edit_marker_says_the_package_was_saved_and_the_repository_not_checked( string $type, string $identifier, string $expected ): void {
-		$dashboard = $this->dashboard( new OperationCoordinator() );
-		$_GET      = array(
-			'ran_booster_result'        => 'edit-unchecked',
-			'ran_booster_package'       => $identifier,
-			'_ran_booster_notice_nonce' => \RAN\wp_create_nonce( 'ran-booster-package-success|' . $type . '|edit-unchecked|' . $identifier ),
+	#[DataProvider( 'disabled_save_packages' )]
+	public function test_saving_updates_disabled_still_redirects_with_normal_saved_result_and_post_save_branch_check( string $type, string $identifier ): void {
+		if ( 'plugin' === $type ) {
+			$package = $this->plugin();
+		} else {
+			$package = new OperationTheme( 'example' );
+			$package->set_repository( new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ) );
+		}
+		$action    = 'edit-' . $type;
+		$dashboard = $this->dashboard(
+			new OperationCoordinator(),
+			$package instanceof Plugin ? $package : $this->plugin( 'other/other.php', 'R_other' ),
+			theme: $package instanceof Theme ? $package : null
 		);
 
-		$notice = $this->invoke_package_success_notice( $dashboard, $type );
+		$redirect = $dashboard->post_package_operation(
+			$action,
+			$this->input(
+				$action,
+				array(
+					'deployment_policy'        => DeploymentPolicy::DISABLED->value,
+					'repository_check_skipped' => 'updates_disabled',
+				)
+			)
+		);
 
+		self::assertIsString( $redirect );
+		$query = $this->redirect_query( $redirect );
+		self::assertSame( 'edit', $query['ran_booster_result'] );
+		self::assertSame( 1, \RAN\wp_verify_nonce( $query['_ran_booster_notice_nonce'], 'ran-booster-package-success|' . $type . '|edit|' . $identifier ) );
+		self::assertArrayHasKey( 'ran_booster_repository_branch_check', $query );
+		self::assertSame(
+			1,
+			\RAN\wp_verify_nonce(
+				$query['_ran_booster_repository_branch_nonce'] ?? '',
+				PackageAdminController::repository_branch_check_action( $package, $type )
+			)
+		);
+
+		$_GET   = $query;
+		$notice = $this->invoke_package_success_notice( $dashboard, $type );
 		self::assertSame(
 			array(
 				'operation'  => 'edit',
@@ -278,12 +307,11 @@ final class PackageOperationServiceTest extends TestCase {
 			),
 			$notice
 		);
-		// One plain saved result: the enhanced save shows this text as its snackbar.
 		self::assertSame(
 			array(
 				array(
 					'type'          => 'success',
-					'message'       => $expected,
+					'message'       => 'plugin' === $type ? 'Plugin was successfully saved.' : 'Theme was successfully saved.',
 					'saved_package' => $identifier,
 					'saved_type'    => $type,
 				),
@@ -400,7 +428,7 @@ final class PackageOperationServiceTest extends TestCase {
 			}
 			self::assertNotSame( $checks[0], $checks[1], 'Each release save issues a fresh check token.' );
 
-			$skipped = $dashboard->post_package_operation(
+			$disabled_save = $dashboard->post_package_operation(
 				$action,
 				$this->input(
 					$action,
@@ -415,10 +443,30 @@ final class PackageOperationServiceTest extends TestCase {
 					)
 				)
 			);
-			self::assertIsString( $skipped, $type );
-			$skipped_query = $this->redirect_query( $skipped );
-			self::assertSame( 'edit-unchecked', $skipped_query['ran_booster_result'] );
-			self::assertArrayNotHasKey( 'ran_booster_release_save_check', $skipped_query );
+			self::assertIsString( $disabled_save, $type );
+			$disabled_query = $this->redirect_query( $disabled_save );
+			self::assertSame( 'edit', $disabled_query['ran_booster_result'] );
+			self::assertMatchesRegularExpression( '/\A[0-9a-f]{16}\z/', $disabled_query['ran_booster_release_save_check'] ?? '' );
+
+			$rate_limited = $dashboard->post_package_operation(
+				$action,
+				$this->input(
+					$action,
+					array(
+						'expected_source'            => PackageSource::RELEASE_ASSET->value,
+						'expected_source_revision'   => '2',
+						'expected_credential_id'     => (string) $package->get_credential_id(),
+						'expected_deployment_policy' => 'disabled',
+						'credential_id'              => (string) $package->get_credential_id(),
+						'deployment_policy'          => 'disabled',
+						'repository_check_skipped'   => 'rate_limited',
+					)
+				)
+			);
+			self::assertIsString( $rate_limited, $type );
+			$rate_limited_query = $this->redirect_query( $rate_limited );
+			self::assertSame( 'edit-rate-limited', $rate_limited_query['ran_booster_result'] );
+			self::assertArrayNotHasKey( 'ran_booster_release_save_check', $rate_limited_query );
 		}
 	}
 

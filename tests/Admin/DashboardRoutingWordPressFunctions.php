@@ -86,6 +86,15 @@ function set_transient( string $key, mixed $value, int $expiration ): bool {
 	return true;
 }
 
+function delete_transient( string $key ): bool {
+	if ( ! array_key_exists( $key, $GLOBALS['ran_booster_dashboard_test_transients'] ?? array() ) ) {
+		return false;
+	}
+	unset( $GLOBALS['ran_booster_dashboard_test_transients'][ $key ] );
+
+	return true;
+}
+
 function get_user_meta( int $user_id, string $key, bool $single ): mixed {
 	unset( $single );
 

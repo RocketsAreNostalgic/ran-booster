@@ -383,8 +383,18 @@ final class PackageOperationServiceTest extends TestCase {
 					1,
 					\RAN\wp_verify_nonce(
 						$query['_ran_booster_release_save_nonce'],
-						PackageAdminController::release_check_action( $package, $type )
+						PackageAdminController::release_check_action( $package, $type, $query['ran_booster_release_save_check'] )
 					)
+				);
+				$other_token = '0000000000000000' === $query['ran_booster_release_save_check']
+					? '1111111111111111'
+					: '0000000000000000';
+				self::assertFalse(
+					\RAN\wp_verify_nonce(
+						$query['_ran_booster_release_save_nonce'],
+						PackageAdminController::release_check_action( $package, $type, $other_token )
+					),
+					'The post-save release nonce must stay bound to its issued token.'
 				);
 				$checks[] = $query['ran_booster_release_save_check'];
 			}

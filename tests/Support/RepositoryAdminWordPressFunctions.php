@@ -112,7 +112,7 @@ function wp_die( string $message = '' ): never {
 }
 
 function get_current_user_id(): int {
-	return (int) ( $GLOBALS['ran_booster_repository_admin_user_id'] ?? 1 );
+	return (int) ( $GLOBALS['ran_booster_repository_admin_user_id'] ?? $GLOBALS['ran_booster_dashboard_test_user_id'] ?? 1 );
 }
 
 function update_user_meta( int $user_id, string $key, mixed $value ): int|bool {

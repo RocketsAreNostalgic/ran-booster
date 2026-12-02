@@ -612,6 +612,18 @@
 					'[data-ran-booster-package-disclosure], [data-ran-booster-logging-disclosure]'
 				)
 			).forEach(function (disclosure) {
+				if (disclosure.hasAttribute?.('data-ran-booster-force-open')) {
+					disclosure.open = true;
+					if (
+						window.ranBoosterUI?.rememberedDisclosureStates &&
+						disclosure.id
+					) {
+						window.ranBoosterUI.rememberedDisclosureStates[
+							disclosure.id
+						] = true;
+					}
+					return;
+				}
 				const open = state.disclosureStates?.[disclosure.id];
 				if (typeof open === 'boolean') {
 					disclosure.open = open;
@@ -1238,6 +1250,9 @@
 		);
 
 		document.addEventListener('htmx:beforeRequest', function (event) {
+			if (event.defaultPrevented) {
+				return;
+			}
 			const form = requestForm(event);
 			if (form) {
 				if (form.getAttribute('aria-busy') === 'true') {
@@ -1257,11 +1272,46 @@
 					sourceRequest = event.detail.xhr;
 					showSourceProgress(true);
 				}
+				const xhr = event.detail?.xhr;
 				captureRequest(event, form);
 				if (!form.dataset?.ranBoosterSettingsScope) {
-					captureInteractionState(form, event.detail.xhr);
+					captureInteractionState(form, xhr);
 				}
-				setBusy(form, event.detail.xhr);
+				setBusy(form, xhr);
+				queueMicrotask(function () {
+					if (!event.defaultPrevented) {
+						return;
+					}
+					if (xhr) {
+						const pending = requests.get(xhr);
+						if (pending) {
+							requests.delete(xhr);
+							if (requests.get(pending.target) === pending) {
+								requests.delete(pending.target);
+							}
+						}
+					}
+					if (
+						pendingInteractionState &&
+						pendingInteractionState.form === form &&
+						(!xhr || pendingInteractionState.xhr === xhr)
+					) {
+						releaseOverflowAnchor(pendingInteractionState);
+						pendingInteractionState = null;
+						if (window.ranBoosterUI) {
+							window.ranBoosterUI.rememberedDisclosureStates =
+								undefined;
+						}
+					}
+					if (
+						form.hasAttribute?.('data-ran-booster-source-choice') &&
+						sourceRequest === xhr
+					) {
+						sourceRequest = null;
+						showSourceProgress(false);
+					}
+					resetBusy(form, xhr);
+				});
 			}
 		});
 
@@ -1287,6 +1337,28 @@
 				event.preventDefault();
 			}
 		});
+
+		function promoteForcedDisclosures(doc) {
+			if (!doc?.querySelectorAll) {
+				return;
+			}
+			Array.from(
+				doc.querySelectorAll('[data-ran-booster-force-open]')
+			).forEach(function (disclosure) {
+				if (!disclosure.id) {
+					return;
+				}
+				if (pendingInteractionState?.disclosureStates) {
+					pendingInteractionState.disclosureStates[disclosure.id] =
+						true;
+				}
+				if (window.ranBoosterUI?.rememberedDisclosureStates) {
+					window.ranBoosterUI.rememberedDisclosureStates[
+						disclosure.id
+					] = true;
+				}
+			});
+		}
 
 		document.addEventListener('htmx:beforeSwap', function (event) {
 			const save = requests.get(event.detail?.xhr);
@@ -1317,6 +1389,7 @@
 				) {
 					// The conflict form carries the refreshed expected values for a retry.
 					event.detail.shouldSwap = true;
+					promoteForcedDisclosures(response);
 					holdOverflowAnchor(event.detail.xhr);
 					return;
 				}
@@ -1350,6 +1423,7 @@
 					}
 					return;
 				}
+				promoteForcedDisclosures(response);
 				holdOverflowAnchor(event.detail.xhr);
 				return;
 			}
@@ -1360,6 +1434,21 @@
 				);
 			}
 			if (event.detail?.shouldSwap !== false) {
+				const html = event.detail?.xhr?.responseText;
+				if (
+					(pendingInteractionState ||
+						window.ranBoosterUI?.rememberedDisclosureStates) &&
+					typeof html === 'string' &&
+					html.includes('data-ran-booster-force-open') &&
+					typeof window.DOMParser === 'function'
+				) {
+					promoteForcedDisclosures(
+						new window.DOMParser().parseFromString(
+							html,
+							'text/html'
+						)
+					);
+				}
 				holdOverflowAnchor(event.detail?.xhr);
 			}
 		});

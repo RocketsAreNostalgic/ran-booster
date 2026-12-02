@@ -1058,23 +1058,38 @@ final class PackageAdminController {
 	}
 
 	/**
-	 * Query values that run a post-save release refresh on the settings page. The fresh value makes
-	 * each save refresh once; reloading the same address reuses its stored result.
+	 * Query values that run a post-save release refresh on the settings page. Each save binds a
+	 * fresh token into the nonce and records a single-claim pending ticket so the redirect runs
+	 * the refresh once even across concurrent loads or an expired result cache.
 	 *
 	 * @return array{ran_booster_release_save_check: string, _ran_booster_release_save_nonce: string}
 	 */
 	public static function release_check_args( Package $package, string $type ): array {
+		$token  = bin2hex( random_bytes( 8 ) );
+		$action = self::release_check_action( $package, $type, $token );
+		set_transient(
+			self::release_check_ticket_key( get_current_user_id(), $action ),
+			'pending',
+			900
+		);
+
 		return array(
-			'ran_booster_release_save_check'  => bin2hex( random_bytes( 8 ) ),
-			'_ran_booster_release_save_nonce' => wp_create_nonce( self::release_check_action( $package, $type ) ),
+			'ran_booster_release_save_check'  => $token,
+			'_ran_booster_release_save_nonce' => wp_create_nonce( $action ),
 		);
 	}
 
-	public static function release_check_action( Package $package, string $type ): string {
+	public static function release_check_action( Package $package, string $type, string $token ): string {
 		return 'ran-booster-release-save-check|'
 			. $type . '|' . (string) $package->get_identifier() . '|'
 			. $package->get_source()->value . '|' . $package->get_source_revision() . '|'
+			. $token . '|'
 			. ( \RAN\AdoptionIdentity::of( $package ) ?? throw new LogicException( 'The adoption identity is unavailable.' ) );
+	}
+
+	/** @internal */
+	public static function release_check_ticket_key( int $user_id, string $action ): string {
+		return 'ran_booster_rsc_p_' . hash( 'sha256', $user_id . "\0" . $action );
 	}
 
 	/** @param array<string, mixed> $request */

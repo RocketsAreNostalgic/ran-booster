@@ -762,11 +762,15 @@ final class DashboardIndexRoutingTest extends TestCase {
 		$GLOBALS['ran_booster_test_capabilities']['update_plugins'] = true;
 		$GLOBALS['ran_booster_test_capabilities']['update_themes']  = true;
 
-		foreach ( array(
-			array( 'plugin', 'example/example.php', 'release_current', '' ),
-			array( 'theme', 'example-theme', 'refresh_rejected', 'warning' ),
-			array( 'plugin', 'example/example.php', 'refresh_check_failed', 'error' ),
-		) as [$type, $identifier, $outcome_code, $expected_notice_type] ) {
+		/** @var list<array{0: 'plugin'|'theme', 1: string, 2: string, 3: string, 4: string}> $cases */
+		$cases = array(
+			array( 'plugin', 'example/example.php', 'release_current', '', '' ),
+			array( 'theme', 'example-theme', 'refresh_rejected', 'warning', 'cannot be used' ),
+			array( 'plugin', 'example/example.php', 'refresh_check_failed', 'error', 'release check failed' ),
+			array( 'plugin', 'example/example.php', 'refresh_skipped_disabled', 'info', 'Check not run.' ),
+			array( 'theme', 'example-theme', 'refresh_skipped_forced_off', 'info', 'Check not run.' ),
+		);
+		foreach ( $cases as [$type, $identifier, $outcome_code, $expected_notice_type, $expected_snippet] ) {
 			$GLOBALS['ran_booster_dashboard_test_transients'] = array();
 			$package = $this->managed_package(
 				$identifier,
@@ -784,11 +788,36 @@ final class DashboardIndexRoutingTest extends TestCase {
 				$themes->method( 'booster_theme_from_stylesheet' )->willReturn( $package );
 			}
 
-			$calls = array();
+			$dashboard = $this->dashboard(
+				$this->throwing_secrets(),
+				plugins: $plugins,
+				themes: $themes
+			);
+			$check     = \RAN\Admin\PackageAdminController::release_check_args( $package, $type );
+			$saved     = array(
+				'package'                   => $identifier,
+				'ran_booster_result'        => 'edit',
+				'ran_booster_package'       => $identifier,
+				'_ran_booster_notice_nonce' => \RAN\wp_create_nonce( 'ran-booster-package-success|' . $type . '|edit|' . $identifier ),
+			);
+
+			$calls             = array();
+			$concurrent_checks = new \ArrayObject();
 			$GLOBALS['ran_booster_dashboard_test_filters']['ran_booster_admin_package_save_release_check'] = array(
-				static function ( mixed $value, string $seen_type, string $seen_identifier, int $seen_revision ) use ( &$calls, $outcome_code ): array {
+				function ( mixed $value, string $seen_type, string $seen_identifier, int $seen_revision ) use ( &$calls, $concurrent_checks, $outcome_code, $plugins, $themes, $saved, $check ): array {
 					unset( $value );
 					$calls[] = array( $seen_type, $seen_identifier, $seen_revision );
+					if ( 0 === $concurrent_checks->count() ) {
+						// A concurrent request arriving before the first writes its completion marker must not re-run the provider.
+						$concurrent_checks->append( true );
+						$concurrent = $this->dashboard(
+							$this->throwing_secrets(),
+							plugins: $plugins,
+							themes: $themes
+						);
+						$_GET       = $saved + $check;
+						'plugin' === $seen_type ? $concurrent->get_plugins() : $concurrent->get_themes();
+					}
 					return array(
 						'type'       => $seen_type,
 						'identifier' => $seen_identifier,
@@ -799,22 +828,11 @@ final class DashboardIndexRoutingTest extends TestCase {
 			);
 
 			try {
-				$dashboard = $this->dashboard(
-					$this->throwing_secrets(),
-					plugins: $plugins,
-					themes: $themes
-				);
-				$check     = \RAN\Admin\PackageAdminController::release_check_args( $package, $type );
-				$saved     = array(
-					'package'                   => $identifier,
-					'ran_booster_result'        => 'edit',
-					'ran_booster_package'       => $identifier,
-					'_ran_booster_notice_nonce' => \RAN\wp_create_nonce( 'ran-booster-package-success|' . $type . '|edit|' . $identifier ),
-				);
-				$_GET      = $saved + $check;
-				$data      = 'plugin' === $type ? $dashboard->get_plugins()['data'] : $dashboard->get_themes()['data'];
+				$_GET = $saved + $check;
+				$data = 'plugin' === $type ? $dashboard->get_plugins()['data'] : $dashboard->get_themes()['data'];
 
-				self::assertSame( array( array( $type, $identifier, 1 ) ), $calls );
+				self::assertSame( 1, $concurrent_checks->count() );
+				self::assertSame( array( array( $type, $identifier, 1 ) ), $calls, 'Concurrent loads must not run the post-save release refresh twice.' );
 				if ( '' === $expected_notice_type ) {
 					self::assertCount( 1, $dashboard->messages );
 					self::assertFalse( $data['package_source']['advanced_open'] );
@@ -824,6 +842,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 					self::assertSame( 'ran_booster_package_release_check', $dashboard->messages[1]['code'] );
 					self::assertSame( 'package_release_check', $dashboard->messages[1]['feedback'] );
 					self::assertStringContainsString( '#ran-booster-advanced-source-settings', $dashboard->messages[1]['message'] );
+					self::assertStringContainsString( $expected_snippet, $dashboard->messages[1]['message'] );
 					self::assertTrue( $data['package_source']['advanced_open'] );
 				}
 
@@ -832,6 +851,32 @@ final class DashboardIndexRoutingTest extends TestCase {
 				$_GET                = array( 'package' => $identifier ) + $check;
 				'plugin' === $type ? $dashboard->get_plugins() : $dashboard->get_themes();
 				self::assertCount( 1, $calls, 'Reloading the same check token must not re-run the release refresh.' );
+
+				// After the completion marker expires, the same valid URL and nonce still cannot re-run the refresh because the pending ticket was claimed.
+				$GLOBALS['ran_booster_dashboard_test_transients'] = array();
+				$dashboard->messages                              = array();
+				$_GET = $saved + $check;
+				'plugin' === $type ? $dashboard->get_plugins() : $dashboard->get_themes();
+				self::assertCount( 1, $calls, 'An expired completion marker must not allow the consumed token to re-run the release refresh.' );
+
+				// A mutated token or a forged nonce without an issued pending ticket cannot trigger a refresh either.
+				$forged_token        = '0000000000000000' === $check['ran_booster_release_save_check']
+					? '1111111111111111'
+					: '0000000000000000';
+				$dashboard->messages = array();
+				$_GET                = $saved + array(
+					'ran_booster_release_save_check'  => $forged_token,
+					'_ran_booster_release_save_nonce' => $check['_ran_booster_release_save_nonce'],
+				);
+				'plugin' === $type ? $dashboard->get_plugins() : $dashboard->get_themes();
+				$_GET = $saved + array(
+					'ran_booster_release_save_check'  => $forged_token,
+					'_ran_booster_release_save_nonce' => \RAN\wp_create_nonce(
+						\RAN\Admin\PackageAdminController::release_check_action( $package, $type, $forged_token )
+					),
+				);
+				'plugin' === $type ? $dashboard->get_plugins() : $dashboard->get_themes();
+				self::assertCount( 1, $calls, 'Mutated or unissued tokens must never run the release refresh.' );
 			} finally {
 				unset( $GLOBALS['ran_booster_dashboard_test_filters']['ran_booster_admin_package_save_release_check'] );
 			}

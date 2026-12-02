@@ -4782,3 +4782,208 @@ test('initSubmitBusy applies and restores busy feedback for armed and fallback n
 	assert.equal(checkButton.getAttribute('aria-busy'), null);
 	assert.equal(saveButton.disabled, false);
 });
+
+test('server-requested disclosure open state takes precedence over pre-save closed restoration', () => {
+	const state = fixture();
+	state.window.ranBoosterUI = {};
+	state.window.DOMParser = class {
+		parseFromString(html) {
+			return {
+				querySelectorAll: (selector) =>
+					selector === '[data-ran-booster-force-open]' &&
+					html.includes('data-ran-booster-force-open')
+						? [
+								{
+									id: 'ran-booster-advanced-source-settings-disclosure',
+								},
+							]
+						: [],
+			};
+		}
+	};
+	const init = loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	});
+	const forceOpenAdvanced = {
+		id: 'ran-booster-advanced-source-settings-disclosure',
+		open: true,
+		hasAttribute: (name) => name === 'data-ran-booster-force-open',
+	};
+	const dangerZone = {
+		id: 'ran-booster-package-danger-zone',
+		open: false,
+		hasAttribute: () => false,
+	};
+
+	state.setPackageDisclosures([
+		{ id: 'ran-booster-advanced-source-settings-disclosure', open: false },
+		{ id: 'ran-booster-package-danger-zone', open: true },
+	]);
+	init();
+	const saveXhr = { status: 200 };
+	state.listeners.get('htmx:beforeRequest')({
+		detail: { elt: state.form, xhr: saveXhr },
+	});
+	assert.equal(
+		state.window.ranBoosterUI.rememberedDisclosureStates[
+			'ran-booster-advanced-source-settings-disclosure'
+		],
+		false
+	);
+
+	// Even on an HX-Location follow-up GET with a separate XHR, beforeSwap promotes
+	// the server-forced disclosure open before htmx:load mounts CollapsibleCard.
+	const followUpXhr = {
+		status: 200,
+		responseText:
+			'<details id="ran-booster-advanced-source-settings-disclosure" open data-ran-booster-force-open></details>',
+	};
+	state.listeners.get('htmx:beforeSwap')({
+		detail: { elt: state.swapTarget, xhr: followUpXhr, shouldSwap: true },
+	});
+	assert.equal(
+		state.window.ranBoosterUI.rememberedDisclosureStates[
+			'ran-booster-advanced-source-settings-disclosure'
+		],
+		true,
+		'rememberedDisclosureStates promotes the server-forced disclosure to open before Disclosure mount.'
+	);
+
+	state.setPackageDisclosures([forceOpenAdvanced, dangerZone]);
+	state.listeners.get('htmx:afterSwap')({
+		detail: { elt: state.swapTarget, xhr: saveXhr },
+	});
+
+	assert.equal(
+		forceOpenAdvanced.open,
+		true,
+		'A server-forced Advanced settings disclosure stays open after a scoped Save swap.'
+	);
+	assert.equal(
+		dangerZone.open,
+		true,
+		'Non-forced disclosures still restore their pre-save open state.'
+	);
+});
+
+test('cancelling htmx:beforeRequest rolls back busy state for Save and the clicked Save and check button without an XHR', async () => {
+	const state = fixture();
+	const dispatched = [];
+	state.document.dispatchEvent = (event) => dispatched.push(event);
+	state.window.CustomEvent = class {
+		constructor(type, options) {
+			this.type = type;
+			this.detail = options?.detail;
+		}
+	};
+	state.window.ranBoosterUI = {};
+	const makeClassList = () => {
+		const names = new Set();
+		return {
+			add: (name) => names.add(name),
+			remove: (name) => names.delete(name),
+			contains: (name) => names.has(name),
+		};
+	};
+	const saveAttrs = new Map([
+		['id', 'ran-booster-package-settings-save'],
+		['data-ran-booster-enhanced-mutation', ''],
+		['data-ran-booster-package-settings-save', ''],
+	]);
+	const saveButton = {
+		id: 'ran-booster-package-settings-save',
+		classList: makeClassList(),
+		disabled: false,
+		style: { minInlineSize: '' },
+		childNodes: [{ nodeValue: 'Save plugin settings' }],
+		matches: (selector) =>
+			selector.includes('button') ||
+			selector === '[data-ran-booster-package-settings-save]',
+		closest: (selector) =>
+			selector === '[data-ran-booster-enhanced-mutation]'
+				? saveButton
+				: null,
+		hasAttribute: (name) => saveAttrs.has(name),
+		getAttribute: (name) => saveAttrs.get(name) ?? null,
+		setAttribute: (name, value) => saveAttrs.set(name, String(value)),
+		removeAttribute: (name) => saveAttrs.delete(name),
+		getBoundingClientRect: () => ({ width: 120 }),
+		replaceChildren(...nodes) {
+			this.childNodes = nodes;
+		},
+	};
+	const checkAttrs = new Map([
+		['id', 'ran-booster-release-readiness-check'],
+		['data-ran-booster-busy-label', 'Saving…'],
+	]);
+	const checkButton = {
+		id: 'ran-booster-release-readiness-check',
+		classList: makeClassList(),
+		disabled: false,
+		style: { minInlineSize: '' },
+		childNodes: [{ nodeValue: 'Save and check' }],
+		matches: (selector) =>
+			selector.includes('button') ||
+			selector === '[data-ran-booster-package-settings-save]',
+		hasAttribute: (name) => checkAttrs.has(name),
+		getAttribute: (name) => checkAttrs.get(name) ?? null,
+		setAttribute: (name, value) => checkAttrs.set(name, String(value)),
+		removeAttribute: (name) => checkAttrs.delete(name),
+		getBoundingClientRect: () => ({ width: 120 }),
+		replaceChildren(...nodes) {
+			this.childNodes = nodes;
+		},
+	};
+	state.setPackageDisclosures([
+		{ id: 'ran-booster-advanced-source-settings-disclosure', open: false },
+	]);
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+
+	// Already-prevented beforeRequest never starts busy feedback.
+	state.listeners.get('ran-booster:package-save-submitter')({
+		detail: { target: saveButton, submitter: checkButton },
+	});
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: true,
+		detail: { elt: saveButton, xhr: { id: 'early-veto' } },
+		preventDefault() {},
+	});
+	assert.equal(saveButton.disabled, false);
+	assert.equal(checkButton.disabled, false);
+	assert.equal(checkButton.getAttribute('aria-busy'), null);
+
+	// A later listener cancelling beforeRequest sends no XHR and emits no afterRequest;
+	// the microtask rolls back both buttons, restores the label, and emits idle.
+	const lateVeto = {
+		defaultPrevented: false,
+		detail: { elt: saveButton, xhr: { id: 'late-veto' } },
+		preventDefault() {
+			this.defaultPrevented = true;
+		},
+	};
+	state.listeners.get('htmx:beforeRequest')(lateVeto);
+	assert.equal(saveButton.getAttribute('aria-busy'), 'true');
+	assert.equal(saveButton.disabled, true);
+	assert.equal(checkButton.disabled, true);
+	assert.equal(checkButton.getAttribute('aria-busy'), 'true');
+	assert.equal(checkButton.childNodes[0].textContent, 'Saving…');
+
+	lateVeto.preventDefault();
+	await Promise.resolve();
+
+	assert.equal(saveButton.getAttribute('aria-busy'), null);
+	assert.equal(saveButton.disabled, false);
+	assert.equal(checkButton.disabled, false);
+	assert.equal(checkButton.getAttribute('aria-busy'), null);
+	assert.equal(checkButton.childNodes[0].nodeValue, 'Save and check');
+	assert.equal(
+		state.window.ranBoosterUI.rememberedDisclosureStates,
+		undefined
+	);
+	assert.equal(dispatched.at(-1).type, 'ran-booster:enhanced-mutation-idle');
+	assert.equal(dispatched.at(-1).detail.target, saveButton);
+});

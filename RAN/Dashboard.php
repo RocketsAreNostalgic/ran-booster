@@ -1002,7 +1002,9 @@ class Dashboard {
 						$release_notice_type  = null;
 						$release_notice_lead  = '';
 						$release_notice_tail  = '';
-						if ( is_array( $release_check_notice ) && in_array( $release_check_notice[0], array( 'warning', 'error' ), true ) ) {
+						if ( is_array( $release_check_notice )
+							&& ( in_array( $release_check_notice[0], array( 'warning', 'error' ), true )
+								|| in_array( $release_save_check_code, array( 'refresh_skipped_disabled', 'refresh_skipped_forced_off' ), true ) ) ) {
 							$release_notice_type = $release_check_notice[0];
 							$release_notice_lead = $release_check_notice[1];
 							$release_notice_tail = $release_check_notice[2];
@@ -1250,8 +1252,8 @@ class Dashboard {
 		if ( PackageSource::RELEASE_ASSET !== $package->get_source()
 			|| ! isset( $_GET['ran_booster_release_save_check'] )
 			|| ! is_string( $_GET['ran_booster_release_save_check'] )
-			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- This one-time request value is followed by capability and action-specific nonce verification before the release refresh.
-			|| 1 !== preg_match( '/^[a-f0-9]{1,16}$/D', $_GET['ran_booster_release_save_check'] )
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- This one-time token is bound into the action-specific nonce and single-claim ticket below before the release refresh.
+			|| 1 !== preg_match( '/^[a-f0-9]{16}$/D', $_GET['ran_booster_release_save_check'] )
 			|| ! current_user_can( 'manage_options' )
 			|| ! current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' )
 			|| ! isset( $_GET['_ran_booster_release_save_nonce'] )
@@ -1259,20 +1261,29 @@ class Dashboard {
 		) {
 			return null;
 		}
-		$action = PackageAdminController::release_check_action( $package, $type );
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Bound into the action-specific nonce verified immediately below.
+		$token  = $_GET['ran_booster_release_save_check'];
+		$action = PackageAdminController::release_check_action( $package, $type, $token );
 		$nonce  = wp_unslash( $_GET['_ran_booster_release_save_nonce'] );
 		if ( ! wp_verify_nonce( $nonce, $action ) ) {
 			return null;
 		}
-		$token     = $_GET['ran_booster_release_save_check'];
-		$marker    = 'ran_booster_release_save_check_' . hash(
+		$user_id   = get_current_user_id();
+		$marker    = 'ran_booster_rsc_r_' . hash(
 			'sha256',
-			get_current_user_id() . "\0" . $action . "\0" . $nonce . "\0" . $token . "\0"
+			$user_id . "\0" . $action . "\0" . $nonce . "\0"
 			. $this->provider_settings->package_repository_branch_check_access_fingerprint( $package )
 		);
 		$completed = get_transient( $marker );
 		if ( is_string( $completed ) && 1 === preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/D', $completed ) ) {
 			return $completed;
+		}
+
+		// Claim the issued save ticket atomically before invoking the provider so concurrent
+		// loads and reloads after the result cache expires cannot repeat the refresh.
+		$ticket = PackageAdminController::release_check_ticket_key( $user_id, $action );
+		if ( 'pending' !== get_transient( $ticket ) || ! delete_transient( $ticket ) ) {
+			return null;
 		}
 
 		$outcome = apply_filters(

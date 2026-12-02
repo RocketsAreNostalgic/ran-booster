@@ -378,14 +378,17 @@
 		// The settings Save held busy through its HX-Location follow-up request.
 		let heldSave = null;
 		const requests = new WeakMap();
+		const pendingBeforeRequestRollbacks = new WeakMap();
 		let armedSuccess = null;
+		let sourceProgressVisible = false;
 
 		function showSourceProgress(visible) {
+			sourceProgressVisible = Boolean(visible);
 			const progress = document.querySelector(
 				'[data-ran-booster-source-progress]'
 			);
 			if (progress) {
-				progress.hidden = !visible;
+				progress.hidden = !sourceProgressVisible;
 			}
 		}
 
@@ -428,6 +431,9 @@
 			const previousSourceRequest = packageType
 				? sourceRequest
 				: undefined;
+			const previousSourceProgressVisible = packageType
+				? sourceProgressVisible
+				: undefined;
 			if (packageType) {
 				// An earlier source-choice read targets the enclosing WordPress page.
 				sourceRequest = null;
@@ -445,6 +451,7 @@
 				operation,
 				previousTargetRecord: requests.get(detail.target),
 				previousSourceRequest,
+				previousSourceProgressVisible,
 				cleanup: null,
 			};
 			requests.set(detail.xhr, record);
@@ -1271,6 +1278,7 @@
 				}
 
 				const previousSourceRequest = sourceRequest;
+				const previousSourceProgressVisible = sourceProgressVisible;
 				if (form.hasAttribute?.('data-ran-booster-source-choice')) {
 					if (
 						document
@@ -1290,9 +1298,18 @@
 				}
 				setBusy(form, event.detail.xhr);
 				const xhr = event.detail?.xhr;
-				queueMicrotask(function () {
-					if (!event.defaultPrevented) {
+				const rollbackKey = xhr || form;
+				let rolledBack = false;
+				const rollback = function () {
+					if (rolledBack) {
 						return;
+					}
+					rolledBack = true;
+					if (
+						pendingBeforeRequestRollbacks.get(rollbackKey) ===
+						rollback
+					) {
+						pendingBeforeRequestRollbacks.delete(rollbackKey);
 					}
 					if (xhr) {
 						const pending = requests.get(xhr);
@@ -1314,7 +1331,11 @@
 								!sourceRequest
 							) {
 								sourceRequest = pending.previousSourceRequest;
-								showSourceProgress(true);
+								showSourceProgress(
+									Boolean(
+										pending.previousSourceProgressVisible
+									)
+								);
 							}
 						}
 					}
@@ -1335,11 +1356,43 @@
 						sourceRequest === xhr
 					) {
 						sourceRequest = previousSourceRequest;
-						showSourceProgress(Boolean(previousSourceRequest));
+						showSourceProgress(previousSourceProgressVisible);
 					}
 					resetBusy(form, xhr);
+				};
+				pendingBeforeRequestRollbacks.set(rollbackKey, rollback);
+				queueMicrotask(function () {
+					if (
+						event.defaultPrevented ||
+						(window.htmx &&
+							typeof xhr?.send === 'function' &&
+							pendingBeforeRequestRollbacks.get(rollbackKey) ===
+								rollback)
+					) {
+						rollback();
+					}
 				});
 			}
+		});
+
+		document.addEventListener('htmx:before-request', function (event) {
+			const rollbackKey = event.detail?.xhr || requestForm(event);
+			if (!rollbackKey) {
+				return;
+			}
+			const rollback = pendingBeforeRequestRollbacks.get(rollbackKey);
+			if (!rollback) {
+				return;
+			}
+			if (event.defaultPrevented) {
+				rollback();
+				return;
+			}
+			queueMicrotask(function () {
+				if (event.defaultPrevented) {
+					rollback();
+				}
+			});
 		});
 
 		document.addEventListener(
@@ -1767,7 +1820,16 @@
 
 		document.addEventListener('htmx:beforeOnLoad', holdSaveThroughRedirect);
 		// beforeSend fires only for a request nothing cancelled, so a held save is never waiting on one that was.
-		document.addEventListener('htmx:beforeSend', captureFollowUp);
+		document.addEventListener('htmx:beforeSend', function (event) {
+			if (event.detail?.xhr) {
+				pendingBeforeRequestRollbacks.delete(event.detail.xhr);
+			}
+			const form = requestForm(event);
+			if (form) {
+				pendingBeforeRequestRollbacks.delete(form);
+			}
+			captureFollowUp(event);
+		});
 		document.addEventListener('htmx:configRequest', boundFollowUp);
 		document.addEventListener('htmx:afterRequest', function (event) {
 			if (event.detail?.xhr === sourceRequest && sourceRequest) {

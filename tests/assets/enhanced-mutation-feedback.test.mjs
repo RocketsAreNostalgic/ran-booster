@@ -5159,3 +5159,193 @@ test('a vetoed later Save restores an earlier in-flight request record and clean
 	});
 	assert.deepEqual(announced, ['Plugin settings saved.']);
 });
+
+test('cancelling htmx:before-request or an extension veto rolls back Save busy state, while beforeSend commits it', async () => {
+	const state = fixture();
+	const dispatched = [];
+	state.document.dispatchEvent = (event) => dispatched.push(event);
+	state.window.CustomEvent = class {
+		constructor(type, options) {
+			this.type = type;
+			this.detail = options?.detail;
+		}
+	};
+	state.window.htmx = {};
+	const makeClassList = () => {
+		const names = new Set();
+		return {
+			add: (name) => names.add(name),
+			remove: (name) => names.delete(name),
+			contains: (name) => names.has(name),
+		};
+	};
+	const saveAttrs = new Map([
+		['id', 'ran-booster-package-settings-save'],
+		['data-ran-booster-enhanced-mutation', ''],
+		['data-ran-booster-package-settings-save', ''],
+	]);
+	const saveButton = {
+		id: 'ran-booster-package-settings-save',
+		classList: makeClassList(),
+		disabled: false,
+		style: { minInlineSize: '' },
+		childNodes: [{ nodeValue: 'Save plugin settings' }],
+		matches: (selector) =>
+			selector.includes('button') ||
+			selector === '[data-ran-booster-package-settings-save]',
+		closest: (selector) =>
+			selector === '[data-ran-booster-enhanced-mutation]'
+				? saveButton
+				: null,
+		hasAttribute: (name) => saveAttrs.has(name),
+		getAttribute: (name) => saveAttrs.get(name) ?? null,
+		setAttribute: (name, value) => saveAttrs.set(name, String(value)),
+		removeAttribute: (name) => saveAttrs.delete(name),
+		getBoundingClientRect: () => ({ width: 120 }),
+		replaceChildren(...nodes) {
+			this.childNodes = nodes;
+		},
+	};
+	const checkAttrs = new Map([
+		['id', 'ran-booster-release-readiness-check'],
+		['data-ran-booster-busy-label', 'Saving…'],
+	]);
+	const checkButton = {
+		id: 'ran-booster-release-readiness-check',
+		classList: makeClassList(),
+		disabled: false,
+		style: { minInlineSize: '' },
+		childNodes: [{ nodeValue: 'Save and check' }],
+		matches: (selector) => selector.includes('button'),
+		hasAttribute: (name) => checkAttrs.has(name),
+		getAttribute: (name) => checkAttrs.get(name) ?? null,
+		setAttribute: (name, value) => checkAttrs.set(name, String(value)),
+		removeAttribute: (name) => checkAttrs.delete(name),
+		getBoundingClientRect: () => ({ width: 120 }),
+		replaceChildren(...nodes) {
+			this.childNodes = nodes;
+		},
+	};
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+	state.listeners.get('ran-booster:package-save-submitter')({
+		detail: { target: saveButton, submitter: checkButton },
+	});
+
+	// 1. htmx:beforeRequest passes, then HTMX 2.0.10's kebab-case htmx:before-request is cancelled.
+	const kebabXhr = { id: 'kebab-veto' };
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: { elt: saveButton, xhr: kebabXhr },
+		preventDefault() {},
+	});
+	const kebabEvent = {
+		defaultPrevented: false,
+		detail: { elt: saveButton, xhr: kebabXhr },
+		preventDefault() {
+			this.defaultPrevented = true;
+		},
+	};
+	state.listeners.get('htmx:before-request')(kebabEvent);
+	kebabEvent.preventDefault();
+	await Promise.resolve();
+	assert.equal(saveButton.getAttribute('aria-busy'), null);
+	assert.equal(saveButton.disabled, false);
+	assert.equal(checkButton.disabled, false);
+	assert.equal(checkButton.childNodes[0].nodeValue, 'Save and check');
+	assert.equal(dispatched.at(-1).type, 'ran-booster:enhanced-mutation-idle');
+
+	// 2. An HTMX extension vetoes without calling preventDefault(), so beforeSend never fires.
+	const extVetoXhr = { id: 'ext-veto', send() {} };
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: { elt: saveButton, xhr: extVetoXhr },
+		preventDefault() {},
+	});
+	await Promise.resolve();
+	assert.equal(saveButton.getAttribute('aria-busy'), null);
+	assert.equal(saveButton.disabled, false);
+	assert.equal(checkButton.disabled, false);
+
+	// 3. When beforeSend fires, the accepted request remains busy after the microtask.
+	const sentXhr = { id: 'sent', send() {} };
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: { elt: saveButton, xhr: sentXhr },
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:beforeSend')({
+		detail: { elt: saveButton, xhr: sentXhr },
+	});
+	await Promise.resolve();
+	assert.equal(saveButton.getAttribute('aria-busy'), 'true');
+	assert.equal(saveButton.disabled, true);
+});
+
+test('vetoing a source-choice navigation after an earlier one completed keeps source progress hidden', async () => {
+	const state = fixture();
+	const progress = { hidden: true };
+	state.document.querySelector = (selector) =>
+		selector === '[data-ran-booster-source-progress]' ? progress : null;
+	const makeSourceLink = () => {
+		const attrs = new Map([
+			['data-ran-booster-enhanced-mutation', ''],
+			['data-ran-booster-source-choice', 'release_asset'],
+		]);
+		const link = {
+			disabled: false,
+			classList: { add() {}, remove() {}, contains: () => false },
+			style: { minInlineSize: '' },
+			childNodes: [{ nodeValue: 'Published releases' }],
+			matches: (selector) => selector.includes('a'),
+			closest: (selector) =>
+				selector === '[data-ran-booster-enhanced-mutation]'
+					? link
+					: null,
+			hasAttribute: (name) => attrs.has(name),
+			getAttribute: (name) => attrs.get(name) ?? null,
+			setAttribute: (name, value) => attrs.set(name, String(value)),
+			removeAttribute: (name) => attrs.delete(name),
+		};
+		return link;
+	};
+	const link = makeSourceLink();
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+
+	// First source navigation runs and completes, hiding progress while retaining sourceRequest.
+	const firstXhr = { id: 'source-1' };
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: { elt: link, xhr: firstXhr },
+		preventDefault() {},
+	});
+	assert.equal(progress.hidden, false);
+	state.listeners.get('htmx:afterRequest')({
+		detail: { elt: link, xhr: firstXhr },
+	});
+	assert.equal(progress.hidden, true);
+
+	// Second source navigation is vetoed; rollback must keep progress hidden.
+	const secondXhr = { id: 'source-2' };
+	const secondEvent = {
+		defaultPrevented: false,
+		detail: { elt: link, xhr: secondXhr },
+		preventDefault() {
+			this.defaultPrevented = true;
+		},
+	};
+	state.listeners.get('htmx:beforeRequest')(secondEvent);
+	assert.equal(progress.hidden, false);
+	secondEvent.preventDefault();
+	await Promise.resolve();
+	assert.equal(
+		progress.hidden,
+		true,
+		'Rollback must not re-show source progress after the earlier navigation already finished.'
+	);
+});

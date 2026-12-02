@@ -957,6 +957,26 @@ final class DashboardIndexRoutingTest extends TestCase {
 				self::assertSame( 0, $calls->count() );
 				self::assertCount( 1, $dashboard->messages );
 				self::assertFalse( $unsigned['package_source']['advanced_open'] );
+
+				// A valid ticket evicted before the first redirect GET still makes zero provider calls
+				// and reports an unconfirmed warning notice opening Advanced settings.
+				$evicted_check                                    = \RAN\Admin\PackageAdminController::release_check_args( $package, $type );
+				$GLOBALS['ran_booster_dashboard_test_transients'] = array();
+				$evicted_dashboard                                = $this->dashboard(
+					$this->throwing_secrets(),
+					plugins: $plugins,
+					themes: $themes
+				);
+				$_GET    = $saved + $evicted_check;
+				$evicted = 'plugin' === $type ? $evicted_dashboard->get_plugins()['data'] : $evicted_dashboard->get_themes()['data'];
+				self::assertSame( 0, $calls->count(), 'An evicted ticket must not invoke the provider.' );
+				self::assertCount( 2, $evicted_dashboard->messages );
+				self::assertSame( 'warning', $evicted_dashboard->messages[1]['type'] );
+				self::assertSame( 'ran_booster_package_release_check', $evicted_dashboard->messages[1]['code'] );
+				self::assertSame( 'package_release_check', $evicted_dashboard->messages[1]['feedback'] );
+				self::assertStringContainsString( 'Releases were not checked.', $evicted_dashboard->messages[1]['message'] );
+				self::assertStringContainsString( '#ran-booster-advanced-source-settings', $evicted_dashboard->messages[1]['message'] );
+				self::assertTrue( $evicted['package_source']['advanced_open'] );
 			} finally {
 				$GLOBALS['ran_booster_dashboard_test_transient_write_failure'] = false;
 				unset( $GLOBALS['ran_booster_dashboard_test_filters']['ran_booster_admin_package_save_release_check'] );

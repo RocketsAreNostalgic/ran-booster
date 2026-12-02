@@ -1286,7 +1286,7 @@ class Dashboard {
 		// loads and reloads after the result cache expires cannot repeat the refresh.
 		$ticket = PackageAdminController::release_check_ticket_key( $user_id, $action );
 		if ( 'pending' !== get_transient( $ticket ) || ! delete_transient( $ticket ) ) {
-			return null;
+			return 'refresh_unchecked';
 		}
 
 		$outcome = apply_filters(

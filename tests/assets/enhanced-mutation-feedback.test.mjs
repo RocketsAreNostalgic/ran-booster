@@ -5777,3 +5777,405 @@ test('aborting or 204-completing a superseded source-choice request preserves th
 		);
 	}
 });
+
+test('a live #wpbody-content target releases the completed source XHR after abort, 204, transport error, and detached-link loadend', async () => {
+	v8.setFlagsFromString('--expose_gc');
+	const gc = vm.runInNewContext('gc');
+
+	for (const outcome of [
+		'abort',
+		'no-swap-204',
+		'transport-error',
+		'detached-loadend',
+	]) {
+		const state = fixture();
+		state.window.ranBoosterUI = {};
+		const progress = { hidden: true };
+		const liveTarget = { id: 'wpbody-content', isConnected: true };
+		state.document.querySelector = (selector) =>
+			selector === '[data-ran-booster-source-progress]' ? progress : null;
+		state.document.getElementById = (id) =>
+			id === 'wpbody-content' ? liveTarget : null;
+		loadFunction('initEnhancedMutationFeedback', {
+			document: state.document,
+			window: state.window,
+		})();
+
+		const xhrRef = (() => {
+			const attrs = new Map([
+				['data-ran-booster-enhanced-mutation', ''],
+				['data-ran-booster-source-choice', 'release_asset'],
+			]);
+			const beforeOnLoadListeners = new Set();
+			const sourceLink = {
+				isConnected: true,
+				disabled: false,
+				dataset: {},
+				ownerDocument: state.document,
+				classList: { add() {}, remove() {}, contains: () => false },
+				style: { minInlineSize: '' },
+				childNodes: [{ nodeValue: 'Published releases' }],
+				matches: (selector) => selector === 'a, button',
+				closest: (selector) =>
+					selector === '[data-ran-booster-enhanced-mutation]'
+						? sourceLink
+						: null,
+				hasAttribute: (name) => attrs.has(name),
+				getAttribute: (name) => attrs.get(name) ?? null,
+				setAttribute: (name, value) => attrs.set(name, String(value)),
+				removeAttribute: (name) => attrs.delete(name),
+				addEventListener: (name, fn) => {
+					if (name === 'htmx:beforeOnLoad') {
+						beforeOnLoadListeners.add(fn);
+					}
+				},
+				removeEventListener: (name, fn) => {
+					if (name === 'htmx:beforeOnLoad') {
+						beforeOnLoadListeners.delete(fn);
+					}
+				},
+			};
+			const loadendListeners = new Set();
+			const xhr = {
+				id: `live-target-${outcome}`,
+				status: outcome === 'no-swap-204' ? 204 : 0,
+				addEventListener: (name, fn) => {
+					if (name === 'loadend') {
+						loadendListeners.add(fn);
+					}
+				},
+				removeEventListener: (name, fn) => {
+					if (name === 'loadend') {
+						loadendListeners.delete(fn);
+					}
+				},
+				getResponseHeader: () => null,
+			};
+
+			state.listeners.get('htmx:beforeRequest')({
+				defaultPrevented: false,
+				detail: { elt: sourceLink, target: liveTarget, xhr },
+				preventDefault() {},
+			});
+			assert.equal(beforeOnLoadListeners.size, 1);
+			state.listeners.get('htmx:beforeSend')({
+				detail: { elt: sourceLink, target: liveTarget, xhr },
+			});
+
+			if (outcome === 'abort') {
+				state.listeners.get('htmx:afterRequest')({
+					detail: { elt: sourceLink, xhr },
+				});
+				state.listeners.get('htmx:sendAbort')({
+					detail: { elt: sourceLink, xhr },
+				});
+				loadendListeners.forEach((fn) => fn());
+			} else if (outcome === 'no-swap-204') {
+				state.listeners.get('htmx:afterRequest')({
+					detail: { elt: sourceLink, xhr },
+				});
+				loadendListeners.forEach((fn) => fn());
+			} else if (outcome === 'transport-error') {
+				state.listeners.get('htmx:sendError')({
+					detail: { elt: sourceLink, xhr },
+				});
+				state.listeners.get('htmx:afterRequest')({
+					detail: { elt: sourceLink, xhr },
+				});
+				loadendListeners.forEach((fn) => fn());
+			} else {
+				// Detached element: neither afterRequest nor sendAbort bubbles to document; only XHR loadend fires.
+				sourceLink.isConnected = false;
+				loadendListeners.forEach((fn) => fn());
+			}
+
+			assert.equal(beforeOnLoadListeners.size, 0);
+			return new WeakRef(xhr);
+		})();
+
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		gc();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		gc();
+
+		// Keep liveTarget explicitly referenced across GC to prove WeakMap(target) released the record.
+		assert.equal(liveTarget.isConnected, true);
+		assert.equal(
+			progress.hidden,
+			true,
+			`Source progress must hide on ${outcome}.`
+		);
+		assert.equal(
+			state.window.ranBoosterUI.rememberedDisclosureStates,
+			undefined,
+			`rememberedDisclosureStates must clear on ${outcome}.`
+		);
+		assert.equal(
+			xhrRef.deref(),
+			undefined,
+			`Live #wpbody-content target must not retain XHR on ${outcome}.`
+		);
+	}
+});
+
+test('loadend preserves disclosure and source state while a swapped request awaits htmx:afterSettle', async () => {
+	const state = fixture();
+	state.window.ranBoosterUI = {};
+	const progress = { hidden: true };
+	const target = { id: 'wpbody-content', isConnected: true };
+	state.document.querySelector = (selector) =>
+		selector === '[data-ran-booster-source-progress]' ? progress : null;
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+
+	const attrs = new Map([
+		['data-ran-booster-enhanced-mutation', ''],
+		['data-ran-booster-source-choice', 'release_asset'],
+	]);
+	const sourceLink = {
+		isConnected: true,
+		disabled: false,
+		ownerDocument: state.document,
+		classList: { add() {}, remove() {}, contains: () => false },
+		style: { minInlineSize: '' },
+		childNodes: [{ nodeValue: 'Published releases' }],
+		matches: (selector) => selector === 'a, button',
+		closest: (selector) =>
+			selector === '[data-ran-booster-enhanced-mutation]'
+				? sourceLink
+				: null,
+		hasAttribute: (name) => attrs.has(name),
+		getAttribute: (name) => attrs.get(name) ?? null,
+		setAttribute: (name, value) => attrs.set(name, String(value)),
+		removeAttribute: (name) => attrs.delete(name),
+		addEventListener() {},
+		removeEventListener() {},
+	};
+	const loadendListeners = [];
+	const xhr = {
+		status: 200,
+		addEventListener: (name, fn) => {
+			if (name === 'loadend') {
+				loadendListeners.push(fn);
+			}
+		},
+		removeEventListener() {},
+		getResponseHeader: () => null,
+	};
+
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: { elt: sourceLink, target, xhr },
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:beforeSend')({
+		detail: { elt: sourceLink, target, xhr },
+	});
+	const remembered = state.window.ranBoosterUI.rememberedDisclosureStates;
+	assert.notEqual(remembered, undefined);
+
+	state.listeners.get('htmx:afterSwap')({
+		detail: { elt: sourceLink, xhr },
+	});
+	state.listeners.get('htmx:afterRequest')({
+		detail: { elt: sourceLink, xhr },
+	});
+	loadendListeners.forEach((fn) => fn());
+	await new Promise((resolve) => setTimeout(resolve, 0));
+
+	assert.equal(
+		state.window.ranBoosterUI.rememberedDisclosureStates,
+		remembered,
+		'loadend must not clear remembered disclosures before htmx:afterSettle runs.'
+	);
+
+	state.listeners.get('htmx:afterSettle')({
+		detail: { elt: sourceLink, xhr },
+	});
+	assert.equal(
+		state.window.ranBoosterUI.rememberedDisclosureStates,
+		undefined,
+		'htmx:afterSettle must clear remembered disclosures.'
+	);
+});
+
+test('a transport error on an older Check releases request preserves a newer Save disclosure snapshot', async () => {
+	const state = fixture();
+	state.window.ranBoosterUI = {};
+	const disclosure = {
+		id: 'ran-booster-advanced-source-settings',
+		open: true,
+		hasAttribute: () => false,
+	};
+	const checkErrorRegion = {
+		id: 'ran-booster-release-check-error',
+		hidden: true,
+		textContent: '',
+		attributes: new Map(),
+		hasAttribute(name) {
+			return this.attributes.has(name);
+		},
+		setAttribute(name, value) {
+			this.attributes.set(name, String(value));
+		},
+		focus() {},
+		scrollIntoView() {},
+	};
+	state.document.querySelectorAll = (selector) =>
+		selector.includes('data-ran-booster-package-disclosure')
+			? [disclosure]
+			: [];
+	state.document.getElementById = (id) =>
+		id === 'ran-booster-release-check-error' ? checkErrorRegion : null;
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+
+	const makeForm = (id, errorTarget, isSave) => {
+		const attrs = new Map([['data-ran-booster-enhanced-mutation', '']]);
+		if (isSave) {
+			attrs.set('data-ran-booster-package-settings-save', '');
+		}
+		const button = {
+			disabled: false,
+			classList: { add() {}, remove() {}, contains: () => false },
+			style: { minInlineSize: '' },
+			childNodes: [{ nodeValue: isSave ? 'Save' : 'Check releases' }],
+			getAttribute: () => null,
+			setAttribute() {},
+			removeAttribute() {},
+		};
+		const elements = [button];
+		elements.namedItem = (name) => {
+			if (name === 'ran_booster[action]') {
+				return { value: isSave ? 'edit-plugin' : 'check-releases' };
+			}
+			if (name === 'ran_booster[file]') {
+				return { value: 'demo/demo.php' };
+			}
+			return null;
+		};
+		const form = {
+			id,
+			isConnected: true,
+			dataset: errorTarget ? { ranBoosterErrorTarget: errorTarget } : {},
+			ownerDocument: state.document,
+			elements,
+			classList: { add() {}, remove() {}, contains: () => false },
+			querySelector: () => button,
+			matches: (selector) =>
+				isSave
+					? selector === '[data-ran-booster-package-settings-save]'
+					: false,
+			closest: (selector) =>
+				selector === '[data-ran-booster-enhanced-mutation]'
+					? form
+					: null,
+			hasAttribute: (name) => attrs.has(name),
+			getAttribute: (name) => attrs.get(name) ?? null,
+			setAttribute: (name, value) => attrs.set(name, String(value)),
+			removeAttribute: (name) => attrs.delete(name),
+			addEventListener() {},
+			removeEventListener() {},
+		};
+		form.form = form;
+		return form;
+	};
+
+	const checkForm = makeForm(
+		'ran-booster-check-releases-form',
+		'#ran-booster-release-check-error',
+		false
+	);
+	const saveForm = makeForm('ran-booster-package-edit-form', null, true);
+	const pageTarget = { id: 'wpbody-content', isConnected: true };
+	const editTarget = {
+		id: 'ran-booster-package-edit-region',
+		isConnected: true,
+	};
+	const checkLoadend = [];
+	const checkXhr = {
+		status: 0,
+		addEventListener: (name, fn) => {
+			if (name === 'loadend') {
+				checkLoadend.push(fn);
+			}
+		},
+		removeEventListener() {},
+		getResponseHeader: () => null,
+	};
+	const saveXhr = {
+		status: 200,
+		addEventListener() {},
+		removeEventListener() {},
+		getResponseHeader: () => null,
+	};
+
+	// 1. Check releases starts targeting #wpbody-content with disclosure closed.
+	disclosure.open = false;
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: { elt: checkForm, target: pageTarget, xhr: checkXhr },
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:beforeSend')({
+		detail: { elt: checkForm, target: pageTarget, xhr: checkXhr },
+	});
+
+	// 2. User opens the disclosure and starts Save targeting #ran-booster-package-edit-region.
+	disclosure.open = true;
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: { elt: saveForm, target: editTarget, xhr: saveXhr },
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:beforeSend')({
+		detail: { elt: saveForm, target: editTarget, xhr: saveXhr },
+	});
+	assert.equal(
+		state.window.ranBoosterUI.rememberedDisclosureStates?.[
+			'ran-booster-advanced-source-settings'
+		],
+		true
+	);
+
+	// 3. Older Check releases fails with a transport error; its error renders, while Save's snapshot survives.
+	state.listeners.get('htmx:sendError')({
+		detail: { elt: checkForm, xhr: checkXhr },
+	});
+	state.listeners.get('htmx:afterRequest')({
+		detail: { elt: checkForm, xhr: checkXhr },
+	});
+	checkLoadend.forEach((fn) => fn());
+	await new Promise((resolve) => setTimeout(resolve, 0));
+
+	assert.equal(checkErrorRegion.hidden, false);
+	assert.equal(
+		state.window.ranBoosterUI.rememberedDisclosureStates?.[
+			'ran-booster-advanced-source-settings'
+		],
+		true,
+		'Older Check releases transport error must not clear the newer Save disclosure snapshot.'
+	);
+
+	// 4. Newer Save swaps and restores the user's open disclosure choice.
+	disclosure.open = false;
+	state.listeners.get('htmx:afterSwap')({
+		detail: { elt: saveForm, xhr: saveXhr },
+	});
+	assert.equal(
+		disclosure.open,
+		true,
+		'Save swap must still restore the user disclosure choice captured before the older request failed.'
+	);
+	state.listeners.get('htmx:afterSettle')({
+		detail: { elt: saveForm, xhr: saveXhr },
+	});
+	assert.equal(
+		state.window.ranBoosterUI.rememberedDisclosureStates,
+		undefined
+	);
+});

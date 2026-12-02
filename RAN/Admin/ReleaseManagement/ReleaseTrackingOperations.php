@@ -215,12 +215,14 @@ final class ReleaseTrackingOperations {
 	 * @param array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}|null $confirmed_return
 	 * @return array{type:string,identifier:string,code:string,successful:bool,reason?:string,check_reason?:string,detail?:string}
 	 */
-	public function execute( string $operation, string $type, string $identifier, int $revision, string $channel, string $nonce, string $confirmed_older_release_identity = '', string $confirmed_older_release_tag = '', ?array $confirmed_release = null, ?array $confirmed_return = null ): array {
+	public function execute( string $operation, string $type, string $identifier, int $revision, string $channel, string $nonce, string $confirmed_older_release_identity = '', string $confirmed_older_release_tag = '', ?array $confirmed_release = null, ?array $confirmed_return = null, bool $after_save = false ): array {
 		$before = 'refresh' === $operation ? $this->last_check( $type, $identifier ) : false;
 		$result = match ( $operation ) {
 			'enable' => null === $this->confirmed_enable ? ReleaseTrackingResult::failed( 'service_unavailable', '' ) : ( $this->confirmed_enable )( $type, $identifier, $revision, $channel, $nonce, $confirmed_older_release_identity, $confirmed_older_release_tag, $confirmed_release ),
 			'change_channel' => $this->releases->change_channel( $type, $identifier, $revision, $channel, $nonce ),
-			'refresh' => $this->releases->refresh( $type, $identifier, $revision, $nonce ),
+			'refresh' => $after_save && $this->releases instanceof NativeReleaseTrackingFacade
+				? $this->releases->refresh_after_save( $type, $identifier, $revision, $nonce )
+				: $this->releases->refresh( $type, $identifier, $revision, $nonce ),
 			'return_to_branch' => null !== $this->confirmed_return
 				? ( $this->confirmed_return )( $type, $identifier, $revision, $nonce, $confirmed_return )
 				: $this->releases->return_to_branch( $type, $identifier, $revision, $nonce ),

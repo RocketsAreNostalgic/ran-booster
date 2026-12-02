@@ -1230,6 +1230,28 @@ test('Save and check re-evaluates freshly on click, hands off HTMX save with cli
 		'Checking the branch. This can take a few seconds.'
 	);
 
+	// Releasing busy on a standalone check form after editing while busy resyncs to Save and check.
+	const checkForm = {};
+	state.checkButton.form = checkForm;
+	state.checkButton.setAttribute('aria-busy', 'true');
+	state.checkButton.textContent = 'Checking…';
+	state.subdirectory.value = 'edited-while-checking';
+	state.emitControl(state.subdirectory, 'input');
+	assert.equal(state.checkButton.textContent, 'Checking…');
+	state.checkButton.removeAttribute('aria-busy');
+	state.checkButton.textContent = 'Check branch';
+	state.documentListeners.get('ran-booster:enhanced-mutation-idle')({
+		detail: { target: checkForm },
+	});
+	assert.equal(state.checkButton.textContent, 'Save and check');
+	assert.equal(
+		state.checkButton.getAttribute('data-ran-booster-busy-label'),
+		'Saving…'
+	);
+	state.subdirectory.value = 'foo';
+	state.emitControl(state.subdirectory, 'input');
+	assert.equal(state.checkButton.textContent, 'Check branch');
+
 	// Programmatic revert without firing an event restores Check branch at click time.
 	state.subdirectory.value = 'changed';
 	state.emitControl(state.subdirectory, 'input');
@@ -1332,23 +1354,59 @@ test('Save and check submits natively with shared busy handoff and without befor
 	assert.equal(withoutRequestSubmit.beforeUnloadPrevented(), true);
 
 	valid = true;
+	// A registered submit veto cancels the legacy fallback before native submit() runs.
+	let veto = true;
+	withoutRequestSubmit.form.dispatchEvent = (event) => {
+		if (veto) {
+			event.preventDefault();
+			return false;
+		}
+		return true;
+	};
+	withoutRequestSubmit.context.window.Event = class {
+		constructor(type, options) {
+			this.type = type;
+			this.bubbles = Boolean(options?.bubbles);
+			this.cancelable = Boolean(options?.cancelable);
+			this.defaultPrevented = false;
+		}
+		preventDefault() {
+			this.defaultPrevented = true;
+		}
+	};
+	const vetoedClick = withoutRequestSubmit.clickCheck();
+	assert.equal(vetoedClick.defaultPrevented, true);
+	assert.equal(withoutRequestSubmit.nativeSubmitCalls, 0);
+	assert.equal(withoutRequestSubmit.beforeUnloadPrevented(), true);
+	assert.equal(withoutRequestSubmit.dispatchedEvents.length, 2);
+	assert.equal(withoutRequestSubmit.dispatchedEvents[0].detail.mode, 'arm');
+	assert.equal(
+		withoutRequestSubmit.dispatchedEvents[1].detail.submitter,
+		null
+	);
+
+	veto = false;
 	const fallbackClick = withoutRequestSubmit.clickCheck();
 	assert.equal(fallbackClick.defaultPrevented, true);
 	assert.equal(withoutRequestSubmit.nativeSubmitCalls, 1);
 	assert.equal(withoutRequestSubmit.beforeUnloadPrevented(), false);
-	assert.equal(withoutRequestSubmit.dispatchedEvents.length, 1);
+	assert.equal(withoutRequestSubmit.dispatchedEvents.length, 4);
 	assert.equal(
-		withoutRequestSubmit.dispatchedEvents[0].type,
+		withoutRequestSubmit.dispatchedEvents[2].type,
 		'ran-booster:native-submit-busy'
 	);
 	assert.equal(
-		withoutRequestSubmit.dispatchedEvents[0].detail.form,
+		withoutRequestSubmit.dispatchedEvents[2].detail.form,
 		withoutRequestSubmit.form
 	);
-	assert.equal(withoutRequestSubmit.dispatchedEvents[0].detail.mode, 'apply');
+	assert.equal(withoutRequestSubmit.dispatchedEvents[2].detail.mode, 'arm');
 	assert.equal(
-		withoutRequestSubmit.dispatchedEvents[0].detail.submitter,
+		withoutRequestSubmit.dispatchedEvents[2].detail.submitter,
 		withoutRequestSubmit.checkButton
+	);
+	assert.equal(
+		withoutRequestSubmit.dispatchedEvents[3].detail.submitter,
+		null
 	);
 });
 

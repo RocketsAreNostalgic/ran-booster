@@ -51,6 +51,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 				'ran_booster_admin_package_source_choices',
 				'ran_booster_admin_package_advanced_source_summary',
 				'ran_booster_admin_package_advanced_source_summary_projection',
+				'ran_booster_admin_package_save_release_check',
 				'ran_booster_documentation_sections_before_about',
 			),
 			$filters

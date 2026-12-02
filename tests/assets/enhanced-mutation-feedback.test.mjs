@@ -4627,7 +4627,7 @@ test('package-save-submitter routes busy label and disable state to the triggeri
 	assert.equal(checkButton.childNodes[0].nodeValue, 'Save and check');
 });
 
-test('initSubmitBusy applies and restores busy feedback for armed and fallback native Save and check submits', () => {
+test('initSubmitBusy applies and restores busy feedback for armed and fallback native Save and check submits', async () => {
 	const documentListeners = new Map();
 	const windowListeners = new Map();
 	const dispatched = [];
@@ -4717,6 +4717,28 @@ test('initSubmitBusy applies and restores busy feedback for armed and fallback n
 	});
 	assert.equal(checkButton.getAttribute('aria-busy'), null);
 	assert.equal(saveButton.disabled, false);
+
+	// A later submit listener cancelling the event rolls back busy state in the microtask.
+	const lateCancelled = {
+		target: editForm,
+		submitter: saveButton,
+		defaultPrevented: false,
+		preventDefault() {
+			this.defaultPrevented = true;
+		},
+	};
+	documentListeners.get('submit')(lateCancelled);
+	assert.equal(checkButton.getAttribute('aria-busy'), 'true');
+	assert.equal(saveButton.disabled, true);
+	lateCancelled.preventDefault();
+	await Promise.resolve();
+	assert.equal(editForm.getAttribute('aria-busy'), null);
+	assert.equal(checkButton.getAttribute('aria-busy'), null);
+	assert.equal(checkButton.childNodes[0].nodeValue, 'Save and check');
+	assert.equal(saveButton.disabled, false);
+	assert.equal(status.textContent, '');
+	assert.equal(dispatched.at(-1).type, 'ran-booster:enhanced-mutation-idle');
+	assert.equal(dispatched.at(-1).detail.target, editForm);
 
 	// Valid armed requestSubmit applies busy state to the clicked button and disables Save.
 	documentListeners.get('submit')({

@@ -437,10 +437,16 @@ final class ReleaseManagementControls {
 		$status = $this->request_boundary( fn (): ?ReleaseTrackingStatus => $this->tracking->fresh_status( $type, $identifier ), null );
 		if ( null === $status
 			|| $revision !== $status->source_revision()
-			|| PackageSource::RELEASE_ASSET->value !== $status->source()
-			|| '' !== ReleaseTrackingOperations::repository_blocker( $status )
-			|| ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED === $status->eligibility()->code() ) {
-			return null;
+			|| PackageSource::RELEASE_ASSET->value !== $status->source() ) {
+			return $this->package_outcome( $type, $identifier, 'refresh_failed', false );
+		}
+
+		$blocker = ReleaseTrackingOperations::repository_blocker( $status );
+		if ( '' !== $blocker ) {
+			return $this->package_outcome( $type, $identifier, $blocker, false );
+		}
+		if ( ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED === $status->eligibility()->code() ) {
+			return $this->package_outcome( $type, $identifier, ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED, false );
 		}
 
 		$nonce_action = $this->request_boundary( fn (): string => $this->tracking->nonce_action( 'refresh', $type, $identifier, $revision ), '' );
@@ -450,7 +456,7 @@ final class ReleaseManagementControls {
 
 		$nonce = wp_create_nonce( $nonce_action );
 		return $this->request_boundary(
-			fn (): array => $this->tracking->execute( 'refresh', $type, $identifier, $revision, '', $nonce ),
+			fn (): array => $this->tracking->execute( 'refresh', $type, $identifier, $revision, '', $nonce, after_save: true ),
 			$this->package_outcome( $type, $identifier, 'refresh_failed', false )
 		);
 	}

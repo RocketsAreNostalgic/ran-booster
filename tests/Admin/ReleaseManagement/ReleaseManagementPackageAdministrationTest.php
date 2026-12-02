@@ -4053,16 +4053,44 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			self::assertSame( $identifier, $tracking->calls[0][2] );
 			self::assertSame( 4, $tracking->calls[0][3] );
 
-			// Mismatched revision or blocked repository returns null without invoking refresh.
-			self::assertNull( $controls->filter_post_save_release_check( null, $type, $identifier, 3 ) );
+			// Mismatched revision returns a bounded failure outcome without invoking refresh.
+			$stale = $controls->filter_post_save_release_check( null, $type, $identifier, 3 );
+			self::assertIsArray( $stale );
+			self::assertFalse( $stale['successful'] );
+			self::assertSame( 'refresh_failed', $stale['code'] );
 			self::assertCount( 1, $tracking->calls );
 		}
+
+		// Failed status read, repository blocker and unsupported subdirectory return bounded failure outcomes without invoking refresh.
+		$unreadable_tracking                  = new ReleaseTrackingFacadeDouble(
+			ReleaseManagementFixture::status( 'release_asset', revision: 4 )
+		);
+		$unreadable_tracking->throw_on_status = true;
+		$unreadable_outcome                   = ReleaseManagementFixture::controls( $unreadable_tracking )
+			->filter_post_save_release_check( null, 'plugin', 'example/example.php', 4 );
+		self::assertIsArray( $unreadable_outcome );
+		self::assertFalse( $unreadable_outcome['successful'] );
+		self::assertSame( 'refresh_failed', $unreadable_outcome['code'] );
+		self::assertSame( array(), $unreadable_tracking->calls );
 
 		$blocked_tracking = new ReleaseTrackingFacadeDouble(
 			ReleaseManagementFixture::status( 'release_asset', failure_code: 'repository_source_unavailable', revision: 4 )
 		);
-		$blocked_controls = ReleaseManagementFixture::controls( $blocked_tracking );
-		self::assertNull( $blocked_controls->filter_post_save_release_check( null, 'plugin', 'example/example.php', 4 ) );
+		$blocked_outcome  = ReleaseManagementFixture::controls( $blocked_tracking )
+			->filter_post_save_release_check( null, 'plugin', 'example/example.php', 4 );
+		self::assertIsArray( $blocked_outcome );
+		self::assertFalse( $blocked_outcome['successful'] );
+		self::assertSame( 'repository_source_unavailable', $blocked_outcome['code'] );
 		self::assertSame( array(), $blocked_tracking->calls );
+
+		$subdirectory_tracking = new ReleaseTrackingFacadeDouble(
+			ReleaseManagementFixture::status( 'release_asset', eligibility_code: \RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED, revision: 4 )
+		);
+		$subdirectory_outcome  = ReleaseManagementFixture::controls( $subdirectory_tracking )
+			->filter_post_save_release_check( null, 'plugin', 'example/example.php', 4 );
+		self::assertIsArray( $subdirectory_outcome );
+		self::assertFalse( $subdirectory_outcome['successful'] );
+		self::assertSame( 'subdirectory_not_supported', $subdirectory_outcome['code'] );
+		self::assertSame( array(), $subdirectory_tracking->calls );
 	}
 }

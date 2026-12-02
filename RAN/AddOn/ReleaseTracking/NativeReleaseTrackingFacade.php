@@ -99,6 +99,8 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 	/** The default read-only check is throttled; an injected one is not. */
 	private bool $check_cooldown;
 
+	private bool $bypass_check_cooldown = false;
+
 	/** @var \Closure(string, string, string, string, bool, string, ?array{artifact_identity:string,artifact_sha256:string,installed_version:string}): string */
 	private \Closure $switch_install;
 
@@ -146,8 +148,8 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		// One completed read-only check per package a minute: each call does full discovery and keeps no cache.
 		$this->check_cooldown      = null === $check_without_offer;
 		$this->check_without_offer = null === $check_without_offer
-			? static function ( string $type, string $identifier ): mixed {
-				if ( false !== get_transient( self::check_cooldown_key( $type, $identifier ) ) ) {
+			? function ( string $type, string $identifier ): mixed {
+				if ( ! $this->bypass_check_cooldown && false !== get_transient( self::check_cooldown_key( $type, $identifier ) ) ) {
 					return array(
 						'status'  => 'skipped',
 						'reason'  => 'cooldown_active',
@@ -896,6 +898,21 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 				: ReleaseTrackingResult::failed( 'source_changed', self::SOURCE_CHANGED_MESSAGE );
 		} catch ( Throwable ) {
 			return ReleaseTrackingResult::failed( 'release_unavailable', 'The release track could not be changed.' );
+		}
+	}
+
+	/** @internal Refresh releases right after a non-skipped settings save, bypassing the standalone read-only cooldown. */
+	public function refresh_after_save(
+		string $type,
+		string $identifier,
+		int $expected_source_revision,
+		string $nonce
+	): ReleaseTrackingResult {
+		$this->bypass_check_cooldown = true;
+		try {
+			return $this->refresh( $type, $identifier, $expected_source_revision, $nonce );
+		} finally {
+			$this->bypass_check_cooldown = false;
 		}
 	}
 

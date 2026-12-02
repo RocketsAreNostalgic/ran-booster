@@ -330,7 +330,20 @@
 		};
 
 		packageSaveAndCheckSync = function (target) {
-			if (target === saveButton || target === settingsForm) {
+			if (!target) {
+				return;
+			}
+			if (
+				target === saveButton ||
+				target === settingsForm ||
+				states.some(function (entry) {
+					return (
+						target === entry.button ||
+						target === entry.button.form ||
+						target === entry.button.closest?.('form')
+					);
+				})
+			) {
 				syncAll();
 			}
 		};
@@ -412,7 +425,29 @@
 				) {
 					return;
 				}
-				dispatchNativeSubmitBusy('apply', button);
+				if (
+					typeof settingsForm.dispatchEvent === 'function' &&
+					typeof window?.Event === 'function'
+				) {
+					const submitEvent = new window.Event('submit', {
+						bubbles: true,
+						cancelable: true,
+					});
+					dispatchNativeSubmitBusy('arm', button);
+					let cancelled = false;
+					try {
+						cancelled =
+							settingsForm.dispatchEvent(submitEvent) === false ||
+							submitEvent.defaultPrevented;
+					} finally {
+						dispatchNativeSubmitBusy('arm', null);
+					}
+					if (cancelled) {
+						return;
+					}
+				} else {
+					dispatchNativeSubmitBusy('apply', button);
+				}
 				if (packageLeaveState) {
 					packageLeaveState.submitting = true;
 				}

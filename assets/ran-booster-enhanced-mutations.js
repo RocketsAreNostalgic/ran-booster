@@ -316,7 +316,13 @@
 				return;
 			}
 
-			applySubmitBusy(form, submitter);
+			if (applySubmitBusy(form, submitter)) {
+				queueMicrotask(function () {
+					if (event.defaultPrevented) {
+						resetSubmitBusy(form);
+					}
+				});
+			}
 		}
 
 		document.addEventListener('submit', startSubmitBusy);

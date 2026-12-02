@@ -833,10 +833,8 @@
 	min-inline-size: 0;
 }
 
-.ran-booster-admin
-	.ran-booster-provider-table-navigation
-	.ran-wp-ui-button.disabled {
-	pointer-events: none;
+.ran-booster-admin .ran-booster-provider-table-navigation:dir(rtl) svg {
+	transform: scaleX(-1);
 }
 
 /*

@@ -119,8 +119,8 @@ final class PackageIndexFilterControlsTest extends TestCase {
 		self::assertMatchesRegularExpression( '/name="provider"[\s\S]*value="gh"\s+selected="selected"[\s\S]*>GitHub</', $html );
 		self::assertMatchesRegularExpression( '/name="source"[\s\S]*value="release_asset"\s+selected="selected"/', $html );
 		self::assertMatchesRegularExpression( '/name="policy"[\s\S]*value="automatic"\s+selected="selected"/', $html );
-		self::assertStringContainsString( '>Filter</button>', $html );
-		self::assertStringContainsString( '>Search</button>', $html );
+		self::assertStringContainsString( ' is-neutral is-outline" type="submit">Filter</button>', $html );
+		self::assertStringContainsString( ' is-neutral is-outline" type="submit">Search</button>', $html );
 		self::assertStringContainsString(
 			'href="https://example.test/wp-admin/admin.php?page=' . $page_slug . '">Clear filters</a>',
 			$html

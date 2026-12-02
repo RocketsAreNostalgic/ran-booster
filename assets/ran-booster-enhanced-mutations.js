@@ -377,6 +377,7 @@
 		let sourceRequest = null;
 		// The settings Save held busy through its HX-Location follow-up request.
 		let heldSave = null;
+		let activeBodyXhr = null;
 		const requests = new WeakMap();
 		const pendingBeforeRequestRollbacks = new WeakMap();
 		let armedSuccess = null;
@@ -1033,7 +1034,9 @@
 						path: parseHxLocationPath(location),
 						followUp: null,
 						queued: false,
+						started: false,
 						confirmEvent: null,
+						blockingXhr: activeBodyXhr,
 					};
 					if (
 						typeof document.dispatchEvent === 'function' &&
@@ -1081,6 +1084,7 @@
 				heldSave.followUp = followUpXhr;
 				heldSave.queued = false;
 				heldSave.confirmEvent = null;
+				heldSave.blockingXhr = null;
 				const saveRecord = requests.get(heldSave.xhr);
 				if (saveRecord?.packageType && followUpXhr) {
 					saveRecord.xhr = followUpXhr;
@@ -1125,6 +1129,7 @@
 				!heldSave.followUp &&
 				samePage(event.detail?.path, heldSave.path)
 			) {
+				heldSave.started = true;
 				event.detail.timeout = 30000;
 			}
 		}
@@ -1588,26 +1593,12 @@
 					event.detail?.requestConfig?.path;
 				if (
 					followUpPath &&
-					heldSave &&
-					!heldSave.followUp &&
-					samePage(followUpPath, heldSave.path)
+					!(
+						heldSave &&
+						!heldSave.followUp &&
+						samePage(followUpPath, heldSave.path)
+					)
 				) {
-					const held = heldSave;
-					const followUpXhr = event.detail?.xhr;
-					queueMicrotask(() => {
-						if (
-							heldSave === held &&
-							!heldSave.followUp &&
-							(event.defaultPrevented ||
-								(window.htmx &&
-									typeof followUpXhr?.send === 'function'))
-						) {
-							releaseHeldSave(true);
-						}
-					});
-					return;
-				}
-				if (followUpPath) {
 					const entry = matchPendingCheckFollowUp(followUpPath);
 					if (entry) {
 						if (event.detail?.xhr) {
@@ -1793,36 +1784,10 @@
 		});
 
 		document.addEventListener('htmx:before-request', function (event) {
-			const form = requestForm(event);
-			if (!form) {
-				const followUpPath =
-					event.detail?.pathInfo?.requestPath ||
-					event.detail?.requestConfig?.path;
-				if (
-					followUpPath &&
-					heldSave &&
-					!heldSave.followUp &&
-					samePage(followUpPath, heldSave.path)
-				) {
-					const held = heldSave;
-					const recoverIfVetoed = () => {
-						if (
-							event.defaultPrevented &&
-							heldSave === held &&
-							!heldSave.followUp
-						) {
-							releaseHeldSave(true);
-						}
-					};
-					if (event.defaultPrevented) {
-						recoverIfVetoed();
-					} else {
-						queueMicrotask(recoverIfVetoed);
-					}
-				}
+			const rollbackKey = event.detail?.xhr || requestForm(event);
+			if (!rollbackKey) {
 				return;
 			}
-			const rollbackKey = event.detail?.xhr || form;
 			const entry = pendingBeforeRequestRollbacks.get(rollbackKey);
 			if (!entry) {
 				return;
@@ -2339,51 +2304,60 @@
 			}
 		);
 
-		document.addEventListener('htmx:beforeOnLoad', holdSaveThroughRedirect);
-		document.addEventListener('htmx:confirm', function (event) {
+		function checkQueuedSaveAfterBlockingRequest(xhr) {
+			if (!xhr) {
+				return;
+			}
+			if (xhr === activeBodyXhr) {
+				activeBodyXhr = null;
+			}
 			if (
-				!heldSave ||
-				heldSave.followUp ||
-				event.detail?.verb !== 'get'
+				heldSave &&
+				heldSave.queued &&
+				!heldSave.followUp &&
+				xhr === heldSave.blockingXhr
 			) {
-				return;
-			}
-			const confirmPath = event.detail?.path;
-			if (confirmPath && samePage(confirmPath, heldSave.path)) {
-				heldSave.confirmEvent = event;
-				if (heldSave.queued) {
-					const held = heldSave;
-					queueMicrotask(() => {
-						if (
-							event.defaultPrevented &&
-							heldSave === held &&
-							!heldSave.followUp
-						) {
-							releaseHeldSave(true);
-						}
-					});
-				}
-				return;
-			}
-			// Another GET queued on document.body uses queue:last and evicts a queued save follow-up.
-			if (heldSave.queued && event.detail?.elt === document.body) {
+				// htmx dequeues document.body's queuedRequests synchronously in m()
+				// right after afterRequest / onLoadError. If Save's follow-up did not
+				// reach beforeSend by the microtask, it was evicted or vetoed on dequeue.
 				const held = heldSave;
 				queueMicrotask(() => {
-					if (
-						!event.defaultPrevented &&
-						heldSave === held &&
-						heldSave.queued &&
-						!heldSave.followUp
-					) {
+					if (heldSave === held && !heldSave.followUp) {
 						releaseHeldSave(true);
 					}
 				});
 			}
+		}
+
+		document.addEventListener('htmx:beforeOnLoad', holdSaveThroughRedirect);
+		document.addEventListener('htmx:confirm', function (event) {
+			if (
+				heldSave &&
+				!heldSave.followUp &&
+				event.detail?.verb === 'get' &&
+				event.detail?.path &&
+				samePage(event.detail.path, heldSave.path)
+			) {
+				heldSave.confirmEvent = event;
+			}
 		});
 		// beforeSend fires only for a request nothing cancelled, so a held save is never waiting on one that was.
 		document.addEventListener('htmx:beforeSend', function (event) {
-			if (event.detail?.xhr) {
-				pendingBeforeRequestRollbacks.get(event.detail.xhr)?.commit();
+			const sendXhr = event.detail?.xhr;
+			if (sendXhr) {
+				pendingBeforeRequestRollbacks.get(sendXhr)?.commit();
+				if ((event.detail?.elt || event.target) === document.body) {
+					activeBodyXhr = sendXhr;
+					sendXhr.addEventListener?.(
+						'loadend',
+						() => {
+							if (activeBodyXhr === sendXhr) {
+								activeBodyXhr = null;
+							}
+						},
+						{ once: true }
+					);
+				}
 			}
 			const form = requestForm(event);
 			if (form) {
@@ -2392,19 +2366,28 @@
 			captureFollowUp(event);
 		});
 		document.addEventListener('htmx:configRequest', boundFollowUp);
+		document.addEventListener('htmx:onLoadError', function (event) {
+			checkQueuedSaveAfterBlockingRequest(event.detail?.xhr);
+		});
 		document.addEventListener('htmx:afterRequest', function (event) {
 			const afterXhr = event.detail?.xhr;
+			checkQueuedSaveAfterBlockingRequest(afterXhr);
 			if (afterXhr === sourceRequest && sourceRequest) {
 				showSourceProgress(false);
 			}
 			if (heldSave && afterXhr === heldSave.xhr && !heldSave.followUp) {
 				const confirmEvent = heldSave.confirmEvent;
 				heldSave.confirmEvent = null;
-				if (confirmEvent && !confirmEvent.defaultPrevented) {
+				if (
+					heldSave.blockingXhr &&
+					heldSave.blockingXhr === activeBodyXhr &&
+					confirmEvent &&
+					!confirmEvent.defaultPrevented &&
+					!heldSave.started
+				) {
 					heldSave.queued = true;
 				} else {
-					// No follow-up was started or queued, so there is nothing to wait for.
-					releaseHeldSave();
+					releaseHeldSave(Boolean(confirmEvent || heldSave.started));
 				}
 			} else if (isHeldFollowUp(event, false)) {
 				// htmx raises a transport error right after afterRequest, so let that take the failed path first.
@@ -2562,6 +2545,7 @@
 
 		document.addEventListener('htmx:sendAbort', function (event) {
 			const abortedXhr = event.detail?.xhr;
+			checkQueuedSaveAfterBlockingRequest(abortedXhr);
 			if (
 				heldSave &&
 				(abortedXhr === heldSave.xhr ||

@@ -7747,14 +7747,15 @@ test('scoped package settings save disables form inputs while saving, delivers s
 	}
 });
 
-test('a queued Save HX-Location follow-up GET keeps inputs locked and delivers snackbar when dequeued, and recovers on eviction or dequeue veto', async () => {
+test('a queued Save HX-Location follow-up GET keeps inputs locked and delivers snackbar when dequeued, and recovers on eviction or any dequeue veto', async () => {
 	for (const scenario of [
 		'dequeued',
 		'evicted',
-		'competing-confirm-cancelled',
-		'dequeued-confirm-cancelled',
-		'dequeued-before-request-cancelled',
-		'confirm-cancelled',
+		'competing-extension-cancelled',
+		'dequeued-extension-confirm-cancelled',
+		'dequeued-capture-before-request-cancelled',
+		'dequeued-config-request-cancelled',
+		'immediate-vetoed',
 	]) {
 		const state = fixture();
 		const assigned = [];
@@ -7937,6 +7938,26 @@ test('a queued Save HX-Location follow-up GET keeps inputs locked and delivers s
 			getResponseHeader: () => null,
 		};
 
+		const blockingXhr = {
+			status: 200,
+			addEventListener() {},
+			removeEventListener() {},
+		};
+		if (scenario !== 'immediate-vetoed') {
+			// An earlier Check releases follow-up GET is currently active on document.body.
+			state.listeners.get('htmx:beforeSend')({
+				detail: {
+					elt: state.document.body,
+					target: oldRegion,
+					pathInfo: {
+						requestPath:
+							'/wp-admin/admin.php?page=ran-booster-plugins&check=1',
+					},
+					xhr: blockingXhr,
+				},
+			});
+		}
+
 		// 1. Save POST starts and locks policySelect.
 		state.listeners.get('htmx:beforeRequest')({
 			defaultPrevented: false,
@@ -7948,14 +7969,13 @@ test('a queued Save HX-Location follow-up GET keeps inputs locked and delivers s
 		});
 		assert.equal(policySelect.disabled, true);
 
-		// 2. Save POST returns 200 + HX-Location while another document.body GET is in flight:
-		// htmx:confirm fires, HTMX queues the GET, and POST afterRequest fires BEFORE follow-up beforeSend.
+		// 2. Save POST returns 200 + HX-Location.
 		state.listeners.get('htmx:beforeOnLoad')({
 			defaultPrevented: false,
 			detail: { elt: saveButton, xhr: postXhr },
 		});
 		const confirmEvent = {
-			defaultPrevented: scenario === 'confirm-cancelled',
+			defaultPrevented: false,
 			detail: {
 				elt: state.document.body,
 				verb: 'get',
@@ -7963,22 +7983,38 @@ test('a queued Save HX-Location follow-up GET keeps inputs locked and delivers s
 			},
 		};
 		state.listeners.get('htmx:confirm')(confirmEvent);
+		if (scenario === 'immediate-vetoed') {
+			// No blocking document.body XHR: HTMX starts configRequest immediately, then a capture-phase beforeRequest vetoes it.
+			state.listeners.get('htmx:configRequest')({
+				detail: { path: redirectPath, timeout: 0 },
+			});
+			state.listeners.get('htmx:beforeRequest')({
+				defaultPrevented: true,
+				detail: {
+					elt: state.document.body,
+					pathInfo: { requestPath: redirectPath },
+					xhr: followUpXhr,
+				},
+			});
+			state.listeners.get('htmx:afterRequest')({
+				detail: { elt: saveButton, xhr: postXhr },
+			});
+			assert.equal(policySelect.disabled, false);
+			assert.equal(saveButton.getAttribute('aria-busy'), null);
+			assert.deepEqual(assigned, [redirectPath]);
+			continue;
+		}
 		state.listeners.get('htmx:afterRequest')({
 			detail: { elt: saveButton, xhr: postXhr },
 		});
 
-		if (scenario === 'confirm-cancelled') {
-			assert.equal(policySelect.disabled, false);
-			assert.equal(saveButton.getAttribute('aria-busy'), null);
-			assert.deepEqual(assigned, []);
-			continue;
-		}
-
-		// Form must remain locked while the Save follow-up GET is queued behind an in-flight GET.
+		// Form must remain locked while the Save follow-up GET is queued behind blockingXhr.
 		assert.equal(policySelect.disabled, true, scenario);
 		assert.equal(saveButton.getAttribute('aria-busy'), 'true', scenario);
 
-		if (scenario === 'evicted') {
+		if (scenario === 'competing-extension-cancelled') {
+			// An extension returns false from htmx:confirm (DOM defaultPrevented stays false).
+			// Booster must NOT treat this as an eviction while blockingXhr is still open.
 			state.listeners.get('htmx:confirm')({
 				defaultPrevented: false,
 				detail: {
@@ -7988,29 +8024,35 @@ test('a queued Save HX-Location follow-up GET keeps inputs locked and delivers s
 				},
 			});
 			await Promise.resolve();
-			assert.equal(policySelect.disabled, false);
-			assert.deepEqual(assigned, [redirectPath]);
-			continue;
-		}
-
-		if (scenario === 'competing-confirm-cancelled') {
-			const competingConfirm = {
-				defaultPrevented: false,
-				detail: {
-					elt: state.document.body,
-					verb: 'get',
-					path: '/wp-admin/admin.php?page=ran-booster-plugins&other=1',
-				},
-			};
-			state.listeners.get('htmx:confirm')(competingConfirm);
-			// A listener registered after ours cancels the competing GET at htmx:confirm.
-			competingConfirm.defaultPrevented = true;
-			await Promise.resolve();
 			assert.equal(policySelect.disabled, true);
 			assert.deepEqual(assigned, []);
 		}
 
-		// 3. Blocking GET finishes and HTMX dequeues Save's follow-up GET.
+		// 3. Blocking GET finishes; HTMX fires afterRequest and synchronously runs m() -> queuedRequests.shift()().
+		state.listeners.get('htmx:afterRequest')({
+			detail: { elt: state.document.body, xhr: blockingXhr },
+		});
+
+		if (scenario === 'evicted') {
+			// A genuine competing GET displaced Save from document.body's queue, so Save never reaches beforeSend.
+			state.listeners.get('htmx:beforeSend')({
+				detail: {
+					elt: state.document.body,
+					target: oldRegion,
+					pathInfo: {
+						requestPath:
+							'/wp-admin/admin.php?page=ran-booster-plugins&other=1',
+					},
+					xhr: { addEventListener() {} },
+				},
+			});
+			await Promise.resolve();
+			assert.equal(policySelect.disabled, false);
+			assert.equal(saveButton.getAttribute('aria-busy'), null);
+			assert.deepEqual(assigned, [redirectPath]);
+			continue;
+		}
+
 		const dequeuedConfirm = {
 			defaultPrevented: false,
 			detail: {
@@ -8020,33 +8062,33 @@ test('a queued Save HX-Location follow-up GET keeps inputs locked and delivers s
 			},
 		};
 		state.listeners.get('htmx:confirm')(dequeuedConfirm);
-		if (scenario === 'dequeued-confirm-cancelled') {
-			dequeuedConfirm.defaultPrevented = true;
+		if (scenario === 'dequeued-extension-confirm-cancelled') {
+			// Extension returned false at htmx:confirm (defaultPrevented stays false); beforeSend never runs.
 			await Promise.resolve();
 			assert.equal(policySelect.disabled, false);
 			assert.equal(saveButton.getAttribute('aria-busy'), null);
 			assert.deepEqual(assigned, [redirectPath]);
 			continue;
 		}
-		if (scenario === 'dequeued-before-request-cancelled') {
+		state.listeners.get('htmx:configRequest')({
+			detail: { path: redirectPath, timeout: 0 },
+		});
+		if (scenario === 'dequeued-config-request-cancelled') {
+			await Promise.resolve();
+			assert.equal(policySelect.disabled, false);
+			assert.equal(saveButton.getAttribute('aria-busy'), null);
+			assert.deepEqual(assigned, [redirectPath]);
+			continue;
+		}
+		if (scenario === 'dequeued-capture-before-request-cancelled') {
 			state.listeners.get('htmx:beforeRequest')({
-				defaultPrevented: false,
+				defaultPrevented: true,
 				detail: {
 					elt: state.document.body,
 					pathInfo: { requestPath: redirectPath },
 					xhr: followUpXhr,
 				},
 			});
-			const kebabBeforeRequest = {
-				defaultPrevented: false,
-				detail: {
-					elt: state.document.body,
-					pathInfo: { requestPath: redirectPath },
-					xhr: followUpXhr,
-				},
-			};
-			state.listeners.get('htmx:before-request')(kebabBeforeRequest);
-			kebabBeforeRequest.defaultPrevented = true;
 			await Promise.resolve();
 			assert.equal(policySelect.disabled, false);
 			assert.equal(saveButton.getAttribute('aria-busy'), null);

@@ -199,9 +199,9 @@ $render_portability_extension      = static function ( string $hook, string $ste
 						<p class="ran-booster-portability__password-primary">
 							<label for="ran-booster-portability-export-password"><?php esc_html_e( 'Password', 'ran-booster' ); ?></label>
 							<span class="ran-booster-portability__password-control">
-								<span class="ran-booster-portability__password-input">
+								<span class="wp-pwd ran-booster-secret-field">
 									<input id="ran-booster-portability-export-password" name="password" type="password" minlength="20" maxlength="256" autocomplete="new-password" aria-describedby="ran-booster-portability-password-guidance ran-booster-portability-password-validation" data-portability-password>
-									<button type="button" class="ran-booster-portability__password-visibility" data-portability-password-visibility data-show-label="<?php esc_attr_e( 'Show password', 'ran-booster' ); ?>" data-hide-label="<?php esc_attr_e( 'Hide password', 'ran-booster' ); ?>" aria-controls="ran-booster-portability-export-password" aria-label="<?php esc_attr_e( 'Show password', 'ran-booster' ); ?>" aria-pressed="false" title="<?php esc_attr_e( 'Show password', 'ran-booster' ); ?>"><span class="dashicons dashicons-visibility" data-portability-password-visibility-icon aria-hidden="true"></span></button>
+									<button type="button" class="wp-hide-pw ran-booster-portability__password-visibility" data-portability-password-visibility data-show-label="<?php esc_attr_e( 'Show password', 'ran-booster' ); ?>" data-hide-label="<?php esc_attr_e( 'Hide password', 'ran-booster' ); ?>" aria-controls="ran-booster-portability-export-password" aria-label="<?php esc_attr_e( 'Show password', 'ran-booster' ); ?>" aria-pressed="false" title="<?php esc_attr_e( 'Show password', 'ran-booster' ); ?>"><span class="dashicons dashicons-visibility" data-portability-password-visibility-icon aria-hidden="true"></span></button>
 								</span>
 								<span class="ran-booster-portability__password-actions">
 									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-portability-password-generate><?php esc_html_e( 'Generate password', 'ran-booster' ); ?></button>

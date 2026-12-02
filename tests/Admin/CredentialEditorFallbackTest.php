@@ -171,6 +171,16 @@ final class CredentialEditorFallbackTest extends TestCase {
 		);
 	}
 
+	public function test_provider_secret_fields_pair_an_empty_input_with_one_initially_unavailable_reveal_button(): void {
+		$form  = $this->project( array( 'id' => 'saved' ) );
+		$xpath = $this->xpath( $this->render( $form, null, true ) );
+		foreach ( array( 'ran-booster-access-secret', 'ran-booster-webhook-secret' ) as $id ) {
+			$field = '//span[contains(@class, "wp-pwd") and contains(@class, "ran-booster-secret-field")][input[@id="' . $id . '" and @type="password" and not(@value)]]';
+			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $field . '/button)' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $field . '/button[@type="button" and contains(@class, "wp-hide-pw") and @aria-controls="' . $id . '" and @hidden and @disabled and @aria-pressed="false" and @aria-label=@data-show-label]/span[contains(@class, "dashicons-visibility") and @aria-hidden="true"])' ) );
+		}
+	}
+
 	public function test_error_region_precedes_fields_for_add_and_edit(): void {
 		foreach ( array( array( 'open' => true ), array( 'id' => 'saved' ) ) as $request ) {
 			$xpath = $this->xpath( $this->render( $this->project( $request ), 'Save failed' ) );
@@ -258,12 +268,13 @@ final class CredentialEditorFallbackTest extends TestCase {
 	}
 
 	/** @param array<string, mixed> $credential_form Safe form projection. */
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- The included production view reads both local template bindings.
-	private function render( array $credential_form, ?string $credential_form_error = null ): string {
-		$provider                = $this->provider();
-		$has_credential_settings = true;
-		$has_webhook_settings    = false;
-		$credentials_url         = '/wp-admin/admin.php?page=ran-booster&tab=fixture&view=credentials';
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- The included production view reads the local template bindings.
+	private function render( array $credential_form, ?string $credential_form_error = null, bool $has_webhook_settings = false ): string {
+		$provider                   = $this->provider();
+		$has_credential_settings    = true;
+		$provider['webhook_scopes'] = array();
+		$webhook_profiles           = array();
+		$credentials_url            = '/wp-admin/admin.php?page=ran-booster&tab=fixture&view=credentials';
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
 		return (string) ob_get_clean();

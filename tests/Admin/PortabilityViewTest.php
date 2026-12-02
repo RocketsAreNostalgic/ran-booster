@@ -91,7 +91,9 @@ final class PortabilityViewTest extends TestCase {
 		self::assertStringContainsString( 'data-portability-password', $html );
 		self::assertStringContainsString( 'data-portability-password-confirmation', $html );
 		self::assertStringContainsString( 'class="ran-booster-portability__password-actions"', $html );
-		self::assertStringContainsString( 'data-portability-password-visibility', $html );
+		$field = '//span[contains(@class, "wp-pwd") and contains(@class, "ran-booster-secret-field")][input[@id="ran-booster-portability-export-password" and @type="password"]]';
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $field . '/button)' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $field . '/button[@type="button" and contains(@class, "wp-hide-pw") and @data-portability-password-visibility and @aria-controls="ran-booster-portability-export-password"]/span[contains(@class, "dashicons-visibility") and @aria-hidden="true"])' ) );
 		self::assertStringContainsString( 'data-show-label="Show password"', $html );
 		self::assertStringContainsString( 'data-hide-label="Hide password"', $html );
 		self::assertStringContainsString( 'aria-label="Show password" aria-pressed="false" title="Show password"', $html );

@@ -4783,9 +4783,12 @@ test('initSubmitBusy applies and restores busy feedback for armed and fallback n
 	assert.equal(saveButton.disabled, false);
 });
 
-test('server-requested disclosure open state takes precedence over pre-save closed restoration', () => {
+test('server-requested disclosure open state takes precedence over pre-save closed restoration and clears on follow-up settlement', () => {
 	const state = fixture();
 	state.window.ranBoosterUI = {};
+	state.window.location = {
+		href: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
+	};
 	state.window.DOMParser = class {
 		parseFromString(html) {
 			return {
@@ -4801,6 +4804,8 @@ test('server-requested disclosure open state takes precedence over pre-save clos
 			};
 		}
 	};
+	state.form.hasAttribute = (name) =>
+		name === 'data-ran-booster-package-settings-save';
 	const init = loadFunction('initEnhancedMutationFeedback', {
 		document: state.document,
 		window: state.window,
@@ -4821,7 +4826,15 @@ test('server-requested disclosure open state takes precedence over pre-save clos
 		{ id: 'ran-booster-package-danger-zone', open: true },
 	]);
 	init();
-	const saveXhr = { status: 200 };
+	const followUpPath =
+		'/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php&ran_booster_release_save_check=0123456789abcdef';
+	const saveXhr = {
+		status: 200,
+		getResponseHeader: (header) =>
+			header === 'HX-Location'
+				? JSON.stringify({ path: followUpPath })
+				: null,
+	};
 	state.listeners.get('htmx:beforeRequest')({
 		detail: { elt: state.form, xhr: saveXhr },
 	});
@@ -4832,13 +4845,23 @@ test('server-requested disclosure open state takes precedence over pre-save clos
 		false
 	);
 
-	// Even on an HX-Location follow-up GET with a separate XHR, beforeSwap promotes
-	// the server-forced disclosure open before htmx:load mounts CollapsibleCard.
+	// The Save POST returns HX-Location, and HTMX sends the correlated follow-up GET XHR.
+	state.listeners.get('htmx:beforeOnLoad')({
+		defaultPrevented: false,
+		detail: { elt: state.form, xhr: saveXhr },
+	});
 	const followUpXhr = {
 		status: 200,
 		responseText:
 			'<details id="ran-booster-advanced-source-settings-disclosure" open data-ran-booster-force-open></details>',
 	};
+	state.listeners.get('htmx:beforeSend')({
+		detail: {
+			elt: state.swapTarget,
+			xhr: followUpXhr,
+			pathInfo: { requestPath: followUpPath },
+		},
+	});
 	state.listeners.get('htmx:beforeSwap')({
 		detail: { elt: state.swapTarget, xhr: followUpXhr, shouldSwap: true },
 	});
@@ -4852,18 +4875,28 @@ test('server-requested disclosure open state takes precedence over pre-save clos
 
 	state.setPackageDisclosures([forceOpenAdvanced, dangerZone]);
 	state.listeners.get('htmx:afterSwap')({
-		detail: { elt: state.swapTarget, xhr: saveXhr },
+		detail: { elt: state.swapTarget, xhr: followUpXhr },
 	});
 
 	assert.equal(
 		forceOpenAdvanced.open,
 		true,
-		'A server-forced Advanced settings disclosure stays open after a scoped Save swap.'
+		'A server-forced Advanced settings disclosure stays open after the follow-up GET swap.'
 	);
 	assert.equal(
 		dangerZone.open,
 		true,
 		'Non-forced disclosures still restore their pre-save open state.'
+	);
+
+	// Settling the correlated follow-up GET clears rememberedDisclosureStates so later packages do not inherit it.
+	state.listeners.get('htmx:afterSettle')({
+		detail: { elt: state.swapTarget, xhr: followUpXhr },
+	});
+	assert.equal(
+		state.window.ranBoosterUI.rememberedDisclosureStates,
+		undefined,
+		'rememberedDisclosureStates clears when the follow-up GET settles.'
 	);
 });
 
@@ -4986,4 +5019,143 @@ test('cancelling htmx:beforeRequest rolls back busy state for Save and the click
 	);
 	assert.equal(dispatched.at(-1).type, 'ran-booster:enhanced-mutation-idle');
 	assert.equal(dispatched.at(-1).detail.target, saveButton);
+});
+
+test('a vetoed later Save restores an earlier in-flight request record and cleans up its beforeOnLoad listener', async () => {
+	const state = fixture();
+	const announced = [];
+	state.window.ranBoosterAnnounce = (message) => announced.push(message);
+	const target = {
+		id: 'ran-booster-package-edit-region',
+		isConnected: true,
+	};
+	const editFields = {
+		'ran_booster[action]': { value: 'edit-plugin' },
+		'ran_booster[file]': { value: 'example/example.php' },
+	};
+	const updatedTarget = {
+		id: 'ran-booster-package-edit-region',
+		isConnected: true,
+		querySelector: (selector) => {
+			if (selector === '[data-ran-booster-package-saved]') {
+				return {
+					isConnected: true,
+					dataset: {
+						ranBoosterSavedPackage: 'example/example.php',
+						ranBoosterSavedType: 'plugin',
+					},
+					textContent: 'Plugin settings saved.',
+					remove() {},
+				};
+			}
+			if (selector === '#ran-booster-package-edit-form') {
+				return {
+					elements: {
+						namedItem: (name) => editFields[name] ?? null,
+					},
+				};
+			}
+			return null;
+		},
+	};
+	let currentRegion = target;
+	state.document.getElementById = (id) =>
+		id === target.id ? currentRegion : null;
+	const editForm = {
+		id: 'ran-booster-package-edit-form',
+		elements: {
+			namedItem: (name) => editFields[name] ?? null,
+		},
+	};
+	const makeSaveTrigger = (id) => {
+		const attrs = new Map([
+			['id', id],
+			['data-ran-booster-enhanced-mutation', ''],
+			['data-ran-booster-package-settings-save', ''],
+		]);
+		const beforeOnLoadListeners = new Set();
+		const trigger = {
+			id,
+			form: editForm,
+			isConnected: true,
+			disabled: false,
+			classList: { add() {}, remove() {}, contains: () => false },
+			style: { minInlineSize: '' },
+			childNodes: [{ nodeValue: 'Save' }],
+			matches: (selector) =>
+				selector.includes('button') ||
+				selector === '[data-ran-booster-package-settings-save]',
+			closest: (selector) =>
+				selector === '[data-ran-booster-enhanced-mutation]'
+					? trigger
+					: null,
+			hasAttribute: (name) => attrs.has(name),
+			getAttribute: (name) => attrs.get(name) ?? null,
+			setAttribute: (name, value) => attrs.set(name, String(value)),
+			removeAttribute: (name) => attrs.delete(name),
+			addEventListener: (name, fn) => {
+				if (name === 'htmx:beforeOnLoad') {
+					beforeOnLoadListeners.add(fn);
+				}
+			},
+			removeEventListener: (name, fn) => {
+				if (name === 'htmx:beforeOnLoad') {
+					beforeOnLoadListeners.delete(fn);
+				}
+			},
+			beforeOnLoadListeners,
+		};
+		return trigger;
+	};
+	const firstTrigger = makeSaveTrigger('first-save');
+	const secondTrigger = makeSaveTrigger('second-save');
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+
+	const firstXhr = {
+		status: 200,
+		addEventListener() {},
+		getResponseHeader: () => null,
+	};
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: { elt: firstTrigger, target, xhr: firstXhr },
+		preventDefault() {},
+	});
+	// Earlier request completes its beforeOnLoad check and is ready to swap.
+	firstTrigger.beforeOnLoadListeners.forEach((fn) =>
+		fn({ detail: { xhr: firstXhr }, preventDefault() {} })
+	);
+
+	// A second Save on the same target is vetoed in htmx:beforeRequest.
+	const vetoedXhr = { status: 0, addEventListener() {} };
+	const vetoedEvent = {
+		defaultPrevented: false,
+		detail: { elt: secondTrigger, target, xhr: vetoedXhr },
+		preventDefault() {
+			this.defaultPrevented = true;
+		},
+	};
+	state.listeners.get('htmx:beforeRequest')(vetoedEvent);
+	assert.equal(secondTrigger.beforeOnLoadListeners.size, 1);
+	vetoedEvent.preventDefault();
+	await Promise.resolve();
+
+	assert.equal(
+		secondTrigger.beforeOnLoadListeners.size,
+		0,
+		'Cancelled beforeRequest removes its beforeOnLoad listener.'
+	);
+
+	// The earlier request's swap and settle still pass freshness and announce the saved notice.
+	currentRegion = updatedTarget;
+	state.listeners.get('htmx:afterSwap')({
+		detail: { elt: updatedTarget, xhr: firstXhr },
+	});
+	state.listeners.get('htmx:afterSettle')({
+		detail: { elt: updatedTarget, xhr: firstXhr },
+	});
+	assert.deepEqual(announced, ['Plugin settings saved.']);
 });

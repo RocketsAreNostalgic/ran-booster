@@ -1067,11 +1067,16 @@ final class PackageAdminController {
 	public static function release_check_args( Package $package, string $type ): array {
 		$token  = bin2hex( random_bytes( 8 ) );
 		$action = self::release_check_action( $package, $type, $token );
-		set_transient(
+		if ( ! set_transient(
 			self::release_check_ticket_key( get_current_user_id(), $action ),
 			'pending',
 			900
-		);
+		) ) {
+			return array(
+				'ran_booster_release_save_check'  => 'failed',
+				'_ran_booster_release_save_nonce' => wp_create_nonce( self::release_check_action( $package, $type, 'failed' ) ),
+			);
+		}
 
 		return array(
 			'ran_booster_release_save_check'  => $token,

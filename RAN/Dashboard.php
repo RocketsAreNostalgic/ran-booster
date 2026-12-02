@@ -1252,8 +1252,8 @@ class Dashboard {
 		if ( PackageSource::RELEASE_ASSET !== $package->get_source()
 			|| ! isset( $_GET['ran_booster_release_save_check'] )
 			|| ! is_string( $_GET['ran_booster_release_save_check'] )
-			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- This one-time token is bound into the action-specific nonce and single-claim ticket below before the release refresh.
-			|| 1 !== preg_match( '/^[a-f0-9]{16}$/D', $_GET['ran_booster_release_save_check'] )
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- This one-time token (or signed failure sentinel) is bound into the action-specific nonce verified below before any release refresh.
+			|| 1 !== preg_match( '/^(?:failed|[a-f0-9]{16})$/D', $_GET['ran_booster_release_save_check'] )
 			|| ! current_user_can( 'manage_options' )
 			|| ! current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' )
 			|| ! isset( $_GET['_ran_booster_release_save_nonce'] )
@@ -1267,6 +1267,9 @@ class Dashboard {
 		$nonce  = wp_unslash( $_GET['_ran_booster_release_save_nonce'] );
 		if ( ! wp_verify_nonce( $nonce, $action ) ) {
 			return null;
+		}
+		if ( 'failed' === $token ) {
+			return 'refresh_failed';
 		}
 		$user_id   = get_current_user_id();
 		$marker    = 'ran_booster_rsc_r_' . hash(

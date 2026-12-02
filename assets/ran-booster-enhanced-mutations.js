@@ -425,6 +425,9 @@
 			) {
 				return;
 			}
+			const previousSourceRequest = packageType
+				? sourceRequest
+				: undefined;
 			if (packageType) {
 				// An earlier source-choice read targets the enclosing WordPress page.
 				sourceRequest = null;
@@ -440,6 +443,9 @@
 				identifierField,
 				identifier,
 				operation,
+				previousTargetRecord: requests.get(detail.target),
+				previousSourceRequest,
+				cleanup: null,
 			};
 			requests.set(detail.xhr, record);
 			requests.set(detail.target, record);
@@ -495,14 +501,12 @@
 					record.payload = null;
 				}
 			};
+			const cleanup = () => {
+				form.removeEventListener('htmx:beforeOnLoad', onLoad, true);
+			};
+			record.cleanup = cleanup;
 			form.addEventListener('htmx:beforeOnLoad', onLoad, true);
-			detail.xhr.addEventListener(
-				'loadend',
-				() => {
-					form.removeEventListener('htmx:beforeOnLoad', onLoad, true);
-				},
-				{ once: true }
-			);
+			detail.xhr.addEventListener('loadend', cleanup, { once: true });
 		}
 
 		function enhancedFormFrom(element) {
@@ -804,6 +808,12 @@
 				samePage(event.detail?.pathInfo?.requestPath, heldSave.path)
 			) {
 				heldSave.followUp = event.detail.xhr;
+				if (
+					pendingInteractionState &&
+					pendingInteractionState.xhr === heldSave.xhr
+				) {
+					pendingInteractionState.xhr = event.detail.xhr;
+				}
 			}
 		}
 
@@ -1260,6 +1270,7 @@
 					return;
 				}
 
+				const previousSourceRequest = sourceRequest;
 				if (form.hasAttribute?.('data-ran-booster-source-choice')) {
 					if (
 						document
@@ -1272,12 +1283,13 @@
 					sourceRequest = event.detail.xhr;
 					showSourceProgress(true);
 				}
-				const xhr = event.detail?.xhr;
+				const previousInteractionState = pendingInteractionState;
 				captureRequest(event, form);
 				if (!form.dataset?.ranBoosterSettingsScope) {
-					captureInteractionState(form, xhr);
+					captureInteractionState(form, event.detail.xhr);
 				}
-				setBusy(form, xhr);
+				setBusy(form, event.detail.xhr);
+				const xhr = event.detail?.xhr;
 				queueMicrotask(function () {
 					if (!event.defaultPrevented) {
 						return;
@@ -1285,9 +1297,24 @@
 					if (xhr) {
 						const pending = requests.get(xhr);
 						if (pending) {
+							pending.cleanup?.();
 							requests.delete(xhr);
 							if (requests.get(pending.target) === pending) {
-								requests.delete(pending.target);
+								if (pending.previousTargetRecord) {
+									requests.set(
+										pending.target,
+										pending.previousTargetRecord
+									);
+								} else {
+									requests.delete(pending.target);
+								}
+							}
+							if (
+								pending.previousSourceRequest &&
+								!sourceRequest
+							) {
+								sourceRequest = pending.previousSourceRequest;
+								showSourceProgress(true);
 							}
 						}
 					}
@@ -1297,18 +1324,18 @@
 						(!xhr || pendingInteractionState.xhr === xhr)
 					) {
 						releaseOverflowAnchor(pendingInteractionState);
-						pendingInteractionState = null;
+						pendingInteractionState = previousInteractionState;
 						if (window.ranBoosterUI) {
 							window.ranBoosterUI.rememberedDisclosureStates =
-								undefined;
+								previousInteractionState?.disclosureStates;
 						}
 					}
 					if (
 						form.hasAttribute?.('data-ran-booster-source-choice') &&
 						sourceRequest === xhr
 					) {
-						sourceRequest = null;
-						showSourceProgress(false);
+						sourceRequest = previousSourceRequest;
+						showSourceProgress(Boolean(previousSourceRequest));
 					}
 					resetBusy(form, xhr);
 				});
@@ -1436,8 +1463,9 @@
 			if (event.detail?.shouldSwap !== false) {
 				const html = event.detail?.xhr?.responseText;
 				if (
-					(pendingInteractionState ||
-						window.ranBoosterUI?.rememberedDisclosureStates) &&
+					pendingInteractionState &&
+					(!pendingInteractionState.xhr ||
+						pendingInteractionState.xhr === event.detail?.xhr) &&
 					typeof html === 'string' &&
 					html.includes('data-ran-booster-force-open') &&
 					typeof window.DOMParser === 'function'

@@ -254,6 +254,142 @@ final class PortabilityControllerTest extends TestCase {
 		self::assertStringNotContainsString( '<img src=x>', $html );
 	}
 
+	public function test_install_and_adopt_rows_show_source_and_verified_repository_before_apply(): void {
+		$secrets = $this->createMock( SecretsFile::class );
+		$secrets->expects( self::never() )->method( 'credential_material' );
+		$secrets->expects( self::never() )->method( 'assert_managed_storage_ready' );
+		$secrets->expects( self::never() )->method( 'credential_profiles' );
+
+		$provider  = new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 0, 'repository-id', false, 'gh', 'GitHub' );
+		$registry  = new ProviderRegistry( array( $provider ), new ProviderSecretPolicyCatalog() );
+		$presenter = new ProviderSettingsPresenter( $registry, $secrets, ( new ReflectionClass( \RAN\Storage\CredentialUsageReader::class ) )->newInstanceWithoutConstructor() );
+		$plugins   = $this->createStub( PluginRepository::class );
+		$themes    = $this->createStub( ThemeRepository::class );
+		$installed = array(
+			'adopted-branch/plugin.php'  => true,
+			'adopted-release/plugin.php' => true,
+		);
+		$plugins->method( 'is_installed' )->willReturnCallback( static fn ( string $id ): bool => $installed[ $id ] ?? false );
+		$plugins->method( 'has_management_record' )->willReturn( false );
+		$themes->method( 'is_installed' )->willReturn( false );
+		$themes->method( 'has_management_record' )->willReturn( false );
+
+		$prospective = $this->createMock( ProspectiveReleaseFacade::class );
+		$prospective->method( 'nonce_action' )->willReturn( 'prospective-release-nonce' );
+		$prospective->method( 'list_candidates' )->willReturn(
+			ProspectiveReleaseResult::success(
+				'release_candidates_available',
+				array(
+					'candidates' => array(
+						array(
+							'release_id'  => '366',
+							'tag'         => 'v2.0.0-rc.1',
+							'version'     => '2.0.0-rc.1',
+							'prerelease'  => true,
+							'fingerprint' => 'v2:' . str_repeat( 'a', 64 ),
+						),
+					),
+				)
+			)
+		);
+		$prospective->method( 'inspect' )->willReturn(
+			ProspectiveReleaseResult::success(
+				'release_ready',
+				array(
+					'release_id'   => '366',
+					'tag'          => 'v2.0.0-rc.1',
+					'version'      => '2.0.0-rc.1',
+					'channel'      => 'prerelease',
+					'fingerprint'  => 'v2:' . str_repeat( 'a', 64 ),
+					'package_root' => 'install-rel',
+					'main_file'    => 'plugin.php',
+				)
+			)
+		);
+
+		$controller = new PortabilityController(
+			( new ReflectionClass( ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
+			new BlueprintArchive(),
+			new PortabilityApplicationService(
+				new BlueprintReviewer( $plugins, $themes ),
+				new BlueprintRepositoryVerifier( $registry, $secrets ),
+				( new ReflectionClass( PackageOperationService::class ) )->newInstanceWithoutConstructor(),
+				$secrets,
+				prospective_releases: $prospective
+			),
+			$presenter
+		);
+
+		$blueprint = new PackageBlueprint(
+			array(
+				new BlueprintPackage( 'plugin', 'install-branch/plugin.php', 'Install Branch', 'gh', 'repository-id', 'owner/mono', 'release-v2', 'plugins/demo' ),
+				new BlueprintPackage( 'plugin', 'install-rel/plugin.php', 'Install Release', 'gh', 'repository-id', 'owner/rel', '', null, new \RAN\WordPress\ManagedReleaseConfiguration( 'install-rel', 'plugin.php', 'prerelease' ) ),
+				new BlueprintPackage( 'plugin', 'adopted-branch/plugin.php', 'Adopt Branch', 'gh', 'repository-id', 'owner/adopted-branch', 'main', null ),
+				new BlueprintPackage( 'plugin', 'adopted-release/plugin.php', 'Adopt Release', 'gh', 'repository-id', 'owner/adopted-release', '', null, new \RAN\WordPress\ManagedReleaseConfiguration( 'adopted-release', 'plugin.php', 'stable' ) ),
+			)
+		);
+
+		$review = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'review_blueprint' );
+		$html   = $review->invoke( $controller, $blueprint, array(), array() );
+
+		self::assertStringContainsString( 'GitHub: owner/mono · Branch: release-v2 · Subdirectory: plugins/demo', $html );
+		self::assertStringContainsString( 'GitHub: owner/rel · Releases (Prerelease)', $html );
+		self::assertStringContainsString( 'GitHub: owner/adopted-branch · Branch: main', $html );
+		self::assertStringContainsString( 'GitHub: owner/adopted-release · Releases (Stable)', $html );
+		self::assertStringContainsString( 'Repository owner/adopted-branch verified; ready to adopt. Existing files and activation will be preserved.', $html );
+		self::assertStringContainsString( 'Repository owner/adopted-release verified. Release readiness will be checked when applying; files and activation will be preserved.', $html );
+		self::assertSame( 4, substr_count( $html, '<h6>Requested configuration</h6>' ) );
+		self::assertStringContainsString( 'Git provider: <code>GitHub</code>', $html );
+		self::assertStringContainsString( 'Repository: <code>owner/mono</code>', $html );
+		self::assertStringContainsString( 'Branch: <code>release-v2</code>', $html );
+		self::assertStringContainsString( 'Subdirectory: <code>plugins/demo</code>', $html );
+		self::assertStringContainsString( 'Release channel: <code>prerelease</code>', $html );
+		self::assertStringContainsString( 'Release channel: <code>stable</code>', $html );
+	}
+
+	public function test_install_and_adopt_source_display_escapes_untrusted_values(): void {
+		$render = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'render_review' );
+		$html   = $render->invoke(
+			$this->controller(),
+			array(
+				array(
+					'name'       => 'Demo',
+					'identifier' => 'demo/demo.php',
+					'type'       => 'Plugin',
+					'action'     => 'adopt',
+					'reason'     => 'Repository owner/<script>repo</script> verified; ready to adopt.',
+					'source'     => array(
+						'provider_label' => 'Git<Hub>',
+						'repository'     => 'owner/<script>repo</script>',
+						'kind'           => 'branch',
+						'branch'         => 'feat/<img src=x>',
+						'subdirectory'   => 'sub/<b>dir</b>',
+						'channel'        => null,
+					),
+					'comparison' => array(
+						'state'       => 'unmanaged',
+						'differences' => array(),
+						'requested'   => array(
+							'provider'   => 'gh',
+							'repository' => 'owner/<script>repo</script>',
+							'source'     => array(
+								'kind'         => 'branch',
+								'branch'       => 'feat/<img src=x>',
+								'subdirectory' => 'sub/<b>dir</b>',
+							),
+						),
+					),
+				),
+			)
+		);
+
+		self::assertStringContainsString( 'Git&lt;Hub&gt;: owner/&lt;script&gt;repo&lt;/script&gt; · Branch: feat/&lt;img src=x&gt; · Subdirectory: sub/&lt;b&gt;dir&lt;/b&gt;', $html );
+		self::assertStringContainsString( 'Repository owner/&lt;script&gt;repo&lt;/script&gt; verified; ready to adopt.', $html );
+		self::assertStringNotContainsString( '<script>', $html );
+		self::assertStringNotContainsString( '<img src=x>', $html );
+		self::assertStringNotContainsString( '<b>dir</b>', $html );
+	}
+
 	public function test_requirement_reports_show_uncertainty_conflicts_and_escape_dependencies(): void {
 		$render = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'render_review' );
 		$html   = $render->invoke(

@@ -306,9 +306,15 @@ $has_credential_decisions         = array() !== array_filter(
 					}
 					if ( 'release_asset' === ( $row['source']['kind'] ?? null ) ) {
 						$source_channel = is_string( $row['source']['channel'] ?? null ) ? $row['source']['channel'] : '';
-						$channel_label  = 'prerelease' === $source_channel ? __( 'Prerelease', 'ran-booster' ) : __( 'Stable', 'ran-booster' );
-						/* translators: %s: release channel label (Stable or Prerelease). */
-						$source_parts[] = sprintf( __( 'Releases (%s)', 'ran-booster' ), $channel_label );
+						$channel_label  = match ( $source_channel ) {
+							'stable' => __( 'Stable', 'ran-booster' ),
+							'prerelease' => __( 'Prerelease', 'ran-booster' ),
+							default => $source_channel,
+						};
+						if ( '' !== $channel_label ) {
+							/* translators: %s: release channel label (Stable or Prerelease). */
+							$source_parts[] = sprintf( __( 'Releases (%s)', 'ran-booster' ), $channel_label );
+						}
 					} else {
 						$source_branch = is_string( $row['source']['branch'] ?? null ) ? $row['source']['branch'] : '';
 						if ( '' !== $source_branch ) {
@@ -319,6 +325,8 @@ $has_credential_decisions         = array() !== array_filter(
 						if ( '' !== $source_subdirectory ) {
 							/* translators: %s: repository subdirectory path. */
 							$source_parts[] = sprintf( __( 'Subdirectory: %s', 'ran-booster' ), $source_subdirectory );
+						} else {
+							$source_parts[] = __( 'Repository root', 'ran-booster' );
 						}
 					}
 					$source_summary = implode( ' · ', $source_parts );
@@ -455,7 +463,7 @@ $has_credential_decisions         = array() !== array_filter(
 						<?php else : ?>
 							<p class="description"><?php esc_html_e( 'The Blueprint specifies no exact version or commit; the latest has not been determined.', 'ran-booster' ); ?></p>
 						<?php endif; ?>
-						<?php if ( in_array( $comparison['state'], array( 'absent', 'unmanaged' ), true ) && is_array( $comparison['requested'] ?? null ) ) : ?>
+						<?php if ( ( in_array( $review_action, array( 'install', 'adopt' ), true ) || in_array( $comparison['state'], array( 'absent', 'unmanaged' ), true ) ) && is_array( $comparison['requested'] ?? null ) ) : ?>
 							<?php
 							$requested_config = $comparison['requested'];
 							$requested_source = is_array( $requested_config['source'] ?? null ) ? $requested_config['source'] : array();
@@ -477,7 +485,7 @@ $has_credential_decisions         = array() !== array_filter(
 								<h6><?php esc_html_e( 'Requested configuration', 'ran-booster' ); ?></h6>
 								<ul>
 									<?php foreach ( $requested_items as $key => $value ) : ?>
-										<?php if ( null !== $value || 'subdirectory' === $key ) : ?>
+										<?php if ( is_scalar( $value ) || ( null === $value && 'subdirectory' === $key ) ) : ?>
 											<li><?php echo esc_html( $portability_configuration_labels[ $key ] ?? $key ); ?>: <code><?php echo esc_html( null === $value ? __( 'None', 'ran-booster' ) : ( 'kind' === $key ? ( 'branch' === $value ? __( 'Branch', 'ran-booster' ) : __( 'Release asset', 'ran-booster' ) ) : (string) $value ) ); ?></code></li>
 										<?php endif; ?>
 									<?php endforeach; ?>

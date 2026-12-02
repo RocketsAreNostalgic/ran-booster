@@ -268,6 +268,7 @@ final class PortabilityControllerTest extends TestCase {
 		$installed = array(
 			'adopted-branch/plugin.php'  => true,
 			'adopted-release/plugin.php' => true,
+			'adopted-cached/plugin.php'  => true,
 		);
 		$plugins->method( 'is_installed' )->willReturnCallback( static fn ( string $id ): bool => $installed[ $id ] ?? false );
 		$plugins->method( 'has_management_record' )->willReturn( false );
@@ -322,29 +323,132 @@ final class PortabilityControllerTest extends TestCase {
 
 		$blueprint = new PackageBlueprint(
 			array(
-				new BlueprintPackage( 'plugin', 'install-branch/plugin.php', 'Install Branch', 'gh', 'repository-id', 'owner/mono', 'release-v2', 'plugins/demo' ),
+				new BlueprintPackage( 'plugin', 'demo/plugin.php', 'Install Branch', 'gh', 'repository-id', 'owner/mono', 'release-v2', 'plugins/demo' ),
 				new BlueprintPackage( 'plugin', 'install-rel/plugin.php', 'Install Release', 'gh', 'repository-id', 'owner/rel', '', null, new \RAN\WordPress\ManagedReleaseConfiguration( 'install-rel', 'plugin.php', 'prerelease' ) ),
 				new BlueprintPackage( 'plugin', 'adopted-branch/plugin.php', 'Adopt Branch', 'gh', 'repository-id', 'owner/adopted-branch', 'main', null ),
 				new BlueprintPackage( 'plugin', 'adopted-release/plugin.php', 'Adopt Release', 'gh', 'repository-id', 'owner/adopted-release', '', null, new \RAN\WordPress\ManagedReleaseConfiguration( 'adopted-release', 'plugin.php', 'stable' ) ),
+				new BlueprintPackage( 'plugin', 'adopted-cached/plugin.php', 'Adopt Cached', 'gh', 'repository-id', 'owner/adopted-branch', 'develop', null ),
 			)
 		);
 
-		$review = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'review_blueprint' );
-		$html   = $review->invoke( $controller, $blueprint, array(), array() );
+		$review   = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'review_blueprint' );
+		$html     = $review->invoke( $controller, $blueprint, array(), array() );
+		$document = new \DOMDocument();
+		$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath  = new \DOMXPath( $document );
+		$groups = $xpath->query( '//table[contains(@class,"ran-booster-portability__table")]/tbody' );
+		self::assertInstanceOf( \DOMNodeList::class, $groups );
+		self::assertCount( 5, $groups );
 
-		self::assertStringContainsString( 'GitHub: owner/mono · Branch: release-v2 · Subdirectory: plugins/demo', $html );
-		self::assertStringContainsString( 'GitHub: owner/rel · Releases (Prerelease)', $html );
-		self::assertStringContainsString( 'GitHub: owner/adopted-branch · Branch: main', $html );
-		self::assertStringContainsString( 'GitHub: owner/adopted-release · Releases (Stable)', $html );
-		self::assertStringContainsString( 'Repository owner/adopted-branch verified; ready to adopt. Existing files and activation will be preserved.', $html );
-		self::assertStringContainsString( 'Repository owner/adopted-release verified. Release readiness will be checked when applying; files and activation will be preserved.', $html );
-		self::assertSame( 4, substr_count( $html, '<h6>Requested configuration</h6>' ) );
-		self::assertStringContainsString( 'Git provider: <code>GitHub</code>', $html );
-		self::assertStringContainsString( 'Repository: <code>owner/mono</code>', $html );
-		self::assertStringContainsString( 'Branch: <code>release-v2</code>', $html );
-		self::assertStringContainsString( 'Subdirectory: <code>plugins/demo</code>', $html );
-		self::assertStringContainsString( 'Release channel: <code>prerelease</code>', $html );
-		self::assertStringContainsString( 'Release channel: <code>stable</code>', $html );
+		// Provider always resolves canonical locator "owner/repository", proving adopt reasons
+		// name the provider-confirmed repository rather than the Blueprint alias.
+		$expectations = array(
+			0 => array(
+				'action'  => 'install',
+				'summary' => 'GitHub: owner/mono · Branch: release-v2 · Subdirectory: plugins/demo',
+				'reason'  => 'Ready to migrate; all checks passed.',
+				'details' => array( 'Git provider: GitHub', 'Repository: owner/mono', 'Source: Branch', 'Branch: release-v2', 'Subdirectory: plugins/demo' ),
+			),
+			1 => array(
+				'action'  => 'install',
+				'summary' => 'GitHub: owner/rel · Releases (Prerelease)',
+				'reason'  => 'Ready to migrate; all checks passed.',
+				'details' => array( 'Git provider: GitHub', 'Repository: owner/rel', 'Source: Release asset', 'Release channel: prerelease' ),
+			),
+			2 => array(
+				'action'  => 'adopt',
+				'summary' => 'GitHub: owner/adopted-branch · Branch: main · Repository root',
+				'reason'  => 'Repository owner/repository verified; ready to adopt. Existing files and activation will be preserved.',
+				'details' => array( 'Git provider: GitHub', 'Repository: owner/adopted-branch', 'Source: Branch', 'Branch: main', 'Subdirectory: None' ),
+			),
+			3 => array(
+				'action'  => 'adopt',
+				'summary' => 'GitHub: owner/adopted-release · Releases (Stable)',
+				'reason'  => 'Repository owner/repository verified. Release readiness will be checked when applying; files and activation will be preserved.',
+				'details' => array( 'Git provider: GitHub', 'Repository: owner/adopted-release', 'Source: Release asset', 'Release channel: stable' ),
+			),
+			4 => array(
+				'action'  => 'adopt',
+				'summary' => 'GitHub: owner/adopted-branch · Branch: develop · Repository root',
+				'reason'  => 'Repository owner/repository verified; ready to adopt. Existing files and activation will be preserved.',
+				'details' => array( 'Git provider: GitHub', 'Repository: owner/adopted-branch', 'Source: Branch', 'Branch: develop', 'Subdirectory: None' ),
+			),
+		);
+
+		foreach ( $expectations as $index => $expected ) {
+			$group = $groups->item( $index );
+			self::assertInstanceOf( \DOMElement::class, $group );
+			self::assertSame(
+				1.0,
+				$xpath->evaluate( sprintf( 'count(./tr[@data-portability-row="%d"][@data-portability-action="%s"])', $index, $expected['action'] ), $group ),
+				'Row ' . $index . ' action mismatch'
+			);
+			self::assertSame(
+				1.0,
+				$xpath->evaluate( sprintf( 'count(./tr[@data-portability-row="%d"]//input[@data-portability-select][@value="%d"][@checked])', $index, $index ), $group ),
+				'Row ' . $index . ' Apply checkbox missing'
+			);
+			$package_cell = trim( (string) $xpath->evaluate( sprintf( 'string(./tr[@data-portability-row="%d"]/td[1])', $index ), $group ) );
+			self::assertStringContainsString( $expected['summary'], $package_cell );
+			$state_cell = trim( (string) $xpath->evaluate( sprintf( 'string(./tr[@data-portability-row="%d"]/td[3])', $index ), $group ) );
+			self::assertStringContainsString( $expected['reason'], $state_cell );
+			if ( 'adopt' === $expected['action'] ) {
+				self::assertStringNotContainsString( 'Repository owner/adopted-', $state_cell );
+			}
+			$details_text = trim( (string) $xpath->evaluate( sprintf( 'string(./tr[@data-portability-details-for="%d"])', $index ), $group ) );
+			self::assertStringContainsString( 'Requested configuration', $details_text );
+			foreach ( $expected['details'] as $detail ) {
+				self::assertStringContainsString( $detail, $details_text );
+			}
+		}
+		// Row 4 reused the preview observation cached by Row 2 instead of resolving a 5th time.
+		self::assertCount( 4, $provider->credential_ids );
+	}
+
+	public function test_actionable_rows_render_requested_configuration_across_all_comparison_states(): void {
+		$render = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'render_review' );
+		foreach ( array( 'absent', 'unmanaged', 'matching', 'different', 'unavailable' ) as $state ) {
+			$html = $render->invoke(
+				$this->controller(),
+				array(
+					array(
+						'name'       => 'Demo',
+						'identifier' => 'demo/demo.php',
+						'type'       => 'Plugin',
+						'action'     => 'install',
+						'reason'     => 'Ready to migrate; all checks passed.',
+						'source'     => array(
+							'provider_label' => 'GitHub',
+							'repository'     => 'owner/demo',
+							'kind'           => 'branch',
+							'branch'         => 'main',
+							'subdirectory'   => null,
+							'channel'        => null,
+						),
+						'comparison' => array(
+							'state'       => $state,
+							'differences' => 'different' === $state ? array( 'repository' ) : array(),
+							'current'     => 'different' === $state ? array( 'repository' => 'owner/other' ) : null,
+							'requested'   => array(
+								'provider'   => 'gh',
+								'repository' => 'owner/demo',
+								'source'     => array(
+									'kind'         => 'branch',
+									'branch'       => 'main',
+									'subdirectory' => null,
+								),
+							),
+						),
+					),
+				)
+			);
+
+			self::assertStringContainsString( '<h6>Requested configuration</h6>', $html, 'State ' . $state );
+			self::assertStringContainsString( 'Git provider: <code>GitHub</code>', $html, 'State ' . $state );
+			self::assertStringContainsString( 'Repository: <code>owner/demo</code>', $html, 'State ' . $state );
+			self::assertStringContainsString( 'Branch: <code>main</code>', $html, 'State ' . $state );
+			self::assertStringContainsString( 'Subdirectory: <code>None</code>', $html, 'State ' . $state );
+		}
 	}
 
 	public function test_install_and_adopt_source_display_escapes_untrusted_values(): void {
@@ -375,9 +479,24 @@ final class PortabilityControllerTest extends TestCase {
 							'source'     => array(
 								'kind'         => 'branch',
 								'branch'       => 'feat/<img src=x>',
-								'subdirectory' => 'sub/<b>dir</b>',
+								'subdirectory' => array( 'unexpected' ),
 							),
 						),
+					),
+				),
+				array(
+					'name'       => 'Rel',
+					'identifier' => 'rel/rel.php',
+					'type'       => 'Plugin',
+					'action'     => 'install',
+					'reason'     => 'Ready to migrate; all checks passed.',
+					'source'     => array(
+						'provider_label' => 'GitHub',
+						'repository'     => 'owner/rel',
+						'kind'           => 'release_asset',
+						'branch'         => null,
+						'subdirectory'   => null,
+						'channel'        => 'nightly<script>',
 					),
 				),
 			)
@@ -385,6 +504,8 @@ final class PortabilityControllerTest extends TestCase {
 
 		self::assertStringContainsString( 'Git&lt;Hub&gt;: owner/&lt;script&gt;repo&lt;/script&gt; · Branch: feat/&lt;img src=x&gt; · Subdirectory: sub/&lt;b&gt;dir&lt;/b&gt;', $html );
 		self::assertStringContainsString( 'Repository owner/&lt;script&gt;repo&lt;/script&gt; verified; ready to adopt.', $html );
+		self::assertStringContainsString( 'GitHub: owner/rel · Releases (nightly&lt;script&gt;)', $html );
+		self::assertStringNotContainsString( 'Releases (Stable)', $html );
 		self::assertStringNotContainsString( '<script>', $html );
 		self::assertStringNotContainsString( '<img src=x>', $html );
 		self::assertStringNotContainsString( '<b>dir</b>', $html );

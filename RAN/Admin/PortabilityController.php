@@ -768,12 +768,13 @@ final readonly class PortabilityController {
 	private function row( BlueprintPlanItem $item, ?int $credential_ordinal = null, ?string $selected_credential_id = null, bool $credential_recovery = false, ?array &$provider_list = null ): array {
 		$reason = $item->reason->message();
 		if ( TargetPackageAction::ADOPT === $item->action && TargetPackageReason::NONE === $item->reason ) {
+			$verified_repository = $item->verified_repository ?? $item->package->repository;
 			if ( null !== $item->package->release_configuration && null === $item->package->selection ) {
 				/* translators: %s: verified repository reference. */
-				$reason = sprintf( __( 'Repository %s verified. Release readiness will be checked when applying; files and activation will be preserved.', 'ran-booster' ), $item->package->repository );
+				$reason = sprintf( __( 'Repository %s verified. Release readiness will be checked when applying; files and activation will be preserved.', 'ran-booster' ), $verified_repository );
 			} else {
 				/* translators: %s: verified repository reference. */
-				$reason = sprintf( __( 'Repository %s verified; ready to adopt. Existing files and activation will be preserved.', 'ran-booster' ), $item->package->repository );
+				$reason = sprintf( __( 'Repository %s verified; ready to adopt. Existing files and activation will be preserved.', 'ran-booster' ), $verified_repository );
 			}
 		}
 		$row = array(

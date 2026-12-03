@@ -6,6 +6,7 @@ namespace RAN\Tests\Admin;
 
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 require_once __DIR__ . '/CredentialExpiryWordPressFunctions.php';
 require_once __DIR__ . '/BackgroundDeploymentFailureWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
@@ -69,6 +70,8 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
 		unset(
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'],
+			$GLOBALS['ran_booster_package_mutation_guard_contexts'],
 			$_POST['state'],
 			$GLOBALS['ran_booster_repository_admin_allowed'],
 			$GLOBALS['ran_booster_repository_admin_capabilities'],
@@ -167,6 +170,18 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		self::assertSame( '', (string) ob_get_clean() );
 	}
 
+	public function test_file_mods_disabled_keeps_the_failure_notice_deployment_link(): void {
+		$this->database->rows                                    = array( $this->row( 1, 'affected', 'example', 'webhook', DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED ) );
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+		ob_start();
+		( new DeploymentAdminPresenter( $this->monitor() ) )->render();
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'Review deployment</a>', $html );
+		self::assertStringNotContainsString( 'replace_credential=', $html );
+		self::assertStringNotContainsString( 'Replace credential</a>', $html );
+	}
+
 	public function test_stale_incident_state_cannot_acknowledge_a_new_failure(): void {
 		$this->database->rows   = array( $this->row( 1, 'first', 'first', 'webhook', DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED ) );
 		$fingerprint            = $this->monitor()->fingerprint();
@@ -241,6 +256,15 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		self::assertStringContainsString( 'Git provider rejected', $html );
 		self::assertStringContainsString( 'Replace credential', $html );
 		self::assertStringContainsString( 'tab=gh&amp;view=credentials&amp;replace_credential=profile_123', $html );
+
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+		ob_start();
+		$registrations[0]['callback']( 'example/example.php' );
+		$locked = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'Review deployment</a>', $locked );
+		self::assertStringNotContainsString( 'replace_credential=', $locked );
+		self::assertStringNotContainsString( 'Replace credential</a>', $locked );
 	}
 
 	public function test_email_is_limited_to_background_failures_and_contains_only_safe_actionable_data(): void {

@@ -83,6 +83,7 @@ if ( ! defined( 'WPINC' ) ) {
 
 $credentials_read_only          = isset( $file_mods_disabled ) && true === $file_mods_disabled;
 $file_mods_notice_id            = 'ran-booster-provider-file-mods-notice';
+$webhook_can_add                = $has_webhook_settings && array() !== $provider['webhook_scopes'];
 $webhook_capacity_note          = sprintf( /* translators: %d: the Git provider's signing-secret limit. */ __( 'Limit of %d signing secrets reached.', 'ran-booster' ), $webhook_secret_limit ) . ' '
 	. ( $webhook_owner_scope ? __( 'One shared owner secret can verify several repositories.', 'ran-booster' ) : __( 'Remove a secret before adding another.', 'ran-booster' ) );
 $credential_validation_feedback = isset( $credential_validation_feedback ) && is_array( $credential_validation_feedback ) ? $credential_validation_feedback : null;
@@ -285,7 +286,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				);
 				?>
 			</p>
-			<?php if ( 'signing-secrets' === $provider_view && $has_webhook_settings && $webhook_at_capacity ) { ?>
+			<?php if ( 'signing-secrets' === $provider_view && $webhook_can_add && $webhook_at_capacity ) { ?>
 				<p id="ran-booster-webhook-capacity-note" class="ran-booster-page-heading__description"><?php echo esc_html( $webhook_capacity_note ); ?></p>
 			<?php } ?>
 		</div>
@@ -295,7 +296,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			<?php } else { ?>
 				<a href="<?php echo esc_url( $add_credential_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="access"><?php esc_html_e( 'Add credential', 'ran-booster' ); ?></a>
 			<?php } ?>
-		<?php } elseif ( 'signing-secrets' === $provider_view && $has_webhook_settings ) { ?>
+		<?php } elseif ( 'signing-secrets' === $provider_view && $webhook_can_add ) { ?>
 			<?php if ( $credentials_read_only || $webhook_at_capacity ) { ?>
 				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( trim( ( $credentials_read_only ? $file_mods_notice_id : '' ) . ( $webhook_at_capacity ? ' ran-booster-webhook-capacity-note' : '' ) ) ); ?>"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
 			<?php } else { ?>

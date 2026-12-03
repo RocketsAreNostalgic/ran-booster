@@ -205,4 +205,6 @@ page-size control appears only when the limit is above one 20-row page. At the
 limit, **Add webhook secret** is disabled with a note pointing to shared owner
 secrets, or only to removing a secret when the Git provider offers no owner
 scope. A saved secret whose scope the Git provider no longer offers stays in the
-table and counts toward the limit; it can be deleted but not edited.
+table and counts toward the limit; it can be deleted but not edited. If the Git
+provider offers no scopes at all, Signing secrets stays available for deletion
+only while saved secrets remain.

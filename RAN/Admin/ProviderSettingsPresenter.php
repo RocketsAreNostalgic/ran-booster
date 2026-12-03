@@ -157,7 +157,7 @@ final readonly class ProviderSettingsPresenter {
 
 			$credentials = $this->credential_profiles( $selected_provider, $admin, true );
 
-			$webhooks              = $this->webhook_profiles( $selected_provider, $admin, $managed_repositories );
+			$webhooks              = $this->webhook_profiles( $selected_provider, $admin, $managed_repositories, $selected instanceof WebhookNormalizer );
 			$provider_repositories = $this->with_retained_webhook_evidence(
 				$provider_repositories,
 				$managed_repositories,
@@ -1363,10 +1363,11 @@ final readonly class ProviderSettingsPresenter {
 	private function webhook_profiles(
 		string $provider,
 		ProviderAdminMetadata $admin,
-		array $managed_repositories
+		array $managed_repositories,
+		bool $webhook_capable
 	): array {
 
-		if ( array() === $admin->webhook_scopes ) {
+		if ( ! $webhook_capable ) {
 			return array();
 		}
 
@@ -1394,7 +1395,10 @@ final readonly class ProviderSettingsPresenter {
 			);
 		}
 
-		return $profiles;
+		// A provider that lists no scopes keeps the list only while saved secrets remain to delete.
+		$saved = array_filter( $profiles, static fn ( array $profile ): bool => 'constant' !== $profile['source'] );
+
+		return array() !== $admin->webhook_scopes || array() !== $saved ? $profiles : array();
 	}
 
 	/**
@@ -1511,7 +1515,7 @@ final readonly class ProviderSettingsPresenter {
 		$storage_unavailable   = ! empty( $data['secrets_storage_unavailable'] );
 		$file_mods_disabled    = PackageMutationGuard::file_mods_disabled();
 		$has_credentials       = ! $storage_unavailable && ! empty( $provider['credential_kinds'] );
-		$provider_has_webhooks = ! empty( $provider['capabilities']['webhooks'] ) && ! empty( $provider['webhook_scopes'] );
+		$provider_has_webhooks = ! empty( $provider['capabilities']['webhooks'] ) && ( ! empty( $provider['webhook_scopes'] ) || array() !== $webhook_rows );
 		$summaries             = $this->profile_summaries(
 			$storage_unavailable,
 			$this->needs_attention( $credential_projection['rows'] ),

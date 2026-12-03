@@ -934,7 +934,8 @@ stored material (zero material normalizations and zero HMAC checks). Saved
 profiles stay readable, editable and removable, and management readers still
 resolve them. A stored profile whose scope the provider's admin metadata no
 longer lists still counts and stays listed for deletion, but Core offers no edit
-for it. Providers do not own or override the limit.
+for it. A `WebhookNormalizer` that lists no scopes keeps that delete-only list,
+with no add, while saved profiles remain. Providers do not own or override the limit.
 `new InvalidWebhookInput( InvalidWebhookInput::CAPACITY )` remains valid; Core
 rebuilds any provider webhook-input failure with its active limit and
 translates the capacity refusal for administrators.

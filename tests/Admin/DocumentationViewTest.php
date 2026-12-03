@@ -968,7 +968,7 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringContainsString( 'One shared owner secret verifies every repository under that owner', $html );
 		self::assertStringContainsString( "define( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS', 32 );", $html );
 		self::assertStringContainsString( 'Any other value uses 16.', $html );
-		self::assertStringContainsString( 'saved secrets stay editable', $html );
+		self::assertStringContainsString( 'Saved secrets stay editable, except one whose scope the Git provider no longer offers, which can only be removed.', $html );
 	}
 
 	public function test_documents_tag_release_workflow_and_stateless_webhook_management_accurately(): void {

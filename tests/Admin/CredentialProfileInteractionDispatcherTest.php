@@ -1390,9 +1390,19 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 	}
 
-	public function test_retired_owner_secrets_above_the_limit_can_be_deleted_back_within_it(): void {
+	/** @return array<string, array{list<WebhookScopeMetadata>, string}> */
+	public static function providers_without_owner_scope(): array {
+		return array(
+			'repository only' => array( array( new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository' ) ), 'This Git provider already has its limit of 16 signing secrets. Remove a secret before adding another.' ),
+			'no scopes'       => array( array(), 'Choose a supported Push-to-Deploy scope.' ),
+		);
+	}
+
+	/** @param list<WebhookScopeMetadata> $scopes */
+	#[DataProvider( 'providers_without_owner_scope' )]
+	public function test_retired_owner_secrets_above_the_limit_can_be_deleted_back_within_it( array $scopes, string $refused_copy ): void {
 		$policies        = new ProviderSecretPolicyCatalog();
-		$this->providers = new ProviderRegistry( array( $this->provider( array( new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository' ) ) ) ), $policies );
+		$this->providers = new ProviderRegistry( array( $this->provider( $scopes ) ), $policies );
 		$raised          = SecretsFileTestFactory::create( $this->path, array( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS' => 20 ), $policies );
 		foreach ( range( 2, 17 ) as $index ) {
 			$raised->save_webhook(
@@ -1421,7 +1431,6 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			'target'   => 'acme/site',
 			'secret'   => 'secret-canary-webhook-value-that-must-not-render',
 		);
-		$refused_copy = 'This Git provider already has its limit of 16 signing secrets. Remove a secret before adding another.';
 		$package      = $this->createStub( \RAN\Package::class );
 		$package->method( 'get_source' )->willReturn( \RAN\PackageSource::BRANCH );
 		$package->method( 'get_provider_code' )->willReturn( 'fixture' );
@@ -1440,7 +1449,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 		$refused = $dispatch( $save );
 		self::assertSame( 'validation_failure', $refused->kind );
-		self::assertSame( $refused_copy, $refused->feedback_message, 'No owner advice when the provider offers no owner scope.' );
+		self::assertSame( $refused_copy, $refused->feedback_message, 'No owner advice, and no save without a listed scope.' );
 
 		$deleted = $dispatch(
 			array(

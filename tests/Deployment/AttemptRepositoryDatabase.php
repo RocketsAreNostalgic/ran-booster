@@ -94,6 +94,7 @@ namespace RAN\Tests\Deployment {
 		public mixed $tamper_insert_value          = null;
 		public ?string $tamper_update_column       = null;
 		public mixed $tamper_update_value          = null;
+		private ?string $deployment_session        = null;
 		/** @var array{rows: array<int, array<string, mixed>>, options: array<string, string>, activity: list<array<string,mixed>>}|null */
 		private ?array $snapshot      = null;
 		private int $insert_calls     = 0;
@@ -183,6 +184,13 @@ namespace RAN\Tests\Deployment {
 			}
 			if ( null !== $this->zero_query_contains && str_contains( $query, $this->zero_query_contains ) ) {
 				return 0;
+			}
+			if ( preg_match( "/^SET @ran_booster_deployment_session = '([a-f0-9]{32})'$/", $query, $match ) === 1 ) {
+				$this->deployment_session = $match[1];
+				return 0;
+			}
+			if ( preg_match( "/^SELECT 1 WHERE @ran_booster_deployment_session = '([a-f0-9]{32})'$/", $query, $match ) === 1 ) {
+				return $match[1] === $this->deployment_session ? 1 : 0;
 			}
 			if ( 'START TRANSACTION' === $query ) {
 				$this->selection->query( $query );
@@ -335,6 +343,11 @@ namespace RAN\Tests\Deployment {
 
 		public function in_transaction(): bool {
 			return null !== $this->snapshot;
+		}
+
+		public function reconnect(): void {
+			$this->rollback_snapshot();
+			$this->deployment_session = null;
 		}
 
 		private function rollback_snapshot(): void {

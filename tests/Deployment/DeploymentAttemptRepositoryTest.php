@@ -372,11 +372,9 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertSame( 'example', $attempt->get_request()->package_slug );
 		self::assertCount( 1, $this->database->rows );
 		self::assertSame( $attempt->get_request()->to_json(), $this->database->rows[0]['request_json'] );
-		self::assertSame( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', $this->database->queries[0] );
-		self::assertSame( 'START TRANSACTION', $this->database->queries[1] );
-		$last_key = array_key_last( $this->database->queries );
-		self::assertNotNull( $last_key );
-		self::assertSame( 'COMMIT', $this->database->queries[ $last_key ] );
+		self::assertSame( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', $this->database->queries[1] );
+		self::assertSame( 'START TRANSACTION', $this->database->queries[2] );
+		$this->assert_commit_checked();
 		self::assertSame( 'running', $this->database->rows[0]['state'] );
 		self::assertNull( $this->database->rows[0]['mutation_started_at'] );
 		// The locked management scan, active-attempt read and inserted-row readback remain.
@@ -845,12 +843,10 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		);
 
 		self::assertSame( array( 'alpha', 'zeta' ), array_map( static fn ( DeploymentAttempt $attempt ): string => $attempt->get_request()->package_slug, $attempts ) );
-		$last_key = array_key_last( $this->database->queries );
-		self::assertNotNull( $last_key );
-		self::assertSame( 'COMMIT', $this->database->queries[ $last_key ] );
+		$this->assert_commit_checked();
 		// The integration gate exercises this ordering with two real connections whose session default is READ COMMITTED.
-		self::assertSame( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', $this->database->queries[0] );
-		self::assertSame( 'START TRANSACTION', $this->database->queries[1] );
+		self::assertSame( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', $this->database->queries[1] );
+		self::assertSame( 'START TRANSACTION', $this->database->queries[2] );
 		self::assertStringContainsString( 'ORDER BY package_type, package_slug FOR UPDATE', implode( "\n", $this->database->queries ) );
 	}
 
@@ -866,10 +862,8 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertSame( array(), $result['busy'] );
 		self::assertSame( array( 'manual', 'manual' ), array_column( $this->database->rows, 'source' ) );
 		self::assertSame( array( 'queued', 'queued' ), array_column( $this->database->rows, 'state' ) );
-		self::assertSame( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', $this->database->queries[0] );
-		$last_key = array_key_last( $this->database->queries );
-		self::assertNotNull( $last_key );
-		self::assertSame( 'COMMIT', $this->database->queries[ $last_key ] );
+		self::assertSame( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', $this->database->queries[1] );
+		$this->assert_commit_checked();
 	}
 
 	public function test_manual_batch_reports_busy_and_admits_the_remaining_target(): void {
@@ -963,7 +957,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			$this->repository->admit_webhook_batch( 'gh', 'delivery-1', str_repeat( 'd', 64 ), array( $this->target( 'example' ) ) );
 			self::fail( 'Webhook admission must not run without serializable isolation.' );
 		} catch ( DeploymentStorageFailure ) {
-			self::assertSame( array( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' ), $this->database->queries );
+			self::assertSame( array( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' ), array_slice( $this->database->queries, 1 ) );
 			self::assertSame( array(), $this->database->rows );
 		}
 	}
@@ -1035,6 +1029,166 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		}
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_reconnected_commit_leaves_finish_retryable(): void {
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$this->repository                        = new DeploymentAttemptRepository(
+			$this->database,
+			'wp_ran_booster_deployment_attempts',
+			clock: static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-07-19 00:00:00 UTC' ),
+			database_lifecycle: $this->database_lifecycle,
+			activity: new ActivityStore( $this->database, 'wp_ran_booster_activity' )
+		);
+		$running                                 = $this->manual( 'example' );
+		$outcome                                 = DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED );
+
+		$this->database->before_query = function ( string $query ): void {
+			if ( 'COMMIT' === $query ) {
+				$this->database->before_query = null;
+				$this->database->reconnect();
+			}
+		};
+		try {
+			$this->repository->finish( $running->get_id(), $outcome );
+			self::fail( 'A successful COMMIT on the replacement session cannot confirm completion.' );
+		} catch ( DeploymentStorageFailure $failure ) {
+			self::assertSame( DeploymentStorageFailure::transaction_commit_failed()->getCode(), $failure->getCode() );
+		}
+		self::assertSame( 'running', $this->database->rows[0]['state'] );
+		self::assertNull( $this->database->rows[0]['finished_at'] );
+		self::assertSame( 'incomplete', $this->database->activity_rows[0]['status'] );
+
+		$finished = $this->repository->finish( $running->get_id(), $outcome );
+		self::assertSame( DeploymentState::SUCCEEDED, $finished->get_state() );
+		self::assertSame( 'succeeded', $this->database->rows[0]['state'] );
+		self::assertSame( 'succeeded', $this->database->activity_rows[0]['status'] );
+	}
+
+	public function test_reconnect_during_callback_cannot_confirm_autocommitted_write(): void {
+		$running                      = $this->manual( 'example' );
+		$this->database->before_query = function ( string $query ): void {
+			if ( str_starts_with( $query, 'UPDATE `wp_ran_booster_deployment_attempts`' ) ) {
+				$this->database->before_query = null;
+				$this->database->reconnect();
+			}
+		};
+
+		try {
+			$this->repository->record_resolved_ref( $running->get_id(), str_repeat( 'a', 40 ) );
+			self::fail( 'A readback on a replacement session cannot confirm the original transaction.' );
+		} catch ( DeploymentStorageFailure $failure ) {
+			self::assertSame( DeploymentStorageFailure::transaction_commit_failed()->getCode(), $failure->getCode() );
+		}
+		self::assertSame( str_repeat( 'a', 40 ), $this->database->rows[0]['resolved_ref'] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_reconnect_during_transaction_setup_aborts_before_writes_and_allows_retry(): void {
+		foreach ( array( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', 'START TRANSACTION' ) as $setup_query ) {
+			$this->database                          = new AttemptRepositoryDatabase();
+			$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+			$this->repository                        = new DeploymentAttemptRepository(
+				$this->database,
+				'wp_ran_booster_deployment_attempts',
+				clock: static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-07-19 00:00:00 UTC' ),
+				database_lifecycle: $this->database_lifecycle,
+				activity: new ActivityStore( $this->database, 'wp_ran_booster_activity' )
+			);
+			$this->database->before_query            = function ( string $query ) use ( $setup_query ): void {
+				if ( $setup_query === $query ) {
+					$this->database->before_query = null;
+					$this->database->reconnect();
+				}
+			};
+
+			try {
+				$this->manual( 'example' );
+				self::fail( 'Reconnect during transaction setup must abort before callback writes.' );
+			} catch ( DeploymentStorageFailure $failure ) {
+				self::assertSame( DeploymentStorageFailure::unavailable()->getCode(), $failure->getCode() );
+			}
+			self::assertSame( array(), $this->database->rows );
+			self::assertSame( array(), $this->database->activity_rows );
+			self::assertContains( 'ROLLBACK', $this->database->queries );
+			self::assertNotContains( 'COMMIT', $this->database->queries );
+
+			$retried = $this->manual( 'example' );
+			self::assertSame( DeploymentState::RUNNING, $retried->get_state() );
+			self::assertCount( 1, $this->database->rows );
+			self::assertCount( 1, $this->database->activity_rows );
+		}
+	}
+
+	public function test_failed_session_checks_do_not_return_success(): void {
+		$this->database->fail_query_contains = 'SET @ran_booster_deployment_session';
+		try {
+			$this->manual( 'example' );
+			self::fail( 'Session setup failure must abort admission.' );
+		} catch ( DeploymentStorageFailure ) {
+			self::assertNotContains( 'START TRANSACTION', $this->database->queries );
+		}
+		$this->database->fail_query_contains = 'SELECT 1 WHERE @ran_booster_deployment_session';
+		try {
+			$this->manual( 'example' );
+			self::fail( 'An unreadable session after START TRANSACTION must abort before callback writes.' );
+		} catch ( DeploymentStorageFailure $failure ) {
+			self::assertSame( DeploymentStorageFailure::unavailable()->getCode(), $failure->getCode() );
+			self::assertContains( 'ROLLBACK', $this->database->queries );
+			self::assertNotContains( 'COMMIT', $this->database->queries );
+			self::assertCount( 0, $this->database->rows );
+		}
+
+		$this->database->fail_query_contains = null;
+		$this->database->queries             = array();
+		$this->database->before_query        = function ( string $query ): void {
+			if ( 'COMMIT' === $query ) {
+				$this->database->before_query        = null;
+				$this->database->fail_query_contains = 'SELECT 1 WHERE @ran_booster_deployment_session';
+			}
+		};
+		try {
+			$this->manual( 'example' );
+			self::fail( 'An unreadable session after commit must leave its result uncertain.' );
+		} catch ( DeploymentStorageFailure $failure ) {
+			self::assertSame( DeploymentStorageFailure::transaction_commit_failed()->getCode(), $failure->getCode() );
+			self::assertNotContains( 'ROLLBACK', $this->database->queries );
+			self::assertCount( 1, $this->database->rows );
+		}
+	}
+
+	public function test_exception_checking_session_preserves_typed_failure_even_when_rollback_throws(): void {
+		$this->database->fail_query_contains = 'SELECT 1 WHERE @ran_booster_deployment_session';
+		$this->database->query_failure       = new \RuntimeException( 'pre-callback check failed' );
+		$this->database->before_query        = function ( string $query ): void {
+			if ( 'ROLLBACK' === $query ) {
+				$this->database->fail_query_contains = 'ROLLBACK';
+				$this->database->query_failure       = new \RuntimeException( 'rollback failed' );
+			}
+		};
+		try {
+			$this->manual( 'example' );
+			self::fail( 'A throwing pre-callback check must preserve unavailable failure when ROLLBACK throws.' );
+		} catch ( DeploymentStorageFailure $failure ) {
+			self::assertSame( DeploymentStorageFailure::unavailable()->getCode(), $failure->getCode() );
+			self::assertCount( 0, $this->database->rows );
+		}
+
+		$this->database->fail_query_contains = null;
+		$this->database->query_failure       = null;
+		$this->database->before_query        = function ( string $query ): void {
+			if ( 'COMMIT' === $query ) {
+				$this->database->before_query        = null;
+				$this->database->fail_query_contains = 'SELECT 1 WHERE @ran_booster_deployment_session';
+				$this->database->query_failure       = new \RuntimeException( 'connection unavailable' );
+			}
+		};
+		$this->expectException( DeploymentStorageFailure::class );
+		$this->expectExceptionCode( DeploymentStorageFailure::transaction_commit_failed()->getCode() );
+		$this->manual( 'example' );
+	}
+
 	public function test_zero_target_webhook_stores_a_durable_acknowledgement_and_freezes_the_empty_set(): void {
 		self::assertSame( array(), $this->repository->admit_webhook_batch( 'gh', 'delivery-1', str_repeat( 'd', 64 ), array() ) );
 		self::assertCount( 1, $this->database->rows );
@@ -1101,9 +1255,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertSame( $queued->get_id(), $running->get_id() );
 		self::assertSame( DeploymentState::RUNNING, $running->get_state() );
 		self::assertContains( 'START TRANSACTION', $this->database->queries );
-		$last_key = array_key_last( $this->database->queries );
-		self::assertNotNull( $last_key );
-		self::assertSame( 'COMMIT', $this->database->queries[ $last_key ] );
+		$this->assert_commit_checked();
 		self::assertStringNotContainsString( 'wp_options', implode( "\n", $this->database->queries ) );
 	}
 
@@ -1565,6 +1717,13 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 				'resolved_by'             => null,
 			);
 		}
+	}
+
+	private function assert_commit_checked(): void {
+		$last_key = array_key_last( $this->database->queries );
+		self::assertNotNull( $last_key );
+		self::assertSame( 'COMMIT', $this->database->queries[ $last_key - 1 ] );
+		self::assertStringStartsWith( 'SELECT 1 WHERE @ran_booster_deployment_session', $this->database->queries[ $last_key ] );
 	}
 
 	private function manual( string $slug ): DeploymentAttempt {

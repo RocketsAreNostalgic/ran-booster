@@ -1293,23 +1293,52 @@ final class DeploymentAttemptRepository {
 	 */
 	private function transaction( callable $operation, bool $serializable = false ): mixed {
 		$this->require_storage_support();
-		if ( $serializable && false === $this->write_connection()->query( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' ) ) {
+		$database = $this->write_connection();
+		// wpdb can reconnect and replay statements. Only the session that starts this transaction has its marker.
+		$marker = bin2hex( random_bytes( 16 ) );
+		$set    = $database->prepare( 'SET @ran_booster_deployment_session = %s', $marker );
+		$check  = $database->prepare( 'SELECT 1 WHERE @ran_booster_deployment_session = %s', $marker );
+		if ( false === $database->query( $set ) ) {
 			throw DeploymentStorageFailure::unavailable();
 		}
-		if ( false === $this->write_connection()->query( 'START TRANSACTION' ) ) {
+		if ( $serializable && false === $database->query( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' ) ) {
+			throw DeploymentStorageFailure::unavailable();
+		}
+		if ( false === $database->query( 'START TRANSACTION' ) ) {
 			throw DeploymentStorageFailure::unavailable();
 		}
 		try {
+			try {
+				$session_ready = 1 === $database->query( $check );
+			} catch ( Throwable ) {
+				$session_ready = false;
+			}
+			if ( ! $session_ready ) {
+				throw DeploymentStorageFailure::unavailable();
+			}
 			$result = $operation();
-			if ( false === $this->write_connection()->query( 'COMMIT' ) ) {
+			if ( false === $database->query( 'COMMIT' ) ) {
 				throw DeploymentStorageFailure::transaction_commit_failed();
 			}
-
-			return $result;
 		} catch ( Throwable $exception ) {
-			$this->write_connection()->query( 'ROLLBACK' );
+			try {
+				$database->query( 'ROLLBACK' );
+			} catch ( Throwable ) {
+				unset( $database );
+			}
 			throw $exception;
 		}
+
+		// COMMIT has returned. A failed check leaves the outcome uncertain even if the writes are already durable.
+		try {
+			$confirmed = 1 === $database->query( $check );
+		} catch ( Throwable ) {
+			$confirmed = false;
+		}
+		if ( ! $confirmed ) {
+			throw DeploymentStorageFailure::transaction_commit_failed();
+		}
+		return $result;
 	}
 
 	/** @param array<string, int|string|null> $expected */

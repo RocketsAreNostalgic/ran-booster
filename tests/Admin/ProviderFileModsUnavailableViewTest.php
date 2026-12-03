@@ -183,6 +183,45 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertStringContainsString( 'ran-booster-secret-search', $html );
 	}
 
+	public function test_signing_secrets_below_the_default_limit_report_capacity_without_a_rows_control(): void {
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+
+		$html = $this->render_provider( 'signing-secrets', array(), $this->saved_webhooks() );
+
+		self::assertStringContainsString( '<span>1 of 16 secrets</span>', $html, 'The read-only constant secret sits outside the stored limit.' );
+		self::assertStringNotContainsString( 'ran-booster-secret-page-size', $html );
+		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</button>', $html );
+		self::assertStringNotContainsString( 'ran-booster-webhook-capacity-note', $html );
+	}
+
+	public function test_signing_secrets_at_the_limit_disable_add_with_a_described_capacity_note(): void {
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+
+		$html  = $this->render_provider( 'signing-secrets', array(), $this->many_webhooks( 16 ) );
+		$xpath = $this->xpath( $html );
+
+		self::assertStringContainsString( '<span>16 of 16 secrets</span>', $html );
+		self::assertStringNotContainsString( 'ran-booster-secret-page-size', $html );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-webhook-capacity-note" and contains(., "Limit of 16 signing secrets reached.") and contains(., "shared owner secret")])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-webhook-capacity-note" and normalize-space(.)="Add webhook secret"])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[not(@disabled) and normalize-space(.)="Add webhook secret"])' ) );
+		self::assertSame( 16.0, $xpath->evaluate( 'count(//button[not(@disabled) and normalize-space(.)="Edit"])' ), 'Saved secrets stay editable at the limit.' );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_a_raised_limit_restores_the_rows_control_and_pagination(): void {
+		define( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS', 25 );
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+
+		$html = $this->render_provider( 'signing-secrets', array(), $this->many_webhooks( 21 ) );
+
+		self::assertStringContainsString( '<span>21 of 25 secrets</span>', $html );
+		self::assertStringContainsString( '<label for="ran-booster-secret-page-size">Rows</label>', $html );
+		self::assertStringContainsString( 'Page 1 of 2', $html );
+		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</button>', $html );
+	}
+
 	public function test_dashboard_storage_summary_gates_can_provision_on_file_mods_policy(): void {
 		$dashboard = ( new ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
 		$dashboard->set_secrets_storage_provisioning_result(
@@ -501,6 +540,24 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 				'configured' => true,
 			),
 		);
+	}
+
+	/** @return list<array<string, mixed>> */
+	private function many_webhooks( int $count ): array {
+		$webhooks = array();
+		foreach ( range( 1, $count ) as $index ) {
+			$webhooks[] = array(
+				'id'         => 'hook_' . $index,
+				'label'      => 'Secret ' . $index,
+				'scope'      => 'owner',
+				'target'     => 'owner' . $index,
+				'source'     => 'file',
+				'immutable'  => false,
+				'configured' => true,
+			);
+		}
+
+		return $webhooks;
 	}
 
 	/** @return array<string, mixed> */

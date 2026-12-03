@@ -44,8 +44,13 @@ class SecretsFile {
 	public const CONSTANT_PROFILE = 'constant';
 
 	/** Domain label for the key that tags the read-only constant credential. */
-	private const MATERIAL_TAG_LABEL  = 'ran-booster-credential-material-tag-v1';
-	public const MAX_WEBHOOK_PROFILES = 16;
+	private const MATERIAL_TAG_LABEL = 'ran-booster-credential-material-tag-v1';
+
+	/** Default, and floor, of the per-provider stored signing-secret limit. */
+	public const DEFAULT_WEBHOOK_PROFILES = 16;
+
+	/** Fixed ceiling bounding unauthenticated verify-before-parse HMAC work. */
+	public const MAXIMUM_WEBHOOK_PROFILES = 64;
 
 	private ?string $path;
 
@@ -84,6 +89,24 @@ class SecretsFile {
 		$this->codec                    = $codec ?? new EncryptedSecretsEnvelopeCodec();
 		$this->location_resolver        = $location_resolver ?? new PrivateLocationCandidateResolver();
 		$this->availability             = $availability ?? new SecretsRuntimeAvailability();
+	}
+
+	/**
+	 * Resolve the active per-provider stored signing-secret limit.
+	 *
+	 * RAN_BOOSTER_MAX_WEBHOOK_SECRETS may raise the default up to the fixed
+	 * ceiling. Any other value fails closed to the default, which can only
+	 * lower verification work.
+	 *
+	 * @param array<string, mixed>|null $constants Test-only constant values. Null reads PHP constants.
+	 */
+	public static function webhook_profile_limit( ?array $constants = null ): int {
+		$name  = 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS';
+		$limit = null === $constants ? ( defined( $name ) ? constant( $name ) : null ) : ( $constants[ $name ] ?? null );
+
+		return is_int( $limit ) && $limit >= self::DEFAULT_WEBHOOK_PROFILES && $limit <= self::MAXIMUM_WEBHOOK_PROFILES
+			? $limit
+			: self::DEFAULT_WEBHOOK_PROFILES;
 	}
 
 	/**
@@ -869,7 +892,13 @@ class SecretsFile {
 					throw new RuntimeException( 'Webhook material changed while it was being validated.' );
 				}
 
-				$records        = $document[ self::WEBHOOKS ][ $provider_code ] ?? array();
+				$records = $document[ self::WEBHOOKS ][ $provider_code ] ?? array();
+				$limit   = self::webhook_profile_limit( $this->constants );
+				// Edits stay possible above a lowered limit; only additions are refused.
+				if ( null === $existing && count( $records ) >= $limit ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed reason maps to fixed administrator-safe copy.
+					throw new InvalidWebhookInput( InvalidWebhookInput::CAPACITY, $limit );
+				}
 				$records[ $id ] = $record;
 				$this->assert_webhook_collection( $records, true );
 				$document[ self::WEBHOOKS ][ $provider_code ] = $records;
@@ -1363,7 +1392,7 @@ class SecretsFile {
 		} catch ( InvalidWebhookInput $failure ) {
 			if ( $submitted ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Rebuild the closed failure so provider arguments never cross this boundary.
-				throw new InvalidWebhookInput( $failure->reason );
+				throw new InvalidWebhookInput( $failure->reason, self::webhook_profile_limit( $this->constants ) );
 			}
 			throw new RuntimeException( 'Provider webhook material could not be validated.' );
 		} catch ( \Throwable ) {
@@ -1389,12 +1418,8 @@ class SecretsFile {
 
 	/** @param array<string, StoredWebhook> $records */
 	private function assert_webhook_collection( array $records, bool $submitted = false ): void {
-		if ( count( $records ) > self::MAX_WEBHOOK_PROFILES ) {
-			if ( $submitted ) {
-				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed reason maps to fixed administrator-safe copy.
-				throw new InvalidWebhookInput( InvalidWebhookInput::CAPACITY );
-			}
-			throw new RuntimeException( 'A provider cannot store more than 16 webhook secrets.' );
+		if ( count( $records ) > self::MAXIMUM_WEBHOOK_PROFILES ) {
+			throw new RuntimeException( 'A provider cannot store more than 64 webhook secrets.' );
 		}
 
 		$targets = array();

@@ -1508,6 +1508,8 @@ final readonly class ProviderSettingsPresenter {
 		$credential_list       = $this->filter_and_page( $credential_projection['rows'], 'credentials', $state, is_string( $data['replace_credential'] ?? null ) ? $data['replace_credential'] : '' );
 		$webhook_list          = $this->filter_and_page( $webhook_rows, 'secrets', $state );
 		$urls                  = $this->list_urls( $provider_url, $provider_code, $state, $credential_list, $webhook_list );
+		$webhook_limit         = SecretsFile::webhook_profile_limit();
+		$stored_webhooks       = count( array_filter( $webhook_rows, static fn ( array $row ): bool => 'constant' !== ( $row['source'] ?? null ) ) );
 		$storage_unavailable   = ! empty( $data['secrets_storage_unavailable'] );
 		$file_mods_disabled    = PackageMutationGuard::file_mods_disabled();
 		$has_credentials       = ! $storage_unavailable && ! empty( $provider['credential_kinds'] );
@@ -1524,6 +1526,10 @@ final readonly class ProviderSettingsPresenter {
 		if ( is_string( $_SERVER['REQUEST_URI'] ?? null ) ) {
 			$mutation_fields['_wp_http_referer'] = wp_unslash( $_SERVER['REQUEST_URI'] );
 		}
+		// A limit within one 20-row page needs no page-size control; the footer reports capacity instead.
+		$urls['secrets']['pagination']['item_count_label'] = sprintf( /* translators: 1: number of saved signing secrets, 2: the Git provider's signing-secret limit. */ __( '%1$d of %2$d secrets', 'ran-booster' ), $stored_webhooks, $webhook_limit );
+		$urls['secrets']['pagination']['page_size']        = $webhook_limit > 20;
+
 		$interaction_values = wp_json_encode(
 			array(
 				'ran_booster_interaction[operation]' => 'core:delete-webhook-profile',
@@ -1562,6 +1568,8 @@ final readonly class ProviderSettingsPresenter {
 			'credential_row_count'              => count( $credential_projection['rows'] ),
 			'credential_scopes'                 => $credential_projection['scopes'],
 			'webhook_row_count'                 => count( $webhook_rows ),
+			'webhook_secret_limit'              => $webhook_limit,
+			'webhook_at_capacity'               => $stored_webhooks >= $webhook_limit,
 			'ready_webhook_profile_count'       => count( array_filter( $webhook_rows, static fn ( array $row ): bool => 'ready' === ( $row['status_key'] ?? null ) ) ),
 			'credential_summary'                => $summaries['credential'],
 			'webhook_summary'                   => $summaries['webhook'],

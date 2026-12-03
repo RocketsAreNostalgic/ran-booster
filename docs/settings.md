@@ -165,3 +165,37 @@ value, replace the constant with `RAN_BOOSTER_MAX_DOWNLOAD_BYTES` or re-enter
 the value in Settings. The old saved key remains inert; existing queued branch
 operations retain their admitted byte snapshots. Newly admitted work uses the
 new constant, saved value, or 50 MiB default, in that order.
+
+## Signing-secret limit
+
+Each Git provider stores at most 16 signing secrets by default. Webhook
+deliveries reach an unauthenticated endpoint, and Booster checks the signature
+against every saved secret for that Git provider before it parses the payload.
+The limit bounds that HMAC work per request. One shared owner secret covers
+every repository under that owner, so prefer it to per-repository secrets
+before raising the limit.
+
+The limit is code-only; it has no Settings control. A site that needs more may
+set an integer from 16 through 64 in `wp-config.php`:
+
+```php
+define( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS', 32 );
+```
+
+The ceiling of 64 keeps the worst case at 64 HMAC-SHA256 passes over the
+256 KiB body limit, four times the default. Any other value, including a
+non-integer or an out-of-range integer, fails closed to 16, because a lower
+limit can only reduce verification work. Troubleshooting → Installation reports
+the active value and an invalid constant.
+
+A read-only deployment-constant secret, where a Git provider declares one, does
+not count toward the limit. When the limit falls below the number of secrets
+already saved (for example after the constant is removed), nothing is deleted
+and the sidecar stays readable. Saved secrets stay editable and removable, a new
+secret is refused, and webhook verification for that Git provider fails closed
+with `profiles_over_limit` until the count is within the limit.
+
+The Signing secrets table shows `N of LIMIT secrets` in its footer. The `Rows`
+page-size control appears only when the limit is above one 20-row page. At the
+limit, **Add webhook secret** is disabled with a note pointing to shared owner
+secrets.

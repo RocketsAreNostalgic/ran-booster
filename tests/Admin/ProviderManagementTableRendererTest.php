@@ -238,6 +238,37 @@ final class ProviderManagementTableRendererTest extends TestCase {
 		self::assertStringNotContainsString( 'Next page', $html );
 	}
 
+	public function test_a_hidden_page_size_keeps_the_capacity_readout_and_page_controls(): void {
+		$single = $this->render(
+			ProviderManagementTableRenderer::WEBHOOK,
+			array(),
+			static function (): void {},
+			'Empty',
+			array(
+				'item_count_label' => '4 of 16 secrets',
+				'page_size'        => false,
+			)
+		);
+		self::assertStringContainsString( '<span>4 of 16 secrets</span>', $single );
+		self::assertStringNotContainsString( 'Rows', $single );
+		self::assertStringNotContainsString( 'name="per_page"', $single );
+		self::assertStringNotContainsString( 'Next page', $single );
+
+		$paged = $this->render(
+			ProviderManagementTableRenderer::WEBHOOK,
+			array(),
+			static function (): void {},
+			'Empty',
+			array(
+				'page_size' => false,
+				'pages'     => 2,
+				'current'   => 1,
+			)
+		);
+		self::assertStringNotContainsString( 'name="per_page"', $paged );
+		self::assertStringContainsString( 'Next page', $paged );
+	}
+
 	#[TestWith( array( 1 ) )]
 	#[TestWith( array( 2 ) )]
 	#[TestWith( array( 3 ) )]

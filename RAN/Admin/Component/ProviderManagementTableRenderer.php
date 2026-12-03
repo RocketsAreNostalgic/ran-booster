@@ -36,7 +36,8 @@ final class ProviderManagementTableRenderer {
 	 *     action_url: string,
 	 *     hidden_fields: array<string, scalar>,
 	 *     previous_url: string,
-	 *     next_url: string
+	 *     next_url: string,
+	 *     page_size?: bool
 	 * } $pagination
 	 * @param (Closure(array<string, mixed>): ?bool)|null $result_visibility
 	 *        Whether a record has a result row: null prints none, false
@@ -201,7 +202,8 @@ final class ProviderManagementTableRenderer {
 	 *     action_url: string,
 	 *     hidden_fields: array<string, scalar>,
 	 *     previous_url: string,
-	 *     next_url: string
+	 *     next_url: string,
+	 *     page_size?: bool
 	 * } $pagination
 	 */
 	private function render_pagination( string $type, array $pagination ): void {
@@ -214,17 +216,19 @@ final class ProviderManagementTableRenderer {
 		<div class="ran-booster-provider-table-navigation">
 			<span><?php echo esc_html( $pagination['item_count_label'] ); ?></span>
 			<div>
-				<label for="<?php echo esc_attr( $page_size_id ); ?>"><?php esc_html_e( 'Rows', 'ran-booster' ); ?></label>
-				<form method="get" action="<?php echo esc_url( $pagination['action_url'] ); ?>" class="ran-booster-inline-form">
-					<?php foreach ( $pagination['hidden_fields'] as $name => $value ) { ?>
-						<input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="<?php echo esc_attr( (string) $value ); ?>">
-					<?php } ?>
-					<select id="<?php echo esc_attr( $page_size_id ); ?>" name="per_page" data-ran-booster-auto-submit>
-						<option value="20" <?php selected( 20, $pagination['per_page'] ); ?>>20</option>
-						<option value="50" <?php selected( 50, $pagination['per_page'] ); ?>>50</option>
-					</select>
-					<button type="submit" class="<?php echo esc_attr( ButtonClasses::for( 'neutral', 'outline', true ) . ' screen-reader-text' ); ?>"><?php esc_html_e( 'Apply', 'ran-booster' ); ?></button>
-				</form>
+				<?php if ( $pagination['page_size'] ?? true ) { ?>
+					<label for="<?php echo esc_attr( $page_size_id ); ?>"><?php esc_html_e( 'Rows', 'ran-booster' ); ?></label>
+					<form method="get" action="<?php echo esc_url( $pagination['action_url'] ); ?>" class="ran-booster-inline-form">
+						<?php foreach ( $pagination['hidden_fields'] as $name => $value ) { ?>
+							<input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="<?php echo esc_attr( (string) $value ); ?>">
+						<?php } ?>
+						<select id="<?php echo esc_attr( $page_size_id ); ?>" name="per_page" data-ran-booster-auto-submit>
+							<option value="20" <?php selected( 20, $pagination['per_page'] ); ?>>20</option>
+							<option value="50" <?php selected( 50, $pagination['per_page'] ); ?>>50</option>
+						</select>
+						<button type="submit" class="<?php echo esc_attr( ButtonClasses::for( 'neutral', 'outline', true ) . ' screen-reader-text' ); ?>"><?php esc_html_e( 'Apply', 'ran-booster' ); ?></button>
+					</form>
+				<?php } ?>
 				<?php if ( $pages > 1 ) { ?>
 					<?php $this->render_page_control( true, $current > 1 ? $pagination['previous_url'] : null ); ?>
 					<span><?php echo esc_html( $pagination['page_label'] ); ?></span>

@@ -43,6 +43,8 @@
  * @var int $credential_row_count
  * @var int $ready_webhook_profile_count
  * @var int $webhook_row_count
+ * @var int $webhook_secret_limit
+ * @var bool $webhook_at_capacity
  * @var array<string, string> $credential_scopes
  * @var array<string, string> $credential_sort_urls
  * @var array<string, string> $package_type_labels
@@ -55,7 +57,7 @@
  * @var array{item_count_label:string,page_label:string,current:int,pages:int,per_page:int,action_url:string,hidden_fields:array<string,scalar>,previous_url:string,next_url:string} $credential_pagination
  * @var array<string, mixed> $provider
  * @var array<string, mixed> $provider_list_state
- * @var array{item_count_label:string,page_label:string,current:int,pages:int,per_page:int,action_url:string,hidden_fields:array<string,scalar>,previous_url:string,next_url:string} $webhook_pagination
+ * @var array{item_count_label:string,page_label:string,current:int,pages:int,per_page:int,action_url:string,hidden_fields:array<string,scalar>,previous_url:string,next_url:string,page_size:bool} $webhook_pagination
  * @var array{rows: list<array<string, mixed>>, total: int, pages: int, current: int} $credential_list
  * @var array{rows: list<array<string, mixed>>, total: int, pages: int, current: int} $webhook_list
  * @var array{tone: string, status: string, heading: string, description: string} $credential_summary
@@ -278,6 +280,9 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				);
 				?>
 			</p>
+			<?php if ( 'signing-secrets' === $provider_view && $has_webhook_settings && $webhook_at_capacity ) { ?>
+				<p id="ran-booster-webhook-capacity-note" class="ran-booster-page-heading__description"><?php echo esc_html( sprintf( /* translators: %d: the Git provider's signing-secret limit. */ __( 'Limit of %d signing secrets reached. One shared owner secret can verify several repositories.', 'ran-booster' ), $webhook_secret_limit ) ); ?></p>
+			<?php } ?>
 		</div>
 		<?php if ( 'credentials' === $provider_view && $has_credential_settings ) { ?>
 			<?php if ( $credentials_read_only ) { ?>
@@ -288,6 +293,8 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 		<?php } elseif ( 'signing-secrets' === $provider_view && $has_webhook_settings ) { ?>
 			<?php if ( $credentials_read_only ) { ?>
 				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
+			<?php } elseif ( $webhook_at_capacity ) { ?>
+				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" disabled aria-disabled="true" aria-describedby="ran-booster-webhook-capacity-note"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
 			<?php } else { ?>
 				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
 			<?php } ?>

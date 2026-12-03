@@ -32,6 +32,7 @@ final class DeploymentOutcomeMessage {
 			'webhook.unmatched.paused' => __( 'Push received; updates are paused by a site setting.', 'ran-booster' ),
 			'webhook.rejected.secret_store_unavailable' => __( 'Delivery refused; Booster could not read its signing secrets.', 'ran-booster' ),
 			'webhook.rejected.profile_invalid', 'webhook.rejected.secret_invalid' => __( 'Delivery refused; a saved signing secret is not valid. Save it again.', 'ran-booster' ),
+			'webhook.rejected.profiles_over_limit' => __( 'Delivery refused; this Git provider has more signing secrets than its limit. Remove secrets or raise RAN_BOOSTER_MAX_WEBHOOK_SECRETS.', 'ran-booster' ),
 			default => null,
 		};
 		if ( null !== $unmatched ) {

@@ -459,7 +459,7 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 	}
 
 	public function test_maximum_webhook_candidate_read_revalidates_sixteen_requested_records_outside_lock(): void {
-		foreach ( range( 1, SecretsFile::MAX_WEBHOOK_PROFILES ) as $index ) {
+		foreach ( range( 1, SecretsFile::DEFAULT_WEBHOOK_PROFILES ) as $index ) {
 			$this->secrets->save_webhook(
 				'alpha',
 				'alpha-owner-' . $index,
@@ -469,16 +469,16 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		}
 		$this->calls->reset();
 
-		self::assertSame( SecretsFile::MAX_WEBHOOK_PROFILES, count( $this->secrets->webhook_materials( 'alpha' ) ) );
+		self::assertSame( SecretsFile::DEFAULT_WEBHOOK_PROFILES, count( $this->secrets->webhook_materials( 'alpha' ) ) );
 		self::assertSame(
 			array(
 				'alpha:webhook:constants' => 1,
-				'alpha:webhook:normalize' => SecretsFile::MAX_WEBHOOK_PROFILES,
+				'alpha:webhook:normalize' => SecretsFile::DEFAULT_WEBHOOK_PROFILES,
 			),
 			$this->calls->counts()
 		);
 		self::assertSame( 0, $this->calls->events_under_lock() );
-		self::assertSame( SecretsFile::MAX_WEBHOOK_PROFILES, $this->calls->normalizations_outside_lock() );
+		self::assertSame( SecretsFile::DEFAULT_WEBHOOK_PROFILES, $this->calls->normalizations_outside_lock() );
 	}
 
 	public function test_constant_overlays_receive_only_requested_declared_names_outside_the_lock_and_never_persist(): void {

@@ -357,7 +357,8 @@ Core does not infer payload or ignored-event causes from messages.
 
 Core verification supplies `signature_missing`, `signature_malformed`,
 `signature_mismatch`, `secret_store_unavailable`, `profiles_missing`,
-`profile_invalid`, `secret_invalid`, `scope_mismatch` and `request_too_large`.
+`profile_invalid`, `profiles_over_limit`, `secret_invalid`, `scope_mismatch`
+and `request_too_large`.
 Normalizers may carry `payload_invalid`, `ignored_type`, `ignored_ref`,
 `ignored_deletion` or `ignored_zero_commits` when actually observed.
 `probe_verified` describes successful probe verification. These Core webhook
@@ -379,8 +380,8 @@ most once per five seconds, shared with ordinary capture writes. They do not
 start capture or enter the native PHP log.
 
 Activity records only the refusals an operator can fix:
-`secret_store_unavailable`, `profile_invalid` and `secret_invalid`, as a
-`webhook.delivery` entry with status `rejected`, reason
+`secret_store_unavailable`, `profile_invalid`, `profiles_over_limit` and
+`secret_invalid`, as a `webhook.delivery` entry with status `rejected`, reason
 `webhook.rejected.<code>` and the provider as its subject, at most once per
 provider, reason and UTC hour. Any sender can cause the other refusals, so they
 never reach Activity, and a payload's repository is never recorded.
@@ -921,7 +922,15 @@ provider's declared headers to that normalizer.
 Core structurally reads webhook profiles for display. Before signature
 verification it revalidates only the requested provider's bounded candidate set
 under the current webhook policy, outside the sidecar lock. Each provider
-remains limited to 16 stored webhook profiles.
+stores at most 16 webhook profiles by default; a site may raise the limit with
+the integer `RAN_BOOSTER_MAX_WEBHOOK_SECRETS` constant from 16 through a fixed
+ceiling of 64, and any other value fails closed to 16. The limit bounds the
+unauthenticated verify-before-parse HMAC work. A provider's read-only constant
+profile is outside it. When stored profiles exceed the active limit, Core
+refuses additions and verification answers `profiles_over_limit`; saved
+profiles stay readable, editable and removable. Providers do not own or
+override the limit; `InvalidWebhookInput::CAPACITY` requires the limit, and
+Core rebuilds any provider webhook-input failure with its active limit.
 
 Webhook signing-secret scope codes are universally `owner` or `repository`.
 Providers may relabel `owner` for their interface—for example **GitHub Owner**

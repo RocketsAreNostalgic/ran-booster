@@ -606,8 +606,8 @@ final class SupportReportTest extends TestCase {
 		$text                     = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), activity: new ActivityStore( $connection ) ) )->generate( array() )['text'];
 		$records                  = json_decode( $text, true, 512, JSON_THROW_ON_ERROR )['sections']['activity']['data']['records'];
 		self::assertSame( array( 'webhook.push', 'webhook.unmatched.branch_mismatch' ), array( $records[0]['operation'], $records[0]['reason'] ) );
-		self::assertSame( array( 'webhook.delivery', 'webhook.delivery', 'webhook.delivery' ), array_column( array_slice( $records, 1 ), 'operation' ) );
-		self::assertSame( array( 'rejected', 'rejected', 'rejected' ), array_column( array_slice( $records, 1 ), 'status' ) );
+		self::assertSame( array_fill( 0, count( $rejected ), 'webhook.delivery' ), array_column( array_slice( $records, 1 ), 'operation' ) );
+		self::assertSame( array_fill( 0, count( $rejected ), 'rejected' ), array_column( array_slice( $records, 1 ), 'status' ) );
 		self::assertSame( $rejected, array_column( array_slice( $records, 1 ), 'reason' ) );
 	}
 

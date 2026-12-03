@@ -8,6 +8,7 @@ use RAN\Admin\AdminAddOnRegistry;
 use RAN\Booster;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Runtime\RuntimeSupport;
+use RAN\Secrets\SecretsFile;
 use RAN\Settings\GeneralPreferenceStore;
 
 /** Fixed local observations, shared by Installation and the support capture. */
@@ -186,6 +187,10 @@ final class InstallationFacts {
 		} catch ( \Throwable ) {
 			$rows += array_fill_keys( array( 'RAN_BOOSTER_HIDE_GITHUB_UI', 'RAN_BOOSTER_SELF_UPDATE_MODE', 'RAN_BOOSTER_HISTORY_ROWS', 'RAN_BOOSTER_HISTORY_DAYS', 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES' ), 'Unavailable' );
 		}
+		$limit                                   = SecretsFile::webhook_profile_limit();
+		$rows['RAN_BOOSTER_MAX_WEBHOOK_SECRETS'] = ! defined( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS' )
+			? $limit . '; source=default'
+			: ( constant( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS' ) === $limit ? $limit . '; source=code; locked' : 'Invalid; effective default ' . $limit );
 		if ( defined( 'RAN_BOOSTER_SELF_UPDATE_MODE' ) ) {
 			$raw                                  = constant( 'RAN_BOOSTER_SELF_UPDATE_MODE' );
 			$mode                                 = is_string( $raw ) ? strtolower( trim( $raw ) ) : '';

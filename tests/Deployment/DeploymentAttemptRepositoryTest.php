@@ -97,7 +97,8 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			self::assertSame( array( 'provider', 'gh', null, null, 'webhook.delivery' ), array( $row['subject_type'], $row['subject_identity'], $row['adoption_token'], $row['purpose'], $row['operation'] ), $reason );
 			self::assertSame( array( 'rejected', 'webhook.rejected.' . $reason ), array_slice( $complete['args'], 0, 2 ), $reason );
 		}
-		self::assertCount( 3, $connection->inserted );
+		$recorded = count( \RAN\Deployment\DeploymentCoordinator::REJECTED_DELIVERY_REASONS );
+		self::assertCount( $recorded, $connection->inserted );
 
 		// A repeat in the same hour finds the first refusal in its context and is dropped.
 		$connection->read_results = array(
@@ -116,7 +117,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		foreach ( array( 'signature_mismatch', 'signature_missing', 'signature_malformed', 'scope_mismatch', 'profiles_missing' ) as $reason ) {
 			$repository->record_rejected_delivery( 'gh', $reason );
 		}
-		self::assertCount( 4, $connection->inserted );
+		self::assertCount( $recorded + 1, $connection->inserted );
 	}
 
 	public function test_read_only_connection_cannot_start_a_deployment_transaction(): void {

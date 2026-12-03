@@ -82,6 +82,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			array(
 				'secret_store_unavailable' => 'Delivery refused; Booster could not read its signing secrets.' . $note,
 				'profile_invalid'          => 'Delivery refused; a saved signing secret is not valid. Save it again.' . $note,
+				'profiles_over_limit'      => 'Delivery refused; this Git provider has more signing secrets than its limit. Remove secrets or raise RAN_BOOSTER_MAX_WEBHOOK_SECRETS.' . $note,
 				'secret_invalid'           => 'Delivery refused; a saved signing secret is not valid. Save it again.' . $note,
 			),
 			$copy

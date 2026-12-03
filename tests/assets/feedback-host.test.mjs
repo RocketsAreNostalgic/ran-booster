@@ -1624,6 +1624,82 @@ const FAILURE = {
 	text: 'Stale.',
 };
 
+test('a native General Settings success clears its marker only after the host displays it', () => {
+	const page =
+		'https://example.test/wp-admin/admin.php?page=ran-booster-settings&keep=1';
+	const anchor = '#ran-booster-general-heading';
+	const url = `${page}&general_saved=1${anchor}`;
+	const item = {
+		key: 'general_saved',
+		intent: 'success',
+		text: 'Settings saved.',
+	};
+	const { env, replaced, container } = loadEnv(url, [item]);
+	env.run();
+	assert.equal(env.notices[0].content, item.text);
+	assert.equal(container.removed, true);
+	assert.deepEqual(replaced, [[{ htmx: true }, page + anchor]]);
+
+	const unshown = loadEnv(url, [item]);
+	delete unshown.env.window.wp.components.SnackbarList;
+	unshown.env.run();
+	assert.equal(unshown.container.removed, false);
+	assert.deepEqual(unshown.replaced, []);
+});
+
+test('a shown webhook success strips its signed result and keeps the repository address', () => {
+	const page =
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101';
+	const query =
+		'webhook_management_result=configuration_confirmed&webhook_management_operation=validate&webhook_management_state=succeeded&webhook_management_ping=ping_requested&webhook_management_ping_state=succeeded&webhook_management_since=1800000000&webhook_management_provider=gh&webhook_management_repository=101&_ran_booster_webhook_result_nonce=n';
+	const { env, replaced } = loadEnv(`${page}&${query}#webhook`, [], {
+		notices: [
+			{
+				key: 'webhook_management_configuration_confirmed',
+				intent: 'success',
+				text: 'Settings match.',
+			},
+		],
+	});
+	env.run();
+	assert.equal(env.notices[0].content, 'Settings match.');
+	assert.deepEqual(replaced, [[{ htmx: true }, page + '#webhook']]);
+});
+
+test('a shown recovery result clears the signed package arguments and keeps navigation', () => {
+	const page = `${BASE}&recovery=1&recovery_target=a&relink=a`;
+	const query =
+		'ran_booster_result=unlink&ran_booster_package=a&_ran_booster_notice_nonce=n';
+	const { env, replaced } = loadEnv(`${page}&${query}#details`, [
+		{
+			key: 'package_unlink',
+			intent: 'success',
+			text: 'Management removed.',
+		},
+	]);
+	env.run();
+	assert.equal(env.notices.length, 1);
+	assert.deepEqual(replaced, [[{ htmx: true }, page + '#details']]);
+});
+
+test('a shown rate-limited save warning clears its signed retry details', () => {
+	const page = `${BASE}&package=a`;
+	const result =
+		'ran_booster_result=edit-rate-limited&ran_booster_package=a&_ran_booster_notice_nonce=n&ran_booster_retry_provider=gh&ran_booster_retry_at=1800000000';
+	const { env, replaced } = loadEnv(`${page}&${result}#settings`, [], {
+		notices: [
+			{
+				key: 'package_edit_unverified',
+				intent: 'warning',
+				text: 'Saved using existing details.',
+			},
+		],
+	});
+	env.run();
+	assert.equal(env.notices.length, 1);
+	assert.deepEqual(replaced, [[{ htmx: true }, page + '#settings']]);
+});
+
 test('a taken failure notice strips the address on first render and is shown once', () => {
 	const { env, replaced } = loadEnv(FAILURE_URL, [], {
 		notices: [FAILURE],
@@ -1882,4 +1958,48 @@ test('a coded notice with data-feedback-summary uses the concise summary and off
 			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101',
 		],
 	]);
+});
+
+test('save-and-check pairs clear on consumed save landings while the standalone card link keeps its branch check', () => {
+	const cases = [
+		{
+			url: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php&ran_booster_result=edit&ran_booster_package=example%2Fexample.php&_ran_booster_notice_nonce=n&ran_booster_release_save_check=failed&_ran_booster_release_save_nonce=rn',
+			key: 'package_release_check',
+			intent: 'error',
+			expected:
+				'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
+		},
+		{
+			url: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php&ran_booster_result=edit&ran_booster_package=example%2Fexample.php&_ran_booster_notice_nonce=n&ran_booster_repository_branch_check=0123456789abcdef&_ran_booster_repository_branch_nonce=bn',
+			key: 'package_branch_check',
+			intent: 'warning',
+			expected:
+				'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
+		},
+		{
+			url: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php&source_view=branch&ran_booster_open_advanced=1&ran_booster_repository_branch_check=0123456789abcdef&_ran_booster_repository_branch_nonce=bn&general_saved=1#ran-booster-branch-readiness',
+			key: 'general_saved',
+			intent: 'success',
+			expected:
+				'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php&source_view=branch&ran_booster_open_advanced=1&ran_booster_repository_branch_check=0123456789abcdef&_ran_booster_repository_branch_nonce=bn#ran-booster-branch-readiness',
+		},
+	];
+
+	for (const item of cases) {
+		const env = build();
+		const replaced = [];
+		env.window.history = {
+			state: { save: true },
+			replaceState: (state, title, url) =>
+				replaced.push([state, String(url)]),
+		};
+		env.window.location.href = item.url;
+		env.notice({
+			key: item.key,
+			intent: item.intent,
+			text: 'Result notice.',
+		});
+		env.run();
+		assert.deepEqual(replaced, [[{ save: true }, item.expected]]);
+	}
 });

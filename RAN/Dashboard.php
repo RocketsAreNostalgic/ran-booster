@@ -618,11 +618,51 @@ class Dashboard {
 			array_merge(
 				$this->general_settings_data(),
 				array(
+					'general_saved'                        => $this->has_canonical_query_flag( 'general_saved', '1' ),
 					'secrets_storage'                      => $storage,
 					'credential_storage_documentation_url' => admin_url( 'admin.php?page=ran-booster&tab=documentation#ran-booster-credential-storage' ),
 				)
 			)
 		);
+	}
+
+	/** Match only the exact canonical query key so PHP key mangling cannot diverge from client URL cleanup. */
+	private function has_canonical_query_flag( string $name, string $expected ): bool {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Fixed display-only feedback flag conveys no private data and performs no mutation.
+		$value = $_GET[ $name ] ?? null;
+		if ( $expected !== $value ) {
+			return false;
+		}
+		$query_string = $_SERVER['QUERY_STRING'] ?? null;
+		if ( ! is_string( $query_string ) || '' === $query_string ) {
+			$request_uri = $_SERVER['REQUEST_URI'] ?? null;
+			if ( is_string( $request_uri ) ) {
+				$fragment = strpos( $request_uri, '#' );
+				if ( false !== $fragment ) {
+					$request_uri = substr( $request_uri, 0, $fragment );
+				}
+				$query_start  = strpos( $request_uri, '?' );
+				$query_string = false === $query_start ? '' : substr( $request_uri, $query_start + 1 );
+			} else {
+				$query_string = '';
+			}
+		}
+		if ( '' === $query_string ) {
+			return false;
+		}
+		$canonical_value = null;
+		foreach ( explode( '&', $query_string ) as $pair ) {
+			if ( '' === $pair ) {
+				continue;
+			}
+			$parts = explode( '=', $pair, 2 );
+			$key   = rawurldecode( str_replace( '+', ' ', $parts[0] ) );
+			if ( $name === $key ) {
+				$canonical_value = rawurldecode( str_replace( '+', ' ', $parts[1] ?? '' ) );
+			}
+		}
+
+		return $expected === $canonical_value;
 	}
 
 	/** Render only General Settings after an enhanced save; storage is untouched. */
@@ -688,13 +728,11 @@ class Dashboard {
 			&& is_string( $status['offered_version'] ?? null ) && current_user_can( 'update_plugins' ) ) {
 			$url = wp_nonce_url( admin_url( 'update.php?action=upgrade-plugin&plugin=' . rawurlencode( plugin_basename( dirname( __DIR__ ) . '/ran-booster.php' ) ) ), 'upgrade-plugin_' . plugin_basename( dirname( __DIR__ ) . '/ran-booster.php' ) );
 		}
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Fixed feedback flag conveys no private data and performs no mutation.
-		$saved = '1' === ( $_GET['general_saved'] ?? null );
 		return array(
 			'general_settings'     => $projection,
 			'general_token'        => $token,
 			'general_tokens'       => $tokens,
-			'general_feedback'     => $this->general_feedback ?? ( $saved ? __( 'Settings saved.', 'ran-booster' ) : null ),
+			'general_feedback'     => $this->general_feedback,
 			'general_errors'       => $this->general_errors,
 			'general_attempted'    => $this->general_attempted,
 			'general_failed_scope' => $this->general_failed_scope,

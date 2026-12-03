@@ -573,7 +573,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 
 	public function test_notice_escapes_content_deep_links_and_renders_only_once_for_administrators(): void {
 		$this->credential( 'replace_me', '<script>Replace me</script>' );
-		$this->provider_expiry( 'replace_me', $this->now->modify( '+2 days' ) );
+		$this->provider_expiry( 'replace_me', $this->now->modify( '+8 days' ) );
 		$notice = new CredentialExpiryNotice( $this->reminders() );
 
 		ob_start();
@@ -586,6 +586,9 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertStringContainsString( '&lt;script&gt;Replace me&lt;/script&gt;', $html );
 		self::assertStringContainsString( 'tab=gh&amp;view=credentials', $html );
 		self::assertStringContainsString( 'tab=gh&amp;view=credentials&amp;replace_credential=replace_me', $html );
+		self::assertStringContainsString( 'class="button hide-if-no-js" data-ran-booster-notice-preference-mode="snooze"', $html );
+		self::assertStringContainsString( 'class="button hide-if-no-js" data-ran-booster-notice-preference-mode="dismiss"', $html );
+		self::assertSame( 2, substr_count( $html, 'hide-if-no-js' ) );
 		self::assertStringNotContainsString( 'class="button button-primary"', $html );
 
 		$GLOBALS['ran_booster_repository_admin_allowed'] = false;

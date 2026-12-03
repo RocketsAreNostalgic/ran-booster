@@ -70,6 +70,26 @@
 		}
 	});
 
+	const pendingForms = new Map();
+	window.addEventListener('pageshow', function (event) {
+		if (!event.persisted) {
+			return;
+		}
+		for (const [form, state] of pendingForms) {
+			form.removeAttribute('aria-busy');
+			if (state.button) {
+				state.button.disabled = state.disabled;
+				state.button.textContent = state.text;
+				if (state.label === null) {
+					state.button.removeAttribute('aria-label');
+				} else {
+					state.button.setAttribute('aria-label', state.label);
+				}
+			}
+		}
+		pendingForms.clear();
+	});
+
 	// Install and Activate submit once, show their pending label and
 	// announce it through the shared helper.
 	document.addEventListener('submit', function (event) {
@@ -86,6 +106,12 @@
 		const button = form.querySelector('button[type="submit"]');
 		const pending = button?.getAttribute('data-pending');
 
+		pendingForms.set(form, {
+			button,
+			disabled: button?.disabled,
+			text: button?.textContent,
+			label: button?.getAttribute('aria-label'),
+		});
 		form.setAttribute('aria-busy', 'true');
 		if (button) {
 			button.disabled = true;

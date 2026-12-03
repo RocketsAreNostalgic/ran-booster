@@ -327,7 +327,7 @@ class Booster {
 				'ran_booster_extension_id'     => $id,
 				'ran_booster_extension_result' => $result,
 			),
-			admin_url( 'admin.php' )
+			is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' )
 		);
 		wp_safe_redirect( $url );
 		exit;
@@ -358,7 +358,7 @@ class Booster {
 				'ran_booster_extension_id'     => $id,
 				'ran_booster_extension_result' => 'activation_failed',
 			),
-			admin_url( 'admin.php' )
+			is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' )
 		);
 		if ( $extension['active'] ) {
 			$url = add_query_arg( 'ran_booster_extension_result', 'activated', $url );

@@ -33,11 +33,14 @@ final readonly class WebhookController {
 		$provider   = isset( $url_params['provider'] ) && is_scalar( $url_params['provider'] )
 			? (string) $url_params['provider']
 			: '';
-		$response   = $this->processor->handle(
-			$provider,
-			static fn (): array => array(
-				'body'    => $request->get_body(),
-				'headers' => $request->get_headers(),
+		// The processor catches everything, so a ran_booster_activity_recorded listener runs only after its response.
+		$response = \RAN\Activity\ActivityStore::announce_after(
+			fn (): WebhookResponse => $this->processor->handle(
+				$provider,
+				static fn (): array => array(
+					'body'    => $request->get_body(),
+					'headers' => $request->get_headers(),
+				)
 			)
 		);
 

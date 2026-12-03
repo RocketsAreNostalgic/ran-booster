@@ -189,6 +189,8 @@ class ProviderProfileAdminController {
 		}
 		$this->validation_response_provider = $provider;
 		if ( $htmx_request ) {
+			// The response ends the request, so the saved expiry observation's ran_booster_activity_recorded listeners run first.
+			\RAN\Activity\ActivityStore::announce_held();
 			if ( $provider instanceof ProviderCode && is_string( $id ) ) {
 				$this->respond_to_htmx_credential_validation( $id, $message, $error, $status );
 			}

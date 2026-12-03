@@ -184,3 +184,87 @@ snapshot, failure email and support export do not include the code.
 
 Native release message replacement remains held pending a suitable producer
 boundary. Other branch reasons need separate work.
+
+## Public actions
+
+Site code and audit tools may use these WordPress actions. Each is per site: it
+fires in the site whose tables recorded the event and keeps no network-wide
+state.
+
+### `ran_booster_activity_recorded`
+
+Fires once when an Activity record's outcome is stored, whatever the operation.
+Listeners filter on `operation`: `install` and `update` are deployments; others
+include `release.check`, `branch.check`, `credential.validate`,
+`diagnostics.run`, `blueprint.export`, `webhook.*` and `workflow.*`.
+
+The one argument is an array holding only these fields:
+
+| Field | Value |
+| --- | --- |
+| `correlation` | The record's 32-character reference. |
+| `operation` | The operation name, or empty. |
+| `provider` | The provider code, or empty for a site record. |
+| `subject_type` | `plugin`, `theme`, `repository`, `provider` or `site`. |
+| `subject_identity` | The package, repository or provider the record is about, at most 255 bytes, or empty. |
+| `status` | `succeeded`, `failed`, `rejected`, `skipped` or `needs_attention`. |
+| `reason` | A bounded reason code, or empty. |
+| `actor` | The WordPress user ID, or `0` when none is recorded. |
+| `started_at` | UTC, `Y-m-d H:i:s`. |
+| `completed_at` | UTC, `Y-m-d H:i:s`. |
+
+Messages, remediation text, facts, source context and adoption tokens are not
+passed.
+
+Values are screened when the action fires, so older records get the same
+treatment. `operation` and `reason` are empty unless they pass Booster's
+identifier screen. `subject_identity` is empty unless it has the shape of its
+subject type, and is always empty for a repository identity that a provider
+reported. That is a shape check, not secret detection.
+
+Starts, progress, an operator's review, a repeated write of a stored outcome
+and a repeated skip that Booster discards fire nothing. A deployment's outcome
+waits for its journal transaction: it fires after a verified `COMMIT` and is
+dropped on rollback. When nothing listens on `ran_booster_activity_recorded` or
+`all`, Booster neither reads the row back nor fires the action. With a listener
+attached, the action fires only if the stored record still holds that outcome;
+otherwise Booster logs one code-only `activity.recorded` / `unconfirmed` line
+when WordPress debug logging or Booster's capture is on.
+
+Listeners run synchronously in the request or worker that stored the outcome,
+so keep them quick and hand slow work off. Booster runs them after its own
+completion work for the operation:
+
+- a deployment's finished log, background failure notification and the next
+  worker wakeup;
+- the result of a dashboard action, such as a manual install, update or
+  recovery, credential validation with its expiry observation, diagnostics or
+  a Core updates check;
+- a branch check's result;
+- a release refresh, including the updater's check loop and its result;
+- webhook Validate or Repair, including the chained test ping;
+- the response to a received webhook.
+
+Elsewhere, for example a WordPress update check that Booster did not start or a
+blueprint export, the action fires straight after the outcome is stored.
+
+A listener's exception is not caught. It propagates as it would from any
+WordPress action, after the outcome is stored and Booster's completion work
+has run, and the request ends with that error unless something above Booster
+catches it. Outcomes still waiting fire later in the same request if Booster
+finishes another operation; none fires twice. Catching the exception further
+up leaves the hook on WordPress's current-filter stack for the rest of the
+request, so catch whatever your listener can throw inside the listener.
+Delivery is not guaranteed, for example if the process stops after the write.
+Activity remains the record.
+
+```php
+add_action(
+	'ran_booster_activity_recorded',
+	static function ( array $record ): void {
+		if ( in_array( $record['operation'], array( 'install', 'update' ), true ) ) {
+			error_log( 'Deployment ' . $record['status'] . ': ' . $record['subject_identity'] );
+		}
+	}
+);
+```

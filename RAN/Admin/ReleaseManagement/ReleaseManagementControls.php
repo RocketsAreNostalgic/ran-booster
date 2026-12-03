@@ -645,7 +645,8 @@ final class ReleaseManagementControls {
 
 	private function handle_admin_post( string $operation ): never {
 		// This controller validates local authority and the operation-specific nonce before optional values.
-		$this->redirect_to( $this->process_admin_post_request( $operation, $this->post_request() ) );
+		// Its request boundary catches everything, so a ran_booster_activity_recorded listener runs only after the result.
+		$this->redirect_to( \RAN\Activity\ActivityStore::announce_after( fn (): string => $this->process_admin_post_request( $operation, $this->post_request() ) ) );
 	}
 
 	/** @return array<string, mixed> */

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedNamespaceFound -- Core owns the established three-character RAN namespace; WPCS requires four characters.
 
 use InvalidArgumentException;
+use RAN\Activity\ActivityStore;
 use RAN\Admin\CredentialExpiryObservationStore;
 use RAN\Admin\DeploymentAdminController;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
@@ -95,6 +96,11 @@ class Dispatcher {
 
 	/** @return void */
 	public function dispatch_post_requests() {
+		// The action's own results and messages come before any ran_booster_activity_recorded listener.
+		ActivityStore::announce_after( fn () => $this->dispatch_post_request() );
+	}
+
+	private function dispatch_post_request(): void {
 		// The selected action determines which nonce is verified before any mutation occurs.
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Only select the action here; each dispatched mutation verifies its own capability and action-specific nonce.
 		if ( isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_booster'] ) ) {
@@ -237,6 +243,7 @@ class Dispatcher {
 	}
 
 	protected function redirect_to( string $url ): never {
+		ActivityStore::announce_held();
 		$location = $this->htmx_location_header( $url );
 		if ( is_string( $location ) ) {
 			header( 'HX-Location: ' . $location );
@@ -726,6 +733,7 @@ class Dispatcher {
 	 * result remains visible in that panel and deliberately emits no toast.
 	 */
 	protected function respond_to_htmx_diagnostics( bool $succeeded ): never {
+		ActivityStore::announce_held();
 		if ( $succeeded ) {
 			header(
 				'HX-Trigger-After-Swap: ' . wp_json_encode(

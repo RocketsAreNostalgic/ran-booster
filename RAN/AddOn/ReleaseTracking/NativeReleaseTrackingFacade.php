@@ -922,6 +922,11 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		int $expected_source_revision,
 		string $nonce
 	): ReleaseTrackingResult {
+		// The updater loop and this result come before any ran_booster_activity_recorded listener.
+		return \RAN\Activity\ActivityStore::announce_after( fn (): ReleaseTrackingResult => $this->checked_refresh( $type, $identifier, $expected_source_revision, $nonce ) );
+	}
+
+	private function checked_refresh( string $type, string $identifier, int $expected_source_revision, string $nonce ): ReleaseTrackingResult {
 		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
 			return ReleaseTrackingResult::failed(
 				UnsupportedRuntimeException::ERROR_CODE,

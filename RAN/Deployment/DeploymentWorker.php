@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Deployment;
 
+use RAN\Activity\ActivityStore;
 use RAN\Logging\BoosterLogger;
 use RAN\Portability\WpPusherCoexistencePolicy;
 use RAN\Runtime\RuntimeSupport;
@@ -21,6 +22,12 @@ final readonly class DeploymentWorker {
 
 	/** @return array{status: 'empty'|'processed'|'contended'|'unavailable', runner_status: string, correlation_id?: string} */
 	public function run_once(): array {
+		// The next worker wakeup comes before any ran_booster_activity_recorded listener.
+		return ActivityStore::announce_after( fn (): array => $this->run() );
+	}
+
+	/** @return array{status: 'empty'|'processed'|'contended'|'unavailable', runner_status: string, correlation_id?: string} */
+	private function run(): array {
 		if ( ! RuntimeSupport::current()->allows_managed_operations()
 			|| WpPusherCoexistencePolicy::conflict_active()
 			|| ! wp_doing_cron() ) {

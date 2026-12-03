@@ -479,6 +479,59 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 		self::assertStringNotContainsString( 'confidential', (string) \RAN\Activity\wp_json_encode( array( $database->inserted, $database->prepared, $this->captured_log_lines() ) ) );
 	}
 
+	public function test_activity_listeners_run_after_the_expiry_observation_and_before_the_response(): void {
+		$expires_at = '2027-04-30T12:34:56Z';
+		foreach ( array( false, true ) as $htmx ) {
+			$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+			$database                                = new \RAN\Tests\Activity\ActivityConnection();
+			$database->read_results                  = array(
+				array(
+					(object) array(
+						'correlation'      => str_repeat( 'c', 32 ),
+						'operation'        => 'credential.validate',
+						'provider'         => 'bb',
+						'subject_type'     => 'provider',
+						'subject_identity' => 'bb',
+						'status'           => 'succeeded',
+						'stage'            => '',
+						'reason'           => 'credential.valid',
+						'actor'            => '0',
+						'started_at'       => '2026-12-03 10:00:00',
+						'completed_at'     => '2026-12-03 10:00:01',
+						'facts'            => '{"expires_at":"' . $expires_at . '","expiry_state":"known"}',
+						'provenance'       => 'core',
+					),
+				),
+			);
+			$expiry                                  = new InMemoryCredentialExpiryObservationStore();
+			$expiry->read_material_tags_with( static fn (): string => self::TAG );
+			$feedback  = new \ArrayObject();
+			$dashboard = $this->createMock( Dashboard::class );
+			$dashboard->method( 'set_credential_validation_feedback' )->willReturnCallback( static fn () => $feedback->append( 'feedback' ) );
+			$secrets = $this->createMock( SecretsFile::class );
+			$secrets->method( 'record_credential_provider_expiry' )->willReturn( true );
+			$dispatcher                 = $this->dispatcher( $dashboard, CredentialValidationResult::valid( \RAN\RepositoryProvider\CredentialExpiryReport::known( $expires_at ) ), new \RAN\Activity\ActivityStore( $database, 'test_activity' ), secrets: $secrets, expiry: $expiry );
+			$_SERVER['HTTP_HX_REQUEST'] = $htmx ? 'true' : 'false';
+			$_POST['ran_booster']       = $this->request();
+			$heard                      = array();
+			$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = function ( array $record ) use ( &$heard, $expiry, $feedback, $htmx, $expires_at ): void {
+				$heard[] = $record['reason'];
+				self::assertSame( $expires_at, $expiry->get( 'bb', 'credential_1' )['provider_expires_at'] ?? null );
+				self::assertSame( $htmx ? array() : array( 'feedback' ), $feedback->getArrayCopy() );
+				self::assertNull( $this->controller->response );
+				throw new \DomainException( 'Listener failure.' );
+			};
+			try {
+				$dispatcher->dispatch_post_requests();
+				self::fail( 'The listener exception must reach the caller.' );
+			} catch ( \DomainException ) {
+				self::assertSame( array( 'credential.valid' ), $heard );
+			} finally {
+				unset( $GLOBALS['ran_booster_activity_listeners'] );
+			}
+		}
+	}
+
 	public function test_later_expiry_persistence_failure_does_not_rewrite_validation_observation(): void {
 		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
 		$database                                = new \RAN\Tests\Activity\ActivityConnection();

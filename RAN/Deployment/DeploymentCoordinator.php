@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Deployment;
 
+use RAN\Activity\ActivityStore;
 use RAN\AdoptionIdentity;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;
@@ -264,11 +265,16 @@ class DeploymentCoordinator {
 			throw DeploymentStorageFailure::inconsistent();
 		}
 
-		try {
-			return $this->run_attempt( $attempt );
-		} catch ( Throwable $failure ) {
-			return $this->settle_after_throw( $attempt, $failure );
-		}
+		// The finished log and failure notification come before any ran_booster_activity_recorded listener.
+		return ActivityStore::announce_after(
+			function () use ( $attempt ): DeploymentOutcome {
+				try {
+					return $this->run_attempt( $attempt );
+				} catch ( Throwable $failure ) {
+					return $this->settle_after_throw( $attempt, $failure );
+				}
+			}
+		);
 	}
 
 	/**

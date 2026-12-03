@@ -462,7 +462,8 @@ final readonly class ProviderSettingsPresenter {
 		} catch ( Throwable ) {
 			$result = 'unable_to_check';
 		}
-		return $began ? $this->record_package_repository_branch_check( $type, $package, $profile_id, $result, $profile_fingerprint ) : 'unable_to_check';
+		// A ran_booster_activity_recorded listener runs after the check's result is settled, never inside its recording.
+		return $began ? \RAN\Activity\ActivityStore::announce_after( fn (): string => $this->record_package_repository_branch_check( $type, $package, $profile_id, $result, $profile_fingerprint ) ) : 'unable_to_check';
 	}
 
 	/** @return 'verified'|'subdirectory_deferred'|'subdirectory_unavailable'|'subdirectory_unverified'|'unable_to_check'|'provider_unavailable'|'branch_unavailable'|'branch_redirected' */

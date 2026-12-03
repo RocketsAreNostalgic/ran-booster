@@ -1966,7 +1966,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 				continue;
 			}
 
-			$relationship = class_exists( ReleaseVersion::class ) ? ReleaseVersion::relationship( $inspection->version, $package->get_version() ) : '';
+			$relationship = class_exists( ReleaseVersion::class, false ) ? ReleaseVersion::relationship( $inspection->version, $package->get_version() ) : '';
 			if ( ! in_array( $relationship, array( 'newer', 'same', 'older' ), true ) ) {
 				return new ReleaseTrackingPreflight( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $package_root );
 			}

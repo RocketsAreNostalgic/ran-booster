@@ -8,14 +8,70 @@ require_once __DIR__ . '/Support/ReleaseManagementWordPressFunctions.php';
 require_once __DIR__ . '/Support/ReleaseManagementFixtures.php';
 
 use PHPUnit\Framework\Attributes\Before;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
+use RAN\RepositoryProvider\RepositoryReleaseCandidate;
+use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 use RAN\Tests\Admin\ReleaseManagement\Support\ProspectiveReleaseFacadeDouble;
 use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseManagementFixture;
 use RAN\Tests\Admin\ReleaseManagement\Support\PackageProjection;
 use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble;
+use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 
 final class ReleaseManagementControlsTest extends TestCase {
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_recheck_and_switch_preflight_leave_an_absent_release_runtime_unloaded(): void {
+		require_once dirname( __DIR__, 2 ) . '/Support/PackageViewWordPressFunctions.php';
+		self::assertFalse( class_exists( ReleaseVersion::class, false ) );
+		$requests = array();
+		$observer = static function ( string $class_name ) use ( &$requests ): void {
+			if ( ReleaseVersion::class === $class_name ) {
+				$requests[] = $class_name;
+			}
+		};
+		spl_autoload_register( $observer, true, true );
+		try {
+			$status                   = ReleaseManagementFixture::status();
+			$tracking                 = new ReleaseTrackingFacadeDouble( $status );
+			$tracking->candidate_list = new RepositoryReleaseCandidateList(
+				array( new RepositoryReleaseCandidate( '2', 'v2.0.0', '2.0.0', false, '2026-01-01T00:00:00Z', array( 'one.zip' ), 'asset2', str_repeat( 'a', 64 ) ) )
+			);
+			$controls                 = ReleaseManagementFixture::controls( $tracking );
+			$package                  = new PackageProjection( 'branch', 'plugin' );
+
+			$_GET['ran_booster_release_recheck'] = '1';
+			foreach ( array( 'stable', 'prerelease' ) as $channel ) {
+				$_GET['_ran_booster_release_list_nonce'][ $channel ] = 'nonce-for-' . $tracking->nonce_action( 'list_candidates', 'plugin', $status->identifier(), 3, $channel );
+			}
+			ob_start();
+			try {
+				$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+				$html = (string) ob_get_contents();
+			} finally {
+				ob_end_clean();
+			}
+			self::assertStringContainsString( 'Stable track: the latest version could not be determined.', $html );
+			self::assertStringContainsString( 'Preview track: the latest version could not be determined.', $html );
+			$result = $controls->process_switch_preflight_request(
+				array(
+					'expected_type'            => 'plugin',
+					'expected_identifier'      => $status->identifier(),
+					'expected_source_revision' => '3',
+					'release_channel'          => 'stable',
+					'_wpnonce'                 => 'nonce-for-' . $tracking->nonce_action( 'preflight', 'plugin', $status->identifier(), 3, 'stable' ),
+				)
+			);
+			self::assertSame( 'version_comparison_unavailable', $result['code'] );
+			self::assertSame( array(), $requests );
+		} finally {
+			spl_autoload_unregister( $observer );
+		}
+	}
+
 	public function test_both_picker_observation_regions_remain_outside_candidate_only_fieldsets(): void {
 		foreach ( array( 'plugin', 'theme' ) as $type ) {
 			foreach ( array( 'create', 'edit' ) as $mode ) {

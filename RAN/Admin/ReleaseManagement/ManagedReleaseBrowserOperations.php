@@ -279,7 +279,7 @@ final class ManagedReleaseBrowserOperations {
 	 * @param list<Candidate> $candidates Projected listing.
 	 */
 	private static function latest_eligible_index( array $candidates, string $channel, string $installed ): ?int {
-		if ( ! class_exists( ReleaseVersion::class ) || '' === $installed || strlen( $installed ) > 64 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $installed ) || sanitize_text_field( $installed ) !== $installed ) {
+		if ( ! class_exists( ReleaseVersion::class, false ) || '' === $installed || strlen( $installed ) > 64 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $installed ) || sanitize_text_field( $installed ) !== $installed ) {
 			return null;
 		}
 		$latest = null;

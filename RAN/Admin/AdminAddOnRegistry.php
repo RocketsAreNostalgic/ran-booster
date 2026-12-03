@@ -34,7 +34,7 @@ final class AdminAddOnRegistry {
 
 		foreach ( $facades as $name => $facade ) {
 			if ( ! is_string( $name )
-				|| 1 !== preg_match( '/^[a-z][a-z0-9_]{0,31}$/', $name )
+				|| 1 !== preg_match( '/^[a-z][a-z0-9_]{0,31}$/D', $name )
 				|| ! is_object( $facade ) ) {
 				throw new LogicException( 'Add-on facades must be named Core-owned objects.' );
 			}

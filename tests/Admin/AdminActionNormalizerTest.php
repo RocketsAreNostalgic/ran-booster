@@ -9,6 +9,7 @@ require_once dirname( __DIR__, 2 ) . '/RAN/Admin/Component/AdminActionNormalizer
 
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\AdminActionNormalizer;
 
@@ -45,13 +46,15 @@ final class AdminActionNormalizerTest extends TestCase {
 		self::assertSame( '3', $actions['fixture:refresh']['hidden']['revision'] );
 	}
 
-	public function test_rejects_unnamespaced_actions(): void {
+	#[TestWith( array( 'manage' ) )]
+	#[TestWith( array( "fixture:manage\n" ) )]
+	public function test_rejects_invalid_action_keys( string $key ): void {
 		$this->expectException( LogicException::class );
 		$this->expectExceptionMessage( 'namespaced keys' );
 
 		( new AdminActionNormalizer() )->normalize(
 			array(
-				'manage' => array(
+				$key => array(
 					'label' => 'Manage',
 					'type'  => 'link',
 					'url'   => 'https://example.test/',
@@ -114,6 +117,19 @@ final class AdminActionNormalizerTest extends TestCase {
 	/** @return array<string, array{array<string, mixed>, string}> */
 	public static function unsafe_action_provider(): array {
 		return array(
+			'newline in field name'   => array(
+				array(
+					'label'  => 'Refresh',
+					'type'   => 'post',
+					'url'    => 'https://example.test/wp-admin/admin-post.php',
+					'hidden' => array(
+						'action'     => 'fixture_refresh',
+						'_wpnonce'   => 'nonce',
+						"revision\n" => 3,
+					),
+				),
+				'hidden fields must be named scalar values',
+			),
 			'mismatched embedded key' => array(
 				array(
 					'key'   => 'fixture:other',

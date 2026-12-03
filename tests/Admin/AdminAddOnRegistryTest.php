@@ -94,6 +94,16 @@ final class AdminAddOnRegistryTest extends TestCase {
 		new AdminAddOnTab( 'ran-booster-test', $key, $label, static function (): void {} );
 	}
 
+	public function test_registry_rejects_a_facade_key_with_a_trailing_newline(): void {
+		$this->expectException( LogicException::class );
+		new AdminAddOnRegistry( array( "example_service\n" => new \stdClass() ) );
+	}
+
+	public function test_tab_rejects_a_facade_name_with_a_trailing_newline(): void {
+		$this->expectException( InvalidArgumentException::class );
+		new AdminAddOnTab( 'ran-booster-example', 'example', 'Example', static function (): void {}, facade_name: "example_service\n" );
+	}
+
 	public function test_registry_rejects_duplicate_and_late_registration(): void {
 		$registry = new AdminAddOnRegistry();
 		$registry->register( $this->tab( 'first' ) );

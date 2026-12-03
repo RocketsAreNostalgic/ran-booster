@@ -37,7 +37,7 @@ final readonly class AdminPackageProjection implements PackageDisplayProjection 
 			throw new InvalidArgumentException( 'Package projections require a bounded display name.' );
 		}
 
-		if ( '' !== $this->provider_code && 1 !== preg_match( '/^[a-z][a-z0-9_-]{0,31}$/', $this->provider_code ) ) {
+		if ( '' !== $this->provider_code && 1 !== preg_match( '/^[a-z][a-z0-9_-]{0,31}$/D', $this->provider_code ) ) {
 			throw new InvalidArgumentException( 'Package projections require a provider code.' );
 		}
 

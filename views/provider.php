@@ -419,11 +419,17 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 						$webhook_summary['tone'],
 						$webhook_summary['heading'],
 						$webhook_summary['description'],
-						static function () use ( $secrets_url, $storage_unavailable, $webhook_row_count, $credentials_read_only, $file_mods_notice_id ): void {
+						static function () use ( $secrets_url, $storage_unavailable, $webhook_row_count, $credentials_read_only, $file_mods_notice_id, $webhook_at_capacity, $webhook_secret_limit ): void {
 							if ( 0 === $webhook_row_count ) {
 								if ( $credentials_read_only ) {
 									?>
 									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
+									<?php
+								} elseif ( $webhook_at_capacity ) {
+									// Saved secrets whose scope the provider no longer lists still fill the limit.
+									?>
+									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="ran-booster-webhook-overview-capacity-note"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
+									<p id="ran-booster-webhook-overview-capacity-note" class="ran-booster-status-summary__description"><?php echo esc_html( sprintf( /* translators: %d: the Git provider's signing-secret limit. */ __( 'Limit of %d signing secrets reached. One shared owner secret can verify several repositories.', 'ran-booster' ), $webhook_secret_limit ) ); ?></p>
 									<?php
 								} else {
 									?>

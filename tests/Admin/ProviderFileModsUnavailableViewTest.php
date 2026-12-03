@@ -230,6 +230,22 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[not(@disabled) and normalize-space(.)="Add webhook secret"])' ) );
 	}
 
+	public function test_overview_disables_add_when_every_saved_secret_is_outside_the_listed_scopes(): void {
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+		$webhooks = array_map(
+			static fn ( array $webhook ): array => array( 'scope' => 'retired-scope' ) + $webhook,
+			$this->many_webhooks( 16 )
+		);
+
+		$html  = $this->render_provider( 'overview', array(), $webhooks );
+		$xpath = $this->xpath( $html );
+
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-webhook-overview-capacity-note" and contains(., "Limit of 16 signing secrets reached.") and contains(., "shared owner secret")])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-webhook-overview-capacity-note" and normalize-space(.)="Add webhook secret"])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[not(@disabled) and normalize-space(.)="Add webhook secret"])' ) );
+		self::assertStringNotContainsString( 'data-modal="webhook"', $html );
+	}
+
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_a_raised_limit_restores_the_rows_control_and_pagination(): void {

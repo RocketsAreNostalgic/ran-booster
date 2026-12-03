@@ -115,17 +115,19 @@ final readonly class PortabilityController {
 
 	/**
 	 * The ZIP is sent: ran_booster_activity_recorded listeners run after the row and log line, outside the
-	 * recording's catch, and whatever they print is discarded so it never joins the download.
+	 * recording's catch, and whatever they print or flush is discarded so nothing follows the download.
 	 */
 	private function record_export( PackageBlueprint $blueprint ): void {
 		$level     = ob_get_level();
-		$buffering = ob_start();
+		$buffering = ob_start( static fn (): string => '' );
 		try {
 			\RAN\Activity\ActivityStore::announce_after(
 				function () use ( $blueprint ): void {
 					$this->record_export_activity( $blueprint );
 				}
 			);
+			// The request ends here, so an export inside other Booster work announces that work's outcomes too.
+			\RAN\Activity\ActivityStore::announce_held();
 		} finally {
 			while ( $buffering && ob_get_level() > $level ) {
 				ob_end_clean();

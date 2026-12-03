@@ -12,7 +12,6 @@ use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\Storage\DeploymentWriteConnection;
 use RAN\UpdaterSupport\V1\FailureText;
-use Throwable;
 
 /**
  * Durable reporting; deployment writes join the journal's database transaction.
@@ -43,10 +42,8 @@ final class ActivityStore {
 	private static int $holding = 0;
 	/** @var list<Closure(): void> Stored outcomes whose action has not fired yet. */
 	private static array $held = array();
-	/** The last exception a listener threw, so announce_after() leaves the rest queued instead of draining them again. */
-	private static ?Throwable $listener_exception = null;
-	/** Set by defer() while WordPress's own update check runs; its transient save or Booster's outermost work ends it. */
-	private static bool $deferred = false;
+	/** @var array<string, true> WordPress's own update loops, by transient, holding the outcomes stored meanwhile. */
+	private static array $deferred = array();
 
 	public function __construct( private ?object $database = null, ?string $table = null ) {
 		if ( null === $this->database ) {
@@ -279,21 +276,17 @@ final class ActivityStore {
 		if ( ! $this->transactional_storage() ) {
 			return $this->unrecorded( 'progress', 'unavailable', correlation: $correlation );
 		}
-		// A deployment needing attention has finished; record that once, on the clock complete() uses.
+		// A deployment needing attention has finished; record that once, on the clock complete() uses. Only the
+		// write that sets the time changed a row without one, so a repeat, even within that second, is told apart.
 		$now      = gmdate( 'Y-m-d H:i:s' );
-		$finished = 'needs_attention' === ( $facts['deployment_state'] ?? null ) ? ", completed_at = COALESCE(completed_at, '" . $now . "')" : '';
-		$result   = $this->query(
-			$this->prepare(
-				"UPDATE {$this->table} SET stage = %s, message = %s, facts = %s$finished WHERE correlation = %s AND status = 'incomplete'",
-				$code,
-				$message,
-				$encoded,
-				$correlation
-			)
-		);
-		// This stage is the stored outcome of a deployment, whose row stays incomplete. A row that already had a
-		// completion time keeps it, so the readback refuses that repeat instead of announcing it again.
-		if ( 1 === $result && 'deployment.needs_attention' === $code ) {
+		$set      = "UPDATE {$this->table} SET stage = %s, message = %s, facts = %s";
+		$where    = "WHERE correlation = %s AND status = 'incomplete'";
+		$finished = 'needs_attention' === ( $facts['deployment_state'] ?? null )
+			? $this->query( $this->prepare( "$set, completed_at = %s $where AND completed_at IS NULL", $code, $message, $encoded, $now, $correlation ) )
+			: 0;
+		$result   = 0 === $finished ? $this->query( $this->prepare( "$set $where", $code, $message, $encoded, $correlation ) ) : $finished;
+		// This stage is the stored outcome of a deployment, whose row stays incomplete; only its first write announces.
+		if ( 1 === $finished && 'deployment.needs_attention' === $code ) {
 			$this->uncommitted[] = array(
 				'correlation = %s',
 				$correlation,
@@ -419,7 +412,8 @@ final class ActivityStore {
 
 	/**
 	 * Runs Booster's work and holds the action for every outcome stored meanwhile until the outermost such work has
-	 * returned or thrown, so a listener's exception cannot skip that work's own completion steps.
+	 * returned, so a listener's exception cannot skip that work's own completion steps. Work that throws leaves its
+	 * outcomes queued for the next announcement, so no listener replaces that exception.
 	 *
 	 * @template T
 	 * @param Closure(): T $work
@@ -427,21 +421,16 @@ final class ActivityStore {
 	 */
 	public static function announce_after( Closure $work ): mixed {
 		++self::$holding;
-		$thrown = null;
 		try {
-			return $work();
-		} catch ( Throwable $exception ) {
-			$thrown = $exception;
-			throw $exception;
+			$result = $work();
 		} finally {
 			if ( 0 === --self::$holding ) {
-				self::$deferred = false;
-				// A listener exception unwinding from announce_held() keeps the rest queued for the next announcement.
-				if ( null === $thrown || $thrown !== self::$listener_exception ) {
-					self::announce_held();
-				}
+				// An update loop still running around this work keeps its hold; one that ended without saving does not.
+				self::$deferred = array_filter( self::$deferred, self::loop_running( ... ), ARRAY_FILTER_USE_KEY );
 			}
 		}
+		self::release();
+		return $result;
 	}
 
 	/**
@@ -451,23 +440,31 @@ final class ActivityStore {
 	public static function announce_held(): void {
 		while ( array() !== self::$held ) {
 			$next = array_shift( self::$held );
-			try {
-				$next();
-			} catch ( Throwable $exception ) {
-				// Rethrown untouched: only remembered so the enclosing announce_after() does not run the rest.
-				self::$listener_exception = $exception;
-				throw $exception;
-			}
+			$next();
 		}
 	}
 
 	/**
-	 * Holds outcomes stored while WordPress's own update check runs until it has saved its transient. Booster's
-	 * outermost announce_after() also ends the hold, so a check that saves nothing does not keep it.
+	 * Holds outcomes stored inside WordPress's own update loop, named by its transient, until that loop has saved
+	 * the transient. A save made while the loop still runs, such as the preliminary save of a check nested inside
+	 * it, keeps the hold, as does another loop's save.
 	 */
-	public static function defer( bool $deferred ): void {
-		self::$deferred = $deferred;
-		if ( ! $deferred && 0 === self::$holding ) {
+	public static function defer( string $loop, bool $deferred ): void {
+		if ( $deferred ) {
+			self::$deferred[ $loop ] = true;
+		} elseif ( ! self::loop_running( $loop ) ) {
+			unset( self::$deferred[ $loop ] );
+			self::release();
+		}
+	}
+
+	private static function loop_running( string $loop ): bool {
+		return array() !== preg_grep( '/\A' . preg_quote( $loop, '/' ) . '_/', $GLOBALS['wp_current_filter'] ?? array() );
+	}
+
+	/** Fires the held outcomes once no Booster work or WordPress update loop holds them. */
+	private static function release(): void {
+		if ( 0 === self::$holding && array() === self::$deferred ) {
 			self::announce_held();
 		}
 	}
@@ -481,9 +478,7 @@ final class ActivityStore {
 		foreach ( $outcomes as list( $where, $value, $written ) ) {
 			self::$held[] = fn () => $this->fire( $where, $value, $written );
 		}
-		if ( 0 === self::$holding && ! self::$deferred ) {
-			self::announce_held();
-		}
+		self::release();
 	}
 
 	/**

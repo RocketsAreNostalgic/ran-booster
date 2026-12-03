@@ -5688,7 +5688,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 
 			// A changed value is about to be saved: its save action, not this filter, announces.
 			$stored = (object) array( 'last_checked' => 1 );
-			self::assertSame( $stored, ManagedReleaseTargetRegistrar::announce_unchanged_update_checks( $stored, (object) array( 'last_checked' => 2 ) ) );
+			self::assertSame( $stored, ManagedReleaseTargetRegistrar::announce_unchanged_update_checks( $stored, (object) array( 'last_checked' => 2 ), '_site_transient_update_plugins' ) );
 			self::assertSame( array(), $fired->getArrayCopy() );
 		} finally {
 			array_pop( $GLOBALS['wp_current_filter'] );
@@ -5696,7 +5696,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 
 		// The saved transient announces in order; the first listener's exception keeps the rest queued.
 		try {
-			ManagedReleaseTargetRegistrar::announce_update_checks();
+			ManagedReleaseTargetRegistrar::announce_update_checks( 'update_plugins' );
 			self::fail( 'The listener exception must propagate.' );
 		} catch ( \RuntimeException $exception ) {
 			self::assertSame( 'listener 1', $exception->getMessage() );
@@ -5705,7 +5705,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		try {
 			// WordPress found the value unchanged and saved nothing, so its skip announces the next one.
 			$same = (object) array( 'last_checked' => 3 );
-			ManagedReleaseTargetRegistrar::announce_unchanged_update_checks( $same, clone $same );
+			ManagedReleaseTargetRegistrar::announce_unchanged_update_checks( $same, clone $same, '_site_transient_update_plugins' );
 			self::fail( 'The listener exception must propagate.' );
 		} catch ( \RuntimeException $exception ) {
 			self::assertSame( 'listener 2', $exception->getMessage() );
@@ -5725,6 +5725,102 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			unset( $GLOBALS['ran_booster_activity_listeners'] );
 		}
 		self::assertSame( array( 'no_newer_candidate', 'release_list_failed', 'no_candidates' ), $fired->getArrayCopy() );
+	}
+
+	/** @return iterable<string, array{string, string}> */
+	public static function nested_update_loops(): iterable {
+		yield 'a theme check started inside the plugin check' => array( 'update_plugins', 'update_themes' );
+		yield 'a plugin check started inside the theme check' => array( 'update_themes', 'update_plugins' );
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'nested_update_loops' )]
+	public function test_a_nested_update_check_never_announces_the_outer_loop_before_its_transient_is_saved( string $outer, string $inner ): void {
+		[$registrar, , $connection] = $this->recording_world();
+		$fired                      = new \ArrayObject();
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $fired ): void {
+			$fired->append( $record['reason'] );
+			throw new \RuntimeException( 'listener ' . count( $fired ) );
+		};
+		try {
+			// The outer loop's first package checks inside its hostname filter, which then starts the other loop:
+			// that loop's preliminary save, its own check and its final save, changed or not.
+			self::inside_filter(
+				"{$outer}_github.com",
+				function () use ( $registrar, $inner, $outer ): void {
+					$this->emit_check( $registrar, 'succeeded', 'no_newer_candidate' );
+					ManagedReleaseTargetRegistrar::announce_update_checks( $inner );
+					self::inside_filter( "{$inner}_github.com", fn () => $this->emit_check( $registrar, 'failed', 'release_list_failed' ) );
+					ManagedReleaseTargetRegistrar::announce_update_checks( $inner );
+					$same = (object) array( 'last_checked' => 2 );
+					ManagedReleaseTargetRegistrar::announce_unchanged_update_checks( $same, clone $same, "_site_transient_{$inner}" );
+					// A save of the outer transient made inside the loop, such as a nested check's preliminary save, holds too.
+					ManagedReleaseTargetRegistrar::announce_update_checks( $outer );
+				}
+			);
+			self::assertSame( array(), $fired->getArrayCopy() );
+
+			// The outer loop's remaining packages are all checked.
+			self::inside_filter( "{$outer}_github.com", fn () => $this->emit_check( $registrar, 'succeeded', 'update_available' ) );
+			self::inside_filter( "{$outer}_github.com", fn () => $this->emit_check( $registrar, 'succeeded', 'no_candidates' ) );
+			self::assertSame( array( 'succeeded:no_newer_candidate', 'failed:release_list_failed', 'succeeded:update_available', 'succeeded:no_candidates' ), $this->recorded( $connection ) );
+			self::assertSame( array(), $fired->getArrayCopy() );
+
+			// Only the outer loop's own saved transient announces, in order.
+			try {
+				ManagedReleaseTargetRegistrar::announce_update_checks( $outer );
+				self::fail( 'The listener exception must propagate.' );
+			} catch ( \RuntimeException $exception ) {
+				self::assertSame( 'listener 1', $exception->getMessage() );
+			}
+			self::assertSame( array( 'no_newer_candidate' ), $fired->getArrayCopy() );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_listeners'] );
+			\RAN\Activity\ActivityStore::announce_held();
+		}
+	}
+
+	public function test_booster_work_nested_in_an_update_loop_never_announces_the_loop_early(): void {
+		[$registrar, , $connection] = $this->recording_world();
+		$fired                      = new \ArrayObject();
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $fired ): void {
+			$fired->append( $record['reason'] );
+		};
+		try {
+			self::inside_filter(
+				'update_plugins_github.com',
+				function () use ( $registrar ): void {
+					$this->emit_check( $registrar, 'succeeded', 'no_newer_candidate' );
+					// Booster work inside the loop, itself storing an outcome, ends without releasing the loop's hold.
+					\RAN\Activity\ActivityStore::announce_after( fn () => $this->emit_check( $registrar, 'failed', 'release_list_failed' ) );
+					\RAN\Activity\ActivityStore::announce_after( static fn (): null => null );
+					$this->emit_check( $registrar, 'succeeded', 'update_available' );
+				}
+			);
+			self::assertSame( array( 'succeeded:no_newer_candidate', 'failed:release_list_failed', 'succeeded:update_available' ), $this->recorded( $connection ) );
+			self::assertSame( array(), $fired->getArrayCopy() );
+
+			ManagedReleaseTargetRegistrar::announce_update_checks( 'update_plugins' );
+			self::assertSame( array( 'no_newer_candidate', 'release_list_failed', 'update_available' ), $fired->getArrayCopy() );
+
+			// A loop that ended without saving its transient is released by Booster's next outermost work.
+			self::inside_filter( 'update_plugins_github.com', fn () => $this->emit_check( $registrar, 'succeeded', 'no_candidates' ) );
+			\RAN\Activity\ActivityStore::announce_after( static fn (): null => null );
+			self::assertSame( array( 'no_newer_candidate', 'release_list_failed', 'update_available', 'no_candidates' ), $fired->getArrayCopy() );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_listeners'] );
+			\RAN\Activity\ActivityStore::announce_held();
+		}
+	}
+
+	/** Runs $work inside $filter's entry on WordPress's hook stack, as WordPress's update loop runs each check. */
+	private static function inside_filter( string $filter, \Closure $work ): void {
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- This isolated double models WordPress's hook stack around the update loops and pops it below.
+		$GLOBALS['wp_current_filter'][] = $filter;
+		try {
+			$work();
+		} finally {
+			array_pop( $GLOBALS['wp_current_filter'] );
+		}
 	}
 
 	public function test_last_check_reads_the_stored_row_the_notice_and_the_status_row_share(): void {

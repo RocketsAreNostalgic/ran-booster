@@ -1575,7 +1575,8 @@ final class PortabilityControllerTest extends TestCase {
 		);
 	}
 
-	public function test_a_throwing_activity_listener_runs_after_the_export_is_recorded_and_prints_nothing(): void {
+	/** A controller whose export stores its Activity row and reads it back for the announcement. */
+	private function recording_export_controller(): PortabilityController {
 		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
 		$database                                = new \RAN\Tests\Activity\ActivityConnection();
 		$database->read_results                  = array(
@@ -1597,14 +1598,69 @@ final class PortabilityControllerTest extends TestCase {
 				),
 			),
 		);
-		$controller                              = new PortabilityController(
+
+		return new PortabilityController(
 			( new ReflectionClass( ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
 			new BlueprintArchive(),
 			( new ReflectionClass( PortabilityApplicationService::class ) )->newInstanceWithoutConstructor(),
 			( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
 			activity: new \RAN\Activity\ActivityStore( $database, 'test_activity' )
 		);
-		$heard                                   = new \ArrayObject();
+	}
+
+	public function test_a_listener_flushing_its_output_adds_no_byte_after_the_export_zip(): void {
+		$controller = $this->recording_export_controller();
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function (): void {
+			echo 'trailing';
+			ob_flush();
+			throw new \DomainException( 'Listener failure.' );
+		};
+		// The response so far ends with the ZIP's end-of-central-directory record.
+		$zip   = 'ZIP-BYTES' . "PK\x05\x06" . str_repeat( "\0", 18 );
+		$level = ob_get_level();
+		ob_start();
+		echo $zip; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Stands in for the ZIP the export emits.
+		$thrown = null;
+		try {
+			( new ReflectionClass( PortabilityController::class ) )->getMethod( 'record_export' )->invoke( $controller, new PackageBlueprint( array( $this->blueprint_package() ) ) );
+		} catch ( \DomainException $exception ) {
+			$thrown = $exception;
+		} finally {
+			$open    = ob_get_level();
+			$printed = (string) ob_get_clean();
+			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_options'] );
+		}
+
+		self::assertInstanceOf( \DomainException::class, $thrown );
+		self::assertSame( $level + 1, $open );
+		self::assertSame( $zip, $printed );
+	}
+
+	public function test_an_export_inside_held_work_announces_before_the_request_ends(): void {
+		$controller = $this->recording_export_controller();
+		$heard      = new \ArrayObject();
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $heard ): void {
+			$heard->append( $record['operation'] . ' ' . $record['reason'] );
+		};
+		ob_start();
+		try {
+			\RAN\Activity\ActivityStore::announce_after(
+				function () use ( $controller, $heard ): void {
+					( new ReflectionClass( PortabilityController::class ) )->getMethod( 'record_export' )->invoke( $controller, new PackageBlueprint( array( $this->blueprint_package() ) ) );
+					// handle_export() exits next, so the enclosing work never reaches its own announcement.
+					self::assertSame( array( 'blueprint.export blueprint.exported' ), $heard->getArrayCopy() );
+				}
+			);
+		} finally {
+			ob_end_clean();
+			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_options'] );
+		}
+		self::assertCount( 1, $heard );
+	}
+
+	public function test_a_throwing_activity_listener_runs_after_the_export_is_recorded_and_prints_nothing(): void {
+		$controller = $this->recording_export_controller();
+		$heard      = new \ArrayObject();
 		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $heard ): void {
 			$heard->append( $record['operation'] . ' ' . $record['reason'] );
 			echo 'LISTENER-OUTPUT';

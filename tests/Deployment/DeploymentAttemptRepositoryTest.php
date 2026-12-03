@@ -166,6 +166,72 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertSame( array( 'listener c', 'caller', 'storage failure', 'listener d', 'caller' ), $events->getArrayCopy() );
 	}
 
+	public function test_a_failed_commit_inside_held_work_keeps_its_storage_failure_and_the_earlier_outcome_queued(): void {
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$this->repository                        = new DeploymentAttemptRepository(
+			$this->database,
+			'wp_ran_booster_deployment_attempts',
+			clock: static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-11-27 00:00:00 UTC' ),
+			database_lifecycle: $this->database_lifecycle,
+			activity: new ActivityStore( $this->activity_reading_connection(), 'wp_ran_booster_activity' )
+		);
+		$running                                 = $this->manual( 'example' );
+		$other                                   = new \RAN\Tests\Activity\ActivityConnection();
+		$other->read_results                     = array(
+			array(
+				(object) array(
+					'correlation'      => str_repeat( 'c', 32 ),
+					'operation'        => 'release.check',
+					'provider'         => 'gh',
+					'subject_type'     => 'plugin',
+					'subject_identity' => 'other/other.php',
+					'status'           => 'succeeded',
+					'stage'            => '',
+					'reason'           => 'no_candidates',
+					'actor'            => '0',
+					'started_at'       => '2026-11-27 00:00:00',
+					'completed_at'     => \RAN\Tests\Activity\ActivityConnection::WRITTEN,
+					'facts'            => '[]',
+					'provenance'       => 'core',
+				),
+			),
+		);
+		$events                                  = new \ArrayObject();
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $events ): void {
+			$events->append( 'listener ' . $record['correlation'][0] );
+			throw new \DomainException( 'Listener failure.' );
+		};
+		$this->database->fail_commit = true;
+		try {
+			try {
+				ActivityStore::announce_after(
+					function () use ( $other, $running ): void {
+						// An earlier outcome of the same work waits for it to end.
+						self::assertTrue( ( new ActivityStore( $other, 'wp_ran_booster_activity' ) )->complete( 1, 'succeeded', 'no_candidates' ) );
+						$this->repository->finish( $running->get_id(), DeploymentOutcome::from_code( 'deployed' ) );
+					}
+				);
+				self::fail( 'The failed commit must reach the caller.' );
+			} catch ( DeploymentStorageFailure $failure ) {
+				// The storage failure itself, after its ROLLBACK ran, with no listener run while it unwound.
+				self::assertNull( $failure->getPrevious() );
+				self::assertSame( 'ROLLBACK', end( $this->database->queries ) );
+				$events->append( 'storage failure' );
+			}
+
+			// The earlier outcome stayed queued and fires at Booster's next announcement.
+			try {
+				ActivityStore::announce_held();
+			} catch ( \DomainException ) {
+				$events->append( 'caller' );
+			}
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_listeners'] );
+		}
+
+		self::assertSame( array( 'storage failure', 'listener c', 'caller' ), $events->getArrayCopy() );
+	}
+
 	/** The shared fixture does not answer the announcement's read; this serves it from the fixture's rows. */
 	private function activity_reading_connection(): \RAN\Storage\DeploymentWriteConnection {
 		return new class( $this->database ) implements \RAN\Storage\DeploymentWriteConnection {
@@ -189,16 +255,16 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 				);
 			}
 			public function query( string $query ): mixed {
-				$result = $this->database->query( $query );
-				// The fixture does not evaluate COALESCE(), which keeps a first completion time.
-				if ( 1 === $result && 1 === preg_match( "/completed_at = COALESCE\(completed_at, '([^']+)'\) WHERE correlation = '([a-f0-9]{32})'/", $query, $match ) ) {
-					foreach ( $this->database->activity_rows as $index => $row ) {
-						if ( $row['correlation'] === $match[2] ) {
-							$this->database->activity_rows[ $index ]['completed_at'] ??= $match[1];
+				// The fixture does not evaluate the completing write's completion-time condition.
+				if ( 1 === preg_match( "/^(.+ WHERE correlation = '([a-f0-9]{32})' AND status = 'incomplete') AND completed_at IS NULL$/", $query, $match ) ) {
+					foreach ( $this->database->activity_rows as $row ) {
+						if ( $row['correlation'] === $match[2] && null !== ( $row['completed_at'] ?? null ) ) {
+							return 0;
 						}
 					}
+					$query = $match[1];
 				}
-				return $result;
+				return $this->database->query( $query );
 			}
 			public function insert( string $table, array $data ): mixed {
 				return $this->database->insert( $table, $data );

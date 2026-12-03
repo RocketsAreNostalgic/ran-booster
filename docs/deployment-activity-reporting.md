@@ -256,23 +256,30 @@ completion work for the operation:
   is sent;
 - a received webhook: listeners run after Booster has finished processing it
   and before the REST response is built and sent;
-- a Blueprint export: listeners run after the download is sent and the export
-  is recorded and logged. Anything a listener prints is discarded, so it never
-  joins the ZIP;
-- a Blueprint apply, or an adoption through the Portability API: listeners run
-  after the package's result is settled and logged, and before the response is
-  sent, so a listener cannot turn that result into a failure;
+- a Blueprint export: listeners run after the ZIP is written to the response
+  and the export is recorded and logged, and before the request ends. Anything
+  a listener prints or flushes is discarded, so nothing follows the ZIP;
+- a Blueprint apply: listeners run after the package's result is settled and
+  logged, and before the response is sent, so a listener cannot turn that
+  result into a failure;
+- an adoption through the Portability API: listeners run after the adoption
+  result is settled and before it is returned, so a listener cannot turn that
+  result into a failure;
 - a WordPress update check that Booster did not start, such as the scheduled
-  check or the plugins page: listeners run after WordPress has saved its update
-  data, or found it unchanged, so a listener cannot stop the remaining packages
-  being checked.
+  check or the plugins page: listeners run after WordPress has saved its plugin
+  or theme update data, or found it unchanged, so a listener cannot stop the
+  remaining packages being checked. When one check starts the other inside it,
+  listeners wait until the outer check has saved. If WordPress fails to save,
+  they wait until Booster next finishes an operation in that request.
 
 Anywhere else, the action fires straight after the outcome is stored.
 
 A listener's exception is not caught. It propagates as it would from any
 WordPress action, after the outcome is stored and Booster's completion work
 has run, and the request ends with that error unless something above Booster
-catches it. Outcomes still waiting fire later in the same request if Booster
+catches it. If Booster's own operation throws instead, no listener runs while
+that exception propagates, so the caller receives Booster's exception. In both
+cases outcomes still waiting fire later in the same request if Booster
 finishes another operation; none fires twice. Catching the exception further
 up leaves the hook on WordPress's current-filter stack for the rest of the
 request, so catch whatever your listener can throw inside the listener.

@@ -26,7 +26,7 @@ final class ActivityAnnouncementBoundaryTest extends TestCase {
 		yield 'release refresh' => array( \RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade::class, 'refresh', 'ActivityStore::announce_after(' );
 		yield 'release management result' => array( \RAN\Admin\ReleaseManagement\ReleaseManagementControls::class, 'handle_admin_post', 'ActivityStore::announce_after(' );
 		yield 'release check after a package save' => array( \RAN\Admin\ReleaseManagement\ReleaseManagementControls::class, 'filter_post_save_release_check', 'ActivityStore::announce_after(' );
-		yield 'WordPress update loop' => array( \RAN\WordPress\ManagedReleaseTargetRegistrar::class, 'activity_check_completed', 'ActivityStore::defer( true )' );
+		yield 'WordPress update loop' => array( \RAN\WordPress\ManagedReleaseTargetRegistrar::class, 'activity_check_completed', 'ActivityStore::defer( \'update_\' . $loop[1], true )' );
 		yield 'webhook inline response' => array( \RAN\Admin\WebhookManagement\WebhookManagementController::class, 'handle_admin_post', 'ActivityStore::announce_held()' );
 		yield 'webhook Validate and Repair' => array( \RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls::class, 'handle_admin_post', 'ActivityStore::announce_after(' );
 		yield 'received webhook response' => array( \RAN\Webhook\WebhookController::class, 'receive', 'ActivityStore::announce_after(' );

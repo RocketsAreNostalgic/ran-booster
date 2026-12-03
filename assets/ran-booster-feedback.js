@@ -499,13 +499,18 @@
 	// again. The inline record of a failure stays in the page until the
 	// person leaves it. Swaps are left to the mutation handler.
 	const RESULT_ARGUMENT =
-		/^(general_saved|ran_booster_result|ran_booster_package|ran_booster_retry_(?:provider|at)|_ran_booster_notice_nonce|ran_booster_extension_result|ran_booster_extension_id|_ran_booster_bulk_notice_nonce|ran_booster_bulk_.+|ran_booster_interaction_(?:operation|target|outcome|return|error_region)|_ran_booster_interaction_nonce|ran_booster_release_(?:result|success|type|package|result_nonce|channel|reason|detail)|webhook_management_(?:result|operation|state|ping|ping_state|since|provider|repository|marker)|_ran_booster_webhook_result_nonce)$/;
+		/^(general_saved|ran_booster_result|ran_booster_package|ran_booster_retry_(?:provider|at)|ran_booster_release_save_check|_ran_booster_release_save_nonce|_ran_booster_notice_nonce|ran_booster_extension_result|ran_booster_extension_id|_ran_booster_bulk_notice_nonce|ran_booster_bulk_.+|ran_booster_interaction_(?:operation|target|outcome|return|error_region)|_ran_booster_interaction_nonce|ran_booster_release_(?:result|success|type|package|result_nonce|channel|reason|detail)|webhook_management_(?:result|operation|state|ping|ping_state|since|provider|repository|marker)|_ran_booster_webhook_result_nonce)$/;
+	const SAVE_BRANCH_CHECK_ARGUMENT =
+		/^(ran_booster_repository_branch_check|_ran_booster_repository_branch_nonce)$/;
 
 	function cleanResultUrl() {
 		try {
 			const url = new URL(window.location.href);
-			const keys = Array.from(url.searchParams.keys()).filter((key) =>
-				RESULT_ARGUMENT.test(key)
+			const savedEdit = url.searchParams.has('ran_booster_result');
+			const keys = Array.from(url.searchParams.keys()).filter(
+				(key) =>
+					RESULT_ARGUMENT.test(key) ||
+					(savedEdit && SAVE_BRANCH_CHECK_ARGUMENT.test(key))
 			);
 			if (keys.length) {
 				keys.forEach((key) => url.searchParams.delete(key));

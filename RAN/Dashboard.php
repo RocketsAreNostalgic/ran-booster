@@ -618,13 +618,38 @@ class Dashboard {
 			array_merge(
 				$this->general_settings_data(),
 				array(
-					// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Fixed feedback flag conveys no private data and performs no mutation.
-					'general_saved'                        => '1' === ( $_GET['general_saved'] ?? null ),
+					'general_saved'                        => $this->has_canonical_query_flag( 'general_saved', '1' ),
 					'secrets_storage'                      => $storage,
 					'credential_storage_documentation_url' => admin_url( 'admin.php?page=ran-booster&tab=documentation#ran-booster-credential-storage' ),
 				)
 			)
 		);
+	}
+
+	/** Match only the exact canonical query key so PHP key mangling cannot diverge from client URL cleanup. */
+	private function has_canonical_query_flag( string $name, string $expected ): bool {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Fixed display-only feedback flag conveys no private data and performs no mutation.
+		$value = $_GET[ $name ] ?? null;
+		if ( $expected !== $value ) {
+			return false;
+		}
+		$query_string = $_SERVER['QUERY_STRING'] ?? null;
+		if ( ! is_string( $query_string ) || '' === $query_string ) {
+			return true;
+		}
+		$canonical_value = null;
+		foreach ( explode( '&', $query_string ) as $pair ) {
+			if ( '' === $pair ) {
+				continue;
+			}
+			$parts = explode( '=', $pair, 2 );
+			$key   = rawurldecode( str_replace( '+', ' ', $parts[0] ) );
+			if ( $name === $key ) {
+				$canonical_value = rawurldecode( str_replace( '+', ' ', $parts[1] ?? '' ) );
+			}
+		}
+
+		return $expected === $canonical_value;
 	}
 
 	/** Render only General Settings after an enhanced save; storage is untouched. */

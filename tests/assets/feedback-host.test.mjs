@@ -1959,3 +1959,47 @@ test('a coded notice with data-feedback-summary uses the concise summary and off
 		],
 	]);
 });
+
+test('save-and-check pairs clear on consumed save landings while the standalone card link keeps its branch check', () => {
+	const cases = [
+		{
+			url: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php&ran_booster_result=edit&ran_booster_package=example%2Fexample.php&_ran_booster_notice_nonce=n&ran_booster_release_save_check=failed&_ran_booster_release_save_nonce=rn',
+			key: 'package_release_check',
+			intent: 'error',
+			expected:
+				'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
+		},
+		{
+			url: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php&ran_booster_result=edit&ran_booster_package=example%2Fexample.php&_ran_booster_notice_nonce=n&ran_booster_repository_branch_check=0123456789abcdef&_ran_booster_repository_branch_nonce=bn',
+			key: 'package_branch_check',
+			intent: 'warning',
+			expected:
+				'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
+		},
+		{
+			url: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php&source_view=branch&ran_booster_open_advanced=1&ran_booster_repository_branch_check=0123456789abcdef&_ran_booster_repository_branch_nonce=bn&general_saved=1#ran-booster-branch-readiness',
+			key: 'general_saved',
+			intent: 'success',
+			expected:
+				'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php&source_view=branch&ran_booster_open_advanced=1&ran_booster_repository_branch_check=0123456789abcdef&_ran_booster_repository_branch_nonce=bn#ran-booster-branch-readiness',
+		},
+	];
+
+	for (const item of cases) {
+		const env = build();
+		const replaced = [];
+		env.window.history = {
+			state: { save: true },
+			replaceState: (state, title, url) =>
+				replaced.push([state, String(url)]),
+		};
+		env.window.location.href = item.url;
+		env.notice({
+			key: item.key,
+			intent: item.intent,
+			text: 'Result notice.',
+		});
+		env.run();
+		assert.deepEqual(replaced, [[{ save: true }, item.expected]]);
+	}
+});

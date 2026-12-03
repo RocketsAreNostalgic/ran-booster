@@ -248,13 +248,24 @@ final class SettingsPageTest extends TestCase {
 		self::assertSame( 0.0, $view->evaluate( 'count(' . $result . ')' ) );
 
 		$_GET['general_saved'] = '1';
-		$view                  = $this->general_view( $dashboard->get_settings()['data'] );
-		self::assertSame( 'Settings saved.', $view->evaluate( 'string(' . $result . ')' ) );
+		try {
+			foreach ( array( 'page=ran-booster-settings&general.saved=1', 'page=ran-booster-settings&general+saved=1', 'page=ran-booster-settings&general%20saved=1', 'page=ran-booster-settings&general_saved=0&general.saved=1' ) as $noncanonical_query ) {
+				$_SERVER['QUERY_STRING'] = $noncanonical_query;
+				$view                    = $this->general_view( $dashboard->get_settings()['data'] );
+				self::assertSame( 0.0, $view->evaluate( 'count(' . $result . ')' ), $noncanonical_query );
+			}
 
-		$GLOBALS['wpdb']->row = 'malformed';
-		$view                 = $this->general_view( $dashboard->get_settings()['data'] );
-		self::assertSame( 0.0, $view->evaluate( 'count(//*[@data-feedback-key="general_saved"])' ) );
-		self::assertSame( 'The saved Settings document is malformed. Runtime safety defaults remain in effect; no values were repaired.', $view->evaluate( 'string(//*[@id="ran-booster-general-error" and not(@data-feedback-key)]//p)' ) );
+			$_SERVER['QUERY_STRING'] = 'page=ran-booster-settings&general_saved=1';
+			$view                    = $this->general_view( $dashboard->get_settings()['data'] );
+			self::assertSame( 'Settings saved.', $view->evaluate( 'string(' . $result . ')' ) );
+
+			$GLOBALS['wpdb']->row = 'malformed';
+			$view                 = $this->general_view( $dashboard->get_settings()['data'] );
+			self::assertSame( 0.0, $view->evaluate( 'count(//*[@data-feedback-key="general_saved"])' ) );
+			self::assertSame( 'The saved Settings document is malformed. Runtime safety defaults remain in effect; no values were repaired.', $view->evaluate( 'string(//*[@id="ran-booster-general-error" and not(@data-feedback-key)]//p)' ) );
+		} finally {
+			unset( $_SERVER['QUERY_STRING'] );
+		}
 	}
 
 	public function test_settings_caches_status_and_payload_until_an_explicit_result_override(): void {

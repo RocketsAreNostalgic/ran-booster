@@ -610,11 +610,10 @@ class ProviderProfileAdminController {
 	): void {
 		$storage_unavailable = $exception instanceof SecretsStorageUnavailable;
 		$actionable_error    = $storage_unavailable
-			/* translators: Keep under 255 UTF-8 bytes so signed admin interaction notices can display this guidance verbatim. */
-			? __( 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.', 'ran-booster' )
+			? $this->storage_unavailable_error()
 			: $this->input_error( $exception );
-		$error        = $this->record_failure( $exception, $action, 'credential_profile', $actionable_error );
-		$htmx_request = $this->is_htmx_request();
+		$error               = $this->record_failure( $exception, $action, 'credential_profile', $actionable_error );
+		$htmx_request        = $this->is_htmx_request();
 		// Render the authorized native credential failure in this POST so its
 		// allowlisted draft never needs a redirect, URL payload or persisted store.
 		if ( 'save-access-profile' === $action && ! $htmx_request ) {
@@ -638,19 +637,38 @@ class ProviderProfileAdminController {
 		}
 		$this->interaction->respond_to_provider_profile_unexpected_failure( $request );
 	}
+	private function storage_unavailable_error(): string {
+		/* translators: Keep under 255 UTF-8 bytes so signed admin interaction notices can display this guidance verbatim. */
+		$translated = __( 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.', 'ran-booster' );
+
+		return 1 === preg_match( '/[^\p{Z}\p{C}\s]/u', $translated )
+			? $translated
+			: self::STORAGE_UNAVAILABLE_FALLBACK;
+	}
 	private function bounded_interaction_error( string $error, bool $storage_unavailable ): string {
+		if ( 1 === preg_match( '/[^\p{Z}\p{C}\s]/u', $error )
+			&& strlen( $error ) <= 255
+			&& 1 !== preg_match( '/[\x00-\x1F\x7F]/', $error ) ) {
+			return $error;
+		}
 		$clean = trim( (string) preg_replace( '/[\x00-\x1F\x7F]+/', ' ', $error ) );
-		if ( '' !== $clean && strlen( $clean ) <= 255 ) {
+		if ( 1 === preg_match( '/[^\p{Z}\p{C}\s]/u', $clean ) && strlen( $clean ) <= 255 ) {
 			return $clean;
 		}
 		if ( $storage_unavailable ) {
 			return self::STORAGE_UNAVAILABLE_FALLBACK;
 		}
-		$truncated = function_exists( 'mb_strcut' )
-			? trim( mb_strcut( $clean, 0, 252, 'UTF-8' ) )
-			: trim( substr( $clean, 0, 252 ) );
+		$truncated = 1 === preg_match(
+			'/\A(?:[\x00-\x7F]|[\xC2-\xDF][\x80-\xBF]|\xE0[\xA0-\xBF][\x80-\xBF]|[\xE1-\xEC\xEE\xEF][\x80-\xBF]{2}|\xED[\x80-\x9F][\x80-\xBF]|\xF0[\x90-\xBF][\x80-\xBF]{2}|[\xF1-\xF3][\x80-\xBF]{3}|\xF4[\x80-\x8F][\x80-\xBF]{2})*/',
+			substr( $clean, 0, 252 ),
+			$match
+		)
+			? trim( $match[0] )
+			: '';
 
-		return '' !== $truncated ? $truncated . '...' : 'Booster could not complete the credential request.';
+		return 1 === preg_match( '/[^\p{Z}\p{C}\s]/u', $truncated )
+			? $truncated . '...'
+			: 'Booster could not complete the credential request.';
 	}
 	private function is_htmx_request(): bool {
 		$header = $_SERVER['HTTP_HX_REQUEST'] ?? null;

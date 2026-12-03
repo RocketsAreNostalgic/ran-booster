@@ -1037,17 +1037,23 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 	public function test_multibyte_unavailable_storage_translation_preserves_signed_response_bound(): void {
 		$source            = 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.';
+		$padded_valid      = ' Secure storage hint. ';
 		$short_translation = 'एन्क्रिप्टेड क्रेडेंशियल संग्रहण उपलब्ध नहीं है। सेटिंग्स खोलें।';
 		$long_translation  = 'एन्क्रिप्टेड क्रेडेंशियल संग्रहण इस समय उपलब्ध नहीं है। इसे सेट अप करने या ठीक करने के लिए सेटिंग्स में सुरक्षित क्रेडेंशियल संग्रहण अनुभाग खोलें और जांचें।';
+		$unicode_blank     = "\u{00A0}\u{3000}";
+		self::assertSame( 22, strlen( $padded_valid ) );
 		self::assertLessThanOrEqual( 255, strlen( $short_translation ) );
 		self::assertGreaterThan( 255, strlen( $long_translation ) );
 
 		$valid = self::successful_mutations();
 		foreach (
 			array(
-				'short within 255 bytes' => array( $short_translation, $short_translation ),
-				'long over 255 bytes'    => array( $long_translation, $source ),
-			) as $translation_case
+				'padded valid within 255 bytes' => array( $padded_valid, $padded_valid ),
+				'short within 255 bytes'        => array( $short_translation, $short_translation ),
+				'long over 255 bytes'           => array( $long_translation, $source ),
+				'ascii whitespace only'         => array( "   \t ", $source ),
+				'unicode whitespace only'       => array( $unicode_blank, $source ),
+			) as $case_name => $translation_case
 		) {
 			list( $translated, $expected_signed )                 = $translation_case;
 			$GLOBALS['ran_booster_repository_admin_translations'] = array(
@@ -1055,6 +1061,20 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 					$source => $translated,
 				),
 			);
+
+			if ( str_contains( $case_name, 'whitespace only' ) ) {
+				$secrets = $this->createMock( SecretsFile::class );
+				$secrets->method( 'credential_profiles' )->willReturn( $this->secrets->credential_profiles( 'fixture' ) );
+				$secrets->expects( self::once() )->method( 'save_credential' )
+					->willThrowException( new SecretsStorageUnavailable( 'fixture-host /private/fixture/store.json secret-canary' ) );
+				$interaction          = new CapturingProviderProfileInteraction();
+				$dashboard            = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+				$dispatcher           = $this->dispatcher( $dashboard, $secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore() );
+				$_POST['ran_booster'] = $valid['save access'][0];
+				$_GET['view']         = 'credentials';
+				unset( $_SERVER['HTTP_HX_REQUEST'], $_SERVER['HTTP_HX_TARGET'], $_POST['ran_booster_interaction'] );
+				self::assertSame( $source, $this->native_failure( $dashboard, $interaction, $dispatcher ) );
+			}
 
 			foreach (
 				array(
@@ -1127,6 +1147,90 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				self::assertStringNotContainsString( 'fixture-host', $html );
 				self::assertStringNotContainsString( '/private/fixture/', $html );
 				self::assertStringNotContainsString( 'secret-canary', $html );
+			}
+		}
+	}
+
+	public function test_long_multibyte_validation_errors_truncate_on_utf8_boundaries(): void {
+		// 153 Devanagari characters plus two ASCII bytes = 461 UTF-8 bytes so byte 252 lands mid-character.
+		$long_message = 'a' . str_repeat( 'क', 153 ) . 'z';
+		self::assertSame( 461, strlen( $long_message ) );
+
+		$valid = self::successful_mutations();
+		foreach (
+			array(
+				'invalid credential input' => new InvalidCredentialInput( InvalidCredentialInput::INVALID_SECRET_SHAPE, $long_message ),
+				'credential request error' => new \RAN\Admin\CredentialRequestException( $long_message ),
+			) as $exception
+		) {
+			foreach (
+				array(
+					'delete access'  => 'delete_credential',
+					'save webhook'   => 'save_webhook',
+					'delete webhook' => 'delete_webhook',
+				) as $name => $method
+			) {
+				$secrets = $this->createMock( SecretsFile::class );
+				$secrets->method( 'credential_profiles' )->willReturn( $this->secrets->credential_profiles( 'fixture' ) );
+				$secrets->method( 'webhook_profiles' )->willReturn( $this->secrets->webhook_profiles( 'fixture' ) );
+				$secrets->expects( self::once() )->method( $method )->willThrowException( $exception );
+				$interaction = new CapturingProviderProfileInteraction();
+				$dashboard   = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+				$dispatcher  = $this->dispatcher( $dashboard, $secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore() );
+				$request     = $valid[ $name ][0];
+				$action      = $request['action'];
+				self::assertIsString( $action );
+				$_POST['ran_booster'] = $request;
+				$_GET['view']         = str_contains( $action, 'access' ) ? 'credentials' : 'signing-secrets';
+				unset( $_SERVER['HTTP_HX_REQUEST'], $_SERVER['HTTP_HX_TARGET'], $_POST['ran_booster_interaction'] );
+
+				$response = $interaction->dispatch( $dispatcher );
+				self::assertSame( 'validation_failure', $response->kind );
+				self::assertSame( 1, preg_match( '//u', $response->feedback_message ) );
+				self::assertLessThanOrEqual( 255, strlen( $response->feedback_message ) );
+				self::assertStringEndsWith( '...', $response->feedback_message );
+				self::assertStringStartsWith( 'aक', $response->feedback_message );
+			}
+
+			foreach (
+				array(
+					'save access'    => 'save_credential',
+					'delete access'  => 'delete_credential',
+					'save webhook'   => 'save_webhook',
+					'delete webhook' => 'delete_webhook',
+				) as $name => $method
+			) {
+				$secrets = $this->createMock( SecretsFile::class );
+				$secrets->method( 'credential_profiles' )->willReturn( $this->secrets->credential_profiles( 'fixture' ) );
+				$secrets->method( 'webhook_profiles' )->willReturn( $this->secrets->webhook_profiles( 'fixture' ) );
+				$secrets->expects( self::once() )->method( $method )->willThrowException( $exception );
+				$interaction = new CapturingProviderProfileInteraction();
+				$dashboard   = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+				$dispatcher  = $this->dispatcher( $dashboard, $secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore() );
+				$request     = $valid[ $name ][0];
+				$action      = $request['action'];
+				self::assertIsString( $action );
+				$_POST['ran_booster']             = $request;
+				$_GET['view']                     = str_contains( $action, 'access' ) ? 'credentials' : 'signing-secrets';
+				$_SERVER['HTTP_HX_REQUEST']       = 'true';
+				$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
+				$_POST['ran_booster_interaction'] = array(
+					'operation' => 'core:' . $action,
+					'target'    => ProviderProfileAdminController::TARGET_KEY,
+				);
+				$fiber                            = new \Fiber( static fn () => $dispatcher->dispatch_post_requests() );
+				ob_start();
+				try {
+					$fiber->start();
+					$html = (string) ob_get_contents();
+				} finally {
+					ob_end_clean();
+				}
+				self::assertTrue( $fiber->isSuspended() );
+				self::assertSame( 422, $interaction->status );
+				self::assertSame( 1, preg_match( '//u', $html ) );
+				self::assertStringContainsString( 'aक', $html );
+				self::assertStringContainsString( '...', $html );
 			}
 		}
 	}

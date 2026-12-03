@@ -41,12 +41,6 @@ foreach ( $extensions as $candidate ) {
 		break;
 	}
 }
-if ( 'activated' === $result && ( null === $result_extension || ! $result_extension['active'] ) ) {
-	$result = '';
-}
-if ( 'installed' === $result && ( null === $result_extension || 'Installed, inactive' !== $result_extension['state'] || ! ( $result_extension['selected_release_is_installed'] ?? false ) ) ) {
-	$result = '';
-}
 ?>
 <section class="ran-booster-page-shell ran-booster-extensions plugin-install-php" aria-labelledby="ran-booster-extensions-heading">
 	<header class="ran-booster-page-shell__header ran-booster-extensions__header">
@@ -56,14 +50,17 @@ if ( 'installed' === $result && ( null === $result_extension || 'Installed, inac
 	<div class="ran-booster-page-shell__body ran-booster-extensions__body">
 		<?php if ( null !== $result_extension && isset( $result_messages[ $result ] ) ) : ?>
 			<?php
-			$result_intent = in_array( $result, array( 'installed', 'activated' ), true ) ? 'success' : 'warning';
-			if ( 'success' === $result_intent ) {
+			$confirmed = ( 'activated' === $result && $result_extension['active'] )
+				|| ( 'installed' === $result && 'Installed, inactive' === $result_extension['state'] && ( $result_extension['selected_release_is_installed'] ?? false ) );
+			if ( $confirmed ) {
 				// A confirmed success goes to the snackbar host; without JavaScript it is this static notice.
 				echo \RAN\Admin\Feedback\FeedbackFlash::container( \RAN\Admin\Feedback\FeedbackFlash::item( 'extension_' . $result, 'success', $result_messages[ $result ] ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by item(); the key is a closed code.
 			} else {
-				// A result that is not a success stays inline as the record; the host reads its key and first paragraph.
+				$unconfirmed = in_array( $result, array( 'installed', 'activated' ), true );
+				$intent      = $unconfirmed ? 'info' : 'warning';
+				$message     = $unconfirmed ? __( 'Check the current extension status in Plugins.', 'ran-booster' ) : $result_messages[ $result ];
 				?>
-			<div data-feedback-key="extension_result" class="notice inline notice-warning ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" role="status" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $result_messages[ $result ] ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
+			<div data-feedback-key="extension_result" class="notice inline notice-<?php echo esc_attr( $intent ); ?> ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $intent ); ?>" role="status" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $intent ); ?>"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $message ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( $intent ); ?></div>
 			<?php } ?>
 		<?php endif; ?>
 		<div id="the-list" class="plugin-group ran-booster-extensions__grid">

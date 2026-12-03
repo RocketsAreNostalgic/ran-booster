@@ -155,9 +155,9 @@ final class CredentialExpiryNotice {
 			</p>
 				<p>
 					<?php if ( $this->reminders->can_snooze( $affected ) ) { ?>
-						<button type="button" class="button" data-ran-booster-notice-preference-mode="snooze"><?php esc_html_e( 'Remind me in 5 days', 'ran-booster' ); ?></button>
+						<button type="button" class="button hide-if-no-js" data-ran-booster-notice-preference-mode="snooze"><?php esc_html_e( 'Remind me in 5 days', 'ran-booster' ); ?></button>
 					<?php } ?>
-					<button type="button" class="button" data-ran-booster-notice-preference-mode="dismiss"><?php esc_html_e( 'Dismiss this reminder', 'ran-booster' ); ?></button>
+					<button type="button" class="button hide-if-no-js" data-ran-booster-notice-preference-mode="dismiss"><?php esc_html_e( 'Dismiss this reminder', 'ran-booster' ); ?></button>
 				</p>
 		</div><?php NoticeIcon::print_intent( substr( $class, 7 ) ); ?></div>
 		<?php

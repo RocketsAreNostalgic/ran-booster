@@ -17,6 +17,9 @@ function element(attributes = {}, extra = {}) {
 		setAttribute(name, value) {
 			this.attributes.set(name, String(value));
 		},
+		removeAttribute(name) {
+			this.attributes.delete(name);
+		},
 		hasAttribute(name) {
 			return this.attributes.has(name);
 		},
@@ -61,7 +64,9 @@ function install({
 		getElementById: (id) => regions[id] ?? null,
 	};
 	const spoken = [];
+	const windowListeners = new Map();
 	const window = {
+		addEventListener: (type, fn) => windowListeners.set(type, fn),
 		ranBoosterAnnounce: (message, politeness) =>
 			spoken.push({ message, politeness }),
 	};
@@ -87,7 +92,16 @@ function install({
 		return prevented;
 	}
 
-	return { listeners, calls, link, regions, base, click, spoken };
+	return {
+		listeners,
+		windowListeners,
+		calls,
+		link,
+		regions,
+		base,
+		click,
+		spoken,
+	};
 }
 
 test('a plain activation opens the banner, tab sections, sidebar and card action in the shared Dialog', () => {
@@ -171,41 +185,72 @@ test('without the helper or an opened dialog the fragment link follows natively'
 	assert.equal(declined.calls.length, 1);
 });
 
-test('an extension action submits once, shows its pending label and announces it', () => {
-	const page = install();
-	const button = element({ 'data-pending': 'Installing…' });
-	button.textContent = 'Install';
-	const form = element(
-		{},
-		{
-			matches: (selector) => selector === '.ran-booster-extension-action',
-			querySelector: () => button,
+for (const [action, pending, label] of [
+	['Install', 'Installing…', 'Install Bitbucket Cloud'],
+	['Activate', 'Activating…', null],
+]) {
+	test(`${action} submits once and restores its button on a cached pageshow`, () => {
+		const page = install();
+		const button = element(
+			{ 'data-pending': pending },
+			{ textContent: action, disabled: false }
+		);
+		if (label !== null) {
+			button.setAttribute('aria-label', label);
 		}
-	);
-	let prevented = 0;
-	const submit = () =>
-		page.listeners.get('submit')({
-			target: form,
-			preventDefault() {
-				prevented += 1;
-			},
-		});
+		const form = element(
+			{},
+			{
+				matches: (selector) =>
+					selector === '.ran-booster-extension-action',
+				querySelector: () => button,
+			}
+		);
+		let prevented = 0;
+		const submit = () =>
+			page.listeners.get('submit')({
+				target: form,
+				preventDefault() {
+					prevented += 1;
+				},
+			});
 
-	submit();
-	assert.equal(prevented, 0);
-	assert.equal(button.disabled, true);
-	assert.equal(button.textContent, 'Installing…');
-	assert.equal(button.getAttribute('aria-label'), 'Installing…');
-	assert.equal(form.getAttribute('aria-busy'), 'true');
-	assert.equal(form.hasAttribute('role'), false);
-	assert.equal(form.hasAttribute('aria-live'), false);
-	assert.deepEqual(page.spoken, [
-		{ message: 'Installing…', politeness: 'polite' },
-	]);
-	submit();
-	assert.equal(prevented, 1);
-	assert.equal(page.spoken.length, 1, 'a repeated submit is not announced');
+		submit();
+		assert.equal(prevented, 0);
+		assert.equal(button.disabled, true);
+		assert.equal(button.textContent, pending);
+		assert.equal(button.getAttribute('aria-label'), pending);
+		assert.equal(form.getAttribute('aria-busy'), 'true');
+		assert.equal(form.hasAttribute('role'), false);
+		assert.equal(form.hasAttribute('aria-live'), false);
+		assert.deepEqual(page.spoken, [
+			{ message: pending, politeness: 'polite' },
+		]);
+		submit();
+		assert.equal(prevented, 1);
+		assert.equal(
+			page.spoken.length,
+			1,
+			'a repeated submit is not announced'
+		);
 
+		const pageshow = page.windowListeners.get('pageshow');
+		pageshow({ persisted: false });
+		assert.equal(button.disabled, true);
+		pageshow({ persisted: true });
+		assert.equal(form.hasAttribute('aria-busy'), false);
+		assert.equal(button.disabled, false);
+		assert.equal(button.textContent, action);
+		assert.equal(button.getAttribute('aria-label'), label);
+		assert.equal(page.spoken.length, 1);
+		submit();
+		assert.equal(prevented, 1);
+		assert.equal(page.spoken.length, 2);
+	});
+}
+
+test('submitting another form leaves it idle', () => {
+	const page = install();
 	const other = element({}, { matches: () => false });
 	page.listeners.get('submit')({ target: other });
 	assert.equal(other.hasAttribute('aria-busy'), false);

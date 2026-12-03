@@ -63,7 +63,7 @@ final class DeploymentAdminPresenter {
 			. esc_html( $summary ) . ' '
 			. esc_html( (string) $primary['package_slug'] . ' (' . (string) $primary['provider_label'] . '): ' ) . wp_kses_post( DeploymentOutcomeMessage::for_code_html( (string) $primary['outcome_code'], $this->retained_branch_facts( (string) $primary['correlation_id'], (int) $primary['attempt_id'] ) ) )
 			. '</p><p><a class="button button-primary" href="' . esc_url( $this->activity_url( $primary ) ) . '">' . esc_html( __( 'Review deployment', 'ran-booster' ) ) . '</a>'
-			. $credential_link . ' <button type="button" class="button" data-ran-booster-notice-preference-mode="acknowledge">' . esc_html( __( 'Acknowledge this incident', 'ran-booster' ) ) . '</button></p></div>' . NoticeIcon::markup( 'error' ) . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Every dynamic value is escaped above; NoticeIcon::markup() escapes its path data.
+			. $credential_link . ' <button type="button" class="button hide-if-no-js" data-ran-booster-notice-preference-mode="acknowledge">' . esc_html( __( 'Acknowledge this incident', 'ran-booster' ) ) . '</button></p></div>' . NoticeIcon::markup( 'error' ) . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Every dynamic value is escaped above; NoticeIcon::markup() escapes its path data.
 	}
 
 	/** @return array{message: array<string, string>, context: array<string, string>}|null */

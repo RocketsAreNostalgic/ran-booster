@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\Admin;
 
 use RAN\Admin\Component\NoticeIcon;
+use RAN\Deployment\PackageMutationGuard;
 use RAN\Secrets\SecretsStorageUnavailable;
 
 /**
@@ -49,9 +50,10 @@ final class CredentialExpiryNotice {
 		$base_url = function_exists( 'is_network_admin' ) && is_network_admin()
 			? network_admin_url( 'admin.php' )
 			: admin_url( 'admin.php' );
+		$writable = ! PackageMutationGuard::file_mods_disabled();
 		$items    = array();
 		foreach ( $this->affected as $row ) {
-			$url     = ProviderTabLinks::link( $this->links, $base_url, $row['provider'], '&view=credentials' . ( $row['editable'] && '' !== $row['id'] ? '&replace_credential=' . rawurlencode( $row['id'] ) : '' ) );
+			$url     = ProviderTabLinks::link( $this->links, $base_url, $row['provider'], '&view=credentials' . ( $writable && $row['editable'] && '' !== $row['id'] ? '&replace_credential=' . rawurlencode( $row['id'] ) : '' ) );
 			$items[] = array(
 				'provider'             => $row['provider'],
 				'provider_label'       => $row['provider_label'],
@@ -112,6 +114,7 @@ final class CredentialExpiryNotice {
 		$base_url  = function_exists( 'is_network_admin' ) && is_network_admin()
 			? network_admin_url( 'admin.php' )
 			: admin_url( 'admin.php' );
+		$writable  = ! PackageMutationGuard::file_mods_disabled();
 		$providers = array();
 		foreach ( $affected as $status ) {
 			$providers[ $status['provider'] ] = $status['provider_label'];
@@ -137,9 +140,9 @@ final class CredentialExpiryNotice {
 						/* translators: 1: credential label. 2: repository provider label. 3: credential expiry status. */
 						echo esc_html( sprintf( __( '%1$s (%2$s): %3$s.', 'ran-booster' ), $status['label'], $status['provider_label'], $status['badge_label'] ) );
 						?>
-						<?php if ( $status['editable'] ) { ?>
+						<?php if ( $writable && $status['editable'] ) { ?>
 							<a href="<?php echo esc_url( ProviderTabLinks::link( $this->links, $base_url, $status['provider'], '&view=credentials&replace_credential=' . rawurlencode( $status['id'] ) ) ); ?>"><?php /* translators: %s is the credential label. */ echo esc_html( sprintf( __( 'Replace %s', 'ran-booster' ), $status['label'] ) ); ?></a>
-						<?php } else { ?>
+						<?php } elseif ( ! $status['editable'] ) { ?>
 							<span><?php esc_html_e( 'This credential is managed by deployment configuration; update it there.', 'ran-booster' ); ?></span>
 						<?php } ?>
 					</li>

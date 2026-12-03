@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin;
 
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 require_once __DIR__ . '/CredentialExpiryWordPressFunctions.php';
 require_once __DIR__ . '/CredentialExpiryGlobalWordPressFunctions.php';
 
@@ -94,6 +95,8 @@ final class CredentialExpiryReminderTest extends TestCase {
 			rmdir( $this->directory );
 		}
 		unset(
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'],
+			$GLOBALS['ran_booster_package_mutation_guard_contexts'],
 			$_POST['mode'],
 			$_POST['state'],
 			$_POST['scope'],
@@ -589,6 +592,24 @@ final class CredentialExpiryReminderTest extends TestCase {
 		ob_start();
 		( new CredentialExpiryNotice( $this->reminders() ) )->render();
 		self::assertSame( '', (string) ob_get_clean() );
+	}
+
+	public function test_file_mods_disabled_keeps_expiry_links_read_only(): void {
+		$this->credential( 'saved', 'Saved token' );
+		$this->provider_expiry( 'saved', $this->now->modify( '+2 days' ) );
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+		$notice = new CredentialExpiryNotice( $this->reminders() );
+
+		ob_start();
+		$notice->render();
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'Saved token (GitHub)', $html );
+		self::assertStringContainsString( 'tab=gh&amp;view=credentials">Review GitHub credentials</a>', $html );
+		self::assertStringNotContainsString( 'replace_credential=', $html );
+		self::assertStringNotContainsString( 'Replace Saved token', $html );
+		self::assertStringNotContainsString( 'managed by deployment configuration', $html );
+		self::assertStringEndsWith( 'tab=gh&view=credentials', $notice->overview_summary()['items'][0]['url'] );
 	}
 
 	public function test_notice_pairs_each_credential_with_its_own_action_across_providers(): void {

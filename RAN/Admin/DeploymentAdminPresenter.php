@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace RAN\Admin;
 
 use RAN\Admin\Component\NoticeIcon;
-use RAN\Deployment\{DeploymentAttempt, DeploymentAttemptRepository, DeploymentOutcome, DeploymentStorageFailure};
+use RAN\Deployment\{DeploymentAttempt, DeploymentAttemptRepository, DeploymentOutcome, DeploymentStorageFailure, PackageMutationGuard};
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\Logging\BoosterLogger;
 use RAN\Activity\ActivityStore;
@@ -55,7 +55,7 @@ final class DeploymentAdminPresenter {
 			_n( '%d managed package needs attention.', '%d managed packages need attention.', $count, 'ran-booster' ),
 			$count
 		);
-		$credential_link = is_string( $primary['credential_id'] ) && '' !== $primary['credential_id']
+		$credential_link = is_string( $primary['credential_id'] ) && '' !== $primary['credential_id'] && ! PackageMutationGuard::file_mods_disabled()
 			? '<a class="button" href="' . esc_url( $this->credential_url( $primary ) ) . '">' . esc_html( __( 'Replace credential', 'ran-booster' ) ) . '</a>'
 			: '';
 		echo '<div class="notice notice-error is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-background-failure-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global" data-ran-booster-notice-preference="failure" data-ran-booster-notice-state="' . esc_attr( $state ) . '"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><strong>'

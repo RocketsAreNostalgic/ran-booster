@@ -139,6 +139,8 @@ function fixture({ clipboard, crypto, secretValue = '' } = {}) {
 		dataset: {
 			copiedMessage: 'Secret copied.',
 			copyFailedMessage: 'Clipboard failed; copy manually.',
+			copyMaskedFailedMessage:
+				'Clipboard failed; choose Show secret, then copy manually.',
 			generatedMessage: 'Secret generated.',
 			generationFailedMessage: 'Secure generation unavailable.',
 		},
@@ -383,13 +385,29 @@ test('generation and clipboard failures remain secret-free', async () => {
 		assert.doesNotMatch(state.status.textContent, /existing-webhook/);
 
 		await copyToClipboard(state.copy);
+		assert.equal(state.secret.type, 'password');
 		assert.equal(
 			state.status.textContent,
-			'Clipboard failed; copy manually.'
+			'Clipboard failed; choose Show secret, then copy manually.'
 		);
 		assert.equal(state.secret.focusCount, 1);
 		assert.equal(state.secret.selectCount, 1);
 		assert.doesNotMatch(state.status.textContent, /existing-webhook/);
+
+		state.visibility.listeners.get('click')();
+		assert.equal(state.secret.type, 'text');
+		assert.equal(state.secret.focusCount, 2);
+		assert.equal(state.secret.selectCount, 2);
+		assert.equal(
+			state.status.textContent,
+			'Clipboard failed; copy manually.'
+		);
+
+		await copyToClipboard(state.copy);
+		assert.equal(
+			state.status.textContent,
+			'Clipboard failed; copy manually.'
+		);
 	} finally {
 		cleanup();
 	}

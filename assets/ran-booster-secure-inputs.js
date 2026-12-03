@@ -201,7 +201,10 @@
 			state.pending = false;
 			state.observer?.disconnect();
 			state.observer = null;
-			let message = status.dataset.copyFailedMessage;
+			const masked = field && value.type === 'password';
+			let message =
+				(masked && status.dataset.copyMaskedFailedMessage) ||
+				status.dataset.copyFailedMessage;
 			try {
 				if (field) {
 					value.focus();
@@ -215,10 +218,12 @@
 					selection.addRange(range);
 				}
 			} catch {
-				message = __(
-					'Clipboard access failed. Select the value and use your browser copy command.',
-					'ran-booster'
-				);
+				message =
+					(masked && status.dataset.copyMaskedFailedMessage) ||
+					__(
+						'Clipboard access failed. Select the value and use your browser copy command.',
+						'ran-booster'
+					);
 			}
 			status.classList.remove('screen-reader-text');
 			status.textContent = message;
@@ -399,8 +404,15 @@
 			visibility,
 			visibilityIcon,
 			function () {
-				if (status.textContent === status.dataset.copyFailedMessage) {
+				if (
+					status.textContent === status.dataset.copyFailedMessage ||
+					status.textContent ===
+						status.dataset.copyMaskedFailedMessage
+				) {
 					input.select();
+					if (status.dataset.copyFailedMessage) {
+						showStatus(status.dataset.copyFailedMessage);
+					}
 				}
 			}
 		);

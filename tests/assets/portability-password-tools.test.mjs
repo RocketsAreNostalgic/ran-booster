@@ -142,6 +142,8 @@ function fixture({ clipboard, crypto, passwordValue = '' } = {}) {
 		dataset: {
 			copiedMessage: 'Password copied.',
 			copyFailedMessage: 'Clipboard failed; copy manually.',
+			copyMaskedFailedMessage:
+				'Clipboard failed; choose Show password, then copy manually.',
 			generatedMessage: 'Password generated.',
 			generationFailedMessage: 'Secure generation unavailable.',
 		},
@@ -426,7 +428,7 @@ test('generation failure leaves existing values untouched', () => {
 	}
 });
 
-test('clipboard failure selects the still-masked password for manual copy', async () => {
+test('clipboard failure keeps masked passwords masked and guides reveal before manual copy', async () => {
 	const failures = [
 		undefined,
 		{
@@ -445,11 +447,12 @@ test('clipboard failure selects the still-masked password for manual copy', asyn
 
 		try {
 			await copyToClipboard(state.copy);
+			assert.equal(state.password.type, 'password');
 			assert.equal(state.password.focusCount, 1);
 			assert.equal(state.password.selectCount, 1);
 			assert.equal(
 				state.status.textContent,
-				'Clipboard failed; copy manually.'
+				'Clipboard failed; choose Show password, then copy manually.'
 			);
 			assert.equal(
 				state.status.classList.contains('screen-reader-text'),
@@ -464,6 +467,12 @@ test('clipboard failure selects the still-masked password for manual copy', asyn
 			assert.equal(state.password.type, 'text');
 			assert.equal(state.password.focusCount, 2);
 			assert.equal(state.password.selectCount, 2);
+
+			await copyToClipboard(state.copy);
+			assert.equal(
+				state.status.textContent,
+				'Clipboard failed; copy manually.'
+			);
 		} finally {
 			cleanup();
 		}

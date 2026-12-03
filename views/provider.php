@@ -45,6 +45,7 @@
  * @var int $webhook_row_count
  * @var int $webhook_secret_limit
  * @var bool $webhook_at_capacity
+ * @var bool $webhook_owner_scope
  * @var array<string, string> $credential_scopes
  * @var array<string, string> $credential_sort_urls
  * @var array<string, string> $package_type_labels
@@ -82,6 +83,8 @@ if ( ! defined( 'WPINC' ) ) {
 
 $credentials_read_only          = isset( $file_mods_disabled ) && true === $file_mods_disabled;
 $file_mods_notice_id            = 'ran-booster-provider-file-mods-notice';
+$webhook_capacity_note          = sprintf( /* translators: %d: the Git provider's signing-secret limit. */ __( 'Limit of %d signing secrets reached.', 'ran-booster' ), $webhook_secret_limit ) . ' '
+	. ( $webhook_owner_scope ? __( 'One shared owner secret can verify several repositories.', 'ran-booster' ) : __( 'Remove a secret before adding another.', 'ran-booster' ) );
 $credential_validation_feedback = isset( $credential_validation_feedback ) && is_array( $credential_validation_feedback ) ? $credential_validation_feedback : null;
 $credential_feedback_for        = static function ( array $profile ) use ( $provider, $credential_validation_feedback ): array {
 	$matches = ( $credential_validation_feedback['provider'] ?? null ) === $provider['code'] && ( $credential_validation_feedback['id'] ?? null ) === (string) $profile['id'];
@@ -219,14 +222,16 @@ $render_webhook_cell    = static function ( array $profile, string $column ) use
 	}
 
 	if ( $credentials_read_only ) {
-		?>
-		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></button><button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>
+		if ( empty( $profile['retired'] ) ) {
+			?>
+			<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></button><?php } ?><button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>
 		<?php
 		return;
 	}
 
-	?>
-	<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-scope="<?php echo esc_attr( $profile['scope'] ); ?>" data-target="<?php echo esc_attr( $profile['target'] ); ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></button><form method="post" action="" class="ran-booster-inline-form" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-delete-webhook-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-vals="<?php echo esc_attr( $delete_webhook_interaction_values ); ?>">
+	if ( empty( $profile['retired'] ) ) {
+		?>
+		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-scope="<?php echo esc_attr( $profile['scope'] ); ?>" data-target="<?php echo esc_attr( $profile['target'] ); ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></button><?php } ?><form method="post" action="" class="ran-booster-inline-form" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-delete-webhook-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-vals="<?php echo esc_attr( $delete_webhook_interaction_values ); ?>">
 	<?php
 	foreach ( $provider_mutation_fields as $name => $value ) {
 		?>
@@ -281,7 +286,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				?>
 			</p>
 			<?php if ( 'signing-secrets' === $provider_view && $has_webhook_settings && $webhook_at_capacity ) { ?>
-				<p id="ran-booster-webhook-capacity-note" class="ran-booster-page-heading__description"><?php echo esc_html( sprintf( /* translators: %d: the Git provider's signing-secret limit. */ __( 'Limit of %d signing secrets reached. One shared owner secret can verify several repositories.', 'ran-booster' ), $webhook_secret_limit ) ); ?></p>
+				<p id="ran-booster-webhook-capacity-note" class="ran-booster-page-heading__description"><?php echo esc_html( $webhook_capacity_note ); ?></p>
 			<?php } ?>
 		</div>
 		<?php if ( 'credentials' === $provider_view && $has_credential_settings ) { ?>
@@ -417,16 +422,12 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 						$webhook_summary['tone'],
 						$webhook_summary['heading'],
 						$webhook_summary['description'],
-						static function () use ( $secrets_url, $storage_unavailable, $webhook_row_count, $credentials_read_only, $file_mods_notice_id, $webhook_at_capacity, $webhook_secret_limit ): void {
+						static function () use ( $secrets_url, $storage_unavailable, $webhook_row_count, $credentials_read_only, $file_mods_notice_id ): void {
 							if ( 0 === $webhook_row_count ) {
-								if ( $credentials_read_only || $webhook_at_capacity ) {
-									// Saved secrets whose scope the provider no longer lists still fill the limit.
+								if ( $credentials_read_only ) {
 									?>
-									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( trim( ( $credentials_read_only ? $file_mods_notice_id : '' ) . ( $webhook_at_capacity ? ' ran-booster-webhook-overview-capacity-note' : '' ) ) ); ?>"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
-									<?php if ( $webhook_at_capacity ) { ?>
-										<p id="ran-booster-webhook-overview-capacity-note" class="ran-booster-status-summary__description"><?php echo esc_html( sprintf( /* translators: %d: the Git provider's signing-secret limit. */ __( 'Limit of %d signing secrets reached. One shared owner secret can verify several repositories.', 'ran-booster' ), $webhook_secret_limit ) ); ?></p>
-										<?php
-									}
+									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
+									<?php
 								} else {
 									?>
 									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>

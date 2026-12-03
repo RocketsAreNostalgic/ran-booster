@@ -203,4 +203,6 @@ secrets above the limit.
 The Signing secrets table shows `N of LIMIT secrets` in its footer. The `Rows`
 page-size control appears only when the limit is above one 20-row page. At the
 limit, **Add webhook secret** is disabled with a note pointing to shared owner
-secrets.
+secrets, or only to removing a secret when the Git provider offers no owner
+scope. A saved secret whose scope the Git provider no longer offers stays in the
+table and counts toward the limit; it can be deleted but not edited.

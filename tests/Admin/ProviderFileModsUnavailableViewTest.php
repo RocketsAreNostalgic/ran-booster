@@ -224,13 +224,16 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$html  = $this->render_provider( 'signing-secrets', array(), $webhooks );
 		$xpath = $this->xpath( $html );
 
-		self::assertStringNotContainsString( 'Retired scope secret', $html, 'The provider metadata no longer lists that scope.' );
+		self::assertStringContainsString( 'Retired scope secret', $html, 'A secret whose scope the provider no longer lists stays visible.' );
+		self::assertStringContainsString( 'Retired-scope (no longer offered) · legacy', $html );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[.//input[@name="ran_booster[id]" and @value="retired_scope_hook"]]//button[normalize-space(.)="Delete"])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[@data-id="retired_scope_hook"])' ), 'It cannot be edited into an unsupported scope.' );
 		self::assertStringContainsString( '<span>16 of 16 secrets</span>', $html );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@disabled and @aria-describedby="ran-booster-webhook-capacity-note" and normalize-space(.)="Add webhook secret"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[not(@disabled) and normalize-space(.)="Add webhook secret"])' ) );
 	}
 
-	public function test_overview_disables_add_when_every_saved_secret_is_outside_the_listed_scopes(): void {
+	public function test_overview_links_to_retired_scope_secrets_instead_of_offering_add(): void {
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 		$webhooks = array_map(
 			static fn ( array $webhook ): array => array( 'scope' => 'retired-scope' ) + $webhook,
@@ -240,9 +243,8 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$html  = $this->render_provider( 'overview', array(), $webhooks );
 		$xpath = $this->xpath( $html );
 
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-webhook-overview-capacity-note" and contains(., "Limit of 16 signing secrets reached.") and contains(., "shared owner secret")])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-webhook-overview-capacity-note" and normalize-space(.)="Add webhook secret"])' ) );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[not(@disabled) and normalize-space(.)="Add webhook secret"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//a[normalize-space(.)="Manage signing secrets"])' ), 'Retired-scope secrets count as rows, so the overview leads to them.' );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[normalize-space(.)="Add webhook secret"])' ) );
 		self::assertStringNotContainsString( 'data-modal="webhook"', $html );
 	}
 
@@ -255,22 +257,22 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertSame( 1.0, $secrets->evaluate( 'count(//p[@id="ran-booster-webhook-capacity-note" and contains(., "Limit of 16 signing secrets reached.")])' ) );
 		self::assertSame( 1.0, $secrets->evaluate( 'count(//*[@id="ran-booster-provider-file-mods-notice"])' ) );
 		self::assertSame( 1.0, $secrets->evaluate( 'count(//button[@disabled and @aria-describedby="' . $both . '" and normalize-space(.)="Add webhook secret"])' ) );
+	}
 
-		$overview = $this->xpath(
-			$this->render_provider(
-				'overview',
-				array(),
-				array_map(
-					static fn ( array $webhook ): array => array( 'scope' => 'retired-scope' ) + $webhook,
-					$this->many_webhooks( 16 )
-				)
-			)
-		);
+	public function test_retired_owner_secrets_above_the_limit_stay_deletable_on_a_repository_only_provider(): void {
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 
-		self::assertSame( 1.0, $overview->evaluate( 'count(//p[@id="ran-booster-webhook-overview-capacity-note" and contains(., "Limit of 16 signing secrets reached.")])' ) );
-		self::assertSame( 1.0, $overview->evaluate( 'count(//*[@id="ran-booster-provider-file-mods-notice"])' ) );
-		self::assertSame( 1.0, $overview->evaluate( 'count(//button[@disabled and @aria-describedby="ran-booster-provider-file-mods-notice ran-booster-webhook-overview-capacity-note" and normalize-space(.)="Add webhook secret"])' ) );
-		self::assertSame( 0.0, $overview->evaluate( 'count(//button[not(@disabled) and normalize-space(.)="Add webhook secret"])' ) );
+		foreach ( array( 17, 16 ) as $count ) {
+			$html  = $this->render_provider( 'signing-secrets', array(), $this->many_webhooks( $count ), array(), true );
+			$xpath = $this->xpath( $html );
+
+			self::assertStringContainsString( '<span>' . $count . ' of 16 secrets</span>', $html );
+			self::assertSame( (float) $count, $xpath->evaluate( 'count(//form[.//input[@name="ran_booster[action]" and @value="delete-webhook-profile"]]//button[not(@disabled) and normalize-space(.)="Delete"])' ) );
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//button[normalize-space(.)="Edit"])' ), 'Owner scope is no longer offered, so no secret can be edited into it.' );
+			self::assertStringContainsString( 'Owner (no longer offered) · owner1', $html );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@disabled and @aria-describedby="ran-booster-webhook-capacity-note" and normalize-space(.)="Add webhook secret"])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-webhook-capacity-note" and normalize-space(.)="Limit of 16 signing secrets reached. Remove a secret before adding another."])' ), 'No shared owner advice when owner scope is not offered.' );
+		}
 	}
 
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
@@ -424,8 +426,8 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 	 * @param list<array<string, mixed>> $webhooks
 	 * @param array<string, mixed> $form_request
 	 */
-	private function render_provider( string $view, array $credentials, array $webhooks, array $form_request = array() ): string {
-		$presenter = $this->presenter( $credentials, $webhooks );
+	private function render_provider( string $view, array $credentials, array $webhooks, array $form_request = array(), bool $repository_only = false ): string {
+		$presenter = $this->presenter( $credentials, $webhooks, $repository_only );
 		$data      = $presenter->build( 'fixture' );
 		$data     += array(
 			'credential_validation_feedback'     => null,
@@ -456,13 +458,13 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 	 * @param list<array<string, mixed>> $credentials
 	 * @param list<array<string, mixed>> $webhooks
 	 */
-	private function presenter( array $credentials, array $webhooks ): ProviderSettingsPresenter {
+	private function presenter( array $credentials, array $webhooks, bool $repository_only = false ): ProviderSettingsPresenter {
 		$secrets = $this->createStub( SecretsFile::class );
 		$secrets->method( 'credential_profiles' )->willReturn( $credentials );
 		$secrets->method( 'webhook_profiles' )->willReturn( $webhooks );
 
 		$policies = new ProviderSecretPolicyCatalog();
-		$registry = new ProviderRegistry( array( $this->fixture_provider() ), $policies );
+		$registry = new ProviderRegistry( array( $this->fixture_provider( $repository_only ) ), $policies );
 
 		return new ProviderSettingsPresenter(
 			$registry,
@@ -473,19 +475,20 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		);
 	}
 
-	private function fixture_provider(): RepositoryProvider {
+	private function fixture_provider( bool $repository_only = false ): RepositoryProvider {
 		$code              = ProviderCode::parse( 'fixture' );
 		$credential_policy = new ExternalFixtureCredentialPolicy( $code );
 		$webhook_policy    = $this->createStub( ProviderWebhookPolicy::class );
 		$webhook_policy->method( 'get_provider' )->willReturn( $code );
 		$diagnostics = $this->createStub( ProviderDiagnostics::class );
 
-		return new class( $code, $credential_policy, $webhook_policy, $diagnostics ) implements RepositoryProvider, ProviderCredentialPolicySupplier, CredentialValidator, WebhookNormalizer, CredentialedPublicRepositoryBrowser {
+		return new class( $code, $credential_policy, $webhook_policy, $diagnostics, $repository_only ) implements RepositoryProvider, ProviderCredentialPolicySupplier, CredentialValidator, WebhookNormalizer, CredentialedPublicRepositoryBrowser {
 			public function __construct(
 				private ProviderCode $code,
 				private ProviderCredentialPolicy $credential_policy,
 				private ProviderWebhookPolicy $webhook_policy,
-				private ProviderDiagnostics $diagnostics
+				private ProviderDiagnostics $diagnostics,
+				private bool $repository_only
 			) {}
 
 			public function get_metadata(): ProviderMetadata {
@@ -504,9 +507,13 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 								array( new CredentialFieldMetadata( 'tenant', 'Tenant', 'text', true ) )
 							),
 						),
-						array(
-							new WebhookScopeMetadata( 'owner', 'Fixture owner', true, 'Owner' ),
-							new WebhookScopeMetadata( 'repository', 'Fixture repository', true, 'Repository' ),
+						array_values(
+							array_filter(
+								array(
+									$this->repository_only ? null : new WebhookScopeMetadata( 'owner', 'Fixture owner', true, 'Owner' ),
+									new WebhookScopeMetadata( 'repository', 'Fixture repository', true, 'Repository' ),
+								)
+							)
 						)
 					)
 				);

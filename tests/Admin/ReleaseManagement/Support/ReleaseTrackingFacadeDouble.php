@@ -63,6 +63,9 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 	/** @var null|callable():void */
 	public $after_candidate_list = null;
 
+	/** @var null|callable():void Runs as the refresh ends, where the real facade announces what it stored. */
+	public $after_refresh = null;
+
 	/** @var null|callable():void */
 	public $after_candidate_inspection = null;
 
@@ -171,6 +174,9 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 			: false );
 		if ( false !== $stored ) {
 			$this->store_check( $stored['status'], $stored['reason'] );
+		}
+		if ( null !== $this->after_refresh ) {
+			( $this->after_refresh )();
 		}
 
 		return $result;

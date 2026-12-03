@@ -1265,25 +1265,30 @@ class Dashboard {
 			}
 		}
 
-		\RAN\WordPress\WordPressUpdaterLock::take_refusal();
-		$outcome = $this->provider_settings->check_package_repository_branch( $type, $package );
-		if ( 'unable_to_check' === $outcome ) {
-			$this->name_refusing_lock_owner( \RAN\WordPress\WordPressUpdaterLock::take_refusal() );
-		}
-		set_transient( $marker, $outcome, 3600 );
-		BoosterLogger::log(
-			'repository branch check completed',
-			array(
-				'event'        => 'repository_branch_checked',
-				'operation'    => 'repository_branch_check',
-				'outcome_code' => $outcome,
-				'package_slug' => (string) $package->get_slug(),
-				'provider'     => (string) $package->get_provider_code(),
-				'source'       => $package->get_source()->value,
-				'step'         => 'package_branch_check',
-			)
+		// A ran_booster_activity_recorded listener runs once the one-time result is saved and logged.
+		return \RAN\Activity\ActivityStore::announce_after(
+			function () use ( $type, $package, $marker ): string {
+				\RAN\WordPress\WordPressUpdaterLock::take_refusal();
+				$outcome = $this->provider_settings->check_package_repository_branch( $type, $package );
+				if ( 'unable_to_check' === $outcome ) {
+					$this->name_refusing_lock_owner( \RAN\WordPress\WordPressUpdaterLock::take_refusal() );
+				}
+				set_transient( $marker, $outcome, 3600 );
+				BoosterLogger::log(
+					'repository branch check completed',
+					array(
+						'event'        => 'repository_branch_checked',
+						'operation'    => 'repository_branch_check',
+						'outcome_code' => $outcome,
+						'package_slug' => (string) $package->get_slug(),
+						'provider'     => (string) $package->get_provider_code(),
+						'source'       => $package->get_source()->value,
+						'step'         => 'package_branch_check',
+					)
+				);
+				return $outcome;
+			}
 		);
-		return $outcome;
 	}
 
 	private function requested_package_release_save_check( Package $package, string $type ): ?string {
@@ -1327,32 +1332,37 @@ class Dashboard {
 			return 'refresh_unchecked';
 		}
 
-		$outcome = apply_filters(
-			'ran_booster_admin_package_save_release_check',
-			null,
-			$type,
-			(string) $package->get_identifier(),
-			$package->get_source_revision()
-		);
-		if ( ! is_array( $outcome ) || ! is_string( $outcome['code'] ?? null ) || 1 !== preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/D', $outcome['code'] ) ) {
-			return null;
-		}
+		// A ran_booster_activity_recorded listener runs once the one-time result is saved and logged.
+		return \RAN\Activity\ActivityStore::announce_after(
+			function () use ( $type, $package, $marker ): ?string {
+				$outcome = apply_filters(
+					'ran_booster_admin_package_save_release_check',
+					null,
+					$type,
+					(string) $package->get_identifier(),
+					$package->get_source_revision()
+				);
+				if ( ! is_array( $outcome ) || ! is_string( $outcome['code'] ?? null ) || 1 !== preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/D', $outcome['code'] ) ) {
+					return null;
+				}
 
-		$code = $outcome['code'];
-		set_transient( $marker, $code, 3600 );
-		BoosterLogger::log(
-			'release save check completed',
-			array(
-				'event'        => 'release_save_checked',
-				'operation'    => 'release_save_check',
-				'outcome_code' => $code,
-				'package_slug' => (string) $package->get_slug(),
-				'provider'     => (string) $package->get_provider_code(),
-				'source'       => $package->get_source()->value,
-				'step'         => 'package_release_check',
-			)
+				$code = $outcome['code'];
+				set_transient( $marker, $code, 3600 );
+				BoosterLogger::log(
+					'release save check completed',
+					array(
+						'event'        => 'release_save_checked',
+						'operation'    => 'release_save_check',
+						'outcome_code' => $code,
+						'package_slug' => (string) $package->get_slug(),
+						'provider'     => (string) $package->get_provider_code(),
+						'source'       => $package->get_source()->value,
+						'step'         => 'package_release_check',
+					)
+				);
+				return $code;
+			}
 		);
-		return $code;
 	}
 
 	/**

@@ -10,6 +10,8 @@ require_once __DIR__ . '/WordPressWorkerWakeupCron.php';
 require_once __DIR__ . '/WordPressWorkerWakeupWordPressFunctions.php';
 require_once __DIR__ . '/AttemptRepositoryDatabase.php';
 require_once dirname( __DIR__ ) . '/Portability/WpPusherCoexistenceWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
 
 use DateTimeImmutable;
 use PHPUnit\Framework\TestCase;
@@ -142,6 +144,44 @@ final class DeploymentWorkerTest extends TestCase {
 		self::assertSame( 'running', $this->database->rows[1]['state'] );
 	}
 
+	public function test_activity_listeners_run_after_the_next_worker_wakeup(): void {
+		$this->admit( 'first' );
+		$this->admit( 'second' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$connection                              = new \RAN\Tests\Activity\ActivityConnection();
+		$connection->read_results                = array(
+			array(
+				(object) array(
+					'correlation'      => str_repeat( 'a', 32 ),
+					'operation'        => 'update',
+					'provider'         => 'gh',
+					'subject_type'     => 'plugin',
+					'subject_identity' => 'first',
+					'status'           => 'succeeded',
+					'stage'            => '',
+					'reason'           => 'deployed',
+					'actor'            => '0',
+					'started_at'       => '2026-07-19 00:00:00',
+					'completed_at'     => \RAN\Tests\Activity\ActivityConnection::WRITTEN,
+					'facts'            => '[]',
+					'provenance'       => 'core',
+				),
+			),
+		);
+		$this->coordinator->stores_outcome       = static fn (): bool => ( new \RAN\Activity\ActivityStore( $connection ) )->complete( 1, 'succeeded', 'deployed' );
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function (): never {
+			throw new \DomainException( 'Listener failure after ' . count( WordPressWorkerWakeupCron::$events ) . ' wakeup.' );
+		};
+		try {
+			$this->worker()->run_once();
+			self::fail( 'The listener exception must reach the cron caller.' );
+		} catch ( \DomainException $failure ) {
+			self::assertSame( 'Listener failure after 1 wakeup.', $failure->getMessage() );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_options'] );
+		}
+	}
+
 	public function test_coordinator_throwable_leaves_the_running_attempt_protected(): void {
 		$attempt                    = $this->admit( 'failure' );
 		$this->coordinator->failure = new RuntimeException( 'sensitive execution failure' );
@@ -243,8 +283,9 @@ final class WorkerCoordinator extends DeploymentCoordinator {
 
 	public int $calls = 0;
 	/** @var list<int> */
-	public array $attempt_ids   = array();
-	public ?\Throwable $failure = null;
+	public array $attempt_ids        = array();
+	public ?\Throwable $failure      = null;
+	public ?\Closure $stores_outcome = null;
 
 	public function __construct() {
 	}
@@ -252,6 +293,9 @@ final class WorkerCoordinator extends DeploymentCoordinator {
 	public function execute_claimed( DeploymentAttempt $attempt ): DeploymentOutcome {
 		++$this->calls;
 		$this->attempt_ids[] = $attempt->get_id();
+		if ( null !== $this->stores_outcome ) {
+			( $this->stores_outcome )();
+		}
 		if ( null !== $this->failure ) {
 			throw $this->failure;
 		}

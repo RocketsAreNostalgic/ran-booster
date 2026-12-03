@@ -8,6 +8,8 @@ use RAN\Storage\DeploymentWriteConnection;
 
 /** Scripted connection makes failed reads and conditional-write races explicit. */
 final class ActivityConnection implements DeploymentWriteConnection {
+	/** A scripted row's completion time that stands for the one the store's own write took from the clock. */
+	public const WRITTEN = '(written)';
 	/** @var list<array{sql:string,args:list<mixed>}> */
 	public array $prepared = array();
 	/** @var list<string> */
@@ -73,7 +75,34 @@ final class ActivityConnection implements DeploymentWriteConnection {
 		if ( str_starts_with( $query, 'SELECT id FROM ' ) && str_contains( $query, 'correlation =' ) ) {
 			return array( (object) array( 'id' => count( $this->inserted ) ) );
 		}
-		return array_shift( $this->read_results ) ?? array();
+		$rows = array_shift( $this->read_results ) ?? array();
+		foreach ( is_array( $rows ) ? $rows : array() as $row ) {
+			if ( is_object( $row ) && self::WRITTEN === ( $row->completed_at ?? null ) ) {
+				$row->completed_at = $this->written_completion( $row->correlation ?? null );
+			}
+			if ( is_object( $row ) && self::WRITTEN === ( $row->facts ?? null ) ) {
+				$completion = array_values( array_filter( $this->prepared, static fn ( array $write ): bool => str_contains( $write['sql'], 'completed_at = %s' ) ) );
+				$row->facts = array() === $completion ? null : (string) end( $completion )['args'][4];
+			}
+		}
+		return $rows;
+	}
+
+	/** The completion time of the latest write addressed to $correlation, or of the latest write by id. */
+	public function written_completion( mixed $correlation = null ): ?string {
+		foreach ( array_reverse( $this->prepared ) as $write ) {
+			$value = end( $write['args'] );
+			if ( null !== $correlation && is_string( $value ) && 32 === strlen( $value ) && $value !== $correlation ) {
+				continue;
+			}
+			if ( str_contains( $write['sql'], 'completed_at = %s' ) ) {
+				return (string) $write['args'][6];
+			}
+			if ( 1 === preg_match( "/COALESCE\\(completed_at, '([^']+)'\\)/", $write['sql'], $match ) ) {
+				return $match[1];
+			}
+		}
+		return null;
 	}
 
 	public function query( string $query ): mixed {

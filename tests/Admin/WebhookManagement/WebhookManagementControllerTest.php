@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin\WebhookManagement;
 
 require_once dirname( __DIR__ ) . '/AdminViewWordPressFunctions.php';
+require_once dirname( __DIR__, 2 ) . '/Activity/ActivityWordPressFunctions.php';
+require_once dirname( __DIR__, 2 ) . '/Activity/InMemoryActivityConnection.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -480,6 +482,54 @@ final class WebhookManagementControllerTest extends TestCase {
 		self::assertCount( 1, $responses );
 	}
 
+	public function test_an_inline_response_announces_the_stored_outcome_before_it_ends_the_request(): void {
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$events                                  = new \ArrayObject();
+		$facade                                  = new class( $events ) implements \RAN\Admin\Interaction\AdminInteractionFacade {
+			/** @param \ArrayObject<int, string> $events */
+			public function __construct( private \ArrayObject $events ) {
+			}
+
+			public function render_form_attributes( \RAN\Admin\Interaction\AdminInteractionRequest $request ): void {
+				unset( $request );
+			}
+
+			public function is_enhanced_request( \RAN\Admin\Interaction\AdminInteractionRequest $request ): bool {
+				unset( $request );
+
+				return true;
+			}
+
+			public function respond( \RAN\Admin\Interaction\AdminInteractionOutcome $outcome ): never {
+				unset( $outcome );
+				// The real responder exits, so nothing held past this point ever runs.
+				$this->events->append( 'response' );
+				throw new \LogicException( 'exited' );
+			}
+		};
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $events ): void {
+			$events->append( $record['operation'] . ' ' . $record['status'] . ' ' . $record['reason'] );
+		};
+		$harness = $this->harness(
+			new ControllerTestLifecycleProvider( upsert_result: self::op_result( 'failed', 'classic_scope_insufficient', 'unknown', 'unknown', null ) ),
+			activity: new \RAN\Activity\ActivityStore( new \RAN\Tests\Activity\InMemoryActivityConnection() )
+		);
+		$harness['controller']->use_admin_interaction_facade( $facade );
+		try {
+			// The admin-post entry point holds the action for the whole operation, as the controls do.
+			\RAN\Activity\ActivityStore::announce_after(
+				fn (): string => $harness['controller']->handle_admin_post( $this->post_request( 'upsert', 'cred_1', self::SECRET_ID ), $this->nonce( 'upsert' ) )
+			);
+			self::fail( 'The inline-safe failure must end the request through the responder.' );
+		} catch ( \LogicException $exited ) {
+			self::assertSame( 'exited', $exited->getMessage() );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_options'] );
+		}
+
+		self::assertSame( array( 'webhook.upsert failed webhook.operation_failed', 'response' ), $events->getArrayCopy() );
+	}
+
 	public static function op_result(
 		string $state,
 		string $code,
@@ -515,7 +565,7 @@ final class WebhookManagementControllerTest extends TestCase {
 	 *   secrets: ControllerTestSecretsFile
 	 * }
 	 */
-	private function harness( ControllerTestLifecycleProvider $provider, array $state_rows = array(), ?callable $clock = null, ?callable $can_manage = null ): array {
+	private function harness( ControllerTestLifecycleProvider $provider, array $state_rows = array(), ?callable $clock = null, ?callable $can_manage = null, ?\RAN\Activity\ActivityStore $activity = null ): array {
 		$package = $this->createMock( Package::class );
 		$package->method( 'get_identifier' )->willReturn( 'owner/one.php' );
 		$package->method( 'get_provider_code' )->willReturn( 'gh' );
@@ -564,7 +614,7 @@ final class WebhookManagementControllerTest extends TestCase {
 			$state,
 			$secrets,
 			$registry,
-			null,
+			$activity,
 			static fn (): bool => true,
 			static fn (): bool => true,
 			$clock

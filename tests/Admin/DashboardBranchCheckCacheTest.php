@@ -8,6 +8,8 @@ require_once dirname( __DIR__ ) . '/Support/ProviderCredentialDispatcherWordPres
 require_once __DIR__ . '/DashboardRoutingWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
+require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
@@ -27,6 +29,8 @@ use ReflectionMethod;
 use ReflectionProperty;
 
 final class DashboardBranchCheckCacheTest extends TestCase {
+	use \RAN\Tests\Support\CapturesBoosterLog;
+
 	/** @var array<string, mixed> */
 	private array $previous_get;
 	private mixed $previous_database;
@@ -86,6 +90,62 @@ final class DashboardBranchCheckCacheTest extends TestCase {
 		$GLOBALS['ran_booster_dashboard_test_transients'][ $marker ] = 'verified';
 		self::assertSame( 'unable_to_check', $check->invoke( $dashboard, $package, 'plugin' ) );
 		self::assertSame( 3, $checks, 'Cached verified without stored evidence must not suppress fresh verification.' );
+	}
+
+	public function test_a_throwing_activity_listener_runs_after_the_result_is_saved_and_logged(): void {
+		$connection               = new \RAN\Tests\Activity\ActivityConnection();
+		$connection->read_results = array(
+			array(
+				(object) array(
+					'correlation'      => str_repeat( 'a', 32 ),
+					'operation'        => 'branch.check',
+					'provider'         => 'gh',
+					'subject_type'     => 'plugin',
+					'subject_identity' => 'example/example.php',
+					'status'           => 'failed',
+					'stage'            => '',
+					'reason'           => 'unable_to_check',
+					'actor'            => '1',
+					'started_at'       => '2026-12-03 10:00:00',
+					'completed_at'     => \RAN\Tests\Activity\ActivityConnection::WRITTEN,
+					'facts'            => '[]',
+					'provenance'       => 'core',
+				),
+			),
+		);
+		$activity                 = new \RAN\Activity\ActivityStore( $connection, 'test_activity' );
+		$lock                     = $this->createStub( WordPressUpdaterLock::class );
+		// An outcome stored while the check runs, then a check that cannot finish.
+		$lock->method( 'acquire' )->willReturnCallback(
+			static function () use ( $activity ): string {
+				self::assertTrue( $activity->complete( 1, 'failed', 'unable_to_check' ) );
+				throw new \RuntimeException( 'Controlled verifier lock failure.' );
+			}
+		);
+		$heard = new \ArrayObject();
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $heard ): void {
+			$heard->append( $record['operation'] . ' ' . $record['reason'] . ' ' . count( $GLOBALS['ran_booster_dashboard_test_transients'] ) );
+			throw new \DomainException( 'Listener failure.' );
+		};
+		list( $dashboard, $package ) = $this->branch_check_dashboard( $lock );
+		$this->start_log_capture();
+		$thrown = null;
+		try {
+			( new ReflectionMethod( Dashboard::class, 'requested_package_repository_branch_check' ) )->invoke( $dashboard, $package, 'plugin' );
+		} catch ( \DomainException $exception ) {
+			$thrown = $exception;
+		} finally {
+			$lines = $this->captured_log_lines();
+			$this->stop_log_capture();
+			unset( $GLOBALS['ran_booster_activity_listeners'] );
+		}
+
+		// The listener ran once the one-time result was saved and the completion line logged, and its exception
+		// reached the caller rather than turning into another unable_to_check.
+		self::assertInstanceOf( \DomainException::class, $thrown );
+		self::assertSame( array( 'branch.check unable_to_check 1' ), $heard->getArrayCopy() );
+		self::assertSame( array( 'unable_to_check' ), array_values( $GLOBALS['ran_booster_dashboard_test_transients'] ) );
+		self::assertCount( 1, array_filter( $lines, static fn ( string $line ): bool => str_contains( $line, 'repository branch check completed' ) ) );
 	}
 
 	public function test_only_a_check_the_lock_refused_names_the_refusing_booster_owner(): void {

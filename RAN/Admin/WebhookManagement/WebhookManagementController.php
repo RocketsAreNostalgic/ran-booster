@@ -152,6 +152,8 @@ final class WebhookManagementController {
 			$outcome = true === $result['successful']
 				? AdminInteractionOutcome::success( $interaction_request, $notice )
 				: AdminInteractionOutcome::validation_failure( $interaction_request, $notice );
+			// The response ends the request inside the caller's hold, so listeners run once the result is settled.
+			\RAN\Activity\ActivityStore::announce_held();
 			$this->admin_interaction->respond( $outcome );
 		}
 

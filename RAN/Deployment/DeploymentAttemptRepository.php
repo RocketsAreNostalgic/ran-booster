@@ -1321,6 +1321,7 @@ final class DeploymentAttemptRepository {
 				throw DeploymentStorageFailure::transaction_commit_failed();
 			}
 		} catch ( Throwable $exception ) {
+			$this->activity?->settle_transaction( false );
 			try {
 				$database->query( 'ROLLBACK' );
 			} catch ( Throwable ) {
@@ -1335,6 +1336,8 @@ final class DeploymentAttemptRepository {
 		} catch ( Throwable ) {
 			$confirmed = false;
 		}
+		// Only a verified COMMIT announces the Activity outcomes this transaction stored.
+		$this->activity?->settle_transaction( $confirmed );
 		if ( ! $confirmed ) {
 			throw DeploymentStorageFailure::transaction_commit_failed();
 		}

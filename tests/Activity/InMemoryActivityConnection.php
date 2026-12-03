@@ -43,6 +43,10 @@ final class InMemoryActivityConnection implements DeploymentWriteConnection {
 		if ( $this->fail_reads && ! str_contains( $query, 'correlation' ) ) {
 			return false;
 		}
+		if ( 1 === preg_match( '/^SELECT correlation,operation,\S+ FROM \S+ WHERE id = (\d+)$/', $query, $match ) ) {
+			$found = array_values( array_filter( $this->rows, static fn ( array $row ): bool => $row['id'] === (int) $match[1] ) );
+			return array_map( static fn ( array $row ): object => (object) ( $row + array( 'stage' => null ) ), $found );
+		}
 		if ( 1 === preg_match( '/AS own WHERE own\.id = (\d+)\) AND id < (\d+) ORDER BY id DESC LIMIT 1/', $query, $match ) ) {
 			$key   = $this->rows[ (int) $match[1] - 1 ]['context_key'] ?? null;
 			$older = array_values( array_filter( array_reverse( $this->rows ), static fn ( array $row ): bool => $row['context_key'] === $key && $row['id'] < (int) $match[2] ) );
@@ -69,12 +73,14 @@ final class InMemoryActivityConnection implements DeploymentWriteConnection {
 			}
 			return 0;
 		}
-		if ( 1 === preg_match( "/^UPDATE \\S+ SET status = '(.*?)', reason = '(.*?)', message = '.*?', remediation = '.*?', facts = '.*?', effect = '(.*?)', completed_at = '.*?' WHERE id = (\\d+) AND status = 'incomplete'$/s", $query, $match ) ) {
+		if ( 1 === preg_match( "/^UPDATE \\S+ SET status = '(.*?)', reason = '(.*?)', message = '.*?', remediation = '.*?', facts = '(.*?)', effect = '(.*?)', completed_at = '(.*?)' WHERE id = (\\d+) AND status = 'incomplete'$/s", $query, $match ) ) {
 			foreach ( $this->rows as $index => $row ) {
-				if ( $row['id'] === (int) $match[4] && 'incomplete' === $row['status'] ) {
-					$this->rows[ $index ]['status'] = $match[1];
-					$this->rows[ $index ]['reason'] = $match[2];
-					$this->rows[ $index ]['effect'] = $match[3];
+				if ( $row['id'] === (int) $match[6] && 'incomplete' === $row['status'] ) {
+					$this->rows[ $index ]['status']       = $match[1];
+					$this->rows[ $index ]['reason']       = $match[2];
+					$this->rows[ $index ]['facts']        = stripslashes( $match[3] );
+					$this->rows[ $index ]['effect']       = $match[4];
+					$this->rows[ $index ]['completed_at'] = $match[5];
 					return 1;
 				}
 			}

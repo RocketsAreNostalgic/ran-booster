@@ -88,18 +88,23 @@ final class NativePortabilityFacade extends PortabilityFacade {
 			);
 		}
 
-		try {
-			return $this->application->apply_candidate( $candidate, $expected_fingerprint );
-		} catch ( Throwable $failure ) {
-			$this->log_failure( 'apply', $failure );
+		// A ran_booster_activity_recorded listener runs after the adoption result is settled, outside its catch.
+		return \RAN\Activity\ActivityStore::announce_after(
+			function () use ( $candidate, $expected_fingerprint ): PortabilityApplyResult {
+				try {
+					return $this->application->apply_candidate( $candidate, $expected_fingerprint );
+				} catch ( Throwable $failure ) {
+					$this->log_failure( 'apply', $failure );
 
-			return new PortabilityApplyResult(
-				PortabilityApplyResult::FAILED,
-				'unexpected_failure',
-				__( 'The package could not be adopted safely.', 'ran-booster' ),
-				false
-			);
-		}
+					return new PortabilityApplyResult(
+						PortabilityApplyResult::FAILED,
+						'unexpected_failure',
+						__( 'The package could not be adopted safely.', 'ran-booster' ),
+						false
+					);
+				}
+			}
+		);
 	}
 
 	private function authorized(

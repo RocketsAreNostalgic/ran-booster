@@ -48,6 +48,164 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		);
 	}
 
+	/** @return iterable<string, array{string, ?string, string}> */
+	public static function announced_deployment_outcomes(): iterable {
+		yield 'success' => array( 'deployed', null, 'succeeded' );
+		yield 'needs attention' => array( 'interrupted', null, 'needs_attention' );
+		yield 'failed commit' => array( 'deployed', 'fail', 'succeeded' );
+		yield 'COMMIT on a reconnected session' => array( 'deployed', 'reconnect', 'succeeded' );
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'announced_deployment_outcomes' )]
+	public function test_a_deployment_outcome_is_announced_only_after_its_verified_commit( string $code, ?string $commit_failure, string $status ): void {
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$this->repository                        = new DeploymentAttemptRepository(
+			$this->database,
+			'wp_ran_booster_deployment_attempts',
+			clock: static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-11-27 00:00:00 UTC' ),
+			database_lifecycle: $this->database_lifecycle,
+			activity: new ActivityStore( $this->activity_reading_connection(), 'wp_ran_booster_activity' )
+		);
+		$heard                                   = array();
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = function ( array $record ) use ( &$heard ): void {
+			$heard[] = array( $record['subject_identity'], $record['status'], $record['reason'], $this->database->in_transaction() );
+		};
+		try {
+			$running                     = $this->manual( 'example' );
+			$this->database->fail_commit = 'fail' === $commit_failure;
+			if ( 'reconnect' === $commit_failure ) {
+				$this->database->before_query = function ( string $query ): void {
+					if ( 'COMMIT' === $query ) {
+						$this->database->before_query = null;
+						$this->database->reconnect();
+					}
+				};
+			}
+			try {
+				$this->repository->finish( $running->get_id(), DeploymentOutcome::from_code( $code ) );
+				self::assertNull( $commit_failure );
+			} catch ( DeploymentStorageFailure ) {
+				self::assertNotNull( $commit_failure );
+				self::assertSame( array(), $heard );
+				// Retrying after an unconfirmed commit announces the outcome once, never the earlier write.
+				$this->database->fail_commit = false;
+				$this->repository->finish( $running->get_id(), DeploymentOutcome::from_code( $code ) );
+			}
+
+			self::assertSame( array( array( 'example', $status, $code, false ) ), $heard );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_listeners'] );
+		}
+	}
+
+	public function test_a_rollback_never_runs_a_held_listener_and_its_storage_failure_propagates_intact(): void {
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$this->repository                        = new DeploymentAttemptRepository(
+			$this->database,
+			'wp_ran_booster_deployment_attempts',
+			clock: static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-11-27 00:00:00 UTC' ),
+			database_lifecycle: $this->database_lifecycle,
+			activity: new ActivityStore( $this->activity_reading_connection(), 'wp_ran_booster_activity' )
+		);
+		$running                                 = $this->manual( 'example' );
+		// Two outcomes of another operation; the first listener's exception leaves the second queued.
+		$row                 = static fn ( string $correlation ): object => (object) array(
+			'correlation'      => $correlation,
+			'operation'        => 'release.check',
+			'provider'         => 'gh',
+			'subject_type'     => 'plugin',
+			'subject_identity' => 'other/other.php',
+			'status'           => 'succeeded',
+			'stage'            => '',
+			'reason'           => 'no_candidates',
+			'actor'            => '0',
+			'started_at'       => '2026-11-27 00:00:00',
+			'completed_at'     => \RAN\Tests\Activity\ActivityConnection::WRITTEN,
+			'facts'            => '[]',
+			'provenance'       => 'core',
+		);
+		$other               = new \RAN\Tests\Activity\ActivityConnection();
+		$other->read_results = array( array(), array(), array( $row( str_repeat( 'c', 32 ) ) ), array( $row( str_repeat( 'd', 32 ) ) ) );
+		$events              = new \ArrayObject();
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $events ): void {
+			$events->append( 'listener ' . $record['correlation'][0] );
+			throw new \DomainException( 'Listener failure.' );
+		};
+		try {
+			$store = new ActivityStore( $other, 'wp_ran_booster_activity' );
+			self::assertTrue( $store->complete_by_correlation( str_repeat( 'c', 32 ), 'succeeded', 'no_candidates' ) );
+			self::assertTrue( $store->complete_by_correlation( str_repeat( 'd', 32 ), 'succeeded', 'no_candidates' ) );
+			try {
+				$store->settle_transaction( true );
+				self::fail( 'The first listener exception must reach the caller.' );
+			} catch ( \DomainException ) {
+				$events->append( 'caller' );
+			}
+
+			$this->database->fail_commit = true;
+			try {
+				$this->repository->finish( $running->get_id(), DeploymentOutcome::from_code( 'deployed' ) );
+				self::fail( 'The failed commit must reach the caller.' );
+			} catch ( DeploymentStorageFailure $failure ) {
+				// The storage failure itself, after its ROLLBACK ran, with no queued listener run in between.
+				self::assertNull( $failure->getPrevious() );
+				self::assertSame( 'ROLLBACK', end( $this->database->queries ) );
+				$events->append( 'storage failure' );
+			}
+
+			// The still-queued outcome fires when Booster next announces; the rolled-back one never does.
+			try {
+				ActivityStore::announce_held();
+			} catch ( \DomainException ) {
+				$events->append( 'caller' );
+			}
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_listeners'] );
+		}
+
+		self::assertSame( array( 'listener c', 'caller', 'storage failure', 'listener d', 'caller' ), $events->getArrayCopy() );
+	}
+
+	/** The shared fixture does not answer the announcement's read; this serves it from the fixture's rows. */
+	private function activity_reading_connection(): \RAN\Storage\DeploymentWriteConnection {
+		return new class( $this->database ) implements \RAN\Storage\DeploymentWriteConnection {
+			public function __construct( private AttemptRepositoryDatabase $database ) {}
+			public function prepare( string $query, mixed ...$arguments ): mixed {
+				return $this->database->prepare( $query, ...$arguments );
+			}
+			public function get_results( string $query ): mixed {
+				if ( 1 !== preg_match( "/^SELECT correlation,operation,.* WHERE correlation = '([a-f0-9]{32})'$/", $query, $match ) ) {
+					return $this->database->get_results( $query );
+				}
+				$rows = array_filter( $this->database->activity_rows, static fn ( array $row ): bool => $row['correlation'] === $match[1] );
+				return array_map(
+					// The fixture never sets unwritten columns.
+					static fn ( array $row ): object => (object) ( $row + array(
+						'stage'        => '',
+						'reason'       => '',
+						'completed_at' => null,
+					) ),
+					array_values( $rows )
+				);
+			}
+			public function query( string $query ): mixed {
+				$result = $this->database->query( $query );
+				// The fixture does not evaluate COALESCE(), which keeps a first completion time.
+				if ( 1 === $result && 1 === preg_match( "/completed_at = COALESCE\(completed_at, '([^']+)'\) WHERE correlation = '([a-f0-9]{32})'/", $query, $match ) ) {
+					foreach ( $this->database->activity_rows as $index => $row ) {
+						if ( $row['correlation'] === $match[2] ) {
+							$this->database->activity_rows[ $index ]['completed_at'] ??= $match[1];
+						}
+					}
+				}
+				return $result;
+			}
+			public function insert( string $table, array $data ): mixed {
+				return $this->database->insert( $table, $data );
+			}
+		};
+	}
+
 	public function test_an_unmatched_push_is_recorded_once_per_repository_reason_and_hour(): void {
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
 		$connection                              = new \RAN\Tests\Activity\ActivityConnection();

@@ -11,6 +11,7 @@ require_once __DIR__ . '/RuntimeUpdaterFacade.php';
 require_once __DIR__ . '/../Activity/ActivityConnection.php';
 require_once __DIR__ . '/../Activity/InMemoryActivityConnection.php';
 require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
+require_once __DIR__ . '/ManagedReleaseActivityWordPressFunctions.php';
 require_once __DIR__ . '/../Storage/StorageTestEnvironment.php';
 require_once __DIR__ . '/RuntimeReleaseProvider.php';
 require_once __DIR__ . '/../Support/WPError.php';
@@ -474,11 +475,17 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertNull( $registrar->target( 'theme', 'example-theme' ) );
 		self::assertSame( 'repository_read_failed', $registrar->failure_code( 'plugin', 'unavailable/unavailable.php' ) );
 		self::assertSame( 'repository_release_owner_exists', $registrar->failure_code( 'theme', 'example-theme' ) );
-		self::assertCount( 7, $GLOBALS['ran_booster_runtime_actions'] );
+		self::assertCount( 13, $GLOBALS['ran_booster_runtime_actions'] );
 		self::assertSame(
 			array(
 				'ran_wp_release_updater_check_started_v1',
 				'ran_wp_release_updater_check_completed_v1',
+				'set_site_transient_update_plugins',
+				'pre_update_option__site_transient_update_plugins',
+				'pre_update_site_option__site_transient_update_plugins',
+				'set_site_transient_update_themes',
+				'pre_update_option__site_transient_update_themes',
+				'pre_update_site_option__site_transient_update_themes',
 				'upgrader_pre_download',
 				'upgrader_pre_install',
 				'site_transient_update_plugins',
@@ -5659,6 +5666,65 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		$latest = $activity->summary( 'plugin', $context['subject_identity'], $context['adoption_token'], $context['context'], 'release.check' )['latest'];
 
 		return null === $latest ? 'none' : $latest['status'] . ':' . $latest['reason'];
+	}
+
+	public function test_word_press_update_loop_announces_its_checks_only_once_its_transient_is_settled(): void {
+		[$registrar, , $connection] = $this->recording_world();
+		$fired                      = new \ArrayObject();
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $fired ): void {
+			$fired->append( $record['reason'] );
+			throw new \RuntimeException( 'listener ' . count( $fired ) );
+		};
+		// WordPress's update loop runs each package's check inside its update_plugins_{hostname} filter.
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- This isolated double models WordPress's hook stack around the update loop and pops it below.
+		$GLOBALS['wp_current_filter'][] = 'update_plugins_github.com';
+		try {
+			// Each package of WordPress's loop stores its check; no listener runs inside the loop to abort it.
+			$this->emit_check( $registrar, 'succeeded', 'no_newer_candidate' );
+			$this->emit_check( $registrar, 'failed', 'release_list_failed' );
+			$this->emit_check( $registrar, 'succeeded', 'update_available' );
+			self::assertSame( array( 'succeeded:no_newer_candidate', 'failed:release_list_failed', 'succeeded:update_available' ), $this->recorded( $connection ) );
+			self::assertSame( array(), $fired->getArrayCopy() );
+
+			// A changed value is about to be saved: its save action, not this filter, announces.
+			$stored = (object) array( 'last_checked' => 1 );
+			self::assertSame( $stored, ManagedReleaseTargetRegistrar::announce_unchanged_update_checks( $stored, (object) array( 'last_checked' => 2 ) ) );
+			self::assertSame( array(), $fired->getArrayCopy() );
+		} finally {
+			array_pop( $GLOBALS['wp_current_filter'] );
+		}
+
+		// The saved transient announces in order; the first listener's exception keeps the rest queued.
+		try {
+			ManagedReleaseTargetRegistrar::announce_update_checks();
+			self::fail( 'The listener exception must propagate.' );
+		} catch ( \RuntimeException $exception ) {
+			self::assertSame( 'listener 1', $exception->getMessage() );
+		}
+		self::assertSame( array( 'no_newer_candidate' ), $fired->getArrayCopy() );
+		try {
+			// WordPress found the value unchanged and saved nothing, so its skip announces the next one.
+			$same = (object) array( 'last_checked' => 3 );
+			ManagedReleaseTargetRegistrar::announce_unchanged_update_checks( $same, clone $same );
+			self::fail( 'The listener exception must propagate.' );
+		} catch ( \RuntimeException $exception ) {
+			self::assertSame( 'listener 2', $exception->getMessage() );
+		}
+		self::assertSame( array( 'no_newer_candidate', 'release_list_failed' ), $fired->getArrayCopy() );
+		// The third outcome drains with nothing attached, so the final list shows it never reached a listener.
+		unset( $GLOBALS['ran_booster_activity_listeners'] );
+		\RAN\Activity\ActivityStore::announce_held();
+
+		// Outside WordPress's loop a check announces straight after its write.
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $fired ): void {
+			$fired->append( $record['reason'] );
+		};
+		try {
+			$this->emit_check( $registrar, 'succeeded', 'no_candidates' );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_listeners'] );
+		}
+		self::assertSame( array( 'no_newer_candidate', 'release_list_failed', 'no_candidates' ), $fired->getArrayCopy() );
 	}
 
 	public function test_last_check_reads_the_stored_row_the_notice_and_the_status_row_share(): void {

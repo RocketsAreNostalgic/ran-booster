@@ -533,12 +533,13 @@ final class RepositoryWebhookManagementControls {
 	}
 
 	public function handle_admin_post(): void {
+		// Validate and Repair finish, including the chained test ping, before any ran_booster_activity_recorded listener.
 		$post     = $GLOBALS['_POST'] ?? null;
 		$get      = $GLOBALS['_GET'] ?? null;
 		$request  = is_array( $post ) ? wp_unslash( $post ) : array(); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- The controller verifies the operation-bound nonce before dispatch.
 		$query    = is_array( $get ) ? wp_unslash( $get ) : array(); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Reads the nonce that the controller verifies before dispatch.
 		$nonce    = is_string( $query['_wpnonce'] ?? null ) ? trim( $query['_wpnonce'] ) : '';
-		$redirect = $this->controller->handle_admin_post( $request, $nonce );
+		$redirect = \RAN\Activity\ActivityStore::announce_after( fn (): string => $this->controller->handle_admin_post( $request, $nonce ) );
 
 		wp_safe_redirect( $redirect );
 		exit;

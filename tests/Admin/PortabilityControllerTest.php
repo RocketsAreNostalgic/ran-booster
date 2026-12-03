@@ -2345,11 +2345,18 @@ namespace RAN\Admin {
 
 	/** @return array<int|string, int>|false */
 	function lstat( string $path ): array|false {
+		if ( ( $GLOBALS['probe_unstatable_parent'] ?? '' ) === $path ) {
+			return false;
+		}
 		$stat = \lstat( $path );
 		if ( is_array( $stat ) && 0040000 === ( $stat['mode'] & 0170000 ) ) {
 			// Model PHP 8.5 Win32 ioutil.c stat output: writable directories always report 0040777 and uid 0.
 			$stat['mode'] = 0040777;
 			$stat['uid']  = 0;
+			if ( ! empty( $GLOBALS['probe_zero_identity'] ) && str_contains( basename( $path ), 'ran-booster-blueprint-' ) ) {
+				$stat['dev'] = 0;
+				$stat['ino'] = 0;
+			}
 		}
 		return $stat;
 	}
@@ -2391,8 +2398,32 @@ namespace {
 	$GLOBALS['probe_temp_dir'] = $argv[2] . '/';
 
 	$win_pkg_step = 'temp_dir';
+	$GLOBALS['probe_unstatable_parent'] = dirname( $argv[2] );
 	$bytes = $method->invokeArgs( $controller, array( $package_only, null, &$win_pkg_step, true ) );
 	$win_package_only_ok = is_string( $bytes ) && str_starts_with( $bytes, 'PK' ) && array() === glob( $argv[2] . '/ran-booster-blueprint-*' );
+	unset( $GLOBALS['probe_unstatable_parent'] );
+
+	$GLOBALS['probe_zero_identity'] = true;
+	$win_zero_step = 'temp_dir';
+	$win_zero_refused = false;
+	try {
+		$method->invokeArgs( $controller, array( $package_only, null, &$win_zero_step, true ) );
+	} catch ( \InvalidArgumentException ) {
+		$win_zero_refused = 'temp_dir' === $win_zero_step && array() === glob( $argv[2] . '/ran-booster-blueprint-*' );
+	}
+	$identity = ( new \ReflectionClass( \RAN\Admin\PortabilityController::class ) )->getMethod( 'directory_identity_state' );
+	$win_zero_state_mismatch = 'mismatch' === $identity->invoke(
+		null,
+		$argv[2],
+		array(
+			'dev'  => 0,
+			'ino'  => 0,
+			'uid'  => 0,
+			'mode' => 0040777,
+		),
+		false
+	);
+	unset( $GLOBALS['probe_zero_identity'] );
 
 	$win_cred_step = 'temp_dir';
 	$win_creds_refused = false;
@@ -2412,9 +2443,11 @@ namespace {
 
 	echo json_encode(
 		array(
-			'win_package_only_ok' => $win_package_only_ok,
-			'win_creds_refused'   => $win_creds_refused,
-			'posix_777_refused'   => $posix_777_refused,
+			'win_package_only_ok'     => $win_package_only_ok,
+			'win_zero_refused'        => $win_zero_refused,
+			'win_zero_state_mismatch' => $win_zero_state_mismatch,
+			'win_creds_refused'       => $win_creds_refused,
+			'posix_777_refused'       => $posix_777_refused,
 		)
 	);
 }
@@ -2449,9 +2482,11 @@ PHP;
 			self::assertSame( '', (string) $stderr );
 			self::assertSame(
 				array(
-					'win_package_only_ok' => true,
-					'win_creds_refused'   => true,
-					'posix_777_refused'   => true,
+					'win_package_only_ok'     => true,
+					'win_zero_refused'        => true,
+					'win_zero_state_mismatch' => true,
+					'win_creds_refused'       => true,
+					'posix_777_refused'       => true,
 				),
 				json_decode( (string) $stdout, true, 4, JSON_THROW_ON_ERROR )
 			);

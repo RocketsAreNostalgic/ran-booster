@@ -263,6 +263,9 @@ final readonly class PortabilityController {
 					|| ( $enforce_posix_modes && null !== $euid && 0 !== $stat['uid'] && $euid !== $stat['uid'] ) ) {
 					throw new InvalidArgumentException();
 				}
+				if ( ! $enforce_posix_modes ) {
+					break;
+				}
 				$ancestor_uids[] = $stat['uid'];
 				$parent          = dirname( $ancestor );
 				if ( $parent === $ancestor || ! self::within_open_basedir( $parent, $allowed_roots ) ) {
@@ -278,9 +281,10 @@ final readonly class PortabilityController {
 			$dir_stat = lstat( $directory );
 			if ( ! is_array( $dir_stat )
 				|| 0040000 !== ( $dir_stat['mode'] & 0170000 )
+				|| 0 === $dir_stat['ino']
 				|| ( $enforce_posix_modes && 0700 !== ( $dir_stat['mode'] & 0777 ) )
 				|| ( $enforce_posix_modes && null !== $euid && $euid !== $dir_stat['uid'] ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes an unverified directory that failed mode or owner checks.
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes an unverified directory that failed mode, identity, or owner checks.
 				rmdir( $directory );
 				throw new InvalidArgumentException();
 			}
@@ -422,6 +426,8 @@ final readonly class PortabilityController {
 		}
 		if ( ! is_array( $current )
 			|| 0040000 !== ( $current['mode'] & 0170000 )
+			|| 0 === $expected['ino']
+			|| 0 === $current['ino']
 			|| $current['dev'] !== $expected['dev']
 			|| $current['ino'] !== $expected['ino']
 			|| $current['uid'] !== $expected['uid'] ) {

@@ -964,7 +964,7 @@ final class DocumentationViewTest extends TestCase {
 		$html = $this->render_view( $this->provider_documentation() );
 
 		self::assertStringContainsString( 'Each Git provider can store 16 signing secrets by default; this site allows 16.', $html );
-		self::assertStringContainsString( 'before it reads the payload, so the limit bounds the work an unsigned request can cause', $html );
+		self::assertStringContainsString( 'before it parses the payload, so the limit bounds the work an unsigned request can cause', $html );
 		self::assertStringContainsString( 'One shared owner secret verifies every repository under that owner', $html );
 		self::assertStringContainsString( "define( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS', 32 );", $html );
 		self::assertStringContainsString( 'Any other value uses 16.', $html );

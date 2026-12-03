@@ -157,7 +157,8 @@ final readonly class ProviderSettingsPresenter {
 
 			$credentials = $this->credential_profiles( $selected_provider, $admin, true );
 
-			$webhooks              = $this->webhook_profiles( $selected_provider, $admin, $managed_repositories );
+			[ $webhooks, $stored_webhooks ] = $this->webhook_profiles( $selected_provider, $admin, $managed_repositories );
+
 			$provider_repositories = $this->with_retained_webhook_evidence(
 				$provider_repositories,
 				$managed_repositories,
@@ -177,6 +178,7 @@ final readonly class ProviderSettingsPresenter {
 		} catch ( SecretsStorageUnavailable ) {
 			$credentials           = array();
 			$webhooks              = array();
+			$stored_webhooks       = 0;
 			$public_lookup_profile = null;
 			$storage_unavailable   = true;
 		}
@@ -193,6 +195,7 @@ final readonly class ProviderSettingsPresenter {
 			'provider'                     => $this->provider( $selected, $metadata, $admin ),
 			'credential_profiles'          => $credentials,
 			'webhook_profiles'             => $webhooks,
+			'stored_webhook_count'         => $stored_webhooks,
 			'managed_webhook_repositories' => $managed_repositories,
 			'provider_repositories'        => $provider_repositories,
 			'public_lookup_profile'        => $public_lookup_profile,
@@ -1358,7 +1361,8 @@ final readonly class ProviderSettingsPresenter {
 
 	/**
 	 * @param array{available:bool,owners:list<string>,repositories:list<array<string,mixed>&array{target: string, repository_id: string, package_count: int, package_references: list<string>}>} $managed_repositories
-	 * @return list<array<string, mixed>>
+	 * @return array{list<array<string, mixed>>, int} Displayable profiles, and every saved
+	 *         profile counted against the limit before any scope filtering.
 	 */
 	private function webhook_profiles(
 		string $provider,
@@ -1367,13 +1371,15 @@ final readonly class ProviderSettingsPresenter {
 	): array {
 
 		if ( array() === $admin->webhook_scopes ) {
-			return array();
+			return array( array(), 0 );
 		}
 
 		$profiles = array();
+		$stored   = 0;
 
 		foreach ( $this->secrets->webhook_profiles( $provider ) as $profile ) {
-			$scope = is_string( $profile['scope'] ?? null ) ? $profile['scope'] : '';
+			$stored += 'constant' === ( $profile['source'] ?? null ) ? 0 : 1;
+			$scope   = is_string( $profile['scope'] ?? null ) ? $profile['scope'] : '';
 			if ( null === $admin->get_webhook_scope( $scope ) ) {
 				continue;
 			}
@@ -1396,7 +1402,7 @@ final readonly class ProviderSettingsPresenter {
 			);
 		}
 
-		return $profiles;
+		return array( $profiles, $stored );
 	}
 
 	/**
@@ -1509,7 +1515,7 @@ final readonly class ProviderSettingsPresenter {
 		$webhook_list          = $this->filter_and_page( $webhook_rows, 'secrets', $state );
 		$urls                  = $this->list_urls( $provider_url, $provider_code, $state, $credential_list, $webhook_list );
 		$webhook_limit         = SecretsFile::webhook_profile_limit();
-		$stored_webhooks       = count( array_filter( $webhook_rows, static fn ( array $row ): bool => 'constant' !== ( $row['source'] ?? null ) ) );
+		$stored_webhooks       = is_int( $data['stored_webhook_count'] ?? null ) ? $data['stored_webhook_count'] : count( array_filter( $webhook_rows, static fn ( array $row ): bool => 'constant' !== ( $row['source'] ?? null ) ) );
 		$storage_unavailable   = ! empty( $data['secrets_storage_unavailable'] );
 		$file_mods_disabled    = PackageMutationGuard::file_mods_disabled();
 		$has_credentials       = ! $storage_unavailable && ! empty( $provider['credential_kinds'] );

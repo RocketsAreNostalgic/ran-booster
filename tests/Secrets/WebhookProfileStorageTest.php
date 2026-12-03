@@ -169,6 +169,16 @@ final class WebhookProfileStorageTest extends TestCase {
 		self::assertSame( $expected, SecretsFile::webhook_profile_limit( array( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS' => $configured ) ) );
 	}
 
+	public function test_capacity_failure_keeps_the_one_argument_provider_constructor(): void {
+		$generic = new InvalidWebhookInput( InvalidWebhookInput::CAPACITY );
+		self::assertNull( $generic->limit );
+		self::assertStringContainsString( 'shared owner secret', $generic->getMessage() );
+
+		$limited = new InvalidWebhookInput( InvalidWebhookInput::CAPACITY, 20 );
+		self::assertSame( 20, $limited->limit );
+		self::assertStringContainsString( 'limit of 20', $limited->getMessage() );
+	}
+
 	public function test_raised_limit_admits_more_secrets_and_names_the_active_limit(): void {
 		$raised = SecretsFileTestFactory::create( $this->path, array( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS' => 20 ), ShippedSecretPolicyCatalog::create() );
 		$this->fill( $raised, 20 );
@@ -185,7 +195,12 @@ final class WebhookProfileStorageTest extends TestCase {
 
 		// The default-limit instance reads the same sidecar after the constant is removed.
 		self::assertCount( 20, $this->secrets->webhook_profiles( 'gh' ) );
-		self::assertCount( 20, $this->secrets->webhook_materials( 'gh' ) );
+		try {
+			$this->secrets->webhook_materials( 'gh' );
+			self::fail( 'Verification material above the limit must be refused.' );
+		} catch ( InvalidWebhookInput $failure ) {
+			self::assertSame( InvalidWebhookInput::CAPACITY, $failure->reason );
+		}
 		$this->secrets->save_webhook( 'gh', $ids[0], $this->owner( 'Renamed', 'owner1' ), str_repeat( 'y', 32 ) );
 		self::assertSame( 'Renamed', $this->secrets->webhook_profiles( 'gh' )[ $ids[0] ]['label'] );
 		try {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Webhook;
 
+use RAN\RepositoryProvider\InvalidWebhookInput;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
 use RAN\RepositoryProvider\SignedWebhookVerification;
 use RAN\RepositoryProvider\WebhookRejected;
@@ -24,6 +25,9 @@ final readonly class SignedWebhookVerifier {
 
 		try {
 			$materials = $this->secrets->webhook_materials( $request->get_provider() );
+		} catch ( InvalidWebhookInput $failure ) {
+			// The store refuses an over-limit set before any provider policy runs.
+			throw $this->authentication_failed( InvalidWebhookInput::CAPACITY === $failure->reason ? 'profiles_over_limit' : 'secret_store_unavailable' );
 		} catch ( Throwable ) {
 			throw $this->authentication_failed( 'secret_store_unavailable' );
 		}

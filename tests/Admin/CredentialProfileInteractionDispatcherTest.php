@@ -1355,6 +1355,41 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( $before, $this->secrets->webhook_profiles( 'fixture' ) );
 	}
 
+	/** @return array<string, array{\RAN\RepositoryProvider\InvalidWebhookInput, int}> */
+	public static function capacity_failures(): array {
+		return array(
+			'limit known'    => array( new \RAN\RepositoryProvider\InvalidWebhookInput( \RAN\RepositoryProvider\InvalidWebhookInput::CAPACITY, 20 ), 20 ),
+			'provider 1-arg' => array( new \RAN\RepositoryProvider\InvalidWebhookInput( \RAN\RepositoryProvider\InvalidWebhookInput::CAPACITY ), SecretsFile::DEFAULT_WEBHOOK_PROFILES ),
+		);
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'capacity_failures' )]
+	public function test_capacity_failure_returns_translated_copy_naming_the_active_limit( \RAN\RepositoryProvider\InvalidWebhookInput $failure, int $limit ): void {
+		$secrets = $this->createMock( SecretsFile::class );
+		$secrets->expects( self::once() )->method( 'save_webhook' )->willThrowException( $failure );
+		$interaction = new CapturingProviderProfileInteraction();
+		$dashboard   = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::once() )->method( 'add_failure_message' );
+		$_POST['ran_booster'] = array(
+			'action'   => 'save-webhook-profile',
+			'provider' => 'fixture',
+			'label'    => 'Overflow',
+			'scope'    => 'owner',
+			'target'   => 'new-workspace',
+			'secret'   => 'secret-canary-webhook-value-that-must-not-render',
+		);
+		$_GET['view']         = 'signing-secrets';
+
+		$response = $interaction->dispatch( $this->dispatcher( $dashboard, $secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore() ) );
+
+		self::assertThat( $response, self::logicalNot( self::isNull() ) );
+		self::assertSame( 'validation_failure', $response->kind );
+		self::assertSame(
+			'This Git provider already has its limit of ' . $limit . ' signing secrets. Use one shared owner secret for several repositories, or remove a secret before adding another.',
+			$response->feedback_message
+		);
+	}
+
 	public function test_unexpected_webhook_storage_failure_keeps_only_generic_response_copy(): void {
 		$secrets = $this->createMock( SecretsFile::class );
 		$secrets->expects( self::once() )

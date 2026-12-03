@@ -7,6 +7,7 @@ namespace RAN\Tests\Webhook;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\BoosterGitHubProvider\V1\WebhookPolicy as GitHubWebhookPolicy;
+use RAN\RepositoryProvider\InvalidWebhookInput;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\WebhookRejected;
 use RAN\RepositoryProvider\WebhookRequest;
@@ -152,9 +153,15 @@ final class SignedWebhookVerifierTest extends TestCase {
 		) as [ $materials, $reason ] ) {
 			$this->assert_authentication_failed( fn () => $this->verifier( $materials )->verify( $this->request( '{}' ), new GitHubWebhookPolicy() ), $reason );
 		}
-		$secrets = $this->createMock( SecretsFile::class );
-		$secrets->method( 'webhook_materials' )->willThrowException( new \RuntimeException( 'private store path and message' ) );
-		$this->assert_authentication_failed( fn () => ( new SignedWebhookVerifier( $secrets ) )->verify( $this->request( '{}' ), new GitHubWebhookPolicy() ), 'secret_store_unavailable' );
+		foreach ( array(
+			array( new \RuntimeException( 'private store path and message' ), 'secret_store_unavailable' ),
+			array( new InvalidWebhookInput( InvalidWebhookInput::CAPACITY, 16 ), 'profiles_over_limit' ),
+			array( new InvalidWebhookInput( InvalidWebhookInput::INVALID_SECRET ), 'secret_store_unavailable' ),
+		) as [ $failure, $reason ] ) {
+			$secrets = $this->createMock( SecretsFile::class );
+			$secrets->method( 'webhook_materials' )->willThrowException( $failure );
+			$this->assert_authentication_failed( fn () => ( new SignedWebhookVerifier( $secrets ) )->verify( $this->request( '{}' ), new GitHubWebhookPolicy() ), $reason );
+		}
 	}
 
 	public function test_sixteen_profiles_can_match_the_last_bounded_secret(): void {
@@ -178,6 +185,19 @@ final class SignedWebhookVerifierTest extends TestCase {
 
 		self::assertSame( array( 'profile-20' ), $this->matched_ids( $this->bounded_materials( 20 ), 'profile-20' ) );
 		$this->assert_authentication_failed( fn () => $this->matched_ids( $this->bounded_materials( 21 ), 'profile-21' ), 'profiles_over_limit' );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_ceiling_checks_sixty_four_saved_secrets_plus_the_constant(): void {
+		define( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS', SecretsFile::MAXIMUM_WEBHOOK_PROFILES );
+		$materials                                  = $this->bounded_materials( SecretsFile::MAXIMUM_WEBHOOK_PROFILES );
+		$materials[ SecretsFile::CONSTANT_PROFILE ] = $this->profile();
+		$materials[ SecretsFile::CONSTANT_PROFILE ]['secret'] = 'signed-webhook-verifier-secret-constant';
+
+		self::assertCount( 65, $materials );
+		self::assertSame( array( 'profile-64' ), $this->matched_ids( $materials, 'profile-64' ) );
+		$this->assert_authentication_failed( fn () => $this->matched_ids( $this->bounded_materials( SecretsFile::MAXIMUM_WEBHOOK_PROFILES + 1 ), 'profile-65' ), 'profiles_over_limit' );
 	}
 
 	/** @return array<string, array<string, string>> */

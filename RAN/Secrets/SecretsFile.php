@@ -814,7 +814,15 @@ class SecretsFile {
 		$policy        = $this->provider_policies->webhook_policy( $provider );
 		$provider_code = $this->provider_value( $provider );
 		$records       = array();
-		$constant      = $this->constant_webhook( $provider_code, $policy );
+		$document      = $this->file_document();
+		$stored        = $document[ self::WEBHOOKS ][ $provider_code ] ?? array();
+		$limit         = self::webhook_profile_limit( $this->constants );
+		// Refuse an over-limit set before any provider policy runs, so a lowered limit bounds that work too.
+		if ( count( $stored ) > $limit ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed reason maps to fixed administrator-safe copy.
+			throw new InvalidWebhookInput( InvalidWebhookInput::CAPACITY, $limit );
+		}
+		$constant = $this->constant_webhook( $provider_code, $policy );
 
 		if ( null !== $constant ) {
 			$records[ self::CONSTANT_PROFILE ] = array(
@@ -831,9 +839,6 @@ class SecretsFile {
 				'immutable'    => true,
 			);
 		}
-
-		$document = $this->file_document();
-		$stored   = $document[ self::WEBHOOKS ][ $provider_code ] ?? array();
 
 		foreach ( $stored as $id => $record ) {
 			$record         = $this->revalidate_stored_webhook( $provider_code, $record );

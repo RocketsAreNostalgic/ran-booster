@@ -208,6 +208,28 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertSame( 16.0, $xpath->evaluate( 'count(//button[not(@disabled) and normalize-space(.)="Edit"])' ), 'Saved secrets stay editable at the limit.' );
 	}
 
+	public function test_capacity_counts_saved_secrets_whose_scope_the_provider_no_longer_lists(): void {
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+		$webhooks   = $this->many_webhooks( 15 );
+		$webhooks[] = array(
+			'id'         => 'retired_scope_hook',
+			'label'      => 'Retired scope secret',
+			'scope'      => 'retired-scope',
+			'target'     => 'legacy',
+			'source'     => 'file',
+			'immutable'  => false,
+			'configured' => true,
+		);
+
+		$html  = $this->render_provider( 'signing-secrets', array(), $webhooks );
+		$xpath = $this->xpath( $html );
+
+		self::assertStringNotContainsString( 'Retired scope secret', $html, 'The provider metadata no longer lists that scope.' );
+		self::assertStringContainsString( '<span>16 of 16 secrets</span>', $html );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@disabled and @aria-describedby="ran-booster-webhook-capacity-note" and normalize-space(.)="Add webhook secret"])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[not(@disabled) and normalize-space(.)="Add webhook secret"])' ) );
+	}
+
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_a_raised_limit_restores_the_rows_control_and_pagination(): void {

@@ -486,7 +486,7 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 					echo esc_html(
 						sprintf(
 							/* translators: %d: this site's signing-secret limit per Git provider. */
-							__( 'Each Git provider can store 16 signing secrets by default; this site allows %d. Booster checks a delivery’s signature against every saved secret before it reads the payload, so the limit bounds the work an unsigned request can cause. One shared owner secret verifies every repository under that owner, so prefer it when you manage many repositories. If you still need more, raise the limit in wp-config.php, up to 64:', 'ran-booster' ),
+							__( 'Each Git provider can store 16 signing secrets by default; this site allows %d. Booster checks a delivery’s signature against every saved secret before it parses the payload, so the limit bounds the work an unsigned request can cause. One shared owner secret verifies every repository under that owner, so prefer it when you manage many repositories. If you still need more, raise the limit in wp-config.php, up to 64:', 'ran-booster' ),
 							\RAN\Secrets\SecretsFile::webhook_profile_limit()
 						)
 					);

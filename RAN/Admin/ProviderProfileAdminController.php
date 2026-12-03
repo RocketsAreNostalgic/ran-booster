@@ -688,6 +688,13 @@ class ProviderProfileAdminController {
 		return $error;
 	}
 	private function input_error( \Throwable $exception ): ?string {
+		if ( $exception instanceof InvalidWebhookInput && InvalidWebhookInput::CAPACITY === $exception->reason ) {
+			return sprintf(
+				/* translators: %d: the Git provider's signing-secret limit. */
+				__( 'This Git provider already has its limit of %d signing secrets. Use one shared owner secret for several repositories, or remove a secret before adding another.', 'ran-booster' ),
+				$exception->limit ?? \RAN\Secrets\SecretsFile::webhook_profile_limit()
+			);
+		}
 		return $exception instanceof CredentialRequestException
 			|| $exception instanceof InvalidCredentialInput
 			|| $exception instanceof InvalidWebhookInput

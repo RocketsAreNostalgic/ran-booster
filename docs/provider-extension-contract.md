@@ -926,11 +926,14 @@ stores at most 16 webhook profiles by default; a site may raise the limit with
 the integer `RAN_BOOSTER_MAX_WEBHOOK_SECRETS` constant from 16 through a fixed
 ceiling of 64, and any other value fails closed to 16. The limit bounds the
 unauthenticated verify-before-parse HMAC work. A provider's read-only constant
-profile is outside it. When stored profiles exceed the active limit, Core
-refuses additions and verification answers `profiles_over_limit`; saved
-profiles stay readable, editable and removable. Providers do not own or
-override the limit; `InvalidWebhookInput::CAPACITY` requires the limit, and
-Core rebuilds any provider webhook-input failure with its active limit.
+profile is outside it but still checked, so a delivery costs at most the limit
+plus one: 17 by default and 65 at the ceiling. When stored profiles exceed the
+active limit, Core refuses additions, and verification answers
+`profiles_over_limit` before any provider policy normalizes stored material;
+saved profiles stay readable, editable and removable. Providers do not own or
+override the limit. `new InvalidWebhookInput( InvalidWebhookInput::CAPACITY )`
+remains valid; Core rebuilds any provider webhook-input failure with its active
+limit and translates the capacity refusal for administrators.
 
 Webhook signing-secret scope codes are universally `owner` or `repository`.
 Providers may relabel `owner` for their interface—for example **GitHub Owner**

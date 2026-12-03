@@ -182,18 +182,21 @@ set an integer from 16 through 64 in `wp-config.php`:
 define( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS', 32 );
 ```
 
-The ceiling of 64 keeps the worst case at 64 HMAC-SHA256 passes over the
-256 KiB body limit, four times the default. Any other value, including a
+A read-only deployment-constant secret, where a Git provider declares one, does
+not count toward the limit but is still checked. Each delivery therefore costs
+at most the limit plus one HMAC-SHA256 pass over the 256 KiB body limit: 17 at
+the default and 65 at the ceiling of 64. Any other value, including a
 non-integer or an out-of-range integer, fails closed to 16, because a lower
 limit can only reduce verification work. Troubleshooting → Installation reports
 the active value and an invalid constant.
 
-A read-only deployment-constant secret, where a Git provider declares one, does
-not count toward the limit. When the limit falls below the number of secrets
-already saved (for example after the constant is removed), nothing is deleted
-and the sidecar stays readable. Saved secrets stay editable and removable, a new
-secret is refused, and webhook verification for that Git provider fails closed
-with `profiles_over_limit` until the count is within the limit.
+When the limit falls below the number of secrets already saved (for example
+after the constant is removed), nothing is deleted and the sidecar stays
+readable. Saved secrets stay editable and removable and a new secret is refused.
+Webhook verification for that Git provider fails closed with
+`profiles_over_limit` until the count is within the limit. The count is checked
+before any provider policy normalizes the stored secrets, so an over-limit set
+causes no provider work.
 
 The Signing secrets table shows `N of LIMIT secrets` in its footer. The `Rows`
 page-size control appears only when the limit is above one 20-row page. At the

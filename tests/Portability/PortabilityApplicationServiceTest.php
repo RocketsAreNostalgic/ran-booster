@@ -185,6 +185,37 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		self::assertSame( 'unknown', $service->compare_local( $package )['installed_equality'] );
 	}
 
+	#[DataProvider( 'branch_install_refusals' )]
+	public function test_branch_install_reports_the_deployment_outcome_and_reference( string $code, string $status, string $message ): void {
+		$plugins  = $this->createStub( PluginRepository::class );
+		$themes   = $this->createStub( ThemeRepository::class );
+		$provider = $this->provider();
+		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
+
+		$reference   = str_repeat( 'b', 32 );
+		$coordinator = $this->createMock( DeploymentCoordinator::class );
+		$coordinator->expects( self::once() )->method( 'execute_manual' )->willReturn(
+			array(
+				'status'         => 'failed',
+				'outcome_code'   => $code,
+				'correlation_id' => $reference,
+			)
+		);
+		$operations = new PackageOperationService( $plugins, $themes, $coordinator, ( new ReflectionClass( PackageRemovalService::class ) )->newInstanceWithoutConstructor(), $this->createStub( WordPressUpdaterLock::class ), new RepositorySourceGuard( new \stdClass(), $this->createStub( Database::class ) ) );
+		$service    = $this->service( $plugins, $themes, $provider, $operations );
+		$blueprint  = new PackageBlueprint( array( $this->package() ) );
+
+		$result = $service->apply( $blueprint, 0, 'install', array(), null, false, true, null );
+		self::assertSame( $status, $result['status'] );
+		self::assertSame( $message . ' Reference: ' . $reference . '.', $result['message'] );
+	}
+
+	/** @return iterable<string,array{string,string,string}> */
+	public static function branch_install_refusals(): iterable {
+		yield 'source paused' => array( 'source_paused', 'skipped', 'Updates are paused by a site setting.' );
+		yield 'provider unavailable' => array( 'provider_unavailable', 'failed', 'The Git provider could not be reached or returned an invalid response. Try again later.' );
+	}
+
 	public function test_a_paused_site_skips_a_branch_blueprint_package_before_installing(): void {
 		$plugins  = $this->createStub( PluginRepository::class );
 		$themes   = $this->createStub( ThemeRepository::class );

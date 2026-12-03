@@ -645,7 +645,7 @@ final readonly class PortabilityApplicationService {
 			);
 		}
 		return array(
-			'status'  => 'failed',
+			'status'  => \RAN\Admin\DeploymentOutcomeMessage::display_state( 'failed', $outcome_code ),
 			'message' => $message,
 		);
 	}

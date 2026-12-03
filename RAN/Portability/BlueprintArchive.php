@@ -90,13 +90,16 @@ final class BlueprintArchive {
 			}
 			$encryption = $stat['encryption_method'] ?? ZipArchive::EM_UNKNOWN;
 			if ( ZipArchive::EM_NONE !== $encryption ) {
-				// Credential archives were once ZIP-encrypted; they must be exported again, and nothing reads them.
-				$code = ZipArchive::EM_AES_256 === $encryption ? 'legacy_format' : null;
+				// Historical credential archives AES-256 encrypted blueprint.json; they must be exported again, and nothing reads them.
+				$code = self::ENTRY === $stat['name'] && ZipArchive::EM_AES_256 === $encryption ? 'legacy_format' : null;
 				throw new InvalidArgumentException();
 			}
 			$sealed = self::SEALED_ENTRY === $stat['name'];
 			if ( $sealed && ! self::sealing_available() ) {
-				$code = 'sealing_unavailable';
+				$content = $zip->getFromIndex( 0, self::MAX_BYTES + 1 );
+				if ( is_string( $content ) && strlen( $content ) <= self::MAX_BYTES && $zip->close() && self::has_sealed_envelope_structure( $content ) ) {
+					$code = 'sealing_unavailable';
+				}
 				throw new InvalidArgumentException();
 			}
 			if ( ( null !== $password ) !== $sealed || ( null !== $password && ! self::accepts_password( $password ) ) ) {
@@ -223,6 +226,46 @@ final class BlueprintArchive {
 		}
 
 		return sodium_base642bin( $value, SODIUM_BASE64_VARIANT_ORIGINAL );
+	}
+
+	/** Pure-PHP public structure check used before advising Sodium when ext-sodium is absent. */
+	private static function has_sealed_envelope_structure( string $envelope ): bool {
+		try {
+			$header = json_decode( $envelope, true, 2, JSON_THROW_ON_ERROR );
+		} catch ( Throwable ) {
+			return false;
+		}
+		if ( ! is_array( $header )
+			|| array( 'format', 'version', 'kdf', 'opslimit', 'memlimit', 'salt', 'nonce', 'ciphertext' ) !== array_keys( $header )
+			|| ! hash_equals( self::encode( $header ), $envelope )
+			|| self::SEAL_FORMAT !== $header['format']
+			|| self::SEAL_VERSION !== $header['version']
+			|| 'argon2id13' !== $header['kdf']
+			|| 2 !== $header['opslimit']
+			|| 67108864 !== $header['memlimit'] ) {
+			return false;
+		}
+
+		$salt       = self::strict_base64_decode( $header['salt'] );
+		$nonce      = self::strict_base64_decode( $header['nonce'] );
+		$ciphertext = self::strict_base64_decode( $header['ciphertext'] );
+
+		return null !== $salt && 16 === strlen( $salt )
+			&& null !== $nonce && 24 === strlen( $nonce )
+			&& null !== $ciphertext && strlen( $ciphertext ) >= 16;
+	}
+
+	private static function strict_base64_decode( mixed $value ): ?string {
+		if ( ! is_string( $value ) || '' === $value ) {
+			return null;
+		}
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Pure-PHP structural validation when the Sodium extension is absent.
+		$decoded = base64_decode( $value, true );
+		if ( ! is_string( $decoded ) ) {
+			return null;
+		}
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Canonical base64 check when the Sodium extension is absent.
+		return base64_encode( $decoded ) === $value ? $decoded : null;
 	}
 
 	/** @param array<string, mixed> $value */

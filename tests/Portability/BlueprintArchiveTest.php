@@ -230,6 +230,15 @@ final class BlueprintArchiveTest extends TestCase {
 			}
 		);
 		self::assertNull( $code );
+
+		// An AES-256 ZIP carrying blueprint.sealed.json is malformed, not a historical V1 credential archive.
+		$this->write_raw( '{}', ZipArchive::EM_AES_256, self::PASSWORD, BlueprintArchive::SEALED_ENTRY );
+		$this->assert_invalid(
+			function () use ( $archive, &$code ): void {
+				$archive->read_from( $this->file, self::PASSWORD, $code );
+			}
+		);
+		self::assertNull( $code );
 	}
 
 	public function test_rejects_unsupported_layouts_encryption_and_content(): void {

@@ -240,27 +240,44 @@ final readonly class PortabilityController {
 	}
 
 	private function staged_export_bytes( #[\SensitiveParameter] PackageBlueprint $blueprint, #[\SensitiveParameter] ?string $password, string &$step ): string {
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Keep filesystem warnings, including open_basedir restrictions on ancestors, inside the export boundary.
+		$euid          = function_exists( 'posix_geteuid' ) ? posix_geteuid() : null;
+		$allowed_roots = self::open_basedir_roots();
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Keep filesystem warnings, including open_basedir restrictions, inside the export boundary.
 		set_error_handler( static fn (): bool => true, E_WARNING );
 		try {
 			clearstatcache( true );
-			$root = rtrim( get_temp_dir(), '/\\' );
-			if ( '' === $root || realpath( $root ) !== $root || ! is_dir( $root ) ) {
+			$configured = rtrim( get_temp_dir(), '/\\' );
+			$root       = '' === $configured ? false : realpath( $configured );
+			if ( ! is_string( $root ) || ! is_dir( $root ) || ! self::within_open_basedir( $root, $allowed_roots ) ) {
 				throw new InvalidArgumentException();
 			}
-			// A shared writable ancestor needs sticky-directory protection against replacing another user's entry.
-			for ( $ancestor = $root; ; $ancestor = dirname( $ancestor ) ) {
-				$mode = fileperms( $ancestor );
-				if ( false === $mode || ( 0 !== ( $mode & 0022 ) && 0 === ( $mode & 01000 ) ) ) {
+			// Validate custody on the canonical root and each accessible ancestor up to the open_basedir or filesystem boundary.
+			for ( $ancestor = $root; ; ) {
+				$stat = lstat( $ancestor );
+				if ( ! is_array( $stat )
+					|| 0040000 !== ( $stat['mode'] & 0170000 )
+					|| ( 0 !== ( $stat['mode'] & 0022 ) && 0 === ( $stat['mode'] & 01000 ) )
+					|| ( null !== $euid && 0 !== $stat['uid'] && $euid !== $stat['uid'] ) ) {
 					throw new InvalidArgumentException();
 				}
-				if ( dirname( $ancestor ) === $ancestor ) {
+				$parent = dirname( $ancestor );
+				if ( $parent === $ancestor || ! self::within_open_basedir( $parent, $allowed_roots ) ) {
 					break;
 				}
+				$ancestor = $parent;
 			}
 			$directory = $root . DIRECTORY_SEPARATOR . 'ran-booster-blueprint-' . bin2hex( random_bytes( 16 ) );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Atomic private creation must succeed under the chosen root, with no fallback.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Atomic private creation must succeed under the canonical root, with no fallback.
 			if ( ! mkdir( $directory, 0700 ) ) {
+				throw new InvalidArgumentException();
+			}
+			$dir_stat = lstat( $directory );
+			if ( ! is_array( $dir_stat )
+				|| 0040000 !== ( $dir_stat['mode'] & 0170000 )
+				|| 0700 !== ( $dir_stat['mode'] & 0777 )
+				|| ( null !== $euid && $euid !== $dir_stat['uid'] ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes an unverified directory that failed mode or owner checks.
+				rmdir( $directory );
 				throw new InvalidArgumentException();
 			}
 		} finally {
@@ -268,26 +285,108 @@ final readonly class PortabilityController {
 		}
 		$path    = $directory . DIRECTORY_SEPARATOR . BlueprintArchive::FILENAME;
 		$pending = true;
-		$cleanup = static function () use ( $directory, $path, &$pending ): void {
-			if ( $pending ) {
-				if ( is_file( $path ) ) {
-					unlink( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Removes only the archive inside this request's private directory.
+		$cleanup = static function () use ( $directory, $path, $dir_stat, &$pending ): bool {
+			if ( ! $pending ) {
+				return true;
+			}
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Contains staging cleanup warnings inside the export boundary.
+			set_error_handler( static fn (): bool => true, E_WARNING );
+			try {
+				if ( ! self::same_directory_identity( $directory, $dir_stat, false ) ) {
+					return false;
 				}
-				$pending = ! rmdir( $directory ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this request's directory after the archive.
+				clearstatcache( true, $path );
+				if ( ( is_file( $path ) || is_link( $path ) ) && ! unlink( $path ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Removes only the archive inside this request's verified private directory.
+					return false;
+				}
+				if ( ! rmdir( $directory ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this request's verified directory after the archive.
+					return false;
+				}
+				$pending = false;
+				return true;
+			} finally {
+				restore_error_handler();
 			}
 		};
-		register_shutdown_function( $cleanup );
-		try {
-			if ( 0700 !== ( fileperms( $directory ) & 0777 ) ) {
-				throw new InvalidArgumentException();
+		register_shutdown_function(
+			static function () use ( $cleanup ): void {
+				$cleanup();
 			}
+		);
+		try {
 			$step = 'archive_write';
 			$this->archive->write_to( $path, $blueprint, array() === $blueprint->credentials ? null : $password );
-			$step = 'archive_read';
-			return $this->archive_bytes( $path );
-		} finally {
+			if ( ! self::same_directory_identity( $directory, $dir_stat, true ) ) {
+				throw new InvalidArgumentException();
+			}
+			$step  = 'archive_read';
+			$bytes = $this->archive_bytes( $path );
+			if ( ! self::same_directory_identity( $directory, $dir_stat, true ) ) {
+				throw new InvalidArgumentException();
+			}
+		} catch ( Throwable $exception ) {
 			$cleanup();
+			throw $exception;
 		}
+		$step = 'archive_cleanup';
+		if ( ! $cleanup() ) {
+			throw new InvalidArgumentException();
+		}
+
+		return $bytes;
+	}
+
+	/** @return list<string> */
+	private static function open_basedir_roots(): array {
+		$raw = ini_get( 'open_basedir' );
+		if ( ! is_string( $raw ) || '' === trim( $raw ) ) {
+			return array();
+		}
+		$roots = array();
+		foreach ( explode( PATH_SEPARATOR, $raw ) as $entry ) {
+			$trimmed = trim( $entry );
+			if ( '' === $trimmed ) {
+				continue;
+			}
+			$resolved = realpath( $trimmed );
+			$path     = is_string( $resolved ) ? $resolved : $trimmed;
+			$roots[]  = DIRECTORY_SEPARATOR === $path ? $path : rtrim( $path, '/\\' );
+		}
+
+		return $roots;
+	}
+
+	/** @param list<string> $allowed_roots */
+	private static function within_open_basedir( string $path, array $allowed_roots ): bool {
+		if ( array() === $allowed_roots ) {
+			return true;
+		}
+		$normalized = DIRECTORY_SEPARATOR === $path ? $path : rtrim( $path, '/\\' );
+		foreach ( $allowed_roots as $allowed ) {
+			if ( DIRECTORY_SEPARATOR === $allowed
+				|| $normalized === $allowed
+				|| str_starts_with( $normalized, $allowed . DIRECTORY_SEPARATOR ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * @phpstan-impure
+	 * @param array{dev: int, ino: int, uid: int, mode: int} $expected
+	 */
+	private static function same_directory_identity( string $directory, array $expected, bool $require_private_mode ): bool {
+		clearstatcache( true, $directory );
+		$current = lstat( $directory );
+
+		return is_array( $current )
+			&& 0040000 === ( $current['mode'] & 0170000 )
+			&& ( ! $require_private_mode || 0700 === ( $current['mode'] & 0777 ) )
+			&& $current['dev'] === $expected['dev']
+			&& $current['ino'] === $expected['ino']
+			&& $current['uid'] === $expected['uid'];
 	}
 
 	private static function archive_refusal_message( ?string $code ): string {

@@ -12,7 +12,7 @@ function fixture(clipboard, text = '/private/proposed path') {
 	const listeners = new Map();
 	const timers = new Map();
 	const selected = [];
-	const value = { textContent: text, isConnected: true };
+	const value = { dataset: {}, textContent: text, isConnected: true };
 	const statusClasses = new Set();
 	const status = {
 		textContent: '',
@@ -139,7 +139,7 @@ test('does not announce stale success after a refreshed value or copy empty text
 	assert.equal(f.status.textContent, '');
 	f.value.textContent = '';
 	await f.click();
-	assert.equal(f.button.disabled, false);
+	assert.equal(f.button.disabled, true);
 });
 
 test('changing a displayed value clears prior confirmed feedback', async () => {

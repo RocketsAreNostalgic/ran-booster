@@ -75,16 +75,16 @@ final class DebugCaptureViewTest extends TestCase {
 		self::assertStringContainsString( 'for="ran-booster-debug-capture-content"', $html );
 		self::assertStringContainsString( 'id="ran-booster-debug-capture-content"', $html );
 		self::assertStringContainsString( 'readonly', $html );
-		self::assertStringContainsString( 'data-support-report-tools', $html );
-		self::assertStringContainsString( 'data-support-report-copy aria-label="Copy captured events"', $html );
-		self::assertStringContainsString( 'dashicons dashicons-clipboard', $html );
+		self::assertStringContainsString( 'data-copy-value-tools', $html );
+		self::assertStringContainsString( 'data-copy-value-button aria-label="Copy captured events"', $html );
+		self::assertStringContainsString( 'ran-booster-copy-value__icon', $html );
 		self::assertStringContainsString( 'data-copied-message="Captured events copied to the clipboard."', $html );
 		self::assertStringContainsString( 'data-copy-failed-message="Clipboard access failed. The captured events are selected; use your browser copy command."', $html );
 		self::assertStringContainsString( '[ran-booster] safe &lt;event&gt;', $html );
 		self::assertStringContainsString( 'next &amp; event', $html );
 		self::assertStringContainsString( 'panel=logging', $html );
 		self::assertStringContainsString( 'class="ran-booster-debug-capture__primary-actions"', $html );
-		self::assertStringContainsString( 'rows="10" readonly', $html );
+		self::assertStringContainsString( 'rows="10" data-copy-value readonly', $html );
 		self::assertStringContainsString( '>Refresh</a>', $html );
 		self::assertStringContainsString( 'name="ran_booster[operation]" value="stop"', $html );
 		self::assertStringContainsString( 'name="ran_booster[operation]" value="delete"', $html );
@@ -121,7 +121,7 @@ final class DebugCaptureViewTest extends TestCase {
 		$this->assert_heading_row( $html, 'Capture retained', true );
 		self::assertStringContainsString( '[ran-booster] first &lt;event&gt;', $html );
 		self::assertStringContainsString( '[ran-booster] second &amp; event', $html );
-		self::assertStringContainsString( 'data-support-report-copy aria-label="Copy captured events"', $html );
+		self::assertStringContainsString( 'data-copy-value-button aria-label="Copy captured events"', $html );
 		self::assertStringContainsString( '>Start new capture</button>', $html );
 		self::assertStringContainsString( 'Starting a new capture replaces any retained capture.', $html );
 		self::assertStringContainsString( 'name="ran_booster[operation]" value="start"', $html );
@@ -244,9 +244,9 @@ final class DebugCaptureViewTest extends TestCase {
 		$xpath   = new \DOMXPath( $document );
 		$details = '//details[@id="ran-booster-logging-details"]';
 		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $details . '//pre)' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $details . '//div[@data-support-report-tools]//textarea[@readonly and @rows="3" and @aria-label="Example wp-config.php lines"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $details . '//div[@data-support-report-tools]//button[@data-support-report-copy and @aria-label="Copy example wp-config.php lines"])' ) );
-		self::assertSame( 2.0, $xpath->evaluate( 'count(//*[@data-support-report-tools])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $details . '//div[@data-copy-value-tools]//textarea[@readonly and @rows="3" and @aria-label="Example wp-config.php lines"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $details . '//div[@data-copy-value-tools]//button[@data-copy-value-button and @aria-label="Copy example wp-config.php lines"])' ) );
+		self::assertSame( 2.0, $xpath->evaluate( 'count(//*[@data-copy-value-tools])' ) );
 		self::assertSame( "define( 'WP_DEBUG', true );\ndefine( 'WP_DEBUG_LOG', true );\ndefine( 'WP_DEBUG_DISPLAY', false );", trim( (string) $xpath->evaluate( 'string(' . $details . '//textarea)' ) ) );
 	}
 
@@ -255,7 +255,7 @@ final class DebugCaptureViewTest extends TestCase {
 		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
 		$xpath = new \DOMXPath( $document );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//textarea[@id="ran-booster-debug-capture-content" and @readonly and @rows="10" and @placeholder="No Booster events have been captured yet."])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@data-support-report-copy and @disabled])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@data-copy-value-button and @disabled])' ) );
 	}
 
 	/** @param list<string> $operations */

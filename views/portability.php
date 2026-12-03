@@ -196,28 +196,23 @@ $render_portability_extension      = static function ( string $hook, string $ste
 				<div id="ran-booster-portability-export-credential-details" class="ran-booster-portability__credential-details">
 					<h5 class="ran-booster-portability__password-title"><?php esc_html_e( 'Blueprint password', 'ran-booster' ); ?></h5>
 					<div class="ran-booster-portability__password-fields">
-						<p class="ran-booster-portability__password-primary">
+						<p class="ran-booster-portability__password-primary" data-copy-value-tools>
 							<label for="ran-booster-portability-export-password"><?php esc_html_e( 'Password', 'ran-booster' ); ?></label>
 							<span class="ran-booster-portability__password-control">
 								<span class="wp-pwd ran-booster-secret-field">
-									<input id="ran-booster-portability-export-password" name="password" type="password" minlength="20" maxlength="256" autocomplete="new-password" aria-describedby="ran-booster-portability-password-guidance ran-booster-portability-password-validation" data-portability-password>
+									<input id="ran-booster-portability-export-password" name="password" type="password" minlength="20" maxlength="256" autocomplete="new-password" aria-describedby="ran-booster-portability-password-guidance ran-booster-portability-password-validation" data-portability-password data-copy-value>
 									<button type="button" class="wp-hide-pw ran-booster-portability__password-visibility" data-portability-password-visibility data-show-label="<?php esc_attr_e( 'Show password', 'ran-booster' ); ?>" data-hide-label="<?php esc_attr_e( 'Hide password', 'ran-booster' ); ?>" aria-controls="ran-booster-portability-export-password" aria-label="<?php esc_attr_e( 'Show password', 'ran-booster' ); ?>" aria-pressed="false" title="<?php esc_attr_e( 'Show password', 'ran-booster' ); ?>"><span class="dashicons dashicons-visibility" data-portability-password-visibility-icon aria-hidden="true"></span></button>
 								</span>
 								<span class="ran-booster-portability__password-actions">
 									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-portability-password-generate><?php esc_html_e( 'Generate password', 'ran-booster' ); ?></button>
-									<button type="button" class="button ran-booster-portability__icon-button" data-portability-password-copy data-copy-label="<?php esc_attr_e( 'Copy password', 'ran-booster' ); ?>" data-copied-label="<?php esc_attr_e( 'Password copied', 'ran-booster' ); ?>" aria-label="<?php esc_attr_e( 'Copy password', 'ran-booster' ); ?>" title="<?php esc_attr_e( 'Copy password', 'ran-booster' ); ?>" disabled>
-										<svg class="ran-booster-portability__button-icon" data-portability-password-copy-icon viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-											<path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/>
-											<rect x="9" y="3" width="6" height="4" rx="1"/>
-										</svg>
-										<svg class="ran-booster-portability__button-icon" data-portability-password-copy-success-icon viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" hidden>
-											<path d="m5 12 4 4L19 6"/>
-										</svg>
-										<span class="screen-reader-text"><?php esc_html_e( 'Copy password', 'ran-booster' ); ?></span>
-									</button>
+									<?php
+									$copy_label    = __( 'Copy password', 'ran-booster' );
+									$copy_disabled = true;
+									require __DIR__ . '/copy-button.php';
+									?>
 								</span>
 							</span>
-							<span class="ran-booster-portability__password-status" data-portability-password-status data-generated-message="<?php esc_attr_e( 'A secure 32-character password was generated.', 'ran-booster' ); ?>" data-copied-message="<?php esc_attr_e( 'Password copied to the clipboard.', 'ran-booster' ); ?>" data-generation-failed-message="<?php esc_attr_e( 'Booster could not generate a password securely in this browser. Enter one manually.', 'ran-booster' ); ?>" data-copy-failed-message="<?php esc_attr_e( 'Clipboard access failed. The password is selected; use your browser’s copy command.', 'ran-booster' ); ?>" role="status" aria-live="polite" aria-atomic="true"></span>
+							<span class="ran-booster-portability__password-status" data-copy-value-status data-generated-message="<?php esc_attr_e( 'A secure 32-character password was generated.', 'ran-booster' ); ?>" data-copied-message="<?php esc_attr_e( 'Password copied to the clipboard.', 'ran-booster' ); ?>" data-generation-failed-message="<?php esc_attr_e( 'Booster could not generate a password securely in this browser. Enter one manually.', 'ran-booster' ); ?>" data-copy-failed-message="<?php esc_attr_e( 'Clipboard access failed. The password is selected; use your browser’s copy command.', 'ran-booster' ); ?>" data-copy-masked-failed-message="<?php esc_attr_e( 'Clipboard access failed. Choose Show password, then use your browser’s copy command.', 'ran-booster' ); ?>" role="status" aria-live="polite" aria-atomic="true"></span>
 						</p>
 						<p><label for="ran-booster-portability-export-password-confirmation"><?php esc_html_e( 'Confirm password', 'ran-booster' ); ?></label><br><input id="ran-booster-portability-export-password-confirmation" name="password_confirmation" type="password" minlength="20" maxlength="256" autocomplete="new-password" aria-describedby="ran-booster-portability-password-validation" data-portability-password-confirmation></p>
 						<p><span id="ran-booster-portability-password-guidance" class="description ran-booster-portability__password-guidance"><?php esc_html_e( 'Use at least 20 characters, or generate one.', 'ran-booster' ); ?></span></p>

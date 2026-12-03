@@ -799,27 +799,10 @@ label + .ran-booster-secret-field {
 	white-space: nowrap;
 }
 
-.ran-booster-admin .ran-booster-portability__icon-button {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	min-inline-size: 32px;
-	padding-block: 0;
-	padding-inline: var(--ran-booster-space-5);
-}
-
-.ran-booster-admin .ran-booster-portability__button-icon,
 .ran-booster-secret-field .wp-hide-pw .dashicons {
 	inline-size: 20px;
 	block-size: 20px;
 	flex: 0 0 20px;
-}
-
-.ran-booster-admin .ran-booster-portability__button-icon[hidden] {
-	display: none;
-}
-
-.ran-booster-secret-field .wp-hide-pw .dashicons {
 	font-size: 20px;
 	line-height: 1;
 }

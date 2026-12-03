@@ -43,19 +43,21 @@ function loadFunction(name, dependencies = {}) {
 	)(...Object.values(dependencies));
 }
 
+const readCopyValue = loadFunction('readCopyValue');
 const clipboardStates = new WeakMap();
 const resetClipboard = loadFunction('resetClipboard', { clipboardStates });
 const copyToClipboard = loadFunction('copyToClipboard', {
+	readCopyValue,
 	clipboardStates,
 	resetClipboard,
 });
 const generateSecureBase64Url = loadFunction('generateSecureBase64Url');
 const initSecretVisibility = loadFunction('initSecretVisibility');
 const initGeneratedSecretTools = loadFunction('initGeneratedSecretTools', {
+	readCopyValue,
 	generateSecureBase64Url,
 	initSecretVisibility,
 	resetClipboard,
-	copyToClipboard,
 });
 
 function control(value = '') {
@@ -133,18 +135,15 @@ function fixture({ clipboard, crypto, passwordValue = '' } = {}) {
 	const visibilityIcon = { classList: classes('dashicons-visibility') };
 	const generate = control();
 	const copy = control();
-	copy.dataset = {
-		copiedLabel: 'Password copied',
-		copyLabel: 'Copy password',
-	};
-	const copyIcon = control();
-	const copySuccessIcon = control();
-	copySuccessIcon.setAttribute('hidden', '');
+	copy.setAttribute('aria-label', 'Copy password');
+	copy.setAttribute('title', 'Copy password');
 	const status = {
 		classList: classes(),
 		dataset: {
 			copiedMessage: 'Password copied.',
 			copyFailedMessage: 'Clipboard failed; copy manually.',
+			copyMaskedFailedMessage:
+				'Clipboard failed; choose Show password, then copy manually.',
 			generatedMessage: 'Password generated.',
 			generationFailedMessage: 'Secure generation unavailable.',
 		},
@@ -178,11 +177,10 @@ function fixture({ clipboard, crypto, passwordValue = '' } = {}) {
 					'[data-portability-password-visibility-icon]':
 						visibilityIcon,
 					'[data-portability-password-generate]': generate,
-					'[data-portability-password-copy]': copy,
-					'[data-portability-password-copy-icon]': copyIcon,
-					'[data-portability-password-copy-success-icon]':
-						copySuccessIcon,
-					'[data-portability-password-status]': status,
+					'[data-copy-value]': password,
+					'[data-copy-value-button]': copy,
+
+					'[data-copy-value-status]': status,
 					'[data-portability-password-validation]': validation,
 					'[data-portability-password-validation-message]':
 						validationMessage,
@@ -190,6 +188,7 @@ function fixture({ clipboard, crypto, passwordValue = '' } = {}) {
 			);
 		},
 	};
+	password.closest = copy.closest = () => document;
 	globalThis.window = {
 		setTimeout: () => 1,
 		clearTimeout: () => {},
@@ -203,8 +202,7 @@ function fixture({ clipboard, crypto, passwordValue = '' } = {}) {
 	return {
 		confirmation,
 		copy,
-		copyIcon,
-		copySuccessIcon,
+
 		credentialChoice,
 		form,
 		generate,
@@ -292,7 +290,7 @@ test('copy preserves the exact manual password and tracks empty input', async ()
 		state.password.listeners.get('input')();
 		assert.equal(state.copy.disabled, false);
 
-		await state.copy.listeners.get('click')();
+		await copyToClipboard(state.copy);
 		assert.deepEqual(copied, ['  exact manual password value  ']);
 		assert.equal(state.status.textContent, 'Password copied.');
 		assert.equal(
@@ -301,8 +299,7 @@ test('copy preserves the exact manual password and tracks empty input', async ()
 		);
 		assert.equal(state.copy.getAttribute('aria-label'), 'Password copied.');
 		assert.equal(state.copy.getAttribute('title'), 'Password copied.');
-		assert.equal(state.copyIcon.getAttribute('hidden'), '');
-		assert.equal(state.copySuccessIcon.getAttribute('hidden'), null);
+		assert.equal(state.copy.classList.contains('is-copied'), true);
 		assert.doesNotMatch(
 			state.status.textContent,
 			/exact manual password value/
@@ -317,8 +314,7 @@ test('copy preserves the exact manual password and tracks empty input', async ()
 			false
 		);
 		assert.equal(state.copy.getAttribute('aria-label'), 'Copy password');
-		assert.equal(state.copyIcon.getAttribute('hidden'), null);
-		assert.equal(state.copySuccessIcon.getAttribute('hidden'), '');
+		assert.equal(state.copy.classList.contains('is-copied'), false);
 	} finally {
 		cleanup();
 	}
@@ -432,7 +428,7 @@ test('generation failure leaves existing values untouched', () => {
 	}
 });
 
-test('clipboard failure selects the still-masked password for manual copy', async () => {
+test('clipboard failure keeps masked passwords masked and guides reveal before manual copy', async () => {
 	const failures = [
 		undefined,
 		{
@@ -450,12 +446,13 @@ test('clipboard failure selects the still-masked password for manual copy', asyn
 		});
 
 		try {
-			await state.copy.listeners.get('click')();
+			await copyToClipboard(state.copy);
+			assert.equal(state.password.type, 'password');
 			assert.equal(state.password.focusCount, 1);
 			assert.equal(state.password.selectCount, 1);
 			assert.equal(
 				state.status.textContent,
-				'Clipboard failed; copy manually.'
+				'Clipboard failed; choose Show password, then copy manually.'
 			);
 			assert.equal(
 				state.status.classList.contains('screen-reader-text'),
@@ -470,6 +467,42 @@ test('clipboard failure selects the still-masked password for manual copy', asyn
 			assert.equal(state.password.type, 'text');
 			assert.equal(state.password.focusCount, 2);
 			assert.equal(state.password.selectCount, 2);
+			assert.equal(
+				state.status.textContent,
+				'Clipboard failed; copy manually.'
+			);
+
+			await copyToClipboard(state.copy);
+			assert.equal(
+				state.status.textContent,
+				'Clipboard failed; copy manually.'
+			);
+
+			state.visibility.listeners.get('click')();
+			assert.equal(state.password.type, 'password');
+			assert.equal(state.password.focusCount, 4);
+			assert.equal(state.password.selectCount, 3);
+			assert.equal(
+				state.status.textContent,
+				'Clipboard failed; choose Show password, then copy manually.'
+			);
+			assert.equal(
+				state.status.classList.contains('screen-reader-text'),
+				false
+			);
+			assert.doesNotMatch(
+				state.status.textContent,
+				/copy-failure-password/
+			);
+
+			state.visibility.listeners.get('click')();
+			assert.equal(state.password.type, 'text');
+			assert.equal(state.password.focusCount, 5);
+			assert.equal(state.password.selectCount, 4);
+			assert.equal(
+				state.status.textContent,
+				'Clipboard failed; copy manually.'
+			);
 		} finally {
 			cleanup();
 		}
@@ -607,7 +640,7 @@ test('pending password outcomes cannot overwrite changed, reset, detached or new
 		try {
 			state.password.value = 'old-synthetic';
 			state.password.listeners.get('input')();
-			const first = state.copy.listeners.get('click')();
+			const first = copyToClipboard(state.copy);
 			if (scenario === 'detached') {
 				state.password.isConnected = false;
 			}
@@ -632,7 +665,7 @@ test('pending password outcomes cannot overwrite changed, reset, detached or new
 			}
 			let second;
 			if (scenario === 'repeat') {
-				second = state.copy.listeners.get('click')();
+				second = copyToClipboard(state.copy);
 			}
 			if (scenario === 'rejected') {
 				pending[0].reject(new Error('denied'));

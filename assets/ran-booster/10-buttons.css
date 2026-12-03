@@ -250,3 +250,37 @@ a.ran-wp-ui-button[aria-disabled="true"] {
 	flex-wrap: wrap;
 	gap: var(--ran-booster-space-8);
 }
+
+.button.ran-booster-copy-value__button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	min-inline-size: 32px;
+	min-block-size: 32px;
+	padding: 4px;
+	vertical-align: middle;
+}
+
+.button.ran-booster-copy-value__button svg {
+	inline-size: 18px;
+	block-size: 18px;
+}
+
+.button.ran-booster-copy-value__button .ran-booster-copy-value__check,
+.button.ran-booster-copy-value__button.is-copied .ran-booster-copy-value__icon {
+	display: none;
+}
+
+.button.ran-booster-copy-value__button.is-copied
+	.ran-booster-copy-value__check {
+	display: block;
+}
+
+.button.ran-booster-copy-value__button.is-copied {
+	color: var(--ran-booster-status-ok, currentColor);
+}
+
+.no-js .button.ran-booster-copy-value__button {
+	display: none;
+}

@@ -122,6 +122,7 @@ function control(value = '') {
 function fixture({ clipboard, crypto, secretValue = '' } = {}) {
 	const secret = control(secretValue);
 	secret.type = 'password';
+	secret.dataset.copyValue = 'trim';
 	secret.dataset.addPlaceholder = 'Long random secret';
 	const visibility = control();
 	visibility.dataset = {
@@ -131,18 +132,15 @@ function fixture({ clipboard, crypto, secretValue = '' } = {}) {
 	const visibilityIcon = { classList: classes('dashicons-visibility') };
 	const generate = control();
 	const copy = control();
-	copy.dataset = {
-		copiedLabel: 'Secret copied',
-		copyLabel: 'Copy secret',
-	};
-	const copyIcon = control();
-	const copySuccessIcon = control();
-	copySuccessIcon.setAttribute('hidden', '');
+	copy.setAttribute('aria-label', 'Copy secret');
+	copy.setAttribute('title', 'Copy secret');
 	const status = {
 		classList: classes(),
 		dataset: {
 			copiedMessage: 'Secret copied.',
 			copyFailedMessage: 'Clipboard failed; copy manually.',
+			copyMaskedFailedMessage:
+				'Clipboard failed; choose Show secret, then copy manually.',
 			generatedMessage: 'Secret generated.',
 			generationFailedMessage: 'Secure generation unavailable.',
 		},
@@ -150,13 +148,13 @@ function fixture({ clipboard, crypto, secretValue = '' } = {}) {
 	};
 	const controls = {
 		'[data-webhook-secret-input]': secret,
+		'[data-copy-value]': secret,
 		'[data-webhook-secret-visibility]': visibility,
 		'[data-webhook-secret-visibility-icon]': visibilityIcon,
 		'[data-webhook-secret-generate]': generate,
-		'[data-webhook-secret-copy]': copy,
-		'[data-webhook-secret-copy-icon]': copyIcon,
-		'[data-webhook-secret-copy-success-icon]': copySuccessIcon,
-		'[data-webhook-secret-status]': status,
+		'[data-copy-value-button]': copy,
+
+		'[data-copy-value-status]': status,
 	};
 	const form = control();
 	const root = {
@@ -167,6 +165,8 @@ function fixture({ clipboard, crypto, secretValue = '' } = {}) {
 			return controls[selector] || null;
 		},
 	};
+
+	copy.closest = () => root;
 
 	globalThis.document = {
 		querySelectorAll(selector) {
@@ -185,8 +185,7 @@ function fixture({ clipboard, crypto, secretValue = '' } = {}) {
 
 	return {
 		copy,
-		copyIcon,
-		copySuccessIcon,
+
 		form,
 		generate,
 		root,
@@ -197,19 +196,21 @@ function fixture({ clipboard, crypto, secretValue = '' } = {}) {
 	};
 }
 
+const readCopyValue = loadFunction('readCopyValue');
 const clipboardStates = new WeakMap();
 const resetClipboard = loadFunction('resetClipboard', { clipboardStates });
 const copyToClipboard = loadFunction('copyToClipboard', {
+	readCopyValue,
 	clipboardStates,
 	resetClipboard,
 });
 const generateSecureBase64Url = loadFunction('generateSecureBase64Url');
 const initSecretVisibility = loadFunction('initSecretVisibility');
 const initGeneratedSecretTools = loadFunction('initGeneratedSecretTools', {
+	readCopyValue,
 	generateSecureBase64Url,
 	initSecretVisibility,
 	resetClipboard,
-	copyToClipboard,
 });
 const accessSecretToolResets = new WeakMap();
 const webhookSecretToolResets = new WeakMap();
@@ -226,10 +227,6 @@ const initWebhookSecretTools = loadFunction('initWebhookSecretTools', {
 });
 const ensureWebhookTargetOption = loadFunction('ensureWebhookTargetOption');
 const updateWebhookFields = loadFunction('updateWebhookFields');
-const initWebhookUrlCopy = loadFunction('initWebhookUrlCopy', {
-	resetClipboard,
-	copyToClipboard,
-});
 
 function initialize(options) {
 	const state = fixture(options);
@@ -295,13 +292,12 @@ test('copy and submission match the server-normalized secret', async () => {
 		state.secret.listeners.get('input')();
 		assert.equal(state.copy.disabled, false);
 
-		await state.copy.listeners.get('click')();
+		await copyToClipboard(state.copy);
 		assert.deepEqual(copied, ['exact-manual-webhook-secret-value']);
 		assert.equal(state.secret.value, 'exact-manual-webhook-secret-value');
 		assert.equal(state.status.textContent, 'Secret copied.');
 		assert.equal(state.copy.getAttribute('aria-label'), 'Secret copied.');
-		assert.equal(state.copyIcon.getAttribute('hidden'), '');
-		assert.equal(state.copySuccessIcon.getAttribute('hidden'), null);
+		assert.equal(state.copy.classList.contains('is-copied'), true);
 		assert.doesNotMatch(state.status.textContent, /exact-manual/);
 
 		state.secret.value = '';
@@ -311,8 +307,7 @@ test('copy and submission match the server-normalized secret', async () => {
 		assert.equal(state.visibility.hidden, true);
 		assert.equal(state.status.textContent, '');
 		assert.equal(state.copy.getAttribute('aria-label'), 'Copy secret');
-		assert.equal(state.copyIcon.getAttribute('hidden'), null);
-		assert.equal(state.copySuccessIcon.getAttribute('hidden'), '');
+		assert.equal(state.copy.classList.contains('is-copied'), false);
 
 		state.secret.value = '  submitted-webhook-secret-value  ';
 		state.form.listeners.get('submit')();
@@ -322,10 +317,11 @@ test('copy and submission match the server-normalized secret', async () => {
 	}
 });
 
-test('visibility and modal reset restore the masked empty state', () => {
+test('visibility and modal reset restore the masked empty state', async () => {
 	const state = initialize({
 		crypto: { getRandomValues() {} },
 		secretValue: 'existing-webhook-secret-value',
+		clipboard: { writeText: async () => {} },
 	});
 
 	try {
@@ -338,11 +334,9 @@ test('visibility and modal reset restore the masked empty state', () => {
 		);
 		assert.equal(state.secret.focusCount, 1);
 
+		await copyToClipboard(state.copy);
+		assert.equal(state.copy.classList.contains('is-copied'), true);
 		state.secret.value = '';
-		state.status.textContent = 'Secret generated.';
-		state.status.classList.add('screen-reader-text');
-		state.copyIcon.setAttribute('hidden', '');
-		state.copySuccessIcon.removeAttribute('hidden');
 		resetWebhookSecretTools(state.root);
 
 		assert.equal(state.secret.type, 'password');
@@ -359,8 +353,7 @@ test('visibility and modal reset restore the masked empty state', () => {
 		assert.equal(state.visibility.disabled, true);
 		assert.equal(state.visibility.hidden, true);
 		assert.equal(state.copy.getAttribute('aria-label'), 'Copy secret');
-		assert.equal(state.copyIcon.getAttribute('hidden'), null);
-		assert.equal(state.copySuccessIcon.getAttribute('hidden'), '');
+		assert.equal(state.copy.classList.contains('is-copied'), false);
 		assert.equal(state.status.textContent, '');
 		assert.equal(
 			state.status.classList.contains('screen-reader-text'),
@@ -391,14 +384,53 @@ test('generation and clipboard failures remain secret-free', async () => {
 		);
 		assert.doesNotMatch(state.status.textContent, /existing-webhook/);
 
-		await state.copy.listeners.get('click')();
+		await copyToClipboard(state.copy);
+		assert.equal(state.secret.type, 'password');
 		assert.equal(
 			state.status.textContent,
-			'Clipboard failed; copy manually.'
+			'Clipboard failed; choose Show secret, then copy manually.'
 		);
 		assert.equal(state.secret.focusCount, 1);
 		assert.equal(state.secret.selectCount, 1);
 		assert.doesNotMatch(state.status.textContent, /existing-webhook/);
+
+		state.visibility.listeners.get('click')();
+		assert.equal(state.secret.type, 'text');
+		assert.equal(state.secret.focusCount, 2);
+		assert.equal(state.secret.selectCount, 2);
+		assert.equal(
+			state.status.textContent,
+			'Clipboard failed; copy manually.'
+		);
+
+		await copyToClipboard(state.copy);
+		assert.equal(
+			state.status.textContent,
+			'Clipboard failed; copy manually.'
+		);
+
+		state.visibility.listeners.get('click')();
+		assert.equal(state.secret.type, 'password');
+		assert.equal(state.secret.focusCount, 4);
+		assert.equal(state.secret.selectCount, 3);
+		assert.equal(
+			state.status.textContent,
+			'Clipboard failed; choose Show secret, then copy manually.'
+		);
+		assert.equal(
+			state.status.classList.contains('screen-reader-text'),
+			false
+		);
+		assert.doesNotMatch(state.status.textContent, /existing-webhook/);
+
+		state.visibility.listeners.get('click')();
+		assert.equal(state.secret.type, 'text');
+		assert.equal(state.secret.focusCount, 5);
+		assert.equal(state.secret.selectCount, 4);
+		assert.equal(
+			state.status.textContent,
+			'Clipboard failed; copy manually.'
+		);
 	} finally {
 		cleanup();
 	}
@@ -872,16 +904,11 @@ test('payload URL copy uses the exact displayed endpoint', async () => {
 		querySelector(selector) {
 			return (
 				{
-					'[data-webhook-url]': input,
-					'[data-webhook-url-copy]': copy,
-					'[data-webhook-url-status]': status,
+					'[data-copy-value]': input,
+					'[data-copy-value-button]': copy,
+					'[data-copy-value-status]': status,
 				}[selector] || null
 			);
-		},
-	};
-	globalThis.document = {
-		querySelectorAll(selector) {
-			return selector === '[data-webhook-url-tools]' ? [root] : [];
 		},
 	};
 	globalThis.window = {
@@ -900,8 +927,8 @@ test('payload URL copy uses the exact displayed endpoint', async () => {
 	};
 
 	try {
-		initWebhookUrlCopy();
-		await copy.listeners.get('click')();
+		copy.closest = () => root;
+		await copyToClipboard(copy);
 		assert.deepEqual(copied, [input.value]);
 		assert.equal(copy.textContent, '');
 		assert.equal(copy.getAttribute('aria-label'), 'Payload URL copied.');
@@ -935,16 +962,11 @@ test('payload URL copy failure selects the URL for manual copying', async () => 
 		querySelector(selector) {
 			return (
 				{
-					'[data-webhook-url]': input,
-					'[data-webhook-url-copy]': copy,
-					'[data-webhook-url-status]': status,
+					'[data-copy-value]': input,
+					'[data-copy-value-button]': copy,
+					'[data-copy-value-status]': status,
 				}[selector] || null
 			);
-		},
-	};
-	globalThis.document = {
-		querySelectorAll(selector) {
-			return selector === '[data-webhook-url-tools]' ? [root] : [];
 		},
 	};
 	globalThis.window = {
@@ -954,8 +976,8 @@ test('payload URL copy failure selects the URL for manual copying', async () => 
 	};
 
 	try {
-		initWebhookUrlCopy();
-		await copy.listeners.get('click')();
+		copy.closest = () => root;
+		await copyToClipboard(copy);
 		assert.equal(input.focusCount, 1);
 		assert.equal(input.selectCount, 1);
 		assert.equal(
@@ -987,13 +1009,12 @@ test('pending URL outcomes cannot overwrite changed, detached or newer state', a
 			dataset: {},
 			querySelector: (selector) =>
 				({
-					'[data-webhook-url]': input,
-					'[data-webhook-url-copy]': copy,
-					'[data-webhook-url-status]': status,
+					'[data-copy-value]': input,
+					'[data-copy-value-button]': copy,
+					'[data-copy-value-status]': status,
 				})[selector],
 		};
 		const pending = [];
-		globalThis.document = { querySelectorAll: () => [root] };
 		globalThis.window = {
 			setTimeout: () => 1,
 			clearTimeout: () => {},
@@ -1007,8 +1028,8 @@ test('pending URL outcomes cannot overwrite changed, detached or newer state', a
 			},
 		};
 		try {
-			initWebhookUrlCopy();
-			const first = copy.listeners.get('click')();
+			copy.closest = () => root;
+			const first = copyToClipboard(copy);
 			if (scenario === 'detached') {
 				input.isConnected = false;
 			}
@@ -1016,11 +1037,11 @@ test('pending URL outcomes cannot overwrite changed, detached or newer state', a
 				input.value = 'https://example.test/new';
 			}
 			if (scenario === 'same-input') {
-				input.listeners.get('input')();
+				resetClipboard(copy);
 			}
 			let second;
 			if (scenario === 'repeat') {
-				second = copy.listeners.get('click')();
+				second = copyToClipboard(copy);
 				assert.equal(pending.length, 1);
 			}
 			if (scenario === 'rejected') {

@@ -382,22 +382,12 @@
 	resize: vertical;
 }
 
-.ran-booster-admin .ran-booster-troubleshooting__report-copy {
+.ran-booster-admin
+	.ran-booster-troubleshooting__report-field
+	> .ran-booster-copy-value__button {
 	position: absolute;
 	inset-block-end: var(--ran-booster-space-8);
 	inset-inline-end: var(--ran-booster-space-20);
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	inline-size: 32px;
-	block-size: 32px;
-	border-radius: var(--ran-booster-radius-control);
-	background: var(--ran-booster-surface);
-	color: var(--ran-booster-text-muted);
-}
-
-.ran-booster-admin .ran-booster-troubleshooting__report-copy .dashicons-yes {
-	color: var(--ran-booster-status-ok);
 }
 
 .ran-booster-admin .ran-booster-activity__header {
@@ -671,63 +661,6 @@
 
 .ran-booster-admin .ran-booster-copy-value__status {
 	flex-basis: 100%;
-}
-
-.ran-booster-admin .ran-booster-copy-value__button {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	flex: none;
-	min-inline-size: 32px;
-	min-block-size: 32px;
-	padding: 4px;
-	vertical-align: middle;
-}
-
-.ran-booster-admin .ran-booster-copy-value__button svg {
-	inline-size: 18px;
-	block-size: 18px;
-}
-
-.ran-booster-admin
-	.ran-booster-copy-value__button
-	.ran-booster-copy-value__check,
-.ran-booster-admin
-	.ran-booster-copy-value__button.is-copied
-	.ran-booster-copy-value__icon {
-	display: none;
-}
-
-.ran-booster-admin
-	.ran-booster-copy-value__button.is-copied
-	.ran-booster-copy-value__check {
-	display: block;
-}
-
-.ran-booster-admin .ran-booster-copy-value__button.is-copied {
-	color: var(--ran-booster-status-ok);
-}
-
-.ran-booster-admin
-	.ran-booster-troubleshooting__report-copy
-	.ran-booster-copy-check,
-.ran-booster-admin
-	.ran-booster-troubleshooting__report-copy
-	.dashicons-yes
-	.ran-booster-copy-icon {
-	display: none;
-}
-
-.ran-booster-admin
-	.ran-booster-troubleshooting__report-copy
-	.dashicons-yes
-	.ran-booster-copy-check {
-	display: inline;
-}
-
-.no-js .ran-booster-admin .ran-booster-copy-value__button,
-.no-js .ran-booster-admin .ran-booster-troubleshooting__report-copy {
-	display: none;
 }
 
 /* The Support report disclosure sits 16px under the preview status and 24px above the footer band. */

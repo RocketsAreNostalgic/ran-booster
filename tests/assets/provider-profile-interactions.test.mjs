@@ -76,9 +76,6 @@ test('authoritative provider profile swaps rebind the live post-swap region inst
 			initWebhookSecretTools(target) {
 				calls.push(['secret-tools', target.id, target.role]);
 			},
-			initWebhookUrlCopy(target) {
-				calls.push(['webhook-copy', target.id, target.role]);
-			},
 		}
 	);
 
@@ -94,7 +91,6 @@ test('authoritative provider profile swaps rebind the live post-swap region inst
 		['body-class-remove', 'ran-booster-repository-picker-open'],
 		['secret-tools', 'ran-booster-provider-profile-region', 'live'],
 		['access-tools', 'ran-booster-provider-profile-region', 'live'],
-		['webhook-copy', 'ran-booster-provider-profile-region', 'live'],
 		['credentials'],
 	]);
 });

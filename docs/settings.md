@@ -194,9 +194,11 @@ When the limit falls below the number of secrets already saved (for example
 after the constant is removed), nothing is deleted and the sidecar stays
 readable. Saved secrets stay editable and removable and a new secret is refused.
 Webhook verification for that Git provider fails closed with
-`profiles_over_limit` until the count is within the limit. The count is checked
-before any provider policy normalizes the stored secrets, so an over-limit set
-causes no provider work.
+`profiles_over_limit` until the count is within the limit. Delivery intake
+checks the count before any provider policy normalizes stored secrets, so an
+over-limit set causes zero material normalizations and zero HMAC checks.
+Management actions, such as repairing an existing webhook, still read saved
+secrets above the limit.
 
 The Signing secrets table shows `N of LIMIT secrets` in its footer. The `Rows`
 page-size control appears only when the limit is above one 20-row page. At the

@@ -747,7 +747,8 @@ final class ControllerTestSecretsFile extends SecretsFile {
 	}
 
 	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Test double returns fixed webhook secret material.
-	public function webhook_materials( ProviderCode|string $provider ): array {
+	public function webhook_materials( ProviderCode|string $provider, bool $intake = false ): array {
+		unset( $provider, $intake );
 		return array(
 			$this->secret_id => array(
 				'label'        => 'Repository secret',

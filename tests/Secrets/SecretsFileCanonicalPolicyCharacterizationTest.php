@@ -523,8 +523,8 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		$lowered = $this->new_secrets( $constant, $drift_policies );
 
 		try {
-			$lowered->webhook_materials( 'alpha' );
-			self::fail( 'An over-limit candidate set must be refused.' );
+			$lowered->webhook_materials( 'alpha', intake: true );
+			self::fail( 'An over-limit intake candidate set must be refused.' );
 		} catch ( InvalidWebhookInput $failure ) {
 			self::assertSame( InvalidWebhookInput::CAPACITY, $failure->reason );
 			self::assertSame( SecretsFile::DEFAULT_WEBHOOK_PROFILES, $failure->limit );
@@ -541,6 +541,18 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 			self::assertSame( 401, $rejection->get_status_code() );
 		}
 		self::assertSame( array(), $drift_calls->counts() );
+
+		// Management readers are not intake: they still normalize and resolve every saved profile.
+		$this->calls->reset();
+		$management = $this->new_secrets( $constant, $this->policies )->webhook_materials( 'alpha' );
+		self::assertCount( 21, $management );
+		self::assertSame(
+			array(
+				'alpha:webhook:constants' => 1,
+				'alpha:webhook:normalize' => 21,
+			),
+			$this->calls->counts()
+		);
 	}
 
 	public function test_constant_overlays_receive_only_requested_declared_names_outside_the_lock_and_never_persist(): void {

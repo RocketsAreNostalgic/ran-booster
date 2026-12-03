@@ -807,9 +807,12 @@ class SecretsFile {
 	/**
 	 * Return secret-bearing webhook records for signature verification only.
 	 *
+	 * @param bool $intake True for unauthenticated delivery intake: an over-limit
+	 *                     set is refused with CAPACITY before any provider policy
+	 *                     runs. Management readers keep resolving saved profiles.
 	 * @return array<string, array<string, mixed>>
 	 */
-	public function webhook_materials( ProviderCode|string $provider ): array {
+	public function webhook_materials( ProviderCode|string $provider, bool $intake = false ): array {
 		$this->assert_available();
 		$policy        = $this->provider_policies->webhook_policy( $provider );
 		$provider_code = $this->provider_value( $provider );
@@ -817,8 +820,8 @@ class SecretsFile {
 		$document      = $this->file_document();
 		$stored        = $document[ self::WEBHOOKS ][ $provider_code ] ?? array();
 		$limit         = self::webhook_profile_limit( $this->constants );
-		// Refuse an over-limit set before any provider policy runs, so a lowered limit bounds that work too.
-		if ( count( $stored ) > $limit ) {
+		// Intake refuses an over-limit set before any provider policy runs, so a lowered limit bounds that work too.
+		if ( $intake && count( $stored ) > $limit ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed reason maps to fixed administrator-safe copy.
 			throw new InvalidWebhookInput( InvalidWebhookInput::CAPACITY, $limit );
 		}

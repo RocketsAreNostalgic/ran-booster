@@ -96,7 +96,8 @@ final class SignedWebhookVerifierTest extends TestCase {
 			}
 
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of webhook_materials retains the production method contract; these inputs do not affect this controlled result.
-			public function webhook_materials( ProviderCode|string $provider ): array {
+			public function webhook_materials( ProviderCode|string $provider, bool $intake = false ): array {
+				unset( $provider, $intake );
 				++$this->calls;
 
 				return $this->profiles;
@@ -162,6 +163,18 @@ final class SignedWebhookVerifierTest extends TestCase {
 			$secrets->method( 'webhook_materials' )->willThrowException( $failure );
 			$this->assert_authentication_failed( fn () => ( new SignedWebhookVerifier( $secrets ) )->verify( $this->request( '{}' ), new GitHubWebhookPolicy() ), $reason );
 		}
+	}
+
+	public function test_verification_reads_materials_as_delivery_intake(): void {
+		$secrets = $this->createMock( SecretsFile::class );
+		$secrets->expects( self::once() )
+			->method( 'webhook_materials' )
+			->with( self::anything(), true )
+			->willReturn( array( 'profile-one' => $this->profile() ) );
+
+		$verification = ( new SignedWebhookVerifier( $secrets ) )->verify( $this->request( '{}' ), new GitHubWebhookPolicy() );
+
+		self::assertSame( array( 'profile-one' ), array_column( $verification->get_profiles(), 'id' ) );
 	}
 
 	public function test_sixteen_profiles_can_match_the_last_bounded_secret(): void {

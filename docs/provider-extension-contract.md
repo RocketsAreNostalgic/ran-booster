@@ -929,9 +929,10 @@ unauthenticated verify-before-parse HMAC work. A provider's read-only constant
 profile is outside it but still checked, so a delivery costs at most the limit
 plus one: 17 by default and 65 at the ceiling. When stored profiles exceed the
 active limit, Core refuses additions, and verification answers
-`profiles_over_limit` before any provider policy normalizes stored material;
-saved profiles stay readable, editable and removable. Providers do not own or
-override the limit. `new InvalidWebhookInput( InvalidWebhookInput::CAPACITY )`
+`profiles_over_limit` at delivery intake before any provider policy normalizes
+stored material (zero normalizations and zero HMAC checks). Saved profiles stay
+readable, editable and removable, and management readers still resolve them.
+Providers do not own or override the limit. `new InvalidWebhookInput( InvalidWebhookInput::CAPACITY )`
 remains valid; Core rebuilds any provider webhook-input failure with its active
 limit and translates the capacity refusal for administrators.
 

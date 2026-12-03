@@ -198,7 +198,8 @@ final class WebhookControllerTest extends TestCase {
 					}
 
 					// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of webhook_materials retains the production method contract; these inputs do not affect this controlled result.
-					public function webhook_materials( ProviderCode|string $provider ): array {
+					public function webhook_materials( ProviderCode|string $provider, bool $intake = false ): array {
+						unset( $provider, $intake );
 						return array(
 							'test-profile' => array(
 								'scope'        => 'owner',

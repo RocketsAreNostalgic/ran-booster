@@ -195,9 +195,10 @@ final class WebhookProfileStorageTest extends TestCase {
 
 		// The default-limit instance reads the same sidecar after the constant is removed.
 		self::assertCount( 20, $this->secrets->webhook_profiles( 'gh' ) );
+		self::assertCount( 20, $this->secrets->webhook_materials( 'gh' ), 'Management readers still resolve saved profiles above the limit.' );
 		try {
-			$this->secrets->webhook_materials( 'gh' );
-			self::fail( 'Verification material above the limit must be refused.' );
+			$this->secrets->webhook_materials( 'gh', intake: true );
+			self::fail( 'Delivery intake above the limit must be refused.' );
 		} catch ( InvalidWebhookInput $failure ) {
 			self::assertSame( InvalidWebhookInput::CAPACITY, $failure->reason );
 		}

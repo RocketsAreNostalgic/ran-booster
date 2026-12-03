@@ -24,7 +24,7 @@ final readonly class SignedWebhookVerifier {
 		$signature = $this->signature( $request, $policy );
 
 		try {
-			$materials = $this->secrets->webhook_materials( $request->get_provider() );
+			$materials = $this->secrets->webhook_materials( $request->get_provider(), intake: true );
 		} catch ( InvalidWebhookInput $failure ) {
 			// The store refuses an over-limit set before any provider policy runs.
 			throw $this->authentication_failed( InvalidWebhookInput::CAPACITY === $failure->reason ? 'profiles_over_limit' : 'secret_store_unavailable' );

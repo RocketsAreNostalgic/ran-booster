@@ -907,11 +907,12 @@
 		input.addEventListener('input', update);
 	}
 
-	function documentationState(root) {
+	function documentationState(root, source = '') {
 		if (root.hasAttribute?.('data-ran-booster-ui-documentation')) {
 			root.dispatchEvent(
 				new window.CustomEvent('ran-booster:documentation-state', {
 					bubbles: true,
+					detail: source ? { source } : undefined,
 				})
 			);
 		}
@@ -1083,7 +1084,7 @@
 		root.addEventListener(
 			'toggle',
 			function (event) {
-				documentationState(root);
+				documentationState(root, 'toggle');
 				schedule(event);
 			},
 			true

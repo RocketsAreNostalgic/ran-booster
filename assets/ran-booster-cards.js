@@ -744,11 +744,9 @@
 						onOpenChange: (next, change) => {
 							details.open = next;
 							if (documentation) {
-								synchronizeDocumentation(
+								syncDocs(
 									documentation,
-									change?.reason === 'trigger-press'
-										? host
-										: null
+									change?.reason === 'trigger-press' && host
 								);
 							} else {
 								setOpen(next);
@@ -841,10 +839,11 @@
 				documentation,
 				heading,
 				meta,
-				synchronize: (pressed) => {
+				synchronize: (pressed, echo) => {
 					if (
+						!echo ||
 						trigger.getAttribute('aria-expanded') !==
-						String(details.open)
+							String(details.open)
 					) {
 						panel.dataset.documentationMotion = String(pressed);
 					}
@@ -914,30 +913,19 @@
 					restore(host);
 				}
 			});
-			const notice = scope.closest?.(noticeSelector);
-			if (notice) {
-				mountNotice(notice);
-			}
-			scope.querySelectorAll?.(noticeSelector).forEach(mountNotice);
-			const disclosure = scope.closest?.(disclosureSelector);
-			if (disclosure) {
-				mountDisclosure(disclosure, disclosure === restoredDisclosure);
-			}
-			scope
-				.querySelectorAll?.(disclosureSelector)
-				.forEach((host) =>
-					mountDisclosure(host, host === restoredDisclosure)
-				);
-			const switchHost = scope.closest?.(switchSelector);
-			if (switchHost) {
-				mountSwitch(switchHost);
-			}
-			scope.querySelectorAll?.(switchSelector).forEach(mountSwitch);
-			const button = scope.closest?.(buttonSelector);
-			if (button) {
-				mountButton(button);
-			}
-			scope.querySelectorAll?.(buttonSelector).forEach(mountButton);
+			const visit = (selector, fn) => {
+				const direct = scope.closest?.(selector);
+				if (direct) {
+					fn(direct);
+				}
+				scope.querySelectorAll?.(selector).forEach(fn);
+			};
+			visit(noticeSelector, mountNotice);
+			visit(disclosureSelector, (host) =>
+				mountDisclosure(host, host === restoredDisclosure)
+			);
+			visit(switchSelector, mountSwitch);
+			visit(buttonSelector, mountButton);
 			const repositoryNavigation = UI?.repositoryNavigation;
 			if (repositoryNavigation) {
 				scope
@@ -1039,14 +1027,18 @@
 			mountDisclosure(host);
 		}
 	});
-	function synchronizeDocumentation(scope, pressedHost) {
-		window.wp?.element?.flushSync?.(() => {
+	function syncDocs(scope, target, echo) {
+		const apply = () =>
 			roots.forEach((entry, host) => {
 				if (entry.documentation && scope.contains(host)) {
-					entry.synchronize(pressedHost === host);
+					entry.synchronize(target === host, echo);
 				}
 			});
-		});
+		if (target === false) {
+			apply();
+		} else {
+			window.wp?.element?.flushSync?.(apply);
+		}
 	}
 
 	document.addEventListener('ran-booster:documentation-state', (event) => {
@@ -1054,7 +1046,7 @@
 		if (!scope.matches?.('.ran-booster-documentation')) {
 			return;
 		}
-		synchronizeDocumentation(scope);
+		syncDocs(scope, null, event.detail?.source === 'toggle');
 		if (scope.dataset.ranBoosterDocumentationDeepLinksBound !== 'true') {
 			initialize(scope);
 		}

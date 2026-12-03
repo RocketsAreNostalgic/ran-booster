@@ -45,6 +45,7 @@ function createFixture({
 	const sections = [];
 	const wrappers = [];
 	const stateEvents = [];
+	const stateEventDetails = [];
 	function createSection(id) {
 		let isOpen = false;
 		let name = 'ran-booster-documentation';
@@ -113,6 +114,7 @@ function createFixture({
 		},
 		dispatchEvent(event) {
 			stateEvents.push([event.type, first.open, second.open]);
+			stateEventDetails.push(event.detail);
 		},
 		contains(section) {
 			return (
@@ -245,6 +247,7 @@ function createFixture({
 			constructor(type, options) {
 				this.type = type;
 				this.bubbles = options.bubbles;
+				this.detail = options.detail;
 			}
 		},
 		requestAnimationFrame(callback) {
@@ -289,6 +292,7 @@ function createFixture({
 		root,
 		wrappers,
 		stateEvents,
+		stateEventDetails,
 		listenerSets,
 		initialize,
 		links,
@@ -684,4 +688,19 @@ test('the re-seat falls back when a browser rejects the instant behaviour', () =
 		'{"block":"start","behavior":"instant"}',
 		'{"block":"start"}',
 	]);
+});
+
+test('documentation-state tags native toggle echoes separately from explicit hash and print reveals', () => {
+	const fixture = createFixture({ hash: '', optIn: true });
+	fixture.stateEventDetails.length = 0;
+
+	fixture.windowListeners.get('root:toggle')({ type: 'toggle' });
+	assert.equal(fixture.stateEventDetails.at(-1)?.source, 'toggle');
+
+	fixture.window.location.hash = '#first';
+	fixture.windowListeners.get('hashchange')();
+	assert.equal(fixture.stateEventDetails.at(-1), undefined);
+
+	fixture.windowListeners.get('beforeprint')();
+	assert.equal(fixture.stateEventDetails.at(-1), undefined);
 });

@@ -243,13 +243,13 @@ final readonly class PortabilityController {
 		$is_windows          = $windows_platform ?? ( 'Windows' === PHP_OS_FAMILY || '\\' === DIRECTORY_SEPARATOR );
 		$enforce_posix_modes = ! $is_windows || array() !== $blueprint->credentials;
 		$euid                = $enforce_posix_modes && function_exists( 'posix_geteuid' ) ? posix_geteuid() : null;
-		$allowed_roots       = self::open_basedir_roots();
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Keep filesystem warnings, including open_basedir restrictions, inside the export boundary.
 		set_error_handler( static fn (): bool => true, E_WARNING );
 		try {
 			clearstatcache( true );
-			$configured = rtrim( get_temp_dir(), '/\\' );
-			$root       = '' === $configured ? false : realpath( $configured );
+			$allowed_roots = self::open_basedir_roots();
+			$configured    = get_temp_dir();
+			$root          = '' === $configured ? false : realpath( $configured );
 			if ( ! is_string( $root ) || ! is_dir( $root ) || ! self::within_open_basedir( $root, $allowed_roots ) ) {
 				throw new InvalidArgumentException();
 			}
@@ -273,7 +273,7 @@ final readonly class PortabilityController {
 				}
 				$ancestor = $parent;
 			}
-			$directory = $root . DIRECTORY_SEPARATOR . 'ran-booster-blueprint-' . bin2hex( random_bytes( 16 ) );
+			$directory = rtrim( $root, '/\\' ) . DIRECTORY_SEPARATOR . 'ran-booster-blueprint-' . bin2hex( random_bytes( 16 ) );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Atomic private creation must succeed under the canonical root, with no fallback.
 			if ( ! mkdir( $directory, 0700 ) ) {
 				throw new InvalidArgumentException();
@@ -376,18 +376,18 @@ final readonly class PortabilityController {
 	/** @return list<string> */
 	private static function open_basedir_roots(): array {
 		$raw = ini_get( 'open_basedir' );
-		if ( ! is_string( $raw ) || '' === trim( $raw ) ) {
+		if ( ! is_string( $raw ) || '' === $raw ) {
 			return array();
 		}
 		$roots = array();
 		foreach ( explode( PATH_SEPARATOR, $raw ) as $entry ) {
-			$trimmed = trim( $entry );
-			if ( '' === $trimmed ) {
+			if ( '' === $entry ) {
 				continue;
 			}
-			$resolved = realpath( $trimmed );
-			$path     = is_string( $resolved ) ? $resolved : $trimmed;
-			$roots[]  = DIRECTORY_SEPARATOR === $path ? $path : rtrim( $path, '/\\' );
+			$resolved = realpath( $entry );
+			$path     = is_string( $resolved ) ? $resolved : $entry;
+			$trimmed  = rtrim( $path, '/\\' );
+			$roots[]  = '' === $trimmed ? DIRECTORY_SEPARATOR : $trimmed;
 		}
 
 		return $roots;
@@ -398,7 +398,8 @@ final readonly class PortabilityController {
 		if ( array() === $allowed_roots ) {
 			return true;
 		}
-		$normalized = DIRECTORY_SEPARATOR === $path ? $path : rtrim( $path, '/\\' );
+		$trimmed    = rtrim( $path, '/\\' );
+		$normalized = '' === $trimmed ? DIRECTORY_SEPARATOR : $trimmed;
 		foreach ( $allowed_roots as $allowed ) {
 			if ( DIRECTORY_SEPARATOR === $allowed
 				|| $normalized === $allowed

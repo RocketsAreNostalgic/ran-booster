@@ -1979,16 +1979,21 @@ final class PortabilityControllerTest extends TestCase {
 	public function test_export_succeeds_under_site_scoped_open_basedir(): void {
 		$outer = sys_get_temp_dir() . '/ran-booster-open-basedir-' . bin2hex( random_bytes( 4 ) );
 		$root  = $outer . '/site-tmp';
+		$space = $outer . '/site-tmp ';
 		$bad   = $root . '/unsafe-777';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates isolated open_basedir fixture roots.
 		self::assertTrue( mkdir( $root, 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates an open_basedir root whose name ends in a space.
+		self::assertTrue( mkdir( $space, 0700 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates an unsafe child root inside open_basedir.
 		self::assertTrue( mkdir( $bad, 0700 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Models a world-writable non-sticky root inside open_basedir.
 		self::assertTrue( chmod( $bad, 0777 ) );
-		$canonical_root = realpath( $root );
-		$repo_root      = realpath( dirname( __DIR__, 2 ) );
+		$canonical_root  = realpath( $root );
+		$canonical_space = realpath( $space );
+		$repo_root       = realpath( dirname( __DIR__, 2 ) );
 		self::assertIsString( $canonical_root );
+		self::assertIsString( $canonical_space );
 		self::assertIsString( $repo_root );
 		$probe = <<<'PHP'
 namespace RAN\Admin {
@@ -1997,6 +2002,14 @@ namespace RAN\Admin {
 	}
 }
 namespace {
+	$warnings = array();
+	set_error_handler(
+		static function ( int $level, string $message ) use ( &$warnings ): bool {
+			$warnings[] = $level . ':' . $message;
+			return true;
+		},
+		E_WARNING | E_NOTICE
+	);
 	require $argv[1] . '/vendor/autoload.php';
 	$blueprint = new \RAN\Portability\PackageBlueprint(
 		array(
@@ -2023,6 +2036,10 @@ namespace {
 	$step = 'temp_dir';
 	$bytes = $method->invokeArgs( $controller, array( $blueprint, null, &$step ) );
 	$ok = is_string( $bytes ) && str_starts_with( $bytes, 'PK' ) && array() === glob( $argv[2] . '/ran-booster-blueprint-*' );
+	$GLOBALS['probe_temp_dir'] = $argv[4] . '/';
+	$space_step = 'temp_dir';
+	$space_bytes = $method->invokeArgs( $controller, array( $blueprint, null, &$space_step ) );
+	$space_ok = is_string( $space_bytes ) && str_starts_with( $space_bytes, 'PK' ) && array() === glob( $argv[4] . '/ran-booster-blueprint-*' );
 	$GLOBALS['probe_temp_dir'] = $argv[3] . '/';
 	$bad_step = 'temp_dir';
 	$bad_refused = false;
@@ -2031,7 +2048,14 @@ namespace {
 	} catch ( \InvalidArgumentException ) {
 		$bad_refused = 'temp_dir' === $bad_step;
 	}
-	echo json_encode( array( 'ok' => $ok, 'bad_refused' => $bad_refused ) );
+	echo json_encode(
+		array(
+			'ok'          => $ok,
+			'space_ok'    => $space_ok,
+			'bad_refused' => $bad_refused,
+			'warnings'    => $warnings,
+		)
+	);
 }
 PHP;
 		try {
@@ -2040,13 +2064,14 @@ PHP;
 				array(
 					PHP_BINARY,
 					'-d',
-					'open_basedir=' . $canonical_root . PATH_SEPARATOR . $repo_root,
+					'open_basedir=' . $canonical_root . PATH_SEPARATOR . $canonical_space . PATH_SEPARATOR . $repo_root,
 					'-r',
 					$probe,
 					'--',
 					$repo_root,
 					$canonical_root,
 					$bad,
+					$canonical_space,
 				),
 				array(
 					1 => array( 'pipe', 'w' ),
@@ -2068,15 +2093,117 @@ PHP;
 			self::assertSame(
 				array(
 					'ok'          => true,
+					'space_ok'    => true,
 					'bad_refused' => true,
+					'warnings'    => array(),
 				),
 				json_decode( (string) $stdout, true, 4, JSON_THROW_ON_ERROR )
 			);
 		} finally {
 			rmdir( $bad ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this test's unsafe child directory.
+			rmdir( $canonical_space ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this test's trailing-space temp root.
 			rmdir( $canonical_root ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this test's allowed temp root.
 			rmdir( $outer ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this test's outer fixture directory.
 		}
+	}
+
+	public function test_export_evaluates_configured_posix_root_instead_of_discarding_slash(): void {
+		$repo_root = realpath( dirname( __DIR__, 2 ) );
+		self::assertIsString( $repo_root );
+		$probe = <<<'PHP'
+namespace RAN\Admin {
+	function get_temp_dir(): string {
+		return '/';
+	}
+
+	/** @return array<int|string, int>|false */
+	function lstat( string $path ): array|false {
+		$GLOBALS['probe_lstats'][] = $path;
+		return \lstat( $path );
+	}
+
+	function mkdir( string $directory, int $permissions = 0777, bool $recursive = false ): bool {
+		unset( $permissions, $recursive );
+		$GLOBALS['probe_mkdirs'][] = $directory;
+		return false;
+	}
+}
+namespace {
+	require $argv[1] . '/vendor/autoload.php';
+	$GLOBALS['probe_lstats'] = array();
+	$GLOBALS['probe_mkdirs'] = array();
+	$blueprint = new \RAN\Portability\PackageBlueprint(
+		array(
+			new \RAN\Portability\BlueprintPackage(
+				'plugin',
+				'example/example.php',
+				'Example',
+				'gh',
+				'R_example',
+				'owner/example',
+				'main',
+				null
+			),
+		)
+	);
+	$controller = new \RAN\Admin\PortabilityController(
+		( new \ReflectionClass( \RAN\Portability\ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
+		new \RAN\Portability\BlueprintArchive(),
+		( new \ReflectionClass( \RAN\Portability\PortabilityApplicationService::class ) )->newInstanceWithoutConstructor(),
+		( new \ReflectionClass( \RAN\Admin\ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor()
+	);
+	$method = ( new \ReflectionClass( $controller ) )->getMethod( 'staged_export_bytes' );
+	$step   = 'temp_dir';
+	$failed = false;
+	try {
+		$method->invokeArgs( $controller, array( $blueprint, null, &$step ) );
+	} catch ( \InvalidArgumentException ) {
+		$failed = 'temp_dir' === $step;
+	}
+	echo json_encode(
+		array(
+			'failed'            => $failed,
+			'lstats'            => $GLOBALS['probe_lstats'],
+			'mkdir_single_root' => 1 === count( $GLOBALS['probe_mkdirs'] )
+				&& 1 === preg_match( '/^\/ran-booster-blueprint-[0-9a-f]{32}$/D', $GLOBALS['probe_mkdirs'][0] ),
+		)
+	);
+}
+PHP;
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Verifies configured POSIX root handling in an isolated child process without touching /.
+		$process = proc_open(
+			array(
+				PHP_BINARY,
+				'-r',
+				$probe,
+				'--',
+				$repo_root,
+			),
+			array(
+				1 => array( 'pipe', 'w' ),
+				2 => array( 'pipe', 'w' ),
+			),
+			$pipes,
+			$repo_root
+		);
+		self::assertIsResource( $process );
+		$stdout = stream_get_contents( $pipes[1] );
+		$stderr = stream_get_contents( $pipes[2] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
+		fclose( $pipes[1] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
+		fclose( $pipes[2] );
+		$exit = proc_close( $process );
+		self::assertSame( 0, $exit, (string) $stderr );
+		self::assertSame( '', (string) $stderr );
+		self::assertSame(
+			array(
+				'failed'            => true,
+				'lstats'            => array( '/' ),
+				'mkdir_single_root' => true,
+			),
+			json_decode( (string) $stdout, true, 4, JSON_THROW_ON_ERROR )
+		);
 	}
 
 	public function test_export_refuses_delivery_when_staging_cleanup_fails(): void {

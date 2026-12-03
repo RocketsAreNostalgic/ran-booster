@@ -1294,7 +1294,7 @@ final class DeploymentAttemptRepository {
 	private function transaction( callable $operation, bool $serializable = false ): mixed {
 		$this->require_storage_support();
 		$database = $this->write_connection();
-		// wpdb can reconnect and replay COMMIT. Only the session that starts this transaction has its marker.
+		// wpdb can reconnect and replay statements. Only the session that starts this transaction has its marker.
 		$marker = bin2hex( random_bytes( 16 ) );
 		$set    = $database->prepare( 'SET @ran_booster_deployment_session = %s', $marker );
 		$check  = $database->prepare( 'SELECT 1 WHERE @ran_booster_deployment_session = %s', $marker );
@@ -1308,12 +1308,24 @@ final class DeploymentAttemptRepository {
 			throw DeploymentStorageFailure::unavailable();
 		}
 		try {
+			try {
+				$session_ready = 1 === $database->query( $check );
+			} catch ( Throwable ) {
+				$session_ready = false;
+			}
+			if ( ! $session_ready ) {
+				throw DeploymentStorageFailure::unavailable();
+			}
 			$result = $operation();
 			if ( false === $database->query( 'COMMIT' ) ) {
 				throw DeploymentStorageFailure::transaction_commit_failed();
 			}
 		} catch ( Throwable $exception ) {
-			$database->query( 'ROLLBACK' );
+			try {
+				$database->query( 'ROLLBACK' );
+			} catch ( Throwable ) {
+				unset( $database );
+			}
 			throw $exception;
 		}
 

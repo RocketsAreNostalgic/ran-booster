@@ -1083,6 +1083,44 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertSame( str_repeat( 'a', 40 ), $this->database->rows[0]['resolved_ref'] );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_reconnect_during_transaction_setup_aborts_before_writes_and_allows_retry(): void {
+		foreach ( array( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', 'START TRANSACTION' ) as $setup_query ) {
+			$this->database                          = new AttemptRepositoryDatabase();
+			$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+			$this->repository                        = new DeploymentAttemptRepository(
+				$this->database,
+				'wp_ran_booster_deployment_attempts',
+				clock: static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-07-19 00:00:00 UTC' ),
+				database_lifecycle: $this->database_lifecycle,
+				activity: new ActivityStore( $this->database, 'wp_ran_booster_activity' )
+			);
+			$this->database->before_query            = function ( string $query ) use ( $setup_query ): void {
+				if ( $setup_query === $query ) {
+					$this->database->before_query = null;
+					$this->database->reconnect();
+				}
+			};
+
+			try {
+				$this->manual( 'example' );
+				self::fail( 'Reconnect during transaction setup must abort before callback writes.' );
+			} catch ( DeploymentStorageFailure $failure ) {
+				self::assertSame( DeploymentStorageFailure::unavailable()->getCode(), $failure->getCode() );
+			}
+			self::assertSame( array(), $this->database->rows );
+			self::assertSame( array(), $this->database->activity_rows );
+			self::assertContains( 'ROLLBACK', $this->database->queries );
+			self::assertNotContains( 'COMMIT', $this->database->queries );
+
+			$retried = $this->manual( 'example' );
+			self::assertSame( DeploymentState::RUNNING, $retried->get_state() );
+			self::assertCount( 1, $this->database->rows );
+			self::assertCount( 1, $this->database->activity_rows );
+		}
+	}
+
 	public function test_failed_session_checks_do_not_return_success(): void {
 		$this->database->fail_query_contains = 'SET @ran_booster_deployment_session';
 		try {
@@ -1094,6 +1132,24 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$this->database->fail_query_contains = 'SELECT 1 WHERE @ran_booster_deployment_session';
 		try {
 			$this->manual( 'example' );
+			self::fail( 'An unreadable session after START TRANSACTION must abort before callback writes.' );
+		} catch ( DeploymentStorageFailure $failure ) {
+			self::assertSame( DeploymentStorageFailure::unavailable()->getCode(), $failure->getCode() );
+			self::assertContains( 'ROLLBACK', $this->database->queries );
+			self::assertNotContains( 'COMMIT', $this->database->queries );
+			self::assertCount( 0, $this->database->rows );
+		}
+
+		$this->database->fail_query_contains = null;
+		$this->database->queries             = array();
+		$this->database->before_query        = function ( string $query ): void {
+			if ( 'COMMIT' === $query ) {
+				$this->database->before_query        = null;
+				$this->database->fail_query_contains = 'SELECT 1 WHERE @ran_booster_deployment_session';
+			}
+		};
+		try {
+			$this->manual( 'example' );
 			self::fail( 'An unreadable session after commit must leave its result uncertain.' );
 		} catch ( DeploymentStorageFailure $failure ) {
 			self::assertSame( DeploymentStorageFailure::transaction_commit_failed()->getCode(), $failure->getCode() );
@@ -1102,9 +1158,32 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		}
 	}
 
-	public function test_exception_checking_a_committed_session_reports_commit_failure(): void {
+	public function test_exception_checking_session_preserves_typed_failure_even_when_rollback_throws(): void {
 		$this->database->fail_query_contains = 'SELECT 1 WHERE @ran_booster_deployment_session';
-		$this->database->query_failure       = new \RuntimeException( 'connection unavailable' );
+		$this->database->query_failure       = new \RuntimeException( 'pre-callback check failed' );
+		$this->database->before_query        = function ( string $query ): void {
+			if ( 'ROLLBACK' === $query ) {
+				$this->database->fail_query_contains = 'ROLLBACK';
+				$this->database->query_failure       = new \RuntimeException( 'rollback failed' );
+			}
+		};
+		try {
+			$this->manual( 'example' );
+			self::fail( 'A throwing pre-callback check must preserve unavailable failure when ROLLBACK throws.' );
+		} catch ( DeploymentStorageFailure $failure ) {
+			self::assertSame( DeploymentStorageFailure::unavailable()->getCode(), $failure->getCode() );
+			self::assertCount( 0, $this->database->rows );
+		}
+
+		$this->database->fail_query_contains = null;
+		$this->database->query_failure       = null;
+		$this->database->before_query        = function ( string $query ): void {
+			if ( 'COMMIT' === $query ) {
+				$this->database->before_query        = null;
+				$this->database->fail_query_contains = 'SELECT 1 WHERE @ran_booster_deployment_session';
+				$this->database->query_failure       = new \RuntimeException( 'connection unavailable' );
+			}
+		};
 		$this->expectException( DeploymentStorageFailure::class );
 		$this->expectExceptionCode( DeploymentStorageFailure::transaction_commit_failed()->getCode() );
 		$this->manual( 'example' );

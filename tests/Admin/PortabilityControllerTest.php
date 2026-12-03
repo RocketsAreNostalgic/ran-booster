@@ -1575,6 +1575,160 @@ final class PortabilityControllerTest extends TestCase {
 		);
 	}
 
+	public function test_a_throwing_activity_listener_runs_after_the_export_is_recorded_and_prints_nothing(): void {
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$database                                = new \RAN\Tests\Activity\ActivityConnection();
+		$database->read_results                  = array(
+			array(
+				(object) array(
+					'correlation'      => str_repeat( 'e', 32 ),
+					'operation'        => 'blueprint.export',
+					'provider'         => '',
+					'subject_type'     => 'site',
+					'subject_identity' => 'site',
+					'status'           => 'succeeded',
+					'stage'            => '',
+					'reason'           => 'blueprint.exported',
+					'actor'            => '0',
+					'started_at'       => '2026-12-03 10:00:00',
+					'completed_at'     => \RAN\Tests\Activity\ActivityConnection::WRITTEN,
+					'facts'            => \RAN\Tests\Activity\ActivityConnection::WRITTEN,
+					'provenance'       => 'core',
+				),
+			),
+		);
+		$controller                              = new PortabilityController(
+			( new ReflectionClass( ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
+			new BlueprintArchive(),
+			( new ReflectionClass( PortabilityApplicationService::class ) )->newInstanceWithoutConstructor(),
+			( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
+			activity: new \RAN\Activity\ActivityStore( $database, 'test_activity' )
+		);
+		$heard                                   = new \ArrayObject();
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $heard ): void {
+			$heard->append( $record['operation'] . ' ' . $record['reason'] );
+			echo 'LISTENER-OUTPUT';
+			throw new \DomainException( 'Listener failure.' );
+		};
+		$this->start_log_capture();
+		$level = ob_get_level();
+		ob_start();
+		echo 'ZIP-BYTES';
+		$thrown = null;
+		try {
+			( new ReflectionClass( PortabilityController::class ) )->getMethod( 'record_export' )->invoke( $controller, new PackageBlueprint( array( $this->blueprint_package() ) ) );
+		} catch ( \DomainException $exception ) {
+			$thrown = $exception;
+		} finally {
+			$lines   = $this->captured_log_lines();
+			$open    = ob_get_level();
+			$printed = (string) ob_get_clean();
+			$this->stop_log_capture();
+			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_options'] );
+		}
+
+		// The listener's exception reaches the caller instead of being logged as an unrecorded export.
+		self::assertInstanceOf( \DomainException::class, $thrown );
+		self::assertSame( array( 'blueprint.export blueprint.exported' ), $heard->getArrayCopy() );
+		self::assertSame( $level + 1, $open, 'Only the buffer opened around the listeners is closed.' );
+		self::assertSame( 'ZIP-BYTES', $printed );
+		self::assertSame(
+			array( '[ran-booster] Blueprint export finished. {"operation":"portability_export","outcome_code":"exported","plugin_count":1,"theme_count":0,"credential_count":0}' ),
+			$lines
+		);
+	}
+
+	public function test_a_throwing_activity_listener_runs_after_the_apply_result_and_never_becomes_a_failed_install(): void {
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$plugins                                 = $this->createStub( PluginRepository::class );
+		$themes                                  = $this->createStub( ThemeRepository::class );
+		$provider                                = $this->createStub( \RAN\RepositoryProvider\RepositoryProvider::class );
+		$provider->method( 'get_metadata' )->willReturn( new \RAN\RepositoryProvider\ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://provider.example.test/', 'Owner' ) );
+		$provider->method( 'resolve_repository' )->willReturn( new \RAN\RepositoryProvider\RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'example', 'repository-id', false, 'main', null ) );
+		$database               = new \RAN\Tests\Activity\ActivityConnection();
+		$database->read_results = array(
+			array(
+				(object) array(
+					'correlation'      => str_repeat( 'b', 32 ),
+					'operation'        => 'install',
+					'provider'         => 'gh',
+					'subject_type'     => 'plugin',
+					'subject_identity' => 'example/example.php',
+					'status'           => 'failed',
+					'stage'            => '',
+					'reason'           => 'provider_unavailable',
+					'actor'            => '1',
+					'started_at'       => '2026-12-03 10:00:00',
+					'completed_at'     => \RAN\Tests\Activity\ActivityConnection::WRITTEN,
+					'facts'            => '[]',
+					'provenance'       => 'core',
+				),
+			),
+		);
+		$activity               = new \RAN\Activity\ActivityStore( $database, 'test_activity' );
+		$coordinator            = $this->createMock( \RAN\Deployment\DeploymentCoordinator::class );
+		// Like the coordinator: the deployment stores its outcome inside its own hold and returns its result.
+		$coordinator->expects( self::once() )->method( 'execute_manual' )->willReturnCallback(
+			static fn (): array => \RAN\Activity\ActivityStore::announce_after(
+				static function () use ( $activity ): array {
+					self::assertTrue( $activity->complete( 1, 'failed', 'provider_unavailable' ) );
+					return array(
+						'status'         => 'failed',
+						'outcome_code'   => 'provider_unavailable',
+						'correlation_id' => str_repeat( 'b', 32 ),
+					);
+				}
+			)
+		);
+		$catalog    = new ProviderSecretPolicyCatalog();
+		$secrets    = new SecretsFile( null, array(), $catalog );
+		$controller = new PortabilityController(
+			( new ReflectionClass( ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
+			new BlueprintArchive(),
+			new PortabilityApplicationService(
+				new BlueprintReviewer( $plugins, $themes ),
+				new BlueprintRepositoryVerifier( new ProviderRegistry( array( $provider ), $catalog ), $secrets ),
+				new PackageOperationService( $plugins, $themes, $coordinator, ( new ReflectionClass( \RAN\PackageRemoval\PackageRemovalService::class ) )->newInstanceWithoutConstructor(), $this->createStub( \RAN\WordPress\WordPressUpdaterLock::class ), new \RAN\Storage\RepositorySourceGuard( new \stdClass(), $this->createStub( \RAN\Storage\Database::class ) ) ),
+				$secrets
+			),
+			( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor()
+		);
+		$file       = $this->blueprint_archive( new PackageBlueprint( array( new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', 'main', null ) ) ) );
+		$this->set_uploaded_blueprint( $file );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Snapshot of test-owned request data restored below.
+		$previous = $_POST;
+		$_POST    = array(
+			'row'           => '0',
+			'review_action' => 'install',
+			'selected_rows' => array( '0' ),
+		);
+		$heard    = new \ArrayObject();
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $heard ): void {
+			$heard->append( $record['operation'] . ' ' . $record['status'] . ' ' . $record['reason'] );
+			throw new \DomainException( 'Listener failure.' );
+		};
+		$this->start_log_capture();
+		$thrown = null;
+		try {
+			$controller->handle_apply();
+		} catch ( \DomainException $exception ) {
+			$thrown = $exception;
+		} finally {
+			$lines = $this->captured_log_lines();
+			$this->stop_log_capture();
+			$_POST = $previous;
+			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_options'] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test archive is outside WordPress media handling.
+			unlink( $file );
+		}
+
+		// The package's own result is settled and logged first; the listener's exception then reaches the caller
+		// instead of being converted into a generic failed apply.
+		self::assertInstanceOf( \DomainException::class, $thrown );
+		self::assertSame( array( 'install failed provider_unavailable' ), $heard->getArrayCopy() );
+		self::assertSame( array( '[ran-booster] Blueprint package apply finished. {"operation":"portability_apply","outcome_code":"failed","state":"none","package_slug":"example"}' ), $lines );
+	}
+
 	/** @return array<string, mixed> The one completed row's facts. */
 	private function assert_one_site_row( \RAN\Tests\Activity\ActivityConnection $database ): array {
 		self::assertCount( 1, $database->inserted );

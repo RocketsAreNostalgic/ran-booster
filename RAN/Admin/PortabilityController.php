@@ -113,8 +113,28 @@ final readonly class PortabilityController {
 		exit;
 	}
 
-	/** After delivery only: one site-level Activity row and one codes-only log line, each with the export's counts. */
+	/**
+	 * The ZIP is sent: ran_booster_activity_recorded listeners run after the row and log line, outside the
+	 * recording's catch, and whatever they print is discarded so it never joins the download.
+	 */
 	private function record_export( PackageBlueprint $blueprint ): void {
+		$level     = ob_get_level();
+		$buffering = ob_start();
+		try {
+			\RAN\Activity\ActivityStore::announce_after(
+				function () use ( $blueprint ): void {
+					$this->record_export_activity( $blueprint );
+				}
+			);
+		} finally {
+			while ( $buffering && ob_get_level() > $level ) {
+				ob_end_clean();
+			}
+		}
+	}
+
+	/** After delivery only: one site-level Activity row and one codes-only log line, each with the export's counts. */
+	private function record_export_activity( PackageBlueprint $blueprint ): void {
 		$names = array(
 			'exported_plugins'     => array(),
 			'exported_themes'      => array(),
@@ -545,15 +565,23 @@ final readonly class PortabilityController {
 
 	public function handle_apply(): mixed {
 		RuntimeSupport::assert_managed_operations_allowed();
+		// The JSON response ends the request, so it is sent only after ran_booster_activity_recorded listeners have
+		// run, outside the per-package and request failure conversion below.
+		$respond = \RAN\Activity\ActivityStore::announce_after( fn (): \Closure => $this->apply_response() );
 
+		return $respond();
+	}
+
+	/** @return \Closure(): mixed The response to send once the apply's outcomes are announced. */
+	private function apply_response(): \Closure {
 		if ( ! $this->is_allowed( self::APPLY_NONCE_ACTION ) ) {
-			return wp_send_json_error( array( 'message' => __( 'Your session expired. Reload the page and try again.', 'ran-booster' ) ), 403 );
+			return fn (): mixed => wp_send_json_error( array( 'message' => __( 'Your session expired. Reload the page and try again.', 'ran-booster' ) ), 403 );
 		}
 
 		$upload = $this->uploaded_blueprint();
 		$row    = $this->requested_row();
 		if ( null === $upload || null === $row ) {
-			return wp_send_json_error( array( 'message' => __( 'Choose the same Blueprint and package row to apply.', 'ran-booster' ) ), 400 );
+			return fn (): mixed => wp_send_json_error( array( 'message' => __( 'Choose the same Blueprint and package row to apply.', 'ran-booster' ) ), 400 );
 		}
 
 		try {
@@ -567,7 +595,7 @@ final readonly class PortabilityController {
 					throw new InvalidArgumentException();
 				}
 			} catch ( InvalidArgumentException ) {
-				return wp_send_json_error( array( 'message' => __( 'The repository credential decisions are invalid. Review the Blueprint again.', 'ran-booster' ) ), 400 );
+				return fn (): mixed => wp_send_json_error( array( 'message' => __( 'The repository credential decisions are invalid. Review the Blueprint again.', 'ran-booster' ) ), 400 );
 			}
 			// Each Apply submits every row's choices but uses only this row's credential.
 			$refusal = $this->credential_refusal(
@@ -576,17 +604,19 @@ final readonly class PortabilityController {
 				null !== $ordinal && BlueprintCredentialAction::IMPORT === ( $decisions[ $ordinal ]['action'] ?? null )
 			);
 			if ( null !== $refusal ) {
-				return $this->credential_refused( $refusal );
+				return fn (): mixed => $this->credential_refused( $refusal );
 			}
 			$release_review = null;
 			if ( $package instanceof BlueprintPackage && null !== $package->release_configuration && 'install' === $this->requested_action() ) {
 				try {
 					$release_review = $this->release_review_from_request();
 				} catch ( InvalidArgumentException ) {
-					return wp_send_json_success( $this->review_again( $package ) );
+					$again = $this->review_again( $package );
+					return fn (): mixed => wp_send_json_success( $again );
 				}
 				if ( null === $release_review || ! $this->valid_release_review_nonce( $blueprint, $row, $release_review, $target_credentials[ $row ] ?? null, $decisions ) ) {
-					return wp_send_json_success( $this->review_again( $package ) );
+					$again = $this->review_again( $package );
+					return fn (): mixed => wp_send_json_success( $again );
 				}
 			}
 			$can_install = $package instanceof BlueprintPackage
@@ -595,7 +625,7 @@ final readonly class PortabilityController {
 			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- handle_apply validates its purpose-specific nonce before reading adopt.
 			$result = $this->application->apply( $blueprint, $row, $this->requested_action(), $decisions, $target_credentials[ $row ] ?? null, ( '1' === (string) ( $_POST['adopt'] ?? '' ) ), $can_install, $this->selected_rows(), $release_review );
 			$this->log_apply_result( $package, $result['status'], $result['credential_state'] );
-			return wp_send_json_success( $result );
+			return fn (): mixed => wp_send_json_success( $result );
 		} catch ( PackageStorageFailure $failure ) {
 			BoosterLogger::log_exception(
 				'portability package apply failed',
@@ -605,17 +635,18 @@ final readonly class PortabilityController {
 					'step'      => 'apply',
 				)
 			);
-			return wp_send_json_error( array( 'message' => $failure->getMessage() ), $failure->is_database_unsupported() ? 503 : 500 );
+			return fn (): mixed => wp_send_json_error( array( 'message' => $failure->getMessage() ), $failure->is_database_unsupported() ? 503 : 500 );
 		} catch ( Throwable $failure ) {
 			if ( isset( $refusal_code ) ) {
-				return wp_send_json_success(
+				return fn (): mixed => wp_send_json_success(
 					array(
 						'status'  => 'failed',
 						'message' => self::archive_refusal_message( $refusal_code ),
 					)
 				);
 			}
-			return wp_send_json_success( $this->apply_failure( $failure ) );
+			$failed = $this->apply_failure( $failure );
+			return fn (): mixed => wp_send_json_success( $failed );
 		}
 	}
 

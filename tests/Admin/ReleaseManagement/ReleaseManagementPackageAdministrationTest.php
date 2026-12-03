@@ -7,6 +7,8 @@ namespace RAN\Tests\Admin\ReleaseManagement;
 require_once __DIR__ . '/Support/ReleaseManagementWordPressFunctions.php';
 require_once __DIR__ . '/Support/ReleaseManagementFixtures.php';
 require_once __DIR__ . '/../../Storage/StorageTestEnvironment.php';
+require_once __DIR__ . '/../../Activity/ActivityConnection.php';
+require_once __DIR__ . '/../../Activity/ActivityWordPressFunctions.php';
 
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -4032,6 +4034,63 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 				$html,
 				'Release readiness Check releases button must expose the Save and check enhancement hook for ' . $type . 's.'
 			);
+		}
+	}
+
+	public function test_a_throwing_activity_listener_never_turns_a_completed_post_save_refresh_into_a_failure(): void {
+		foreach ( array( false, true ) as $screen_holds ) {
+			$connection               = new \RAN\Tests\Activity\ActivityConnection();
+			$connection->read_results = array(
+				array(
+					(object) array(
+						'correlation'      => str_repeat( 'a', 32 ),
+						'operation'        => 'release.check',
+						'provider'         => 'gh',
+						'subject_type'     => 'plugin',
+						'subject_identity' => 'example/example.php',
+						'status'           => 'succeeded',
+						'stage'            => '',
+						'reason'           => 'no_newer_candidate',
+						'actor'            => '1',
+						'started_at'       => '2026-12-03 10:00:00',
+						'completed_at'     => \RAN\Tests\Activity\ActivityConnection::WRITTEN,
+						'facts'            => '[]',
+						'provenance'       => 'core',
+					),
+				),
+			);
+			$activity                 = new \RAN\Activity\ActivityStore( $connection, 'test_activity' );
+			$tracking                 = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', revision: 4 ) );
+			$tracking->after_refresh  = static function () use ( $activity ): void {
+				// The real facade holds its own check and announces it as the refresh ends.
+				\RAN\Activity\ActivityStore::announce_after(
+					static function () use ( $activity ): void {
+						self::assertTrue( $activity->complete( 1, 'succeeded', 'no_newer_candidate' ) );
+					}
+				);
+			};
+			$events                   = new \ArrayObject();
+			$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $events ): void {
+				$events->append( 'listener ' . $record['reason'] );
+				throw new \DomainException( 'Listener failure.' );
+			};
+			$check = static function () use ( $tracking, $events ): void {
+				$outcome = ReleaseManagementFixture::controls( $tracking )->filter_post_save_release_check( null, 'plugin', 'example/example.php', 4 );
+				$events->append( 'outcome ' . ( is_array( $outcome ) ? $outcome['code'] : 'none' ) );
+			};
+			try {
+				// Alone, the filter's own hold runs the listener outside its failure conversion. Under the package
+				// screen's hold, as Dashboard runs it, the completed outcome is returned before the listener runs.
+				$screen_holds ? \RAN\Activity\ActivityStore::announce_after( $check ) : $check();
+				self::fail( 'The listener exception must reach the caller.' );
+			} catch ( \DomainException ) {
+				$events->append( 'caller' );
+			} finally {
+				unset( $GLOBALS['ran_booster_activity_listeners'] );
+			}
+
+			self::assertSame( $screen_holds ? array( 'outcome release_current', 'listener no_newer_candidate', 'caller' ) : array( 'listener no_newer_candidate', 'caller' ), $events->getArrayCopy() );
+			self::assertCount( 1, $tracking->calls );
 		}
 	}
 

@@ -80,6 +80,10 @@ final class ActivityConnection implements DeploymentWriteConnection {
 			if ( is_object( $row ) && self::WRITTEN === ( $row->completed_at ?? null ) ) {
 				$row->completed_at = $this->written_completion( $row->correlation ?? null );
 			}
+			if ( is_object( $row ) && self::WRITTEN === ( $row->facts ?? null ) ) {
+				$completion = array_values( array_filter( $this->prepared, static fn ( array $write ): bool => str_contains( $write['sql'], 'completed_at = %s' ) ) );
+				$row->facts = array() === $completion ? null : (string) end( $completion )['args'][4];
+			}
 		}
 		return $rows;
 	}

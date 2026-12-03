@@ -246,21 +246,28 @@ completion work for the operation:
   a Core updates check. Listeners run once that result is settled and before
   Booster sends the redirect, the diagnostics response or the credential
   validation response;
-- a branch check's result;
+- a branch check's result. On the package screen, listeners run once the
+  check's one-time result is saved and its completion line logged;
 - a release refresh, including the updater's check loop and its result, and
-  the release check that follows a package settings save;
+  the release check that follows a package settings save, whose one-time
+  result is also saved and logged first;
 - webhook Set up, Validate, Repair or Remove, including the chained test ping.
   When the result is shown in place, listeners run just before that response
   is sent;
 - a received webhook: listeners run after Booster has finished processing it
   and before the REST response is built and sent;
+- a Blueprint export: listeners run after the download is sent and the export
+  is recorded and logged. Anything a listener prints is discarded, so it never
+  joins the ZIP;
+- a Blueprint apply, or an adoption through the Portability API: listeners run
+  after the package's result is settled and logged, and before the response is
+  sent, so a listener cannot turn that result into a failure;
 - a WordPress update check that Booster did not start, such as the scheduled
   check or the plugins page: listeners run after WordPress has saved its update
   data, or found it unchanged, so a listener cannot stop the remaining packages
   being checked.
 
-Elsewhere, for example a blueprint export, the action fires straight after the
-outcome is stored.
+Anywhere else, the action fires straight after the outcome is stored.
 
 A listener's exception is not caught. It propagates as it would from any
 WordPress action, after the outcome is stored and Booster's completion work

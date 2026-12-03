@@ -30,6 +30,11 @@ final class ActivityAnnouncementBoundaryTest extends TestCase {
 		yield 'webhook inline response' => array( \RAN\Admin\WebhookManagement\WebhookManagementController::class, 'handle_admin_post', 'ActivityStore::announce_held()' );
 		yield 'webhook Validate and Repair' => array( \RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls::class, 'handle_admin_post', 'ActivityStore::announce_after(' );
 		yield 'received webhook response' => array( \RAN\Webhook\WebhookController::class, 'receive', 'ActivityStore::announce_after(' );
+		yield 'Blueprint export record and log line' => array( \RAN\Admin\PortabilityController::class, 'record_export', 'ActivityStore::announce_after(' );
+		yield 'Blueprint apply result and response' => array( \RAN\Admin\PortabilityController::class, 'handle_apply', 'ActivityStore::announce_after(' );
+		yield 'Portability API adoption result' => array( \RAN\AddOn\Portability\NativePortabilityFacade::class, 'apply', 'ActivityStore::announce_after(' );
+		yield 'package branch check result marker and log line' => array( \RAN\Dashboard::class, 'requested_package_repository_branch_check', 'ActivityStore::announce_after(' );
+		yield 'package release save check marker and log line' => array( \RAN\Dashboard::class, 'requested_package_release_save_check', 'ActivityStore::announce_after(' );
 	}
 
 	/** @param class-string $class_name */

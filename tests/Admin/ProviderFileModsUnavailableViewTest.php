@@ -301,6 +301,44 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertStringNotContainsString( 'secrets</span>', $this->render_provider( 'signing-secrets', array(), array(), array(), array() ) );
 	}
 
+	public function test_overview_signing_summary_reports_refused_deliveries_only_above_the_limit(): void {
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+		$summary = function ( array $webhooks ): array {
+			$secrets = $this->createStub( SecretsFile::class );
+			$secrets->method( 'credential_profiles' )->willReturn( array() );
+			$secrets->method( 'webhook_profiles' )->willReturn( $webhooks );
+			$plugins = $this->createStub( \RAN\Storage\PluginRepository::class );
+			$plugins->method( 'all_deployment_plugins' )->willReturn( array() );
+			$themes = $this->createStub( \RAN\Storage\ThemeRepository::class );
+			$themes->method( 'all_deployment_themes' )->willReturn( array() );
+			$presenter = new ProviderSettingsPresenter(
+				new ProviderRegistry( array( $this->fixture_provider() ), new ProviderSecretPolicyCatalog() ),
+				$secrets,
+				new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages' ),
+				new InMemoryPublicRepositoryLookupProfileStore(),
+				new InMemoryCredentialExpiryObservationStore(),
+				plugins: $plugins,
+				themes: $themes
+			);
+
+			return $presenter->build_profile_list_projection( $presenter->build( 'fixture' ) + array( 'provider_list_state' => $this->list_state() ) );
+		};
+
+		$over = $summary( $this->many_webhooks( 17 ) );
+		self::assertSame( 'attention', $over['webhook_summary']['tone'] );
+		self::assertSame( 'Needs attention', $over['webhook_summary']['status'] );
+		self::assertSame( 'Signed deliveries are refused while more than 16 secrets are saved. Remove secrets or raise RAN_BOOSTER_MAX_WEBHOOK_SECRETS.', $over['webhook_summary']['description'] );
+		self::assertSame( 0, $over['ready_webhook_profile_count'] );
+		$card = $this->render_provider( 'overview', array(), $this->many_webhooks( 17 ) );
+		self::assertStringContainsString( 'Signed deliveries are refused while more than 16 secrets are saved.', $card );
+		self::assertStringNotContainsString( 'can verify signed deliveries', $card );
+
+		$at = $summary( array_merge( $this->many_webhooks( 16 ), array( $this->saved_webhooks()[1] ) ) );
+		self::assertSame( 'Ready locally', $at['webhook_summary']['status'], 'At the limit, plus the constant secret outside it, deliveries still verify.' );
+		self::assertSame( '17 local secrets can verify signed deliveries. They do not prove a remote webhook exists.', $at['webhook_summary']['description'] );
+		self::assertSame( 17, $at['ready_webhook_profile_count'] );
+	}
+
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_a_raised_limit_restores_the_rows_control_and_pagination(): void {

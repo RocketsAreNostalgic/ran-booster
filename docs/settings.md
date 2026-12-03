@@ -194,7 +194,8 @@ When the limit falls below the number of secrets already saved (for example
 after the constant is removed), nothing is deleted and the sidecar stays
 readable. Saved secrets stay editable and removable and a new secret is refused.
 Webhook verification for that Git provider fails closed with
-`profiles_over_limit` until the count is within the limit. Delivery intake
+`profiles_over_limit` until the count is within the limit, and the Provider
+overview reports those refused deliveries instead of `Ready locally`. Delivery intake
 checks the count before any provider policy normalizes stored secrets, so an
 over-limit set causes zero material normalizations and zero HMAC checks.
 Management actions, such as repairing an existing webhook, still read saved

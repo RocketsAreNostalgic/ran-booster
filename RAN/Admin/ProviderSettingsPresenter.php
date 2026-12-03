@@ -1522,7 +1522,8 @@ final readonly class ProviderSettingsPresenter {
 			$this->needs_attention( $webhook_rows ),
 			count( $credential_projection['rows'] ),
 			count( $webhook_rows ),
-			(int) ( $data['automaticPackageCount'] ?? 0 )
+			(int) ( $data['automaticPackageCount'] ?? 0 ),
+			$stored_webhooks > $webhook_limit ? $webhook_limit : 0
 		);
 		$mutation_fields       = array( '_wpnonce' => wp_create_nonce( 'ran-booster-save-secrets' ) );
 		if ( is_string( $_SERVER['REQUEST_URI'] ?? null ) ) {
@@ -1573,7 +1574,7 @@ final readonly class ProviderSettingsPresenter {
 			'webhook_secret_limit'              => $webhook_limit,
 			'webhook_at_capacity'               => $stored_webhooks >= $webhook_limit,
 			'webhook_owner_scope'               => isset( $scope_labels['owner'] ),
-			'ready_webhook_profile_count'       => count( array_filter( $webhook_rows, static fn ( array $row ): bool => 'ready' === ( $row['status_key'] ?? null ) ) ),
+			'ready_webhook_profile_count'       => $stored_webhooks > $webhook_limit ? 0 : count( array_filter( $webhook_rows, static fn ( array $row ): bool => 'ready' === ( $row['status_key'] ?? null ) ) ),
 			'credential_summary'                => $summaries['credential'],
 			'webhook_summary'                   => $summaries['webhook'],
 			'credential_list'                   => $credential_list,
@@ -1791,10 +1792,13 @@ final readonly class ProviderSettingsPresenter {
 		return array() !== array_filter( $rows, static fn ( array $row ): bool => 'attention' === ( $row['status_key'] ?? null ) );
 	}
 
-	/** @return array{credential:array{tone:string,status:string,heading:string,description:string},webhook:array{tone:string,status:string,heading:string,description:string}} */
-	private function profile_summaries( bool $storage_unavailable, bool $credential_attention, bool $webhook_attention, int $credential_count, int $webhook_count, int $automatic_count ): array {
+	/**
+	 * @param int $exceeded_limit The signing-secret limit when saved secrets exceed it, so intake refuses every delivery; 0 otherwise.
+	 * @return array{credential:array{tone:string,status:string,heading:string,description:string},webhook:array{tone:string,status:string,heading:string,description:string}}
+	 */
+	private function profile_summaries( bool $storage_unavailable, bool $credential_attention, bool $webhook_attention, int $credential_count, int $webhook_count, int $automatic_count, int $exceeded_limit = 0 ): array {
 		$credential_problem = $storage_unavailable || $credential_attention;
-		$webhook_problem    = $storage_unavailable || $webhook_attention || ( 0 === $webhook_count && 0 < $automatic_count );
+		$webhook_problem    = $storage_unavailable || 0 < $exceeded_limit || $webhook_attention || ( 0 === $webhook_count && 0 < $automatic_count );
 
 		return array(
 			'credential' => array(
@@ -1807,7 +1811,7 @@ final readonly class ProviderSettingsPresenter {
 				'tone'        => $webhook_problem ? 'attention' : ( 0 < $webhook_count ? 'ready' : 'pending' ),
 				'status'      => $webhook_problem ? __( 'Needs attention', 'ran-booster' ) : ( 0 === $webhook_count ? __( 'No secret saved', 'ran-booster' ) : __( 'Ready locally', 'ran-booster' ) ),
 				'heading'     => __( 'Webhook signing', 'ran-booster' ),
-				'description' => $storage_unavailable ? __( 'Restore encrypted credential storage before Push-to-Deploy can verify signed deliveries.', 'ran-booster' ) : ( $webhook_attention ? __( 'Review saved signing material whose configuration or managed-package usage could not be confirmed.', 'ran-booster' ) : ( 0 === $webhook_count ? ( 0 < $automatic_count ? __( 'Automatic branch deployments require local signing material before Git provider webhooks can be used safely.', 'ran-booster' ) : __( 'Add local signing material before configuring a Git provider webhook.', 'ran-booster' ) ) : sprintf( /* translators: %d is the number of local secrets that can verify signed deliveries. */ _n( '%d local secret can verify signed deliveries. It does not prove a remote webhook exists.', '%d local secrets can verify signed deliveries. They do not prove a remote webhook exists.', $webhook_count, 'ran-booster' ), $webhook_count ) ) ),
+				'description' => $storage_unavailable ? __( 'Restore encrypted credential storage before Push-to-Deploy can verify signed deliveries.', 'ran-booster' ) : ( 0 < $exceeded_limit ? sprintf( /* translators: %d: the Git provider's signing-secret limit. */ __( 'Signed deliveries are refused while more than %d secrets are saved. Remove secrets or raise RAN_BOOSTER_MAX_WEBHOOK_SECRETS.', 'ran-booster' ), $exceeded_limit ) : ( $webhook_attention ? __( 'Review saved signing material whose configuration or managed-package usage could not be confirmed.', 'ran-booster' ) : ( 0 === $webhook_count ? ( 0 < $automatic_count ? __( 'Automatic branch deployments require local signing material before Git provider webhooks can be used safely.', 'ran-booster' ) : __( 'Add local signing material before configuring a Git provider webhook.', 'ran-booster' ) ) : sprintf( /* translators: %d is the number of local secrets that can verify signed deliveries. */ _n( '%d local secret can verify signed deliveries. It does not prove a remote webhook exists.', '%d local secrets can verify signed deliveries. They do not prove a remote webhook exists.', $webhook_count, 'ran-booster' ), $webhook_count ) ) ) ),
 			),
 		);
 	}

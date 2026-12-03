@@ -257,7 +257,11 @@ final class SettingsPageTest extends TestCase {
 			$view                   = $this->general_view( $dashboard->get_settings()['data'] );
 			self::assertSame( 0.0, $view->evaluate( 'count(' . $result . ')' ), 'Noncanonical REQUEST_URI must fail closed.' );
 
-			$_SERVER['REQUEST_URI'] = '/wp-admin/admin.php?page=ran-booster-settings&general_saved=1';
+			$_SERVER['REQUEST_URI'] = '/wp-admin/admin.php#tab?general_saved=1';
+			$view                   = $this->general_view( $dashboard->get_settings()['data'] );
+			self::assertSame( 0.0, $view->evaluate( 'count(' . $result . ')' ), 'Fragment before query delimiter must fail closed.' );
+
+			$_SERVER['REQUEST_URI'] = '/wp-admin/admin.php?page=ran-booster-settings&general_saved=1#tab';
 			$view                   = $this->general_view( $dashboard->get_settings()['data'] );
 			self::assertSame( 'Settings saved.', $view->evaluate( 'string(' . $result . ')' ) );
 			unset( $_SERVER['REQUEST_URI'] );

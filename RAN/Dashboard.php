@@ -635,12 +635,16 @@ class Dashboard {
 		}
 		$query_string = $_SERVER['QUERY_STRING'] ?? null;
 		if ( ! is_string( $query_string ) || '' === $query_string ) {
-			$request_uri  = $_SERVER['REQUEST_URI'] ?? null;
-			$query_start  = is_string( $request_uri ) ? strpos( $request_uri, '?' ) : false;
-			$query_string = false === $query_start ? '' : substr( $request_uri, $query_start + 1 );
-			$fragment     = strpos( $query_string, '#' );
-			if ( false !== $fragment ) {
-				$query_string = substr( $query_string, 0, $fragment );
+			$request_uri = $_SERVER['REQUEST_URI'] ?? null;
+			if ( is_string( $request_uri ) ) {
+				$fragment = strpos( $request_uri, '#' );
+				if ( false !== $fragment ) {
+					$request_uri = substr( $request_uri, 0, $fragment );
+				}
+				$query_start  = strpos( $request_uri, '?' );
+				$query_string = false === $query_start ? '' : substr( $request_uri, $query_start + 1 );
+			} else {
+				$query_string = '';
 			}
 		}
 		if ( '' === $query_string ) {

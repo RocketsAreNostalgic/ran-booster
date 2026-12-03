@@ -248,7 +248,7 @@ final readonly class PortabilityController {
 		try {
 			clearstatcache( true );
 			$allowed_roots = self::open_basedir_roots();
-			$configured    = get_temp_dir();
+			$configured    = self::configured_temp_root();
 			$root          = '' === $configured ? false : realpath( $configured );
 			if ( ! is_string( $root ) || ! is_dir( $root ) || ! self::within_open_basedir( $root, $allowed_roots ) ) {
 				throw new InvalidArgumentException();
@@ -409,6 +409,28 @@ final readonly class PortabilityController {
 		}
 
 		return false;
+	}
+
+	private static function configured_temp_root(): string {
+		if ( defined( 'WP_TEMP_DIR' ) ) {
+			$configured = constant( 'WP_TEMP_DIR' );
+			return is_string( $configured ) ? $configured : '';
+		}
+		$configured = get_temp_dir();
+		if ( '/' === DIRECTORY_SEPARATOR ) {
+			foreach ( array( sys_get_temp_dir(), ini_get( 'upload_tmp_dir' ) ) as $candidate ) {
+				if ( ! is_string( $candidate ) ) {
+					continue;
+				}
+				$posix_candidate = rtrim( $candidate, '/' );
+				if ( str_ends_with( $posix_candidate, '\\' )
+					&& rtrim( $posix_candidate, '/\\' ) . '/' === $configured ) {
+					return $posix_candidate;
+				}
+			}
+		}
+
+		return $configured;
 	}
 
 	private static function trim_trailing_separators( string $path ): string {

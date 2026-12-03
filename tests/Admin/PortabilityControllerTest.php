@@ -2236,10 +2236,20 @@ PHP;
 		$probe = <<<'PHP'
 namespace RAN\Admin {
 	function get_temp_dir(): string {
-		return $GLOBALS['probe_temp_dir'];
+		// Mirror WordPress Core's trailingslashit( WP_TEMP_DIR ) behavior, which strips a literal trailing backslash.
+		return rtrim( (string) constant( 'WP_TEMP_DIR' ), '/\\' ) . '/';
+	}
+
+	function file_get_contents( string $filename ): string|false {
+		$GLOBALS['probe_observed_archive'] = array(
+			'exists' => is_file( $filename ),
+			'parent' => dirname( dirname( $filename ) ),
+		);
+		return \file_get_contents( $filename );
 	}
 }
 namespace {
+	define( 'WP_TEMP_DIR', $argv[2] );
 	require $argv[1] . '/vendor/autoload.php';
 	$blueprint = new \RAN\Portability\PackageBlueprint(
 		array(
@@ -2262,14 +2272,18 @@ namespace {
 		( new \ReflectionClass( \RAN\Admin\ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor()
 	);
 	$method = ( new \ReflectionClass( $controller ) )->getMethod( 'staged_export_bytes' );
-	$GLOBALS['probe_temp_dir'] = $argv[2] . '/';
+	$wp_temp_stripped = ( $argv[3] . '/' ) === \RAN\Admin\get_temp_dir();
 	$step  = 'temp_dir';
 	$bytes = $method->invokeArgs( $controller, array( $blueprint, null, &$step ) );
+	$observed = $GLOBALS['probe_observed_archive'] ?? array();
 	echo json_encode(
 		array(
-			'ok'            => is_string( $bytes ) && str_starts_with( $bytes, 'PK' ),
-			'root_clean'    => array() === glob( $argv[2] . '/ran-booster-blueprint-*' ),
-			'sibling_empty' => array() === glob( $argv[3] . '/ran-booster-blueprint-*' ),
+			'wp_temp_stripped' => $wp_temp_stripped,
+			'archive_existed'  => true === ( $observed['exists'] ?? false ),
+			'archive_parent'   => $observed['parent'] ?? '',
+			'ok'               => is_string( $bytes ) && str_starts_with( $bytes, 'PK' ),
+			'root_clean'       => array() === glob( $argv[2] . '/ran-booster-blueprint-*' ),
+			'sibling_empty'    => array() === glob( $argv[3] . '/ran-booster-blueprint-*' ),
 		)
 	);
 }
@@ -2282,7 +2296,7 @@ PHP;
 			self::assertDirectoryDoesNotExist( $staged_dir );
 			self::assertSame( array(), glob( $canonical_sibling . '/*' ) );
 
-			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Verifies trailing-backslash open_basedir root in an isolated child process.
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Verifies WP_TEMP_DIR trailing-backslash preservation under open_basedir in an isolated child process.
 			$process = proc_open(
 				array(
 					PHP_BINARY,
@@ -2314,9 +2328,12 @@ PHP;
 			self::assertSame( '', (string) $stderr );
 			self::assertSame(
 				array(
-					'ok'            => true,
-					'root_clean'    => true,
-					'sibling_empty' => true,
+					'wp_temp_stripped' => true,
+					'archive_existed'  => true,
+					'archive_parent'   => $canonical_backslash,
+					'ok'               => true,
+					'root_clean'       => true,
+					'sibling_empty'    => true,
 				),
 				json_decode( (string) $stdout, true, 4, JSON_THROW_ON_ERROR )
 			);

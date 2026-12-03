@@ -53,18 +53,20 @@ final class ReleaseTrackingContractTest extends TestCase {
 		self::assertNotEmpty( $callers );
 
 		// Analyse the actual callers with the runtime class absent. The unguarded control must be the only diagnostic.
-		$directory = sys_get_temp_dir();
-		$config    = $directory . '/release-version.neon';
-		$control   = $directory . '/unguarded-release-version.php';
-		$profile   = <<<NEON
+		$directory     = sys_get_temp_dir();
+		$config        = $directory . '/release-version.neon';
+		$control       = $directory . '/unguarded-release-version.php';
+		$neon_root     = str_replace( "'", "''", $root );
+		$neon_temp_dir = str_replace( "'", "''", $directory );
+		$profile       = <<<NEON
 			includes:
-			    - '$root/phpstan.neon'
+			    - '$neon_root/phpstan.neon'
 			parameters:
 			    level: 0
-			    tmpDir: '$directory/release-version-cache'
+			    tmpDir: '$neon_temp_dir/release-version-cache'
 			    excludePaths:
 			        analyseAndScan:
-			            - '$root/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php'
+			            - '$neon_root/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php'
 			NEON;
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- The PHPUnit bootstrap owns and cleans this process-private analyzer profile.
 		self::assertSame( strlen( $profile ), file_put_contents( $config, $profile ) );

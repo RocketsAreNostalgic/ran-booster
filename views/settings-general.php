@@ -3,6 +3,7 @@
 /**
  * @var array<string,array{value:bool|int,source:string,locked:bool,error:?string}> $general_settings
  * @var string $general_token
+ * @var bool $general_saved Optional native save redirect flag.
  * @var ?string $general_feedback
  * @var array<string,string> $general_errors
  * @var array<string,string> $general_attempted
@@ -181,7 +182,11 @@ $open_scope = static function ( string $scope ) use ( $general_tokens, $general_
 <?php if ( 'all' === $general_scope ) { ?>
 	<div id="ran-booster-general-region" class="ran-booster-settings__general"<?php echo ! empty( $general_save_succeeded ) ? ' data-ran-booster-general-saved' : ''; ?>>
 	<?php ob_start(); ?>
-		<?php if ( null !== $general_feedback && in_array( $general_failed_scope, array( null, 'all' ), true ) ) { ?>
+		<?php
+		if ( ! empty( $general_saved ) && null === $general_feedback ) {
+			echo \RAN\Admin\Feedback\FeedbackFlash::container( \RAN\Admin\Feedback\FeedbackFlash::item( 'general_saved', 'success', __( 'Settings saved.', 'ran-booster' ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- item() escapes every value in the static fallback.
+		} elseif ( null !== $general_feedback && in_array( $general_failed_scope, array( null, 'all' ), true ) ) {
+			?>
 		<div id="ran-booster-general-error" class="notice notice-info inline<?php echo $general_error_notice ? ' ran-wp-ui-notice ran-wp-ui-box-sizing is-error' : ''; ?>" data-ran-booster-admin-mutation-error<?php echo $general_error_notice ? ' data-ran-booster-ui-notice role="alert" tabindex="-1"' : ''; ?>><div<?php echo $general_error_notice ? ' class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description"' : ''; ?> data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo esc_html( $general_feedback ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( $general_error_notice ? 'error' : 'neutral' ); ?></div>
 		<?php } ?>
 		<noscript><p><?php esc_html_e( 'JavaScript is unavailable. Use Save setting beside each switch, and Save changes for numeric settings. Each save reloads Settings; save one group before editing another.', 'ran-booster' ); ?></p></noscript>

@@ -22,6 +22,7 @@ use ReflectionClass;
 use ReflectionProperty;
 
 require_once dirname( __DIR__ ) . '/Support/ProviderCredentialDispatcherWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/FeedbackWordPressFunctions.php';
 require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/PackageSourceGateWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
@@ -223,6 +224,37 @@ final class SettingsPageTest extends TestCase {
 			self::assertStringContainsString( 'Invalid Settings request', $error->getMessage() );
 		}
 		self::assertSame( array( 'ran-booster-save-general-settings' ), $GLOBALS['ran_booster_test_nonce_checks'] );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_native_save_result_is_consumable_only_when_no_storage_warning_is_present(): void {
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Supply the fresh option row read by the real Settings projection.
+		$GLOBALS['wpdb'] = new class() {
+			public string $options = 'wp_options';
+			public string $row     = 'a:0:{}';
+			public function prepare( string $query, mixed ...$arguments ): string {
+				unset( $arguments );
+				return $query;
+			}
+			public function get_var( string $query ): string {
+				unset( $query );
+				return $this->row;
+			}
+		};
+		$dashboard       = $this->settings_dashboard( new SettingsPageStorageProvisioner( null ) );
+		$result          = '//*[@data-ran-booster-feedback]/*[@data-feedback-key="general_saved" and @data-intent="success" and @role="status"]';
+		$view            = $this->general_view( $dashboard->get_settings()['data'] );
+		self::assertSame( 0.0, $view->evaluate( 'count(' . $result . ')' ) );
+
+		$_GET['general_saved'] = '1';
+		$view                  = $this->general_view( $dashboard->get_settings()['data'] );
+		self::assertSame( 'Settings saved.', $view->evaluate( 'string(' . $result . ')' ) );
+
+		$GLOBALS['wpdb']->row = 'malformed';
+		$view                 = $this->general_view( $dashboard->get_settings()['data'] );
+		self::assertSame( 0.0, $view->evaluate( 'count(//*[@data-feedback-key="general_saved"])' ) );
+		self::assertSame( 'The saved Settings document is malformed. Runtime safety defaults remain in effect; no values were repaired.', $view->evaluate( 'string(//*[@id="ran-booster-general-error" and not(@data-feedback-key)]//p)' ) );
 	}
 
 	public function test_settings_caches_status_and_payload_until_an_explicit_result_override(): void {

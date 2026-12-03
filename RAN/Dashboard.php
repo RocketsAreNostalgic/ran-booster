@@ -618,6 +618,8 @@ class Dashboard {
 			array_merge(
 				$this->general_settings_data(),
 				array(
+					// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Fixed feedback flag conveys no private data and performs no mutation.
+					'general_saved'                        => '1' === ( $_GET['general_saved'] ?? null ),
 					'secrets_storage'                      => $storage,
 					'credential_storage_documentation_url' => admin_url( 'admin.php?page=ran-booster&tab=documentation#ran-booster-credential-storage' ),
 				)
@@ -688,13 +690,11 @@ class Dashboard {
 			&& is_string( $status['offered_version'] ?? null ) && current_user_can( 'update_plugins' ) ) {
 			$url = wp_nonce_url( admin_url( 'update.php?action=upgrade-plugin&plugin=' . rawurlencode( plugin_basename( dirname( __DIR__ ) . '/ran-booster.php' ) ) ), 'upgrade-plugin_' . plugin_basename( dirname( __DIR__ ) . '/ran-booster.php' ) );
 		}
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Fixed feedback flag conveys no private data and performs no mutation.
-		$saved = '1' === ( $_GET['general_saved'] ?? null );
 		return array(
 			'general_settings'     => $projection,
 			'general_token'        => $token,
 			'general_tokens'       => $tokens,
-			'general_feedback'     => $this->general_feedback ?? ( $saved ? __( 'Settings saved.', 'ran-booster' ) : null ),
+			'general_feedback'     => $this->general_feedback,
 			'general_errors'       => $this->general_errors,
 			'general_attempted'    => $this->general_attempted,
 			'general_failed_scope' => $this->general_failed_scope,

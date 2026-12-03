@@ -2329,6 +2329,137 @@ PHP;
 		}
 	}
 
+	public function test_export_preserves_package_only_exports_on_windows_without_relaxing_credential_custody(): void {
+		$root = sys_get_temp_dir() . '/ran-booster-win-model-' . bin2hex( random_bytes( 4 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates a fixture staging root for modeled Windows stat attributes.
+		self::assertTrue( mkdir( $root, 0700 ) );
+		$canonical_root = realpath( $root );
+		$repo_root      = realpath( dirname( __DIR__, 2 ) );
+		self::assertIsString( $canonical_root );
+		self::assertIsString( $repo_root );
+		$probe = <<<'PHP'
+namespace RAN\Admin {
+	function get_temp_dir(): string {
+		return $GLOBALS['probe_temp_dir'];
+	}
+
+	/** @return array<int|string, int>|false */
+	function lstat( string $path ): array|false {
+		$stat = \lstat( $path );
+		if ( is_array( $stat ) && 0040000 === ( $stat['mode'] & 0170000 ) ) {
+			// Model PHP 8.5 Win32 ioutil.c stat output: writable directories always report 0040777 and uid 0.
+			$stat['mode'] = 0040777;
+			$stat['uid']  = 0;
+		}
+		return $stat;
+	}
+}
+namespace {
+	require $argv[1] . '/vendor/autoload.php';
+	$package = new \RAN\Portability\BlueprintPackage(
+		'plugin',
+		'example/example.php',
+		'Example',
+		'gh',
+		'R_example',
+		'owner/example',
+		'main',
+		null
+	);
+	$credential = new \RAN\Portability\BlueprintCredential(
+		'gh',
+		'Token',
+		'token',
+		array(),
+		'secret-value-for-test',
+		array(
+			array(
+				'type'       => 'plugin',
+				'identifier' => 'example/example.php',
+			),
+		)
+	);
+	$package_only   = new \RAN\Portability\PackageBlueprint( array( $package ) );
+	$with_creds     = new \RAN\Portability\PackageBlueprint( array( $package ), array( $credential ) );
+	$controller     = new \RAN\Admin\PortabilityController(
+		( new \ReflectionClass( \RAN\Portability\ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
+		new \RAN\Portability\BlueprintArchive(),
+		( new \ReflectionClass( \RAN\Portability\PortabilityApplicationService::class ) )->newInstanceWithoutConstructor(),
+		( new \ReflectionClass( \RAN\Admin\ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor()
+	);
+	$method = ( new \ReflectionClass( $controller ) )->getMethod( 'staged_export_bytes' );
+	$GLOBALS['probe_temp_dir'] = $argv[2] . '/';
+
+	$win_pkg_step = 'temp_dir';
+	$bytes = $method->invokeArgs( $controller, array( $package_only, null, &$win_pkg_step, true ) );
+	$win_package_only_ok = is_string( $bytes ) && str_starts_with( $bytes, 'PK' ) && array() === glob( $argv[2] . '/ran-booster-blueprint-*' );
+
+	$win_cred_step = 'temp_dir';
+	$win_creds_refused = false;
+	try {
+		$method->invokeArgs( $controller, array( $with_creds, 'correct-horse-battery-staple', &$win_cred_step, true ) );
+	} catch ( \InvalidArgumentException ) {
+		$win_creds_refused = 'temp_dir' === $win_cred_step && array() === glob( $argv[2] . '/ran-booster-blueprint-*' );
+	}
+
+	$posix_step = 'temp_dir';
+	$posix_777_refused = false;
+	try {
+		$method->invokeArgs( $controller, array( $package_only, null, &$posix_step, false ) );
+	} catch ( \InvalidArgumentException ) {
+		$posix_777_refused = 'temp_dir' === $posix_step && array() === glob( $argv[2] . '/ran-booster-blueprint-*' );
+	}
+
+	echo json_encode(
+		array(
+			'win_package_only_ok' => $win_package_only_ok,
+			'win_creds_refused'   => $win_creds_refused,
+			'posix_777_refused'   => $posix_777_refused,
+		)
+	);
+}
+PHP;
+		try {
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Modeled Windows stat attributes run in an isolated child PHP process.
+			$process = proc_open(
+				array(
+					PHP_BINARY,
+					'-r',
+					$probe,
+					'--',
+					$repo_root,
+					$canonical_root,
+				),
+				array(
+					1 => array( 'pipe', 'w' ),
+					2 => array( 'pipe', 'w' ),
+				),
+				$pipes,
+				$repo_root
+			);
+			self::assertIsResource( $process );
+			$stdout = stream_get_contents( $pipes[1] );
+			$stderr = stream_get_contents( $pipes[2] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
+			fclose( $pipes[1] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
+			fclose( $pipes[2] );
+			$exit = proc_close( $process );
+			self::assertSame( 0, $exit, (string) $stderr );
+			self::assertSame( '', (string) $stderr );
+			self::assertSame(
+				array(
+					'win_package_only_ok' => true,
+					'win_creds_refused'   => true,
+					'posix_777_refused'   => true,
+				),
+				json_decode( (string) $stdout, true, 4, JSON_THROW_ON_ERROR )
+			);
+		} finally {
+			rmdir( $canonical_root ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this test's fixture directory.
+		}
+	}
+
 	public function test_malformed_sealed_entry_without_sodium_returns_generic_refusal(): void {
 		$file = sys_get_temp_dir() . '/ran-booster-malformed-sealed-' . bin2hex( random_bytes( 4 ) ) . '.zip';
 		$zip  = new \ZipArchive();

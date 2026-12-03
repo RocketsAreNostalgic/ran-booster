@@ -239,9 +239,11 @@ final readonly class PortabilityController {
 		return gmdate( 'Ymd-His', $timestamp ) . '_' . $host . '_ran_booster_blueprint.zip';
 	}
 
-	private function staged_export_bytes( #[\SensitiveParameter] PackageBlueprint $blueprint, #[\SensitiveParameter] ?string $password, string &$step ): string {
-		$euid          = function_exists( 'posix_geteuid' ) ? posix_geteuid() : null;
-		$allowed_roots = self::open_basedir_roots();
+	private function staged_export_bytes( #[\SensitiveParameter] PackageBlueprint $blueprint, #[\SensitiveParameter] ?string $password, string &$step, ?bool $windows_platform = null ): string {
+		$is_windows          = $windows_platform ?? ( 'Windows' === PHP_OS_FAMILY || '\\' === DIRECTORY_SEPARATOR );
+		$enforce_posix_modes = ! $is_windows || array() !== $blueprint->credentials;
+		$euid                = $enforce_posix_modes && function_exists( 'posix_geteuid' ) ? posix_geteuid() : null;
+		$allowed_roots       = self::open_basedir_roots();
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Keep filesystem warnings, including open_basedir restrictions, inside the export boundary.
 		set_error_handler( static fn (): bool => true, E_WARNING );
 		try {
@@ -257,8 +259,8 @@ final readonly class PortabilityController {
 				$stat = lstat( $ancestor );
 				if ( ! is_array( $stat )
 					|| 0040000 !== ( $stat['mode'] & 0170000 )
-					|| ( 0 !== ( $stat['mode'] & 0022 ) && 0 === ( $stat['mode'] & 01000 ) )
-					|| ( null !== $euid && 0 !== $stat['uid'] && $euid !== $stat['uid'] ) ) {
+					|| ( $enforce_posix_modes && 0 !== ( $stat['mode'] & 0022 ) && 0 === ( $stat['mode'] & 01000 ) )
+					|| ( $enforce_posix_modes && null !== $euid && 0 !== $stat['uid'] && $euid !== $stat['uid'] ) ) {
 					throw new InvalidArgumentException();
 				}
 				$ancestor_uids[] = $stat['uid'];
@@ -276,13 +278,13 @@ final readonly class PortabilityController {
 			$dir_stat = lstat( $directory );
 			if ( ! is_array( $dir_stat )
 				|| 0040000 !== ( $dir_stat['mode'] & 0170000 )
-				|| 0700 !== ( $dir_stat['mode'] & 0777 )
-				|| ( null !== $euid && $euid !== $dir_stat['uid'] ) ) {
+				|| ( $enforce_posix_modes && 0700 !== ( $dir_stat['mode'] & 0777 ) )
+				|| ( $enforce_posix_modes && null !== $euid && $euid !== $dir_stat['uid'] ) ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes an unverified directory that failed mode or owner checks.
 				rmdir( $directory );
 				throw new InvalidArgumentException();
 			}
-			if ( null === $euid ) {
+			if ( $enforce_posix_modes && null === $euid ) {
 				foreach ( $ancestor_uids as $ancestor_uid ) {
 					if ( 0 !== $ancestor_uid && $dir_stat['uid'] !== $ancestor_uid ) {
 						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes the empty staging directory when an ancestor fails kernel-derived owner checks.
@@ -296,7 +298,7 @@ final readonly class PortabilityController {
 		}
 		$path    = $directory . DIRECTORY_SEPARATOR . BlueprintArchive::FILENAME;
 		$pending = true;
-		$cleanup = static function () use ( $directory, $path, $dir_stat, &$pending ): array {
+		$cleanup = static function () use ( $directory, $path, $dir_stat, $enforce_posix_modes, &$pending ): array {
 			if ( ! $pending ) {
 				return array(
 					'cleaned' => true,
@@ -306,7 +308,7 @@ final readonly class PortabilityController {
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Contains staging cleanup warnings inside the export boundary.
 			set_error_handler( static fn (): bool => true, E_WARNING );
 			try {
-				$state = self::directory_identity_state( $directory, $dir_stat );
+				$state = self::directory_identity_state( $directory, $dir_stat, $enforce_posix_modes );
 				if ( 'mismatch' === $state ) {
 					return array(
 						'cleaned' => false,
@@ -344,12 +346,12 @@ final readonly class PortabilityController {
 		try {
 			$step = 'archive_write';
 			$this->archive->write_to( $path, $blueprint, array() === $blueprint->credentials ? null : $password );
-			if ( 'private' !== self::directory_identity_state( $directory, $dir_stat ) ) {
+			if ( 'private' !== self::directory_identity_state( $directory, $dir_stat, $enforce_posix_modes ) ) {
 				throw new InvalidArgumentException();
 			}
 			$step  = 'archive_read';
 			$bytes = $this->archive_bytes( $path );
-			if ( 'private' !== self::directory_identity_state( $directory, $dir_stat ) ) {
+			if ( 'private' !== self::directory_identity_state( $directory, $dir_stat, $enforce_posix_modes ) ) {
 				throw new InvalidArgumentException();
 			}
 		} catch ( Throwable $exception ) {
@@ -409,7 +411,7 @@ final readonly class PortabilityController {
 	 * @param array{dev: int, ino: int, uid: int, mode: int} $expected
 	 * @return 'private'|'widened'|'mismatch'
 	 */
-	private static function directory_identity_state( string $directory, array $expected ): string {
+	private static function directory_identity_state( string $directory, array $expected, bool $enforce_posix_modes = true ): string {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Contains missing-directory lstat warnings inside the export boundary.
 		set_error_handler( static fn (): bool => true, E_WARNING );
 		try {
@@ -424,6 +426,9 @@ final readonly class PortabilityController {
 			|| $current['ino'] !== $expected['ino']
 			|| $current['uid'] !== $expected['uid'] ) {
 			return 'mismatch';
+		}
+		if ( ! $enforce_posix_modes ) {
+			return 'private';
 		}
 
 		return 0700 === ( $current['mode'] & 0777 ) ? 'private' : 'widened';

@@ -1507,11 +1507,19 @@ final readonly class ProviderSettingsPresenter {
 		}
 		$credential_projection = $this->credential_rows( $credentials, $kind_labels, $kind_full, $field_labels, $owner_label );
 		$webhook_rows          = $this->webhook_rows( $webhooks, $scope_labels );
+		$webhook_limit         = SecretsFile::webhook_profile_limit();
+		$stored_webhooks       = count( array_filter( $webhook_rows, static fn ( array $row ): bool => 'constant' !== ( $row['source'] ?? null ) ) );
+		if ( $stored_webhooks > $webhook_limit ) {
+			// Intake refuses every delivery for this Git provider, so no secret is ready.
+			$refused      = array(
+				'status_key'   => 'attention',
+				'health_label' => __( 'Deliveries refused: over the secret limit', 'ran-booster' ),
+			);
+			$webhook_rows = array_map( static fn ( array $row ): array => $refused + $row, $webhook_rows );
+		}
 		$credential_list       = $this->filter_and_page( $credential_projection['rows'], 'credentials', $state, is_string( $data['replace_credential'] ?? null ) ? $data['replace_credential'] : '' );
 		$webhook_list          = $this->filter_and_page( $webhook_rows, 'secrets', $state );
 		$urls                  = $this->list_urls( $provider_url, $provider_code, $state, $credential_list, $webhook_list );
-		$webhook_limit         = SecretsFile::webhook_profile_limit();
-		$stored_webhooks       = count( array_filter( $webhook_rows, static fn ( array $row ): bool => 'constant' !== ( $row['source'] ?? null ) ) );
 		$storage_unavailable   = ! empty( $data['secrets_storage_unavailable'] );
 		$file_mods_disabled    = PackageMutationGuard::file_mods_disabled();
 		$has_credentials       = ! $storage_unavailable && ! empty( $provider['credential_kinds'] );
@@ -1574,7 +1582,7 @@ final readonly class ProviderSettingsPresenter {
 			'webhook_secret_limit'              => $webhook_limit,
 			'webhook_at_capacity'               => $stored_webhooks >= $webhook_limit,
 			'webhook_owner_scope'               => isset( $scope_labels['owner'] ),
-			'ready_webhook_profile_count'       => $stored_webhooks > $webhook_limit ? 0 : count( array_filter( $webhook_rows, static fn ( array $row ): bool => 'ready' === ( $row['status_key'] ?? null ) ) ),
+			'ready_webhook_profile_count'       => count( array_filter( $webhook_rows, static fn ( array $row ): bool => 'ready' === ( $row['status_key'] ?? null ) ) ),
 			'credential_summary'                => $summaries['credential'],
 			'webhook_summary'                   => $summaries['webhook'],
 			'credential_list'                   => $credential_list,

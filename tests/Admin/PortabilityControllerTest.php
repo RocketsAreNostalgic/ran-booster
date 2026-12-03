@@ -2233,7 +2233,7 @@ PHP;
 			$staged_dir = dirname( $path );
 			return file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads only this test's temporary ZIP fixture.
 		};
-		$probe = <<<'PHP'
+		$probe            = <<<'PHP'
 namespace RAN\Admin {
 	function get_temp_dir(): string {
 		// Mirror WordPress Core's trailingslashit( WP_TEMP_DIR ) behavior, which strips a literal trailing backslash.
@@ -2243,6 +2243,8 @@ namespace RAN\Admin {
 	function file_get_contents( string $filename ): string|false {
 		$GLOBALS['probe_observed_archive'] = array(
 			'exists' => is_file( $filename ),
+			'file'   => $filename,
+			'dir'    => dirname( $filename ),
 			'parent' => dirname( dirname( $filename ) ),
 		);
 		return \file_get_contents( $filename );
@@ -2275,15 +2277,80 @@ namespace {
 	$wp_temp_stripped = ( $argv[3] . '/' ) === \RAN\Admin\get_temp_dir();
 	$step  = 'temp_dir';
 	$bytes = $method->invokeArgs( $controller, array( $blueprint, null, &$step ) );
-	$observed = $GLOBALS['probe_observed_archive'] ?? array();
+	$observed     = $GLOBALS['probe_observed_archive'] ?? array();
+	$root_entries = array_values( array_diff( (array) scandir( $argv[2] ), array( '.', '..' ) ) );
 	echo json_encode(
 		array(
 			'wp_temp_stripped' => $wp_temp_stripped,
 			'archive_existed'  => true === ( $observed['exists'] ?? false ),
 			'archive_parent'   => $observed['parent'] ?? '',
+			'observed_removed' => '' !== ( $observed['file'] ?? '' ) && ! file_exists( $observed['file'] ) && ! is_dir( $observed['dir'] ),
 			'ok'               => is_string( $bytes ) && str_starts_with( $bytes, 'PK' ),
-			'root_clean'       => array() === glob( $argv[2] . '/ran-booster-blueprint-*' ),
-			'sibling_empty'    => array() === glob( $argv[3] . '/ran-booster-blueprint-*' ),
+			'root_clean'       => array() === $root_entries,
+		)
+	);
+}
+PHP;
+		$precedence_probe = <<<'PHP'
+namespace RAN\Admin {
+	function get_temp_dir(): string {
+		if ( function_exists( 'sys_get_temp_dir' ) ) {
+			$temp = sys_get_temp_dir();
+			if ( is_dir( $temp ) && is_writable( $temp ) ) {
+				return rtrim( $temp, '/\\' ) . '/';
+			}
+		}
+		$temp = ini_get( 'upload_tmp_dir' );
+		if ( is_string( $temp ) && is_dir( $temp ) && is_writable( $temp ) ) {
+			return rtrim( $temp, '/\\' ) . '/';
+		}
+		return '/tmp/';
+	}
+
+	function file_get_contents( string $filename ): string|false {
+		$GLOBALS['probe_observed_archive'] = array(
+			'exists' => is_file( $filename ),
+			'file'   => $filename,
+			'dir'    => dirname( $filename ),
+			'parent' => dirname( dirname( $filename ) ),
+		);
+		return \file_get_contents( $filename );
+	}
+}
+namespace {
+	require $argv[1] . '/vendor/autoload.php';
+	$blueprint = new \RAN\Portability\PackageBlueprint(
+		array(
+			new \RAN\Portability\BlueprintPackage(
+				'plugin',
+				'example/example.php',
+				'Example',
+				'gh',
+				'R_example',
+				'owner/example',
+				'main',
+				null
+			),
+		)
+	);
+	$controller = new \RAN\Admin\PortabilityController(
+		( new \ReflectionClass( \RAN\Portability\ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
+		new \RAN\Portability\BlueprintArchive(),
+		( new \ReflectionClass( \RAN\Portability\PortabilityApplicationService::class ) )->newInstanceWithoutConstructor(),
+		( new \ReflectionClass( \RAN\Admin\ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor()
+	);
+	$method   = ( new \ReflectionClass( $controller ) )->getMethod( 'staged_export_bytes' );
+	$step     = 'temp_dir';
+	$bytes    = $method->invokeArgs( $controller, array( $blueprint, null, &$step ) );
+	$observed = $GLOBALS['probe_observed_archive'] ?? array();
+	echo json_encode(
+		array(
+			'ok'               => is_string( $bytes ) && str_starts_with( $bytes, 'PK' ),
+			'archive_existed'  => true === ( $observed['exists'] ?? false ),
+			'archive_parent'   => $observed['parent'] ?? '',
+			'observed_removed' => '' !== ( $observed['file'] ?? '' ) && ! file_exists( $observed['file'] ) && ! is_dir( $observed['dir'] ),
+			'backslash_clean'  => array() === array_values( array_diff( (array) scandir( $argv[2] ), array( '.', '..' ) ) ),
+			'sibling_clean'    => array() === array_values( array_diff( (array) scandir( $argv[3] ), array( '.', '..' ) ) ),
 		)
 	);
 }
@@ -2294,7 +2361,8 @@ PHP;
 			self::assertStringStartsWith( 'PK', $bytes );
 			self::assertSame( $canonical_backslash, dirname( $staged_dir ) );
 			self::assertDirectoryDoesNotExist( $staged_dir );
-			self::assertSame( array(), glob( $canonical_sibling . '/*' ) );
+			self::assertSame( array(), array_values( array_diff( (array) scandir( $canonical_backslash ), array( '.', '..' ) ) ) );
+			self::assertSame( array(), array_values( array_diff( (array) scandir( $canonical_sibling ), array( '.', '..' ) ) ) );
 
 			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Verifies WP_TEMP_DIR trailing-backslash preservation under open_basedir in an isolated child process.
 			$process = proc_open(
@@ -2331,9 +2399,100 @@ PHP;
 					'wp_temp_stripped' => true,
 					'archive_existed'  => true,
 					'archive_parent'   => $canonical_backslash,
+					'observed_removed' => true,
 					'ok'               => true,
 					'root_clean'       => true,
-					'sibling_empty'    => true,
+				),
+				json_decode( (string) $stdout, true, 4, JSON_THROW_ON_ERROR )
+			);
+			self::assertSame( array(), array_values( array_diff( (array) scandir( $canonical_sibling ), array( '.', '..' ) ) ) );
+
+			// Higher-priority sys_temp_dir (ending) must win over lower-priority upload_tmp_dir (ending\).
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Verifies get_temp_dir() candidate precedence in an isolated child process.
+			$precedence = proc_open(
+				array(
+					PHP_BINARY,
+					'-d',
+					'sys_temp_dir=' . $canonical_sibling,
+					'-d',
+					'upload_tmp_dir=' . $canonical_backslash,
+					'-r',
+					$precedence_probe,
+					'--',
+					$repo_root,
+					$canonical_backslash,
+					$canonical_sibling,
+				),
+				array(
+					1 => array( 'pipe', 'w' ),
+					2 => array( 'pipe', 'w' ),
+				),
+				$pipes,
+				$repo_root
+			);
+			self::assertIsResource( $precedence );
+			$stdout = stream_get_contents( $pipes[1] );
+			$stderr = stream_get_contents( $pipes[2] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
+			fclose( $pipes[1] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
+			fclose( $pipes[2] );
+			$exit = proc_close( $precedence );
+			self::assertSame( 0, $exit, (string) $stderr );
+			self::assertSame( '', (string) $stderr );
+			self::assertSame(
+				array(
+					'ok'               => true,
+					'archive_existed'  => true,
+					'archive_parent'   => $canonical_sibling,
+					'observed_removed' => true,
+					'backslash_clean'  => true,
+					'sibling_clean'    => true,
+				),
+				json_decode( (string) $stdout, true, 4, JSON_THROW_ON_ERROR )
+			);
+
+			// Disabled sys_get_temp_dir must fall through cleanly to upload_tmp_dir (ending\) without undefined-function errors.
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Verifies disabled sys_get_temp_dir fallback in an isolated child process.
+			$disabled = proc_open(
+				array(
+					PHP_BINARY,
+					'-d',
+					'disable_functions=sys_get_temp_dir',
+					'-d',
+					'upload_tmp_dir=' . $canonical_backslash,
+					'-r',
+					$precedence_probe,
+					'--',
+					$repo_root,
+					$canonical_backslash,
+					$canonical_sibling,
+				),
+				array(
+					1 => array( 'pipe', 'w' ),
+					2 => array( 'pipe', 'w' ),
+				),
+				$pipes,
+				$repo_root
+			);
+			self::assertIsResource( $disabled );
+			$stdout = stream_get_contents( $pipes[1] );
+			$stderr = stream_get_contents( $pipes[2] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
+			fclose( $pipes[1] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
+			fclose( $pipes[2] );
+			$exit = proc_close( $disabled );
+			self::assertSame( 0, $exit, (string) $stderr );
+			self::assertSame( '', (string) $stderr );
+			self::assertSame(
+				array(
+					'ok'               => true,
+					'archive_existed'  => true,
+					'archive_parent'   => $canonical_backslash,
+					'observed_removed' => true,
+					'backslash_clean'  => true,
+					'sibling_clean'    => true,
 				),
 				json_decode( (string) $stdout, true, 4, JSON_THROW_ON_ERROR )
 			);

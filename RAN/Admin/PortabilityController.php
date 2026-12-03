@@ -418,8 +418,18 @@ final readonly class PortabilityController {
 		}
 		$configured = get_temp_dir();
 		if ( '/' === DIRECTORY_SEPARATOR ) {
-			foreach ( array( sys_get_temp_dir(), ini_get( 'upload_tmp_dir' ) ) as $candidate ) {
-				if ( ! is_string( $candidate ) ) {
+			$candidates = array();
+			if ( function_exists( 'sys_get_temp_dir' ) ) {
+				$candidates[] = sys_get_temp_dir();
+			}
+			$candidates[] = ini_get( 'upload_tmp_dir' );
+			foreach ( $candidates as $candidate ) {
+				if ( ! is_string( $candidate ) || '' === $candidate ) {
+					continue;
+				}
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Matches get_temp_dir() fallback when wp_is_writable() is unavailable.
+				$writable = function_exists( 'wp_is_writable' ) ? wp_is_writable( $candidate ) : is_writable( $candidate );
+				if ( ! is_dir( $candidate ) || ! $writable ) {
 					continue;
 				}
 				$posix_candidate = rtrim( $candidate, '/' );
@@ -427,6 +437,8 @@ final readonly class PortabilityController {
 					&& rtrim( $posix_candidate, '/\\' ) . '/' === $configured ) {
 					return $posix_candidate;
 				}
+				// WordPress stopped at this higher-priority writable candidate; do not fall through to a lower-priority sibling.
+				break;
 			}
 		}
 

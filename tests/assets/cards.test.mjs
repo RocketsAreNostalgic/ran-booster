@@ -1437,6 +1437,43 @@ test('Docs keep connected native state and synchronize the prepared group before
 	assert.equal(b.details.hidden, true);
 });
 
+test('Docs ease only the pressed article and preserve the motion mode on native toggle echoes', () => {
+	const f = documentationFixture();
+	const previous = f.section('previous');
+	const current = f.section('current');
+	previous.details.open = true;
+	f.run();
+	f.flush();
+
+	const panel = current.body.parentElement.parentElement;
+	const previousPanel = previous.body.parentElement.parentElement;
+	const trigger = current.host.querySelector('[role=button]');
+	const change = f.tree().props.onOpenChange;
+	assert.equal(panel.dataset.documentationMotion, 'false');
+
+	// Opening a named details group closes its previous article.
+	previous.details.open = false;
+	change(true, { reason: 'trigger-press' });
+	assert.equal(panel.dataset.documentationMotion, 'true');
+	assert.equal(previousPanel.dataset.documentationMotion, 'false');
+	trigger.setAttribute('aria-expanded', 'true');
+	f.emit('ran-booster:documentation-state', f.root);
+	assert.equal(panel.dataset.documentationMotion, 'true');
+
+	change(false, { reason: 'trigger-press' });
+	assert.equal(panel.dataset.documentationMotion, 'true');
+	trigger.setAttribute('aria-expanded', 'false');
+	change(true, { reason: 'none', event: { type: 'beforematch' } });
+	assert.equal(panel.dataset.documentationMotion, 'false');
+
+	trigger.setAttribute('aria-expanded', 'true');
+	change(false, { reason: 'trigger-press' });
+	trigger.setAttribute('aria-expanded', 'false');
+	current.details.open = true;
+	f.emit('ran-booster:documentation-state', f.root);
+	assert.equal(panel.dataset.documentationMotion, 'false');
+});
+
 test('Docs leave the connected native body usable when public rendering fails', () => {
 	const f = documentationFixture({ disclosureFail: true });
 	const item = f.section('guide');

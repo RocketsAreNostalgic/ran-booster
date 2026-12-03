@@ -624,12 +624,10 @@
 		) {
 			return;
 		}
+		const kind = host.getAttribute('data-ran-booster-ui-disclosure');
 		const documentation =
-			host.getAttribute('data-ran-booster-ui-disclosure') ===
-			'documentation';
-		const documentationRoot = documentation
-			? host.closest('.ran-booster-documentation')
-			: null;
+			kind === 'documentation' &&
+			host.closest('.ran-booster-documentation');
 		const details = host.querySelector(
 			':scope > details[data-ran-booster-ui-disclosure-fallback]'
 		);
@@ -672,12 +670,9 @@
 		}
 		const label =
 			summary?.getAttribute('aria-label') ||
-			(host.getAttribute('data-ran-booster-ui-disclosure') !==
-			'installation-component'
-				? title
-				: '');
+			(kind === 'installation-component' ? '' : title);
 		if (
-			(documentation && !documentationRoot) ||
+			(kind === 'documentation' && !documentation) ||
 			!details ||
 			!summary ||
 			!body ||
@@ -714,14 +709,11 @@
 				}
 				componentDidCatch() {
 					const failed = roots.get(host);
-					if (!failed || failed.mount !== mount) {
+					if (failed?.mount !== mount) {
 						return;
 					}
 					queueMicrotask(() => {
-						if (
-							roots.get(host) === failed &&
-							failed.mount === mount
-						) {
+						if (roots.get(host) === failed) {
 							restore(host);
 						}
 					});
@@ -749,16 +741,14 @@
 					{
 						className: 'ran-booster-ui-disclosure',
 						open,
-						onOpenChange: (next) => {
+						onOpenChange: (next, change) => {
 							details.open = next;
 							if (documentation) {
-								documentationRoot.dispatchEvent(
-									new window.CustomEvent(
-										'ran-booster:documentation-state',
-										{
-											bubbles: true,
-										}
-									)
+								synchronizeDocumentation(
+									documentation,
+									change?.reason === 'trigger-press'
+										? host
+										: null
 								);
 							} else {
 								setOpen(next);
@@ -787,9 +777,6 @@
 							: null
 					),
 					h(ui.Content, {
-						className: documentation
-							? 'ran-booster-documentation__ui-panel'
-							: undefined,
 						ref: panelRef,
 						keepMounted: true,
 						render: h('div', {
@@ -841,6 +828,7 @@
 			}
 			slot.appendChild(body);
 			if (documentation) {
+				panel.dataset.documentationMotion = 'false';
 				details.hidden = true;
 				host.appendChild(mount);
 			} else {
@@ -853,7 +841,15 @@
 				documentation,
 				heading,
 				meta,
-				synchronize: () => updateOpen(details.open),
+				synchronize: (pressed) => {
+					if (
+						trigger.getAttribute('aria-expanded') !==
+						String(details.open)
+					) {
+						panel.dataset.documentationMotion = String(pressed);
+					}
+					updateOpen(details.open);
+				},
 				details,
 				summary,
 				body,
@@ -861,8 +857,7 @@
 			};
 			entry.trackFocus = (event) => {
 				entry.lastFocus = event.target;
-				entry.lastFocusWasTrigger =
-					event.target === mount.querySelector('[role=button]');
+				entry.lastFocusWasTrigger = event.target === trigger;
 			};
 			entry.clearFocus = (event) => {
 				if (
@@ -879,9 +874,7 @@
 			roots.set(host, entry);
 			host.setAttribute(mounted, '');
 			if (restoreFocus) {
-				mount
-					.querySelector('[role=button]')
-					?.focus({ preventScroll: true });
+				trigger.focus({ preventScroll: true });
 			}
 		} catch {
 			if (documentation) {
@@ -1046,18 +1039,22 @@
 			mountDisclosure(host);
 		}
 	});
+	function synchronizeDocumentation(scope, pressedHost) {
+		window.wp?.element?.flushSync?.(() => {
+			roots.forEach((entry, host) => {
+				if (entry.documentation && scope.contains(host)) {
+					entry.synchronize(pressedHost === host);
+				}
+			});
+		});
+	}
+
 	document.addEventListener('ran-booster:documentation-state', (event) => {
 		const scope = event.target;
 		if (!scope.matches?.('.ran-booster-documentation')) {
 			return;
 		}
-		window.wp?.element?.flushSync?.(() => {
-			roots.forEach((entry, host) => {
-				if (entry.documentation && scope.contains(host)) {
-					entry.synchronize();
-				}
-			});
-		});
+		synchronizeDocumentation(scope);
 		if (scope.dataset.ranBoosterDocumentationDeepLinksBound !== 'true') {
 			initialize(scope);
 		}

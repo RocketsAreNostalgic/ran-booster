@@ -504,12 +504,16 @@
 	background: transparent;
 }
 
-/* Native Docs reveal content immediately for anchors, browser find and print. */
-.ran-booster-admin .ran-booster-documentation__ui-panel {
+/* Only the article toggled by its header uses the package transition. */
+.ran-booster-documentation [data-documentation-motion="false"] {
 	transition: none;
 }
 
 @media print {
+	.ran-booster-documentation [data-documentation-motion] {
+		transition: none;
+	}
+
 	.ran-booster-admin .ran-booster-documentation .ran-booster-ui-disclosure {
 		border: 0;
 		box-shadow: none;

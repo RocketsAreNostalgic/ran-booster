@@ -273,7 +273,7 @@ final readonly class PortabilityController {
 				}
 				$ancestor = $parent;
 			}
-			$directory = rtrim( $root, '/\\' ) . DIRECTORY_SEPARATOR . 'ran-booster-blueprint-' . bin2hex( random_bytes( 16 ) );
+			$directory = self::trim_trailing_separators( $root ) . DIRECTORY_SEPARATOR . 'ran-booster-blueprint-' . bin2hex( random_bytes( 16 ) );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Atomic private creation must succeed under the canonical root, with no fallback.
 			if ( ! mkdir( $directory, 0700 ) ) {
 				throw new InvalidArgumentException();
@@ -386,7 +386,7 @@ final readonly class PortabilityController {
 			}
 			$resolved = realpath( $entry );
 			$path     = is_string( $resolved ) ? $resolved : $entry;
-			$trimmed  = rtrim( $path, '/\\' );
+			$trimmed  = self::trim_trailing_separators( $path );
 			$roots[]  = '' === $trimmed ? DIRECTORY_SEPARATOR : $trimmed;
 		}
 
@@ -398,7 +398,7 @@ final readonly class PortabilityController {
 		if ( array() === $allowed_roots ) {
 			return true;
 		}
-		$trimmed    = rtrim( $path, '/\\' );
+		$trimmed    = self::trim_trailing_separators( $path );
 		$normalized = '' === $trimmed ? DIRECTORY_SEPARATOR : $trimmed;
 		foreach ( $allowed_roots as $allowed ) {
 			if ( DIRECTORY_SEPARATOR === $allowed
@@ -409,6 +409,12 @@ final readonly class PortabilityController {
 		}
 
 		return false;
+	}
+
+	private static function trim_trailing_separators( string $path ): string {
+		$separators = ( '\\' === DIRECTORY_SEPARATOR ) ? '/\\' : '/';
+
+		return rtrim( $path, $separators );
 	}
 
 	/**

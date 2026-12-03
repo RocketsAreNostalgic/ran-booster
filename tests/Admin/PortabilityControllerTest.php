@@ -2206,6 +2206,128 @@ PHP;
 		);
 	}
 
+	public function test_export_preserves_literal_posix_backslash_in_root_and_open_basedir(): void {
+		if ( 'Windows' === PHP_OS_FAMILY || '\\' === DIRECTORY_SEPARATOR ) {
+			self::markTestSkipped( 'Backslash is a path separator on Windows.' );
+		}
+		$outer     = sys_get_temp_dir() . '/ran-booster-backslash-' . bin2hex( random_bytes( 4 ) );
+		$sibling   = $outer . '/ending';
+		$backslash = $outer . '/ending\\';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates isolated sibling and trailing-backslash fixture roots.
+		self::assertTrue( mkdir( $sibling, 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates a POSIX root whose name literally ends in a backslash.
+		self::assertTrue( mkdir( $backslash, 0700 ) );
+		$canonical_backslash = realpath( $backslash );
+		$canonical_sibling   = realpath( $sibling );
+		$repo_root           = realpath( dirname( __DIR__, 2 ) );
+		self::assertIsString( $canonical_backslash );
+		self::assertIsString( $canonical_sibling );
+		self::assertIsString( $repo_root );
+		$staged_dir = '';
+		$blueprint  = new PackageBlueprint( array( $this->blueprint_package() ) );
+		$controller = $this->export_controller();
+		$method     = ( new ReflectionClass( $controller ) )->getMethod( 'staged_export_bytes' );
+		$step       = 'temp_dir';
+		$GLOBALS['ran_booster_repository_admin_temp_dir']  = $backslash . '/';
+		$GLOBALS['ran_booster_repository_admin_file_read'] = static function ( string $path ) use ( &$staged_dir ): string|false {
+			$staged_dir = dirname( $path );
+			return file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads only this test's temporary ZIP fixture.
+		};
+		$probe = <<<'PHP'
+namespace RAN\Admin {
+	function get_temp_dir(): string {
+		return $GLOBALS['probe_temp_dir'];
+	}
+}
+namespace {
+	require $argv[1] . '/vendor/autoload.php';
+	$blueprint = new \RAN\Portability\PackageBlueprint(
+		array(
+			new \RAN\Portability\BlueprintPackage(
+				'plugin',
+				'example/example.php',
+				'Example',
+				'gh',
+				'R_example',
+				'owner/example',
+				'main',
+				null
+			),
+		)
+	);
+	$controller = new \RAN\Admin\PortabilityController(
+		( new \ReflectionClass( \RAN\Portability\ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
+		new \RAN\Portability\BlueprintArchive(),
+		( new \ReflectionClass( \RAN\Portability\PortabilityApplicationService::class ) )->newInstanceWithoutConstructor(),
+		( new \ReflectionClass( \RAN\Admin\ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor()
+	);
+	$method = ( new \ReflectionClass( $controller ) )->getMethod( 'staged_export_bytes' );
+	$GLOBALS['probe_temp_dir'] = $argv[2] . '/';
+	$step  = 'temp_dir';
+	$bytes = $method->invokeArgs( $controller, array( $blueprint, null, &$step ) );
+	echo json_encode(
+		array(
+			'ok'            => is_string( $bytes ) && str_starts_with( $bytes, 'PK' ),
+			'root_clean'    => array() === glob( $argv[2] . '/ran-booster-blueprint-*' ),
+			'sibling_empty' => array() === glob( $argv[3] . '/ran-booster-blueprint-*' ),
+		)
+	);
+}
+PHP;
+		try {
+			$bytes = $method->invokeArgs( $controller, array( $blueprint, null, &$step ) );
+			self::assertIsString( $bytes );
+			self::assertStringStartsWith( 'PK', $bytes );
+			self::assertSame( $canonical_backslash, dirname( $staged_dir ) );
+			self::assertDirectoryDoesNotExist( $staged_dir );
+			self::assertSame( array(), glob( $canonical_sibling . '/*' ) );
+
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Verifies trailing-backslash open_basedir root in an isolated child process.
+			$process = proc_open(
+				array(
+					PHP_BINARY,
+					'-d',
+					'open_basedir=' . $canonical_backslash . PATH_SEPARATOR . $repo_root,
+					'-r',
+					$probe,
+					'--',
+					$repo_root,
+					$canonical_backslash,
+					$canonical_sibling,
+				),
+				array(
+					1 => array( 'pipe', 'w' ),
+					2 => array( 'pipe', 'w' ),
+				),
+				$pipes,
+				$repo_root
+			);
+			self::assertIsResource( $process );
+			$stdout = stream_get_contents( $pipes[1] );
+			$stderr = stream_get_contents( $pipes[2] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
+			fclose( $pipes[1] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
+			fclose( $pipes[2] );
+			$exit = proc_close( $process );
+			self::assertSame( 0, $exit, (string) $stderr );
+			self::assertSame( '', (string) $stderr );
+			self::assertSame(
+				array(
+					'ok'            => true,
+					'root_clean'    => true,
+					'sibling_empty' => true,
+				),
+				json_decode( (string) $stdout, true, 4, JSON_THROW_ON_ERROR )
+			);
+		} finally {
+			unset( $GLOBALS['ran_booster_repository_admin_temp_dir'], $GLOBALS['ran_booster_repository_admin_file_read'] );
+			rmdir( $canonical_backslash ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this test's trailing-backslash root.
+			rmdir( $canonical_sibling ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this test's sibling root.
+			rmdir( $outer ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this test's outer fixture directory.
+		}
+	}
+
 	public function test_export_refuses_delivery_when_staging_cleanup_fails(): void {
 		$_POST['packages']        = array( 'plugin' => array( 'example/example.php' ) );
 		$_POST['response_format'] = 'json';

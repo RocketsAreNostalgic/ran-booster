@@ -23,7 +23,7 @@ final class AdminActionNormalizer {
 		$normalized = array();
 		foreach ( $actions as $key => $action ) {
 			if ( ! is_string( $key )
-				|| 1 !== preg_match( '/^[a-z][a-z0-9-]{0,63}:[a-z][a-z0-9-]{0,63}$/', $key )
+				|| 1 !== preg_match( '/^[a-z][a-z0-9-]{0,63}:[a-z][a-z0-9-]{0,63}$/D', $key )
 				|| ! is_array( $action ) ) {
 				throw new LogicException( 'Administration actions require bounded namespaced keys.' );
 			}
@@ -109,7 +109,7 @@ final class AdminActionNormalizer {
 		$normalized = array();
 		foreach ( $fields as $name => $value ) {
 			if ( ! is_string( $name )
-				|| 1 !== preg_match( '/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/', $name )
+				|| 1 !== preg_match( '/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/D', $name )
 				|| ! is_scalar( $value ) ) {
 				throw new LogicException( 'POST hidden fields must be named scalar values.' );
 			}

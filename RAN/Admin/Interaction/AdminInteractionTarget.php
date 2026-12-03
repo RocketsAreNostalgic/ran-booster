@@ -31,7 +31,7 @@ enum AdminInteractionTarget: string {
 	}
 
 	private function migration_instance( ?string $instance ): string {
-		if ( 1 !== preg_match( '/^[a-f0-9]{32}$/', (string) $instance ) ) {
+		if ( 1 !== preg_match( '/^[a-f0-9]{32}$/D', (string) $instance ) ) {
 			throw new \InvalidArgumentException( 'Transporter migration targets require a Core-derived row instance.' );
 		}
 

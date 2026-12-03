@@ -21,11 +21,11 @@ final readonly class SignedAdminInteractionRequest {
 		public string $canonical_url,
 		public string $error_region_id
 	) {
-		if ( 1 !== preg_match( '/^[a-z][a-z0-9-]{0,63}:[a-z][a-z0-9-]{0,63}$/', $operation ) ) {
+		if ( 1 !== preg_match( '/^[a-z][a-z0-9-]{0,63}:[a-z][a-z0-9-]{0,63}$/D', $operation ) ) {
 			throw new InvalidArgumentException( 'Administration interaction operations require a bounded namespaced key.' );
 		}
-		if ( 1 !== preg_match( '/^[a-z][a-z0-9_]{0,63}$/', $target_key )
-			|| 1 !== preg_match( '/^#[A-Za-z][A-Za-z0-9_-]{0,127}$/', $target_selector ) ) {
+		if ( 1 !== preg_match( '/^[a-z][a-z0-9_]{0,63}$/D', $target_key )
+			|| 1 !== preg_match( '/^#[A-Za-z][A-Za-z0-9_-]{0,127}$/D', $target_selector ) ) {
 			throw new InvalidArgumentException( 'Administration interaction targets are invalid.' );
 		}
 		if ( '' === $canonical_url
@@ -33,7 +33,7 @@ final readonly class SignedAdminInteractionRequest {
 			|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $canonical_url ) ) {
 			throw new InvalidArgumentException( 'Administration interaction return URLs are invalid.' );
 		}
-		if ( 1 !== preg_match( '/^[A-Za-z][A-Za-z0-9_-]{0,127}$/', $error_region_id ) ) {
+		if ( 1 !== preg_match( '/^[A-Za-z][A-Za-z0-9_-]{0,127}$/D', $error_region_id ) ) {
 			throw new InvalidArgumentException( 'Administration interaction error regions require a bounded element ID.' );
 		}
 	}

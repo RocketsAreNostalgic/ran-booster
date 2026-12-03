@@ -57,7 +57,7 @@ final readonly class AdminAddOnTab {
 			throw new InvalidArgumentException( 'Add-on API compatibility bounds are invalid.' );
 		}
 
-		if ( null !== $facade_name && 1 !== preg_match( '/^[a-z][a-z0-9_]{0,31}$/', $facade_name ) ) {
+		if ( null !== $facade_name && 1 !== preg_match( '/^[a-z][a-z0-9_]{0,31}$/D', $facade_name ) ) {
 			throw new InvalidArgumentException( 'Add-on facade names must be short lowercase identifiers.' );
 		}
 

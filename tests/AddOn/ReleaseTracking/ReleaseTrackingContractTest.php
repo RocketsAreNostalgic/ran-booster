@@ -10,6 +10,7 @@ use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\ParserFactory;
 use PHPUnit\Framework\TestCase;
+use PHPUnit\Framework\Attributes\TestWith;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingResult;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
@@ -158,11 +159,19 @@ final class ReleaseTrackingContractTest extends TestCase {
 
 	public function test_result_provides_stable_success_and_failure_notices(): void {
 		$success = ReleaseTrackingResult::succeeded( 'release_enabled', 'Release tracking enabled' );
-		$failure = ReleaseTrackingResult::failed( 'source_changed', 'Package settings changed after this browser page was opened. Refresh this browser page, review the current settings, then try again.' );
+		$failure = ReleaseTrackingResult::failed( 'source_changed', 'Package settings changed after this browser page was opened. Refresh this browser page, review the current settings, then try again.', check_reason: 'source_changed' );
 
 		self::assertTrue( $success->successful() );
 		self::assertSame( 'release_enabled', $success->code() );
 		self::assertFalse( $failure->successful() );
+		self::assertSame( 'source_changed', $failure->check_reason() );
 		self::assertSame( 'Package settings changed after this browser page was opened. Refresh this browser page, review the current settings, then try again.', $failure->message() );
+	}
+
+	#[TestWith( array( "source_changed\n", 'check_failed' ) )]
+	#[TestWith( array( 'source_changed', "check_failed\n" ) )]
+	public function test_result_rejects_trailing_newlines( string $code, string $check_reason ): void {
+		$this->expectException( \InvalidArgumentException::class );
+		ReleaseTrackingResult::failed( $code, 'Refresh settings.', check_reason: $check_reason );
 	}
 }

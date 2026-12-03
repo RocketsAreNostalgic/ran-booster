@@ -18,7 +18,7 @@ final readonly class AdminInteractionRequest {
 		private string $error_region_id,
 		private ?string $target_instance = null
 	) {
-		if ( 1 !== preg_match( '/^[a-z][a-z0-9-]{0,63}:[a-z][a-z0-9-]{0,63}$/', $operation ) ) {
+		if ( 1 !== preg_match( '/^[a-z][a-z0-9-]{0,63}:[a-z][a-z0-9-]{0,63}$/D', $operation ) ) {
 			throw new InvalidArgumentException( 'Administration interaction operations require a bounded namespaced key.' );
 		}
 		if ( '' === $canonical_url
@@ -26,7 +26,7 @@ final readonly class AdminInteractionRequest {
 			|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $canonical_url ) ) {
 			throw new InvalidArgumentException( 'Administration interaction return URLs are invalid.' );
 		}
-		if ( 1 !== preg_match( '/^[A-Za-z][A-Za-z0-9_-]{0,127}$/', $error_region_id ) ) {
+		if ( 1 !== preg_match( '/^[A-Za-z][A-Za-z0-9_-]{0,127}$/D', $error_region_id ) ) {
 			throw new InvalidArgumentException( 'Administration interaction error regions require a bounded element ID.' );
 		}
 	}
@@ -55,7 +55,7 @@ final readonly class AdminInteractionRequest {
 		string $canonical_url,
 		string $error_region_id
 	): self {
-		if ( 1 !== preg_match( '/^[a-z][a-z0-9-]{0,63}:[a-z][a-z0-9-]{0,63}$/', $row_namespace ) ) {
+		if ( 1 !== preg_match( '/^[a-z][a-z0-9-]{0,63}:[a-z][a-z0-9-]{0,63}$/D', $row_namespace ) ) {
 			throw new InvalidArgumentException( 'Transporter migration rows require a bounded namespaced presentation key.' );
 		}
 

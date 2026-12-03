@@ -25,12 +25,19 @@ final class AdminPackageProjectionTest extends TestCase {
 		$this->projection( str_repeat( 'a', 256 ) );
 	}
 
-	private function projection( string $subdirectory ): AdminPackageProjection {
+	public function test_provider_code_rejects_a_trailing_newline(): void {
+		self::assertSame( 'fixture-provider', $this->projection( '' )->provider_code() );
+
+		$this->expectException( InvalidArgumentException::class );
+		$this->projection( '', "fixture-provider\n" );
+	}
+
+	private function projection( string $subdirectory, string $provider_code = 'fixture-provider' ): AdminPackageProjection {
 		return new AdminPackageProjection(
 			'plugin',
 			'example/example.php',
 			'Example',
-			'fixture-provider',
+			$provider_code,
 			'branch',
 			1,
 			'manual',

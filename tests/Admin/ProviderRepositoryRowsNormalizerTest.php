@@ -196,7 +196,7 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 					'target'              => 'example/example',
 					'repository_id'       => '101',
 					'source'              => 'release_asset',
-					'package_references'  => array( 'example/example.php' ),
+					'package_references'  => array( 'example/example.php', 'fixture-theme', "fixture-theme\n" ),
 					'deployment_policies' => array(
 						'automatic' => 0,
 						'manual'    => 1,
@@ -235,6 +235,8 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		self::assertSame( $row['consequence_id'], $action['described_by'] );
 		self::assertSame( '', $row['consequence'] );
 		self::assertStringStartsWith( 'https://example.test/wp-admin/network/admin.php?', $settings['url'] );
+		self::assertSame( 'fixture-theme', $row['actions'][ 'core:package-' . substr( hash( 'sha256', 'fixture-theme' ), 0, 16 ) ]['screen_reader'] );
+		self::assertArrayNotHasKey( 'core:package-' . substr( hash( 'sha256', "fixture-theme\n" ), 0, 16 ), $row['actions'] );
 	}
 
 	public function test_allows_bundled_management_state_and_namespaced_historical_rows(): void {
@@ -269,6 +271,11 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		self::assertTrue( $rows['fixture:historical:abc123']['historical'] );
 		self::assertArrayNotHasKey( 'review_url', $rows['fixture:historical:abc123'] );
 		self::assertSame( 'fixture:inspect', $rows['fixture:historical:abc123']['actions']['fixture:inspect']['key'] );
+
+		$presented["fixture:historical:abc123\n"] = $presented['fixture:historical:abc123'];
+		$this->expectException( LogicException::class );
+		$this->expectExceptionMessage( 'namespaced historical rows' );
+		( new ProviderRepositoryRowsNormalizer() )->normalize( $base, $presented, 'gh' );
 	}
 
 	public function test_preserves_unknown_add_on_detail_kind_metadata(): void {

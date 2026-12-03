@@ -63,6 +63,16 @@ final readonly class PortabilityController {
 		if ( array() !== $credentials && ! current_user_can( 'activate_plugins' ) ) {
 			return $this->export_failure( __( 'You do not have permission to export repository credentials.', 'ran-booster' ), 403, 'authority' );
 		}
+		if ( array() !== $credentials && ! BlueprintArchive::sealing_available() ) {
+			BoosterLogger::log(
+				'Blueprint archive refused.',
+				array(
+					'operation'    => 'portability_archive',
+					'outcome_code' => 'sealing_unavailable',
+				)
+			);
+			return $this->export_failure( self::archive_refusal_message( 'sealing_unavailable' ), 503 );
+		}
 		$password       = $this->password_from_request( 'password' );
 		$confirmation   = $this->password_from_request( 'password_confirmation' );
 		$password_error = $this->export_password_error( array() !== $credentials, $password, $confirmation );
@@ -85,30 +95,9 @@ final readonly class PortabilityController {
 			return $this->export_failure( __( 'Booster could not read the managed package selection. Try again.', 'ran-booster' ), 500, 'export', $failure );
 		}
 
-		$root = get_temp_dir();
-		// tempnam() falls back to the system directory with a notice when a writable root is still unusable; contain the notice and refuse below.
-		set_error_handler( static fn (): bool => true, E_NOTICE ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Scoped to this one native call.
+		$step = 'temp_dir';
 		try {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Native probe before native tempnam(); WP_Filesystem is not loaded for this request.
-			$path = is_dir( $root ) && is_writable( $root ) ? tempnam( $root, 'ran-booster-blueprint-' ) : false;
-		} finally {
-			restore_error_handler();
-		}
-		if ( false === $path || realpath( dirname( $path ) ) !== realpath( $root ) ) {
-			if ( is_string( $path ) && is_file( $path ) ) {
-				unlink( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Removes only this request's misplaced staging file.
-			}
-			return $this->export_failure( __( 'Booster could not create the Blueprint ZIP. Try again.', 'ran-booster' ), 500, 'temp_dir' );
-		}
-		// A fatal error after this point skips the finally below; never leave the archive behind.
-		register_shutdown_function( static fn () => is_file( $path ) && unlink( $path ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Removes only this request's generated ZIP.
-		try {
-			try {
-				$this->archive->write_to( $path, $blueprint, array() === $blueprint->credentials ? null : $password );
-			} catch ( Throwable $failure ) {
-				return $this->export_failure( __( 'Booster could not create the Blueprint ZIP. Try again.', 'ran-booster' ), 500, 'archive_write', $failure );
-			}
-			$bytes = $this->archive_bytes( $path );
+			$bytes = $this->staged_export_bytes( $blueprint, $password, $step );
 			nocache_headers();
 			header( 'Content-Type: application/zip' );
 			header( 'X-RAN-Blueprint-Requirement-Warnings: ' . (string) count( $report ) );
@@ -116,12 +105,8 @@ final readonly class PortabilityController {
 			header( 'Content-Length: ' . (string) strlen( $bytes ) );
 			echo $bytes; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Emits only the fully read, bounded ZIP after validation.
 		} catch ( Throwable $failure ) {
-			return $this->export_failure( __( 'Booster could not read the Blueprint ZIP. Try again.', 'ran-booster' ), 500, 'archive_read', $failure );
-		} finally {
-			if ( is_file( $path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Removes only this request's generated ZIP.
-				unlink( $path );
-			}
+			$message = 'archive_read' === $step ? __( 'Booster could not read the Blueprint ZIP. Try again.', 'ran-booster' ) : __( 'Booster could not create the Blueprint ZIP. Try again.', 'ran-booster' );
+			return $this->export_failure( $message, 500, $step, 'temp_dir' === $step ? null : $failure );
 		}
 
 		$this->record_export( $blueprint );
@@ -254,6 +239,256 @@ final readonly class PortabilityController {
 		return gmdate( 'Ymd-His', $timestamp ) . '_' . $host . '_ran_booster_blueprint.zip';
 	}
 
+	private function staged_export_bytes( #[\SensitiveParameter] PackageBlueprint $blueprint, #[\SensitiveParameter] ?string $password, string &$step, ?bool $windows_platform = null ): string {
+		$is_windows          = $windows_platform ?? ( 'Windows' === PHP_OS_FAMILY || '\\' === DIRECTORY_SEPARATOR );
+		$enforce_posix_modes = ! $is_windows || array() !== $blueprint->credentials;
+		$euid                = $enforce_posix_modes && function_exists( 'posix_geteuid' ) ? posix_geteuid() : null;
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Keep filesystem warnings, including open_basedir restrictions, inside the export boundary.
+		set_error_handler( static fn (): bool => true, E_WARNING );
+		try {
+			clearstatcache( true );
+			$allowed_roots = self::open_basedir_roots();
+			$configured    = self::configured_temp_root();
+			$root          = '' === $configured ? false : realpath( $configured );
+			if ( ! is_string( $root ) || ! is_dir( $root ) || ! self::within_open_basedir( $root, $allowed_roots ) ) {
+				throw new InvalidArgumentException();
+			}
+			// Validate custody on the canonical root and each accessible ancestor up to the open_basedir or filesystem boundary.
+			$ancestor_uids = array();
+			for ( $ancestor = $root; ; ) {
+				$stat = lstat( $ancestor );
+				if ( ! is_array( $stat )
+					|| 0040000 !== ( $stat['mode'] & 0170000 )
+					|| ( $enforce_posix_modes && 0 !== ( $stat['mode'] & 0022 ) && 0 === ( $stat['mode'] & 01000 ) )
+					|| ( $enforce_posix_modes && null !== $euid && 0 !== $stat['uid'] && $euid !== $stat['uid'] ) ) {
+					throw new InvalidArgumentException();
+				}
+				if ( ! $enforce_posix_modes ) {
+					break;
+				}
+				$ancestor_uids[] = $stat['uid'];
+				$parent          = dirname( $ancestor );
+				if ( $parent === $ancestor || ! self::within_open_basedir( $parent, $allowed_roots ) ) {
+					break;
+				}
+				$ancestor = $parent;
+			}
+			$directory = self::trim_trailing_separators( $root ) . DIRECTORY_SEPARATOR . 'ran-booster-blueprint-' . bin2hex( random_bytes( 16 ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Atomic private creation must succeed under the canonical root, with no fallback.
+			if ( ! mkdir( $directory, 0700 ) ) {
+				throw new InvalidArgumentException();
+			}
+			$dir_stat = lstat( $directory );
+			if ( ! is_array( $dir_stat )
+				|| 0040000 !== ( $dir_stat['mode'] & 0170000 )
+				|| 0 === $dir_stat['ino']
+				|| ( $enforce_posix_modes && 0700 !== ( $dir_stat['mode'] & 0777 ) )
+				|| ( $enforce_posix_modes && null !== $euid && $euid !== $dir_stat['uid'] ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes an unverified directory that failed mode, identity, or owner checks.
+				rmdir( $directory );
+				throw new InvalidArgumentException();
+			}
+			if ( $enforce_posix_modes && null === $euid ) {
+				foreach ( $ancestor_uids as $ancestor_uid ) {
+					if ( 0 !== $ancestor_uid && $dir_stat['uid'] !== $ancestor_uid ) {
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes the empty staging directory when an ancestor fails kernel-derived owner checks.
+						rmdir( $directory );
+						throw new InvalidArgumentException();
+					}
+				}
+			}
+		} finally {
+			restore_error_handler();
+		}
+		$path    = $directory . DIRECTORY_SEPARATOR . BlueprintArchive::FILENAME;
+		$pending = true;
+		$cleanup = static function () use ( $directory, $path, $dir_stat, $enforce_posix_modes, &$pending ): array {
+			if ( ! $pending ) {
+				return array(
+					'cleaned' => true,
+					'private' => true,
+				);
+			}
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Contains staging cleanup warnings inside the export boundary.
+			set_error_handler( static fn (): bool => true, E_WARNING );
+			try {
+				$state = self::directory_identity_state( $directory, $dir_stat, $enforce_posix_modes );
+				if ( 'mismatch' === $state ) {
+					return array(
+						'cleaned' => false,
+						'private' => false,
+					);
+				}
+				$private = 'private' === $state;
+				clearstatcache( true, $path );
+				if ( ( is_file( $path ) || is_link( $path ) ) && ! unlink( $path ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Removes only the archive inside this request's verified private directory.
+					return array(
+						'cleaned' => false,
+						'private' => $private,
+					);
+				}
+				if ( ! rmdir( $directory ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this request's verified directory after the archive.
+					return array(
+						'cleaned' => false,
+						'private' => $private,
+					);
+				}
+				$pending = false;
+				return array(
+					'cleaned' => true,
+					'private' => $private,
+				);
+			} finally {
+				restore_error_handler();
+			}
+		};
+		register_shutdown_function(
+			static function () use ( $cleanup ): void {
+				$cleanup();
+			}
+		);
+		try {
+			$step = 'archive_write';
+			$this->archive->write_to( $path, $blueprint, array() === $blueprint->credentials ? null : $password );
+			if ( 'private' !== self::directory_identity_state( $directory, $dir_stat, $enforce_posix_modes ) ) {
+				throw new InvalidArgumentException();
+			}
+			$step  = 'archive_read';
+			$bytes = $this->archive_bytes( $path );
+			if ( 'private' !== self::directory_identity_state( $directory, $dir_stat, $enforce_posix_modes ) ) {
+				throw new InvalidArgumentException();
+			}
+		} catch ( Throwable $exception ) {
+			if ( ! $cleanup()['cleaned'] ) {
+				$step = 'archive_cleanup';
+			}
+			throw $exception;
+		}
+		$step   = 'archive_cleanup';
+		$result = $cleanup();
+		if ( ! $result['cleaned'] || ! $result['private'] ) {
+			throw new InvalidArgumentException();
+		}
+
+		return $bytes;
+	}
+
+	/** @return list<string> */
+	private static function open_basedir_roots(): array {
+		$raw = ini_get( 'open_basedir' );
+		if ( ! is_string( $raw ) || '' === $raw ) {
+			return array();
+		}
+		$roots = array();
+		foreach ( explode( PATH_SEPARATOR, $raw ) as $entry ) {
+			if ( '' === $entry ) {
+				continue;
+			}
+			$resolved = realpath( $entry );
+			$path     = is_string( $resolved ) ? $resolved : $entry;
+			$trimmed  = self::trim_trailing_separators( $path );
+			$roots[]  = '' === $trimmed ? DIRECTORY_SEPARATOR : $trimmed;
+		}
+
+		return $roots;
+	}
+
+	/** @param list<string> $allowed_roots */
+	private static function within_open_basedir( string $path, array $allowed_roots ): bool {
+		if ( array() === $allowed_roots ) {
+			return true;
+		}
+		$trimmed    = self::trim_trailing_separators( $path );
+		$normalized = '' === $trimmed ? DIRECTORY_SEPARATOR : $trimmed;
+		foreach ( $allowed_roots as $allowed ) {
+			if ( DIRECTORY_SEPARATOR === $allowed
+				|| $normalized === $allowed
+				|| str_starts_with( $normalized, $allowed . DIRECTORY_SEPARATOR ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private static function configured_temp_root(): string {
+		if ( defined( 'WP_TEMP_DIR' ) ) {
+			$configured = constant( 'WP_TEMP_DIR' );
+			return is_string( $configured ) ? $configured : '';
+		}
+		$configured = get_temp_dir();
+		if ( '/' === DIRECTORY_SEPARATOR ) {
+			$candidates = array();
+			if ( function_exists( 'sys_get_temp_dir' ) ) {
+				$candidates[] = sys_get_temp_dir();
+			}
+			$candidates[] = ini_get( 'upload_tmp_dir' );
+			foreach ( $candidates as $candidate ) {
+				if ( ! is_string( $candidate ) || '' === $candidate ) {
+					continue;
+				}
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Matches get_temp_dir() fallback when wp_is_writable() is unavailable.
+				$writable = function_exists( 'wp_is_writable' ) ? wp_is_writable( $candidate ) : is_writable( $candidate );
+				if ( ! is_dir( $candidate ) || ! $writable ) {
+					continue;
+				}
+				$posix_candidate = rtrim( $candidate, '/' );
+				if ( str_ends_with( $posix_candidate, '\\' )
+					&& rtrim( $posix_candidate, '/\\' ) . '/' === $configured ) {
+					return $posix_candidate;
+				}
+				// WordPress stopped at this higher-priority writable candidate; do not fall through to a lower-priority sibling.
+				break;
+			}
+		}
+
+		return $configured;
+	}
+
+	private static function trim_trailing_separators( string $path ): string {
+		$separators = ( '\\' === DIRECTORY_SEPARATOR ) ? '/\\' : '/';
+
+		return rtrim( $path, $separators );
+	}
+
+	/**
+	 * @phpstan-impure
+	 * @param array{dev: int, ino: int, uid: int, mode: int} $expected
+	 * @return 'private'|'widened'|'mismatch'
+	 */
+	private static function directory_identity_state( string $directory, array $expected, bool $enforce_posix_modes = true ): string {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Contains missing-directory lstat warnings inside the export boundary.
+		set_error_handler( static fn (): bool => true, E_WARNING );
+		try {
+			clearstatcache( true, $directory );
+			$current = lstat( $directory );
+		} finally {
+			restore_error_handler();
+		}
+		if ( ! is_array( $current )
+			|| 0040000 !== ( $current['mode'] & 0170000 )
+			|| 0 === $expected['ino']
+			|| 0 === $current['ino']
+			|| $current['dev'] !== $expected['dev']
+			|| $current['ino'] !== $expected['ino']
+			|| $current['uid'] !== $expected['uid'] ) {
+			return 'mismatch';
+		}
+		if ( ! $enforce_posix_modes ) {
+			return 'private';
+		}
+
+		return 0700 === ( $current['mode'] & 0777 ) ? 'private' : 'widened';
+	}
+
+	private static function archive_refusal_message( ?string $code ): string {
+		return match ( $code ) {
+			'sealing_unavailable' => __( 'Enable the PHP Sodium extension to use Blueprints that include credentials.', 'ran-booster' ),
+			'legacy_format' => __( 'This Blueprint uses an older format and must be exported again.', 'ran-booster' ),
+			default => __( 'Booster could not read this Blueprint. If it includes credentials, enter its ZIP password and try again.', 'ran-booster' ),
+		};
+	}
+
 	private function archive_bytes( string $path ): string {
 		$size = is_file( $path ) ? filesize( $path ) : false;
 		if ( ! is_int( $size ) || $size < 1 || $size > BlueprintArchive::MAX_BYTES ) {
@@ -289,7 +524,7 @@ final readonly class PortabilityController {
 		}
 
 		try {
-			$blueprint = $this->archive->read_from( $upload['tmp_name'], $this->password_from_request( 'password' ) );
+			$blueprint = $this->archive->read_from( $upload['tmp_name'], $this->password_from_request( 'password' ), $refusal_code );
 			try {
 				$decisions = $this->credential_decisions( $blueprint );
 				$targets   = $this->target_credential_ids();
@@ -304,7 +539,7 @@ final readonly class PortabilityController {
 		} catch ( PackageStorageFailure $failure ) {
 			return wp_send_json_error( array( 'message' => $failure->getMessage() ), $failure->is_database_unsupported() ? 503 : 500 );
 		} catch ( Throwable ) {
-			return wp_send_json_error( array( 'message' => __( 'Booster could not read this Blueprint. If it includes credentials, enter its ZIP password and try again.', 'ran-booster' ) ), 400 );
+			return wp_send_json_error( array( 'message' => self::archive_refusal_message( $refusal_code ?? null ) ), 400 );
 		}
 	}
 
@@ -322,7 +557,7 @@ final readonly class PortabilityController {
 		}
 
 		try {
-			$blueprint = $this->archive->read_from( $upload['tmp_name'], $this->password_from_request( 'password' ) );
+			$blueprint = $this->archive->read_from( $upload['tmp_name'], $this->password_from_request( 'password' ), $refusal_code );
 			$package   = $blueprint->packages[ $row ] ?? null;
 			$ordinal   = $package instanceof BlueprintPackage ? $this->credential_ordinal_for_package( $blueprint, $package ) : null;
 			try {
@@ -372,6 +607,14 @@ final readonly class PortabilityController {
 			);
 			return wp_send_json_error( array( 'message' => $failure->getMessage() ), $failure->is_database_unsupported() ? 503 : 500 );
 		} catch ( Throwable $failure ) {
+			if ( isset( $refusal_code ) ) {
+				return wp_send_json_success(
+					array(
+						'status'  => 'failed',
+						'message' => self::archive_refusal_message( $refusal_code ),
+					)
+				);
+			}
 			return wp_send_json_success( $this->apply_failure( $failure ) );
 		}
 	}
@@ -601,7 +844,7 @@ final readonly class PortabilityController {
 			return __( 'The passwords do not match. Nothing was exported.', 'ran-booster' );
 		}
 		if ( ! BlueprintArchive::accepts_password( $password ) ) {
-			return __( 'Use at least 20 characters, or generate one. Nothing was exported.', 'ran-booster' );
+			return __( 'Use 20 to 256 characters with at least 10 distinct characters, or generate a password.', 'ran-booster' );
 		}
 
 		return null;

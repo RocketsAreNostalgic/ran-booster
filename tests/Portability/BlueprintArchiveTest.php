@@ -211,9 +211,34 @@ final class BlueprintArchiveTest extends TestCase {
 		$this->require_aes();
 		$this->write_raw( $this->credential_blueprint()->canonical_json(), ZipArchive::EM_AES_256, self::PASSWORD );
 		$this->start_log_capture();
-		$this->assert_invalid( fn() => ( new BlueprintArchive() )->read_from( $this->file, self::PASSWORD ) );
-		$this->assert_invalid( fn() => ( new BlueprintArchive() )->read_from( $this->file, null ) );
+		$archive = new BlueprintArchive();
+		foreach ( array( self::PASSWORD, null ) as $password ) {
+			$code = null;
+			$this->assert_invalid(
+				function () use ( $archive, $password, &$code ): void {
+					$archive->read_from( $this->file, $password, $code );
+				}
+			);
+			self::assertSame( 'legacy_format', $code );
+		}
 		self::assertSame( array_fill( 0, 2, $this->refusal( 'legacy_format' ) ), $this->captured_log_lines() );
+
+		$this->write_raw( '{}', ZipArchive::EM_NONE, null );
+		$this->assert_invalid(
+			function () use ( $archive, &$code ): void {
+				$archive->read_from( $this->file, null, $code );
+			}
+		);
+		self::assertNull( $code );
+
+		// An AES-256 ZIP carrying blueprint.sealed.json is malformed, not a historical V1 credential archive.
+		$this->write_raw( '{}', ZipArchive::EM_AES_256, self::PASSWORD, BlueprintArchive::SEALED_ENTRY );
+		$this->assert_invalid(
+			function () use ( $archive, &$code ): void {
+				$archive->read_from( $this->file, self::PASSWORD, $code );
+			}
+		);
+		self::assertNull( $code );
 	}
 
 	public function test_rejects_unsupported_layouts_encryption_and_content(): void {

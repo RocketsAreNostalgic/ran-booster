@@ -246,6 +246,33 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertStringNotContainsString( 'data-modal="webhook"', $html );
 	}
 
+	public function test_capacity_note_and_file_mods_notice_both_describe_the_disabled_add_controls(): void {
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+		$both = 'ran-booster-provider-file-mods-notice ran-booster-webhook-capacity-note';
+
+		$secrets = $this->xpath( $this->render_provider( 'signing-secrets', array(), $this->many_webhooks( 16 ) ) );
+
+		self::assertSame( 1.0, $secrets->evaluate( 'count(//p[@id="ran-booster-webhook-capacity-note" and contains(., "Limit of 16 signing secrets reached.")])' ) );
+		self::assertSame( 1.0, $secrets->evaluate( 'count(//*[@id="ran-booster-provider-file-mods-notice"])' ) );
+		self::assertSame( 1.0, $secrets->evaluate( 'count(//button[@disabled and @aria-describedby="' . $both . '" and normalize-space(.)="Add webhook secret"])' ) );
+
+		$overview = $this->xpath(
+			$this->render_provider(
+				'overview',
+				array(),
+				array_map(
+					static fn ( array $webhook ): array => array( 'scope' => 'retired-scope' ) + $webhook,
+					$this->many_webhooks( 16 )
+				)
+			)
+		);
+
+		self::assertSame( 1.0, $overview->evaluate( 'count(//p[@id="ran-booster-webhook-overview-capacity-note" and contains(., "Limit of 16 signing secrets reached.")])' ) );
+		self::assertSame( 1.0, $overview->evaluate( 'count(//*[@id="ran-booster-provider-file-mods-notice"])' ) );
+		self::assertSame( 1.0, $overview->evaluate( 'count(//button[@disabled and @aria-describedby="ran-booster-provider-file-mods-notice ran-booster-webhook-overview-capacity-note" and normalize-space(.)="Add webhook secret"])' ) );
+		self::assertSame( 0.0, $overview->evaluate( 'count(//button[not(@disabled) and normalize-space(.)="Add webhook secret"])' ) );
+	}
+
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_a_raised_limit_restores_the_rows_control_and_pagination(): void {

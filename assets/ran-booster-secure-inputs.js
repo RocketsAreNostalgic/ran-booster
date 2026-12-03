@@ -1307,10 +1307,18 @@
 				? '••••••••••'
 				: secretInput.dataset.addPlaceholder || '';
 			const profileId = button.getAttribute('data-id') || '';
-			const scope = button.getAttribute('data-scope') || 'owner';
+			const scopeSelect = form.elements['ran_booster[scope]'];
+			const scopes = Array.from(scopeSelect.options || [], function (o) {
+				return o.value;
+			});
+			const scope =
+				button.getAttribute('data-scope') ||
+				(scopes.length && !scopes.includes('owner')
+					? scopes[0]
+					: 'owner');
 			const target = button.getAttribute('data-target') || '';
 			modal.dataset.webhookProfileId = profileId;
-			form.elements['ran_booster[scope]'].value = scope;
+			scopeSelect.value = scope;
 			ensureWebhookTargetOption(modal, scope, target, profileId);
 			form.elements['ran_booster[target]'].value = target;
 			updateWebhookFields(modal);
@@ -1407,6 +1415,9 @@
 	function updateWebhookFields(modal) {
 		const select = modal.querySelector('.ran-booster-webhook-scope');
 		const option = select.options[select.selectedIndex];
+		if (!option) {
+			return;
+		}
 		const field = modal.querySelector('.ran-booster-webhook-target-field');
 		const target = field.querySelector('[data-webhook-target]');
 		const required = option.getAttribute('data-requires-target') === '1';

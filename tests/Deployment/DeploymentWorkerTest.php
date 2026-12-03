@@ -162,7 +162,7 @@ final class DeploymentWorkerTest extends TestCase {
 					'reason'           => 'deployed',
 					'actor'            => '0',
 					'started_at'       => '2026-07-19 00:00:00',
-					'completed_at'     => '2026-07-19 00:00:01',
+					'completed_at'     => \RAN\Tests\Activity\ActivityConnection::WRITTEN,
 					'facts'            => '[]',
 					'provenance'       => 'core',
 				),

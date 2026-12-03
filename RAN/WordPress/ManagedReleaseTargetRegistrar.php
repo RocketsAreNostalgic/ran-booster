@@ -147,6 +147,12 @@ final class ManagedReleaseTargetRegistrar {
 		if ( function_exists( 'add_filter' ) ) {
 			add_action( 'ran_wp_release_updater_check_started_v1', array( $this, 'activity_check_started' ), 1 );
 			add_action( 'ran_wp_release_updater_check_completed_v1', array( $this, 'activity_check_completed' ), 1, 2 );
+			// WordPress's own check announces its outcomes once its transient is saved, or found unchanged and skipped.
+			foreach ( array( 'update_plugins', 'update_themes' ) as $transient ) {
+				add_action( "set_site_transient_{$transient}", array( self::class, 'announce_update_checks' ), PHP_INT_MAX, 0 );
+				add_filter( "pre_update_option__site_transient_{$transient}", array( self::class, 'announce_unchanged_update_checks' ), PHP_INT_MAX, 2 );
+				add_filter( "pre_update_site_option__site_transient_{$transient}", array( self::class, 'announce_unchanged_update_checks' ), PHP_INT_MAX, 2 );
+			}
 			if ( $attach_deferred_hooks ) {
 				add_filter( 'upgrader_pre_download', array( $this, 'authorize_native_download' ), PHP_INT_MIN, 4 );
 				add_filter( 'upgrader_pre_install', array( $this, 'fence_native_mutation' ), 1, 2 );
@@ -848,7 +854,23 @@ final class ManagedReleaseTargetRegistrar {
 		if ( in_array( $event['reason'], array( 'policy_disabled', 'policy_forced_off' ), true ) && ! isset( $this->manual_checks[ $key ] ) && $this->activity->discard_repeated_skip( $id, $event['reason'] ) ) {
 			return;
 		}
+		// Inside WordPress's own update loop a listener's exception would skip the remaining packages and the transient.
+		if ( array() !== preg_grep( '/\Aupdate_(?:plugins|themes)_/', $GLOBALS['wp_current_filter'] ?? array() ) ) {
+			\RAN\Activity\ActivityStore::defer( true );
+		}
 		$this->activity->complete( $id, $event['status'], $reason, facts: $facts, effect: 'succeeded' === $event['status'] ? 'established' : 'none' );
+	}
+
+	public static function announce_update_checks(): void {
+		\RAN\Activity\ActivityStore::defer( false );
+	}
+
+	/** WordPress skips saving a value equal to the stored one, so no save action follows; announce here instead. */
+	public static function announce_unchanged_update_checks( mixed $value, mixed $old_value ): mixed {
+		if ( $value === $old_value || maybe_serialize( $value ) === maybe_serialize( $old_value ) ) {
+			\RAN\Activity\ActivityStore::defer( false );
+		}
+		return $value;
 	}
 
 	/**

@@ -497,7 +497,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 						'reason'           => 'credential.valid',
 						'actor'            => '0',
 						'started_at'       => '2026-12-03 10:00:00',
-						'completed_at'     => '2026-12-03 10:00:01',
+						'completed_at'     => \RAN\Tests\Activity\ActivityConnection::WRITTEN,
 						'facts'            => '{"expires_at":"' . $expires_at . '","expiry_state":"known"}',
 						'provenance'       => 'core',
 					),

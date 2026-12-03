@@ -191,6 +191,10 @@ Site code and audit tools may use these WordPress actions. Each is per site: it
 fires in the site whose tables recorded the event and keeps no network-wide
 state.
 
+An action that fires after a managed package installs or updates is planned
+separately in [#925](https://github.com/RocketsAreNostalgic/ran-booster/issues/925)
+and is not available yet. Until it is, listen here and filter on `operation`.
+
 ### `ran_booster_activity_recorded`
 
 Fires once when an Activity record's outcome is stored, whatever the operation.
@@ -239,14 +243,24 @@ completion work for the operation:
   worker wakeup;
 - the result of a dashboard action, such as a manual install, update or
   recovery, credential validation with its expiry observation, diagnostics or
-  a Core updates check;
+  a Core updates check. Listeners run once that result is settled and before
+  Booster sends the redirect, the diagnostics response or the credential
+  validation response;
 - a branch check's result;
-- a release refresh, including the updater's check loop and its result;
-- webhook Validate or Repair, including the chained test ping;
-- the response to a received webhook.
+- a release refresh, including the updater's check loop and its result, and
+  the release check that follows a package settings save;
+- webhook Set up, Validate, Repair or Remove, including the chained test ping.
+  When the result is shown in place, listeners run just before that response
+  is sent;
+- a received webhook: listeners run after Booster has finished processing it
+  and before the REST response is built and sent;
+- a WordPress update check that Booster did not start, such as the scheduled
+  check or the plugins page: listeners run after WordPress has saved its update
+  data, or found it unchanged, so a listener cannot stop the remaining packages
+  being checked.
 
-Elsewhere, for example a WordPress update check that Booster did not start or a
-blueprint export, the action fires straight after the outcome is stored.
+Elsewhere, for example a blueprint export, the action fires straight after the
+outcome is stored.
 
 A listener's exception is not caught. It propagates as it would from any
 WordPress action, after the outcome is stored and Booster's completion work

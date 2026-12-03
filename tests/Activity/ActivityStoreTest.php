@@ -169,7 +169,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 			'reason'           => 'no_candidates',
 			'actor'            => '7',
 			'started_at'       => '2026-11-27 10:00:00',
-			'completed_at'     => '2026-11-27 10:00:01',
+			'completed_at'     => ActivityConnection::WRITTEN,
 			'facts'            => '[]',
 			'provenance'       => 'core',
 			'message'          => 'Private free text.',
@@ -212,7 +212,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 					'reason'           => 'no_candidates',
 					'actor'            => 7,
 					'started_at'       => '2026-11-27 10:00:00',
-					'completed_at'     => '2026-11-27 10:00:01',
+					'completed_at'     => $this->connection->written_completion(),
 				),
 			),
 			$heard->getArrayCopy()
@@ -272,6 +272,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		yield 'another reason' => array( array( 'reason' => 'update_available' ) );
 		yield 'other facts' => array( array( 'facts' => '{}' ) );
 		yield 'no completion time' => array( array( 'completed_at' => null ) );
+		yield 'another completion time' => array( array( 'completed_at' => '2026-11-27 10:00:01' ) );
 	}
 
 	/** @param array<string, string|null> $overrides */
@@ -511,6 +512,102 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		);
 
 		self::assertCount( 1, $heard );
+	}
+
+	public function test_a_repeated_needs_attention_write_keeps_its_first_completion_time_and_fires_nothing(): void {
+		$heard                          = self::listen();
+		$facts                          = array(
+			'deployment_outcome' => 'interrupted',
+			'deployment_state'   => 'needs_attention',
+		);
+		$first                          = self::stored_row(
+			array(
+				'status'       => 'incomplete',
+				'stage'        => 'deployment.needs_attention',
+				'reason'       => '',
+				'facts'        => (string) wp_json_encode( $facts ),
+				'completed_at' => '2026-11-27 10:00:01',
+			)
+		);
+		$correlation                    = str_repeat( 'a', 32 );
+		$this->connection->read_results = array( array(), array( (object) $first ) );
+		$this->start_log_capture();
+		try {
+			self::assertTrue( $this->store->progress_by_correlation( $correlation, 'deployment.needs_attention', facts: $facts ) );
+			$this->store->settle_transaction( true );
+			$lines = $this->captured_log_lines();
+		} finally {
+			$this->stop_log_capture();
+		}
+
+		// The write keeps the first completion time, so the readback differs from the time this write offered.
+		self::assertNotSame( array(), preg_grep( "/completed_at = COALESCE\(completed_at, '/", $this->connection->queries ) );
+		self::assertCount( 0, $heard );
+		self::assertSame( array( '[ran-booster] An Activity action was not fired. {"step":"activity.recorded","event":"unconfirmed","correlation_id":"' . $correlation . '"}' ), $lines );
+	}
+
+	public function test_a_rollback_runs_no_listener_for_outcomes_still_queued(): void {
+		$calls = new \ArrayObject();
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $calls ): void {
+			$calls->append( $record['correlation'] );
+			throw new \DomainException( 'Listener failure.' );
+		};
+		$this->connection->read_results = array( array(), array(), array( (object) self::stored_row() ), array(), array( (object) self::stored_row( array( 'correlation' => str_repeat( 'b', 32 ) ) ) ) );
+		self::assertTrue( $this->store->complete_by_correlation( str_repeat( 'a', 32 ), 'succeeded', 'no_candidates' ) );
+		self::assertTrue( $this->store->complete_by_correlation( str_repeat( 'b', 32 ), 'succeeded', 'no_candidates' ) );
+		try {
+			$this->store->settle_transaction( true );
+			self::fail( 'The listener exception must reach the caller.' );
+		} catch ( \DomainException ) {
+			self::assertSame( array( str_repeat( 'a', 32 ) ), $calls->getArrayCopy() );
+		}
+
+		// A later transaction rolls back while the second outcome still waits: discarding runs no listener.
+		self::assertTrue( $this->store->complete_by_correlation( str_repeat( 'c', 32 ), 'failed', 'deployment_failed' ) );
+		$this->store->settle_transaction( false );
+		self::assertSame( array( str_repeat( 'a', 32 ) ), $calls->getArrayCopy() );
+
+		try {
+			ActivityStore::announce_held();
+			self::fail( 'The second listener exception must reach the caller.' );
+		} catch ( \DomainException ) {
+			// The rolled-back outcome never fires.
+			self::assertSame( array( str_repeat( 'a', 32 ), str_repeat( 'b', 32 ) ), $calls->getArrayCopy() );
+		}
+	}
+
+	public function test_a_listener_exception_from_an_explicit_announcement_leaves_the_rest_queued(): void {
+		$calls = new \ArrayObject();
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $calls ): void {
+			$calls->append( $record['reason'] );
+			throw new \DomainException( 'Listener ' . count( $calls ) . '.' );
+		};
+		$this->connection->read_results = array( array( (object) self::stored_row() ), array( (object) self::stored_row( array( 'reason' => 'update_available' ) ) ) );
+
+		try {
+			ActivityStore::announce_after(
+				function (): void {
+					self::assertTrue( $this->store->complete( 1, 'succeeded', 'no_candidates' ) );
+					self::assertTrue( $this->store->complete( 2, 'succeeded', 'update_available' ) );
+					// The terminal response announces first; the first listener's exception unwinds through the hold.
+					ActivityStore::announce_held();
+				}
+			);
+			self::fail( 'The listener exception must reach the caller.' );
+		} catch ( \DomainException $exception ) {
+			// The first listener's own exception, with nothing chained from running the second one.
+			self::assertSame( 'Listener 1.', $exception->getMessage() );
+			self::assertNull( $exception->getPrevious() );
+		}
+		self::assertSame( array( 'no_candidates' ), $calls->getArrayCopy() );
+
+		try {
+			ActivityStore::announce_held();
+			self::fail( 'The second listener exception must reach the caller.' );
+		} catch ( \DomainException $exception ) {
+			self::assertSame( 'Listener 2.', $exception->getMessage() );
+		}
+		self::assertSame( array( 'no_candidates', 'update_available' ), $calls->getArrayCopy() );
 	}
 
 	public function test_exact_correlation_lookup_is_bounded_and_validated(): void {

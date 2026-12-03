@@ -12,6 +12,7 @@ use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\Storage\DeploymentWriteConnection;
 use RAN\UpdaterSupport\V1\FailureText;
+use Throwable;
 
 /**
  * Durable reporting; deployment writes join the journal's database transaction.
@@ -42,6 +43,10 @@ final class ActivityStore {
 	private static int $holding = 0;
 	/** @var list<Closure(): void> Stored outcomes whose action has not fired yet. */
 	private static array $held = array();
+	/** The last exception a listener threw, so announce_after() leaves the rest queued instead of draining them again. */
+	private static ?Throwable $listener_exception = null;
+	/** Set by defer() while WordPress's own update check runs; its transient save or Booster's outermost work ends it. */
+	private static bool $deferred = false;
 
 	public function __construct( private ?object $database = null, ?string $table = null ) {
 		if ( null === $this->database ) {
@@ -275,7 +280,8 @@ final class ActivityStore {
 			return $this->unrecorded( 'progress', 'unavailable', correlation: $correlation );
 		}
 		// A deployment needing attention has finished; record that once, on the clock complete() uses.
-		$finished = 'needs_attention' === ( $facts['deployment_state'] ?? null ) ? ", completed_at = COALESCE(completed_at, '" . gmdate( 'Y-m-d H:i:s' ) . "')" : '';
+		$now      = gmdate( 'Y-m-d H:i:s' );
+		$finished = 'needs_attention' === ( $facts['deployment_state'] ?? null ) ? ", completed_at = COALESCE(completed_at, '" . $now . "')" : '';
 		$result   = $this->query(
 			$this->prepare(
 				"UPDATE {$this->table} SET stage = %s, message = %s, facts = %s$finished WHERE correlation = %s AND status = 'incomplete'",
@@ -285,15 +291,17 @@ final class ActivityStore {
 				$correlation
 			)
 		);
-		// This stage is the stored outcome of a deployment, whose row stays incomplete.
+		// This stage is the stored outcome of a deployment, whose row stays incomplete. A row that already had a
+		// completion time keeps it, so the readback refuses that repeat instead of announcing it again.
 		if ( 1 === $result && 'deployment.needs_attention' === $code ) {
 			$this->uncommitted[] = array(
 				'correlation = %s',
 				$correlation,
 				array(
-					'status' => 'incomplete',
-					'stage'  => $code,
-					'facts'  => $encoded,
+					'status'       => 'incomplete',
+					'stage'        => $code,
+					'facts'        => $encoded,
+					'completed_at' => $now,
 				),
 			);
 		}
@@ -346,9 +354,10 @@ final class ActivityStore {
 			|| ! in_array( $effect, array( 'none', 'established', 'invalidated' ), true ) ) {
 			return $this->unrecorded( 'complete', 'refused', $id, $correlation );
 		}
-		$where  = null !== $id ? 'id = %d' : 'correlation = %s';
-		$value  = $id ?? $correlation;
-		$result = $this->query(
+		$where     = null !== $id ? 'id = %d' : 'correlation = %s';
+		$value     = $id ?? $correlation;
+		$completed = gmdate( 'Y-m-d H:i:s' );
+		$result    = $this->query(
 			$this->prepare(
 				"UPDATE {$this->table} SET status = %s, reason = %s, message = %s, remediation = %s, facts = %s, effect = %s, completed_at = %s WHERE $where AND status = 'incomplete'",
 				$status,
@@ -357,15 +366,16 @@ final class ActivityStore {
 				$remediation,
 				$encoded,
 				$effect,
-				gmdate( 'Y-m-d H:i:s' ),
+				$completed,
 				$value
 			)
 		);
 		if ( 1 === $result ) {
 			$written = array(
-				'status' => $status,
-				'reason' => $reason,
-				'facts'  => $encoded,
+				'status'       => $status,
+				'reason'       => $reason,
+				'facts'        => $encoded,
+				'completed_at' => $completed,
 			);
 			// A correlation-addressed write is inside its caller's transaction; settle_transaction() announces it.
 			if ( null === $id ) {
@@ -401,7 +411,10 @@ final class ActivityStore {
 	public function settle_transaction( bool $committed ): void {
 		$stored            = $this->uncommitted;
 		$this->uncommitted = array();
-		$this->announce( $committed ? $stored : array() );
+		// A rollback only discards: it must not run other outcomes' listeners before its ROLLBACK.
+		if ( $committed ) {
+			$this->announce( $stored );
+		}
 	}
 
 	/**
@@ -414,11 +427,19 @@ final class ActivityStore {
 	 */
 	public static function announce_after( Closure $work ): mixed {
 		++self::$holding;
+		$thrown = null;
 		try {
 			return $work();
+		} catch ( Throwable $exception ) {
+			$thrown = $exception;
+			throw $exception;
 		} finally {
 			if ( 0 === --self::$holding ) {
-				self::announce_held();
+				self::$deferred = false;
+				// A listener exception unwinding from announce_held() keeps the rest queued for the next announcement.
+				if ( null === $thrown || $thrown !== self::$listener_exception ) {
+					self::announce_held();
+				}
 			}
 		}
 	}
@@ -430,7 +451,24 @@ final class ActivityStore {
 	public static function announce_held(): void {
 		while ( array() !== self::$held ) {
 			$next = array_shift( self::$held );
-			$next();
+			try {
+				$next();
+			} catch ( Throwable $exception ) {
+				// Rethrown untouched: only remembered so the enclosing announce_after() does not run the rest.
+				self::$listener_exception = $exception;
+				throw $exception;
+			}
+		}
+	}
+
+	/**
+	 * Holds outcomes stored while WordPress's own update check runs until it has saved its transient. Booster's
+	 * outermost announce_after() also ends the hold, so a check that saves nothing does not keep it.
+	 */
+	public static function defer( bool $deferred ): void {
+		self::$deferred = $deferred;
+		if ( ! $deferred && 0 === self::$holding ) {
+			self::announce_held();
 		}
 	}
 
@@ -443,7 +481,7 @@ final class ActivityStore {
 		foreach ( $outcomes as list( $where, $value, $written ) ) {
 			self::$held[] = fn () => $this->fire( $where, $value, $written );
 		}
-		if ( 0 === self::$holding ) {
+		if ( 0 === self::$holding && ! self::$deferred ) {
 			self::announce_held();
 		}
 	}
@@ -459,7 +497,7 @@ final class ActivityStore {
 			return;
 		}
 		$row = $this->rows( $this->prepare( "SELECT correlation,operation,provider,subject_type,subject_identity,status,stage,reason,actor,started_at,completed_at,facts,provenance FROM {$this->table} WHERE $where", $value ) )[0] ?? null;
-		if ( null === $row || null === $row['completed_at'] || array() !== array_diff_assoc( $written, $row ) ) {
+		if ( null === $row || array() !== array_diff_assoc( $written, $row ) ) {
 			BoosterLogger::log(
 				'An Activity action was not fired.',
 				array_filter(

@@ -455,9 +455,12 @@ final class ReleaseManagementControls {
 		}
 
 		$nonce = wp_create_nonce( $nonce_action );
-		return $this->request_boundary(
-			fn (): array => $this->tracking->execute( 'refresh', $type, $identifier, $revision, '', $nonce, after_save: true ),
-			$this->package_outcome( $type, $identifier, 'refresh_failed', false )
+		// Listeners run after the boundary has returned the refresh result, outside its failure conversion.
+		return \RAN\Activity\ActivityStore::announce_after(
+			fn (): array => $this->request_boundary(
+				fn (): array => $this->tracking->execute( 'refresh', $type, $identifier, $revision, '', $nonce, after_save: true ),
+				$this->package_outcome( $type, $identifier, 'refresh_failed', false )
+			)
 		);
 	}
 

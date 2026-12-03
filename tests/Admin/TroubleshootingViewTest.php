@@ -2434,7 +2434,7 @@ final class TroubleshootingViewTest extends TestCase {
 		$empty_xpath = new \DOMXPath( $empty_doc );
 		self::assertSame( 1.0, $empty_xpath->evaluate( 'count(//*[@data-ran-booster-card="troubleshooting"])' ) );
 		self::assertSame( 1.0, $empty_xpath->evaluate( 'count(//textarea[@id="ran-booster-troubleshooting-report"][@readonly][@placeholder="No report generated yet."][normalize-space(.)=""])' ) );
-		self::assertSame( 1.0, $empty_xpath->evaluate( 'count(//button[@data-support-report-copy][@disabled])' ) );
+		self::assertSame( 1.0, $empty_xpath->evaluate( 'count(//button[@data-copy-value-button][@disabled])' ) );
 		self::assertSame( 1.0, $empty_xpath->evaluate( 'count(//button[@data-support-report-download][@disabled])' ) );
 
 		$troubleshooting['report_generated'] = true;
@@ -2448,9 +2448,9 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( '<textarea', $html );
 		self::assertStringContainsString( 'Sanitized JSON preview', $html );
 		self::assertStringContainsString( 'class="ran-booster-troubleshooting__report-field"', $html );
-		self::assertStringContainsString( 'data-support-report-copy aria-label="Copy JSON report"', $html );
-		self::assertStringContainsString( '<svg class="dashicons dashicons-clipboard"', $html );
-		self::assertStringContainsString( 'data-support-report-status role="status" aria-live="polite" aria-atomic="true"', $html );
+		self::assertStringContainsString( 'data-copy-value-button aria-label="Copy JSON report"', $html );
+		self::assertStringContainsString( '<svg class="ran-booster-copy-value__icon"', $html );
+		self::assertStringContainsString( 'data-copy-value-status role="status" aria-live="polite" aria-atomic="true"', $html );
 		self::assertStringContainsString( 'Download JSON report', $html );
 		self::assertStringContainsString( 'data-support-report-filename="ran-booster-support-20261031-120000.json"', $html );
 
@@ -2458,15 +2458,15 @@ final class TroubleshootingViewTest extends TestCase {
 		$cls     = static fn( string $name ): string => 'contains(concat(" ", normalize-space(@class), " "), " ' . $name . ' ")';
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-ran-booster-card="troubleshooting"])' ) );
 		$content = '//*[@data-ran-booster-card="troubleshooting"]/div/div[' . $cls( 'ran-booster-card__content--footed' ) . ']';
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $content . '/form[@data-support-report-tools])' ) );
-		$tools = $content . '/form[@data-support-report-tools]';
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $content . '/form[@data-copy-value-tools])' ) );
+		$tools = $content . '/form[@data-copy-value-tools]';
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $tools . '/div[last()][' . $cls( 'ran-booster-card-footer' ) . '])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $tools . '/div[last()]/button[1][@type="submit"][normalize-space(.)="Generate diagnostic report"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $tools . '/div[last()]/button[2][@data-support-report-download][not(@disabled)])' ) );
 		self::assertSame( 2.0, $xpath->evaluate( 'count(' . $tools . '/div[last()]/button)' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $tools . '/p/label[@for="ran-booster-troubleshooting-report"]/strong[normalize-space(.)="Sanitized JSON preview"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $tools . '/div[' . $cls( 'ran-booster-troubleshooting__report-field' ) . ']/textarea[@id="ran-booster-troubleshooting-report"][@readonly]/following-sibling::button[@data-support-report-copy][not(@disabled)])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $tools . '/p[@data-support-report-status][@role="status"]/following-sibling::div[' . $cls( 'ran-booster-troubleshooting__support-disclosure' ) . ']/following-sibling::div[' . $cls( 'ran-booster-card-footer' ) . '])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $tools . '/div[' . $cls( 'ran-booster-troubleshooting__report-field' ) . ']/textarea[@id="ran-booster-troubleshooting-report"][@readonly]/following-sibling::button[@data-copy-value-button][not(@disabled)])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $tools . '/p[@data-copy-value-status][@role="status"]/following-sibling::div[' . $cls( 'ran-booster-troubleshooting__support-disclosure' ) . ']/following-sibling::div[' . $cls( 'ran-booster-card-footer' ) . '])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $tools . '/div[' . $cls( 'ran-booster-troubleshooting__support-disclosure' ) . ']//summary[normalize-space(.)="Evidence and recovery guidance"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[' . $cls( 'ran-booster-troubleshooting__results-card' ) . '])' ) );
 		self::assertSame( 1, preg_match( '/<textarea[^>]*readonly[^>]*>(.*?)<\/textarea>/s', $html, $matches ) );
@@ -2778,7 +2778,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'data-webhook-secret-tools', $html );
 		self::assertStringContainsString( 'data-webhook-secret-generate', $html );
 		self::assertStringNotContainsString( $secrets_path, $html );
-		self::assertStringContainsString( 'data-webhook-secret-copy', $html );
+		self::assertStringContainsString( 'data-copy-value-button aria-label="Copy secret"', $html );
 		self::assertStringContainsString( 'data-webhook-secret-visibility', $html );
 		self::assertStringContainsString( 'minlength="32" maxlength="512"', $html );
 		self::assertStringContainsString( 'aria-controls="ran-booster-webhook-secret"', $html );
@@ -4532,13 +4532,15 @@ final class TroubleshootingViewTest extends TestCase {
 					self::assertSame( '↗', $xpath->evaluate( 'string(.//span[@aria-hidden="true"])', $anchor ) );
 					self::assertSame( ' (opens in a new tab)', $xpath->evaluate( 'string(.//span[@class="screen-reader-text"])', $anchor ) );
 				}
-				self::assertSame( $payload_url, $xpath->evaluate( 'string(//input[@data-webhook-url][@readonly]/@value)' ) );
-				self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@data-webhook-url-copy][@type="button"])' ) );
-				self::assertSame( 'Copy payload URL', $xpath->evaluate( 'string(//button[@data-webhook-url-copy]/@aria-label)' ) );
-				self::assertSame( 'Copy payload URL', $xpath->evaluate( 'string(//button[@data-webhook-url-copy]/@title)' ) );
-				self::assertSame( '', $xpath->evaluate( 'normalize-space(//button[@data-webhook-url-copy])' ) );
-				self::assertSame( 2.0, $xpath->evaluate( 'count(//button[@data-webhook-url-copy]/svg[@aria-hidden="true"][@focusable="false"])' ) );
-				self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-webhook-url-status][@role="status"][@aria-live="polite"][@aria-atomic="true"])' ) );
+				$url_tools = '//span[@class="ran-booster-webhook-url"][@data-copy-value-tools]';
+				$url_copy  = $url_tools . '/button[@data-copy-value-button]';
+				self::assertSame( $payload_url, $xpath->evaluate( 'string(' . $url_tools . '/input[@data-copy-value][@readonly]/@value)' ) );
+				self::assertSame( 1.0, $xpath->evaluate( 'count(' . $url_copy . '[@type="button"])' ) );
+				self::assertSame( 'Copy payload URL', $xpath->evaluate( 'string(' . $url_copy . '/@aria-label)' ) );
+				self::assertSame( 'Copy payload URL', $xpath->evaluate( 'string(' . $url_copy . '/@title)' ) );
+				self::assertSame( '', $xpath->evaluate( 'normalize-space(' . $url_copy . ')' ) );
+				self::assertSame( 2.0, $xpath->evaluate( 'count(' . $url_copy . '/svg[@aria-hidden="true"][@focusable="false"])' ) );
+				self::assertSame( 1.0, $xpath->evaluate( 'count(' . $url_tools . '/span[@data-copy-value-status][@role="status"][@aria-live="polite"][@aria-atomic="true"])' ) );
 				self::assertStringNotContainsString( 'Webhook signatures authorize deployment', $html );
 				self::assertStringContainsString( 'Keep the webhook receiver URL reachable: do not cache, challenge or transform its requests on this route.', $html );
 				self::assertStringNotContainsString( 'Keep this URL reachable: do not cache, challenge or transform its requests.', $html );

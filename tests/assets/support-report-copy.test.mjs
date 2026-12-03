@@ -41,6 +41,7 @@ function fixture(clipboard) {
 
 function report(value) {
 	const input = {
+		dataset: {},
 		value,
 		isConnected: true,
 		focused: false,
@@ -67,31 +68,25 @@ function report(value) {
 	};
 	const root = {
 		querySelector(selector) {
-			if (selector === 'textarea') {
+			if (selector === '[data-copy-value]' || selector === 'textarea') {
 				return input;
 			}
-			if (selector === '[data-support-report-copy]') {
+			if (selector === '[data-copy-value-button]') {
 				return copy;
 			}
 			return status;
 		},
 	};
-	const classes = new Set(['dashicons', 'dashicons-clipboard']);
-	const icon = {
-		classList: {
-			replace(before, after) {
-				if (classes.delete(before)) {
-					classes.add(after);
-				}
-			},
-		},
-	};
+	const classes = new Set();
 	const copy = {
 		disabled: false,
 		getAttribute: () => 'Copy report',
 		setAttribute() {},
 		closest: () => root,
-		querySelector: () => icon,
+		classList: {
+			add: (name) => classes.add(name),
+			remove: (name) => classes.delete(name),
+		},
 	};
 	return {
 		input,
@@ -102,7 +97,7 @@ function report(value) {
 		event: {
 			target: {
 				closest: (selector) =>
-					selector === '[data-support-report-copy]' ? copy : null,
+					selector === '[data-copy-value-button]' ? copy : null,
 			},
 		},
 	};
@@ -187,7 +182,7 @@ test('copy reads the textarea at activation and announces success only after cli
 	assert.equal(copied, 'current\nreport');
 	assert.equal(current.status.textContent, '');
 	assert.equal(current.copy.disabled, false);
-	assert.equal(current.classes.has('dashicons-yes'), false);
+	assert.equal(current.classes.has('is-copied'), false);
 	assert.equal(click.timers.size, 0);
 	finish();
 	await pending;
@@ -195,13 +190,11 @@ test('copy reads the textarea at activation and announces success only after cli
 		current.status.textContent,
 		current.status.dataset.copiedMessage
 	);
-	assert.equal(current.classes.has('dashicons-yes'), true);
+	assert.equal(current.classes.has('is-copied'), true);
 	assert.equal(current.statusClasses.has('screen-reader-text'), true);
-	assert.equal(current.classes.has('dashicons-clipboard'), false);
 	const reset = [...click.timers.values()][0];
 	reset();
-	assert.equal(current.classes.has('dashicons-clipboard'), true);
-	assert.equal(current.classes.has('dashicons-yes'), false);
+	assert.equal(current.classes.has('is-copied'), false);
 	assert.equal(current.status.textContent, '');
 });
 
@@ -216,14 +209,13 @@ test('a repeat copy cancels the prior checkmark reset and resets before a denied
 	});
 	const current = report('current\nreport');
 	await click(current.event);
-	assert.equal(current.classes.has('dashicons-yes'), true);
+	assert.equal(current.classes.has('is-copied'), true);
 	await click(current.event);
 	assert.equal(click.timers.size, 1);
 	denied = true;
 	await click(current.event);
 	assert.equal(click.timers.size, 0);
-	assert.equal(current.classes.has('dashicons-clipboard'), true);
-	assert.equal(current.classes.has('dashicons-yes'), false);
+	assert.equal(current.classes.has('is-copied'), false);
 	assert.equal(
 		current.status.textContent,
 		current.status.dataset.copyFailedMessage
@@ -257,7 +249,7 @@ test('unavailable, denied and synchronously failing clipboard select the unchang
 			current.status.dataset.copyFailedMessage
 		);
 		assert.equal(current.copy.disabled, false);
-		assert.equal(current.classes.has('dashicons-yes'), false);
+		assert.equal(current.classes.has('is-copied'), false);
 		assert.equal(click.timers.size, 0);
 	}
 });
@@ -279,7 +271,7 @@ test('completion for a replaced report cannot announce success or move focus in 
 		await pending;
 		assert.equal(current.status.textContent, '');
 		assert.equal(old.status.textContent, '');
-		assert.equal(old.classes.has('dashicons-yes'), false);
+		assert.equal(old.classes.has('is-copied'), false);
 		assert.equal(click.timers.size, 0);
 		assert.equal(old.input.focused, false);
 		assert.equal(current.input.focused, false);
@@ -302,7 +294,9 @@ test('download uses the current UTF-8 report, validates its filename and cleans 
 			dataset: { supportReportFilename: filename },
 			closest: () => ({
 				querySelector: (selector) =>
-					selector === 'textarea' ? current.input : current.status,
+					selector === '[data-copy-value]' || selector === 'textarea'
+						? current.input
+						: current.status,
 			}),
 		};
 		vm.runInNewContext(source, {
@@ -362,7 +356,9 @@ test('download failure selects the report and announces manual save', async () =
 		dataset: {},
 		closest: () => ({
 			querySelector: (selector) =>
-				selector === 'textarea' ? current.input : current.status,
+				selector === '[data-copy-value]' || selector === 'textarea'
+					? current.input
+					: current.status,
 		}),
 	};
 	vm.runInNewContext(source, {
@@ -430,9 +426,10 @@ test('download failure replaces pending or confirmed copy feedback and remains v
 		const root = {
 			querySelector: (selector) =>
 				({
+					'[data-copy-value]': current.input,
 					textarea: current.input,
-					'[data-support-report-status]': current.status,
-					'[data-support-report-copy]': current.copy,
+					'[data-copy-value-status]': current.status,
+					'[data-copy-value-button]': current.copy,
 				})[selector],
 		};
 		current.copy.closest = () => root;
@@ -509,12 +506,8 @@ test('report input A-B-A invalidates pending copy and a duplicate click writes o
 	const first = click(current.event);
 	await click(current.event);
 	assert.equal(writes, 1);
-	const target = {
-		closest: (selector) =>
-			selector === '[data-support-report-tools] textarea'
-				? { closest: () => ({ querySelector: () => current.copy }) }
-				: null,
-	};
+	current.input.closest = () => ({ querySelector: () => current.copy });
+	const target = { closest: () => current.input };
 	current.input.value = 'B';
 	click.input({ target });
 	current.input.value = 'A';
@@ -522,7 +515,7 @@ test('report input A-B-A invalidates pending copy and a duplicate click writes o
 	finish();
 	await first;
 	assert.equal(current.status.textContent, '');
-	assert.equal(current.classes.has('dashicons-yes'), false);
+	assert.equal(current.classes.has('is-copied'), false);
 });
 
 test('detached button or status cannot announce a delayed result', async () => {
@@ -540,6 +533,6 @@ test('detached button or status cannot announce a delayed result', async () => {
 		finish();
 		await pending;
 		assert.equal(current.status.textContent, '');
-		assert.equal(current.classes.has('dashicons-yes'), false);
+		assert.equal(current.classes.has('is-copied'), false);
 	}
 });

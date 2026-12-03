@@ -234,11 +234,8 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 		self::assertIsInt( $workflow_pos );
 		self::assertGreaterThan( $track_pos, $workflow_pos );
 		self::assertStringContainsString( 'Set up automated releases with GitHub Actions', $html );
-		self::assertStringContainsString( 'data-support-report-tools', $html );
-		self::assertStringContainsString( 'data-support-report-copy', $html );
 		self::assertStringContainsString( 'aria-label="Copy YAML"', $html );
-		self::assertStringContainsString( 'data-copy-value-tools', $html );
-		self::assertStringContainsString( 'data-copy-value-button', $html );
+		self::assertSame( 2, substr_count( $html, 'class="button ran-booster-copy-value__button hide-if-no-js" data-copy-value-button' ) );
 		self::assertStringContainsString( 'aria-label="Copy tag command"', $html );
 		self::assertStringContainsString( 'actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2', $html );
 		self::assertStringContainsString(

@@ -23,7 +23,6 @@
 		initPortabilityPasswordTools();
 		initWebhookSecretTools();
 		initAccessSecretTools();
-		initWebhookUrlCopy();
 		initCredentialSettings();
 	});
 
@@ -35,7 +34,6 @@
 				return;
 			}
 
-			initWebhookUrlCopy(root);
 			initCredentialSettings();
 		}
 	);
@@ -43,24 +41,22 @@
 	document.addEventListener('htmx:afterSwap', handleProviderProfileSwap);
 	document.addEventListener('click', confirmDelegatedSubmit);
 	document.addEventListener('input', function (event) {
-		const input = event.target.closest?.(
-			'[data-support-report-tools] textarea'
-		);
+		const input = event.target.closest?.('[data-copy-value]');
 		const button = input
-			?.closest('[data-support-report-tools]')
-			?.querySelector('[data-support-report-copy]');
+			?.closest('[data-copy-value-tools]')
+			?.querySelector('[data-copy-value-button]');
 		if (button) {
+			button.disabled = !readCopyValue(input);
 			resetClipboard(button);
 		}
 	});
 	document.addEventListener('click', function (event) {
-		if (event.target.closest?.('[data-copy-value-button]')) {
-			return copyDisplayedValue(event);
+		const copy = event.target.closest?.('[data-copy-value-button]');
+		if (copy) {
+			return copyToClipboard(copy);
 		}
 		if (event.target.closest?.('[data-support-report-download]')) {
 			downloadSupportReport(event);
-		} else {
-			return copySupportReport(event);
 		}
 	});
 	document.addEventListener(
@@ -101,7 +97,7 @@
 		window.clearTimeout(state.timer);
 		state.observer?.disconnect();
 		state.observer = null;
-		state.render(false);
+		button.classList.remove('is-copied');
 		state.status.textContent = '';
 		state.status.classList.remove('screen-reader-text');
 		if (state.label === null) {
@@ -116,12 +112,30 @@
 		}
 	}
 
-	async function copyToClipboard(options) {
-		const { button, value, status, read, select, render, observe } =
-			options;
-		let state = clipboardStates.get(button);
-		if (state?.pending || !read()) {
+	function readCopyValue(value) {
+		const text = value.value ?? value.textContent;
+		return value.dataset.copyValue === 'trim' ? text.trim() : text;
+	}
+
+	async function copyToClipboard(button) {
+		const root = button.closest('[data-copy-value-tools]');
+		const value = root?.querySelector('[data-copy-value]');
+		const status = root?.querySelector('[data-copy-value-status]');
+		if (button.disabled || !value || !status) {
 			return;
+		}
+		const text = readCopyValue(value);
+		if (!text) {
+			button.disabled = true;
+			return;
+		}
+		let state = clipboardStates.get(button);
+		if (state?.pending) {
+			return;
+		}
+		const field = 'value' in value;
+		if (field && value.value !== text) {
+			value.value = text;
 		}
 		if (state) {
 			resetClipboard(button);
@@ -134,25 +148,22 @@
 				timer: null,
 				observer: null,
 				status,
-				render,
 			};
 			clipboardStates.set(button, state);
 		}
 		state.status = status;
-		state.render = render;
-		render(false);
+		button.classList.remove('is-copied');
 		status.textContent = '';
 		status.classList.remove('screen-reader-text');
 		state.pending = true;
 		const generation = ++state.generation;
-		const text = read();
 		const current = () =>
 			state.generation === generation &&
 			button.isConnected !== false &&
 			value.isConnected !== false &&
 			status.isConnected !== false &&
-			read() === text;
-		if (observe) {
+			readCopyValue(value) === text;
+		if (!field) {
 			state.observer = new window.MutationObserver(() =>
 				resetClipboard(button)
 			);
@@ -174,7 +185,7 @@
 				return;
 			}
 			state.pending = false;
-			render(true);
+			button.classList.add('is-copied');
 			button.setAttribute('aria-label', status.dataset.copiedMessage);
 			button.setAttribute('title', status.dataset.copiedMessage);
 			status.classList.add('screen-reader-text');
@@ -192,7 +203,17 @@
 			state.observer = null;
 			let message = status.dataset.copyFailedMessage;
 			try {
-				select();
+				if (field) {
+					value.focus();
+					value.select();
+				} else {
+					const selection =
+						value.ownerDocument.defaultView.getSelection();
+					const range = value.ownerDocument.createRange();
+					range.selectNodeContents(value);
+					selection.removeAllRanges();
+					selection.addRange(range);
+				}
 			} catch {
 				message = __(
 					'Clipboard access failed. Select the value and use your browser copy command.',
@@ -204,74 +225,18 @@
 		}
 	}
 
-	function copyDisplayedValue(event) {
-		const button = event.target.closest?.('[data-copy-value-button]');
-		const root = button?.closest('[data-copy-value-tools]');
-		const value = root?.querySelector('[data-copy-value]');
-		const status = root?.querySelector('[data-copy-value-status]');
-		if (!value || !status) {
-			return;
-		}
-		return copyToClipboard({
-			button,
-			value,
-			status,
-			read: () => value.textContent,
-			select() {
-				const selection =
-					value.ownerDocument.defaultView.getSelection();
-				const range = value.ownerDocument.createRange();
-				range.selectNodeContents(value);
-				selection.removeAllRanges();
-				selection.addRange(range);
-			},
-			render: (success) => button.classList.toggle('is-copied', success),
-			observe: true,
-		});
-	}
-
-	function copySupportReport(event) {
-		const button = event.target.closest?.('[data-support-report-copy]');
-		if (!button || button.disabled) {
-			return;
-		}
-		const root = button.closest('[data-support-report-tools]');
-		const value = root?.querySelector('textarea');
-		const status = root?.querySelector('[data-support-report-status]');
-		const icon = button.querySelector('.dashicons');
-		if (!value || !status || !icon) {
-			return;
-		}
-		return copyToClipboard({
-			button,
-			value,
-			status,
-			read: () => value.value,
-			select() {
-				value.focus();
-				value.select();
-			},
-			render(success) {
-				icon.classList.replace(
-					success ? 'dashicons-clipboard' : 'dashicons-yes',
-					success ? 'dashicons-yes' : 'dashicons-clipboard'
-				);
-			},
-		});
-	}
-
 	function downloadSupportReport(event) {
 		const button = event.target.closest?.('[data-support-report-download]');
 		if (!button || button.disabled) {
 			return;
 		}
-		const root = button.closest('[data-support-report-tools]');
+		const root = button.closest('[data-copy-value-tools]');
 		const input = root?.querySelector('textarea');
-		const status = root?.querySelector('[data-support-report-status]');
+		const status = root?.querySelector('[data-copy-value-status]');
 		if (!input || !status) {
 			return;
 		}
-		const copy = root.querySelector('[data-support-report-copy]');
+		const copy = root.querySelector('[data-copy-value-button]');
 		if (copy) {
 			resetClipboard(copy);
 		}
@@ -324,7 +289,6 @@
 		activeCredentialButton = null;
 		initWebhookSecretTools(region);
 		initAccessSecretTools(region);
-		initWebhookUrlCopy(region);
 		initCredentialSettings();
 	}
 
@@ -413,13 +377,10 @@
 			visibilityIcon,
 			generate,
 			copy,
-			copyIcon,
-			copySuccessIcon,
 			status,
 			byteLength,
 			onGenerate,
 			onInput,
-			normalizeValue,
 		} = options;
 		function showStatus(message, visuallyHidden = false) {
 			status.textContent = message || '';
@@ -429,18 +390,8 @@
 			);
 		}
 
-		function resetCopyFeedback() {
-			copy.setAttribute('aria-label', copy.dataset.copyLabel);
-			copy.setAttribute('title', copy.dataset.copyLabel);
-			copyIcon.removeAttribute('hidden');
-			copySuccessIcon.setAttribute('hidden', '');
-		}
-
 		function updateCopyState() {
-			const value = normalizeValue
-				? normalizeValue(input.value)
-				: input.value;
-			copy.disabled = value === '';
+			copy.disabled = !readCopyValue(input);
 		}
 
 		const visibilityTools = initSecretVisibility(
@@ -458,13 +409,11 @@
 			resetClipboard(copy);
 			visibilityTools.reset();
 			updateCopyState();
-			resetCopyFeedback();
 			showStatus('');
 		}
 
 		generate.addEventListener('click', function () {
 			resetClipboard(copy);
-			resetCopyFeedback();
 			try {
 				const generated = generateSecureBase64Url(byteLength);
 				input.value = generated;
@@ -472,41 +421,10 @@
 					onGenerate(generated);
 				}
 				updateCopyState();
-				resetCopyFeedback();
 				showStatus(status.dataset.generatedMessage, true);
 			} catch {
 				showStatus(status.dataset.generationFailedMessage);
 			}
-		});
-
-		copy.addEventListener('click', function () {
-			const value = normalizeValue
-				? normalizeValue(input.value)
-				: input.value;
-			if (value === '') {
-				updateCopyState();
-				return;
-			}
-			input.value = value;
-			return copyToClipboard({
-				button: copy,
-				value: input,
-				status,
-				read: () =>
-					normalizeValue ? normalizeValue(input.value) : input.value,
-				select() {
-					input.focus();
-					input.select();
-				},
-				render(success) {
-					if (success) {
-						copyIcon.setAttribute('hidden', '');
-						copySuccessIcon.removeAttribute('hidden');
-					} else {
-						resetCopyFeedback();
-					}
-				},
-			});
 		});
 
 		input.addEventListener('input', function () {
@@ -515,7 +433,6 @@
 				onInput();
 			}
 			updateCopyState();
-			resetCopyFeedback();
 			showStatus('');
 		});
 
@@ -542,16 +459,9 @@
 		const generate = document.querySelector(
 			'[data-portability-password-generate]'
 		);
-		const copy = document.querySelector('[data-portability-password-copy]');
-		const copyIcon = document.querySelector(
-			'[data-portability-password-copy-icon]'
-		);
-		const copySuccessIcon = document.querySelector(
-			'[data-portability-password-copy-success-icon]'
-		);
-		const status = document.querySelector(
-			'[data-portability-password-status]'
-		);
+		const root = password?.closest('[data-copy-value-tools]');
+		const copy = root?.querySelector('[data-copy-value-button]');
+		const status = root?.querySelector('[data-copy-value-status]');
 		const validation = document.querySelector(
 			'[data-portability-password-validation]'
 		);
@@ -568,8 +478,6 @@
 			!visibilityIcon ||
 			!generate ||
 			!copy ||
-			!copyIcon ||
-			!copySuccessIcon ||
 			!status ||
 			!validation ||
 			!validationMessage
@@ -601,8 +509,6 @@
 			visibilityIcon,
 			generate,
 			copy,
-			copyIcon,
-			copySuccessIcon,
 			status,
 			byteLength: 24,
 			onGenerate(generated) {
@@ -779,17 +685,9 @@
 				const generate = toolRoot.querySelector(
 					'[data-webhook-secret-generate]'
 				);
-				const copy = toolRoot.querySelector(
-					'[data-webhook-secret-copy]'
-				);
-				const copyIcon = toolRoot.querySelector(
-					'[data-webhook-secret-copy-icon]'
-				);
-				const copySuccessIcon = toolRoot.querySelector(
-					'[data-webhook-secret-copy-success-icon]'
-				);
+				const copy = toolRoot.querySelector('[data-copy-value-button]');
 				const status = toolRoot.querySelector(
-					'[data-webhook-secret-status]'
+					'[data-copy-value-status]'
 				);
 
 				if (
@@ -798,8 +696,6 @@
 					!visibilityIcon ||
 					!generate ||
 					!copy ||
-					!copyIcon ||
-					!copySuccessIcon ||
 					!status
 				) {
 					return;
@@ -817,15 +713,10 @@
 					visibilityIcon,
 					generate,
 					copy,
-					copyIcon,
-					copySuccessIcon,
 					status,
 					byteLength: 48,
 					onGenerate: updateVisibilityState,
 					onInput: updateVisibilityState,
-					normalizeValue(value) {
-						return value.trim();
-					},
 				});
 				function reset() {
 					tools.reset();
@@ -840,44 +731,6 @@
 						secret.value = secret.value.trim();
 					});
 				}
-			}
-		);
-	}
-
-	function initWebhookUrlCopy(root = document) {
-		root.querySelectorAll('[data-webhook-url-tools]').forEach(
-			function (toolRoot) {
-				if (toolRoot.dataset.ranBoosterWebhookUrlCopyBound === 'true') {
-					return;
-				}
-
-				const input = toolRoot.querySelector('[data-webhook-url]');
-				const copy = toolRoot.querySelector('[data-webhook-url-copy]');
-				const status = toolRoot.querySelector(
-					'[data-webhook-url-status]'
-				);
-				if (!input || !copy || !status) {
-					return;
-				}
-				toolRoot.dataset.ranBoosterWebhookUrlCopyBound = 'true';
-				input.addEventListener('input', function () {
-					resetClipboard(copy);
-				});
-				copy.addEventListener('click', function () {
-					return copyToClipboard({
-						button: copy,
-						value: input,
-						status,
-						read: () => input.value,
-						select() {
-							input.focus();
-							input.select();
-						},
-						render(success) {
-							copy.classList.toggle('is-copied', success);
-						},
-					});
-				});
 			}
 		);
 	}

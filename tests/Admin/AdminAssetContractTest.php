@@ -1871,7 +1871,7 @@ final class AdminAssetContractTest extends TestCase {
 
 		self::assertStringContainsString( "querySelector('.ran-booster-secret-input')", $credential_script );
 		self::assertStringContainsString( "'ran-booster:provider-tasks-ready'", $credential_script );
-		self::assertStringContainsString( 'initWebhookUrlCopy(root);', $credential_script );
+		self::assertStringContainsString( "event.target.closest?.('[data-copy-value-button]')", $credential_script );
 		self::assertStringContainsString( 'initCredentialSettings();', $credential_script );
 	}
 
@@ -2181,7 +2181,7 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-status-summary__heading {', $css );
 		self::assertStringNotContainsString( 'ran-booster-status-dot', $css );
 		self::assertStringContainsString( 'ran-booster-webhook-endpoint', $view );
-		self::assertStringContainsString( 'data-webhook-url-tools', $view );
+		self::assertStringContainsString( 'data-copy-value-tools', $view );
 		self::assertStringNotContainsString( 'ran-booster-provider__footer', $view );
 		self::assertStringNotContainsString( 'core:webhook-management', $view );
 		self::assertStringNotContainsString( 'Assisted Hooks', $view );
@@ -2753,10 +2753,9 @@ final class AdminAssetContractTest extends TestCase {
 	 * @var array<string, string>
 	 */
 	private const NATIVE_BUTTON_ALLOWLIST = array(
-		'ran-booster-copy-value__button'       => 'Icon-only copy control attached to a read-only field; stays bespoke like the in-input password tools.',
-		'ran-booster-portability__icon-button' => 'Icon-only copy control inside the password and secret tools; stays bespoke.',
-		'data-ran-booster-ui-button-fallback'  => 'No-JS fallback for the Skip onboarding button, which is still mounted as the public Button.',
-		'ran-booster-release-track-option'     => 'Segmented release track control (current track, switch, radio label); deferred until segmented controls convert.',
+		'ran-booster-copy-value__button'      => 'Icon-only copy control for text areas, displayed values and secret fields.',
+		'data-ran-booster-ui-button-fallback' => 'No-JS fallback for the Skip onboarding button, which is still mounted as the public Button.',
+		'ran-booster-release-track-option'    => 'Segmented release track control (current track, switch, radio label); deferred until segmented controls convert.',
 	);
 
 	/**

@@ -335,7 +335,7 @@ final class ReleaseManagementControls {
 					$candidates = $listing['data']['candidates'];
 					if ( $recheck_request ) {
 						$version    = '';
-						$comparable = class_exists( ReleaseVersion::class );
+						$comparable = class_exists( ReleaseVersion::class, false );
 						foreach ( $candidates as $candidate ) {
 							$found = $candidate['version'] ?? '';
 							if ( ! is_string( $found ) || ! $comparable || null === ReleaseVersion::normalize_header( $found ) ) {
@@ -1022,7 +1022,7 @@ final class ReleaseManagementControls {
 		if ( ! in_array( $channel, array( 'stable', 'prerelease' ), true ) ) {
 			return $this->preflight_error_payload( 'invalid_request' );
 		}
-		if ( ! class_exists( ReleaseVersion::class ) ) {
+		if ( ! class_exists( ReleaseVersion::class, false ) ) {
 			return $this->preflight_error_payload( 'version_comparison_unavailable' );
 		}
 		if ( ! $status->eligible() || '' !== ReleaseTrackingOperations::repository_blocker( $status ) ) {

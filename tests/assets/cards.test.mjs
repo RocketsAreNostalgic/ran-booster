@@ -390,9 +390,9 @@ function fixture({
 		return { form, nonce, host, button, mount };
 	}
 
-	const emit = (type, elt = doc.body) =>
+	const emit = (type, elt = doc.body, detail = {}) =>
 		(listeners.get(type) || []).forEach((fn) =>
-			fn({ detail: { elt }, target: elt })
+			fn({ detail: { elt, ...detail }, target: elt })
 		);
 	const flush = () => {
 		while (microtasks.length) {
@@ -1435,6 +1435,66 @@ test('Docs keep connected native state and synchronize the prepared group before
 	f.flush();
 	assert.equal(a.details.hidden, true);
 	assert.equal(b.details.hidden, true);
+});
+
+test('Docs ease only the pressed article, cancel motion on explicit updates, and avoid flushing beforematch', () => {
+	const f = documentationFixture();
+	const previous = f.section('previous');
+	const current = f.section('current');
+	previous.details.open = true;
+	f.run();
+	f.flush();
+
+	const panel = current.body.parentElement.parentElement;
+	const previousPanel = previous.body.parentElement.parentElement;
+	const trigger = current.host.querySelector('[role=button]');
+	const previousTrigger = previous.host.querySelector('[role=button]');
+	const change = f.tree().props.onOpenChange;
+	let flushSyncCalls = 0;
+	const originalFlushSync = f.window.wp.element.flushSync;
+	f.window.wp.element.flushSync = (fn) => {
+		flushSyncCalls += 1;
+		return originalFlushSync(fn);
+	};
+	assert.equal(panel.dataset.documentationMotion, 'false');
+
+	// Opening a named details group closes its previous article immediately,
+	// even if that sibling was already closing with motion enabled.
+	previousPanel.dataset.documentationMotion = 'true';
+	previousTrigger.setAttribute('aria-expanded', 'false');
+	previous.details.open = false;
+	change(true, { reason: 'trigger-press' });
+	assert.equal(flushSyncCalls, 1);
+	assert.equal(panel.dataset.documentationMotion, 'true');
+	assert.equal(previousPanel.dataset.documentationMotion, 'false');
+	trigger.setAttribute('aria-expanded', 'true');
+
+	// Native toggle echo preserves the pressed article's easing.
+	f.emit('ran-booster:documentation-state', f.root, { source: 'toggle' });
+	assert.equal(panel.dataset.documentationMotion, 'true');
+
+	// Explicit anchor/print reveal cancels an in-flight opening transition even
+	// when aria-expanded and details.open already both equal true.
+	f.emit('ran-booster:documentation-state', f.root);
+	assert.equal(panel.dataset.documentationMotion, 'false');
+
+	// Closing by header eases; beforematch reveals without flushSync so Base UI
+	// records and consumes its one-shot open-motion suppression on that open.
+	change(false, { reason: 'trigger-press' });
+	assert.equal(panel.dataset.documentationMotion, 'true');
+	trigger.setAttribute('aria-expanded', 'false');
+	const flushBeforeMatch = flushSyncCalls;
+	change(true, { reason: 'none', event: { type: 'beforematch' } });
+	assert.equal(flushSyncCalls, flushBeforeMatch);
+	assert.equal(panel.dataset.documentationMotion, 'false');
+	assert.equal(f.stateUpdates.at(-1), true);
+
+	trigger.setAttribute('aria-expanded', 'true');
+	change(false, { reason: 'trigger-press' });
+	trigger.setAttribute('aria-expanded', 'false');
+	current.details.open = true;
+	f.emit('ran-booster:documentation-state', f.root);
+	assert.equal(panel.dataset.documentationMotion, 'false');
 });
 
 test('Docs leave the connected native body usable when public rendering fails', () => {

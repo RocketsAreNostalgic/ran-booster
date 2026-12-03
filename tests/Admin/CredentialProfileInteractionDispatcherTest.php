@@ -100,7 +100,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			$GLOBALS['ran_booster_test_capability_checks'],
 			$GLOBALS['ran_booster_test_nonce_checks'],
 			$GLOBALS['ran_booster_test_capabilities'],
-			$GLOBALS['ran_booster_test_nonce_valid']
+			$GLOBALS['ran_booster_test_nonce_valid'],
+			$GLOBALS['ran_booster_repository_admin_translations']
 		);
 
 		InMemorySiteKeyStore::reset( $this->path );
@@ -1032,6 +1033,102 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertStringNotContainsString( 'fixture-host', $html );
 		self::assertStringNotContainsString( '/private/fixture/', $html );
 		self::assertStringNotContainsString( 'secret-canary', $html );
+	}
+
+	public function test_multibyte_unavailable_storage_translation_preserves_signed_response_bound(): void {
+		$source            = 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.';
+		$short_translation = 'एन्क्रिप्टेड क्रेडेंशियल संग्रहण उपलब्ध नहीं है। सेटिंग्स खोलें।';
+		$long_translation  = 'एन्क्रिप्टेड क्रेडेंशियल संग्रहण इस समय उपलब्ध नहीं है। इसे सेट अप करने या ठीक करने के लिए सेटिंग्स में सुरक्षित क्रेडेंशियल संग्रहण अनुभाग खोलें और जांचें।';
+		self::assertLessThanOrEqual( 255, strlen( $short_translation ) );
+		self::assertGreaterThan( 255, strlen( $long_translation ) );
+
+		$valid = self::successful_mutations();
+		foreach (
+			array(
+				'short within 255 bytes' => array( $short_translation, $short_translation ),
+				'long over 255 bytes'    => array( $long_translation, $source ),
+			) as $translation_case
+		) {
+			list( $translated, $expected_signed )                 = $translation_case;
+			$GLOBALS['ran_booster_repository_admin_translations'] = array(
+				'ran-booster' => array(
+					$source => $translated,
+				),
+			);
+
+			foreach (
+				array(
+					'save webhook'   => 'save_webhook',
+					'delete access'  => 'delete_credential',
+					'delete webhook' => 'delete_webhook',
+				) as $name => $method
+			) {
+				$secrets = $this->createMock( SecretsFile::class );
+				$secrets->method( 'credential_profiles' )->willReturn( $this->secrets->credential_profiles( 'fixture' ) );
+				$secrets->method( 'webhook_profiles' )->willReturn( $this->secrets->webhook_profiles( 'fixture' ) );
+				$secrets->expects( self::once() )->method( $method )
+					->willThrowException( new SecretsStorageUnavailable( 'fixture-host /private/fixture/store.json secret-canary' ) );
+				$interaction = new CapturingProviderProfileInteraction();
+				$dashboard   = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+				$dispatcher  = $this->dispatcher( $dashboard, $secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore() );
+				$request     = $valid[ $name ][0];
+				$action      = $request['action'];
+				self::assertIsString( $action );
+				$_POST['ran_booster'] = $request;
+				$_GET['view']         = str_contains( $action, 'access' ) ? 'credentials' : 'signing-secrets';
+				unset( $_SERVER['HTTP_HX_REQUEST'], $_SERVER['HTTP_HX_TARGET'], $_POST['ran_booster_interaction'] );
+
+				$response = $interaction->dispatch( $dispatcher );
+				self::assertSame( 'validation_failure', $response->kind );
+				self::assertSame( $expected_signed, $response->feedback_message );
+				self::assertLessThanOrEqual( 255, strlen( $response->feedback_message ) );
+				self::assertStringNotContainsString( 'secret-canary', $response->feedback_message );
+				self::assertStringNotContainsString( '/private/fixture/', $response->feedback_message );
+			}
+
+			foreach (
+				array(
+					'save access'    => 'save_credential',
+					'delete access'  => 'delete_credential',
+					'save webhook'   => 'save_webhook',
+					'delete webhook' => 'delete_webhook',
+				) as $name => $method
+			) {
+				$secrets = $this->createMock( SecretsFile::class );
+				$secrets->method( 'credential_profiles' )->willReturn( $this->secrets->credential_profiles( 'fixture' ) );
+				$secrets->method( 'webhook_profiles' )->willReturn( $this->secrets->webhook_profiles( 'fixture' ) );
+				$secrets->expects( self::once() )->method( $method )
+					->willThrowException( new SecretsStorageUnavailable( 'fixture-host /private/fixture/store.json secret-canary' ) );
+				$interaction = new CapturingProviderProfileInteraction();
+				$dashboard   = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+				$dispatcher  = $this->dispatcher( $dashboard, $secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore() );
+				$request     = $valid[ $name ][0];
+				$action      = $request['action'];
+				self::assertIsString( $action );
+				$_POST['ran_booster']             = $request;
+				$_GET['view']                     = str_contains( $action, 'access' ) ? 'credentials' : 'signing-secrets';
+				$_SERVER['HTTP_HX_REQUEST']       = 'true';
+				$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
+				$_POST['ran_booster_interaction'] = array(
+					'operation' => 'core:' . $action,
+					'target'    => ProviderProfileAdminController::TARGET_KEY,
+				);
+				$fiber                            = new \Fiber( static fn () => $dispatcher->dispatch_post_requests() );
+				ob_start();
+				try {
+					$fiber->start();
+					$html = (string) ob_get_contents();
+				} finally {
+					ob_end_clean();
+				}
+				self::assertTrue( $fiber->isSuspended() );
+				self::assertSame( 422, $interaction->status );
+				self::assertStringContainsString( $expected_signed, $html );
+				self::assertStringNotContainsString( 'fixture-host', $html );
+				self::assertStringNotContainsString( '/private/fixture/', $html );
+				self::assertStringNotContainsString( 'secret-canary', $html );
+			}
+		}
 	}
 
 	public function test_unexpected_storage_failure_uses_only_generic_response_copy(): void {

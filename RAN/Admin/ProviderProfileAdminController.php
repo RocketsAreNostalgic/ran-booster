@@ -15,9 +15,10 @@ use RAN\Admin\Interaction\{CoreAdminInteractionFacade, SignedAdminInteractionReq
 
 /** @internal Core provider-profile request and response owner. */
 class ProviderProfileAdminController {
-	public const TARGET_KEY             = 'core_provider_profiles';
-	public const TARGET_SELECTOR        = '#ran-booster-provider-profile-region';
-	private const PROFILE_ERROR_REGIONS = array(
+	public const TARGET_KEY                    = 'core_provider_profiles';
+	public const TARGET_SELECTOR               = '#ran-booster-provider-profile-region';
+	private const STORAGE_UNAVAILABLE_FALLBACK = 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.';
+	private const PROFILE_ERROR_REGIONS        = array(
 		'save-access-profile'    => 'ran-booster-access-profile-error',
 		'delete-access-profile'  => 'ran-booster-delete-access-profile-error',
 		'save-webhook-profile'   => 'ran-booster-webhook-profile-error',
@@ -607,11 +608,13 @@ class ProviderProfileAdminController {
 		?SignedAdminInteractionRequest $request,
 		\Throwable $exception
 	): void {
-		$actionable_error = $exception instanceof SecretsStorageUnavailable
+		$storage_unavailable = $exception instanceof SecretsStorageUnavailable;
+		$actionable_error    = $storage_unavailable
+			/* translators: Keep under 255 UTF-8 bytes so signed admin interaction notices can display this guidance verbatim. */
 			? __( 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.', 'ran-booster' )
 			: $this->input_error( $exception );
-		$error            = $this->record_failure( $exception, $action, 'credential_profile', $actionable_error );
-		$htmx_request     = $this->is_htmx_request();
+		$error        = $this->record_failure( $exception, $action, 'credential_profile', $actionable_error );
+		$htmx_request = $this->is_htmx_request();
 		// Render the authorized native credential failure in this POST so its
 		// allowlisted draft never needs a redirect, URL payload or persisted store.
 		if ( 'save-access-profile' === $action && ! $htmx_request ) {
@@ -628,9 +631,26 @@ class ProviderProfileAdminController {
 			return;
 		}
 		if ( null !== $actionable_error ) {
-			$this->interaction->respond_to_provider_profile_validation_failure( $request, $error );
+			$this->interaction->respond_to_provider_profile_validation_failure(
+				$request,
+				$this->bounded_interaction_error( $error, $storage_unavailable )
+			);
 		}
 		$this->interaction->respond_to_provider_profile_unexpected_failure( $request );
+	}
+	private function bounded_interaction_error( string $error, bool $storage_unavailable ): string {
+		$clean = trim( (string) preg_replace( '/[\x00-\x1F\x7F]+/', ' ', $error ) );
+		if ( '' !== $clean && strlen( $clean ) <= 255 ) {
+			return $clean;
+		}
+		if ( $storage_unavailable ) {
+			return self::STORAGE_UNAVAILABLE_FALLBACK;
+		}
+		$truncated = function_exists( 'mb_strcut' )
+			? trim( mb_strcut( $clean, 0, 252, 'UTF-8' ) )
+			: trim( substr( $clean, 0, 252 ) );
+
+		return '' !== $truncated ? $truncated . '...' : 'Booster could not complete the credential request.';
 	}
 	private function is_htmx_request(): bool {
 		$header = $_SERVER['HTTP_HX_REQUEST'] ?? null;

@@ -7,11 +7,19 @@ namespace RAN\Tests\Admin;
 use DateTimeImmutable;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\PackageUpdateProgressController;
+use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Deployment\DeploymentAttempt;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentRequest;
+use RAN\ManagedRepository;
+use RAN\Plugin;
+use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\Storage\PluginNotFound;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
+use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
 
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
 require_once __DIR__ . '/AdminViewWordPressFunctions.php';
@@ -52,7 +60,7 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 		$_POST                   = $this->request_for( $attempt );
 		$this->database->queries = array();
 
-		$result = ( new PackageUpdateProgressController( $this->repository ) )->handle();
+		$result = $this->controller()->handle();
 
 		self::assertTrue( $result['success'] );
 		self::assertSame(
@@ -75,17 +83,67 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 			'source_paused'  => 'skipped',
 			'policy_blocked' => 'failed',
 		) as $code => $expected ) {
-			foreach ( $this->database->rows as $index => $row ) {
-				if ( (int) $row['id'] === $attempt->get_id() ) {
-					$this->database->rows[ $index ]['state']        = 'failed';
-					$this->database->rows[ $index ]['outcome_code'] = $code;
-					$this->database->rows[ $index ]['finished_at']  = '2026-07-23 00:00:01';
-				}
-			}
+			$this->settle( $attempt, 'failed', $code );
 
-			$result = ( new PackageUpdateProgressController( $this->repository ) )->handle();
+			$result = $this->controller()->handle();
 
 			self::assertSame( $expected, $result['data']['items'][ (string) $attempt->get_id() ]['state'], $code );
+		}
+	}
+
+	/** @return array<string, array{bool, DeploymentPolicy, string, bool, string}> */
+	public static function eligibility_changed_during_a_run(): array {
+		return array(
+			'provider became unavailable' => array( false, DeploymentPolicy::MANUAL, 'failed', false, 'Restore the Git provider before reinstalling.' ),
+			'updates were turned off'     => array( true, DeploymentPolicy::DISABLED, 'succeeded', false, 'Set Updates to Manual or Automatic before reinstalling.' ),
+			'provider returned'           => array( true, DeploymentPolicy::MANUAL, 'succeeded', true, 'Review the prior deployment in Activity before reinstalling.' ),
+		);
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'eligibility_changed_during_a_run' )]
+	public function test_a_settled_run_reports_current_reinstall_eligibility( bool $registered, DeploymentPolicy $policy, string $state, bool $can_run, string $reason ): void {
+		$attempt = $this->queued_attempt();
+		$_POST   = $this->request_for( $attempt );
+		$this->settle( $attempt, $state, 'succeeded' === $state ? 'deployed' : 'preflight_failed' );
+
+		$result = $this->controller( $this->managed_plugin( $policy ), $registered )->handle();
+		$item   = $result['data']['items'][ (string) $attempt->get_id() ];
+
+		self::assertSame( $state, $item['state'] );
+		self::assertSame( $can_run, $item['can_run'] );
+		self::assertSame( $reason, $item['settled_reason'] );
+	}
+
+	public function test_a_running_attempt_reads_no_package(): void {
+		$attempt = $this->queued_attempt();
+		$_POST   = $this->request_for( $attempt );
+		$plugins = $this->createMock( PluginRepository::class );
+		$plugins->expects( self::never() )->method( 'booster_plugin_from_file' );
+
+		$result = $this->controller( null, true, $plugins )->handle();
+
+		self::assertArrayNotHasKey( 'can_run', $result['data']['items'][ (string) $attempt->get_id() ] );
+	}
+
+	public function test_eligibility_is_left_out_when_the_managed_package_cannot_be_matched(): void {
+		$attempt = $this->queued_attempt();
+		$_POST   = $this->request_for( $attempt );
+		$this->settle( $attempt, 'succeeded', 'deployed' );
+		$relinked = $this->managed_plugin( DeploymentPolicy::MANUAL, 'gh:R_example:22222222-2222-4222-8222-222222222222' );
+		$gone     = $this->createStub( PluginRepository::class );
+		$gone->method( 'booster_plugin_from_file' )->willThrowException( new PluginNotFound() );
+
+		foreach ( array( $this->controller( $relinked ), $this->controller( null, true, $gone ) ) as $controller ) {
+			$result = $controller->handle();
+
+			self::assertSame(
+				array(
+					'attempt_id' => $attempt->get_id(),
+					'reference'  => $attempt->get_correlation_id(),
+					'state'      => 'succeeded',
+				),
+				$result['data']['items'][ (string) $attempt->get_id() ]
+			);
 		}
 	}
 
@@ -94,7 +152,7 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 		$_POST                                   = $this->request_for( $attempt );
 		$_POST['attempts'][ $attempt->get_id() ] = str_repeat( 'f', 32 );
 
-		$result = ( new PackageUpdateProgressController( $this->repository ) )->handle();
+		$result = $this->controller()->handle();
 
 		self::assertTrue( $result['success'] );
 		self::assertSame( array(), $result['data']['items'] );
@@ -113,7 +171,7 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 				'update_plugins' => 'capability' !== $failure,
 			);
 
-			$result = ( new PackageUpdateProgressController( $this->repository ) )->handle();
+			$result = $this->controller()->handle();
 
 			self::assertFalse( $result['success'] );
 			self::assertSame( 403, $result['status'] );
@@ -133,7 +191,7 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 			);
 			$this->database->queries = array();
 
-			$result = ( new PackageUpdateProgressController( $this->repository ) )->handle();
+			$result = $this->controller()->handle();
 
 			self::assertFalse( $result['success'] );
 			self::assertSame( 400, $result['status'] );
@@ -146,7 +204,7 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 		$_POST                      = $this->request_for( $attempt );
 		$this->database->fail_reads = true;
 
-		$result = ( new PackageUpdateProgressController( $this->repository ) )->handle();
+		$result = $this->controller()->handle();
 
 		self::assertFalse( $result['success'] );
 		self::assertSame( 503, $result['status'] );
@@ -195,6 +253,47 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 				),
 			)
 		)['admitted'][0];
+	}
+
+	private function controller( ?Plugin $package = null, bool $registered = true, ?PluginRepository $plugins = null ): PackageUpdateProgressController {
+		if ( null === $plugins ) {
+			$plugins = $this->createStub( PluginRepository::class );
+			$plugins->method( 'booster_plugin_from_file' )->willReturn( $package ?? $this->managed_plugin( DeploymentPolicy::MANUAL ) );
+		}
+		$secrets = $this->createStub( \RAN\Secrets\SecretsFile::class );
+		$secrets->method( 'credential_profiles' )->willReturn( array() );
+
+		return new PackageUpdateProgressController(
+			$this->repository,
+			$plugins,
+			$this->createStub( ThemeRepository::class ),
+			new ProviderSettingsPresenter(
+				new ProviderRegistry( $registered ? array( new ExternalFixtureProvider( 'gh' ) ) : array() ),
+				$secrets,
+				new \RAN\Storage\CredentialUsageReader( new \RAN\Tests\Support\CredentialUsageDatabase(), 'wp_ran_booster_packages' ),
+				new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore(),
+				new \RAN\Tests\Support\InMemoryCredentialExpiryObservationStore()
+			)
+		);
+	}
+
+	private function managed_plugin( DeploymentPolicy $policy, string $adoption_token = 'gh:R_example:11111111-1111-4111-8111-111111111111' ): Plugin {
+		$plugin = new Plugin();
+		$plugin->set_repository( new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ) );
+		$plugin->set_deployment_policy( $policy );
+		$plugin->set_adoption_token( $adoption_token );
+
+		return $plugin;
+	}
+
+	private function settle( DeploymentAttempt $attempt, string $state, string $outcome_code ): void {
+		foreach ( $this->database->rows as $index => $row ) {
+			if ( (int) $row['id'] === $attempt->get_id() ) {
+				$this->database->rows[ $index ]['state']        = $state;
+				$this->database->rows[ $index ]['outcome_code'] = $outcome_code;
+				$this->database->rows[ $index ]['finished_at']  = '2026-07-23 00:00:01';
+			}
+		}
 	}
 
 	/** @return array{package_type: string, attempts: array<int, string>} */

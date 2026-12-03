@@ -107,6 +107,36 @@ final class PackagePagePresenter {
 	}
 
 	/**
+	 * The list's one Reinstall rule, shared by its rows and the progress poll that settles them.
+	 *
+	 * @param array<string, mixed>|null $provider The package's provider-list row; null when it is not registered.
+	 * @return array{credential: array<string, mixed>|null, provider_can_deploy: bool, credential_available: bool, can_run: bool, settled_reason: string}
+	 */
+	public static function reinstall_eligibility( Package $package, ?array $provider ): array {
+		$profiles             = is_array( $provider['credential_profiles'] ?? null ) ? $provider['credential_profiles'] : array();
+		$credential_id        = '' !== $package->get_credential_id() ? $package->get_credential_id() : (string) ( $provider['default_credential_id'] ?? '' );
+		$credential           = array_column( $profiles, null, 'id' )[ $credential_id ] ?? null;
+		$provider_can_deploy  = null !== $provider && true === $provider['deploy'];
+		$credential_available = ! $package->get_private() || is_array( $credential );
+		$policy_disabled      = DeploymentPolicy::DISABLED === $package->get_deployment_policy();
+
+		return array(
+			'credential'           => is_array( $credential ) ? $credential : null,
+			'provider_can_deploy'  => $provider_can_deploy,
+			'credential_available' => $credential_available,
+			'can_run'              => $provider_can_deploy && $credential_available && ! $policy_disabled,
+			// The reason the button gives if it is disabled with no reinstall in progress.
+			'settled_reason'       => match ( true ) {
+				null === $provider      => __( 'Restore the Git provider before reinstalling.', 'ran-booster' ),
+				! $provider_can_deploy  => __( 'This Git provider cannot deploy packages.', 'ran-booster' ),
+				! $credential_available => __( 'Restore the repository credential before reinstalling.', 'ran-booster' ),
+				$policy_disabled        => __( 'Set Updates to Manual or Automatic before reinstalling.', 'ran-booster' ),
+				default                 => __( 'Review the prior deployment in Activity before reinstalling.', 'ran-booster' ),
+			},
+		);
+	}
+
+	/**
 	 * Internal admin URL to a repository's Push-to-Deploy (Branch) view when valid and authorised.
 	 */
 	public static function push_to_deploy_url(

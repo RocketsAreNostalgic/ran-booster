@@ -4,7 +4,13 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\AdoptionIdentity;
+use RAN\Deployment\DeploymentAttempt;
 use RAN\Deployment\DeploymentAttemptRepository;
+use RAN\Logging\BoosterLogger;
+use RAN\Package;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
 use Throwable;
 
 /** Returns safe, read-only state for attempts already visible on a managed-package page. */
@@ -14,7 +20,12 @@ final readonly class PackageUpdateProgressController {
 	public const NONCE_ACTION  = 'ran-booster-package-update-progress';
 	private const MAX_ATTEMPTS = 20;
 
-	public function __construct( private DeploymentAttemptRepository $attempts ) {
+	public function __construct(
+		private DeploymentAttemptRepository $attempts,
+		private PluginRepository $plugins,
+		private ThemeRepository $themes,
+		private ProviderSettingsPresenter $provider_settings
+	) {
 	}
 
 	public function handle(): mixed {
@@ -63,19 +74,62 @@ final readonly class PackageUpdateProgressController {
 			return $this->error( __( 'Package update progress is temporarily unavailable.', 'ran-booster' ), 503 );
 		}
 
-		$items = array();
+		$items     = array();
+		$providers = null;
 		foreach ( $found as $id => $attempt ) {
 			if ( ! hash_equals( $references[ $id ], $attempt->get_correlation_id() ) ) {
 				continue;
 			}
-			$items[ (string) $id ] = array(
+			$item = array(
 				'attempt_id' => $id,
 				'reference'  => $attempt->get_correlation_id(),
 				'state'      => DeploymentOutcomeMessage::display_state( $attempt->get_state()->value, $attempt->get_outcome()?->get_code() ),
 			);
+			// A settled row needs today's eligibility, which may have changed since the page loaded.
+			if ( ! in_array( $item['state'], array( 'queued', 'running' ), true ) ) {
+				try {
+					$package = $this->managed_package( $attempt, $package_type );
+					if ( null !== $package ) {
+						$providers ??= array_column( $this->provider_settings->build_package_list(), null, 'code' );
+						$current     = PackagePagePresenter::reinstall_eligibility( $package, $providers[ (string) $package->get_provider_code() ] ?? null );
+						$item       += array(
+							'can_run'        => $current['can_run'],
+							'settled_reason' => $current['settled_reason'],
+						);
+					}
+				} catch ( Throwable $failure ) {
+					// The run state is still true without it; the row keeps what it rendered with.
+					BoosterLogger::log_exception(
+						'package reinstall eligibility unavailable',
+						$failure,
+						array(
+							'source' => 'admin',
+							'step'   => 'package_update_progress',
+						)
+					);
+				}
+			}
+			$items[ (string) $id ] = $item;
 		}
 
 		return wp_send_json_success( array( 'items' => $items ) );
+	}
+
+	/**
+	 * The package an attempt ran against, while it is still the same managed lifetime.
+	 *
+	 * @throws Throwable When the managed package cannot be read.
+	 */
+	private function managed_package( DeploymentAttempt $attempt, string $package_type ): ?Package {
+		$request = $attempt->get_request();
+		if ( null === $request->installed_identifier || $attempt->safe_data()['package_type'] !== $package_type ) {
+			return null;
+		}
+		$package = 'plugin' === $package_type
+			? $this->plugins->booster_plugin_from_file( $request->installed_identifier )
+			: $this->themes->booster_theme_from_stylesheet( $request->installed_identifier );
+
+		return AdoptionIdentity::of( $package ) === $request->adoption_token ? $package : null;
 	}
 
 	/** @return mixed */

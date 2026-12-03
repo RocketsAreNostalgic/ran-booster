@@ -1390,7 +1390,8 @@
 			updateSummary();
 		}
 
-		function updateRow(row, state) {
+		function updateRow(row, item) {
+			const state = item.state;
 			const labels = settings.labels;
 			const stateLabels = {
 				queued: labels.queued,
@@ -1475,6 +1476,17 @@
 			const inProgress = state === 'queued' || state === 'running';
 			const needsAttention = state === 'needs_attention';
 
+			// A settled run reports today's eligibility; without it the row keeps what it loaded with.
+			if (button && typeof item.can_run === 'boolean') {
+				button.setAttribute(
+					'data-update-can-run',
+					item.can_run ? '1' : '0'
+				);
+				button.setAttribute(
+					'data-ran-booster-settled-reason',
+					item.settled_reason ?? ''
+				);
+			}
 			if (button) {
 				button.disabled =
 					inProgress ||
@@ -1493,16 +1505,7 @@
 					const settledReason = button.getAttribute(
 						'data-ran-booster-settled-reason'
 					);
-					if (!button.disabled) {
-						button.removeAttribute('title');
-						button.removeAttribute('aria-describedby');
-						wrapper?.removeAttribute(
-							'data-ran-booster-reason-tooltip'
-						);
-						if (reason) {
-							reason.hidden = true;
-						}
-					} else if (reason && settledReason) {
+					if (button.disabled && reason && settledReason) {
 						// The row loaded mid-reinstall, so its bubble still gives that as the reason.
 						reason.textContent = settledReason;
 						button.setAttribute('aria-disabled', 'true');
@@ -1518,6 +1521,17 @@
 							button.removeAttribute('title');
 						} else {
 							button.setAttribute('title', settledReason);
+						}
+					} else {
+						// Enabled, or disabled with no reason to give: drop the in-progress one.
+						button.removeAttribute('title');
+						button.removeAttribute('aria-describedby');
+						wrapper?.removeAttribute(
+							'data-ran-booster-reason-tooltip'
+						);
+						if (reason) {
+							reason.textContent = '';
+							reason.hidden = true;
 						}
 					}
 				}
@@ -1660,7 +1674,7 @@
 						) {
 							return;
 						}
-						if (updateRow(entry.row, item.state)) {
+						if (updateRow(entry.row, item)) {
 							tracked.delete(id);
 							if (item.state === 'skipped') {
 								++skipped;

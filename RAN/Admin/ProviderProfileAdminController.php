@@ -8,16 +8,17 @@ use RAN\Dashboard;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
 use RAN\RepositoryProvider\{Admin\ProviderAdminMetadata, CredentialedPublicRepositoryBrowser, CredentialValidator, InvalidCredentialInput, InvalidWebhookInput, ProviderCode, ProviderRegistry, UnsupportedProviderCapability, WebhookNormalizer};
-use RAN\Secrets\SecretsFile;
+use RAN\Secrets\{SecretsFile, SecretsStorageUnavailable};
 use RAN\Storage\CredentialUsageReader;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\Admin\Interaction\{CoreAdminInteractionFacade, SignedAdminInteractionRequest};
 
 /** @internal Core provider-profile request and response owner. */
 class ProviderProfileAdminController {
-	public const TARGET_KEY             = 'core_provider_profiles';
-	public const TARGET_SELECTOR        = '#ran-booster-provider-profile-region';
-	private const PROFILE_ERROR_REGIONS = array(
+	public const TARGET_KEY                    = 'core_provider_profiles';
+	public const TARGET_SELECTOR               = '#ran-booster-provider-profile-region';
+	private const STORAGE_UNAVAILABLE_FALLBACK = 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.';
+	private const PROFILE_ERROR_REGIONS        = array(
 		'save-access-profile'    => 'ran-booster-access-profile-error',
 		'delete-access-profile'  => 'ran-booster-delete-access-profile-error',
 		'save-webhook-profile'   => 'ran-booster-webhook-profile-error',
@@ -179,7 +180,7 @@ class ProviderProfileAdminController {
 				// A throwing validator must not leave its row in progress.
 				$this->complete_credential_activity( $activity_id, null );
 			}
-			$error  = $this->record_failure( $exception, 'validate-access-profile', 'credential_validation' );
+			$error  = $this->record_failure( $exception, 'validate-access-profile', 'credential_validation', $this->input_error( $exception ) );
 			$status = $exception instanceof CredentialRequestException ? 422 : 500;
 		}
 
@@ -288,7 +289,7 @@ class ProviderProfileAdminController {
 				$this->dashboard->add_message( $message );
 			}
 		} catch ( \Throwable $exception ) {
-			$error  = $this->record_failure( $exception, 'save-public-lookup-profile', 'public_lookup_profile' );
+			$error  = $this->record_failure( $exception, 'save-public-lookup-profile', 'public_lookup_profile', $this->input_error( $exception ) );
 			$status = $exception instanceof CredentialRequestException ? 422 : 500;
 		}
 
@@ -607,8 +608,12 @@ class ProviderProfileAdminController {
 		?SignedAdminInteractionRequest $request,
 		\Throwable $exception
 	): void {
-		$error        = $this->record_failure( $exception, $action, 'credential_profile' );
-		$htmx_request = $this->is_htmx_request();
+		$storage_unavailable = $exception instanceof SecretsStorageUnavailable;
+		$actionable_error    = $storage_unavailable
+			? $this->storage_unavailable_error()
+			: $this->input_error( $exception );
+		$error               = $this->record_failure( $exception, $action, 'credential_profile', $actionable_error );
+		$htmx_request        = $this->is_htmx_request();
 		// Render the authorized native credential failure in this POST so its
 		// allowlisted draft never needs a redirect, URL payload or persisted store.
 		if ( 'save-access-profile' === $action && ! $htmx_request ) {
@@ -616,31 +621,62 @@ class ProviderProfileAdminController {
 		}
 		if ( null === $request || null === $this->interaction ) {
 			if ( $htmx_request ) {
-				$status = $exception instanceof CredentialRequestException
-					|| $exception instanceof InvalidCredentialInput
-					|| $exception instanceof InvalidWebhookInput
-					? 422
-					: 500;
 				$this->respond_to_htmx_error(
-					$status,
+					null !== $actionable_error ? 422 : 500,
 					$error,
 					self::PROFILE_ERROR_REGIONS[ $action ] ?? null
 				);
 			}
 			return;
 		}
-		if ( $exception instanceof CredentialRequestException || $exception instanceof InvalidCredentialInput || $exception instanceof InvalidWebhookInput ) {
-			$this->interaction->respond_to_provider_profile_validation_failure( $request, $error );
+		if ( null !== $actionable_error ) {
+			$this->interaction->respond_to_provider_profile_validation_failure(
+				$request,
+				$this->bounded_interaction_error( $error, $storage_unavailable )
+			);
 		}
 		$this->interaction->respond_to_provider_profile_unexpected_failure( $request );
+	}
+	private function storage_unavailable_error(): string {
+		/* translators: Keep under 255 UTF-8 bytes so signed admin interaction notices can display this guidance verbatim. */
+		$translated = __( 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.', 'ran-booster' );
+
+		return 1 === preg_match( '/[^\p{Z}\p{C}\s]/u', $translated )
+			? $translated
+			: self::STORAGE_UNAVAILABLE_FALLBACK;
+	}
+	private function bounded_interaction_error( string $error, bool $storage_unavailable ): string {
+		if ( 1 === preg_match( '/[^\p{Z}\p{C}\s]/u', $error )
+			&& strlen( $error ) <= 255
+			&& 1 !== preg_match( '/[\x00-\x1F\x7F]/', $error ) ) {
+			return $error;
+		}
+		$clean = trim( (string) preg_replace( '/[\x00-\x1F\x7F]+/', ' ', $error ) );
+		if ( 1 === preg_match( '/[^\p{Z}\p{C}\s]/u', $clean ) && strlen( $clean ) <= 255 ) {
+			return $clean;
+		}
+		if ( $storage_unavailable ) {
+			return self::STORAGE_UNAVAILABLE_FALLBACK;
+		}
+		$truncated = 1 === preg_match(
+			'/\A(?:[\x00-\x7F]|[\xC2-\xDF][\x80-\xBF]|\xE0[\xA0-\xBF][\x80-\xBF]|[\xE1-\xEC\xEE\xEF][\x80-\xBF]{2}|\xED[\x80-\x9F][\x80-\xBF]|\xF0[\x90-\xBF][\x80-\xBF]{2}|[\xF1-\xF3][\x80-\xBF]{3}|\xF4[\x80-\x8F][\x80-\xBF]{2})*/',
+			substr( $clean, 0, 252 ),
+			$match
+		)
+			? trim( $match[0] )
+			: '';
+
+		return 1 === preg_match( '/[^\p{Z}\p{C}\s]/u', $truncated )
+			? $truncated . '...'
+			: 'Booster could not complete the credential request.';
 	}
 	private function is_htmx_request(): bool {
 		$header = $_SERVER['HTTP_HX_REQUEST'] ?? null;
 
 		return is_string( $header ) && 'true' === strtolower( trim( $header ) );
 	}
-	private function record_failure( \Throwable $exception, string $operation, string $step ): string {
-		$error = $this->safe_error( $exception );
+	private function record_failure( \Throwable $exception, string $operation, string $step, ?string $error ): string {
+		$error ??= __( 'Booster could not complete the credential request.', 'ran-booster' );
 		$this->dashboard->add_failure_message(
 			new \WP_Error( 'ran_booster_credentials_error', $error ),
 			$exception,
@@ -651,12 +687,12 @@ class ProviderProfileAdminController {
 		);
 		return $error;
 	}
-	private function safe_error( \Throwable $exception ): string {
+	private function input_error( \Throwable $exception ): ?string {
 		return $exception instanceof CredentialRequestException
 			|| $exception instanceof InvalidCredentialInput
 			|| $exception instanceof InvalidWebhookInput
 				? $exception->getMessage()
-				: __( 'Booster could not complete the credential request.', 'ran-booster' );
+				: null;
 	}
 	/** @param array<string, mixed> $request Untrusted request fields, validated before use. */
 	private function provider_code( array $request ): ProviderCode {

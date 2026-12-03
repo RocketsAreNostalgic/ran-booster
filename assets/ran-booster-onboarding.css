@@ -436,6 +436,37 @@
 	grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
 }
 
+/* The view sets the state: without a migrator, Create, Open and the Extensions link share one row. */
+.ran-booster-admin .ran-booster-portability__mode-options--native {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.ran-booster-admin
+	.ran-booster-portability__mode-options--native
+	.ran-booster-portability__mode-group {
+	display: contents;
+}
+
+/* With migrators, Create and Open stack on the left and the migrator tiles fill the right column's height. */
+.ran-booster-admin .ran-booster-portability__mode-options--migration {
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.ran-booster-admin
+	.ran-booster-portability__mode-options--migration
+	.ran-booster-portability__mode-group {
+	display: flex;
+	flex-direction: column;
+	gap: var(--ran-booster-space-12);
+}
+
+.ran-booster-admin
+	.ran-booster-portability__mode-options--migration
+	.ran-booster-portability__mode-group
+	> * {
+	flex: 1 1 auto;
+}
+
 .ran-booster-admin .ran-booster-portability__credential-details {
 	display: grid;
 	gap: var(--ran-booster-space-12);
@@ -517,6 +548,22 @@
 	.ran-booster-portability__mode[aria-pressed="true"]
 	.ran-booster-portability__mode-icon {
 	color: var(--ran-booster-color-blue-300);
+}
+
+/* The Extensions link is quieter than Create and Open, which stay the main choices. */
+.ran-booster-admin .ran-booster-portability__mode--extensions {
+	border-style: dashed;
+	text-decoration: none;
+}
+
+.ran-booster-admin .ran-booster-portability__mode--extensions:focus {
+	box-shadow: none;
+}
+
+.ran-booster-admin
+	.ran-booster-portability__mode--extensions
+	.ran-booster-portability__mode-title {
+	font-weight: var(--ran-booster-font-weight-medium);
 }
 
 .ran-booster-admin .ran-booster-portability__mode-title {

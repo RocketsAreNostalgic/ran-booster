@@ -7,6 +7,8 @@ namespace RAN\Tests\Admin;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/WPHook.php';
+require_once dirname( __DIR__ ) . '/Support/WPHTMLTagProcessor.php';
 
 final class PortabilityViewTest extends TestCase {
 
@@ -689,60 +691,67 @@ final class PortabilityViewTest extends TestCase {
 		self::assertStringContainsString( 'data-portability-row="127" data-portability-action="install"', $html );
 	}
 
-	public function test_migration_flow_hook_is_zero_argument_and_discards_partial_failure_output(): void {
-		$argument_count = null;
-		$GLOBALS['ran_booster_admin_view_actions']['ran_booster_portability_render_migration_flows'] = array(
-			static function () use ( &$argument_count ): void {
-				$argument_count = func_num_args();
-				echo '<p>Safe guidance</p>';
-			},
-		);
+	public function test_without_a_migrator_the_chooser_links_to_extensions_in_one_row_of_three(): void {
+		foreach ( array( array(), array( 'ran_booster_portability_render_migration_modes' => array( static function (): void {} ) ) ) as $listeners ) {
+			[ $html ] = $this->render_with_migration_listeners( $listeners );
+			$xpath    = $this->xpath( $html );
 
-		try {
-			$html = $this->render_view();
-			self::assertSame( 0, $argument_count );
-			self::assertStringContainsString( '<p>Safe guidance</p>', $html );
-
-			$GLOBALS['ran_booster_admin_view_actions']['ran_booster_portability_render_migration_flows'] = array(
-				static function (): void {
-					echo 'guidance-secret-canary';
-					throw new \RuntimeException( 'fixture failure' );
-				},
-			);
-
-			self::assertStringNotContainsString( 'guidance-secret-canary', $this->render_view() );
-		} finally {
-			unset( $GLOBALS['ran_booster_admin_view_actions']['ran_booster_portability_render_migration_flows'] );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//*[contains(concat(" ", @class, " "), " ran-booster-portability__mode-options--native ")])' ) );
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-options--migration")])' ) );
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-group--migration")])' ) );
+			self::assertSame( 2.0, $xpath->evaluate( 'count(//*[@class="ran-booster-portability__mode-group"]/button[@data-portability-mode])' ) );
+			$link = $xpath->query( '//*[contains(@class, "ran-booster-portability__mode-options--native")]/a[contains(concat(" ", @class, " "), " ran-booster-portability__mode--extensions ")]' );
+			self::assertInstanceOf( \DOMNodeList::class, $link );
+			self::assertCount( 1, $link );
+			$link = $link->item( 0 );
+			self::assertInstanceOf( \DOMElement::class, $link );
+			self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster-extensions', $link->getAttribute( 'href' ) );
+			foreach ( array( 'aria-pressed', 'aria-controls', 'aria-expanded', 'data-portability-mode' ) as $attribute ) {
+				self::assertFalse( $link->hasAttribute( $attribute ) );
+			}
+			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes this platform-owned property in camelCase.
+			self::assertSame( 'Browse extensions Extensions add migration from other tools.', trim( (string) preg_replace( '/\s+/', ' ', $link->textContent ) ) );
+			self::assertSame( 2, substr_count( $html, 'data-portability-mode=' ) );
 		}
 	}
 
-	public function test_extension_mode_renders_with_the_chooser_before_its_flow(): void {
-		$GLOBALS['ran_booster_admin_view_actions']['ran_booster_portability_render_migration_modes'] = array(
-			static function (): void {
-				echo '<button data-portability-mode="fixture" aria-controls="ran-booster-portability-fixture">Fixture migration</button>';
-			},
-		);
-		$GLOBALS['ran_booster_admin_view_actions']['ran_booster_portability_render_migration_flows'] = array(
-			static function (): void {
-				echo '<section class="ran-booster-portability__flow fixture-migration" id="ran-booster-portability-fixture" hidden>Fixture flow</section>';
-			},
-		);
-
+	public function test_extensions_link_uses_the_network_admin_on_multisite(): void {
+		$GLOBALS['ran_booster_package_view_multisite'] = true;
 		try {
-			$html = $this->render_view();
+			[ $html ] = $this->render_with_migration_listeners( array() );
 		} finally {
-			unset(
-				$GLOBALS['ran_booster_admin_view_actions']['ran_booster_portability_render_migration_modes'],
-				$GLOBALS['ran_booster_admin_view_actions']['ran_booster_portability_render_migration_flows']
-			);
+			unset( $GLOBALS['ran_booster_package_view_multisite'] );
 		}
 
+		self::assertStringContainsString( 'href="https://example.test/wp-admin/network/admin.php?page=ran-booster-extensions"', $html );
+	}
+
+	public function test_a_paired_migrator_replaces_the_extensions_link_in_the_two_column_state(): void {
+		$argument_count = null;
+		[ $html, $log ] = $this->render_with_migration_listeners(
+			array(
+				'ran_booster_portability_render_migration_modes' => array(
+					function () use ( &$argument_count ): void {
+						$argument_count = func_num_args();
+						$this->printer( $this->tile( 'fixture' ) )();
+					},
+				),
+				'ran_booster_portability_render_migration_flows' => array( $this->printer( $this->flow( 'fixture' ) ) ),
+			)
+		);
+		$xpath          = $this->xpath( $html );
+
+		self::assertSame( 0, $argument_count );
+		self::assertSame( array(), $log );
+		self::assertStringNotContainsString( 'ran-booster-portability__mode--extensions', $html );
+		self::assertStringNotContainsString( 'ran-booster-portability__mode-options--native', $html );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-options--migration")])' ) );
+		self::assertSame( 2.0, $xpath->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-options--migration")]/*[@class="ran-booster-portability__mode-group"]/button[@data-portability-mode="export" or @data-portability-mode="import"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-options--migration")]/*[contains(@class, "ran-booster-portability__mode-group--migration")]/button[@data-portability-mode="fixture" and @aria-controls="ran-booster-portability-fixture"])' ) );
 		$create  = strpos( $html, 'data-portability-mode="export"' );
 		$open    = strpos( $html, 'data-portability-mode="import"' );
 		$fixture = strpos( $html, 'data-portability-mode="fixture"' );
 		$flow    = strpos( $html, 'id="ran-booster-portability-fixture"' );
-
-		self::assertSame( 3, substr_count( $html, 'data-portability-mode=' ) );
 		self::assertIsInt( $create );
 		self::assertIsInt( $open );
 		self::assertIsInt( $fixture );
@@ -750,21 +759,226 @@ final class PortabilityViewTest extends TestCase {
 		self::assertLessThan( $open, $create );
 		self::assertLessThan( $fixture, $open );
 		self::assertLessThan( $flow, $fixture );
-		$document = new \DOMDocument();
-		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-		$xpath = new \DOMXPath( $document );
 		$cards = $xpath->query( '//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-portability ")]/*[@data-ran-booster-card="transporter"]' );
 		self::assertInstanceOf( \DOMNodeList::class, $cards );
 		self::assertCount( 3, $cards );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-portability ")]/*[self::header]//h2)' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-portability-export" and @hidden and @aria-labelledby="ran-booster-portability-export-heading"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-portability-import" and @hidden and @aria-labelledby="ran-booster-portability-import-heading"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-portability-mode="fixture" and @aria-controls="ran-booster-portability-fixture"])' ) );
-		self::assertGreaterThan( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-portability-export"]//input)' ) );
-		self::assertGreaterThan( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-portability-import"]//input)' ) );
-		$migration_flow = $xpath->query( '//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-portability ")]/*[@id="ran-booster-portability-fixture" and @hidden and contains(concat(" ", normalize-space(@class), " "), " ran-booster-portability__flow ")]' );
-		self::assertInstanceOf( \DOMNodeList::class, $migration_flow );
-		self::assertCount( 1, $migration_flow );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-portability ")]/*[@id="ran-booster-portability-fixture" and @hidden and contains(concat(" ", normalize-space(@class), " "), " ran-booster-portability__flow ")])' ) );
+	}
+
+	public function test_each_well_formed_migrator_renders_its_pair_in_priority_order(): void {
+		[ $html, $log ] = $this->render_with_migration_listeners(
+			array(
+				'ran_booster_portability_render_migration_modes' => array( $this->printer( $this->tile( 'alpha' ) ), $this->printer( $this->tile( 'beta' ) ) ),
+				'ran_booster_portability_render_migration_flows' => array( $this->printer( $this->flow( 'beta' ) ), $this->printer( $this->flow( 'alpha' ) ) ),
+			)
+		);
+		$xpath          = $this->xpath( $html );
+
+		self::assertSame( array(), $log );
+		self::assertStringNotContainsString( 'ran-booster-portability__mode--extensions', $html );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-options--migration")])' ) );
+		self::assertSame( 2.0, $xpath->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-group--migration")]/button[@data-portability-mode])' ) );
+		self::assertLessThan( (int) strpos( $html, 'data-portability-mode="beta"' ), (int) strpos( $html, 'data-portability-mode="alpha"' ) );
+		self::assertLessThan( (int) strpos( $html, 'id="ran-booster-portability-alpha"' ), (int) strpos( $html, 'id="ran-booster-portability-beta"' ) );
+		self::assertSame( 1, substr_count( $html, 'id="ran-booster-portability-alpha"' ) );
+		self::assertSame( 1, substr_count( $html, 'id="ran-booster-portability-beta"' ) );
+	}
+
+	public function test_a_failing_migrator_loses_only_its_own_output_and_is_logged_once(): void {
+		$failing        = static function (): void {
+			echo 'failure-canary-outer';
+			ob_start();
+			echo 'failure-canary-nested';
+			throw new \RuntimeException( 'fixture failure' );
+		};
+		$level          = ob_get_level();
+		[ $html, $log ] = $this->render_with_migration_listeners(
+			array(
+				'ran_booster_portability_render_migration_modes' => array( $this->printer( $this->tile( 'alpha' ) ), $failing, $this->printer( $this->tile( 'gamma' ) ) ),
+				'ran_booster_portability_render_migration_flows' => array( $this->printer( $this->flow( 'alpha' ) ), $this->printer( $this->flow( 'gamma' ) ) ),
+			)
+		);
+
+		self::assertSame( $level, ob_get_level() );
+		self::assertStringNotContainsString( 'failure-canary', $html );
+		self::assertStringNotContainsString( 'fixture failure', $html );
+		self::assertSame( 1, substr_count( $html, 'data-portability-mode="alpha"' ) );
+		self::assertSame( 1, substr_count( $html, 'data-portability-mode="gamma"' ) );
+		self::assertSame( 1, substr_count( $html, 'id="ran-booster-portability-alpha"' ) );
+		self::assertSame( 1, substr_count( $html, 'id="ran-booster-portability-gamma"' ) );
+		self::assertStringNotContainsString( 'ran-booster-portability__mode--extensions', $html );
+		self::assertSame( array( '[ran-booster] portability extension rendering failed {"step":"portability_migration_modes_render","exception_class":"RuntimeException","exception_code":"0"}' ), $log );
+	}
+
+	public function test_a_failing_lone_migrator_leaves_the_extensions_link(): void {
+		[ $html, $log ] = $this->render_with_migration_listeners(
+			array(
+				'ran_booster_portability_render_migration_modes' => array(
+					static function (): void {
+						echo 'failure-canary';
+						throw new \RuntimeException( 'fixture failure' );
+					},
+				),
+			)
+		);
+
+		self::assertStringNotContainsString( 'failure-canary', $html );
+		self::assertStringContainsString( 'ran-booster-portability__mode-options--native', $html );
+		self::assertStringContainsString( 'ran-booster-portability__mode--extensions', $html );
+		self::assertCount( 1, $log );
+	}
+
+	public function test_open_buffers_left_by_a_migrator_are_collected_with_its_output(): void {
+		$level          = ob_get_level();
+		[ $html, $log ] = $this->render_with_migration_listeners(
+			array(
+				'ran_booster_portability_render_migration_modes' => array(
+					function (): void {
+						ob_start();
+						$this->printer( $this->tile( 'alpha' ) )();
+					},
+				),
+				'ran_booster_portability_render_migration_flows' => array( $this->printer( $this->flow( 'alpha' ) ) ),
+			)
+		);
+
+		self::assertSame( $level, ob_get_level() );
+		self::assertSame( array(), $log );
+		self::assertSame( 1.0, $this->xpath( $html )->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-group--migration")]/button[@data-portability-mode="alpha"])' ) );
+	}
+
+	public function test_unpaired_tiles_and_flows_are_dropped_and_logged(): void {
+		[ $html, $log ] = $this->render_with_migration_listeners(
+			array(
+				'ran_booster_portability_render_migration_modes' => array( $this->printer( $this->tile( 'tile-only' ) ) ),
+				'ran_booster_portability_render_migration_flows' => array( $this->printer( $this->flow( 'flow-only' ) ), $this->printer( '<p>Guidance without a flow root</p>' ) ),
+			)
+		);
+
+		self::assertStringNotContainsString( 'tile-only', $html );
+		self::assertStringNotContainsString( 'flow-only', $html );
+		self::assertStringNotContainsString( 'Guidance without a flow root', $html );
+		self::assertStringContainsString( 'ran-booster-portability__mode-options--native', $html );
+		self::assertStringContainsString( 'ran-booster-portability__mode--extensions', $html );
+		self::assertSame(
+			array(
+				'[ran-booster] portability extension markup dropped {"step":"portability_migration_flows_render","outcome_code":"invalid"}',
+				'[ran-booster] portability extension markup dropped {"step":"portability_migration_modes_render","outcome_code":"unpaired"}',
+				'[ran-booster] portability extension markup dropped {"step":"portability_migration_flows_render","outcome_code":"unpaired"}',
+			),
+			$log
+		);
+	}
+
+	public function test_reserved_duplicate_and_malformed_mode_names_are_dropped_and_logged(): void {
+		[ $html, $log ] = $this->render_with_migration_listeners(
+			array(
+				'ran_booster_portability_render_migration_modes' => array(
+					$this->printer( $this->tile( 'export' ) ),
+					$this->printer( $this->tile( '&#105;mport' ) ),
+					$this->printer( $this->tile( 'wp-pusher', 'First owner' ) ),
+					$this->printer( $this->tile( 'wp-pusher', 'Duplicate owner' ) ),
+					$this->printer( $this->tile( 'Export' ) ),
+					$this->printer( $this->tile( 'alpha' ) . $this->tile( 'beta' ) ),
+					$this->printer( '<button>No mode</button>' ),
+					$this->printer( " \n\t" ),
+				),
+				'ran_booster_portability_render_migration_flows' => array(
+					$this->printer( $this->flow( 'export' ) ),
+					$this->printer( $this->flow( 'wp-pusher', 'First flow' ) ),
+					$this->printer( $this->flow( 'wp-pusher', 'Duplicate flow' ) ),
+				),
+			)
+		);
+		$xpath          = $this->xpath( $html );
+
+		self::assertSame( 1, substr_count( $html, 'data-portability-mode="export"' ) );
+		self::assertSame( 1, substr_count( $html, 'data-portability-mode="import"' ) );
+		self::assertSame( 1, substr_count( $html, 'id="ran-booster-portability-export"' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-group--migration")]/button)' ) );
+		self::assertStringContainsString( 'First owner', $html );
+		self::assertStringContainsString( 'First flow', $html );
+		self::assertStringNotContainsString( 'Duplicate', $html );
+		self::assertStringNotContainsString( 'No mode', $html );
+		self::assertStringNotContainsString( 'mode="Export"', $html );
+		self::assertStringNotContainsString( 'mode="alpha"', $html );
+		$reason = static fn ( string $kind, string $code ): string => '[ran-booster] portability extension markup dropped {"step":"portability_migration_' . $kind . '_render","outcome_code":"' . $code . '"}';
+		self::assertSame(
+			array(
+				$reason( 'modes', 'reserved' ),
+				$reason( 'modes', 'reserved' ),
+				$reason( 'modes', 'duplicate' ),
+				$reason( 'modes', 'invalid' ),
+				$reason( 'modes', 'invalid' ),
+				$reason( 'modes', 'invalid' ),
+				$reason( 'flows', 'reserved' ),
+				$reason( 'flows', 'duplicate' ),
+			),
+			$log
+		);
+	}
+
+	private function printer( string $markup ): \Closure {
+		return static function () use ( $markup ): void {
+			echo $markup; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Prints fixed add-on fixture markup to exercise Core's capture.
+		};
+	}
+
+	private function tile( string $mode, string $label = 'Fixture migration' ): string {
+		return '<button type="button" class="ran-booster-portability__mode" data-portability-mode="' . $mode . '" aria-controls="ran-booster-portability-' . $mode . '" aria-expanded="false" aria-pressed="false">' . $label . '</button>';
+	}
+
+	private function flow( string $mode, string $label = 'Fixture flow' ): string {
+		return '<section class="ran-booster-portability__flow fixture-migration" id="ran-booster-portability-' . $mode . '" hidden><h3 id="ran-booster-portability-' . $mode . '-heading">' . $label . '</h3></section>';
+	}
+
+	private function xpath( string $html ): \DOMXPath {
+		$document = new \DOMDocument();
+		$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+
+		return new \DOMXPath( $document );
+	}
+
+	/**
+	 * Renders with WordPress's registered callbacks for the two migration hooks and captures Booster's log lines.
+	 *
+	 * @param array<string, list<callable>> $listeners Callbacks per migration hook, in priority order.
+	 * @return array{0: string, 1: list<string>}
+	 */
+	private function render_with_migration_listeners( array $listeners ): array {
+		$directory = sys_get_temp_dir() . '/ran-booster-portability-log-' . bin2hex( random_bytes( 4 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/secrets.json' );
+		$capture->start();
+		\RAN\Logging\BoosterLogger::configure_capture( $capture );
+		foreach ( $listeners as $hook => $callbacks ) {
+			$GLOBALS['wp_filter'][ $hook ] = new \WP_Hook(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- No WordPress runtime is loaded; the fixture supplies the registry the view reads.
+			foreach ( $callbacks as $index => $callback ) {
+				$GLOBALS['wp_filter'][ $hook ]->callbacks[ 10 + $index ][ 'fixture-' . $index ] = array(
+					'function'      => $callback,
+					'accepted_args' => 1,
+				);
+			}
+		}
+
+		try {
+			$html = $this->render_view();
+			$log  = array_values( array_map( 'strval', array_column( $capture->snapshot()['entries'], 'line' ) ) );
+		} finally {
+			\RAN\Logging\BoosterLogger::configure_capture( null );
+			unset( $GLOBALS['wp_filter'] );
+			foreach ( array( '/ran-booster-debug.php', '/ran-booster-debug.php.lock' ) as $file ) {
+				if ( is_file( $directory . $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+					unlink( $directory . $file );
+				}
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $directory );
+		}
+
+		return array( $html, $log );
 	}
 
 	/**

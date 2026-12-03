@@ -915,6 +915,24 @@ Core remains source-agnostic and exception-contains each hook independently.
 These hooks are not a registry, dashboard tab or whole-view replacement, and
 they supply no Core service or data.
 
+Transporter runs each callback on its two hooks separately, in priority order,
+with no arguments, inside its own output buffer and `Throwable` boundary. A
+failing callback loses only its own output, including buffers it left open, and
+Core logs the failure once under the `portability_migration_modes_render` or
+`portability_migration_flows_render` step. Each modes callback prints exactly
+one element with a `data-portability-mode="<mode>"` attribute, and each flows
+callback prints exactly one `.ran-booster-portability__flow` element with
+`id="ran-booster-portability-<mode>"`. A mode is 1 to 64 lowercase letters,
+digits, hyphens or underscores. Core reads both with `WP_HTML_Tag_Processor`
+and prints a tile only when its flow also rendered, and a flow only when its
+tile also rendered. It drops `export` and `import`, which Core owns, and any
+mode an earlier callback already claimed: the first owner keeps it. Use a mode
+named for your add-on, such as `wp-pusher`. Every dropped chunk is logged with
+an `outcome_code` of `invalid`, `reserved`, `duplicate` or `unpaired`. Core
+wraps its own Create and Open tiles and the add-on tiles in separate groups;
+add-ons print only their own tile. When no pair survives, Core shows its own
+link to Extensions in place of the add-on tiles.
+
 Core's release-management controls obtain each mutation's purpose-specific
 nonce action from the internal `ReleaseTrackingFacade`. The action is bound to
 the operation, package type, exact identifier and current source revision. The

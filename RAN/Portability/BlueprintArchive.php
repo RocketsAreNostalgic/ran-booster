@@ -26,9 +26,6 @@ final class BlueprintArchive {
 	public const SEAL_FORMAT  = 'ran-booster-sealed-blueprint';
 	public const SEAL_VERSION = 1;
 
-	/** Argon2id parameter pairs a sealed header may name; any other pair is refused before a key is derived. */
-	private const PWHASH_PARAMETERS = array( array( SODIUM_CRYPTO_PWHASH_OPSLIMIT_INTERACTIVE, SODIUM_CRYPTO_PWHASH_MEMLIMIT_INTERACTIVE ) );
-
 	public function write_to( string $path, #[\SensitiveParameter] PackageBlueprint $blueprint, #[\SensitiveParameter] ?string $password ): void {
 		$password = '' === $password ? null : $password;
 		$sealed   = array() !== $blueprint->credentials;
@@ -66,8 +63,14 @@ final class BlueprintArchive {
 		}
 	}
 
-	public function read_from( string $path, #[\SensitiveParameter] ?string $password ): PackageBlueprint {
-		$password = '' === $password ? null : $password;
+	/**
+	 * Only actionable format or runtime refusals are exposed to the administrator.
+	 *
+	 * @param-out 'legacy_format'|'sealing_unavailable'|null $refusal_code Cleared on success and on generic failures.
+	 */
+	public function read_from( string $path, #[\SensitiveParameter] ?string $password, ?string &$refusal_code = null ): PackageBlueprint {
+		$refusal_code = null;
+		$password     = '' === $password ? null : $password;
 		if ( ! class_exists( ZipArchive::class ) || ! is_file( $path ) || 0 === filesize( $path ) || filesize( $path ) > self::MAX_BYTES ) {
 			throw new InvalidArgumentException( 'The portability archive is invalid.' );
 		}
@@ -92,6 +95,10 @@ final class BlueprintArchive {
 				throw new InvalidArgumentException();
 			}
 			$sealed = self::SEALED_ENTRY === $stat['name'];
+			if ( $sealed && ! self::sealing_available() ) {
+				$code = 'sealing_unavailable';
+				throw new InvalidArgumentException();
+			}
 			if ( ( null !== $password ) !== $sealed || ( null !== $password && ! self::accepts_password( $password ) ) ) {
 				throw new InvalidArgumentException();
 			}
@@ -111,6 +118,9 @@ final class BlueprintArchive {
 
 			return $blueprint;
 		} catch ( Throwable ) {
+			if ( in_array( $code, array( 'legacy_format', 'sealing_unavailable' ), true ) ) {
+				$refusal_code = $code;
+			}
 			if ( null !== $code ) {
 				self::log_refusal( $code );
 			}
@@ -149,8 +159,8 @@ final class BlueprintArchive {
 			'format'   => self::SEAL_FORMAT,
 			'version'  => self::SEAL_VERSION,
 			'kdf'      => 'argon2id13',
-			'opslimit' => self::PWHASH_PARAMETERS[0][0],
-			'memlimit' => self::PWHASH_PARAMETERS[0][1],
+			'opslimit' => SODIUM_CRYPTO_PWHASH_OPSLIMIT_INTERACTIVE,
+			'memlimit' => SODIUM_CRYPTO_PWHASH_MEMLIMIT_INTERACTIVE,
 			'salt'     => sodium_bin2base64( random_bytes( SODIUM_CRYPTO_PWHASH_SALTBYTES ), SODIUM_BASE64_VARIANT_ORIGINAL ),
 			'nonce'    => sodium_bin2base64( $nonce, SODIUM_BASE64_VARIANT_ORIGINAL ),
 		);
@@ -166,10 +176,6 @@ final class BlueprintArchive {
 
 	/** @param-out string $code */
 	private static function unseal( string $envelope, #[\SensitiveParameter] string $password, ?string &$code ): string {
-		if ( ! self::sealing_available() ) {
-			$code = 'sealing_unavailable';
-			throw new InvalidArgumentException();
-		}
 		$code   = 'unseal_failed';
 		$header = json_decode( $envelope, true, 2, JSON_THROW_ON_ERROR );
 		// Only the exact canonical bytes are accepted, so no whitespace, escape or duplicate member variant authenticates as the same header.
@@ -178,7 +184,7 @@ final class BlueprintArchive {
 			throw new InvalidArgumentException();
 		}
 		// A crafted header must not choose the memory or time spent deriving the key.
-		if ( ! in_array( array( $header['opslimit'], $header['memlimit'] ), self::PWHASH_PARAMETERS, true ) ) {
+		if ( SODIUM_CRYPTO_PWHASH_OPSLIMIT_INTERACTIVE !== $header['opslimit'] || SODIUM_CRYPTO_PWHASH_MEMLIMIT_INTERACTIVE !== $header['memlimit'] ) {
 			$code = 'seal_parameters_rejected';
 			throw new InvalidArgumentException();
 		}

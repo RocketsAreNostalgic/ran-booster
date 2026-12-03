@@ -63,6 +63,16 @@ final readonly class PortabilityController {
 		if ( array() !== $credentials && ! current_user_can( 'activate_plugins' ) ) {
 			return $this->export_failure( __( 'You do not have permission to export repository credentials.', 'ran-booster' ), 403, 'authority' );
 		}
+		if ( array() !== $credentials && ! BlueprintArchive::sealing_available() ) {
+			BoosterLogger::log(
+				'Blueprint archive refused.',
+				array(
+					'operation'    => 'portability_archive',
+					'outcome_code' => 'sealing_unavailable',
+				)
+			);
+			return $this->export_failure( self::archive_refusal_message( 'sealing_unavailable' ), 503 );
+		}
 		$password       = $this->password_from_request( 'password' );
 		$confirmation   = $this->password_from_request( 'password_confirmation' );
 		$password_error = $this->export_password_error( array() !== $credentials, $password, $confirmation );
@@ -85,30 +95,9 @@ final readonly class PortabilityController {
 			return $this->export_failure( __( 'Booster could not read the managed package selection. Try again.', 'ran-booster' ), 500, 'export', $failure );
 		}
 
-		$root = get_temp_dir();
-		// tempnam() falls back to the system directory with a notice when a writable root is still unusable; contain the notice and refuse below.
-		set_error_handler( static fn (): bool => true, E_NOTICE ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Scoped to this one native call.
+		$step = 'temp_dir';
 		try {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Native probe before native tempnam(); WP_Filesystem is not loaded for this request.
-			$path = is_dir( $root ) && is_writable( $root ) ? tempnam( $root, 'ran-booster-blueprint-' ) : false;
-		} finally {
-			restore_error_handler();
-		}
-		if ( false === $path || realpath( dirname( $path ) ) !== realpath( $root ) ) {
-			if ( is_string( $path ) && is_file( $path ) ) {
-				unlink( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Removes only this request's misplaced staging file.
-			}
-			return $this->export_failure( __( 'Booster could not create the Blueprint ZIP. Try again.', 'ran-booster' ), 500, 'temp_dir' );
-		}
-		// A fatal error after this point skips the finally below; never leave the archive behind.
-		register_shutdown_function( static fn () => is_file( $path ) && unlink( $path ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Removes only this request's generated ZIP.
-		try {
-			try {
-				$this->archive->write_to( $path, $blueprint, array() === $blueprint->credentials ? null : $password );
-			} catch ( Throwable $failure ) {
-				return $this->export_failure( __( 'Booster could not create the Blueprint ZIP. Try again.', 'ran-booster' ), 500, 'archive_write', $failure );
-			}
-			$bytes = $this->archive_bytes( $path );
+			$bytes = $this->staged_export_bytes( $blueprint, $password, $step );
 			nocache_headers();
 			header( 'Content-Type: application/zip' );
 			header( 'X-RAN-Blueprint-Requirement-Warnings: ' . (string) count( $report ) );
@@ -116,12 +105,8 @@ final readonly class PortabilityController {
 			header( 'Content-Length: ' . (string) strlen( $bytes ) );
 			echo $bytes; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Emits only the fully read, bounded ZIP after validation.
 		} catch ( Throwable $failure ) {
-			return $this->export_failure( __( 'Booster could not read the Blueprint ZIP. Try again.', 'ran-booster' ), 500, 'archive_read', $failure );
-		} finally {
-			if ( is_file( $path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Removes only this request's generated ZIP.
-				unlink( $path );
-			}
+			$message = 'archive_read' === $step ? __( 'Booster could not read the Blueprint ZIP. Try again.', 'ran-booster' ) : __( 'Booster could not create the Blueprint ZIP. Try again.', 'ran-booster' );
+			return $this->export_failure( $message, 500, $step, 'temp_dir' === $step ? null : $failure );
 		}
 
 		$this->record_export( $blueprint );
@@ -254,6 +239,65 @@ final readonly class PortabilityController {
 		return gmdate( 'Ymd-His', $timestamp ) . '_' . $host . '_ran_booster_blueprint.zip';
 	}
 
+	private function staged_export_bytes( #[\SensitiveParameter] PackageBlueprint $blueprint, #[\SensitiveParameter] ?string $password, string &$step ): string {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Keep filesystem warnings, including open_basedir restrictions on ancestors, inside the export boundary.
+		set_error_handler( static fn (): bool => true, E_WARNING );
+		try {
+			clearstatcache( true );
+			$root = rtrim( get_temp_dir(), '/\\' );
+			if ( '' === $root || realpath( $root ) !== $root || ! is_dir( $root ) ) {
+				throw new InvalidArgumentException();
+			}
+			// A shared writable ancestor needs sticky-directory protection against replacing another user's entry.
+			for ( $ancestor = $root; ; $ancestor = dirname( $ancestor ) ) {
+				$mode = fileperms( $ancestor );
+				if ( false === $mode || ( 0 !== ( $mode & 0022 ) && 0 === ( $mode & 01000 ) ) ) {
+					throw new InvalidArgumentException();
+				}
+				if ( dirname( $ancestor ) === $ancestor ) {
+					break;
+				}
+			}
+			$directory = $root . DIRECTORY_SEPARATOR . 'ran-booster-blueprint-' . bin2hex( random_bytes( 16 ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Atomic private creation must succeed under the chosen root, with no fallback.
+			if ( ! mkdir( $directory, 0700 ) ) {
+				throw new InvalidArgumentException();
+			}
+		} finally {
+			restore_error_handler();
+		}
+		$path    = $directory . DIRECTORY_SEPARATOR . BlueprintArchive::FILENAME;
+		$pending = true;
+		$cleanup = static function () use ( $directory, $path, &$pending ): void {
+			if ( $pending ) {
+				if ( is_file( $path ) ) {
+					unlink( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Removes only the archive inside this request's private directory.
+				}
+				$pending = ! rmdir( $directory ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this request's directory after the archive.
+			}
+		};
+		register_shutdown_function( $cleanup );
+		try {
+			if ( 0700 !== ( fileperms( $directory ) & 0777 ) ) {
+				throw new InvalidArgumentException();
+			}
+			$step = 'archive_write';
+			$this->archive->write_to( $path, $blueprint, array() === $blueprint->credentials ? null : $password );
+			$step = 'archive_read';
+			return $this->archive_bytes( $path );
+		} finally {
+			$cleanup();
+		}
+	}
+
+	private static function archive_refusal_message( ?string $code ): string {
+		return match ( $code ) {
+			'sealing_unavailable' => __( 'Enable the PHP Sodium extension to use Blueprints that include credentials.', 'ran-booster' ),
+			'legacy_format' => __( 'This Blueprint uses an older format and must be exported again.', 'ran-booster' ),
+			default => __( 'Booster could not read this Blueprint. If it includes credentials, enter its ZIP password and try again.', 'ran-booster' ),
+		};
+	}
+
 	private function archive_bytes( string $path ): string {
 		$size = is_file( $path ) ? filesize( $path ) : false;
 		if ( ! is_int( $size ) || $size < 1 || $size > BlueprintArchive::MAX_BYTES ) {
@@ -289,7 +333,7 @@ final readonly class PortabilityController {
 		}
 
 		try {
-			$blueprint = $this->archive->read_from( $upload['tmp_name'], $this->password_from_request( 'password' ) );
+			$blueprint = $this->archive->read_from( $upload['tmp_name'], $this->password_from_request( 'password' ), $refusal_code );
 			try {
 				$decisions = $this->credential_decisions( $blueprint );
 				$targets   = $this->target_credential_ids();
@@ -304,7 +348,7 @@ final readonly class PortabilityController {
 		} catch ( PackageStorageFailure $failure ) {
 			return wp_send_json_error( array( 'message' => $failure->getMessage() ), $failure->is_database_unsupported() ? 503 : 500 );
 		} catch ( Throwable ) {
-			return wp_send_json_error( array( 'message' => __( 'Booster could not read this Blueprint. If it includes credentials, enter its ZIP password and try again.', 'ran-booster' ) ), 400 );
+			return wp_send_json_error( array( 'message' => self::archive_refusal_message( $refusal_code ?? null ) ), 400 );
 		}
 	}
 
@@ -322,7 +366,7 @@ final readonly class PortabilityController {
 		}
 
 		try {
-			$blueprint = $this->archive->read_from( $upload['tmp_name'], $this->password_from_request( 'password' ) );
+			$blueprint = $this->archive->read_from( $upload['tmp_name'], $this->password_from_request( 'password' ), $refusal_code );
 			$package   = $blueprint->packages[ $row ] ?? null;
 			$ordinal   = $package instanceof BlueprintPackage ? $this->credential_ordinal_for_package( $blueprint, $package ) : null;
 			try {
@@ -372,6 +416,14 @@ final readonly class PortabilityController {
 			);
 			return wp_send_json_error( array( 'message' => $failure->getMessage() ), $failure->is_database_unsupported() ? 503 : 500 );
 		} catch ( Throwable $failure ) {
+			if ( isset( $refusal_code ) ) {
+				return wp_send_json_success(
+					array(
+						'status'  => 'failed',
+						'message' => self::archive_refusal_message( $refusal_code ),
+					)
+				);
+			}
 			return wp_send_json_success( $this->apply_failure( $failure ) );
 		}
 	}
@@ -601,7 +653,7 @@ final readonly class PortabilityController {
 			return __( 'The passwords do not match. Nothing was exported.', 'ran-booster' );
 		}
 		if ( ! BlueprintArchive::accepts_password( $password ) ) {
-			return __( 'Use at least 20 characters, or generate one. Nothing was exported.', 'ran-booster' );
+			return __( 'Use 20 to 256 characters with at least 10 distinct characters, or generate a password.', 'ran-booster' );
 		}
 
 		return null;

@@ -1347,7 +1347,11 @@ final class PortabilityControllerTest extends TestCase {
 	public function test_failed_archive_read_returns_acontroller_error_and_removes_the_temporary_zip(): void {
 		$_POST['packages']                                 = array( 'plugin' => array( 'example/example.php' ) );
 		$_POST['response_format']                          = 'json';
-		$GLOBALS['ran_booster_repository_admin_file_read'] = false;
+		$staged_path                                       = '';
+		$GLOBALS['ran_booster_repository_admin_file_read'] = static function ( string $path ) use ( &$staged_path ): false {
+			$staged_path = $path;
+			return false;
+		};
 
 		$this->start_log_capture();
 		try {
@@ -1362,10 +1366,34 @@ final class PortabilityControllerTest extends TestCase {
 		self::assertSame( 500, $result['status'] );
 		self::assertSame( 'Booster could not read the Blueprint ZIP. Try again.', $result['data']['message'] );
 		self::assertSame( array(), $this->export_activity?->inserted );
-		$paths = array_filter( $GLOBALS['ran_booster_repository_admin_temporary_files'] ?? array(), 'is_string' );
-		self::assertNotSame( array(), $paths );
-		foreach ( $paths as $path ) {
-			self::assertFileDoesNotExist( $path );
+		self::assertNotSame( '', $staged_path );
+		self::assertFileDoesNotExist( $staged_path );
+		self::assertDirectoryDoesNotExist( dirname( $staged_path ) );
+	}
+
+	public function test_package_only_export_uses_a_fresh_private_directory_and_cleans_up_before_delivery_without_sodium(): void {
+		$directories = array();
+		$blueprint   = new PackageBlueprint( array( $this->blueprint_package() ) );
+		$controller  = $this->export_controller();
+		$method      = ( new ReflectionClass( $controller ) )->getMethod( 'staged_export_bytes' );
+		$step        = 'temp_dir';
+		$GLOBALS['ran_booster_repository_admin_file_read']    = static function ( string $path ) use ( &$directories, $blueprint ): string|false {
+			$directory     = dirname( $path );
+			$directories[] = $directory;
+			self::assertSame( sys_get_temp_dir(), dirname( $directory ) );
+			self::assertSame( 0700, fileperms( $directory ) & 0777 );
+			self::assertSame( $blueprint->canonical_json(), ( new BlueprintArchive() )->read_from( $path, null )->canonical_json() );
+			return file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads only the verified temporary ZIP fixture.
+		};
+		$GLOBALS['ran_booster_test_without_blueprint_sodium'] = true;
+		try {
+			for ( $export = 0; $export < 2; ++$export ) {
+				self::assertStringStartsWith( 'PK', $method->invokeArgs( $controller, array( $blueprint, null, &$step ) ) );
+				self::assertDirectoryDoesNotExist( $directories[ $export ] );
+			}
+			self::assertNotSame( $directories[0], $directories[1] );
+		} finally {
+			unset( $GLOBALS['ran_booster_test_without_blueprint_sodium'], $GLOBALS['ran_booster_repository_admin_file_read'] );
 		}
 	}
 
@@ -1652,13 +1680,92 @@ final class PortabilityControllerTest extends TestCase {
 		unset( $GLOBALS['ran_booster_repository_admin_capabilities'] );
 		$result = $this->export_controller()->handle_export();
 		self::assertSame( 400, $result['status'] );
-		self::assertSame( 'Use at least 20 characters, or generate one. Nothing was exported.', $result['data']['message'] );
+		self::assertSame( 'Use 20 to 256 characters with at least 10 distinct characters, or generate a password.', $result['data']['message'] );
 
 		// Package-only export keeps working without that authority; it fails later, at the stubbed archive read.
 		unset( $_POST['credentials'], $_POST['password'], $_POST['password_confirmation'] );
 		$GLOBALS['ran_booster_repository_admin_capabilities'] = array( 'activate_plugins' => false );
 		$GLOBALS['ran_booster_repository_admin_file_read']    = false;
 		self::assertSame( 500, $this->export_controller()->handle_export()['status'] );
+	}
+
+	public function test_missing_sodium_refuses_selected_credentials_before_reading_the_store(): void {
+		$_POST['packages']              = array( 'plugin' => array( 'example/example.php' ) );
+		$_POST['response_format']       = 'json';
+		$_POST['credentials']           = array( 'gh' => array( 'valid-profile' ) );
+		$_POST['password']              = 'correct-horse-battery-staple';
+		$_POST['password_confirmation'] = 'correct-horse-battery-staple';
+		$secrets                        = new PortabilityReadinessSpySecretsFile( false );
+		$controller                     = $this->export_controller( $secrets );
+
+		$this->start_log_capture();
+		$GLOBALS['ran_booster_test_without_blueprint_sodium'] = true;
+		try {
+			$result = $controller->handle_export();
+			self::assertSame( 503, $result['status'] );
+			self::assertSame( 'Enable the PHP Sodium extension to use Blueprints that include credentials.', $result['data']['message'] );
+			self::assertSame( array( '[ran-booster] Blueprint archive refused. {"operation":"portability_archive","outcome_code":"sealing_unavailable"}' ), $this->captured_log_lines() );
+			self::assertSame( 0, $secrets->readiness_checks );
+			self::assertSame( array(), $secrets->material_reads );
+		} finally {
+			unset( $GLOBALS['ran_booster_test_without_blueprint_sodium'] );
+			$this->stop_log_capture();
+		}
+		self::assertSame( 409, $controller->handle_export()['status'] );
+		self::assertSame( 1, $secrets->readiness_checks );
+	}
+
+	#[DataProvider( 'actionable_archive_refusals' )]
+	public function test_preview_and_apply_explain_actionable_archive_refusals( bool $legacy, string $message ): void {
+		$file = $this->blueprint_archive( $this->credential_blueprint(), 'correct-horse-battery-staple' );
+		try {
+			if ( $legacy ) {
+				if ( ! \ZipArchive::isEncryptionMethodSupported( \ZipArchive::EM_AES_256, true ) ) {
+					self::markTestSkipped( 'This libzip cannot write an AES-256 fixture.' );
+				}
+				$zip = new \ZipArchive();
+				self::assertTrue( $zip->open( $file, \ZipArchive::OVERWRITE ) );
+				self::assertTrue( $zip->addFromString( BlueprintArchive::ENTRY, '{}' ) );
+				self::assertTrue( $zip->setEncryptionName( BlueprintArchive::ENTRY, \ZipArchive::EM_AES_256, 'archive-test-password' ) );
+				self::assertTrue( $zip->close() );
+			} else {
+				$GLOBALS['ran_booster_test_without_blueprint_sodium'] = true;
+			}
+			$this->set_uploaded_blueprint( $file );
+			$_POST['row'] = '0';
+			$controller   = $this->export_controller();
+			$preview      = $controller->handle_preview();
+			$apply        = $controller->handle_apply();
+			self::assertSame(
+				array(
+					'success' => false,
+					'data'    => array( 'message' => $message ),
+					'status'  => 400,
+				),
+				$preview
+			);
+			self::assertSame(
+				array(
+					'success' => true,
+					'data'    => array(
+						'status'  => 'failed',
+						'message' => $message,
+					),
+				),
+				$apply
+			);
+		} finally {
+			unset( $GLOBALS['ran_booster_test_without_blueprint_sodium'] );
+			unlink( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Removes the generated upload fixture.
+		}
+	}
+
+	/** @return array<string,array{bool,string}> */
+	public static function actionable_archive_refusals(): array {
+		return array(
+			'missing sodium' => array( false, 'Enable the PHP Sodium extension to use Blueprints that include credentials.' ),
+			'old format'     => array( true, 'This Blueprint uses an older format and must be exported again.' ),
+		);
 	}
 
 	public function test_credential_import_needs_secret_authority_and_allowed_file_changes(): void {
@@ -1798,14 +1905,21 @@ final class PortabilityControllerTest extends TestCase {
 		if ( ! is_readable( $restricted[1] . '/.' ) ) {
 			$roots[] = $restricted[1] . '/';
 		}
+		$link = sys_get_temp_dir() . '/blueprint-root-link';
+		self::assertTrue( symlink( sys_get_temp_dir(), $link ) );
+		$roots[] = $link . '/';
+		$shared  = sys_get_temp_dir() . '/blueprint-unsafe-root';
+		self::assertTrue( mkdir( $shared, 0700 ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates a root with controlled permissions.
+		self::assertTrue( chmod( $shared, 0777 ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Models a shared root without the sticky bit.
+		$roots[] = $shared;
 		$notices = array();
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Records any tempnam() fallback notice that escapes the controller.
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Checks that staging failures do not leak native paths in PHP warnings.
 		set_error_handler(
 			static function ( int $level, string $message ) use ( &$notices ): bool {
 				$notices[] = $level . ':' . $message;
 				return true;
 			},
-			E_NOTICE
+			E_NOTICE | E_WARNING
 		);
 		$this->start_log_capture();
 		try {
@@ -1819,17 +1933,15 @@ final class PortabilityControllerTest extends TestCase {
 			$this->stop_log_capture();
 			restore_error_handler();
 			unset( $GLOBALS['ran_booster_repository_admin_temp_dir'] );
+			unlink( $link ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Removes only the fixture symlink.
+			rmdir( $shared ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only the fixture directory.
 			foreach ( $restricted as $directory ) {
 				rmdir( $directory ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes this test's own directory.
 			}
 		}
 
 		self::assertSame( array_fill( 0, count( $roots ), '[ran-booster] Blueprint export failed. {"operation":"portability_export","step":"temp_dir","http_status":"500"}' ), $lines );
-		// The unsearchable root reaches tempnam(), which stages in the system directory; that file is removed and its notice contained.
-		self::assertSame( array(), array_filter( $GLOBALS['ran_booster_repository_admin_temporary_files'] ?? array(), static fn ( mixed $path ): bool => is_string( $path ) && file_exists( $path ) ) );
 		self::assertSame( array(), $notices );
-		// Only the unsearchable root, when it applies, gets as far as tempnam().
-		self::assertCount( in_array( $restricted[1] . '/', $roots, true ) ? 1 : 0, $GLOBALS['ran_booster_repository_admin_temporary_files'] ?? array() );
 	}
 
 	#[DataProvider( 'invalid_credential_selections' )]
@@ -2471,6 +2583,8 @@ final class PortabilityControllerTest extends TestCase {
 		yield 'unprotected' => array( false, null, null, null );
 		yield 'missing' => array( true, null, null, 'Choose a Blueprint password before exporting credentials.' );
 		yield 'mismatch' => array( true, 'correct-horse-battery-staple', 'different-password-value', 'The passwords do not match. Nothing was exported.' );
+		yield 'nine distinct characters at a valid length' => array( true, '12345678912345678912', '12345678912345678912', 'Use 20 to 256 characters with at least 10 distinct characters, or generate a password.' );
+		yield 'minimum length and variety' => array( true, '01234567890123456789', '01234567890123456789', null );
 		yield 'matching' => array( true, 'correct-horse-battery-staple', 'correct-horse-battery-staple', null );
 	}
 
@@ -2575,7 +2689,7 @@ final class PortabilityControllerTest extends TestCase {
 		return ( new ReflectionClass( PortabilityController::class ) )->newInstanceWithoutConstructor();
 	}
 
-	private function export_controller(): PortabilityController {
+	private function export_controller( ?SecretsFile $secrets = null ): PortabilityController {
 		$package = $this->createStub( \RAN\Package::class );
 		$package->method( 'get_identifier' )->willReturn( 'example/example.php' );
 		$package->method( 'get_display_name' )->willReturn( 'Example' );
@@ -2586,7 +2700,7 @@ final class PortabilityControllerTest extends TestCase {
 		$package->method( 'get_branch' )->willReturn( 'main' );
 		$package->method( 'is_private' )->willReturn( false );
 		$package->method( 'get_subdirectory' )->willReturn( null );
-		$package->method( 'get_credential_id' )->willReturn( '' );
+		$package->method( 'get_credential_id' )->willReturn( 'valid-profile' );
 		$package->method( 'get_source' )->willReturn( PackageSource::BRANCH );
 		$package->method( 'get_source_revision' )->willReturn( 1 );
 		$plugins = $this->createStub( PluginRepository::class );
@@ -2598,7 +2712,7 @@ final class PortabilityControllerTest extends TestCase {
 		$this->export_activity                   = new \RAN\Tests\Activity\ActivityConnection();
 
 		return new PortabilityController(
-			new ManagedPackageBlueprintExporter( $plugins, $themes, new SecretsFile( null, array() ) ),
+			new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets ?? new SecretsFile( null, array() ) ),
 			new BlueprintArchive(),
 			( new ReflectionClass( PortabilityApplicationService::class ) )->newInstanceWithoutConstructor(),
 			( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
@@ -2809,4 +2923,13 @@ final class PortabilityReadinessSpySecretsFile extends SecretsFile {
 
 		return parent::with_temporary_credential( $provider, $metadata, $secret, $operation );
 	}
+}
+
+// phpcs:ignore Universal.Namespaces.OneDeclarationPerFile.MultipleFound -- The missing-extension fixture shadows only the archive namespace used by these controller tests.
+namespace RAN\Portability;
+
+/** Models a host with only sodium_compat while retaining the real extension for archive fixture creation. */
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed -- The controller tests model native Sodium being absent even when the test runner has it loaded.
+function extension_loaded( string $extension ): bool {
+	return ( 'sodium' !== $extension || empty( $GLOBALS['ran_booster_test_without_blueprint_sodium'] ) ) && \extension_loaded( $extension );
 }

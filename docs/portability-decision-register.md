@@ -116,8 +116,8 @@ reports credential availability separately from the package outcome, without
 claiming whether a deterministic imported profile was newly created. Source
 profile IDs, target profile IDs, and both export and import choices remain
 request-only authority selectors and are not added to the Blueprint document.
-Blueprint V1, Portability API 2, Provider API 8, and Add-on API 15 are
-unchanged.
+At the time of those landings, Blueprint V1, Portability API 2, Provider API 8,
+and Add-on API 15 remained unchanged.
 
 ## Implemented corrections
 

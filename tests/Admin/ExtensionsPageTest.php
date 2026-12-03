@@ -395,8 +395,17 @@ final class ExtensionsPageTest extends TestCase {
 		$this->define_apis_compatible_with_existing_extension_catalogue();
 		$_GET['ran_booster_extension_result'] = 'installed';
 		$_GET['ran_booster_extension_id']     = 'ran-booster-bitbucket';
-		self::assertStringNotContainsString( 'Extension installed.', $this->render() );
-		$GLOBALS['ran_booster_extensions_plugins']['ran-booster-bitbucket/ran-booster-bitbucket.php'] = array( 'Version' => '0.1.0-beta.21' );
+		$output                               = $this->render();
+		self::assertStringNotContainsString( 'Extension installed.', $output );
+		self::assertStringContainsString( 'data-feedback-key="extension_result" class="notice inline notice-info', $output );
+		self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info"', $output );
+		self::assertStringContainsString( '<p>Check the current extension status in Plugins.</p>', $output );
+		$plugin = 'ran-booster-bitbucket/ran-booster-bitbucket.php';
+		$GLOBALS['ran_booster_extensions_plugins'][ $plugin ] = array( 'Version' => '0.1.0-beta.20' );
+		$output = $this->render();
+		self::assertStringNotContainsString( 'Extension installed.', $output );
+		self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info"', $output );
+		$GLOBALS['ran_booster_extensions_plugins'][ $plugin ] = array( 'Version' => '0.1.0-beta.21' );
 		$output = $this->render();
 		self::assertStringContainsString( 'Extension installed.', $output );
 		self::assertStringContainsString( 'data-feedback-key="extension_installed" data-intent="success" role="status">Extension installed.</div>', $output );
@@ -404,6 +413,7 @@ final class ExtensionsPageTest extends TestCase {
 		$_GET['ran_booster_extension_id'] = '<script>alert(1)</script>';
 		$output                           = $this->render();
 		self::assertStringNotContainsString( 'Extension installed.', $output );
+		self::assertStringNotContainsString( 'data-feedback-key="extension_result"', $output );
 		self::assertStringNotContainsString( '<script>alert(1)</script>', $output );
 	}
 
@@ -741,7 +751,11 @@ final class ExtensionsPageTest extends TestCase {
 		$GLOBALS['ran_booster_extensions_plugins'][ $plugin ] = array( 'Version' => '0.1.0-beta.21' );
 		$_GET['ran_booster_extension_result']                 = 'activated';
 		$_GET['ran_booster_extension_id']                     = 'ran-booster-bitbucket';
-		self::assertStringNotContainsString( 'Extension activated.', $this->render() );
+		$output = $this->render();
+		self::assertStringNotContainsString( 'Extension activated.', $output );
+		self::assertStringContainsString( 'data-feedback-key="extension_result" class="notice inline notice-info', $output );
+		self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info"', $output );
+		self::assertStringContainsString( '<p>Check the current extension status in Plugins.</p>', $output );
 
 		$GLOBALS['ran_booster_extensions_active_plugins'] = array( $plugin );
 		$output = $this->render();

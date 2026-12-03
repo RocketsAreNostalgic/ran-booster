@@ -156,7 +156,8 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 			self::fail( 'The rendered notice did not include its state nonce.' );
 		}
 		$_POST['state'] = $matches[1];
-		self::assertStringContainsString( 'Acknowledge this incident', $html );
+		self::assertStringContainsString( 'class="button hide-if-no-js" data-ran-booster-notice-preference-mode="acknowledge">Acknowledge this incident', $html );
+		self::assertSame( 1, substr_count( $html, 'hide-if-no-js' ) );
 		$result = ( new DeploymentAdminController( $this->createStub( Dashboard::class ), monitor: $monitor ) )->handle();
 
 		self::assertTrue( $result['success'] );

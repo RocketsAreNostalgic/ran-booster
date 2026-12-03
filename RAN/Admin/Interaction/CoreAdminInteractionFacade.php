@@ -124,7 +124,7 @@ final class CoreAdminInteractionFacade implements
 		string $provider
 	): SignedAdminInteractionRequest {
 		$contract = self::PROVIDER_PROFILE_ACTIONS[ $action ] ?? null;
-		if ( ! is_array( $contract ) || 1 !== preg_match( '/^[a-z][a-z0-9_-]{0,31}$/', $provider ) ) {
+		if ( ! is_array( $contract ) || 1 !== preg_match( '/^[a-z][a-z0-9_-]{0,31}$/D', $provider ) ) {
 			throw new InvalidArgumentException( 'Provider profile interaction route is invalid.' );
 		}
 
@@ -284,7 +284,7 @@ final class CoreAdminInteractionFacade implements
 		if ( 'ran-booster' !== ( $query['page'] ?? null )
 			|| 'repositories' !== ( $query['panel'] ?? null )
 			|| ! is_string( $tab )
-			|| 1 !== preg_match( '/^[a-z][a-z0-9_-]{0,31}$/', $tab ) ) {
+			|| 1 !== preg_match( '/^[a-z][a-z0-9_-]{0,31}$/D', $tab ) ) {
 			throw new InvalidArgumentException( 'Administration interaction return URL must identify the Core provider repositories panel.' );
 		}
 	}

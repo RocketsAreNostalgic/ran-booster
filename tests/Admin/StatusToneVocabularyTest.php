@@ -163,6 +163,13 @@ final class StatusToneVocabularyTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-badge-intent="' . StatusBadge::intent_for( $tone ) . '"', StatusBadge::markup( 'Value', $tone ) );
 	}
 
+	public function test_badge_omits_data_attribute_names_with_a_trailing_newline(): void {
+		$attributes = array( 'data-status' => 'ready' );
+		$valid      = StatusBadge::markup( 'Status', 'ok', $attributes );
+		self::assertStringContainsString( 'data-status="ready"', $valid );
+		self::assertSame( $valid, StatusBadge::markup( 'Status', 'ok', $attributes + array( "data-status\n" => 'other' ) ) );
+	}
+
 	public function test_only_a_pending_detail_differs_from_the_standalone_badge(): void {
 		foreach ( array_keys( StatusBadge::INTENTS ) as $tone ) {
 			if ( 'pending' === $tone ) {

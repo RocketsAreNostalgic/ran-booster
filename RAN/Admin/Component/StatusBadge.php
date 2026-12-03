@@ -93,7 +93,7 @@ final class StatusBadge {
 				$extra .= ' hidden';
 			} elseif ( 'role' === $name && 'status' === $value ) {
 				$extra .= ' role="status"';
-			} elseif ( 1 === preg_match( '/^data-[a-z0-9-]+$/', $name ) ) {
+			} elseif ( 1 === preg_match( '/^data-[a-z0-9-]+$/D', $name ) ) {
 				$extra .= ' ' . $name . ( '' === $value ? '' : '="' . esc_attr( $value ) . '"' );
 			}
 		}

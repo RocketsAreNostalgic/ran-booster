@@ -210,7 +210,7 @@ final class ProviderRepositoryRowsNormalizer {
 				continue;
 			}
 			if ( ! is_string( $key )
-				|| 1 !== preg_match( '/^[a-z][a-z0-9-]{0,63}:[a-z0-9:-]{1,127}$/', $key )
+				|| 1 !== preg_match( '/^[a-z][a-z0-9-]{0,63}:[a-z0-9:-]{1,127}$/D', $key )
 				|| ! is_array( $row )
 				|| true !== ( $row['historical'] ?? false )
 				|| ( $row['provider_code'] ?? null ) !== $provider_code ) {
@@ -624,7 +624,7 @@ final class ProviderRepositoryRowsNormalizer {
 		}
 		foreach ( $references as $reference ) {
 			$is_plugin = str_ends_with( strtolower( $reference ), '.php' );
-			if ( ! $is_plugin && 1 !== preg_match( '/^[A-Za-z0-9_.-]+$/', $reference ) ) {
+			if ( ! $is_plugin && 1 !== preg_match( '/^[A-Za-z0-9_.-]+$/D', $reference ) ) {
 				continue; }
 			$url = ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=' . ( $is_plugin ? 'ran-booster-plugins' : 'ran-booster-themes' ) . '&package=' . rawurlencode( $reference );
 			if ( ! $is_release ) {

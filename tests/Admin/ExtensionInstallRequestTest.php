@@ -6,6 +6,7 @@ namespace RAN\Tests\Admin;
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Booster;
 use RAN\Internal\CoreContainer;
@@ -74,9 +75,14 @@ final class ExtensionInstallRequestTest extends TestCase {
 		}
 	}
 
-	public function test_activation_uses_catalogue_basename_meta_capability_and_native_nonce(): void {
-		$plugin = $this->prepare_activation();
-		self::assertStringContainsString( 'ran_booster_extension_result=activated', $this->activation_response() );
+	#[TestWith( array( false, '/wp-admin/admin.php' ) )]
+	#[TestWith( array( true, '/wp-admin/network/admin.php' ) )]
+	public function test_activation_uses_catalogue_basename_meta_capability_and_native_nonce( bool $multisite, string $expected_path ): void {
+		$GLOBALS['ran_booster_extension_request_multisite'] = $multisite;
+		$plugin   = $this->prepare_activation();
+		$response = $this->activation_response();
+		self::assertStringStartsWith( 'redirect:http://example.test' . $expected_path . '?page=ran-booster-extensions&', $response );
+		self::assertStringContainsString( 'ran_booster_extension_result=activated', $response );
 		self::assertSame( array( $plugin ), $GLOBALS['ran_booster_extension_request_capability_args'] );
 		self::assertSame( 'activate-plugin_' . $plugin, $GLOBALS['ran_booster_extension_request_nonce_action'] );
 		self::assertSame( $plugin, $GLOBALS['ran_booster_extension_request_activation'][0] );
@@ -211,16 +217,21 @@ final class ExtensionInstallRequestTest extends TestCase {
 			self::assertSame( 0, $GLOBALS['ran_booster_extension_request_plugin_reads'] );
 	}
 
-	public function test_unknown_id_returns_closed_failure_without_download(): void {
+	#[TestWith( array( false, '/wp-admin/admin.php' ) )]
+	#[TestWith( array( true, '/wp-admin/network/admin.php' ) )]
+	public function test_unknown_id_returns_closed_failure_without_download( bool $multisite, string $expected_path ): void {
+		$GLOBALS['ran_booster_extension_request_multisite'] = $multisite;
 		$container = new CoreContainer();
 		$container->bind( WordPressUpdaterLock::class, new WordPressUpdaterLock() );
 		$container->bind( WordPressCorePackageExecutor::class, new WordPressCorePackageExecutor() );
 		try {
 			( new Booster( $container ) )->install_extension();
-			self::fail( 'Expected redirect.' ); } catch ( RuntimeException $failure ) {
+			self::fail( 'Expected redirect.' );
+		} catch ( RuntimeException $failure ) {
+			self::assertStringStartsWith( 'redirect:http://example.test' . $expected_path . '?page=ran-booster-extensions&', $failure->getMessage() );
 			self::assertStringContainsString( 'ran_booster_extension_result=failed', $failure->getMessage() );
-			}
-			self::assertSame( 'ran_booster_extension_install_unknown', $GLOBALS['ran_booster_extension_request_nonce_action'] );
-			self::assertSame( 1, $GLOBALS['ran_booster_extension_request_plugin_reads'] );
+		}
+		self::assertSame( 'ran_booster_extension_install_unknown', $GLOBALS['ran_booster_extension_request_nonce_action'] );
+		self::assertSame( 1, $GLOBALS['ran_booster_extension_request_plugin_reads'] );
 	}
 }

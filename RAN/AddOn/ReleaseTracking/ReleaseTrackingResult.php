@@ -19,9 +19,9 @@ final readonly class ReleaseTrackingResult {
 		private string $detail = '',
 		private string $check_reason = ''
 	) {
-		if ( 1 !== preg_match( '/^[a-z][a-z0-9_]{0,63}$/', $this->code )
+		if ( 1 !== preg_match( '/^[a-z][a-z0-9_]{0,63}$/D', $this->code )
 			|| ( '' !== $this->reason && ! in_array( $this->reason, ReleaseTrackingPreflight::reason_codes(), true ) )
-			|| ( '' !== $this->check_reason && 1 !== preg_match( '/^[a-z][a-z0-9_]{0,63}$/', $this->check_reason ) )
+			|| ( '' !== $this->check_reason && 1 !== preg_match( '/^[a-z][a-z0-9_]{0,63}$/D', $this->check_reason ) )
 			|| ReleaseTrackingPreflight::detail( $this->detail ) !== $this->detail
 			|| '' === trim( $this->message )
 			|| strlen( $this->message ) > 255

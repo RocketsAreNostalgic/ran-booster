@@ -43,6 +43,9 @@ function trailingslashit( string $value ): string {
 	return rtrim( $value, '/' ) . '/'; }
 function admin_url( string $path ): string {
 	return 'http://example.test/wp-admin/' . $path; }
+function network_admin_url( string $path ): string {
+	return admin_url( 'network/' . $path );
+}
 /** @param array<string, string> $args */
 function add_query_arg( array|string $args, string $value, ?string $url = null ): string {
 	if ( is_array( $args ) ) {

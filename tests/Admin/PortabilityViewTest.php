@@ -103,7 +103,7 @@ final class PortabilityViewTest extends TestCase {
 		self::assertStringContainsString( 'ran-booster-copy-value__icon', $html );
 		self::assertStringContainsString( 'ran-booster-copy-value__check', $html );
 		self::assertStringContainsString( 'stroke-linecap="round"', $html );
-		self::assertStringContainsString( 'Use at least 20 characters, or generate one.', $html );
+		self::assertStringContainsString( 'Use 20 to 256 characters with at least 10 distinct characters, or generate a password.', $html );
 		self::assertStringContainsString( 'data-copy-value-status', $html );
 		self::assertStringContainsString( 'role="status" aria-live="polite" aria-atomic="true"', $html );
 		self::assertStringContainsString( 'data-generated-message=', $html );

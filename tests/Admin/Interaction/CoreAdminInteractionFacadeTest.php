@@ -13,6 +13,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Admin\Interaction\AdminInteractionOutcome;
@@ -77,6 +78,37 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 			$this->canonical_url(),
 			'assisted-hooks-error'
 		);
+	}
+
+	#[TestWith( array( "fixture:review\n", 'fixture:row', 'error' ) )]
+	#[TestWith( array( 'fixture:review', "fixture:row\n", 'error' ) )]
+	#[TestWith( array( 'fixture:review', 'fixture:row', "error\n" ) )]
+	public function test_request_rejects_ids_with_a_trailing_newline( string $operation, string $row_namespace, string $error_id ): void {
+		$this->expectException( InvalidArgumentException::class );
+		AdminInteractionRequest::transporter_migration_source_row( $operation, $row_namespace, $this->transporter_canonical_url(), $error_id );
+	}
+
+	#[TestWith( array( "fixture:review\n", 'row', '#row', 'error' ) )]
+	#[TestWith( array( 'fixture:review', "row\n", '#row', 'error' ) )]
+	#[TestWith( array( 'fixture:review', 'row', "#row\n", 'error' ) )]
+	#[TestWith( array( 'fixture:review', 'row', '#row', "error\n" ) )]
+	public function test_signed_request_rejects_ids_with_a_trailing_newline( string $operation, string $key, string $selector, string $error_id ): void {
+		$this->expectException( InvalidArgumentException::class );
+		new SignedAdminInteractionRequest( $operation, $key, $selector, $this->canonical_url(), $error_id );
+	}
+
+	public function test_provider_profile_rejects_a_provider_with_a_trailing_newline(): void {
+		$this->expectException( InvalidArgumentException::class );
+		$this->expectExceptionMessage( 'Provider profile interaction route is invalid.' );
+		$this->facade()->provider_profile_request( 'save-access-profile', "fixture\n" );
+	}
+
+	public function test_repositories_panel_rejects_a_tab_with_an_encoded_trailing_newline(): void {
+		$url     = str_replace( 'tab=gh', 'tab=gh%0A', $this->canonical_url() );
+		$request = AdminInteractionRequest::provider_repositories( 'fixture:review', $url, 'error' );
+
+		$this->expectException( InvalidArgumentException::class );
+		$this->facade()->is_enhanced_request( $request );
 	}
 
 	public function test_outcome_rejects_control_characters_and_fixes_unexpected_copy(): void {
@@ -181,7 +213,7 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		$instance = str_repeat( 'a', 32 );
 		self::assertSame( 'transporter_migration_source_' . $instance, $target->key( $instance ) );
 		self::assertSame( '#ran-booster-transporter-migration-source-' . $instance, $target->selector( $instance ) );
-		foreach ( array( null, '', 'invalid', str_repeat( 'a', 31 ) ) as $invalid ) {
+		foreach ( array( null, '', 'invalid', str_repeat( 'a', 31 ), $instance . "\n" ) as $invalid ) {
 			foreach ( array( 'key', 'selector' ) as $method ) {
 				try {
 					$target->$method( $invalid );

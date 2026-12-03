@@ -1486,19 +1486,38 @@
 				} else {
 					button.removeAttribute('aria-busy');
 					button.removeAttribute('aria-disabled');
+					const wrapper = button.closest?.(
+						'.ran-booster-reason-tooltip'
+					);
+					const reason = wrapper?.querySelector?.('[role="tooltip"]');
+					const settledReason = button.getAttribute(
+						'data-ran-booster-settled-reason'
+					);
 					if (!button.disabled) {
 						button.removeAttribute('title');
 						button.removeAttribute('aria-describedby');
-						const wrapper = button.closest?.(
-							'.ran-booster-reason-tooltip'
-						);
 						wrapper?.removeAttribute(
 							'data-ran-booster-reason-tooltip'
 						);
-						const reason =
-							wrapper?.querySelector?.('[role="tooltip"]');
 						if (reason) {
 							reason.hidden = true;
+						}
+					} else if (reason && settledReason) {
+						// The row loaded mid-reinstall, so its bubble still gives that as the reason.
+						reason.textContent = settledReason;
+						button.setAttribute('aria-disabled', 'true');
+						button.setAttribute('aria-describedby', reason.id);
+						wrapper.setAttribute(
+							'data-ran-booster-reason-tooltip',
+							''
+						);
+						if (
+							window.ranBoosterReasonTooltipInitialized === true
+						) {
+							button.disabled = false;
+							button.removeAttribute('title');
+						} else {
+							button.setAttribute('title', settledReason);
 						}
 					}
 				}

@@ -580,6 +580,105 @@ test('failure is retryable while needs-attention remains blocked', async () => {
 	}
 });
 
+// A row as the view renders it mid-reinstall: the bubble gives the in-progress reason.
+function reinstallingRow(id, canRun, settledReason) {
+	const row = rowFixture(id, 'running');
+	const bubble = element();
+	bubble.id = `ran-booster-reinstall-reason-${id}`;
+	bubble.hidden = true;
+	bubble.textContent = 'A reinstall is already in progress.';
+	const wrapper = element({ 'data-ran-booster-reason-tooltip': '' });
+	wrapper.querySelector = (selector) =>
+		selector === '[role="tooltip"]' ? bubble : null;
+	Object.entries({
+		'aria-busy': 'true',
+		'aria-describedby': bubble.id,
+		'aria-disabled': 'true',
+		'data-ran-booster-settled-reason': settledReason,
+		'data-update-can-run': canRun,
+		title: bubble.textContent,
+	}).forEach(([name, value]) => row.button.setAttribute(name, value));
+	row.button.closest = (selector) =>
+		selector === '.ran-booster-reason-tooltip' ? wrapper : null;
+
+	return { ...row, bubble, wrapper };
+}
+
+for (const guarded of [true, false]) {
+	test(`a finished reinstall that stays disabled restores its reason (tooltip guard ${guarded ? 'ready' : 'absent'})`, async () => {
+		const cases = [
+			[21, '0', 'succeeded', 'Restore the Git provider.'],
+			[22, '0', 'failed', 'Set Updates to Manual or Automatic.'],
+			[23, '0', 'skipped', 'Restore the repository credential.'],
+			[24, '1', 'needs_attention', 'Review the prior deployment.'],
+		];
+		const rows = cases.map(([id, canRun, , reason]) =>
+			reinstallingRow(id, canRun, reason)
+		);
+		const fixture = environment(rows, [
+			Object.fromEntries(cases.map(([id, , state]) => [id, state])),
+		]);
+		fixture.window.ranBoosterReasonTooltipInitialized = guarded;
+		globalThis.document = fixture.document;
+		globalThis.window = fixture.window;
+
+		try {
+			loadFunction('initPackageUpdateProgress')();
+			await runTimer(fixture.timers);
+
+			rows.forEach((row, index) => {
+				const reason = cases[index][3];
+				assert.equal(row.button.getAttribute('aria-busy'), null);
+				assert.equal(row.button.getAttribute('aria-disabled'), 'true');
+				assert.equal(
+					row.button.getAttribute('aria-describedby'),
+					row.bubble.id
+				);
+				assert.equal(row.bubble.textContent, reason);
+				assert.equal(
+					row.wrapper.hasAttribute('data-ran-booster-reason-tooltip'),
+					true
+				);
+				// The guard keeps the button focusable; without it native disabled and title carry the reason.
+				assert.equal(row.button.disabled, !guarded);
+				assert.equal(
+					row.button.getAttribute('title'),
+					guarded ? null : reason
+				);
+			});
+		} finally {
+			delete globalThis.document;
+			delete globalThis.window;
+		}
+	});
+}
+
+test('a finished reinstall that is enabled again drops the in-progress reason', async () => {
+	const row = reinstallingRow(25, '1', 'Review the prior deployment.');
+	const fixture = environment([row], ['succeeded']);
+	fixture.window.ranBoosterReasonTooltipInitialized = true;
+	globalThis.document = fixture.document;
+	globalThis.window = fixture.window;
+
+	try {
+		loadFunction('initPackageUpdateProgress')();
+		await runTimer(fixture.timers);
+
+		assert.equal(row.button.disabled, false);
+		assert.equal(row.button.getAttribute('aria-disabled'), null);
+		assert.equal(row.button.getAttribute('aria-describedby'), null);
+		assert.equal(row.button.getAttribute('title'), null);
+		assert.equal(
+			row.wrapper.hasAttribute('data-ran-booster-reason-tooltip'),
+			false
+		);
+		assert.equal(row.bubble.hidden, true);
+	} finally {
+		delete globalThis.document;
+		delete globalThis.window;
+	}
+});
+
 test('a run the pause refused is skipped, not a failure', async () => {
 	const skipped = rowFixture(11);
 	const fixture = environment([skipped], [{ 11: 'skipped' }]);

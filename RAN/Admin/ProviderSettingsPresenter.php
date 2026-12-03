@@ -1506,17 +1506,9 @@ final readonly class ProviderSettingsPresenter {
 			}
 		}
 		$credential_projection = $this->credential_rows( $credentials, $kind_labels, $kind_full, $field_labels, $owner_label );
-		$webhook_rows          = $this->webhook_rows( $webhooks, $scope_labels );
 		$webhook_limit         = SecretsFile::webhook_profile_limit();
-		$stored_webhooks       = count( array_filter( $webhook_rows, static fn ( array $row ): bool => 'constant' !== ( $row['source'] ?? null ) ) );
-		if ( $stored_webhooks > $webhook_limit ) {
-			// Intake refuses every delivery for this Git provider, so no secret is ready.
-			$refused      = array(
-				'status_key'   => 'attention',
-				'health_label' => __( 'Deliveries refused: over the secret limit', 'ran-booster' ),
-			);
-			$webhook_rows = array_map( static fn ( array $row ): array => $refused + $row, $webhook_rows );
-		}
+		$stored_webhooks       = count( array_filter( $webhooks, static fn ( mixed $profile ): bool => is_array( $profile ) && 'constant' !== ( $profile['source'] ?? null ) ) );
+		$webhook_rows          = $this->webhook_rows( $webhooks, $scope_labels, $stored_webhooks > $webhook_limit );
 		$credential_list       = $this->filter_and_page( $credential_projection['rows'], 'credentials', $state, is_string( $data['replace_credential'] ?? null ) ? $data['replace_credential'] : '' );
 		$webhook_list          = $this->filter_and_page( $webhook_rows, 'secrets', $state );
 		$urls                  = $this->list_urls( $provider_url, $provider_code, $state, $credential_list, $webhook_list );
@@ -1704,9 +1696,10 @@ final readonly class ProviderSettingsPresenter {
 	/**
 	 * @param array<array-key, mixed> $profiles Profile entries; non-array entries are skipped.
 	 * @param array<string,string> $scope_labels
+	 * @param bool $refused Saved secrets exceed the limit, so intake refuses every delivery and no secret is ready.
 	 * @return list<array<string,mixed>>
 	 */
-	private function webhook_rows( array $profiles, array $scope_labels ): array {
+	private function webhook_rows( array $profiles, array $scope_labels, bool $refused ): array {
 		$rows = array();
 		foreach ( $profiles as $profile ) {
 			if ( ! is_array( $profile ) ) {
@@ -1722,7 +1715,7 @@ final readonly class ProviderSettingsPresenter {
 			$scope               = is_string( $profile['scope'] ?? null ) ? $profile['scope'] : '';
 			$label               = is_string( $profile['label'] ?? null ) ? $profile['label'] : '';
 			$target              = is_string( $profile['target'] ?? null ) ? $profile['target'] : '';
-			$health              = ! empty( $profile['configured'] ) ? __( 'Saved · Remote delivery not verified by Core', 'ran-booster' ) : __( 'Local secret not configured', 'ran-booster' );
+			$health              = $refused ? __( 'Deliveries refused: over the secret limit', 'ran-booster' ) : ( ! empty( $profile['configured'] ) ? __( 'Saved · Remote delivery not verified by Core', 'ran-booster' ) : __( 'Local secret not configured', 'ran-booster' ) );
 			$delete_confirmation = ! empty( $usage['available'] ) && 0 < $usage_total
 				? sprintf( /* translators: %d is the number of managed packages that use the local secret. */ _n( 'Remove this local secret? %d managed package may be affected. Remote Git provider webhooks will not be removed.', 'Remove this local secret? %d managed packages may be affected. Remote Git provider webhooks will not be removed.', $usage_total, 'ran-booster' ), $usage_total )
 				: __( 'Remove this local secret? Remote Git provider webhooks will not be removed.', 'ran-booster' );
@@ -1733,7 +1726,7 @@ final readonly class ProviderSettingsPresenter {
 				'usage_label'         => $usage_label,
 				'health_label'        => $health,
 				'delete_confirmation' => $delete_confirmation,
-				'status_key'          => ! empty( $profile['configured'] ) && ! empty( $usage['available'] ) && empty( $profile['retired'] ) ? 'ready' : 'attention',
+				'status_key'          => ! $refused && ! empty( $profile['configured'] ) && ! empty( $usage['available'] ) && empty( $profile['retired'] ) ? 'ready' : 'attention',
 				'search_value'        => strtolower( implode( ' ', array( $label, $scope, $target, $usage_label, $health ) ) ),
 			);
 		}

@@ -303,7 +303,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 
 	public function test_overview_and_status_filters_report_refused_deliveries_only_above_the_limit(): void {
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
-		$summary = function ( array $webhooks, string $status = '' ): array {
+		$summary = function ( array $webhooks, string $status = '', string $search = '' ): array {
 			$secrets = $this->createStub( SecretsFile::class );
 			$secrets->method( 'credential_profiles' )->willReturn( array() );
 			$secrets->method( 'webhook_profiles' )->willReturn( $webhooks );
@@ -321,7 +321,14 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 				themes: $themes
 			);
 
-			return $presenter->build_profile_list_projection( $presenter->build( 'fixture' ) + array( 'provider_list_state' => array( 'status' => $status ) + $this->list_state() ) );
+			return $presenter->build_profile_list_projection(
+				$presenter->build( 'fixture' ) + array(
+					'provider_list_state' => array(
+						'status' => $status,
+						'search' => $search,
+					) + $this->list_state(),
+				)
+			);
 		};
 
 		$over = $summary( $this->many_webhooks( 17 ) );
@@ -333,6 +340,8 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$attention = $summary( $this->many_webhooks( 17 ), 'attention' )['webhook_list'];
 		self::assertSame( 17, $attention['total'] );
 		self::assertSame( array( 'Deliveries refused: over the secret limit' ), array_values( array_unique( array_column( $attention['rows'], 'health_label' ) ) ) );
+		self::assertSame( 17, $summary( $this->many_webhooks( 17 ), '', 'Deliveries refused' )['webhook_list']['total'], 'Search matches the displayed health label.' );
+		self::assertSame( 0, $summary( $this->many_webhooks( 17 ), '', 'Remote delivery not verified by Core' )['webhook_list']['total'] );
 		$card = $this->render_provider( 'overview', array(), $this->many_webhooks( 17 ) );
 		self::assertStringContainsString( 'Signed deliveries are refused while more than 16 secrets are saved.', $card );
 		self::assertStringNotContainsString( 'can verify signed deliveries', $card );

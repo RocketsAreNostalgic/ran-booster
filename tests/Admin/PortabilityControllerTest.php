@@ -2122,6 +2122,213 @@ PHP;
 		}
 	}
 
+	public function test_export_reports_archive_cleanup_when_read_and_cleanup_both_fail(): void {
+		$_POST['packages']        = array( 'plugin' => array( 'example/example.php' ) );
+		$_POST['response_format'] = 'json';
+		$staged_dir               = '';
+		$blocker                  = '';
+		$warnings                 = array();
+		$GLOBALS['ran_booster_repository_admin_file_read'] = static function ( string $path ) use ( &$staged_dir, &$blocker ): false {
+			$staged_dir = dirname( $path );
+			$blocker    = $staged_dir . '/blocker';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Forces deterministic cleanup failure alongside an archive read failure.
+			mkdir( $blocker, 0700 );
+			return false;
+		};
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Verifies compound failure warnings remain contained.
+		set_error_handler(
+			static function ( int $level, string $message ) use ( &$warnings ): bool {
+				$warnings[] = $level . ':' . $message;
+				return true;
+			},
+			E_NOTICE | E_WARNING
+		);
+		$this->start_log_capture();
+		try {
+			$result = $this->export_controller()->handle_export();
+			self::assertSame( 500, $result['status'] );
+			self::assertSame( array(), $warnings );
+			self::assertNotSame( '', $staged_dir );
+			self::assertDirectoryExists( $staged_dir );
+			self::assertSame( array( '[ran-booster] Blueprint export failed. {"operation":"portability_export","step":"archive_cleanup","http_status":"500","exception_class":"InvalidArgumentException","exception_code":"0"}' ), $this->captured_log_lines() );
+		} finally {
+			$this->stop_log_capture();
+			restore_error_handler();
+			unset( $GLOBALS['ran_booster_repository_admin_file_read'] );
+			if ( '' !== $blocker && is_dir( $blocker ) ) {
+				rmdir( $blocker ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes blocker so cleanup can finish.
+			}
+			if ( '' !== $staged_dir && is_dir( $staged_dir ) ) {
+				rmdir( $staged_dir ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Cleans up this test's staging directory.
+			}
+		}
+	}
+
+	public function test_export_refuses_delivery_when_staging_directory_loses_private_mode_or_vanishes(): void {
+		$identity = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'directory_identity_state' );
+		$probe    = sys_get_temp_dir() . '/ran-booster-identity-probe-' . bin2hex( random_bytes( 4 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates a real private staging directory probe.
+		self::assertTrue( mkdir( $probe, 0700 ) );
+		$expected = lstat( $probe );
+		self::assertIsArray( $expected );
+		$warnings = array();
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Verifies missing-directory identity checks emit no escaping warnings.
+		set_error_handler(
+			static function ( int $level, string $message ) use ( &$warnings ): bool {
+				$warnings[] = $level . ':' . $message;
+				return true;
+			},
+			E_NOTICE | E_WARNING
+		);
+		try {
+			self::assertSame( 'private', $identity->invoke( null, $probe, $expected ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Models a directory whose mode widened after creation.
+			self::assertTrue( chmod( $probe, 0750 ) );
+			self::assertSame( 'widened', $identity->invoke( null, $probe, $expected ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Models a vanished staging directory.
+			self::assertTrue( rmdir( $probe ) );
+			self::assertSame( 'mismatch', $identity->invoke( null, $probe, $expected ) );
+			self::assertSame( array(), $warnings );
+		} finally {
+			restore_error_handler();
+			if ( is_dir( $probe ) ) {
+				rmdir( $probe ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes probe directory on early assertion failure.
+			}
+		}
+
+		$_POST['packages']                                 = array( 'plugin' => array( 'example/example.php' ) );
+		$_POST['response_format']                          = 'json';
+		$staged_dir                                        = '';
+		$GLOBALS['ran_booster_repository_admin_file_read'] = static function ( string $path ) use ( &$staged_dir ): string|false {
+			$staged_dir = dirname( $path );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Widens permissions before delivery to confirm best-effort removal still refuses delivery.
+			chmod( $staged_dir, 0750 );
+			return file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads only this test's temporary ZIP fixture.
+		};
+		try {
+			$result = $this->export_controller()->handle_export();
+			self::assertSame( 500, $result['status'] );
+			self::assertNotSame( '', $staged_dir );
+			self::assertDirectoryDoesNotExist( $staged_dir );
+		} finally {
+			unset( $GLOBALS['ran_booster_repository_admin_file_read'] );
+			if ( '' !== $staged_dir && is_dir( $staged_dir ) ) {
+				rmdir( $staged_dir ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes staging directory on assertion failure.
+			}
+		}
+	}
+
+	public function test_export_enforces_root_ownership_when_posix_geteuid_is_disabled(): void {
+		$root = sys_get_temp_dir() . '/ran-booster-no-posix-' . bin2hex( random_bytes( 4 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates a private staging root fixture for the no-posix child process.
+		self::assertTrue( mkdir( $root, 0700 ) );
+		$canonical_root = realpath( $root );
+		$repo_root      = realpath( dirname( __DIR__, 2 ) );
+		self::assertIsString( $canonical_root );
+		self::assertIsString( $repo_root );
+		$probe = <<<'PHP'
+namespace RAN\Admin {
+	function get_temp_dir(): string {
+		return $GLOBALS['probe_temp_dir'];
+	}
+
+	/** @return array<int|string, int>|false */
+	function lstat( string $path ): array|false {
+		$stat = \lstat( $path );
+		if ( is_array( $stat ) && ( $GLOBALS['probe_foreign_root'] ?? '' ) === $path ) {
+			$stat['uid'] = $stat['uid'] + 1;
+		}
+		return $stat;
+	}
+}
+namespace {
+	require $argv[1] . '/vendor/autoload.php';
+	$blueprint = new \RAN\Portability\PackageBlueprint(
+		array(
+			new \RAN\Portability\BlueprintPackage(
+				'plugin',
+				'example/example.php',
+				'Example',
+				'gh',
+				'R_example',
+				'owner/example',
+				'main',
+				null
+			),
+		)
+	);
+	$controller = new \RAN\Admin\PortabilityController(
+		( new \ReflectionClass( \RAN\Portability\ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
+		new \RAN\Portability\BlueprintArchive(),
+		( new \ReflectionClass( \RAN\Portability\PortabilityApplicationService::class ) )->newInstanceWithoutConstructor(),
+		( new \ReflectionClass( \RAN\Admin\ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor()
+	);
+	$method = ( new \ReflectionClass( $controller ) )->getMethod( 'staged_export_bytes' );
+	$GLOBALS['probe_temp_dir'] = $argv[2] . '/';
+	$posix_disabled = ! function_exists( 'posix_geteuid' );
+	$step = 'temp_dir';
+	$bytes = $method->invokeArgs( $controller, array( $blueprint, null, &$step ) );
+	$owned_ok = is_string( $bytes ) && str_starts_with( $bytes, 'PK' ) && array() === glob( $argv[2] . '/ran-booster-blueprint-*' );
+	$GLOBALS['probe_foreign_root'] = $argv[2];
+	$foreign_step = 'temp_dir';
+	$foreign_refused = false;
+	try {
+		$method->invokeArgs( $controller, array( $blueprint, null, &$foreign_step ) );
+	} catch ( \InvalidArgumentException ) {
+		$foreign_refused = 'temp_dir' === $foreign_step && array() === glob( $argv[2] . '/ran-booster-blueprint-*' );
+	}
+	echo json_encode(
+		array(
+			'posix_disabled'  => $posix_disabled,
+			'owned_ok'        => $owned_ok,
+			'foreign_refused' => $foreign_refused,
+		)
+	);
+}
+PHP;
+		try {
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Disabling posix_geteuid requires a child PHP process.
+			$process = proc_open(
+				array(
+					PHP_BINARY,
+					'-d',
+					'disable_functions=posix_geteuid',
+					'-r',
+					$probe,
+					'--',
+					$repo_root,
+					$canonical_root,
+				),
+				array(
+					1 => array( 'pipe', 'w' ),
+					2 => array( 'pipe', 'w' ),
+				),
+				$pipes,
+				$repo_root
+			);
+			self::assertIsResource( $process );
+			$stdout = stream_get_contents( $pipes[1] );
+			$stderr = stream_get_contents( $pipes[2] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
+			fclose( $pipes[1] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
+			fclose( $pipes[2] );
+			$exit = proc_close( $process );
+			self::assertSame( 0, $exit, (string) $stderr );
+			self::assertSame( '', (string) $stderr );
+			self::assertSame(
+				array(
+					'posix_disabled'  => true,
+					'owned_ok'        => true,
+					'foreign_refused' => true,
+				),
+				json_decode( (string) $stdout, true, 4, JSON_THROW_ON_ERROR )
+			);
+		} finally {
+			rmdir( $canonical_root ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this test's fixture directory.
+		}
+	}
+
 	public function test_malformed_sealed_entry_without_sodium_returns_generic_refusal(): void {
 		$file = sys_get_temp_dir() . '/ran-booster-malformed-sealed-' . bin2hex( random_bytes( 4 ) ) . '.zip';
 		$zip  = new \ZipArchive();

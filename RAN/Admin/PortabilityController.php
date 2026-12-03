@@ -252,6 +252,7 @@ final readonly class PortabilityController {
 				throw new InvalidArgumentException();
 			}
 			// Validate custody on the canonical root and each accessible ancestor up to the open_basedir or filesystem boundary.
+			$ancestor_uids = array();
 			for ( $ancestor = $root; ; ) {
 				$stat = lstat( $ancestor );
 				if ( ! is_array( $stat )
@@ -260,7 +261,8 @@ final readonly class PortabilityController {
 					|| ( null !== $euid && 0 !== $stat['uid'] && $euid !== $stat['uid'] ) ) {
 					throw new InvalidArgumentException();
 				}
-				$parent = dirname( $ancestor );
+				$ancestor_uids[] = $stat['uid'];
+				$parent          = dirname( $ancestor );
 				if ( $parent === $ancestor || ! self::within_open_basedir( $parent, $allowed_roots ) ) {
 					break;
 				}
@@ -280,30 +282,56 @@ final readonly class PortabilityController {
 				rmdir( $directory );
 				throw new InvalidArgumentException();
 			}
+			if ( null === $euid ) {
+				foreach ( $ancestor_uids as $ancestor_uid ) {
+					if ( 0 !== $ancestor_uid && $dir_stat['uid'] !== $ancestor_uid ) {
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes the empty staging directory when an ancestor fails kernel-derived owner checks.
+						rmdir( $directory );
+						throw new InvalidArgumentException();
+					}
+				}
+			}
 		} finally {
 			restore_error_handler();
 		}
 		$path    = $directory . DIRECTORY_SEPARATOR . BlueprintArchive::FILENAME;
 		$pending = true;
-		$cleanup = static function () use ( $directory, $path, $dir_stat, &$pending ): bool {
+		$cleanup = static function () use ( $directory, $path, $dir_stat, &$pending ): array {
 			if ( ! $pending ) {
-				return true;
+				return array(
+					'cleaned' => true,
+					'private' => true,
+				);
 			}
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Contains staging cleanup warnings inside the export boundary.
 			set_error_handler( static fn (): bool => true, E_WARNING );
 			try {
-				if ( ! self::same_directory_identity( $directory, $dir_stat, false ) ) {
-					return false;
+				$state = self::directory_identity_state( $directory, $dir_stat );
+				if ( 'mismatch' === $state ) {
+					return array(
+						'cleaned' => false,
+						'private' => false,
+					);
 				}
+				$private = 'private' === $state;
 				clearstatcache( true, $path );
 				if ( ( is_file( $path ) || is_link( $path ) ) && ! unlink( $path ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Removes only the archive inside this request's verified private directory.
-					return false;
+					return array(
+						'cleaned' => false,
+						'private' => $private,
+					);
 				}
 				if ( ! rmdir( $directory ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this request's verified directory after the archive.
-					return false;
+					return array(
+						'cleaned' => false,
+						'private' => $private,
+					);
 				}
 				$pending = false;
-				return true;
+				return array(
+					'cleaned' => true,
+					'private' => $private,
+				);
 			} finally {
 				restore_error_handler();
 			}
@@ -316,20 +344,23 @@ final readonly class PortabilityController {
 		try {
 			$step = 'archive_write';
 			$this->archive->write_to( $path, $blueprint, array() === $blueprint->credentials ? null : $password );
-			if ( ! self::same_directory_identity( $directory, $dir_stat, true ) ) {
+			if ( 'private' !== self::directory_identity_state( $directory, $dir_stat ) ) {
 				throw new InvalidArgumentException();
 			}
 			$step  = 'archive_read';
 			$bytes = $this->archive_bytes( $path );
-			if ( ! self::same_directory_identity( $directory, $dir_stat, true ) ) {
+			if ( 'private' !== self::directory_identity_state( $directory, $dir_stat ) ) {
 				throw new InvalidArgumentException();
 			}
 		} catch ( Throwable $exception ) {
-			$cleanup();
+			if ( ! $cleanup()['cleaned'] ) {
+				$step = 'archive_cleanup';
+			}
 			throw $exception;
 		}
-		$step = 'archive_cleanup';
-		if ( ! $cleanup() ) {
+		$step   = 'archive_cleanup';
+		$result = $cleanup();
+		if ( ! $result['cleaned'] || ! $result['private'] ) {
 			throw new InvalidArgumentException();
 		}
 
@@ -376,17 +407,26 @@ final readonly class PortabilityController {
 	/**
 	 * @phpstan-impure
 	 * @param array{dev: int, ino: int, uid: int, mode: int} $expected
+	 * @return 'private'|'widened'|'mismatch'
 	 */
-	private static function same_directory_identity( string $directory, array $expected, bool $require_private_mode ): bool {
-		clearstatcache( true, $directory );
-		$current = lstat( $directory );
+	private static function directory_identity_state( string $directory, array $expected ): string {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Contains missing-directory lstat warnings inside the export boundary.
+		set_error_handler( static fn (): bool => true, E_WARNING );
+		try {
+			clearstatcache( true, $directory );
+			$current = lstat( $directory );
+		} finally {
+			restore_error_handler();
+		}
+		if ( ! is_array( $current )
+			|| 0040000 !== ( $current['mode'] & 0170000 )
+			|| $current['dev'] !== $expected['dev']
+			|| $current['ino'] !== $expected['ino']
+			|| $current['uid'] !== $expected['uid'] ) {
+			return 'mismatch';
+		}
 
-		return is_array( $current )
-			&& 0040000 === ( $current['mode'] & 0170000 )
-			&& ( ! $require_private_mode || 0700 === ( $current['mode'] & 0777 ) )
-			&& $current['dev'] === $expected['dev']
-			&& $current['ino'] === $expected['ino']
-			&& $current['uid'] === $expected['uid'];
+		return 0700 === ( $current['mode'] & 0777 ) ? 'private' : 'widened';
 	}
 
 	private static function archive_refusal_message( ?string $code ): string {

@@ -39,6 +39,7 @@ use RAN\RepositoryProvider\ProviderWebhookPolicy;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
@@ -961,6 +962,78 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 	}
 
+	/** @return array<string, array{array<string, mixed>, string, bool}> */
+	public static function unavailable_storage_mutations(): array {
+		$cases = array();
+		$valid = self::successful_mutations();
+		foreach (
+			array(
+				'save access'    => 'save_credential',
+				'delete access'  => 'delete_credential',
+				'save webhook'   => 'save_webhook',
+				'delete webhook' => 'delete_webhook',
+			) as $name => $method
+		) {
+			$cases[ $name . ' native' ]   = array( $valid[ $name ][0], $method, false );
+			$cases[ $name . ' enhanced' ] = array( $valid[ $name ][0], $method, true );
+		}
+		return $cases;
+	}
+
+	/** @param array<string, mixed> $request */
+	#[DataProvider( 'unavailable_storage_mutations' )]
+	public function test_unavailable_storage_directs_administrators_to_settings( array $request, string $method, bool $enhanced ): void {
+		$secrets = $this->createMock( SecretsFile::class );
+		$secrets->method( 'credential_profiles' )->willReturn( $this->secrets->credential_profiles( 'fixture' ) );
+		$secrets->method( 'webhook_profiles' )->willReturn( $this->secrets->webhook_profiles( 'fixture' ) );
+		$secrets->expects( self::once() )->method( $method )
+			->willThrowException( new SecretsStorageUnavailable( 'fixture-host /private/fixture/store.json secret-canary' ) );
+		$interaction          = new CapturingProviderProfileInteraction();
+		$dashboard            = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+		$dispatcher           = $this->dispatcher( $dashboard, $secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore() );
+		$_POST['ran_booster'] = $request;
+		$action               = $request['action'];
+		self::assertIsString( $action );
+		$_GET['view'] = str_contains( $action, 'access' ) ? 'credentials' : 'signing-secrets';
+		$expected     = 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.';
+
+		if ( ! $enhanced ) {
+			if ( 'save-access-profile' === $action ) {
+				self::assertSame( $expected, $this->native_failure( $dashboard, $interaction, $dispatcher ) );
+			} else {
+				$response = $interaction->dispatch( $dispatcher );
+				self::assertSame( 'validation_failure', $response->kind );
+				self::assertSame( $expected, $response->feedback_message );
+			}
+			return;
+		}
+
+		$_SERVER['HTTP_HX_REQUEST']       = 'true';
+		$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
+		$_POST['ran_booster_interaction'] = array(
+			'operation' => 'core:' . $action,
+			'target'    => ProviderProfileAdminController::TARGET_KEY,
+		);
+		$fiber                            = new \Fiber( static fn () => $dispatcher->dispatch_post_requests() );
+		ob_start();
+		try {
+			$fiber->start();
+			$html = (string) ob_get_contents();
+		} finally {
+			ob_end_clean();
+		}
+		self::assertTrue( $fiber->isSuspended() );
+		self::assertSame( 422, $interaction->status );
+		$error_region = $interaction->facade()->provider_profile_request( $action, 'fixture' )->error_region_id;
+		self::assertSame( '#' . $error_region, $interaction->retarget );
+		self::assertStringContainsString( 'id="' . $error_region . '"', $html );
+		self::assertNull( $interaction->response );
+		self::assertStringContainsString( $expected, $html );
+		self::assertStringNotContainsString( 'fixture-host', $html );
+		self::assertStringNotContainsString( '/private/fixture/', $html );
+		self::assertStringNotContainsString( 'secret-canary', $html );
+	}
+
 	public function test_unexpected_storage_failure_uses_only_generic_response_copy(): void {
 		$secrets = $this->createMock( SecretsFile::class );
 		$secrets->expects( self::once() )
@@ -1365,10 +1438,20 @@ final readonly class CapturedProviderProfileResponse {
 final class CapturingProviderProfileInteraction {
 
 	public ?CapturedProviderProfileResponse $response = null;
+	public ?int $status                               = null;
+	public ?string $retarget                          = null;
 	private CoreAdminInteractionFacade $facade;
 
 	public function __construct() {
 		$this->facade = new CoreAdminInteractionFacade(
+			emit_header: function ( string $name, string $value ): void {
+				if ( 'HX-Retarget' === $name ) {
+					$this->retarget = $value;
+				}
+			},
+			emit_status: function ( int $status ): void {
+				$this->status = $status;
+			},
 			redirect: $this->capture_redirect( ... ),
 			terminate: static function (): never {
 				\Fiber::suspend();

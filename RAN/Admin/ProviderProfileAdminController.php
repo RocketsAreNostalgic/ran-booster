@@ -8,7 +8,7 @@ use RAN\Dashboard;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
 use RAN\RepositoryProvider\{Admin\ProviderAdminMetadata, CredentialedPublicRepositoryBrowser, CredentialValidator, InvalidCredentialInput, InvalidWebhookInput, ProviderCode, ProviderRegistry, UnsupportedProviderCapability, WebhookNormalizer};
-use RAN\Secrets\SecretsFile;
+use RAN\Secrets\{SecretsFile, SecretsStorageUnavailable};
 use RAN\Storage\CredentialUsageReader;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\Admin\Interaction\{CoreAdminInteractionFacade, SignedAdminInteractionRequest};
@@ -179,7 +179,7 @@ class ProviderProfileAdminController {
 				// A throwing validator must not leave its row in progress.
 				$this->complete_credential_activity( $activity_id, null );
 			}
-			$error  = $this->record_failure( $exception, 'validate-access-profile', 'credential_validation' );
+			$error  = $this->record_failure( $exception, 'validate-access-profile', 'credential_validation', $this->input_error( $exception ) );
 			$status = $exception instanceof CredentialRequestException ? 422 : 500;
 		}
 
@@ -288,7 +288,7 @@ class ProviderProfileAdminController {
 				$this->dashboard->add_message( $message );
 			}
 		} catch ( \Throwable $exception ) {
-			$error  = $this->record_failure( $exception, 'save-public-lookup-profile', 'public_lookup_profile' );
+			$error  = $this->record_failure( $exception, 'save-public-lookup-profile', 'public_lookup_profile', $this->input_error( $exception ) );
 			$status = $exception instanceof CredentialRequestException ? 422 : 500;
 		}
 
@@ -607,8 +607,11 @@ class ProviderProfileAdminController {
 		?SignedAdminInteractionRequest $request,
 		\Throwable $exception
 	): void {
-		$error        = $this->record_failure( $exception, $action, 'credential_profile' );
-		$htmx_request = $this->is_htmx_request();
+		$actionable_error = $exception instanceof SecretsStorageUnavailable
+			? __( 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.', 'ran-booster' )
+			: $this->input_error( $exception );
+		$error            = $this->record_failure( $exception, $action, 'credential_profile', $actionable_error );
+		$htmx_request     = $this->is_htmx_request();
 		// Render the authorized native credential failure in this POST so its
 		// allowlisted draft never needs a redirect, URL payload or persisted store.
 		if ( 'save-access-profile' === $action && ! $htmx_request ) {
@@ -616,20 +619,15 @@ class ProviderProfileAdminController {
 		}
 		if ( null === $request || null === $this->interaction ) {
 			if ( $htmx_request ) {
-				$status = $exception instanceof CredentialRequestException
-					|| $exception instanceof InvalidCredentialInput
-					|| $exception instanceof InvalidWebhookInput
-					? 422
-					: 500;
 				$this->respond_to_htmx_error(
-					$status,
+					null !== $actionable_error ? 422 : 500,
 					$error,
 					self::PROFILE_ERROR_REGIONS[ $action ] ?? null
 				);
 			}
 			return;
 		}
-		if ( $exception instanceof CredentialRequestException || $exception instanceof InvalidCredentialInput || $exception instanceof InvalidWebhookInput ) {
+		if ( null !== $actionable_error ) {
 			$this->interaction->respond_to_provider_profile_validation_failure( $request, $error );
 		}
 		$this->interaction->respond_to_provider_profile_unexpected_failure( $request );
@@ -639,8 +637,8 @@ class ProviderProfileAdminController {
 
 		return is_string( $header ) && 'true' === strtolower( trim( $header ) );
 	}
-	private function record_failure( \Throwable $exception, string $operation, string $step ): string {
-		$error = $this->safe_error( $exception );
+	private function record_failure( \Throwable $exception, string $operation, string $step, ?string $error ): string {
+		$error ??= __( 'Booster could not complete the credential request.', 'ran-booster' );
 		$this->dashboard->add_failure_message(
 			new \WP_Error( 'ran_booster_credentials_error', $error ),
 			$exception,
@@ -651,12 +649,12 @@ class ProviderProfileAdminController {
 		);
 		return $error;
 	}
-	private function safe_error( \Throwable $exception ): string {
+	private function input_error( \Throwable $exception ): ?string {
 		return $exception instanceof CredentialRequestException
 			|| $exception instanceof InvalidCredentialInput
 			|| $exception instanceof InvalidWebhookInput
 				? $exception->getMessage()
-				: __( 'Booster could not complete the credential request.', 'ran-booster' );
+				: null;
 	}
 	/** @param array<string, mixed> $request Untrusted request fields, validated before use. */
 	private function provider_code( array $request ): ProviderCode {

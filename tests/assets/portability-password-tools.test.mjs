@@ -467,8 +467,38 @@ test('clipboard failure keeps masked passwords masked and guides reveal before m
 			assert.equal(state.password.type, 'text');
 			assert.equal(state.password.focusCount, 2);
 			assert.equal(state.password.selectCount, 2);
+			assert.equal(
+				state.status.textContent,
+				'Clipboard failed; copy manually.'
+			);
 
 			await copyToClipboard(state.copy);
+			assert.equal(
+				state.status.textContent,
+				'Clipboard failed; copy manually.'
+			);
+
+			state.visibility.listeners.get('click')();
+			assert.equal(state.password.type, 'password');
+			assert.equal(state.password.focusCount, 4);
+			assert.equal(state.password.selectCount, 3);
+			assert.equal(
+				state.status.textContent,
+				'Clipboard failed; choose Show password, then copy manually.'
+			);
+			assert.equal(
+				state.status.classList.contains('screen-reader-text'),
+				false
+			);
+			assert.doesNotMatch(
+				state.status.textContent,
+				/copy-failure-password/
+			);
+
+			state.visibility.listeners.get('click')();
+			assert.equal(state.password.type, 'text');
+			assert.equal(state.password.focusCount, 5);
+			assert.equal(state.password.selectCount, 4);
 			assert.equal(
 				state.status.textContent,
 				'Clipboard failed; copy manually.'

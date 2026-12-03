@@ -343,7 +343,7 @@
 		return generated;
 	}
 
-	function initSecretVisibility(input, visibility, icon, onShow) {
+	function initSecretVisibility(input, visibility, icon, onToggle) {
 		function reset() {
 			input.type = 'password';
 			visibility.setAttribute('aria-pressed', 'false');
@@ -366,8 +366,8 @@
 			icon.classList.toggle('dashicons-visibility', !showing);
 			icon.classList.toggle('dashicons-hidden', showing);
 			input.focus();
-			if (showing && onShow) {
-				onShow();
+			if (onToggle) {
+				onToggle(showing);
 			}
 		});
 
@@ -403,17 +403,22 @@
 			input,
 			visibility,
 			visibilityIcon,
-			function () {
+			function (showing) {
 				if (
-					status.textContent === status.dataset.copyFailedMessage ||
-					status.textContent ===
+					status.textContent !== status.dataset.copyFailedMessage &&
+					status.textContent !==
 						status.dataset.copyMaskedFailedMessage
 				) {
+					return;
+				}
+				if (showing) {
 					input.select();
 					if (status.dataset.copyFailedMessage) {
 						showStatus(status.dataset.copyFailedMessage);
 					}
+					return;
 				}
+				showStatus(status.dataset.copyMaskedFailedMessage || '');
 			}
 		);
 

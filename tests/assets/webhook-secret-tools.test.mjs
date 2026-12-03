@@ -408,6 +408,29 @@ test('generation and clipboard failures remain secret-free', async () => {
 			state.status.textContent,
 			'Clipboard failed; copy manually.'
 		);
+
+		state.visibility.listeners.get('click')();
+		assert.equal(state.secret.type, 'password');
+		assert.equal(state.secret.focusCount, 4);
+		assert.equal(state.secret.selectCount, 3);
+		assert.equal(
+			state.status.textContent,
+			'Clipboard failed; choose Show secret, then copy manually.'
+		);
+		assert.equal(
+			state.status.classList.contains('screen-reader-text'),
+			false
+		);
+		assert.doesNotMatch(state.status.textContent, /existing-webhook/);
+
+		state.visibility.listeners.get('click')();
+		assert.equal(state.secret.type, 'text');
+		assert.equal(state.secret.focusCount, 5);
+		assert.equal(state.secret.selectCount, 4);
+		assert.equal(
+			state.status.textContent,
+			'Clipboard failed; copy manually.'
+		);
 	} finally {
 		cleanup();
 	}

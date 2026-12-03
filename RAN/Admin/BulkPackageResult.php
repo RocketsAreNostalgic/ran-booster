@@ -197,7 +197,6 @@ final readonly class BulkPackageResult {
 		return array(
 			'credential_unavailable',
 			'invalid_request',
-			'provider_unavailable',
 			'stale',
 			'unavailable',
 			'webhook_unavailable',

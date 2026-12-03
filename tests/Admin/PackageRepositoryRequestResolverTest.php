@@ -762,33 +762,21 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		);
 	}
 
-	public function test_unchanged_release_edit_accepts_an_empty_stored_branch(): void {
-		$stored = new class() extends Plugin {
-			public function get_branch(): mixed {
-				return '';
-			}
-		};
-		$stored->set_repository( new ManagedRepository( 'bb', 'workspace/repository', 'provider-id-42', 'main', false, null ) );
-		$stored->set_subdirectory( '' );
+	public function test_unchanged_release_edit_has_no_empty_stored_branch_to_keep(): void {
+		$stored = new Plugin();
+		$stored->set_repository( new ManagedRepository( 'bb', 'workspace/repository', 'provider-id-42', '', false, null ) );
+		$stored->set_subdirectory( 'resolved-subdir' );
 		$stored->set_source( \RAN\PackageSource::RELEASE_ASSET, 1 );
-		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry() );
-
-		$result = $resolver->resolve_unchanged(
-			array_merge(
-				$this->edit_request(),
-				array(
-					'branch'            => '',
-					'credential_id'     => '',
-					'subdirectory'      => '',
-					'deployment_policy' => DeploymentPolicy::DISABLED->value,
-				)
-			),
-			$stored
+		$request = array_merge(
+			$this->edit_request(),
+			array(
+				'credential_id'     => '',
+				'deployment_policy' => DeploymentPolicy::DISABLED->value,
+			)
 		);
 
-		self::assertIsArray( $result );
-		self::assertSame( '', $result['branch'] );
-		self::assertSame( DeploymentPolicy::DISABLED->value, $result['deployment_policy'] );
+		self::assertSame( 'main', $stored->get_branch() );
+		self::assertNull( ( new PackageRepositoryRequestResolver( new ProviderRegistry() ) )->resolve_unchanged( $request, $stored ) );
 	}
 
 	/** @return array<string, mixed> */

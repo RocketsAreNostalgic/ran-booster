@@ -156,8 +156,8 @@ final class WebhookV1BoundarySecretsFile extends SecretsFile {
 		parent::__construct( '/unused/webhook-v1-boundary-secrets.php', array() );
 	}
 
-	public function webhook_materials( ProviderCode|string $provider ): array {
-		unset( $provider );
+	public function webhook_materials( ProviderCode|string $provider, bool $intake = false ): array {
+		unset( $provider, $intake );
 		$this->operations[] = 'sidecar';
 
 		return array();

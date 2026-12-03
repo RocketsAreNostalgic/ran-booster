@@ -960,6 +960,17 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringContainsString( 'GitHub release inspection, installation and managed updates also use the compressed limit', $html );
 	}
 
+	public function test_documents_the_bounded_signing_secret_limit_and_shared_owner_guidance(): void {
+		$html = $this->render_view( $this->provider_documentation() );
+
+		self::assertStringContainsString( 'Each Git provider can store 16 signing secrets by default; this site allows 16.', $html );
+		self::assertStringContainsString( 'plus any secret defined as a constant, before it parses the payload: at most 17 checks by default and 65 at the ceiling. The limit bounds the work an unsigned request can cause.', $html );
+		self::assertStringContainsString( 'One shared owner secret verifies every repository under that owner', $html );
+		self::assertStringContainsString( "define( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS', 32 );", $html );
+		self::assertStringContainsString( 'Any other value uses 16.', $html );
+		self::assertStringContainsString( 'Saved secrets stay editable, except one whose scope the Git provider no longer offers, which can only be removed.', $html );
+	}
+
 	public function test_documents_tag_release_workflow_and_stateless_webhook_management_accurately(): void {
 		$html = $this->render_view( $this->provider_documentation() );
 

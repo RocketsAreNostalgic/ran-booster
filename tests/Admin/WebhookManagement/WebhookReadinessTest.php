@@ -15,6 +15,9 @@ use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
+use RAN\Tests\Secrets\InMemorySiteKeyStore;
+use RAN\Tests\Secrets\SecretsFileTestFactory;
 
 final class WebhookReadinessTest extends TestCase {
 	#[DataProvider( 'accepted_callback_urls' )]
@@ -236,6 +239,58 @@ final class WebhookReadinessTest extends TestCase {
 			),
 			$choices
 		);
+	}
+
+	public function test_resolve_webhook_secret_reads_a_saved_profile_above_a_lowered_limit(): void {
+		$directory = sys_get_temp_dir() . '/ran-booster-readiness-limit-' . bin2hex( random_bytes( 8 ) );
+		$path      = $directory . '/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory used by the encrypted sidecar fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		try {
+			$raised = SecretsFileTestFactory::create( $path, array( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS' => 20 ), ShippedSecretPolicyCatalog::create() );
+			$ids    = array();
+			foreach ( range( 1, 20 ) as $index ) {
+				$ids[] = $raised->save_webhook(
+					'gh',
+					null,
+					array(
+						'label'        => 'Owner ' . $index,
+						'scope'        => 'owner',
+						'target'       => 'owner' . $index,
+						'authority_id' => '',
+						'origin'       => 'manual',
+					),
+					str_repeat( chr( 64 + $index ), 32 )
+				);
+			}
+
+			// The constant is removed: the limit falls back to 16 with 20 profiles saved.
+			$lowered   = SecretsFileTestFactory::create( $path, array(), ShippedSecretPolicyCatalog::create() );
+			$readiness = new WebhookReadiness(
+				$this->createMock( PluginRepository::class ),
+				$this->createMock( ThemeRepository::class ),
+				$lowered,
+				$this->createMock( Database::class ),
+				static fn (): bool => true,
+				static fn (): string => 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
+			);
+
+			$resolved = $readiness->resolve_webhook_secret( 'gh', 'R_20', 'owner20/example', $ids[19] );
+
+			self::assertNotNull( $resolved, 'Management upserts still resolve an existing profile above a lowered limit.' );
+			self::assertSame( $ids[19], $resolved['id'] );
+			self::assertSame( str_repeat( 'T', 32 ), $resolved['secret'] );
+		} finally {
+			InMemorySiteKeyStore::reset( $path );
+			foreach ( array( $path, $path . '.lock' ) as $file ) {
+				if ( is_file( $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
+					unlink( $file );
+				}
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
+			rmdir( $directory );
+		}
 	}
 
 	/**

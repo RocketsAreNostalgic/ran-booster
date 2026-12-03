@@ -22,6 +22,7 @@ final class InstallationFactsTest extends TestCase {
 		define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/private/path-canary' );
 		define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', 1 );
 		define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', true );
+		define( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS', 65 );
 		require_once dirname( __DIR__ ) . '/Support/PackageSourceGateWordPressFunctions.php';
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$rows = ( new InstallationFacts( new ProviderRegistry() ) )->core_configuration();
@@ -30,7 +31,19 @@ final class InstallationFactsTest extends TestCase {
 		self::assertSame( 'Configured; value withheld', $rows['RAN_BOOSTER_GITHUB_TOKEN'] );
 		self::assertSame( 'Configured; value withheld', $rows['RAN_BOOSTER_ENCRYPTED_SECRETS_DIR'] );
 		self::assertSame( 'Invalid code value; archive admission refused', $rows['RAN_BOOSTER_MAX_DOWNLOAD_BYTES'] );
+		self::assertSame( 'Invalid; effective default 16', $rows['RAN_BOOSTER_MAX_WEBHOOK_SECRETS'] );
 		self::assertStringNotContainsString( 'canary', implode( ' ', $rows ) );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_core_configuration_reports_the_active_signing_secret_limit(): void {
+		require_once dirname( __DIR__ ) . '/Support/PackageSourceGateWordPressFunctions.php';
+		$GLOBALS['ran_booster_test_environment_type'] = 'production';
+		$facts                                        = new InstallationFacts( new ProviderRegistry() );
+		self::assertSame( '16; source=default', $facts->core_configuration()['RAN_BOOSTER_MAX_WEBHOOK_SECRETS'] );
+		define( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS', 32 );
+		self::assertSame( '32; source=code; locked', $facts->core_configuration()['RAN_BOOSTER_MAX_WEBHOOK_SECRETS'] );
 	}
 
 	public function test_environment_uses_selected_technical_fields_and_strips_identity(): void {

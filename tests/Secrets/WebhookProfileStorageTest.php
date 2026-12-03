@@ -139,19 +139,80 @@ final class WebhookProfileStorageTest extends TestCase {
 	}
 
 	public function test_provider_profile_count_is_bounded_at_sixteen(): void {
-		foreach ( range( 1, SecretsFile::MAX_WEBHOOK_PROFILES ) as $index ) {
-			$this->secrets->save_webhook(
-				'gh',
-				null,
-				$this->owner( 'Owner ' . $index, 'owner' . $index ),
-				str_repeat( chr( 96 + $index ), 32 )
-			);
+		$this->fill( $this->secrets, SecretsFile::DEFAULT_WEBHOOK_PROFILES );
+		self::assertCount( SecretsFile::DEFAULT_WEBHOOK_PROFILES, $this->secrets->webhook_profiles( 'gh' ) );
+
+		try {
+			$this->secrets->save_webhook( 'gh', null, $this->owner( 'Overflow', 'owner17' ), str_repeat( 'z', 32 ) );
+			self::fail( 'A seventeenth default-limit secret must be refused.' );
+		} catch ( InvalidWebhookInput $failure ) {
+			self::assertSame( InvalidWebhookInput::CAPACITY, $failure->reason );
+			self::assertStringContainsString( 'limit of 16', $failure->getMessage() );
+			self::assertStringContainsString( 'shared owner secret', $failure->getMessage() );
 		}
-		self::assertCount( SecretsFile::MAX_WEBHOOK_PROFILES, $this->secrets->webhook_profiles( 'gh' ) );
+	}
+
+	/** @return iterable<string, array{mixed, int}> */
+	public static function configured_limits(): iterable {
+		yield 'raised' => array( 20, 20 );
+		yield 'ceiling' => array( SecretsFile::MAXIMUM_WEBHOOK_PROFILES, SecretsFile::MAXIMUM_WEBHOOK_PROFILES );
+		yield 'below floor' => array( 8, SecretsFile::DEFAULT_WEBHOOK_PROFILES );
+		yield 'above ceiling' => array( SecretsFile::MAXIMUM_WEBHOOK_PROFILES + 1, SecretsFile::DEFAULT_WEBHOOK_PROFILES );
+		yield 'numeric string' => array( '32', SecretsFile::DEFAULT_WEBHOOK_PROFILES );
+		yield 'float' => array( 32.0, SecretsFile::DEFAULT_WEBHOOK_PROFILES );
+		yield 'boolean' => array( true, SecretsFile::DEFAULT_WEBHOOK_PROFILES );
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'configured_limits' )]
+	public function test_configured_limit_is_bounded_and_fails_closed_to_the_default( mixed $configured, int $expected ): void {
+		self::assertSame( SecretsFile::DEFAULT_WEBHOOK_PROFILES, SecretsFile::webhook_profile_limit( array() ) );
+		self::assertSame( $expected, SecretsFile::webhook_profile_limit( array( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS' => $configured ) ) );
+	}
+
+	public function test_capacity_failure_keeps_the_one_argument_provider_constructor(): void {
+		$generic = new InvalidWebhookInput( InvalidWebhookInput::CAPACITY );
+		self::assertNull( $generic->limit );
+		self::assertStringContainsString( 'shared owner secret', $generic->getMessage() );
+
+		$limited = new InvalidWebhookInput( InvalidWebhookInput::CAPACITY, 20 );
+		self::assertSame( 20, $limited->limit );
+		self::assertStringContainsString( 'limit of 20', $limited->getMessage() );
+	}
+
+	public function test_raised_limit_admits_more_secrets_and_names_the_active_limit(): void {
+		$raised = SecretsFileTestFactory::create( $this->path, array( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS' => 20 ), ShippedSecretPolicyCatalog::create() );
+		$this->fill( $raised, 20 );
+		self::assertCount( 20, $raised->webhook_profiles( 'gh' ) );
 
 		$this->expectException( InvalidWebhookInput::class );
-		$this->expectExceptionMessage( 'maximum of 16' );
-		$this->secrets->save_webhook( 'gh', null, $this->owner( 'Overflow', 'owner17' ), str_repeat( 'z', 32 ) );
+		$this->expectExceptionMessage( 'limit of 20' );
+		$raised->save_webhook( 'gh', null, $this->owner( 'Overflow', 'owner21' ), str_repeat( 'z', 32 ) );
+	}
+
+	public function test_lowered_limit_keeps_saved_secrets_readable_and_editable_but_refuses_additions(): void {
+		$raised = SecretsFileTestFactory::create( $this->path, array( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS' => 20 ), ShippedSecretPolicyCatalog::create() );
+		$ids    = $this->fill( $raised, 20 );
+
+		// The default-limit instance reads the same sidecar after the constant is removed.
+		self::assertCount( 20, $this->secrets->webhook_profiles( 'gh' ) );
+		self::assertCount( 20, $this->secrets->webhook_materials( 'gh' ), 'Management readers still resolve saved profiles above the limit.' );
+		try {
+			$this->secrets->webhook_materials( 'gh', intake: true );
+			self::fail( 'Delivery intake above the limit must be refused.' );
+		} catch ( InvalidWebhookInput $failure ) {
+			self::assertSame( InvalidWebhookInput::CAPACITY, $failure->reason );
+		}
+		$this->secrets->save_webhook( 'gh', $ids[0], $this->owner( 'Renamed', 'owner1' ), str_repeat( 'y', 32 ) );
+		self::assertSame( 'Renamed', $this->secrets->webhook_profiles( 'gh' )[ $ids[0] ]['label'] );
+		try {
+			$this->secrets->save_webhook( 'gh', null, $this->owner( 'Overflow', 'owner21' ), str_repeat( 'z', 32 ) );
+			self::fail( 'An addition above a lowered limit must be refused.' );
+		} catch ( InvalidWebhookInput $failure ) {
+			self::assertSame( InvalidWebhookInput::CAPACITY, $failure->reason );
+			self::assertStringContainsString( 'limit of 16', $failure->getMessage() );
+		}
+		self::assertTrue( $this->secrets->delete_webhook( 'gh', $ids[1] ) );
+		self::assertCount( 19, $this->secrets->webhook_profiles( 'gh' ) );
 	}
 
 	public function test_submitted_secret_and_target_failures_are_closed_and_do_not_expose_the_secret(): void {
@@ -216,6 +277,21 @@ final class WebhookProfileStorageTest extends TestCase {
 				self::assertSame( 'Webhook secret scope must be owner or repository.', $exception->getMessage() );
 			}
 		}
+	}
+
+	/** @return list<string> */
+	private function fill( SecretsFile $secrets, int $count ): array {
+		$ids = array();
+		foreach ( range( 1, $count ) as $index ) {
+			$ids[] = $secrets->save_webhook(
+				'gh',
+				null,
+				$this->owner( 'Owner ' . $index, 'owner' . $index ),
+				str_repeat( chr( 64 + $index ), 32 )
+			);
+		}
+
+		return $ids;
 	}
 
 	/** @return array<string, mixed> */

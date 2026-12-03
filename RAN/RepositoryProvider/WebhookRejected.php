@@ -28,6 +28,7 @@ final class WebhookRejected extends RuntimeException {
 		'secret_store_unavailable',
 		'profiles_missing',
 		'profile_invalid',
+		'profiles_over_limit',
 		'secret_invalid',
 		'scope_mismatch',
 		'request_too_large',

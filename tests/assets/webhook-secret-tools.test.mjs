@@ -882,6 +882,81 @@ test('add and edit modal population clear stale generated secret state', () => {
 	}
 });
 
+test('adding a secret on a repository-only provider selects its supported scope', () => {
+	const state = initialize({ crypto: undefined });
+	const repositoryScope = control('repository');
+	repositoryScope.setAttribute('data-requires-target', '1');
+	repositoryScope.setAttribute('data-target-label', 'Repository');
+	const scope = control();
+	scope.options = [repositoryScope];
+	Object.defineProperty(scope, 'value', {
+		get() {
+			return this.options[this.selectedIndex]?.value ?? '';
+		},
+		set(value) {
+			this.selectedIndex = this.options.findIndex(
+				(choice) => choice.value === value
+			);
+		},
+	});
+	const target = control();
+	target.options = [];
+	target.selectedIndex = -1;
+	target.querySelectorAll = () => [];
+	const label = control();
+	const field = control();
+	field.querySelector = (selector) =>
+		({
+			'[data-webhook-target]': target,
+			'.ran-booster-webhook-target-label': label,
+			'.ran-booster-webhook-target-help': control(),
+		})[selector] || null;
+	state.form.elements = {
+		'ran_booster[id]': control(),
+		'ran_booster[label]': control(),
+		'ran_booster[scope]': scope,
+		'ran_booster[target]': control(),
+	};
+	state.form.reset = () => {};
+	const modal = {
+		dataset: {},
+		getAttribute(name) {
+			return name === 'data-credential-modal' ? 'webhook' : null;
+		},
+		querySelector(selector) {
+			return (
+				{
+					form: state.form,
+					'.ran-booster-dialog__title': control(),
+					'.ran-booster-secret-input': state.secret,
+					'.ran-booster-webhook-scope': scope,
+					'.ran-booster-webhook-target-field': field,
+					'[data-webhook-secret-input]': state.secret,
+					'[data-webhook-secret-tools]': state.root,
+				}[selector] || null
+			);
+		},
+	};
+	const populateCredentialModal = loadFunction('populateCredentialModal', {
+		ensureWebhookTargetOption,
+		resetCredentialModal,
+		updateWebhookFields,
+	});
+
+	try {
+		assert.doesNotThrow(() => populateCredentialModal(modal, control()));
+		assert.equal(scope.selectedIndex, 0);
+		assert.equal(scope.value, 'repository');
+		assert.equal(target.required, true);
+		assert.equal(label.textContent, 'Repository');
+
+		scope.selectedIndex = -1;
+		assert.doesNotThrow(() => updateWebhookFields(modal));
+	} finally {
+		cleanup();
+	}
+});
+
 test('payload URL copy uses the exact displayed endpoint', async () => {
 	const copied = [];
 	let reset;

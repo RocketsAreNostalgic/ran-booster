@@ -11,14 +11,18 @@ use PHPUnit\Framework\TestCase;
 use RAN\Portability\BlueprintCredential;
 use RAN\Portability\BlueprintPackage;
 use RAN\Portability\PackageBlueprint;
+use RAN\RepositoryProvider\InvalidWebhookInput;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialPolicy;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
 use RAN\RepositoryProvider\SignedWebhookVerification;
+use RAN\RepositoryProvider\WebhookRejected;
+use RAN\RepositoryProvider\WebhookRequest;
 use RAN\Secrets\EncryptedSecretsEnvelopeCodec;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageUnavailable;
+use RAN\Webhook\SignedWebhookVerifier;
 use RuntimeException;
 
 /**
@@ -459,7 +463,7 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 	}
 
 	public function test_maximum_webhook_candidate_read_revalidates_sixteen_requested_records_outside_lock(): void {
-		foreach ( range( 1, SecretsFile::MAX_WEBHOOK_PROFILES ) as $index ) {
+		foreach ( range( 1, SecretsFile::DEFAULT_WEBHOOK_PROFILES ) as $index ) {
 			$this->secrets->save_webhook(
 				'alpha',
 				'alpha-owner-' . $index,
@@ -469,16 +473,86 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		}
 		$this->calls->reset();
 
-		self::assertSame( SecretsFile::MAX_WEBHOOK_PROFILES, count( $this->secrets->webhook_materials( 'alpha' ) ) );
+		self::assertSame( SecretsFile::DEFAULT_WEBHOOK_PROFILES, count( $this->secrets->webhook_materials( 'alpha' ) ) );
 		self::assertSame(
 			array(
 				'alpha:webhook:constants' => 1,
-				'alpha:webhook:normalize' => SecretsFile::MAX_WEBHOOK_PROFILES,
+				'alpha:webhook:normalize' => SecretsFile::DEFAULT_WEBHOOK_PROFILES,
 			),
 			$this->calls->counts()
 		);
 		self::assertSame( 0, $this->calls->events_under_lock() );
-		self::assertSame( SecretsFile::MAX_WEBHOOK_PROFILES, $this->calls->normalizations_outside_lock() );
+		self::assertSame( SecretsFile::DEFAULT_WEBHOOK_PROFILES, $this->calls->normalizations_outside_lock() );
+	}
+
+	public function test_ceiling_webhook_candidate_read_is_sixty_four_saved_records_plus_the_constant(): void {
+		$constants     = array(
+			'RAN_BOOSTER_MAX_WEBHOOK_SECRETS'  => SecretsFile::MAXIMUM_WEBHOOK_PROFILES,
+			'RAN_BOOSTER_ALPHA_WEBHOOK_SECRET' => str_repeat( 'w', 32 ),
+		);
+		$this->secrets = $this->new_secrets( $constants, $this->policies );
+		$this->save_alpha_webhooks( SecretsFile::MAXIMUM_WEBHOOK_PROFILES );
+		$this->calls->reset();
+
+		$materials = $this->secrets->webhook_materials( 'alpha' );
+
+		self::assertCount( SecretsFile::MAXIMUM_WEBHOOK_PROFILES + 1, $materials, 'The worst case is 64 saved secrets plus the read-only constant: 65 HMAC checks.' );
+		self::assertArrayHasKey( SecretsFile::CONSTANT_PROFILE, $materials );
+		self::assertSame(
+			array(
+				'alpha:webhook:constants' => 1,
+				'alpha:webhook:normalize' => SecretsFile::MAXIMUM_WEBHOOK_PROFILES + 1,
+			),
+			$this->calls->counts()
+		);
+	}
+
+	public function test_over_limit_webhook_candidate_read_refuses_before_any_provider_policy_runs(): void {
+		$constant      = array( 'RAN_BOOSTER_ALPHA_WEBHOOK_SECRET' => str_repeat( 'w', 32 ) );
+		$this->secrets = $this->new_secrets( $constant + array( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS' => 20 ), $this->policies );
+		$this->save_alpha_webhooks( 20 );
+
+		// The limit falls back to 16 and the upgraded policy would reject every stored record.
+		$drift_calls    = new CanonicalPolicyCallRecorder( $this->path . '.lock' );
+		$drift_policies = new ProviderSecretPolicyCatalog();
+		$drift_policies->register(
+			ProviderCode::parse( 'alpha' ),
+			new RecordingCredentialPolicy( 'alpha', $drift_calls ),
+			new RecordingWebhookPolicy( 'alpha', $drift_calls, true )
+		);
+		$lowered = $this->new_secrets( $constant, $drift_policies );
+
+		try {
+			$lowered->webhook_materials( 'alpha', intake: true );
+			self::fail( 'An over-limit intake candidate set must be refused.' );
+		} catch ( InvalidWebhookInput $failure ) {
+			self::assertSame( InvalidWebhookInput::CAPACITY, $failure->reason );
+			self::assertSame( SecretsFile::DEFAULT_WEBHOOK_PROFILES, $failure->limit );
+		}
+		self::assertSame( array(), $drift_calls->counts(), 'No provider policy, including the constant overlay, runs for an over-limit set.' );
+
+		$policy  = new RecordingWebhookPolicy( 'alpha', $drift_calls, true );
+		$request = new WebhookRequest( ProviderCode::parse( 'alpha' ), '{}', array( 'x-fixture-signature' => 'sha256=' . str_repeat( 'a', 64 ) ), $policy->get_retained_headers() );
+		try {
+			( new SignedWebhookVerifier( $lowered ) )->verify( $request, $policy );
+			self::fail( 'Verification must fail closed above the limit.' );
+		} catch ( WebhookRejected $rejection ) {
+			self::assertSame( 'profiles_over_limit', $rejection->get_reason(), 'The limit outranks secret_store_unavailable from rejected stored material.' );
+			self::assertSame( 401, $rejection->get_status_code() );
+		}
+		self::assertSame( array(), $drift_calls->counts() );
+
+		// Management readers are not intake: they still normalize and resolve every saved profile.
+		$this->calls->reset();
+		$management = $this->new_secrets( $constant, $this->policies )->webhook_materials( 'alpha' );
+		self::assertCount( 21, $management );
+		self::assertSame(
+			array(
+				'alpha:webhook:constants' => 1,
+				'alpha:webhook:normalize' => 21,
+			),
+			$this->calls->counts()
+		);
 	}
 
 	public function test_constant_overlays_receive_only_requested_declared_names_outside_the_lock_and_never_persist(): void {
@@ -963,6 +1037,17 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Preserve native JSON bytes for the isolated fixture/trace assertion without loading WordPress.
 		$canonical = json_encode( $document, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) . "\n";
 		self::assertSame( hash( 'sha256', $canonical ), hash( 'sha256', $this->decrypted_document() ) );
+	}
+
+	private function save_alpha_webhooks( int $count ): void {
+		foreach ( range( 1, $count ) as $index ) {
+			$this->secrets->save_webhook(
+				'alpha',
+				'alpha-owner-' . $index,
+				$this->webhook_metadata( 'Alpha owner ' . $index, 'owner-' . $index ),
+				str_repeat( 'k', 31 ) . chr( 47 + $index )
+			);
+		}
 	}
 
 	private function seed_representative_document(): void {

@@ -1355,6 +1355,117 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( $before, $this->secrets->webhook_profiles( 'fixture' ) );
 	}
 
+	/** @return array<string, array{\RAN\RepositoryProvider\InvalidWebhookInput, int}> */
+	public static function capacity_failures(): array {
+		return array(
+			'limit known'    => array( new \RAN\RepositoryProvider\InvalidWebhookInput( \RAN\RepositoryProvider\InvalidWebhookInput::CAPACITY, 20 ), 20 ),
+			'provider 1-arg' => array( new \RAN\RepositoryProvider\InvalidWebhookInput( \RAN\RepositoryProvider\InvalidWebhookInput::CAPACITY ), SecretsFile::DEFAULT_WEBHOOK_PROFILES ),
+		);
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'capacity_failures' )]
+	public function test_capacity_failure_returns_translated_copy_naming_the_active_limit( \RAN\RepositoryProvider\InvalidWebhookInput $failure, int $limit ): void {
+		$secrets = $this->createMock( SecretsFile::class );
+		$secrets->expects( self::once() )->method( 'save_webhook' )->willThrowException( $failure );
+		$interaction = new CapturingProviderProfileInteraction();
+		$dashboard   = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::once() )->method( 'add_failure_message' );
+		$_POST['ran_booster'] = array(
+			'action'   => 'save-webhook-profile',
+			'provider' => 'fixture',
+			'label'    => 'Overflow',
+			'scope'    => 'owner',
+			'target'   => 'new-workspace',
+			'secret'   => 'secret-canary-webhook-value-that-must-not-render',
+		);
+		$_GET['view']         = 'signing-secrets';
+
+		$response = $interaction->dispatch( $this->dispatcher( $dashboard, $secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore() ) );
+
+		self::assertThat( $response, self::logicalNot( self::isNull() ) );
+		self::assertSame( 'validation_failure', $response->kind );
+		self::assertSame(
+			'This Git provider already has its limit of ' . $limit . ' signing secrets. Use one shared owner secret for several repositories, or remove a secret before adding another.',
+			$response->feedback_message
+		);
+	}
+
+	/** @return array<string, array{list<WebhookScopeMetadata>, string}> */
+	public static function providers_without_owner_scope(): array {
+		return array(
+			'repository only' => array( array( new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository' ) ), 'This Git provider already has its limit of 16 signing secrets. Remove a secret before adding another.' ),
+			'no scopes'       => array( array(), 'Choose a supported Push-to-Deploy scope.' ),
+		);
+	}
+
+	/** @param list<WebhookScopeMetadata> $scopes */
+	#[DataProvider( 'providers_without_owner_scope' )]
+	public function test_retired_owner_secrets_above_the_limit_can_be_deleted_back_within_it( array $scopes, string $refused_copy ): void {
+		$policies        = new ProviderSecretPolicyCatalog();
+		$this->providers = new ProviderRegistry( array( $this->provider( $scopes ) ), $policies );
+		$raised          = SecretsFileTestFactory::create( $this->path, array( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS' => 20 ), $policies );
+		foreach ( range( 2, 17 ) as $index ) {
+			$raised->save_webhook(
+				'fixture',
+				null,
+				array(
+					'label'        => 'Owner ' . $index,
+					'scope'        => 'owner',
+					'target'       => 'owner' . $index,
+					'authority_id' => '',
+					'origin'       => 'manual',
+				),
+				'fixture-owner-webhook-secret-value-' . str_pad( (string) $index, 8, '0', STR_PAD_LEFT )
+			);
+		}
+		// The provider no longer offers owner scope and the limit falls back to 16.
+		$secrets = SecretsFileTestFactory::create( $this->path, array(), $policies );
+		self::assertCount( 17, $secrets->webhook_profiles( 'fixture' ) );
+		$dashboard    = $this->createMock( Dashboard::class );
+		$_GET['view'] = 'signing-secrets';
+		$save         = array(
+			'action'   => 'save-webhook-profile',
+			'provider' => 'fixture',
+			'label'    => 'Site',
+			'scope'    => 'repository',
+			'target'   => 'acme/site',
+			'secret'   => 'secret-canary-webhook-value-that-must-not-render',
+		);
+		$package      = $this->createStub( \RAN\Package::class );
+		$package->method( 'get_source' )->willReturn( \RAN\PackageSource::BRANCH );
+		$package->method( 'get_provider_code' )->willReturn( 'fixture' );
+		$package->method( 'get_repository' )->willReturn( new \RAN\ManagedRepository( 'fixture', 'acme/site', 'R_site', 'main' ) );
+		$package->method( 'get_provider_repository_id' )->willReturn( 'R_site' );
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'site/site.php' => $package ) );
+		$themes = $this->createStub( ThemeRepository::class );
+		$themes->method( 'all_deployment_themes' )->willReturn( array() );
+		$dispatch = function ( array $request ) use ( $dashboard, $secrets, $plugins, $themes ) {
+			$_POST['ran_booster'] = $request;
+			$interaction          = new CapturingProviderProfileInteraction();
+
+			return $interaction->dispatch( $this->dispatcher( $dashboard, $secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore(), plugins: $plugins, themes: $themes ) );
+		};
+
+		$refused = $dispatch( $save );
+		self::assertSame( 'validation_failure', $refused->kind );
+		self::assertSame( $refused_copy, $refused->feedback_message, 'No owner advice, and no save without a listed scope.' );
+
+		$deleted = $dispatch(
+			array(
+				'action'   => 'delete-webhook-profile',
+				'provider' => 'fixture',
+				'id'       => (string) array_key_first( $secrets->webhook_profiles( 'fixture' ) ),
+			)
+		);
+		self::assertSame( 'success', $deleted->kind );
+		self::assertCount( 16, $secrets->webhook_profiles( 'fixture' ) );
+		self::assertCount( 16, $secrets->webhook_materials( 'fixture', intake: true ), 'Deliveries verify again once the count is back within the limit.' );
+
+		$still_full = $dispatch( $save );
+		self::assertSame( $refused_copy, $still_full->feedback_message, 'Adding stays refused at the limit.' );
+	}
+
 	public function test_unexpected_webhook_storage_failure_keeps_only_generic_response_copy(): void {
 		$secrets = $this->createMock( SecretsFile::class );
 		$secrets->expects( self::once() )
@@ -1531,10 +1642,12 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 	}
 
-	private function provider(): RepositoryProvider {
+	/** @param list<WebhookScopeMetadata>|null $webhook_scopes */
+	private function provider( ?array $webhook_scopes = null ): RepositoryProvider {
 		$code           = ProviderCode::parse( 'fixture' );
 		$webhook_policy = $this->createStub( ProviderWebhookPolicy::class );
 		$webhook_policy->method( 'get_provider' )->willReturn( $code );
+		$webhook_policy->method( 'repository_target_matches' )->willReturnCallback( static fn ( string $target, string $locator ): bool => $target === $locator );
 		$webhook_policy->method( 'normalize_webhook' )
 			->willReturnCallback(
 				static fn ( array $metadata, mixed $secret ): array => array(
@@ -1570,7 +1683,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 								array( new CredentialFieldMetadata( 'tenant', 'Tenant', 'text', true ) )
 							),
 						),
-						array( new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner' ) )
+						$webhook_scopes ?? array( new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner' ) )
 					)
 				)
 			);
@@ -1588,11 +1701,13 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		CapturingProviderProfileInteraction $interaction,
 		InMemoryPublicRepositoryLookupProfileStore $lookup,
 		?InMemoryCredentialExpiryObservationStore $expiry_observations = null,
-		?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null
+		?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null,
+		?PluginRepository $plugins = null,
+		?ThemeRepository $themes = null
 	): Dispatcher {
-		$plugins = new class() extends PluginRepository { public function __construct() {} };
-		$themes  = new class() extends ThemeRepository { public function __construct() {} };
-		$usage   = new CredentialUsageReader(
+		$plugins ??= new class() extends PluginRepository { public function __construct() {} };
+		$themes  ??= new class() extends ThemeRepository { public function __construct() {} };
+		$usage     = new CredentialUsageReader(
 			new CredentialUsageDatabase(),
 			'wp_ran_booster_packages',
 			$this->createStub( Database::class )

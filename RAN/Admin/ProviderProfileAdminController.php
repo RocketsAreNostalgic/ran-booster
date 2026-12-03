@@ -470,18 +470,31 @@ class ProviderProfileAdminController {
 
 			$target = $this->webhook_authorities->resolve_owner( $provider, $target );
 		}
-		$saved_id      = $this->secrets->save_webhook(
-			$provider,
-			$id,
-			array(
-				'label'        => $label,
-				'scope'        => $scope,
-				'target'       => $target,
-				'authority_id' => $authority_id,
-				'origin'       => 'manual',
-			),
-			$secret
-		);
+		try {
+			$saved_id = $this->secrets->save_webhook(
+				$provider,
+				$id,
+				array(
+					'label'        => $label,
+					'scope'        => $scope,
+					'target'       => $target,
+					'authority_id' => $authority_id,
+					'origin'       => 'manual',
+				),
+				$secret
+			);
+		} catch ( InvalidWebhookInput $failure ) {
+			if ( InvalidWebhookInput::CAPACITY !== $failure->reason ) {
+				throw $failure;
+			}
+			$advice = null === $admin->get_webhook_scope( 'owner' )
+				? __( 'Remove a secret before adding another.', 'ran-booster' )
+				: __( 'Use one shared owner secret for several repositories, or remove a secret before adding another.', 'ran-booster' );
+			/* translators: %d: the Git provider's signing-secret limit. */
+			$message = sprintf( __( 'This Git provider already has its limit of %d signing secrets.', 'ran-booster' ), $failure->limit ?? \RAN\Secrets\SecretsFile::webhook_profile_limit() ) . ' ' . $advice;
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( $message, 0, $failure );
+		}
 		$saved_profile = $this->secrets->webhook_profiles( $provider )[ $saved_id ] ?? null;
 		if ( ! is_array( $saved_profile )
 			|| ( $saved_profile['label'] ?? null ) !== $label

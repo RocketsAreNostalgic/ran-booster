@@ -165,3 +165,48 @@ value, replace the constant with `RAN_BOOSTER_MAX_DOWNLOAD_BYTES` or re-enter
 the value in Settings. The old saved key remains inert; existing queued branch
 operations retain their admitted byte snapshots. Newly admitted work uses the
 new constant, saved value, or 50 MiB default, in that order.
+
+## Signing-secret limit
+
+Each Git provider stores at most 16 signing secrets by default. Webhook
+deliveries reach an unauthenticated endpoint, and Booster checks the signature
+against every saved secret for that Git provider before it parses the payload.
+The limit bounds that HMAC work per request. One shared owner secret covers
+every repository under that owner, so prefer it to per-repository secrets
+before raising the limit.
+
+The limit is code-only; it has no Settings control. A site that needs more may
+set an integer from 16 through 64 in `wp-config.php`:
+
+```php
+define( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS', 32 );
+```
+
+A read-only deployment-constant secret, where a Git provider declares one, does
+not count toward the limit but is still checked. Each delivery therefore costs
+at most the limit plus one HMAC-SHA256 pass over the 256 KiB body limit: 17 at
+the default and 65 at the ceiling of 64. Any other value, including a
+non-integer or an out-of-range integer, fails closed to 16, because a lower
+limit can only reduce verification work. Troubleshooting → Installation reports
+the active value and an invalid constant.
+
+When the limit falls below the number of secrets already saved (for example
+after the constant is removed), nothing is deleted and the sidecar stays
+readable. Saved secrets stay editable and removable and a new secret is refused.
+Webhook verification for that Git provider fails closed with
+`profiles_over_limit` until the count is within the limit, and the Provider
+overview and every Signing secrets row report those refused deliveries as needing
+attention instead of `Ready locally`. Delivery intake
+checks the count before any provider policy normalizes stored secrets, so an
+over-limit set causes zero material normalizations and zero HMAC checks.
+Management actions, such as repairing an existing webhook, still read saved
+secrets above the limit.
+
+The Signing secrets table shows `N of LIMIT secrets` in its footer. The `Rows`
+page-size control appears only when the limit is above one 20-row page. At the
+limit, **Add webhook secret** is disabled with a note pointing to shared owner
+secrets, or only to removing a secret when the Git provider offers no owner
+scope. A saved secret whose scope the Git provider no longer offers stays in the
+table and counts toward the limit; it can be deleted but not edited. If the Git
+provider offers no scopes at all, Signing secrets stays available for deletion
+only while saved secrets remain.

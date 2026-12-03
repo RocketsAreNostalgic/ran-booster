@@ -35,7 +35,7 @@ class DeploymentCoordinator {
 	public const UNMATCHED_REASONS = array( 'no_candidate', 'release_source', 'policy_not_automatic', 'branch_mismatch', 'repository_id_mismatch', 'paused' );
 
 	/** Refused-delivery causes an operator can fix; any sender can cause the others, so they are never recorded. */
-	public const REJECTED_DELIVERY_REASONS = array( 'secret_store_unavailable', 'profile_invalid', 'secret_invalid' );
+	public const REJECTED_DELIVERY_REASONS = array( 'secret_store_unavailable', 'profile_invalid', 'profiles_over_limit', 'secret_invalid' );
 
 	private WordPressCorePackageExecutor $branch_executor;
 

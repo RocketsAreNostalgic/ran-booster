@@ -7,6 +7,7 @@ namespace RAN\Tests\Webhook;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\BoosterGitHubProvider\V1\WebhookPolicy as GitHubWebhookPolicy;
+use RAN\RepositoryProvider\InvalidWebhookInput;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\WebhookRejected;
 use RAN\RepositoryProvider\WebhookRequest;
@@ -95,7 +96,8 @@ final class SignedWebhookVerifierTest extends TestCase {
 			}
 
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of webhook_materials retains the production method contract; these inputs do not affect this controlled result.
-			public function webhook_materials( ProviderCode|string $provider ): array {
+			public function webhook_materials( ProviderCode|string $provider, bool $intake = false ): array {
+				unset( $provider, $intake );
 				++$this->calls;
 
 				return $this->profiles;
@@ -145,37 +147,99 @@ final class SignedWebhookVerifierTest extends TestCase {
 		$invalid_profile['authority_id'] = 7;
 		foreach ( array(
 			array( array(), 'profiles_missing' ),
-			array( array_fill( 0, 17, $this->profile() ), 'profile_invalid' ),
+			array( array_fill( 0, 17, $this->profile() ), 'profiles_over_limit' ),
 			array( array( $this->profile() ), 'profile_invalid' ),
 			array( array( 'invalid' => $invalid_profile ), 'profile_invalid' ),
 			array( array( 'invalid' => $invalid_secret ), 'secret_invalid' ),
 		) as [ $materials, $reason ] ) {
 			$this->assert_authentication_failed( fn () => $this->verifier( $materials )->verify( $this->request( '{}' ), new GitHubWebhookPolicy() ), $reason );
 		}
+		foreach ( array(
+			array( new \RuntimeException( 'private store path and message' ), 'secret_store_unavailable' ),
+			array( new InvalidWebhookInput( InvalidWebhookInput::CAPACITY, 16 ), 'profiles_over_limit' ),
+			array( new InvalidWebhookInput( InvalidWebhookInput::INVALID_SECRET ), 'secret_store_unavailable' ),
+		) as [ $failure, $reason ] ) {
+			$secrets = $this->createMock( SecretsFile::class );
+			$secrets->method( 'webhook_materials' )->willThrowException( $failure );
+			$this->assert_authentication_failed( fn () => ( new SignedWebhookVerifier( $secrets ) )->verify( $this->request( '{}' ), new GitHubWebhookPolicy() ), $reason );
+		}
+	}
+
+	public function test_verification_reads_materials_as_delivery_intake(): void {
 		$secrets = $this->createMock( SecretsFile::class );
-		$secrets->method( 'webhook_materials' )->willThrowException( new \RuntimeException( 'private store path and message' ) );
-		$this->assert_authentication_failed( fn () => ( new SignedWebhookVerifier( $secrets ) )->verify( $this->request( '{}' ), new GitHubWebhookPolicy() ), 'secret_store_unavailable' );
+		$secrets->expects( self::once() )
+			->method( 'webhook_materials' )
+			->with( self::anything(), true )
+			->willReturn( array( 'profile-one' => $this->profile() ) );
+
+		$verification = ( new SignedWebhookVerifier( $secrets ) )->verify( $this->request( '{}' ), new GitHubWebhookPolicy() );
+
+		self::assertSame( array( 'profile-one' ), array_column( $verification->get_profiles(), 'id' ) );
 	}
 
 	public function test_sixteen_profiles_can_match_the_last_bounded_secret(): void {
-		$body      = '{"bounded":true}';
+		$materials = $this->bounded_materials( 16 );
+
+		self::assertSame( array( 'profile-16' ), $this->matched_ids( $materials, 'profile-16' ) );
+	}
+
+	public function test_read_only_constant_profile_sits_outside_the_stored_limit(): void {
+		$materials                                  = $this->bounded_materials( 16 );
+		$materials[ SecretsFile::CONSTANT_PROFILE ] = $this->profile();
+		$materials[ SecretsFile::CONSTANT_PROFILE ]['secret'] = 'signed-webhook-verifier-secret-constant';
+
+		self::assertSame( array( SecretsFile::CONSTANT_PROFILE ), $this->matched_ids( $materials, SecretsFile::CONSTANT_PROFILE ) );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_raised_limit_verifies_up_to_the_configured_count_and_fails_closed_above_it(): void {
+		define( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS', 20 );
+
+		self::assertSame( array( 'profile-20' ), $this->matched_ids( $this->bounded_materials( 20 ), 'profile-20' ) );
+		$this->assert_authentication_failed( fn () => $this->matched_ids( $this->bounded_materials( 21 ), 'profile-21' ), 'profiles_over_limit' );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_ceiling_checks_sixty_four_saved_secrets_plus_the_constant(): void {
+		define( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS', SecretsFile::MAXIMUM_WEBHOOK_PROFILES );
+		$materials                                  = $this->bounded_materials( SecretsFile::MAXIMUM_WEBHOOK_PROFILES );
+		$materials[ SecretsFile::CONSTANT_PROFILE ] = $this->profile();
+		$materials[ SecretsFile::CONSTANT_PROFILE ]['secret'] = 'signed-webhook-verifier-secret-constant';
+
+		self::assertCount( 65, $materials );
+		self::assertSame( array( 'profile-64' ), $this->matched_ids( $materials, 'profile-64' ) );
+		$this->assert_authentication_failed( fn () => $this->matched_ids( $this->bounded_materials( SecretsFile::MAXIMUM_WEBHOOK_PROFILES + 1 ), 'profile-65' ), 'profiles_over_limit' );
+	}
+
+	/** @return array<string, array<string, string>> */
+	private function bounded_materials( int $count ): array {
 		$materials = array();
-		foreach ( range( 1, 16 ) as $index ) {
+		foreach ( range( 1, $count ) as $index ) {
 			$id                         = sprintf( 'profile-%02d', $index );
 			$materials[ $id ]           = $this->profile();
 			$materials[ $id ]['secret'] = sprintf( 'signed-webhook-verifier-secret-%04d', $index );
 		}
+
+		return $materials;
+	}
+
+	/**
+	 * @param array<string, array<string, string>> $materials
+	 * @return list<string>
+	 */
+	private function matched_ids( array $materials, string $signing_id ): array {
+		$body    = '{"bounded":true}';
 		$policy  = new GitHubWebhookPolicy();
 		$request = new WebhookRequest(
 			ProviderCode::parse( 'gh' ),
 			$body,
-			array( 'X-Hub-Signature-256' => 'sha256=' . hash_hmac( 'sha256', $body, $materials['profile-16']['secret'] ) ),
+			array( 'X-Hub-Signature-256' => 'sha256=' . hash_hmac( 'sha256', $body, $materials[ $signing_id ]['secret'] ) ),
 			$policy->get_retained_headers()
 		);
 
-		$profiles = $this->verifier( $materials )->verify( $request, $policy )->get_profiles();
-
-		self::assertSame( array( 'profile-16' ), array_column( $profiles, 'id' ) );
+		return array_column( $this->verifier( $materials )->verify( $request, $policy )->get_profiles(), 'id' );
 	}
 
 	public function test_header_and_body_budgets_reject_before_verification(): void {

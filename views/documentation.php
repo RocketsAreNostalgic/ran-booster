@@ -481,6 +481,19 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 				<p><?php esc_html_e( 'When Booster has received a verified signed delivery for a repository, the Git provider screen shows Signed delivery received with its timestamp. That is delivery evidence, not proof that a remote webhook still exists: removing a webhook clears its verification timestamp on the repository row while earlier deliveries remain in Activity history.', 'ran-booster' ); ?></p>
 				<h4><?php esc_html_e( 'Security, delivery history and hosting', 'ran-booster' ); ?></h4>
 				<p><?php esc_html_e( 'HMAC verification authorizes deployment after WordPress accepts the request; it is not DDoS protection for the network, web server, PHP workers or WordPress bootstrap. Use public HTTPS with certificate verification enabled, a unique generated secret for each repository, the Git provider’s JSON delivery option and only the required push event. Rotate or disable a suspected secret.', 'ran-booster' ); ?></p>
+				<p>
+					<?php
+					echo esc_html(
+						sprintf(
+							/* translators: %d: this site's signing-secret limit per Git provider. */
+							__( 'Each Git provider can store 16 signing secrets by default; this site allows %d. Booster checks a delivery’s signature against every saved secret, plus any secret defined as a constant, before it parses the payload: at most 17 checks by default and 65 at the ceiling. The limit bounds the work an unsigned request can cause. One shared owner secret verifies every repository under that owner, so prefer it when you manage many repositories. If you still need more, raise the limit in wp-config.php, up to 64:', 'ran-booster' ),
+							\RAN\Secrets\SecretsFile::webhook_profile_limit()
+						)
+					);
+					?>
+				</p>
+				<pre tabindex="0" role="region" aria-label="<?php esc_attr_e( 'Code example: signing-secret limit constant', 'ran-booster' ); ?>"><code>define( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS', 32 );</code></pre>
+				<p><?php esc_html_e( 'Any other value uses 16. If the limit falls below the number already saved, Booster refuses that Git provider’s deliveries until you remove secrets. Saved secrets stay editable, except one whose scope the Git provider no longer offers, which can only be removed.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'Do not cache, challenge, redirect or transform either accepted callback form: the pretty /wp-json/ route or the equivalent ?rest_route= query route. Proxies must preserve the raw body and signature headers. WordPress may already have buffered the body before Booster runs, so Core enforces its measured 256 KiB limit but does not trust or parse Content-Length as transport protection.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'A Git provider can time out after Booster has durably admitted work. Git provider delivery history remains authoritative for request duration, response status and redelivery. Compare the Git provider identifier with the Git provider request ID shown on a webhook attempt in Booster Activity. Probes, ignored events and zero-target deliveries may create no attempt, so absence from Activity is inconclusive.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'At a trusted edge or host, you may bound body and header size, read time and connections for both callback forms. IP ranges published by the Git provider are optional defence in depth only where the real peer address is trustworthy; keep them current and retain HMAC. Host, Origin, Referer, forwarded headers, reverse DNS, hidden paths and in-WordPress IP checks do not prove webhook identity.', 'ran-booster' ); ?></p>

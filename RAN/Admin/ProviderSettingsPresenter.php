@@ -157,7 +157,7 @@ final readonly class ProviderSettingsPresenter {
 
 			$credentials = $this->credential_profiles( $selected_provider, $admin, true );
 
-			$webhooks              = $this->webhook_profiles( $selected_provider, $admin, $managed_repositories );
+			$webhooks              = $this->webhook_profiles( $selected_provider, $admin, $managed_repositories, $selected instanceof WebhookNormalizer );
 			$provider_repositories = $this->with_retained_webhook_evidence(
 				$provider_repositories,
 				$managed_repositories,
@@ -1363,21 +1363,18 @@ final readonly class ProviderSettingsPresenter {
 	private function webhook_profiles(
 		string $provider,
 		ProviderAdminMetadata $admin,
-		array $managed_repositories
+		array $managed_repositories,
+		bool $webhook_capable
 	): array {
 
-		if ( array() === $admin->webhook_scopes ) {
+		if ( ! $webhook_capable ) {
 			return array();
 		}
 
 		$profiles = array();
 
 		foreach ( $this->secrets->webhook_profiles( $provider ) as $profile ) {
-			$scope = is_string( $profile['scope'] ?? null ) ? $profile['scope'] : '';
-			if ( null === $admin->get_webhook_scope( $scope ) ) {
-				continue;
-			}
-
+			$scope      = is_string( $profile['scope'] ?? null ) ? $profile['scope'] : '';
 			$immutable  = ! empty( $profile['immutable'] );
 			$source     = is_string( $profile['source'] ?? null ) ? $profile['source'] : 'file';
 			$profiles[] = array(
@@ -1392,11 +1389,16 @@ final readonly class ProviderSettingsPresenter {
 				'immutable'  => $immutable,
 				'configured' => ! empty( $profile['configured'] ),
 				'editable'   => ! $immutable && 'constant' !== $source,
+				// A scope the provider no longer lists stays visible so it can be deleted, never edited.
+				'retired'    => null === $admin->get_webhook_scope( $scope ),
 				'usage'      => $this->webhook_profile_usage( $profile, $managed_repositories ),
 			);
 		}
 
-		return $profiles;
+		// A provider that lists no scopes keeps the list only while saved secrets remain to delete.
+		$saved = array_filter( $profiles, static fn ( array $profile ): bool => 'constant' !== $profile['source'] );
+
+		return array() !== $admin->webhook_scopes || array() !== $saved ? $profiles : array();
 	}
 
 	/**
@@ -1504,26 +1506,33 @@ final readonly class ProviderSettingsPresenter {
 			}
 		}
 		$credential_projection = $this->credential_rows( $credentials, $kind_labels, $kind_full, $field_labels, $owner_label );
-		$webhook_rows          = $this->webhook_rows( $webhooks, $scope_labels );
+		$webhook_limit         = SecretsFile::webhook_profile_limit();
+		$stored_webhooks       = count( array_filter( $webhooks, static fn ( mixed $profile ): bool => is_array( $profile ) && 'constant' !== ( $profile['source'] ?? null ) ) );
+		$webhook_rows          = $this->webhook_rows( $webhooks, $scope_labels, $stored_webhooks > $webhook_limit );
 		$credential_list       = $this->filter_and_page( $credential_projection['rows'], 'credentials', $state, is_string( $data['replace_credential'] ?? null ) ? $data['replace_credential'] : '' );
 		$webhook_list          = $this->filter_and_page( $webhook_rows, 'secrets', $state );
 		$urls                  = $this->list_urls( $provider_url, $provider_code, $state, $credential_list, $webhook_list );
 		$storage_unavailable   = ! empty( $data['secrets_storage_unavailable'] );
 		$file_mods_disabled    = PackageMutationGuard::file_mods_disabled();
 		$has_credentials       = ! $storage_unavailable && ! empty( $provider['credential_kinds'] );
-		$provider_has_webhooks = ! empty( $provider['capabilities']['webhooks'] ) && ! empty( $provider['webhook_scopes'] );
+		$provider_has_webhooks = ! empty( $provider['capabilities']['webhooks'] ) && ( ! empty( $provider['webhook_scopes'] ) || array() !== $webhook_rows );
 		$summaries             = $this->profile_summaries(
 			$storage_unavailable,
 			$this->needs_attention( $credential_projection['rows'] ),
 			$this->needs_attention( $webhook_rows ),
 			count( $credential_projection['rows'] ),
 			count( $webhook_rows ),
-			(int) ( $data['automaticPackageCount'] ?? 0 )
+			(int) ( $data['automaticPackageCount'] ?? 0 ),
+			$stored_webhooks > $webhook_limit ? $webhook_limit : 0
 		);
 		$mutation_fields       = array( '_wpnonce' => wp_create_nonce( 'ran-booster-save-secrets' ) );
 		if ( is_string( $_SERVER['REQUEST_URI'] ?? null ) ) {
 			$mutation_fields['_wp_http_referer'] = wp_unslash( $_SERVER['REQUEST_URI'] );
 		}
+		// A limit within one 20-row page needs no page-size control; the footer reports capacity instead.
+		$urls['secrets']['pagination']['item_count_label'] = sprintf( /* translators: 1: number of saved signing secrets, 2: the Git provider's signing-secret limit. */ __( '%1$d of %2$d secrets', 'ran-booster' ), $stored_webhooks, $webhook_limit );
+		$urls['secrets']['pagination']['page_size']        = $webhook_limit > 20;
+
 		$interaction_values = wp_json_encode(
 			array(
 				'ran_booster_interaction[operation]' => 'core:delete-webhook-profile',
@@ -1562,6 +1571,9 @@ final readonly class ProviderSettingsPresenter {
 			'credential_row_count'              => count( $credential_projection['rows'] ),
 			'credential_scopes'                 => $credential_projection['scopes'],
 			'webhook_row_count'                 => count( $webhook_rows ),
+			'webhook_secret_limit'              => $webhook_limit,
+			'webhook_at_capacity'               => $stored_webhooks >= $webhook_limit,
+			'webhook_owner_scope'               => isset( $scope_labels['owner'] ),
 			'ready_webhook_profile_count'       => count( array_filter( $webhook_rows, static fn ( array $row ): bool => 'ready' === ( $row['status_key'] ?? null ) ) ),
 			'credential_summary'                => $summaries['credential'],
 			'webhook_summary'                   => $summaries['webhook'],
@@ -1684,9 +1696,10 @@ final readonly class ProviderSettingsPresenter {
 	/**
 	 * @param array<array-key, mixed> $profiles Profile entries; non-array entries are skipped.
 	 * @param array<string,string> $scope_labels
+	 * @param bool $refused Saved secrets exceed the limit, so intake refuses every delivery and no secret is ready.
 	 * @return list<array<string,mixed>>
 	 */
-	private function webhook_rows( array $profiles, array $scope_labels ): array {
+	private function webhook_rows( array $profiles, array $scope_labels, bool $refused ): array {
 		$rows = array();
 		foreach ( $profiles as $profile ) {
 			if ( ! is_array( $profile ) ) {
@@ -1702,17 +1715,18 @@ final readonly class ProviderSettingsPresenter {
 			$scope               = is_string( $profile['scope'] ?? null ) ? $profile['scope'] : '';
 			$label               = is_string( $profile['label'] ?? null ) ? $profile['label'] : '';
 			$target              = is_string( $profile['target'] ?? null ) ? $profile['target'] : '';
-			$health              = ! empty( $profile['configured'] ) ? __( 'Saved · Remote delivery not verified by Core', 'ran-booster' ) : __( 'Local secret not configured', 'ran-booster' );
+			$health              = $refused ? __( 'Deliveries refused: over the secret limit', 'ran-booster' ) : ( ! empty( $profile['configured'] ) ? __( 'Saved · Remote delivery not verified by Core', 'ran-booster' ) : __( 'Local secret not configured', 'ran-booster' ) );
 			$delete_confirmation = ! empty( $usage['available'] ) && 0 < $usage_total
 				? sprintf( /* translators: %d is the number of managed packages that use the local secret. */ _n( 'Remove this local secret? %d managed package may be affected. Remote Git provider webhooks will not be removed.', 'Remove this local secret? %d managed packages may be affected. Remote Git provider webhooks will not be removed.', $usage_total, 'ran-booster' ), $usage_total )
 				: __( 'Remove this local secret? Remote Git provider webhooks will not be removed.', 'ran-booster' );
 			$rows[]              = $profile + array(
-				'scope_label'         => $scope_labels[ $scope ] ?? ucfirst( $scope ),
+				/* translators: %s: a Push-to-Deploy scope the Git provider no longer offers. */
+				'scope_label'         => $scope_labels[ $scope ] ?? sprintf( __( '%s (no longer offered)', 'ran-booster' ), ucfirst( $scope ) ),
 				'usage_total'         => $usage_total,
 				'usage_label'         => $usage_label,
 				'health_label'        => $health,
 				'delete_confirmation' => $delete_confirmation,
-				'status_key'          => ! empty( $profile['configured'] ) && ! empty( $usage['available'] ) ? 'ready' : 'attention',
+				'status_key'          => ! $refused && ! empty( $profile['configured'] ) && ! empty( $usage['available'] ) && empty( $profile['retired'] ) ? 'ready' : 'attention',
 				'search_value'        => strtolower( implode( ' ', array( $label, $scope, $target, $usage_label, $health ) ) ),
 			);
 		}
@@ -1779,10 +1793,13 @@ final readonly class ProviderSettingsPresenter {
 		return array() !== array_filter( $rows, static fn ( array $row ): bool => 'attention' === ( $row['status_key'] ?? null ) );
 	}
 
-	/** @return array{credential:array{tone:string,status:string,heading:string,description:string},webhook:array{tone:string,status:string,heading:string,description:string}} */
-	private function profile_summaries( bool $storage_unavailable, bool $credential_attention, bool $webhook_attention, int $credential_count, int $webhook_count, int $automatic_count ): array {
+	/**
+	 * @param int $exceeded_limit The signing-secret limit when saved secrets exceed it, so intake refuses every delivery; 0 otherwise.
+	 * @return array{credential:array{tone:string,status:string,heading:string,description:string},webhook:array{tone:string,status:string,heading:string,description:string}}
+	 */
+	private function profile_summaries( bool $storage_unavailable, bool $credential_attention, bool $webhook_attention, int $credential_count, int $webhook_count, int $automatic_count, int $exceeded_limit = 0 ): array {
 		$credential_problem = $storage_unavailable || $credential_attention;
-		$webhook_problem    = $storage_unavailable || $webhook_attention || ( 0 === $webhook_count && 0 < $automatic_count );
+		$webhook_problem    = $storage_unavailable || 0 < $exceeded_limit || $webhook_attention || ( 0 === $webhook_count && 0 < $automatic_count );
 
 		return array(
 			'credential' => array(
@@ -1795,7 +1812,7 @@ final readonly class ProviderSettingsPresenter {
 				'tone'        => $webhook_problem ? 'attention' : ( 0 < $webhook_count ? 'ready' : 'pending' ),
 				'status'      => $webhook_problem ? __( 'Needs attention', 'ran-booster' ) : ( 0 === $webhook_count ? __( 'No secret saved', 'ran-booster' ) : __( 'Ready locally', 'ran-booster' ) ),
 				'heading'     => __( 'Webhook signing', 'ran-booster' ),
-				'description' => $storage_unavailable ? __( 'Restore encrypted credential storage before Push-to-Deploy can verify signed deliveries.', 'ran-booster' ) : ( $webhook_attention ? __( 'Review saved signing material whose configuration or managed-package usage could not be confirmed.', 'ran-booster' ) : ( 0 === $webhook_count ? ( 0 < $automatic_count ? __( 'Automatic branch deployments require local signing material before Git provider webhooks can be used safely.', 'ran-booster' ) : __( 'Add local signing material before configuring a Git provider webhook.', 'ran-booster' ) ) : sprintf( /* translators: %d is the number of local secrets that can verify signed deliveries. */ _n( '%d local secret can verify signed deliveries. It does not prove a remote webhook exists.', '%d local secrets can verify signed deliveries. They do not prove a remote webhook exists.', $webhook_count, 'ran-booster' ), $webhook_count ) ) ),
+				'description' => $storage_unavailable ? __( 'Restore encrypted credential storage before Push-to-Deploy can verify signed deliveries.', 'ran-booster' ) : ( 0 < $exceeded_limit ? sprintf( /* translators: %d: the Git provider's signing-secret limit. */ __( 'Signed deliveries are refused while more than %d secrets are saved. Remove secrets or raise RAN_BOOSTER_MAX_WEBHOOK_SECRETS.', 'ran-booster' ), $exceeded_limit ) : ( $webhook_attention ? __( 'Review saved signing material whose configuration or managed-package usage could not be confirmed.', 'ran-booster' ) : ( 0 === $webhook_count ? ( 0 < $automatic_count ? __( 'Automatic branch deployments require local signing material before Git provider webhooks can be used safely.', 'ran-booster' ) : __( 'Add local signing material before configuring a Git provider webhook.', 'ran-booster' ) ) : sprintf( /* translators: %d is the number of local secrets that can verify signed deliveries. */ _n( '%d local secret can verify signed deliveries. It does not prove a remote webhook exists.', '%d local secrets can verify signed deliveries. They do not prove a remote webhook exists.', $webhook_count, 'ran-booster' ), $webhook_count ) ) ) ),
 			),
 		);
 	}

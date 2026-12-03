@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Webhook;
 
+use RAN\RepositoryProvider\InvalidWebhookInput;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
 use RAN\RepositoryProvider\SignedWebhookVerification;
 use RAN\RepositoryProvider\WebhookRejected;
@@ -23,13 +24,22 @@ final readonly class SignedWebhookVerifier {
 		$signature = $this->signature( $request, $policy );
 
 		try {
-			$materials = $this->secrets->webhook_materials( $request->get_provider() );
+			$materials = $this->secrets->webhook_materials( $request->get_provider(), intake: true );
+		} catch ( InvalidWebhookInput $failure ) {
+			// The store refuses an over-limit set before any provider policy runs.
+			throw $this->authentication_failed( InvalidWebhookInput::CAPACITY === $failure->reason ? 'profiles_over_limit' : 'secret_store_unavailable' );
 		} catch ( Throwable ) {
 			throw $this->authentication_failed( 'secret_store_unavailable' );
 		}
 
-		if ( array() === $materials || count( $materials ) > SecretsFile::MAX_WEBHOOK_PROFILES ) {
-			throw $this->authentication_failed( array() === $materials ? 'profiles_missing' : 'profile_invalid' );
+		if ( array() === $materials ) {
+			throw $this->authentication_failed( 'profiles_missing' );
+		}
+		// The read-only constant secret is the one profile outside the stored limit.
+		$stored = count( $materials ) - ( isset( $materials[ SecretsFile::CONSTANT_PROFILE ] ) ? 1 : 0 );
+		if ( $stored > SecretsFile::webhook_profile_limit() ) {
+			// Fail closed: a lowered limit must also lower unauthenticated HMAC work.
+			throw $this->authentication_failed( 'profiles_over_limit' );
 		}
 
 		$matches = array();

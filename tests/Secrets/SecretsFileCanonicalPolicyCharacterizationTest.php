@@ -768,6 +768,128 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		self::assertCount( 1, $this->secrets->credential_profiles( 'alpha' ) );
 	}
 
+	public function test_a_credential_with_empty_configuration_imports_from_its_blueprint(): void {
+		$credential = $this->portable_credential( array() );
+		$blueprint  = $this->portable_blueprint( $credential );
+
+		$ids = $this->secrets->import_credentials_if_absent( $blueprint, $credential );
+		self::assertCount( 1, $ids );
+		self::assertSame( array(), $this->decoded_document()['credentials']['alpha'][ $ids[0] ]['configuration'] );
+
+		$reread = PackageBlueprint::from_json( $blueprint->canonical_json() );
+		self::assertSame( $ids, $this->secrets->import_credentials_if_absent( $reread, $reread->credentials[0] ) );
+		self::assertSame( $ids, $this->secrets->import_credentials_if_absent( $blueprint, $this->portable_credential( array() ) ) );
+		self::assertCount( 1, $this->secrets->credential_profiles( 'alpha' ) );
+	}
+
+	/**
+	 * @param array<string, mixed> $blueprint_configuration
+	 * @param array<string, mixed> $needle_overrides
+	 */
+	#[DataProvider( 'credentials_outside_the_blueprint' )]
+	public function test_a_credential_that_differs_from_every_blueprint_record_is_refused( array $blueprint_configuration, array $needle_overrides ): void {
+		$blueprint = $this->portable_blueprint( $this->portable_credential( $blueprint_configuration ) );
+		$needle    = $this->portable_credential( $blueprint_configuration, $needle_overrides );
+		$this->calls->reset();
+
+		try {
+			$this->secrets->import_credentials_if_absent( $blueprint, $needle );
+			self::fail( 'A credential outside the blueprint was imported.' );
+		} catch ( RuntimeException $exception ) {
+			self::assertSame( 'The portability credential is not part of this blueprint.', $exception->getMessage() );
+		}
+		self::assertSame( array(), $this->calls->counts() );
+		self::assertFileDoesNotExist( $this->path );
+	}
+
+	/** @return array<string, array{array<string, mixed>, array<string, mixed>}> */
+	public static function credentials_outside_the_blueprint(): array {
+		$other_package = array(
+			'type'       => 'theme',
+			'identifier' => 'fixture',
+		);
+
+		return array(
+			'empty configuration, different provider' => array( array(), array( 'provider' => 'beta' ) ),
+			'empty configuration, different label'    => array( array(), array( 'label' => 'Other credential' ) ),
+			'empty configuration, different kind'     => array( array(), array( 'kind' => 'deploy-key' ) ),
+			'empty configuration, different value'    => array( array(), array( 'secret' => 'synthetic-other-value' ) ),
+			'empty configuration, different packages' => array( array(), array( 'packages' => array( $other_package ) ) ),
+			'empty against a configured record'       => array( array(), array( 'configuration' => array( 'tenant' => 'fixture' ) ) ),
+			'configured against an empty record'      => array( array( 'tenant' => 'fixture' ), array( 'configuration' => array() ) ),
+			'empty against a null setting'            => array( array(), array( 'configuration' => array( 'tenant' => null ) ) ),
+			'different configuration value'           => array( array( 'tenant' => 'fixture' ), array( 'configuration' => array( 'tenant' => 'other' ) ) ),
+			'integer against numeric string'          => array( array( 'flag' => 1 ), array( 'configuration' => array( 'flag' => '1' ) ) ),
+			'integer against boolean'                 => array( array( 'flag' => 1 ), array( 'configuration' => array( 'flag' => true ) ) ),
+			'integer against float'                   => array( array( 'flag' => 1 ), array( 'configuration' => array( 'flag' => 1.0 ) ) ),
+			'empty string against null'               => array( array( 'tenant' => '' ), array( 'configuration' => array( 'tenant' => null ) ) ),
+		);
+	}
+
+	public function test_a_configured_credential_still_imports_from_an_equal_blueprint_record(): void {
+		$configuration = array(
+			'flag'   => 1,
+			'ratio'  => 1.5,
+			'tenant' => 'fixture',
+		);
+		$blueprint     = $this->portable_blueprint( $this->portable_credential( $configuration ) );
+
+		self::assertCount( 1, $this->secrets->import_credentials_if_absent( $blueprint, $this->portable_credential( array_reverse( $configuration ) ) ) );
+	}
+
+	public function test_negative_zero_matches_zero_as_php_floats_do(): void {
+		$blueprint = $this->portable_blueprint( $this->portable_credential( array( 'ratio' => -0.0 ) ) );
+
+		self::assertCount( 1, $this->secrets->import_credentials_if_absent( $blueprint, $this->portable_credential( array( 'ratio' => 0.0 ) ) ) );
+	}
+
+	public function test_distinct_floats_stay_distinct_under_reduced_serialize_precision(): void {
+		$blueprint = $this->portable_blueprint( $this->portable_credential( array( 'ratio' => 1.000001 ) ) );
+		$needle    = $this->portable_credential( array( 'ratio' => 1.000002 ) );
+		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Prove membership never depends on float serialization; restored in finally.
+		$precision = ini_set( 'serialize_precision', '5' );
+
+		try {
+			$this->secrets->import_credentials_if_absent( $blueprint, $needle );
+			self::fail( 'A credential with a different float setting was imported.' );
+		} catch ( RuntimeException $exception ) {
+			self::assertSame( 'The portability credential is not part of this blueprint.', $exception->getMessage() );
+		} finally {
+			// phpcs:ignore WordPress.PHP.IniSet.Risky -- Restore the setting changed above.
+			ini_set( 'serialize_precision', false === $precision ? '-1' : $precision );
+		}
+		self::assertFileDoesNotExist( $this->path );
+	}
+
+	/**
+	 * @param array<string, mixed> $configuration
+	 * @param array<string, mixed> $overrides
+	 */
+	private function portable_credential( array $configuration, array $overrides = array() ): BlueprintCredential {
+		return BlueprintCredential::from_array(
+			array_merge(
+				array(
+					'provider'      => 'alpha',
+					'label'         => 'Portable credential',
+					'kind'          => 'api-key',
+					'configuration' => $configuration,
+					'secret'        => 'synthetic-portable-value',
+					'packages'      => array(
+						array(
+							'type'       => 'plugin',
+							'identifier' => 'fixture/fixture.php',
+						),
+					),
+				),
+				$overrides
+			)
+		);
+	}
+
+	private function portable_blueprint( BlueprintCredential $credential ): PackageBlueprint {
+		return new PackageBlueprint( array( new BlueprintPackage( 'plugin', 'fixture/fixture.php', 'Fixture', 'alpha', 'fixture-repository-id', 'fixture/repository', 'main', null ) ), array( $credential ) );
+	}
+
 	public function test_tampered_and_authenticated_non_canonical_documents_fail_before_policy(): void {
 		$this->seed_representative_document();
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local fixture/source bytes for the boundary assertion without WordPress filesystem indirection.

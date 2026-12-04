@@ -1360,13 +1360,31 @@ class SecretsFile {
 		#[\SensitiveParameter] PackageBlueprint $blueprint,
 		#[\SensitiveParameter] BlueprintCredential $needle
 	): bool {
+		$expected = $needle->to_array();
+		$values   = self::comparable_value( array_diff_key( $expected, array( 'secret' => true ) ) );
 		foreach ( $blueprint->credentials as $credential ) {
-			if ( $credential->to_array() === $needle->to_array() ) {
+			$candidate = $credential->to_array();
+			if ( hash_equals( $expected['secret'], $candidate['secret'] )
+				&& self::comparable_value( array_diff_key( $candidate, array( 'secret' => true ) ) ) === $values ) {
 				return true;
 			}
 		}
 
 		return false;
+	}
+
+	/**
+	 * Replace objects with tagged arrays so `===` compares values, not identity.
+	 *
+	 * `to_array()` returns an empty configuration as a new object on every call.
+	 * The NUL tag cannot collide with a canonical key, which is control-free text.
+	 */
+	private static function comparable_value( #[\SensitiveParameter] mixed $value ): mixed {
+		if ( $value instanceof \stdClass ) {
+			$value = array( "\0object" => get_object_vars( $value ) );
+		}
+
+		return is_array( $value ) ? array_map( self::comparable_value( ... ), $value ) : $value;
 	}
 
 	/** @param array<string, mixed> $record */

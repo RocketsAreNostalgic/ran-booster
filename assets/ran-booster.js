@@ -618,16 +618,24 @@
 		function checkRegionResponse(event, standalone) {
 			const detail = event.detail;
 			const id = detail.target?.id;
+			const markup = String(detail.serverResponse ?? '');
 			const response = new DOMParser().parseFromString(
-				String(detail.serverResponse ?? ''),
+				markup,
 				'text/html'
 			);
 			const region = response.getElementById(id);
-			// Diagnostics posts swap the response directly, with no hx-select.
+			// Diagnostics posts have no hx-select. Check the source because
+			// DOMParser can normalize a full document to the fragment's shape.
 			if (
 				region &&
 				(!standalone ||
 					(response.head.childElementCount === 0 &&
+						!/<(?:!doctype|\/?(?:html|head|body))(?=[\s/>])/i.test(
+							markup.replace(
+								/<!--(?:-?>|[\s\S]*?(?:--!?>|$))/g,
+								' '
+							)
+						) &&
 						Array.from(response.body.childNodes).every(
 							(node) =>
 								node === region ||

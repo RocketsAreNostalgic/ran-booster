@@ -150,7 +150,7 @@ function fixture() {
 	return state;
 }
 
-function init(state, extra = {}) {
+function init(state, extra = {}, parsedShape = {}) {
 	const navigation = [];
 	const assigned = [];
 	const windowListeners = new Map();
@@ -174,7 +174,8 @@ function init(state, extra = {}) {
 		DOMParser: class {
 			parseFromString(html) {
 				const region = html.includes(`id="${regionId}"`) ? {} : null;
-				const standalone = html.trim() === regionPage;
+				const standalone =
+					parsedShape.singleBodyRegion ?? html.trim() === regionPage;
 				return {
 					getElementById(id) {
 						if (id === regionId) {
@@ -182,7 +183,7 @@ function init(state, extra = {}) {
 						}
 						return html.includes(`id="${id}"`) ? {} : null;
 					},
-					head: { childElementCount: 0 },
+					head: { childElementCount: parsedShape.headElements ?? 0 },
 					body: {
 						childNodes: standalone ? [region] : [{}],
 						firstElementChild: standalone ? region : {},
@@ -371,14 +372,14 @@ test('a 200 response without the region keeps the view and shows its alert', () 
 });
 
 // Run diagnostics posts from its enhanced-mutation form into the region.
-function diagnosticsPost(response, responseURL) {
+function diagnosticsPost(response, responseURL, parsedShape) {
 	const state = fixture();
 	const triggered = [];
 	const htmx = {
 		config: {},
 		trigger: (elt, name, detail) => triggered.push({ elt, name, detail }),
 	};
-	const context = init(state, { htmx });
+	const context = init(state, { htmx }, parsedShape);
 	context.location.href =
 		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=diagnostics#ran-booster-run-diagnostics-heading';
 	const form = {
@@ -391,6 +392,9 @@ function diagnosticsPost(response, responseURL) {
 	const detail = request(state, form, response, responseURL);
 	state.emit('htmx:beforeRequest', { detail });
 	const event = beforeSwap(state, state, detail);
+	if (detail.shouldSwap && !event.defaultPrevented) {
+		state.replace();
+	}
 	return { ...context, event, form, state, triggered };
 }
 
@@ -443,6 +447,69 @@ test('a Run diagnostics 200 with the region inside a full page fails through its
 	assert.deepEqual(triggered, [
 		{ elt: form, name: 'htmx:swapError', detail: event.detail },
 	]);
+});
+
+// DOMParser supplies html, head and body for a fragment and normalizes these
+// document wrappers away. Keep the parsed body identical for these cases.
+for (const [description, response, headElements] of [
+	[
+		'a complete document with a doctype',
+		`<!doctype html><html><head></head><body>${regionPage}</body></html>`,
+		0,
+	],
+	[
+		'a complete document without a doctype',
+		` \n<!-- proxy response --><HTML><HEAD></HEAD><BODY>${regionPage}</BODY></HTML>`,
+		0,
+	],
+	[
+		'wrappers between comments',
+		`<!--><html><head></head><body>${regionPage}</body></html><!-- proxy -->`,
+		0,
+	],
+	['an empty head before the region', `<head></head>${regionPage}`, 0],
+	['a body wrapper', `<body>${regionPage}</body>`, 0],
+	[
+		'a nonempty head before the region',
+		`<head><title>Admin</title></head>${regionPage}`,
+		1,
+	],
+	['a title before the region', `<title>Admin</title>${regionPage}`, 1],
+	[
+		'a meta element before the region',
+		`<meta charset="UTF-8">${regionPage}`,
+		1,
+	],
+	['trailing wrapper tags', `${regionPage}</BODY><!-- proxy --></HTML>`, 0],
+]) {
+	test(`a Run diagnostics 200 with ${description} fails through its form`, () => {
+		const { assigned, event, form, state, triggered } = diagnosticsPost(
+			response,
+			undefined,
+			{ singleBodyRegion: true, headElements }
+		);
+
+		assert.equal(event.detail.shouldSwap, false);
+		assert.equal(event.defaultPrevented, true);
+		assert.equal(state.region, event.detail.target);
+		assert.deepEqual(assigned, []);
+		assert.deepEqual(triggered, [
+			{ elt: form, name: 'htmx:swapError', detail: event.detail },
+		]);
+	});
+}
+
+test('a diagnostics region accepts plain text and escaped markup with surrounding comments', () => {
+	const { event, state, triggered } = diagnosticsPost(
+		` \n<!-- <html> --><section id="${regionId}">Plain text &lt;html&gt;</section><!-- </body> --!>`,
+		undefined,
+		{ singleBodyRegion: true }
+	);
+
+	assert.equal(event.detail.shouldSwap, true);
+	assert.equal(event.defaultPrevented, false);
+	assert.notEqual(state.region, event.detail.target);
+	assert.deepEqual(triggered, []);
 });
 
 test('a Run diagnostics 200 holding the region still swaps', () => {

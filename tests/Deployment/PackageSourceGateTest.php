@@ -208,14 +208,16 @@ final class PackageSourceGateTest extends TestCase {
 			self::assertTrue( PackageSourceGate::pauses( PackageSource::BRANCH, fresh: true ) );
 			self::assertTrue( PackageSourceGate::pauses( PackageSource::BRANCH, fresh: true ) );
 			self::assertTrue( PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, 'prerelease', true ) );
+			self::assertFalse( PackageSourceGate::allows( 'downgrades', true ), 'An unreadable downgrade setting refuses the downgrade.' );
 			$lines = $this->captured_log_lines();
-			self::assertCount( 2, $lines );
+			self::assertCount( 3, $lines );
 			self::assertStringContainsString( 'Package source setting unreadable; paused. {"source":"branch_sources","state":"paused","exception_class":"RuntimeException"', $lines[0] );
 			self::assertStringContainsString( '{"source":"prerelease_sources","state":"paused"', $lines[1] );
+			self::assertStringContainsString( 'Downgrade setting unreadable; refused. {"source":"downgrades","state":"refused"', $lines[2], 'A downgrade refusal is not logged as a package pause.' );
 
 			( new \ReflectionProperty( PackageSourceGate::class, 'logged_unreadable' ) )->setValue( null, array() );
 			PackageSourceGate::pauses( PackageSource::BRANCH, fresh: true );
-			self::assertCount( 3, $this->captured_log_lines() );
+			self::assertCount( 4, $this->captured_log_lines() );
 		} finally {
 			$this->stop_log_capture();
 		}

@@ -730,6 +730,82 @@ test('managed browser links disabled older releases to Allow downgrades when Set
 	}
 });
 
+test('managed browser explains a blocked older release that is the only one shown', async () => {
+	const url =
+		'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-downgrades';
+	for (const [settingsUrl, translations] of [
+		[url, {}],
+		[undefined, {}],
+		[
+			url,
+			{
+				'Older releases need %s in Settings.':
+					'In Settings, %1$s lets older releases install.',
+			},
+		],
+	]) {
+		const harness = createHarness(
+			[
+				{
+					successful: true,
+					code: 'release_candidates_available',
+					data: {
+						installed_version: '2.0.0',
+						candidates: [
+							candidate(
+								'old',
+								'1.0.0',
+								'older',
+								'2026-08-02T00:00:00Z'
+							),
+						],
+					},
+				},
+			],
+			'offer',
+			translations
+		);
+		if (settingsUrl) {
+			harness.browser.dataset.ranBoosterManagedReleaseDowngradesUrl =
+				settingsUrl;
+		}
+		harness.initialize(harness.browser);
+		await flush();
+		const list = descendants(harness.nodes.get('candidate-list'));
+		assert.equal(
+			list.some((node) => node.tagName === 'details'),
+			false,
+			'No earlier releases to disclose.'
+		);
+		assert.equal(
+			list.find((node) => node.tagName === 'input').disabled,
+			true
+		);
+		const warnings = list.filter(
+			(node) => node.tagName === 'p' && !node.className
+		);
+		assert.equal(warnings.length, 1, 'One explanation.');
+		const [warning] = warnings;
+		if (!settingsUrl) {
+			assert.match(warning.textContent, /Downgrades are unavailable/);
+			assert.equal(warning.children.length, 0, 'No link without a URL.');
+			continue;
+		}
+		const link = warning.children.find((node) => node.tagName === 'a');
+		assert.equal(link.href, url);
+		assert.equal(link.textContent, 'Allow downgrades');
+		assert.deepEqual(
+			warning.children.map((node) =>
+				typeof node === 'string' ? node : `<${node.tagName}>`
+			),
+			translations['Older releases need %s in Settings.']
+				? ['In Settings, ', '<a>', ' lets older releases install.']
+				: ['Older releases need ', '<a>', ' in Settings.'],
+			'A numbered placeholder places the link too.'
+		);
+	}
+});
+
 test('managed browser keeps the preselected newer candidate outside earlier releases', async () => {
 	const harness = createHarness([
 		{

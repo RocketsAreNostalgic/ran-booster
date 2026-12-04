@@ -69,12 +69,13 @@ final class PackageSourceGate {
 		} catch ( \RuntimeException $failure ) {
 			if ( ! isset( self::$logged_unreadable[ $override ] ) ) {
 				self::$logged_unreadable[ $override ] = true;
+				$downgrades                           = 'downgrades' === $override;
 				BoosterLogger::log_exception(
-					'Package source setting unreadable; paused.',
+					$downgrades ? 'Downgrade setting unreadable; refused.' : 'Package source setting unreadable; paused.',
 					$failure,
 					array(
 						'source' => $override,
-						'state'  => 'paused',
+						'state'  => $downgrades ? 'refused' : 'paused',
 					)
 				);
 			}

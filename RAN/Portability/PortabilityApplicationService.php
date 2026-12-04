@@ -10,14 +10,19 @@ use RAN\AddOn\Portability\PortabilityCandidate;
 use RAN\AddOn\Portability\PortabilityReviewResult;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
+use RAN\Admin\PublicRepositoryLookupProfileStore;
+use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\PackageSourceGate;
+use RAN\Logging\BoosterLogger;
 use RAN\Package;
 use RAN\PackageOperation;
 use RAN\PackageOperationService;
 use RAN\PackageSource;
 use RAN\Plugin;
+use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
+use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Secrets\SecretsFile;
 use RAN\Theme;
 use RAN\WordPress\ManagedReleaseStore;
@@ -37,8 +42,93 @@ final readonly class PortabilityApplicationService {
 		private SecretsFile $secrets,
 		private ?NativeReleaseTrackingFacade $release_tracking = null,
 		private ManagedReleaseStore $release_store = new ManagedReleaseStore(),
-		private ?ProspectiveReleaseFacade $prospective_releases = null
+		private ?ProspectiveReleaseFacade $prospective_releases = null,
+		private ?ProviderRegistry $providers = null,
+		private PublicRepositoryLookupProfileStore $public_lookup_profiles = new PublicRepositoryLookupProfileStore(),
+		private RepositoryBranchCheckEvidenceStore $branch_check_evidence = new RepositoryBranchCheckEvidenceStore()
 	) {
+	}
+
+	/**
+	 * Applies one reviewed lookup decision on its own, never as a package outcome. The reviewed current profile must
+	 * still be the target's, so a change between Review and Apply is refused rather than overwritten, and a refusal
+	 * never invalidates. A stale review is refused before any import; a credential imported before a concurrent
+	 * change is kept, as package Apply keeps one, so it is never deleted from under another request.
+	 *
+	 * @return array{status:string,message:string,credential_state:string}
+	 */
+	public function apply_public_lookup( PackageBlueprint $blueprint, int $ordinal, BlueprintCredentialAction $action, ?string $target_id, string $expected_current_id ): array {
+		$credential = $blueprint->credentials[ $ordinal ] ?? null;
+		if ( ! $credential instanceof BlueprintCredential || ! $credential->public_lookup ) {
+			throw new InvalidArgumentException( 'The public lookup decision is invalid.' );
+		}
+		try {
+			$browser = $this->providers?->get( $credential->provider );
+		} catch ( Throwable ) {
+			$browser = null;
+		}
+		if ( ! $browser instanceof CredentialedPublicRepositoryBrowser || ! $browser->get_public_repository_browse_metadata()->supports_provider_default_profile ) {
+			return $this->result( 'provider_unavailable', __( 'Public repository lookup is unavailable for this Git provider on this site.', 'ran-booster' ) );
+		}
+		$changed = $this->result( 'changed', __( 'Public repository lookup changed on this site. Review the Blueprint again.', 'ran-booster' ) );
+		$current = $this->public_lookup_profiles->get_fresh( $credential->provider ) ?? '';
+		if ( ! hash_equals( $expected_current_id, $current ) ) {
+			return $changed;
+		}
+		if ( BlueprintCredentialAction::IMPORT === $action ) {
+			$this->assert_local_secret_store_ready();
+			$profile_id = $this->secrets->import_credentials_if_absent( $blueprint, $credential )[0] ?? throw new InvalidArgumentException();
+		} elseif ( BlueprintCredentialAction::TARGET === $action && null !== $target_id && $this->accepts_lookup_profile( $credential->provider, $target_id ) ) {
+			$profile_id = $target_id;
+		} elseif ( BlueprintCredentialAction::TARGET === $action ) {
+			return $this->result( 'failed', __( 'The saved credential is no longer available. Review the Blueprint again.', 'ran-booster' ) );
+		} else {
+			$profile_id = $current;
+		}
+		if ( $profile_id === $current ) {
+			if ( ! hash_equals( $current, $this->public_lookup_profiles->get_fresh( $credential->provider ) ?? '' ) ) {
+				return $changed;
+			}
+			// An explicit retry repeats the invalidation, recovering one that failed after an earlier save.
+			$this->invalidate_public_checks( $credential->provider );
+			return $this->result( 'unchanged', __( 'Public repository lookup already uses this credential.', 'ran-booster' ) );
+		}
+		if ( ! $this->public_lookup_profiles->set_if_current( $credential->provider, $profile_id, $current ) ) {
+			return $changed;
+		}
+		// Invalidate once the save commits: a check begun before it carries the old generation, and one begun between
+		// the two is only invalidated early. The save stands even if this fails.
+		$this->invalidate_public_checks( $credential->provider );
+
+		return '' === $current
+			? $this->result( 'lookup_set', __( 'Public repository lookup now uses this credential.', 'ran-booster' ) )
+			: $this->result( 'lookup_replaced', __( 'Public repository lookup credential replaced.', 'ran-booster' ) );
+	}
+
+	private function invalidate_public_checks( string $provider ): void {
+		try {
+			$this->branch_check_evidence->bump_provider_generation( $provider );
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception( 'Blueprint lookup check invalidation failed.', $failure, self::lookup_log_context( $provider ) );
+		}
+	}
+
+	/** @return array{operation:string,step:string,provider:string} */
+	private static function lookup_log_context( string $provider ): array {
+		return array(
+			'operation' => 'portability_apply',
+			'step'      => 'public_lookup',
+			'provider'  => $provider,
+		);
+	}
+
+	/** Whether the current provider policy still accepts this saved credential, as a lookup choice or target. */
+	public function accepts_lookup_profile( string $provider, string $profile_id ): bool {
+		try {
+			return 1 === preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/', $profile_id ) && $this->secrets->has_available_credential( $provider, $profile_id );
+		} catch ( Throwable ) {
+			return false;
+		}
 	}
 
 	/** @return array{state:string,current:?array<string,mixed>,requested:array<string,mixed>,differences:list<string>,requested_selection:?array<string,mixed>,installed_equality:string,source_access:string,package_inspection:string} */

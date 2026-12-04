@@ -208,3 +208,52 @@ re-reviews from live state, and an unregistered provider still blocks as
 `provider_unavailable`. No compatibility path keeps API 4; Booster is
 pre-release. Reconsider only if Core again holds destination-local provider
 selection state that can change between review and Apply.
+
+## Blueprint carries the public lookup credential — 4 December 2026
+
+A Blueprint now carries the source provider's public repository lookup
+credential (#1450). Blueprint V3 adds an optional `public_lookup: true` to a
+credential record. Exporting the lookup profile tags its record automatically,
+with no separate choice. A dual-use credential travels as one record, because
+the duplicate-material check ignores the role. Each provider has at most one
+lookup credential. Only a file-backed, configured profile that is not set to
+remove itself is exported, and Export still needs a package.
+
+Review (PT-019) gives each lookup credential its own card, apart from any
+package card. With no target setting the choices are import, use a saved
+credential, or leave unset. With one, they are keep current, replace with this
+credential, or replace with a saved credential. Saved choices include a
+`wp-config.php` credential, matching the provider credentials screen, and
+Review and Apply both offer only profiles the current provider policy accepts. Keep or
+leave is the default, so Apply never changes a target's lookup unasked.
+
+Apply carries the reviewed current lookup profile as `expected_current_id` and
+refuses as `changed` when a fresh read differs, whether the setting was added,
+cleared or replaced. The store repeats that check on every compare-and-set
+snapshot, so a same-provider change during the write is refused while another
+provider's change is retried. Export's lookup check also reads past the option
+cache. Apply may run with no package selected, and its outcome is never a
+package outcome. It invalidates earlier public checks only after the save
+commits, unlike the credentials screen, so a `changed` refusal never
+invalidates. A check begun before the save carries the old generation, and one
+begun between the save and the invalidation is only invalidated early. If the
+invalidation fails, the committed outcome is still reported; an `unchanged`
+retry invalidates again, which recovers it. That retry first rereads the
+lookup and returns `changed` without invalidating if it moved meanwhile.
+
+An ordinary stale review returns `changed` from the fresh comparison, before
+anything is written to the sidecar. Only a concurrent change in the narrow
+window between that comparison and the compare-and-set can refuse a save after
+an import. The administrator-authorized, deterministic Blueprint credential is
+then kept in the sidecar, as package Apply keeps one imported before adoption
+fails. Deleting it was rejected: neither a concurrent lookup save nor a Branch
+adoption that reuses the credential holds a lock the deletion could share, so
+deletion could remove a credential another request has just selected. The kept
+record is reused by a later Apply and can be removed from the credentials
+screen.
+
+V2 bytes, artifact identity and portable credential IDs are unchanged, and a
+V2 record carrying the role is refused. Earlier Booster releases refuse V3
+through their exact version check. Portability API 5, Provider API, Add-on API
+and Admin Interaction API are unchanged. Reconsider only if a provider needs
+more than one lookup credential or the lookup setting moves out of Core.

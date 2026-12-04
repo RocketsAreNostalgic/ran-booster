@@ -304,6 +304,7 @@ $portability_migration             = ( static function (): array {
 							$control_id      = 'ran-booster-portability-export-credential-' . $group_index . '-' . $credential_index;
 							$reason_id       = $control_id . '-reason';
 							$available       = ! empty( $credential['available'] );
+							$lookup          = $available && ! empty( $credential['public_lookup'] );
 							$label           = is_string( $credential['label'] ?? null ) && '' !== $credential['label'] ? $credential['label'] : __( 'Unavailable saved credential', 'ran-booster' );
 							$kind_label      = is_string( $credential['kind_label'] ?? null ) ? $credential['kind_label'] : '';
 							$packages        = is_array( $credential['packages'] ?? null ) ? $credential['packages'] : array();
@@ -326,7 +327,7 @@ $portability_migration             = ( static function (): array {
 								$description = 'configuration' === ( $credential['reason'] ?? null ) ? __( 'This credential is supplied by site configuration.', 'ran-booster' ) : __( 'This saved credential no longer exists.', 'ran-booster' );
 							}
 							?>
-							<li class="ran-booster-portability__credential-row ran-booster-portability__credential-card<?php echo $available ? '' : ' ran-booster-portability__credential-card--unavailable'; ?>" data-portability-export-credential-row data-portability-credential-packages="<?php echo esc_attr( $package_indexes ); ?>">
+							<li class="ran-booster-portability__credential-row ran-booster-portability__credential-card<?php echo $available ? '' : ' ran-booster-portability__credential-card--unavailable'; ?>" data-portability-export-credential-row data-portability-credential-packages="<?php echo esc_attr( $package_indexes ); ?>"<?php echo $lookup ? ' data-portability-credential-lookup' : ''; ?>>
 								<label for="<?php echo esc_attr( $control_id ); ?>" class="ran-booster-portability__credential-selection">
 									<?php if ( $available ) : ?>
 										<input id="<?php echo esc_attr( $control_id ); ?>" type="checkbox" name="credentials[<?php echo esc_attr( $provider_code ); ?>][]" value="<?php echo esc_attr( (string) $credential['id'] ); ?>" data-portability-export-credential aria-describedby="<?php echo esc_attr( $reason_id ); ?>">
@@ -364,6 +365,9 @@ $portability_migration             = ( static function (): array {
 											</ul>
 										</div>
 									</details></div>
+								<?php endif; ?>
+								<?php if ( $lookup ) : ?>
+									<p class="description"><?php echo esc_html( 0 < $package_count ? __( 'Also used for public repository lookup', 'ran-booster' ) : __( 'Public repository lookup', 'ran-booster' ) ); ?></p>
 								<?php endif; ?>
 								<?php if ( $available ) : ?>
 									<span class="screen-reader-text" id="<?php echo esc_attr( $reason_id ); ?>"><?php echo esc_html( $description ); ?></span>

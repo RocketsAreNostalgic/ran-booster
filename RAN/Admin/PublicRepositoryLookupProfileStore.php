@@ -23,7 +23,24 @@ class PublicRepositoryLookupProfileStore {
 		return $profiles[ $provider ] ?? null;
 	}
 
+	/** Reads past the option cache, for a decision that grants or changes access. */
+	public function get_fresh( string $provider ): ?string {
+		return $this->all( $this->read_option( true ) )[ $provider ] ?? null;
+	}
+
 	public function set( string $provider, ?string $profile_id ): void {
+		$this->replace( $provider, $profile_id, null );
+	}
+
+	/**
+	 * Saves only while this provider's profile still equals $expected ('' for unset), checked against every fresh
+	 * snapshot the write compares; another provider's concurrent change is retried as usual.
+	 */
+	public function set_if_current( string $provider, ?string $profile_id, string $expected ): bool {
+		return $this->replace( $provider, $profile_id, $expected );
+	}
+
+	private function replace( string $provider, ?string $profile_id, ?string $expected_current ): bool {
 		$this->require_provider_id( $provider );
 		if ( null !== $profile_id ) {
 			$this->require_profile_id( $profile_id );
@@ -32,6 +49,9 @@ class PublicRepositoryLookupProfileStore {
 		for ( $attempt = 0; $attempt < 5; ++$attempt ) {
 			$expected = $this->read_option( true );
 			$profiles = $this->all( $expected );
+			if ( null !== $expected_current && ! hash_equals( $expected_current, $profiles[ $provider ] ?? '' ) ) {
+				return false;
+			}
 			if ( null === $profile_id ) {
 				unset( $profiles[ $provider ] );
 			} else {
@@ -39,7 +59,7 @@ class PublicRepositoryLookupProfileStore {
 			}
 			ksort( $profiles );
 			if ( $expected === $profiles || $this->write_option( $expected, $profiles ) ) {
-				return;
+				return true;
 			}
 		}
 		throw new RuntimeException( 'Booster could not save the public repository lookup preference.' );

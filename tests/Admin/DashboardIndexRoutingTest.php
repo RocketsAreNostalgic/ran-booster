@@ -1996,7 +1996,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of credential_profiles retains the production method contract; these inputs do not affect this controlled result.
 			public function credential_profiles( ProviderCode|string $provider ): array {
 				return array(
-					'shared-profile'       => array(
+					'shared-profile'              => array(
 						'id'            => 'shared-profile',
 						'provider'      => 'gh',
 						'label'         => 'Shared credential',
@@ -2008,7 +2008,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 						'configured'    => true,
 						'self_destruct' => false,
 					),
-					'unassociated-profile' => array(
+					'unassociated-profile'        => array(
 						'id'            => 'unassociated-profile',
 						'provider'      => 'gh',
 						'label'         => 'Unused credential',
@@ -2016,6 +2016,30 @@ final class DashboardIndexRoutingTest extends TestCase {
 						'configuration' => array( 'secret_context' => 'unused-configuration-canary' ),
 						'source'        => 'file',
 						'immutable'     => false,
+						'destroy_on'    => null,
+						'configured'    => true,
+						'self_destruct' => false,
+					),
+					'expiring-profile'            => array(
+						'id'            => 'expiring-profile',
+						'provider'      => 'gh',
+						'label'         => 'Expiring credential',
+						'kind'          => 'classic',
+						'configuration' => array(),
+						'source'        => 'file',
+						'immutable'     => false,
+						'destroy_on'    => '2099-12-31',
+						'configured'    => true,
+						'self_destruct' => true,
+					),
+					SecretsFile::CONSTANT_PROFILE => array(
+						'id'            => SecretsFile::CONSTANT_PROFILE,
+						'provider'      => 'gh',
+						'label'         => 'Configured credential',
+						'kind'          => 'classic',
+						'configuration' => array(),
+						'source'        => 'constant',
+						'immutable'     => true,
 						'destroy_on'    => null,
 						'configured'    => true,
 						'self_destruct' => false,
@@ -2028,9 +2052,10 @@ final class DashboardIndexRoutingTest extends TestCase {
 
 		self::assertFalse( $data['portability_export_credentials_unavailable'] );
 		self::assertSame( array( 'code', 'label', 'credentials' ), array_keys( $data['portability_export_credential_groups'][0] ) );
-		self::assertCount( 2, $data['portability_export_credential_groups'][0]['credentials'] );
+		self::assertCount( 4, $data['portability_export_credential_groups'][0]['credentials'] );
 		$credential = $data['portability_export_credential_groups'][0]['credentials'][0];
-		self::assertSame( array( 'id', 'label', 'kind_label', 'available', 'reason', 'destroy_on', 'packages' ), array_keys( $credential ) );
+		self::assertSame( array( 'id', 'label', 'kind_label', 'available', 'reason', 'destroy_on', 'packages', 'public_lookup' ), array_keys( $credential ) );
+		self::assertFalse( $credential['public_lookup'] );
 		self::assertSame( array( 'Example Plugin', 'Example Theme' ), array_column( $credential['packages'], 'name' ) );
 		self::assertArrayNotHasKey( 'configuration', $credential );
 		$unassociated = $data['portability_export_credential_groups'][0]['credentials'][1];
@@ -2039,6 +2064,19 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertSame( array(), $unassociated['packages'] );
 		self::assertArrayNotHasKey( 'configuration', $unassociated );
 		self::assertStringNotContainsString( 'unused-configuration-canary', (string) wp_json_encode( $data['portability_export_credential_groups'] ) );
+
+		// Only a file-backed, lasting lookup profile becomes a candidate without a package.
+		foreach ( array(
+			'unassociated-profile'        => array( 1, true, '' ),
+			'shared-profile'              => array( 0, true, '' ),
+			'expiring-profile'            => array( 2, false, 'self_destruct' ),
+			SecretsFile::CONSTANT_PROFILE => array( 3, false, 'configuration' ),
+		) as $lookup_id => list( $index, $available, $reason ) ) {
+			$lookups           = new InMemoryPublicRepositoryLookupProfileStore();
+			$lookups->profiles = array( 'gh' => $lookup_id );
+			$row               = $this->dashboard( $secrets, null, null, null, $plugins, $themes, public_lookup_profiles: $lookups )->get_index()['data']['portability_export_credential_groups'][0]['credentials'][ $index ];
+			self::assertSame( array( $lookup_id, $available, $reason, true ), array( $row['id'], $row['available'], $row['reason'], $row['public_lookup'] ) );
+		}
 
 		$unavailable = $this->dashboard( $this->throwing_secrets(), null, null, null, $plugins, $themes )->get_index()['data'];
 		self::assertFalse( $unavailable['portability_export_unavailable'] );

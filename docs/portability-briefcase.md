@@ -1,6 +1,6 @@
 # Transporter Blueprint guide
 
-This guide documents the current Transporter Blueprint V2 format and bounded implementation in
+This guide documents the current Transporter Blueprint V3 format and bounded implementation in
 RAN Booster. It is based on the classes in `RAN/Portability/` and describes how
 the code classifies, verifies, and moves package blueprints and optional
 credential briefcases.
@@ -38,7 +38,7 @@ for compatible-bridge prerequisites. Core publication does not establish a
 compatible published Migrator release. The current delivery boundary below
 separates implemented operations from unfinished work.
 
-Blueprint V2 is the exported ZIP contract; valid canonical V1 archives are normalized at the input boundary. It is distinct from the
+Blueprint V3 is the exported ZIP contract; valid canonical V1 and V2 archives are read at the input boundary. It is distinct from the
 request-local [Portability API 5](portability-api.md), which lets a trusted
 source bridge review and adopt one already-installed package without an archive
 or credential transfer.
@@ -85,7 +85,7 @@ and local self-destruct state before building the archive. A stale, forged, or
 newly ineligible credential selection rejects the export rather than silently
 falling back to package-only. Zero accepted credentials produces the ordinary
 package-only Blueprint and ignores any password. The archive format does not
-change; a subset is a valid version 2 blueprint.
+change; a subset is a valid version 3 blueprint.
 
 The codebase currently treats Transporter as a strict single-site feature. The
 mutation guard rejects multisite before deployment work proceeds.
@@ -123,7 +123,7 @@ Requirements observations alone no longer make an ordinary unpinned Branch row
 unsupported. Exact Branch selection may install an absent unmanaged target when
 Branch admitted API 3 and provider archive API 2 are available. Release-source
 execution and selected adoption/reconciliation remain blocked.
-Abilities and whole-site V3 are deferred; this is a dashboard/domain V2 slice.
+Abilities and whole-site migration are deferred; this is a dashboard/domain slice.
 
 ## Core classes
 
@@ -166,7 +166,40 @@ archive format and encryption are unchanged. Revealed strings and arrays remain
 ordinary PHP values, with no isolation or erasure guarantee.
 
 Blueprint V1 documents that carry a credential are refused. Credentials travel
-only in sealed archives, which always hold a V2 document.
+only in sealed archives, which hold a V2 or V3 document.
+
+### Public lookup credential
+
+A V3 credential record may also carry `public_lookup: true`: it is the source
+provider's saved credential for public repository lookup. Export offers that
+profile even when no exported package uses it, but only when it is file-backed,
+configured and not set to remove itself; no separate choice tags the role. A
+credential used both by packages and for lookup travels as one record. A
+Blueprint carries at most one lookup credential per provider, and Export still
+needs at least one package.
+
+Review shows one *Public repository lookup* card per lookup credential, apart
+from any package card for the same record. When the target has no lookup
+setting it offers *Import this credential*, *Use a saved credential* or *Leave
+unset* (the default). When it has one, it offers *Keep current* (the default),
+*Replace with this credential* or *Replace with a saved credential*. Saved
+choices are the provider's configured profiles that its current credential
+policy still accepts, including a `wp-config.php` credential. A provider that is missing or has no default lookup is shown as
+unavailable.
+
+Apply sends the lookup decision on its own, after any selected package rows or
+with none. It carries the lookup profile the reviewer saw; if the target's
+setting has changed since, including during the save itself, Apply refuses
+with *Review the Blueprint again*. If the response is lost, the page says the
+outcome is unconfirmed rather than unchanged.
+Otherwise it saves the profile, then invalidates earlier public checks. A
+refused save invalidates nothing. If the lookup changed while Apply was
+importing, the imported credential stays saved on the target and appears on
+the credentials screen. It logs one code-only line and records no Activity row.
+
+V2 documents are still read. Their bytes, artifact identity and imported
+credential IDs are unchanged; a V2 record carrying `public_lookup` is refused.
+Earlier Booster releases refuse V3.
 
 `BlueprintArchive` writes and reads the briefcase ZIP. A package-only
 Blueprint is stored as one canonical `blueprint.json` entry. A credential-bearing
@@ -203,7 +236,7 @@ missing-target Release installation described above; Release adoption, selected
 Release records, verified exact export and explicit reconciliation remain out of
 scope and refuse.
 
-V2 object keys are recursively sorted for canonical JSON. Valid V1 input must
+V2 and V3 object keys are recursively sorted for canonical JSON. Valid V1 input must
 first satisfy its original shape and canonical bytes; it enters the same model
 as an unpinned branch record without observations. The repository locator uses
 the existing provider-neutral 512-byte bound, retaining valid V1 identities;
@@ -333,7 +366,7 @@ computed output exactly. In a sealed archive this is the decrypted payload. The
 current format is:
 
 - format: `ran-booster-package-blueprint`
-- version: `2`
+- version: `3` (`1` and `2` are still read)
 - packages: a list of package records
 - credentials: a list of credential records when the briefcase option is used;
   a non-empty list is accepted only from a sealed archive
@@ -357,7 +390,8 @@ The credential record fields are:
 - `kind`
 - `configuration`
 - `secret`
-- `packages`
+- `packages`: may be empty only for a lookup credential
+- optional `public_lookup`: present only as `true`, in V3
 
 The code enforces canonicalization, size limits, unique identities, and the
 absence of duplicate credential payloads.

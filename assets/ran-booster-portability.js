@@ -66,11 +66,12 @@
 					row.hidden = false;
 					return;
 				}
-				const relevant = (
-					row.dataset.portabilityCredentialPackages || ''
-				)
-					.split(' ')
-					.some((index) => indexes.has(index));
+				// The lookup profile travels without a package.
+				const relevant =
+					'portabilityCredentialLookup' in row.dataset ||
+					(row.dataset.portabilityCredentialPackages || '')
+						.split(' ')
+						.some((index) => indexes.has(index));
 				row.hidden = !relevant;
 				choice.disabled = !relevant;
 				credentialsChanged =
@@ -405,6 +406,7 @@
 		const emptyReview = review.innerHTML;
 		const selections = new Map();
 		const decisions = new Map();
+		const lookups = new Map();
 		let previewGeneration = 0;
 		let credentialRefreshXhr = null;
 		let reviewConfirmed = false;
@@ -642,8 +644,11 @@
 				master.indeterminate =
 					selected > 0 && selected < choices.length;
 			}
+			const lookupDecisions = pendingLookups();
+			const lookupChanges = lookupDecisions.length;
 			if (apply) {
-				apply.disabled = selected === 0 || !reviewConfirmed;
+				apply.disabled =
+					(selected === 0 && lookupChanges === 0) || !reviewConfirmed;
 			}
 			if (applySummary) {
 				const selectedRowElements = choices
@@ -653,26 +658,45 @@
 					.map(function (choice) {
 						return choice.closest('[data-portability-row]');
 					});
+				// Imports count once per record ordinal and saved credentials once per provider profile, so a
+				// dual-use record or a profile chosen on two cards counts once.
 				const imports = new Set();
 				const targets = new Set();
+				const savedKey = (element, id) =>
+					(element?.getAttribute(
+						'data-portability-credential-provider'
+					) || '') +
+					':' +
+					id;
 				selectedRowElements.forEach(function (row) {
 					const ordinal = row?.getAttribute(
 						'data-portability-credential-ordinal'
 					);
-					const action =
-						ordinal === null
-							? null
-							: decisions.get(ordinal)?.action;
-					if (action === 'import') {
+					const decision =
+						ordinal === null ? null : decisions.get(ordinal);
+					if (decision?.action === 'import') {
 						imports.add(ordinal);
-					} else if (action === 'target') {
-						targets.add(ordinal);
+					} else if (decision?.action === 'target') {
+						targets.add(
+							decision.targetId
+								? savedKey(row, decision.targetId)
+								: 'record:' + ordinal
+						);
 					}
 					const savedCredential = row?.querySelector(
 						'[data-portability-target-credential]'
 					)?.value;
 					if (savedCredential) {
-						targets.add('package:' + savedCredential);
+						targets.add(savedKey(row, savedCredential));
+					}
+				});
+				lookupDecisions.forEach(function ([ordinal, decision]) {
+					if (decision.action === 'import') {
+						imports.add(ordinal);
+					} else {
+						targets.add(
+							decision.provider + ':' + decision.targetId
+						);
 					}
 				});
 				const packageChanges = selectedRowElements.filter(
@@ -681,7 +705,7 @@
 							'data-portability-credential-recovery'
 						) !== 'true'
 				).length;
-				if (!selected) {
+				if (!selected && !lookupChanges) {
 					// Empty state: announced to assistive tech, not shown.
 					applySummary.classList.add('screen-reader-text');
 					applySummary.textContent = __(
@@ -712,6 +736,15 @@
 						),
 						targets.size
 					),
+					lookupChanges
+						? sprintf(
+								/* translators: %d: selected public repository lookup change count. */ __(
+									'Public repository lookup changes: %d',
+									'ran-booster'
+								),
+								lookupChanges
+							)
+						: '',
 					packageChanges
 						? __('Deployment will remain Disabled.', 'ran-booster')
 						: __(
@@ -729,7 +762,7 @@
 		function setApplySummary(lines) {
 			applySummary.classList.remove('screen-reader-text');
 			applySummary.replaceChildren(
-				...lines.map(function (line) {
+				...lines.filter(Boolean).map(function (line) {
 					const fact = document.createElement('span');
 					fact.className = 'ran-booster-portability__apply-fact';
 					fact.textContent = line + ' ';
@@ -739,6 +772,7 @@
 		}
 
 		function restoreSelections() {
+			restoreLookups();
 			actionableRows().forEach(function (row) {
 				const choice = row.querySelector('[data-portability-select]');
 				const index = row.getAttribute('data-portability-row');
@@ -755,6 +789,62 @@
 			});
 		}
 
+		// Lookup decisions that change the target, applied apart from package rows.
+		function pendingLookups() {
+			return Array.from(lookups).filter(function ([, decision]) {
+				return (
+					decision.action !== 'leave' &&
+					(decision.action !== 'target' || decision.targetId)
+				);
+			});
+		}
+
+		// A decision survives a new review only while the target's lookup is unchanged.
+		function restoreLookups() {
+			review
+				.querySelectorAll('[data-portability-lookup]')
+				.forEach(function (card) {
+					const ordinal = card.getAttribute(
+						'data-portability-lookup-ordinal'
+					);
+					const decision = lookups.get(ordinal);
+					const choice = decision
+						? card.querySelector(
+								'[data-portability-lookup-action][value="' +
+									decision.action +
+									'"]'
+							)
+						: null;
+					const target = card.querySelector(
+						'[data-portability-lookup-target]'
+					);
+					const savedGone =
+						decision?.action === 'target' &&
+						!Array.from(target?.options || []).some(
+							(option) =>
+								option.value === decision.targetId &&
+								!option.disabled
+						);
+					if (
+						!decision ||
+						!choice ||
+						choice.disabled ||
+						savedGone ||
+						decision.expected !==
+							card.getAttribute('data-portability-lookup-current')
+					) {
+						// The rendered default (Leave unset or Keep current) stands.
+						lookups.delete(ordinal);
+						return;
+					}
+					choice.checked = true;
+					if (target) {
+						target.disabled = decision.action !== 'target';
+						target.value = decision.targetId;
+					}
+				});
+		}
+
 		function updateApplyButton() {
 			rememberSelections();
 			updateSelectionControls();
@@ -767,7 +857,13 @@
 			let resultType = 'success';
 			if (result.status === 'failed') {
 				resultType = 'error';
-			} else if (result.status === 'skipped') {
+			} else if (result.status === 'provider_unavailable') {
+				resultType = 'error';
+			} else if (
+				result.status === 'skipped' ||
+				result.status === 'changed' ||
+				result.status === 'unconfirmed'
+			) {
 				resultType = 'warning';
 			} else if (result.status === 'pending') {
 				resultType = 'info';
@@ -1005,6 +1101,7 @@
 			if (event.target === file) {
 				selections.clear();
 				decisions.clear();
+				lookups.clear();
 				resetReview();
 				showMessage('', 'info');
 			}
@@ -1013,11 +1110,47 @@
 			if (event.target.matches('input[name="password"]')) {
 				selections.clear();
 				decisions.clear();
+				lookups.clear();
 				resetReview();
 				showMessage('', 'info');
 			}
 		});
 		root.addEventListener('change', function (event) {
+			if (
+				event.target.matches('[data-portability-lookup-action]') ||
+				event.target.matches('[data-portability-lookup-target]')
+			) {
+				const lookupCard = event.target.closest(
+					'[data-portability-lookup]'
+				);
+				const target = lookupCard.querySelector(
+					'[data-portability-lookup-target]'
+				);
+				const action = lookupCard.querySelector(
+					'[data-portability-lookup-action]:checked'
+				)?.value;
+				if (target) {
+					target.disabled = action !== 'target';
+				}
+				lookups.set(
+					lookupCard.getAttribute('data-portability-lookup-ordinal'),
+					{
+						action: action || 'leave',
+						targetId:
+							action === 'target' ? target?.value || '' : '',
+						expected:
+							lookupCard.getAttribute(
+								'data-portability-lookup-current'
+							) || '',
+						provider:
+							lookupCard.getAttribute(
+								'data-portability-credential-provider'
+							) || '',
+					}
+				);
+				updateSelectionControls();
+				return;
+			}
 			if (event.target.matches('[data-portability-credential-action]')) {
 				reviewConfirmed = false;
 				const group = event.target.closest(
@@ -1130,11 +1263,32 @@
 			}
 		});
 
+		// One Apply request; a refusal uses the server's message, a lost response the given result.
+		async function postApply(data, refusedMessage, lostResult) {
+			try {
+				const response = await window.fetch(settings.ajaxUrl, {
+					method: 'POST',
+					body: data,
+					credentials: 'same-origin',
+				});
+				const payload = await response.json();
+				return payload?.success
+					? payload.data
+					: {
+							status: 'failed',
+							message: payload?.data?.message || refusedMessage,
+						};
+			} catch {
+				return lostResult;
+			}
+		}
+
 		apply?.addEventListener('click', async function () {
 			const rows = selectedRows();
+			const lookupChanges = pendingLookups();
 			if (
 				apply.getAttribute('aria-busy') === 'true' ||
-				!rows.length ||
+				(!rows.length && !lookupChanges.length) ||
 				!file?.files?.length
 			) {
 				return;
@@ -1199,49 +1353,79 @@
 							: '0'
 					);
 					appendCredentialDecisions(data);
-					try {
-						const response = await window.fetch(settings.ajaxUrl, {
-							method: 'POST',
-							body: data,
-							credentials: 'same-origin',
-						});
-						const payload = await response.json();
-						const result = payload?.success
-							? payload.data
-							: {
-									status: 'failed',
-									message:
-										payload?.data?.message ||
-										__(
-											'Package apply failed.',
-											'ran-booster'
-										),
-								};
-						if (
-							!result ||
-							![
-								'installed',
-								'adopted',
-								'credential_available',
-							].includes(result.status)
-						) {
-							appliedEverySelection = false;
+					const result = await postApply(
+						data,
+						__('Package apply failed.', 'ran-booster'),
+						{
+							status: 'failed',
+							message: __(
+								'Package apply failed. Review the blueprint again.',
+								'ran-booster'
+							),
 						}
-						renderResult(result, row, rendered);
-					} catch {
+					);
+					if (
+						!result ||
+						![
+							'installed',
+							'adopted',
+							'credential_available',
+						].includes(result.status)
+					) {
 						appliedEverySelection = false;
-						renderResult(
-							{
-								status: 'failed',
-								message: __(
-									'Package apply failed. Review the blueprint again.',
-									'ran-booster'
-								),
-							},
-							row,
-							rendered
-						);
 					}
+					renderResult(result, row, rendered);
+				}
+
+				// Lookup decisions run after the package rows, or on their own.
+				for (const [ordinal, decision] of lookupChanges) {
+					if (generation !== previewGeneration) {
+						break;
+					}
+					const card = review.querySelector(
+						'[data-portability-lookup-ordinal="' + ordinal + '"]'
+					);
+					const rendered = renderResult(
+						{
+							status: 'pending',
+							message: __('Applying…', 'ran-booster'),
+						},
+						card
+					);
+					const data = new FormData(form);
+					data.set('action', 'ran_booster_apply_blueprint');
+					data.set('nonce', form.dataset.portabilityApplyNonce || '');
+					data.set('lookup', ordinal);
+					data.set('lookup_action', decision.action);
+					data.set('lookup_expected', decision.expected);
+					if (decision.action === 'target') {
+						data.set('lookup_target_id', decision.targetId);
+					}
+					// A lost or unreadable response does not show the setting was left alone.
+					const result = await postApply(
+						data,
+						__(
+							'Public repository lookup was not changed.',
+							'ran-booster'
+						),
+						{
+							status: 'unconfirmed',
+							message: __(
+								'Booster could not confirm whether public repository lookup changed. Review the Blueprint again to see the current setting.',
+								'ran-booster'
+							),
+						}
+					);
+					if (
+						![
+							'lookup_set',
+							'lookup_replaced',
+							'unchanged',
+						].includes(result?.status)
+					) {
+						appliedEverySelection = false;
+					}
+					renderResult(result, card, rendered);
 				}
 
 				if (generation !== previewGeneration) {

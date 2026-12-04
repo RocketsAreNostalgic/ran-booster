@@ -575,7 +575,11 @@ final readonly class PortabilityController {
 		}
 
 		$upload = $this->uploaded_blueprint();
-		$row    = $this->requested_row();
+		$lookup = $this->requested_index( 'lookup', PackageBlueprint::MAX_CREDENTIALS );
+		if ( null !== $upload && null !== $lookup ) {
+			return $this->lookup_response( $upload['tmp_name'], $lookup );
+		}
+		$row = $this->requested_index( 'row', PackageBlueprint::MAX_PACKAGES );
 		if ( null === $upload || null === $row ) {
 			return fn (): mixed => wp_send_json_error( array( 'message' => __( 'Choose the same Blueprint and package row to apply.', 'ran-booster' ) ), 400 );
 		}
@@ -644,6 +648,67 @@ final readonly class PortabilityController {
 			$failed = $this->apply_failure( $failure );
 			return fn (): mixed => wp_send_json_success( $failed );
 		}
+	}
+
+	/** One reviewed lookup decision, apart from any package row: one codes-only log line and no Activity row. */
+	private function lookup_response( string $path, int $ordinal ): \Closure {
+		$provider = null;
+		try {
+			$blueprint  = $this->archive->read_from( $path, $this->password_from_request( 'password' ), $refusal_code );
+			$credential = $blueprint->credentials[ $ordinal ] ?? null;
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- handle_apply validates its purpose-specific nonce first.
+			$action = is_string( $_POST['lookup_action'] ?? null ) ? BlueprintCredentialAction::tryFrom( wp_unslash( $_POST['lookup_action'] ) ) : null;
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- handle_apply validates its purpose-specific nonce first.
+			$target = is_string( $_POST['lookup_target_id'] ?? null ) ? wp_unslash( $_POST['lookup_target_id'] ) : null;
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- handle_apply validates its purpose-specific nonce first.
+			$expected = is_string( $_POST['lookup_expected'] ?? null ) ? wp_unslash( $_POST['lookup_expected'] ) : null;
+			if ( null === $action || null === $credential || ! $credential->public_lookup || ! is_string( $expected )
+				|| ( '' !== $expected && 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/', $expected ) )
+				|| ( BlueprintCredentialAction::TARGET === $action ) !== is_string( $target ) ) {
+				return fn (): mixed => wp_send_json_error( array( 'message' => __( 'The repository credential decisions are invalid. Review the Blueprint again.', 'ran-booster' ) ), 400 );
+			}
+			$refusal = $this->credential_refusal(
+				array(
+					$ordinal => array(
+						'action'    => $action,
+						'target_id' => $target,
+					),
+				),
+				array(),
+				BlueprintCredentialAction::IMPORT === $action
+			);
+			if ( null !== $refusal ) {
+				return fn (): mixed => $this->credential_refused( $refusal );
+			}
+			$provider = $credential->provider;
+			$result   = $this->application->apply_public_lookup( $blueprint, $ordinal, $action, $target, $expected );
+		} catch ( Throwable $failure ) {
+			$result = array(
+				'status'  => 'failed',
+				'message' => isset( $refusal_code ) ? self::archive_refusal_message( $refusal_code ) : __( 'Public repository lookup was not changed. Review the Blueprint again.', 'ran-booster' ),
+			);
+			if ( ! isset( $refusal_code ) && $failure instanceof LocalSecretStoreUnavailable ) {
+				$result = array(
+					'status'           => 'failed',
+					'category'         => LocalSecretStoreUnavailable::CATEGORY,
+					'message'          => __( 'Target credential storage is unavailable. Configure secure storage, then review the Blueprint again.', 'ran-booster' ),
+					'credential_state' => 'unavailable',
+				);
+			}
+		}
+		BoosterLogger::log(
+			'Blueprint lookup credential apply finished.',
+			array_filter(
+				array(
+					'operation'    => 'portability_apply',
+					'step'         => 'public_lookup',
+					'outcome_code' => $result['status'],
+					'state'        => $result['category'] ?? null,
+					'provider'     => $provider,
+				)
+			)
+		);
+		return fn (): mixed => wp_send_json_success( $result );
 	}
 
 	/**
@@ -891,10 +956,10 @@ final readonly class PortabilityController {
 		return array( 'tmp_name' => $upload['tmp_name'] );
 	}
 
-	private function requested_row(): ?int {
+	private function requested_index( string $key, int $limit ): ?int {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- handle_apply validates its purpose-specific nonce first.
-		$value = $_POST['row'] ?? null;
-		if ( ! is_string( $value ) || ! ctype_digit( $value ) || (int) $value >= PackageBlueprint::MAX_PACKAGES ) {
+		$value = $_POST[ $key ] ?? null;
+		if ( ! is_string( $value ) || ! ctype_digit( $value ) || (int) $value >= $limit ) {
 			return null;
 		}
 
@@ -1053,6 +1118,7 @@ final readonly class PortabilityController {
 			'type'       => 'plugin' === $item->package->type ? __( 'Plugin', 'ran-booster' ) : __( 'Theme', 'ran-booster' ),
 			'action'     => $item->action->value,
 			'reason'     => $reason,
+			'provider'   => $item->package->provider,
 			'source'     => array(
 				'provider_label' => $this->provider_label( $item->package->provider ),
 				'repository'     => $item->package->repository,
@@ -1199,8 +1265,38 @@ final readonly class PortabilityController {
 		}
 		$rows = array();
 		foreach ( $blueprint->credentials as $ordinal => $credential ) {
-			$provider       = $providers[ $credential->provider ] ?? array();
-			$kind_labels    = is_array( $provider['credential_kind_labels'] ?? null ) ? $provider['credential_kind_labels'] : array();
+			$provider    = $providers[ $credential->provider ] ?? array();
+			$kind_labels = is_array( $provider['credential_kind_labels'] ?? null ) ? $provider['credential_kind_labels'] : array();
+			$identity    = array(
+				'ordinal'        => $ordinal,
+				'provider'       => $credential->provider,
+				'provider_label' => is_string( $provider['label'] ?? null ) ? $provider['label'] : $credential->provider,
+				'label'          => $credential->label,
+				'kind'           => $credential->kind,
+				'kind_label'     => is_string( $kind_labels[ $credential->kind ] ?? null ) ? $kind_labels[ $credential->kind ] : $credential->kind,
+				'settings_url'   => ProviderTabLinks::link( $this->links, admin_url( 'admin.php' ), $credential->provider, '&view=credentials' ),
+			);
+			if ( $credential->public_lookup ) {
+				// A dual-use credential also gets this card; its decision is separate from the package decision.
+				$lookup  = is_array( $provider['public_lookup'] ?? null ) ? $provider['public_lookup'] : array();
+				$current = (string) ( $lookup['configured_id'] ?? '' );
+				$rows[]  = $identity + array(
+					'role'              => 'lookup',
+					'decision_required' => ! empty( $provider['provider_default_public_lookup_profile'] ),
+					'current_id'        => $current,
+					'current_label'     => (string) ( $lookup['configured_label'] ?? '' ),
+					'target_choices'    => array_values(
+						array_filter(
+							$provider['credential_profiles'] ?? array(),
+							fn ( array $candidate ): bool => ! empty( $candidate['configured'] ) && ( $candidate['id'] ?? null ) !== $current
+								&& $this->application->accepts_lookup_profile( $credential->provider, (string) ( $candidate['id'] ?? '' ) )
+						)
+					),
+				);
+			}
+			if ( array() === $credential->packages ) {
+				continue;
+			}
 			$packages       = array();
 			$proposed_count = 0;
 			$recovery_count = 0;
@@ -1227,12 +1323,7 @@ final readonly class PortabilityController {
 				}
 			}
 			$decision = $decisions[ $ordinal ] ?? null;
-			$rows[]   = array(
-				'ordinal'           => $ordinal,
-				'provider_label'    => is_string( $provider['label'] ?? null ) ? $provider['label'] : $credential->provider,
-				'label'             => $credential->label,
-				'kind'              => $credential->kind,
-				'kind_label'        => is_string( $kind_labels[ $credential->kind ] ?? null ) ? $kind_labels[ $credential->kind ] : $credential->kind,
+			$rows[]   = $identity + array(
 				'packages'          => $packages,
 				'decision_required' => 0 < $proposed_count || 0 < $recovery_count,
 				'proposed_count'    => $proposed_count,
@@ -1240,7 +1331,6 @@ final readonly class PortabilityController {
 				'action'            => $decision['action']->value ?? null,
 				'target_id'         => $decision['target_id'] ?? null,
 				'target_choices'    => array_values( array_filter( $provider['credential_profiles'] ?? array(), static fn ( array $candidate ): bool => 'file' === ( $candidate['source'] ?? null ) ) ),
-				'settings_url'      => ProviderTabLinks::link( $this->links, admin_url( 'admin.php' ), $credential->provider, '&view=credentials' ),
 			);
 		}
 

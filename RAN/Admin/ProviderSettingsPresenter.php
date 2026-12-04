@@ -648,7 +648,8 @@ final readonly class ProviderSettingsPresenter {
 	}
 
 	/**
-	 * Build the display-only credential candidates for Transporter export.
+	 * Build the display-only credential candidates for Transporter export. The provider's public lookup profile is a
+	 * candidate even when no package uses it.
 	 *
 	 * @param array<string, array<string, list<array{index:int,name:string,type:string}>>> $associations
 	 * @return list<array{code:string,label:string,credentials:list<array<string,mixed>>}>
@@ -664,6 +665,7 @@ final readonly class ProviderSettingsPresenter {
 			}
 
 			$profiles    = $this->secrets->credential_profiles( $code );
+			$lookup_id   = $this->public_lookup_profiles->get( $code );
 			$profile_ids = array_values( array_unique( array_merge( array_keys( $candidates ), array_keys( $profiles ) ) ) );
 			if ( array() === $profile_ids ) {
 				continue;
@@ -675,15 +677,17 @@ final readonly class ProviderSettingsPresenter {
 				$kind          = is_array( $profile ) ? $admin->get_credential_kind( (string) ( $profile['kind'] ?? '' ) ) : null;
 				$source        = is_array( $profile ) && is_string( $profile['source'] ?? null ) ? $profile['source'] : '';
 				$self_destruct = is_array( $profile ) && ! empty( $profile['self_destruct'] );
-				$reason        = ! is_array( $profile ) ? 'missing' : ( 'file' !== $source ? 'configuration' : ( $self_destruct ? 'self_destruct' : ( array() === $packages ? 'unassociated' : '' ) ) );
+				$lookup        = is_array( $profile ) && (string) $id === $lookup_id;
+				$reason        = ! is_array( $profile ) ? 'missing' : ( 'file' !== $source ? 'configuration' : ( $self_destruct ? 'self_destruct' : ( array() === $packages && ! $lookup ? 'unassociated' : '' ) ) );
 				$credentials[] = array(
-					'id'         => is_array( $profile ) ? $id : '',
-					'label'      => is_array( $profile ) && is_string( $profile['label'] ?? null ) ? $profile['label'] : '',
-					'kind_label' => null !== $kind ? $kind->short_label : ( is_array( $profile ) ? (string) ( $profile['kind'] ?? '' ) : '' ),
-					'available'  => '' === $reason && ! empty( $profile['configured'] ),
-					'reason'     => $reason,
-					'destroy_on' => is_array( $profile ) && is_string( $profile['destroy_on'] ?? null ) ? $profile['destroy_on'] : null,
-					'packages'   => $packages,
+					'id'            => is_array( $profile ) ? $id : '',
+					'label'         => is_array( $profile ) && is_string( $profile['label'] ?? null ) ? $profile['label'] : '',
+					'kind_label'    => null !== $kind ? $kind->short_label : ( is_array( $profile ) ? (string) ( $profile['kind'] ?? '' ) : '' ),
+					'available'     => '' === $reason && ! empty( $profile['configured'] ),
+					'reason'        => $reason,
+					'destroy_on'    => is_array( $profile ) && is_string( $profile['destroy_on'] ?? null ) ? $profile['destroy_on'] : null,
+					'packages'      => $packages,
+					'public_lookup' => $lookup,
 				);
 			}
 			$groups[] = array(

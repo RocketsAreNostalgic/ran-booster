@@ -200,14 +200,17 @@ Portability API 5 does not provide:
 - package installation, file replacement, activation, or deployment enablement;
 - credential creation, transfer, display, validation, or deletion;
 - source registration, callbacks, cleanup handles, or arbitrary Core services;
-- Blueprint V2, whole-site, database, uploads, content, or multisite migration;
-  or
+- Blueprint archives, whole-site, database, uploads, content, or multisite
+  migration; or
 - safe active-active operation between Booster and a source deployment plugin.
 
 Material rejected approaches and their reconsideration triggers remain in the
 private architecture review archive; they are not public runtime contracts.
 
 ## Version changes
+
+Blueprint V3, which can carry a public repository lookup credential, does not
+change Portability API 5.
 
 API 5 removes the API 4 `provider_expectation`: the review result no longer
 carries it, `nonce_action()` and `apply()` no longer accept it, and Apply no

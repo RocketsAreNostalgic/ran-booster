@@ -21,13 +21,14 @@ final readonly class BlueprintCredential {
 		public string $kind,
 		public array $configuration,
 		#[\SensitiveParameter] string $secret,
-		public array $packages
+		public array $packages,
+		public bool $public_lookup = false
 	) {
 		$this->secret = new \SensitiveParameterValue( $secret );
 		ProviderCode::parse( $provider );
 		if ( ! self::text( $label, 160 ) || ! self::text( $kind, 64 ) || ! self::text( $secret, 4096 )
 			|| ( array() !== $configuration && array_is_list( $configuration ) )
-			|| array() === $packages || count( $packages ) > PackageBlueprint::MAX_PACKAGES ) {
+			|| ( array() === $packages && ! $public_lookup ) || count( $packages ) > PackageBlueprint::MAX_PACKAGES ) {
 			throw new InvalidArgumentException( 'The portability credential record is invalid.' );
 		}
 		self::canonical_configuration( $configuration );
@@ -45,20 +46,21 @@ final readonly class BlueprintCredential {
 
 	/** @param array<string, mixed> $record */
 	public static function from_array( #[\SensitiveParameter] array $record ): self {
-		if ( array_keys( $record ) !== array( 'provider', 'label', 'kind', 'configuration', 'secret', 'packages' )
-			|| ! is_string( $record['provider'] ) || ! is_string( $record['label'] ) || ! is_string( $record['kind'] )
+		$lookup = array_key_exists( 'public_lookup', $record );
+		if ( array_keys( $record ) !== array_merge( array( 'provider', 'label', 'kind', 'configuration', 'secret', 'packages' ), $lookup ? array( 'public_lookup' ) : array() )
+			|| ( $lookup && true !== $record['public_lookup'] ) || ! is_string( $record['provider'] ) || ! is_string( $record['label'] ) || ! is_string( $record['kind'] )
 			|| ! is_array( $record['configuration'] )
 			|| ! is_string( $record['secret'] ) || ! is_array( $record['packages'] ) || ! array_is_list( $record['packages'] ) ) {
 			throw new InvalidArgumentException( 'The portability credential record is invalid.' );
 		}
 
-		return new self( $record['provider'], $record['label'], $record['kind'], $record['configuration'], $record['secret'], $record['packages'] );
+		return new self( $record['provider'], $record['label'], $record['kind'], $record['configuration'], $record['secret'], $record['packages'], $lookup );
 	}
 
 	/**
-	 * Deliberately returns plaintext credential material for Blueprint processing.
+	 * Deliberately returns plaintext credential material for Blueprint processing. The lookup role appears only when held.
 	 *
-	 * @return array{provider:string,label:string,kind:string,configuration:array<string,mixed>|object,secret:string,packages:list<array{type:string,identifier:string}>}
+	 * @return array{provider:string,label:string,kind:string,configuration:array<string,mixed>|object,secret:string,packages:list<array{type:string,identifier:string}>,public_lookup?:true}
 	 */
 	public function to_array(): array {
 		$configuration = self::canonical_configuration( $this->configuration );
@@ -72,7 +74,7 @@ final readonly class BlueprintCredential {
 			'configuration' => array() === $configuration ? (object) array() : $configuration,
 			'secret'        => $this->reveal_secret(),
 			'packages'      => $packages,
-		);
+		) + ( $this->public_lookup ? array( 'public_lookup' => true ) : array() );
 	}
 
 	public function reveal_secret(): string {

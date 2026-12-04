@@ -27,14 +27,18 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 	public ?string $read_failure_contains = null;
 	/** @var list<array{state:?string,resolved_at:mixed,resolved_by:mixed,provider:string}> */
 	public array $attempts = array();
+	/** @var list<array{package_type:int,package:string,source:string}> */
+	public array $packages = array();
 	/** @var list<string> */
 	public array $reads = array();
+	/** @var list<string> */
+	public array $writes = array();
 
 	public function get_charset_collate(): string {
 		return '';
 	}
 	public function esc_like( string $value ): string {
-		return $value;
+		return addcslashes( $value, '_%\\' );
 	}
 	public function get_var( string $query ): mixed {
 		$this->reads[]    = $query;
@@ -106,8 +110,24 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 			$name = stripslashes( $matches[2] );
 			return array_key_exists( $name, $options ) ? array( (object) array( 'option_name' => $name ) ) : array();
 		}
+		if ( preg_match( '/^SELECT option_name FROM `([^`]+)` WHERE option_name LIKE \'([^\']+)\'$/', $query, $matches ) === 1 && $matches[1] === $this->options ) {
+			$pattern = self::like_to_regex( stripslashes( $matches[2] ) );
+			$rows    = array();
+			foreach ( array_keys( $options ) as $name ) {
+				if ( is_string( $name ) && 1 === preg_match( $pattern, $name ) ) {
+					$rows[] = (object) array( 'option_name' => $name );
+				}
+			}
+			return $rows;
+		}
 		if ( str_starts_with( $query, 'SELECT option_name FROM ' ) ) {
 			return array_key_exists( \RAN\Storage\Database::VERSION_OPTION, $options ) ? array( (object) array( 'option_name' => \RAN\Storage\Database::VERSION_OPTION ) ) : array();
+		}
+		if ( preg_match( '/^SELECT umeta_id FROM `([^`]+)` WHERE CAST\(meta_key AS BINARY\) = CAST\(\'([^\']+)\' AS BINARY\) LIMIT 1$/', $query, $matches ) === 1 && $matches[1] === $this->usermeta ) {
+			$meta_key = stripslashes( $matches[2] );
+			return array_key_exists( $meta_key, $this->user_meta ) && array() !== $this->user_meta[ $meta_key ]
+				? array( (object) array( 'umeta_id' => 1 ) )
+				: array();
 		}
 		if ( 'SELECT @@lower_case_table_names AS lower_case_table_names' === $query ) {
 			return array(
@@ -115,29 +135,49 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 			);
 		}
 		if ( str_contains( $query, 'information_schema.TABLES' ) ) {
-			$table    = $this->prefix . 'ran_booster_deployment_attempts';
-			$lower    = strtolower( $table );
-			$column   = 2 === $this->lower_case_table_names ? 'LOWER(TABLE_NAME)' : 'TABLE_NAME';
-			$needle   = 0 === $this->lower_case_table_names ? $table : $lower;
-			$expected = "SELECT TABLE_NAME AS table_name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND CAST($column AS BINARY) = CAST('" . addslashes( $needle ) . "' AS BINARY)";
-			if ( $expected !== $query ) {
+			$column  = 2 === $this->lower_case_table_names ? 'LOWER(TABLE_NAME)' : 'TABLE_NAME';
+			$matched = null;
+			foreach ( array( 'ran_booster_deployment_attempts', 'ran_booster_packages' ) as $suffix ) {
+				$table    = $this->prefix . $suffix;
+				$needle   = 0 === $this->lower_case_table_names ? $table : strtolower( $table );
+				$expected = "SELECT TABLE_NAME AS table_name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND CAST($column AS BINARY) = CAST('" . addslashes( $needle ) . "' AS BINARY)";
+				if ( $expected === $query ) {
+					$matched = $table;
+					break;
+				}
+			}
+			if ( null === $matched ) {
 				throw new \LogicException( 'Unexpected information_schema custody predicate.' );
 			}
-			if ( null !== $this->forced_information_schema_table ) {
+			if ( null !== $this->forced_information_schema_table && $this->prefix . 'ran_booster_deployment_attempts' === $matched ) {
 				return array( (object) array( 'table_name' => $this->forced_information_schema_table ) );
 			}
+			$lower = strtolower( $matched );
 			foreach ( $this->tables as $existing ) {
-				$matched = match ( $this->lower_case_table_names ) {
-					0 => hash_equals( $table, $existing ),
+				$found = match ( $this->lower_case_table_names ) {
+					0 => hash_equals( $matched, $existing ),
 					1 => hash_equals( $lower, $existing ),
-					2 => 0 === strcasecmp( $existing, $table ),
+					2 => 0 === strcasecmp( $existing, $matched ),
 					default => false,
 				};
-				if ( $matched ) {
+				if ( $found ) {
 					return array( (object) array( 'table_name' => $existing ) );
 				}
 			}
 			return array();
+		}
+		if ( preg_match( '/^SELECT package_type, package FROM `([^`]+)` WHERE source = \'([^\']+)\'$/', $query, $matches ) === 1 && $matches[1] === $this->prefix . 'ran_booster_packages' ) {
+			$source = stripslashes( $matches[2] );
+			$rows   = array();
+			foreach ( $this->packages as $package ) {
+				if ( $package['source'] === $source ) {
+					$rows[] = (object) array(
+						'package_type' => $package['package_type'],
+						'package'      => $package['package'],
+					);
+				}
+			}
+			return $rows;
 		}
 		if ( str_starts_with( $query, 'SELECT id FROM ' ) ) {
 			$expected = "SELECT id FROM `{$this->prefix}ran_booster_deployment_attempts` WHERE state IS NULL OR BINARY state NOT IN (BINARY 'succeeded', BINARY 'failed', BINARY 'needs_attention') OR (BINARY state = BINARY 'needs_attention' AND (resolved_at IS NULL OR resolved_by IS NULL)) LIMIT 1";
@@ -166,6 +206,7 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 	}
 
 	public function query( string $query ): int|false {
+		$this->writes[] = $query;
 		if ( null !== $this->failure_contains && str_contains( $query, $this->failure_contains ) ) {
 			return false;
 		}
@@ -186,5 +227,25 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 		}
 
 		return 0;
+	}
+
+	private static function like_to_regex( string $like ): string {
+		$regex  = '/\A';
+		$length = strlen( $like );
+		for ( $i = 0; $i < $length; ++$i ) {
+			$char = $like[ $i ];
+			if ( '\\' === $char && $i + 1 < $length ) {
+				$regex .= preg_quote( $like[ ++$i ], '/' );
+			} elseif ( '%' === $char ) {
+				$regex .= '.*';
+			} elseif ( '_' === $char ) {
+				$regex .= '.';
+			} else {
+				$regex .= preg_quote( $char, '/' );
+			}
+		}
+
+		// Model MySQL default case-insensitive LIKE collation so PHP-side exact filtering is exercised too.
+		return $regex . '\z/siD';
 	}
 }

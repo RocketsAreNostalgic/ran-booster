@@ -16,13 +16,16 @@ use RAN\Admin\Interaction\SignedAdminInteractionFlow;
 use RAN\Admin\PublicRepositoryLookupProfileStore;
 use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\Admin\WebhookManagement\WebhookStateStore;
+use RAN\Booster;
 use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Logging\TemporaryDebugCapture;
+use RAN\PackageSource;
 use RAN\Settings\GeneralPreferenceStore;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\WpConfigSecretsPathWriter;
 use RAN\Storage\Database;
 use RAN\Storage\SchemaConnection;
+use RAN\WordPress\ReleaseRecheck;
 use RuntimeException;
 
 /**
@@ -54,8 +57,11 @@ class LocalDataRemover {
 		SignedAdminInteractionFlow::MESSAGE_META_KEY,
 	);
 
+	private const UPDATER_OPTION_PREFIX = 'ran_wp_gh_op_v1_';
+
 	private object $database;
 	private ?string $verified_table_prefix = null;
+	private ?int $lower_case_table_names   = null;
 
 	public function __construct(
 		private readonly SecretsFile $secrets,
@@ -144,15 +150,16 @@ class LocalDataRemover {
 			throw new RuntimeException( 'Booster could not verify recorded work before cleanup.' );
 		}
 
-		$mode  = (int) $value;
-		$table = $this->verified_table_prefix . 'ran_booster_deployment_attempts';
-		$query = $database->prepare(
+		$mode                         = (int) $value;
+		$this->lower_case_table_names = $mode;
+		$table                        = $this->verified_table_prefix . 'ran_booster_deployment_attempts';
+		$query                        = $database->prepare(
 			2 === $mode
 				? 'SELECT TABLE_NAME AS table_name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND CAST(LOWER(TABLE_NAME) AS BINARY) = CAST(%s AS BINARY)'
 				: 'SELECT TABLE_NAME AS table_name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND CAST(TABLE_NAME AS BINARY) = CAST(%s AS BINARY)',
 			0 === $mode ? $table : strtolower( $table )
 		);
-		$found = $this->custody_rows( $database, $query );
+		$found                        = $this->custody_rows( $database, $query );
 		if ( array() === $found ) {
 			if ( array() !== $present ) {
 				throw new RuntimeException( 'Booster could not verify recorded work before cleanup.' );
@@ -211,15 +218,43 @@ class LocalDataRemover {
 	}
 
 	protected function clear_updater_state(): void {
-		if ( ! function_exists( 'delete_option' ) ) {
+		$database = $this->database;
+		if ( ! function_exists( 'delete_option' )
+			|| ( ! $database instanceof \wpdb && ! $database instanceof SchemaConnection )
+			|| ! isset( $database->options )
+			|| ! is_string( $database->options )
+			|| '' === $database->options
+		) {
 			throw new RuntimeException( 'Booster updater state could not be removed.' );
 		}
 
-		$option = $this->package_updater_authority_option();
-		delete_option( $option );
-		if ( ! $this->option_is_absent( $option ) ) {
+		try {
+			$query = $database->prepare(
+				'SELECT option_name FROM %i WHERE option_name LIKE %s',
+				$database->options,
+				$database->esc_like( self::UPDATER_OPTION_PREFIX ) . '%'
+			);
+			$rows  = $this->custody_rows( $database, $query );
+		} catch ( \Throwable ) {
 			throw new RuntimeException( 'Booster updater state could not be removed.' );
 		}
+
+		$options = array();
+		foreach ( $rows as $row ) {
+			$name = $row->option_name ?? null;
+			if ( is_string( $name ) && 1 === preg_match( '/\Aran_wp_gh_op_v1_[0-9a-f]{32}\z/D', $name ) ) {
+				$options[] = $name;
+			}
+		}
+
+		foreach ( array_values( array_unique( $options ) ) as $option ) {
+			delete_option( $option );
+			if ( ! $this->option_is_absent( $option ) ) {
+				throw new RuntimeException( 'Booster updater state could not be removed.' );
+			}
+		}
+
+		$this->prune_updater_transients();
 	}
 
 	/** Bypass WordPress option caches after deletion, including their negative cache. */
@@ -236,29 +271,128 @@ class LocalDataRemover {
 		}
 	}
 
-	private function package_updater_authority_option(): string {
-		$target = implode( "\0", array( 'plugin', 'ran-booster', 'ran-booster.php' ) );
-		return 'ran_wp_gh_op_v1_' . substr( hash( 'sha256', $target ), 0, 32 );
+	private function prune_updater_transients(): void {
+		if ( ! function_exists( 'get_site_transient' ) && ! function_exists( 'get_site_option' ) ) {
+			return;
+		}
+
+		$plugin_targets = array( 'ran-booster/ran-booster.php' );
+		if ( defined( 'WP_UNINSTALL_PLUGIN' ) && is_string( constant( 'WP_UNINSTALL_PLUGIN' ) ) && '' !== constant( 'WP_UNINSTALL_PLUGIN' ) ) {
+			$plugin_targets[] = str_replace( '\\', '/', constant( 'WP_UNINSTALL_PLUGIN' ) );
+		}
+		if ( function_exists( 'plugin_basename' ) ) {
+			$basename = plugin_basename( dirname( __DIR__, 2 ) . '/ran-booster.php' );
+			if ( is_string( $basename ) && '' !== $basename ) {
+				$plugin_targets[] = str_replace( '\\', '/', $basename );
+			}
+		}
+		foreach ( Booster::extension_declarations( false ) as $extension ) {
+			if ( is_string( $extension['plugin'] ?? null ) && '' !== $extension['plugin'] ) {
+				$plugin_targets[] = $extension['plugin'];
+			}
+		}
+
+		$managed        = $this->managed_release_targets();
+		$plugin_targets = array_values( array_unique( array_merge( $plugin_targets, $managed['plugin'] ) ) );
+		$theme_targets  = array_values( array_unique( $managed['theme'] ) );
+
+		if ( array() !== $plugin_targets ) {
+			ReleaseRecheck::evict( 'plugin', ...$plugin_targets );
+		}
+		if ( array() !== $theme_targets ) {
+			ReleaseRecheck::evict( 'theme', ...$theme_targets );
+		}
+	}
+
+	/** @return array{plugin: list<string>, theme: list<string>} */
+	private function managed_release_targets(): array {
+		$empty    = array(
+			'plugin' => array(),
+			'theme'  => array(),
+		);
+		$database = $this->database;
+		if ( null === $this->verified_table_prefix
+			|| null === $this->lower_case_table_names
+			|| ( ! $database instanceof \wpdb && ! $database instanceof SchemaConnection )
+		) {
+			return $empty;
+		}
+
+		$table = $this->verified_table_prefix . 'ran_booster_packages';
+		$mode  = $this->lower_case_table_names;
+		try {
+			$exists_query = $database->prepare(
+				2 === $mode
+					? 'SELECT TABLE_NAME AS table_name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND CAST(LOWER(TABLE_NAME) AS BINARY) = CAST(%s AS BINARY)'
+					: 'SELECT TABLE_NAME AS table_name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND CAST(TABLE_NAME AS BINARY) = CAST(%s AS BINARY)',
+				0 === $mode ? $table : strtolower( $table )
+			);
+			$found        = $this->custody_rows( $database, $exists_query );
+			if ( 1 !== count( $found ) || ! $this->table_name_matches_mode( $table, $found[0]->table_name ?? null, $mode ) ) {
+				return $empty;
+			}
+
+			$rows = $this->custody_rows(
+				$database,
+				$database->prepare(
+					'SELECT package_type, package FROM %i WHERE source = %s',
+					$table,
+					PackageSource::RELEASE_ASSET->value
+				)
+			);
+		} catch ( \Throwable ) {
+			return $empty;
+		}
+
+		$targets = $empty;
+		foreach ( $rows as $row ) {
+			$type    = $row->package_type ?? null;
+			$package = $row->package ?? null;
+			if ( ! is_string( $package ) || '' === $package ) {
+				continue;
+			}
+			if ( 1 === $type || '1' === $type ) {
+				$targets['plugin'][] = $package;
+			} elseif ( 2 === $type || '2' === $type ) {
+				$targets['theme'][] = $package;
+			}
+		}
+
+		return $targets;
 	}
 
 	protected function clear_user_metadata(): void {
-		if ( ! isset( $this->database->usermeta )
-			|| ! is_string( $this->database->usermeta )
-			|| ! method_exists( $this->database, 'prepare' )
-			|| ! method_exists( $this->database, 'query' )
-		) {
+		if ( ! function_exists( 'delete_metadata' ) ) {
 			throw new RuntimeException( 'Booster user notices could not be removed.' );
 		}
 
 		foreach ( self::USER_META_KEYS as $meta_key ) {
-			$query = $this->database->prepare(
-				'DELETE FROM %i WHERE meta_key = %s',
-				$this->database->usermeta,
-				$meta_key
-			);
-			if ( false === $this->database->query( $query ) ) {
+			delete_metadata( 'user', 0, $meta_key, '', true );
+			if ( ! $this->user_meta_is_absent( $meta_key ) ) {
 				throw new RuntimeException( 'Booster user notices could not be removed.' );
 			}
+		}
+	}
+
+	/** Bypass WordPress metadata caches after deletion to distinguish absence from write errors. */
+	private function user_meta_is_absent( string $meta_key ): bool {
+		$database = $this->database;
+		if ( ( ! $database instanceof \wpdb && ! $database instanceof SchemaConnection )
+			|| ! isset( $database->usermeta )
+			|| ! is_string( $database->usermeta )
+			|| '' === $database->usermeta
+		) {
+			return false;
+		}
+		try {
+			$query = $database->prepare(
+				'SELECT umeta_id FROM %i WHERE CAST(meta_key AS BINARY) = CAST(%s AS BINARY) LIMIT 1',
+				$database->usermeta,
+				$meta_key
+			);
+			return array() === $this->custody_rows( $database, $query );
+		} catch ( \Throwable ) {
+			return false;
 		}
 	}
 
@@ -322,6 +456,7 @@ class LocalDataRemover {
 		if ( ! function_exists( 'wp_clear_scheduled_hook' )
 			|| ! function_exists( 'delete_option' )
 			|| ! function_exists( 'get_option' )
+			|| ! function_exists( 'delete_metadata' )
 			|| ! isset( $this->database->prefix, $this->database->usermeta )
 			|| ! is_string( $this->database->prefix )
 			|| '' === $this->database->prefix

@@ -42,15 +42,15 @@ $ran_booster_analysis_status = ( static function (): int {
 		// Parse declarations without loading executable fixture code or trusting an analysis result cache.
 		try {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read discovered maintained source only for the conservative execution partition.
-			$nodes = $parser->parse( (string) file_get_contents( $file ) ) ?? array();
+			$nodes     = $parser->parse( (string) file_get_contents( $file ) ) ?? array();
+			$traverser = new NodeTraverser( new NameResolver() );
+			$nodes     = $traverser->traverse( $nodes );
 		} catch ( PhpParserError ) {
-			// Leave files with syntax errors isolated so PHPStan reports the parse failure directly.
+			// Leave files with parse or name-resolution errors isolated so PHPStan reports the failure directly.
 			unset( $candidates[ $file ] );
 			continue;
 		}
-		$traverser = new NodeTraverser( new NameResolver() );
-		$nodes     = $traverser->traverse( $nodes );
-		$named     = false;
+		$named = false;
 		foreach ( $finder->find(
 			$nodes,
 			static fn( Node $node ): bool => $node instanceof Node\Stmt\ClassLike
@@ -159,7 +159,7 @@ $ran_booster_analysis_status = ( static function (): int {
 	if ( ! mkdir( $runner_tmp, 0700, true ) ) {
 		return 2;
 	}
-	$neon_quote   = static fn( string $value ): string => "'" . str_replace( "'", "''", $value ) . "'";
+	$neon_quote   = static fn( string $value ): string => "'" . str_replace( array( '%', "'" ), array( '%%', "''" ), $value ) . "'";
 	$null_input   = 'Windows' === PHP_OS_FAMILY ? 'NUL' : '/dev/null';
 	$worker_slots = array();
 	$running      = array();

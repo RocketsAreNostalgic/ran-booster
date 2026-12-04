@@ -340,7 +340,7 @@ jobs:
             continue-on-error: true
             with:
                 path: vendor/.phpstan-cache/production
-                key: phpstan-production-v2-${{ runner.os }}-php8.2-${{ hashFiles('composer.lock', 'phpstan.neon') }}-${{ hashFiles('**/*.php', '!scripts/**', '!tests/**', '!vendor/**', '!node_modules/**', '!ran-booster-workbench/**') }}
+                key: phpstan-production-v2-${{ runner.os }}-php8.2-${{ hashFiles('composer.lock', 'phpstan.neon') }}-${{ hashFiles('**/*.php', '!scripts/**', '!tests/**', '!vendor/**', '!node_modules/**', '!ran-booster-workbench/**', '!.phpunit.cache/**', '!.plugin-check/**', '!coverage/**', '!build/**') }}
                 restore-keys: |
                     phpstan-production-v2-${{ runner.os }}-php8.2-${{ hashFiles('composer.lock', 'phpstan.neon') }}-
 
@@ -348,12 +348,12 @@ jobs:
             run: composer check:repository
 
           - name: Save production PHPStan cache
-            if: ${{ success() && steps.phpstan-cache-restore.outcome == 'success' && steps.phpstan-cache-restore.outputs.cache-hit != 'true' }}
+            if: ${{ success() && steps.phpstan-cache-restore.outcome == 'success' && steps.phpstan-cache-restore.outputs.cache-hit != 'true' && steps.phpstan-cache-restore.outputs.cache-primary-key != '' }}
             uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
             continue-on-error: true
             with:
                 path: vendor/.phpstan-cache/production
-                key: phpstan-production-v2-${{ runner.os }}-php8.2-${{ hashFiles('composer.lock', 'phpstan.neon') }}-${{ hashFiles('**/*.php', '!scripts/**', '!tests/**', '!vendor/**', '!node_modules/**', '!ran-booster-workbench/**') }}
+                key: ${{ steps.phpstan-cache-restore.outputs.cache-primary-key }}
 
           - name: Run asset quality checks
             run: pnpm check

@@ -197,7 +197,9 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		self::assertSame( 1, preg_match( '/^  runtime-archive:\n(?:(?!^  [a-z]).)*/ms', $workflow, $archive_job ) );
 		self::assertStringContainsString( 'Read back the neutral updater runtime contract', $archive_job[0] ?? '' );
 		self::assertStringNotContainsString( 'github.run_id', $workflow );
-		self::assertStringContainsString( "if: \${{ success() && steps.phpstan-cache-restore.outcome == 'success' && steps.phpstan-cache-restore.outputs.cache-hit != 'true' }}", $workflow );
+		self::assertStringContainsString( "'!.phpunit.cache/**'", $workflow, 'Production PHPStan cache key must exclude generated .phpunit.cache PHP files.' );
+		self::assertStringContainsString( "if: \${{ success() && steps.phpstan-cache-restore.outcome == 'success' && steps.phpstan-cache-restore.outputs.cache-hit != 'true' && steps.phpstan-cache-restore.outputs.cache-primary-key != '' }}", $workflow );
+		self::assertStringContainsString( 'key: ${{ steps.phpstan-cache-restore.outputs.cache-primary-key }}', $workflow );
 	}
 
 	public function test_candidate_behavior_invokes_the_validator_through_bash(): void {

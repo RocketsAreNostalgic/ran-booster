@@ -266,6 +266,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 				'case variant duplicate' => $prefix . 'class BATCHFIRST {}',
 				'same-file duplicate'    => $prefix . 'if (true) { class BatchCandidate {} } else { class BATCHCANDIDATE {} }',
 				'syntax error'           => $prefix . 'class BatchBroken { public function (',
+				'duplicate use alias'    => $prefix . "use Foo\\Bar as DupAlias;\nuse Baz\\Qux as DupAlias;\nclass BatchCandidate {}",
 			);
 			foreach ( $isolated as $reason => $source ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Each declaration probe is parsed, never loaded or executed.
@@ -344,13 +345,22 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Correct only the deliberate body violations.
 				file_put_contents( $fixture . '/' . $path, $prefix . 'class ' . $class . ' { public function body_error(): int { return 1; } }' );
 			}
-			$worker_tmp = $fixture . '/runner-tmp';
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolate TMPDIR to verify per-worker cache cleanup after completion.
+			$worker_tmp = $fixture . '/runner-%odd%-tmp';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolate TMPDIR (with paired percent signs to guard NEON escaping) and verify per-worker cache cleanup after completion.
 			self::assertTrue( mkdir( $worker_tmp, 0700 ) );
 			list( $status, $output ) = $this->run_development_runner( $fixture, array(), 2, null, $worker_tmp );
 			self::assertSame( 0, $status, $output );
 			self::assertStringContainsString( '2 processes;', $output );
 			self::assertSame( array( '.', '..' ), scandir( $worker_tmp ), 'Isolated per-worker PHPStan tmpDirs must be removed on completion.' );
+			// Duplicate use aliases throw during NameResolver traversal and must stay isolated for PHPStan to report cleanly instead of crashing the runner.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Exercise NameResolver error isolation end to end in the private fixture.
+			file_put_contents( $fixture . '/tests/Candidate.php', $prefix . "use Foo\\Bar as DupAlias;\nuse Baz\\Qux as DupAlias;\nclass BatchCandidate {}" );
+			list( $status, $output ) = $this->run_development_runner( $fixture, array(), 2, null, $worker_tmp );
+			self::assertSame( 1, $status, $output );
+			self::assertStringContainsString( 'DupAlias', $output );
+			self::assertSame( array( '.', '..' ), scandir( $worker_tmp ), 'Isolated per-worker PHPStan tmpDirs must be removed after a failing run.' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Restore clean fixture before the profile-move check.
+			file_put_contents( $fixture . '/tests/Candidate.php', $clean );
 			list( $status, $output ) = $this->run_development_runner( $fixture, array(), 0 );
 			self::assertSame( 2, $status, $output );
 			self::assertStringContainsString( 'must be 1, 2 or 4', $output );

@@ -915,7 +915,13 @@
 		var(--ran-booster-panel-header-inset-inline);
 }
 
-/* The receiver Card's tab strip is full-bleed: its rule meets both borders and the labels keep the content inset. */
+/*
+ * The receiver Card's public WordPress UI tab list is full-bleed: its rule
+ * meets both borders and the labels keep the content inset. The tabs and
+ * indicator take the shared thin section navigation's height, weight and
+ * colour; the library keeps the roles, keyboard and indicator movement.
+ */
+
 .ran-booster-admin .ran-booster-provider-receiver {
 	--ran-booster-receiver-inset: var(--ran-booster-header-inset-inline);
 }
@@ -930,26 +936,23 @@
 
 .ran-booster-admin
 	.ran-booster-provider-receiver
-	.ran-booster-provider-receiver__tabs {
+	.ran-booster-provider-receiver__tablist {
+	inline-size: auto;
 	margin-block: 0 var(--ran-booster-space-20);
 	margin-inline: calc(-1 * var(--ran-booster-receiver-inset));
 	padding-inline: var(--ran-booster-receiver-inset);
+	border-block-end: 1px solid var(--ran-booster-divider);
+}
+
+.ran-booster-admin .ran-booster-provider-receiver__tablist > [role="tab"] {
+	block-size: 36px;
+	font-weight: 600;
 }
 
 .ran-booster-admin
-	.ran-booster-provider-receiver
-	.ran-section-navigation__link {
-	border-width: 0;
-	border-block-end: var(--ran-section-indicator-size) solid transparent;
-	background: transparent;
-	cursor: pointer;
-}
-
-.ran-booster-admin
-	.ran-booster-provider-receiver
-	.ran-section-navigation
-	.ran-section-navigation__link[aria-selected="true"] {
-	border-block-end-color: var(--ran-section-indicator-color);
+	.ran-booster-provider-receiver__tablist
+	> [role="presentation"] {
+	background-color: var(--wp-admin-theme-color);
 }
 
 .ran-booster-admin

@@ -3247,14 +3247,22 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Automated setup</h5>', $html );
 		self::assertStringNotContainsString( 'Manual setup</h5>', $html );
 		self::assertStringNotContainsString( 'Booster can set up and check a webhook', $html );
-		self::assertStringContainsString( 'class="' . \RAN\Admin\Component\SectionTabs::STRIP_CLASS . ' ran-booster-provider-receiver__tabs hide-if-no-js"', $html );
-		self::assertStringContainsString( 'class="' . \RAN\Admin\Component\SectionTabs::LIST_CLASS . '" role="tablist"', $html );
-		self::assertSame( 2, substr_count( $html, 'role="tab"' ) );
-		self::assertSame( 2, substr_count( $html, 'role="tabpanel"' ) );
-		self::assertMatchesRegularExpression( '~role="tab" id="ran-booster-receiver-tab-automated" class="[^"]*' . preg_quote( \RAN\Admin\Component\SectionTabs::TAB_CLASS, '~' ) . ' current" aria-selected="true" aria-controls="ran-booster-receiver-panel-automated"[^>]*>Automated setup</button>~', $html );
-		self::assertMatchesRegularExpression( '~role="tab" id="ran-booster-receiver-tab-manual"[^>]*aria-selected="false" aria-controls="ran-booster-receiver-panel-manual" tabindex="-1"[^>]*>Manual setup</button>~', $html );
-		self::assertMatchesRegularExpression( '~id="ran-booster-receiver-panel-manual" class="[^"]*hide-if-js"~', $html );
-		self::assertDoesNotMatchRegularExpression( '~id="ran-booster-receiver-panel-automated" class="[^"]*hide-if-js"~', $html );
+		// The panels are the native fallback: no server tab roles. The script moves them into public WordPress UI Tabs, which own the tab roles, selection and keyboard.
+		self::assertStringContainsString( '<div class="ran-booster-provider-receiver__tabs" data-ran-booster-receiver-tabs data-ran-booster-receiver-tabs-label="Webhook setup">', $html );
+		self::assertStringNotContainsString( 'role="tablist"', $html );
+		self::assertStringNotContainsString( 'role="tab"', $html );
+		self::assertStringNotContainsString( 'role="tabpanel"', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-receiver-tab=', $html );
+		self::assertStringContainsString( '<div class="ran-booster-provider-receiver__panel" data-ran-booster-receiver-panel="automated" data-ran-booster-receiver-panel-label="Automated setup">', $html );
+		// The tabs script restores the fallback only before a swap; it relies on htmx never snapshotting this region.
+		self::assertMatchesRegularExpression( '~id="ran-booster-provider-tasks"[^>]*hx-history="false"~', $html );
+		// With JavaScript the manual panel waits hidden for the tabs; without it both panels show.
+		self::assertStringContainsString( '<div class="ran-booster-provider-receiver__panel hide-if-js" data-ran-booster-receiver-panel="manual" data-ran-booster-receiver-panel-label="Manual setup">', $html );
+		self::assertSame( 2, preg_match_all( '~<div class="ran-booster-provider-receiver__panel[^"]*" data-ran-booster-receiver-panel="[a-z]+" data-ran-booster-receiver-panel-label="[^"]+">~', $html ) );
+		// Both panels are direct children of the tabs container, which closes after the manual panel.
+		if ( 1 !== preg_match( '~<div class="ran-booster-provider-receiver__tabs"[^>]*>\s*<div class="ran-booster-provider-receiver__panel" data-ran-booster-receiver-panel="automated".*?</form>\s*</div>\s*<div class="ran-booster-provider-receiver__panel hide-if-js" data-ran-booster-receiver-panel="manual".*?</details></div>\s*</div>\s*</div>\s*</div></div></section>~s', $html ) ) {
+			self::fail( 'The receiver panels are not the two children of the tabs container.' );
+		}
 
 		self::assertMatchesRegularExpression( '~<label for="ran-booster-receiver-repository">Repository</label>\s*<select id="ran-booster-receiver-repository" name="repository" required~', $html );
 		if ( 1 !== preg_match( '~<form class="ran-booster-provider-receiver__form" method="get" action="[^"]*">(.*?)</form>~s', $html, $form ) ) {
@@ -3272,8 +3280,8 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertMatchesRegularExpression( '~<button type="submit" [^>]*data-ran-booster-receiver-submit>Manage webhook</button>~', $form[1] );
 		self::assertStringNotContainsString( 'Pushes are ignored', $html );
 
-		// Order: the tabs, the automated panel (line before the select), then the manual panel (line first) and Payload URL.
-		$tabs      = (int) strpos( $html, 'role="tablist"' );
+		// Order: the tabs container, the automated panel (line before the select), then the manual panel (line first) and Payload URL.
+		$tabs      = (int) strpos( $html, 'data-ran-booster-receiver-tabs ' );
 		$auto      = (int) strpos( $html, 'data-ran-booster-receiver-panel="automated"' );
 		$auto_line = (int) strpos( $html, 'Booster can set up a Push-to-Deploy webhook for you. Choose a repository below to get started.' );
 		$select    = (int) strpos( $html, '<select id="ran-booster-receiver-repository"' );
@@ -3282,8 +3290,6 @@ final class TroubleshootingViewTest extends TestCase {
 		$payload   = (int) strpos( $html, 'Payload URL' );
 		self::assertTrue( $tabs > 0 && $tabs < $auto && $auto < $auto_line && $auto_line < $select && $select < $manual && $manual < $man_line && $man_line < $payload );
 		self::assertStringNotContainsString( 'Webhook signatures authorize deployment', $html );
-		// Both tabpanels are present.
-		self::assertSame( 2, preg_match_all( '~<div id="ran-booster-receiver-panel-[^"]*"[^>]*role="tabpanel"~', $html ) );
 		// The reachability sentence is a plain paragraph in the manual disclosure body: after the provider steps list, before the timeouts paragraph, never a list item; the orphan line and its Learn more link are gone from the panel top.
 		self::assertStringNotContainsString( 'Keep this URL reachable', $html );
 		self::assertStringNotContainsString( 'about keeping the webhook receiver URL reachable', $html );
@@ -3297,8 +3303,8 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertSame( 1, preg_match( '~</ol>\s*<p>' . preg_quote( $sentence, '~' ) . '</p>\s*<p>For timeouts and failed responses~', $disclosure[0] ) );
 		self::assertSame( 0, preg_match( '~<li>[^<]*Keep the webhook receiver URL reachable~', $html ) );
 		self::assertGreaterThan( (int) strpos( $html, 'data-ran-booster-receiver-panel="manual"' ), (int) strpos( $html, $sentence ) );
-		self::assertMatchesRegularExpression( '~<div id="ran-booster-receiver-panel-manual"[^>]*>\s*<p class="ran-booster-section__description">Generate a webhook for Push-to-Deploy manually using these values\.~', $html );
-		self::assertMatchesRegularExpression( '~data-ran-booster-receiver-panel="automated">\s*<p class="ran-booster-section__description">Booster can set up a Push-to-Deploy webhook for you\. Choose a repository below to get started\.</p>\s*<form~', $html );
+		self::assertMatchesRegularExpression( '~data-ran-booster-receiver-panel="manual"[^>]*>\s*<p class="ran-booster-section__description">Generate a webhook for Push-to-Deploy manually using these values\.~', $html );
+		self::assertMatchesRegularExpression( '~data-ran-booster-receiver-panel="automated"[^>]*>\s*<p class="ran-booster-section__description">Booster can set up a Push-to-Deploy webhook for you\. Choose a repository below to get started\.</p>\s*<form~', $html );
 		// Standing guidance is plain description text, never a notice.
 		if ( preg_match_all( '~<div class="notice [^"]*ran-wp-ui-notice[^"]*".*?</div>\s*(?:<svg.*?</svg>\s*)?</div>~s', $html, $notices ) ) {
 			foreach ( $notices[0] as $notice_html ) {
@@ -3319,7 +3325,10 @@ final class TroubleshootingViewTest extends TestCase {
 			}
 		)['webhook-receiver'];
 		foreach ( array( $empty, $unsupported ) as $manual_only ) {
-			self::assertStringNotContainsString( 'role="tablist"', $manual_only );
+			self::assertStringNotContainsString( 'data-ran-booster-receiver-tabs', $manual_only );
+			self::assertStringNotContainsString( 'data-ran-booster-receiver-panel', $manual_only );
+			self::assertStringNotContainsString( 'hide-if-js', $manual_only );
+			self::assertStringContainsString( '<div class="ran-booster-provider-receiver__panel">', $manual_only );
 			self::assertStringNotContainsString( 'Automated setup', $manual_only );
 			self::assertStringNotContainsString( 'Manage webhook', $manual_only );
 			self::assertStringContainsString( 'Payload URL', $manual_only );
@@ -3361,9 +3370,11 @@ final class TroubleshootingViewTest extends TestCase {
 		$html         = $this->render_provider_panels( $ready, $this->branch_and_release_repositories(), $with_records )['webhook-receiver'];
 
 		self::assertStringContainsString( 'data-ran-booster-webhook-set="true">', $html );
-		self::assertMatchesRegularExpression( '~<option value="branch-1" data-ran-booster-webhook-set="true">\s*🟢 owner/branch-repo — webhook set up\s*</option>~u', $html );
+		// Plain option text: no colour emoji, which option text cannot style and screen readers announce as noise.
+		self::assertMatchesRegularExpression( '~<option value="branch-1" data-ran-booster-webhook-set="true">\s*owner/branch-repo — webhook set up\s*</option>~u', $html );
 		self::assertMatchesRegularExpression( '~<option value="release-1" data-ran-booster-webhook-set="false" disabled>\s*owner/release-repo — Push-to-Deploy ineligible\s*</option>~u', $html );
-		self::assertSame( 1, substr_count( $html, '🟢' ) );
+		self::assertStringNotContainsString( '🟢', $html );
+		self::assertSame( 1, substr_count( $html, ' — webhook set up' ) );
 	}
 
 	public function test_status_panel_leads_with_the_notice_and_has_no_button_row(): void {

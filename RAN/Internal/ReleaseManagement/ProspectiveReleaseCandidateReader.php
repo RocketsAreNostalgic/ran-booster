@@ -22,7 +22,11 @@ use RAN\Runtime\RuntimeSupport;
 use RAN\Runtime\UnsupportedRuntimeException;
 use Throwable;
 
-/** @internal Stateless Core reader for one prospective candidate request. */
+/**
+ * @internal Stateless Core reader for one prospective candidate request.
+ *
+ * @phpstan-import-type DecodedRepositoryRequest from PackageRepositoryRequestResolver
+ */
 final class ProspectiveReleaseCandidateReader {
 	public function __construct(
 		private readonly PackageRepositoryRequestResolver $repositories,
@@ -32,23 +36,17 @@ final class ProspectiveReleaseCandidateReader {
 
 	/** @param array<string, mixed> $repository_request */
 	public function read( string $type, array $repository_request, string $channel ): ProspectiveReleaseResult {
-		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
-			return ProspectiveReleaseResult::failure( UnsupportedRuntimeException::ERROR_CODE );
-		}
-		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || ! in_array( $channel, array( 'stable', 'prerelease' ), true ) ) {
-			return ProspectiveReleaseResult::failure( 'forbidden' );
-		}
-		$provider = $repository_request['provider'] ?? null;
-		if ( ! is_string( $provider ) || null === $this->release_capabilities( $provider ) ) {
-			return ProspectiveReleaseResult::failure( 'unsupported_provider' );
+		$listing = $this->admit_reader( $type, $repository_request['provider'] ?? null, $channel );
+		if ( $listing instanceof ProspectiveReleaseResult ) {
+			return $listing;
 		}
 		try {
 			$decoded = PackageRepositoryRequestResolver::decode_request( $repository_request );
 		} catch ( Throwable $failure ) {
-			return $this->read_failed( $provider, $failure, PackageRepositoryRequestResolver::anonymous_lookup( $repository_request ) );
+			return $this->read_failed( (string) $repository_request['provider'], $failure, PackageRepositoryRequestResolver::anonymous_lookup( $repository_request ) );
 		}
 
-		return $this->read_repository( $type, $decoded['provider'], $decoded['repository'], $channel, $decoded['credential_id'], $decoded['expected_repository_id'], $decoded['public_lookup_profile_id'], $decoded['public_picker'] );
+		return $this->read_verified_repository( $listing, $type, $channel, $decoded );
 	}
 
 	/**
@@ -66,42 +64,64 @@ final class ProspectiveReleaseCandidateReader {
 		?string $public_lookup_profile_id = null,
 		bool $public_picker = false
 	): ProspectiveReleaseResult {
+		$listing = $this->admit_reader( $type, $provider, $channel );
+		if ( $listing instanceof ProspectiveReleaseResult ) {
+			return $listing;
+		}
+
+		return $this->read_verified_repository(
+			$listing,
+			$type,
+			$channel,
+			array(
+				'provider'                 => $provider,
+				'repository'               => $repository,
+				'credential_id'            => $credential_id,
+				'expected_repository_id'   => $expected_repository_id,
+				'public_lookup_profile_id' => $public_lookup_profile_id,
+				'public_picker'            => $public_picker,
+			)
+		);
+	}
+
+	private function admit_reader( string $type, mixed $provider, string $channel ): RepositoryReleaseCandidateListing|ProspectiveReleaseResult {
 		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
 			return ProspectiveReleaseResult::failure( UnsupportedRuntimeException::ERROR_CODE );
 		}
 		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || ! in_array( $channel, array( 'stable', 'prerelease' ), true ) ) {
 			return ProspectiveReleaseResult::failure( 'forbidden' );
 		}
+		$capabilities = is_string( $provider ) ? $this->release_capabilities( $provider ) : null;
 
-		$capabilities = $this->release_capabilities( $provider );
-		if ( null === $capabilities ) {
-			return ProspectiveReleaseResult::failure( 'unsupported_provider' );
-		}
-		$listing = $capabilities['listing'];
+		return null === $capabilities ? ProspectiveReleaseResult::failure( 'unsupported_provider' ) : $capabilities['listing'];
+	}
+
+	/** @param DecodedRepositoryRequest $target */
+	private function read_verified_repository( RepositoryReleaseCandidateListing $listing, string $type, string $channel, array $target ): ProspectiveReleaseResult {
 		// With no credential or lookup profile, even the repository resolution reaches the provider
 		// anonymously, so an anonymous limit is waited out before the first provider call.
-		$anonymous = ( null === $credential_id || '' === trim( $credential_id ) )
-			&& ( null === $public_lookup_profile_id || '' === trim( $public_lookup_profile_id ) );
+		$anonymous = ( null === $target['credential_id'] || '' === trim( $target['credential_id'] ) )
+			&& ( null === $target['public_lookup_profile_id'] || '' === trim( $target['public_lookup_profile_id'] ) );
 
 		try {
-			$cooling = $anonymous ? $this->cooldown_failure( $provider ) : null;
+			$cooling = $anonymous ? $this->cooldown_failure( $target['provider'] ) : null;
 			if ( null !== $cooling ) {
 				return $cooling;
 			}
 
 			$descriptor = $this->repositories->resolve_repository(
-				$provider,
-				$repository,
-				$credential_id,
-				$expected_repository_id,
+				$target['provider'],
+				$target['repository'],
+				$target['credential_id'],
+				$target['expected_repository_id'],
 				DeploymentPolicy::MANUAL,
-				$public_lookup_profile_id,
-				$public_picker
+				$target['public_lookup_profile_id'],
+				$target['public_picker']
 			);
 			$reference  = RepositoryReference::from_descriptor( $descriptor );
 			// A lookup profile verifies the repository, but the listing itself can still be anonymous.
 			$anonymous = ! $reference->private && null === $reference->credential_id;
-			$cooling   = $anonymous ? $this->cooldown_failure( $provider ) : null;
+			$cooling   = $anonymous ? $this->cooldown_failure( $target['provider'] ) : null;
 			if ( null !== $cooling ) {
 				return $cooling;
 			}
@@ -140,7 +160,7 @@ final class ProspectiveReleaseCandidateReader {
 				array( 'candidates' => $candidates ) + $metadata
 			);
 		} catch ( Throwable $failure ) {
-			return $this->read_failed( $provider, $failure, $anonymous );
+			return $this->read_failed( $target['provider'], $failure, $anonymous );
 		}
 	}
 

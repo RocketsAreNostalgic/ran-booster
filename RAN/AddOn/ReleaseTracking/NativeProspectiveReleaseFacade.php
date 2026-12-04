@@ -43,6 +43,8 @@ use Throwable;
 
 /**
  * Core-owned prospective release validation, installation and adoption.
+ *
+ * @phpstan-import-type DecodedRepositoryRequest from PackageRepositoryRequestResolver
  */
 final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	private readonly ProspectiveReleaseCandidateReader $candidate_reader;
@@ -150,12 +152,9 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		string $channel,
 		string $nonce
 	): ProspectiveReleaseResult {
-		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
-			return ProspectiveReleaseResult::failure( UnsupportedRuntimeException::ERROR_CODE );
-		}
-		if ( ! $this->valid_channel( $channel )
-			|| ! $this->authorized( 'list_candidates', $type, $repository_request, $nonce ) ) {
-			return ProspectiveReleaseResult::failure( 'forbidden' );
+		$refusal = $this->admit( 'list_candidates', $type, $channel, PackageRepositoryRequestResolver::chooses_credential( $repository_request, null ), $nonce );
+		if ( null !== $refusal ) {
+			return $refusal;
 		}
 		try {
 			return $this->candidate_reader->read( $type, $repository_request, $channel );
@@ -165,7 +164,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	}
 
 	/**
-	 * Internal typed candidate read for Core callers that already verified actor and boundary intent.
+	 * Internal typed candidate read for Core callers without browser CSRF nonces or form arrays.
 	 *
 	 * @internal
 	 * @param 'stable'|'prerelease' $channel
@@ -176,16 +175,16 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		string $repository,
 		string $channel,
 		?string $credential_id = null,
-		?string $expected_repository_id = null
+		?string $expected_repository_id = null,
+		?string $public_lookup_profile_id = null,
+		bool $public_picker = false
 	): ProspectiveReleaseResult {
-		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
-			return ProspectiveReleaseResult::failure( UnsupportedRuntimeException::ERROR_CODE );
-		}
-		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || ! $this->valid_channel( $channel ) ) {
-			return ProspectiveReleaseResult::failure( 'forbidden' );
+		$refusal = $this->admit( 'list_candidates', $type, $channel, self::uses_credential( $credential_id, $public_lookup_profile_id ) );
+		if ( null !== $refusal ) {
+			return $refusal;
 		}
 		try {
-			return $this->candidate_reader->read_repository( $type, $provider, $repository, $channel, $credential_id, $expected_repository_id );
+			return $this->candidate_reader->read_repository( $type, $provider, $repository, $channel, $credential_id, $expected_repository_id, $public_lookup_profile_id, $public_picker );
 		} catch ( Throwable ) {
 			return ProspectiveReleaseResult::failure( 'unable_to_check' );
 		}
@@ -199,14 +198,13 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		string $channel,
 		string $nonce
 	): ProspectiveReleaseResult {
-		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
-			return ProspectiveReleaseResult::failure( UnsupportedRuntimeException::ERROR_CODE );
+		$refusal = $this->admit( 'inspect', $type, $channel, PackageRepositoryRequestResolver::chooses_credential( $repository_request, null ), $nonce, $release_id, $tag );
+		if ( null !== $refusal ) {
+			return $refusal;
 		}
-		if ( ! $this->valid_channel( $channel ) || ! $this->authorized( 'inspect', $type, $repository_request, $nonce ) || ! $this->valid_exact_release( $release_id, $tag ) ) {
-			return ProspectiveReleaseResult::failure( 'forbidden' );
-		}
-		$provider = $repository_request['provider'] ?? null;
-		if ( ! is_string( $provider ) || null === $this->release_inspection_capabilities( $provider ) ) {
+		$provider     = $repository_request['provider'] ?? null;
+		$capabilities = is_string( $provider ) ? $this->release_inspection_capabilities( $provider ) : null;
+		if ( ! is_string( $provider ) || null === $capabilities ) {
 			return ProspectiveReleaseResult::failure( 'unsupported_provider' );
 		}
 		try {
@@ -223,7 +221,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			return ProspectiveReleaseResult::failure( 'unable_to_check' );
 		}
 
-		return $this->inspect_for_repository( $type, $decoded['provider'], $decoded['repository'], $release_id, $tag, $channel, $decoded['credential_id'], $decoded['expected_repository_id'], $decoded['public_lookup_profile_id'], $decoded['public_picker'] );
+		return $this->run_inspect( $capabilities, $type, $decoded, $release_id, $tag, $channel );
 	}
 
 	/**
@@ -244,30 +242,34 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		?string $public_lookup_profile_id = null,
 		bool $public_picker = false
 	): ProspectiveReleaseResult {
-		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
-			return ProspectiveReleaseResult::failure( UnsupportedRuntimeException::ERROR_CODE );
+		$refusal = $this->admit( 'inspect', $type, $channel, self::uses_credential( $credential_id, $public_lookup_profile_id ), null, $release_id, $tag );
+		if ( null !== $refusal ) {
+			return $refusal;
 		}
-		if ( ! in_array( $type, array( 'plugin', 'theme' ), true )
-			|| ! $this->valid_channel( $channel )
-			|| ! $this->valid_exact_release( $release_id, $tag ) ) {
-			return ProspectiveReleaseResult::failure( 'forbidden' );
-		}
-
 		$capabilities = $this->release_inspection_capabilities( $provider );
 		if ( null === $capabilities ) {
 			return ProspectiveReleaseResult::failure( 'unsupported_provider' );
 		}
 
+		return $this->run_inspect( $capabilities, $type, self::target( $provider, $repository, $credential_id, $expected_repository_id, $public_lookup_profile_id, $public_picker ), $release_id, $tag, $channel );
+	}
+
+	/**
+	 * @param array{inspector: RepositoryReleaseInspector, metadata: RepositoryReleaseMetadata} $capabilities
+	 * @param DecodedRepositoryRequest                                                          $target
+	 * @param 'stable'|'prerelease'                                                             $channel
+	 */
+	private function run_inspect( array $capabilities, string $type, array $target, string $release_id, string $tag, string $channel ): ProspectiveReleaseResult {
 		try {
 			$reference  = RepositoryReference::from_descriptor(
 				$this->repositories->resolve_repository(
-					$provider,
-					$repository,
-					$credential_id,
-					$expected_repository_id,
+					$target['provider'],
+					$target['repository'],
+					$target['credential_id'],
+					$target['expected_repository_id'],
 					DeploymentPolicy::MANUAL,
-					$public_lookup_profile_id,
-					$public_picker
+					$target['public_lookup_profile_id'],
+					$target['public_picker']
 				)
 			);
 			$inspection = $capabilities['inspector']->inspect_release(
@@ -316,7 +318,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				$failure,
 				array(
 					'operation' => 'inspect_release',
-					'provider'  => $provider,
+					'provider'  => $target['provider'],
 				)
 			);
 			return ProspectiveReleaseResult::failure( 'unable_to_check' );
@@ -338,22 +340,13 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		?string $expected_identifier = null,
 		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL
 	): ProspectiveReleaseResult {
-		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
-			return ProspectiveReleaseResult::failure( UnsupportedRuntimeException::ERROR_CODE );
+		$refusal = $this->admit( 'install', $type, $channel, PackageRepositoryRequestResolver::chooses_credential( $repository_request, null ), $nonce, $release_id, $tag, $expected_fingerprint, $expected_identifier, $initial_policy );
+		if ( null !== $refusal ) {
+			return $refusal;
 		}
-		if ( ! $this->valid_channel( $channel )
-			|| ! $this->authorized( 'install', $type, $repository_request, $nonce, $expected_identifier, $initial_policy )
-			|| ! $this->valid_exact_release( $release_id, $tag )
-			|| ! $this->valid_fingerprint( $expected_fingerprint ) ) {
-			return ProspectiveReleaseResult::failure( 'forbidden' );
-		}
-		$paused = $this->paused_refusal( $channel );
-		if ( null !== $paused ) {
-			return $paused;
-		}
-		$provider = $repository_request['provider'] ?? null;
-		if ( ! is_string( $provider ) || null === $this->release_acquirer( $provider ) ) {
-			return ProspectiveReleaseResult::failure( 'unsupported_provider' );
+		$acquirer = $this->admit_install_provider( $repository_request['provider'] ?? null, $channel );
+		if ( $acquirer instanceof ProspectiveReleaseResult ) {
+			return $acquirer;
 		}
 		try {
 			$decoded = PackageRepositoryRequestResolver::decode_request( $repository_request );
@@ -362,7 +355,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			return ProspectiveReleaseResult::failure( 'install_failed' );
 		}
 
-		return $this->install_for_repository( $type, $decoded['provider'], $decoded['repository'], $release_id, $tag, $expected_fingerprint, $channel, $decoded['credential_id'], $decoded['expected_repository_id'], $expected_identifier, $initial_policy, $decoded['public_lookup_profile_id'], $decoded['public_picker'] );
+		return $this->run_install( $acquirer, $type, $decoded, $release_id, $tag, $expected_fingerprint, $channel, $expected_identifier, $initial_policy );
 	}
 
 	/**
@@ -386,40 +379,44 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		?string $public_lookup_profile_id = null,
 		bool $public_picker = false
 	): ProspectiveReleaseResult {
-		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
-			return ProspectiveReleaseResult::failure( UnsupportedRuntimeException::ERROR_CODE );
+		$refusal = $this->admit( 'install', $type, $channel, self::uses_credential( $credential_id, $public_lookup_profile_id ), null, $release_id, $tag, $expected_fingerprint, $expected_identifier, $initial_policy );
+		if ( null !== $refusal ) {
+			return $refusal;
 		}
-		if ( ! in_array( $type, array( 'plugin', 'theme' ), true )
-			|| ! $this->valid_channel( $channel )
-			|| ! $this->valid_exact_release( $release_id, $tag )
-			|| ! $this->valid_fingerprint( $expected_fingerprint ) ) {
-			return ProspectiveReleaseResult::failure( 'forbidden' );
-		}
-		try {
-			$this->assert_install_intent( $type, $expected_identifier, $initial_policy );
-		} catch ( InvalidArgumentException ) {
-			return ProspectiveReleaseResult::failure( 'forbidden' );
-		}
-		$paused = $this->paused_refusal( $channel );
-		if ( null !== $paused ) {
-			return $paused;
-		}
-		$acquirer = $this->release_acquirer( $provider );
-		if ( null === $acquirer ) {
-			return ProspectiveReleaseResult::failure( 'unsupported_provider' );
+		$acquirer = $this->admit_install_provider( $provider, $channel );
+		if ( $acquirer instanceof ProspectiveReleaseResult ) {
+			return $acquirer;
 		}
 
+		return $this->run_install( $acquirer, $type, self::target( $provider, $repository, $credential_id, $expected_repository_id, $public_lookup_profile_id, $public_picker ), $release_id, $tag, $expected_fingerprint, $channel, $expected_identifier, $initial_policy );
+	}
+
+	/**
+	 * @param DecodedRepositoryRequest $target
+	 * @param 'stable'|'prerelease'    $channel
+	 */
+	private function run_install(
+		RepositoryReleaseAcquirer $acquirer,
+		string $type,
+		array $target,
+		string $release_id,
+		string $tag,
+		string $expected_fingerprint,
+		string $channel,
+		?string $expected_identifier,
+		DeploymentPolicy $initial_policy
+	): ProspectiveReleaseResult {
 		try {
 			PackageMutationGuard::assert_filesystem_mutation_allowed();
 
 			$descriptor   = $this->repositories->resolve_repository(
-				$provider,
-				$repository,
-				$credential_id,
-				$expected_repository_id,
+				$target['provider'],
+				$target['repository'],
+				$target['credential_id'],
+				$target['expected_repository_id'],
 				DeploymentPolicy::MANUAL,
-				$public_lookup_profile_id,
-				$public_picker
+				$target['public_lookup_profile_id'],
+				$target['public_picker']
 			);
 			$availability = $this->prospective_release_source_available( $type, $descriptor );
 			if ( true !== $availability ) {
@@ -455,7 +452,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				$failure,
 				array(
 					'operation' => 'acquire_release',
-					'provider'  => $provider,
+					'provider'  => $target['provider'],
 				)
 			);
 			return ProspectiveReleaseResult::failure( 'unable_to_check' );
@@ -882,20 +879,74 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		return false;
 	}
 
-	/** @param array<string, mixed> $repository_request */
-	private function authorized( string $operation, string $type, array $repository_request, string $nonce, ?string $expected_identifier = null, DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL ): bool {
+	/** @return DecodedRepositoryRequest */
+	private static function target(
+		string $provider,
+		string $repository,
+		?string $credential_id,
+		?string $expected_repository_id,
+		?string $public_lookup_profile_id,
+		bool $public_picker
+	): array {
+		return array(
+			'provider'                 => $provider,
+			'repository'               => $repository,
+			'credential_id'            => $credential_id,
+			'expected_repository_id'   => $expected_repository_id,
+			'public_lookup_profile_id' => $public_lookup_profile_id,
+			'public_picker'            => $public_picker,
+		);
+	}
+
+	private static function uses_credential( ?string $credential_id, ?string $public_lookup_profile_id ): bool {
+		return ( null !== $credential_id && '' !== trim( $credential_id ) )
+			|| ( null !== $public_lookup_profile_id && '' !== trim( $public_lookup_profile_id ) );
+	}
+
+	private function admit(
+		string $operation,
+		string $type,
+		string $channel,
+		bool $uses_credential,
+		?string $nonce = null,
+		?string $release_id = null,
+		?string $tag = null,
+		?string $expected_fingerprint = null,
+		?string $expected_identifier = null,
+		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL
+	): ?ProspectiveReleaseResult {
+		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
+			return ProspectiveReleaseResult::failure( UnsupportedRuntimeException::ERROR_CODE );
+		}
 		// Any saved credential or lookup profile needs secret authority before resolution (#1329).
 		if ( ! in_array( $type, array( 'plugin', 'theme' ), true )
+			|| ! $this->valid_channel( $channel )
 			|| ! ( $this->can_manage )( $type )
-			|| ( PackageRepositoryRequestResolver::chooses_credential( $repository_request, null ) && ! CredentialAuthority::held() ) ) {
-			return false;
+			|| ( $uses_credential && ! CredentialAuthority::held() )
+			|| ( null !== $release_id && ( null === $tag || ! $this->valid_exact_release( $release_id, $tag ) ) )
+			|| ( null !== $expected_fingerprint && ! $this->valid_fingerprint( $expected_fingerprint ) ) ) {
+			return ProspectiveReleaseResult::failure( 'forbidden' );
+		}
+		try {
+			$this->assert_install_intent( $type, $expected_identifier, $initial_policy );
+			if ( null !== $nonce && ( '' === $nonce || ! ( $this->verify_nonce )( $nonce, $this->nonce_action( $operation, $type, $expected_identifier, $initial_policy ) ) ) ) {
+				return ProspectiveReleaseResult::failure( 'forbidden' );
+			}
+		} catch ( InvalidArgumentException ) {
+			return ProspectiveReleaseResult::failure( 'forbidden' );
 		}
 
-		try {
-			return '' !== $nonce && ( $this->verify_nonce )( $nonce, $this->nonce_action( $operation, $type, $expected_identifier, $initial_policy ) );
-		} catch ( InvalidArgumentException ) {
-			return false;
+		return null;
+	}
+
+	private function admit_install_provider( mixed $provider, string $channel ): RepositoryReleaseAcquirer|ProspectiveReleaseResult {
+		$paused = $this->paused_refusal( $channel );
+		if ( null !== $paused ) {
+			return $paused;
 		}
+		$acquirer = is_string( $provider ) ? $this->release_acquirer( $provider ) : null;
+
+		return $acquirer ?? ProspectiveReleaseResult::failure( 'unsupported_provider' );
 	}
 
 

@@ -382,19 +382,21 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			repository_id: "opaque\\id'42"
 		);
 		$facade     = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $provider );
-		$repository = array_merge( $this->repository_request(), array( 'provider_repository_id' => "opaque\\id'42" ) );
+		$repository = array_merge( $this->repository_request(), array( 'provider_repository_id' => "opaque\\\\id\\'42" ) );
 
-		$result = $facade->list_candidates( 'plugin', $repository, 'stable', 'valid-nonce' );
+		$browser = $facade->list_candidates( 'plugin', $repository, 'stable', 'valid-nonce' );
+		$typed   = $facade->list_candidates_for_repository( 'plugin', 'gh', 'owner/example', 'stable', null, "opaque\\id'42" );
 
-		self::assertTrue( $result->successful() );
-		self::assertSame( 1, ProspectiveRepositoryProvider::$listing_calls );
+		self::assertTrue( $browser->successful() );
+		self::assertTrue( $typed->successful() );
+		self::assertSame( 2, ProspectiveRepositoryProvider::$listing_calls );
 	}
 
 	public function test_reassigned_opaque_repository_locator_refuses_each_prospective_stage_before_release_activity(): void {
 		$plugins    = new ProspectivePluginRepository();
 		$executor   = new ProspectiveExecutor();
 		$facade     = $this->facade( $plugins, $executor, provider: new ProspectiveRepositoryProvider( repository_id: "opaqueid'42" ) );
-		$repository = array_merge( $this->repository_request(), array( 'provider_repository_id' => "opaque\\id'42" ) );
+		$repository = array_merge( $this->repository_request(), array( 'provider_repository_id' => "opaque\\\\id\\'42" ) );
 
 		$listing      = $facade->list_candidates( 'plugin', $repository, 'stable', 'valid-nonce' );
 		$inspection   = $facade->inspect( 'plugin', $repository, '42', 'v1.2.3', 'stable', 'valid-nonce' );
@@ -403,7 +405,10 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		self::assertSame( 'unable_to_check', $listing->code() );
 		self::assertSame( 'unable_to_check', $inspection->code() );
 		self::assertSame( 'install_failed', $installation->code() );
-		self::assertSame( 3, ProspectiveRepositoryProvider::$resolve_calls );
+		self::assertSame( 'unable_to_check', $facade->list_candidates_for_repository( 'plugin', 'gh', 'owner/example', 'stable', null, "opaque\\id'42" )->code() );
+		self::assertSame( 'unable_to_check', $facade->inspect_for_repository( 'plugin', 'gh', 'owner/example', '42', 'v1.2.3', 'stable', null, "opaque\\id'42" )->code() );
+		self::assertSame( 'install_failed', $facade->install_for_repository( 'plugin', 'gh', 'owner/example', '42', 'v1.2.3', self::FINGERPRINT, 'stable', null, "opaque\\id'42" )->code() );
+		self::assertSame( 6, ProspectiveRepositoryProvider::$resolve_calls );
 		self::assertSame( 0, ProspectiveRepositoryProvider::$listing_calls );
 		self::assertSame( 0, ProspectiveRepositoryProvider::$inspection_calls );
 		self::assertSame( 0, ProspectiveRepositoryProvider::$acquisition_calls );
@@ -2555,6 +2560,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			repository_id: "opaque\\id'42"
 		);
 		$registry          = new ProviderRegistry( array( $provider ) );
+		$actor_allowed     = false;
 		$facade            = new NativeProspectiveReleaseFacade(
 			new PackageRepositoryRequestResolver( $registry ),
 			$executor,
@@ -2562,7 +2568,9 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			new ProspectiveThemeRepository(),
 			new ProspectiveUpdaterLock(),
 			$registry,
-			can_manage: static fn (): bool => false,
+			can_manage: static function () use ( &$actor_allowed ): bool {
+				return $actor_allowed;
+			},
 			verify_nonce: static fn (): bool => false,
 			current_user_id: static fn (): int => 7,
 			source_guard: $this->source_guard(),
@@ -2570,20 +2578,44 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			destination_exists: static fn (): bool => false
 		);
 
-		// Public add-on calls still fail closed when actor capability or CSRF nonce is missing/invalid.
 		$public_request = array(
 			'provider'               => 'gh',
 			'repository'             => "owner\\\\team/repo\\'name",
-			'provider_repository_id' => "opaque\\id'42",
+			'provider_repository_id' => "opaque\\\\id\\'42",
 		);
+		// Unauthorized actors (can_manage = false) are refused on BOTH public and typed internal methods.
 		self::assertSame( 'forbidden', $facade->list_candidates( 'plugin', $public_request, 'stable', '' )->code() );
 		self::assertSame( 'forbidden', $facade->inspect( 'plugin', $public_request, '42', 'v1.2.3', 'stable', 'invalid-nonce' )->code() );
 		self::assertSame( 'forbidden', $facade->install( 'plugin', $public_request, '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'invalid-nonce' )->code() );
+		self::assertSame( 'forbidden', $facade->list_candidates_for_repository( 'plugin', 'gh', "owner\\team/repo'name", 'stable', null, "opaque\\id'42" )->code() );
+		self::assertSame( 'forbidden', $facade->inspect_for_repository( 'plugin', 'gh', "owner\\team/repo'name", '42', 'v1.2.3', 'stable', null, "opaque\\id'42" )->code() );
+		self::assertSame( 'forbidden', $facade->install_for_repository( 'plugin', 'gh', "owner\\team/repo'name", '42', 'v1.2.3', self::FINGERPRINT, 'stable', null, "opaque\\id'42", 'example/example.php', DeploymentPolicy::DISABLED )->code() );
 		self::assertSame( 0, ProspectiveRepositoryProvider::$resolve_calls );
 		self::assertSame( 0, $executor->install_calls );
 		self::assertSame( 0, $plugins->adoption_calls );
 
-		// Typed internal entrypoints operate on normalized values without minting/verifying a CSRF nonce.
+		// Even with an authorized actor, public add-on calls still require a valid CSRF nonce.
+		$actor_allowed = true;
+		self::assertSame( 'forbidden', $facade->list_candidates( 'plugin', $public_request, 'stable', '' )->code() );
+		self::assertSame( 'forbidden', $facade->inspect( 'plugin', $public_request, '42', 'v1.2.3', 'stable', 'invalid-nonce' )->code() );
+		self::assertSame( 'forbidden', $facade->install( 'plugin', $public_request, '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'invalid-nonce' )->code() );
+		self::assertSame( 0, ProspectiveRepositoryProvider::$resolve_calls );
+
+		// Credentialed typed internal calls still enforce CredentialAuthority::held() (#1329).
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => false,
+		);
+		try {
+			self::assertSame( 'forbidden', $facade->list_candidates_for_repository( 'plugin', 'gh', "owner\\team/repo'name", 'stable', 'saved-profile', "opaque\\id'42" )->code() );
+			self::assertSame( 'forbidden', $facade->inspect_for_repository( 'plugin', 'gh', "owner\\team/repo'name", '42', 'v1.2.3', 'stable', 'saved-profile', "opaque\\id'42" )->code() );
+			self::assertSame( 'forbidden', $facade->install_for_repository( 'plugin', 'gh', "owner\\team/repo'name", '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'saved-profile', "opaque\\id'42", 'example/example.php', DeploymentPolicy::DISABLED )->code() );
+			self::assertSame( 0, ProspectiveRepositoryProvider::$resolve_calls );
+		} finally {
+			unset( $GLOBALS['ran_booster_test_capabilities'] );
+		}
+
+		// Authorized typed internal entrypoints operate on normalized values without minting/verifying a CSRF nonce.
 		$listed = $facade->list_candidates_for_repository( 'plugin', 'gh', "owner\\team/repo'name", 'stable', null, "opaque\\id'42" );
 		self::assertTrue( $listed->successful() );
 		self::assertSame( '42', $listed->data()['candidates'][0]['release_id'] ?? null );

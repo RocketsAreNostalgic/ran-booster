@@ -22,6 +22,15 @@ use RuntimeException;
 
 /**
  * Replaces browser-supplied repository metadata with provider-verified values.
+ *
+ * @phpstan-type DecodedRepositoryRequest array{
+ *     provider: string,
+ *     repository: string,
+ *     credential_id: ?string,
+ *     expected_repository_id: ?string,
+ *     public_lookup_profile_id: ?string,
+ *     public_picker: bool
+ * }
  */
 final readonly class PackageRepositoryRequestResolver {
 
@@ -69,14 +78,7 @@ final readonly class PackageRepositoryRequestResolver {
 	 *
 	 * @internal
 	 * @param array<string, mixed> $request
-	 * @return array{
-	 *     provider: string,
-	 *     repository: string,
-	 *     credential_id: ?string,
-	 *     expected_repository_id: ?string,
-	 *     public_lookup_profile_id: ?string,
-	 *     public_picker: bool
-	 * }
+	 * @return DecodedRepositoryRequest
 	 */
 	public static function decode_request( array $request ): array {
 		$provider = $request['provider'] ?? null;
@@ -99,12 +101,13 @@ final readonly class PackageRepositoryRequestResolver {
 		if ( array_key_exists( 'provider_repository_id', $request ) && ! is_string( $expected_id ) ) {
 			throw new InvalidArgumentException( 'Choose a valid repository identity expectation.' );
 		}
+		$expected_repository_id = is_string( $expected_id ) ? wp_unslash( $expected_id ) : '';
 
 		return array(
 			'provider'                 => wp_unslash( $provider ),
 			'repository'               => wp_unslash( $repository ),
 			'credential_id'            => '' === $credential_id ? null : $credential_id,
-			'expected_repository_id'   => is_string( $expected_id ) && '' !== $expected_id ? $expected_id : null,
+			'expected_repository_id'   => '' === $expected_repository_id ? null : $expected_repository_id,
 			'public_lookup_profile_id' => '' === $public_lookup_id ? null : $public_lookup_id,
 			'public_picker'            => 'picker' === $identity_source && '' === $credential_id,
 		);
@@ -127,13 +130,15 @@ final readonly class PackageRepositoryRequestResolver {
 		?array $trusted_public_lookup = null
 	): RepositoryDescriptor {
 		return $this->resolve_descriptor(
-			$provider_code,
-			$repository,
-			$credential_id,
-			$expected_repository_id,
+			array(
+				'provider'                 => $provider_code,
+				'repository'               => $repository,
+				'credential_id'            => $credential_id,
+				'expected_repository_id'   => $expected_repository_id,
+				'public_lookup_profile_id' => $public_lookup_profile_id,
+				'public_picker'            => $public_picker,
+			),
 			$deployment_policy,
-			$public_lookup_profile_id,
-			$public_picker,
 			$trusted_public_lookup['profile_id'] ?? null,
 			null !== $trusted_public_lookup
 		)['effective'];
@@ -189,12 +194,12 @@ final readonly class PackageRepositoryRequestResolver {
 		$credential_id    = self::request_id( $credential_input );
 		$public_lookup    = $request['public_lookup_profile_id'] ?? null;
 		$identity_source  = is_string( $request['provider_repository_identity_source'] ?? null ) ? sanitize_key( wp_unslash( $request['provider_repository_identity_source'] ) ) : '';
-		$expected_id      = $request['provider_repository_id'] ?? null;
+		$expected_id      = is_string( $request['provider_repository_id'] ?? null ) ? wp_unslash( $request['provider_repository_id'] ) : '';
 		if ( ( $subdirectory ?? '' ) !== (string) $stored->get_subdirectory()
 			|| $credential_id !== $stored->get_credential_id()
 			|| 'picker' === $identity_source
 			|| ( is_string( $public_lookup ) && '' !== trim( $public_lookup ) )
-			|| ( is_string( $expected_id ) && '' !== $expected_id && ! hash_equals( $stored_id, $expected_id ) ) ) {
+			|| ( '' !== $expected_id && ! hash_equals( $stored_id, $expected_id ) ) ) {
 			return null;
 		}
 
@@ -263,17 +268,7 @@ final readonly class PackageRepositoryRequestResolver {
 			throw new InvalidPackageSubdirectory( 'The package subdirectory must be a normalized relative path.' );
 		}
 
-		$resolved   = $this->resolve_descriptor(
-			$decoded['provider'],
-			$decoded['repository'],
-			$decoded['credential_id'],
-			$decoded['expected_repository_id'],
-			$deployment_policy,
-			$decoded['public_lookup_profile_id'],
-			$decoded['public_picker'],
-			$trusted_public_lookup_id,
-			$trusted_public_lookup
-		);
+		$resolved   = $this->resolve_descriptor( $decoded, $deployment_policy, $trusted_public_lookup_id, $trusted_public_lookup );
 		$repository = $resolved['effective'];
 
 		$branch_input = $request['branch'] ?? '';
@@ -308,40 +303,32 @@ final readonly class PackageRepositoryRequestResolver {
 	}
 
 	/**
+	 * @param DecodedRepositoryRequest $target
 	 * @return array{provider: RepositoryProvider, raw: RepositoryDescriptor, effective: RepositoryDescriptor}
 	 */
-	private function resolve_descriptor(
-		string $provider_code,
-		string $repository_locator,
-		?string $credential_id,
-		?string $expected_repository_id,
-		DeploymentPolicy $deployment_policy,
-		?string $public_lookup_profile_id,
-		bool $public_picker,
-		?string $trusted_public_lookup_id,
-		bool $trusted_public_lookup
-	): array {
+	private function resolve_descriptor( array $target, DeploymentPolicy $deployment_policy, ?string $trusted_public_lookup_id, bool $trusted_public_lookup ): array {
 		if ( $trusted_public_lookup && null !== $trusted_public_lookup_id && 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $trusted_public_lookup_id ) ) {
 			throw new InvalidArgumentException( 'Choose a valid public repository lookup profile.' );
 		}
 
-		$provider  = ProviderCode::parse( $provider_code );
+		$provider  = ProviderCode::parse( $target['provider'] );
 		$aggregate = $this->providers->get( $provider );
 
 		if ( DeploymentPolicy::AUTOMATIC === $deployment_policy ) {
 			$this->providers->require_capability( $provider, WebhookNormalizer::class );
 		}
 
-		$credential_id = null === $credential_id ? '' : trim( $credential_id );
+		$credential_id = null === $target['credential_id'] ? '' : trim( $target['credential_id'] );
 		if ( '' !== $credential_id && 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $credential_id ) ) {
 			throw new InvalidArgumentException( 'Choose a valid repository credential.' );
 		}
 
-		$public_lookup_id = null === $public_lookup_profile_id ? '' : trim( $public_lookup_profile_id );
+		$public_lookup_id = null === $target['public_lookup_profile_id'] ? '' : trim( $target['public_lookup_profile_id'] );
 		if ( '' !== $public_lookup_id && 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $public_lookup_id ) ) {
 			throw new InvalidArgumentException( 'Choose a valid public repository lookup profile.' );
 		}
 
+		$public_picker = $target['public_picker'];
 		if ( '' !== $public_lookup_id ) {
 			if ( ! $public_picker || '' !== $credential_id ) {
 				throw new InvalidArgumentException( 'Public repository lookup identity conflicts with package access.' );
@@ -361,7 +348,7 @@ final readonly class PackageRepositoryRequestResolver {
 			: ( '' !== $public_lookup_id ? $public_lookup_id : $credential_id );
 		$repository                 = $aggregate->resolve_repository(
 			new RepositoryLookupRequest(
-				$repository_locator,
+				$target['repository'],
 				'' === $verification_credential_id ? null : $verification_credential_id,
 				$public_picker
 			)
@@ -374,8 +361,8 @@ final readonly class PackageRepositoryRequestResolver {
 		}
 
 		// A supplied ID is an expectation; the fresh provider descriptor stays authoritative.
-		if ( null !== $expected_repository_id && '' !== $expected_repository_id
-			&& ! hash_equals( $expected_repository_id, $repository->provider_repository_id ) ) {
+		if ( null !== $target['expected_repository_id'] && '' !== $target['expected_repository_id']
+			&& ! hash_equals( $target['expected_repository_id'], $repository->provider_repository_id ) ) {
 			throw new RuntimeException( 'Repository identity no longer matches the provider resolution.' );
 		}
 

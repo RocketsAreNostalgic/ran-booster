@@ -6,6 +6,7 @@ namespace RAN\Tests\Admin\ReleaseManagement;
 
 require_once __DIR__ . '/Support/ReleaseManagementWordPressFunctions.php';
 require_once __DIR__ . '/Support/ReleaseManagementFixtures.php';
+require_once __DIR__ . '/../../Logging/LoggingWordPressFunctions.php';
 require_once __DIR__ . '/../../Support/RepositoryAdminWordPressFunctions.php';
 
 use PHPUnit\Framework\Attributes\After;
@@ -607,6 +608,108 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 		self::assertIsArray( $response );
 		self::assertSame( array( 'successful', 'code', 'data' ), array_keys( $response ) );
 		self::assertTrue( $response['successful'] );
+	}
+
+	public function test_browser_prospective_handoff_decodes_slashed_locator_and_opaque_repository_id_once(): void {
+		$locator      = "owner\\team/repo'name";
+		$provider_id  = "opaque\\id'42";
+		$fingerprint  = 'v2:' . str_repeat( 'd', 64 );
+		$descriptor   = new \RAN\RepositoryProvider\RepositoryDescriptor(
+			\RAN\RepositoryProvider\ProviderCode::parse( 'gh' ),
+			$locator,
+			'repo-name',
+			$provider_id,
+			false,
+			'main',
+			null
+		);
+		$seen_lookups = array();
+		$provider     = $this->createMockForIntersectionOfInterfaces(
+			array(
+				\RAN\RepositoryProvider\RepositoryProvider::class,
+				\RAN\RepositoryProvider\RepositoryReleaseCandidateListing::class,
+				\RAN\RepositoryProvider\RepositoryReleaseInspector::class,
+				\RAN\RepositoryProvider\RepositoryReleaseAcquirer::class,
+				\RAN\RepositoryProvider\RepositoryReleaseMetadata::class,
+				\RAN\RepositoryProvider\RepositoryReleaseNativeTargets::class,
+			)
+		);
+		$provider->method( 'get_metadata' )->willReturn( new \RAN\RepositoryProvider\ProviderMetadata( \RAN\RepositoryProvider\ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
+		$provider->method( 'release_details_url' )->willReturn( 'https://github.com/owner/repo/releases/tag/v1.2.3' );
+		$provider->method( 'resolve_repository' )->willReturnCallback(
+			static function ( \RAN\RepositoryProvider\RepositoryLookupRequest $request ) use ( &$seen_lookups, $descriptor ): \RAN\RepositoryProvider\RepositoryDescriptor {
+				$seen_lookups[] = $request;
+				return $descriptor;
+			}
+		);
+		$provider->method( 'list_release_candidates' )->willReturn(
+			new \RAN\RepositoryProvider\RepositoryReleaseCandidateList(
+				array(
+					new \RAN\RepositoryProvider\RepositoryReleaseCandidate( '42', 'v1.2.3', '1.2.3', false, '2026-08-17T12:00:00Z', array( 'example-1.2.3.zip' ) ),
+				)
+			)
+		);
+		$provider->method( 'inspect_release' )->willReturn(
+			new \RAN\RepositoryProvider\RepositoryReleaseInspection( '42', 'v1.2.3', '1.2.3', str_repeat( 'a', 40 ), 'example', 'example.php', $fingerprint )
+		);
+		self::assertInstanceOf( \RAN\RepositoryProvider\RepositoryProvider::class, $provider );
+		$registry = new \RAN\RepositoryProvider\ProviderRegistry( array( $provider ) );
+		$resolver = new \RAN\Admin\PackageRepositoryRequestResolver( $registry );
+		$reader   = new \RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader( $resolver, $registry );
+		$facade   = new \RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade(
+			$resolver,
+			$this->createStub( \RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor::class ),
+			$this->createStub( \RAN\Storage\PluginRepository::class ),
+			$this->createStub( \RAN\Storage\ThemeRepository::class ),
+			$this->createStub( \RAN\WordPress\WordPressUpdaterLock::class ),
+			$registry,
+			can_manage: static fn (): bool => true,
+			verify_nonce: static fn ( string $nonce, string $action ): bool => 'nonce-for-' . $action === $nonce,
+			current_user_id: static fn (): int => 7,
+			unresolved_attempt: static fn (): bool => false,
+			destination_exists: static fn (): bool => false
+		);
+		$tracking = new \RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
+		$controls = new \RAN\Admin\ReleaseManagement\ReleaseManagementControls(
+			$tracking,
+			$facade,
+			array( $reader, 'read' ),
+			$tracking
+		);
+
+		$list_request = array(
+			'expected_type'   => 'plugin',
+			'_wpnonce'        => 'nonce-for-' . $facade->nonce_action( 'list_candidates', 'plugin' ),
+			'release_channel' => 'stable',
+			'ran_booster'     => array(
+				'provider'               => 'gh',
+				'repository'             => "owner\\\\team/repo\\'name",
+				'provider_repository_id' => "opaque\\\\id\\'42",
+			),
+		);
+		$listed       = $controls->process_prospective_request( 'list_candidates', $list_request );
+		self::assertTrue( $listed['successful'] );
+		self::assertSame( '42', $listed['data']['candidates'][0]['release_id'] ?? null );
+
+		$inspect_request                = $list_request;
+		$inspect_request['_wpnonce']    = 'nonce-for-' . $facade->nonce_action( 'inspect', 'plugin' );
+		$inspect_request['release_id']  = '42';
+		$inspect_request['release_tag'] = 'v1.2.3';
+		$inspected                      = $controls->process_prospective_request( 'inspect', $inspect_request );
+		self::assertSame( 'release_ready', $inspected['code'] );
+		self::assertTrue( $inspected['successful'] );
+		self::assertSame( $fingerprint, $inspected['data']['fingerprint'] ?? null );
+
+		self::assertCount( 2, $seen_lookups );
+		self::assertSame( $locator, $seen_lookups[0]->locator );
+		self::assertSame( $locator, $seen_lookups[1]->locator );
+
+		// A mismatched slashed opaque repository ID is still refused after single-decode.
+		$stale_request = $inspect_request;
+		$stale_request['ran_booster']['provider_repository_id'] = "opaque\\\\id\\'99";
+		$stale = $controls->process_prospective_request( 'inspect', $stale_request );
+		self::assertFalse( $stale['successful'] );
+		self::assertSame( 'unable_to_check', $stale['code'] );
 	}
 
 	/** @return array<string, mixed> */

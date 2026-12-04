@@ -4519,7 +4519,8 @@ PHP;
 			$this->createStub( ThemeRepository::class ),
 			$this->createStub( WordPressUpdaterLock::class ),
 			$registry,
-			can_manage: static fn (): bool => self::fail( 'Internal Blueprint release operations must not run public add-on capability checks.' ),
+			can_manage: static fn ( string $type ): bool => \RAN\Admin\current_user_can( 'manage_options' )
+				&& \RAN\Admin\current_user_can( 'plugin' === $type ? 'install_plugins' : 'install_themes' ),
 			verify_nonce: static fn (): bool => self::fail( 'Internal Blueprint release operations must not verify CSRF nonces.' ),
 			current_user_id: static fn (): int => 7,
 			source_guard: new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ),

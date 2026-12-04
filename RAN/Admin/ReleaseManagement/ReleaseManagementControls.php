@@ -1337,8 +1337,8 @@ final class ReleaseManagementControls {
 			return $fallback;
 		}
 
-		// Domain fields, including the repository credential selector and fingerprint, are unread until authority is proven.
-		$repository  = is_array( $request['ran_booster'] ?? null ) ? wp_unslash( $request['ran_booster'] ) : array();
+		// Domain fields stay unread until authority is proven; repository fields stay raw so decode_request() unslashes them once.
+		$repository  = is_array( $request['ran_booster'] ?? null ) ? $request['ran_booster'] : array();
 		$release_id  = is_string( $request['release_id'] ?? null )
 			? wp_unslash( $request['release_id'] ) : '';
 		$tag         = is_string( $request['release_tag'] ?? null ) ? wp_unslash( $request['release_tag'] ) : '';

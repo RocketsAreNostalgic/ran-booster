@@ -224,6 +224,7 @@ final class ProspectiveReleaseOperations {
 			'credential_id'                       => 64,
 			'branch'                              => 191,
 			'public_lookup_profile_id'            => 64,
+			'provider_repository_id'              => 191,
 			'provider_repository_identity_source' => 16,
 		);
 		$safe    = array();

@@ -244,15 +244,18 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		$provider = $this->resolving_provider(
 			new RepositoryDescriptor( ProviderCode::parse( 'bb' ), 'workspace/repository', 'repository', "opaque\\id'42", false, 'main', null )
 		);
-		$result   = ( new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) ) )->resolve(
+		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) );
+		$result   = $resolver->resolve(
 			array(
 				'provider'               => 'bb',
 				'repository'             => 'workspace/repository',
-				'provider_repository_id' => "opaque\\id'42",
+				'provider_repository_id' => "opaque\\\\id\\'42",
 			)
 		);
+		$typed    = $resolver->resolve_repository( 'bb', 'workspace/repository', null, "opaque\\id'42" );
 
 		self::assertSame( "opaque\\id'42", $result['provider_repository_id'] );
+		self::assertSame( "opaque\\id'42", $typed->provider_repository_id );
 	}
 
 	public function test_mismatched_or_malformed_repository_identity_expectation_is_refused_after_resolution(): void {
@@ -266,13 +269,20 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 				array(
 					'provider'               => 'bb',
 					'repository'             => 'workspace/repository',
-					'provider_repository_id' => "opaque\\id'42",
+					'provider_repository_id' => "opaque\\\\id\\'42",
 				)
 			);
-			self::fail( 'Expected a stale repository identity expectation to be refused.' );
+			self::fail( 'Expected a stale browser repository identity expectation to be refused.' );
 		} catch ( RuntimeException $exception ) {
 			self::assertSame( 'Repository identity no longer matches the provider resolution.', $exception->getMessage() );
 			self::assertNotNull( $provider->request );
+		}
+
+		try {
+			$resolver->resolve_repository( 'bb', 'workspace/repository', null, "opaque\\id'42" );
+			self::fail( 'Expected a stale programmatic repository identity expectation to be refused.' );
+		} catch ( RuntimeException $exception ) {
+			self::assertSame( 'Repository identity no longer matches the provider resolution.', $exception->getMessage() );
 		}
 
 		$this->expectException( \InvalidArgumentException::class );
@@ -873,12 +883,12 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		$browser_resolver      = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $browser_provider ) ) );
 		$programmatic_resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $programmatic_provider ) ) );
 
-		// WordPress magic-slashes browser POST values; browser resolve() unslashes at entry.
+		// WordPress magic-slashes browser POST values; browser resolve() unslashes all fields once at entry.
 		$browser_result = $browser_resolver->resolve(
 			array(
 				'provider'               => 'bb',
 				'repository'             => "owner\\\\team/repo\\'name",
-				'provider_repository_id' => $provider_id,
+				'provider_repository_id' => "opaque\\\\id\\'42",
 				'credential_id'          => 'deploy-profile',
 				'deployment_policy'      => DeploymentPolicy::AUTOMATIC->value,
 			)
@@ -963,7 +973,7 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 			array(
 				'provider'                            => 'gh',
 				'repository'                          => "owner\\\\team/repo\\'name",
-				'provider_repository_id'              => $provider_id,
+				'provider_repository_id'              => "opaque\\\\id\\'42",
 				'public_lookup_profile_id'            => 'lookup-profile',
 				'provider_repository_identity_source' => 'picker',
 			),

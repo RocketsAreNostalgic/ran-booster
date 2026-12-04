@@ -1523,6 +1523,43 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		self::assertStringContainsString( 'changed since review', $result['message'] );
 	}
 
+	public function test_blueprint_release_review_and_apply_refuse_unauthorized_actor_on_internal_facade(): void {
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'is_installed' )->willReturn( false );
+		$plugins->method( 'has_management_record' )->willReturn( false );
+		$provider = $this->release_provider();
+		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
+		$provider->expects( self::never() )->method( 'list_release_candidates' );
+		$provider->expects( self::never() )->method( 'inspect_release' );
+		$provider->expects( self::never() )->method( 'acquire_release' );
+		$executor = $this->createMock( WordPressCorePackageExecutor::class );
+		$executor->expects( self::never() )->method( 'install_plugin' );
+		$registry  = new ProviderRegistry( array( $provider ), new ProviderSecretPolicyCatalog() );
+		$facade    = new NativeProspectiveReleaseFacade(
+			new PackageRepositoryRequestResolver( $registry ),
+			$executor,
+			$plugins,
+			$this->createStub( ThemeRepository::class ),
+			$this->createStub( WordPressUpdaterLock::class ),
+			$registry,
+			can_manage: static fn (): bool => false,
+			verify_nonce: static fn (): bool => self::fail( 'Internal Blueprint release operations must not verify CSRF nonces.' ),
+			current_user_id: static fn (): int => 7,
+			source_guard: new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ),
+			unresolved_attempt: static fn (): bool => false,
+			destination_exists: static fn (): bool => false
+		);
+		$service   = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, prospective: $facade );
+		$blueprint = new PackageBlueprint( array( $this->release_package() ) );
+
+		$plan = $service->review( $blueprint );
+		self::assertSame( TargetPackageAction::BLOCKED, $plan[0]->action );
+		self::assertNull( $plan[0]->release_review );
+
+		$applied = $service->apply( $blueprint, 0, 'install', array(), null, false, true, null, $this->release_review() );
+		self::assertSame( 'skipped', $applied['status'] );
+	}
+
 	/** @return iterable<string, array{bool}> */
 	public static function apply_entrypoints(): iterable {
 		yield 'uploaded Blueprint' => array( false );
@@ -1619,7 +1656,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			$themes ?? $this->createStub( ThemeRepository::class ),
 			$lock,
 			$registry,
-			can_manage: static fn (): bool => self::fail( 'Internal Blueprint release operations must not run public add-on capability checks.' ),
+			can_manage: static fn (): bool => true,
 			verify_nonce: static fn (): bool => self::fail( 'Internal Blueprint release operations must not verify CSRF nonces.' ),
 			current_user_id: static fn (): int => 7,
 			source_guard: new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ),

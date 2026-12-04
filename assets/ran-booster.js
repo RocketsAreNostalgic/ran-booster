@@ -181,6 +181,7 @@
 			!root ||
 			!list ||
 			!loadOlder ||
+			loadOlder.dataset.ranBoosterActivityAppendBound === 'true' ||
 			!root.dataset.ranBoosterActivityFilter ||
 			typeof htmx === 'undefined' ||
 			typeof htmx.ajax !== 'function'
@@ -457,7 +458,12 @@
 		);
 		if (
 			!taskRegion &&
-			!detailRegion?.querySelector?.('.ran-booster-repository-detail')
+			!detailRegion?.querySelector?.('.ran-booster-repository-detail') &&
+			!document
+				.getElementById(
+					'ran-booster-troubleshooting-diagnostics-region'
+				)
+				?.querySelector?.('.ran-booster-troubleshooting__tabs')
 		) {
 			return;
 		}
@@ -488,9 +494,12 @@
 				if (
 					typeof window.htmx?.process === 'function' &&
 					(event.ctrlKey || event.metaKey || event.shiftKey) &&
-					event.target?.closest?.(
+					(event.target?.closest?.(
 						'.ran-booster-provider-task-tabs[data-ran-booster-ui-navigation="thin"] a[href][hx-get][data-ran-booster-provider-task]'
-					)
+					) ||
+						event.target?.closest?.(
+							'.ran-booster-troubleshooting__tabs a[href][hx-get]'
+						))
 				) {
 					event.stopPropagation();
 				}
@@ -501,7 +510,12 @@
 		function currentTaskRegion() {
 			return (
 				document.getElementById('ran-booster-provider-tasks') ||
-				document.getElementById('ran-booster-provider-profile-region')
+				document.getElementById(
+					'ran-booster-provider-profile-region'
+				) ||
+				document.getElementById(
+					'ran-booster-troubleshooting-diagnostics-region'
+				)
 			);
 		}
 
@@ -517,6 +531,13 @@
 					Boolean(
 						requestElement?.closest?.(
 							'.ran-booster-repository-detail__tabs'
+						)
+					)) ||
+				(target?.id ===
+					'ran-booster-troubleshooting-diagnostics-region' &&
+					Boolean(
+						requestElement?.closest?.(
+							'.ran-booster-troubleshooting__tabs'
 						)
 					)) ||
 				Boolean(
@@ -648,9 +669,13 @@
 						}
 					});
 			}
-			const currentRepositoryTab = region.querySelector(
-				'.ran-booster-repository-detail__tabs [aria-current="page"]'
-			);
+			const currentRepositoryTab =
+				region.querySelector(
+					'.ran-booster-repository-detail__tabs [aria-current="page"]'
+				) ||
+				region.querySelector(
+					'.ran-booster-troubleshooting__tabs [aria-current="page"]'
+				);
 			(currentRepositoryTab || currentTab)?.focus({
 				preventScroll: true,
 			});
@@ -811,6 +836,7 @@
 			);
 			if (region) {
 				initTroubleshootingCredentialChoices(region);
+				initActivityHistoryAppend();
 			}
 		}
 	});

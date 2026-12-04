@@ -51,7 +51,9 @@ export async function measurePageFrame(tab) {
 			descriptionLeft: left(description),
 			firstFrameLeft: left(first),
 			tabsLeft: left(
-				wrap.querySelector('.nav-tab-wrapper, [role="tablist"]')
+				wrap.querySelector(
+					'.ran-booster-troubleshooting__tabs, [role="tablist"]'
+				)
 			),
 			headerToFirstFrame: first
 				? Math.round(rect(first).top - after)

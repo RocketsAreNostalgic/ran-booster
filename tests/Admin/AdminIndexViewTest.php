@@ -276,9 +276,9 @@ final class AdminIndexViewTest extends TestCase {
 				) as $label => $query ) {
 					self::assertSame( $admin_base . $query, $xpath->evaluate( 'string(//header/nav[@aria-label="RAN Booster sections"]/a[text()="' . $label . '"]/@href)' ) );
 				}
-				self::assertSame( 5.0, $xpath->evaluate( 'count(//nav[@aria-label="Troubleshooting views"]/a)' ) );
-				self::assertSame( 1.0, $xpath->evaluate( 'count(//nav[@aria-label="Troubleshooting views"]/a[@aria-current="page"])' ) );
-				self::assertSame( $admin_base . '?page=ran-booster&tab=troubleshooting&panel=' . $panel, $xpath->evaluate( 'string(//nav[@aria-label="Troubleshooting views"]/a[@aria-current="page"]/@href)' ) );
+				self::assertSame( 5.0, $xpath->evaluate( 'count(//nav[@aria-label="Troubleshooting views"]/ul/li/a)' ) );
+				self::assertSame( 1.0, $xpath->evaluate( 'count(//nav[@aria-label="Troubleshooting views"]/ul/li/a[@aria-current="page"])' ) );
+				self::assertSame( $admin_base . '?page=ran-booster&tab=troubleshooting&panel=' . $panel, $xpath->evaluate( 'string(//nav[@aria-label="Troubleshooting views"]/ul/li/a[@aria-current="page"]/@href)' ) );
 				self::assertSame( 0.0, $xpath->evaluate( 'count(//nav[@aria-label="Troubleshooting views"]//*[@role="tab"])' ) );
 			}
 		}

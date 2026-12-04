@@ -258,15 +258,9 @@
 	overflow-wrap: anywhere;
 }
 
-.ran-booster-admin .ran-booster-secondary-nav {
-	margin-block: var(--ran-booster-space-18) var(--ran-booster-card-gap);
-}
-
-.ran-booster-admin .ran-booster-secondary-nav .nav-tab {
-	box-sizing: border-box;
-	max-inline-size: calc(100% - 0.5em);
-	overflow-wrap: anywhere;
-	white-space: normal;
+.ran-booster-admin .ran-booster-troubleshooting__tabs {
+	max-inline-size: 100%;
+	margin-block: 0 var(--ran-booster-card-gap);
 }
 
 .ran-booster-admin .ran-booster-troubleshooting__form {

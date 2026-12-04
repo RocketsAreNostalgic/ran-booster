@@ -1,8 +1,9 @@
 <?php
 /**
  * Run by PortabilityMigrationHooksTest in a PHP process of its own: a migration callback leaves open a buffer that may
- * not be removed, which PHPUnit's own buffer cleanup could never close. Prints one JSON line of diagnostics and Booster
- * log lines; the page follows when PHP flushes the remaining buffers at exit.
+ * not be removed, which PHPUnit's own buffer cleanup could never close. The first argument picks the variant: a
+ * cleanable buffer, text printed before the buffer opens, or a buffer that cannot be cleaned either. Prints one JSON
+ * line of diagnostics and Booster log lines; the page follows when PHP flushes the remaining buffers at exit.
  *
  * @package RAN\Booster\Tests
  */
@@ -14,7 +15,7 @@ require dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
 require dirname( __DIR__ ) . '/Support/WPHTMLTagProcessor.php';
 require __DIR__ . '/AdminViewWordPressFunctions.php';
 
-( static function (): void {
+( static function ( string $variant ): void {
 	$diagnostics = array();
 	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- The probe records every diagnostic the view raises.
 	set_error_handler(
@@ -34,8 +35,11 @@ require __DIR__ . '/AdminViewWordPressFunctions.php';
 	};
 	add_action(
 		'ran_booster_portability_render_migration_modes',
-		static function (): void {
-			ob_start( null, 0, PHP_OUTPUT_HANDLER_STDFLAGS & ~PHP_OUTPUT_HANDLER_REMOVABLE );
+		static function () use ( $variant ): void {
+			if ( 'printed-first' === $variant ) {
+				echo 'printed-first-canary';
+			}
+			ob_start( null, 0, 'uncleanable' === $variant ? PHP_OUTPUT_HANDLER_FLUSHABLE : PHP_OUTPUT_HANDLER_STDFLAGS & ~PHP_OUTPUT_HANDLER_REMOVABLE );
 			echo '<button type="button" class="ran-booster-portability__mode" data-portability-mode="stuck">stuck-canary</button>';
 		}
 	);
@@ -57,4 +61,4 @@ require __DIR__ . '/AdminViewWordPressFunctions.php';
 	\RAN\Logging\BoosterLogger::configure_capture( null );
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- The report bypasses the open buffers that hold the page.
 	fwrite( STDOUT, json_encode( $report ) . "\n" );
-} )();
+} )( (string) ( $GLOBALS['argv'][1] ?? 'cleanable' ) );

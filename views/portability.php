@@ -93,11 +93,11 @@ $portability_migration             = ( static function (): array {
 		$step   = 'portability_migration_' . $kind . '_render';
 		$chunks = array();
 		// Wrap each registered callback in place, keeping its key so remove_action() still finds it; rewrap after each call to catch late additions.
-		$wrap  = static function () use ( $hook, $kind, &$chunks, $run, &$wrap ): void {
+		$wrap = static function () use ( $hook, $kind, &$chunks, $run, &$wrap ): void {
 			$listeners = $GLOBALS['wp_filter'][ $hook ] ?? null;
 			foreach ( $listeners instanceof \WP_Hook ? $listeners->callbacks : array() as $priority => $entries ) {
 				foreach ( (array) $entries as $key => $entry ) {
-					if ( ! $listeners instanceof \WP_Hook || ! is_array( $entry ) || ( $entry['function'] ?? null ) === $wrap || array_key_exists( 'ran_booster_listener', $entry ) ) {
+					if ( ! $listeners instanceof \WP_Hook || ! is_array( $entry ) || array_key_exists( 'ran_booster_listener', $entry ) ) {
 						continue;
 					}
 					$listener = $entry['function'] ?? null;
@@ -109,12 +109,17 @@ $portability_migration             = ( static function (): array {
 				}
 			}
 		};
+		// WordPress runs the "all" hook before it reads any priority of $hook, so wrapping last there also catches callbacks "all" adds.
+		$last  = static function ( mixed $tag ) use ( $hook, $wrap ): void {
+			if ( $hook === $tag ) {
+				$wrap();
+			}
+		};
 		$level = ob_get_level();
 		ob_start(); // Anything printed outside a callback's own buffer is discarded.
 		try {
 			$wrap();
-			// The wrapper also runs first in the dispatch, so callbacks added from the "all" hook are wrapped too.
-			add_action( $hook, $wrap, PHP_INT_MIN, 0 ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- The literal map above supplies both ran_booster_portability_* extension hooks.
+			add_action( 'all', $last, PHP_INT_MAX );
 			/** @var 'ran_booster_portability_render_migration_modes'|'ran_booster_portability_render_migration_flows' $hook The literal map above supplies these hooks. */
 			do_action( $hook ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- The literal map above supplies both ran_booster_portability_* extension hooks.
 		} catch ( \Throwable $failure ) {
@@ -129,7 +134,7 @@ $portability_migration             = ( static function (): array {
 					}
 				}
 			}
-			remove_action( $hook, $wrap, PHP_INT_MIN );
+			remove_action( 'all', $last, PHP_INT_MAX );
 			$discard( $level );
 		}
 		foreach ( $chunks as $markup ) {

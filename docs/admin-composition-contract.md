@@ -925,12 +925,15 @@ failure once under the `portability_migration_modes_render` or
 `portability_migration_flows_render` step. Core collects or discards any
 removable buffer a callback opens and leaves open, even when that buffer's
 handler throws. A callback must not close a buffer it did not open: anything it
-prints after closing Core's buffer is discarded. A callback must not leave a
-non-removable buffer open either: Core cannot close it, so it drops that
-callback's output, empties the buffer when it is cleanable, and logs
-`unremovable_buffer`. Core starts each dispatch with a temporary callback at
-`PHP_INT_MIN`, so callbacks added from the `all` hook run inside their own
-boundary too, unless they are added at `PHP_INT_MIN` themselves.
+prints after closing Core's buffer is discarded. A callback must never leave a
+non-removable buffer open. Core drops that callback's output from Transporter
+pairing, logs `unremovable_buffer`, and clears the stuck buffer when it is
+cleanable. PHP forbids unwinding past a non-removable buffer, though, so bytes
+printed before the buffer opened, or inside one that is not cleanable, cannot
+be suppressed and reach the response when PHP flushes its buffers at exit.
+Core also registers a temporary callback last on the `all` hook, which
+WordPress runs before any priority of the migration hook, so every callback the
+`all` hook adds, at any priority, runs inside its own boundary too.
 
 Each modes callback prints one tile: exactly one element with
 `data-portability-mode="<mode>"` and no `.ran-booster-portability__flow`

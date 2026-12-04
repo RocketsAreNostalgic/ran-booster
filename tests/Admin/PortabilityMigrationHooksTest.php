@@ -156,14 +156,25 @@ final class PortabilityMigrationHooksTest extends TestCase {
 		self::assertStringNotContainsString( 'data-portability-mode="removed"', $html );
 	}
 
-	public function test_a_listener_added_from_the_all_hook_to_an_empty_migration_hook_renders(): void {
+	/**
+	 * @return array<string, array{0: int}>
+	 */
+	public static function all_hook_priorities(): array {
+		return array(
+			'ordinary priority'            => array( 5 ),
+			'the lowest possible priority' => array( PHP_INT_MIN ),
+		);
+	}
+
+	#[DataProvider( 'all_hook_priorities' )]
+	public function test_a_listener_added_from_the_all_hook_to_an_empty_migration_hook_renders( int $priority ): void {
 		add_action(
 			'all',
-			function ( string $hook ): void {
+			function ( string $hook ) use ( $priority ): void {
 				if ( self::MODES === $hook ) {
-					add_action( self::MODES, $this->printer( $this->tile( 'alpha' ) ) );
+					add_action( self::MODES, $this->printer( $this->tile( 'alpha' ) ), $priority );
 				} elseif ( self::FLOWS === $hook ) {
-					add_action( self::FLOWS, $this->printer( $this->flow( 'alpha' ) ) );
+					add_action( self::FLOWS, $this->printer( $this->flow( 'alpha' ) ), $priority );
 				}
 			}
 		);
@@ -174,10 +185,11 @@ final class PortabilityMigrationHooksTest extends TestCase {
 		self::assertSame( 1, substr_count( $html, 'id="ran-booster-portability-alpha"' ) );
 	}
 
-	public function test_a_failing_listener_added_from_the_all_hook_is_contained(): void {
+	#[DataProvider( 'all_hook_priorities' )]
+	public function test_a_failing_listener_added_from_the_all_hook_is_contained( int $priority ): void {
 		add_action(
 			'all',
-			static function ( string $hook ): void {
+			static function ( string $hook ) use ( $priority ): void {
 				if ( self::MODES === $hook ) {
 					add_action(
 						self::MODES,
@@ -185,7 +197,7 @@ final class PortabilityMigrationHooksTest extends TestCase {
 							echo 'all-canary';
 							throw new \RuntimeException( 'fixture failure' );
 						},
-						5
+						$priority
 					);
 				}
 			}
@@ -321,11 +333,26 @@ final class PortabilityMigrationHooksTest extends TestCase {
 		self::assertSame( array( $this->failure( 'modes' ) ), $log );
 	}
 
-	public function test_a_buffer_that_may_not_be_removed_drops_its_callback_without_diagnostics(): void {
+	/**
+	 * @return array<string, array{0: string, 1: list<string>}>
+	 */
+	public static function unremovable_buffers(): array {
+		return array(
+			'cleanable buffer'              => array( 'cleanable', array() ),
+			'text printed before it opened' => array( 'printed-first', array( 'printed-first-canary' ) ),
+			'buffer that cannot be cleaned' => array( 'uncleanable', array( 'stuck-canary' ) ),
+		);
+	}
+
+	/**
+	 * @param list<string> $escaped Bytes PHP cannot suppress: they sit below or inside the stuck buffer until exit.
+	 */
+	#[DataProvider( 'unremovable_buffers' )]
+	public function test_a_buffer_that_may_not_be_removed_drops_its_callback_without_diagnostics( string $variant, array $escaped ): void {
 		$pipes = array();
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- A non-removable buffer would stall PHPUnit's own buffer cleanup, so the probe runs in a PHP process of its own.
 		$process = proc_open(
-			array( PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=-1', __DIR__ . '/portability-unremovable-buffer.php' ),
+			array( PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=-1', __DIR__ . '/portability-unremovable-buffer.php', $variant ),
 			array(
 				1 => array( 'pipe', 'w' ),
 				2 => array( 'pipe', 'w' ),
@@ -350,9 +377,24 @@ final class PortabilityMigrationHooksTest extends TestCase {
 			),
 			json_decode( $report, true )
 		);
-		self::assertStringNotContainsString( 'stuck', $html );
-		self::assertSame( 1.0, $this->xpath( $html )->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-group--migration")]/button[@data-portability-mode="alpha"])' ) );
+		$xpath = $this->xpath( $html );
+		$page  = (int) strpos( $html, '<section class="ran-booster-page-shell' );
+		// The rejected tile never joins the chooser; Create, Open and the healthy pair still render.
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-options")]//*[@data-portability-mode="stuck"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-group--migration")]/button[@data-portability-mode="alpha"])' ) );
+		foreach ( array( 'export', 'import' ) as $mode ) {
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@class="ran-booster-portability__mode-group"]/button[@data-portability-mode="' . $mode . '"])' ) );
+		}
 		self::assertSame( 1, substr_count( $html, 'id="ran-booster-portability-alpha"' ) );
+		// PHP cannot unwind past a non-removable buffer, so the bytes below it, or in it when it is not cleanable, reach the response at exit, ahead of the page.
+		foreach ( array( 'printed-first-canary', 'stuck-canary' ) as $canary ) {
+			if ( in_array( $canary, $escaped, true ) ) {
+				self::assertSame( 1, substr_count( $html, $canary ) );
+				self::assertLessThan( $page, (int) strpos( $html, $canary ) );
+			} else {
+				self::assertStringNotContainsString( $canary, $html );
+			}
+		}
 	}
 
 	public function test_unpaired_tiles_and_flows_are_dropped_and_logged(): void {

@@ -5820,6 +5820,38 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	#[DataProvider( 'update_calls' )]
+	public function test_an_update_call_started_from_another_transient_save_announces_before_it_returns( string $transient ): void {
+		$heard = $this->update_call_world( false );
+		$GLOBALS['ran_booster_transients'][ $transient ] = 'preliminary';
+		$GLOBALS['ran_booster_update_calls']             = array( array( self::check( 'no_newer_candidate' ), self::check( 'update_available' ) ) );
+		/** @var \ArrayObject<int, array{string, int, list<string>}> $returned */
+		$returned = new \ArrayObject();
+		// A pre-save callback for an unrelated transient starts WordPress's update call.
+		$GLOBALS['ran_booster_pre_set_filters'] = array(
+			static function ( string $saving ) use ( $transient, $heard, $returned ): void {
+				if ( 'unrelated' === $saving ) {
+					self::update( $transient )();
+					$returned->exchangeArray( $heard->getArrayCopy() );
+				}
+			},
+		);
+		set_site_transient( 'unrelated', 'value' );
+
+		// Both checks were announced after the call's changed final save and before wp_update_*() returned.
+		$saves = array( "{$transient}=preliminary unchanged", "{$transient}=checked" );
+		self::assertSame(
+			array(
+				array( 'no_newer_candidate', 2, $saves ),
+				array( 'update_available', 2, $saves ),
+			),
+			$returned->getArrayCopy()
+		);
+		self::assertSame( array_merge( $saves, array( 'unrelated=value' ) ), $GLOBALS['ran_booster_saves'] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	#[DataProvider( 'update_calls' )]
 	public function test_an_unchanged_update_save_announces_at_the_next_announcement_or_the_request_end( string $transient ): void {
 		$heard                                        = $this->update_call_world( false );
 		$GLOBALS['ran_booster_checked'][ $transient ] = 'preliminary';

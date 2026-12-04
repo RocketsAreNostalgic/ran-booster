@@ -527,7 +527,8 @@ final class ActivityStore {
 	/**
 	 * Read from the real call stack, because WordPress leaves a hook an exception unwound on its current-filter
 	 * list: each live global wp_update_{transient}() call, innermost first, with the global function it is calling
-	 * and the line it calls it from, and how many global set_site_transient() calls are live.
+	 * and the line it calls it from, and how many global set_site_transient() calls are live inside the outermost
+	 * one, so a save that started the update call does not count.
 	 *
 	 * @return array{list<array{string, int}>, int}
 	 */
@@ -536,14 +537,16 @@ final class ActivityStore {
 		$frames = debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS );
 		$calls  = array();
 		$saves  = 0;
+		$inside = 0;
 		foreach ( $frames as $index => $frame ) {
 			if ( isset( $frame['class'] ) ) {
 				continue;
 			}
-			$saves += 'set_site_transient' === $frame['function'] ? 1 : 0;
+			$inside += 'set_site_transient' === $frame['function'] ? 1 : 0;
 			if ( 'wp_' . $transient === $frame['function'] ) {
 				$callee  = $frames[ $index - 1 ] ?? array();
 				$calls[] = array( isset( $callee['class'] ) ? '' : $callee['function'] ?? '', $callee['line'] ?? 0 );
+				$saves   = $inside;
 			}
 		}
 		return array( $calls, $saves );

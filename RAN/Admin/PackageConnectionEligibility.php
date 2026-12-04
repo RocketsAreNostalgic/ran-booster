@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use InvalidArgumentException;
 use RAN\RepositoryProvider\ProviderMetadata;
+use RAN\RepositoryProvider\RepositoryLocator;
+use RAN\UpdaterSupport\V1\PackageDirectory;
 
 /**
  * Decides whether an installed, unmanaged package may offer "Connect to Booster" (#959).
@@ -17,11 +20,8 @@ use RAN\RepositoryProvider\ProviderMetadata;
  */
 final class PackageConnectionEligibility {
 
-	/** A plugin in its own folder, as the row link and the install form's preselection accept it. */
-	public const PLUGIN_FILE = '#\A[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.php\z#D';
-
-	/** An `owner/repository` locator the install form may prefill; submit validation still decides. */
-	public const REPOSITORY = '#\A[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}\z#D';
+	/** Maximum stored plugin identifier length, matching PackageModel and PackageOperation. */
+	private const MAX_PLUGIN_FILE_BYTES = 255;
 
 	/**
 	 * @param list<ProviderMetadata> $providers     Active Git providers.
@@ -34,13 +34,57 @@ final class PackageConnectionEligibility {
 	}
 
 	/**
+	 * Whether a plugin basename lives in its own supported folder, aligned with
+	 * PackageDirectory::is_valid_name() and PackageModel's identifier bounds.
+	 */
+	public static function is_supported_plugin_file( string $plugin_file ): bool {
+		if ( '' === $plugin_file || strlen( $plugin_file ) > self::MAX_PLUGIN_FILE_BYTES ) {
+			return false;
+		}
+		$parts = explode( '/', $plugin_file );
+		if ( 2 !== count( $parts ) ) {
+			return false;
+		}
+		[$folder, $file] = $parts;
+
+		return PackageDirectory::is_valid_name( $folder )
+			&& 1 === preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]*\.php\z/D', $file );
+	}
+
+	/**
+	 * Whether a repository string is a safe two-segment `owner/repository` locator
+	 * within RepositoryLocator's bounds; submit validation still decides.
+	 */
+	public static function is_supported_repository( string $repository ): bool {
+		try {
+			RepositoryLocator::require_valid( $repository );
+		} catch ( InvalidArgumentException ) {
+			return false;
+		}
+		$parts = explode( '/', $repository );
+		if ( 2 !== count( $parts ) ) {
+			return false;
+		}
+		foreach ( $parts as $segment ) {
+			if ( 1 !== preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]*\z/D', $segment ) ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
 	 * @return array{provider: string, repository: string}|null Null when no link is offered;
 	 *         a provider and repository only when the `Update URI` names one.
 	 */
 	public function connection( string $identifier, string $update_uri ): ?array {
+		if ( $this->listed( $identifier ) ) {
+			return null;
+		}
 		$update_uri = trim( $update_uri );
 		if ( '' === $update_uri ) {
-			return $this->unlisted( $identifier )
+			return $this->has_complete_update_record()
 				? array(
 					'provider'   => '',
 					'repository' => '',
@@ -57,23 +101,34 @@ final class PackageConnectionEligibility {
 		return $this->provider_repository( $update_uri );
 	}
 
-	/** Until WordPress has run an update check there is no record, so nothing counts as unlisted. */
-	private function unlisted( string $identifier ): bool {
+	/** Any plugin listed in WordPress's update record (response or no_update) never gets Connect. */
+	private function listed( string $identifier ): bool {
 		if ( ! is_object( $this->update_record ) ) {
 			return false;
 		}
-		$has_lists = false;
 		foreach ( array( 'response', 'no_update' ) as $list ) {
 			$entries = $this->update_record->{$list} ?? null;
-			if ( is_array( $entries ) ) {
-				$has_lists = true;
-				if ( array_key_exists( $identifier, $entries ) ) {
-					return false;
-				}
+			if ( is_array( $entries ) && array_key_exists( $identifier, $entries ) ) {
+				return true;
 			}
 		}
 
-		return $has_lists && ( isset( $this->update_record->last_checked ) || isset( $this->update_record->checked ) );
+		return false;
+	}
+
+	/** Until WordPress has completed an update check with both lists populated, nothing counts as unlisted. */
+	private function has_complete_update_record(): bool {
+		if ( ! is_object( $this->update_record ) ) {
+			return false;
+		}
+		$last_checked = $this->update_record->last_checked ?? null;
+		$response     = $this->update_record->response ?? null;
+		$no_update    = $this->update_record->no_update ?? null;
+
+		return is_int( $last_checked )
+			&& $last_checked > 0
+			&& is_array( $response )
+			&& is_array( $no_update );
 	}
 
 	/** @return array{provider: string, repository: string}|null */
@@ -93,7 +148,7 @@ final class PackageConnectionEligibility {
 				continue;
 			}
 			$locator = preg_replace( '#(?:\.git)?/?\z#D', '', substr( $path, strlen( $root ) ) );
-			if ( is_string( $locator ) && 1 === preg_match( self::REPOSITORY, $locator ) ) {
+			if ( is_string( $locator ) && self::is_supported_repository( $locator ) ) {
 				return array(
 					'provider'   => $provider->code->value,
 					'repository' => $locator,

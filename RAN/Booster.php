@@ -659,7 +659,7 @@ class Booster {
 		}
 		$eligibility = $this->plugin_row_state['eligibility'];
 		$update_uri  = is_array( $plugin_data ) && is_string( $plugin_data['UpdateURI'] ?? null ) ? $plugin_data['UpdateURI'] : '';
-		$connection  = null !== $eligibility && 1 === preg_match( \RAN\Admin\PackageConnectionEligibility::PLUGIN_FILE, $plugin_file )
+		$connection  = null !== $eligibility && \RAN\Admin\PackageConnectionEligibility::is_supported_plugin_file( $plugin_file )
 			? $eligibility->connection( $plugin_file, $update_uri )
 			: null;
 		if ( null !== $connection ) {
@@ -699,7 +699,7 @@ class Booster {
 			return $unavailable;
 		}
 		$eligibility = null;
-		if ( \RAN\Runtime\RuntimeSupport::current()->allows_managed_operations() ) {
+		if ( \RAN\Runtime\RuntimeSupport::current()->allows_managed_operations() && current_user_can( 'install_plugins' ) ) {
 			try {
 				$providers = array_values( $this->service( ProviderRegistry::class )->metadata() );
 			} catch ( \Throwable ) {

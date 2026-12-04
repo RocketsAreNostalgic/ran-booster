@@ -225,10 +225,10 @@ $managed_package_url        = '' === $managed_package_identifier
 							<div class="ran-booster-settings-fields">
 								<div class="ran-booster-settings-field ran-booster-settings-field--wide">
 									<label>
-										<input type="checkbox" name="ran_booster[dry-run]" aria-describedby="ran-booster-link-installed-help" <?php /* phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification. */ checked( '' !== $link_identifier || isset( $_POST['ran_booster']['dry-run'] ) ); ?>>
+										<input type="checkbox" name="ran_booster[dry-run]" aria-describedby="ran-booster-link-installed-help" <?php /* phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification. */ checked( '' !== $link_identifier || isset( $_POST['ran_booster']['dry-run'] ) ); ?> <?php disabled( '' !== $link_identifier ); ?>>
 										<?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Link an already installed %s', 'ran-booster' ), $package_view->get_type() ) ); ?>
 									</label>
-									<p class="description" id="ran-booster-link-installed-help"><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Manage an installed %s without deploying it; its folder name must match the repository.', 'ran-booster' ), $package_view->get_type() ) ); ?></p>
+									<p class="description" id="ran-booster-link-installed-help"><?php echo esc_html( '' !== $link_identifier ? sprintf( /* translators: %s is plugin or theme. */ __( 'Locked to linking this installed %s without deploying it; its folder name must match the repository.', 'ran-booster' ), $package_view->get_type() ) : sprintf( /* translators: %s is plugin or theme. */ __( 'Manage an installed %s without deploying it; its folder name must match the repository.', 'ran-booster' ), $package_view->get_type() ) ); ?></p>
 								</div>
 							</div>
 						</fieldset>

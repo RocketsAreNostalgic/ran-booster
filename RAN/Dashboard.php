@@ -1952,15 +1952,18 @@ class Dashboard {
 	 * @return array{connect_identifier?: string, connect_repository?: string}
 	 */
 	private function requested_connection(): array {
+		if ( ! current_user_can( 'manage_options' ) || ! current_user_can( 'install_plugins' ) ) {
+			return array();
+		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only, pattern-checked form prefill; adoption validates the target and nonce.
 		$identifier = isset( $_GET['connect'] ) && is_string( $_GET['connect'] ) ? wp_unslash( $_GET['connect'] ) : '';
-		if ( 1 !== preg_match( PackageConnectionEligibility::PLUGIN_FILE, $identifier ) ) {
+		if ( ! PackageConnectionEligibility::is_supported_plugin_file( $identifier ) ) {
 			return array();
 		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only, pattern-checked form prefill; adoption validates the repository and nonce.
 		$repository = isset( $_GET['repository'] ) && is_string( $_GET['repository'] ) ? wp_unslash( $_GET['repository'] ) : '';
 
-		return array( 'connect_identifier' => $identifier ) + ( 1 === preg_match( PackageConnectionEligibility::REPOSITORY, $repository ) ? array( 'connect_repository' => $repository ) : array() );
+		return array( 'connect_identifier' => $identifier ) + ( PackageConnectionEligibility::is_supported_repository( $repository ) ? array( 'connect_repository' => $repository ) : array() );
 	}
 
 	private function requested_provider(): ?string {

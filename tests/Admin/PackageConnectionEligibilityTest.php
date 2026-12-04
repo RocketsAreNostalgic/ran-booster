@@ -71,26 +71,105 @@ final class PackageConnectionEligibilityTest extends TestCase {
 		self::assertNull( $eligibility->connection( 'listed-current/listed-current.php', '' ), 'A current listing means someone else updates it.' );
 	}
 
-	public function test_before_wordpress_runs_an_update_check_a_plugin_without_an_update_uri_gets_no_link(): void {
-		foreach ( array( false, null, '', array(), (object) array(), (object) array( 'last_checked' => 1764806400 ) ) as $record ) {
-			$eligibility = new PackageConnectionEligibility( array( self::github() ), $record );
+	public function test_listed_plugins_are_rejected_even_with_false_or_active_provider_update_uri(): void {
+		$eligibility = new PackageConnectionEligibility(
+			array( self::github(), self::bitbucket() ),
+			self::record(
+				array( 'listed-update/listed-update.php' => (object) array( 'new_version' => '2.0' ) ),
+				array( 'listed-current/listed-current.php' => (object) array( 'new_version' => '1.0' ) )
+			)
+		);
 
-			self::assertNull( $eligibility->connection( 'hand-built/hand-built.php', '' ) );
-			self::assertSame( self::NONE, $eligibility->connection( 'hand-built/hand-built.php', 'false' ), 'Rule 2 needs no update check.' );
-			self::assertSame( self::match( 'gh', 'owner/repo' ), $eligibility->connection( 'hand-built/hand-built.php', 'https://github.com/owner/repo' ), 'Rule 1 needs no update check.' );
+		foreach ( array( 'listed-update/listed-update.php', 'listed-current/listed-current.php' ) as $listed ) {
+			self::assertNull( $eligibility->connection( $listed, '' ), $listed . ' with empty Update URI' );
+			self::assertNull( $eligibility->connection( $listed, 'false' ), $listed . ' with Update URI: false' );
+			self::assertNull( $eligibility->connection( $listed, 'https://github.com/owner/repo' ), $listed . ' with GitHub Update URI' );
+			self::assertNull( $eligibility->connection( $listed, 'https://bitbucket.org/workspace/repo' ), $listed . ' with Bitbucket Update URI' );
 		}
 	}
 
-	public function test_the_form_patterns_accept_only_a_foldered_plugin_and_an_owner_repository_pair(): void {
-		foreach ( array( 'my-plugin/my-plugin.php', 'My_Plugin/Main.File.php' ) as $file ) {
-			self::assertSame( 1, preg_match( PackageConnectionEligibility::PLUGIN_FILE, $file ), $file );
+	public function test_before_wordpress_completes_an_update_check_a_plugin_without_an_update_uri_gets_no_link(): void {
+		$incomplete_records = array(
+			'false'               => false,
+			'null'                => null,
+			'empty string'        => '',
+			'empty array'         => array(),
+			'empty object'        => (object) array(),
+			'in-flight check'     => (object) array( 'last_checked' => 1764806400 ),
+			'missing no_update'   => (object) array(
+				'last_checked' => 1764806400,
+				'response'     => array(),
+			),
+			'missing response'    => (object) array(
+				'last_checked' => 1764806400,
+				'no_update'    => array(),
+			),
+			'last_checked false'  => (object) array(
+				'last_checked' => false,
+				'response'     => array(),
+				'no_update'    => array(),
+			),
+			'last_checked zero'   => (object) array(
+				'last_checked' => 0,
+				'response'     => array(),
+				'no_update'    => array(),
+			),
+			'last_checked neg'    => (object) array(
+				'last_checked' => -1,
+				'response'     => array(),
+				'no_update'    => array(),
+			),
+			'non-array response'  => (object) array(
+				'last_checked' => 1764806400,
+				'response'     => 'invalid',
+				'no_update'    => array(),
+			),
+			'non-array no_update' => (object) array(
+				'last_checked' => 1764806400,
+				'response'     => array(),
+				'no_update'    => (object) array(),
+			),
+		);
+
+		foreach ( $incomplete_records as $label => $record ) {
+			$eligibility = new PackageConnectionEligibility( array( self::github() ), $record );
+
+			self::assertNull( $eligibility->connection( 'hand-built/hand-built.php', '' ), $label );
+			self::assertSame( self::NONE, $eligibility->connection( 'hand-built/hand-built.php', 'false' ), 'Rule 2 needs no update check: ' . $label );
+			self::assertSame( self::match( 'gh', 'owner/repo' ), $eligibility->connection( 'hand-built/hand-built.php', 'https://github.com/owner/repo' ), 'Rule 1 needs no update check: ' . $label );
 		}
-		foreach ( array( 'hello.php', 'a/b/c.php', '../x/x.php', 'x/../x.php', 'x/x.txt', "x/x.php\n", '.x/x.php', 'x/<b>.php', '' ) as $file ) {
-			self::assertSame( 0, preg_match( PackageConnectionEligibility::PLUGIN_FILE, $file ), $file );
+
+		// A completed check with empty lists still qualifies an unlisted plugin with no Update URI.
+		$completed = new PackageConnectionEligibility(
+			array( self::github() ),
+			(object) array(
+				'last_checked' => 1764806400,
+				'response'     => array(),
+				'no_update'    => array(),
+			)
+		);
+		self::assertSame( self::NONE, $completed->connection( 'hand-built/hand-built.php', '' ) );
+	}
+
+	public function test_supported_plugin_file_and_repository_validators_match_canonical_bounds(): void {
+		$folder_101 = str_repeat( 'a', 101 );
+		$folder_191 = str_repeat( 'b', 191 );
+		$folder_192 = str_repeat( 'c', 192 );
+		$file_255   = $folder_191 . '/' . str_repeat( 'f', 59 ) . '.php';
+		$file_256   = $folder_191 . '/' . str_repeat( 'f', 60 ) . '.php';
+
+		foreach ( array( 'my-plugin/my-plugin.php', 'My_Plugin/Main.File.php', $folder_101 . '/main.php', $folder_191 . '/main.php', $file_255 ) as $file ) {
+			self::assertTrue( PackageConnectionEligibility::is_supported_plugin_file( $file ), $file );
 		}
-		self::assertSame( 1, preg_match( PackageConnectionEligibility::REPOSITORY, 'owner/repo.name_1' ) );
-		foreach ( array( 'owner', 'owner/repo/extra', '../repo', 'owner/"><script>', "owner/repo\n", '' ) as $repository ) {
-			self::assertSame( 0, preg_match( PackageConnectionEligibility::REPOSITORY, $repository ), $repository );
+		foreach ( array( 'hello.php', 'a/b/c.php', '../x/x.php', 'x/../x.php', 'x/x.txt', "x/x.php\n", '.x/x.php', 'x/<b>.php', 'folder./x.php', 'con/x.php', $folder_192 . '/main.php', $file_256, '' ) as $file ) {
+			self::assertFalse( PackageConnectionEligibility::is_supported_plugin_file( $file ), $file );
+		}
+
+		$long_repo = 'owner/' . str_repeat( 'r', 120 );
+		self::assertTrue( PackageConnectionEligibility::is_supported_repository( 'owner/repo.name_1' ) );
+		self::assertTrue( PackageConnectionEligibility::is_supported_repository( $long_repo ) );
+		foreach ( array( 'owner', 'owner/repo/extra', '../repo', 'owner/.', 'owner/..', 'owner/"><script>', "owner/repo\n", 'owner/' . str_repeat( 'r', 510 ), '' ) as $repository ) {
+			self::assertFalse( PackageConnectionEligibility::is_supported_repository( $repository ), $repository );
 		}
 	}
 

@@ -2181,7 +2181,8 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringContainsString( '<input type="hidden" name="ran_booster[exact_identifier]" value="1">', $form );
 		self::assertStringContainsString( '<input type="hidden" name="ran_booster[dry-run]" value="1">', $form );
 		self::assertStringContainsString( '<input type="hidden" name="ran_booster[file]" value="my-plugin/my-plugin.php">', $form );
-		self::assertMatchesRegularExpression( '/<input type="checkbox" name="ran_booster\[dry-run\]"[^>]*checked="checked"/', $form );
+		self::assertMatchesRegularExpression( '/<input type="checkbox" name="ran_booster\[dry-run\]"[^>]*checked="checked"[^>]*disabled="disabled"/', $form );
+		self::assertStringContainsString( 'Locked to linking this installed plugin without deploying it; its folder name must match the repository.', $form );
 		self::assertMatchesRegularExpression( '/name="ran_booster\[repository\]"[^>]*value="Owner\/my-plugin"/', $form );
 		self::assertStringContainsString( 'data-ran-booster-explicit-provider="1"', $form );
 
@@ -2192,7 +2193,7 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertMatchesRegularExpression( '/name="ran_booster\[repository\]"[^>]*value="owner\/typed"/', (string) ob_get_clean() );
 		$_POST = array();
 
-		// Recovery keeps its own instruction and target when both are present.
+		// Recovery keeps its own instruction and target when both are present, and locks the checkbox.
 		$recovery_identifier = 'recovered/recovered.php';
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
@@ -2201,6 +2202,17 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringContainsString( 'name="ran_booster[file]" value="recovered/recovered.php"', $recovery );
 		self::assertStringNotContainsString( 'Connect this installed plugin', $recovery );
 		self::assertMatchesRegularExpression( '/name="ran_booster\[repository\]"[^>]*value=""/', $recovery );
+		self::assertMatchesRegularExpression( '/<input type="checkbox" name="ran_booster\[dry-run\]"[^>]*checked="checked"[^>]*disabled="disabled"/', $recovery );
+
+		// Without a locked exact target, the link checkbox remains editable.
+		$recovery_identifier = '';
+		$connect_identifier  = '';
+		$connect_repository  = '';
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$unlocked = $this->form_by_id( (string) ob_get_clean(), 'ran-booster-package-create-form' );
+		self::assertMatchesRegularExpression( '/<input type="checkbox" name="ran_booster\[dry-run\]" aria-describedby="ran-booster-link-installed-help"  >/', $unlocked );
+		self::assertStringContainsString( 'Manage an installed plugin without deploying it; its folder name must match the repository.', $unlocked );
 	}
 
 	/** @return array{default_provider: string, providers: list<array<string, mixed>>} */

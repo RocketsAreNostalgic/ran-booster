@@ -29,7 +29,10 @@ final class BoosterPluginRowTest extends TestCase {
 		require_once __DIR__ . '/BoosterPluginRowRuntimeFunctions.php';
 		$GLOBALS['ran_booster_plugin_row_hooks']             = array();
 		$GLOBALS['ran_booster_plugin_row_capability_checks'] = array();
-		$GLOBALS['ran_booster_plugin_row_capabilities']      = array( 'manage_options' => true );
+		$GLOBALS['ran_booster_plugin_row_capabilities']      = array(
+			'manage_options'  => true,
+			'install_plugins' => true,
+		);
 		$GLOBALS['ran_booster_plugin_row_multisite']         = false;
 		$GLOBALS['ran_booster_plugin_row_basename']          = 'ran-booster/ran-booster.php';
 		$GLOBALS['ran_booster_plugin_row_basename_inputs']   = array();
@@ -116,6 +119,25 @@ final class BoosterPluginRowTest extends TestCase {
 		self::assertSame( array(), $GLOBALS['ran_booster_plugin_row_reads'] );
 	}
 
+	public function test_users_with_manage_options_but_without_install_plugins_get_manage_and_export_but_no_connect(): void {
+		$GLOBALS['ran_booster_plugin_row_capabilities'] = array(
+			'manage_options'  => true,
+			'install_plugins' => false,
+		);
+		$this->booster( 'ready' )->prepare_plugin_action_links();
+
+		self::assertSame( array( self::EXPORT ), $this->row( 'ran-booster/ran-booster.php' ) );
+		self::assertSame(
+			array( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=managed%2Fmanaged.php">Manage with Booster</a>' ),
+			$this->row( 'managed/managed.php' )
+		);
+		self::assertSame( array(), $this->row( 'my-plugin/my-plugin.php', 'https://github.com/Owner/my-plugin' ), 'Rule 1 requires install_plugins.' );
+		self::assertSame( array(), $this->row( 'private/private.php', 'false' ), 'Rule 2 requires install_plugins.' );
+		self::assertSame( array(), $this->row( 'hand-built/hand-built.php' ), 'Rule 3 requires install_plugins.' );
+		self::assertSame( array( 'database', 'inventory' ), $GLOBALS['ran_booster_plugin_row_reads'], 'Without install_plugins, providers are never read.' );
+		self::assertSame( array(), $GLOBALS['ran_booster_plugin_row_transient_reads'], 'Without install_plugins, update_plugins is never read.' );
+	}
+
 	public function test_manage_with_booster_opens_the_plugins_own_settings(): void {
 		$this->booster( 'ready' )->prepare_plugin_action_links();
 
@@ -152,8 +174,15 @@ final class BoosterPluginRowTest extends TestCase {
 		self::assertSame( $connect( 'connect=private%2Fprivate.php' ), $this->row( 'private/private.php', 'false' ), 'Rule 2.' );
 		self::assertSame( $connect( 'connect=hand-built%2Fhand-built.php' ), $this->row( 'hand-built/hand-built.php' ), 'Rule 3.' );
 
+		$long_folder = str_repeat( 'a', 101 );
+		self::assertSame( $connect( 'connect=' . rawurlencode( $long_folder . '/main.php' ) ), $this->row( $long_folder . '/main.php', 'false' ), 'Folders over 100 chars within canonical bounds qualify.' );
+
 		self::assertSame( array(), $this->row( 'akismet/akismet.php' ), 'Listed under no_update.' );
+		self::assertSame( array(), $this->row( 'akismet/akismet.php', 'false' ), 'Listed under no_update ignores Update URI: false.' );
+		self::assertSame( array(), $this->row( 'akismet/akismet.php', 'https://github.com/owner/akismet' ), 'Listed under no_update ignores matching provider Update URI.' );
 		self::assertSame( array(), $this->row( 'vendor-updated/vendor-updated.php' ), 'Listed under response.' );
+		self::assertSame( array(), $this->row( 'vendor-updated/vendor-updated.php', 'false' ), 'Listed under response ignores Update URI: false.' );
+		self::assertSame( array(), $this->row( 'vendor-updated/vendor-updated.php', 'https://github.com/owner/vendor' ), 'Listed under response ignores matching provider Update URI.' );
 		self::assertSame( array(), $this->row( 'vendor/vendor.php', 'https://vendor.example/updates' ) );
 		self::assertSame( array(), $this->row( 'wporg/wporg.php', 'https://wordpress.org/plugins/wporg/' ) );
 		self::assertSame( array(), $this->row( 'hello.php', 'false' ), 'A single-file plugin.' );

@@ -148,6 +148,23 @@ final class DashboardIndexRoutingTest extends TestCase {
 			'connect'    => 'my-plugin/my-plugin.php',
 			'repository' => 'Owner/my-plugin',
 		);
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'  => true,
+			'install_plugins' => false,
+		);
+		self::assertSame( array(), $read->invoke( $dashboard ), 'Preselection requires install_plugins.' );
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'  => false,
+			'install_plugins' => true,
+		);
+		self::assertSame( array(), $read->invoke( $dashboard ), 'Preselection requires manage_options.' );
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'  => true,
+			'install_plugins' => true,
+		);
 		self::assertSame(
 			array(
 				'connect_identifier' => 'my-plugin/my-plugin.php',
@@ -156,10 +173,27 @@ final class DashboardIndexRoutingTest extends TestCase {
 			$read->invoke( $dashboard )
 		);
 
-		$_GET['repository'] = 'owner/"><script>alert(1)</script>';
+		$long_plugin = str_repeat( 'a', 101 ) . '/main.php';
+		$_GET        = array(
+			'connect'    => $long_plugin,
+			'repository' => 'Owner/' . str_repeat( 'a', 101 ),
+		);
+		self::assertSame(
+			array(
+				'connect_identifier' => $long_plugin,
+				'connect_repository' => 'Owner/' . str_repeat( 'a', 101 ),
+			),
+			$read->invoke( $dashboard ),
+			'Supported folders over 100 chars preselect cleanly.'
+		);
+
+		$_GET = array(
+			'connect'    => 'my-plugin/my-plugin.php',
+			'repository' => 'owner/"><script>alert(1)</script>',
+		);
 		self::assertSame( array( 'connect_identifier' => 'my-plugin/my-plugin.php' ), $read->invoke( $dashboard ), 'An unusable repository leaves the field empty.' );
 
-		foreach ( array( 'hello.php', '../../wp-config.php', 'x/"><svg onload=alert(1)>.php', array( 'x/x.php' ) ) as $connect ) {
+		foreach ( array( 'hello.php', '../../wp-config.php', 'x/"><svg onload=alert(1)>.php', str_repeat( 'a', 192 ) . '/main.php', array( 'x/x.php' ) ) as $connect ) {
 			$_GET = array(
 				'connect'    => $connect,
 				'repository' => 'owner/repo',

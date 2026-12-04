@@ -1027,6 +1027,37 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		}
 	}
 
+	/** @return iterable<string, array{string}> */
+	public static function branch_readiness_link_ids(): iterable {
+		yield 'padded id' => array( 'repo-id ' );
+		yield 'query characters' => array( 'repo+id%20&view#part' );
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'branch_readiness_link_ids' )]
+	public function test_branch_readiness_link_keeps_the_saved_repository_id( string $saved_id ): void {
+		$provider_code              = 'gh';
+		$provider_repository_id     = $saved_id;
+		$provider_webhook_available = true;
+		$repository_value           = 'owner/repo';
+		$branch_value               = 'main';
+		$saved_subdirectory_value   = '';
+		$deployment_policy          = DeploymentPolicy::AUTOMATIC->value;
+		$package_branch_readiness   = array( 'repository' => array( 'repository_id' => $saved_id ) );
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$html = (string) ob_get_clean();
+		if ( 1 !== preg_match( '~href="([^"]+)">Manage webhooks</a>~', $html, $matches ) ) {
+			self::fail( 'Branch readiness must link to the repository webhook settings.' );
+		}
+		$parts = wp_parse_url( html_entity_decode( $matches[1] ) );
+		self::assertIsArray( $parts );
+		$query = array();
+		wp_parse_str( $parts['query'] ?? '', $query );
+		self::assertSame( $saved_id, $query['repository'] ?? null );
+		self::assertSame( 'branch', $query['repository_view'] ?? null );
+	}
+
 	public function test_deployment_policy_disables_automatic_without_webhook_support(): void {
 		$deployment_policy                = DeploymentPolicy::AUTOMATIC->value;
 		$provider_webhook_available       = false;

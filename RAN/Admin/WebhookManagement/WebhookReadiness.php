@@ -5,6 +5,7 @@ declare( strict_types = 1 );
 namespace RAN\Admin\WebhookManagement;
 
 use Closure;
+use RAN\Admin\AdminRoutes;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderCode;
@@ -456,7 +457,7 @@ final class WebhookReadiness {
 				),
 				'status'                => $eligible ? self::READY : self::BLOCKED,
 				'reason_codes'          => $reasons,
-				'local_secret_coverage' => $this->local_secret_coverage( $entry['repository'], $repository_id, $profiles ),
+				'local_secret_coverage' => self::local_secret_coverage( $entry['repository'], $repository_id, $profiles ),
 				'eligible'              => $eligible,
 			);
 		}
@@ -465,7 +466,7 @@ final class WebhookReadiness {
 	}
 
 	/** @param array<string, array<string, mixed>>|null $profiles */
-	private function local_secret_coverage( string $repository, ?string $repository_id, ?array $profiles ): string {
+	public static function local_secret_coverage( string $repository, ?string $repository_id, ?array $profiles ): string {
 		if ( null === $profiles ) {
 			return self::SECRET_UNKNOWN;
 		}
@@ -561,7 +562,7 @@ final class WebhookReadiness {
 	}
 
 	private function valid_repository_id( string $repository_id ): bool {
-		return '' !== trim( $repository_id ) && strlen( $repository_id ) <= 191 && 1 !== preg_match( '/[\x00-\x1F\x7F]/', $repository_id );
+		return '' !== AdminRoutes::repository_id( $repository_id );
 	}
 
 	private function valid_mutable_webhook_profile_id( string $profile_id ): bool {

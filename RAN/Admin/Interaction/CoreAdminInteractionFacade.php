@@ -169,9 +169,13 @@ final class CoreAdminInteractionFacade implements
 			if ( in_array( $panel, \RAN\Admin\AdminRoutes::PROVIDER_TASKS, true ) && 'status' !== $panel ) {
 				$args['panel'] = $panel;
 				if ( 'repositories' === $panel ) {
-					$repository = $this->query_text( 'repository', 191 );
+					$repository = $this->requested_repository_id();
 					if ( '' !== $repository ) {
 						$args['repository'] = $repository;
+						$repository_view    = $this->query_value( 'repository_view' );
+						if ( in_array( $repository_view, \RAN\Admin\AdminRoutes::REPOSITORY_VIEWS, true ) ) {
+							$args['repository_view'] = $repository_view;
+						}
 					}
 				}
 			}
@@ -336,17 +340,11 @@ final class CoreAdminInteractionFacade implements
 		return is_string( $value ) ? sanitize_key( wp_unslash( $value ) ) : '';
 	}
 
-	private function query_text( string $key, int $maximum_length ): string {
-		// Read-only provider presentation state does not authorize mutation.
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only presentation text is bounded and rejects control bytes; it does not authorize an operation.
-		$value = $_GET[ $key ] ?? null;
-		$value = is_string( $value ) ? trim( wp_unslash( $value ) ) : '';
+	private function requested_repository_id(): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- This read-only route selector is validated below and grants no mutation authority.
+		$value = $_GET['repository'] ?? null;
 
-		return '' !== $value
-			&& strlen( $value ) <= $maximum_length
-			&& 1 !== preg_match( '/[\x00-\x1F\x7F]/', $value )
-				? $value
-				: '';
+		return \RAN\Admin\AdminRoutes::repository_id( is_string( $value ) ? wp_unslash( $value ) : null );
 	}
 
 	/** @return array<string, int|string> */

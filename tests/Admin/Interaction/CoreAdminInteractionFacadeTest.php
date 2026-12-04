@@ -816,13 +816,42 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 			$request->canonical_url
 		);
 
-		$_GET['repository'] = str_repeat( 'a', 192 );
-		$request            = $this->facade()->provider_profile_request( 'save-webhook-profile', 'fixture' );
+		foreach ( array( array( '101' ), '  ', "repo\x7f", str_repeat( 'a', 192 ) ) as $invalid ) {
+			$_GET['repository'] = $invalid;
+			$request            = $this->facade()->provider_profile_request( 'save-webhook-profile', 'fixture' );
 
-		self::assertSame(
-			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories',
-			$request->canonical_url
+			self::assertSame(
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories',
+				$request->canonical_url
+			);
+		}
+	}
+
+	/** @return iterable<string, array{string}> */
+	public static function profile_return_repository_ids(): iterable {
+		yield 'padded id' => array( 'repo-id ' );
+		yield 'query characters' => array( 'repo+id%20&view#part' );
+	}
+
+	#[DataProvider( 'profile_return_repository_ids' )]
+	public function test_signed_profile_return_preserves_the_exact_repository_detail( string $repository_id ): void {
+		$facade  = $this->facade();
+		$_GET    = array(
+			'panel'           => 'repositories',
+			'repository'      => $repository_id,
+			'repository_view' => 'branch',
 		);
+		$request = $facade->provider_profile_request( 'save-webhook-profile', 'fixture' );
+		$this->capture_termination(
+			fn () => $facade->respond_to_provider_profile_success( $request, 'Signing secret saved.' )
+		);
+
+		self::assertCount( 1, $this->redirects );
+		$query = $this->load_query_from_url( $this->redirects[0] );
+		self::assertSame( $repository_id, $query['repository'] ?? null );
+		self::assertSame( 'branch', $query['repository_view'] ?? null );
+		$facade->prepare_pending_feedback();
+		self::assertCount( 1, $GLOBALS['ran_booster_interaction_test_actions']['admin_notices'] ?? array() );
 	}
 
 	public function test_a_signed_rotation_marker_survives_the_save_return_on_single_site_and_multisite(): void {

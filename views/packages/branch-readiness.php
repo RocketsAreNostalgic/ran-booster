@@ -23,10 +23,8 @@ $repository_readiness            = is_array( $package_branch_readiness['reposito
 $repository_reasons              = is_array( $repository_readiness['reason_codes'] ?? null )
 	? $repository_readiness['reason_codes']
 	: array();
-$readiness_repository_id         = is_string( $repository_readiness['repository_id'] ?? null )
-	? trim( $repository_readiness['repository_id'] )
-	: '';
-$persisted_repository_id         = trim( (string) ( $provider_repository_id ?? '' ) );
+$readiness_repository_id         = \RAN\Admin\AdminRoutes::repository_id( $repository_readiness['repository_id'] ?? null );
+$persisted_repository_id         = \RAN\Admin\AdminRoutes::repository_id( $provider_repository_id ?? null );
 $identity_conflict               = in_array( 'repository_identity_conflict', $repository_reasons, true );
 $repository_locator_invalid      = in_array( 'repository_locator_invalid', $repository_reasons, true );
 $repository_id                   = '' !== $readiness_repository_id
@@ -36,7 +34,7 @@ $provider_settings_url           = add_query_arg(
 	array_filter(
 		array(
 			'panel'           => 'repositories',
-			'repository'      => $repository_id,
+			'repository'      => rawurlencode( $repository_id ),
 			'repository_view' => 'branch',
 		),
 		static fn ( string $value ): bool => '' !== $value

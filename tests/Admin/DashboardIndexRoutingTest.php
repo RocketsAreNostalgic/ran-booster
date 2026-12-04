@@ -1645,6 +1645,35 @@ final class DashboardIndexRoutingTest extends TestCase {
 		}
 	}
 
+	/** @return iterable<string, array{string}> */
+	public static function opaque_repository_link_ids(): iterable {
+		yield 'padded id' => array( 'repo-id ' );
+		yield 'query characters' => array( 'repo+id%20&view#part' );
+	}
+
+	#[DataProvider( 'opaque_repository_link_ids' )]
+	public function test_package_push_link_selects_the_exact_repository_id( string $repository_id ): void {
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn(
+			array(
+				$this->managed_package( 'plugin/exact.php', 'Exact', $repository_id, provider: 'bb', repository: 'workspace/exact' ),
+				$this->managed_package( 'plugin/other.php', 'Other', 'repo-id', provider: 'bb', repository: 'workspace/other' ),
+			)
+		);
+		$url = \RAN\Admin\PackagePagePresenter::push_to_deploy_url( 'https://example.test/wp-admin/admin.php', 'bb', $repository_id );
+		self::assertIsString( $url );
+		$parts = wp_parse_url( $url );
+		self::assertIsArray( $parts );
+		$query = array();
+		wp_parse_str( $parts['query'] ?? '', $query );
+		$_GET = $query;
+
+		$data = $this->dashboard( $this->createStub( SecretsFile::class ), plugins: $plugins, provider_credentials: true )->get_index()['data'];
+		self::assertSame( $repository_id, $data['selected_repository_row']['repository_id'] ?? null );
+		self::assertSame( 'workspace/exact', $data['selected_repository_row']['repository'] ?? null );
+		self::assertSame( 'branch', $data['repository_view'] );
+	}
+
 	public function test_repository_release_callback_uses_the_exact_published_releases_return_url(): void {
 		$_GET    = array(
 			'tab'             => 'bb',
@@ -1910,6 +1939,42 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertCount( 1, $projection['readiness'] );
 		self::assertNull( $projection['readiness'][0]['repository_id'] );
 		self::assertSame( array( 'repository_identity_conflict' ), $projection['readiness'][0]['reason_codes'] );
+	}
+
+	public function test_signing_secret_usage_requires_a_locator_and_an_exact_authority_id(): void {
+		$secrets  = $this->createStub( SecretsFile::class );
+		$profiles = array();
+		foreach ( array( '01', '1', '301', '301 ' ) as $index => $authority ) {
+			$profile_id              = 'wh_' . str_repeat( (string) $index, 24 );
+			$profiles[ $profile_id ] = array(
+				'id'           => $profile_id,
+				'label'        => 'Secret ' . $index,
+				'scope'        => 'repository',
+				'target'       => 'owner/saved',
+				'authority_id' => $authority,
+				'source'       => 'file',
+				'configured'   => true,
+			);
+		}
+		$secrets->method( 'webhook_profiles' )->willReturn( $profiles );
+		$slash = $this->repository_list_and_readiness(
+			array( $this->managed_package( 'plugin/slash.php', 'Slash', '301', provider: 'bb', repository: '///' ) ),
+			$secrets
+		);
+		self::assertSame( array( 0, 0, 0, 0 ), array_column( $slash['webhook_rows'], 'usage_total' ) );
+		self::assertSame( array( array(), array(), array(), array() ), array_column( $slash['webhook_rows'], 'push_repositories' ) );
+		self::assertSame( WebhookReadiness::SECRET_NONE, $slash['readiness'][0]['local_secret_coverage'] );
+
+		$packages = array();
+		foreach ( array_values( $profiles ) as $index => $profile ) {
+			$packages[] = $this->managed_package( 'plugin/pkg-' . $index . '.php', 'Package ' . $index, $profile['authority_id'], provider: 'bb', repository: 'owner/repo-' . $index );
+		}
+		$projection = $this->repository_list_and_readiness( $packages, $secrets );
+		self::assertCount( 4, $projection['webhook_rows'] );
+		foreach ( $projection['webhook_rows'] as $index => $row ) {
+			self::assertSame( 1, $row['usage_total'] );
+			self::assertSame( array( 'owner/repo-' . $index ), array_column( $row['usage']['repositories'], 'target' ) );
+		}
 	}
 
 	public function test_signing_secret_lists_the_same_push_to_deploy_link_in_either_package_order(): void {

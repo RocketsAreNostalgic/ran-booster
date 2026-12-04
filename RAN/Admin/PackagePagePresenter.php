@@ -184,11 +184,9 @@ final class PackagePagePresenter {
 		bool $provider_available = true
 	): ?string {
 		$provider_code = trim( $provider_code );
-		$repository_id = trim( $repository_id );
+		$repository_id = AdminRoutes::repository_id( $repository_id );
 		if ( '' === $provider_code
 			|| '' === $repository_id
-			|| strlen( $repository_id ) > 191
-			|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $repository_id )
 			|| ! $provider_available
 			|| ! current_user_can( 'manage_options' ) ) {
 			return null;
@@ -241,7 +239,7 @@ final class PackagePagePresenter {
 			if ( ! is_array( $provider_evidence ) ) {
 				continue;
 			}
-			$repository_id    = trim( (string) ( $package->get_provider_repository_id() ?? '' ) );
+			$repository_id    = AdminRoutes::repository_id( $package->get_provider_repository_id() );
 			$verified_push_at = '' !== $repository_id && is_string( $provider_evidence['deliveries'][ $repository_id ] ?? null )
 				? $provider_evidence['deliveries'][ $repository_id ]
 				: null;

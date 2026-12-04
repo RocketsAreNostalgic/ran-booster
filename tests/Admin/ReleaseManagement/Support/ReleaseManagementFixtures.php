@@ -53,7 +53,8 @@ final class ReleaseManagementFixture {
 		string $last_checked_at = '2026-07-24T20:00:00+00:00',
 		string $preflight_reason = '',
 		int $revision = 3,
-		string $installed_version = '1.0.0'
+		string $installed_version = '1.0.0',
+		string $repository_id = '101'
 	): ReleaseTrackingStatus {
 		$identifier = 'theme' === $type ? 'example-theme' : 'example/example.php';
 
@@ -62,7 +63,7 @@ final class ReleaseManagementFixture {
 			$identifier,
 			$source,
 			$revision,
-			'101',
+			$repository_id,
 			$deployment_policy,
 			new ReleaseTrackingEligibility(
 				$eligibility_code,

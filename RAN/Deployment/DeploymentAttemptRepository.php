@@ -1503,8 +1503,7 @@ final class DeploymentAttemptRepository {
 	private function assert_safe_text( string $value, int $limit ): void {
 		if ( '' === $value || strlen( $value ) > $limit || preg_match( '//u', $value ) !== 1
 			|| preg_match( '/[[:cntrl:]]/', $value ) === 1
-			|| preg_match( '/(?:https?:\/\/|[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s]*@/i', $value ) === 1
-			|| preg_match( '/\b(?:authorization|bearer|token|secret|password|signature)\b\s*[:=]/i', $value ) === 1 ) {
+			|| CredentialShapedRef::matches( $value ) ) {
 			throw DeploymentStorageFailure::invalid_record();
 		}
 	}

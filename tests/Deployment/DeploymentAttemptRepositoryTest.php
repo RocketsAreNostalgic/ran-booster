@@ -634,6 +634,26 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		}
 	}
 
+	#[\PHPUnit\Framework\Attributes\DataProviderExternal( CredentialShapedRefTest::class, 'token_shapes' )]
+	public function test_token_shaped_provider_text_is_refused_before_any_write( string $token ): void {
+		$request = $this->request( 'example', false );
+		foreach ( array(
+			fn () => $this->repository->admit_and_claim_manual( 'install', 'plugin', 'gh', $token, $request, 'main', 'branch', 0 ),
+			fn () => $this->repository->admit_and_claim_manual( 'install', 'plugin', 'gh', 'R_example', $request, $token, 'branch', 0 ),
+			fn () => $this->repository->admit_webhook_batch( 'gh', $token, str_repeat( 'b', 64 ), array( $this->target( 'example' ) ) ),
+			fn () => $this->repository->record_resolved_ref( 1, $token ),
+		) as $write ) {
+			$queries = $this->database->queries;
+			try {
+				$write();
+				self::fail( 'Token-shaped provider text was accepted.' );
+			} catch ( DeploymentStorageFailure $failure ) {
+				self::assertSame( DeploymentStorageFailure::invalid_record()->getMessage(), $failure->getMessage() );
+				self::assertSame( $queries, $this->database->queries );
+			}
+		}
+	}
+
 	public function test_shared_row_limit_configuration_defaults_and_only_accepts_bounded_integers(): void {
 		self::assertSame(
 			array(

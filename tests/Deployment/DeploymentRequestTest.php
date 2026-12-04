@@ -135,6 +135,7 @@ final class DeploymentRequestTest extends TestCase {
 		foreach ( array( 'token=ref-canary-840', 'feature/BEARER:ref-canary-840', 'authorization=ref-canary-840', 'secret:ref-canary-840', 'password=ref-canary-840', 'signature:ref-canary-840', 'https://ref-canary-840@example.test/repo', 'ssh://ref-canary-840@example.test/repo' ) as $ref ) {
 			yield $ref => array( $ref );
 		}
+		yield from CredentialShapedRefTest::token_shapes();
 	}
 
 	#[DataProvider( 'credential_shaped_refs' )]

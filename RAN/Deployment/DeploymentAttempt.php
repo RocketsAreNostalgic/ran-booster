@@ -272,8 +272,7 @@ final readonly class DeploymentAttempt {
 	private static function safe_text( mixed $value, int $limit ): string {
 		if ( ! is_string( $value ) || '' === $value || strlen( $value ) > $limit || preg_match( '//u', $value ) !== 1
 			|| preg_match( '/[[:cntrl:]]/', $value ) === 1
-			|| preg_match( '/(?:https?:\/\/|[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s]*@/i', $value ) === 1
-			|| preg_match( '/\b(?:authorization|bearer|token|secret|password|signature)\b\s*[:=]/i', $value ) === 1 ) {
+			|| CredentialShapedRef::matches( $value ) ) {
 			throw new InvalidArgumentException( 'A stored deployment field is invalid.' );
 		}
 

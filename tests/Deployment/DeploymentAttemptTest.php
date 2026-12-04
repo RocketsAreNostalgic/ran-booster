@@ -32,6 +32,27 @@ final class DeploymentAttemptTest extends TestCase {
 		}
 	}
 
+	#[\PHPUnit\Framework\Attributes\DataProviderExternal( CredentialShapedRefTest::class, 'token_shapes' )]
+	public function test_persisted_provider_text_refuses_token_shapes( string $token ): void {
+		DeploymentAttempt::from_database( $this->provider_text_row() );
+		foreach ( array( 'provider_repository_id', 'requested_ref', 'resolved_ref', 'delivery_id' ) as $field ) {
+			$row           = $this->provider_text_row();
+			$row[ $field ] = $token;
+			try {
+				DeploymentAttempt::from_database( $row );
+				self::fail( 'A token-shaped ' . $field . ' was hydrated.' );
+			} catch ( DeploymentStorageFailure ) {
+				self::addToAssertionCount( 1 );
+			}
+		}
+	}
+
+	public function test_persisted_provider_text_keeps_legitimate_refs_and_identities(): void {
+		$safe = DeploymentAttempt::from_database( $this->provider_text_row() )->safe_data();
+		self::assertSame( 'dependabot/npm_and_yarn/lodash-4.17.21', $safe['requested_ref'] );
+		self::assertSame( str_repeat( '0123456789abcdef', 2 ) . '01234567', $safe['resolved_ref'] );
+	}
+
 	public function test_persisted_outcome_identifier_remains_lowercase(): void {
 		$row                 = $this->row();
 		$row['outcome_code'] = 'DEPLOYED';
@@ -122,6 +143,18 @@ final class DeploymentAttemptTest extends TestCase {
 
 		$this->expectException( DeploymentStorageFailure::class );
 		DeploymentAttempt::from_database( $row );
+	}
+
+	/** @return array<string, mixed> A webhook row carrying every stored provider text field with a legitimate value. */
+	private function provider_text_row(): array {
+		return array(
+			'source'                 => 'webhook',
+			'provider_repository_id' => '{a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d}',
+			'requested_ref'          => 'dependabot/npm_and_yarn/lodash-4.17.21',
+			'resolved_ref'           => str_repeat( '0123456789abcdef', 2 ) . '01234567',
+			'delivery_id'            => '72d3162e-cc78-11e3-81ab-4c9367dc0958',
+			'delivery_digest'        => str_repeat( 'b', 64 ),
+		) + $this->row();
 	}
 
 	/** @return array<string, mixed> */

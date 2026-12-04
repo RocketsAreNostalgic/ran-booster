@@ -123,13 +123,9 @@ function wp_create_nonce( string $action ): string {
 	return 'nonce-for-' . $action;
 }
 
+/** Returns the configured WordPress tick (1 current, 2 previous) for a valid nonce. */
 function wp_verify_nonce( string $nonce, string $action ): int|false {
-	$age = $GLOBALS['ran_booster_release_management_test_nonce_age'] ?? null;
-	if ( is_int( $age ) ) {
-		return $age;
-	}
-
-	return hash_equals( wp_create_nonce( $action ), $nonce ) ? 1 : false;
+	return hash_equals( wp_create_nonce( $action ), $nonce ) ? ( $GLOBALS['ran_booster_release_management_test_nonce_age'] ?? 1 ) : false;
 }
 
 function sanitize_key( mixed $value ): string {

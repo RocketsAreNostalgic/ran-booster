@@ -1111,6 +1111,47 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertEmpty( $result['data']['chosen_install'] );
 	}
 
+	#[DataProvider( 'valid_nonce_ticks' )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_chosen_install_nonces_accept_both_valid_ticks_and_reject_invalid_nonces( int $tick ): void {
+		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
+		require_once __DIR__ . '/../../WordPress/ReadOnlyCheckWordPressFunctions.php';
+		$GLOBALS['ran_booster_release_management_test_nonce_age'] = $tick;
+		$tracking                       = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
+		$tracking->candidate_inspection = new ReleaseTrackingPreflight( ReleaseTrackingPreflight::READY, 'example-plugin', '1.0.0', release_tag: 'v1.0.0', release_identity: '42', artifact_identity: 'asset42', artifact_sha256: str_repeat( 'a', 64 ) );
+		$controls                       = ReleaseManagementFixture::controls( $tracking );
+		$request                        = array(
+			'expected_type'            => 'plugin',
+			'expected_identifier'      => 'example/example.php',
+			'expected_source_revision' => '3',
+			'release_channel'          => 'stable',
+			'release_id'               => '42',
+			'release_tag'              => 'v1.0.0',
+			'_wpnonce'                 => \RAN\Admin\ReleaseManagement\wp_create_nonce( $tracking->nonce_action( 'inspect_candidate', 'plugin', 'example/example.php', 3, 'stable' ) ),
+		);
+		$forged                         = array( '_wpnonce' => 'forged' );
+		self::assertSame( 'invalid_request', $controls->process_managed_browser_request( 'inspect_candidate', $forged + $request )['code'] );
+		$chosen = $controls->process_managed_browser_request( 'inspect_candidate', $request )['data']['chosen_install'];
+
+		$GLOBALS['ran_booster_read_only_check'] = array(
+			'calls'  => array(),
+			'answer' => array(
+				'status'               => 'installed',
+				'code'                 => 'update_completed',
+				'finalization_pending' => false,
+				'finalization'         => array(
+					'commit'          => 'completed',
+					'host_completion' => 'completed',
+				),
+			),
+		);
+		self::assertStringContainsString( 'invalid_request', $controls->process_admin_post_request( 'install_chosen', $forged + array_merge( $request, $chosen ) ) );
+		self::assertSame( array(), $GLOBALS['ran_booster_read_only_check']['calls'] );
+		self::assertStringContainsString( 'chosen_installed', $controls->process_admin_post_request( 'install_chosen', array_merge( $request, $chosen ) ) );
+		self::assertCount( 1, $GLOBALS['ran_booster_read_only_check']['calls'] );
+	}
+
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_allow_downgrades_alone_lets_a_manual_package_install_an_older_stable_release(): void {
@@ -3319,9 +3360,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 				$tampered[ $key ] = 'changed';
 				$controls->process_admin_post_request( 'enable', $tampered );
 			}
+			// A previous-tick nonce is still valid, so only the missing older consent refuses this one.
 			$GLOBALS['ran_booster_release_management_test_nonce_age'] = 2;
-			$controls->process_admin_post_request( 'enable', $request );
-			unset( $GLOBALS['ran_booster_release_management_test_nonce_age'] );
 			if ( 'older' === $choice ) {
 				$controls->process_admin_post_request( 'enable', $request );
 				$checkbox = $consent->item( 0 );
@@ -3331,6 +3371,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			}
 			self::assertSame( array( 'list_candidates' ), array_column( $tracking->calls, 0 ) );
 			$controls->process_admin_post_request( 'enable', $request );
+			unset( $GLOBALS['ran_booster_release_management_test_nonce_age'] );
 			self::assertSame( array( 'list_candidates', 'enable' ), array_column( $tracking->calls, 0 ) );
 			self::assertSame(
 				array(
@@ -3962,6 +4003,82 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		);
 		self::assertFalse( $disabled['successful'] );
 		self::assertSame( 'policy_disabled', $disabled['code'] );
+	}
+
+	/** @return array<string, array{int}> */
+	public static function valid_nonce_ticks(): array {
+		return array(
+			'current tick'  => array( 1 ),
+			'previous tick' => array( 2 ),
+		);
+	}
+
+	#[DataProvider( 'valid_nonce_ticks' )]
+	public function test_switch_and_signed_result_nonces_accept_both_valid_ticks_and_reject_invalid_nonces( int $tick ): void {
+		$GLOBALS['ran_booster_release_management_test_nonce_age'] = $tick;
+		$tracking                = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
+		$tracking->enable_result = ReleaseTrackingResult::failed( 'release_unavailable', 'Published release assets could not be validated.' );
+		$controls                = ReleaseManagementFixture::controls( $tracking );
+		$request                 = $this->request( 'enable' ) + array(
+			'release_channel' => 'stable',
+			'confirm_switch'  => '1',
+		);
+		foreach ( array(
+			'_wpnonce'                => 'invalid_request',
+			'confirmed_release_nonce' => 'release_selection_changed',
+		) as $field => $code ) {
+			$url = $controls->process_admin_post_request( 'enable', array( $field => 'forged' ) + $request );
+			self::assertStringContainsString( 'ran_booster_release_result=' . $code, $url, $field );
+		}
+		self::assertSame( array(), $tracking->calls );
+
+		$_GET = $this->query_of( $controls->process_admin_post_request( 'enable', $request ) );
+		self::assertSame( array( 'enable' ), array_column( $tracking->calls, 0 ) );
+		$package = new PackageProjection();
+		ob_start();
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
+		self::assertStringContainsString( '<code>release_unavailable</code>', (string) ob_get_clean() );
+		$_GET['ran_booster_release_result_nonce'] = 'forged';
+		ob_start();
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
+		self::assertStringNotContainsString( '<code>release_unavailable</code>', (string) ob_get_clean() );
+	}
+
+	#[DataProvider( 'valid_nonce_ticks' )]
+	public function test_return_preflight_listing_and_return_nonces_accept_both_valid_ticks_and_reject_invalid_nonces( int $tick ): void {
+		$GLOBALS['ran_booster_release_management_test_nonce_age'] = $tick;
+		$tracking                 = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
+		$tracking->candidate_list = new RepositoryReleaseCandidateList( array( new RepositoryReleaseCandidate( '42', 'v1.2.0', '1.2.0', false, '2026-08-20T09:00:00Z', array( 'example.zip' ) ) ) );
+		$controls                 = ReleaseManagementFixture::controls( $tracking );
+		$forged                   = array( '_wpnonce' => 'forged' );
+
+		$preflight = array(
+			'expected_type'            => 'plugin',
+			'expected_identifier'      => 'example/example.php',
+			'expected_source_revision' => '3',
+			'target_branch'            => 'main',
+			'_wpnonce'                 => $this->nonce( 'return_preflight' ),
+		);
+		self::assertSame( 'invalid_request', $controls->process_return_preflight_request( $forged + $preflight )['code'] );
+		self::assertTrue( $controls->process_return_preflight_request( $preflight )['successful'] );
+
+		$listing = $this->managed_request( 'list_candidates' );
+		self::assertSame( 'invalid_request', $controls->process_managed_browser_request( 'list_candidates', $forged + $listing )['code'] );
+		self::assertTrue( $controls->process_managed_browser_request( 'list_candidates', $listing )['successful'] );
+
+		$return = $this->request( 'return_to_branch' ) + array( 'confirm_return' => '1' );
+		foreach ( array(
+			'_wpnonce'               => 'invalid_request',
+			'confirmed_return_nonce' => 'branch_selection_changed',
+		) as $field => $code ) {
+			$url = $controls->process_admin_post_request( 'return_to_branch', array( $field => 'forged' ) + $return );
+			self::assertStringContainsString( 'ran_booster_release_result=' . $code, $url, $field );
+		}
+		$refused = $tracking->last_confirmed_return;
+		self::assertNull( $refused );
+		$GLOBALS['ran_booster_feedback_test'] = array( 'meta' => array() );
+		$controls->process_admin_post_request( 'return_to_branch', $return );
+		self::assertSame( 'main', $tracking->last_confirmed_return['branch'] ?? null );
 	}
 
 	public function test_return_to_branch_post_rejects_tampering_and_enforces_older_branch_consent(): void {

@@ -175,7 +175,7 @@ final class ManagedReleaseBrowserOperations {
 			$status = $this->releases->status( $type, $identifier );
 			$scope  = $this->releases->nonce_action( 'inspect_candidate', $type, $identifier, $revision, $channel );
 			return match ( true ) {
-				1 !== wp_verify_nonce( $nonce, $this->chosen_action( $scope, $chosen ) ) => 'invalid_request',
+				false === wp_verify_nonce( $nonce, $this->chosen_action( $scope, $chosen ) ) => 'invalid_request',
 				$status->installed_version() !== $chosen['installed_version'] => 'confirmation_changed',
 				! $this->chosen_allowed( $status, $revision, $channel, $chosen['release_id'], $chosen['release_version'] ) => 'invalid_request',
 				default => '',

@@ -41,7 +41,14 @@ final class ProviderRepositoryRowsNormalizer {
 		$site_ready     = null !== $site && 'ready' === ( $site['status'] ?? null );
 		$base_url       = ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) )
 			. '?page=ran-booster&tab=' . rawurlencode( $provider_code );
-		$provider_url   = static fn ( array $args = array() ): string => add_query_arg( $args, $base_url );
+		$provider_url   = static function ( array $args = array() ) use ( $base_url ): string {
+			// WordPress expects new query values to be URL-encoded.
+			if ( is_string( $args['repository'] ?? null ) ) {
+				$args['repository'] = rawurlencode( $args['repository'] );
+			}
+
+			return add_query_arg( $args, $base_url );
+		};
 		$task_urls      = array();
 		$task_requests  = array();
 		foreach ( \RAN\Admin\AdminRoutes::PROVIDER_TASKS as $task ) {
@@ -102,7 +109,7 @@ final class ProviderRepositoryRowsNormalizer {
 					'page'            => 'ran-booster',
 					'tab'             => $provider_code,
 					'panel'           => 'repositories',
-					'repository'      => $model['requested_id'],
+					'repository'      => rawurlencode( $model['requested_id'] ),
 					'repository_view' => $view,
 				);
 			}

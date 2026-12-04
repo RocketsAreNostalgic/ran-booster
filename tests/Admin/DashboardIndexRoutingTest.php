@@ -1598,6 +1598,53 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-provider__footer', $html );
 	}
 
+	/** @return iterable<string, array{string}> */
+	public static function release_repository_route_ids(): iterable {
+		yield 'trailing whitespace' => array( 'repo-id ' );
+		yield 'query delimiters and surrounding whitespace' => array( ' repo&+=#%/ ' );
+	}
+
+	#[DataProvider( 'release_repository_route_ids' )]
+	public function test_release_repository_manage_link_preserves_the_provider_id( string $repository_id ): void {
+		$_GET    = array(
+			'tab'   => 'bb',
+			'panel' => 'repositories',
+		);
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn(
+			array(
+				$this->managed_package( 'plugin/route.php', 'Route Plugin', $repository_id, \RAN\PackageSource::RELEASE_ASSET, 'bb', repository: 'workspace/route' ),
+			)
+		);
+		$dashboard = $this->dashboard( $this->createStub( SecretsFile::class ), plugins: $plugins, provider_credentials: true );
+		$list      = $dashboard->get_index()['data'];
+		self::assertCount( 1, $list['repository_table_rows'] );
+		$row = $list['repository_table_rows'][0];
+		self::assertSame( 'release_asset', $row['source_key'] );
+		self::assertNotSame( '', $row['detail_url'] );
+
+		// Follow the generated link through the same query decoding as a GET request.
+		$parts = wp_parse_url( $row['detail_url'] );
+		self::assertIsArray( $parts );
+		$query = array();
+		wp_parse_str( $parts['query'] ?? '', $query );
+		self::assertSame( $repository_id, $query['repository'] ?? null );
+
+		$_GET   = $query;
+		$detail = $dashboard->get_index()['data'];
+		self::assertSame( $repository_id, $detail['requested_repository_id'] );
+		self::assertSame( $repository_id, $detail['selected_repository_row']['repository_id'] ?? null );
+		self::assertSame( 'workspace/route', $detail['selected_repository_row']['repository'] ?? null );
+
+		foreach ( array( $detail['provider_return_url'], $detail['repository_view_urls']['releases'], $detail['repository_view_request_urls']['releases'] ) as $url ) {
+			$parts = wp_parse_url( $url );
+			self::assertIsArray( $parts );
+			$query = array();
+			wp_parse_str( $parts['query'] ?? '', $query );
+			self::assertSame( $repository_id, $query['repository'] ?? null );
+		}
+	}
+
 	public function test_repository_release_callback_uses_the_exact_published_releases_return_url(): void {
 		$_GET    = array(
 			'tab'             => 'bb',

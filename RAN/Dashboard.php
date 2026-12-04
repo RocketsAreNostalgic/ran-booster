@@ -1998,9 +1998,12 @@ class Dashboard {
 			return '';
 		}
 
-		$candidate = trim( wp_unslash( $value ) );
+		$candidate = wp_unslash( $value );
+		if ( 'repository' !== $key ) {
+			$candidate = trim( $candidate );
+		}
 
-		return '' !== $candidate
+		return '' !== trim( $candidate )
 			&& strlen( $candidate ) <= 191
 			&& 1 !== preg_match( '/[\x00-\x1F\x7F]/', $candidate )
 			? $candidate

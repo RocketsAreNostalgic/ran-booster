@@ -59,7 +59,21 @@ final class DashboardBranchCheckCacheTest extends TestCase {
 
 	/** @return list<array{bool, string}> */
 	public static function cache_write_provider(): array {
-		return array( array( false, 'branch_unavailable' ), array( false, 'branch_redirected' ), array( true, 'branch_unavailable' ), array( true, 'branch_redirected' ) );
+		return array(
+			array( false, 'branch_unavailable' ),
+			array( false, 'branch_redirected' ),
+			array( false, 'credential_rejected' ),
+			array( false, 'credential_expired' ),
+			array( false, 'credential_unavailable' ),
+			array( false, 'access_denied' ),
+			array( false, 'not_found_or_no_access' ),
+			array( false, 'repository_changed' ),
+			array( false, 'rate_limited' ),
+			array( false, 'provider_unreachable' ),
+			array( true, 'branch_unavailable' ),
+			array( true, 'branch_redirected' ),
+			array( true, 'credential_rejected' ),
+		);
 	}
 
 	#[DataProvider( 'cache_write_provider' )]

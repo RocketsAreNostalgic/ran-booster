@@ -306,7 +306,7 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 	}
 
 	#[\PHPUnit\Framework\Attributes\DataProvider( 'specific_branch_failures' )]
-	public function test_specific_branch_failures_are_rejected_without_verification_evidence( string $outcome, string $reason ): void {
+	public function test_specific_branch_failures_are_rejected_without_verification_evidence( string $outcome, string $reason, string $expected_status = 'rejected' ): void {
 		$store   = new InMemoryRepositoryBranchCheckEvidenceStore();
 		$package = new BranchEvidencePackage( new ManagedRepository( 'gh', 'owner/example', '42', 'main' ) );
 		$store->begin_check( 'plugin', $package, 'profile-a' );
@@ -316,17 +316,33 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 
 		self::assertSame( $outcome, $store->find( 'plugin', $package, 'profile-a' )['outcome'] ?? null );
 		self::assertCount( 1, $store->records['records'] );
-		self::assertSame( 'rejected', $store->database->records[2]['status'] );
+		self::assertSame( $expected_status, $store->database->records[2]['status'] );
 		self::assertSame( 'none', $store->database->records[2]['effect'] );
 		self::assertSame( $reason, $store->database->records[2]['reason'] );
 	}
 
-	/** @return array<string, array{string, string}> */
+	/** @return array<string, array{0: string, 1: string, 2?: string}> */
 	public static function specific_branch_failures(): array {
 		return array(
-			'missing'    => array( 'branch_unavailable', 'ref_not_found' ),
-			'redirected' => array( 'branch_redirected', 'redirect_blocked' ),
+			'missing'                => array( 'branch_unavailable', 'ref_not_found' ),
+			'redirected'             => array( 'branch_redirected', 'redirect_blocked' ),
+			'credential rejected'    => array( 'credential_rejected', 'credential_rejected' ),
+			'credential expired'     => array( 'credential_expired', 'credential_expired' ),
+			'credential unavailable' => array( 'credential_unavailable', 'credential_store_unavailable', 'failed' ),
+			'access denied'          => array( 'access_denied', 'permission_denied' ),
+			'not found or no access' => array( 'not_found_or_no_access', 'repository_not_found_or_no_access' ),
+			'repository changed'     => array( 'repository_changed', 'repository_identity_changed' ),
+			'rate limited'           => array( 'rate_limited', 'rate_limited', 'failed' ),
+			'provider unreachable'   => array( 'provider_unreachable', 'provider_unreachable', 'failed' ),
 		);
+	}
+
+	public function test_utc_timestamp_parses_only_canonical_utc_iso_timestamps(): void {
+		self::assertSame( ( new \DateTimeImmutable( '2026-11-21T10:00:00Z', new \DateTimeZone( 'UTC' ) ) )->getTimestamp(), RepositoryBranchCheckEvidenceStore::utc_timestamp( '2026-11-21T10:00:00Z' ) );
+		self::assertNull( RepositoryBranchCheckEvidenceStore::utc_timestamp( null ) );
+		self::assertNull( RepositoryBranchCheckEvidenceStore::utc_timestamp( '' ) );
+		self::assertNull( RepositoryBranchCheckEvidenceStore::utc_timestamp( '2026-11-21 10:00:00' ) );
+		self::assertNull( RepositoryBranchCheckEvidenceStore::utc_timestamp( '2026-02-30T10:00:00Z' ) );
 	}
 
 	public function test_optional_history_failures_do_not_suppress_fresh_verification(): void {

@@ -4,18 +4,25 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use DateTimeImmutable;
+use DateTimeZone;
 use RAN\AdoptionIdentity;
 use RAN\Activity\ActivityStore;
 use RAN\Activity\ActivityRequest;
 use RAN\Activity\ActivityProgress;
 use RAN\Activity\RecordedActivityOperation;
 use RAN\Activity\ProgressOnly;
+use RAN\Deployment\DeploymentOutcome;
 use RAN\Package;
+use RAN\RepositoryProvider\ProviderFailure;
 use RuntimeException;
 
 /**
  * Bounded, non-secret evidence that an administrator explicitly checked a
  * package branch. It is a historical observation, never deployment authority.
+ *
+ * @phpstan-type StoredBranchCheckOutcome 'verified'|'subdirectory_unavailable'|'subdirectory_unverified'|'unable_to_check'|'provider_unavailable'|'branch_unavailable'|'branch_redirected'|'credential_rejected'|'credential_expired'|'credential_unavailable'|'access_denied'|'not_found_or_no_access'|'repository_changed'|'rate_limited'|'provider_unreachable'
+ * @phpstan-type BranchCheckOutcome StoredBranchCheckOutcome|'subdirectory_deferred'
  */
 class RepositoryBranchCheckEvidenceStore {
 
@@ -24,7 +31,23 @@ class RepositoryBranchCheckEvidenceStore {
 	private const MAX_RECORDS = 200;
 
 	/** Every result a check can end with; a stored record keeps the last one, passing or not. */
-	private const OUTCOMES = array( 'verified', 'subdirectory_unavailable', 'subdirectory_unverified', 'unable_to_check', 'provider_unavailable', 'branch_unavailable', 'branch_redirected' );
+	public const OUTCOMES = array(
+		'verified',
+		'subdirectory_unavailable',
+		'subdirectory_unverified',
+		'unable_to_check',
+		'provider_unavailable',
+		'branch_unavailable',
+		'branch_redirected',
+		'credential_rejected',
+		'credential_expired',
+		'credential_unavailable',
+		'access_denied',
+		'not_found_or_no_access',
+		'repository_changed',
+		'rate_limited',
+		'provider_unreachable',
+	);
 
 	private ?ActivityStore $activity = null;
 	/** @var array<string,array{id:?int,profile:string,target:string,nonce:string}> */
@@ -85,7 +108,67 @@ class RepositoryBranchCheckEvidenceStore {
 	}
 
 	/**
-	 * @return array{outcome: 'verified'|'subdirectory_unavailable'|'subdirectory_unverified'|'unable_to_check'|'provider_unavailable'|'branch_unavailable'|'branch_redirected', checked_at: string}|null
+	 * Map a typed provider failure to the closed branch-check outcome vocabulary.
+	 *
+	 * @return StoredBranchCheckOutcome
+	 */
+	public static function outcome_from_failure( ?ProviderFailure $failure ): string {
+		if ( null === $failure ) {
+			return 'unable_to_check';
+		}
+
+		return match ( $failure->reason ) {
+			'ref_not_found', 'repository_no_default_branch' => 'branch_unavailable',
+			'redirect_blocked' => 'branch_redirected',
+			'credential_rejected', 'credential_format_invalid' => 'credential_rejected',
+			'credential_expired' => 'credential_expired',
+			'credential_missing', 'credential_store_unavailable' => 'credential_unavailable',
+			'permission_denied' => 'access_denied',
+			'repository_not_found_or_no_access', 'repository_not_found', 'owner_not_found' => 'not_found_or_no_access',
+			'repository_identity_changed' => 'repository_changed',
+			'rate_limited', 'rate_limited_secondary' => 'rate_limited',
+			'http_timeout', 'dns_failed', 'tls_failed', 'blocked_by_site', 'transport_other', 'http_5xx', 'response_invalid', 'response_too_large' => 'provider_unreachable',
+			default => 'unable_to_check',
+		};
+	}
+
+	/**
+	 * Map a terminal deployment attempt outcome code that reflects repository/provider reachability
+	 * into the shared branch-check outcome vocabulary, or null for local/policy outcomes.
+	 *
+	 * @return StoredBranchCheckOutcome|null
+	 */
+	public static function outcome_from_deployment_code( string $code ): ?string {
+		return match ( $code ) {
+			DeploymentOutcome::CODE_DEPLOYED, DeploymentOutcome::CODE_NO_CHANGE => 'verified',
+			DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED => 'credential_rejected',
+			DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_UNAVAILABLE => 'credential_unavailable',
+			DeploymentOutcome::CODE_PROVIDER_ACCESS_DENIED => 'access_denied',
+			DeploymentOutcome::CODE_PROVIDER_REPOSITORY_MISSING => 'not_found_or_no_access',
+			DeploymentOutcome::CODE_PROVIDER_REFERENCE_UNAVAILABLE => 'branch_unavailable',
+			DeploymentOutcome::CODE_PROVIDER_REDIRECTED => 'branch_redirected',
+			DeploymentOutcome::CODE_PROVIDER_REPOSITORY_CHANGED => 'repository_changed',
+			DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED => 'rate_limited',
+			DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE => 'provider_unreachable',
+			DeploymentOutcome::CODE_PROVIDER_REQUEST_INVALID, DeploymentOutcome::CODE_PROVIDER_FAILED => 'unable_to_check',
+			default => null,
+		};
+	}
+
+	/** Parse a UTC ISO-8601 timestamp (`Y-m-d\TH:i:s\Z`) to Unix seconds, or null if invalid. */
+	public static function utc_timestamp( ?string $value ): ?int {
+		if ( ! is_string( $value ) || 1 !== preg_match( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/', $value ) ) {
+			return null;
+		}
+		$parsed = DateTimeImmutable::createFromFormat( '!Y-m-d\TH:i:s\Z', $value, new DateTimeZone( 'UTC' ) );
+
+		return $parsed instanceof DateTimeImmutable && $parsed->format( 'Y-m-d\TH:i:s\Z' ) === $value
+			? $parsed->getTimestamp()
+			: null;
+	}
+
+	/**
+	 * @return array{outcome: StoredBranchCheckOutcome, checked_at: string}|null
 	 */
 	public function find( string $type, Package $package, ?string $profile_id ): ?array {
 		$record = $this->all()['records'][ $this->key( $type, $package ) ] ?? null;
@@ -135,13 +218,17 @@ class RepositoryBranchCheckEvidenceStore {
 		);
 		$status = match ( $outcome ) {
 			'verified' => 'succeeded',
-			'subdirectory_unavailable', 'branch_unavailable', 'branch_redirected' => 'rejected',
+			'subdirectory_unavailable', 'branch_unavailable', 'branch_redirected', 'credential_rejected', 'credential_expired', 'access_denied', 'not_found_or_no_access', 'repository_changed' => 'rejected',
 			default => 'failed',
 		};
 		$effect = in_array( $outcome, array( 'verified', 'subdirectory_unavailable' ), true ) ? 'established' : 'none';
 		$reason = match ( $outcome ) {
 			'branch_unavailable' => 'ref_not_found',
 			'branch_redirected' => 'redirect_blocked',
+			'credential_unavailable' => 'credential_store_unavailable',
+			'access_denied' => 'permission_denied',
+			'not_found_or_no_access' => 'repository_not_found_or_no_access',
+			'repository_changed' => 'repository_identity_changed',
 			default => $outcome,
 		};
 		$this->activity_store()->complete( $pending['id'], $status, $reason, effect: $effect );

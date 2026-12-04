@@ -21,6 +21,7 @@ use RAN\Admin\PackageAdminController;
 use RAN\Admin\ProviderDocumentationPresenter;
 use RAN\Admin\ProviderRepositoryRowsNormalizer;
 use RAN\Admin\ProviderSettingsPresenter;
+use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\Admin\Component\AdminStatusSummaryRenderer;
 use RAN\Admin\Component\ProviderManagementTableRenderer;
 use RAN\Admin\Component\RepositoryDetailRenderer;
@@ -47,6 +48,9 @@ use RAN\Troubleshooting\TroubleshootingService;
 use Throwable;
 use WP_Error;
 
+/**
+ * @phpstan-import-type BranchCheckOutcome from RepositoryBranchCheckEvidenceStore
+ */
 class Dashboard {
 	/** @var list<mixed> */
 	public $messages = array();
@@ -1240,7 +1244,7 @@ class Dashboard {
 		};
 	}
 
-	/** @return 'verified'|'subdirectory_deferred'|'subdirectory_unavailable'|'subdirectory_unverified'|'unable_to_check'|'provider_unavailable'|'branch_unavailable'|'branch_redirected'|null */
+	/** @return BranchCheckOutcome|null */
 	private function requested_package_repository_branch_check( Package $package, string $type ): ?string {
 		if ( ! isset( $_GET['ran_booster_repository_branch_check'] )
 			|| ! is_string( $_GET['ran_booster_repository_branch_check'] )
@@ -1264,7 +1268,7 @@ class Dashboard {
 			. $this->provider_settings->package_repository_branch_check_access_fingerprint( $package )
 		);
 		$completed = get_transient( $marker );
-		if ( is_string( $completed ) && in_array( $completed, array( 'verified', 'subdirectory_deferred', 'subdirectory_unavailable', 'subdirectory_unverified', 'unable_to_check', 'provider_unavailable', 'branch_unavailable', 'branch_redirected' ), true ) ) {
+		if ( is_string( $completed ) && ( 'subdirectory_deferred' === $completed || in_array( $completed, RepositoryBranchCheckEvidenceStore::OUTCOMES, true ) ) ) {
 			if ( ! in_array( $completed, array( 'verified', 'subdirectory_deferred' ), true ) || 'verified' === ( $this->provider_settings->package_repository_branch_evidence( $type, $package )['outcome'] ?? null ) ) {
 				return $completed;
 			}

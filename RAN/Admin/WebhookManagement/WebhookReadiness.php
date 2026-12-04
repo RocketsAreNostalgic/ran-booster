@@ -237,7 +237,7 @@ final class WebhookReadiness {
 					|| ! is_array( $profile )
 					|| 'file' !== ( $profile['source'] ?? null )
 					|| ! empty( $profile['immutable'] )
-					|| ! $this->applies_to( $target['repository_id'], $target['repository'], $profile )
+					|| ! self::applies_to( $target['repository_id'], $target['repository'], $profile )
 					|| ! is_string( $profile['label'] ?? null ) ) {
 					continue;
 				}
@@ -272,7 +272,7 @@ final class WebhookReadiness {
 				|| ! empty( $material['immutable'] )
 				|| ! is_string( $material['secret'] ?? null )
 				|| '' === $material['secret']
-				|| ! $this->applies_to( $repository_id, $repository, $material ) ) {
+				|| ! self::applies_to( $repository_id, $repository, $material ) ) {
 				return null;
 			}
 
@@ -490,8 +490,44 @@ final class WebhookReadiness {
 		return $shared ? self::SECRET_SHARED : self::SECRET_NONE;
 	}
 
+	/**
+	 * Branch repositories whose deliveries may be signed with a saved secret.
+	 * An owner secret covers every Branch repository under its owner, even one
+	 * with its own repository secret, because intake accepts either signature.
+	 * A repository without one provider identity is matched by its locator.
+	 *
+	 * @param array<array-key, mixed> $repositories evaluate()'s repositories; other entries are skipped.
+	 * @param array<string, mixed>    $profile      A saved webhook profile.
+	 * @return list<array{repository: string, repository_id: ?string}>
+	 */
+	public static function covered_repositories( array $repositories, array $profile ): array {
+		$covered = array();
+		foreach ( $repositories as $entry ) {
+			if ( ! is_array( $entry ) ) {
+				continue;
+			}
+			$repository = (string) ( $entry['repository'] ?? '' );
+			if ( '' === trim( $repository, '/' ) ) {
+				continue;
+			}
+			$repository_id = is_string( $entry['repository_id'] ?? null ) ? $entry['repository_id'] : null;
+			$matches       = null !== $repository_id || 'owner' === ( $profile['scope'] ?? null )
+				? self::applies_to( $repository_id ?? '', $repository, $profile )
+				: false !== ( $profile['configured'] ?? true ) && 'repository' === ( $profile['scope'] ?? null )
+					&& 0 === strcasecmp( trim( (string) ( $profile['target'] ?? '' ), '/' ), trim( $repository, '/' ) );
+			if ( $matches ) {
+				$covered[] = array(
+					'repository'    => $repository,
+					'repository_id' => $repository_id,
+				);
+			}
+		}
+
+		return $covered;
+	}
+
 	/** @param array<string, mixed> $profile */
-	private function applies_to( string $repository_id, string $repository, array $profile ): bool {
+	private static function applies_to( string $repository_id, string $repository, array $profile ): bool {
 		if ( false === ( $profile['configured'] ?? true ) ) {
 			return false;
 		}

@@ -23,7 +23,11 @@ use RAN\Admin\PackageRepositoryRequestResolver;
 use RAN\Admin\ProviderProfileAdminController;
 use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\Dashboard;
+use RAN\Deployment\DeploymentPolicy;
 use RAN\Dispatcher;
+use RAN\ManagedRepository;
+use RAN\Package;
+use RAN\PackageSource;
 use RAN\RepositoryProvider\Admin\CredentialFieldMetadata;
 use RAN\RepositoryProvider\Admin\CredentialKindMetadata;
 use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
@@ -529,6 +533,154 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
 		}
 		self::assertSame( $before, array( $this->secrets->credential_profiles( 'fixture' ), $this->secrets->webhook_profiles( 'fixture' ) ) );
+	}
+
+	public function test_a_changed_secret_value_signs_its_id_into_the_native_and_enhanced_success_page(): void {
+		foreach ( array( false, true ) as $enhanced ) {
+			$response = $this->save_changed_webhook( 'webhook_owner', 'owner', 'owner', 'secret-canary-owner-' . ( $enhanced ? 'b' : 'a' ) . self::SECRET_PADDING, $enhanced );
+			$query    = $this->canonical_query( $response );
+
+			self::assertSame( $enhanced, $this->last_interaction?->enhanced_redirect );
+			self::assertSame( 'success', $response->kind );
+			// The signed result text stays the short acknowledgement; the page notice carries the list.
+			self::assertSame( 'Push-to-Deploy secret saved.', $response->feedback_message );
+			self::assertSame( 'webhook_owner', $query[ ProviderProfileAdminController::ROTATED_SECRET ] ?? null );
+			self::assertSame( ProviderProfileAdminController::rotation_args( 'fixture', 'webhook_owner' ), ProviderProfileAdminController::verified_rotation( 'fixture', $query ) );
+			self::assertSame( array(), ProviderProfileAdminController::verified_rotation( 'other', $query ), 'The marker is bound to its provider.' );
+			self::assertStringNotContainsString( 'secret-canary', $response->request->canonical_url );
+		}
+		self::assertSame( 'webhook_beta', $this->rotated_secret( $this->save_changed_webhook( 'webhook_beta', 'repository', 'owner/beta', 'secret-canary-beta' . self::SECRET_PADDING ) ) );
+	}
+
+	public function test_saves_that_keep_every_secret_value_carry_no_rotation_marker(): void {
+		$cases = array(
+			'label only'      => array( 'webhook_owner', 'owner', 'owner', '' ),
+			'unchanged value' => array( 'webhook_owner', 'owner', 'owner', 'fixture-owner-webhook-secret-value' ),
+			'new secret'      => array( null, 'repository', 'owner/zeta', 'secret-canary-new-zeta' . self::SECRET_PADDING ),
+		);
+		foreach ( $cases as $name => $case ) {
+			$this->tearDown();
+			$this->setUp();
+			$response = $this->save_changed_webhook( $case[0], $case[1], $case[2], $case[3] );
+			self::assertSame( 'Push-to-Deploy secret saved.', $response->feedback_message, $name );
+			self::assertSame( '', $this->rotated_secret( $response ), $name );
+		}
+	}
+
+	public function test_a_forged_rotation_marker_is_never_verified(): void {
+		$valid = ProviderProfileAdminController::rotation_args( 'fixture', 'webhook_owner' );
+
+		self::assertSame( array(), ProviderProfileAdminController::verified_rotation( 'fixture', array( ProviderProfileAdminController::ROTATED_SECRET => 'webhook_owner' ) ) );
+		self::assertSame( array(), ProviderProfileAdminController::verified_rotation( 'fixture', array( ProviderProfileAdminController::ROTATED_SECRET => 'webhook_other' ) + $valid ) );
+		self::assertSame( array(), ProviderProfileAdminController::verified_rotation( 'fixture', array( ProviderProfileAdminController::ROTATED_SECRET_NONCE => 'forged' ) + $valid ) );
+		self::assertSame( array(), ProviderProfileAdminController::verified_rotation( 'fixture', array( ProviderProfileAdminController::ROTATED_SECRET => array( 'webhook_owner' ) ) + $valid ) );
+	}
+
+	private function rotated_secret( CapturedProviderProfileResponse $response ): string {
+		return ProviderProfileAdminController::verified_rotation( 'fixture', $this->canonical_query( $response ) )[ ProviderProfileAdminController::ROTATED_SECRET ] ?? '';
+	}
+
+	/** @return array<array-key, mixed> */
+	private function canonical_query( CapturedProviderProfileResponse $response ): array {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Focused signed redirect fixture.
+		parse_str( (string) parse_url( $response->request->canonical_url, PHP_URL_QUERY ), $query );
+
+		return $query;
+	}
+
+	private const SECRET_PADDING = '-fixture-webhook-secret-padding';
+
+	private ?CapturingProviderProfileInteraction $last_interaction = null;
+
+	private function save_changed_webhook( ?string $id, string $scope, string $target, string $secret, bool $enhanced = false ): CapturedProviderProfileResponse {
+		$policies        = new ProviderSecretPolicyCatalog();
+		$this->providers = new ProviderRegistry(
+			array(
+				$this->provider(
+					array(
+						new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner' ),
+						new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository' ),
+					)
+				),
+			),
+			$policies
+		);
+		$packages        = array(
+			$this->fixture_package( 'owner/zeta', '106' ),
+			$this->fixture_package( 'owner/alpha', '101' ),
+			$this->fixture_package( 'owner/beta', '102' ),
+			$this->fixture_package( 'owner/gamma', '103', PackageSource::RELEASE_ASSET ),
+		);
+		$plugins         = $this->createStub( PluginRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( $packages );
+		$themes = $this->createStub( ThemeRepository::class );
+		$themes->method( 'all_deployment_themes' )->willReturn( array() );
+		foreach ( array(
+			'webhook_owner' => array( 'owner', 'owner', '', 'fixture-owner-webhook-secret-value' ),
+			'webhook_beta'  => array( 'repository', 'owner/beta', '102', 'fixture-beta-webhook-secret-value' ),
+		) as $seed_id => $seed ) {
+			$this->secrets->save_webhook(
+				'fixture',
+				$seed_id,
+				array(
+					'label'        => 'Seeded ' . $seed_id,
+					'scope'        => $seed[0],
+					'target'       => $seed[1],
+					'authority_id' => $seed[2],
+					'origin'       => 'manual',
+				),
+				$seed[3]
+			);
+		}
+
+		$interaction = new CapturingProviderProfileInteraction();
+		$dashboard   = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'add_message' );
+		$dashboard->method( 'add_failure_message' )
+			->willReturnCallback(
+				static function ( mixed $error, \Throwable $exception ): void {
+					unset( $error );
+					self::fail( 'Unexpected mutation failure: ' . $exception->getMessage() );
+				}
+			);
+		$_GET['view']         = 'signing-secrets';
+		$_POST['ran_booster'] = array_filter(
+			array(
+				'action'   => 'save-webhook-profile',
+				'provider' => 'fixture',
+				'id'       => $id,
+				'label'    => 'Edited <b>label</b>',
+				'scope'    => $scope,
+				'target'   => $target,
+				'secret'   => $secret,
+			),
+			static fn ( ?string $value ): bool => null !== $value
+		);
+		unset( $_SERVER['HTTP_HX_REQUEST'], $_SERVER['HTTP_HX_TARGET'], $_POST['ran_booster_interaction'] );
+		if ( $enhanced ) {
+			$_SERVER['HTTP_HX_REQUEST']       = 'true';
+			$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
+			$_POST['ran_booster_interaction'] = array(
+				'operation' => 'core:save-webhook-profile',
+				'target'    => ProviderProfileAdminController::TARGET_KEY,
+			);
+		}
+		$this->last_interaction = $interaction;
+
+		return $interaction->dispatch( $this->dispatcher( $dashboard, $this->secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore(), null, null, $plugins, $themes ) );
+	}
+
+	private function fixture_package( string $repository, string $repository_id, PackageSource $source = PackageSource::BRANCH ): Package {
+		$package = $this->createStub( Package::class );
+		$package->method( 'get_identifier' )->willReturn( $repository . '/plugin.php' );
+		$package->method( 'get_provider_code' )->willReturn( 'fixture' );
+		$package->method( 'get_repository' )->willReturn( new ManagedRepository( 'fixture', $repository, $repository_id, 'main', false, null ) );
+		$package->method( 'get_provider_repository_id' )->willReturn( $repository_id );
+		$package->method( 'get_source' )->willReturn( $source );
+		$package->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::AUTOMATIC );
+		$package->method( 'get_credential_id' )->willReturn( '' );
+
+		return $package;
 	}
 
 	public function test_automatic_removal_uses_the_recorded_expiry_as_its_encrypted_deadline(): void {
@@ -1756,6 +1908,7 @@ final class CapturingProviderProfileInteraction {
 	public ?CapturedProviderProfileResponse $response = null;
 	public ?int $status                               = null;
 	public ?string $retarget                          = null;
+	public bool $enhanced_redirect                    = false;
 	private CoreAdminInteractionFacade $facade;
 
 	public function __construct() {
@@ -1763,6 +1916,10 @@ final class CapturingProviderProfileInteraction {
 			emit_header: function ( string $name, string $value ): void {
 				if ( 'HX-Retarget' === $name ) {
 					$this->retarget = $value;
+				}
+				if ( 'HX-Redirect' === $name ) {
+					$this->enhanced_redirect = true;
+					$this->capture_redirect( $value );
 				}
 			},
 			emit_status: function ( int $status ): void {

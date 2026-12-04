@@ -7,6 +7,7 @@ namespace RAN\Tests\Admin\Interaction;
 use function RAN\Admin\Interaction\wp_make_link_relative;
 
 require_once __DIR__ . '/AdminInteractionWordPressFunctions.php';
+require_once dirname( __DIR__, 2 ) . '/Support/ProviderProfileAdminControllerWordPressFunctions.php';
 
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -52,7 +53,7 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		$GLOBALS['ran_booster_interaction_test_actions']      = array();
 		$GLOBALS['ran_booster_interaction_test_translations'] = array();
 		$GLOBALS['ran_booster_interaction_test_meta']         = array();
-		unset( $GLOBALS['ran_booster_notice_scope_screen'], $GLOBALS['ran_booster_interaction_test_user'], $GLOBALS['ran_booster_interaction_test_blog'], $GLOBALS['ran_booster_interaction_test_write_fails'] );
+		unset( $GLOBALS['ran_booster_notice_scope_screen'], $GLOBALS['ran_booster_interaction_test_user'], $GLOBALS['ran_booster_interaction_test_blog'], $GLOBALS['ran_booster_interaction_test_write_fails'], $GLOBALS['ran_booster_interaction_test_multisite'] );
 		$_GET  = array();
 		$_POST = array();
 		unset( $_SERVER['HTTP_HX_REQUEST'], $_SERVER['HTTP_HX_TARGET'] );
@@ -811,7 +812,7 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		$request = $this->facade()->provider_profile_request( 'save-webhook-profile', 'fixture' );
 
 		self::assertSame(
-			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=repository:42/example',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=repository%3A42%2Fexample',
 			$request->canonical_url
 		);
 
@@ -822,6 +823,123 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories',
 			$request->canonical_url
 		);
+	}
+
+	public function test_a_signed_rotation_marker_survives_the_save_return_on_single_site_and_multisite(): void {
+		foreach ( array(
+			false => 'https://example.test/wp-admin/admin.php',
+			true  => 'https://example.test/wp-admin/network/admin.php',
+		) as $multisite => $base ) {
+			$this->setUp();
+			$GLOBALS['ran_booster_interaction_test_multisite'] = (bool) $multisite;
+			$_GET     = array( 'view' => 'signing-secrets' );
+			$facade   = $this->facade();
+			$rotation = ProviderProfileAdminController::rotation_args( 'fixture', 'webhook_owner' );
+			$request  = $facade->provider_profile_request( 'save-webhook-profile', 'fixture', $rotation );
+
+			self::assertStringStartsWith( $base . '?page=ran-booster&tab=fixture', $request->canonical_url );
+			self::assertStringContainsString( 'ran_booster_rotated_secret=webhook_owner', $request->canonical_url );
+
+			$this->capture_termination(
+				fn () => $facade->respond_to_provider_profile_success( $request, 'Push-to-Deploy secret saved.' )
+			);
+			self::assertCount( 1, $this->redirects );
+			self::assertStringStartsWith( $base, $this->redirects[0] );
+			$this->load_query_from_url( $this->redirects[0] );
+			$facade->prepare_pending_feedback();
+			self::assertCount( 1, $GLOBALS['ran_booster_interaction_test_actions']['admin_notices'] ?? array(), 'The signed return keeps the marker.' );
+			self::assertSame( 'webhook_owner', $facade->verified_rotated_webhook( 'fixture' ) );
+			self::assertNull( $facade->verified_rotated_webhook( 'other' ) );
+		}
+
+		// Reloading the unchanged signed redirect URL (native or HTMX) after the held result is consumed clears the rotation marker,
+		// including when search filters contain &, +, or # characters that WordPress add_query_arg() requires callers to encode.
+		foreach ( array( '', 'Acme & Co', 'Acme+Co', 'Acme #2' ) as $search ) {
+			foreach ( array( false, true ) as $enhanced ) {
+				$this->setUp();
+				$_GET    = array( 'view' => 'signing-secrets' ) + ( '' === $search ? array() : array( 's' => $search ) );
+				$facade  = $this->facade();
+				$request = $facade->provider_profile_request( 'save-webhook-profile', 'fixture', ProviderProfileAdminController::rotation_args( 'fixture', 'webhook_owner' ) );
+				if ( $enhanced ) {
+					$_SERVER['HTTP_HX_REQUEST']       = 'true';
+					$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
+					$_POST['ran_booster_interaction'] = array(
+						'operation' => 'core:save-webhook-profile',
+						'target'    => ProviderProfileAdminController::TARGET_KEY,
+					);
+				}
+				$this->capture_termination(
+					fn () => $facade->respond_to_provider_profile_success( $request, 'Push-to-Deploy secret saved.' )
+				);
+				unset( $_SERVER['HTTP_HX_REQUEST'], $_SERVER['HTTP_HX_TARGET'], $_POST['ran_booster_interaction'] );
+				$destination = $enhanced ? ( $this->header( 'HX-Redirect' ) ?? '' ) : ( $this->redirects[0] ?? '' );
+				self::assertNotSame( '', $destination );
+				$loaded = $this->load_query_from_url( $destination );
+				if ( '' !== $search ) {
+					self::assertSame( $search, $loaded['s'] ?? null );
+				}
+
+				$label = ( $enhanced ? 'HTMX' : 'Native' ) . ( '' === $search ? '' : ' (' . $search . ')' );
+				$facade->prepare_pending_feedback();
+				self::assertCount( 1, $GLOBALS['ran_booster_interaction_test_actions']['admin_notices'] ?? array(), $label . ' first load' );
+				self::assertSame( 'webhook_owner', $facade->verified_rotated_webhook( 'fixture' ), $label . ' first load' );
+
+				$facade->prepare_pending_feedback();
+				self::assertNull( $facade->verified_rotated_webhook( 'fixture' ), $label . ' reload clears marker' );
+			}
+		}
+
+		// A forged marker changes the rebuilt return, so the signed outcome no longer matches.
+		$this->setUp();
+		$_GET    = array( 'view' => 'signing-secrets' );
+		$facade  = $this->facade();
+		$request = $facade->provider_profile_request( 'save-webhook-profile', 'fixture', ProviderProfileAdminController::rotation_args( 'fixture', 'webhook_owner' ) );
+		$this->capture_termination(
+			fn () => $facade->respond_to_provider_profile_success( $request, 'Push-to-Deploy secret saved.' )
+		);
+		$this->load_query_from_url( $this->redirects[0] );
+		$_GET[ ProviderProfileAdminController::ROTATED_SECRET_NONCE ] = 'forged';
+		$facade->prepare_pending_feedback();
+		self::assertSame( array(), $GLOBALS['ran_booster_interaction_test_actions']['admin_notices'] ?? array() );
+		self::assertNull( $facade->verified_rotated_webhook( 'fixture' ) );
+
+		// A rotation marker is never accepted on a non-save-webhook operation, even when appended to a valid delete return.
+		$this->setUp();
+		$_GET    = array( 'view' => 'signing-secrets' );
+		$facade  = $this->facade();
+		$request = $facade->provider_profile_request( 'delete-webhook-profile', 'fixture', ProviderProfileAdminController::rotation_args( 'fixture', 'webhook_owner' ) );
+		$this->capture_termination(
+			fn () => $facade->respond_to_provider_profile_success( $request, 'Push-to-Deploy secret removed.' )
+		);
+		$this->load_query_from_url( $this->redirects[0] );
+		$facade->prepare_pending_feedback();
+		self::assertSame( array(), $GLOBALS['ran_booster_interaction_test_actions']['admin_notices'] ?? array() );
+		self::assertNull( $facade->verified_rotated_webhook( 'fixture' ) );
+
+		$this->setUp();
+		$_GET    = array( 'view' => 'signing-secrets' );
+		$facade  = $this->facade();
+		$request = $facade->provider_profile_request( 'delete-webhook-profile', 'fixture' );
+		$this->capture_termination(
+			fn () => $facade->respond_to_provider_profile_success( $request, 'Push-to-Deploy secret removed.' )
+		);
+		$this->load_query_from_url( $this->redirects[0] );
+		$_GET += ProviderProfileAdminController::rotation_args( 'fixture', 'webhook_owner' );
+		$facade->prepare_pending_feedback();
+		self::assertCount( 1, $GLOBALS['ran_booster_interaction_test_actions']['admin_notices'] ?? array(), 'The delete success notice still renders.' );
+		self::assertNull( $facade->verified_rotated_webhook( 'fixture' ), 'A delete outcome must never expose a rotated webhook secret.' );
+
+		// A failure outcome on save-webhook-profile must never expose a rotated webhook secret either.
+		$this->setUp();
+		$_GET    = array( 'view' => 'signing-secrets' );
+		$facade  = $this->facade();
+		$request = $facade->provider_profile_request( 'save-webhook-profile', 'fixture', ProviderProfileAdminController::rotation_args( 'fixture', 'webhook_owner' ) );
+		$this->capture_termination(
+			fn () => $facade->respond_to_provider_profile_validation_failure( $request, 'Enter the Push-to-Deploy secret.' )
+		);
+		$this->load_query_from_url( $this->redirects[0] );
+		$facade->prepare_pending_feedback();
+		self::assertNull( $facade->verified_rotated_webhook( 'fixture' ) );
 	}
 
 	public function test_core_provider_profile_failure_is_local_for_htmx_and_prg_for_no_java_script(): void {
@@ -960,11 +1078,14 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		return null;
 	}
 
-	private function load_query_from_url( string $url ): void {
+	/** @return array<array-key, mixed> */
+	private function load_query_from_url( string $url ): array {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Focused local URL fixture.
 		$query = (string) parse_url( $url, PHP_URL_QUERY );
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The tested facade verifies the signed query after this fixture assignment.
-		parse_str( $query, $_GET );
+		parse_str( $query, $parsed );
+		$_GET = $parsed;
+
+		return $parsed;
 	}
 }
 

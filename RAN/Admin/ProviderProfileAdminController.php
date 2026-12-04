@@ -17,6 +17,8 @@ use RAN\Admin\Interaction\{CoreAdminInteractionFacade, SignedAdminInteractionReq
 class ProviderProfileAdminController {
 	public const TARGET_KEY                    = 'core_provider_profiles';
 	public const TARGET_SELECTOR               = '#ran-booster-provider-profile-region';
+	public const ROTATED_SECRET                = 'ran_booster_rotated_secret';
+	public const ROTATED_SECRET_NONCE          = 'ran_booster_rotated_secret_nonce';
 	private const STORAGE_UNAVAILABLE_FALLBACK = 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.';
 	private const PROFILE_ERROR_REGIONS        = array(
 		'save-access-profile'    => 'ran-booster-access-profile-error',
@@ -48,6 +50,7 @@ class ProviderProfileAdminController {
 		$this->authorize( 'ran-booster-save-secrets' );
 		$action              = is_string( $request['action'] ?? null ) ? $request['action'] : '';
 		$interaction_request = null;
+		$rotated_webhook     = null;
 		try {
 			$provider = $this->provider_code( $request );
 			if ( null !== $this->interaction ) {
@@ -78,7 +81,11 @@ class ProviderProfileAdminController {
 				}
 				$message = 'save-access-profile' === $action
 					? $this->save_access_profile( $request, $provider, $id, $label )
-					: $this->save_webhook_profile( $request, $provider, $id, $label );
+					: $this->save_webhook_profile( $request, $provider, $id, $label, $rotated_webhook );
+			}
+			if ( null !== $rotated_webhook && null !== $this->interaction ) {
+				// The success page names the repositories this secret's new value affects.
+				$interaction_request = $this->interaction->provider_profile_request( $action, $provider->value, self::rotation_args( $provider->value, $rotated_webhook ) );
 			}
 			$this->complete_mutation( $message, $interaction_request );
 		} catch ( \Throwable $exception ) {
@@ -437,12 +444,16 @@ class ProviderProfileAdminController {
 			}
 		);
 	}
-	/** @param array<string, mixed> $request Untrusted request fields, validated before use. */
+	/**
+	 * @param array<string, mixed> $request Untrusted request fields, validated before use.
+	 * @param-out ?string $rotated_webhook
+	 */
 	private function save_webhook_profile(
 		array $request,
 		ProviderCode $provider,
 		?string $id,
-		string $label
+		string $label,
+		?string &$rotated_webhook = null
 	): string {
 		$admin          = $this->provider_admin( $provider );
 		$normalizer     = $this->providers->require_capability( $provider, WebhookNormalizer::class );
@@ -472,6 +483,7 @@ class ProviderProfileAdminController {
 
 			$target = $this->webhook_authorities->resolve_owner( $provider, $target );
 		}
+		$value_changed = false;
 		try {
 			$saved_id = $this->secrets->save_webhook(
 				$provider,
@@ -483,7 +495,8 @@ class ProviderProfileAdminController {
 					'authority_id' => $authority_id,
 					'origin'       => 'manual',
 				),
-				$secret
+				$secret,
+				$value_changed
 			);
 		} catch ( InvalidWebhookInput $failure ) {
 			if ( InvalidWebhookInput::CAPACITY !== $failure->reason ) {
@@ -508,7 +521,36 @@ class ProviderProfileAdminController {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 			throw new CredentialRequestException( __( 'Booster could not verify that the Push-to-Deploy secret was saved.', 'ran-booster' ) );
 		}
+		$rotated_webhook = $value_changed ? $saved_id : null;
 		return __( 'Push-to-Deploy secret saved.', 'ran-booster' );
+	}
+
+	/**
+	 * Signed query arguments that let the success page name a secret whose value just changed.
+	 *
+	 * @return array{ran_booster_rotated_secret: string, ran_booster_rotated_secret_nonce: string}
+	 */
+	public static function rotation_args( string $provider, string $id, ?string $nonce = null ): array {
+		return array(
+			self::ROTATED_SECRET       => $id,
+			self::ROTATED_SECRET_NONCE => $nonce ?? wp_create_nonce( 'ran-booster-rotated-secret|' . $provider . '|' . $id ),
+		);
+	}
+
+	/**
+	 * Rotation arguments that are valid for this user and provider, or none.
+	 *
+	 * @param array<array-key, mixed> $query Untrusted query arguments.
+	 * @return array<string, string>
+	 */
+	public static function verified_rotation( string $provider, array $query ): array {
+		$id    = $query[ self::ROTATED_SECRET ] ?? null;
+		$nonce = $query[ self::ROTATED_SECRET_NONCE ] ?? null;
+
+		return is_string( $id ) && is_string( $nonce ) && 1 === preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $id )
+			&& false !== wp_verify_nonce( $nonce, 'ran-booster-rotated-secret|' . $provider . '|' . $id )
+				? self::rotation_args( $provider, $id, $nonce )
+				: array();
 	}
 	private function delete_access_profile( ProviderCode $provider, ?string $id ): string {
 		if ( null === $id ) {

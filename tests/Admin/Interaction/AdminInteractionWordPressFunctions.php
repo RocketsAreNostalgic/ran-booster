@@ -14,6 +14,14 @@ function admin_url( string $path = '' ): string {
 	return 'https://example.test/wp-admin/' . ltrim( $path, '/' );
 }
 
+function network_admin_url( string $path = '' ): string {
+	return 'https://example.test/wp-admin/network/' . ltrim( $path, '/' );
+}
+
+function is_multisite(): bool {
+	return (bool) ( $GLOBALS['ran_booster_interaction_test_multisite'] ?? false );
+}
+
 function wp_make_link_relative( string $link ): string {
 	return (string) preg_replace( '|^(https?:)?//[^/]+(/?.*)|i', '$2', $link );
 }
@@ -42,7 +50,11 @@ function add_action( string $hook, callable $callback, int $priority = 10, int $
 }
 
 /**
- * @param array<string, string> $arguments
+ * Mirrors WordPress's add_query_arg(): existing query values are parsed and
+ * re-encoded with urlencode(), while new $arguments values are appended verbatim
+ * and must be URL-encoded by callers.
+ *
+ * @param array<string, int|string> $arguments
  */
 function add_query_arg( array $arguments, string $url ): string {
 	$fragment = '';
@@ -50,14 +62,27 @@ function add_query_arg( array $arguments, string $url ): string {
 		list( $url, $fragment ) = explode( '#', $url, 2 );
 		$fragment               = '#' . $fragment;
 	}
-	$query = array();
+	$qs = array();
+	if ( str_contains( $url, '?' ) ) {
+		list( $url, $existing_query ) = explode( '?', $url, 2 );
+		parse_str( $existing_query, $parsed );
+		foreach ( $parsed as $key => $value ) {
+			if ( is_string( $value ) ) {
+				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.urlencode_urlencode -- WordPress add_query_arg() calls urlencode_deep() on parsed existing query values.
+				$qs[ (string) $key ] = urlencode( $value );
+			}
+		}
+	}
 	foreach ( $arguments as $key => $value ) {
-		$query[] = rawurlencode( (string) $key ) . '=' . $value;
+		$qs[ (string) $key ] = (string) $value;
+	}
+	$query = array();
+	foreach ( $qs as $key => $value ) {
+		$query[] = rawurlencode( $key ) . '=' . $value;
 	}
 
 	return $url
-		. ( str_contains( $url, '?' ) ? '&' : '?' )
-		. implode( '&', $query )
+		. ( array() === $query ? '' : '?' . implode( '&', $query ) )
 		. $fragment;
 }
 

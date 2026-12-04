@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\Admin\Interaction\CoreAdminInteractionFacade;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Package;
@@ -23,6 +24,7 @@ use RAN\RepositoryProvider\RepositoryPathInspector;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\UnknownProvider;
+use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\RepositoryWebhookSettingsLink;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Secrets\SecretsFile;
@@ -72,7 +74,8 @@ final readonly class ProviderSettingsPresenter {
 		private ?WebhookReadiness $webhook_assistance = null,
 		?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null,
 		?WordPressUpdaterLock $branch_check_lock = null,
-		private ?GitHubSupplierNotice $github_supplier = null
+		private ?GitHubSupplierNotice $github_supplier = null,
+		private ?CoreAdminInteractionFacade $interaction = null
 	) {
 
 		$this->public_lookup_profiles = $public_lookup_profiles ?? new PublicRepositoryLookupProfileStore();
@@ -899,6 +902,7 @@ final readonly class ProviderSettingsPresenter {
 					&& $provider->get_public_repository_browse_metadata()->supports_provider_default_profile,
 				'archive'                                => true,
 				'webhooks'                               => $provider instanceof WebhookNormalizer,
+				'webhook_lifecycle'                      => $provider instanceof RepositoryWebhookLifecycle,
 				'package'                                => true,
 				'credentials'                            => $provider instanceof CredentialValidator,
 			),
@@ -1379,20 +1383,21 @@ final readonly class ProviderSettingsPresenter {
 			$immutable  = ! empty( $profile['immutable'] );
 			$source     = is_string( $profile['source'] ?? null ) ? $profile['source'] : 'file';
 			$profiles[] = array(
-				'id'         => is_string( $profile['id'] ?? null ) ? $profile['id'] : '',
-				'provider'   => $provider,
-				'label'      => is_string( $profile['label'] ?? null ) ? $profile['label'] : '',
-				'scope'      => $scope,
-				'target'     => is_string( $profile['target'] ?? null ) ? $profile['target'] : '',
-				'revision'   => is_int( $profile['revision'] ?? null ) ? $profile['revision'] : 1,
-				'origin'     => is_string( $profile['origin'] ?? null ) ? $profile['origin'] : 'manual',
-				'source'     => $source,
-				'immutable'  => $immutable,
-				'configured' => ! empty( $profile['configured'] ),
-				'editable'   => ! $immutable && 'constant' !== $source,
+				'id'           => is_string( $profile['id'] ?? null ) ? $profile['id'] : '',
+				'provider'     => $provider,
+				'label'        => is_string( $profile['label'] ?? null ) ? $profile['label'] : '',
+				'scope'        => $scope,
+				'target'       => is_string( $profile['target'] ?? null ) ? $profile['target'] : '',
+				'authority_id' => is_string( $profile['authority_id'] ?? null ) ? $profile['authority_id'] : '',
+				'revision'     => is_int( $profile['revision'] ?? null ) ? $profile['revision'] : 1,
+				'origin'       => is_string( $profile['origin'] ?? null ) ? $profile['origin'] : 'manual',
+				'source'       => $source,
+				'immutable'    => $immutable,
+				'configured'   => ! empty( $profile['configured'] ),
+				'editable'     => ! $immutable && 'constant' !== $source,
 				// A scope the provider no longer lists stays visible so it can be deleted, never edited.
-				'retired'    => null === $admin->get_webhook_scope( $scope ),
-				'usage'      => $this->webhook_profile_usage( $profile, $managed_repositories ),
+				'retired'      => null === $admin->get_webhook_scope( $scope ),
+				'usage'        => $this->webhook_profile_usage( $profile, $managed_repositories ),
 			);
 		}
 
@@ -1506,10 +1511,13 @@ final readonly class ProviderSettingsPresenter {
 				}
 			}
 		}
+		$provider_view         = in_array( $data['provider_view'] ?? null, \RAN\Admin\AdminRoutes::PROVIDER_VIEWS, true ) ? $data['provider_view'] : 'overview';
+		$managed_webhooks      = ! empty( $provider['capabilities']['webhook_lifecycle'] );
 		$credential_projection = $this->credential_rows( $credentials, $kind_labels, $kind_full, $field_labels, $owner_label );
 		$webhook_limit         = SecretsFile::webhook_profile_limit();
 		$stored_webhooks       = count( array_filter( $webhooks, static fn ( mixed $profile ): bool => is_array( $profile ) && 'constant' !== ( $profile['source'] ?? null ) ) );
 		$webhook_rows          = $this->webhook_rows( $webhooks, $scope_labels, $stored_webhooks > $webhook_limit );
+		$webhook_rows          = $this->with_push_repositories( $webhook_rows, $data, $managed_webhooks );
 		$credential_list       = $this->filter_and_page( $credential_projection['rows'], 'credentials', $state, is_string( $data['replace_credential'] ?? null ) ? $data['replace_credential'] : '' );
 		$webhook_list          = $this->filter_and_page( $webhook_rows, 'secrets', $state );
 		$urls                  = $this->list_urls( $provider_url, $provider_code, $state, $credential_list, $webhook_list );
@@ -1542,7 +1550,7 @@ final readonly class ProviderSettingsPresenter {
 		);
 
 		return array(
-			'provider_view'                     => in_array( $data['provider_view'] ?? null, \RAN\Admin\AdminRoutes::PROVIDER_VIEWS, true ) ? $data['provider_view'] : 'overview',
+			'provider_view'                     => $provider_view,
 			'provider_list_state'               => $state,
 			'public_lookup_profile'             => is_array( $data['public_lookup_profile'] ?? null ) ? $data['public_lookup_profile'] : null,
 			'webhook_setup'                     => is_array( $provider['webhook_setup'] ?? null ) ? $provider['webhook_setup'] : null,
@@ -1580,6 +1588,7 @@ final readonly class ProviderSettingsPresenter {
 			'webhook_summary'                   => $summaries['webhook'],
 			'credential_list'                   => $credential_list,
 			'webhook_list'                      => $webhook_list,
+			'webhook_rotation_notice'           => 'signing-secrets' === $provider_view ? $this->rotation_notice( $webhook_rows, $data, $provider_code, $provider_label, $managed_webhooks ) : null,
 			'credential_sort_urls'              => $urls['credentials']['sort'],
 			'webhook_sort_urls'                 => $urls['secrets']['sort'],
 			'credential_pagination'             => $urls['credentials']['pagination'],
@@ -1733,6 +1742,88 @@ final readonly class ProviderSettingsPresenter {
 		}
 
 		return $rows;
+	}
+
+	/**
+	 * Give each secret the Branch repositories whose pushes it may sign (#1454).
+	 * A repository links to its Push-to-Deploy card only when exactly one live,
+	 * openable repository row matches it; otherwise it is listed as plain text.
+	 *
+	 * @param list<array<string,mixed>> $rows
+	 * @param array<string,mixed> $data
+	 * @return list<array<string,mixed>>
+	 */
+	private function with_push_repositories( array $rows, array $data, bool $managed ): array {
+		$readiness = is_array( $data['webhook_assistance_readiness']['repositories'] ?? null ) ? $data['webhook_assistance_readiness']['repositories'] : array();
+		$live      = array();
+		foreach ( is_array( $data['repository_table_rows'] ?? null ) ? $data['repository_table_rows'] : array() as $repository ) {
+			if ( is_array( $repository ) && is_string( $repository['detail_url'] ?? null ) && '' !== $repository['detail_url'] && empty( $repository['historical'] ) ) {
+				$live[ strtolower( trim( (string) ( $repository['repository'] ?? '' ), '/' ) ) ][] = $repository;
+			}
+		}
+		$default_card = $managed ? 'ran-booster-repository-webhook-automation-heading' : 'ran-booster-repository-webhook-heading';
+		foreach ( $rows as $index => $row ) {
+			$rows[ $index ]['push_repositories'] = array_map(
+				static function ( array $covered ) use ( $live, $default_card ): array {
+					$matches = $live[ strtolower( trim( $covered['repository'], '/' ) ) ] ?? array();
+					$match   = 1 === count( $matches ) && null !== $covered['repository_id'] && ( $matches[0]['repository_id'] ?? null ) === $covered['repository_id'] ? $matches[0] : null;
+					// An incomplete package inventory replaces the Push-to-Deploy card with its own panel.
+					$card = 0 < (int) ( $match['package_summaries_omitted'] ?? 0 ) ? 'ran-booster-repository-incomplete-inventory-heading' : $default_card;
+
+					return array(
+						'repository' => $covered['repository'],
+						'url'        => null === $match ? null : add_query_arg( 'repository_view', 'branch', $match['detail_url'] ) . '#' . $card,
+					);
+				},
+				WebhookReadiness::covered_repositories( $readiness, $row )
+			);
+		}
+
+		return $rows;
+	}
+
+	/**
+	 * The follow-up notice for a secret whose value this user just changed, named by signed query arguments.
+	 *
+	 * @param list<array<string,mixed>> $rows
+	 * @param array<string,mixed> $data
+	 * @return array{message:string, repositories:list<array{repository:string, url:?string}>}|null
+	 */
+	private function rotation_notice( array $rows, array $data, string $provider_code, string $provider_label, bool $managed ): ?array {
+		$rotated = ( isset( $this->interaction ) ? $this->interaction->verified_rotated_webhook( $provider_code ) : null ) ?? '';
+		$row     = array_values( array_filter( $rows, static fn ( array $row ): bool => '' !== $rotated && ( $row['id'] ?? null ) === $rotated ) )[0] ?? null;
+		if ( null === $row ) {
+			return null;
+		}
+		$readiness = $data['webhook_assistance_readiness'] ?? null;
+		$reasons   = is_array( $readiness ) && is_array( $readiness['site']['reason_codes'] ?? null ) ? $readiness['site']['reason_codes'] : array();
+		if ( ! is_array( $readiness ) || ! is_array( $readiness['repositories'] ?? null ) || array() !== array_intersect( $reasons, array( 'database_unavailable', 'managed_packages_unavailable' ) ) ) {
+			return array(
+				'message'      => __( 'Booster could not list the repositories that use this secret. Pushes signed with the old value are rejected until each repository is updated.', 'ran-booster' ),
+				'repositories' => array(),
+			);
+		}
+		$repositories = array();
+		foreach ( is_array( $row['push_repositories'] ?? null ) ? $row['push_repositories'] : array() as $repository ) {
+			if ( is_array( $repository ) && is_string( $repository['repository'] ?? null ) ) {
+				$repositories[] = array(
+					'repository' => $repository['repository'],
+					'url'        => is_string( $repository['url'] ?? null ) ? $repository['url'] : null,
+				);
+			}
+		}
+		$count = count( $repositories );
+		if ( 0 === $count ) {
+			return null;
+		}
+
+		return array(
+			'message'      => $managed
+				? _n( 'Check Push-to-Deploy on this repository and run Set up or Repair if it uses this secret. Pushes signed with the old value are rejected until it is updated.', 'Check Push-to-Deploy on these repositories and run Set up or Repair if they use this secret. Pushes signed with the old value are rejected until they are updated.', $count, 'ran-booster' )
+				/* translators: %s: Git provider name. */
+				: sprintf( _n( 'Update the webhook secret on %s for this repository.', 'Update the webhook secret on %s for these repositories.', $count, 'ran-booster' ), $provider_label ),
+			'repositories' => $repositories,
+		);
 	}
 
 	/**

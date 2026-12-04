@@ -5,6 +5,7 @@
  * and ProviderRepositoryRowsNormalizer.
  *
  * @var array{message:string,available:bool}|null $github_supplier
+ * @var array{message:string,repositories:list<array{repository:string,url:?string}>}|null $webhook_rotation_notice
  * @var string $activity_url
  * @var string $credential_management_description
  * @var string $add_credential_url
@@ -189,7 +190,29 @@ $render_credential_cell         = static function ( array $profile, string $colu
 	</template>
 	<?php
 };
-$render_webhook_cell    = static function ( array $profile, string $column ) use ( $provider, $delete_webhook_interaction_values, $provider_mutation_fields, $credentials_read_only, $file_mods_notice_id ): void {
+/*
+ * Branch repositories a webhook secret may sign for: a link to the
+ * repository's Push-to-Deploy card, or plain text when no live repository
+ * page can open it.
+ *
+ * @param list<array{repository: string, url: ?string}> $repositories
+ */
+$render_push_repositories = static function ( array $repositories ): void {
+	?>
+	<ul>
+		<?php foreach ( $repositories as $push_repository ) { ?>
+			<li>
+				<?php if ( null === $push_repository['url'] ) { ?>
+					<?php echo esc_html( $push_repository['repository'] ); ?>
+				<?php } else { ?>
+					<a href="<?php echo esc_url( $push_repository['url'] ); ?>"><?php echo esc_html( $push_repository['repository'] ); ?></a>
+				<?php } ?>
+			</li>
+		<?php } ?>
+	</ul>
+	<?php
+};
+$render_webhook_cell      = static function ( array $profile, string $column ) use ( $render_push_repositories, $provider, $delete_webhook_interaction_values, $provider_mutation_fields, $credentials_read_only, $file_mods_notice_id ): void {
 	if ( 'name' === $column ) {
 		?>
 		<strong><?php echo esc_html( $profile['label'] ); ?></strong>
@@ -205,6 +228,16 @@ $render_webhook_cell    = static function ( array $profile, string $column ) use
 
 	if ( 'usage' === $column ) {
 		echo esc_html( $profile['usage_label'] );
+		$push_repositories = is_array( $profile['push_repositories'] ?? null ) ? $profile['push_repositories'] : array();
+		if ( array() !== $push_repositories ) {
+			?>
+			<details class="ran-booster-disclosure ran-booster-webhook-secret-repositories">
+				<?php /* translators: %d: number of Branch repositories whose pushes the secret may sign. */ ?>
+				<summary><?php echo esc_html( sprintf( _n( '%d Branch repository', '%d Branch repositories', count( $push_repositories ), 'ran-booster' ), count( $push_repositories ) ) ); ?></summary>
+				<div class="ran-booster-disclosure__body"><?php $render_push_repositories( $push_repositories ); ?></div>
+			</details>
+			<?php
+		}
 
 		return;
 	}
@@ -273,6 +306,17 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 
 <div id="ran-booster-provider-profile-region" data-ran-booster-admin-mutation-region="provider-profiles">
 <?php settings_errors(); ?>
+<?php if ( isset( $webhook_rotation_notice ) ) { ?>
+	<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-webhook-rotation-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">
+		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+			<p><?php echo esc_html( $webhook_rotation_notice['message'] ); ?></p>
+			<?php if ( array() !== $webhook_rotation_notice['repositories'] ) { ?>
+				<?php $render_push_repositories( $webhook_rotation_notice['repositories'] ); ?>
+			<?php } ?>
+		</div>
+		<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
+	</div>
+<?php } ?>
 <?php if ( 'overview' !== $provider_view ) { ?>
 	<header class="ran-booster-action-row ran-booster-provider-management__header">
 		<div>

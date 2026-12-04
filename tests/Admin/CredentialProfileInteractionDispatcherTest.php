@@ -934,32 +934,37 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( '2027-11-13T08:30:00Z', $expiry->get( 'fixture', 'credential_existing' )['provider_expires_at'] ?? null );
 	}
 
-	/** @return array<string, array{array<string, string>}> */
+	/** @return array<string, array{array<string, string>, string}> */
 	public static function metadata_only_saves(): array {
 		return array(
-			'label'                       => array( array( 'label' => 'Renamed credential' ) ),
-			'manual expiry'               => array( array( 'expires_on' => '2027-08-01' ) ),
+			'label'                       => array( array( 'label' => 'Renamed credential' ), 'Repository credential saved.' ),
+			'manual expiry'               => array( array( 'expires_on' => '2027-08-01' ), 'Repository credential saved.' ),
 			'automatic removal'           => array(
 				array(
 					'expires_on'    => '2027-08-01',
 					'self_destruct' => '1',
 				),
+				'Repository credential saved with automatic removal enabled.',
 			),
 			'empty secret with new label' => array(
 				array(
 					'label'  => 'Another label',
 					'secret' => '   ',
 				),
+				'Repository credential saved.',
 			),
 		);
 	}
 
 	/** @param array<string, string> $changes */
 	#[DataProvider( 'metadata_only_saves' )]
-	public function test_a_save_that_keeps_the_secret_does_not_check_it( array $changes ): void {
+	public function test_a_save_that_keeps_the_secret_does_not_check_it( array $changes, string $message ): void {
+		$calls = 0;
+		// Counted rather than failed inside the stub: the save path catches a throwing check.
 		$this->use_checking_provider(
-			static function (): CredentialValidationResult {
-				self::fail( 'A save that keeps the secret must not call the Git provider.' );
+			static function () use ( &$calls ): CredentialValidationResult {
+				++$calls;
+				return CredentialValidationResult::valid();
 			}
 		);
 		$_GET['view']         = 'credentials';
@@ -975,8 +980,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 		$response = $this->dispatch_save( new InMemoryCredentialExpiryObservationStore() );
 
+		self::assertSame( 0, $calls );
 		self::assertSame( 'success', $response->kind );
-		self::assertStringStartsWith( 'Repository credential saved', $response->feedback_message );
+		self::assertSame( $message, $response->feedback_message );
 		self::assertSame( 'fixture-existing-access-secret', $this->secrets->credential_material( 'fixture', 'credential_existing' )['secret'] ?? null );
 	}
 

@@ -186,6 +186,132 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		self::assertArrayHasKey( 'core:package-' . substr( hash( 'sha256', 'example/example.php' ), 0, 16 ), $result['repository_table_rows'][0]['actions'] );
 	}
 
+	public function test_review_only_rows_say_why_and_keep_their_affected_packages(): void {
+		$conflicting = array(
+			$this->summary( 'plugin', 'one/one.php', 'One', 'branch', 'main', '', 'automatic' ),
+			$this->summary( 'theme', 'two', 'Two', 'release_asset', 'main', '', 'manual' ),
+		);
+		$result      = ( new ProviderRepositoryRowsNormalizer() )->project(
+			array(
+				array(
+					'target'              => 'owner/split',
+					'repository_id'       => '404',
+					'source'              => 'release_asset',
+					'historical'          => true,
+					'identity_conflict'   => true,
+					'package_references'  => array( 'two' ),
+					'deployment_policies' => array(
+						'automatic' => 0,
+						'manual'    => 1,
+						'disabled'  => 0,
+					),
+					'package_summaries'   => array( $conflicting[1] ),
+					'identity_packages'   => $conflicting,
+				),
+				array(
+					'target'                    => 'owner/no-id',
+					'repository_id'             => '',
+					'source'                    => 'release_asset',
+					'historical'                => true,
+					'package_references'        => array( 'a.php', 'b.php' ),
+					'deployment_policies'       => array(
+						'automatic' => 0,
+						'manual'    => 2,
+						'disabled'  => 0,
+					),
+					'identity_packages'         => array( $conflicting[0], $conflicting[0] ),
+					'identity_packages_omitted' => 3,
+				),
+			),
+			'gh',
+			'GitHub',
+			'GitHub webhooks',
+			'GitHub secret',
+			'https://example.test/webhooks/gh',
+			true,
+			array(
+				'by_id'         => array(),
+				'by_repository' => array(),
+			),
+			null,
+			'',
+			static fn ( array $arguments = array() ): string => 'https://example.test/provider?' . http_build_query( $arguments ),
+			'https://example.test/repositories'
+		);
+		$rows        = array_values( $result['rows'] );
+
+		// Releases rows said nothing before; they now give the same reason as Branch rows.
+		self::assertSame( 'These packages disagree about this repository\'s name or ID.', $rows[0]['consequence'] );
+		self::assertSame( array( 'One', 'Two' ), array_column( $rows[0]['identity_packages'], 'display_name' ) );
+		self::assertSame( 'No repository ID is saved for these packages. To record one, stop managing each one and adopt it again.', $rows[1]['consequence'] );
+		self::assertSame( 3, $rows[1]['identity_packages_omitted'] );
+		foreach ( $rows as $row ) {
+			self::assertTrue( $row['historical'] );
+			self::assertSame( '', $row['detail_url'] );
+			self::assertSame( array(), $row['actions'] );
+		}
+	}
+
+	public function test_review_only_rows_keep_their_reason_when_package_summaries_are_omitted(): void {
+		$policies = array(
+			'automatic' => 0,
+			'manual'    => 1,
+			'disabled'  => 0,
+		);
+		$result   = ( new ProviderRepositoryRowsNormalizer() )->project(
+			array(
+				array(
+					'target'                    => 'owner/split',
+					'repository_id'             => '404',
+					'source'                    => 'release_asset',
+					'historical'                => true,
+					'identity_conflict'         => true,
+					'package_references'        => array( 'two' ),
+					'deployment_policies'       => $policies,
+					'package_summaries_omitted' => 21,
+				),
+				array(
+					'target'                    => 'owner/no-id',
+					'repository_id'             => '',
+					'source'                    => 'branch',
+					'historical'                => true,
+					'package_references'        => array( 'a.php' ),
+					'deployment_policies'       => $policies,
+					'package_summaries_omitted' => 4,
+				),
+				array(
+					'target'                    => 'owner/fine',
+					'repository_id'             => '505',
+					'source'                    => 'branch',
+					'package_references'        => array( 'b.php' ),
+					'deployment_policies'       => $policies,
+					'package_summaries_omitted' => 1,
+				),
+			),
+			'gh',
+			'GitHub',
+			'GitHub webhooks',
+			'GitHub secret',
+			'https://example.test/webhooks/gh',
+			true,
+			array(
+				'by_id'         => array(),
+				'by_repository' => array(),
+			),
+			null,
+			'',
+			static fn ( array $arguments = array() ): string => 'https://example.test/provider?' . http_build_query( $arguments ),
+			'https://example.test/repositories'
+		);
+		$rows     = array_column( array_values( $result['rows'] ), null, 'repository' );
+
+		self::assertSame( 'These packages disagree about this repository\'s name or ID.', $rows['owner/split']['consequence'] );
+		self::assertSame( 21, $rows['owner/split']['package_summaries_omitted'] );
+		self::assertSame( 'No repository ID is saved for this package. To record one, stop managing it and adopt it again.', $rows['owner/no-id']['consequence'] );
+		// A row Booster can manage still says its inventory is incomplete.
+		self::assertStringStartsWith( '1 package summary is not shown.', $rows['owner/fine']['consequence'] );
+	}
+
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_release_webhook_cleanup_link_uses_repository_branch_management(): void {

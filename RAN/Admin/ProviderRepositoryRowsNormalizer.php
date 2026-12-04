@@ -297,6 +297,15 @@ final class ProviderRepositoryRowsNormalizer {
 			if ( true === ( $repository['identity_conflict'] ?? false ) && ! in_array( 'repository_identity_conflict', $reason_codes, true ) ) {
 				$reason_codes[] = 'repository_identity_conflict';
 			}
+			if ( '' === trim( $managed_id ) && array() === array_intersect( $reason_codes, array_keys( $issue_labels ) ) ) {
+				$reason_codes[] = 'repository_identity_unavailable';
+			}
+			$identity_packages = $this->package_summaries( $repository['identity_packages'] ?? array() );
+			$identity_reason   = match ( true ) {
+				in_array( 'repository_identity_conflict', $reason_codes, true ) => __( 'These packages disagree about this repository\'s name or ID.', 'ran-booster' ),
+				in_array( 'repository_identity_unavailable', $reason_codes, true ) => _n( 'No repository ID is saved for this package. To record one, stop managing it and adopt it again.', 'No repository ID is saved for these packages. To record one, stop managing each one and adopt it again.', max( 1, count( $identity_packages ) ), 'ran-booster' ),
+				default => '',
+			};
 			$historical                = $historical || array() !== array_intersect( $reason_codes, array( 'repository_identity_unavailable', 'repository_identity_conflict' ) );
 			$issues                    = array_values( array_filter( array_map( static fn ( mixed $code ): ?string => is_string( $code ) ? ( $issue_labels[ $code ] ?? null ) : null, $reason_codes ) ) );
 			$coverage                  = $is_release
@@ -402,8 +411,8 @@ final class ProviderRepositoryRowsNormalizer {
 				'repository' => __( 'Repository secret', 'ran-booster' ), 'shared' => $shared_secret_label, 'none' => __( 'No secret', 'ran-booster' ), 'not_applicable' => '', default => __( 'Secret coverage unavailable', 'ran-booster' ) };
 			$management_tone = in_array( $coverage, array( 'repository', 'shared' ), true ) ? 'ok' : 'warning';
 			$consequence     = match ( true ) {
+				'' !== $identity_reason => $identity_reason,
 				$source_conflict => __( 'Conflicting sources. Review the package settings before using release workflow.', 'ran-booster' ),
-				'' !== ( $issues[0] ?? '' ) && ! $is_release => (string) $issues[0],
 				default => '',
 			};
 			if ( $is_release ) {
@@ -414,7 +423,8 @@ final class ProviderRepositoryRowsNormalizer {
 				$management_label  = __( 'Package inventory incomplete', 'ran-booster' );
 				$management_detail = __( 'Workflow controls disabled', 'ran-booster' );
 				$management_tone   = 'warning';
-				$consequence       = sprintf( /* translators: %d is the number of omitted package summaries. */ __( '%d package summary is not shown. Refresh the repository inventory before relying on aggregate deployment state or workflow controls.', 'ran-booster' ), $package_summaries_omitted );
+				// A review-only row keeps its identity reason and recovery step; its omitted count still shows beside its packages.
+				$consequence = '' !== $identity_reason ? $identity_reason : sprintf( /* translators: %d is the number of omitted package summaries. */ __( '%d package summary is not shown. Refresh the repository inventory before relying on aggregate deployment state or workflow controls.', 'ran-booster' ), $package_summaries_omitted );
 			}
 			$release_reason_id = ( $is_release || $source_conflict ) && '' !== $consequence ? $reason_id . '-release-source' : '';
 			$described_by      = array_filter( array( $release_reason_id, ( '' !== ( $issues[0] ?? '' ) ) ? $reason_id : '', ! $site_ready && ! $is_release ? $reason_id . '-site' : '' ) );
@@ -497,6 +507,8 @@ final class ProviderRepositoryRowsNormalizer {
 				'verified_push_at'              => $verified_push_at,
 				'package_summaries'             => $package_summaries,
 				'package_summaries_omitted'     => $package_summaries_omitted,
+				'identity_packages'             => $identity_packages,
+				'identity_packages_omitted'     => max( 0, (int) ( $repository['identity_packages_omitted'] ?? 0 ) ),
 				'statuses'                      => $statuses,
 				'status_links'                  => null === $secret_link ? array() : array( $secret_link ),
 				'actions'                       => $actions,

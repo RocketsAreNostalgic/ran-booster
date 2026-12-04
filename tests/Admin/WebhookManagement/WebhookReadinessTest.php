@@ -240,6 +240,28 @@ final class WebhookReadinessTest extends TestCase {
 		self::assertNull( $readiness->target( 'gh', '1' ) );
 	}
 
+	public function test_identity_conflicts_pair_each_package_with_the_packages_it_disagrees_with(): void {
+		$packages = array(
+			'two-ids-a'  => $this->branch_package( 'a.php', ' /Owner/Split/ ', '01', '' ),
+			'two-ids-b'  => $this->branch_package( 'b.php', 'owner/split', '1', '', PackageSource::RELEASE_ASSET ),
+			'renamed-a'  => $this->branch_package( 'c.php', 'owner/old-name', '7', '' ),
+			'renamed-b'  => $this->branch_package( 'd.php', 'owner/new-name', '7', '' ),
+			'agreeing-a' => $this->branch_package( 'e.php', 'owner/fine', '9', '' ),
+			'agreeing-b' => $this->branch_package( 'f.php', 'OWNER/fine/', '9', '' ),
+			'no-id'      => $this->branch_package( 'g.php', 'owner/split', '', '' ),
+		);
+
+		self::assertSame(
+			array(
+				'two-ids-a' => array( 'two-ids-b' ),
+				'two-ids-b' => array( 'two-ids-a' ),
+				'renamed-a' => array( 'renamed-b' ),
+				'renamed-b' => array( 'renamed-a' ),
+			),
+			WebhookReadiness::identity_conflicts( $packages )
+		);
+	}
+
 	public function test_a_published_release_package_takes_part_in_the_identity_check(): void {
 		$conflict  = $this->readiness(
 			array(

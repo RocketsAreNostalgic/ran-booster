@@ -20,6 +20,7 @@ final class RepositoryTableRenderer {
 		<div class="ran-booster-repository-list" role="list" aria-labelledby="<?php echo esc_attr( $labelled_by ); ?>">
 			<?php foreach ( $rows as $row ) { ?>
 				<article
+					<?php echo is_string( $row['key'] ?? null ) ? 'id="' . esc_attr( self::anchor( $row['key'] ) ) . '"' : ''; ?>
 					class="ran-booster-repository-record<?php echo 'release_asset' === ( $row['source_key'] ?? '' ) ? ' ran-booster-repository-record--release' : ''; ?>"
 					role="listitem"
 					data-ran-booster-provider-repository
@@ -36,6 +37,7 @@ final class RepositoryTableRenderer {
 								<?php $this->render_management_detail( $row ); ?>
 							</strong>
 							<?php $this->render_consequence( $row ); ?>
+							<?php $this->render_identity_packages( $row ); ?>
 						</div>
 						<div class="ran-booster-repository-record__actions">
 							<div class="ran-booster-repository-record__action-group">
@@ -48,6 +50,11 @@ final class RepositoryTableRenderer {
 			<?php } ?>
 		</div>
 		<?php
+	}
+
+	/** The fragment that opens one repository row, keyed by its row key. */
+	public static function anchor( string $key ): string {
+		return 'ran-booster-repository-' . substr( hash( 'sha256', $key ), 0, 16 );
 	}
 
 	/** @param array<string, mixed> $row */
@@ -225,6 +232,26 @@ final class RepositoryTableRenderer {
 		if ( '' !== $message ) {
 			echo '<p' . ( '' === $id ? '' : ' id="' . esc_attr( $id ) . '"' ) . '>' . esc_html( $message ) . '</p>';
 		}
+	}
+
+	/** @param array<string, mixed> $row */
+	private function render_identity_packages( array $row ): void {
+		$packages = $this->items( $row, 'identity_packages' );
+		$omitted  = max( 0, (int) ( $row['identity_packages_omitted'] ?? 0 ) );
+		if ( array() === $packages ) {
+			return;
+		}
+		echo '<ul class="ran-booster-repository-record__packages">';
+		foreach ( $packages as $package ) {
+			$name = is_string( $package['display_name'] ?? null ) ? $package['display_name'] : '';
+			$url  = is_string( $package['settings_url'] ?? null ) ? $package['settings_url'] : '';
+			echo '<li>' . ( '' === $url ? esc_html( $name ) : '<a href="' . esc_url( $url ) . '">' . esc_html( $name ) . '</a>' ) . '</li>';
+		}
+		if ( 0 < $omitted ) {
+			/* translators: %d is the number of affected packages not listed. */
+			echo '<li>' . esc_html( sprintf( _n( '%d more package', '%d more packages', $omitted, 'ran-booster' ), $omitted ) ) . '</li>';
+		}
+		echo '</ul>';
 	}
 
 	/**

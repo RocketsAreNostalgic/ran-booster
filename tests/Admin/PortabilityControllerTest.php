@@ -776,6 +776,172 @@ final class PortabilityControllerTest extends TestCase {
 		}
 	}
 
+	#[DataProvider( 'branch_review_actions' )]
+	public function test_controller_generated_branch_review_nonce_admits_its_unchanged_apply_and_refuses_changed_intent( bool $installed ): void {
+		$action     = $installed ? 'adopt' : 'install';
+		$blueprint  = new PackageBlueprint( array( $this->blueprint_package(), $this->blueprint_package( 'plugin', 'second/second.php' ) ) );
+		$secrets    = new PortabilityReadinessSpySecretsFile( true );
+		$controller = $this->preview_controller( $secrets, $installed, provider: $provider );
+		$html       = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'review_blueprint' )->invoke( $controller, $blueprint, array(), array() );
+		self::assertIsString( $html );
+		self::assertStringContainsString( 'data-portability-action="' . $action . '"', $html );
+		self::assertStringNotContainsString( 'data-portability-release-review-nonce', $html );
+		$file     = $this->blueprint_archive( $blueprint );
+		$variants = array(
+			'changed display name' => $this->blueprint_archive( new PackageBlueprint( array( new BlueprintPackage( 'plugin', 'example/example.php', 'Changed', 'gh', 'repository-id', 'owner/repository', 'main', null ), $blueprint->packages[1] ) ) ),
+			'changed repository'   => $this->blueprint_archive( new PackageBlueprint( array( new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/other', 'main', null ), $blueprint->packages[1] ) ) ),
+			'changed branch'       => $this->blueprint_archive( new PackageBlueprint( array( new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', 'develop', null ), $blueprint->packages[1] ) ) ),
+			'changed subdirectory' => $this->blueprint_archive( new PackageBlueprint( array( new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', 'main', 'packages/example' ), $blueprint->packages[1] ) ) ),
+		);
+		$reviewed = static function () use ( $action, $installed, $html ): array {
+			self::assertSame( 1, preg_match( '/<tr data-portability-row="0"[^>]*\sdata-portability-review-nonce="([^"]+)"/', $html, $match ) );
+			return array(
+				'row'           => '0',
+				'review_action' => $action,
+				'adopt'         => $installed ? '1' : '0',
+				'selected_rows' => array( '0' ),
+				'review_nonce'  => html_entity_decode( $match[1] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' ),
+			);
+		};
+		$apply    = function ( array $post, ?string $upload = null ) use ( $controller, $file, $secrets, &$provider ): array {
+			$this->reset_apply_spies( $secrets, $provider );
+			$this->set_uploaded_blueprint( $upload ?? $file );
+			$_POST = $post;
+			return $controller->handle_apply();
+		};
+
+		try {
+			foreach ( array( 1, 2 ) as $tick ) {
+				$GLOBALS['ran_booster_repository_admin_nonce_result'] = $tick;
+				$accepted = $apply( $reviewed() );
+				unset( $GLOBALS['ran_booster_repository_admin_nonce_result'] );
+				self::assertTrue( $accepted['success'] );
+				self::assertStringNotContainsString( 'reviewed selection changed or expired', $accepted['data']['message'], 'tick ' . $tick );
+				self::assertNotSame( array(), $provider->credential_ids, 'The unchanged reviewed selection must reach repository verification on tick ' . $tick . '.' );
+			}
+			// The real nonce double, not a forced tick, must also admit the unchanged rendered nonce.
+			$accepted = $apply( $reviewed() );
+			self::assertStringNotContainsString( 'reviewed selection changed or expired', $accepted['data']['message'] );
+			self::assertNotSame( array(), $provider->credential_ids );
+
+			$changes = array(
+				'missing nonce'           => static function ( array $post ): array {
+					unset( $post['review_nonce'] );
+					return $post;
+				},
+				'forged nonce'            => static fn ( array $post ): array => array( 'review_nonce' => 'forged-review-nonce' ) + $post,
+				'release nonce field'     => static function ( array $post ): array {
+					$post['release_review_nonce'] = $post['review_nonce'];
+					unset( $post['review_nonce'] );
+					return $post;
+				},
+				'changed row'             => static fn ( array $post ): array => array( 'row' => '1' ) + $post,
+				'changed action'          => static fn ( array $post ): array => array( 'review_action' => 'install' === $post['review_action'] ? 'adopt' : 'install' ) + $post,
+				'changed adoption'        => static fn ( array $post ): array => array( 'adopt' => '1' === $post['adopt'] ? '0' : '1' ) + $post,
+				'added target credential' => static fn ( array $post ): array => array( 'target_credentials' => array( 0 => 'other-profile' ) ) + $post,
+			);
+			foreach ( $changes as $label => $change ) {
+				$this->assert_review_again( $apply( $change( $reviewed() ) ), $secrets, $provider, $label );
+			}
+			foreach ( $variants as $label => $variant ) {
+				$this->assert_review_again( $apply( $reviewed(), $variant ), $secrets, $provider, $label );
+			}
+		} finally {
+			unset( $GLOBALS['ran_booster_repository_admin_nonce_result'] );
+			foreach ( array( $file, ...array_values( $variants ) ) as $path ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test archive is outside WordPress media handling.
+				unlink( $path );
+			}
+		}
+	}
+
+	#[DataProvider( 'branch_review_actions' )]
+	public function test_branch_review_nonce_binds_the_reviewed_credential_decisions( bool $installed ): void {
+		$blueprint = $this->credential_blueprint();
+		$secrets   = new PortabilityReadinessSpySecretsFile( true );
+		$store     = $this->createStub( \RAN\RepositoryProvider\ProviderCredentialStore::class );
+		$store->method( 'credential_material' )->willReturn( array( 'secret' => 'sentinel-portability-token' ) );
+		$controller = $this->preview_controller( $secrets, $installed, provider: $provider, provider_credentials: $store );
+		$import     = array(
+			0 => array(
+				'action'    => BlueprintCredentialAction::IMPORT,
+				'target_id' => null,
+			),
+		);
+		$html       = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'review_blueprint' )->invoke( $controller, $blueprint, $import, array() );
+		self::assertIsString( $html );
+		$action = $installed ? 'adopt' : 'install';
+		self::assertStringContainsString( '<tr data-portability-row="0" data-portability-action="' . $action . '"', $html );
+		$file = $this->blueprint_archive( $blueprint, 'correct-horse-battery-staple' );
+		$this->set_uploaded_blueprint( $file );
+		$base = array(
+			'row'                  => '0',
+			'review_action'        => $action,
+			'adopt'                => $installed ? '1' : '0',
+			'selected_rows'        => array( '0' ),
+			'password'             => 'correct-horse-battery-staple',
+			'credential_decisions' => array( array( 'action' => 'import' ) ),
+			'review_nonce'         => $this->rendered_review_nonce( $html, 0 ),
+		);
+
+		try {
+			foreach ( array(
+				'existing target credential' => array(
+					array(
+						'action'    => 'target',
+						'target_id' => 'saved-profile',
+					),
+				),
+				'no credential'              => array( array( 'action' => 'leave' ) ),
+				'no decision'                => array(),
+			) as $label => $decisions ) {
+				$this->reset_apply_spies( $secrets, $provider );
+				$_POST = array( 'credential_decisions' => $decisions ) + $base;
+				$this->assert_review_again( $controller->handle_apply(), $secrets, $provider, $label );
+			}
+
+			$this->reset_apply_spies( $secrets, $provider );
+			$_POST    = $base;
+			$accepted = $controller->handle_apply();
+			self::assertTrue( $accepted['success'] );
+			self::assertStringNotContainsString( 'reviewed selection changed or expired', $accepted['data']['message'] );
+			self::assertGreaterThan( 0, $secrets->temporary_credential_uses, 'The unchanged reviewed import must reach the transferred credential.' );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test archive is outside WordPress media handling.
+			unlink( $file );
+		}
+	}
+
+	/** Forgets the review's own repository verification so each Apply is measured alone. */
+	private function reset_apply_spies( PortabilityReadinessSpySecretsFile $secrets, ?TemporaryCredentialProvider $provider ): void {
+		self::assertNotNull( $provider );
+		$provider->credential_ids           = array();
+		$secrets->readiness_checks          = 0;
+		$secrets->import_calls              = 0;
+		$secrets->temporary_credential_uses = 0;
+		$secrets->material_reads            = array();
+	}
+
+	/** A refused branch apply asks for a fresh review before any provider, credential, file or management work. */
+	private function assert_review_again( mixed $result, PortabilityReadinessSpySecretsFile $secrets, ?TemporaryCredentialProvider $provider, string $label ): void {
+		self::assertIsArray( $result, $label );
+		self::assertTrue( $result['success'], $label );
+		self::assertSame( 'skipped', $result['data']['status'], $label );
+		self::assertSame( 'The reviewed selection changed or expired. Review the Blueprint again.', $result['data']['message'], $label );
+		self::assertSame( 'none', $result['data']['credential_state'], $label );
+		self::assertSame( array(), $provider->credential_ids ?? array(), $label . ' must be refused before repository verification.' );
+		self::assertSame( 0, $secrets->readiness_checks, $label );
+		self::assertSame( 0, $secrets->import_calls, $label );
+		self::assertSame( 0, $secrets->temporary_credential_uses, $label );
+		self::assertSame( array(), $secrets->material_reads, $label );
+	}
+
+	/** @return iterable<string, array{bool}> */
+	public static function branch_review_actions(): iterable {
+		yield 'branch install' => array( false );
+		yield 'branch adopt' => array( true );
+	}
+
 	/** @return iterable<string, array{?string}> */
 	public static function invalid_release_review_evidence(): iterable {
 		yield 'missing nonce' => array( null );
@@ -1139,14 +1305,16 @@ final class PortabilityControllerTest extends TestCase {
 	}
 
 	public function test_apply_recomputes_and_skips_astale_submitted_action(): void {
-		$file                   = $this->blueprint_archive( new PackageBlueprint( array( $this->blueprint_package() ) ) );
+		$blueprint              = new PackageBlueprint( array( $this->blueprint_package() ) );
+		$file                   = $this->blueprint_archive( $blueprint );
 		$_POST['row']           = '0';
 		$_POST['review_action'] = 'adopt';
 		$this->set_uploaded_blueprint( $file );
 
 		try {
 			$controller = $this->preview_controller( new PortabilityReadinessSpySecretsFile( true ), provider: $provider );
-			$result     = $controller->handle_apply();
+			$this->sign_row_review( $controller, $blueprint );
+			$result = $controller->handle_apply();
 		} finally {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test temporary file is outside WordPress media handling.
 			unlink( $file );
@@ -1283,7 +1451,8 @@ final class PortabilityControllerTest extends TestCase {
 
 	public function test_missing_credential_decision_leaves_apply_unchanged_without_storage_or_provider_work(): void {
 		$secrets                = new PortabilityReadinessSpySecretsFile( false );
-		$file                   = $this->blueprint_archive( $this->credential_blueprint(), 'correct-horse-battery-staple' );
+		$blueprint              = $this->credential_blueprint();
+		$file                   = $this->blueprint_archive( $blueprint, 'correct-horse-battery-staple' );
 		$_POST['row']           = '0';
 		$_POST['review_action'] = 'install';
 		$_POST['password']      = 'correct-horse-battery-staple';
@@ -1291,7 +1460,8 @@ final class PortabilityControllerTest extends TestCase {
 
 		try {
 			$controller = $this->preview_controller( $secrets, provider: $provider );
-			$result     = $controller->handle_apply();
+			$this->sign_row_review( $controller, $blueprint );
+			$result = $controller->handle_apply();
 		} finally {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test temporary file is outside WordPress media handling.
 			unlink( $file );
@@ -1299,6 +1469,7 @@ final class PortabilityControllerTest extends TestCase {
 
 		self::assertTrue( $result['success'] );
 		self::assertSame( 'skipped', $result['data']['status'] );
+		self::assertSame( 'This package was left unchanged by the repository credential decision.', $result['data']['message'] );
 		self::assertSame( 'none', $result['data']['credential_state'] );
 		self::assertSame( 0, $secrets->readiness_checks );
 	}
@@ -1917,7 +2088,8 @@ PHP;
 			),
 			( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor()
 		);
-		$file       = $this->blueprint_archive( new PackageBlueprint( array( new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', 'main', null ) ) ) );
+		$blueprint  = new PackageBlueprint( array( new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', 'main', null ) ) );
+		$file       = $this->blueprint_archive( $blueprint );
 		$this->set_uploaded_blueprint( $file );
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Snapshot of test-owned request data restored below.
 		$previous = $_POST;
@@ -1926,7 +2098,8 @@ PHP;
 			'review_action' => 'install',
 			'selected_rows' => array( '0' ),
 		);
-		$heard    = new \ArrayObject();
+		$this->sign_row_review( $controller, $blueprint );
+		$heard = new \ArrayObject();
 		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $heard ): void {
 			$heard->append( $record['operation'] . ' ' . $record['status'] . ' ' . $record['reason'] );
 			throw new \DomainException( 'Listener failure.' );
@@ -2235,7 +2408,8 @@ PHP;
 	public function test_package_only_row_applies_without_touching_another_rows_credential_choice(): void {
 		// Each Apply submits every row's choices; a saved target on the credential row neither blocks nor is read for a package-only row.
 		$credential = $this->credential_blueprint();
-		$file       = $this->blueprint_archive( new PackageBlueprint( array( $credential->packages[0], $this->blueprint_package( 'theme' ) ), $credential->credentials ), 'correct-horse-battery-staple' );
+		$blueprint  = new PackageBlueprint( array( $credential->packages[0], $this->blueprint_package( 'theme' ) ), $credential->credentials );
+		$file       = $this->blueprint_archive( $blueprint, 'correct-horse-battery-staple' );
 		$this->set_uploaded_blueprint( $file );
 		$GLOBALS['ran_booster_repository_admin_capabilities'] = array( 'activate_plugins' => false );
 		$_POST['row']                  = '1';
@@ -2250,7 +2424,8 @@ PHP;
 		$secrets                       = new PortabilityReadinessSpySecretsFile( true );
 		try {
 			$controller = $this->preview_controller( $secrets, true, 'theme', provider: $provider );
-			$result     = $controller->handle_apply();
+			$this->sign_row_review( $controller, $blueprint );
+			$result = $controller->handle_apply();
 		} finally {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test archive is outside WordPress media handling.
 			unlink( $file );
@@ -3645,14 +3820,17 @@ PHP;
 	}
 
 	public function test_adopt_requires_explicit_approval_before_mutation(): void {
-		$file                   = $this->blueprint_archive( new PackageBlueprint( array( $this->blueprint_package() ) ) );
+		$blueprint              = new PackageBlueprint( array( $this->blueprint_package() ) );
+		$file                   = $this->blueprint_archive( $blueprint );
 		$_POST['row']           = '0';
 		$_POST['review_action'] = 'adopt';
 		$this->set_uploaded_blueprint( $file );
 
 		try {
 			$controller = $this->preview_controller( new PortabilityReadinessSpySecretsFile( true ), true, provider: $provider );
-			$result     = $controller->handle_apply();
+			// A review always binds adoption to its adopt action; signing the request as sent reaches the service's own guard.
+			$this->sign_row_review( $controller, $blueprint );
+			$result = $controller->handle_apply();
 		} finally {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test temporary file is outside WordPress media handling.
 			unlink( $file );
@@ -3665,7 +3843,8 @@ PHP;
 
 	#[DataProvider( 'package_type_provider' )]
 	public function test_package_type_capability_is_required_before_mutation( string $type, string $identifier ): void {
-		$file                   = $this->blueprint_archive( new PackageBlueprint( array( $this->blueprint_package( $type, $identifier ) ) ) );
+		$blueprint              = new PackageBlueprint( array( $this->blueprint_package( $type, $identifier ) ) );
+		$file                   = $this->blueprint_archive( $blueprint );
 		$_POST['row']           = '0';
 		$_POST['review_action'] = 'install';
 		$GLOBALS['ran_booster_repository_admin_capabilities'] = array(
@@ -3677,7 +3856,8 @@ PHP;
 
 		try {
 			$controller = $this->preview_controller( new PortabilityReadinessSpySecretsFile( true ), provider: $provider );
-			$result     = $controller->handle_apply();
+			$this->sign_row_review( $controller, $blueprint );
+			$result = $controller->handle_apply();
 		} finally {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test temporary file is outside WordPress media handling.
 			unlink( $file );
@@ -3817,6 +3997,7 @@ PHP;
 			$html                        = $controller->handle_preview();
 			self::assertTrue( $html['success'] );
 			self::assertStringContainsString( '<option value="saved-profile" selected="selected">Saved &lt;PAT&gt;</option>', $html['data']['html'] );
+			$_POST['review_nonce'] = $this->rendered_review_nonce( $html['data']['html'], 0 );
 			foreach ( array( 'other-profile', null ) as $reported_credential_id ) {
 				$mismatch_preview = $controller->handle_preview();
 				self::assertTrue( $mismatch_preview['success'] );
@@ -4315,7 +4496,7 @@ PHP;
 	}
 
 	/** @param-out TemporaryCredentialProvider $provider */
-	private function preview_controller( SecretsFile $secrets, bool $installed = false, string $type = 'plugin', ?TemporaryCredentialProvider &$provider = null, ?ProspectiveReleaseFacade $prospective = null ): PortabilityController {
+	private function preview_controller( SecretsFile $secrets, bool $installed = false, string $type = 'plugin', ?TemporaryCredentialProvider &$provider = null, ?ProspectiveReleaseFacade $prospective = null, ?\RAN\RepositoryProvider\ProviderCredentialStore $provider_credentials = null ): PortabilityController {
 		$plugins = $this->createStub( PluginRepository::class );
 		$themes  = $this->createStub( ThemeRepository::class );
 		$plugins->method( 'is_installed' )->willReturn( $installed && 'plugin' === $type );
@@ -4323,7 +4504,7 @@ PHP;
 		$themes->method( 'is_installed' )->willReturn( $installed && 'theme' === $type );
 		$themes->method( 'has_management_record' )->willReturn( false );
 		$catalog  = new ProviderSecretPolicyCatalog();
-		$provider = new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 0, 'repository-id' );
+		$provider = new TemporaryCredentialProvider( $provider_credentials ?? $secrets->credentials_for( 'gh' ), 0, 'repository-id' );
 		$registry = new ProviderRegistry( array( $provider ), $catalog );
 
 		$application = new PortabilityApplicationService(
@@ -4467,6 +4648,33 @@ PHP;
 
 	private function application(): PortabilityApplicationService {
 		return ( new ReflectionClass( PortabilityApplicationService::class ) )->newInstanceWithoutConstructor();
+	}
+
+	/** Signs the request as sent, as a review that agreed with it would have; the Blueprint must match the upload. */
+	private function sign_row_review( PortabilityController $controller, PackageBlueprint $blueprint ): void {
+		$reflection = new ReflectionClass( PortabilityController::class );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Test-owned request fixture is signed as the review nonce the controller would issue.
+		$row    = (int) $_POST['row'];
+		$action = $reflection->getMethod( 'row_review_nonce_action' )->invoke(
+			$controller,
+			$blueprint,
+			$row,
+			$reflection->getMethod( 'requested_action' )->invoke( $controller ),
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Test-owned request fixture is signed as the review nonce the controller would issue.
+			'1' === (string) ( $_POST['adopt'] ?? '' ),
+			$reflection->getMethod( 'target_credential_ids' )->invoke( $controller )[ $row ] ?? null,
+			$reflection->getMethod( 'credential_decisions' )->invoke( $controller, $blueprint )
+		);
+		self::assertIsString( $action );
+		$_POST['review_nonce'] = \wp_create_nonce( $action );
+	}
+
+	private function rendered_review_nonce( string $html, int $row ): string {
+		self::assertSame( 1, preg_match( '/<tr data-portability-row="' . $row . '"[^>]*\sdata-portability-review-nonce="([^"]+)"/', $html, $match ) );
+		$nonce = html_entity_decode( $match[1] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
+		self::assertNotSame( '', $nonce );
+
+		return $nonce;
 	}
 
 	private function set_uploaded_blueprint( string $file ): void {

@@ -336,7 +336,7 @@
 		});
 
 		const requestedMode = window.location.hash.match(
-			/^#ran-booster-portability-([a-z0-9-]+)$/
+			/^#ran-booster-portability-([a-z0-9][a-z0-9-]{0,63})$/
 		)?.[1];
 		if (
 			requestedMode &&

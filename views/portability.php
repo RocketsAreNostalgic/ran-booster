@@ -22,9 +22,12 @@ $portability_package_only_summary = __( '%s, no repository credentials.', 'ran-b
 /* translators: %d: number of selected managed packages. */
 $portability_initial_package_count = sprintf( _nx( '%d package', '%d packages', $portability_export_package_count, 'Selected managed packages', 'ran-booster' ), $portability_export_package_count );
 $portability_migration             = ( static function (): array {
-	// Each add-on callback renders in its own buffer and error boundary; a tile and its flow print only as a pair.
-	$migration = array();
-	$drop      = static function ( string $kind, string $code ): void {
+	// WordPress dispatches each migration hook as usual, but every add-on callback runs in its own buffer and error boundary.
+	$claims = array(
+		'modes' => array(),
+		'flows' => array(),
+	);
+	$drop   = static function ( string $kind, string $code ): void {
 		\RAN\Logging\BoosterLogger::log(
 			'portability extension markup dropped',
 			array(
@@ -33,67 +36,148 @@ $portability_migration             = ( static function (): array {
 			)
 		);
 	};
+	// Collect and close the buffers above $level. A buffer that will not close ends the walk; a throwing handler propagates.
+	$collect = static function ( int $level ): string {
+		$markup = '';
+		while ( ob_get_level() > $level ) {
+			$depth  = ob_get_level();
+			$markup = (string) ob_get_contents() . $markup;
+			ob_end_clean();
+			if ( ob_get_level() >= $depth ) {
+				break;
+			}
+		}
+		return $markup;
+	};
+	// Discard the buffers above $level even when their handlers throw.
+	$discard = static function ( int $level ) use ( $collect ): void {
+		while ( ob_get_level() > $level ) {
+			$depth = ob_get_level();
+			try {
+				$collect( $depth - 1 );
+			} catch ( \Throwable $failure ) {
+				unset( $failure );
+			}
+			if ( ob_get_level() >= $depth ) {
+				break;
+			}
+		}
+	};
+	// One callback: its output, including buffers it left open, or null when it failed.
+	$run = static function ( mixed $listener, array $arguments, string $step ) use ( $collect, $discard ): ?string {
+		$level  = ob_get_level();
+		$markup = null;
+		try {
+			ob_start();
+			if ( is_callable( $listener ) ) {
+				call_user_func_array( $listener, $arguments );
+			}
+			$markup = $collect( $level );
+		} catch ( \Throwable $failure ) {
+			$markup = null;
+			\RAN\Logging\BoosterLogger::log_exception( 'portability extension rendering failed', $failure, array( 'step' => $step ) );
+		}
+		$discard( $level );
+		return $markup;
+	};
 	foreach ( array(
 		'modes' => 'ran_booster_portability_render_migration_modes',
 		'flows' => 'ran_booster_portability_render_migration_flows',
 	) as $kind => $hook ) {
-		$step               = 'portability_migration_' . $kind . '_render';
-		$migration[ $kind ] = array();
-		$listeners          = $GLOBALS['wp_filter'][ $hook ] ?? null;
-		foreach ( $listeners instanceof \WP_Hook ? $listeners->callbacks : array() as $callbacks ) {
-			foreach ( (array) $callbacks as $callback ) {
-				$listener     = is_array( $callback ) ? ( $callback['function'] ?? null ) : null;
-				$buffer_level = ob_get_level();
-				$failed       = false;
-				$markup       = '';
-				ob_start();
-				try {
-					if ( is_callable( $listener ) ) {
-						call_user_func( $listener );
+		$step      = 'portability_migration_' . $kind . '_render';
+		$chunks    = array();
+		$listeners = $GLOBALS['wp_filter'][ $hook ] ?? null;
+		// Wrap each registered callback in place, keeping its key so remove_action() still finds it; rewrap after each call to catch late additions.
+		$wrap  = static function () use ( $listeners, &$chunks, $run, $step, &$wrap ): void {
+			if ( ! $listeners instanceof \WP_Hook ) {
+				return;
+			}
+			foreach ( $listeners->callbacks as $priority => $entries ) {
+				foreach ( (array) $entries as $key => $entry ) {
+					if ( ! is_array( $entry ) || array_key_exists( 'ran_booster_listener', $entry ) ) {
+						continue;
 					}
-				} catch ( \Throwable $failure ) {
-					\RAN\Logging\BoosterLogger::log_exception( 'portability extension rendering failed', $failure, array( 'step' => $step ) );
-					$failed = true;
+					$listener = $entry['function'] ?? null;
+					$listeners->callbacks[ $priority ][ $key ]['ran_booster_listener'] = $listener;
+					$listeners->callbacks[ $priority ][ $key ]['function']             = static function ( mixed ...$arguments ) use ( $listener, &$chunks, $run, $step, &$wrap ): void {
+						$chunks[] = $run( $listener, $arguments, $step );
+						$wrap();
+					};
 				}
-				// Collect buffers the callback left open too; a failed callback loses only its own output.
-				while ( ob_get_level() > $buffer_level ) {
-					$buffered = ob_get_clean();
-					if ( false === $buffered ) {
-						break;
+			}
+		};
+		$level = ob_get_level();
+		ob_start(); // Anything printed outside a callback's own buffer is discarded.
+		try {
+			$wrap();
+			/** @var 'ran_booster_portability_render_migration_modes'|'ran_booster_portability_render_migration_flows' $hook The literal map above supplies these hooks. */
+			do_action( $hook ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- The literal map above supplies both ran_booster_portability_* extension hooks.
+		} catch ( \Throwable $failure ) {
+			\RAN\Logging\BoosterLogger::log_exception( 'portability extension rendering failed', $failure, array( 'step' => $step ) );
+		} finally {
+			foreach ( $listeners instanceof \WP_Hook ? $listeners->callbacks : array() as $priority => $entries ) {
+				foreach ( (array) $entries as $key => $entry ) {
+					if ( $listeners instanceof \WP_Hook && is_array( $entry ) && array_key_exists( 'ran_booster_listener', $entry ) ) {
+						$listeners->callbacks[ $priority ][ $key ]['function'] = $entry['ran_booster_listener'];
+						unset( $listeners->callbacks[ $priority ][ $key ]['ran_booster_listener'] );
 					}
-					$markup = $buffered . $markup;
 				}
-				if ( $failed || '' === trim( $markup ) ) {
-					continue;
+			}
+			$discard( $level );
+		}
+		foreach ( $chunks as $markup ) {
+			if ( null === $markup || '' === trim( $markup ) ) {
+				continue;
+			}
+			// A tile has one mode control and no flow; a flow has one flow root and no mode control.
+			$found = array(
+				'modes' => array(),
+				'flows' => array(),
+			);
+			$ids   = array();
+			$tags  = new \WP_HTML_Tag_Processor( $markup );
+			while ( $tags->next_tag() ) {
+				$id = $tags->get_attribute( 'id' );
+				$id = is_string( $id ) && str_starts_with( $id, 'ran-booster-portability-' ) ? substr( $id, 24 ) : null;
+				if ( null !== $tags->get_attribute( 'data-portability-mode' ) ) {
+					$found['modes'][] = $tags->get_attribute( 'data-portability-mode' );
 				}
-				$names = array();
-				$tags  = new \WP_HTML_Tag_Processor( $markup );
-				while ( $tags->next_tag() ) {
-					if ( 'modes' === $kind && null !== $tags->get_attribute( 'data-portability-mode' ) ) {
-						$names[] = $tags->get_attribute( 'data-portability-mode' );
-					} elseif ( 'flows' === $kind && $tags->has_class( 'ran-booster-portability__flow' ) ) {
-						$id      = $tags->get_attribute( 'id' );
-						$names[] = is_string( $id ) && str_starts_with( $id, 'ran-booster-portability-' ) ? substr( $id, 24 ) : '';
-					}
+				if ( $tags->has_class( 'ran-booster-portability__flow' ) ) {
+					$found['flows'][] = $id ?? '';
 				}
-				$name   = 1 === count( $names ) && is_string( $names[0] ) && 1 === preg_match( '/^[a-z0-9][a-z0-9_-]{0,63}$/', $names[0] ) ? $names[0] : '';
-				$reason = '' === $name ? 'invalid' : ( in_array( $name, array( 'export', 'import' ), true ) ? 'reserved' : ( isset( $migration[ $kind ][ $name ] ) ? 'duplicate' : '' ) );
-				if ( '' !== $reason ) {
-					$drop( $kind, $reason );
-					continue;
+				if ( null !== $id ) {
+					$ids[] = $id;
 				}
-				$migration[ $kind ][ $name ] = $markup;
+			}
+			$name = 1 === count( $found[ $kind ] ) && array() === $found[ 'modes' === $kind ? 'flows' : 'modes' ] && is_string( $found[ $kind ][0] ) ? $found[ $kind ][0] : '';
+			// Every Core-namespace ID the add-on prints is its flow root, once, or starts with "<mode>-".
+			$stray = array_filter( $ids, static fn ( string $id ): bool => $id !== $name && ! str_starts_with( $id, $name . '-' ) );
+			$roots = count( array_keys( $ids, $name, true ) );
+			$name  = 1 === preg_match( '/\A[a-z0-9][a-z0-9-]{0,63}\z/', $name ) && array() === $stray && ( 'flows' === $kind ? 1 : 0 ) === $roots ? $name : '';
+			// Core's own Transporter IDs begin with these segments, so an add-on mode may not.
+			if ( '' !== $name && in_array( explode( '-', $name )[0], array( 'credential', 'credentials', 'export', 'file', 'heading', 'import', 'mode', 'package', 'password', 'review', 'target' ), true ) ) {
+				$drop( $kind, 'reserved' );
+			} elseif ( '' === $name ) {
+				$drop( $kind, 'invalid' );
+			} else {
+				$claims[ $kind ][ $name ][] = $markup;
 			}
 		}
 	}
-	foreach ( array(
-		'modes' => 'flows',
-		'flows' => 'modes',
-	) as $kind => $other ) {
-		foreach ( array_keys( $migration[ $kind ] ) as $name ) {
-			if ( ! isset( $migration[ $other ][ $name ] ) ) {
-				unset( $migration[ $kind ][ $name ] );
-				$drop( $kind, 'unpaired' );
+	// A mode prints only when exactly one tile and one flow claim it; any other claim count drops every half of it.
+	$migration = array(
+		'modes' => array(),
+		'flows' => array(),
+	);
+	foreach ( array_unique( array_merge( array_keys( $claims['modes'] ), array_keys( $claims['flows'] ) ) ) as $name ) {
+		$counts = array( count( $claims['modes'][ $name ] ?? array() ), count( $claims['flows'][ $name ] ?? array() ) );
+		foreach ( $claims as $kind => $by_name ) {
+			if ( array( 1, 1 ) === $counts ) {
+				$migration[ $kind ][ $name ] = $by_name[ $name ][0];
+				continue;
+			}
+			foreach ( $by_name[ $name ] ?? array() as $dropped ) {
+				$drop( $kind, max( $counts ) > 1 ? 'duplicate' : 'unpaired' );
 			}
 		}
 	}

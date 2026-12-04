@@ -1978,7 +1978,7 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( 'initPortabilityExportSelection();', $script );
 		self::assertStringContainsString( 'initPortabilityModeChooser();', $script );
 		self::assertStringContainsString( 'initPortabilityExportSelection();', $script );
-		self::assertStringContainsString( '^#ran-booster-portability-([a-z0-9-]+)$', $script );
+		self::assertStringContainsString( '^#ran-booster-portability-([a-z0-9][a-z0-9-]{0,63})$', $script );
 		self::assertStringContainsString( 'selectMode(requestedMode);', $script );
 	}
 

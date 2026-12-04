@@ -915,23 +915,44 @@ Core remains source-agnostic and exception-contains each hook independently.
 These hooks are not a registry, dashboard tab or whole-view replacement, and
 they supply no Core service or data.
 
-Transporter runs each callback on its two hooks separately, in priority order,
-with no arguments, inside its own output buffer and `Throwable` boundary. A
-failing callback loses only its own output, including buffers it left open, and
-Core logs the failure once under the `portability_migration_modes_render` or
-`portability_migration_flows_render` step. Each modes callback prints exactly
-one element with a `data-portability-mode="<mode>"` attribute, and each flows
-callback prints exactly one `.ran-booster-portability__flow` element with
-`id="ran-booster-portability-<mode>"`. A mode is 1 to 64 lowercase letters,
-digits, hyphens or underscores. Core reads both with `WP_HTML_Tag_Processor`
-and prints a tile only when its flow also rendered, and a flow only when its
-tile also rendered. It drops `export` and `import`, which Core owns, and any
-mode an earlier callback already claimed: the first owner keeps it. Use a mode
-named for your add-on, such as `wp-pusher`. Every dropped chunk is logged with
-an `outcome_code` of `invalid`, `reserved`, `duplicate` or `unpaired`. Core
-wraps its own Create and Open tiles and the add-on tiles in separate groups;
-add-ons print only their own tile. When no pair survives, Core shows its own
-link to Extensions in place of the add-on tiles.
+Transporter fires both hooks through `do_action()`, so priorities,
+`remove_action()` and `add_action()` during dispatch, `doing_action()`,
+`did_action()`, `current_filter()` and the `all` hook behave as usual. Core runs
+each callback inside its own output buffer and `Throwable` boundary, including
+callbacks added during dispatch, and restores the original callables
+afterwards. A failing callback loses only its own output, and Core logs the
+failure once under the `portability_migration_modes_render` or
+`portability_migration_flows_render` step. Core collects or discards any buffer
+a callback opens and leaves open, even when that buffer's handler throws. A
+callback must not close a buffer it did not open: anything it prints after
+closing Core's buffer is discarded.
+
+Each modes callback prints one tile: exactly one element with
+`data-portability-mode="<mode>"` and no `.ran-booster-portability__flow`
+element. Each flows callback prints one flow: exactly one
+`.ran-booster-portability__flow` element with
+`id="ran-booster-portability-<mode>"` and no `data-portability-mode` element.
+A mode matches `\A[a-z0-9][a-z0-9-]{0,63}\z`: it starts with a lowercase
+letter or digit, followed by up to 63 lowercase letters, digits or hyphens. The
+page script opens the same names from a `#ran-booster-portability-<mode>` link.
+Any other `ran-booster-portability-*` ID in either chunk must start with
+`ran-booster-portability-<mode>-`, and the flow root ID appears only once. IDs
+outside that namespace, such as `ran-booster-wp-pusher-token`, are the add-on's
+own. Core reads the markup with `WP_HTML_Tag_Processor` after decoding
+entities.
+
+Core owns the IDs on its Transporter page. A mode is reserved when its first
+hyphen-separated segment is one that Core's own `ran-booster-portability-*` IDs
+start with: `credential`, `credentials`, `export`, `file`, `heading`, `import`,
+`mode`, `package`, `password`, `review` or `target`. A mode prints only when exactly one tile and exactly one flow
+claim it. If more than one callback claims a mode on either hook, Core drops
+every tile and flow for that mode, so one add-on's tile is never paired with
+another add-on's flow. Use a mode named for your add-on, such as `wp-pusher`.
+Every dropped chunk is logged with an `outcome_code` of `invalid`, `reserved`,
+`duplicate` or `unpaired`. Core wraps its own Create and Open tiles and the
+add-on tiles in separate groups; add-ons print only their own tile. When no
+pair survives, Core shows its own link to Extensions in place of the add-on
+tiles.
 
 Core's release-management controls obtain each mutation's purpose-specific
 nonce action from the internal `ReleaseTrackingFacade`. The action is bound to

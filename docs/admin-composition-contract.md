@@ -938,8 +938,10 @@ diagnostic. Core wraps the migration callbacks registered before dispatch. It
 also registers a temporary callback at `PHP_INT_MAX` on the `all` hook, which
 WordPress runs before any priority of the migration hook. So a migration
 callback added, at any priority, by an `all` observer that runs before that
-temporary callback is wrapped too. An `all` observer added during dispatch at
-`PHP_INT_MAX` does not run before it, so callbacks it adds are not wrapped.
+temporary callback is wrapped too. An `all` observer that runs after Core’s
+sentinel can add a migration callback. Same-dispatch wrapping then depends on
+whether an already-wrapped listener re-scans the hook before WordPress enters
+the new callback’s priority.
 
 Each modes callback prints one tile: exactly one element with
 `data-portability-mode="<mode>"` and no `.ran-booster-portability__flow`

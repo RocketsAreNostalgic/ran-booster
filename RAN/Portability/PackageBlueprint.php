@@ -10,7 +10,7 @@ use JsonException;
 final class PackageBlueprint {
 
 	public const FORMAT          = 'ran-booster-package-blueprint';
-	public const VERSION         = 2;
+	public const VERSION         = 3;
 	public const MAX_BYTES       = 262144;
 	public const MAX_PACKAGES    = 128;
 	public const MAX_CREDENTIALS = 128;
@@ -41,12 +41,14 @@ final class PackageBlueprint {
 		}
 		$associated = array();
 		$materials  = array();
+		$lookups    = array();
 		foreach ( $credentials as $credential ) {
 			if ( ! $credential instanceof BlueprintCredential ) {
 				throw new InvalidArgumentException( 'The portability blueprint is invalid.' );
 			}
 			$material = $credential->to_array();
-			unset( $material['packages'] );
+			// One record carries a dual-use credential, so the lookup role is not part of its material.
+			unset( $material['packages'], $material['public_lookup'] );
 			try {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure canonical contract with exceptions enabled.
 				$encoded_material = json_encode( $material, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
@@ -54,10 +56,14 @@ final class PackageBlueprint {
 				throw new InvalidArgumentException( 'The portability blueprint is invalid.' );
 			}
 			$fingerprint = hash( 'sha256', $encoded_material );
-			if ( isset( $materials[ $fingerprint ] ) ) {
+			// At most one credential per provider carries the lookup role.
+			if ( isset( $materials[ $fingerprint ] ) || ( $credential->public_lookup && isset( $lookups[ $credential->provider ] ) ) ) {
 				throw new InvalidArgumentException( 'The portability blueprint is invalid.' );
 			}
 			$materials[ $fingerprint ] = true;
+			if ( $credential->public_lookup ) {
+				$lookups[ $credential->provider ] = true;
+			}
 			foreach ( $credential->packages as $package ) {
 				$key = $package['type'] . "\0" . $package['identifier'];
 				if ( ( $identities[ $key ] ?? null ) !== $credential->provider || isset( $associated[ $key ] ) ) {
@@ -79,8 +85,8 @@ final class PackageBlueprint {
 		} catch ( JsonException ) {
 			throw new InvalidArgumentException( 'The portability blueprint is invalid.' );
 		}
-		// Credentials travel only in sealed archives, which always hold V2; a V1 document carrying credentials is refused.
-		if ( ! is_array( $data ) || ( count( $data ) !== 4 || array_diff( array( 'format', 'version', 'packages', 'credentials' ), array_keys( $data ) ) ) || self::FORMAT !== $data['format'] || ! in_array( $data['version'], array( 1, self::VERSION ), true ) || ! is_array( $data['packages'] ) || ! array_is_list( $data['packages'] ) || ! is_array( $data['credentials'] ) || ! array_is_list( $data['credentials'] )
+		// Credentials travel only in sealed archives, which hold V2 or V3; a V1 document carrying credentials is refused.
+		if ( ! is_array( $data ) || ( count( $data ) !== 4 || array_diff( array( 'format', 'version', 'packages', 'credentials' ), array_keys( $data ) ) ) || self::FORMAT !== $data['format'] || ! in_array( $data['version'], array( 1, 2, self::VERSION ), true ) || ! is_array( $data['packages'] ) || ! array_is_list( $data['packages'] ) || ! is_array( $data['credentials'] ) || ! array_is_list( $data['credentials'] )
 			|| ( 1 === $data['version'] && array() !== $data['credentials'] ) ) {
 			throw new InvalidArgumentException( 'The portability blueprint is invalid.' );
 		}
@@ -91,6 +97,10 @@ final class PackageBlueprint {
 				throw new InvalidArgumentException( 'The portability blueprint is invalid.' );
 			}
 			$keys = array( 'provider', 'label', 'kind', 'configuration', 'secret', 'packages' );
+			// Only V3 carries the lookup role; V2 records keep their exact shape.
+			if ( self::VERSION === $data['version'] && array_key_exists( 'public_lookup', $record ) ) {
+				$keys[] = 'public_lookup';
+			}
 			if ( count( $record ) !== count( $keys ) || array_diff( $keys, array_keys( $record ) ) || ! is_array( $record['packages'] ) ) {
 				throw new InvalidArgumentException( 'The portability blueprint is invalid.' );
 			}
@@ -131,7 +141,7 @@ final class PackageBlueprint {
 			$credentials
 		);
 
-		if ( ! hash_equals( $blueprint->encode( $legacy ), $json ) ) {
+		if ( ! hash_equals( $blueprint->encode( $data['version'] ), $json ) ) {
 			throw new InvalidArgumentException( 'The portability blueprint is invalid.' );
 		}
 		$blueprint->imported_artifact_identity = hash( 'sha256', $json );
@@ -140,7 +150,7 @@ final class PackageBlueprint {
 	}
 
 	public function canonical_json(): string {
-		return $this->encode( false );
+		return $this->encode( self::VERSION );
 	}
 
 	public function artifact_identity(): string {
@@ -148,7 +158,8 @@ final class PackageBlueprint {
 		return $this->imported_artifact_identity ?? hash( 'sha256', $this->canonical_json() );
 	}
 
-	private function encode( bool $legacy ): string {
+	private function encode( int $version ): string {
+		$legacy      = 1 === $version;
 		$packages    = $this->packages;
 		$credentials = $this->credentials;
 		usort( $packages, static fn( BlueprintPackage $left, BlueprintPackage $right ): int => array( $left->type, $left->identifier ) <=> array( $right->type, $right->identifier ) );
@@ -174,7 +185,7 @@ final class PackageBlueprint {
 		}
 		$document = array(
 			'format'      => self::FORMAT,
-			'version'     => $legacy ? 1 : self::VERSION,
+			'version'     => $version,
 			'packages'    => $records,
 			'credentials' => array_map( static fn( BlueprintCredential $credential ): array => $credential->to_array(), $credentials ),
 		);

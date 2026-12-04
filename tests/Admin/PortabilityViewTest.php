@@ -271,6 +271,46 @@ final class PortabilityViewTest extends TestCase {
 		self::assertStringNotContainsString( 'expiry-canary', $html );
 	}
 
+	public function test_export_keeps_lookup_credentials_selectable_with_role_copy(): void {
+		$credential = static fn ( string $id, array $packages, bool $lookup, bool $available = true ): array => array(
+			'id'            => $id,
+			'label'         => $id,
+			'kind_label'    => 'Classic token',
+			'available'     => $available,
+			'reason'        => $available ? '' : 'configuration',
+			'destroy_on'    => null,
+			'packages'      => $packages,
+			'public_lookup' => $lookup,
+		);
+		$package    = array(
+			'index' => 0,
+			'name'  => 'Example',
+			'type'  => 'plugin',
+		);
+		$html       = $this->render_view(
+			export_credential_groups: array(
+				array(
+					'code'        => 'gh',
+					'label'       => 'GitHub',
+					'credentials' => array(
+						$credential( 'lookup-only', array(), true ),
+						$credential( 'dual-use', array( $package ), true ),
+						$credential( 'package-only', array( $package ), false ),
+						$credential( 'constant', array(), true, false ),
+					),
+				),
+			)
+		);
+
+		self::assertSame( 2, substr_count( $html, 'data-portability-credential-lookup' ) );
+		self::assertMatchesRegularExpression( '/data-portability-credential-packages=""\s+data-portability-credential-lookup>/', $html );
+		self::assertSame( 1, substr_count( $html, '<p class="description">Public repository lookup</p>' ) );
+		self::assertSame( 1, substr_count( $html, 'Also used for public repository lookup' ) );
+		self::assertStringContainsString( 'value="lookup-only" data-portability-export-credential', $html );
+		self::assertStringNotContainsString( 'value="constant"', $html );
+		self::assertDoesNotMatchRegularExpression( '/<input[^>]+checked/', substr( $html, (int) strpos( $html, 'ran-booster-portability__credential-groups' ), (int) strpos( $html, 'id="ran-booster-portability-export-credential-details"' ) - (int) strpos( $html, 'ran-booster-portability__credential-groups' ) ) );
+	}
+
 	public function test_closed_package_details_hide_background_checks_but_keep_cautions_visible(): void {
 		$rows = array();
 		foreach ( array(

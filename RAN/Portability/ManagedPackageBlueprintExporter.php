@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Portability;
 
+use RAN\Admin\PublicRepositoryLookupProfileStore;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use InvalidArgumentException;
@@ -18,7 +19,7 @@ use RAN\WordPress\ManagedReleaseStore;
  * This application service is deliberately read-only. It does not validate a
  * remote provider, clean stale rows or write an artifact to disk. When
  * explicitly requested, it carries only file-backed credentials directly used
- * by an exported package.
+ * by an exported package, or held as the provider's public lookup profile.
  */
 final readonly class ManagedPackageBlueprintExporter {
 
@@ -27,7 +28,8 @@ final readonly class ManagedPackageBlueprintExporter {
 		private ThemeRepository $themes,
 		private SecretsFile $secrets,
 		private ManagedReleaseStore $releases = new ManagedReleaseStore(),
-		private BlueprintRequirements $requirements = new BlueprintRequirements()
+		private BlueprintRequirements $requirements = new BlueprintRequirements(),
+		private PublicRepositoryLookupProfileStore $public_lookup_profiles = new PublicRepositoryLookupProfileStore()
 	) {
 	}
 
@@ -153,14 +155,32 @@ final readonly class ManagedPackageBlueprintExporter {
 		$grouped         = array();
 		$matched         = array();
 		$materials       = array();
+		$lookups         = array();
 		$storage_checked = false;
-
+		$uses            = array();
 		foreach ( $managed as $entry ) {
-			$package       = $entry['package'];
-			$blueprint     = $entry['blueprint'];
-			$credential_id = $package->get_credential_id();
-			$key           = $blueprint->provider . "\0" . $credential_id;
+			$uses[] = array(
+				$entry['blueprint']->provider,
+				$entry['package']->get_credential_id(),
+				array(
+					'type'       => $entry['blueprint']->type,
+					'identifier' => $entry['blueprint']->identifier,
+				),
+			);
+		}
+		foreach ( array_keys( $selected ) as $selected_key ) {
+			$parts  = explode( "\0", $selected_key, 2 );
+			$uses[] = array( $parts[0], $parts[1] ?? '', null );
+		}
+
+		foreach ( $uses as list( $provider, $credential_id, $package ) ) {
+			$key = $provider . "\0" . $credential_id;
 			if ( ! isset( $selected[ $key ] ) ) {
+				continue;
+			}
+			// A fresh read: a credential no selected package uses travels only as the provider's current lookup profile.
+			$lookup = ( $lookups[ $provider ] ??= (string) $this->public_lookup_profiles->get( $provider ) ) === $credential_id;
+			if ( null === $package && ! $lookup ) {
 				continue;
 			}
 			$matched[ $key ] = true;
@@ -170,18 +190,18 @@ final readonly class ManagedPackageBlueprintExporter {
 					$this->secrets->assert_managed_storage_ready();
 					$storage_checked = true;
 				}
-				$material = $materials[ $key ] ??= $this->secrets->credential_material( $blueprint->provider, $credential_id );
+				$material = $materials[ $key ] ??= $this->secrets->credential_material( $provider, $credential_id );
 			} catch ( \Throwable $failure ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The typed exception is caught at the admin boundary.
 				throw LocalSecretStoreUnavailable::for_portability( $failure );
 			}
 			if ( ! is_array( $material ) || 'file' !== ( $material['source'] ?? null )
-				|| ( $material['provider'] ?? null ) !== $blueprint->provider || true === ( $material['self_destruct'] ?? false ) ) {
+				|| ( $material['provider'] ?? null ) !== $provider || true === ( $material['self_destruct'] ?? false ) ) {
 				throw new InvalidArgumentException( 'The managed package credential selection is invalid.' );
 			}
 
 			$record = array(
-				'provider'      => $blueprint->provider,
+				'provider'      => $provider,
 				'label'         => $material['label'] ?? null,
 				'kind'          => $material['kind'] ?? null,
 				'configuration' => $material['configuration'] ?? null,
@@ -194,10 +214,11 @@ final readonly class ManagedPackageBlueprintExporter {
 				throw new InvalidArgumentException( 'The managed package credentials are invalid.' );
 			}
 			$grouped[ $key ]['record']     = $record;
-			$grouped[ $key ]['packages'][] = array(
-				'type'       => $blueprint->type,
-				'identifier' => $blueprint->identifier,
-			);
+			$grouped[ $key ]['packages'] ??= array();
+			$grouped[ $key ]['lookup']     = $lookup || ( $grouped[ $key ]['lookup'] ?? false );
+			if ( null !== $package ) {
+				$grouped[ $key ]['packages'][] = $package;
+			}
 		}
 		if ( array_diff_key( $selected, $matched ) ) {
 			throw new InvalidArgumentException( 'The managed package credential selection is invalid.' );
@@ -211,7 +232,8 @@ final readonly class ManagedPackageBlueprintExporter {
 					$entry['record']['kind'],
 					$entry['record']['configuration'],
 					$entry['record']['secret'],
-					$entry['packages']
+					$entry['packages'],
+					$entry['lookup']
 				),
 				$grouped
 			)

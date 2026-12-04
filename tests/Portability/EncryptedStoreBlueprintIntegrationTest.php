@@ -32,6 +32,7 @@ use RAN\Storage\ThemeRepository;
 use RuntimeException;
 use ReflectionClass;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
+use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 
 require_once __DIR__ . '/../Support/PackageOperationGlobalWordPressFunctions.php';
 
@@ -289,7 +290,7 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 		$plugins->method( 'all_deployment_plugins' )->willReturn( $packages );
 		$themes->method( 'all_deployment_themes' )->willReturn( array() );
 
-		return new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets );
+		return new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets, public_lookup_profiles: new InMemoryPublicRepositoryLookupProfileStore() );
 	}
 
 	private function remove_tree( string $path ): void {

@@ -181,6 +181,7 @@ function credentialExportFixture() {
 	const credentials = [
 		checkbox('[data-portability-export-credential]', false),
 		checkbox('[data-portability-export-credential]', false),
+		checkbox('[data-portability-export-credential]', false),
 	];
 	credentials.forEach((choice) => {
 		choice.disabled = false;
@@ -199,6 +200,18 @@ function credentialExportFixture() {
 		hidden: false,
 		querySelector() {
 			return null;
+		},
+	});
+	rows.push({
+		dataset: {
+			portabilityCredentialPackages: '0',
+			portabilityCredentialLookup: '',
+		},
+		hidden: false,
+		querySelector(selector) {
+			return selector === '[data-portability-export-credential]'
+				? credentials[2]
+				: null;
 		},
 	});
 	const submit = { disabled: false };
@@ -507,6 +520,55 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 		credentialActions.leave,
 		credentialTarget,
 	];
+	const lookupControl = (selector, value) => ({
+		checked: value === 'leave',
+		disabled: false,
+		value,
+		closest(candidate) {
+			return candidate === '[data-portability-lookup]'
+				? lookupCard
+				: null;
+		},
+		matches(candidate) {
+			return candidate === selector;
+		},
+	});
+	const lookupActions = Object.fromEntries(
+		['import', 'target', 'leave'].map((value) => [
+			value,
+			lookupControl('[data-portability-lookup-action]', value),
+		])
+	);
+	const lookupTarget = lookupControl('[data-portability-lookup-target]', '');
+	lookupTarget.disabled = true;
+	const lookupAttributes = {
+		'data-portability-lookup-ordinal': '0',
+		'data-portability-lookup-current': options.lookupCurrent ?? '',
+		'data-portability-package-type': 'Public repository lookup',
+		'data-portability-package-name': 'Lookup token',
+	};
+	const lookupCard = {
+		attributes: lookupAttributes,
+		getAttribute(name) {
+			return lookupAttributes[name] ?? null;
+		},
+		querySelector(selector) {
+			if (selector === '[data-portability-lookup-target]') {
+				return lookupTarget;
+			}
+			if (selector === '[data-portability-lookup-action]:checked') {
+				return (
+					Object.values(lookupActions).find(
+						(action) => action.checked
+					) || null
+				);
+			}
+			const match = selector.match(
+				/^\[data-portability-lookup-action\]\[value="([a-z]+)"\]$/
+			);
+			return match ? lookupActions[match[1]] : null;
+		},
+	};
 	function setRows(rows) {
 		currentRows = rows.map((item) => row(...item));
 		master = currentRows.some((item) => item.choice)
@@ -539,6 +601,9 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 			if (selector === '[data-portability-selected-count]') {
 				return selectedCount;
 			}
+			if (selector === '[data-portability-lookup-ordinal="0"]') {
+				return options.lookup ? lookupCard : null;
+			}
 			return selector === '[data-portability-credential-ordinal="0"]'
 				? group
 				: null;
@@ -548,6 +613,9 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 				selector === '[data-portability-row][data-portability-action]'
 			) {
 				return currentRows;
+			}
+			if (selector === '[data-portability-lookup]') {
+				return options.lookup ? [lookupCard] : [];
 			}
 			if (selector === '[data-portability-credential-refresh]') {
 				return [
@@ -782,6 +850,9 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 		group,
 		htmxProcesses,
 		listeners,
+		lookupActions,
+		lookupCard,
+		lookupTarget,
 		master: () => master,
 		selectedCount,
 		noticeCalls,
@@ -870,12 +941,18 @@ test('credential export selection follows package relevance and reports selected
 			'2 packages, 1 credential. Credential permissions have not been assessed.'
 		);
 
+		state.credentials[2].checked = true;
 		state.packages[0].checked = false;
 		state.packages[0].listeners.get('change')();
 		assert.equal(state.rows[0].hidden, true);
 		assert.equal(state.credentials[0].checked, false);
 		assert.equal(state.credentials[0].disabled, true);
 		assert.equal(state.rows[2].hidden, false);
+		// The lookup profile travels without a package.
+		assert.equal(state.rows[3].hidden, false);
+		assert.equal(state.credentials[2].disabled, false);
+		assert.equal(state.credentials[2].checked, true);
+		state.credentials[2].checked = false;
 		assert.deepEqual(state.events, [
 			'ran-booster:portability-credentials-changed',
 		]);
@@ -1662,6 +1739,132 @@ test('apply sends only selected rows serially and preserves choices on review', 
 				.length,
 			1
 		);
+	} finally {
+		cleanup();
+	}
+});
+
+function chooseLookup(state, action, target = '') {
+	Object.values(state.lookupActions).forEach((control) => {
+		control.checked = control.value === action;
+	});
+	state.lookupTarget.value = target;
+	state.listeners.get('root:change')({
+		target: state.lookupActions[action],
+	});
+}
+
+test('a lookup decision alone enables Apply and runs after no package rows with its reviewed current profile', async () => {
+	const applied = [];
+	const state = importFixture(
+		(data) => {
+			if (data.get('action') === 'ran_booster_apply_blueprint') {
+				applied.push(Object.fromEntries(data.values));
+				state.lookupCard.attributes['data-portability-lookup-current'] =
+					'imported-id';
+				return success('', {
+					message:
+						'Public repository lookup now uses this credential.',
+					status: 'lookup_set',
+				});
+			}
+			return success('<table>review</table>');
+		},
+		{ '<table>review</table>': [] },
+		{ lookup: true }
+	);
+
+	try {
+		loadFunction('initPortabilityPreview')();
+		state.listeners.get('form:submit')({ preventDefault() {} });
+		await tick();
+		assert.equal(state.apply.disabled, true);
+
+		chooseLookup(state, 'target');
+		assert.equal(state.lookupTarget.disabled, false);
+		assert.equal(state.apply.disabled, true);
+		chooseLookup(state, 'import');
+		assert.equal(state.lookupTarget.disabled, true);
+		assert.equal(state.apply.disabled, false);
+		assert.match(
+			state.applySummary.textContent,
+			/Public repository lookup changes: 1/
+		);
+
+		await state.listeners.get('apply:click')();
+
+		assert.deepEqual(applied, [
+			{
+				action: ['ran_booster_apply_blueprint'],
+				nonce: ['apply-nonce'],
+				lookup: ['0'],
+				lookup_action: ['import'],
+				lookup_expected: [''],
+			},
+		]);
+		assert.equal(
+			state.results.items[0].children[0].children[0].textContent,
+			'Public repository lookup “Lookup token” — Public repository lookup now uses this credential.'
+		);
+		assert.equal(
+			state.results.items.at(-1).textContent,
+			'All selected changes were applied.'
+		);
+		// The applied decision no longer matches the target's lookup, so it is not offered again.
+		assert.equal(state.apply.disabled, true);
+	} finally {
+		cleanup();
+	}
+});
+
+test('a saved lookup choice carries its target and a changed lookup drops the decision on review', async () => {
+	const applied = [];
+	const state = importFixture(
+		(data) => {
+			if (data.get('action') === 'ran_booster_apply_blueprint') {
+				applied.push(Object.fromEntries(data.values));
+				return success('', {
+					message:
+						'Public repository lookup changed on this site. Review the Blueprint again.',
+					status: 'changed',
+				});
+			}
+			return success('<table>review</table>');
+		},
+		{ '<table>review</table>': [['0', 'install', false]] },
+		{ lookup: true, lookupCurrent: 'old-id' }
+	);
+
+	try {
+		loadFunction('initPortabilityPreview')();
+		state.listeners.get('form:submit')({ preventDefault() {} });
+		await tick();
+		chooseLookup(state, 'target', 'saved-id');
+		state.listeners.get('root:change')({ target: state.lookupTarget });
+
+		await state.listeners.get('apply:click')();
+
+		assert.deepEqual(
+			applied.map((data) => [
+				data.row,
+				data.lookup_action,
+				data.lookup_target_id,
+				data.lookup_expected,
+			]),
+			[[undefined, ['target'], ['saved-id'], ['old-id']]]
+		);
+		assert.notEqual(
+			state.results.items.at(-1).textContent,
+			'All selected changes were applied.'
+		);
+		assert.equal(state.lookupActions.target.checked, true);
+		assert.equal(state.apply.disabled, false);
+
+		state.lookupCard.attributes['data-portability-lookup-current'] =
+			'other-id';
+		state.listeners.get('form:submit')({ preventDefault() {} });
+		await tick();
+		assert.equal(state.apply.disabled, true);
 	} finally {
 		cleanup();
 	}

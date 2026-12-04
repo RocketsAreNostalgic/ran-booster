@@ -279,6 +279,60 @@ final class PackageBlueprintTest extends TestCase {
 		);
 	}
 
+	public function test_public_lookup_role_travels_only_when_held_and_only_in_v3(): void {
+		$lookup = new BlueprintCredential( 'gh', 'Lookup token', 'classic', array(), 'lookup-secret', array(), true );
+		$plain  = new BlueprintCredential( 'gh', 'Package token', 'classic', array(), 'package-secret', array( $this->identity() ) );
+		$json   = ( new PackageBlueprint( array( $this->package() ), array( $lookup, $plain ) ) )->canonical_json();
+		$read   = PackageBlueprint::from_json( $json );
+
+		self::assertStringContainsString( '"version":3', $json );
+		self::assertSame( 1, substr_count( $json, '"public_lookup":true' ) );
+		self::assertSame( $json, $read->canonical_json() );
+		self::assertSame( array( false, true ), array_map( static fn ( BlueprintCredential $credential ): bool => $credential->public_lookup, $read->credentials ) );
+		self::assertArrayNotHasKey( 'public_lookup', $plain->to_array() );
+		foreach ( array(
+			str_replace( '"public_lookup":true', '"public_lookup":false', $json ),
+			str_replace( '"public_lookup":true', '"public_lookup":1', $json ),
+			str_replace( '"version":3', '"version":2', $json ),
+		) as $invalid ) {
+			try {
+				PackageBlueprint::from_json( $invalid );
+				self::fail( 'Expected an invalid lookup role to be refused.' );
+			} catch ( InvalidArgumentException ) {
+				self::addToAssertionCount( 1 );
+			}
+		}
+		$this->expectException( InvalidArgumentException::class );
+		new BlueprintCredential( 'gh', 'Lookup token', 'classic', array(), 'lookup-secret', array() );
+	}
+
+	public function test_v2_documents_keep_their_bytes_and_artifact_identity(): void {
+		$credential = new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'secret', array( $this->identity() ) );
+		$v2         = str_replace( '"version":3', '"version":2', ( new PackageBlueprint( array( $this->package() ), array( $credential ) ) )->canonical_json() );
+		$read       = PackageBlueprint::from_json( $v2 );
+
+		self::assertSame( hash( 'sha256', $v2 ), $read->artifact_identity() );
+		self::assertFalse( $read->credentials[0]->public_lookup );
+		self::assertStringContainsString( '"version":3', $read->canonical_json() );
+	}
+
+	public function test_dual_use_credential_is_one_record_and_one_lookup_per_provider(): void {
+		$dual = new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'secret', array( $this->identity() ), true );
+		self::assertSame( array( $this->identity() ), PackageBlueprint::from_json( ( new PackageBlueprint( array( $this->package() ), array( $dual ) ) )->canonical_json() )->credentials[0]->packages );
+		self::assertCount( 2, ( new PackageBlueprint( array( $this->package() ), array( $dual, new BlueprintCredential( 'bb', 'Other', 'app-password', array(), 'other', array(), true ) ) ) )->credentials );
+		foreach ( array(
+			new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'secret', array(), true ),
+			new BlueprintCredential( 'gh', 'Second', 'classic', array(), 'second-secret', array(), true ),
+		) as $second ) {
+			try {
+				new PackageBlueprint( array( $this->package() ), array( $dual, $second ) );
+				self::fail( 'Expected a split or second lookup credential to be refused.' );
+			} catch ( InvalidArgumentException ) {
+				self::addToAssertionCount( 1 );
+			}
+		}
+	}
+
 	public function test_rejects_invalid_credential_records_and_credential_limit(): void {
 		$valid = new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'secret', array( $this->identity() ) );
 		try {
@@ -386,7 +440,7 @@ final class PackageBlueprintTest extends TestCase {
 		}
 
 		$json = ( new PackageBlueprint( array( $this->package() ) ) )->canonical_json();
-		$json = str_replace( '"version":2', '"version":2,"created_at":"2026-07-20T00:00:00Z"', $json );
+		$json = str_replace( '"version":3', '"version":3,"created_at":"2026-07-20T00:00:00Z"', $json );
 		$this->expectException( InvalidArgumentException::class );
 		PackageBlueprint::from_json( $json );
 	}
@@ -566,11 +620,11 @@ final class PackageBlueprintTest extends TestCase {
 		}
 	}
 
-	public function test_original_v1_bytes_normalize_to_one_v2_branch_model(): void {
+	public function test_original_v1_bytes_normalize_to_one_current_branch_model(): void {
 		$legacy    = '{"format":"ran-booster-package-blueprint","version":1,"packages":[{"type":"plugin","identifier":"example/example.php","display_name":"Example Plugin","provider":"gh","provider_repository_id":"123","repository":"owner/repository","branch":"main","subdirectory":null}],"credentials":[]}';
 		$blueprint = PackageBlueprint::from_json( $legacy );
 		self::assertSame( $this->package()->to_array(), $blueprint->packages[0]->to_array() );
-		self::assertStringContainsString( '"version":2', $blueprint->canonical_json() );
+		self::assertStringContainsString( '"version":' . PackageBlueprint::VERSION, $blueprint->canonical_json() );
 		self::assertSame( hash( 'sha256', $legacy ), $blueprint->artifact_identity() );
 		$exported = PackageBlueprint::from_json( $blueprint->canonical_json() );
 		self::assertSame( hash( 'sha256', $blueprint->canonical_json() ), $exported->artifact_identity() );

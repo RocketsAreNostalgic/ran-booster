@@ -10,6 +10,8 @@ use RAN\AddOn\Portability\PortabilityCandidate;
 use RAN\AddOn\Portability\PortabilityReviewResult;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
+use RAN\Admin\PublicRepositoryLookupProfileStore;
+use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\PackageSourceGate;
@@ -18,6 +20,8 @@ use RAN\PackageOperation;
 use RAN\PackageOperationService;
 use RAN\PackageSource;
 use RAN\Plugin;
+use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
+use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Secrets\SecretsFile;
 use RAN\Theme;
 use RAN\WordPress\ManagedReleaseStore;
@@ -37,8 +41,57 @@ final readonly class PortabilityApplicationService {
 		private SecretsFile $secrets,
 		private ?NativeReleaseTrackingFacade $release_tracking = null,
 		private ManagedReleaseStore $release_store = new ManagedReleaseStore(),
-		private ?ProspectiveReleaseFacade $prospective_releases = null
+		private ?ProspectiveReleaseFacade $prospective_releases = null,
+		private ?ProviderRegistry $providers = null,
+		private PublicRepositoryLookupProfileStore $public_lookup_profiles = new PublicRepositoryLookupProfileStore(),
+		private RepositoryBranchCheckEvidenceStore $branch_check_evidence = new RepositoryBranchCheckEvidenceStore()
 	) {
+	}
+
+	/**
+	 * Applies one reviewed lookup decision on its own, never as a package outcome. The reviewed current profile must
+	 * still be the target's, so a change between Review and Apply is refused rather than overwritten.
+	 *
+	 * @return array{status:string,message:string,credential_state:string}
+	 */
+	public function apply_public_lookup( PackageBlueprint $blueprint, int $ordinal, BlueprintCredentialAction $action, ?string $target_id, string $expected_current_id ): array {
+		$credential = $blueprint->credentials[ $ordinal ] ?? null;
+		if ( ! $credential instanceof BlueprintCredential || ! $credential->public_lookup ) {
+			throw new InvalidArgumentException( 'The public lookup decision is invalid.' );
+		}
+		try {
+			$browser = $this->providers?->get( $credential->provider );
+		} catch ( Throwable ) {
+			$browser = null;
+		}
+		if ( ! $browser instanceof CredentialedPublicRepositoryBrowser || ! $browser->get_public_repository_browse_metadata()->supports_provider_default_profile ) {
+			return $this->result( 'provider_unavailable', __( 'Public repository lookup is unavailable for this Git provider on this site.', 'ran-booster' ) );
+		}
+		$current = $this->public_lookup_profiles->get( $credential->provider ) ?? '';
+		if ( ! hash_equals( $expected_current_id, $current ) ) {
+			return $this->result( 'changed', __( 'Public repository lookup changed on this site. Review the Blueprint again.', 'ran-booster' ) );
+		}
+		if ( BlueprintCredentialAction::IMPORT === $action ) {
+			$this->assert_local_secret_store_ready();
+			$profile_id = $this->secrets->import_credentials_if_absent( $blueprint, $credential )[0] ?? throw new InvalidArgumentException();
+		} elseif ( BlueprintCredentialAction::TARGET === $action && null !== $target_id
+			&& 1 === preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/', $target_id )
+			&& ! empty( $this->secrets->credential_profiles( $credential->provider )[ $target_id ]['configured'] ) ) {
+			$profile_id = $target_id;
+		} elseif ( BlueprintCredentialAction::TARGET === $action ) {
+			return $this->result( 'failed', __( 'The saved credential is no longer available. Review the Blueprint again.', 'ran-booster' ) );
+		} else {
+			$profile_id = $current;
+		}
+		if ( $profile_id === $current ) {
+			return $this->result( 'unchanged', __( 'Public repository lookup already uses this credential.', 'ran-booster' ) );
+		}
+		$this->branch_check_evidence->bump_provider_generation( $credential->provider );
+		$this->public_lookup_profiles->set( $credential->provider, $profile_id );
+
+		return '' === $current
+			? $this->result( 'lookup_set', __( 'Public repository lookup now uses this credential.', 'ran-booster' ) )
+			: $this->result( 'lookup_replaced', __( 'Public repository lookup credential replaced.', 'ran-booster' ) );
 	}
 
 	/** @return array{state:string,current:?array<string,mixed>,requested:array<string,mixed>,differences:list<string>,requested_selection:?array<string,mixed>,installed_equality:string,source_access:string,package_inspection:string} */

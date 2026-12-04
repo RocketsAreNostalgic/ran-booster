@@ -26,6 +26,7 @@ use RAN\Storage\DatabaseLifecycleFailure;
 use RAN\Storage\PackageStorageFailure;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
+use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 
@@ -33,6 +34,11 @@ require_once dirname( __DIR__ ) . '/Storage/StorageTestEnvironment.php';
 
 #[CoversClass( ManagedPackageBlueprintExporter::class )]
 final class ManagedPackageBlueprintExporterTest extends TestCase {
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
+	protected function setUp(): void {
+		$GLOBALS['ran_booster_storage_test_options'] = array();
+	}
 
 	public function test_it_uses_only_the_non_cleaning_managed_package_readers(): void {
 		$plugin  = $this->package( 'plugin/example.php', 'example', 'plugin-repository-id' );
@@ -414,6 +420,70 @@ final class ManagedPackageBlueprintExporterTest extends TestCase {
 
 			$this->expectException( InvalidArgumentException::class );
 			( new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets ) )->export( array( 'gh' => array( 'lifecycle-profile-canary' ) ) );
+		} finally {
+			foreach ( array( $path, $path . '.lock' ) as $file ) {
+				if ( is_file( $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test cleanup removes only its unique temporary sidecar.
+					unlink( $file );
+				}
+			}
+		}
+	}
+
+	public function test_it_exports_the_current_lookup_profile_without_a_package_and_tags_a_dual_use_record(): void {
+		$plugins = $this->createStub( PluginRepository::class );
+		$themes  = $this->createStub( ThemeRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'plugin/example.php' => $this->package( 'plugin/example.php', 'example', 'plugin-repository-id', credential_id: 'package-profile' ) ) );
+		$themes->method( 'all_deployment_themes' )->willReturn( array() );
+		$path    = sys_get_temp_dir() . '/ran-booster-exporter-' . bin2hex( random_bytes( 8 ) ) . '.php';
+		$secrets = SecretsFileTestFactory::create( $path, array(), ShippedSecretPolicyCatalog::create() );
+		$lookups = new InMemoryPublicRepositoryLookupProfileStore();
+		try {
+			foreach ( array( 'package-profile', 'lookup-profile', 'plain-profile', 'expiring-profile' ) as $id ) {
+				$secrets->save_credential(
+					'gh',
+					$id,
+					array(
+						'label'         => $id,
+						'kind'          => 'classic',
+						'configuration' => array(),
+					) + ( 'expiring-profile' === $id ? array(
+						'self_destruct' => true,
+						'destroy_on'    => '2099-12-31',
+					) : array() ),
+					$id . '-secret'
+				);
+			}
+			$exporter = new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets, public_lookup_profiles: $lookups );
+
+			$lookups->profiles = array( 'gh' => 'lookup-profile' );
+			$both              = $exporter->export( array( 'gh' => array( 'package-profile', 'lookup-profile' ) ) );
+			self::assertSame(
+				array(
+					array( 'package-profile', array( 'plugin/example.php' ), false ),
+					array( 'lookup-profile', array(), true ),
+				),
+				array_map( static fn ( $credential ): array => array( $credential->label, array_column( $credential->packages, 'identifier' ), $credential->public_lookup ), $both->credentials )
+			);
+
+			$lookups->profiles = array( 'gh' => 'package-profile' );
+			$dual              = $exporter->export( array( 'gh' => array( 'package-profile' ) ) );
+			self::assertCount( 1, $dual->credentials );
+			self::assertTrue( $dual->credentials[0]->public_lookup );
+			self::assertSame( array( 'plugin/example.php' ), array_column( $dual->credentials[0]->packages, 'identifier' ) );
+
+			foreach ( array(
+				array( 'gh' => 'lookup-profile' ),
+				array( 'gh' => 'expiring-profile' ),
+			) as $index => $profiles ) {
+				$lookups->profiles = $profiles;
+				try {
+					$exporter->export( array( 'gh' => array( 0 === $index ? 'plain-profile' : 'expiring-profile' ) ) );
+					self::fail( 'Expected an unassociated or self-destructing credential to be refused.' );
+				} catch ( InvalidArgumentException ) {
+					self::addToAssertionCount( 1 );
+				}
+			}
 		} finally {
 			foreach ( array( $path, $path . '.lock' ) as $file ) {
 				if ( is_file( $file ) ) {

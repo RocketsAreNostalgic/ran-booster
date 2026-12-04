@@ -27,7 +27,7 @@ final class CredentialShapedRefTest extends TestCase {
 		yield 'JWT' => array( 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMzAxIn0.c2ln' );
 		yield 'bare high-entropy token' => array( 'Zq7' . $tail );
 		yield 'digit-free GitLab token' => array( 'glpat-abcdefghijKLMNOPQRST' );
-		yield 'digit-free Bitbucket app password' => array( 'ATBBabcdefghijklmnopQRSTUVWXYZabcdefghij' );
+		yield 'digit-free Bitbucket app password' => array( 'ATBBabcdefghijKLMNOPqrstuvwxyzABCDEFGHIJ' );
 		yield 'base64url token with separators' => array( 'Ab3dE5fG7hJ9kL1m_N3pQ5rS7tU9vW1xY_A1b2C3d4A' );
 		yield 'project-scoped key' => array( 'sk-proj-' . $tail );
 		yield 'Slack bot token' => array( 'xoxb-123456789012-canary' );
@@ -61,6 +61,9 @@ final class CredentialShapedRefTest extends TestCase {
 			'WooCommerceSubscriptionsGiftingAddOnV2',
 			'sk-login-button-styles',
 			'task/npm_upgrade-lockfile-2026',
+			'task/npm_updateconfiguration',
+			'example/npm_updateconfiguration.php',
+			'sk-loginbuttonstyles',
 			'The provider rate limit was reached. Try again later.',
 		) as $value ) {
 			yield $value => array( $value );
@@ -80,5 +83,19 @@ final class CredentialShapedRefTest extends TestCase {
 	public function test_legitimate_values_pass( string $value ): void {
 		self::assertFalse( CredentialShapedRef::matches( $value ) );
 		CredentialShapedRef::assert_safe( $value );
+	}
+
+	/** A fresh process compiles the patterns without JIT, so the backtracking limit applies to every stage. */
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_an_engine_failure_counts_as_a_match(): void {
+		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Negative test: the separate process compiles the patterns without JIT.
+		ini_set( 'pcre.jit', '0' );
+		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Negative test: forces a PCRE engine failure in this separate process.
+		ini_set( 'pcre.backtrack_limit', '1' );
+		// Legitimate values that pass normally; each exhausts the limit, which must refuse them.
+		foreach ( array( 'example/ReleaseCandidateBuild202612040001.php', str_repeat( 'a', 40 ), 'ab://cdefgh' ) as $value ) {
+			self::assertTrue( CredentialShapedRef::matches( $value ) );
+		}
 	}
 }

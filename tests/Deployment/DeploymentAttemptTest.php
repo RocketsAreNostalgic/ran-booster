@@ -47,6 +47,15 @@ final class DeploymentAttemptTest extends TestCase {
 		}
 	}
 
+	public function test_a_token_shaped_package_folder_is_refused_on_readback(): void {
+		$token               = 'ghp_Canary1301aB3dE5fG7hJ9kL1mN3pQ5r';
+		$row                 = $this->row();
+		$row['package_slug'] = $token;
+		$row['request_json'] = str_replace( '"package_slug":"example"', '"package_slug":"' . $token . '"', (string) $row['request_json'] );
+		$this->expectException( DeploymentStorageFailure::class );
+		DeploymentAttempt::from_database( $row );
+	}
+
 	public function test_persisted_provider_text_keeps_legitimate_refs_and_identities(): void {
 		$safe = DeploymentAttempt::from_database( $this->provider_text_row() )->safe_data();
 		self::assertSame( 'dependabot/npm_and_yarn/lodash-4.17.21', $safe['requested_ref'] );

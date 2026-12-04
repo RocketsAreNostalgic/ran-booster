@@ -634,8 +634,14 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		}
 	}
 
-	public function test_a_camel_case_package_file_passes_construction_admission_and_readback_alike(): void {
-		$identifier = 'example/ReleaseCandidateBuild202612040001.php';
+	/** @return iterable<string, array{string}> */
+	public static function word_like_package_files(): iterable {
+		yield 'CamelCase and date' => array( 'example/ReleaseCandidateBuild202612040001.php' );
+		yield 'npm-prefixed word' => array( 'example/npm_updateconfiguration.php' );
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'word_like_package_files' )]
+	public function test_a_word_like_package_file_passes_construction_admission_and_readback_alike( string $identifier ): void {
 		foreach ( array( 'install', 'update' ) as $operation ) {
 			$request = new DeploymentRequest( 'org/example', 'profile_1', true, 'main', 'example', null, DeploymentPolicy::AUTOMATIC, 1, expected_identifier: $identifier );
 			if ( 'update' === $operation ) {
@@ -646,7 +652,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 				$request                         = new DeploymentRequest( 'org/example', 'profile_1', true, 'main', 'example', null, DeploymentPolicy::AUTOMATIC, 1, null, $identifier, $token );
 			}
 			self::assertSame( $request->to_json(), DeploymentRequest::from_json( $request->to_json() )->to_json() );
-			$attempt = $this->repository->admit_and_claim_manual( $operation, 'plugin', 'gh', 'R_example', $request, 'main', 'branch', 1 );
+			$attempt = $this->repository->admit_and_claim_manual( $operation, 'plugin', 'gh', 'R_example', $request, 'task/npm_updateconfiguration', 'branch', 1 );
 			$stored  = $this->repository->find_exact( $attempt->get_id() );
 			self::assertSame( $request->to_json(), $stored?->get_request()->to_json() );
 			$this->repository->finish( $attempt->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );

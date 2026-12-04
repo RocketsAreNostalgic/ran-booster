@@ -624,7 +624,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 
 	#[\PHPUnit\Framework\Attributes\DataProviderExternal( \RAN\Tests\Deployment\CredentialShapedRefTest::class, 'token_shapes' )]
 	public function test_token_shaped_provider_text_is_refused_before_storage( string $token ): void {
-		foreach ( array( 'diagnostic_code', 'installed_version', 'candidate_version', 'offered_version', 'webhook_local_code', 'deployment_requested_ref', 'deployment_resolved_ref' ) as $key ) {
+		foreach ( array( 'diagnostic_code', 'installed_version', 'candidate_version', 'offered_version', 'webhook_local_code', 'deployment_package_slug', 'deployment_requested_ref', 'deployment_resolved_ref' ) as $key ) {
 			self::assertFalse( $this->store->complete( 1, 'failed', 'provider_failed', facts: array( $key => $token ) ), $key );
 		}
 		self::assertFalse( $this->store->complete( 1, 'failed', $token ) );

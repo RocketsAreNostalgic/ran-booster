@@ -56,19 +56,29 @@ final class PackageConnectionEligibilityTest extends TestCase {
 		self::assertSame( self::match( 'gh', 'owner/repo' ), $eligibility->connection( 'repo/repo.php', 'https://github.com/owner/repo' ) );
 	}
 
-	public function test_without_an_update_uri_only_a_plugin_the_update_record_does_not_list_gets_a_link(): void {
+	public function test_without_an_update_uri_only_a_checked_unlisted_plugin_gets_a_link(): void {
 		$eligibility = new PackageConnectionEligibility(
 			array( self::github() ),
 			self::record(
 				array( 'listed-update/listed-update.php' => (object) array( 'new_version' => '2.0' ) ),
-				array( 'listed-current/listed-current.php' => (object) array( 'new_version' => '1.0' ) )
+				array( 'listed-current/listed-current.php' => (object) array( 'new_version' => '1.0' ) ),
+				array(
+					'hand-built/hand-built.php'         => '1.2.3',
+					'no-version/no-version.php'         => '',
+					'listed-update/listed-update.php'   => '1.0',
+					'listed-current/listed-current.php' => '1.0',
+				)
 			)
 		);
 
-		self::assertSame( self::NONE, $eligibility->connection( 'hand-built/hand-built.php', '' ) );
-		self::assertSame( self::NONE, $eligibility->connection( 'hand-built/hand-built.php', '   ' ) );
-		self::assertNull( $eligibility->connection( 'listed-update/listed-update.php', '' ), 'An offered update means someone else updates it.' );
-		self::assertNull( $eligibility->connection( 'listed-current/listed-current.php', '' ), 'A current listing means someone else updates it.' );
+		self::assertSame( self::NONE, $eligibility->connection( 'hand-built/hand-built.php', '', '1.2.3' ) );
+		self::assertSame( self::NONE, $eligibility->connection( 'hand-built/hand-built.php', '   ', '1.2.3' ) );
+		self::assertSame( self::NONE, $eligibility->connection( 'no-version/no-version.php', '', '' ), 'A checked plugin with an omitted Version header qualifies.' );
+		self::assertNull( $eligibility->connection( 'hand-built/hand-built.php', '', '1.2.4' ), 'A stale checked version must not qualify Rule 3.' );
+		self::assertNull( $eligibility->connection( 'hand-built/hand-built.php', '', null ), 'An unavailable Version header must not qualify Rule 3.' );
+		self::assertNull( $eligibility->connection( 'newly-installed/newly-installed.php', '', '1.0.0' ), 'A plugin absent from checked (e.g. failed HTTP check) must not qualify Rule 3.' );
+		self::assertNull( $eligibility->connection( 'listed-update/listed-update.php', '', '1.0' ), 'An offered update means someone else updates it.' );
+		self::assertNull( $eligibility->connection( 'listed-current/listed-current.php', '', '1.0' ), 'A current listing means someone else updates it.' );
 	}
 
 	public function test_listed_plugins_are_rejected_even_with_false_or_active_provider_update_uri(): void {
@@ -76,15 +86,19 @@ final class PackageConnectionEligibilityTest extends TestCase {
 			array( self::github(), self::bitbucket() ),
 			self::record(
 				array( 'listed-update/listed-update.php' => (object) array( 'new_version' => '2.0' ) ),
-				array( 'listed-current/listed-current.php' => (object) array( 'new_version' => '1.0' ) )
+				array( 'listed-current/listed-current.php' => (object) array( 'new_version' => '1.0' ) ),
+				array(
+					'listed-update/listed-update.php'   => '1.0',
+					'listed-current/listed-current.php' => '1.0',
+				)
 			)
 		);
 
 		foreach ( array( 'listed-update/listed-update.php', 'listed-current/listed-current.php' ) as $listed ) {
-			self::assertNull( $eligibility->connection( $listed, '' ), $listed . ' with empty Update URI' );
-			self::assertNull( $eligibility->connection( $listed, 'false' ), $listed . ' with Update URI: false' );
-			self::assertNull( $eligibility->connection( $listed, 'https://github.com/owner/repo' ), $listed . ' with GitHub Update URI' );
-			self::assertNull( $eligibility->connection( $listed, 'https://bitbucket.org/workspace/repo' ), $listed . ' with Bitbucket Update URI' );
+			self::assertNull( $eligibility->connection( $listed, '', '1.0' ), $listed . ' with empty Update URI' );
+			self::assertNull( $eligibility->connection( $listed, 'false', '1.0' ), $listed . ' with Update URI: false' );
+			self::assertNull( $eligibility->connection( $listed, 'https://github.com/owner/repo', '1.0' ), $listed . ' with GitHub Update URI' );
+			self::assertNull( $eligibility->connection( $listed, 'https://bitbucket.org/workspace/repo', '1.0' ), $listed . ' with Bitbucket Update URI' );
 		}
 	}
 
@@ -98,34 +112,70 @@ final class PackageConnectionEligibilityTest extends TestCase {
 			'in-flight check'     => (object) array( 'last_checked' => 1764806400 ),
 			'missing no_update'   => (object) array(
 				'last_checked' => 1764806400,
+				'checked'      => array( 'hand-built/hand-built.php' => '1.0.0' ),
 				'response'     => array(),
 			),
 			'missing response'    => (object) array(
 				'last_checked' => 1764806400,
+				'checked'      => array( 'hand-built/hand-built.php' => '1.0.0' ),
+				'no_update'    => array(),
+			),
+			'missing checked'     => (object) array(
+				'last_checked' => 1764806400,
+				'response'     => array(),
+				'no_update'    => array(),
+			),
+			'non-array checked'   => (object) array(
+				'last_checked' => 1764806400,
+				'checked'      => 'invalid',
+				'response'     => array(),
+				'no_update'    => array(),
+			),
+			'non-string version'  => (object) array(
+				'last_checked' => 1764806400,
+				'checked'      => array( 'hand-built/hand-built.php' => 100 ),
+				'response'     => array(),
+				'no_update'    => array(),
+			),
+			'stale failed HTTP'   => (object) array(
+				'last_checked' => 1764806400,
+				'checked'      => array( 'other/other.php' => '1.0.0' ),
+				'response'     => array(),
+				'no_update'    => array(),
+			),
+			'stale version'       => (object) array(
+				'last_checked' => 1764806400,
+				'checked'      => array( 'hand-built/hand-built.php' => '0.9.0' ),
+				'response'     => array(),
 				'no_update'    => array(),
 			),
 			'last_checked false'  => (object) array(
 				'last_checked' => false,
+				'checked'      => array( 'hand-built/hand-built.php' => '1.0.0' ),
 				'response'     => array(),
 				'no_update'    => array(),
 			),
 			'last_checked zero'   => (object) array(
 				'last_checked' => 0,
+				'checked'      => array( 'hand-built/hand-built.php' => '1.0.0' ),
 				'response'     => array(),
 				'no_update'    => array(),
 			),
 			'last_checked neg'    => (object) array(
 				'last_checked' => -1,
+				'checked'      => array( 'hand-built/hand-built.php' => '1.0.0' ),
 				'response'     => array(),
 				'no_update'    => array(),
 			),
 			'non-array response'  => (object) array(
 				'last_checked' => 1764806400,
+				'checked'      => array( 'hand-built/hand-built.php' => '1.0.0' ),
 				'response'     => 'invalid',
 				'no_update'    => array(),
 			),
 			'non-array no_update' => (object) array(
 				'last_checked' => 1764806400,
+				'checked'      => array( 'hand-built/hand-built.php' => '1.0.0' ),
 				'response'     => array(),
 				'no_update'    => (object) array(),
 			),
@@ -134,21 +184,22 @@ final class PackageConnectionEligibilityTest extends TestCase {
 		foreach ( $incomplete_records as $label => $record ) {
 			$eligibility = new PackageConnectionEligibility( array( self::github() ), $record );
 
-			self::assertNull( $eligibility->connection( 'hand-built/hand-built.php', '' ), $label );
-			self::assertSame( self::NONE, $eligibility->connection( 'hand-built/hand-built.php', 'false' ), 'Rule 2 needs no update check: ' . $label );
-			self::assertSame( self::match( 'gh', 'owner/repo' ), $eligibility->connection( 'hand-built/hand-built.php', 'https://github.com/owner/repo' ), 'Rule 1 needs no update check: ' . $label );
+			self::assertNull( $eligibility->connection( 'hand-built/hand-built.php', '', '1.0.0' ), $label );
+			self::assertSame( self::NONE, $eligibility->connection( 'hand-built/hand-built.php', 'false', '1.0.0' ), 'Rule 2 needs no update check: ' . $label );
+			self::assertSame( self::match( 'gh', 'owner/repo' ), $eligibility->connection( 'hand-built/hand-built.php', 'https://github.com/owner/repo', '1.0.0' ), 'Rule 1 needs no update check: ' . $label );
 		}
 
-		// A completed check with empty lists still qualifies an unlisted plugin with no Update URI.
+		// A completed check covering the installed version with empty lists qualifies an unlisted plugin.
 		$completed = new PackageConnectionEligibility(
 			array( self::github() ),
 			(object) array(
 				'last_checked' => 1764806400,
+				'checked'      => array( 'hand-built/hand-built.php' => '1.0.0' ),
 				'response'     => array(),
 				'no_update'    => array(),
 			)
 		);
-		self::assertSame( self::NONE, $completed->connection( 'hand-built/hand-built.php', '' ) );
+		self::assertSame( self::NONE, $completed->connection( 'hand-built/hand-built.php', '', '1.0.0' ) );
 	}
 
 	public function test_supported_plugin_file_and_repository_validators_match_canonical_bounds(): void {
@@ -158,10 +209,10 @@ final class PackageConnectionEligibilityTest extends TestCase {
 		$file_255   = $folder_191 . '/' . str_repeat( 'f', 59 ) . '.php';
 		$file_256   = $folder_191 . '/' . str_repeat( 'f', 60 ) . '.php';
 
-		foreach ( array( 'my-plugin/my-plugin.php', 'My_Plugin/Main.File.php', $folder_101 . '/main.php', $folder_191 . '/main.php', $file_255 ) as $file ) {
+		foreach ( array( 'my-plugin/my-plugin.php', 'My_Plugin/Main.File.php', 'my-plugin/_bootstrap.php', $folder_101 . '/main.php', $folder_191 . '/main.php', $file_255 ) as $file ) {
 			self::assertTrue( PackageConnectionEligibility::is_supported_plugin_file( $file ), $file );
 		}
-		foreach ( array( 'hello.php', 'a/b/c.php', '../x/x.php', 'x/../x.php', 'x/x.txt', "x/x.php\n", '.x/x.php', 'x/<b>.php', 'folder./x.php', 'con/x.php', $folder_192 . '/main.php', $file_256, '' ) as $file ) {
+		foreach ( array( 'hello.php', 'a/b/c.php', '../x/x.php', 'x/../x.php', 'x/x.txt', "x/x.php\n", "x/a\0b.php", 'x/sub\\file.php', '.x/x.php', 'x/.hidden.php', 'x/.php', 'x/<b>.php', 'folder./x.php', 'con/x.php', $folder_192 . '/main.php', $file_256, '' ) as $file ) {
 			self::assertFalse( PackageConnectionEligibility::is_supported_plugin_file( $file ), $file );
 		}
 
@@ -192,11 +243,12 @@ final class PackageConnectionEligibilityTest extends TestCase {
 	/**
 	 * @param array<string, object> $response
 	 * @param array<string, object> $no_update
+	 * @param array<string, string> $checked
 	 */
-	private static function record( array $response = array(), array $no_update = array() ): object {
+	private static function record( array $response = array(), array $no_update = array(), array $checked = array() ): object {
 		return (object) array(
 			'last_checked' => 1764806400,
-			'checked'      => array(),
+			'checked'      => $checked,
 			'response'     => $response,
 			'no_update'    => $no_update,
 		);

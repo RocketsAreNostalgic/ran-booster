@@ -1952,7 +1952,10 @@ class Dashboard {
 	 * @return array{connect_identifier?: string, connect_repository?: string}
 	 */
 	private function requested_connection(): array {
-		if ( ! current_user_can( 'manage_options' ) || ! current_user_can( 'install_plugins' ) ) {
+		if ( ! \RAN\Runtime\RuntimeSupport::from_multisite( is_multisite() )->allows_managed_operations()
+			|| ! \RAN\Runtime\RuntimeSupport::current()->allows_managed_operations()
+			|| ! current_user_can( 'manage_options' )
+			|| ! current_user_can( 'install_plugins' ) ) {
 			return array();
 		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only, pattern-checked form prefill; adoption validates the target and nonce.

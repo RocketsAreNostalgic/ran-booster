@@ -35,10 +35,15 @@ final class PackageConnectionEligibility {
 
 	/**
 	 * Whether a plugin basename lives in its own supported folder, aligned with
-	 * PackageDirectory::is_valid_name() and PackageModel's identifier bounds.
+	 * PackageDirectory::is_valid_name(), PackageModel's bounds, and WordPress plugin discovery.
 	 */
 	public static function is_supported_plugin_file( string $plugin_file ): bool {
-		if ( '' === $plugin_file || strlen( $plugin_file ) > self::MAX_PLUGIN_FILE_BYTES ) {
+		if ( '' === $plugin_file
+			|| strlen( $plugin_file ) > self::MAX_PLUGIN_FILE_BYTES
+			|| trim( $plugin_file ) !== $plugin_file
+			|| str_contains( $plugin_file, '\\' )
+			|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $plugin_file )
+		) {
 			return false;
 		}
 		$parts = explode( '/', $plugin_file );
@@ -48,7 +53,9 @@ final class PackageConnectionEligibility {
 		[$folder, $file] = $parts;
 
 		return PackageDirectory::is_valid_name( $folder )
-			&& 1 === preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]*\.php\z/D', $file );
+			&& ! str_starts_with( $file, '.' )
+			&& str_ends_with( $file, '.php' )
+			&& 0 === preg_match( '/[<>"\'`]/', $file );
 	}
 
 	/**
@@ -75,16 +82,19 @@ final class PackageConnectionEligibility {
 	}
 
 	/**
+	 * @param string      $identifier        Installed package identifier (plugin basename or theme stylesheet).
+	 * @param string      $update_uri        Installed package `Update URI` header.
+	 * @param string|null $installed_version Installed package `Version` header string (may be empty if header omitted), or null when unavailable.
 	 * @return array{provider: string, repository: string}|null Null when no link is offered;
 	 *         a provider and repository only when the `Update URI` names one.
 	 */
-	public function connection( string $identifier, string $update_uri ): ?array {
+	public function connection( string $identifier, string $update_uri, ?string $installed_version = null ): ?array {
 		if ( $this->listed( $identifier ) ) {
 			return null;
 		}
 		$update_uri = trim( $update_uri );
 		if ( '' === $update_uri ) {
-			return $this->has_complete_update_record()
+			return $this->has_checked_package( $identifier, $installed_version )
 				? array(
 					'provider'   => '',
 					'repository' => '',
@@ -116,19 +126,27 @@ final class PackageConnectionEligibility {
 		return false;
 	}
 
-	/** Until WordPress has completed an update check with both lists populated, nothing counts as unlisted. */
-	private function has_complete_update_record(): bool {
-		if ( ! is_object( $this->update_record ) ) {
+	/**
+	 * Until WordPress has completed an update check covering this exact installed package
+	 * version (`checked[$identifier] === $installed_version`), nothing counts as unlisted.
+	 */
+	private function has_checked_package( string $identifier, ?string $installed_version ): bool {
+		if ( null === $installed_version || ! is_object( $this->update_record ) ) {
 			return false;
 		}
 		$last_checked = $this->update_record->last_checked ?? null;
 		$response     = $this->update_record->response ?? null;
 		$no_update    = $this->update_record->no_update ?? null;
+		$checked      = $this->update_record->checked ?? null;
 
 		return is_int( $last_checked )
 			&& $last_checked > 0
 			&& is_array( $response )
-			&& is_array( $no_update );
+			&& is_array( $no_update )
+			&& is_array( $checked )
+			&& array_key_exists( $identifier, $checked )
+			&& is_string( $checked[ $identifier ] )
+			&& $checked[ $identifier ] === $installed_version;
 	}
 
 	/** @return array{provider: string, repository: string}|null */

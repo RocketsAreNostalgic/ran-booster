@@ -165,12 +165,29 @@ final class DashboardIndexRoutingTest extends TestCase {
 			'manage_options'  => true,
 			'install_plugins' => true,
 		);
+		$this->set_multisite( true );
+		self::assertSame( array(), $read->invoke( $dashboard ), 'Multisite suppresses Connect preselection even for a super admin.' );
+		$this->set_multisite( false );
+
 		self::assertSame(
 			array(
 				'connect_identifier' => 'my-plugin/my-plugin.php',
 				'connect_repository' => 'Owner/my-plugin',
 			),
 			$read->invoke( $dashboard )
+		);
+
+		$_GET = array(
+			'connect'    => 'my-plugin/_bootstrap.php',
+			'repository' => 'Owner/my-plugin',
+		);
+		self::assertSame(
+			array(
+				'connect_identifier' => 'my-plugin/_bootstrap.php',
+				'connect_repository' => 'Owner/my-plugin',
+			),
+			$read->invoke( $dashboard ),
+			'Valid plugin basenames starting with underscore preselect cleanly.'
 		);
 
 		$long_plugin = str_repeat( 'a', 101 ) . '/main.php';

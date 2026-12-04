@@ -41,6 +41,14 @@ final class BoosterPluginRowTest extends TestCase {
 		$GLOBALS['ran_booster_plugin_row_transients']        = array(
 			'update_plugins' => (object) array(
 				'last_checked' => 1764806400,
+				'checked'      => array(
+					'hand-built/hand-built.php'         => '1.0.0',
+					'no-version/no-version.php'         => '',
+					'other/other.php'                   => '1.0.0',
+					'my-plugin/_bootstrap.php'          => '1.0.0',
+					'akismet/akismet.php'               => '5.0',
+					'vendor-updated/vendor-updated.php' => '1.0',
+				),
 				'response'     => array( 'vendor-updated/vendor-updated.php' => (object) array() ),
 				'no_update'    => array( 'akismet/akismet.php' => (object) array() ),
 			),
@@ -173,10 +181,14 @@ final class BoosterPluginRowTest extends TestCase {
 		self::assertSame( $connect( 'connect=bb-plugin%2Fbb-plugin.php&amp;provider=bb&amp;repository=workspace%2Frepo' ), $this->row( 'bb-plugin/bb-plugin.php', 'https://bitbucket.org/workspace/repo' ), 'An active Bitbucket extension counts.' );
 		self::assertSame( $connect( 'connect=private%2Fprivate.php' ), $this->row( 'private/private.php', 'false' ), 'Rule 2.' );
 		self::assertSame( $connect( 'connect=hand-built%2Fhand-built.php' ), $this->row( 'hand-built/hand-built.php' ), 'Rule 3.' );
+		self::assertSame( $connect( 'connect=no-version%2Fno-version.php' ), $this->row( 'no-version/no-version.php', '', array(), 'plugin_action_links', 'all', '' ), 'Rule 3 handles an omitted Version header when checked.' );
+		self::assertSame( $connect( 'connect=my-plugin%2F_bootstrap.php' ), $this->row( 'my-plugin/_bootstrap.php' ), 'Valid plugin basenames starting with underscore qualify.' );
 
 		$long_folder = str_repeat( 'a', 101 );
 		self::assertSame( $connect( 'connect=' . rawurlencode( $long_folder . '/main.php' ) ), $this->row( $long_folder . '/main.php', 'false' ), 'Folders over 100 chars within canonical bounds qualify.' );
 
+		self::assertSame( array(), $this->row( 'newly-installed/newly-installed.php' ), 'A plugin absent from checked (e.g. failed HTTP check) gets no Rule 3 link.' );
+		self::assertSame( array(), $this->row( 'hand-built/hand-built.php', '', array(), 'plugin_action_links', 'all', '2.0.0' ), 'A stale checked version gets no Rule 3 link.' );
 		self::assertSame( array(), $this->row( 'akismet/akismet.php' ), 'Listed under no_update.' );
 		self::assertSame( array(), $this->row( 'akismet/akismet.php', 'false' ), 'Listed under no_update ignores Update URI: false.' );
 		self::assertSame( array(), $this->row( 'akismet/akismet.php', 'https://github.com/owner/akismet' ), 'Listed under no_update ignores matching provider Update URI.' );
@@ -206,8 +218,13 @@ final class BoosterPluginRowTest extends TestCase {
 	 * @param array<int|string, string> $links
 	 * @return mixed
 	 */
-	private function row( string $file, string $update_uri = '', array $links = array(), string $filter = 'plugin_action_links', string $context = 'all' ) {
-		return $this->hook( $filter )['callback']( $links, $file, array( 'UpdateURI' => $update_uri ), $context );
+	private function row( string $file, string $update_uri = '', array $links = array(), string $filter = 'plugin_action_links', string $context = 'all', ?string $version = '1.0.0' ) {
+		$headers = array( 'UpdateURI' => $update_uri );
+		if ( null !== $version ) {
+			$headers['Version'] = $version;
+		}
+
+		return $this->hook( $filter )['callback']( $links, $file, $headers, $context );
 	}
 
 	private function booster( string $storage, bool $bitbucket = true ): Booster {

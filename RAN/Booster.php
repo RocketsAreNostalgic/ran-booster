@@ -657,10 +657,11 @@ class Booster {
 			$links[] = '<a href="' . esc_url( add_query_arg( $args, $base ) ) . '">' . esc_html__( 'Manage with Booster', 'ran-booster' ) . '</a>';
 			return $links;
 		}
-		$eligibility = $this->plugin_row_state['eligibility'];
-		$update_uri  = is_array( $plugin_data ) && is_string( $plugin_data['UpdateURI'] ?? null ) ? $plugin_data['UpdateURI'] : '';
-		$connection  = null !== $eligibility && \RAN\Admin\PackageConnectionEligibility::is_supported_plugin_file( $plugin_file )
-			? $eligibility->connection( $plugin_file, $update_uri )
+		$eligibility       = $this->plugin_row_state['eligibility'];
+		$update_uri        = is_array( $plugin_data ) && is_string( $plugin_data['UpdateURI'] ?? null ) ? $plugin_data['UpdateURI'] : '';
+		$installed_version = is_array( $plugin_data ) && is_string( $plugin_data['Version'] ?? null ) ? $plugin_data['Version'] : null;
+		$connection        = null !== $eligibility && \RAN\Admin\PackageConnectionEligibility::is_supported_plugin_file( $plugin_file )
+			? $eligibility->connection( $plugin_file, $update_uri, $installed_version )
 			: null;
 		if ( null !== $connection ) {
 			$args    = array_map(

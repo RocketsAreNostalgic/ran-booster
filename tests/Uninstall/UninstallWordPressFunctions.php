@@ -136,14 +136,6 @@ if ( ! function_exists( 'wp_cache_get' ) ) {
 			'group' => $group,
 			'force' => $force,
 		);
-		if ( $force
-			&& ( $GLOBALS['ran_booster_uninstall_ext_cache_readback_fails'] ?? null ) === $key
-			&& in_array( (string) $key, $GLOBALS['ran_booster_uninstall_written_transients'] ?? array(), true )
-		) {
-			$found = false;
-
-			return false;
-		}
 		if ( ! $force && array_key_exists( $key, $GLOBALS['ran_booster_uninstall_ext_cache_local'][ $group ] ?? array() ) ) {
 			$found = true;
 
@@ -164,14 +156,8 @@ if ( ! function_exists( 'wp_cache_set' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- The isolated uninstall fixture must provide this exact WordPress function identity.
 	function wp_cache_set( int|string $key, mixed $data, string $group = '', int $expire = 0 ): bool {
 		unset( $expire );
-		$GLOBALS['ran_booster_uninstall_written_transients'][]              = (string) $key;
-		$GLOBALS['ran_booster_uninstall_ext_cache_local'][ $group ][ $key ] = $data;
-		if ( ( $GLOBALS['ran_booster_uninstall_ext_cache_set_fails'] ?? null ) === $key ) {
-			return false;
-		}
-		if ( ( $GLOBALS['ran_booster_uninstall_ext_cache_backend_noop'] ?? null ) === $key ) {
-			return true;
-		}
+		$GLOBALS['ran_booster_uninstall_written_transients'][]                = (string) $key;
+		$GLOBALS['ran_booster_uninstall_ext_cache_local'][ $group ][ $key ]   = $data;
 		$GLOBALS['ran_booster_uninstall_ext_cache_backend'][ $group ][ $key ] = $data;
 
 		return true;

@@ -24,9 +24,10 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 	/** @var array<string, list<int>> */
 	public array $user_meta = array();
 
-	public ?string $failure_contains         = null;
-	public ?string $read_failure_contains    = null;
-	public ?string $cancelled_query_contains = null;
+	public ?string $failure_contains          = null;
+	public ?string $read_failure_contains     = null;
+	public ?string $cancelled_query_contains  = null;
+	public bool $duplicate_sitemeta_transient = false;
 	/** @var (\Closure(string): void)|null */
 	public ?\Closure $before_transient_update = null;
 	/** @var list<object>|null */
@@ -132,22 +133,27 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 			}
 			return array();
 		}
-		if ( preg_match( '/^SELECT meta_value FROM `([^`]+)` WHERE site_id = (\d+) AND meta_key = \'([^\']+)\' AND CAST\(meta_key AS BINARY\) = CAST\(\'([^\']+)\' AS BINARY\) LIMIT 1$/', $query, $matches ) === 1
+		if ( preg_match( '/^SELECT meta_value FROM `([^`]+)` WHERE site_id = (\d+) AND meta_key = \'([^\']+)\' AND CAST\(meta_key AS BINARY\) = CAST\(\'([^\']+)\' AS BINARY\) LIMIT 2$/', $query, $matches ) === 1
 			&& $matches[1] === $this->sitemeta
 			&& $matches[3] === $matches[4]
 		) {
 			$site_id  = (int) $matches[2];
 			$meta_key = stripslashes( $matches[3] );
+			$value    = null;
 			if ( array_key_exists( $meta_key, $GLOBALS['ran_booster_uninstall_sitemeta'][ $site_id ] ?? array() ) ) {
-				return array( (object) array( 'meta_value' => maybe_serialize( $GLOBALS['ran_booster_uninstall_sitemeta'][ $site_id ][ $meta_key ] ) ) );
-			}
-			if ( str_starts_with( $meta_key, '_site_transient_' ) ) {
+				$value = maybe_serialize( $GLOBALS['ran_booster_uninstall_sitemeta'][ $site_id ][ $meta_key ] );
+			} elseif ( str_starts_with( $meta_key, '_site_transient_' ) ) {
 				$transient_name = substr( $meta_key, strlen( '_site_transient_' ) );
 				if ( array_key_exists( $transient_name, $GLOBALS['ran_booster_uninstall_transients'] ) ) {
-					return array( (object) array( 'meta_value' => maybe_serialize( $GLOBALS['ran_booster_uninstall_transients'][ $transient_name ] ) ) );
+					$value = maybe_serialize( $GLOBALS['ran_booster_uninstall_transients'][ $transient_name ] );
 				}
 			}
-			return array();
+			if ( null === $value ) {
+				return array();
+			}
+			$row = (object) array( 'meta_value' => $value );
+
+			return $this->duplicate_sitemeta_transient ? array( $row, clone $row ) : array( $row );
 		}
 		if ( str_starts_with( $query, 'SELECT option_name FROM ' ) ) {
 			return array_key_exists( \RAN\Storage\Database::VERSION_OPTION, $options ) ? array( (object) array( 'option_name' => \RAN\Storage\Database::VERSION_OPTION ) ) : array();

@@ -351,7 +351,7 @@ class LocalDataRemover {
 
 	private function has_update_transient_storage(): bool {
 		if ( $this->using_external_object_cache() ) {
-			return function_exists( 'wp_cache_get' ) && function_exists( 'wp_cache_set' );
+			return true;
 		}
 
 		if ( ! function_exists( 'maybe_serialize' ) || ! function_exists( 'maybe_unserialize' ) ) {
@@ -382,26 +382,12 @@ class LocalDataRemover {
 	}
 
 	/**
-	 * Read the authoritative stored update transient directly from external cache (forced) or database
+	 * Read the authoritative stored update transient directly from the database
 	 * without running option, site-option, or transient read filters.
 	 *
 	 * @return array{found: bool, value: mixed, raw: ?string}
 	 */
 	private function read_authoritative_update_transient( string $transient_name ): array {
-		if ( $this->using_external_object_cache() ) {
-			if ( ! function_exists( 'wp_cache_get' ) ) {
-				throw new RuntimeException( 'Booster updater state could not be removed.' );
-			}
-			$found = false;
-			$value = wp_cache_get( $transient_name, 'site-transient', true, $found );
-
-			return array(
-				'found' => true === $found,
-				'value' => $value,
-				'raw'   => null,
-			);
-		}
-
 		$database = $this->database;
 		if ( ! function_exists( 'maybe_unserialize' )
 			|| ( ! $database instanceof \wpdb && ! $database instanceof SchemaConnection )
@@ -421,7 +407,7 @@ class LocalDataRemover {
 			$rows = $this->custody_rows(
 				$database,
 				$database->prepare(
-					'SELECT meta_value FROM %i WHERE site_id = %d AND meta_key = %s AND CAST(meta_key AS BINARY) = CAST(%s AS BINARY) LIMIT 1',
+					'SELECT meta_value FROM %i WHERE site_id = %d AND meta_key = %s AND CAST(meta_key AS BINARY) = CAST(%s AS BINARY) LIMIT 2',
 					$database->sitemeta,
 					get_current_network_id(),
 					$option_name,
@@ -434,6 +420,9 @@ class LocalDataRemover {
 					'value' => false,
 					'raw'   => null,
 				);
+			}
+			if ( 1 !== count( $rows ) ) {
+				throw new RuntimeException( 'Booster updater state could not be removed.' );
 			}
 			$raw = $rows[0]->meta_value ?? null;
 		} else {
@@ -564,19 +553,15 @@ class LocalDataRemover {
 	}
 
 	/**
-	 * Prune only verified Booster-owned keys from the authoritative WordPress update transient
-	 * without ever deleting the shared transient on write failure or overwriting concurrent writes.
+	 * Prune only verified Booster-owned keys from database-backed WordPress update transients
+	 * using exact-byte SQL CAS, never deleting the shared transient or overwriting concurrent writes.
+	 * When an external object cache is active (which lacks an atomic CAS primitive), shared update
+	 * transients are left untouched rather than risking lost concurrent standalone offers.
 	 *
 	 * @param list<string> $targets
 	 */
 	private function prune_update_transient( string $transient_name, array $targets ): void {
-		if ( array() === $targets ) {
-			return;
-		}
-
-		if ( $this->using_external_object_cache() ) {
-			$this->prune_external_cache_update_transient( $transient_name, $targets );
-
+		if ( array() === $targets || $this->using_external_object_cache() ) {
 			return;
 		}
 
@@ -617,37 +602,6 @@ class LocalDataRemover {
 		}
 
 		throw new RuntimeException( 'Booster updater state could not be removed.' );
-	}
-
-	/** @param list<string> $targets */
-	private function prune_external_cache_update_transient( string $transient_name, array $targets ): void {
-		try {
-			$snapshot = $this->read_authoritative_update_transient( $transient_name );
-		} catch ( \Throwable ) {
-			throw new RuntimeException( 'Booster updater state could not be removed.' );
-		}
-		if ( ! $snapshot['found'] || ! is_object( $snapshot['value'] ) ) {
-			return;
-		}
-
-		$copy = $this->prune_transient_object( $snapshot['value'], $targets );
-		if ( null === $copy ) {
-			return;
-		}
-
-		try {
-			if ( ! function_exists( 'wp_cache_set' )
-				|| true !== wp_cache_set( $transient_name, $copy, 'site-transient', 0 )
-			) {
-				throw new RuntimeException( 'Booster updater state could not be removed.' );
-			}
-			$verified = $this->read_authoritative_update_transient( $transient_name );
-		} catch ( \Throwable ) {
-			throw new RuntimeException( 'Booster updater state could not be removed.' );
-		}
-		if ( ! $verified['found'] || ! is_object( $verified['value'] ) || $this->transient_has_any_target( $verified['value'], $targets ) ) {
-			throw new RuntimeException( 'Booster updater state could not be removed.' );
-		}
 	}
 
 	/**

@@ -132,7 +132,33 @@ final class FailureTextShapeScreenTest extends TestCase {
 	}
 
 	public function test_text_longer_than_the_sink_bound_is_not_accepted_by_a_validating_sink(): void {
-		$this->assert_over_length_rejected_by_sinks( rtrim( str_repeat( 'a ', 257 ) ) );
+		$at_limit   = str_repeat( 'Plain prose. ', 39 ) . 'Ok ok';
+		$over_limit = $at_limit . '.';
+
+		self::assertSame( 512, strlen( $at_limit ) );
+		self::assertSame( 513, strlen( $over_limit ) );
+		self::assertSame( $at_limit, FailureText::display( $at_limit, 512 ) );
+		self::assertSame( $at_limit, FailureText::strict( $at_limit, 512 ) );
+		self::assertSame( $over_limit, FailureText::display( $over_limit, FailureText::MAX_INPUT_LENGTH ), 'The 513-byte fixture must pass shape screening so only the 512-byte sink limit rejects it.' );
+		self::assertSame( $over_limit, FailureText::strict( $over_limit, FailureText::MAX_INPUT_LENGTH ), 'The 513-byte fixture must pass strict shape screening so only the 512-byte sink limit rejects it.' );
+
+		$diagnostic = new ProviderDiagnosticResult( 'pass', 'x', $at_limit, $at_limit );
+		self::assertSame( $at_limit, $diagnostic->message );
+		self::assertSame( $at_limit, $diagnostic->remediation );
+
+		$credential = new InvalidCredentialInput( InvalidCredentialInput::INVALID_SECRET_SHAPE, $at_limit );
+		self::assertSame( $at_limit, $credential->getMessage() );
+
+		$configuration = array(
+			'endpoint'     => 'matched',
+			'events'       => 'matched',
+			'content_type' => 'matched',
+			'active'       => 'matched',
+		);
+		$webhook       = new RepositoryWebhookOperationResult( 'succeeded', 'configured_pending_delivery', '2026-08-02T20:00:00Z', '77', $configuration, 'configured_pending_delivery', $at_limit );
+		self::assertSame( $at_limit, $webhook->to_array()['remediation'] );
+
+		$this->assert_over_length_rejected_by_sinks( $over_limit );
 	}
 
 	public function test_surrounding_spaces_are_not_a_valid_message(): void {
@@ -154,8 +180,7 @@ final class FailureTextShapeScreenTest extends TestCase {
 		}
 
 		$failure = new InvalidCredentialInput( InvalidCredentialInput::INVALID_SECRET_SHAPE, $text );
-		self::assertNotSame( $text, $failure->getMessage() );
-		self::assertNotSame( '', $failure->getMessage() );
+		self::assertSame( 'The secret does not have the expected format. Check it and try again.', $failure->getMessage() );
 
 		$configuration = array(
 			'endpoint'     => 'matched',

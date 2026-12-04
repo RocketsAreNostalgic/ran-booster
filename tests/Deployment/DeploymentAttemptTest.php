@@ -48,10 +48,10 @@ final class DeploymentAttemptTest extends TestCase {
 	}
 
 	public function test_a_token_shaped_package_folder_is_refused_on_readback(): void {
-		$token               = 'ghp_Canary1301aB3dE5fG7hJ9kL1mN3pQ5r';
+		$folder              = iterator_to_array( CredentialShapedRefTest::token_shapes() )['GitHub classic PAT'][0];
 		$row                 = $this->row();
-		$row['package_slug'] = $token;
-		$row['request_json'] = str_replace( '"package_slug":"example"', '"package_slug":"' . $token . '"', (string) $row['request_json'] );
+		$row['package_slug'] = $folder;
+		$row['request_json'] = str_replace( '"package_slug":"example"', '"package_slug":"' . $folder . '"', (string) $row['request_json'] );
 		$this->expectException( DeploymentStorageFailure::class );
 		DeploymentAttempt::from_database( $row );
 	}

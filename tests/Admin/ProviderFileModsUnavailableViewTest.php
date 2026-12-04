@@ -14,6 +14,7 @@ use RAN\Admin\Component\AdminStatusSummaryRenderer;
 use RAN\Admin\Component\ProviderManagementTableRenderer;
 use RAN\Admin\Component\RepositoryDetailRenderer;
 use RAN\Admin\Component\RepositoryTableRenderer;
+use RAN\Admin\Interaction\CoreAdminInteractionFacade;
 use RAN\Admin\ProviderProfileAdminController;
 use RAN\Admin\ProviderRepositoryRowsNormalizer;
 use RAN\Admin\ProviderSettingsPresenter;
@@ -55,6 +56,7 @@ use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use ReflectionClass;
 
 require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+require_once __DIR__ . '/Interaction/AdminInteractionWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 
@@ -67,7 +69,10 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		unset(
 			$GLOBALS['ran_booster_package_mutation_guard_file_mods'],
 			$GLOBALS['ran_booster_package_mutation_guard_contexts'],
-			$GLOBALS['ran_booster_package_view_multisite']
+			$GLOBALS['ran_booster_package_view_multisite'],
+			$GLOBALS['ran_booster_interaction_test_multisite'],
+			$GLOBALS['ran_booster_interaction_test_actions'],
+			$GLOBALS['ran_booster_interaction_test_meta']
 		);
 		$_GET = array();
 
@@ -213,15 +218,16 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 	}
 
 	public function test_a_changed_secret_lists_its_repositories_even_when_renamed_out_of_the_filtered_list(): void {
-		$_GET  = ProviderProfileAdminController::rotation_args( 'fixture', 'owner_hook' );
-		$html  = $this->render_push_fixture(
+		$interaction = $this->verified_rotation_interaction( 'fixture', 'owner_hook', array( 's' => 'Old label' ) );
+		$html        = $this->render_push_fixture(
 			static function ( array $data ): array {
 				$data['provider_list_state']['search'] = 'Old label';
 
 				return $data;
-			}
+			},
+			$interaction
 		);
-		$xpath = $this->xpath( $html );
+		$xpath       = $this->xpath( $html );
 
 		self::assertSame( array(), $this->disclosure( $xpath, 'owner_hook' )['items'], 'The renamed row is filtered out of the table.' );
 		$notice = $this->rotation_notice( $xpath );
@@ -232,21 +238,43 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertStringNotContainsString( '<img src=x', $html );
 		self::assertStringNotContainsString( '<script>alert("label")', $html );
 
-		// Singular manual copy and pagination/sorting moving the row off the current page.
-		$_GET         = ProviderProfileAdminController::rotation_args( 'fixture', 'beta_hook' );
-		$paged_notice = $this->rotation_notice(
-			$this->xpath(
-				$this->render_push_fixture(
-					static function ( array $data ): array {
-						$data['provider_list_state']['paged']   = 2;
-						$data['provider_list_state']['orderby'] = 'name';
-						$data['provider_list_state']['order']   = 'desc';
-
-						return $data;
-					}
-				)
+		// Singular manual copy and real multi-page pagination (>20 rows) moving beta_hook off the rendered page.
+		$paged_interaction = $this->verified_rotation_interaction(
+			'fixture',
+			'beta_hook',
+			array(
+				'paged'   => '2',
+				'orderby' => 'name',
+				'order'   => 'asc',
 			)
 		);
+		$extra_webhooks    = array();
+		for ( $i = 1; $i <= 20; $i++ ) {
+			$extra_webhooks[] = array(
+				'id'         => 'extra_' . $i,
+				'label'      => sprintf( 'Zeta secret %02d', $i ),
+				'scope'      => 'repository',
+				'target'     => 'other/repo-' . $i,
+				'source'     => 'file',
+				'immutable'  => false,
+				'configured' => true,
+			);
+		}
+		$paged_html  = $this->render_push_fixture(
+			static function ( array $data ): array {
+				$data['provider_list_state']['paged']   = 2;
+				$data['provider_list_state']['orderby'] = 'name';
+				$data['provider_list_state']['order']   = 'asc';
+
+				return $data;
+			},
+			$paged_interaction,
+			$extra_webhooks
+		);
+		$paged_xpath = $this->xpath( $paged_html );
+
+		self::assertSame( array(), $this->disclosure( $paged_xpath, 'beta_hook' )['items'], 'Page 2 omits beta_hook, which sits on page 1.' );
+		$paged_notice = $this->rotation_notice( $paged_xpath );
 		self::assertNotNull( $paged_notice );
 		self::assertSame( 'Update the webhook secret on Fixture for this repository.', $paged_notice['message'] );
 		self::assertSame(
@@ -263,8 +291,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			return $data;
 		};
 
-		$_GET          = ProviderProfileAdminController::rotation_args( 'fixture', 'beta_hook' );
-		$single_xpath  = $this->xpath( $this->render_push_fixture( $enable_managed ) );
+		$single_xpath  = $this->xpath( $this->render_push_fixture( $enable_managed, $this->verified_rotation_interaction( 'fixture', 'beta_hook' ) ) );
 		$single_notice = $this->rotation_notice( $single_xpath );
 		$expected_beta = array( 'acme/beta' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=102&repository_view=branch#ran-booster-repository-webhook-automation-heading' );
 
@@ -273,8 +300,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertSame( $expected_beta, $single_notice['items'] );
 		self::assertSame( $expected_beta, $this->disclosure( $single_xpath, 'beta_hook' )['items'] );
 
-		$_GET         = ProviderProfileAdminController::rotation_args( 'fixture', 'owner_hook' );
-		$multi_xpath  = $this->xpath( $this->render_push_fixture( $enable_managed ) );
+		$multi_xpath  = $this->xpath( $this->render_push_fixture( $enable_managed, $this->verified_rotation_interaction( 'fixture', 'owner_hook' ) ) );
 		$multi_notice = $this->rotation_notice( $multi_xpath );
 
 		self::assertNotNull( $multi_notice );
@@ -290,19 +316,68 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 	}
 
 	public function test_a_forged_stale_unknown_or_unused_rotation_marker_shows_no_notice(): void {
-		$markers = array(
-			'unsigned'       => array( ProviderProfileAdminController::ROTATED_SECRET => 'owner_hook' ),
-			'forged nonce'   => array( ProviderProfileAdminController::ROTATED_SECRET_NONCE => 'forged' ) + ProviderProfileAdminController::rotation_args( 'fixture', 'owner_hook' ),
-			'other provider' => ProviderProfileAdminController::rotation_args( 'other', 'owner_hook' ),
-			'unknown secret' => ProviderProfileAdminController::rotation_args( 'fixture', 'missing_hook' ),
-			'no repository'  => ProviderProfileAdminController::rotation_args( 'fixture', 'unused_hook' ),
+		$cases = array(
+			'unsigned raw get'                          => function (): CoreAdminInteractionFacade {
+				$_GET   = array(
+					'view' => 'signing-secrets',
+					ProviderProfileAdminController::ROTATED_SECRET => 'owner_hook',
+				);
+				$facade = $this->interaction_facade();
+				$facade->prepare_pending_feedback();
+
+				return $facade;
+			},
+			'valid rotation nonce without signed interaction' => function (): CoreAdminInteractionFacade {
+				$_GET   = array( 'view' => 'signing-secrets' ) + ProviderProfileAdminController::rotation_args( 'fixture', 'owner_hook' );
+				$facade = $this->interaction_facade();
+				$facade->prepare_pending_feedback();
+
+				return $facade;
+			},
+			'forged rotation nonce'                     => fn (): CoreAdminInteractionFacade => $this->interaction_after_outcome(
+				'save-webhook-profile',
+				'fixture',
+				ProviderProfileAdminController::rotation_args( 'fixture', 'owner_hook' ),
+				static function (): void {
+					$_GET[ ProviderProfileAdminController::ROTATED_SECRET_NONCE ] = 'forged';
+				}
+			),
+			'forged interaction nonce'                  => fn (): CoreAdminInteractionFacade => $this->interaction_after_outcome(
+				'save-webhook-profile',
+				'fixture',
+				ProviderProfileAdminController::rotation_args( 'fixture', 'owner_hook' ),
+				static function (): void {
+					$_GET['_ran_booster_interaction_nonce'] = 'forged';
+				}
+			),
+			'delete action with rotation args'          => fn (): CoreAdminInteractionFacade => $this->interaction_after_outcome(
+				'delete-webhook-profile',
+				'fixture',
+				ProviderProfileAdminController::rotation_args( 'fixture', 'owner_hook' )
+			),
+			'valid delete with appended rotation nonce' => fn (): CoreAdminInteractionFacade => $this->interaction_after_outcome(
+				'delete-webhook-profile',
+				'fixture',
+				array(),
+				static function (): void {
+					$_GET += ProviderProfileAdminController::rotation_args( 'fixture', 'owner_hook' );
+				}
+			),
+			'failed save with rotation args'            => fn (): CoreAdminInteractionFacade => $this->interaction_after_outcome(
+				'save-webhook-profile',
+				'fixture',
+				ProviderProfileAdminController::rotation_args( 'fixture', 'owner_hook' ),
+				null,
+				true
+			),
+			'other provider'                            => fn (): CoreAdminInteractionFacade => $this->verified_rotation_interaction( 'other', 'owner_hook' ),
+			'unknown secret'                            => fn (): CoreAdminInteractionFacade => $this->verified_rotation_interaction( 'fixture', 'missing_hook' ),
+			'no repository'                             => fn (): CoreAdminInteractionFacade => $this->verified_rotation_interaction( 'fixture', 'unused_hook' ),
 		);
-		foreach ( $markers as $name => $marker ) {
-			$_GET = $marker;
-			self::assertNull( $this->rotation_notice( $this->xpath( $this->render_push_fixture() ) ), $name );
+		foreach ( $cases as $name => $build_facade ) {
+			self::assertNull( $this->rotation_notice( $this->xpath( $this->render_push_fixture( null, $build_facade() ) ) ), $name );
 		}
 
-		$_GET = ProviderProfileAdminController::rotation_args( 'fixture', 'owner_hook' );
 		self::assertNull(
 			$this->rotation_notice(
 				$this->xpath(
@@ -311,7 +386,8 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 							$data['provider_view'] = 'credentials';
 
 							return $data;
-						}
+						},
+						$this->verified_rotation_interaction( 'fixture', 'owner_hook' )
 					)
 				)
 			),
@@ -320,7 +396,6 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 	}
 
 	public function test_an_unavailable_repository_inventory_never_reads_as_no_repositories(): void {
-		$_GET = ProviderProfileAdminController::rotation_args( 'fixture', 'unused_hook' );
 		foreach ( array(
 			'readiness missing'    => null,
 			'database unavailable' => array( 'database_unavailable' ),
@@ -337,7 +412,8 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 							}
 
 							return $data;
-						}
+						},
+						$this->verified_rotation_interaction( 'fixture', 'unused_hook' )
 					)
 				)
 			);
@@ -350,17 +426,20 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_push_to_deploy_links_use_the_network_admin_on_multisite(): void {
-		$GLOBALS['ran_booster_package_view_multisite'] = true;
-		$_GET   = ProviderProfileAdminController::rotation_args( 'fixture', 'beta_hook' );
-		$xpath  = $this->xpath( $this->render_push_fixture() );
+		$GLOBALS['ran_booster_package_view_multisite']     = true;
+		$GLOBALS['ran_booster_interaction_test_multisite'] = true;
+		$xpath  = $this->xpath( $this->render_push_fixture( null, $this->verified_rotation_interaction( 'fixture', 'beta_hook' ) ) );
 		$expect = array( 'acme/beta' => 'https://example.test/wp-admin/network/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=102&repository_view=branch#ran-booster-repository-webhook-heading' );
 
 		self::assertSame( $expect, $this->disclosure( $xpath, 'beta_hook' )['items'] );
 		self::assertSame( $expect, $this->rotation_notice( $xpath )['items'] ?? null );
 	}
 
-	/** @param (\Closure(array<string, mixed>): array<string, mixed>)|null $adjust */
-	private function render_push_fixture( ?\Closure $adjust = null ): string {
+	/**
+	 * @param (\Closure(array<string, mixed>): array<string, mixed>)|null $adjust
+	 * @param list<array<string, mixed>> $extra_webhooks
+	 */
+	private function render_push_fixture( ?\Closure $adjust = null, ?CoreAdminInteractionFacade $interaction = null, array $extra_webhooks = array() ): string {
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 		$webhook    = static fn ( string $id, string $label, string $scope, string $target, ?string $authority = null ): array => array(
 			'id'         => $id,
@@ -386,10 +465,13 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		return $this->render_provider(
 			'signing-secrets',
 			array(),
-			array(
-				$webhook( 'owner_hook', '<script>alert("label")</script> Renamed', 'owner', 'acme' ),
-				$webhook( 'beta_hook', 'Beta secret', 'repository', 'acme/beta', '102' ),
-				$webhook( 'unused_hook', 'Unused secret', 'repository', 'other/none' ),
+			array_merge(
+				array(
+					$webhook( 'owner_hook', '<script>alert("label")</script> Renamed', 'owner', 'acme' ),
+					$webhook( 'beta_hook', 'Beta secret', 'repository', 'acme/beta', '102' ),
+					$webhook( 'unused_hook', 'Unused secret', 'repository', 'other/none' ),
+				),
+				$extra_webhooks
 			),
 			array(),
 			array( 'owner', 'repository' ),
@@ -414,7 +496,77 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 					$row( 'other/delta', '201' ),
 				),
 			),
-			$adjust
+			$adjust,
+			$interaction
+		);
+	}
+
+	/** @param array<string, string> $list_query */
+	private function verified_rotation_interaction( string $provider, string $secret_id, array $list_query = array() ): CoreAdminInteractionFacade {
+		return $this->interaction_after_outcome(
+			'save-webhook-profile',
+			$provider,
+			ProviderProfileAdminController::rotation_args( $provider, $secret_id ),
+			null,
+			false,
+			$list_query
+		);
+	}
+
+	/**
+	 * @param array<string, string> $rotation
+	 * @param (\Closure(): void)|null $mutate_get
+	 * @param array<string, string> $list_query
+	 */
+	private function interaction_after_outcome(
+		string $action,
+		string $provider,
+		array $rotation = array(),
+		?\Closure $mutate_get = null,
+		bool $failure = false,
+		array $list_query = array()
+	): CoreAdminInteractionFacade {
+		$GLOBALS['ran_booster_interaction_test_actions'] = array();
+		$GLOBALS['ran_booster_interaction_test_meta']    = array();
+		$_GET       = array( 'view' => 'signing-secrets' ) + $list_query;
+		$redirected = '';
+		$facade     = $this->interaction_facade( $redirected );
+		$request    = $facade->provider_profile_request( $action, $provider, $rotation );
+		try {
+			if ( $failure ) {
+				$facade->respond_to_provider_profile_validation_failure( $request, 'Enter the Push-to-Deploy secret.' );
+			} else {
+				$facade->respond_to_provider_profile_success( $request, 'Push-to-Deploy secret saved.' );
+			}
+		} catch ( LogicException $exception ) {
+			self::assertSame( 'terminated', $exception->getMessage() );
+		}
+		self::assertNotSame( '', $redirected );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Focused signed redirect fixture.
+		parse_str( (string) parse_url( $redirected, PHP_URL_QUERY ), $query );
+		$_GET = $query;
+		if ( null !== $mutate_get ) {
+			$mutate_get();
+		}
+		$facade->prepare_pending_feedback();
+
+		return $facade;
+	}
+
+	private function interaction_facade( string &$redirected = '' ): CoreAdminInteractionFacade {
+		return new CoreAdminInteractionFacade(
+			static function ( string $name, string $value ): void {
+				unset( $name, $value );
+			},
+			static function ( int $status ): void {
+				unset( $status );
+			},
+			static function ( string $url ) use ( &$redirected ): void {
+				$redirected = $url;
+			},
+			static function (): never {
+				throw new LogicException( 'terminated' );
+			}
 		);
 	}
 
@@ -805,8 +957,8 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 	 * @param array<string, mixed>|null $provider_repositories The provider's repository inventory, when the test supplies it.
 	 * @param (\Closure(array<string, mixed>): array<string, mixed>)|null $adjust Changes the page data before the rows and list are projected.
 	 */
-	private function render_provider( string $view, array $credentials, array $webhooks, array $form_request = array(), array $scope_codes = array( 'owner', 'repository' ), ?array $readiness_repositories = null, ?array $provider_repositories = null, ?\Closure $adjust = null ): string {
-		$presenter = $this->presenter( $credentials, $webhooks, $scope_codes );
+	private function render_provider( string $view, array $credentials, array $webhooks, array $form_request = array(), array $scope_codes = array( 'owner', 'repository' ), ?array $readiness_repositories = null, ?array $provider_repositories = null, ?\Closure $adjust = null, ?CoreAdminInteractionFacade $interaction = null ): string {
+		$presenter = $this->presenter( $credentials, $webhooks, $scope_codes, $interaction );
 		$data      = $presenter->build( 'fixture' );
 		if ( null !== $readiness_repositories ) {
 			$data['webhook_assistance_readiness'] = array(
@@ -854,7 +1006,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 	 * @param list<array<string, mixed>> $webhooks
 	 * @param list<'owner'|'repository'> $scope_codes
 	 */
-	private function presenter( array $credentials, array $webhooks, array $scope_codes = array( 'owner', 'repository' ) ): ProviderSettingsPresenter {
+	private function presenter( array $credentials, array $webhooks, array $scope_codes = array( 'owner', 'repository' ), ?CoreAdminInteractionFacade $interaction = null ): ProviderSettingsPresenter {
 		$secrets = $this->createStub( SecretsFile::class );
 		$secrets->method( 'credential_profiles' )->willReturn( $credentials );
 		$secrets->method( 'webhook_profiles' )->willReturn( $webhooks );
@@ -867,7 +1019,8 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			$secrets,
 			new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages' ),
 			new InMemoryPublicRepositoryLookupProfileStore(),
-			new InMemoryCredentialExpiryObservationStore()
+			new InMemoryCredentialExpiryObservationStore(),
+			interaction: $interaction
 		);
 	}
 

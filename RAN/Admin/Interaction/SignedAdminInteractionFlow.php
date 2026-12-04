@@ -168,14 +168,23 @@ final class SignedAdminInteractionFlow {
 
 		return $trigger;
 	}
-	public function prepare_pending_feedback(): void {
+	/**
+	 * Verify any pending signed interaction outcome on this request and schedule its feedback.
+	 *
+	 * @return array{request: SignedAdminInteractionRequest, kind: AdminInteractionOutcome::SUCCESS|AdminInteractionOutcome::ACCEPTED|AdminInteractionOutcome::VALIDATION_FAILURE|AdminInteractionOutcome::UNEXPECTED_FAILURE}|null
+	 */
+	public function prepare_pending_feedback(): ?array {
 		$this->reap_expired_message();
 		$outcome = $this->pending_outcome();
 		if ( null === $outcome ) {
-			return;
+			return null;
 		}
 
-		$request = $outcome['request'];
+		$request  = $outcome['request'];
+		$verified = array(
+			'request' => $request,
+			'kind'    => $outcome['kind'],
+		);
 		if ( $this->is_htmx_target( $request ) ) {
 			// The neutral fallback is a persistent notice, never a timed success event.
 			if ( ! $outcome['fallback'] && $this->has_success_feedback( $outcome['kind'] ) ) {
@@ -193,7 +202,7 @@ final class SignedAdminInteractionFlow {
 			}
 			( $this->emit_header )( 'HX-Replace-Url', wp_make_link_relative( $request->canonical_url ) );
 
-			return;
+			return $verified;
 		}
 
 		add_action(
@@ -221,6 +230,8 @@ final class SignedAdminInteractionFlow {
 				);
 			}
 		);
+
+		return $verified;
 	}
 
 	private function signed_outcome_url(

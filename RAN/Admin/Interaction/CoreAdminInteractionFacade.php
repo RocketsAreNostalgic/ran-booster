@@ -35,6 +35,9 @@ final class CoreAdminInteractionFacade implements
 
 	private SignedAdminInteractionFlow $flow;
 
+	/** @var array{provider: string, id: string}|null */
+	private ?array $rotated_webhook = null;
+
 	/** @param (callable(): never)|null $terminate */
 	public function __construct(
 		?callable $emit_header = null,
@@ -117,7 +120,32 @@ final class CoreAdminInteractionFacade implements
 		);
 	}
 	public function prepare_pending_feedback(): void {
-		$this->flow->prepare_pending_feedback();
+		$this->rotated_webhook = null;
+		$outcome               = $this->flow->prepare_pending_feedback();
+		if ( null === $outcome
+			|| 'core:save-webhook-profile' !== $outcome['request']->operation
+			|| AdminInteractionOutcome::SUCCESS !== $outcome['kind'] ) {
+			return;
+		}
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Verified canonical return URL from the signed interaction outcome.
+		$query_string = (string) parse_url( $outcome['request']->canonical_url, PHP_URL_QUERY );
+		parse_str( $query_string, $query );
+		$tab = is_string( $query['tab'] ?? null ) ? $query['tab'] : '';
+		$id  = ProviderProfileAdminController::verified_rotation( $tab, $query )[ ProviderProfileAdminController::ROTATED_SECRET ] ?? '';
+		if ( '' !== $tab && '' !== $id ) {
+			$this->rotated_webhook = array(
+				'provider' => $tab,
+				'id'       => $id,
+			);
+		}
+	}
+
+	/** Verified rotated webhook secret ID for this provider from the signed save-webhook-profile success outcome, or null. */
+	public function verified_rotated_webhook( string $provider ): ?string {
+		return null !== $this->rotated_webhook && hash_equals( $this->rotated_webhook['provider'], $provider )
+			? $this->rotated_webhook['id']
+			: null;
 	}
 	/** @param array<string, string> $rotation ProviderProfileAdminController::rotation_args() for a secret whose value changed. */
 	public function provider_profile_request(

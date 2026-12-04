@@ -848,6 +848,8 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 			$this->load_query_from_url( $this->redirects[0] );
 			$facade->prepare_pending_feedback();
 			self::assertCount( 1, $GLOBALS['ran_booster_interaction_test_actions']['admin_notices'] ?? array(), 'The signed return keeps the marker.' );
+			self::assertSame( 'webhook_owner', $facade->verified_rotated_webhook( 'fixture' ) );
+			self::assertNull( $facade->verified_rotated_webhook( 'other' ) );
 		}
 
 		// A forged marker changes the rebuilt return, so the signed outcome no longer matches.
@@ -862,8 +864,9 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		$_GET[ ProviderProfileAdminController::ROTATED_SECRET_NONCE ] = 'forged';
 		$facade->prepare_pending_feedback();
 		self::assertSame( array(), $GLOBALS['ran_booster_interaction_test_actions']['admin_notices'] ?? array() );
+		self::assertNull( $facade->verified_rotated_webhook( 'fixture' ) );
 
-		// A rotation marker is never accepted on a non-save-webhook operation.
+		// A rotation marker is never accepted on a non-save-webhook operation, even when appended to a valid delete return.
 		$this->setUp();
 		$_GET    = array( 'view' => 'signing-secrets' );
 		$facade  = $this->facade();
@@ -874,6 +877,32 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		$this->load_query_from_url( $this->redirects[0] );
 		$facade->prepare_pending_feedback();
 		self::assertSame( array(), $GLOBALS['ran_booster_interaction_test_actions']['admin_notices'] ?? array() );
+		self::assertNull( $facade->verified_rotated_webhook( 'fixture' ) );
+
+		$this->setUp();
+		$_GET    = array( 'view' => 'signing-secrets' );
+		$facade  = $this->facade();
+		$request = $facade->provider_profile_request( 'delete-webhook-profile', 'fixture' );
+		$this->capture_termination(
+			fn () => $facade->respond_to_provider_profile_success( $request, 'Push-to-Deploy secret removed.' )
+		);
+		$this->load_query_from_url( $this->redirects[0] );
+		$_GET += ProviderProfileAdminController::rotation_args( 'fixture', 'webhook_owner' );
+		$facade->prepare_pending_feedback();
+		self::assertCount( 1, $GLOBALS['ran_booster_interaction_test_actions']['admin_notices'] ?? array(), 'The delete success notice still renders.' );
+		self::assertNull( $facade->verified_rotated_webhook( 'fixture' ), 'A delete outcome must never expose a rotated webhook secret.' );
+
+		// A failure outcome on save-webhook-profile must never expose a rotated webhook secret either.
+		$this->setUp();
+		$_GET    = array( 'view' => 'signing-secrets' );
+		$facade  = $this->facade();
+		$request = $facade->provider_profile_request( 'save-webhook-profile', 'fixture', ProviderProfileAdminController::rotation_args( 'fixture', 'webhook_owner' ) );
+		$this->capture_termination(
+			fn () => $facade->respond_to_provider_profile_validation_failure( $request, 'Enter the Push-to-Deploy secret.' )
+		);
+		$this->load_query_from_url( $this->redirects[0] );
+		$facade->prepare_pending_feedback();
+		self::assertNull( $facade->verified_rotated_webhook( 'fixture' ) );
 	}
 
 	public function test_core_provider_profile_failure_is_local_for_htmx_and_prg_for_no_java_script(): void {

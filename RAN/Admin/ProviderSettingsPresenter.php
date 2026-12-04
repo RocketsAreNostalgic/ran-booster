@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\Admin\Interaction\CoreAdminInteractionFacade;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Package;
@@ -73,7 +74,8 @@ final readonly class ProviderSettingsPresenter {
 		private ?WebhookReadiness $webhook_assistance = null,
 		?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null,
 		?WordPressUpdaterLock $branch_check_lock = null,
-		private ?GitHubSupplierNotice $github_supplier = null
+		private ?GitHubSupplierNotice $github_supplier = null,
+		private ?CoreAdminInteractionFacade $interaction = null
 	) {
 
 		$this->public_lookup_profiles = $public_lookup_profiles ?? new PublicRepositoryLookupProfileStore();
@@ -1788,8 +1790,7 @@ final readonly class ProviderSettingsPresenter {
 	 * @return array{message:string, repositories:list<array{repository:string, url:?string}>}|null
 	 */
 	private function rotation_notice( array $rows, array $data, string $provider_code, string $provider_label, bool $managed ): ?array {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- verified_rotation() checks the format and the rotation nonce before any value is used.
-		$rotated = ProviderProfileAdminController::verified_rotation( $provider_code, wp_unslash( $_GET ) )[ ProviderProfileAdminController::ROTATED_SECRET ] ?? '';
+		$rotated = ( isset( $this->interaction ) ? $this->interaction->verified_rotated_webhook( $provider_code ) : null ) ?? '';
 		$row     = array_values( array_filter( $rows, static fn ( array $row ): bool => '' !== $rotated && ( $row['id'] ?? null ) === $rotated ) )[0] ?? null;
 		if ( null === $row ) {
 			return null;

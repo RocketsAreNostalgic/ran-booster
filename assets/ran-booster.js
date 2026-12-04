@@ -125,13 +125,22 @@
 			}
 			mounted.delete(container);
 			const focused = focusWithin(entry.host);
-			entry.panels.forEach((panel) => container.appendChild(panel));
+			entry.panels.forEach((panel) => {
+				container.appendChild(panel);
+				if (panel.contains(focused)) {
+					panel.hidden = false;
+				}
+			});
 			try {
 				entry.flushSync(() => entry.root.unmount());
 			} catch {
 				// The panels are already back in the fallback.
 			}
-			entry.hidden.forEach((panel) => panel.classList.add('hide-if-js'));
+			entry.hidden.forEach((panel) => {
+				if (!panel.contains(focused)) {
+					panel.classList.add('hide-if-js');
+				}
+			});
 			entry.host.remove();
 			container.hidden = false;
 			refocus(focused);
@@ -213,7 +222,13 @@
 					);
 				});
 			} catch {
-				panels.forEach((panel) => container.appendChild(panel));
+				panels.forEach((panel) => {
+					container.appendChild(panel);
+					if (panel.contains(focused)) {
+						panel.classList.remove('hide-if-js');
+						panel.hidden = false;
+					}
+				});
 				try {
 					root.unmount();
 				} catch {

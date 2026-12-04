@@ -135,26 +135,43 @@ function install({ runtime = true, failRender = false, ready = 'complete' }) {
 				host,
 				tree: null,
 				slots: [],
+				panels: new Map(),
 				unmounted: false,
 				render(tree) {
 					if (failRender) {
 						throw new Error('render failed');
 					}
 					root.tree = tree;
+					root.panels = new Map();
+					const active = tree.props.defaultValue;
 					// React commits each slot div into the host and calls its ref.
-					const visit = (node) => {
+					const visit = (node, panelValue = null) => {
 						if (!node || typeof node !== 'object') {
 							return;
 						}
+						const current =
+							node.type === 'Panel'
+								? node.props.value
+								: panelValue;
 						if (typeof node.props.ref === 'function') {
 							const slot = new Node('div');
+							slot.hidden =
+								current !== null && current !== active;
 							host.appendChild(slot);
 							root.slots.push(slot);
+							if (current !== null) {
+								root.panels.set(current, slot);
+							}
 							node.props.ref(slot);
 						}
-						node.children.forEach(visit);
+						node.children.forEach((child) => visit(child, current));
 					};
 					visit(tree);
+				},
+				select(value) {
+					root.panels.forEach((slot, key) => {
+						slot.hidden = key !== value;
+					});
 				},
 				unmount() {
 					root.unmounted = true;
@@ -304,6 +321,24 @@ test('focus in the manual panel opens that tab and stays there', () => {
 
 	assert.equal(page.roots[0].tree.props.defaultValue, 'manual');
 	assert.equal(page.doc.activeElement, copy);
+});
+
+test('htmx cleanup keeps the manual panel visible while a control inside it holds focus', () => {
+	const page = install({});
+	const { section, manual, copy } = page.card();
+	assert.equal(manual.classList.contains('hide-if-js'), true);
+
+	page.initReceiverTabs();
+	page.roots[0].select('manual');
+	copy.focus();
+	assert.equal(page.doc.activeElement, copy);
+
+	page.fire('document', 'htmx:beforeCleanupElement', { elt: section });
+
+	assert.equal(manual.classList.contains('hide-if-js'), false);
+	assert.equal(manual.hidden, false);
+	assert.equal(page.doc.activeElement, copy);
+	assert.deepEqual(copy.focusOptions, { preventScroll: true });
 });
 
 test('a failed render still hands focus back', () => {

@@ -1867,7 +1867,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 			self::assertSame( array(), $row['actions'] );
 			self::assertSame( '', $row['repository_url'] );
 			self::assertSame( 'Repository identity conflict', $row['statuses'][0]['label'] );
-			self::assertSame( 'These packages record different IDs for this repository.', $row['consequence'] );
+			self::assertSame( 'These packages disagree about this repository\'s name or ID.', $row['consequence'] );
 			$linked[ $row['repository_id'] ] = array_column( $row['identity_packages'], 'display_name' );
 		}
 		// One ID under two names lists both packages; two IDs under one name link each row to the other's package too.

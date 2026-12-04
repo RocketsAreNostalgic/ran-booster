@@ -503,7 +503,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 			'settings_url' => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=other%2Fother.php',
 		);
 		yield 'missing id' => array( '', array(), 'No repository ID is saved for this package. To record one, stop managing it and adopt it again.', false );
-		yield 'one other package' => array( '1315521150', array( $other ), '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=other%2Fother.php">Other &lt;Plugin&gt;</a> records a different ID for this repository. Use Confirm repository.', true );
+		yield 'one other package' => array( '1315521150', array( $other ), '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=other%2Fother.php">Other &lt;Plugin&gt;</a> records a different name or ID for this repository. Use Confirm repository.', true );
 		yield 'two other packages' => array(
 			'1315521150',
 			array(
@@ -513,10 +513,10 @@ final class PackageBranchReadinessViewTest extends TestCase {
 					'settings_url' => 'https://example.test/t',
 				),
 			),
-			'</a>, <a href="https://example.test/t">Theme</a> record different IDs for this repository. Use Confirm repository.',
+			'</a>, <a href="https://example.test/t">Theme</a> record a different name or ID for this repository. Use Confirm repository.',
 			true,
 		);
-		yield 'others not found' => array( '1315521150', array(), 'Packages record different IDs for this repository. Use Confirm repository.', true );
+		yield 'others not found' => array( '1315521150', array(), 'Other packages record a different name or ID for this repository. Use Confirm repository.', true );
 	}
 
 	/** @param list<array{display_name: string, settings_url: string}> $identity_conflicts */

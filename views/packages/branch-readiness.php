@@ -166,10 +166,10 @@ $saved_repository_message = $identity_ready
 	: ( '' === $persisted_repository_id
 		? esc_html__( 'No repository ID is saved for this package. To record one, stop managing it and adopt it again.', 'ran-booster' )
 		: ( array() === $identity_conflict_links
-			? esc_html__( 'Packages record different IDs for this repository. Use Confirm repository.', 'ran-booster' )
+			? esc_html__( 'Other packages record a different name or ID for this repository. Use Confirm repository.', 'ran-booster' )
 			: sprintf(
 				/* translators: %s: comma-separated links to the other packages. */
-				_n( '%s records a different ID for this repository. Use Confirm repository.', '%s record different IDs for this repository. Use Confirm repository.', count( $identity_conflict_links ), 'ran-booster' ),
+				_n( '%s records a different name or ID for this repository. Use Confirm repository.', '%s record a different name or ID for this repository. Use Confirm repository.', count( $identity_conflict_links ), 'ran-booster' ),
 				implode( ', ', $identity_conflict_links )
 			) ) );
 // The subfolder row uses this request's check, else a stored "not found" or "could not be checked"; a stored pass may have left the subfolder for later, so it says nothing.

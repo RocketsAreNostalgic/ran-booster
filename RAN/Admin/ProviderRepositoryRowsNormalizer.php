@@ -302,7 +302,7 @@ final class ProviderRepositoryRowsNormalizer {
 			}
 			$identity_packages = $this->package_summaries( $repository['identity_packages'] ?? array() );
 			$identity_reason   = match ( true ) {
-				in_array( 'repository_identity_conflict', $reason_codes, true ) => __( 'These packages record different IDs for this repository.', 'ran-booster' ),
+				in_array( 'repository_identity_conflict', $reason_codes, true ) => __( 'These packages disagree about this repository\'s name or ID.', 'ran-booster' ),
 				in_array( 'repository_identity_unavailable', $reason_codes, true ) => _n( 'No repository ID is saved for this package. To record one, stop managing it and adopt it again.', 'No repository ID is saved for these packages. To record one, stop managing each one and adopt it again.', max( 1, count( $identity_packages ) ), 'ran-booster' ),
 				default => '',
 			};
@@ -423,7 +423,8 @@ final class ProviderRepositoryRowsNormalizer {
 				$management_label  = __( 'Package inventory incomplete', 'ran-booster' );
 				$management_detail = __( 'Workflow controls disabled', 'ran-booster' );
 				$management_tone   = 'warning';
-				$consequence       = sprintf( /* translators: %d is the number of omitted package summaries. */ __( '%d package summary is not shown. Refresh the repository inventory before relying on aggregate deployment state or workflow controls.', 'ran-booster' ), $package_summaries_omitted );
+				// A review-only row keeps its identity reason and recovery step; its omitted count still shows beside its packages.
+				$consequence = '' !== $identity_reason ? $identity_reason : sprintf( /* translators: %d is the number of omitted package summaries. */ __( '%d package summary is not shown. Refresh the repository inventory before relying on aggregate deployment state or workflow controls.', 'ran-booster' ), $package_summaries_omitted );
 			}
 			$release_reason_id = ( $is_release || $source_conflict ) && '' !== $consequence ? $reason_id . '-release-source' : '';
 			$described_by      = array_filter( array( $release_reason_id, ( '' !== ( $issues[0] ?? '' ) ) ? $reason_id : '', ! $site_ready && ! $is_release ? $reason_id . '-site' : '' ) );

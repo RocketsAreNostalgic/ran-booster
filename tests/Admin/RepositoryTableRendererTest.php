@@ -200,7 +200,7 @@ final class RepositoryTableRendererTest extends TestCase {
 				'key'                       => 'repo-42',
 				'repository'                => 'owner/split',
 				'historical'                => true,
-				'consequence'               => 'These packages record different IDs for this repository.',
+				'consequence'               => 'These packages disagree about this repository\'s name or ID.',
 				'identity_packages'         => array(
 					array(
 						'display_name' => 'One <Plugin>',
@@ -217,7 +217,7 @@ final class RepositoryTableRendererTest extends TestCase {
 
 		self::assertStringContainsString( 'id="' . RepositoryTableRenderer::anchor( 'repo-42' ) . '"', $html );
 		self::assertMatchesRegularExpression( '/^ran-booster-repository-[a-f0-9]{16}$/D', RepositoryTableRenderer::anchor( 'repo id with spaces & <tags>' ) );
-		self::assertStringContainsString( '<p>These packages record different IDs for this repository.</p>', $html );
+		self::assertStringContainsString( '<p>These packages disagree about this repository&#039;s name or ID.</p>', $html );
 		self::assertStringContainsString( '<ul class="ran-booster-repository-record__packages"><li><a href="https://example.test/one">One &lt;Plugin&gt;</a></li><li>Unlinked</li><li>2 more packages</li></ul>', $html );
 		self::assertStringNotContainsString( 'Manage repository', $html );
 		self::assertStringNotContainsString( 'ran-booster-repository-record__packages', $this->render( array( 'repository' => 'owner/fine' ) ) );

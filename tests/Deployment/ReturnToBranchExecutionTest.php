@@ -18,6 +18,7 @@ require_once __DIR__ . '/DeploymentCoordinatorWordPressFunctions.php';
 require_once __DIR__ . '/../WordPress/RuntimeReleaseStore.php';
 require_once __DIR__ . '/../Support/InMemoryPublicRepositoryLookupProfileStore.php';
 require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
+require_once __DIR__ . '/../Support/PackageInstalledActionRecorder.php';
 
 use DateTimeImmutable;
 use PHPUnit\Framework\TestCase;
@@ -42,6 +43,7 @@ use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
+use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
 use RAN\Tests\Support\RepositorySourceGuardDatabase;
 use RAN\Tests\WordPress\RuntimeReleaseStore;
 use RAN\WordPress\ManagedReleaseConfiguration;
@@ -97,6 +99,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated test resets the WordPress hook stack between cases.
 		$GLOBALS['wp_current_filter'] = array();
 		\RAN\RepositoryProvider\authenticated_archive_hooks_reset();
+		Recorder::reset();
 
 		$this->database = new AttemptRepositoryDatabase();
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated test assigns the database double required by the updater lock.
@@ -130,6 +133,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			$GLOBALS['ran_booster_admitted_download_fixture'],
 			$GLOBALS['ran_booster_admitted_http_responses']
 		);
+		Recorder::reset();
 	}
 
 	public function test_preview_resolves_default_branch_compares_versions_and_cleans_up_disposable_zip(): void {
@@ -217,7 +221,14 @@ final class ReturnToBranchExecutionTest extends TestCase {
 				}
 			);
 			$invalidated                = array();
-			$facade                     = $this->build_facade(
+			$lock_held_when_announced   = array();
+			Recorder::reset();
+			Recorder::listen(
+				static function () use ( $lock, &$lock_held_when_announced ): void {
+					$lock_held_when_announced[] = null !== $lock->current_token();
+				}
+			);
+			$facade = $this->build_facade(
 				$package,
 				$provider,
 				$store,
@@ -255,6 +266,69 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			self::assertSame( array( array( $type, $identifier ) ), $invalidated );
 			self::assertSame( array(), $this->database->rows, 'Return to Branch must create NO DeploymentAttempt row (PU-003).' );
 			self::assertSame( array(), $this->remaining_temp_files() );
+			self::assertSame( array( false ), $lock_held_when_announced, $type . ': announced once, after the lock is released.' );
+			self::assertSame(
+				array(
+					array(
+						'package_type'     => $type,
+						'identifier'       => $identifier,
+						'slug'             => $slug,
+						'path'             => rtrim( 'plugin' === $type ? WP_PLUGIN_DIR : Recorder::theme_root( $identifier ), '/\\' ) . '/' . $slug,
+						'source'           => 'branch',
+						'trigger'          => 'switch',
+						'version'          => '1.3.0',
+						'previous_version' => '1.0.0',
+						'branch'           => 'develop',
+						'commit'           => self::COMMIT_A,
+						'release_tag'      => null,
+					),
+				),
+				Recorder::fired()
+			);
+		}
+	}
+
+	public function test_a_return_whose_lock_release_is_refused_or_fails_announces_nothing(): void {
+		foreach ( array( 'refused', 'thrown' ) as $case ) {
+			$GLOBALS['ran_booster_admitted_download_fixture'] = $this->plugin_zip( 'example', 'example.php', '1.3.0' );
+			$GLOBALS['ran_booster_admitted_http_responses']   = array( 200 );
+			$lock = new class( $case ) extends WordPressUpdaterLock {
+				public function __construct( private string $failure ) {}
+
+				public function release( string $token ): bool {
+					parent::release( $token );
+					if ( 'thrown' === $this->failure ) {
+						throw new RuntimeException( 'lock storage failed' );
+					}
+
+					return false;
+				}
+			};
+			Recorder::reset();
+			$facade = $this->build_facade(
+				$this->package( 'plugin', 'example/example.php', 'example', '1.0.0', branch: 'main' ),
+				$this->archive_provider( resolved_commit: self::COMMIT_A ),
+				new RuntimeReleaseStore(),
+				$this->succeeding_executor(),
+				lock: $lock
+			);
+
+			$result = $facade->return_to_branch(
+				'plugin',
+				'example/example.php',
+				1,
+				'nonce',
+				array(
+					'branch'            => 'develop',
+					'commit'            => self::COMMIT_A,
+					'branch_version'    => '1.3.0',
+					'installed_version' => '1.0.0',
+					'allow_older'       => false,
+				)
+			);
+
+			self::assertSame( 'branch_restored', $result->code(), $case );
+			self::assertSame( array(), Recorder::fired(), $case . ': the action fires only once the lock is released.' );
 		}
 	}
 
@@ -456,6 +530,8 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		);
 		self::assertTrue( $recovered->successful() );
 		self::assertCount( 1, $store->transitions );
+		self::assertCount( 1, Recorder::fired() );
+		Recorder::reset();
 
 		// 2. Pre-mutation failure leaves Releases untouched.
 		$plain_pkg  = $this->package( 'plugin', 'example/example.php', 'example', '1.0.0', branch: 'main' );
@@ -484,6 +560,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		);
 		self::assertFalse( $pre_failed->successful() );
 		self::assertSame( array(), $fail_store->transitions );
+		self::assertSame( array(), Recorder::fired() );
 
 		// 3. Post-deploy DB transition failure returns 'management_state_uncertain' and releases the lock.
 		$uncertain_store                                  = new RuntimeReleaseStore();
@@ -515,6 +592,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		self::assertFalse( $uncertain->successful() );
 		self::assertSame( 'management_state_uncertain', $uncertain->code() );
 		self::assertNull( $uncertain_lock->current_token() );
+		self::assertSame( array(), Recorder::fired(), 'A return whose source change rolled back announces nothing.' );
 	}
 
 	public function test_return_preflight_and_execution_fail_closed_on_fresh_and_expired_lock_and_preview_runs_before_lock(): void {

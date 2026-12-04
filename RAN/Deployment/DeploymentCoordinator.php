@@ -132,7 +132,7 @@ class DeploymentCoordinator {
 			throw new RuntimeException( 'The package request is not a deployment.' );
 		}
 
-		$outcome = $this->execute_running( $attempt );
+		$outcome = $this->execute_running( $attempt, 'manual' );
 
 		return array(
 			'status'         => DeploymentState::SUCCEEDED === $outcome->get_state() ? 'succeeded' : 'failed',
@@ -256,25 +256,44 @@ class DeploymentCoordinator {
 		if ( ! wp_doing_cron() ) {
 			throw new RuntimeException( 'The deployment worker is unavailable outside WordPress cron.' );
 		}
-		return $this->execute_running( $attempt );
+		// The worker claims only queued rows: a push, or a manual row from the Reinstall queue.
+		return $this->execute_running( $attempt, 'reinstall' );
 	}
 
 	/** Execute one durably running row; a runner throw is settled, never left silent. */
-	private function execute_running( DeploymentAttempt $attempt ): DeploymentOutcome {
+	private function execute_running( DeploymentAttempt $attempt, string $trigger ): DeploymentOutcome {
 		if ( DeploymentState::RUNNING !== $attempt->get_state() ) {
 			throw DeploymentStorageFailure::inconsistent();
 		}
 
+		$installed = null;
 		// The finished log and failure notification come before any ran_booster_activity_recorded listener.
-		return ActivityStore::announce_after(
-			function () use ( $attempt ): DeploymentOutcome {
+		$outcome = ActivityStore::announce_after(
+			function () use ( $attempt, &$installed ): DeploymentOutcome {
 				try {
-					return $this->run_attempt( $attempt );
+					return $this->run_attempt( $attempt, $installed );
 				} catch ( Throwable $failure ) {
+					$installed = null;
 					return $this->settle_after_throw( $attempt, $failure );
 				}
 			}
 		);
+		// The runner released the updater lock before it returned, and Activity has announced the outcome.
+		if ( null !== $installed && DeploymentOutcome::CODE_DEPLOYED === $outcome->get_code() ) {
+			$data = $attempt->safe_data();
+			PackageInstalledAction::announce(
+				$data['package_type'],
+				$installed['identifier'],
+				'branch',
+				'webhook' === $data['source'] ? 'push' : $trigger,
+				$installed['version'],
+				$installed['previous_version'],
+				$attempt->get_request()->configured_branch,
+				$installed['commit']
+			);
+		}
+
+		return $outcome;
 	}
 
 	/**
@@ -316,8 +335,12 @@ class DeploymentCoordinator {
 		return $this->finished_outcome( $settled );
 	}
 
-	/** Execute one durably running row through the normalized admitted branch runner. */
-	private function run_attempt( DeploymentAttempt $attempt ): DeploymentOutcome {
+	/**
+	 * Execute one durably running row through the normalized admitted branch runner.
+	 *
+	 * @param array{identifier:string,version:string,previous_version:?string,commit:?string}|null $installed Set after a deployed outcome.
+	 */
+	private function run_attempt( DeploymentAttempt $attempt, ?array &$installed ): DeploymentOutcome {
 		$context = $attempt->log_context();
 		BoosterLogger::log( 'deployment execution started', $context + array( 'step' => 'execute_running' ) );
 		$host = new AdmittedBranchHostAdapter(
@@ -360,6 +383,10 @@ class DeploymentCoordinator {
 		$outcome    = $this->finished_outcome( $host->terminal_attempt() );
 		if ( ! hash_equals( $code, $outcome->get_code() ) ) {
 			throw DeploymentStorageFailure::inconsistent();
+		}
+		$facts = DeploymentOutcome::CODE_DEPLOYED === $code ? $host->installed_facts() : null;
+		if ( null !== $facts ) {
+			$installed = $facts + array( 'commit' => $host->terminal_attempt()->safe_data()['resolved_ref'] );
 		}
 		return $outcome;
 	}

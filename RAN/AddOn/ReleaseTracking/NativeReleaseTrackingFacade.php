@@ -11,6 +11,7 @@ use RAN\Deployment\AdmittedBranchHostAdapter;
 use RAN\Deployment\CredentialShapedRef;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Deployment\PackageInstalledAction;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Deployment\PackageSourceGate;
 use RAN\Admin\CredentialAuthority;
@@ -1179,6 +1180,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 
 		$deployed     = false;
 		$transitioned = false;
+		$released     = false;
 		try {
 			if ( $this->updater_lock->current_token() !== $lock_token || ! $this->registrar->admit_return_to_branch( $type, $identifier, $lock_token ) ) {
 				return $this->return_failure_result( 'branch_switch_unavailable' );
@@ -1218,7 +1220,8 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		} finally {
 			$this->registrar->withdraw_return_to_branch( $type, $identifier );
 			try {
-				if ( ! $this->updater_lock->release( $lock_token ) ) {
+				$released = $this->updater_lock->release( $lock_token );
+				if ( ! $released ) {
 					BoosterLogger::log( 'Managed release mutation lock could not be released.' );
 				}
 			} catch ( Throwable $failure ) {
@@ -1243,6 +1246,10 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			}
 		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed source transition is authoritative; WordPress package cache cleanup is best effort.
 		} catch ( Throwable ) {
+		}
+		// The branch runner verified the confirmed commit and version; announce only once the updater lock is released.
+		if ( $released ) {
+			PackageInstalledAction::announce( $type, $identifier, 'branch', 'switch', $validated['branch_version'], $validated['installed_version'], $validated['branch'], $validated['commit'] );
 		}
 
 		return ReleaseTrackingResult::succeeded( 'branch_restored', 'Branch-based package management is restored.' );

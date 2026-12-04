@@ -297,6 +297,15 @@ final class ProviderRepositoryRowsNormalizer {
 			if ( true === ( $repository['identity_conflict'] ?? false ) && ! in_array( 'repository_identity_conflict', $reason_codes, true ) ) {
 				$reason_codes[] = 'repository_identity_conflict';
 			}
+			if ( '' === trim( $managed_id ) && array() === array_intersect( $reason_codes, array_keys( $issue_labels ) ) ) {
+				$reason_codes[] = 'repository_identity_unavailable';
+			}
+			$identity_packages = $this->package_summaries( $repository['identity_packages'] ?? array() );
+			$identity_reason   = match ( true ) {
+				in_array( 'repository_identity_conflict', $reason_codes, true ) => __( 'These packages record different IDs for this repository.', 'ran-booster' ),
+				in_array( 'repository_identity_unavailable', $reason_codes, true ) => _n( 'No repository ID is saved for this package. To record one, stop managing it and adopt it again.', 'No repository ID is saved for these packages. To record one, stop managing each one and adopt it again.', max( 1, count( $identity_packages ) ), 'ran-booster' ),
+				default => '',
+			};
 			$historical                = $historical || array() !== array_intersect( $reason_codes, array( 'repository_identity_unavailable', 'repository_identity_conflict' ) );
 			$issues                    = array_values( array_filter( array_map( static fn ( mixed $code ): ?string => is_string( $code ) ? ( $issue_labels[ $code ] ?? null ) : null, $reason_codes ) ) );
 			$coverage                  = $is_release
@@ -402,8 +411,8 @@ final class ProviderRepositoryRowsNormalizer {
 				'repository' => __( 'Repository secret', 'ran-booster' ), 'shared' => $shared_secret_label, 'none' => __( 'No secret', 'ran-booster' ), 'not_applicable' => '', default => __( 'Secret coverage unavailable', 'ran-booster' ) };
 			$management_tone = in_array( $coverage, array( 'repository', 'shared' ), true ) ? 'ok' : 'warning';
 			$consequence     = match ( true ) {
+				'' !== $identity_reason => $identity_reason,
 				$source_conflict => __( 'Conflicting sources. Review the package settings before using release workflow.', 'ran-booster' ),
-				'' !== ( $issues[0] ?? '' ) && ! $is_release => (string) $issues[0],
 				default => '',
 			};
 			if ( $is_release ) {
@@ -497,6 +506,8 @@ final class ProviderRepositoryRowsNormalizer {
 				'verified_push_at'              => $verified_push_at,
 				'package_summaries'             => $package_summaries,
 				'package_summaries_omitted'     => $package_summaries_omitted,
+				'identity_packages'             => $identity_packages,
+				'identity_packages_omitted'     => max( 0, (int) ( $repository['identity_packages_omitted'] ?? 0 ) ),
 				'statuses'                      => $statuses,
 				'status_links'                  => null === $secret_link ? array() : array( $secret_link ),
 				'actions'                       => $actions,

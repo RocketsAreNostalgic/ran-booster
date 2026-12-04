@@ -496,15 +496,156 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringContainsString( '<button type="button" class="ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-outline" disabled aria-disabled="true">Manage webhooks</button>', $html );
 	}
 
-	public function test_branch_package_does_not_use_persisted_identity_when_repository_locator_is_invalid(): void {
+	/** @return iterable<string, array{string, list<array{display_name: string, settings_url: string}>, string, bool}> */
+	public static function identity_states(): iterable {
+		$other = array(
+			'display_name' => 'Other <Plugin>',
+			'settings_url' => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=other%2Fother.php',
+		);
+		yield 'missing id' => array( '', array(), 'No repository ID is saved for this package. To record one, stop managing it and adopt it again.', false );
+		yield 'one other package' => array( '1315521150', array( $other ), '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=other%2Fother.php">Other &lt;Plugin&gt;</a> records a different ID for this repository. Use Confirm repository.', true );
+		yield 'two other packages' => array(
+			'1315521150',
+			array(
+				$other,
+				array(
+					'display_name' => 'Theme',
+					'settings_url' => 'https://example.test/t',
+				),
+			),
+			'</a>, <a href="https://example.test/t">Theme</a> record different IDs for this repository. Use Confirm repository.',
+			true,
+		);
+		yield 'others not found' => array( '1315521150', array(), 'Packages record different IDs for this repository. Use Confirm repository.', true );
+	}
+
+	/** @param list<array{display_name: string, settings_url: string}> $identity_conflicts */
+	#[DataProvider( 'identity_states' )]
+	public function test_identity_problems_say_why_and_offer_confirm_repository_only_for_a_conflict( string $provider_repository_id, array $identity_conflicts, string $message, bool $confirm ): void {
 		$provider_code              = 'gh';
-		$settings_url               = 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php';
+		$provider_webhook_available = true;
+		$branch_value               = 'main';
+		$deployment_policy          = DeploymentPolicy::MANUAL->value;
+		$repository_value           = 'owner/booster-fixture-plugin';
+		$is_package_edit            = true;
+		$package_branch_readiness   = array(
+			'site'               => array(
+				'status'       => 'ready',
+				'reason_codes' => array(),
+			),
+			'repository'         => array(
+				'repository'            => 'owner/booster-fixture-plugin',
+				'reason_codes'          => array( '' === $provider_repository_id ? 'repository_identity_unavailable' : 'repository_identity_conflict' ),
+				'local_secret_coverage' => 'unknown',
+			),
+			'identity_conflicts' => $identity_conflicts,
+		);
+		[ $package_view, $identifier_value, $repository_branch_check_args ] = self::check_branch_bindings();
+		$repository_confirm_args = array(
+			'ran_booster_repository_confirm'        => '1',
+			'_ran_booster_repository_confirm_nonce' => 'confirm-nonce',
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( $message, $html );
+		self::assertStringNotContainsString( 'needs one stable Git provider identity', $html );
+		self::assertStringNotContainsString( 'panel=repositories', $html );
+		self::assertSame( $confirm ? 1 : 0, substr_count( $html, '>Confirm repository</button>' ) );
+		if ( $confirm ) {
+			// The button sits in the action row after Check branch and before Manage webhooks, never in the list.
+			self::assertGreaterThan( strpos( $html, '>Check branch</button>' ), strpos( $html, '>Confirm repository</button>' ) );
+			self::assertLessThan( strpos( $html, '>Manage webhooks</button>' ), strpos( $html, '>Confirm repository</button>' ) );
+			self::assertGreaterThan( strpos( $html, '</ul>' ), strpos( $html, '>Confirm repository</button>' ) );
+			self::assertStringContainsString( '<input type="hidden" name="_ran_booster_repository_confirm_nonce" value="confirm-nonce">', $html );
+			self::assertStringContainsString( '<input type="hidden" name="package" value="example/example.php">', $html );
+			self::assertStringContainsString( '#ran-booster-repository-confirm-result" data-ran-booster-submit-busy>', $html );
+		}
+	}
+
+	/** @return iterable<string, array{list<string>, bool, array<string, string>|null, bool}> */
+	public static function confirm_visibility(): iterable {
+		$args = array( 'ran_booster_repository_confirm' => '1' );
+		yield 'no conflict' => array( array(), false, $args, false );
+		yield 'conflict' => array( array( 'repository_identity_conflict' ), false, $args, true );
+		yield 'provider unavailable' => array( array( 'repository_identity_conflict' ), true, $args, false );
+		// The Dashboard supplies no confirm arguments to an administrator without manage_options.
+		yield 'no manage_options' => array( array( 'repository_identity_conflict' ), false, null, false );
+	}
+
+	/**
+	 * @param list<string>               $reason_codes
+	 * @param array<string, string>|null $confirm_args
+	 */
+	#[DataProvider( 'confirm_visibility' )]
+	public function test_confirm_repository_needs_a_conflict_a_provider_and_its_arguments( array $reason_codes, bool $unavailable, ?array $confirm_args, bool $shown ): void {
+		$provider_unavailable       = $unavailable;
+		$repository_confirm_args    = $confirm_args;
+		$provider_code              = 'gh';
 		$provider_webhook_available = true;
 		$branch_value               = 'main';
 		$deployment_policy          = DeploymentPolicy::MANUAL->value;
 		$provider_repository_id     = '1315521150';
 		$repository_value           = 'owner/booster-fixture-plugin';
-		$release_managed            = false;
+		$is_package_edit            = true;
+		$package_branch_readiness   = array(
+			'site'       => array(
+				'status'       => 'ready',
+				'reason_codes' => array(),
+			),
+			'repository' => array(
+				'repository_id'         => '1315521150',
+				'repository'            => 'owner/booster-fixture-plugin',
+				'reason_codes'          => $reason_codes,
+				'local_secret_coverage' => 'repository',
+			),
+		);
+		[ $package_view, $identifier_value, $repository_branch_check_args ] = self::check_branch_bindings();
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$html = (string) ob_get_clean();
+
+		self::assertSame( $shown, str_contains( $html, '>Confirm repository</button>' ) );
+		self::assertSame( $shown, str_contains( $html, 'name="ran_booster_repository_confirm" value="1"' ) );
+	}
+
+	/** @return iterable<string, array{array<string, string>, string, string}> */
+	public static function confirm_results(): iterable {
+		yield 'current' => array( array( 'outcome' => 'current' ), 'success', 'The Git provider confirms this package&#039;s repository ID is current.' );
+		yield 'renamed' => array(
+			array(
+				'outcome'    => 'renamed',
+				'repository' => 'owner/new<name>',
+			),
+			'info',
+			'The repository is now named <code>owner/new&lt;name&gt;</code>; save the package settings to record the new name.',
+		);
+		yield 'different' => array(
+			array(
+				'outcome'       => 'different',
+				'repository'    => 'owner/booster-fixture-plugin',
+				'repository_id' => '999',
+			),
+			'warning',
+			'The Git provider has a different repository at <code>owner/booster-fixture-plugin</code> (ID <code>999</code>) than the one this package records (ID <code>1315521150</code>). A repository created again under an old name may belong to someone else. To use it, stop managing this package and adopt it again.',
+		);
+		yield 'unavailable' => array( array( 'outcome' => 'unavailable' ), 'error', 'Booster couldn&#039;t look the repository up on the Git provider. Try again later.' );
+	}
+
+	/** @param array<string, string> $result */
+	#[DataProvider( 'confirm_results' )]
+	public function test_confirm_repository_result_compares_the_saved_and_provider_ids( array $result, string $intent, string $message ): void {
+		$repository_confirm_result  = $result;
+		$provider_code              = 'gh';
+		$provider_webhook_available = true;
+		$branch_value               = 'main';
+		$deployment_policy          = DeploymentPolicy::MANUAL->value;
+		$provider_repository_id     = '1315521150';
+		$repository_value           = 'owner/booster-fixture-plugin';
+		$is_package_edit            = true;
 		$package_branch_readiness   = array(
 			'site'       => array(
 				'status'       => 'ready',
@@ -512,17 +653,20 @@ final class PackageBranchReadinessViewTest extends TestCase {
 			),
 			'repository' => array(
 				'repository'            => 'owner/booster-fixture-plugin',
-				'reason_codes'          => array( 'repository_locator_invalid' ),
+				'reason_codes'          => array( 'repository_identity_conflict' ),
 				'local_secret_coverage' => 'unknown',
 			),
 		);
+		[ $package_view, $identifier_value, $repository_branch_check_args ] = self::check_branch_bindings();
 
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringNotContainsString( 'panel=repositories', $html );
-		self::assertMatchesRegularExpression( '/<button type="button" class="ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-outline" disabled aria-disabled="true">Manage webhooks<\\/button>/', $html );
+		self::assertStringContainsString( '<div id="ran-booster-repository-confirm-result" class="notice notice-' . $intent . ' inline', $html );
+		self::assertStringContainsString( 'role="status" tabindex="-1"', $html );
+		self::assertStringContainsString( $message, $html );
+		self::assertStringNotContainsString( '<form method="post"', $html );
 	}
 
 	#[DataProvider( 'repository_branch_check_outcome_provider' )]

@@ -1199,6 +1199,100 @@ final class OnboardingViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Custom &lt;provider&gt;', $html );
 	}
 
+	public function test_repositories_without_one_stable_id_need_attention_by_the_repositories_rule(): void {
+		$attention = $this->identity_attention(
+			array(
+				// Two IDs under one name, spelled with case and slashes; one is an Automatic Branch package.
+				$this->identity_package( 'gh', '/Owner/Split/', '01', \RAN\PackageSource::BRANCH, \RAN\Deployment\DeploymentPolicy::AUTOMATIC ),
+				$this->identity_package( 'gh', 'owner/split', '1', \RAN\PackageSource::RELEASE_ASSET, \RAN\Deployment\DeploymentPolicy::MANUAL ),
+				// One ID under two names, used only by Manual and Releases packages.
+				$this->identity_package( 'gh', 'owner/old-name', '7', \RAN\PackageSource::BRANCH, \RAN\Deployment\DeploymentPolicy::MANUAL ),
+				$this->identity_package( 'gh', 'owner/new-name', '7', \RAN\PackageSource::RELEASE_ASSET, \RAN\Deployment\DeploymentPolicy::AUTOMATIC ),
+				// Agreeing spellings, a padded ID that matches exactly, and another provider stay quiet.
+				$this->identity_package( 'gh', 'owner/fine', 'id ', \RAN\PackageSource::BRANCH, \RAN\Deployment\DeploymentPolicy::AUTOMATIC ),
+				$this->identity_package( 'gh', 'OWNER/fine/', 'id ', \RAN\PackageSource::BRANCH, \RAN\Deployment\DeploymentPolicy::AUTOMATIC ),
+				$this->identity_package( 'bb', 'owner/split', '2', \RAN\PackageSource::BRANCH, \RAN\Deployment\DeploymentPolicy::AUTOMATIC ),
+			)
+		);
+
+		self::assertSame( 3, $attention['total'] );
+		self::assertSame(
+			array(
+				array(
+					'label'    => 'GitHub: /Owner/Split/',
+					'url'      => '/gh?panel=repositories#' . \RAN\Admin\Component\RepositoryTableRenderer::anchor( '01' ),
+					'badge'    => 'Repository ID conflict',
+					'critical' => true,
+					'type'     => '',
+				),
+				array(
+					'label'    => 'GitHub: owner/old-name',
+					'url'      => '/gh?panel=repositories#' . \RAN\Admin\Component\RepositoryTableRenderer::anchor( '7' ),
+					'badge'    => 'Repository ID conflict',
+					'critical' => false,
+					'type'     => '',
+				),
+				array(
+					'label'    => 'GitHub: owner/new-name',
+					'url'      => '/gh?panel=repositories#' . \RAN\Admin\Component\RepositoryTableRenderer::anchor( '7' ),
+					'badge'    => 'Repository ID conflict',
+					'critical' => false,
+					'type'     => '',
+				),
+			),
+			$attention['items']
+		);
+		self::assertSame( 1, count( array_filter( array_column( $attention['items'], 'critical' ) ) ) );
+	}
+
+	public function test_healthy_repositories_add_no_attention_and_a_missing_id_warns(): void {
+		self::assertSame( 0, $this->identity_attention( array( $this->identity_package( 'gh', 'owner/repo', '1', \RAN\PackageSource::BRANCH, \RAN\Deployment\DeploymentPolicy::AUTOMATIC ) ) )['total'] );
+
+		$missing = $this->identity_attention( array( $this->identity_package( 'gh', 'owner/legacy', ' ', \RAN\PackageSource::BRANCH, \RAN\Deployment\DeploymentPolicy::MANUAL ) ) );
+		self::assertSame( array( 'GitHub: owner/legacy', '/gh?panel=repositories', 'No repository ID', false ), array_values( array_intersect_key( $missing['items'][0], array_flip( array( 'label', 'url', 'badge', 'critical' ) ) ) ) );
+	}
+
+	/**
+	 * @param list<\RAN\Package> $packages
+	 * @return array<string, mixed>
+	 */
+	private function identity_attention( array $packages ): array {
+		$tabs = array(
+			array(
+				'key'      => 'gh',
+				'label'    => 'GitHub',
+				'url'      => '/gh',
+				'active'   => false,
+				'provider' => true,
+			),
+		);
+		foreach ( array( 'portability', 'documentation', 'troubleshooting' ) as $key ) {
+			$tabs[] = array(
+				'key'      => $key,
+				'label'    => $key,
+				'url'      => '/' . $key,
+				'active'   => false,
+				'provider' => false,
+			);
+		}
+		$plugins = $this->createStub( \RAN\Storage\PluginRepository::class );
+		$plugins->method( 'all_booster_plugins' )->willReturn( $packages );
+		$themes = $this->createStub( \RAN\Storage\ThemeRepository::class );
+		$themes->method( 'all_booster_themes' )->willReturn( array() );
+		return ( new \RAN\Admin\OnboardingPresenter() )->build_overview( $tabs, '', '', $plugins, $themes, null )['attention'];
+	}
+
+	private function identity_package( string $provider, string $repository, string $id, \RAN\PackageSource $source, \RAN\Deployment\DeploymentPolicy $policy ): \RAN\Package {
+		$package = $this->createStub( \RAN\Package::class );
+		$package->method( 'get_provider_code' )->willReturn( $provider );
+		$package->method( 'get_provider_repository_id' )->willReturn( $id );
+		$package->method( 'get_repository' )->willReturn( new \RAN\ManagedRepository( $provider, $repository, $id, 'main', false, null ) );
+		$package->method( 'get_source' )->willReturn( $source );
+		$package->method( 'get_deployment_policy' )->willReturn( $policy );
+
+		return $package;
+	}
+
 	public function test_expiry_reminders_are_shared_with_attention_and_dashboard(): void {
 		$item = array(
 			'provider'             => 'gh',

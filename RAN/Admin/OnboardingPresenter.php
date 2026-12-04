@@ -6,8 +6,11 @@ namespace RAN\Admin;
 
 use LogicException;
 use RAN\Activity\ActivityStore;
+use RAN\Admin\Component\RepositoryTableRenderer;
+use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\PackageSource;
 use RAN\Settings\GeneralPreferenceStore;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
@@ -163,7 +166,7 @@ final readonly class OnboardingPresenter {
 			'items'  => array(),
 		);
 		$overview['paused']            = $this->paused_lines( $paused_counts );
-		$overview['attention']         = $this->attention( $managed, $activity, $overview['credential_expiry'], $overview['activity_url'], $overview['paused'] );
+		$overview['attention']         = $this->attention( $managed, $activity, $overview['credential_expiry'], $overview['activity_url'], $overview['paused'], $overview['provider_summaries'] );
 		return $overview;
 	}
 
@@ -211,16 +214,61 @@ final readonly class OnboardingPresenter {
 	}
 
 	/**
+	 * One row per repository whose packages lack one stable ID, by the Repositories list's rule, linking
+	 * to its row there. Critical when an Automatic Branch package uses it, since its pushes are refused.
+	 *
+	 * @param list<array{0:'plugin'|'theme',1:\RAN\Package}> $managed
+	 * @param list<array{code:string,label:string,url:string}> $providers
+	 * @return list<array{label:string,url:string,badge:string,critical:bool,type:string}>
+	 */
+	private function identity_items( array $managed, array $providers ): array {
+		$items = array();
+		foreach ( $providers as $provider ) {
+			$packages  = array_values( array_filter( array_column( $managed, 1 ), static fn ( \RAN\Package $package ): bool => $package->get_provider_code() === $provider['code'] ) );
+			$conflicts = WebhookReadiness::identity_conflicts( $packages );
+			$entries   = array();
+			foreach ( $packages as $index => $package ) {
+				$id = AdminRoutes::repository_id( $package->get_provider_repository_id() );
+				if ( '' !== $id && ! isset( $conflicts[ $index ] ) ) {
+					continue;
+				}
+				$key                         = WebhookReadiness::repository_key( (string) $package->get_repository() );
+				$entries[ $key ]           ??= array(
+					'repository' => trim( (string) $package->get_repository() ),
+					'id'         => '',
+					'critical'   => false,
+				);
+				$entries[ $key ]['id']       = '' === $entries[ $key ]['id'] ? $id : $entries[ $key ]['id'];
+				$entries[ $key ]['critical'] = $entries[ $key ]['critical']
+					|| ( PackageSource::BRANCH === $package->get_source() && DeploymentPolicy::AUTOMATIC === $package->get_deployment_policy() );
+			}
+			foreach ( $entries as $entry ) {
+				$items[] = array(
+					'label'    => $provider['label'] . ': ' . $entry['repository'],
+					'url'      => add_query_arg( 'panel', 'repositories', $provider['url'] ) . ( '' === $entry['id'] ? '' : '#' . RepositoryTableRenderer::anchor( $entry['id'] ) ),
+					'badge'    => '' === $entry['id'] ? __( 'No repository ID', 'ran-booster' ) : __( 'Repository ID conflict', 'ran-booster' ),
+					'critical' => $entry['critical'],
+					'type'     => '',
+				);
+			}
+		}
+
+		return $items;
+	}
+
+	/**
 	 * Needs attention: each managed package's failed or uncertain Core update for its current adoption, a
-	 * row per source setting whose saved "on" was for another site address, then credential reminders.
+	 * row per source setting whose saved "on" was for another site address, a row per repository without
+	 * one stable ID, then credential reminders.
 	 * Critical rows sort first; five are shown, and the count opens the hidden updates' filtered list.
 	 *
 	 * @param list<array{0:'plugin'|'theme',1:\RAN\Package}> $managed
 	 * @param array{status:string,total:?int,items:list<array{provider_label:string,label:string,badge_label:string,stage:string,url:string}>} $credentials
 	 * @param list<array{setting:string,title:string,url:string,parts:list<array{label:string,url:string}>,lapsed:bool}> $paused
+	 * @param list<array{code:string,label:string,url:string}> $providers
 	 * @return array{updates_available:bool,items:list<array{label:string,url:string,badge:string,critical:bool,type:string}>,total:int,hidden_critical:int,more_url:string}
 	 */
-	private function attention( array $managed, ?ActivityStore $activity, array $credentials, string $activity_url, array $paused ): array {
+	private function attention( array $managed, ?ActivityStore $activity, array $credentials, string $activity_url, array $paused, array $providers = array() ): array {
 		$packages = array();
 		$names    = array();
 		$types    = array();
@@ -275,6 +323,7 @@ final readonly class OnboardingPresenter {
 				'type'     => '',
 			);
 		}
+		array_push( $items, ...$this->identity_items( $managed, $providers ) );
 		foreach ( 'captured' === $credentials['status'] ? $credentials['items'] : array() as $item ) {
 			$items[] = array(
 				'label'    => $item['provider_label'] . ': ' . $item['label'],

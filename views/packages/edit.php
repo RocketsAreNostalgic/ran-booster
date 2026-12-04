@@ -279,7 +279,7 @@ $edit_readiness_reasons          = is_array( $edit_readiness_repository['reason_
 $edit_readiness_repository_id    = \RAN\Admin\AdminRoutes::repository_id( $edit_readiness_repository['repository_id'] ?? null );
 $edit_push_repository_id         = '' !== $edit_readiness_repository_id
 	? $edit_readiness_repository_id
-	: ( array() === array_intersect( array( 'repository_identity_conflict', 'repository_locator_invalid' ), $edit_readiness_reasons )
+	: ( ! in_array( 'repository_identity_conflict', $edit_readiness_reasons, true )
 		? (string) ( $package->get_provider_repository_id() ?? '' )
 		: '' );
 $package_push_setup_url          = $package_awaiting_first_push

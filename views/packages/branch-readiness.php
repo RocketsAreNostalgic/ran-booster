@@ -26,10 +26,9 @@ $repository_reasons              = is_array( $repository_readiness['reason_codes
 $readiness_repository_id         = \RAN\Admin\AdminRoutes::repository_id( $repository_readiness['repository_id'] ?? null );
 $persisted_repository_id         = \RAN\Admin\AdminRoutes::repository_id( $provider_repository_id ?? null );
 $identity_conflict               = in_array( 'repository_identity_conflict', $repository_reasons, true );
-$repository_locator_invalid      = in_array( 'repository_locator_invalid', $repository_reasons, true );
 $repository_id                   = '' !== $readiness_repository_id
 	? $readiness_repository_id
-	: ( ! $identity_conflict && ! $repository_locator_invalid ? $persisted_repository_id : '' );
+	: ( ! $identity_conflict ? $persisted_repository_id : '' );
 $provider_settings_url           = add_query_arg(
 	array_filter(
 		array(
@@ -52,12 +51,11 @@ $repository_branch_check_outcome = isset( $repository_branch_check_outcome ) && 
 	? $repository_branch_check_outcome
 	: null;
 $saved_identity_ready            = ! $identity_conflict
-	&& ! $repository_locator_invalid
 	&& '' !== $persisted_repository_id
 	&& '' !== trim( (string) ( $repository_value ?? '' ) );
 $identity_ready                  = $saved_identity_ready || ( null !== $repository_readiness
 	&& array() === array_intersect(
-		array( 'repository_locator_invalid', 'repository_identity_unavailable', 'repository_identity_conflict' ),
+		array( 'repository_identity_unavailable', 'repository_identity_conflict' ),
 		$repository_reasons
 	) );
 // An unregistered provider has no admin tab to link to.
@@ -124,6 +122,36 @@ $branch_check_known = match ( true ) {
 	'provider_unavailable' === $branch_check_result  => __( 'The Git provider is unavailable, so Booster couldn\'t check.', 'ran-booster' ),
 	default                                          => __( 'Booster hasn\'t checked it yet.', 'ran-booster' ),
 };
+// Escaped links to the packages that disagree about this repository's identity.
+$identity_conflict_links   = array_map(
+	static fn ( array $other ): string => '<a href="' . esc_url( (string) $other['settings_url'] ) . '">' . esc_html( (string) $other['display_name'] ) . '</a>',
+	array_values( array_filter( is_array( $package_branch_readiness['identity_conflicts'] ?? null ) ? $package_branch_readiness['identity_conflicts'] : array(), 'is_array' ) )
+);
+$repository_confirm_result = is_array( $repository_confirm_result ?? null ) ? $repository_confirm_result : null;
+$repository_confirm_intent = match ( $repository_confirm_result['outcome'] ?? null ) {
+	'current' => 'success',
+	'renamed' => 'info',
+	'different' => 'warning',
+	default => 'error',
+};
+// Escaped HTML; the comparison names both IDs, and only the provider's answer can show a new repository name.
+$repository_confirm_message = match ( $repository_confirm_result['outcome'] ?? null ) {
+	null => null,
+	'current' => esc_html__( 'The Git provider confirms this package\'s repository ID is current.', 'ran-booster' ),
+	'renamed' => sprintf(
+		/* translators: %s: the repository's current name on the Git provider. */
+		esc_html__( 'The Git provider confirms this package\'s repository ID. The repository is now named %s; save the package settings to record the new name.', 'ran-booster' ),
+		'<code>' . esc_html( (string) ( $repository_confirm_result['repository'] ?? '' ) ) . '</code>'
+	),
+	'different' => sprintf(
+		/* translators: 1: repository name, 2: repository ID the provider reports, 3: repository ID this package records. */
+		esc_html__( 'The Git provider has a different repository at %1$s (ID %2$s) than the one this package records (ID %3$s). A repository created again under an old name may belong to someone else. To use it, stop managing this package and adopt it again.', 'ran-booster' ),
+		'<code>' . esc_html( (string) ( $repository_confirm_result['repository'] ?? '' ) ) . '</code>',
+		'<code>' . esc_html( (string) ( $repository_confirm_result['repository_id'] ?? '' ) ) . '</code>',
+		'<code>' . esc_html( $persisted_repository_id ) . '</code>'
+	),
+	default => esc_html__( 'Booster couldn\'t look the repository up on the Git provider. Try again later.', 'ran-booster' ),
+};
 $saved_repository_message = $identity_ready
 	? sprintf(
 		/* translators: 1: branch name, 2: what Booster knows about it. */
@@ -131,7 +159,15 @@ $saved_repository_message = $identity_ready
 		esc_html( $saved_branch_value ),
 		esc_html( $branch_check_known )
 	)
-	: __( 'The saved repository needs one stable Git provider identity.', 'ran-booster' );
+	: ( '' === $persisted_repository_id
+		? esc_html__( 'No repository ID is saved for this package. To record one, stop managing it and adopt it again.', 'ran-booster' )
+		: ( array() === $identity_conflict_links
+			? esc_html__( 'Packages record different IDs for this repository. Use Confirm repository.', 'ran-booster' )
+			: sprintf(
+				/* translators: %s: comma-separated links to the other packages. */
+				_n( '%s records a different ID for this repository. Use Confirm repository.', '%s record different IDs for this repository. Use Confirm repository.', count( $identity_conflict_links ), 'ran-booster' ),
+				implode( ', ', $identity_conflict_links )
+			) ) );
 // The subfolder row uses this request's check, else a stored "not found" or "could not be checked"; a stored pass may have left the subfolder for later, so it says nothing.
 $subdirectory_check_outcome = $repository_branch_check_outcome
 	?? ( in_array( $repository_branch_check_evidence['outcome'] ?? null, array( 'subdirectory_unavailable', 'subdirectory_unverified' ), true ) ? $repository_branch_check_evidence['outcome'] : null );
@@ -310,6 +346,27 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 						data-ran-booster-busy-label="<?php echo esc_attr( __( 'Checking…', 'ran-booster' ) ); ?>"
 						data-ran-booster-busy-message="<?php echo esc_attr( __( 'Checking the branch. This can take a few seconds.', 'ran-booster' ) ); ?>"
 						><?php esc_html_e( 'Check branch', 'ran-booster' ); ?></button>
+						<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
+					</form>
+				<?php } ?>
+				<?php if ( null !== $repository_confirm_message ) { ?>
+					<div id="ran-booster-repository-confirm-result" class="notice notice-<?php echo esc_attr( $repository_confirm_intent ); ?> inline ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $repository_confirm_intent ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $repository_confirm_intent ); ?>" role="status" tabindex="-1">
+						<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo wp_kses_post( $repository_confirm_message ); ?></p></div>
+						<?php \RAN\Admin\Component\NoticeIcon::print_intent( $repository_confirm_intent ); ?>
+					</div>
+				<?php } ?>
+				<?php if ( $is_package_edit && $identity_conflict && empty( $provider_unavailable ) && is_array( $repository_confirm_args ?? null ) ) { ?>
+					<form method="get" action="<?php echo esc_url( $package_view->get_admin_url() . '#ran-booster-repository-confirm-result' ); ?>" data-ran-booster-submit-busy>
+						<?php
+						foreach ( array(
+							'page'        => $package_view->get_page_slug(),
+							'package'     => $identifier_value,
+							'source_view' => 'branch',
+						) + $repository_confirm_args + ( $package_return_args ?? array() ) as $confirm_field => $confirm_value ) {
+							?>
+							<input type="hidden" name="<?php echo esc_attr( (string) $confirm_field ); ?>" value="<?php echo esc_attr( (string) $confirm_value ); ?>">
+						<?php } ?>
+						<button type="submit" id="ran-booster-repository-confirm" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Confirming…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Looking the repository up on the Git provider.', 'ran-booster' ) ); ?>"><?php esc_html_e( 'Confirm repository', 'ran-booster' ); ?></button>
 						<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 					</form>
 				<?php } ?>

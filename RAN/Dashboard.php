@@ -1100,6 +1100,10 @@ class Dashboard {
 					$edit_data['repository_branch_check_args']     = PackageSource::BRANCH === $package->get_source()
 						? PackageAdminController::repository_branch_check_args( $package, $type )
 						: null;
+					$edit_data['repository_confirm_args']          = PackageSource::BRANCH === $package->get_source() && current_user_can( 'manage_options' )
+						? PackageAdminController::repository_confirm_args( $package, $type )
+						: null;
+					$edit_data['repository_confirm_result']        = $this->requested_package_repository_confirm( $package, $type );
 					return $this->render(
 						'packages/edit',
 						$edit_data
@@ -1291,6 +1295,27 @@ class Dashboard {
 		);
 	}
 
+	/**
+	 * Confirm repository's provider lookup, for an administrator holding this package's current
+	 * confirmation nonce. It reads only, so a reload asks the provider again.
+	 *
+	 * @return array{outcome: 'current'|'renamed'|'different'|'unavailable', repository?: string, repository_id?: string}|null
+	 */
+	private function requested_package_repository_confirm( Package $package, string $type ): ?array {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The action-specific nonce is verified below before the provider lookup.
+		if ( '1' !== ( $_GET['ran_booster_repository_confirm'] ?? null )
+			|| PackageSource::BRANCH !== $package->get_source()
+			|| ! current_user_can( 'manage_options' )
+			|| ! isset( $_GET['_ran_booster_repository_confirm_nonce'] )
+			|| ! is_string( $_GET['_ran_booster_repository_confirm_nonce'] )
+			|| ! wp_verify_nonce( wp_unslash( $_GET['_ran_booster_repository_confirm_nonce'] ), PackageAdminController::repository_branch_check_action( $package, $type, 'confirm' ) )
+		) {
+			return null;
+		}
+
+		return $this->provider_settings->confirm_package_repository( $package );
+	}
+
 	private function requested_package_release_save_check( Package $package, string $type ): ?string {
 		if ( PackageSource::RELEASE_ASSET !== $package->get_source()
 			|| ! isset( $_GET['ran_booster_release_save_check'] )
@@ -1479,7 +1504,7 @@ class Dashboard {
 		$readiness_id  = AdminRoutes::repository_id( $repository['repository_id'] ?? null );
 		$repository_id = '' !== $readiness_id
 			? $readiness_id
-			: ( array() === array_intersect( array( 'repository_identity_conflict', 'repository_locator_invalid' ), $reasons )
+			: ( ! in_array( 'repository_identity_conflict', $reasons, true )
 				? AdminRoutes::repository_id( $package->get_provider_repository_id() )
 				: '' );
 		$deliveries    = $this->verified_repository_pushes( $provider, '' === $repository_id ? array() : array( $repository_id ) );

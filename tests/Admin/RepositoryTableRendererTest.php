@@ -194,6 +194,35 @@ final class RepositoryTableRendererTest extends TestCase {
 		self::assertStringNotContainsString( 'Manage repository', $html );
 	}
 
+	public function test_review_only_rows_link_every_affected_package_and_carry_their_anchor(): void {
+		$html = $this->render(
+			array(
+				'key'                       => 'repo-42',
+				'repository'                => 'owner/split',
+				'historical'                => true,
+				'consequence'               => 'These packages record different IDs for this repository.',
+				'identity_packages'         => array(
+					array(
+						'display_name' => 'One <Plugin>',
+						'settings_url' => 'https://example.test/one',
+					),
+					array(
+						'display_name' => 'Unlinked',
+						'settings_url' => '',
+					),
+				),
+				'identity_packages_omitted' => 2,
+			)
+		);
+
+		self::assertStringContainsString( 'id="' . RepositoryTableRenderer::anchor( 'repo-42' ) . '"', $html );
+		self::assertMatchesRegularExpression( '/^ran-booster-repository-[a-f0-9]{16}$/D', RepositoryTableRenderer::anchor( 'repo id with spaces & <tags>' ) );
+		self::assertStringContainsString( '<p>These packages record different IDs for this repository.</p>', $html );
+		self::assertStringContainsString( '<ul class="ran-booster-repository-record__packages"><li><a href="https://example.test/one">One &lt;Plugin&gt;</a></li><li>Unlinked</li><li>2 more packages</li></ul>', $html );
+		self::assertStringNotContainsString( 'Manage repository', $html );
+		self::assertStringNotContainsString( 'ran-booster-repository-record__packages', $this->render( array( 'repository' => 'owner/fine' ) ) );
+	}
+
 	/** @param array<string, mixed> $row */
 	private function render( array $row ): string {
 		ob_start();

@@ -156,14 +156,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		$facade     = ( new \ReflectionClass( NativeProspectiveReleaseFacade::class ) )->newInstanceWithoutConstructor();
 		$repository = ( new \ReflectionMethod( NativeProspectiveReleaseFacade::class, 'managed_repository' ) )->invoke(
 			$facade,
-			array(
-				'provider'                  => 'gh',
-				'repository'                => 'owner/example',
-				'provider_repository_id'    => 'repo-42',
-				'repository_default_branch' => 'develop',
-				'private'                   => '0',
-				'credential_id'             => '',
-			)
+			new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/example', 'example', 'repo-42', false, 'develop', null )
 		);
 
 		self::assertSame( 'develop', $repository->branch );
@@ -2548,6 +2541,121 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			$attempt_check ? ( $unresolved_attempt ?? static fn (): bool => false ) : null,
 			$destination_exists ?? static fn (): bool => false
 		);
+	}
+
+	public function test_typed_internal_operations_execute_without_csrf_nonce_while_public_facade_refuses_unauthorized_requests(): void {
+		$this->set_ready_release();
+		$plugins           = new ProspectivePluginRepository();
+		$executor          = new ProspectiveExecutor();
+		$executor->plugins = $plugins;
+		$provider          = new ProspectiveRepositoryProvider(
+			candidate_list: new RepositoryReleaseCandidateList(
+				array( new RepositoryReleaseCandidate( '42', 'v1.2.3', '1.2.3', false, '2026-08-17T12:00:00Z', array( 'example-1.2.3.zip' ) ) )
+			),
+			repository_id: "opaque\\id'42"
+		);
+		$registry          = new ProviderRegistry( array( $provider ) );
+		$facade            = new NativeProspectiveReleaseFacade(
+			new PackageRepositoryRequestResolver( $registry ),
+			$executor,
+			$plugins,
+			new ProspectiveThemeRepository(),
+			new ProspectiveUpdaterLock(),
+			$registry,
+			can_manage: static fn (): bool => false,
+			verify_nonce: static fn (): bool => false,
+			current_user_id: static fn (): int => 7,
+			source_guard: $this->source_guard(),
+			unresolved_attempt: static fn (): bool => false,
+			destination_exists: static fn (): bool => false
+		);
+
+		// Public add-on calls still fail closed when actor capability or CSRF nonce is missing/invalid.
+		$public_request = array(
+			'provider'               => 'gh',
+			'repository'             => "owner\\\\team/repo\\'name",
+			'provider_repository_id' => "opaque\\id'42",
+		);
+		self::assertSame( 'forbidden', $facade->list_candidates( 'plugin', $public_request, 'stable', '' )->code() );
+		self::assertSame( 'forbidden', $facade->inspect( 'plugin', $public_request, '42', 'v1.2.3', 'stable', 'invalid-nonce' )->code() );
+		self::assertSame( 'forbidden', $facade->install( 'plugin', $public_request, '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'invalid-nonce' )->code() );
+		self::assertSame( 0, ProspectiveRepositoryProvider::$resolve_calls );
+		self::assertSame( 0, $executor->install_calls );
+		self::assertSame( 0, $plugins->adoption_calls );
+
+		// Typed internal entrypoints operate on normalized values without minting/verifying a CSRF nonce.
+		$listed = $facade->list_candidates_for_repository( 'plugin', 'gh', "owner\\team/repo'name", 'stable', null, "opaque\\id'42" );
+		self::assertTrue( $listed->successful() );
+		self::assertSame( '42', $listed->data()['candidates'][0]['release_id'] ?? null );
+
+		$inspected = $facade->inspect_for_repository( 'plugin', 'gh', "owner\\team/repo'name", '42', 'v1.2.3', 'stable', null, "opaque\\id'42" );
+		self::assertTrue( $inspected->successful() );
+		self::assertSame( self::FINGERPRINT, $inspected->data()['fingerprint'] ?? null );
+
+		$installed = $facade->install_for_repository(
+			'plugin',
+			'gh',
+			"owner\\team/repo'name",
+			'42',
+			'v1.2.3',
+			self::FINGERPRINT,
+			'stable',
+			null,
+			"opaque\\id'42",
+			'example/example.php',
+			DeploymentPolicy::DISABLED
+		);
+		self::assertTrue( $installed->successful() );
+		self::assertSame( 'installed', $installed->code() );
+		self::assertSame( 1, $executor->install_calls );
+		self::assertSame( 1, $plugins->adoption_calls );
+		self::assertSame( DeploymentPolicy::DISABLED, $plugins->adopted_package?->get_deployment_policy() );
+	}
+
+	public function test_typed_internal_install_refuses_when_repository_identity_or_fingerprint_changes(): void {
+		$plugins  = new ProspectivePluginRepository();
+		$executor = new ProspectiveExecutor();
+		$provider = new ProspectiveRepositoryProvider( repository_id: 'repo-current' );
+		$facade   = $this->facade( $plugins, $executor, provider: $provider );
+
+		// Stale provider repository identity is refused before acquisition or filesystem mutation.
+		$stale_repo = $facade->install_for_repository(
+			'plugin',
+			'gh',
+			'owner/example',
+			'42',
+			'v1.2.3',
+			self::FINGERPRINT,
+			'stable',
+			null,
+			'repo-reviewed',
+			'example/example.php',
+			DeploymentPolicy::DISABLED
+		);
+		self::assertFalse( $stale_repo->successful() );
+		self::assertSame( 'install_failed', $stale_repo->code() );
+		self::assertSame( 0, ProspectiveRepositoryProvider::$acquisition_calls );
+		self::assertSame( 0, $executor->install_calls );
+
+		// Changed fingerprint is rejected by acquisition before any Core install or adoption.
+		ProspectiveRepositoryProvider::$acquisition = RepositoryReleaseAcquisitionRejected::changed();
+		$changed_fingerprint                        = $facade->install_for_repository(
+			'plugin',
+			'gh',
+			'owner/example',
+			'42',
+			'v1.2.3',
+			'v2:' . str_repeat( 'b', 64 ),
+			'stable',
+			null,
+			'repo-current',
+			'example/example.php',
+			DeploymentPolicy::DISABLED
+		);
+		self::assertFalse( $changed_fingerprint->successful() );
+		self::assertSame( 'release_changed', $changed_fingerprint->code() );
+		self::assertSame( 0, $executor->install_calls );
+		self::assertSame( 0, $plugins->adoption_calls );
 	}
 
 	private function source_guard(): RepositorySourceGuard {

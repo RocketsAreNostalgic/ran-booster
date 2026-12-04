@@ -31,7 +31,6 @@ final class ProspectiveReleaseCandidateReader {
 	}
 
 	/** @param array<string, mixed> $repository_request */
-
 	public function read( string $type, array $repository_request, string $channel ): ProspectiveReleaseResult {
 		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
 			return ProspectiveReleaseResult::failure( UnsupportedRuntimeException::ERROR_CODE );
@@ -39,11 +38,41 @@ final class ProspectiveReleaseCandidateReader {
 		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || ! in_array( $channel, array( 'stable', 'prerelease' ), true ) ) {
 			return ProspectiveReleaseResult::failure( 'forbidden' );
 		}
-
 		$provider = $repository_request['provider'] ?? null;
-		if ( ! is_string( $provider ) ) {
+		if ( ! is_string( $provider ) || null === $this->release_capabilities( $provider ) ) {
 			return ProspectiveReleaseResult::failure( 'unsupported_provider' );
 		}
+		try {
+			$decoded = PackageRepositoryRequestResolver::decode_request( $repository_request );
+		} catch ( Throwable $failure ) {
+			return $this->read_failed( $provider, $failure, PackageRepositoryRequestResolver::anonymous_lookup( $repository_request ) );
+		}
+
+		return $this->read_repository( $type, $decoded['provider'], $decoded['repository'], $channel, $decoded['credential_id'], $decoded['expected_repository_id'], $decoded['public_lookup_profile_id'], $decoded['public_picker'] );
+	}
+
+	/**
+	 * Read candidates using already-normalized repository inputs without request unslashing.
+	 *
+	 * @internal
+	 */
+	public function read_repository(
+		string $type,
+		string $provider,
+		string $repository,
+		string $channel,
+		?string $credential_id = null,
+		?string $expected_repository_id = null,
+		?string $public_lookup_profile_id = null,
+		bool $public_picker = false
+	): ProspectiveReleaseResult {
+		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
+			return ProspectiveReleaseResult::failure( UnsupportedRuntimeException::ERROR_CODE );
+		}
+		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || ! in_array( $channel, array( 'stable', 'prerelease' ), true ) ) {
+			return ProspectiveReleaseResult::failure( 'forbidden' );
+		}
+
 		$capabilities = $this->release_capabilities( $provider );
 		if ( null === $capabilities ) {
 			return ProspectiveReleaseResult::failure( 'unsupported_provider' );
@@ -51,7 +80,8 @@ final class ProspectiveReleaseCandidateReader {
 		$listing = $capabilities['listing'];
 		// With no credential or lookup profile, even the repository resolution reaches the provider
 		// anonymously, so an anonymous limit is waited out before the first provider call.
-		$anonymous = PackageRepositoryRequestResolver::anonymous_lookup( $repository_request );
+		$anonymous = ( null === $credential_id || '' === trim( $credential_id ) )
+			&& ( null === $public_lookup_profile_id || '' === trim( $public_lookup_profile_id ) );
 
 		try {
 			$cooling = $anonymous ? $this->cooldown_failure( $provider ) : null;
@@ -59,17 +89,16 @@ final class ProspectiveReleaseCandidateReader {
 				return $cooling;
 			}
 
-			$repository_request['deployment_policy'] = DeploymentPolicy::MANUAL->value;
-
-			$repository_request['subdirectory'] = '';
-
-			$repository = $this->repositories->resolve( $repository_request );
-			$reference  = new RepositoryReference(
-				(string) ( $repository['repository'] ?? '' ),
-				is_string( $repository['provider_repository_id'] ?? null ) && '' !== $repository['provider_repository_id'] ? $repository['provider_repository_id'] : null,
-				'1' === ( $repository['private'] ?? null ),
-				is_string( $repository['credential_id'] ?? null ) && '' !== $repository['credential_id'] ? $repository['credential_id'] : null
+			$descriptor = $this->repositories->resolve_repository(
+				$provider,
+				$repository,
+				$credential_id,
+				$expected_repository_id,
+				DeploymentPolicy::MANUAL,
+				$public_lookup_profile_id,
+				$public_picker
 			);
+			$reference  = RepositoryReference::from_descriptor( $descriptor );
 			// A lookup profile verifies the repository, but the listing itself can still be anonymous.
 			$anonymous = ! $reference->private && null === $reference->credential_id;
 			$cooling   = $anonymous ? $this->cooldown_failure( $provider ) : null;
@@ -101,9 +130,7 @@ final class ProspectiveReleaseCandidateReader {
 					'tag'                  => $candidate->tag,
 					'version'              => $candidate->version,
 					'prerelease'           => $candidate->prerelease,
-
 					'published_at'         => $candidate->published_at,
-
 					'expected_asset_names' => $candidate->expected_asset_names,
 				);
 			}
@@ -113,26 +140,30 @@ final class ProspectiveReleaseCandidateReader {
 				array( 'candidates' => $candidates ) + $metadata
 			);
 		} catch ( Throwable $failure ) {
-			BoosterLogger::log_provider_failure(
-				'release candidate read failed',
-				$failure,
-				array(
-					'operation' => 'list_release_candidates',
-					'provider'  => $provider,
-				)
-			);
-			// A rate-limited repository resolution counts as much as a rate-limited listing.
-			$rate_limit = ProviderFailure::from_throwable( $failure )?->rate_limit( $this->providers->metadata()[ $provider ]->label ?? '', time() );
-			if ( null === $rate_limit ) {
-				return ProspectiveReleaseResult::failure( 'unable_to_check' );
-			}
-			// Only an anonymous public lookup that was rate-limited can be helped by a lookup credential.
-			if ( $anonymous ) {
-				AnonymousLookupCooldown::record( $provider, $rate_limit );
-			}
-
-			return ProspectiveReleaseResult::failure( 'unable_to_check', array( 'rate_limit' => $rate_limit ) + ( $anonymous ? array( 'rate_limited_provider' => $provider ) : array() ) );
+			return $this->read_failed( $provider, $failure, $anonymous );
 		}
+	}
+
+	private function read_failed( string $provider, Throwable $failure, bool $anonymous ): ProspectiveReleaseResult {
+		BoosterLogger::log_provider_failure(
+			'release candidate read failed',
+			$failure,
+			array(
+				'operation' => 'list_release_candidates',
+				'provider'  => $provider,
+			)
+		);
+		// A rate-limited repository resolution counts as much as a rate-limited listing.
+		$rate_limit = ProviderFailure::from_throwable( $failure )?->rate_limit( $this->providers->metadata()[ $provider ]->label ?? '', time() );
+		if ( null === $rate_limit ) {
+			return ProspectiveReleaseResult::failure( 'unable_to_check' );
+		}
+		// Only an anonymous public lookup that was rate-limited can be helped by a lookup credential.
+		if ( $anonymous ) {
+			AnonymousLookupCooldown::record( $provider, $rate_limit );
+		}
+
+		return ProspectiveReleaseResult::failure( 'unable_to_check', array( 'rate_limit' => $rate_limit ) + ( $anonymous ? array( 'rate_limited_provider' => $provider ) : array() ) );
 	}
 
 

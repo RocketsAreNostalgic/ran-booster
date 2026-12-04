@@ -55,6 +55,84 @@ final readonly class PackageOperation {
 	) {
 	}
 
+	/**
+	 * Validated typed input for an internal install or installed-package adoption.
+	 *
+	 * @internal
+	 */
+	public static function for_package_install(
+		string $package_type,
+		string $provider_code,
+		string $repository,
+		string $branch,
+		?string $provider_repository_id,
+		string $provider_repository_identity_source,
+		?string $credential_id,
+		bool $is_private,
+		DeploymentPolicy $deployment_policy,
+		string $package_slug,
+		?string $subdirectory = null,
+		bool $adopt = false,
+		?string $identifier = null,
+		?string $selected_commit = null,
+		?string $expected_identifier = null
+	): self {
+		if ( ! in_array( $package_type, self::TYPES, true ) ) {
+			throw new InvalidArgumentException( 'Choose a valid package operation.' );
+		}
+		if ( null !== $selected_commit && ( 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $selected_commit ) || $adopt ) ) {
+			throw new InvalidArgumentException( 'Choose one valid historical commit without a current-head constraint.' );
+		}
+		if ( null !== $expected_identifier && ( $adopt || 1 !== preg_match( 'plugin' === $package_type ? '#\A[a-z0-9][a-z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*\.php\z#D' : '#\A[a-z0-9][a-z0-9._-]*\z#D', $expected_identifier ) ) ) {
+			throw new InvalidArgumentException( 'Choose a valid initial package identity.' );
+		}
+		$identifier = self::nullable_scalar( $identifier );
+		if ( ! $adopt && null !== $identifier ) {
+			throw new InvalidArgumentException( 'Choose a valid package operation.' );
+		}
+		try {
+			$provider_code = ProviderCode::parse( $provider_code )->value;
+		} catch ( \Throwable ) {
+			throw new InvalidArgumentException( 'Choose a repository provider.' );
+		}
+
+		$credential_id = null === $credential_id || '' === trim( $credential_id ) ? null : trim( $credential_id );
+		if ( null !== $provider_repository_id ) {
+			$provider_repository_id = '' === $provider_repository_id ? null : $provider_repository_id;
+			if ( null !== $provider_repository_id && 1 === preg_match( '/[\x00-\x1F\x7F]/', $provider_repository_id ) ) {
+				throw new InvalidArgumentException( 'Choose a valid repository identity.' );
+			}
+		}
+		$subdirectory = PackageDirectory::normalize( $subdirectory );
+		$package_slug = $adopt
+			? PackageDirectory::installation_slug( $package_slug, $subdirectory )
+			: PackageDirectory::deployment_slug( $package_slug, $subdirectory );
+		if ( null !== $expected_identifier && ( strlen( $expected_identifier ) > 191 || ! PackageDirectory::installed_folder_matches( explode( '/', $expected_identifier )[0], $package_slug ) ) ) {
+			throw new InvalidArgumentException( 'The expected package identity must match its installation slug.' );
+		}
+
+		return new self(
+			'install',
+			$package_type,
+			$identifier,
+			$repository,
+			trim( $branch ),
+			$provider_code,
+			$provider_repository_id,
+			in_array( $provider_repository_identity_source, array( 'stored', 'picker', 'manual', 'resolved' ), true ) ? $provider_repository_identity_source : '',
+			$credential_id,
+			$is_private,
+			$deployment_policy,
+			$adopt,
+			$subdirectory,
+			$package_slug,
+			null,
+			array(),
+			$selected_commit,
+			$expected_identifier
+		);
+	}
+
 	/** @param array<string, mixed> $input */
 	public static function from_input( string $action, array $input ): self {
 		$parts = self::action_parts( $action );
@@ -137,11 +215,7 @@ final readonly class PackageOperation {
 		if ( ! is_string( $provider_input ) ) {
 			throw new InvalidArgumentException( 'Choose a repository provider.' );
 		}
-		try {
-			$provider_code = ProviderCode::parse( wp_unslash( $provider_input ) )->value;
-		} catch ( \Throwable ) {
-			throw new InvalidArgumentException( 'Choose a repository provider.' );
-		}
+		$provider_code = wp_unslash( $provider_input );
 
 		$credential_id   = isset( $input['credential_id'] ) && is_scalar( $input['credential_id'] )
 			? sanitize_text_field( (string) $input['credential_id'] )
@@ -153,14 +227,33 @@ final readonly class PackageOperation {
 			? self::provider_repository_id( (string) $input['provider_repository_id'] )
 			: null;
 		$subdirectory    = PackageDirectory::normalize( $input['subdirectory'] ?? null );
-		$package_slug    = 'install' === $operation
-			? ( $link_only
-				? PackageDirectory::installation_slug( $input['package_slug'] ?? '', $subdirectory )
-				: PackageDirectory::deployment_slug( $input['package_slug'] ?? '', $subdirectory ) )
-			: null;
+		$is_private      = ( '1' === (string) ( $input['private'] ?? '0' ) ) || ( 'resolved' !== $identity_source && '' !== $credential_id );
 
-		if ( null !== $expected_identifier && ( strlen( $expected_identifier ) > 191 || ! PackageDirectory::installed_folder_matches( explode( '/', $expected_identifier )[0], (string) $package_slug ) ) ) {
-			throw new InvalidArgumentException( 'The expected package identity must match its installation slug.' );
+		if ( 'install' === $operation ) {
+			$slug_input = $input['package_slug'] ?? '';
+			return self::for_package_install(
+				$package_type,
+				$provider_code,
+				self::required_scalar( $input, 'repository' ),
+				self::nullable_scalar( $input['branch'] ?? null ) ?? '',
+				$provider_id,
+				$identity_source,
+				'' === $credential_id ? null : $credential_id,
+				$is_private,
+				self::deployment_policy( $input ),
+				is_string( $slug_input ) ? $slug_input : ( is_scalar( $slug_input ) ? (string) $slug_input : '' ),
+				$subdirectory,
+				$link_only,
+				$identifier,
+				$selected_commit,
+				$expected_identifier
+			);
+		}
+
+		try {
+			$provider_code = ProviderCode::parse( $provider_code )->value;
+		} catch ( \Throwable ) {
+			throw new InvalidArgumentException( 'Choose a repository provider.' );
 		}
 
 		return new self(
@@ -168,54 +261,65 @@ final readonly class PackageOperation {
 			$package_type,
 			$identifier,
 			self::required_scalar( $input, 'repository' ),
-			'install' === $operation
-				? self::nullable_scalar( $input['branch'] ?? null ) ?? ''
-				: self::required_scalar( $input, 'branch' ),
+			self::required_scalar( $input, 'branch' ),
 			$provider_code,
 			$provider_id,
 			in_array( $identity_source, array( 'stored', 'picker', 'manual', 'resolved' ), true ) ? $identity_source : '',
 			'' === $credential_id ? null : $credential_id,
-			( '1' === (string) ( $input['private'] ?? '0' ) ) || ( 'resolved' !== $identity_source && '' !== $credential_id ),
+			$is_private,
 			self::deployment_policy( $input ),
-			$link_only,
+			false,
 			$subdirectory,
-			$package_slug,
 			null,
-			'edit' === $operation ? self::expected_package( $input ) : array(),
+			null,
+			self::expected_package( $input ),
 			$selected_commit,
-			$expected_identifier
+			null
 		);
 	}
 
 	public static function update_from_saved_package( self $edit, Package $package ): self {
 		$identifier = $package->get_identifier();
+		$token      = AdoptionIdentity::of( $package );
 		if ( 'edit' !== $edit->operation
 			|| ! is_string( $identifier )
 			|| '' === $identifier
 			|| $identifier !== $edit->identifier
 			|| null === $edit->get_expected_adoption_token()
-			|| AdoptionIdentity::of( $package ) !== $edit->get_expected_adoption_token()
+			|| $token !== $edit->get_expected_adoption_token()
 		) {
 			throw new InvalidArgumentException( 'The saved package cannot be reinstalled.' );
 		}
 
-		return self::from_input(
-			'update-' . $edit->package_type,
+		return new self(
+			'update',
+			$edit->package_type,
+			$identifier,
+			(string) $package->get_repository(),
+			null,
+			null,
+			null,
+			'',
+			null,
+			false,
+			DeploymentPolicy::MANUAL,
+			false,
+			null,
+			null,
+			null,
 			array(
-				'plugin' === $edit->package_type ? 'file' : 'stylesheet' => $identifier,
-				'repository'                      => (string) $package->get_repository(),
-				'expected_provider'               => $package->get_provider_code(),
-				'expected_provider_repository_id' => $package->get_provider_repository_id(),
-				'expected_repository'             => (string) $package->get_repository(),
-				'expected_branch'                 => (string) $package->get_branch(),
-				'expected_credential_id'          => $package->get_credential_id(),
-				'expected_subdirectory'           => (string) $package->get_subdirectory(),
-				'expected_private'                => (bool) $package->get_private(),
-				'expected_package_slug'           => (string) $package->get_slug(),
-				'expected_deployment_policy'      => $package->get_deployment_policy()->value,
-				'expected_source'                 => $package->get_source()->value,
-				'expected_source_revision'        => (string) $package->get_source_revision(),
-				'expected_adoption_token'         => AdoptionIdentity::of( $package ),
+				'provider'               => self::nullable_scalar( $package->get_provider_code() ),
+				'provider_repository_id' => self::nullable_opaque_scalar( $package->get_provider_repository_id() ),
+				'repository'             => self::nullable_scalar( (string) $package->get_repository() ),
+				'branch'                 => self::nullable_scalar( (string) $package->get_branch() ),
+				'credential_id'          => trim( $package->get_credential_id() ),
+				'subdirectory'           => trim( (string) $package->get_subdirectory() ),
+				'private'                => (bool) $package->get_private(),
+				'package_slug'           => self::nullable_scalar( (string) $package->get_slug() ),
+				'deployment_policy'      => $package->get_deployment_policy(),
+				'source'                 => $package->get_source(),
+				'adoption_token'         => $token,
+				'source_revision'        => $package->get_source_revision() >= 0 ? $package->get_source_revision() : null,
 			)
 		);
 	}

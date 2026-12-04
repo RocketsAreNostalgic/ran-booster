@@ -145,6 +145,15 @@ final class RepositorySourceGuard {
 		return $result;
 	}
 
+	/**
+	 * Whether distinct packages targeting the same exact provider repository violate single-release exclusivity.
+	 *
+	 * @param list<PackageSource> $sources
+	 */
+	public static function sources_conflict( array $sources ): bool {
+		return count( $sources ) > 1 && in_array( PackageSource::RELEASE_ASSET, $sources, true );
+	}
+
 	public function assert_allowed( string $provider, string $repository_id, int $type, string $identifier, PackageSource $source ): void {
 		if ( ! self::identity_is_valid( $provider, $repository_id, $type, $identifier ) ) {
 			throw PackageStorageFailure::invalid_provider_identity();

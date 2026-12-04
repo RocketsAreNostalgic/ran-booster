@@ -856,6 +856,146 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		};
 	}
 
+	public function test_browser_and_programmatic_callers_resolve_the_same_repository_identity_with_backslashes(): void {
+		$locator               = "owner\\team/repo'name";
+		$provider_id           = "opaque\\id'42";
+		$descriptor            = new RepositoryDescriptor(
+			ProviderCode::parse( 'bb' ),
+			$locator,
+			'repo-name',
+			$provider_id,
+			true,
+			'main',
+			'deploy-profile'
+		);
+		$browser_provider      = $this->resolving_provider( $descriptor );
+		$programmatic_provider = $this->resolving_provider( $descriptor );
+		$browser_resolver      = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $browser_provider ) ) );
+		$programmatic_resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $programmatic_provider ) ) );
+
+		// WordPress magic-slashes browser POST values; browser resolve() unslashes at entry.
+		$browser_result = $browser_resolver->resolve(
+			array(
+				'provider'               => 'bb',
+				'repository'             => "owner\\\\team/repo\\'name",
+				'provider_repository_id' => $provider_id,
+				'credential_id'          => 'deploy-profile',
+				'deployment_policy'      => DeploymentPolicy::AUTOMATIC->value,
+			)
+		);
+
+		// Programmatic callers pass already-normalized values without triggering wp_unslash().
+		$programmatic_result = $programmatic_resolver->resolve_repository(
+			'bb',
+			$locator,
+			'deploy-profile',
+			$provider_id,
+			DeploymentPolicy::AUTOMATIC
+		);
+
+		self::assertNotNull( $browser_provider->request );
+		self::assertNotNull( $programmatic_provider->request );
+		self::assertSame( $locator, $browser_provider->request->locator );
+		self::assertSame( $locator, $programmatic_provider->request->locator );
+		self::assertSame( 'deploy-profile', $browser_provider->request->credential_id );
+		self::assertSame( 'deploy-profile', $programmatic_provider->request->credential_id );
+		self::assertSame( $browser_result['provider'], $programmatic_result->provider->value );
+		self::assertSame( $browser_result['repository'], $programmatic_result->locator );
+		self::assertSame( $browser_result['provider_repository_id'], $programmatic_result->provider_repository_id );
+		self::assertSame( '1' === $browser_result['private'], $programmatic_result->private );
+		self::assertSame( $browser_result['credential_id'], $programmatic_result->credential_id );
+		self::assertSame( $browser_result['repository_default_branch'], $programmatic_result->default_branch );
+	}
+
+	public function test_prospective_candidate_reader_browser_and_programmatic_paths_resolve_the_same_identity_and_credential_scope(): void {
+		$locator         = "owner\\team/repo'name";
+		$provider_id     = "opaque\\id'42";
+		$descriptor      = new RepositoryDescriptor(
+			ProviderCode::parse( 'gh' ),
+			$locator,
+			'repo-name',
+			$provider_id,
+			false,
+			'main',
+			'lookup-profile'
+		);
+		$seen_lookups    = array();
+		$seen_references = array();
+		$provider        = $this->createMockForIntersectionOfInterfaces(
+			array(
+				RepositoryProvider::class,
+				CredentialedPublicRepositoryBrowser::class,
+				\RAN\RepositoryProvider\RepositoryReleaseCandidateListing::class,
+				\RAN\RepositoryProvider\RepositoryReleaseInspector::class,
+				\RAN\RepositoryProvider\RepositoryReleaseAcquirer::class,
+				\RAN\RepositoryProvider\RepositoryReleaseMetadata::class,
+				\RAN\RepositoryProvider\RepositoryReleaseNativeTargets::class,
+			)
+		);
+		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
+		$provider->method( 'get_public_repository_browse_metadata' )->willReturn( new PublicRepositoryBrowseMetadata( true ) );
+		$provider->method( 'resolve_repository' )->willReturnCallback(
+			static function ( RepositoryLookupRequest $request ) use ( &$seen_lookups, $descriptor ): RepositoryDescriptor {
+				$seen_lookups[] = $request;
+				return $descriptor;
+			}
+		);
+		$provider->method( 'list_release_candidates' )->willReturnCallback(
+			static function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference, string $channel ) use ( &$seen_references ): \RAN\RepositoryProvider\RepositoryReleaseCandidateList {
+				unset( $type, $channel );
+				$seen_references[] = $reference;
+				return new \RAN\RepositoryProvider\RepositoryReleaseCandidateList(
+					array(
+						new \RAN\RepositoryProvider\RepositoryReleaseCandidate( '42', 'v1.0.0', '1.0.0', false, '2026-08-17T12:00:00Z', array( 'repo-name.zip' ) ),
+					)
+				);
+			}
+		);
+		self::assertInstanceOf( RepositoryProvider::class, $provider );
+		$registry = new ProviderRegistry( array( $provider ) );
+		$reader   = new \RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader(
+			new PackageRepositoryRequestResolver( $registry ),
+			$registry
+		);
+
+		$browser      = $reader->read(
+			'plugin',
+			array(
+				'provider'                            => 'gh',
+				'repository'                          => "owner\\\\team/repo\\'name",
+				'provider_repository_id'              => $provider_id,
+				'public_lookup_profile_id'            => 'lookup-profile',
+				'provider_repository_identity_source' => 'picker',
+			),
+			'stable'
+		);
+		$programmatic = $reader->read_repository(
+			'plugin',
+			'gh',
+			$locator,
+			'stable',
+			null,
+			$provider_id,
+			'lookup-profile',
+			true
+		);
+
+		self::assertTrue( $browser->successful() );
+		self::assertTrue( $programmatic->successful() );
+		self::assertCount( 2, $seen_lookups );
+		self::assertSame( $locator, $seen_lookups[0]->locator );
+		self::assertSame( $locator, $seen_lookups[1]->locator );
+		self::assertSame( 'lookup-profile', $seen_lookups[0]->credential_id );
+		self::assertSame( 'lookup-profile', $seen_lookups[1]->credential_id );
+		self::assertTrue( $seen_lookups[0]->public_only );
+		self::assertTrue( $seen_lookups[1]->public_only );
+		self::assertCount( 2, $seen_references );
+		self::assertSame( $seen_references[0]->locator, $seen_references[1]->locator );
+		self::assertSame( $seen_references[0]->provider_repository_id, $seen_references[1]->provider_repository_id );
+		self::assertNull( $seen_references[0]->credential_id, 'Public lookup profile must not leak onto the package reference.' );
+		self::assertNull( $seen_references[1]->credential_id, 'Public lookup profile must not leak onto the package reference.' );
+	}
+
 	/** @return RepositoryProvider&CredentialedPublicRepositoryBrowser&object{request: ?RepositoryLookupRequest,archive_request:?ArchiveRequest} */
 	private function credentialed_resolving_provider(
 		RepositoryDescriptor $descriptor

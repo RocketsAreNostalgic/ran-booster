@@ -30,17 +30,34 @@ use RAN\Portability\PackageBlueprint;
 use RAN\Portability\PortabilityApplicationService;
 use RAN\Portability\TargetPackageAction;
 use RAN\Portability\TargetPackageReason;
-use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
-use RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult;
+use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
+use RAN\Admin\PackageRepositoryRequestResolver;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
+use RAN\RepositoryProvider\RepositoryDescriptor;
+use RAN\RepositoryProvider\RepositoryProvider;
+use RAN\RepositoryProvider\RepositoryReleaseAcquirer;
+use RAN\RepositoryProvider\RepositoryReleaseAcquisitionRejected;
+use RAN\RepositoryProvider\RepositoryReleaseCandidate;
+use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
+use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
+use RAN\RepositoryProvider\RepositoryReleaseInspection;
+use RAN\RepositoryProvider\RepositoryReleaseInspector;
+use RAN\RepositoryProvider\RepositoryReleaseMetadata;
+use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
 use RAN\Secrets\SecretsFile;
+use RAN\Storage\Database;
 use RAN\Storage\PackageMutationResult;
 use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PackageStorageOperation;
 use RAN\Storage\PluginRepository;
+use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\RepositorySourceGuardDatabase;
+use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
+use RAN\WordPress\WordPressUpdaterLock;
 use RAN\Theme;
 use ReflectionClass;
 use RuntimeException;
@@ -51,6 +68,8 @@ require_once __DIR__ . '/../Support/PackageOperationGlobalWordPressFunctions.php
 require_once __DIR__ . '/../Support/PackageOperationWordPressFunctions.php';
 require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
+require_once __DIR__ . '/../Support/ProspectiveReleaseFacadeWordPressFunctions.php';
+require_once __DIR__ . '/../Support/RepositorySourceGuardDatabase.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 
@@ -275,38 +294,31 @@ final class PortabilityControllerTest extends TestCase {
 		$themes->method( 'is_installed' )->willReturn( false );
 		$themes->method( 'has_management_record' )->willReturn( false );
 
-		$prospective = $this->createMock( ProspectiveReleaseFacade::class );
-		$prospective->method( 'nonce_action' )->willReturn( 'prospective-release-nonce' );
-		$prospective->method( 'list_candidates' )->willReturn(
-			ProspectiveReleaseResult::success(
-				'release_candidates_available',
+		$release_provider = $this->createMockForIntersectionOfInterfaces(
+			array(
+				RepositoryProvider::class,
+				RepositoryReleaseCandidateListing::class,
+				RepositoryReleaseInspector::class,
+				RepositoryReleaseAcquirer::class,
+				RepositoryReleaseMetadata::class,
+				RepositoryReleaseNativeTargets::class,
+			)
+		);
+		$release_provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
+		$release_provider->method( 'resolve_repository' )->willReturn( new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/rel', 'install-rel', 'repository-id', false, 'main', null ) );
+		$release_provider->method( 'release_details_url' )->willReturn( 'https://github.com/owner/rel/releases/tag/v2.0.0-rc.1' );
+		$release_provider->method( 'list_release_candidates' )->willReturn(
+			new RepositoryReleaseCandidateList(
 				array(
-					'candidates' => array(
-						array(
-							'release_id'  => '366',
-							'tag'         => 'v2.0.0-rc.1',
-							'version'     => '2.0.0-rc.1',
-							'prerelease'  => true,
-							'fingerprint' => 'v2:' . str_repeat( 'a', 64 ),
-						),
-					),
+					new RepositoryReleaseCandidate( '366', 'v2.0.0-rc.1', '2.0.0-rc.1', true, '2026-08-17T12:00:00Z', array( 'install-rel.zip' ) ),
 				)
 			)
 		);
-		$prospective->method( 'inspect' )->willReturn(
-			ProspectiveReleaseResult::success(
-				'release_ready',
-				array(
-					'release_id'   => '366',
-					'tag'          => 'v2.0.0-rc.1',
-					'version'      => '2.0.0-rc.1',
-					'channel'      => 'prerelease',
-					'fingerprint'  => 'v2:' . str_repeat( 'a', 64 ),
-					'package_root' => 'install-rel',
-					'main_file'    => 'plugin.php',
-				)
-			)
+		$release_provider->method( 'inspect_release' )->willReturn(
+			new RepositoryReleaseInspection( '366', 'v2.0.0-rc.1', '2.0.0-rc.1', str_repeat( 'c', 40 ), 'install-rel', 'plugin.php', 'v2:' . str_repeat( 'a', 64 ) )
 		);
+		self::assertInstanceOf( RepositoryProvider::class, $release_provider );
+		$prospective = $this->native_prospective_facade( $release_provider );
 
 		$controller = new PortabilityController(
 			( new ReflectionClass( ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
@@ -658,52 +670,53 @@ final class PortabilityControllerTest extends TestCase {
 	}
 
 	public function test_controller_generated_release_review_nonce_accepts_its_exact_apply_round_trip_and_refuses_changed_intent(): void {
-		$release   = new \RAN\WordPress\ManagedReleaseConfiguration( 'release', 'release.php', 'stable' );
-		$blueprint = new PackageBlueprint(
+		$release          = new \RAN\WordPress\ManagedReleaseConfiguration( 'release', 'release.php', 'stable' );
+		$blueprint        = new PackageBlueprint(
 			array(
 				new BlueprintPackage( 'plugin', 'release/release.php', 'Release', 'gh', 'repository-id', 'owner/repository', '', null, $release ),
 				new BlueprintPackage( 'theme', 'release-theme', 'Release theme', 'gh', 'repository-id', 'owner/repository', '', null, new \RAN\WordPress\ManagedReleaseConfiguration( 'release-theme', 'style.css', 'stable' ) ),
 			)
 		);
-		$facade    = $this->createMock( ProspectiveReleaseFacade::class );
-		$facade->method( 'nonce_action' )->willReturn( 'prospective-release-nonce' );
-		$facade->method( 'list_candidates' )->willReturn(
-			ProspectiveReleaseResult::success(
-				'release_candidates_available',
+		$release_provider = $this->createMockForIntersectionOfInterfaces(
+			array(
+				RepositoryProvider::class,
+				RepositoryReleaseCandidateListing::class,
+				RepositoryReleaseInspector::class,
+				RepositoryReleaseAcquirer::class,
+				RepositoryReleaseMetadata::class,
+				RepositoryReleaseNativeTargets::class,
+			)
+		);
+		$release_provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
+		$release_provider->method( 'resolve_repository' )->willReturn( new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'release', 'repository-id', false, 'main', null ) );
+		$release_provider->method( 'release_details_url' )->willReturn( 'https://github.com/owner/repository/releases/tag/v1.2.3' );
+		$release_provider->method( 'list_release_candidates' )->willReturn(
+			new RepositoryReleaseCandidateList(
 				array(
-					'candidates' => array(
-						array(
-							'release_id' => '366',
-							'tag'        => 'v1.2.3',
-							'version'    => '1.2.3',
-						),
-					),
+					new RepositoryReleaseCandidate( '366', 'v1.2.3', '1.2.3', false, '2026-08-17T12:00:00Z', array( 'release.zip' ) ),
 				)
 			)
 		);
-		$facade->method( 'inspect' )->willReturnCallback(
-			static function ( string $type ): ProspectiveReleaseResult {
-				return ProspectiveReleaseResult::success(
-					'release_ready',
-					array(
-						'release_id'   => '366',
-						'tag'          => 'v1.2.3',
-						'version'      => '1.2.3',
-						'channel'      => 'stable',
-						'package_root' => 'plugin' === $type ? 'release' : 'release-theme',
-						'main_file'    => 'plugin' === $type ? 'release.php' : 'style.css',
-						'fingerprint'  => 'v2:' . str_repeat( 'a', 64 ),
-					)
-				);
-			}
+		$release_provider->method( 'inspect_release' )->willReturnCallback(
+			static fn ( string $type ): RepositoryReleaseInspection => new RepositoryReleaseInspection(
+				'366',
+				'v1.2.3',
+				'1.2.3',
+				str_repeat( 'c', 40 ),
+				'plugin' === $type ? 'release' : 'release-theme',
+				'plugin' === $type ? 'release.php' : 'style.css',
+				'v2:' . str_repeat( 'a', 64 )
+			)
 		);
 		$install_calls = 0;
-		$facade->method( 'install' )->willReturnCallback(
-			static function () use ( &$install_calls ): ProspectiveReleaseResult {
+		$release_provider->method( 'acquire_release' )->willReturnCallback(
+			static function () use ( &$install_calls ): never {
 				++$install_calls;
-				return ProspectiveReleaseResult::failure( 'release_invalid' );
+				throw RepositoryReleaseAcquisitionRejected::invalid_release();
 			}
 		);
+		self::assertInstanceOf( RepositoryProvider::class, $release_provider );
+		$facade     = $this->native_prospective_facade( $release_provider );
 		$secrets    = new PortabilityReadinessSpySecretsFile( true );
 		$controller = $this->preview_controller( $secrets, provider: $provider, prospective: $facade );
 		$review     = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'review_blueprint' );
@@ -4036,14 +4049,16 @@ PHP;
 	public function test_public_repository_input_keeps_its_credential_association(): void {
 		$package = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/example', 'main', null );
 		$item    = new BlueprintPlanItem( $package, TargetPackageAction::INSTALL, TargetPackageReason::NONE );
-		$method  = ( new ReflectionClass( PortabilityApplicationService::class ) )->getMethod( 'operation_input' );
+		$method  = ( new ReflectionClass( PortabilityApplicationService::class ) )->getMethod( 'package_operation' );
 
-		$input = $method->invoke( $this->application(), $item, 'imported-pat', false );
-
-		self::assertSame( 'imported-pat', $input['credential_id'] );
-		self::assertSame( '0', $input['private'] );
-		self::assertSame( DeploymentPolicy::DISABLED->value, $input['deployment_policy'] );
-		self::assertSame( '1', $method->invoke( $this->application(), $item, 'imported-pat', true )['private'] );
+		$operation = $method->invoke( $this->application(), $item, 'imported-pat', false );
+		self::assertInstanceOf( \RAN\PackageOperation::class, $operation );
+		self::assertSame( 'imported-pat', $operation->credential_id );
+		self::assertFalse( $operation->is_private );
+		self::assertSame( DeploymentPolicy::DISABLED, $operation->deployment_policy );
+		$private_operation = $method->invoke( $this->application(), $item, 'imported-pat', true );
+		self::assertInstanceOf( \RAN\PackageOperation::class, $private_operation );
+		self::assertTrue( $private_operation->is_private );
 	}
 
 	public function test_blueprint_success_requires_an_exact_disabled_read_back(): void {
@@ -4495,8 +4510,26 @@ PHP;
 		);
 	}
 
+	private function native_prospective_facade( RepositoryProvider $provider ): NativeProspectiveReleaseFacade {
+		$registry = new ProviderRegistry( array( $provider ), new ProviderSecretPolicyCatalog() );
+		return new NativeProspectiveReleaseFacade(
+			new PackageRepositoryRequestResolver( $registry ),
+			$this->createStub( WordPressCorePackageExecutor::class ),
+			$this->createStub( PluginRepository::class ),
+			$this->createStub( ThemeRepository::class ),
+			$this->createStub( WordPressUpdaterLock::class ),
+			$registry,
+			can_manage: static fn (): bool => self::fail( 'Internal Blueprint release operations must not run public add-on capability checks.' ),
+			verify_nonce: static fn (): bool => self::fail( 'Internal Blueprint release operations must not verify CSRF nonces.' ),
+			current_user_id: static fn (): int => 7,
+			source_guard: new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ),
+			unresolved_attempt: static fn (): bool => false,
+			destination_exists: static fn (): bool => false
+		);
+	}
+
 	/** @param-out TemporaryCredentialProvider $provider */
-	private function preview_controller( SecretsFile $secrets, bool $installed = false, string $type = 'plugin', ?TemporaryCredentialProvider &$provider = null, ?ProspectiveReleaseFacade $prospective = null, ?\RAN\RepositoryProvider\ProviderCredentialStore $provider_credentials = null ): PortabilityController {
+	private function preview_controller( SecretsFile $secrets, bool $installed = false, string $type = 'plugin', ?TemporaryCredentialProvider &$provider = null, ?NativeProspectiveReleaseFacade $prospective = null, ?\RAN\RepositoryProvider\ProviderCredentialStore $provider_credentials = null ): PortabilityController {
 		$plugins = $this->createStub( PluginRepository::class );
 		$themes  = $this->createStub( ThemeRepository::class );
 		$plugins->method( 'is_installed' )->willReturn( $installed && 'plugin' === $type );

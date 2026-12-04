@@ -8,8 +8,8 @@ use InvalidArgumentException;
 use RAN\AddOn\Portability\PortabilityApplyResult;
 use RAN\AddOn\Portability\PortabilityCandidate;
 use RAN\AddOn\Portability\PortabilityReviewResult;
+use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
-use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
 use RAN\Admin\PublicRepositoryLookupProfileStore;
 use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\Deployment\DeploymentOutcome;
@@ -42,7 +42,7 @@ final readonly class PortabilityApplicationService {
 		private SecretsFile $secrets,
 		private ?NativeReleaseTrackingFacade $release_tracking = null,
 		private ManagedReleaseStore $release_store = new ManagedReleaseStore(),
-		private ?ProspectiveReleaseFacade $prospective_releases = null,
+		private ?NativeProspectiveReleaseFacade $prospective_releases = null,
 		private ?ProviderRegistry $providers = null,
 		private PublicRepositoryLookupProfileStore $public_lookup_profiles = new PublicRepositoryLookupProfileStore(),
 		private RepositoryBranchCheckEvidenceStore $branch_check_evidence = new RepositoryBranchCheckEvidenceStore()
@@ -175,7 +175,7 @@ final readonly class PortabilityApplicationService {
 					$action,
 					$decision['target_id'] ?? ( null === $credential ? ( $target_credential_ids[ $index ] ?? null ) : null ),
 					$repository_private,
-					fn ( BlueprintPlanItem $verified, ?string $credential_id, bool $repository_private ): BlueprintPlanItem => $this->review_release_install( $verified, $credential_id, $repository_private )
+					fn ( BlueprintPlanItem $verified, ?string $credential_id ): BlueprintPlanItem => $this->review_release_install( $verified, $credential_id )
 				);
 		}
 
@@ -183,7 +183,7 @@ final readonly class PortabilityApplicationService {
 	}
 
 	/** Runs only for a repository-verified Release INSTALL preview. */
-	private function review_release_install( BlueprintPlanItem $item, ?string $credential_id, bool $repository_private ): BlueprintPlanItem {
+	private function review_release_install( BlueprintPlanItem $item, ?string $credential_id ): BlueprintPlanItem {
 		$configuration = $item->package->release_configuration;
 		if ( TargetPackageAction::INSTALL !== $item->action || null === $configuration ) {
 			return $item;
@@ -191,17 +191,18 @@ final readonly class PortabilityApplicationService {
 		if ( null === $this->prospective_releases ) {
 			return new BlueprintPlanItem( $item->package, TargetPackageAction::BLOCKED, TargetPackageReason::PROVIDER_TEMPORARILY_UNAVAILABLE );
 		}
-		$request = $this->release_repository_request( $item, $credential_id, $repository_private, DeploymentPolicy::MANUAL );
 		$channel = $configuration->channel();
 		if ( ! in_array( $channel, array( 'stable', 'prerelease' ), true ) ) {
 			return new BlueprintPlanItem( $item->package, TargetPackageAction::BLOCKED, TargetPackageReason::RELEASE_UNAVAILABLE );
 		}
 		try {
-			$list = $this->prospective_releases->list_candidates(
+			$list = $this->prospective_releases->list_candidates_for_repository(
 				$item->package->type,
-				$request,
+				$item->package->provider,
+				$item->package->repository,
 				$channel,
-				wp_create_nonce( $this->prospective_releases->nonce_action( 'list_candidates', $item->package->type ) )
+				$credential_id,
+				$item->package->provider_repository_id
 			);
 		} catch ( Throwable ) {
 			return new BlueprintPlanItem( $item->package, TargetPackageAction::BLOCKED, TargetPackageReason::PROVIDER_TEMPORARILY_UNAVAILABLE );
@@ -216,13 +217,15 @@ final readonly class PortabilityApplicationService {
 		}
 		$candidate = $candidates[0];
 		try {
-			$inspection = $this->prospective_releases->inspect(
+			$inspection = $this->prospective_releases->inspect_for_repository(
 				$item->package->type,
-				$request,
+				$item->package->provider,
+				$item->package->repository,
 				$candidate['release_id'],
 				$candidate['tag'],
 				$channel,
-				wp_create_nonce( $this->prospective_releases->nonce_action( 'inspect', $item->package->type ) )
+				$credential_id,
+				$item->package->provider_repository_id
 			);
 		} catch ( Throwable ) {
 			return new BlueprintPlanItem( $item->package, TargetPackageAction::BLOCKED, TargetPackageReason::PROVIDER_TEMPORARILY_UNAVAILABLE );
@@ -402,8 +405,8 @@ final readonly class PortabilityApplicationService {
 			$credential_action,
 			$target_credential_id,
 			$repository_private,
-			$release_install ? function ( BlueprintPlanItem $verified, ?string $credential_id, bool $repository_private ) use ( $release_review ): BlueprintPlanItem {
-				$reviewed = $this->review_release_install( $verified, $credential_id, $repository_private );
+			$release_install ? function ( BlueprintPlanItem $verified, ?string $credential_id ) use ( $release_review ): BlueprintPlanItem {
+				$reviewed = $this->review_release_install( $verified, $credential_id );
 				return $release_review === $reviewed->release_review
 					? $reviewed
 					: new BlueprintPlanItem( $verified->package, TargetPackageAction::BLOCKED, TargetPackageReason::RELEASE_REVIEW_CHANGED );
@@ -481,10 +484,7 @@ final readonly class PortabilityApplicationService {
 			if ( TargetPackageAction::INSTALL === $item->action && null !== $item->package->release_configuration ) {
 				return $this->install_release( $item, $credential_id, $repository_private, $credential_state );
 			}
-			$operation = PackageOperation::from_input(
-				'install-' . $item->package->type,
-				$this->operation_input( $item, $credential_id, $repository_private )
-			);
+			$operation = $this->package_operation( $item, $credential_id, $repository_private );
 			$result    = null !== $item->package->release_configuration
 				? $this->adopt_release( $operation, $item )
 				: $this->operations->execute( $operation );
@@ -529,14 +529,16 @@ final readonly class PortabilityApplicationService {
 			return $this->result( 'failed', __( 'The reviewed release candidate is no longer valid. Review the Blueprint before making another change.', 'ran-booster' ), $credential_state );
 		}
 		try {
-			$result = $this->prospective_releases->install(
+			$result = $this->prospective_releases->install_for_repository(
 				$item->package->type,
-				$this->release_repository_request( $item, $credential_id, $repository_private, DeploymentPolicy::DISABLED ),
+				$item->package->provider,
+				$item->package->repository,
 				$review['release_id'],
 				$review['tag'],
 				$review['fingerprint'],
 				$channel,
-				wp_create_nonce( $this->prospective_releases->nonce_action( 'install', $item->package->type, $item->package->identifier, DeploymentPolicy::DISABLED ) ),
+				$credential_id,
+				$item->package->provider_repository_id,
 				$item->package->identifier,
 				DeploymentPolicy::DISABLED
 			);
@@ -564,18 +566,6 @@ final readonly class PortabilityApplicationService {
 			return $this->result( 'failed', __( 'Booster could not confirm installation of the reviewed release. Review the Blueprint again before making another change.', 'ran-booster' ), $credential_state );
 		}
 		return $this->result( 'installed', __( 'Package installed and managed by Booster with deployment disabled. Re-enable deployment deliberately when this site is ready.', 'ran-booster' ), $credential_state );
-	}
-
-	/** @return array<string,mixed> */
-	private function release_repository_request( BlueprintPlanItem $item, ?string $credential_id, bool $repository_private, DeploymentPolicy $policy ): array {
-		return array(
-			'provider'               => $item->package->provider,
-			'repository'             => $item->package->repository,
-			'provider_repository_id' => $item->package->provider_repository_id,
-			'credential_id'          => $credential_id,
-			'private'                => $repository_private,
-			'deployment_policy'      => $policy->value,
-		);
 	}
 
 	/** @return array{status: string, package: Package} */
@@ -764,39 +754,35 @@ final readonly class PortabilityApplicationService {
 		}
 		try {
 			// Validate requested identity before any credential import or provider work.
-			PackageOperation::from_input( 'install-' . $item->package->type, $this->operation_input( $item, null, false ) );
+			$this->package_operation( $item, null, false );
 			return true;
 		} catch ( InvalidArgumentException ) {
 			return false;
 		}
 	}
 
-	/** @return array<string, string> */
-	private function operation_input( BlueprintPlanItem $item, ?string $credential_id, bool $repository_private ): array {
+	private function package_operation( BlueprintPlanItem $item, ?string $credential_id, bool $repository_private ): PackageOperation {
 		$package = $item->package;
-		$input   = array(
-			'provider'                            => $package->provider,
-			'repository'                          => $package->repository,
-			'branch'                              => $package->branch,
-			'provider_repository_id'              => $package->provider_repository_id,
-			'provider_repository_identity_source' => 'resolved',
-			'credential_id'                       => $credential_id ?? '',
-			'private'                             => $repository_private ? '1' : '0',
-			'deployment_policy'                   => DeploymentPolicy::DISABLED->value,
-			'package_slug'                        => 'plugin' === $package->type ? explode( '/', $package->identifier, 2 )[0] : $package->identifier,
-			'subdirectory'                        => $package->subdirectory ?? '',
-		);
-		if ( TargetPackageAction::INSTALL === $item->action && null !== $package->selection ) {
-			$input['selected_commit']     = (string) $package->selection['commit'];
-			$input['expected_identifier'] = $package->identifier;
-		}
-		if ( TargetPackageAction::ADOPT === $item->action ) {
-			$input['dry-run']          = '1';
-			$input['exact_identifier'] = '1';
-			$input[ 'plugin' === $package->type ? 'file' : 'stylesheet' ] = $package->identifier;
-		}
+		$adopt   = TargetPackageAction::ADOPT === $item->action;
+		$install = TargetPackageAction::INSTALL === $item->action;
 
-		return $input;
+		return PackageOperation::for_package_install(
+			$package->type,
+			$package->provider,
+			$package->repository,
+			$package->branch,
+			$package->provider_repository_id,
+			'resolved',
+			$credential_id,
+			$repository_private,
+			DeploymentPolicy::DISABLED,
+			'plugin' === $package->type ? explode( '/', $package->identifier, 2 )[0] : $package->identifier,
+			$package->subdirectory,
+			$adopt,
+			$adopt ? $package->identifier : null,
+			$install && null !== $package->selection ? (string) $package->selection['commit'] : null,
+			$install && null !== $package->selection ? $package->identifier : null
+		);
 	}
 
 	private function credential_for( PackageBlueprint $blueprint, BlueprintPlanItem $item, ?int &$ordinal = null ): ?BlueprintCredential {

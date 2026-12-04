@@ -2577,6 +2577,154 @@ final class PackageOperationServiceTest extends TestCase {
 		return $parameters;
 	}
 
+	public function test_typed_for_package_install_uses_explicit_adopt_flag_and_enforces_invariants(): void {
+		$install = PackageOperation::for_package_install(
+			'plugin',
+			'gh',
+			"owner\\team/repo'name",
+			'main',
+			"opaque\\id'42",
+			'resolved',
+			'deploy-profile',
+			false,
+			DeploymentPolicy::DISABLED,
+			'Example',
+			null,
+			false,
+			null,
+			str_repeat( 'a', 40 ),
+			'example/example.php'
+		);
+		self::assertFalse( $install->link_only );
+		self::assertTrue( $install->is_deployment() );
+		self::assertNull( $install->identifier );
+		self::assertSame( 'example', $install->package_slug );
+		self::assertSame( "opaque\\id'42", $install->provider_repository_id );
+		self::assertSame( "owner\\team/repo'name", $install->repository );
+		self::assertFalse( $install->is_private );
+
+		$adopt = PackageOperation::for_package_install(
+			'plugin',
+			'gh',
+			'owner/Example',
+			'main',
+			'R_example',
+			'resolved',
+			null,
+			false,
+			DeploymentPolicy::DISABLED,
+			'Example',
+			null,
+			true,
+			'Example/example.php'
+		);
+		self::assertTrue( $adopt->link_only );
+		self::assertFalse( $adopt->is_deployment() );
+		self::assertSame( 'Example/example.php', $adopt->identifier );
+		self::assertSame( 'Example', $adopt->package_slug );
+
+		foreach ( array(
+			'identifier without adopt'           => static fn (): PackageOperation => PackageOperation::for_package_install( 'plugin', 'gh', 'owner/example', 'main', 'R_1', 'resolved', null, false, DeploymentPolicy::DISABLED, 'example', null, false, 'example/example.php' ),
+			'selected commit with adopt'         => static fn (): PackageOperation => PackageOperation::for_package_install( 'plugin', 'gh', 'owner/example', 'main', 'R_1', 'resolved', null, false, DeploymentPolicy::DISABLED, 'example', null, true, 'example/example.php', str_repeat( 'a', 40 ) ),
+			'expected identifier with adopt'     => static fn (): PackageOperation => PackageOperation::for_package_install( 'plugin', 'gh', 'owner/example', 'main', 'R_1', 'resolved', null, false, DeploymentPolicy::DISABLED, 'example', null, true, 'example/example.php', null, 'example/example.php' ),
+			'control character in repository ID' => static fn (): PackageOperation => PackageOperation::for_package_install( 'plugin', 'gh', 'owner/example', 'main', "R_1\nbad", 'resolved', null, false, DeploymentPolicy::DISABLED, 'example', null, true, 'example/example.php' ),
+		) as $label => $call ) {
+			try {
+				$call();
+				self::fail( 'Expected invalid typed operation to refuse: ' . $label );
+			} catch ( InvalidArgumentException $failure ) {
+				self::assertNotSame( '', $failure->getMessage(), $label );
+			}
+		}
+	}
+
+	public function test_admin_and_transporter_adoption_of_the_same_installed_package_produce_identical_management_identity(): void {
+		$admin_plugin       = Plugin::from_wp_array(
+			'example/example.php',
+			array(
+				'Name'        => 'Example',
+				'PluginURI'   => '',
+				'Version'     => '1.0.0',
+				'Description' => '',
+				'Author'      => '',
+				'AuthorURI'   => '',
+				'TextDomain'  => '',
+				'DomainPath'  => '',
+				'Network'     => false,
+				'Title'       => 'Example',
+				'AuthorName'  => '',
+			)
+		);
+		$transporter_plugin = clone $admin_plugin;
+
+		$admin_plugins       = new OperationPluginRepository( $admin_plugin );
+		$admin_service       = $this->service(
+			$admin_plugins,
+			new OperationThemeRepository( new OperationTheme( 'example' ) ),
+			new OperationCoordinator()
+		);
+		$transporter_plugins = new OperationPluginRepository( $transporter_plugin );
+		$transporter_service = $this->service(
+			$transporter_plugins,
+			new OperationThemeRepository( new OperationTheme( 'example' ) ),
+			new OperationCoordinator()
+		);
+
+		$admin_operation       = PackageOperation::from_input(
+			'install-plugin',
+			array(
+				'provider'                            => 'gh',
+				'repository'                          => 'owner/example',
+				'branch'                              => 'main',
+				'provider_repository_id'              => 'R_example',
+				'provider_repository_identity_source' => 'resolved',
+				'credential_id'                       => 'deploy-profile',
+				'private'                             => '1',
+				'deployment_policy'                   => DeploymentPolicy::DISABLED->value,
+				'package_slug'                        => 'example',
+				'subdirectory'                        => 'packages/example',
+				'dry-run'                             => '1',
+				'exact_identifier'                    => '1',
+				'file'                                => 'example/example.php',
+			)
+		);
+		$transporter_operation = PackageOperation::for_package_install(
+			'plugin',
+			'gh',
+			'owner/example',
+			'main',
+			'R_example',
+			'resolved',
+			'deploy-profile',
+			true,
+			DeploymentPolicy::DISABLED,
+			'example',
+			'packages/example',
+			true,
+			'example/example.php'
+		);
+
+		$admin_result       = $admin_service->execute( $admin_operation );
+		$transporter_result = $transporter_service->execute( $transporter_operation );
+
+		$admin_package       = $admin_result['package'] ?? null;
+		$transporter_package = $transporter_result['package'] ?? null;
+		self::assertSame( 'linked', $admin_result['status'] );
+		self::assertSame( 'linked', $transporter_result['status'] );
+		self::assertInstanceOf( Plugin::class, $admin_package );
+		self::assertInstanceOf( Plugin::class, $transporter_package );
+		self::assertSame( $admin_package->get_identifier(), $transporter_package->get_identifier() );
+		self::assertSame( $admin_package->get_provider_code(), $transporter_package->get_provider_code() );
+		self::assertSame( $admin_package->get_provider_repository_id(), $transporter_package->get_provider_repository_id() );
+		self::assertSame( (string) $admin_package->get_repository(), (string) $transporter_package->get_repository() );
+		self::assertSame( $admin_package->get_branch(), $transporter_package->get_branch() );
+		self::assertSame( $admin_package->get_subdirectory(), $transporter_package->get_subdirectory() );
+		self::assertSame( $admin_package->get_credential_id(), $transporter_package->get_credential_id() );
+		self::assertSame( $admin_package->is_private(), $transporter_package->is_private() );
+		self::assertSame( $admin_package->get_deployment_policy(), $transporter_package->get_deployment_policy() );
+		self::assertSame( $admin_package->get_source(), $transporter_package->get_source() );
+	}
+
 	private function plugin( string $file = 'example/example.php', string $repository_id = 'R_example' ): Plugin {
 		$plugin     = Plugin::from_wp_array(
 			$file,

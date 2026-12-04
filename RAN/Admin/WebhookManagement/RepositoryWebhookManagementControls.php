@@ -168,7 +168,7 @@ final class RepositoryWebhookManagementControls {
 		if ( ! is_array( $model ) && $metadata instanceof ProviderMetadata ) {
 			list( $reason, $notice ) = ! $has_branch_consumer
 				? array( __( 'Webhook operations are unavailable while no eligible Branch package uses this repository.', 'ran-booster' ), null )
-				: $this->repository_webhook_unavailable_reason( $provider_code, $repository_id );
+				: $this->repository_webhook_unavailable_reason( $provider_code );
 			$model                   = $this->display->unavailable_panel(
 				$provider_code,
 				$metadata->label,
@@ -227,42 +227,21 @@ final class RepositoryWebhookManagementControls {
 
 	/**
 	 * Explain a failed local readiness projection without probing a provider.
+	 * Repository-level reasons never reach this page: their rows are review-only.
 	 *
 	 * @return array{0:string,1:string} Plain text for button titles, and escaped HTML with its one link for the notice.
 	 */
-	private function repository_webhook_unavailable_reason( string $provider_code, string $repository_id ): array {
-		$packages = WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '&panel=repositories&repository=' . rawurlencode( $repository_id ) . '&repository_view=status' ) . '#ran-booster-repository-packages-heading';
-		$messages = array(
-			/* translators: 1: opening link tag to this repository's packages; 2: closing link tag. */
-			'repository_identity_unavailable' => __( 'Webhook setup is unavailable because this repository has no stable %1$sGit provider identity%2$s.', 'ran-booster' ),
-			/* translators: 1: opening link tag to this repository's packages; 2: closing link tag. */
-			'repository_identity_conflict'    => __( 'Webhook setup is unavailable because %1$smanaged packages%2$s disagree about this repository identity.', 'ran-booster' ),
-			/* translators: 1: opening link tag to this repository's packages; 2: closing link tag. */
-			'repository_locator_invalid'      => __( 'Webhook setup is unavailable because the saved %1$srepository address%2$s is invalid.', 'ran-booster' ),
-		);
+	private function repository_webhook_unavailable_reason( string $provider_code ): array {
 		$fallback = __( 'Webhook setup is unavailable until Booster can confirm this managed repository.', 'ran-booster' );
 		try {
-			$readiness = $this->readiness->evaluate( $provider_code );
-			$codes     = $readiness['site']['reason_codes'];
-			foreach ( $readiness['repositories'] as $repository ) {
-				if ( ( $repository['repository_id'] ?? null ) === $repository_id ) {
-					$codes = array_merge( $codes, is_array( $repository['reason_codes'] ?? null ) ? $repository['reason_codes'] : array() );
-				}
-			}
-			$site = WebhookDisplayModel::primary_site_reason( $codes );
-			if ( null !== $site ) {
-				return array( (string) WebhookDisplayModel::site_reason_message( $site ), (string) WebhookDisplayModel::site_reason_message( $site, true ) );
-			}
-			foreach ( $codes as $code ) {
-				if ( is_string( $code ) && isset( $messages[ $code ] ) ) {
-					return array( WebhookDisplayModel::link_sentence( $messages[ $code ], $packages, false ), WebhookDisplayModel::link_sentence( $messages[ $code ], $packages, true ) );
-				}
-			}
+			$site = WebhookDisplayModel::primary_site_reason( $this->readiness->evaluate( $provider_code )['site']['reason_codes'] );
 		} catch ( \Throwable ) {
-			return array( $fallback, esc_html( $fallback ) );
+			$site = null;
 		}
 
-		return array( $fallback, esc_html( $fallback ) );
+		return null === $site
+			? array( $fallback, esc_html( $fallback ) )
+			: array( (string) WebhookDisplayModel::site_reason_message( $site ), (string) WebhookDisplayModel::site_reason_message( $site, true ) );
 	}
 
 	private function render_repository_webhook_setup_region( string $panel, string $actions = '' ): void {

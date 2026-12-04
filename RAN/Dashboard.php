@@ -1402,9 +1402,9 @@ class Dashboard {
 		}
 		$ids = array();
 		foreach ( $repository_ids as $repository_id ) {
-			$trimmed = trim( $repository_id );
-			if ( '' !== $trimmed && strlen( $trimmed ) <= 191 ) {
-				$ids[ $trimmed ] = $trimmed;
+			$id = AdminRoutes::repository_id( $repository_id );
+			if ( '' !== $id ) {
+				$ids[ $id ] = $id;
 			}
 		}
 		$ids = array_values( $ids );
@@ -1444,7 +1444,7 @@ class Dashboard {
 			if ( ! is_array( $repository ) || PackageSource::RELEASE_ASSET->value === ( $repository['source'] ?? null ) ) {
 				continue;
 			}
-			$id = is_string( $repository['repository_id'] ?? null ) ? trim( $repository['repository_id'] ) : '';
+			$id = AdminRoutes::repository_id( $repository['repository_id'] ?? null );
 			if ( '' !== $id ) {
 				$ids[] = $id;
 			}
@@ -1476,11 +1476,11 @@ class Dashboard {
 		}
 		$repository    = is_array( $branch_readiness['repository'] ?? null ) ? $branch_readiness['repository'] : array();
 		$reasons       = is_array( $repository['reason_codes'] ?? null ) ? $repository['reason_codes'] : array();
-		$readiness_id  = is_string( $repository['repository_id'] ?? null ) ? trim( $repository['repository_id'] ) : '';
+		$readiness_id  = AdminRoutes::repository_id( $repository['repository_id'] ?? null );
 		$repository_id = '' !== $readiness_id
 			? $readiness_id
 			: ( array() === array_intersect( array( 'repository_identity_conflict', 'repository_locator_invalid' ), $reasons )
-				? trim( (string) ( $package->get_provider_repository_id() ?? '' ) )
+				? AdminRoutes::repository_id( $package->get_provider_repository_id() )
 				: '' );
 		$deliveries    = $this->verified_repository_pushes( $provider, '' === $repository_id ? array() : array( $repository_id ) );
 		if ( null === $deliveries ) {
@@ -1520,7 +1520,7 @@ class Dashboard {
 			}
 			$representatives[ $code ] ??= $package;
 			$repository_ids[ $code ]  ??= array();
-			$repository_id              = trim( (string) ( $package->get_provider_repository_id() ?? '' ) );
+			$repository_id              = AdminRoutes::repository_id( $package->get_provider_repository_id() );
 			if ( '' !== $repository_id ) {
 				$repository_ids[ $code ][] = $repository_id;
 			}
@@ -1998,13 +1998,9 @@ class Dashboard {
 			return '';
 		}
 
-		$candidate = trim( wp_unslash( $value ) );
+		$candidate = wp_unslash( $value );
 
-		return '' !== $candidate
-			&& strlen( $candidate ) <= 191
-			&& 1 !== preg_match( '/[\x00-\x1F\x7F]/', $candidate )
-			? $candidate
-			: '';
+		return AdminRoutes::repository_id( 'repository' === $key ? $candidate : trim( $candidate ) );
 	}
 
 	/**

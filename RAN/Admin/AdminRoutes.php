@@ -20,4 +20,14 @@ final class AdminRoutes {
 
 	/** Provider views that replace the overview with a management card. */
 	public const PROVIDER_MANAGEMENT_VIEWS = array( 'credentials', 'signing-secrets' );
+
+	/** Validate an opaque, already unslashed provider ID used in administration. */
+	public static function repository_id( mixed $value ): string {
+		return is_string( $value )
+			&& strlen( $value ) <= 191
+			&& '' !== trim( $value )
+			&& 1 !== preg_match( '/[\x00-\x1F\x7F]/', $value )
+			? $value
+			: '';
+	}
 }

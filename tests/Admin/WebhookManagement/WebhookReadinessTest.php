@@ -224,6 +224,128 @@ final class WebhookReadinessTest extends TestCase {
 		self::assertSame( array(), $covered( array( 'configured' => false ) + $owner ) );
 	}
 
+	public function test_provider_ids_compare_as_exact_strings(): void {
+		$readiness  = $this->readiness(
+			array(
+				$this->branch_package( 'owner/padded.php', ' /Owner/Repo/ ', '01', '' ),
+				$this->branch_package( 'owner/plain.php', 'owner/repo', '1', '' ),
+			)
+		);
+		$projection = $readiness->evaluate( 'gh' )['repositories'];
+
+		self::assertCount( 1, $projection );
+		self::assertNull( $projection[0]['repository_id'] );
+		self::assertSame( array( 'repository_identity_conflict' ), $projection[0]['reason_codes'] );
+		self::assertNull( $readiness->target( 'gh', '01' ) );
+		self::assertNull( $readiness->target( 'gh', '1' ) );
+	}
+
+	public function test_a_published_release_package_takes_part_in_the_identity_check(): void {
+		$conflict  = $this->readiness(
+			array(
+				$this->branch_package( 'owner/branch.php', '/Owner/Repo/', '101', '' ),
+				$this->branch_package( 'owner/release.php', 'owner/repo', '202', '', PackageSource::RELEASE_ASSET ),
+			)
+		);
+		$reused_id = $this->readiness(
+			array(
+				$this->branch_package( 'owner/branch.php', '/Owner/Repo/', '101', '' ),
+				$this->branch_package( 'owner/release.php', 'owner/other', '101', '', PackageSource::RELEASE_ASSET ),
+			)
+		);
+		$agreed    = $this->readiness(
+			array(
+				$this->branch_package( 'owner/branch.php', '/Owner/Repo/', '101', '' ),
+				$this->branch_package( 'owner/release.php', 'owner/repo', '101', '', PackageSource::RELEASE_ASSET ),
+			)
+		);
+
+		$blocked = $conflict->evaluate( 'gh' )['repositories'];
+		self::assertCount( 1, $blocked );
+		self::assertSame( array( 'owner/branch.php' ), $blocked[0]['package_references'] );
+		self::assertSame( array( 'repository_identity_conflict' ), $blocked[0]['reason_codes'] );
+		self::assertNull( $conflict->target( 'gh', '101' ) );
+		self::assertSame( array( 'repository_identity_conflict' ), $reused_id->evaluate( 'gh' )['repositories'][0]['reason_codes'] );
+		self::assertNull( $reused_id->target( 'gh', '101' ) );
+		self::assertSame( '101', $agreed->evaluate( 'gh' )['repositories'][0]['repository_id'] );
+		self::assertNotNull( $agreed->target( 'gh', '101' ) );
+	}
+
+	public function test_package_order_does_not_change_the_repository_or_its_owner_secret(): void {
+		$profile_id = 'wh_' . str_repeat( 'b', 24 );
+		$profiles   = array(
+			$profile_id => array(
+				'label'      => 'Owner secret',
+				'scope'      => 'owner',
+				'target'     => 'Owner',
+				'source'     => 'file',
+				'immutable'  => false,
+				'configured' => true,
+			),
+		);
+		$padded     = $this->branch_package( 'owner/padded.php', ' /Owner/Repo/ ', '101', '' );
+		$plain      = $this->branch_package( 'owner/plain.php', 'owner/repo', '101', '' );
+		$results    = array();
+		foreach ( array( array( $padded, $plain ), array( $plain, $padded ), array( $padded ) ) as $packages ) {
+			$locator      = 1 === count( $packages ) ? ' /Owner/Repo/ ' : 'owner/repo';
+			$readiness    = $this->readiness( $packages, array(), array(), $profiles );
+			$repositories = $readiness->evaluate( 'gh' )['repositories'];
+			self::assertCount( 1, $repositories );
+			self::assertSame( WebhookReadiness::SECRET_SHARED, $repositories[0]['local_secret_coverage'] );
+			$choices = $readiness->webhook_profile_choices( 'gh', '101' );
+			self::assertSame( array( $profile_id ), array_column( $choices, 'id' ) );
+			$covered = WebhookReadiness::covered_repositories( $repositories, $profiles[ $profile_id ] );
+			self::assertSame(
+				array(
+					array(
+						'repository'    => $locator,
+						'repository_id' => '101',
+					),
+				),
+				$covered
+			);
+			$results[] = array(
+				'repositories' => $repositories,
+				'choices'      => $choices,
+				'covered'      => $covered,
+			);
+		}
+
+		self::assertSame( $results[0], $results[1] );
+	}
+
+	public function test_a_slash_only_locator_never_matches_a_blank_profile_target(): void {
+		$profiles = array();
+		foreach ( array( '', '/', ' / ' ) as $index => $target ) {
+			$profiles[ 'wh_' . str_repeat( (string) $index, 24 ) ] = array(
+				'label'      => 'Blank owner ' . $index,
+				'scope'      => 'owner',
+				'target'     => $target,
+				'source'     => 'file',
+				'immutable'  => false,
+				'configured' => true,
+			);
+		}
+		$profiles[ 'wh_' . str_repeat( 'f', 24 ) ] = array(
+			'label'        => 'Blank repository',
+			'scope'        => 'repository',
+			'target'       => '',
+			'authority_id' => '301',
+			'source'       => 'file',
+			'immutable'    => false,
+			'configured'   => true,
+		);
+
+		$readiness    = $this->readiness( array( $this->branch_package( 'owner/slash.php', '/', '301', '' ) ), array(), array(), $profiles );
+		$repositories = $readiness->evaluate( 'gh' )['repositories'];
+
+		self::assertSame( WebhookReadiness::SECRET_NONE, $repositories[0]['local_secret_coverage'] );
+		self::assertSame( array(), $readiness->webhook_profile_choices( 'gh', '301' ) );
+		foreach ( $profiles as $profile ) {
+			self::assertSame( array(), WebhookReadiness::covered_repositories( $repositories, $profile ) );
+		}
+	}
+
 	public function test_webhook_profile_choices_filters_to_mutable_file_profiles_applicable_to_repository(): void {
 		$matching_repo_id  = 'wh_' . str_repeat( 'a', 24 );
 		$matching_owner_id = 'wh_' . str_repeat( 'b', 24 );

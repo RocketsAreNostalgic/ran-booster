@@ -276,9 +276,7 @@ $edit_readiness_repository       = is_array( $package_branch_readiness['reposito
 $edit_readiness_reasons          = is_array( $edit_readiness_repository['reason_codes'] ?? null )
 	? $edit_readiness_repository['reason_codes']
 	: array();
-$edit_readiness_repository_id    = is_string( $edit_readiness_repository['repository_id'] ?? null )
-	? trim( $edit_readiness_repository['repository_id'] )
-	: '';
+$edit_readiness_repository_id    = \RAN\Admin\AdminRoutes::repository_id( $edit_readiness_repository['repository_id'] ?? null );
 $edit_push_repository_id         = '' !== $edit_readiness_repository_id
 	? $edit_readiness_repository_id
 	: ( array() === array_intersect( array( 'repository_identity_conflict', 'repository_locator_invalid' ), $edit_readiness_reasons )

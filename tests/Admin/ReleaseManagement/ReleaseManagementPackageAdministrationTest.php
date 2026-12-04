@@ -515,7 +515,31 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringNotContainsString( 'extra-11', $html );
 	}
 
-	private function conflict_controls( bool $unavailable = false, int $extra_count = 0 ): \RAN\Admin\ReleaseManagement\ReleaseManagementControls {
+	/** @return iterable<string, array{string}> */
+	public static function release_conflict_link_ids(): iterable {
+		yield 'padded id' => array( 'repo-id ' );
+		yield 'query characters' => array( 'repo+id%20&view#part' );
+	}
+
+	#[DataProvider( 'release_conflict_link_ids' )]
+	public function test_release_conflict_link_round_trips_the_exact_repository_id( string $repository_id ): void {
+		$package  = new PackageProjection();
+		$controls = $this->conflict_controls( extra_count: 12, repository_id: $repository_id );
+		ob_start();
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+		$html = (string) ob_get_clean();
+		if ( 1 !== preg_match( '~href="([^"]+)">View all conflicting packages</a>~', $html, $matches ) ) {
+			self::fail( 'The release conflict must link to the repository status.' );
+		}
+		$parts = \RAN\Admin\ReleaseManagement\wp_parse_url( html_entity_decode( $matches[1] ) );
+		self::assertIsArray( $parts );
+		$query = array();
+		\RAN\Admin\ReleaseManagement\wp_parse_str( $parts['query'] ?? '', $query );
+		self::assertSame( $repository_id, $query['repository'] ?? null );
+		self::assertSame( 'status', $query['repository_view'] ?? null );
+	}
+
+	private function conflict_controls( bool $unavailable = false, int $extra_count = 0, string $repository_id = '101' ): \RAN\Admin\ReleaseManagement\ReleaseManagementControls {
 		$database = new \RAN\Tests\Support\RepositorySourceGuardDatabase();
 		foreach ( array( array( 1, 'example/example.php' ), array( 1, 'nested/nested.php' ), array( 2, 'companion-theme' ) ) as [ $type, $identifier ] ) {
 			$database->rows[] = (object) array(
@@ -523,7 +547,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 				'package'                => $identifier,
 				'source'                 => 'branch',
 				'provider'               => 'gh',
-				'provider_repository_id' => '101',
+				'provider_repository_id' => $repository_id,
 			);
 		}
 		for ( $i = 0; $i < $extra_count; ++$i ) {
@@ -532,12 +556,12 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 				'package'                => 'extra-' . $i,
 				'source'                 => 'branch',
 				'provider'               => 'gh',
-				'provider_repository_id' => '101',
+				'provider_repository_id' => $repository_id,
 			);
 		}
 		$database->last_error = $unavailable ? 'Read unavailable' : '';
 		return ReleaseManagementFixture::controls(
-			new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( failure_code: 'release_repository_conflict' ) ),
+			new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( failure_code: 'release_repository_conflict', repository_id: $repository_id ) ),
 			source_guard: new \RAN\Storage\RepositorySourceGuard( $database, $this->createStub( \RAN\Storage\Database::class ) )
 		);
 	}

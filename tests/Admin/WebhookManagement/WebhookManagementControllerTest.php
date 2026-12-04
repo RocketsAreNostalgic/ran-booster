@@ -45,6 +45,44 @@ final class WebhookManagementControllerTest extends TestCase {
 		$_GET = array();
 	}
 
+	/** @return iterable<string, array{string}> */
+	public static function webhook_request_repository_ids(): iterable {
+		yield 'padded id' => array( 'repo-id ' );
+		yield 'query characters' => array( 'repo+id%20&view#part' );
+	}
+
+	#[DataProvider( 'webhook_request_repository_ids' )]
+	public function test_webhook_action_uses_the_exact_id_for_nonce_and_branch_return( string $repository_id ): void {
+		$provider                 = new ControllerTestLifecycleProvider(
+			upsert_result: self::op_result( 'succeeded', 'configured_pending_delivery', 'configured_pending_delivery', 'matched' ),
+			ping_result: self::op_result( 'succeeded', 'ping_requested', 'unverified', 'unknown' )
+		);
+		$controller               = $this->harness( $provider, repository_id: $repository_id )['controller'];
+		$request                  = $this->post_request( 'upsert', 'cred_1', self::SECRET_ID );
+		$request['repository_id'] = $repository_id;
+		$request['return_url']    = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=' . rawurlencode( $repository_id ) . '&repository_view=branch';
+		$query                    = $this->query_of( $controller->handle_admin_post( $request, 'nonce:ran_booster_repository_webhook_upsert_gh_' . $repository_id ) );
+
+		self::assertSame( array( 'upsert', 'ping' ), $provider->calls );
+		self::assertSame( $repository_id, $query['repository'] ?? null );
+		self::assertSame( 'branch', $query['repository_view'] ?? null );
+		$_GET = $query;
+		self::assertSame( 'configured_pending_delivery', $controller->panel_context( 'gh', $repository_id )['result'] );
+
+		$since = $query['webhook_management_since'] ?? null;
+		self::assertIsString( $since );
+		self::assertFalse(
+			$controller->delivery_status(
+				array(
+					'provider_code' => 'gh',
+					'repository_id' => $repository_id,
+					'since'         => $since,
+					'_wpnonce'      => 'nonce:' . WebhookManagementController::delivery_nonce_action( 'gh', $repository_id, $since ),
+				)
+			)
+		);
+	}
+
 	public function test_upsert_runs_explicit_ping_and_records_state_and_listen_since(): void {
 		$provider = new ControllerTestLifecycleProvider(
 			upsert_result: self::op_result( 'succeeded', 'configured_pending_delivery', 'configured_pending_delivery', 'matched' ),
@@ -565,12 +603,12 @@ final class WebhookManagementControllerTest extends TestCase {
 	 *   secrets: ControllerTestSecretsFile
 	 * }
 	 */
-	private function harness( ControllerTestLifecycleProvider $provider, array $state_rows = array(), ?callable $clock = null, ?callable $can_manage = null, ?\RAN\Activity\ActivityStore $activity = null ): array {
+	private function harness( ControllerTestLifecycleProvider $provider, array $state_rows = array(), ?callable $clock = null, ?callable $can_manage = null, ?\RAN\Activity\ActivityStore $activity = null, string $repository_id = '101' ): array {
 		$package = $this->createMock( Package::class );
 		$package->method( 'get_identifier' )->willReturn( 'owner/one.php' );
 		$package->method( 'get_provider_code' )->willReturn( 'gh' );
-		$package->method( 'get_repository' )->willReturn( new ManagedRepository( 'gh', 'owner/repo', '101', 'main', true, 'cred_1' ) );
-		$package->method( 'get_provider_repository_id' )->willReturn( '101' );
+		$package->method( 'get_repository' )->willReturn( new ManagedRepository( 'gh', 'owner/repo', $repository_id, 'main', true, 'cred_1' ) );
+		$package->method( 'get_provider_repository_id' )->willReturn( $repository_id );
 		$package->method( 'get_source' )->willReturn( PackageSource::BRANCH );
 		$package->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::AUTOMATIC );
 		$package->method( 'get_credential_id' )->willReturn( 'cred_1' );
@@ -580,7 +618,7 @@ final class WebhookManagementControllerTest extends TestCase {
 		$theme_repo = $this->createMock( ThemeRepository::class );
 		$theme_repo->method( 'all_deployment_themes' )->willReturn( array() );
 		$database = $this->createMock( Database::class );
-		$secrets  = new ControllerTestSecretsFile( self::SECRET_ID );
+		$secrets  = new ControllerTestSecretsFile( self::SECRET_ID, $repository_id );
 		$registry = new ProviderRegistry( array( $provider ) );
 
 		$storage = array(
@@ -756,7 +794,7 @@ final class ControllerTestSecretsFile extends SecretsFile {
 	public array $deleted_revisions = array();
 	public bool $fail_delete        = false;
 
-	public function __construct( private readonly string $secret_id ) {
+	public function __construct( private readonly string $secret_id, private readonly string $repository_id ) {
 		parent::__construct( '/unused/controller-secrets.php', array() );
 	}
 
@@ -788,7 +826,7 @@ final class ControllerTestSecretsFile extends SecretsFile {
 				'label'        => 'Repository secret',
 				'scope'        => 'repository',
 				'target'       => 'owner/repo',
-				'authority_id' => '101',
+				'authority_id' => $this->repository_id,
 				'source'       => 'file',
 				'immutable'    => false,
 				'configured'   => true,
@@ -804,7 +842,7 @@ final class ControllerTestSecretsFile extends SecretsFile {
 				'label'        => 'Repository secret',
 				'scope'        => 'repository',
 				'target'       => 'owner/repo',
-				'authority_id' => '101',
+				'authority_id' => $this->repository_id,
 				'source'       => 'file',
 				'immutable'    => false,
 				'configured'   => true,

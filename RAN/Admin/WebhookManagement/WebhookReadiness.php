@@ -5,10 +5,10 @@ declare( strict_types = 1 );
 namespace RAN\Admin\WebhookManagement;
 
 use Closure;
+use RAN\Admin\AdminRoutes;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderCode;
-use RAN\RepositoryProvider\RepositoryLocator;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
@@ -378,30 +378,46 @@ final class WebhookReadiness {
 	 */
 	private function repository_readiness( string $provider, array $site_reasons, ?array $profiles ): array {
 		$repositories = array();
+		// All package sources contribute identities, as on the Repositories list.
+		// Prefix provider ID keys to keep them as strings.
+		$ids_by_key = array();
+		$keys_by_id = array();
 		foreach ( array_merge( $this->plugins->all_deployment_plugins(), $this->themes->all_deployment_themes() ) as $package ) {
-			if ( ! $package instanceof Package
-				|| PackageSource::BRANCH !== $package->get_source()
-				|| $provider !== $package->get_provider_code() ) {
+			if ( ! $package instanceof Package || $provider !== $package->get_provider_code() ) {
 				continue;
 			}
 
-			$repository            = (string) $package->get_repository();
-			$key                   = strtolower( trim( $repository, '/' ) );
-			$entry                 = $repositories[ $key ] ?? array(
-				'repository'     => $repository,
-				'packages'       => array(),
-				'identities'     => array(),
-				'credential_ids' => array(),
-				'automatic'      => 0,
-				'manual'         => 0,
-				'disabled'       => 0,
+			$repository    = (string) $package->get_repository();
+			$key           = self::repository_key( $repository );
+			$repository_id = $package->get_provider_repository_id();
+			$repository_id = is_string( $repository_id ) && $this->valid_repository_id( $repository_id ) ? $repository_id : null;
+			if ( null !== $repository_id ) {
+				$ids_by_key[ $key ][ 'id:' . $repository_id ] = true;
+				$keys_by_id[ 'id:' . $repository_id ][ $key ] = true;
+			}
+			if ( PackageSource::BRANCH !== $package->get_source() ) {
+				continue;
+			}
+
+			$entry = $repositories[ $key ] ?? array(
+				'repository'       => $repository,
+				'packages'         => array(),
+				'repository_id'    => null,
+				'missing_identity' => false,
+				'credential_ids'   => array(),
+				'automatic'        => 0,
+				'manual'           => 0,
+				'disabled'         => 0,
 			);
-			$repository_id         = $package->get_provider_repository_id();
-			$entry['identities'][] = is_string( $repository_id ) && $this->valid_repository_id( $repository_id )
-				? $repository_id
-				: null;
-			$entry['packages'][]   = (string) $package->get_identifier();
-			$credential_id         = trim( $package->get_credential_id() );
+			// Prefer less padding and break ties by byte order, keeping a saved locator.
+			$length_order = strlen( $repository ) <=> strlen( $entry['repository'] );
+			if ( 0 > $length_order || ( 0 === $length_order && 0 > strcmp( $repository, $entry['repository'] ) ) ) {
+				$entry['repository'] = $repository;
+			}
+			$entry['repository_id']  ??= $repository_id;
+			$entry['missing_identity'] = $entry['missing_identity'] || null === $repository_id;
+			$entry['packages'][]       = (string) $package->get_identifier();
+			$credential_id             = trim( $package->get_credential_id() );
 			if ( '' !== $credential_id ) {
 				$entry['credential_ids'][] = $credential_id;
 			}
@@ -409,32 +425,20 @@ final class WebhookReadiness {
 			$repositories[ $key ] = $entry;
 		}
 
-		$identity_owners = array();
-		foreach ( $repositories as $key => $entry ) {
-			foreach ( array_unique( array_filter( $entry['identities'], 'is_string' ) ) as $identity ) {
-				$identity_owners[ $identity ][ $key ] = true;
-			}
-		}
-
 		ksort( $repositories, SORT_NATURAL | SORT_FLAG_CASE );
 		$readiness = array();
-		foreach ( $repositories as $entry ) {
+		foreach ( $repositories as $key => $entry ) {
 			$reasons       = array();
-			$identities    = array_values( array_unique( $entry['identities'], SORT_REGULAR ) );
-			$valid_ids     = array_values( array_filter( $identities, 'is_string' ) );
-			$repository_id = 1 === count( $valid_ids ) ? $valid_ids[0] : null;
-
-			if ( ! $this->safe_repository( $entry['repository'] ) ) {
-				$reasons[] = 'repository_locator_invalid';
-			}
-			if ( array() === $valid_ids ) {
-				$reasons[] = 'repository_identity_unavailable';
-			} elseif ( 1 !== count( $identities )
-				|| 1 !== count( $valid_ids )
-				|| 1 < count( $identity_owners[ $repository_id ] ?? array() )
+			$repository_id = $entry['repository_id'];
+			if ( 1 < count( $ids_by_key[ $key ] ?? array() )
+				|| ( null !== $repository_id && (
+					$entry['missing_identity'] || 1 < count( $keys_by_id[ 'id:' . $repository_id ] ?? array() )
+				) )
 			) {
 				$reasons[]     = 'repository_identity_conflict';
 				$repository_id = null;
+			} elseif ( null === $repository_id ) {
+				$reasons[] = 'repository_identity_unavailable';
 			}
 
 			sort( $entry['packages'], SORT_STRING );
@@ -453,7 +457,7 @@ final class WebhookReadiness {
 				),
 				'status'                => $eligible ? self::READY : self::BLOCKED,
 				'reason_codes'          => $reasons,
-				'local_secret_coverage' => $this->local_secret_coverage( $entry['repository'], $repository_id, $profiles ),
+				'local_secret_coverage' => self::local_secret_coverage( $entry['repository'], $repository_id, $profiles ),
 				'eligible'              => $eligible,
 			);
 		}
@@ -462,12 +466,17 @@ final class WebhookReadiness {
 	}
 
 	/** @param array<string, array<string, mixed>>|null $profiles */
-	private function local_secret_coverage( string $repository, ?string $repository_id, ?array $profiles ): string {
+	public static function local_secret_coverage( string $repository, ?string $repository_id, ?array $profiles ): string {
 		if ( null === $profiles ) {
 			return self::SECRET_UNKNOWN;
 		}
 
-		$owner  = strtolower( explode( '/', trim( $repository, '/' ), 2 )[0] );
+		$key = self::repository_key( $repository );
+		if ( '' === $key ) {
+			return self::SECRET_NONE;
+		}
+
+		$owner  = explode( '/', $key, 2 )[0];
 		$shared = false;
 		foreach ( $profiles as $profile ) {
 			if ( false === ( $profile['configured'] ?? true ) ) {
@@ -481,8 +490,8 @@ final class WebhookReadiness {
 			) {
 				return self::SECRET_REPOSITORY;
 			}
-			$target = strtolower( trim( (string) ( $profile['target'] ?? '' ), " \t\n\r\0\x0B/" ) );
-			if ( 'owner' === $scope && '' !== $owner && $owner === $target ) {
+			$target = self::repository_key( (string) ( $profile['target'] ?? '' ) );
+			if ( 'owner' === $scope && $owner === $target ) {
 				$shared = true;
 			}
 		}
@@ -507,14 +516,14 @@ final class WebhookReadiness {
 				continue;
 			}
 			$repository = (string) ( $entry['repository'] ?? '' );
-			if ( '' === trim( $repository, '/' ) ) {
+			if ( '' === self::repository_key( $repository ) ) {
 				continue;
 			}
 			$repository_id = is_string( $entry['repository_id'] ?? null ) ? $entry['repository_id'] : null;
 			$matches       = null !== $repository_id || 'owner' === ( $profile['scope'] ?? null )
 				? self::applies_to( $repository_id ?? '', $repository, $profile )
 				: false !== ( $profile['configured'] ?? true ) && 'repository' === ( $profile['scope'] ?? null )
-					&& 0 === strcasecmp( trim( (string) ( $profile['target'] ?? '' ), '/' ), trim( $repository, '/' ) );
+					&& self::repository_key( (string) ( $profile['target'] ?? '' ) ) === self::repository_key( $repository );
 			if ( $matches ) {
 				$covered[] = array(
 					'repository'    => $repository,
@@ -526,35 +535,37 @@ final class WebhookReadiness {
 		return $covered;
 	}
 
+	/**
+	 * The one rule for whether two saved addresses name the same repository.
+	 * Every screen that groups or matches packages by repository uses it:
+	 * surrounding whitespace and slashes are ignored, and case never matters.
+	 */
+	public static function repository_key( string $repository ): string {
+		return strtolower( trim( $repository, " \t\n\r\0\x0B/" ) );
+	}
+
 	/** @param array<string, mixed> $profile */
 	private static function applies_to( string $repository_id, string $repository, array $profile ): bool {
-		if ( false === ( $profile['configured'] ?? true ) ) {
+		$key = self::repository_key( $repository );
+		if ( '' === $key || false === ( $profile['configured'] ?? true ) ) {
 			return false;
 		}
 		if ( 'repository' === ( $profile['scope'] ?? null ) ) {
 			return is_string( $profile['authority_id'] ?? null ) && hash_equals( $repository_id, $profile['authority_id'] );
 		}
 
+		$owner = explode( '/', $key, 2 )[0];
+
 		return 'owner' === ( $profile['scope'] ?? null )
 			&& is_string( $profile['target'] ?? null )
-			&& 0 === strcasecmp( explode( '/', trim( $repository, '/' ), 2 )[0], trim( $profile['target'], '/' ) );
+			&& self::repository_key( $profile['target'] ) === $owner;
 	}
 
 	private function valid_repository_id( string $repository_id ): bool {
-		return '' !== trim( $repository_id ) && strlen( $repository_id ) <= 191 && 1 !== preg_match( '/[\x00-\x1F\x7F]/', $repository_id );
+		return '' !== AdminRoutes::repository_id( $repository_id );
 	}
 
 	private function valid_mutable_webhook_profile_id( string $profile_id ): bool {
 		return 1 === preg_match( '/\Awh_[a-f0-9]{24}\z/D', $profile_id );
-	}
-
-	private function safe_repository( string $repository ): bool {
-		try {
-			RepositoryLocator::require_valid( $repository );
-
-			return true;
-		} catch ( \InvalidArgumentException ) {
-			return false;
-		}
 	}
 }

@@ -4,6 +4,7 @@ declare( strict_types = 1 );
 
 namespace RAN\Admin\WebhookManagement;
 
+use RAN\Admin\AdminRoutes;
 use RAN\Admin\CredentialAuthority;
 use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Admin\Interaction\AdminInteractionOutcome;
@@ -88,7 +89,7 @@ final class WebhookManagementController {
 	public function handle_admin_post( #[\SensitiveParameter] array $request, string $nonce ): string {
 		$operation      = $this->string_value( $request, 'repository_webhook_management_operation' );
 		$provider_code  = $this->string_value( $request, 'provider_code' );
-		$repository_id  = $this->string_value( $request, 'repository_id' );
+		$repository_id  = AdminRoutes::repository_id( $request['repository_id'] ?? null );
 		$credential_id  = $this->string_value( $request, 'booster_credential_id' );
 		$profile_id     = $this->string_value( $request, 'webhook_profile_id' );
 		$metadata       = $this->provider_metadata( $provider_code );
@@ -121,7 +122,7 @@ final class WebhookManagementController {
 			$result['code'] = 'forbidden';
 		} elseif ( 'upsert' === $operation && '' === $profile_id ) {
 			$result['code'] = 'invalid_request';
-		} elseif ( $metadata instanceof ProviderMetadata
+		} elseif ( '' !== $repository_id && $metadata instanceof ProviderMetadata
 			&& in_array( $operation, array( 'upsert', 'validate', 'remove' ), true )
 			&& ( $this->verify_nonce )( $nonce, $this->nonce_action( $operation, $provider_code, $repository_id ) ) ) {
 			$result = $this->operations->execute(
@@ -139,8 +140,7 @@ final class WebhookManagementController {
 		$ping                = $result['ping_code'];
 		$ping_state          = $result['ping_state'];
 		$listen_since        = $result['listen_since'];
-		$safe_repository_id  = strlen( $repository_id ) <= 191 && 0 === preg_match( '/[\x00-\x1F\x7F]/', $repository_id ) ? $repository_id : '';
-		$return_url          = $this->safe_return_url( $this->string_value( $request, 'return_url' ), $provider_code, $safe_repository_id );
+		$return_url          = $this->safe_return_url( $this->string_value( $request, 'return_url' ), $provider_code, $repository_id );
 		$interaction_request = $this->interaction_request( $return_url );
 
 		if ( null !== $this->admin_interaction
@@ -179,8 +179,8 @@ final class WebhookManagementController {
 			$args['webhook_management_marker'] = $marker;
 		}
 		$args['webhook_management_provider']   = $provider_code;
-		$args['webhook_management_repository'] = $safe_repository_id;
-		$nonce_action                          = self::result_nonce_action( $provider_code, $safe_repository_id, $result_code, $result_op, $result_state, $ping, $ping_state, $listen_since, $marker );
+		$args['webhook_management_repository'] = $repository_id;
+		$nonce_action                          = self::result_nonce_action( $provider_code, $repository_id, $result_code, $result_op, $result_state, $ping, $ping_state, $listen_since, $marker );
 		if ( null !== $marker ) {
 			$encoded = wp_json_encode( array( $remediation, $ping_remediation ) );
 			if ( is_string( $encoded ) ) {
@@ -200,9 +200,10 @@ final class WebhookManagementController {
 	 */
 	public function delivery_status( array $query ): ?bool {
 		$provider_code = $this->string_value( $query, 'provider_code' );
-		$repository_id = $this->string_value( $query, 'repository_id' );
+		$repository_id = AdminRoutes::repository_id( $query['repository_id'] ?? null );
 		$since         = $this->string_value( $query, 'since' );
 		if ( ! ( $this->can_manage )()
+			|| '' === $repository_id
 			|| ! $this->provider_metadata( $provider_code ) instanceof ProviderMetadata
 			|| ! $this->valid_timestamp( $since )
 			|| ! ( $this->verify_nonce )( $this->string_value( $query, '_wpnonce' ), self::delivery_nonce_action( $provider_code, $repository_id, $since ) ) ) {
@@ -256,10 +257,10 @@ final class WebhookManagementController {
 		}
 
 		$provider_code = $this->string_value( $query, 'webhook_management_provider' );
-		$repository_id = $this->string_value( $query, 'webhook_management_repository' );
+		$repository_id = AdminRoutes::repository_id( $query['webhook_management_repository'] ?? null );
 		if ( '' === $provider_code || '' === $repository_id ) {
 			$provider_code = $this->string_value( $query, 'tab' );
-			$repository_id = $this->string_value( $query, 'repository' );
+			$repository_id = AdminRoutes::repository_id( $query['repository'] ?? null );
 		}
 		if ( ( null !== $expected_provider_code && ! hash_equals( $expected_provider_code, $provider_code ) )
 			|| ( null !== $expected_repository_id && ! hash_equals( $expected_repository_id, $repository_id ) ) ) {
@@ -385,7 +386,7 @@ final class WebhookManagementController {
 		$package = is_string( $query['package'] ?? null ) ? $query['package'] : '';
 		$tab     = is_string( $query['tab'] ?? null ) ? $query['tab'] : '';
 		$panel   = is_string( $query['panel'] ?? null ) ? $query['panel'] : '';
-		$target  = is_string( $query['repository'] ?? null ) ? $query['repository'] : '';
+		$target  = AdminRoutes::repository_id( $query['repository'] ?? null );
 		$view    = is_string( $query['repository_view'] ?? null ) ? $query['repository_view'] : '';
 		if ( 'ran-booster' === $page
 			&& hash_equals( $provider_code, $tab )

@@ -9,6 +9,7 @@ use RAN\Admin\Component\AdminActionNormalizer;
 use RAN\Admin\Component\StatusBadge;
 use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
 use RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls;
+use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
 use Throwable;
@@ -40,7 +41,14 @@ final class ProviderRepositoryRowsNormalizer {
 		$site_ready     = null !== $site && 'ready' === ( $site['status'] ?? null );
 		$base_url       = ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) )
 			. '?page=ran-booster&tab=' . rawurlencode( $provider_code );
-		$provider_url   = static fn ( array $args = array() ): string => add_query_arg( $args, $base_url );
+		$provider_url   = static function ( array $args = array() ) use ( $base_url ): string {
+			// WordPress expects new query values to be URL-encoded.
+			if ( is_string( $args['repository'] ?? null ) ) {
+				$args['repository'] = rawurlencode( $args['repository'] );
+			}
+
+			return add_query_arg( $args, $base_url );
+		};
 		$task_urls      = array();
 		$task_requests  = array();
 		foreach ( \RAN\Admin\AdminRoutes::PROVIDER_TASKS as $task ) {
@@ -101,7 +109,7 @@ final class ProviderRepositoryRowsNormalizer {
 					'page'            => 'ran-booster',
 					'tab'             => $provider_code,
 					'panel'           => 'repositories',
-					'repository'      => $model['requested_id'],
+					'repository'      => rawurlencode( $model['requested_id'] ),
 					'repository_view' => $view,
 				);
 			}
@@ -265,7 +273,6 @@ final class ProviderRepositoryRowsNormalizer {
 		$issue_labels = array(
 			'repository_identity_unavailable' => __( 'Repository identity unavailable', 'ran-booster' ),
 			'repository_identity_conflict'    => __( 'Repository identity conflict', 'ran-booster' ),
-			'repository_locator_invalid'      => __( 'Repository address invalid', 'ran-booster' ),
 		);
 		foreach ( $repositories as $index => $repository ) {
 			if ( ! is_array( $repository ) ) {
@@ -281,11 +288,11 @@ final class ProviderRepositoryRowsNormalizer {
 			$retained        = $is_release && is_array( $repository['retained_webhook'] ?? null ) ? $repository['retained_webhook'] : array();
 			$readiness_row   = ! $is_release && '' !== $managed_id && isset( $readiness['by_id'][ $managed_id ] )
 				? $readiness['by_id'][ $managed_id ]
-				: ( ! $is_release ? ( $readiness['by_repository'][ strtolower( $locator ) ] ?? null ) : null );
+				: ( ! $is_release ? ( $readiness['by_repository'][ WebhookReadiness::repository_key( $locator ) ] ?? null ) : null );
 			$repository_id   = $is_release
 				? $managed_id
 				: ( is_string( $readiness_row['repository_id'] ?? null ) && '' !== $readiness_row['repository_id'] ? $readiness_row['repository_id'] : $managed_id );
-			$row_key         = '' !== $repository_id ? $repository_id : 'repository:' . hash( 'sha256', $provider_code . '|' . strtolower( $locator ) . '|' . $source );
+			$row_key         = '' !== $repository_id ? $repository_id : 'repository:' . hash( 'sha256', $provider_code . '|' . WebhookReadiness::repository_key( $locator ) . '|' . $source );
 			$reason_codes    = is_array( $readiness_row['reason_codes'] ?? null ) ? $readiness_row['reason_codes'] : array();
 			if ( true === ( $repository['identity_conflict'] ?? false ) && ! in_array( 'repository_identity_conflict', $reason_codes, true ) ) {
 				$reason_codes[] = 'repository_identity_conflict';
@@ -977,7 +984,7 @@ final class ProviderRepositoryRowsNormalizer {
 				continue;
 			}
 			$id         = is_string( $candidate['repository_id'] ?? null ) ? $candidate['repository_id'] : '';
-			$repository = is_string( $candidate['repository'] ?? null ) ? strtolower( $candidate['repository'] ) : '';
+			$repository = is_string( $candidate['repository'] ?? null ) ? WebhookReadiness::repository_key( $candidate['repository'] ) : '';
 			if ( '' !== $id ) {
 				$by_id[ $id ] = $candidate; }
 			if ( '' !== $repository ) {

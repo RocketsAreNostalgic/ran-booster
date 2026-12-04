@@ -1471,7 +1471,7 @@ final class ReleaseManagementControls {
 						'page'            => 'ran-booster',
 						'tab'             => $provider,
 						'panel'           => 'repositories',
-						'repository'      => $status->provider_repository_id(),
+						'repository'      => rawurlencode( $status->provider_repository_id() ),
 						'repository_view' => 'status',
 					),
 					admin_url( 'admin.php' )

@@ -967,6 +967,24 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringNotContainsString( 'var(--ran-booster-status-ok-background)', $settings );
 	}
 
+	/**
+	 * No Booster screen prints WordPress `.nav-tab` markup, so no stylesheet styles it.
+	 */
+	public function test_stylesheets_do_not_style_wordpress_nav_tabs(): void {
+		$offenders   = array();
+		$stylesheets = glob( dirname( __DIR__, 2 ) . '/assets/{ran-booster/*.css,*.css}', GLOB_BRACE );
+		$stylesheets = false === $stylesheets ? array() : $stylesheets;
+		self::assertContains( dirname( __DIR__, 2 ) . '/assets/ran-booster/25-admin-primitives.css', $stylesheets );
+		foreach ( $stylesheets as $file ) {
+			$css = (string) file_get_contents( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads repository source in a contract test.
+			if ( str_contains( $css, 'nav-tab' ) ) {
+				$offenders[] = basename( $file );
+			}
+		}
+
+		self::assertSame( array(), $offenders );
+	}
+
 	private function assert_general_field_label_rule( string $css ): void {
 		if ( 1 !== preg_match( '/:is\(\s*\.ran-booster-admin,\s*\.ran-booster-repository-picker-portal,\s*\.ran-booster-ui-dialog-portal\s*\)\s+:is\(\s*label:not\(([^{]*?)\),\s*\.ran-booster-settings-field > label,\s*\.ran-booster-credential-modal__form label\s*\)\s*\{([^}]*)\}/', $css, $m ) ) {
 			self::fail( 'The shared form field label rule is missing.' );

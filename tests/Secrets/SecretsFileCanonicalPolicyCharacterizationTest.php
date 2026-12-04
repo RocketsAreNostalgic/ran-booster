@@ -837,6 +837,30 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		self::assertCount( 1, $this->secrets->import_credentials_if_absent( $blueprint, $this->portable_credential( array_reverse( $configuration ) ) ) );
 	}
 
+	public function test_negative_zero_matches_zero_as_php_floats_do(): void {
+		$blueprint = $this->portable_blueprint( $this->portable_credential( array( 'ratio' => -0.0 ) ) );
+
+		self::assertCount( 1, $this->secrets->import_credentials_if_absent( $blueprint, $this->portable_credential( array( 'ratio' => 0.0 ) ) ) );
+	}
+
+	public function test_distinct_floats_stay_distinct_under_reduced_serialize_precision(): void {
+		$blueprint = $this->portable_blueprint( $this->portable_credential( array( 'ratio' => 1.000001 ) ) );
+		$needle    = $this->portable_credential( array( 'ratio' => 1.000002 ) );
+		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Prove membership never depends on float serialization; restored in finally.
+		$precision = ini_set( 'serialize_precision', '5' );
+
+		try {
+			$this->secrets->import_credentials_if_absent( $blueprint, $needle );
+			self::fail( 'A credential with a different float setting was imported.' );
+		} catch ( RuntimeException $exception ) {
+			self::assertSame( 'The portability credential is not part of this blueprint.', $exception->getMessage() );
+		} finally {
+			// phpcs:ignore WordPress.PHP.IniSet.Risky -- Restore the setting changed above.
+			ini_set( 'serialize_precision', false === $precision ? '-1' : $precision );
+		}
+		self::assertFileDoesNotExist( $this->path );
+	}
+
 	/**
 	 * @param array<string, mixed> $configuration
 	 * @param array<string, mixed> $overrides

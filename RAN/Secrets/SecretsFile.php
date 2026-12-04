@@ -1360,10 +1360,12 @@ class SecretsFile {
 		#[\SensitiveParameter] PackageBlueprint $blueprint,
 		#[\SensitiveParameter] BlueprintCredential $needle
 	): bool {
-		$expected = self::credential_value_json( $needle );
+		$expected = $needle->to_array();
+		$values   = self::comparable_value( array_diff_key( $expected, array( 'secret' => true ) ) );
 		foreach ( $blueprint->credentials as $credential ) {
-			$candidate = self::credential_value_json( $credential );
-			if ( null !== $expected && null !== $candidate && hash_equals( $expected, $candidate ) ) {
+			$candidate = $credential->to_array();
+			if ( hash_equals( $expected['secret'], $candidate['secret'] )
+				&& self::comparable_value( array_diff_key( $candidate, array( 'secret' => true ) ) ) === $values ) {
 				return true;
 			}
 		}
@@ -1372,16 +1374,17 @@ class SecretsFile {
 	}
 
 	/**
-	 * Encode a credential's exact values so an empty configuration, which
-	 * `to_array()` returns as a new object, compares by value, not identity.
+	 * Replace objects with tagged arrays so `===` compares values, not identity.
+	 *
+	 * `to_array()` returns an empty configuration as a new object on every call.
+	 * The NUL tag cannot collide with a canonical key, which is control-free text.
 	 */
-	private static function credential_value_json( #[\SensitiveParameter] BlueprintCredential $credential ): ?string {
-		try {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Comparison input only; native throwing JSON keeps exact scalar types and fails closed.
-			return json_encode( $credential->to_array(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION );
-		} catch ( JsonException ) {
-			return null;
+	private static function comparable_value( #[\SensitiveParameter] mixed $value ): mixed {
+		if ( $value instanceof \stdClass ) {
+			$value = array( "\0object" => get_object_vars( $value ) );
 		}
+
+		return is_array( $value ) ? array_map( self::comparable_value( ... ), $value ) : $value;
 	}
 
 	/** @param array<string, mixed> $record */

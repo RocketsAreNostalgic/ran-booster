@@ -305,9 +305,11 @@ final class RAN_Booster_AdoptionRecoveryProof {
 				}
 				$this->assert_admin_html( $html, $type, $id, $damaged, $recovery, $blocked );
 				if ( ! $damaged && 'plugin' === $type ) {
+					// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound, WordPress.NamingConventions.ValidHookName.UseUnderscores -- Run WordPress's own Plugins screen load hook before its row filter.
+					do_action( 'load-plugins.php' );
 					// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise WordPress's actual installed-plugin action-link filter.
-					$links = apply_filters( 'plugin_action_links_' . $id, array() );
-					$this->check( str_contains( (string) wp_json_encode( $links ), 'Manage with RAN Booster' ), 'healthy managed-plugin action link still registered' );
+					$links = apply_filters( 'plugin_action_links', array(), $id, array( 'UpdateURI' => '' ), 'all' );
+					$this->check( str_contains( (string) wp_json_encode( $links ), 'Manage with Booster' ), 'healthy managed-plugin action link still registered' );
 				}
 			}
 			if ( '1' === getenv( 'RAN_BOOSTER_RECOVERY_HTTP' ) ) {

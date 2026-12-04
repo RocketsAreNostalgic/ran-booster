@@ -53,3 +53,9 @@ if ( ! function_exists( __NAMESPACE__ . '\\add_filter' ) ) {
 		return true;
 	}
 }
+
+if ( ! function_exists( __NAMESPACE__ . '\\plugin_basename' ) ) {
+	function plugin_basename( string $file ): string {
+		return basename( dirname( $file ) ) . '/' . basename( $file );
+	}
+}

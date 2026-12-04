@@ -26,7 +26,9 @@ if ( ! defined( 'WPINC' ) ) {
 
 // The dispatcher verifies the action nonce before this template repopulates submitted values.
 
-$recovery_identifier   = isset( $recovery_identifier ) && is_string( $recovery_identifier ) ? $recovery_identifier : '';
+$recovery_identifier   = isset( $recovery_identifier ) && is_string( $recovery_identifier ) && 1 === preg_match( '//u', $recovery_identifier ) ? $recovery_identifier : '';
+$connect_identifier    = isset( $connect_identifier ) && is_string( $connect_identifier ) && 1 === preg_match( '//u', $connect_identifier ) ? $connect_identifier : '';
+$link_identifier       = '' !== $recovery_identifier ? $recovery_identifier : $connect_identifier;
 $provider_options      = $package_provider_settings['providers'];
 $default_provider_code = $package_provider_settings['default_provider'];
 if ( array() === $provider_options ) {
@@ -67,7 +69,7 @@ $selected_credential_id   = isset( $submitted_package['credential_id'] ) && is_s
 	: '';
 $repository_value         = isset( $submitted_package['repository'] ) && is_scalar( $submitted_package['repository'] )
 	? wp_unslash( (string) $submitted_package['repository'] )
-	: '';
+	: ( '' === $recovery_identifier && isset( $connect_repository ) && is_string( $connect_repository ) ? $connect_repository : '' );
 $branch_value             = isset( $submitted_package['branch'] ) && is_scalar( $submitted_package['branch'] )
 	? wp_unslash( (string) $submitted_package['branch'] )
 	: '';
@@ -165,11 +167,12 @@ $managed_package_url        = '' === $managed_package_identifier
 			data-ran-booster-package-mutation-available="<?php echo esc_attr( $package_mutation_available ? '1' : '0' ); ?>"
 		>
 			<?php \RAN\Admin\Component\NonceField::print( $package_view->get_action( 'install' ) ); ?>
-			<?php if ( '' !== $recovery_identifier ) { ?>
-				<p><?php esc_html_e( 'Link this exact installed target. To restore published-release management, first link it, then enable release tracking in its settings.', 'ran-booster' ); ?> <code><?php echo esc_html( $recovery_identifier ); ?></code></p>
+			<?php if ( '' !== $link_identifier ) { ?>
+				<?php $escaped_link_identifier = htmlspecialchars( $link_identifier, ENT_QUOTES, 'UTF-8', true ); ?>
+				<p><?php echo esc_html( '' !== $recovery_identifier ? __( 'Link this exact installed target. To restore published-release management, first link it, then enable release tracking in its settings.', 'ran-booster' ) : __( 'Connect this installed plugin:', 'ran-booster' ) ); ?> <code><?php echo $escaped_link_identifier; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like plugin filenames such as a&amp;b.php cannot alias to a&b.php. ?></code></p>
 				<input type="hidden" name="ran_booster[exact_identifier]" value="1">
 				<input type="hidden" name="ran_booster[dry-run]" value="1">
-				<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo esc_attr( $recovery_identifier ); ?>">
+				<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo $escaped_link_identifier; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like plugin filenames such as a&amp;b.php cannot alias to a&b.php. ?>">
 			<?php } ?>
 			<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $package_view->get_action( 'install' ) ); ?>">
 			<input type="hidden" name="ran_booster[provider_repository_id]" class="ran-booster-provider-repository-id-input" value="<?php echo esc_attr( $provider_repository_id ); ?>">
@@ -223,10 +226,10 @@ $managed_package_url        = '' === $managed_package_identifier
 							<div class="ran-booster-settings-fields">
 								<div class="ran-booster-settings-field ran-booster-settings-field--wide">
 									<label>
-										<input type="checkbox" name="ran_booster[dry-run]" aria-describedby="ran-booster-link-installed-help" <?php /* phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification. */ checked( '' !== $recovery_identifier || isset( $_POST['ran_booster']['dry-run'] ) ); ?>>
+										<input type="checkbox" name="ran_booster[dry-run]" aria-describedby="ran-booster-link-installed-help" <?php /* phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification. */ checked( '' !== $link_identifier || isset( $_POST['ran_booster']['dry-run'] ) ); ?> <?php disabled( '' !== $link_identifier ); ?>>
 										<?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Link an already installed %s', 'ran-booster' ), $package_view->get_type() ) ); ?>
 									</label>
-									<p class="description" id="ran-booster-link-installed-help"><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Manage an installed %s without deploying it; its folder name must match the repository.', 'ran-booster' ), $package_view->get_type() ) ); ?></p>
+									<p class="description" id="ran-booster-link-installed-help"><?php echo esc_html( '' !== $link_identifier ? sprintf( /* translators: %s is plugin or theme. */ __( 'Locked to linking this installed %s without deploying it; its folder name must match the repository.', 'ran-booster' ), $package_view->get_type() ) : sprintf( /* translators: %s is plugin or theme. */ __( 'Manage an installed %s without deploying it; its folder name must match the repository.', 'ran-booster' ), $package_view->get_type() ) ); ?></p>
 								</div>
 							</div>
 						</fieldset>

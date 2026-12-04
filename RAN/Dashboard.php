@@ -15,6 +15,7 @@ use RAN\Admin\DevelopmentEnvironmentDetector;
 use RAN\Admin\DevelopmentSafetyNoticeController;
 use RAN\Admin\DeploymentAdminPresenter;
 use RAN\Admin\OnboardingPresenter;
+use RAN\Admin\PackageConnectionEligibility;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageAdminController;
 use RAN\Admin\ProviderDocumentationPresenter;
@@ -970,8 +971,8 @@ class Dashboard {
 		// Read-only package selection; malformed navigation never diagnoses damaged settings.
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only package navigation; mutations verify their own action nonce.
 		if ( isset( $_GET['package'] ) && is_string( $_GET['package'] ) ) {
-			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only package navigation.
-			$identifier = sanitize_text_field( wp_unslash( $_GET['package'] ) );
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only package navigation; PackageModel validates the exact identifier below without mangling percent octets.
+			$identifier = wp_unslash( $_GET['package'] );
 			try {
 				new \RAN\Storage\PackageModel( array( 'package' => $identifier ) );
 			} catch ( \InvalidArgumentException ) {
@@ -1687,11 +1688,16 @@ class Dashboard {
 		$success = ( $this->package_admin ?? throw new \Error( 'The package administration controller is unavailable.' ) )->add_success_notice( $this, $package_view->get_type() );
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only installed-target prefill; normal adoption validates the target and nonce.
-		$relink = isset( $_GET['relink'] ) && is_string( $_GET['relink'] ) ? wp_unslash( $_GET['relink'] ) : '';
+		$relink_requested = isset( $_GET['relink'] ) && is_string( $_GET['relink'] ) && '' !== $_GET['relink'];
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only installed-target prefill; normal adoption validates the target and nonce.
+		$relink = $relink_requested ? wp_unslash( $_GET['relink'] ) : '';
+		if ( '' !== $relink && 1 !== preg_match( '//u', $relink ) ) {
+			$relink = '';
+		}
 		return $this->render(
 			'packages/create',
 			array_merge(
-				array( 'recovery_identifier' => $relink ),
+				array( 'recovery_identifier' => $relink ) + ( ! $relink_requested && 'plugin' === $package_view->get_type() ? $this->requested_connection() : array() ),
 				$package_view->create(
 					CredentialAuthority::package_choices( $this->provider_settings->build_package_form( $this->requested_provider() ) ),
 					$this->has_requested_provider(),
@@ -1942,6 +1948,30 @@ class Dashboard {
 		return is_string( $diagnostic_id ) && preg_match( '/^[a-z0-9][a-z0-9._-]{0,190}$/D', $diagnostic_id ) === 1
 			? $diagnostic_id
 			: 'ran_booster_admin_' . $severity;
+	}
+
+	/**
+	 * Read the Plugins screen's "Connect to Booster" preselection (#959). It only
+	 * fills the form; installing still checks capability, nonce and folder name.
+	 *
+	 * @return array{connect_identifier?: string, connect_repository?: string}
+	 */
+	private function requested_connection(): array {
+		if ( ! \RAN\Runtime\RuntimeSupport::from_multisite( is_multisite() )->allows_managed_operations()
+			|| ! \RAN\Runtime\RuntimeSupport::current()->allows_managed_operations()
+			|| ! current_user_can( 'manage_options' )
+			|| ! current_user_can( 'install_plugins' ) ) {
+			return array();
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only, pattern-checked form prefill; adoption validates the target and nonce.
+		$identifier = isset( $_GET['connect'] ) && is_string( $_GET['connect'] ) ? wp_unslash( $_GET['connect'] ) : '';
+		if ( ! PackageConnectionEligibility::is_supported_plugin_file( $identifier ) ) {
+			return array();
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only, pattern-checked form prefill; adoption validates the repository and nonce.
+		$repository = isset( $_GET['repository'] ) && is_string( $_GET['repository'] ) ? wp_unslash( $_GET['repository'] ) : '';
+
+		return array( 'connect_identifier' => $identifier ) + ( PackageConnectionEligibility::is_supported_repository( $repository ) ? array( 'connect_repository' => $repository ) : array() );
 	}
 
 	private function requested_provider(): ?string {

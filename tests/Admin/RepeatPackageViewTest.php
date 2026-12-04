@@ -2163,6 +2163,96 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringContainsString( '<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none" data-ran-booster-activity-badge hidden></span>', $render( null ) );
 	}
 
+	public function test_connect_preselects_link_mode_the_installed_plugin_and_the_repository(): void {
+		$package_view              = PackagePagePresenter::plugin();
+		$package_provider_settings = $this->provider_settings( true );
+		$explicit_provider         = true;
+		$open_repository_picker    = false;
+		$connect_identifier        = 'my-plugin/my-plugin.php';
+		$connect_repository        = 'Owner/my-plugin';
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$html = (string) ob_get_clean();
+		$form = $this->form_by_id( $html, 'ran-booster-package-create-form' );
+
+		self::assertStringContainsString( 'Connect this installed plugin: <code>my-plugin/my-plugin.php</code>', $form );
+		self::assertStringNotContainsString( 'To restore published-release management', $form );
+		self::assertStringContainsString( '<input type="hidden" name="ran_booster[exact_identifier]" value="1">', $form );
+		self::assertStringContainsString( '<input type="hidden" name="ran_booster[dry-run]" value="1">', $form );
+		self::assertStringContainsString( '<input type="hidden" name="ran_booster[file]" value="my-plugin/my-plugin.php">', $form );
+		self::assertMatchesRegularExpression( '/<input type="checkbox" name="ran_booster\[dry-run\]"[^>]*checked="checked"[^>]*disabled="disabled"/', $form );
+		self::assertStringContainsString( 'Locked to linking this installed plugin without deploying it; its folder name must match the repository.', $form );
+		self::assertMatchesRegularExpression( '/name="ran_booster\[repository\]"[^>]*value="Owner\/my-plugin"/', $form );
+		self::assertStringContainsString( 'data-ran-booster-explicit-provider="1"', $form );
+
+		// A failed submit repopulates what the person typed, not the link's prefill.
+		$_POST = array( 'ran_booster' => array( 'repository' => 'owner/typed' ) );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		self::assertMatchesRegularExpression( '/name="ran_booster\[repository\]"[^>]*value="owner\/typed"/', (string) ob_get_clean() );
+		$_POST = array();
+
+		// Recovery keeps its own instruction and target when both are present, and locks the checkbox.
+		$recovery_identifier = 'recovered/recovered.php';
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$recovery = (string) ob_get_clean();
+		self::assertStringContainsString( 'To restore published-release management', $recovery );
+		self::assertStringContainsString( 'name="ran_booster[file]" value="recovered/recovered.php"', $recovery );
+		self::assertStringNotContainsString( 'Connect this installed plugin', $recovery );
+		self::assertMatchesRegularExpression( '/name="ran_booster\[repository\]"[^>]*value=""/', $recovery );
+		self::assertMatchesRegularExpression( '/<input type="checkbox" name="ran_booster\[dry-run\]"[^>]*checked="checked"[^>]*disabled="disabled"/', $recovery );
+
+		// Without a locked exact target, the link checkbox remains editable.
+		$recovery_identifier = '';
+		$connect_identifier  = '';
+		$connect_repository  = '';
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$unlocked = $this->form_by_id( (string) ob_get_clean(), 'ran-booster-package-create-form' );
+		self::assertMatchesRegularExpression( '/<input type="checkbox" name="ran_booster\[dry-run\]" aria-describedby="ran-booster-link-installed-help"  >/', $unlocked );
+		self::assertStringContainsString( 'Manage an installed plugin without deploying it; its folder name must match the repository.', $unlocked );
+
+		// Literal entity-like and percent-like plugin filenames double-encode cleanly and never alias.
+		$exact_cases = array(
+			'my-plugin/a&amp;b.php' => 'my-plugin/a&amp;amp;b.php',
+			'my-plugin/a&b.php'     => 'my-plugin/a&amp;b.php',
+			'my-plugin/m%20ain.php' => 'my-plugin/m%20ain.php',
+			'my-plugin/main.php'    => 'my-plugin/main.php',
+		);
+		foreach ( $exact_cases as $raw_identifier => $expected_html ) {
+			$connect_identifier = $raw_identifier;
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+			$rendered = $this->form_by_id( (string) ob_get_clean(), 'ran-booster-package-create-form' );
+
+			self::assertStringContainsString( '<code>' . $expected_html . '</code>', $rendered, $raw_identifier );
+			self::assertStringContainsString( '<input type="hidden" name="ran_booster[file]" value="' . $expected_html . '">', $rendered, $raw_identifier );
+			self::assertSame( $raw_identifier, html_entity_decode( $expected_html, ENT_QUOTES | ENT_HTML5, 'UTF-8' ), 'HTML attribute round-trip must return the exact clicked plugin.' );
+		}
+
+		// Malformed UTF-8 recovery or connect targets never emit hidden exact-link inputs or lock dry-run.
+		foreach (
+			array(
+				array( "my-plugin/bad\x80.php", '' ),
+				array( '', "my-plugin/bad\xFF.php" ),
+			) as list( $bad_recovery, $bad_connect )
+		) {
+			$recovery_identifier = $bad_recovery;
+			$connect_identifier  = $bad_connect;
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+			$bad_form = $this->form_by_id( (string) ob_get_clean(), 'ran-booster-package-create-form' );
+
+			self::assertStringNotContainsString( 'name="ran_booster[exact_identifier]"', $bad_form );
+			self::assertStringNotContainsString( '<input type="hidden" name="ran_booster[dry-run]"', $bad_form );
+			self::assertStringNotContainsString( 'name="ran_booster[file]"', $bad_form );
+			self::assertStringNotContainsString( "\u{FFFD}", $bad_form );
+			self::assertMatchesRegularExpression( '/<input type="checkbox" name="ran_booster\[dry-run\]" aria-describedby="ran-booster-link-installed-help"  >/', $bad_form );
+		}
+	}
+
 	/** @return array{default_provider: string, providers: list<array<string, mixed>>} */
 	private function provider_settings( bool $available ): array {
 		return array(

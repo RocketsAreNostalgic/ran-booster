@@ -140,6 +140,144 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertFalse( $predicate->invoke( $dashboard, false ) );
 	}
 
+	public function test_connect_preselection_accepts_only_a_foldered_plugin_and_an_owner_repository(): void {
+		$read      = new ReflectionMethod( Dashboard::class, 'requested_connection' );
+		$dashboard = $this->dashboard( $this->throwing_secrets() );
+
+		$_GET = array(
+			'connect'    => 'my-plugin/my-plugin.php',
+			'repository' => 'Owner/my-plugin',
+		);
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'  => true,
+			'install_plugins' => false,
+		);
+		self::assertSame( array(), $read->invoke( $dashboard ), 'Preselection requires install_plugins.' );
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'  => false,
+			'install_plugins' => true,
+		);
+		self::assertSame( array(), $read->invoke( $dashboard ), 'Preselection requires manage_options.' );
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'  => true,
+			'install_plugins' => true,
+		);
+		$this->set_multisite( true );
+		self::assertSame( array(), $read->invoke( $dashboard ), 'Multisite suppresses Connect preselection even for a super admin.' );
+		$this->set_multisite( false );
+
+		self::assertSame(
+			array(
+				'connect_identifier' => 'my-plugin/my-plugin.php',
+				'connect_repository' => 'Owner/my-plugin',
+			),
+			$read->invoke( $dashboard )
+		);
+
+		$_GET = array(
+			'connect'    => 'my-plugin/_bootstrap.php',
+			'repository' => 'github/.github',
+		);
+		self::assertSame(
+			array(
+				'connect_identifier' => 'my-plugin/_bootstrap.php',
+				'connect_repository' => 'github/.github',
+			),
+			$read->invoke( $dashboard ),
+			'Valid plugin basenames starting with underscore and dot-prefixed provider repositories preselect cleanly.'
+		);
+
+		foreach ( array( 'my-plugin/m%20ain.php', 'my-plugin/main.php', 'my-plugin/a&amp;b.php', 'my-plugin/a&b.php' ) as $exact_plugin ) {
+			$_GET = array( 'connect' => $exact_plugin );
+			self::assertSame(
+				array( 'connect_identifier' => $exact_plugin ),
+				$read->invoke( $dashboard ),
+				'Connect preselection preserves exact identifier: ' . $exact_plugin
+			);
+		}
+
+		$long_plugin = str_repeat( 'a', 101 ) . '/main.php';
+		$_GET        = array(
+			'connect'    => $long_plugin,
+			'repository' => 'Owner/' . str_repeat( 'a', 101 ),
+		);
+		self::assertSame(
+			array(
+				'connect_identifier' => $long_plugin,
+				'connect_repository' => 'Owner/' . str_repeat( 'a', 101 ),
+			),
+			$read->invoke( $dashboard ),
+			'Supported folders over 100 chars preselect cleanly.'
+		);
+
+		$_GET = array(
+			'connect'    => 'my-plugin/my-plugin.php',
+			'repository' => 'owner/"><script>alert(1)</script>',
+		);
+		self::assertSame( array( 'connect_identifier' => 'my-plugin/my-plugin.php' ), $read->invoke( $dashboard ), 'An unusable repository leaves the field empty.' );
+
+		foreach ( array( 'hello.php', '../../wp-config.php', 'x/"><svg onload=alert(1)>.php', 'my-plugin/ leading.php', "my-plugin/bad\x80.php", "my-plugin/bad\xFF.php", str_repeat( 'a', 192 ) . '/main.php', array( 'x/x.php' ) ) as $connect ) {
+			$_GET = array(
+				'connect'    => $connect,
+				'repository' => 'owner/repo',
+			);
+			self::assertSame( array(), $read->invoke( $dashboard ), 'An unusable plugin file prefills nothing.' );
+		}
+	}
+
+	public function test_manage_package_route_preserves_percent_and_entity_filenames_without_aliasing(): void {
+		$packages = array(
+			'my-plugin/m%20ain.php' => $this->managed_package( 'my-plugin/m%20ain.php', 'Percent Plugin', 'percent-repo' ),
+			'my-plugin/main.php'    => $this->managed_package( 'my-plugin/main.php', 'Main Plugin', 'main-repo' ),
+			'my-plugin/a&amp;b.php' => $this->managed_package( 'my-plugin/a&amp;b.php', 'Entity Plugin', 'entity-repo' ),
+			'my-plugin/a&b.php'     => $this->managed_package( 'my-plugin/a&b.php', 'Ampersand Plugin', 'amp-repo' ),
+		);
+		$plugins  = $this->createMock( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )
+			->willReturnCallback(
+				static function ( string $file ) use ( $packages ): Package {
+					if ( ! isset( $packages[ $file ] ) ) {
+						throw new PluginNotFound( $file );
+					}
+
+					return $packages[ $file ];
+				}
+			);
+		$dashboard = $this->dashboard( $this->throwing_secrets(), plugins: $plugins );
+
+		foreach ( array_keys( $packages ) as $identifier ) {
+			$_GET   = array( 'package' => $identifier );
+			$result = $dashboard->get_plugins();
+
+			self::assertSame( 'packages/edit', $result['view'], $identifier );
+			self::assertSame( $identifier, $result['data']['package']->get_identifier(), 'Manage route must select the exact clicked plugin.' );
+		}
+	}
+
+	public function test_create_route_rejects_malformed_utf8_relink_without_emitting_a_target(): void {
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'  => true,
+			'install_plugins' => true,
+		);
+		$dashboard                                = $this->dashboard( $this->throwing_secrets(), database: new ReadyDashboardDatabase() );
+
+		$_GET   = array(
+			'relink'  => "my-plugin/bad\x80.php",
+			'connect' => 'other/other.php',
+		);
+		$result = $dashboard->get_plugins_create();
+		self::assertSame( 'packages/create', $result['view'] );
+		self::assertSame( '', $result['data']['recovery_identifier'] );
+		self::assertArrayNotHasKey( 'connect_identifier', $result['data'] );
+
+		$_GET  = array( 'relink' => 'recovered/recovered.php' );
+		$valid = $dashboard->get_plugins_create();
+		self::assertSame( 'recovered/recovered.php', $valid['data']['recovery_identifier'] );
+	}
+
 	public function test_repository_branch_check_rejects_missing_and_stale_nonce_without_provider_work(): void {
 		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
 		$provider  = new DashboardBranchCheckProvider();

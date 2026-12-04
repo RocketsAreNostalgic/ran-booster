@@ -214,7 +214,7 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 	}
 
 	#[DataProvider( 'active_request_provider' )]
-	public function test_post_and_other_booster_pages_retain_sidecar_validation_schema_and_package_reads( string $method, string $tab ): void {
+	public function test_post_and_other_booster_pages_retain_sidecar_validation_and_schema_reads_without_plugin_inventory( string $method, string $tab ): void {
 		$fixture = $this->registered_fixture();
 		$this->request( $method, $tab );
 
@@ -222,7 +222,7 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 
 		self::assertSame( 1, $fixture['secrets']->validations );
 		self::assertSame( 1, $fixture['database']->upgrades );
-		self::assertSame( 1, $fixture['plugins']->reads );
+		self::assertSame( 0, $fixture['plugins']->reads, 'Plugin row links read the inventory only on the Plugins screen (#959).' );
 	}
 
 	public function test_deployment_activity_get_retains_durable_bootstrap_reads(): void {
@@ -234,7 +234,7 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 
 		self::assertSame( 1, $fixture['secrets']->validations );
 		self::assertSame( 1, $fixture['database']->upgrades );
-		self::assertSame( 1, $fixture['plugins']->reads );
+		self::assertSame( 0, $fixture['plugins']->reads, 'Plugin row links read the inventory only on the Plugins screen (#959).' );
 	}
 
 	/** @return list<array{mixed,bool,bool}> */
@@ -303,7 +303,7 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 		$this->run_admin_init();
 		self::assertSame( 1, $fixture['secrets']->validations );
 		self::assertSame( 1, $fixture['database']->upgrades );
-		self::assertSame( 1, $fixture['plugins']->reads );
+		self::assertSame( 0, $fixture['plugins']->reads );
 	}
 
 	public function test_credential_physical_cleanup_runs_only_on_the_admin_lifecycle(): void {
@@ -349,18 +349,23 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 		$this->run_admin_init();
 
 		self::assertTrue( $continued );
-		self::assertSame( 1, $fixture['plugins']->reads );
+		self::assertSame( 0, $fixture['plugins']->reads );
 		self::assertSame( 1, $fixture['database']->upgrades );
 		self::assertSame( 1, $fixture['secrets']->validations );
+
+		// On the Plugins screen an unreadable inventory leaves every row's links as they were.
+		self::assertSame( array( 'keep' ), $fixture['booster']->filter_plugin_action_links( array( 'keep' ), 'managed/managed.php', array(), 'all' ) );
+		self::assertSame( 1, $fixture['plugins']->reads );
 	}
 
 	public function test_optional_action_links_do_not_mask_unrelated_failures(): void {
 		$fixture                          = $this->registered_fixture();
 		$failure                          = new \LogicException( 'Unrelated inventory programming failure.' );
 		$fixture['plugins']->read_failure = $failure;
+		$this->run_admin_init();
 
 		try {
-			$this->run_admin_init();
+			$fixture['booster']->filter_plugin_action_links( array(), 'managed/managed.php', array(), 'all' );
 			self::fail( 'An unrelated failure must propagate.' );
 		} catch ( \LogicException $actual ) {
 			self::assertSame( $failure, $actual );
@@ -381,7 +386,7 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 		self::assertSame( 1, $fixture['secrets']->validations );
 	}
 
-	/** @return array{secrets: TrackingSecretsFile, database: TrackingDatabase, plugins: TrackingPluginRepository, dashboard: \RAN\Dashboard&\PHPUnit\Framework\MockObject\MockObject} */
+	/** @return array{secrets: TrackingSecretsFile, database: TrackingDatabase, plugins: TrackingPluginRepository, dashboard: \RAN\Dashboard&\PHPUnit\Framework\MockObject\MockObject, booster: Booster} */
 	private function registered_fixture( bool $real_dispatcher = false ): array {
 		$secrets   = null;
 		$database  = new TrackingDatabase();
@@ -448,6 +453,7 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 			'database'  => $database,
 			'plugins'   => $plugins,
 			'dashboard' => $dashboard,
+			'booster'   => $booster,
 		);
 	}
 

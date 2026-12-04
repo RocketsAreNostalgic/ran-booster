@@ -4152,6 +4152,10 @@ PHP;
 		self::assertSame( 1, substr_count( $unset, 'value="wrong_kind"' ) );
 		self::assertSame( 1, substr_count( $unset, 'Public repository lookup is unavailable for this Git provider on this site.' ) );
 		self::assertStringNotContainsString( 'lookup_decisions[1]', $unset );
+		// A narrow credential refresh swaps both lookup cards out of band, keyed by provider for the saved-credential count.
+		self::assertSame( 3, substr_count( $unset, 'hx-select-oob="#ran-booster-portability-credentials-lookup-0,#ran-booster-portability-credentials-lookup-1"' ) );
+		self::assertStringContainsString( 'id="ran-booster-portability-credentials-lookup-0"', $unset );
+		self::assertStringContainsString( 'data-portability-lookup-current="" data-portability-credential-provider="fixture"', $unset );
 
 		$set = $render( 'saved_one', 'Saved one' );
 		foreach ( array( 'Keep current: Saved one', 'Replace with this credential', 'Replace with a saved credential', 'data-portability-lookup-current="saved_one"', 'value="constant"' ) as $expected ) {
@@ -4259,7 +4263,7 @@ PHP;
 		self::assertSame( array( 403, 403, 400, 'changed', 'lookup_set', 'failed' ), $outcomes );
 		self::assertSame( 'Public repository lookup was not changed. Review the Blueprint again.', $message ?? null );
 		self::assertSame( array( 'gh' => 'saved-profile' ), $lookups->profiles );
-		self::assertSame( 2, $evidence->bumps );
+		self::assertSame( 1, $evidence->bumps );
 		self::assertSame(
 			array(
 				'[ran-booster] Blueprint credential use refused. {"operation":"portability_credentials","outcome_code":"credential_authority_missing"}',

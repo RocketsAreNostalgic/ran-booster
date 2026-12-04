@@ -46,7 +46,7 @@ final class PublicLookupApplyTest extends TestCase {
 
 	private InMemoryPublicRepositoryLookupProfileStore $lookups;
 
-	/** @var list<string> Each bump records the saved profile it saw, so a bump after the save shows. */
+	/** @var list<string> Each bump records the saved profile it saw, so a bump before the save shows. */
 	private array $bumps = array();
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
@@ -76,7 +76,7 @@ final class PublicLookupApplyTest extends TestCase {
 		}
 	}
 
-	public function test_import_sets_the_lookup_after_invalidating_public_checks_and_is_idempotent(): void {
+	public function test_import_sets_the_lookup_then_invalidates_public_checks_and_is_idempotent(): void {
 		$service   = $this->service();
 		$blueprint = $this->blueprint();
 
@@ -86,7 +86,7 @@ final class PublicLookupApplyTest extends TestCase {
 		self::assertSame( 'lookup_set', $result['status'] );
 		self::assertIsString( $id );
 		self::assertSame( 'Lookup token', $this->secrets->credential_profiles( 'gh' )[ $id ]['label'] ?? null );
-		self::assertSame( array( 'gh=' ), $this->bumps );
+		self::assertSame( array( 'gh=' . $id ), $this->bumps );
 		self::assertSame( 'unchanged', $service->apply_public_lookup( $blueprint, 0, BlueprintCredentialAction::IMPORT, null, $id )['status'] );
 		self::assertCount( 1, $this->bumps );
 	}
@@ -99,7 +99,7 @@ final class PublicLookupApplyTest extends TestCase {
 		self::assertSame( 'failed', $service->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::TARGET, 'missing-profile', 'old-profile' )['status'] );
 		self::assertSame( array(), $this->bumps );
 		self::assertSame( 'lookup_replaced', $service->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::TARGET, 'saved-profile', 'old-profile' )['status'] );
-		self::assertSame( array( 'gh=old-profile' ), $this->bumps );
+		self::assertSame( array( 'gh=saved-profile' ), $this->bumps );
 		self::assertSame( array( 'gh' => 'saved-profile' ), $this->lookups->profiles );
 		self::assertSame( 'unchanged', $service->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::TARGET, 'saved-profile', 'saved-profile' )['status'] );
 		self::assertCount( 1, $this->bumps );
@@ -152,14 +152,36 @@ final class PublicLookupApplyTest extends TestCase {
 		self::assertSame( 'changed', $this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::TARGET, 'saved-profile', 'old-profile' )['status'] );
 	}
 
-	public function test_a_change_during_the_write_is_refused_for_the_same_provider_and_retried_for_another(): void {
-		$lookups                 = $this->lookups;
-		$lookups->before_write   = static function () use ( $lookups ): void {
+	public function test_a_change_during_the_write_is_refused_without_a_trace_and_retried_for_another_provider(): void {
+		$lookups = $this->lookups;
+		$race    = static function () use ( $lookups ): void {
 			$lookups->profiles['gh'] = SecretsFile::CONSTANT_PROFILE;
 		};
-		$this->lookups->profiles = array( 'gh' => 'old-profile' );
-		self::assertSame( 'changed', $this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::TARGET, 'saved-profile', 'old-profile' )['status'] );
-		self::assertSame( array( 'gh' => SecretsFile::CONSTANT_PROFILE ), $lookups->profiles );
+
+		// Saved choice: unset becomes the constant, and A becomes the constant, mid-write.
+		foreach ( array( array(), array( 'gh' => 'old-profile' ) ) as $profiles ) {
+			$lookups->profiles     = $profiles;
+			$lookups->before_write = $race;
+			self::assertSame( 'changed', $this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::TARGET, 'saved-profile', $profiles['gh'] ?? '' )['status'] );
+			self::assertSame( array( 'gh' => SecretsFile::CONSTANT_PROFILE ), $lookups->profiles );
+		}
+
+		// Import: the credential this call created is removed again.
+		$lookups->profiles     = array();
+		$lookups->before_write = $race;
+		self::assertSame( 'changed', $this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::IMPORT, null, '' )['status'] );
+		self::assertSame( array( 'saved-profile' ), array_keys( $this->secrets->credential_profiles( 'gh' ) ) );
+		self::assertSame( array(), $this->bumps );
+
+		// An import that reused an existing credential never removes it.
+		$lookups->profiles = array();
+		self::assertSame( 'lookup_set', $this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::IMPORT, null, '' )['status'] );
+		$imported              = (string) $lookups->get( 'gh' );
+		$lookups->profiles     = array();
+		$lookups->before_write = $race;
+		self::assertSame( 'changed', $this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::IMPORT, null, '' )['status'] );
+		self::assertArrayHasKey( $imported, $this->secrets->credential_profiles( 'gh' ) );
+		self::assertSame( array( 'gh=' . $imported ), $this->bumps );
 
 		$lookups->before_write = static function () use ( $lookups ): void {
 			$lookups->profiles['bb'] = 'other-profile';

@@ -1118,6 +1118,7 @@ final readonly class PortabilityController {
 			'type'       => 'plugin' === $item->package->type ? __( 'Plugin', 'ran-booster' ) : __( 'Theme', 'ran-booster' ),
 			'action'     => $item->action->value,
 			'reason'     => $reason,
+			'provider'   => $item->package->provider,
 			'source'     => array(
 				'provider_label' => $this->provider_label( $item->package->provider ),
 				'repository'     => $item->package->repository,
@@ -1268,6 +1269,7 @@ final readonly class PortabilityController {
 			$kind_labels = is_array( $provider['credential_kind_labels'] ?? null ) ? $provider['credential_kind_labels'] : array();
 			$identity    = array(
 				'ordinal'        => $ordinal,
+				'provider'       => $credential->provider,
 				'provider_label' => is_string( $provider['label'] ?? null ) ? $provider['label'] : $credential->provider,
 				'label'          => $credential->label,
 				'kind'           => $credential->kind,

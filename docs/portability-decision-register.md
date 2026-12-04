@@ -232,9 +232,15 @@ refuses as `changed` when a fresh read differs, whether the setting was added,
 cleared or replaced. The store repeats that check on every compare-and-set
 snapshot, so a same-provider change during the write is refused while another
 provider's change is retried. Export's lookup check also reads past the option
-cache. Apply may run with no package selected. It invalidates
-earlier public checks before saving, as the credentials screen does, and its
-outcome is never a package outcome.
+cache. Apply may run with no package selected, and its outcome is never a
+package outcome. It invalidates earlier public checks only after the save
+commits, unlike the credentials screen, so a `changed` refusal has no side
+effects. A check begun before the save carries the old generation, and one
+begun between the save and the invalidation is only invalidated early. A
+credential imported for a refused save is removed again unless it existed
+before or has since become the lookup. A concurrent package Apply of the same
+Blueprint could reuse that credential in the gap; this is accepted as a narrow
+residual.
 
 V2 bytes, artifact identity and portable credential IDs are unchanged, and a
 V2 record carrying the role is refused. Earlier Booster releases refuse V3

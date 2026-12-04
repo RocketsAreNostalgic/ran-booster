@@ -128,6 +128,9 @@ function row(
 			if (attribute === 'data-portability-credential-recovery') {
 				return credentialRecovery ? 'true' : null;
 			}
+			if (attribute === 'data-portability-credential-provider') {
+				return 'gh';
+			}
 			return null;
 		},
 		querySelector(selector) {
@@ -547,6 +550,7 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 	const lookupAttributes = {
 		'data-portability-lookup-ordinal': '0',
 		'data-portability-lookup-current': options.lookupCurrent ?? '',
+		'data-portability-credential-provider': 'gh',
 		'data-portability-package-type': 'Public repository lookup',
 		'data-portability-package-name': 'Lookup token',
 	};
@@ -1959,6 +1963,89 @@ test('a saved lookup choice that disappears on review is dropped rather than lef
 		state.listeners.get('form:submit')({ preventDefault() {} });
 		await tick();
 		assert.equal(state.apply.disabled, true);
+	} finally {
+		cleanup();
+	}
+});
+
+test('one saved profile chosen on a package card and a lookup card counts once', async () => {
+	const state = importFixture(
+		() => success('<table>review</table>'),
+		{
+			'<table>review</table>': [
+				[
+					'0',
+					'install',
+					true,
+					'Plugin',
+					'Package 0',
+					'package-0/package.php',
+					'0',
+				],
+			],
+		},
+		{ lookup: true, lookupCurrent: 'old-id' }
+	);
+
+	try {
+		loadFunction('initPortabilityPreview')();
+		state.listeners.get('form:submit')({ preventDefault() {} });
+		await tick();
+		state.credentialTarget.value = 'saved-id';
+		state.listeners.get('root:change')({
+			target: state.credentialActions.target,
+		});
+		await tick();
+		chooseLookup(state, 'target', 'saved-id');
+		assert.match(
+			state.applySummary.textContent,
+			/Saved credentials to use: 1/
+		);
+		chooseLookup(state, 'target', 'other-id');
+		assert.match(
+			state.applySummary.textContent,
+			/Saved credentials to use: 2/
+		);
+	} finally {
+		cleanup();
+	}
+});
+
+test('an HTMX credential refresh updates the lookup card and drops a disappeared saved choice', async () => {
+	const state = importFixture(
+		async () => success('<table>review</table>'),
+		{ '<table>review</table>': [] },
+		{
+			htmx: true,
+			lookup: true,
+			lookupCurrent: 'old-id',
+			lookupChoices: ['saved-id', 'other-id'],
+		}
+	);
+
+	try {
+		loadFunction('initPortabilityPreview')();
+		state.listeners.get('form:submit')({ preventDefault() {} });
+		await tick();
+		chooseLookup(state, 'target', 'saved-id');
+		assert.equal(state.apply.disabled, false);
+
+		const refreshDetail = {
+			requestConfig: { elt: state.credentialActions.import },
+			xhr: {},
+		};
+		state.listeners.get('root:htmx:beforeRequest')({
+			detail: refreshDetail,
+		});
+		// The out-of-band swap replaces the lookup card without that saved profile.
+		state.lookupTarget.options = [{ value: 'other-id', disabled: false }];
+		state.listeners.get('root:htmx:afterSwap')({ detail: refreshDetail });
+
+		assert.equal(state.apply.disabled, true);
+		assert.doesNotMatch(
+			state.applySummary.textContent,
+			/Public repository lookup changes/
+		);
 	} finally {
 		cleanup();
 	}

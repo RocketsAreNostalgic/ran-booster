@@ -50,7 +50,8 @@ final readonly class PortabilityApplicationService {
 
 	/**
 	 * Applies one reviewed lookup decision on its own, never as a package outcome. The reviewed current profile must
-	 * still be the target's, so a change between Review and Apply is refused rather than overwritten.
+	 * still be the target's, so a change between Review and Apply is refused rather than overwritten, and a refusal
+	 * leaves no trace: no invalidation and no credential imported for it.
 	 *
 	 * @return array{status:string,message:string,credential_state:string}
 	 */
@@ -72,9 +73,12 @@ final readonly class PortabilityApplicationService {
 		if ( ! hash_equals( $expected_current_id, $current ) ) {
 			return $changed;
 		}
+		$created = false;
 		if ( BlueprintCredentialAction::IMPORT === $action ) {
 			$this->assert_local_secret_store_ready();
+			$existing   = $this->secrets->credential_profiles( $credential->provider );
 			$profile_id = $this->secrets->import_credentials_if_absent( $blueprint, $credential )[0] ?? throw new InvalidArgumentException();
+			$created    = ! isset( $existing[ $profile_id ] );
 		} elseif ( BlueprintCredentialAction::TARGET === $action && null !== $target_id && $this->accepts_lookup_profile( $credential->provider, $target_id ) ) {
 			$profile_id = $target_id;
 		} elseif ( BlueprintCredentialAction::TARGET === $action ) {
@@ -85,15 +89,30 @@ final readonly class PortabilityApplicationService {
 		if ( $profile_id === $current ) {
 			return $this->result( 'unchanged', __( 'Public repository lookup already uses this credential.', 'ran-booster' ) );
 		}
-		// Invalidate first, as the credentials screen does; a refused write only over-invalidates.
-		$this->branch_check_evidence->bump_provider_generation( $credential->provider );
-		if ( ! $this->public_lookup_profiles->set_if_current( $credential->provider, $profile_id, $current ) ) {
+		try {
+			$saved = $this->public_lookup_profiles->set_if_current( $credential->provider, $profile_id, $current );
+		} catch ( Throwable $failure ) {
+			$this->forget_unassigned_import( $credential->provider, $profile_id, $created );
+			throw $failure;
+		}
+		if ( ! $saved ) {
+			$this->forget_unassigned_import( $credential->provider, $profile_id, $created );
 			return $changed;
 		}
+		// Invalidate once the save commits: a check begun before it carries the old generation, and one begun between
+		// the two is only invalidated early.
+		$this->branch_check_evidence->bump_provider_generation( $credential->provider );
 
 		return '' === $current
 			? $this->result( 'lookup_set', __( 'Public repository lookup now uses this credential.', 'ran-booster' ) )
 			: $this->result( 'lookup_replaced', __( 'Public repository lookup credential replaced.', 'ran-booster' ) );
+	}
+
+	/** Removes a credential this call imported and nothing took as the lookup since; an existing one is never removed. */
+	private function forget_unassigned_import( string $provider, string $profile_id, bool $created ): void {
+		if ( $created && $profile_id !== $this->public_lookup_profiles->get_fresh( $provider ) ) {
+			$this->secrets->delete_credential( $provider, $profile_id );
+		}
 	}
 
 	/** Whether the current provider policy still accepts this saved credential, as a lookup choice or target. */

@@ -658,34 +658,45 @@
 					.map(function (choice) {
 						return choice.closest('[data-portability-row]');
 					});
+				// Imports count once per record ordinal and saved credentials once per provider profile, so a
+				// dual-use record or a profile chosen on two cards counts once.
 				const imports = new Set();
 				const targets = new Set();
+				const savedKey = (element, id) =>
+					(element?.getAttribute(
+						'data-portability-credential-provider'
+					) || '') +
+					':' +
+					id;
 				selectedRowElements.forEach(function (row) {
 					const ordinal = row?.getAttribute(
 						'data-portability-credential-ordinal'
 					);
-					const action =
-						ordinal === null
-							? null
-							: decisions.get(ordinal)?.action;
-					if (action === 'import') {
+					const decision =
+						ordinal === null ? null : decisions.get(ordinal);
+					if (decision?.action === 'import') {
 						imports.add(ordinal);
-					} else if (action === 'target') {
-						targets.add(ordinal);
+					} else if (decision?.action === 'target') {
+						targets.add(
+							decision.targetId
+								? savedKey(row, decision.targetId)
+								: 'record:' + ordinal
+						);
 					}
 					const savedCredential = row?.querySelector(
 						'[data-portability-target-credential]'
 					)?.value;
 					if (savedCredential) {
-						targets.add('package:' + savedCredential);
+						targets.add(savedKey(row, savedCredential));
 					}
 				});
-				// A dual-use record counts once: its ordinal is shared with the package decision.
 				lookupDecisions.forEach(function ([ordinal, decision]) {
 					if (decision.action === 'import') {
 						imports.add(ordinal);
 					} else {
-						targets.add('package:' + decision.targetId);
+						targets.add(
+							decision.provider + ':' + decision.targetId
+						);
 					}
 				});
 				const packageChanges = selectedRowElements.filter(
@@ -1130,6 +1141,10 @@
 						expected:
 							lookupCard.getAttribute(
 								'data-portability-lookup-current'
+							) || '',
+						provider:
+							lookupCard.getAttribute(
+								'data-portability-credential-provider'
 							) || '',
 					}
 				);

@@ -702,66 +702,35 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				</section>
 				<?php } else { ?>
 					<section id="ran-booster-provider-task-panel" class="ran-booster-provider-task-panel" data-ran-booster-provider-task="repositories" aria-labelledby="ran-booster-managed-webhook-repositories-heading">
-						<?php if ( '' === $requested_repository_id ) { ?>
 						<div class="ran-booster-provider-task-panel__heading">
 							<div>
 								<h4 id="ran-booster-managed-webhook-repositories-heading" class="ran-booster-section__title"><?php esc_html_e( 'Managed repositories', 'ran-booster' ); ?></h4>
 								<p class="ran-booster-section__description"><?php echo esc_html( $repository_webhook_description ); ?></p>
 							</div>
 						</div>
+						<?php if ( array() !== $repository_table_rows ) { ?>
+							<div class="ran-booster-collection">
+							<div class="ran-booster-provider-repository-tools ran-booster-collection__toolbar">
+								<label class="screen-reader-text" for="ran-booster-provider-repository-search"><?php esc_html_e( 'Filter managed repositories', 'ran-booster' ); ?></label>
+								<input id="ran-booster-provider-repository-search" type="search" placeholder="<?php esc_attr_e( 'Filter managed repositories…', 'ran-booster' ); ?>" data-ran-booster-provider-repository-filter>
+								<span
+									data-ran-booster-provider-repository-count
+									aria-live="polite"
+								>
+									<?php echo esc_html( $repository_row_count_label ); ?>
+								</span>
+							</div>
+							<?php $repository_table_renderer->render( 'ran-booster-managed-webhook-repositories-heading', $repository_table_rows ); ?>
+							</div>
+						<?php } elseif ( $repository_inventory_available ) { ?>
+							<div class="ran-booster-provider-empty-actions">
+								<p><?php echo esc_html( $empty_repository_description ); ?></p>
+								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ); ?>" href="<?php echo esc_url( $install_plugin_url ); ?>"><?php esc_html_e( 'Install a plugin', 'ran-booster' ); ?></a>
+								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $install_theme_url ); ?>"><?php esc_html_e( 'Install a theme', 'ran-booster' ); ?></a>
+							</div>
+						<?php } else { ?>
+							<p class="description"><?php esc_html_e( 'Managed repository status is temporarily unavailable.', 'ran-booster' ); ?></p>
 						<?php } ?>
-							<?php if ( '' !== $requested_repository_id ) { ?>
-								<?php if ( is_array( $selected_repository_row ) ) { ?>
-									<?php
-									$has_branch_consumer = ! empty( $selected_repository_row['has_branch_consumer'] );
-									$repository_detail_renderer->render(
-										$selected_repository_row,
-										$provider['label'],
-										$repository_list_url,
-										$activity_url,
-										$webhook_assistance_site_ready,
-										$webhook_assistance_site_ready ? __( 'This site can receive Git provider webhook deliveries.', 'ran-booster' ) : implode( ' ', $webhook_site_reasons ),
-										$repository_view,
-										$repository_view_urls,
-										$repository_view_request_urls,
-										null !== $webhook_management && $webhook_management->supports_provider( $provider['code'] )
-										? static function () use ( $webhook_management, $provider, $requested_repository_id, $provider_return_url, $repository_view_urls, $has_branch_consumer, $selected_repository_row ): bool|string {
-											$return_url = is_string( $repository_view_urls['branch'] ?? null ) ? $repository_view_urls['branch'] : $provider_return_url;
-											return $webhook_management->render_repository_webhook_setup( $provider['code'], $requested_repository_id, $return_url, $has_branch_consumer, (string) ( $selected_repository_row['repository'] ?? '' ), $selected_repository_row ) ?? true;
-										}
-											: null,
-										static function () use ( $selected_repository_row, $provider_return_url, $repository_view_urls ): void {
-											$return_url = is_string( $repository_view_urls['releases'] ?? null ) ? $repository_view_urls['releases'] : $provider_return_url;
-											do_action( 'ran_booster_admin_repository_release_sections', $selected_repository_row, $return_url );
-										}
-									);
-									?>
-								<?php } else { ?>
-									<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'That managed repository is no longer available. Return to the repository list and choose a current repository.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
-								<?php } ?>
-							<?php } elseif ( array() !== $repository_table_rows ) { ?>
-								<div class="ran-booster-collection">
-								<div class="ran-booster-provider-repository-tools ran-booster-collection__toolbar">
-									<label class="screen-reader-text" for="ran-booster-provider-repository-search"><?php esc_html_e( 'Filter managed repositories', 'ran-booster' ); ?></label>
-									<input id="ran-booster-provider-repository-search" type="search" placeholder="<?php esc_attr_e( 'Filter managed repositories…', 'ran-booster' ); ?>" data-ran-booster-provider-repository-filter>
-									<span
-										data-ran-booster-provider-repository-count
-										aria-live="polite"
-									>
-										<?php echo esc_html( $repository_row_count_label ); ?>
-									</span>
-								</div>
-								<?php $repository_table_renderer->render( 'ran-booster-managed-webhook-repositories-heading', $repository_table_rows ); ?>
-								</div>
-							<?php } elseif ( $repository_inventory_available ) { ?>
-								<div class="ran-booster-provider-empty-actions">
-									<p><?php echo esc_html( $empty_repository_description ); ?></p>
-									<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ); ?>" href="<?php echo esc_url( $install_plugin_url ); ?>"><?php esc_html_e( 'Install a plugin', 'ran-booster' ); ?></a>
-									<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $install_theme_url ); ?>"><?php esc_html_e( 'Install a theme', 'ran-booster' ); ?></a>
-								</div>
-							<?php } else { ?>
-								<p class="description"><?php esc_html_e( 'Managed repository status is temporarily unavailable.', 'ran-booster' ); ?></p>
-							<?php } ?>
 				</section>
 			<?php } ?>
 					</div>

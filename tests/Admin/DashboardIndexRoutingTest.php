@@ -1809,36 +1809,104 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertSame( array(), $projection['readiness'][0]['reason_codes'] );
 	}
 
-	public function test_repository_list_and_readiness_treat_slash_spellings_with_two_ids_as_one_conflict(): void {
-		$projection = $this->repository_list_and_readiness(
+	/** @return iterable<string,array{list<array{string,string,\RAN\PackageSource}>}> */
+	public static function conflicting_repository_spellings(): iterable {
+		yield 'slashed and plain branch locators with different ids' => array(
 			array(
-				$this->managed_package( 'plugin/slashed.php', 'Slashed Locator', 'repo-old', provider: 'bb', repository: '/Owner/Repo/' ),
-				$this->managed_package( 'plugin/plain.php', 'Plain Locator', 'repo-new', provider: 'bb', repository: 'owner/repo' ),
-			)
+				array( '/Owner/Repo/', 'repo-old', \RAN\PackageSource::BRANCH ),
+				array( 'owner/repo', 'repo-new', \RAN\PackageSource::BRANCH ),
+			),
 		);
+		yield 'ids that differ only as numbers' => array(
+			array(
+				array( ' /Owner/Repo/ ', '01', \RAN\PackageSource::BRANCH ),
+				array( 'owner/repo', '1', \RAN\PackageSource::BRANCH ),
+			),
+		);
+		yield 'ids with different whitespace' => array(
+			array(
+				array( '/Owner/Repo/', 'repo-id ', \RAN\PackageSource::BRANCH ),
+				array( 'owner/repo', 'repo-id', \RAN\PackageSource::BRANCH ),
+			),
+		);
+		yield 'a published-release package with another id' => array(
+			array(
+				array( '/Owner/Repo/', 'repo-branch', \RAN\PackageSource::BRANCH ),
+				array( 'owner/repo', 'repo-release', \RAN\PackageSource::RELEASE_ASSET ),
+			),
+		);
+	}
+
+	/** @param list<array{string,string,\RAN\PackageSource}> $spellings */
+	#[DataProvider( 'conflicting_repository_spellings' )]
+	public function test_repository_list_and_readiness_agree_on_each_conflict( array $spellings ): void {
+		$packages = array();
+		foreach ( $spellings as $index => list( $locator, $id, $source ) ) {
+			$packages[] = $this->managed_package( 'plugin/conflict-' . $index . '.php', 'Conflict ' . $index, $id, $source, 'bb', repository: $locator );
+		}
+		$projection = $this->repository_list_and_readiness( $packages );
 
 		self::assertCount( 2, $projection['rows'] );
+		$expected_ids = array_column( $spellings, 1 );
+		$row_ids      = array_column( $projection['rows'], 'repository_id' );
+		sort( $expected_ids, SORT_STRING );
+		sort( $row_ids, SORT_STRING );
+		self::assertSame( $expected_ids, $row_ids );
 		foreach ( $projection['rows'] as $row ) {
 			self::assertTrue( $row['historical'] );
-			self::assertSame( '', $row['detail_url'], 'A conflicting repository must not offer Manage repository.' );
+			self::assertSame( '', $row['detail_url'] );
 			self::assertSame( array(), $row['actions'] );
-			self::assertContains( 'Repository identity conflict', array_column( $row['statuses'], 'label' ) );
+			if ( 'branch' === $row['source_key'] ) {
+				self::assertContains( 'Repository identity conflict', array_column( $row['statuses'], 'label' ) );
+			}
 		}
 		self::assertCount( 1, $projection['readiness'] );
 		self::assertNull( $projection['readiness'][0]['repository_id'] );
 		self::assertSame( array( 'repository_identity_conflict' ), $projection['readiness'][0]['reason_codes'] );
 	}
 
+	public function test_signing_secret_lists_the_same_push_to_deploy_link_in_either_package_order(): void {
+		$profile_id = 'wh_' . str_repeat( 'a', 24 );
+		$secrets    = $this->createStub( SecretsFile::class );
+		$secrets->method( 'webhook_profiles' )->willReturn(
+			array(
+				$profile_id => array(
+					'id'         => $profile_id,
+					'label'      => 'Owner secret',
+					'scope'      => 'owner',
+					'target'     => 'Owner',
+					'source'     => 'file',
+					'immutable'  => false,
+					'configured' => true,
+				),
+			)
+		);
+		$padded   = $this->managed_package( 'plugin/padded.php', 'Padded', '101', provider: 'bb', repository: ' /Owner/Repo/ ' );
+		$plain    = $this->managed_package( 'plugin/plain.php', 'Plain', '101', provider: 'bb', repository: 'owner/repo' );
+		$expected = array(
+			array(
+				'repository' => 'owner/repo',
+				'url'        => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=bb&panel=repositories&repository=101&repository_view=branch#ran-booster-repository-webhook-heading',
+			),
+		);
+
+		foreach ( array( array( $padded, $plain ), array( $plain, $padded ) ) as $packages ) {
+			$projection = $this->repository_list_and_readiness( $packages, $secrets );
+			self::assertCount( 1, $projection['webhook_rows'] );
+			self::assertSame( $expected, $projection['webhook_rows'][0]['push_repositories'] );
+		}
+	}
+
 	/**
 	 * @param list<Package> $packages
-	 * @return array{rows:list<array<string,mixed>>,readiness:list<array<string,mixed>>}
+	 * @return array{rows:list<array<string,mixed>>,readiness:list<array<string,mixed>>,webhook_rows:list<array<string,mixed>>}
 	 */
-	private function repository_list_and_readiness( array $packages ): array {
+	private function repository_list_and_readiness( array $packages, ?SecretsFile $secrets = null ): array {
 		$_GET      = array(
 			'tab'   => 'bb',
 			'panel' => 'repositories',
 		);
-		$secrets   = new class() extends SecretsFile {
+		$secrets ??= new class() extends SecretsFile {
 			public function __construct() {
 				parent::__construct( '/unused/test-secrets.php', array(), ShippedSecretPolicyCatalog::create() );
 			}
@@ -1856,8 +1924,9 @@ final class DashboardIndexRoutingTest extends TestCase {
 		$data = $this->dashboard( $secrets, plugins: $plugins, themes: $themes, provider_credentials: true, webhook_assistance: $evaluator )->get_index()['data'];
 
 		return array(
-			'rows'      => array_values( $data['repository_table_rows'] ),
-			'readiness' => $evaluator->evaluate( 'bb' )['repositories'],
+			'rows'         => array_values( $data['repository_table_rows'] ),
+			'readiness'    => $evaluator->evaluate( 'bb' )['repositories'],
+			'webhook_rows' => $data['webhook_list']['rows'],
 		);
 	}
 

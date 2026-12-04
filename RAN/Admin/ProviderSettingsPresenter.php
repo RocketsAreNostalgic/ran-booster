@@ -958,21 +958,15 @@ final readonly class ProviderSettingsPresenter {
 		$locators_by_repository_id = array();
 		foreach ( $packages as $entry ) {
 			$package = $entry['package'];
-			$source  = $package->get_source();
-			if ( $package->get_provider_code() !== $provider
-				|| ( $branch_only && PackageSource::BRANCH !== $source ) ) {
+			if ( $package->get_provider_code() !== $provider ) {
 				continue;
 			}
 
-			$target        = trim( (string) $package->get_repository() );
-			$repository_id = trim( (string) ( $package->get_provider_repository_id() ?? '' ) );
-			if ( '' === $target ) {
-				continue;
-			}
-			$locator_key = WebhookReadiness::repository_key( $target );
-			if ( '' !== $repository_id ) {
-				$ids_by_locator[ $locator_key ][ $repository_id ]            = true;
-				$locators_by_repository_id[ $repository_id ][ $locator_key ] = true;
+			$repository_id = $package->get_provider_repository_id() ?? '';
+			if ( '' !== trim( $repository_id ) ) {
+				$locator_key = WebhookReadiness::repository_key( (string) $package->get_repository() );
+				$ids_by_locator[ $locator_key ][ 'id:' . $repository_id ]            = true;
+				$locators_by_repository_id[ 'id:' . $repository_id ][ $locator_key ] = true;
 			}
 		}
 
@@ -985,14 +979,15 @@ final readonly class ProviderSettingsPresenter {
 			}
 
 			$target        = trim( (string) $package->get_repository() );
-			$repository_id = trim( (string) ( $package->get_provider_repository_id() ?? '' ) );
+			$repository_id = $package->get_provider_repository_id() ?? '';
+			$repository_id = '' === trim( $repository_id ) ? '' : $repository_id;
 			if ( '' === $target ) {
 				continue;
 			}
 			$locator_key       = WebhookReadiness::repository_key( $target );
 			$identity_conflict = '' !== $repository_id && (
 				1 < count( $ids_by_locator[ $locator_key ] ?? array() )
-				|| 1 < count( $locators_by_repository_id[ $repository_id ] ?? array() )
+				|| 1 < count( $locators_by_repository_id[ 'id:' . $repository_id ] ?? array() )
 			);
 
 			// Provider IDs, not mutable locators or package source, are the live-row

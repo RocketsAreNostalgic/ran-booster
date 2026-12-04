@@ -1,5 +1,5 @@
 import './ui-runtime-entry.js';
-import { AlertDialog, Dialog, Input, Tabs } from '@wordpress/ui';
+import { AlertDialog, Dialog, Input, Popover, Tabs } from '@wordpress/ui';
 
 Object.assign(window.ranBoosterUI, {
 	AlertDialog: {
@@ -19,6 +19,13 @@ Object.assign(window.ranBoosterUI, {
 		Portal: Dialog.Portal,
 	},
 	Input,
+	Popover: {
+		Root: Popover.Root,
+		Trigger: Popover.Trigger,
+		Popup: Popover.Popup,
+		Title: Popover.Title,
+		Close: Popover.Close,
+	},
 	Tabs: {
 		Root: Tabs.Root,
 		List: Tabs.List,

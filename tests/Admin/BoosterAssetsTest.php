@@ -200,13 +200,14 @@ final class BoosterAssetsTest extends TestCase {
 		return array(
 			array( 'toplevel_page_ran-booster', null, true, false ),
 			array( 'toplevel_page_ran-booster', 'overview', true, false ),
-			array( 'toplevel_page_ran-booster', 'troubleshooting', true, false ),
+			array( 'toplevel_page_ran-booster', 'troubleshooting', true, true ),
 			array( 'toplevel_page_ran-booster', 'gh', true, true ),
 			array( 'toplevel_page_ran-booster', 'bb', true, true ),
 			array( 'toplevel_page_ran-booster', 'unknown', true, false ),
 			array( 'toplevel_page_ran-booster', 'documentation', true, false ),
 			array( 'ran-booster_page_ran-booster-extensions', null, true, true ),
-			array( 'ran-booster_page_ran-booster-settings', null, true, false ),
+			array( 'ran-booster_page_ran-booster-settings', null, true, true ),
+			array( 'ran-booster_page_ran-booster-transporter', null, true, true ),
 			array( 'ran-booster_page_ran-booster-plugins', null, true, true ),
 			array( 'ran-booster_page_ran-booster-plugins-create', null, true, true ),
 			array( 'ran-booster_page_ran-booster-themes', null, true, true ),
@@ -230,6 +231,14 @@ final class BoosterAssetsTest extends TestCase {
 		self::assertSame( $cards || $overlay, isset( $modules['ran-booster-ui'] ) );
 		self::assertSame( $overlay, isset( $modules['ran-booster-ui-overlay'] ) );
 		self::assertSame( $overlay, isset( $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-dialog'] ) );
+		// Only the Settings, Troubleshooting and Transporter hints use the shared Popover (#783).
+		$popover = in_array( $hook, array( 'ran-booster_page_ran-booster-settings', 'ran-booster_page_ran-booster-transporter' ), true ) || ( 'toplevel_page_ran-booster' === $hook && 'troubleshooting' === $tab );
+		self::assertSame( $popover, in_array( 'ran-booster-popover', $GLOBALS['ran_booster_asset_test_enqueued_scripts'], true ) );
+		if ( $popover ) {
+			self::assertSame( array( 'wp-element' ), $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-popover']['dependencies'] );
+			self::assertTrue( $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-popover']['footer'] );
+			self::assertStringEndsWith( '/assets/ran-booster-popover.js', $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-popover']['source'] );
+		}
 		if ( $overlay ) {
 			self::assertSame( array( 'wp-element' ), $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-dialog']['dependencies'] );
 			self::assertTrue( $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-dialog']['footer'] );
@@ -869,7 +878,7 @@ final class BoosterAssetsTest extends TestCase {
 			$GLOBALS['ran_booster_asset_test_enqueued_styles']
 		);
 		self::assertSame(
-			array( 'ran-booster-htmx', 'wp-element', 'react-jsx-runtime', 'wp-i18n', 'wp-a11y', 'ran-booster-cards', 'ran-booster-js', 'ran-booster-secure-inputs', 'ran-booster-enhanced-mutations', 'ran-booster-portability' ),
+			array( 'ran-booster-htmx', 'wp-element', 'react-jsx-runtime', 'wp-i18n', 'wp-a11y', 'ran-booster-cards', 'ran-booster-popover', 'ran-booster-js', 'ran-booster-secure-inputs', 'ran-booster-enhanced-mutations', 'ran-booster-portability' ),
 			$GLOBALS['ran_booster_asset_test_enqueued_scripts']
 		);
 		self::assertSame(
@@ -1002,7 +1011,7 @@ final class BoosterAssetsTest extends TestCase {
 
 		self::assertSame( array( 'ran-booster-menu', 'ran-booster-admin-shell', 'ran-booster-styles', 'wp-components', 'ran-booster-onboarding' ), $GLOBALS['ran_booster_asset_test_enqueued_styles'] );
 		self::assertSame(
-			array( 'ran-booster-htmx', 'wp-element', 'react-jsx-runtime', 'wp-i18n', 'wp-a11y', 'ran-booster-cards', 'ran-booster-notice-preference', 'ran-booster-js', 'ran-booster-secure-inputs', 'ran-booster-enhanced-mutations' ),
+			array( 'ran-booster-htmx', 'wp-element', 'react-jsx-runtime', 'wp-i18n', 'wp-a11y', 'ran-booster-cards', 'ran-booster-popover', 'ran-booster-notice-preference', 'ran-booster-js', 'ran-booster-secure-inputs', 'ran-booster-enhanced-mutations' ),
 			$GLOBALS['ran_booster_asset_test_enqueued_scripts']
 		);
 		self::assertSame(

@@ -89,8 +89,13 @@ if ( 'active' === $capture_state && '' !== $capture_until ) {
 	<div class="ran-booster-debug-capture__panel ran-booster-panel">
 		<div class="ran-booster-debug-capture__body">
 			<div class="ran-booster-debug-capture__events">
-				<div class="ran-booster-debug-capture__events-header">
+				<div class="ran-booster-debug-capture__events-header ran-booster-popover-anchor">
 					<h4 id="ran-booster-debug-capture-events-heading"><?php esc_html_e( 'Captured Booster events', 'ran-booster' ); ?></h4>
+					<?php
+					/* translators: 1: WP_DEBUG constant, 2: WP_DEBUG_LOG constant. */
+					$capture_scope_text = sprintf( esc_html__( 'Booster events also go to PHP’s error log when %1$s and %2$s are enabled. The capture holds Booster events only, not PHP errors.', 'ran-booster' ), '<code>WP_DEBUG</code>', '<code>WP_DEBUG_LOG</code>' );
+					\RAN\Admin\Component\Popover::print( __( 'About captured events', 'ran-booster' ), '<p>' . $capture_scope_text . '</p>' );
+					?>
 				</div>
 				<div data-copy-value-tools>
 					<label class="screen-reader-text" for="ran-booster-debug-capture-content"><?php esc_html_e( 'Captured Booster events', 'ran-booster' ); ?></label>
@@ -123,12 +128,6 @@ if ( 'active' === $capture_state && '' !== $capture_until ) {
 					} else {
 						?>
 						<?php esc_html_e( 'Booster capture location is unavailable.', 'ran-booster' ); ?><?php } ?></p>
-					<p>
-						<?php
-						/* translators: 1: WP_DEBUG constant, 2: WP_DEBUG_LOG constant. */
-						printf( esc_html__( 'Booster events also go to PHP’s error log when %1$s and %2$s are enabled. The capture holds Booster events only, not PHP errors.', 'ran-booster' ), '<code>WP_DEBUG</code>', '<code>WP_DEBUG_LOG</code>' );
-						?>
-					</p>
 					<p><?php esc_html_e( 'Starting a new capture replaces any retained capture.', 'ran-booster' ); ?></p>
 					<p><?php esc_html_e( 'For PHP, WordPress, theme and plugin errors, add these to wp-config.php before the “stop editing” line:', 'ran-booster' ); ?></p>
 					<?php

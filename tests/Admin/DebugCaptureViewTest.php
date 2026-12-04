@@ -25,6 +25,9 @@ final class DebugCaptureViewTest extends TestCase {
 
 		self::assertStringNotContainsString( 'Temporarily records Booster events.', $html );
 		self::assertStringContainsString( 'Booster events also go to PHP’s error log when <code>WP_DEBUG</code> and <code>WP_DEBUG_LOG</code> are enabled. The capture holds Booster events only, not PHP errors.', $html );
+		// The scope note explains the captured events, so it sits in the shared Popover beside their heading, once (#783).
+		self::assertSame( 1, substr_count( $html, 'The capture holds Booster events only, not PHP errors.' ) );
+		self::assertMatchesRegularExpression( '#<div class="ran-booster-debug-capture__events-header ran-booster-popover-anchor">\s*<h4 id="ran-booster-debug-capture-events-heading">Captured Booster events</h4>\s*<details class="ran-booster-popover" data-ran-booster-popover data-ran-booster-popover-close-label="Close"><summary class="ran-booster-popover__toggle"><span class="dashicons dashicons-info-outline" aria-hidden="true"></span><span class="screen-reader-text">About captured events</span></summary><div class="ran-booster-popover__content" data-ran-booster-popover-content><p>Booster events also go to PHP’s error log#', $html );
 		self::assertStringNotContainsString( 'guard helps prevent direct access', $html );
 		self::assertStringContainsString( 'For PHP, WordPress, theme and plugin errors, add these to wp-config.php before the “stop editing” line:', $html );
 		self::assertStringContainsString( 'Turn off debugging when done. Review the log privately before sharing it.', $html );

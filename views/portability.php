@@ -253,9 +253,9 @@ $portability_migration             = ( static function (): array {
 	</div></div></section>
 
 	<section class="ran-booster-card ran-booster-portability__flow" data-ran-booster-card="transporter" id="ran-booster-portability-export" aria-labelledby="ran-booster-portability-export-heading" hidden><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content ran-booster-card__content--footed">
-		<header class="ran-booster-portability__flow-header">
+		<header class="ran-booster-portability__flow-header ran-booster-popover-anchor">
 			<h3 id="ran-booster-portability-export-heading" tabindex="-1"><?php esc_html_e( 'Create a Blueprint', 'ran-booster' ); ?></h3>
-			<p><?php esc_html_e( 'Includes managed plugin and theme settings. Optionally add saved credentials.', 'ran-booster' ); ?></p>
+			<?php \RAN\Admin\Component\Popover::print( __( 'About Blueprints', 'ran-booster' ), '<p>' . esc_html__( 'Includes managed plugin and theme settings. Optionally add saved credentials.', 'ran-booster' ) . '</p>' ); ?>
 		</header>
 		<form class="ran-booster-portability__export-form" method="post" action="<?php echo esc_url( admin_url( 'admin-ajax.php' ) ); ?>" data-portability-export-form>
 			<input type="hidden" name="action" value="ran_booster_export_blueprint">

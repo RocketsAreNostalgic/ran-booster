@@ -201,6 +201,10 @@
 		margin-block-end: var(--ran-booster-card-gap);
 	}
 
+	.ran-booster-admin .ran-booster-troubleshooting__tabs {
+		margin-block-end: var(--ran-booster-card-gap);
+	}
+
 	.ran-booster-admin
 		:is(
 			.ran-booster-status-summary__actions,
@@ -244,12 +248,6 @@
 
 	.ran-booster-admin .ran-booster-package-table__package-header {
 		inline-size: 100%;
-	}
-
-	.ran-booster-admin .ran-booster-secondary-nav {
-		align-items: stretch;
-		flex-direction: column;
-		border-block-end: 0;
 	}
 
 	.ran-booster-admin .ran-booster-troubleshooting__fields,

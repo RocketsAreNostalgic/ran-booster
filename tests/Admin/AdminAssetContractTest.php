@@ -17,7 +17,8 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringNotContainsString( '.ran-booster-admin .ran-booster-masthead', $css );
 		self::assertStringNotContainsString( '.ran-booster-admin .ran-booster-brand', $css );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-credential-modal', $css );
-		self::assertStringContainsString( '.ran-booster-admin .ran-booster-secondary-nav', $css );
+		self::assertStringContainsString( '.ran-booster-admin .ran-booster-troubleshooting__tabs', $css );
+		self::assertStringNotContainsString( 'ran-booster-secondary-nav', $css );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-activity__details', $css );
 		self::assertStringNotContainsString( 'ran-booster-package-activity', $css );
 		self::assertStringContainsString(
@@ -84,7 +85,7 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringNotContainsString( '.ran-booster-admin .theme-screenshot .content', $css );
 		self::assertStringNotContainsString( '.ran-booster-admin .ran-booster-welcome-panel', $css );
 		self::assertStringNotContainsString( "\n.ran-booster-credential-modal {", $css );
-		self::assertStringNotContainsString( "\n.ran-booster-secondary-nav {", $css );
+		self::assertStringNotContainsString( "\n.ran-booster-troubleshooting__tabs {", $css );
 		self::assertStringNotContainsString( '.ran-booster-admin .ran-booster-activity__table', $css );
 
 		self::assertStringContainsString( '.ran-booster-dialog {', $css );
@@ -822,7 +823,8 @@ final class AdminAssetContractTest extends TestCase {
 			array( 'ran-booster/25-admin-primitives.css', '\n\t> \.ran-booster-page-shell__header \{', 'margin-block-end: var(--ran-booster-card-gap);' ),
 			array( 'ran-booster/60-packages.css', '(?:^|\n)\.ran-booster-admin \.ran-booster-package-intro \{', 'margin-block-end: var(--ran-booster-card-gap);' ),
 			array( 'ran-booster/65-package-settings.css', '\n\t\+ \.ran-booster-package-settings \{', 'margin-block-start: var(--ran-booster-card-gap);' ),
-			array( 'ran-booster/50-troubleshooting-and-activity.css', '\n\.ran-booster-admin \.ran-booster-secondary-nav \{', 'margin-block: var(--ran-booster-space-18) var(--ran-booster-card-gap);' ),
+			array( 'ran-booster/50-troubleshooting-and-activity.css', '\n\.ran-booster-admin \.ran-booster-troubleshooting__tabs \{', 'margin-block: 0 var(--ran-booster-card-gap);' ),
+			array( 'ran-booster/80-responsive.css', '\n\t\.ran-booster-admin \.ran-booster-troubleshooting__tabs \{', 'margin-block-end: var(--ran-booster-card-gap);' ),
 			array( 'ran-booster/30-provider-cards.css', '\n\.ran-booster-admin \.ran-booster-provider-management__header \{', 'margin-block-end: var(--ran-booster-card-gap);' ),
 			array( 'ran-booster-onboarding.css', '\n\n\.ran-booster-admin \.ran-booster-portability__flow \{', 'margin-block-start: var(--ran-booster-card-gap);' ),
 			array( 'ran-booster-onboarding.css', '\n\.ran-booster-admin \.ran-booster-portability__import-fields \+ \.notice \{', 'margin-block-start: var(--ran-booster-space-16);' ),

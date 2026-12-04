@@ -816,17 +816,90 @@ final class TroubleshootingViewTest extends TestCase {
 			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $region . '//nav[@aria-label="Troubleshooting views"]/following-sibling::div[@data-ran-booster-card="troubleshooting"])' ) );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $region . '//*[@data-ran-booster-card="troubleshooting"])' ) );
 			self::assertSame( 0.0, $xpath->evaluate( 'count(' . $region . '//*[@data-ran-booster-card="troubleshooting"]//*[@data-ran-booster-card])' ), $troubleshooting_panel . ':' . $mode );
-			self::assertSame( 5.0, $xpath->evaluate( 'count(' . $region . '//nav/a)' ) );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $region . '//nav/a[@aria-current="page" and contains(@href, "panel=' . $troubleshooting_panel . '")])' ) );
+			self::assertSame( 5.0, $xpath->evaluate( 'count(' . $region . '//nav/ul/li/a)' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $region . '//nav/ul/li/a[@aria-current="page" and contains(@href, "panel=' . $troubleshooting_panel . '")])' ) );
 			foreach ( \RAN\Admin\AdminRoutes::TROUBLESHOOTING_PANELS as $index => $key ) {
-				self::assertSame( 1.0, $xpath->evaluate( 'count(' . $region . '//nav/a[' . ( $index + 1 ) . '][contains(@href, "panel=' . $key . '")])' ) );
+				self::assertSame( 1.0, $xpath->evaluate( 'count(' . $region . '//nav/ul/li[' . ( $index + 1 ) . ']/a[contains(@href, "panel=' . $key . '")])' ) );
 				// Contract: each slug is its visible label, lowercased and hyphenated. The report panel keeps its original slug under its renamed label.
-				$label_slug = strtolower( str_replace( ' ', '-', trim( (string) $xpath->evaluate( 'string(' . $region . '//nav/a[' . ( $index + 1 ) . '])' ) ) ) );
+				$label_slug = strtolower( str_replace( ' ', '-', trim( (string) $xpath->evaluate( 'string(' . $region . '//nav/ul/li[' . ( $index + 1 ) . ']/a)' ) ) ) );
 				self::assertSame( $key, 'diagnostic-report' === $label_slug ? 'support-report' : $label_slug );
 			}
 			if ( 'diagnostics' === $troubleshooting_panel ) {
-				self::assertSame( 1.0, $xpath->evaluate( 'count(' . $region . '//form[@hx-target="#ran-booster-troubleshooting-diagnostics-region"])' ) );
+				// The tabs replace and the Diagnostics form drops at the same region boundary, so they never run at once.
+				self::assertSame( 1.0, $xpath->evaluate( 'count(' . $region . '//form[@hx-target="#ran-booster-troubleshooting-diagnostics-region" and @hx-sync="#ran-booster-troubleshooting-diagnostics-region:drop"])' ) );
 			}
+		}
+	}
+
+	public function test_troubleshooting_views_use_the_shared_boosted_underline_tabs(): void {
+		foreach ( \RAN\Admin\AdminRoutes::TROUBLESHOOTING_PANELS as $troubleshooting_panel ) {
+			$troubleshooting     = array(
+				'providers'  => array(),
+				'components' => array(),
+			);
+			$deployment_activity = array( 'mode' => 'list' );
+			$debug_capture       = array( 'state' => 'inactive' );
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';
+			$html     = (string) ob_get_clean();
+			$document = new \DOMDocument();
+			$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+			$xpath = new \DOMXPath( $document );
+			$navs  = $xpath->query( '//*[@id="ran-booster-troubleshooting-diagnostics-region"]//nav[@aria-label="Troubleshooting views"]' );
+			self::assertInstanceOf( \DOMNodeList::class, $navs );
+			self::assertCount( 1, $navs );
+			$nav = $navs->item( 0 );
+			self::assertInstanceOf( \DOMElement::class, $nav );
+
+			self::assertSame( \RAN\Admin\Component\SectionTabs::STRIP_CLASS . ' ran-booster-troubleshooting__tabs', $nav->getAttribute( 'class' ), $troubleshooting_panel );
+			foreach ( array(
+				'hx-boost'    => 'true',
+				'hx-target'   => '#ran-booster-troubleshooting-diagnostics-region',
+				'hx-select'   => '#ran-booster-troubleshooting-diagnostics-region',
+				'hx-swap'     => 'outerHTML transition:false show:none',
+				'hx-push-url' => 'true',
+				'hx-history'  => 'false',
+				'hx-sync'     => '#ran-booster-troubleshooting-diagnostics-region:replace',
+			) as $attribute => $value ) {
+				self::assertSame( $value, $nav->getAttribute( $attribute ), $troubleshooting_panel . ':' . $attribute );
+			}
+			self::assertSame( \RAN\Admin\Component\SectionTabs::LIST_CLASS, $xpath->evaluate( 'string(./ul/@class)', $nav ) );
+			self::assertSame( 5.0, $xpath->evaluate( 'count(./ul/li/a)', $nav ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(./ul/li/a[@aria-current="page"])', $nav ) );
+			foreach ( \RAN\Admin\AdminRoutes::TROUBLESHOOTING_PANELS as $index => $key ) {
+				$tabs = $xpath->query( './ul/li[' . ( $index + 1 ) . ']/a', $nav );
+				self::assertInstanceOf( \DOMNodeList::class, $tabs );
+				$tab = $tabs->item( 0 );
+				self::assertInstanceOf( \DOMElement::class, $tab );
+				$current = $key === $troubleshooting_panel;
+				self::assertSame( \RAN\Admin\Component\SectionTabs::TAB_CLASS . ( $current ? ' current' : '' ), $tab->getAttribute( 'class' ) );
+				self::assertMatchesRegularExpression( '#^https?://[^?]+/admin\.php\?page=ran-booster&tab=troubleshooting&panel=' . preg_quote( $key, '#' ) . '$#', $tab->getAttribute( 'href' ) );
+				// Relative, so the swap request stays on the admin path that served the page.
+				self::assertSame( 'admin.php?page=ran-booster&tab=troubleshooting&panel=' . $key, $tab->getAttribute( 'hx-get' ) );
+				self::assertSame( 'ran-booster-troubleshooting-diagnostics-region', $tab->getAttribute( 'aria-controls' ) );
+				self::assertSame( $current ? 'page' : '', $tab->getAttribute( 'aria-current' ) );
+			}
+
+			$progress_slots = $xpath->query( './p[@data-ran-booster-provider-task-progress]', $nav );
+			self::assertInstanceOf( \DOMNodeList::class, $progress_slots );
+			$progress = $progress_slots->item( 0 );
+			self::assertInstanceOf( \DOMElement::class, $progress );
+			self::assertSame( 'status', $progress->getAttribute( 'role' ) );
+			self::assertTrue( $progress->hasAttribute( 'hidden' ) );
+			self::assertStringContainsString( '<span class="screen-reader-text">Loading Troubleshooting view…</span></p>', $html );
+
+			$errors = $xpath->query( '//*[@id="ran-booster-troubleshooting-diagnostics-region"]//*[@data-ran-booster-provider-task-error]' );
+			self::assertInstanceOf( \DOMNodeList::class, $errors );
+			self::assertCount( 1, $errors );
+			$error = $errors->item( 0 );
+			self::assertInstanceOf( \DOMElement::class, $error );
+			self::assertSame( 'alert', $error->getAttribute( 'role' ) );
+			self::assertSame( '-1', $error->getAttribute( 'tabindex' ) );
+			self::assertTrue( $error->hasAttribute( 'hidden' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(./preceding-sibling::*[1][@data-ran-booster-provider-task-error])', $nav ) );
+
+			self::assertStringNotContainsString( 'nav-tab', $html );
+			self::assertStringNotContainsString( 'ran-booster-secondary-nav', $html );
 		}
 	}
 

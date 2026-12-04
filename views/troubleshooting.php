@@ -16,31 +16,38 @@ $admin_base            = is_multisite()
 	? network_admin_url( 'admin.php' )
 	: admin_url( 'admin.php' );
 $troubleshooting_base  = $admin_base . '?page=ran-booster&tab=troubleshooting';
-$secondary_navigation  = array(
+// The boosted tabs request a relative URL, so a swap stays on the admin host and path the page was served from.
+$troubleshooting_request = 'admin.php?page=ran-booster&tab=troubleshooting';
+$secondary_navigation    = array(
 	array(
-		'key'   => 'installation',
-		'label' => __( 'Installation', 'ran-booster' ),
-		'url'   => $troubleshooting_base . '&panel=installation',
+		'key'         => 'installation',
+		'label'       => __( 'Installation', 'ran-booster' ),
+		'url'         => $troubleshooting_base . '&panel=installation',
+		'request_url' => $troubleshooting_request . '&panel=installation',
 	),
 	array(
-		'key'   => 'diagnostics',
-		'label' => __( 'Diagnostics', 'ran-booster' ),
-		'url'   => $troubleshooting_base . '&panel=diagnostics',
+		'key'         => 'diagnostics',
+		'label'       => __( 'Diagnostics', 'ran-booster' ),
+		'url'         => $troubleshooting_base . '&panel=diagnostics',
+		'request_url' => $troubleshooting_request . '&panel=diagnostics',
 	),
 	array(
-		'key'   => 'activity',
-		'label' => __( 'Activity', 'ran-booster' ),
-		'url'   => $troubleshooting_base . '&panel=activity',
+		'key'         => 'activity',
+		'label'       => __( 'Activity', 'ran-booster' ),
+		'url'         => $troubleshooting_base . '&panel=activity',
+		'request_url' => $troubleshooting_request . '&panel=activity',
 	),
 	array(
-		'key'   => 'logging',
-		'label' => __( 'Logging', 'ran-booster' ),
-		'url'   => $troubleshooting_base . '&panel=logging',
+		'key'         => 'logging',
+		'label'       => __( 'Logging', 'ran-booster' ),
+		'url'         => $troubleshooting_base . '&panel=logging',
+		'request_url' => $troubleshooting_request . '&panel=logging',
 	),
 	array(
-		'key'   => 'support-report',
-		'label' => __( 'Diagnostic report', 'ran-booster' ),
-		'url'   => $troubleshooting_base . '&panel=support-report',
+		'key'         => 'support-report',
+		'label'       => __( 'Diagnostic report', 'ran-booster' ),
+		'url'         => $troubleshooting_base . '&panel=support-report',
+		'request_url' => $troubleshooting_request . '&panel=support-report',
 	),
 );
 
@@ -99,10 +106,15 @@ $repository_placeholder = array() === $locator_examples
 	</header>
 
 	<div class="ran-booster-page-shell__body">
-		<nav class="ran-booster-secondary-nav nav-tab-wrapper wp-clearfix" aria-label="<?php echo esc_attr( __( 'Troubleshooting views', 'ran-booster' ) ); ?>">
-		<?php foreach ( $secondary_navigation as $secondary_item ) { ?>
-			<a class="nav-tab<?php echo $troubleshooting_panel === $secondary_item['key'] ? ' nav-tab-active' : ''; ?>" href="<?php echo esc_url( $secondary_item['url'] ); ?>"<?php echo $troubleshooting_panel === $secondary_item['key'] ? ' aria-current="page"' : ''; ?>><?php echo esc_html( $secondary_item['label'] ); ?></a>
-		<?php } ?>
+		<div class="notice notice-error inline ran-booster-provider-task-error ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-provider-task-error role="alert" tabindex="-1" hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'Booster could not load that Troubleshooting view. The current view is unchanged; choose the view again to retry.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+		<nav class="<?php echo esc_attr( \RAN\Admin\Component\SectionTabs::STRIP_CLASS ); ?> ran-booster-troubleshooting__tabs" aria-label="<?php echo esc_attr( __( 'Troubleshooting views', 'ran-booster' ) ); ?>" hx-boost="true" hx-target="#ran-booster-troubleshooting-diagnostics-region" hx-select="#ran-booster-troubleshooting-diagnostics-region" hx-swap="outerHTML transition:false show:none" hx-push-url="true" hx-history="false" hx-sync="#ran-booster-troubleshooting-diagnostics-region:replace">
+			<ul class="<?php echo esc_attr( \RAN\Admin\Component\SectionTabs::LIST_CLASS ); ?>">
+			<?php foreach ( $secondary_navigation as $secondary_item ) { ?>
+				<?php $secondary_current = $troubleshooting_panel === $secondary_item['key']; ?>
+				<li><a class="<?php echo esc_attr( \RAN\Admin\Component\SectionTabs::TAB_CLASS ); ?><?php echo $secondary_current ? ' current' : ''; ?>" href="<?php echo esc_url( $secondary_item['url'] ); ?>"<?php echo $secondary_current ? ' aria-current="page"' : ''; ?> hx-get="<?php echo esc_url( $secondary_item['request_url'] ); ?>" aria-controls="ran-booster-troubleshooting-diagnostics-region"><?php echo esc_html( $secondary_item['label'] ); ?></a></li>
+			<?php } ?>
+			</ul>
+			<p class="ran-booster-provider-task-progress" data-ran-booster-provider-task-progress role="status" aria-live="polite" hidden><span class="spinner is-active" aria-hidden="true"></span><span class="screen-reader-text"><?php esc_html_e( 'Loading Troubleshooting view…', 'ran-booster' ); ?></span></p>
 		</nav>
 
 		<?php
@@ -142,7 +154,7 @@ $repository_placeholder = array() === $locator_examples
 			<p><a href="<?php echo esc_url( $admin_base . '?page=ran-booster-plugins' ); ?>"><?php esc_html_e( 'Manage plugins', 'ran-booster' ); ?></a> · <a href="<?php echo esc_url( $admin_base . '?page=ran-booster-themes' ); ?>"><?php esc_html_e( 'Manage themes', 'ran-booster' ); ?></a></p>
 		</details>
 
-	<form method="post" action="" class="ran-booster-troubleshooting__form" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-troubleshooting-diagnostics-error" hx-post="" hx-target="#ran-booster-troubleshooting-diagnostics-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop">
+	<form method="post" action="" class="ran-booster-troubleshooting__form" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-troubleshooting-diagnostics-error" hx-post="" hx-target="#ran-booster-troubleshooting-diagnostics-region" hx-swap="outerHTML transition:true show:none" hx-sync="#ran-booster-troubleshooting-diagnostics-region:drop">
 		<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-run-troubleshooting' ); ?>
 		<input type="hidden" name="ran_booster[action]" value="run-troubleshooting">
 		<div id="ran-booster-troubleshooting-diagnostics-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error role="alert" tabindex="-1" hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>

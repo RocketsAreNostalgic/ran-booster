@@ -931,9 +931,15 @@ pairing, logs `unremovable_buffer`, and clears the stuck buffer when it is
 cleanable. PHP forbids unwinding past a non-removable buffer, though, so bytes
 printed before the buffer opened, or inside one that is not cleanable, cannot
 be suppressed and reach the response when PHP flushes its buffers at exit.
-Core also registers a temporary callback last on the `all` hook, which
-WordPress runs before any priority of the migration hook, so every callback the
-`all` hook adds, at any priority, runs inside its own boundary too.
+When a callback throws after opening a non-removable buffer, its one
+`portability_migration_*_render` failure line records the exception instead of
+`unremovable_buffer`, and cleanup still stops at that buffer without a PHP
+diagnostic. Core wraps the migration callbacks registered before dispatch. It
+also registers a temporary callback at `PHP_INT_MAX` on the `all` hook, which
+WordPress runs before any priority of the migration hook. So a migration
+callback added, at any priority, by an `all` observer that runs before that
+temporary callback is wrapped too. An `all` observer added during dispatch at
+`PHP_INT_MAX` does not run before it, so callbacks it adds are not wrapped.
 
 Each modes callback prints one tile: exactly one element with
 `data-portability-mode="<mode>"` and no `.ran-booster-portability__flow`

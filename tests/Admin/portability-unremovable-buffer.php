@@ -2,7 +2,8 @@
 /**
  * Run by PortabilityMigrationHooksTest in a PHP process of its own: a migration callback leaves open a buffer that may
  * not be removed, which PHPUnit's own buffer cleanup could never close. The first argument picks the variant: a
- * cleanable buffer, text printed before the buffer opens, or a buffer that cannot be cleaned either. Prints one JSON
+ * cleanable buffer, text printed before the buffer opens, a buffer that cannot be cleaned either, or a callback that
+ * throws after opening a cleanable one. Prints one JSON
  * line of diagnostics and Booster log lines; the page follows when PHP flushes the remaining buffers at exit.
  *
  * @package RAN\Booster\Tests
@@ -41,6 +42,9 @@ require __DIR__ . '/AdminViewWordPressFunctions.php';
 			}
 			ob_start( null, 0, 'uncleanable' === $variant ? PHP_OUTPUT_HANDLER_FLUSHABLE : PHP_OUTPUT_HANDLER_STDFLAGS & ~PHP_OUTPUT_HANDLER_REMOVABLE );
 			echo '<button type="button" class="ran-booster-portability__mode" data-portability-mode="stuck">stuck-canary</button>';
+			if ( 'throwing' === $variant ) {
+				throw new \RuntimeException( 'fixture failure' );
+			}
 		}
 	);
 	add_action( 'ran_booster_portability_render_migration_modes', $printer( '<button type="button" class="ran-booster-portability__mode" data-portability-mode="alpha" aria-controls="ran-booster-portability-alpha">Alpha</button>' ), 11 );

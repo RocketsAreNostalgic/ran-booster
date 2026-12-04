@@ -334,21 +334,24 @@ final class PortabilityMigrationHooksTest extends TestCase {
 	}
 
 	/**
-	 * @return array<string, array{0: string, 1: list<string>}>
+	 * @return array<string, array{0: string, 1: list<string>, 2: bool}>
 	 */
 	public static function unremovable_buffers(): array {
 		return array(
-			'cleanable buffer'              => array( 'cleanable', array() ),
-			'text printed before it opened' => array( 'printed-first', array( 'printed-first-canary' ) ),
-			'buffer that cannot be cleaned' => array( 'uncleanable', array( 'stuck-canary' ) ),
+			'cleanable buffer'              => array( 'cleanable', array(), false ),
+			'text printed before it opened' => array( 'printed-first', array( 'printed-first-canary' ), false ),
+			'buffer that cannot be cleaned' => array( 'uncleanable', array( 'stuck-canary' ), false ),
+			// The callback's one failure line records the exception; cleanup still stops at the stuck buffer quietly.
+			'callback that throws'          => array( 'throwing', array(), true ),
 		);
 	}
 
 	/**
 	 * @param list<string> $escaped Bytes PHP cannot suppress: they sit below or inside the stuck buffer until exit.
+	 * @param bool         $throws  Whether the callback throws after opening the buffer.
 	 */
 	#[DataProvider( 'unremovable_buffers' )]
-	public function test_a_buffer_that_may_not_be_removed_drops_its_callback_without_diagnostics( string $variant, array $escaped ): void {
+	public function test_a_buffer_that_may_not_be_removed_drops_its_callback_without_diagnostics( string $variant, array $escaped, bool $throws ): void {
 		$pipes = array();
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- A non-removable buffer would stall PHPUnit's own buffer cleanup, so the probe runs in a PHP process of its own.
 		$process = proc_open(
@@ -373,7 +376,7 @@ final class PortabilityMigrationHooksTest extends TestCase {
 		self::assertSame(
 			array(
 				'diagnostics' => array(),
-				'log'         => array( $this->dropped( 'modes', 'unremovable_buffer' ) ),
+				'log'         => array( $throws ? $this->failure( 'modes' ) : $this->dropped( 'modes', 'unremovable_buffer' ) ),
 			),
 			json_decode( $report, true )
 		);

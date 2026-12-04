@@ -1494,8 +1494,8 @@
 
 /*
  * Type scale for markup that carries no component class. WordPress core sizes
- * bare headings at 1.3em and table and tab headers at 14px; inside Booster they
- * follow the design-system scale: titles 15/600, sub-headings and table headers 13.
+ * bare headings at 1.3em and table headers at 14px; inside Booster they follow
+ * the design-system scale: titles 15/600, sub-headings and table headers 13.
  */
 
 .ran-booster-admin :is(h2, h3) {
@@ -1509,8 +1509,7 @@
 }
 
 .ran-booster-admin :is(.widefat, .wp-list-table) :is(thead, tfoot) :is(th, td),
-.ran-booster-admin :is(.widefat, .wp-list-table) :is(thead, tfoot) th a,
-.ran-booster-admin .nav-tab {
+.ran-booster-admin :is(.widefat, .wp-list-table) :is(thead, tfoot) th a {
 	font-size: var(--ran-booster-font-size-md);
 }
 

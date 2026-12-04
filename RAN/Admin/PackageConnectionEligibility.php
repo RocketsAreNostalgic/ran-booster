@@ -42,6 +42,7 @@ final class PackageConnectionEligibility {
 			|| strlen( $plugin_file ) > self::MAX_PLUGIN_FILE_BYTES
 			|| trim( $plugin_file ) !== $plugin_file
 			|| str_contains( $plugin_file, '\\' )
+			|| 1 !== preg_match( '//u', $plugin_file )
 			|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $plugin_file )
 		) {
 			return false;

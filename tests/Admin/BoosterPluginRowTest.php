@@ -200,6 +200,8 @@ final class BoosterPluginRowTest extends TestCase {
 		self::assertSame( array(), $this->row( 'wporg/wporg.php', 'https://wordpress.org/plugins/wporg/' ) );
 		self::assertSame( array(), $this->row( 'hello.php', 'false' ), 'A single-file plugin.' );
 		self::assertSame( array(), $this->row( 'deep/er/file.php', 'false' ) );
+		self::assertSame( array(), $this->row( "my-plugin/bad\x80.php", 'false' ), 'Invalid UTF-8 filenames never receive Connect.' );
+		self::assertSame( array(), $this->row( "my-plugin/bad\xFF.php", 'false' ), 'Invalid UTF-8 filenames never receive Connect.' );
 		self::assertSame( array(), $this->row( 'mu-folder/mu.php', 'false', array(), 'plugin_action_links', 'mustuse' ) );
 		self::assertSame( array(), $this->row( 'drop/advanced-cache.php', 'false', array(), 'plugin_action_links', 'dropins' ) );
 		self::assertSame( array( self::EXPORT ), $this->row( 'ran-booster/ran-booster.php', 'false' ), 'Booster itself.' );

@@ -219,7 +219,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 		);
 		self::assertSame( array( 'connect_identifier' => 'my-plugin/my-plugin.php' ), $read->invoke( $dashboard ), 'An unusable repository leaves the field empty.' );
 
-		foreach ( array( 'hello.php', '../../wp-config.php', 'x/"><svg onload=alert(1)>.php', 'my-plugin/ leading.php', str_repeat( 'a', 192 ) . '/main.php', array( 'x/x.php' ) ) as $connect ) {
+		foreach ( array( 'hello.php', '../../wp-config.php', 'x/"><svg onload=alert(1)>.php', 'my-plugin/ leading.php', "my-plugin/bad\x80.php", "my-plugin/bad\xFF.php", str_repeat( 'a', 192 ) . '/main.php', array( 'x/x.php' ) ) as $connect ) {
 			$_GET = array(
 				'connect'    => $connect,
 				'repository' => 'owner/repo',

@@ -1688,11 +1688,16 @@ class Dashboard {
 		$success = ( $this->package_admin ?? throw new \Error( 'The package administration controller is unavailable.' ) )->add_success_notice( $this, $package_view->get_type() );
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only installed-target prefill; normal adoption validates the target and nonce.
-		$relink = isset( $_GET['relink'] ) && is_string( $_GET['relink'] ) ? wp_unslash( $_GET['relink'] ) : '';
+		$relink_requested = isset( $_GET['relink'] ) && is_string( $_GET['relink'] ) && '' !== $_GET['relink'];
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only installed-target prefill; normal adoption validates the target and nonce.
+		$relink = $relink_requested ? wp_unslash( $_GET['relink'] ) : '';
+		if ( '' !== $relink && 1 !== preg_match( '//u', $relink ) ) {
+			$relink = '';
+		}
 		return $this->render(
 			'packages/create',
 			array_merge(
-				array( 'recovery_identifier' => $relink ) + ( '' === $relink && 'plugin' === $package_view->get_type() ? $this->requested_connection() : array() ),
+				array( 'recovery_identifier' => $relink ) + ( ! $relink_requested && 'plugin' === $package_view->get_type() ? $this->requested_connection() : array() ),
 				$package_view->create(
 					CredentialAuthority::package_choices( $this->provider_settings->build_package_form( $this->requested_provider() ) ),
 					$this->has_requested_provider(),

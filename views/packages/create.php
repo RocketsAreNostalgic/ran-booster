@@ -26,8 +26,8 @@ if ( ! defined( 'WPINC' ) ) {
 
 // The dispatcher verifies the action nonce before this template repopulates submitted values.
 
-$recovery_identifier   = isset( $recovery_identifier ) && is_string( $recovery_identifier ) ? $recovery_identifier : '';
-$connect_identifier    = isset( $connect_identifier ) && is_string( $connect_identifier ) ? $connect_identifier : '';
+$recovery_identifier   = isset( $recovery_identifier ) && is_string( $recovery_identifier ) && 1 === preg_match( '//u', $recovery_identifier ) ? $recovery_identifier : '';
+$connect_identifier    = isset( $connect_identifier ) && is_string( $connect_identifier ) && 1 === preg_match( '//u', $connect_identifier ) ? $connect_identifier : '';
 $link_identifier       = '' !== $recovery_identifier ? $recovery_identifier : $connect_identifier;
 $provider_options      = $package_provider_settings['providers'];
 $default_provider_code = $package_provider_settings['default_provider'];
@@ -168,7 +168,7 @@ $managed_package_url        = '' === $managed_package_identifier
 		>
 			<?php \RAN\Admin\Component\NonceField::print( $package_view->get_action( 'install' ) ); ?>
 			<?php if ( '' !== $link_identifier ) { ?>
-				<?php $escaped_link_identifier = htmlspecialchars( $link_identifier, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); ?>
+				<?php $escaped_link_identifier = htmlspecialchars( $link_identifier, ENT_QUOTES, 'UTF-8', true ); ?>
 				<p><?php echo esc_html( '' !== $recovery_identifier ? __( 'Link this exact installed target. To restore published-release management, first link it, then enable release tracking in its settings.', 'ran-booster' ) : __( 'Connect this installed plugin:', 'ran-booster' ) ); ?> <code><?php echo $escaped_link_identifier; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like plugin filenames such as a&amp;b.php cannot alias to a&b.php. ?></code></p>
 				<input type="hidden" name="ran_booster[exact_identifier]" value="1">
 				<input type="hidden" name="ran_booster[dry-run]" value="1">

@@ -2231,6 +2231,26 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertStringContainsString( '<input type="hidden" name="ran_booster[file]" value="' . $expected_html . '">', $rendered, $raw_identifier );
 			self::assertSame( $raw_identifier, html_entity_decode( $expected_html, ENT_QUOTES | ENT_HTML5, 'UTF-8' ), 'HTML attribute round-trip must return the exact clicked plugin.' );
 		}
+
+		// Malformed UTF-8 recovery or connect targets never emit hidden exact-link inputs or lock dry-run.
+		foreach (
+			array(
+				array( "my-plugin/bad\x80.php", '' ),
+				array( '', "my-plugin/bad\xFF.php" ),
+			) as list( $bad_recovery, $bad_connect )
+		) {
+			$recovery_identifier = $bad_recovery;
+			$connect_identifier  = $bad_connect;
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+			$bad_form = $this->form_by_id( (string) ob_get_clean(), 'ran-booster-package-create-form' );
+
+			self::assertStringNotContainsString( 'name="ran_booster[exact_identifier]"', $bad_form );
+			self::assertStringNotContainsString( '<input type="hidden" name="ran_booster[dry-run]"', $bad_form );
+			self::assertStringNotContainsString( 'name="ran_booster[file]"', $bad_form );
+			self::assertStringNotContainsString( "\u{FFFD}", $bad_form );
+			self::assertMatchesRegularExpression( '/<input type="checkbox" name="ran_booster\[dry-run\]" aria-describedby="ran-booster-link-installed-help"  >/', $bad_form );
+		}
 	}
 
 	/** @return array{default_provider: string, providers: list<array<string, mixed>>} */

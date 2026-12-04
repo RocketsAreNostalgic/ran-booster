@@ -62,6 +62,8 @@ class LocalDataRemover {
 	/** Per-identity offer maps in WordPress's update transients; `checked` and `last_checked` stay intact. */
 	private const UPDATE_TRANSIENT_MAPS = array( 'response', 'no_update', 'ran_wp_release_updater_metadata_offers' );
 
+	private const UPDATE_TRANSIENT_CAS_ATTEMPTS = 3;
+
 	private object $database;
 	private ?string $verified_table_prefix = null;
 	private ?int $lower_case_table_names   = null;
@@ -382,14 +384,22 @@ class LocalDataRemover {
 	/**
 	 * Read the authoritative stored update transient directly from external cache (forced) or database
 	 * without running option, site-option, or transient read filters.
+	 *
+	 * @return array{found: bool, value: mixed, raw: ?string}
 	 */
-	private function read_authoritative_update_transient( string $transient_name ): mixed {
+	private function read_authoritative_update_transient( string $transient_name ): array {
 		if ( $this->using_external_object_cache() ) {
 			if ( ! function_exists( 'wp_cache_get' ) ) {
 				throw new RuntimeException( 'Booster updater state could not be removed.' );
 			}
+			$found = false;
+			$value = wp_cache_get( $transient_name, 'site-transient', true, $found );
 
-			return wp_cache_get( $transient_name, 'site-transient', true );
+			return array(
+				'found' => true === $found,
+				'value' => $value,
+				'raw'   => null,
+			);
 		}
 
 		$database = $this->database;
@@ -419,7 +429,11 @@ class LocalDataRemover {
 				)
 			);
 			if ( array() === $rows ) {
-				return false;
+				return array(
+					'found' => false,
+					'value' => false,
+					'raw'   => null,
+				);
 			}
 			$raw = $rows[0]->meta_value ?? null;
 		} else {
@@ -439,29 +453,29 @@ class LocalDataRemover {
 				)
 			);
 			if ( array() === $rows ) {
-				return false;
+				return array(
+					'found' => false,
+					'value' => false,
+					'raw'   => null,
+				);
 			}
 			$raw = $rows[0]->option_value ?? null;
 		}
 
-		return is_string( $raw ) ? maybe_unserialize( $raw ) : false;
+		return array(
+			'found' => true,
+			'value' => is_string( $raw ) ? maybe_unserialize( $raw ) : false,
+			'raw'   => is_string( $raw ) ? $raw : null,
+		);
 	}
 
 	/**
-	 * Persist the pruned update transient directly to external cache or database without running
-	 * option, site-option, or transient write filters, and never deleting the shared entry.
+	 * Persist the pruned update transient directly to the database using an exact binary CAS
+	 * predicate against the previously read raw bytes, never deleting the shared entry.
+	 *
+	 * @return bool True when the CAS update matched and updated the row; false on CAS mismatch.
 	 */
-	private function write_authoritative_update_transient( string $transient_name, object $value ): void {
-		if ( $this->using_external_object_cache() ) {
-			if ( ! function_exists( 'wp_cache_set' )
-				|| true !== wp_cache_set( $transient_name, $value, 'site-transient', 0 )
-			) {
-				throw new RuntimeException( 'Booster updater state could not be removed.' );
-			}
-
-			return;
-		}
-
+	private function write_authoritative_db_update_transient( string $transient_name, object $value, string $expected_raw ): bool {
 		$database = $this->database;
 		if ( ! function_exists( 'maybe_serialize' )
 			|| ( ! $database instanceof \wpdb && ! $database instanceof SchemaConnection )
@@ -487,20 +501,24 @@ class LocalDataRemover {
 			}
 			$network_id = get_current_network_id();
 			$query      = $database->prepare(
-				'UPDATE %i SET meta_value = %s WHERE site_id = %d AND meta_key = %s AND CAST(meta_key AS BINARY) = CAST(%s AS BINARY) LIMIT 1',
+				'UPDATE %i SET meta_value = %s WHERE site_id = %d AND meta_key = %s AND CAST(meta_key AS BINARY) = CAST(%s AS BINARY) AND CAST(meta_value AS BINARY) = CAST(%s AS BINARY) LIMIT 1',
 				$database->sitemeta,
 				$serialized,
 				$network_id,
 				$option_name,
-				$option_name
+				$option_name,
+				$expected_raw
 			);
 			if ( ! is_string( $query ) ) {
 				throw new RuntimeException( 'Booster updater state could not be removed.' );
 			}
-			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Authoritative prepared update bypasses option/transient filters; caches are invalidated immediately below.
+			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Authoritative CAS update bypasses option/transient filters and protects concurrent standalone offers; caches are invalidated immediately below.
 			$updated = $database->query( $query );
 			if ( false === $updated || '' !== $read_error() ) {
 				throw new RuntimeException( 'Booster updater state could not be removed.' );
+			}
+			if ( 0 === $updated ) {
+				return false;
 			}
 			if ( function_exists( 'wp_cache_delete' ) ) {
 				wp_cache_delete( $network_id . ':' . $option_name, 'site-options' );
@@ -508,7 +526,7 @@ class LocalDataRemover {
 				wp_cache_delete( $transient_name, 'site-transient' );
 			}
 
-			return;
+			return true;
 		}
 
 		if ( ! isset( $database->options )
@@ -518,30 +536,36 @@ class LocalDataRemover {
 			throw new RuntimeException( 'Booster updater state could not be removed.' );
 		}
 		$query = $database->prepare(
-			'UPDATE %i SET option_value = %s WHERE option_name = %s AND CAST(option_name AS BINARY) = CAST(%s AS BINARY) LIMIT 1',
+			'UPDATE %i SET option_value = %s WHERE option_name = %s AND CAST(option_name AS BINARY) = CAST(%s AS BINARY) AND CAST(option_value AS BINARY) = CAST(%s AS BINARY) LIMIT 1',
 			$database->options,
 			$serialized,
 			$option_name,
-			$option_name
+			$option_name,
+			$expected_raw
 		);
 		if ( ! is_string( $query ) ) {
 			throw new RuntimeException( 'Booster updater state could not be removed.' );
 		}
-		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Authoritative prepared update bypasses option/transient filters; caches are invalidated immediately below.
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Authoritative CAS update bypasses option/transient filters and protects concurrent standalone offers; caches are invalidated immediately below.
 		$updated = $database->query( $query );
 		if ( false === $updated || '' !== $read_error() ) {
 			throw new RuntimeException( 'Booster updater state could not be removed.' );
+		}
+		if ( 0 === $updated ) {
+			return false;
 		}
 		if ( function_exists( 'wp_cache_delete' ) ) {
 			wp_cache_delete( $option_name, 'options' );
 			wp_cache_delete( 'alloptions', 'options' );
 			wp_cache_delete( 'notoptions', 'options' );
 		}
+
+		return true;
 	}
 
 	/**
 	 * Prune only verified Booster-owned keys from the authoritative WordPress update transient
-	 * without ever deleting the shared transient on write failure.
+	 * without ever deleting the shared transient on write failure or overwriting concurrent writes.
 	 *
 	 * @param list<string> $targets
 	 */
@@ -550,15 +574,88 @@ class LocalDataRemover {
 			return;
 		}
 
-		try {
-			$transient = $this->read_authoritative_update_transient( $transient_name );
-		} catch ( \Throwable ) {
-			throw new RuntimeException( 'Booster updater state could not be removed.' );
-		}
-		if ( ! is_object( $transient ) ) {
+		if ( $this->using_external_object_cache() ) {
+			$this->prune_external_cache_update_transient( $transient_name, $targets );
+
 			return;
 		}
 
+		for ( $attempt = 0; $attempt < self::UPDATE_TRANSIENT_CAS_ATTEMPTS; ++$attempt ) {
+			try {
+				$snapshot = $this->read_authoritative_update_transient( $transient_name );
+			} catch ( \Throwable ) {
+				throw new RuntimeException( 'Booster updater state could not be removed.' );
+			}
+			if ( ! $snapshot['found'] || ! is_object( $snapshot['value'] ) || null === $snapshot['raw'] ) {
+				return;
+			}
+
+			$copy = $this->prune_transient_object( $snapshot['value'], $targets );
+			if ( null === $copy ) {
+				return;
+			}
+
+			try {
+				$updated = $this->write_authoritative_db_update_transient( $transient_name, $copy, $snapshot['raw'] );
+			} catch ( \Throwable ) {
+				throw new RuntimeException( 'Booster updater state could not be removed.' );
+			}
+			if ( ! $updated ) {
+				continue;
+			}
+
+			try {
+				$verified = $this->read_authoritative_update_transient( $transient_name );
+			} catch ( \Throwable ) {
+				throw new RuntimeException( 'Booster updater state could not be removed.' );
+			}
+			if ( is_object( $verified['value'] ) && $this->transient_has_any_target( $verified['value'], $targets ) ) {
+				throw new RuntimeException( 'Booster updater state could not be removed.' );
+			}
+
+			return;
+		}
+
+		throw new RuntimeException( 'Booster updater state could not be removed.' );
+	}
+
+	/** @param list<string> $targets */
+	private function prune_external_cache_update_transient( string $transient_name, array $targets ): void {
+		try {
+			$snapshot = $this->read_authoritative_update_transient( $transient_name );
+		} catch ( \Throwable ) {
+			throw new RuntimeException( 'Booster updater state could not be removed.' );
+		}
+		if ( ! $snapshot['found'] || ! is_object( $snapshot['value'] ) ) {
+			return;
+		}
+
+		$copy = $this->prune_transient_object( $snapshot['value'], $targets );
+		if ( null === $copy ) {
+			return;
+		}
+
+		try {
+			if ( ! function_exists( 'wp_cache_set' )
+				|| true !== wp_cache_set( $transient_name, $copy, 'site-transient', 0 )
+			) {
+				throw new RuntimeException( 'Booster updater state could not be removed.' );
+			}
+			$verified = $this->read_authoritative_update_transient( $transient_name );
+		} catch ( \Throwable ) {
+			throw new RuntimeException( 'Booster updater state could not be removed.' );
+		}
+		if ( ! $verified['found'] || ! is_object( $verified['value'] ) || $this->transient_has_any_target( $verified['value'], $targets ) ) {
+			throw new RuntimeException( 'Booster updater state could not be removed.' );
+		}
+	}
+
+	/**
+	 * Clone the transient and remove only verified Booster targets, returning null when unchanged.
+	 *
+	 * @param list<string> $targets
+	 */
+	private function prune_transient_object( object $transient, array $targets ): ?object {
 		$copy    = clone $transient;
 		$changed = false;
 		foreach ( self::UPDATE_TRANSIENT_MAPS as $map ) {
@@ -572,19 +669,8 @@ class LocalDataRemover {
 				}
 			}
 		}
-		if ( ! $changed ) {
-			return;
-		}
 
-		try {
-			$this->write_authoritative_update_transient( $transient_name, $copy );
-			$stored = $this->read_authoritative_update_transient( $transient_name );
-		} catch ( \Throwable ) {
-			throw new RuntimeException( 'Booster updater state could not be removed.' );
-		}
-		if ( is_object( $stored ) && $this->transient_has_any_target( $stored, $targets ) ) {
-			throw new RuntimeException( 'Booster updater state could not be removed.' );
-		}
+		return $changed ? $copy : null;
 	}
 
 	/** @param list<string> $targets */

@@ -136,6 +136,14 @@ if ( ! function_exists( 'wp_cache_get' ) ) {
 			'group' => $group,
 			'force' => $force,
 		);
+		if ( $force
+			&& ( $GLOBALS['ran_booster_uninstall_ext_cache_readback_fails'] ?? null ) === $key
+			&& in_array( (string) $key, $GLOBALS['ran_booster_uninstall_written_transients'] ?? array(), true )
+		) {
+			$found = false;
+
+			return false;
+		}
 		if ( ! $force && array_key_exists( $key, $GLOBALS['ran_booster_uninstall_ext_cache_local'][ $group ] ?? array() ) ) {
 			$found = true;
 

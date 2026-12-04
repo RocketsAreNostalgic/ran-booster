@@ -18,9 +18,36 @@ function install({ runtime = true, failRender = false } = {}) {
 			this.attributes = new Map();
 			this.className = '';
 			this.text = '';
-			this.hidden = false;
+			this.hiddenState = false;
 			this.open = false;
 			this.ownerDocument = doc;
+			this.listeners = new Map();
+		}
+		// Hiding or removing the focused element drops focus to the page.
+		get hidden() {
+			return this.hiddenState;
+		}
+		set hidden(value) {
+			this.hiddenState = value;
+			if (value && this.contains(doc.activeElement)) {
+				doc.activeElement = doc.body;
+			}
+		}
+		focus() {
+			doc.activeElement = this;
+		}
+		addEventListener(type, fn) {
+			this.listeners.set(type, [...(this.listeners.get(type) || []), fn]);
+		}
+		removeEventListener(type, fn) {
+			this.listeners.set(
+				type,
+				(this.listeners.get(type) || []).filter((other) => other !== fn)
+			);
+		}
+		toggle(open) {
+			this.open = open;
+			(this.listeners.get('toggle') || []).forEach((fn) => fn());
 		}
 		get isConnected() {
 			return this === doc.body || !!this.parentNode?.isConnected;
@@ -52,6 +79,9 @@ function install({ runtime = true, failRender = false } = {}) {
 			node.parentNode = this.parentNode;
 		}
 		remove() {
+			if (this.contains(doc.activeElement)) {
+				doc.activeElement = doc.body;
+			}
 			if (this.parentNode) {
 				const siblings = this.parentNode.childNodes;
 				siblings.splice(siblings.indexOf(this), 1);
@@ -81,6 +111,14 @@ function install({ runtime = true, failRender = false } = {}) {
 			return this.descendants().filter((node) => node.matches(selector));
 		}
 		querySelector(selector) {
+			if (selector === '.ran-booster-popover__trigger') {
+				return (
+					this.descendants().find(
+						(node) =>
+							node.className === 'ran-booster-popover__trigger'
+					) || null
+				);
+			}
 			if (selector === ':scope > summary') {
 				return (
 					this.childNodes.find((node) => node.name === 'summary') ||
@@ -108,6 +146,7 @@ function install({ runtime = true, failRender = false } = {}) {
 		querySelectorAll: (selector) => doc.body.querySelectorAll(selector),
 	};
 	doc.body = new Node('body');
+	doc.activeElement = doc.body;
 
 	const roots = [];
 	const element = {
@@ -124,10 +163,16 @@ function install({ runtime = true, failRender = false } = {}) {
 						throw new Error('render failed');
 					}
 					root.tree = tree;
+					// React renders the trigger button into the host.
+					const button = new Node('button');
+					button.className = 'ran-booster-popover__trigger';
+					host.append(button);
+					root.button = button;
 				},
 				unmount() {
 					root.unmounted = true;
-					// React removes the open popup and its slot from the portal.
+					// React removes the trigger, the open popup and its slot.
+					root.button?.remove();
 					root.slot?.remove();
 				},
 			};
@@ -375,4 +420,65 @@ test('without the public runtime, a failed render or a missing name, the native 
 		false,
 		'an unreviewed package version is not used'
 	);
+});
+
+test('a hint the reader opened before enhancement stays open and enhances once closed', () => {
+	const page = install();
+	const { details, summary, content } = page.hint();
+	page.doc.body.append(details);
+	details.open = true;
+	summary.focus();
+	page.boot();
+
+	assert.equal(page.roots.length, 0, 'not replaced while open');
+	assert.equal(details.open, true);
+	assert.equal(details.hidden, false);
+	assert.equal(content.parentNode, details);
+	assert.equal(page.doc.activeElement, summary, 'focus stays put');
+	page.emit('htmx:load', { elt: page.doc.body });
+	assert.equal(page.roots.length, 0, 'a later pass keeps waiting');
+
+	details.toggle(false);
+	assert.equal(page.roots.length, 1);
+	assert.equal(details.hidden, true);
+	assert.equal(
+		page.doc.activeElement,
+		page.roots[0].button,
+		'focus moves from the summary to the new trigger'
+	);
+	details.toggle(false);
+	assert.equal(page.roots.length, 1, 'the toggle listener is gone');
+});
+
+test('htmx cleanup of a waiting hint drops its toggle listener', () => {
+	const page = install();
+	const region = new page.Node('section');
+	const { details } = page.hint();
+	region.append(details);
+	page.doc.body.append(region);
+	details.open = true;
+	page.boot();
+
+	page.emit('htmx:beforeCleanupElement', { elt: region });
+	assert.deepEqual(details.listeners.get('toggle'), []);
+	details.toggle(false);
+	assert.equal(page.roots.length, 0);
+});
+
+test('a focused summary hands focus to the trigger, and teardown hands it back', () => {
+	const page = install();
+	const { details, summary } = page.hint();
+	const other = page.hint('Other');
+	page.doc.body.append(details, other.details);
+	summary.focus();
+	page.boot();
+
+	const [root] = page.roots;
+	assert.equal(page.doc.activeElement, root.button, 'never lost to body');
+	assert.equal(page.roots.length, 2);
+	assert.notEqual(page.doc.activeElement, page.roots[1].button);
+
+	page.emit('htmx:beforeHistorySave');
+	assert.equal(page.doc.activeElement, summary, 'snapshot keeps focus');
+	assert.equal(page.doc.activeElement === page.doc.body, false);
 });

@@ -12,6 +12,8 @@
 	const selector = 'details[data-ran-booster-popover]';
 	const parts = ['Root', 'Trigger', 'Popup', 'Title', 'Close'];
 	const mounted = new Map();
+	// Hints a reader opened before enhancement, each with its toggle listener.
+	const waiting = new Map();
 
 	function components() {
 		const ui = window.ranBoosterUI;
@@ -32,12 +34,24 @@
 		return { popover, element };
 	}
 
+	function stopWaiting(details) {
+		const resume = waiting.get(details);
+		if (resume) {
+			waiting.delete(details);
+			details.removeEventListener('toggle', resume);
+		}
+	}
+
 	function teardown(details) {
+		stopWaiting(details);
 		const entry = mounted.get(details);
 		if (!entry) {
 			return;
 		}
 		mounted.delete(details);
+		const focused = entry.host.contains(
+			details.ownerDocument.activeElement
+		);
 		try {
 			entry.flushSync(() => entry.root.unmount());
 		} catch {
@@ -46,6 +60,11 @@
 		details.append(entry.content);
 		entry.host.remove();
 		details.hidden = false;
+		if (focused) {
+			details
+				.querySelector(':scope > summary')
+				?.focus({ preventScroll: true });
+		}
 	}
 
 	function mount(details, available) {
@@ -60,6 +79,7 @@
 
 		if (
 			mounted.has(details) ||
+			waiting.has(details) ||
 			!details.isConnected ||
 			!content ||
 			!label ||
@@ -67,6 +87,21 @@
 		) {
 			return;
 		}
+
+		// The script can arrive after a reader has opened the native hint. Leave
+		// it open and enhance once they close it.
+		if (details.open) {
+			const resume = () => {
+				if (!details.open) {
+					stopWaiting(details);
+					mount(details, components() || available);
+				}
+			};
+			waiting.set(details, resume);
+			details.addEventListener('toggle', resume);
+			return;
+		}
+		const hadFocus = summary === details.ownerDocument.activeElement;
 
 		const { popover } = available;
 		const { createElement, createRoot, flushSync } = available.element;
@@ -156,10 +191,16 @@
 		// The closed popup holds no content, so it leaves the page until opened.
 		content.remove();
 		mounted.set(details, { content, host, root, flushSync });
+		// Hiding the focused summary would drop focus to the page.
+		if (hadFocus) {
+			host.querySelector('.ran-booster-popover__trigger')?.focus({
+				preventScroll: true,
+			});
+		}
 	}
 
 	function initialize(scope) {
-		Array.from(mounted.keys())
+		[...mounted.keys(), ...waiting.keys()]
 			.filter((details) => !details.isConnected)
 			.forEach(teardown);
 
@@ -175,7 +216,7 @@
 	}
 
 	function teardownWithin(scope) {
-		Array.from(mounted.keys())
+		[...mounted.keys(), ...waiting.keys()]
 			.filter((details) => scope?.contains?.(details))
 			.forEach(teardown);
 	}

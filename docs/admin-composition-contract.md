@@ -97,9 +97,15 @@ no Jetpack or `@wordpress/components` code is used.
   while it is open, so the text is never on the page twice. The popup is a
   non-modal dialog titled by `$label`, with a Close button. The library owns
   click, tap, Enter and Space activation, Escape and outside-click
-  dismissal, focus return to the trigger, RTL and the portal layer above the
-  admin bar and Card overflow. An htmx cleanup or history snapshot restores
-  the fallback first; `htmx:load` enhances swapped-in hints.
+  dismissal, focus return to the trigger, RTL and the portal above Card
+  overflow. Booster sets `--wp-ui-popover-z-index` to its modal layer on the
+  positioner, so the popup covers the admin bar even where the WordPress
+  overlay slot is absent. An htmx cleanup or history snapshot restores the
+  fallback first; `htmx:load` enhances swapped-in hints.
+- **Before enhancement:** the module is deferred, so a reader can reach the
+  native hint first. A hint already open stays open and enhances when it is
+  closed. If its summary has focus, focus moves to the new trigger, and a
+  teardown hands it back to the summary.
 - **Layout:** put the hint beside its subject inside a
   `.ran-booster-popover-anchor` row: a heading, a button or a short hint.
   `<details>` is not phrasing content, so it never goes inside a heading,

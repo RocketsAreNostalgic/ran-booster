@@ -1665,6 +1665,17 @@
 	margin-block-end: 0;
 }
 
+/*
+ * The public positioner reads --wp-ui-popover-z-index, which only the WordPress
+ * compat overlay slot supplies, and only while wp-components is loaded. Booster
+ * names its modal layer on the positioner so the popup still covers the admin
+ * bar without that slot.
+ */
+
+div:has(> .ran-booster-popover__popup) {
+	--wp-ui-popover-z-index: var(--ran-booster-layer-modal);
+}
+
 /* The popup is portalled outside .ran-booster-admin, so it names its own scale. */
 .ran-booster-popover__popup {
 	box-sizing: border-box;

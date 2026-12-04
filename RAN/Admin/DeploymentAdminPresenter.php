@@ -11,6 +11,7 @@ use RAN\Logging\BoosterLogger;
 use RAN\Activity\ActivityStore;
 use RAN\{Package, PackageSource};
 use RAN\Storage\{PluginRepository, ThemeRepository};
+use RAN\WordPress\WordPressUpdaterLock;
 use Throwable;
 
 /** @internal Core deployment activity and failure-notice presenter. */
@@ -223,6 +224,7 @@ final class DeploymentAdminPresenter {
 					$base['outcome_facts']    = null !== $page && $page['available'] && 1 === count( $page['records'] ) && 'policy_blocked' === $data['outcome_code'] ? $this->retained_branch_facts( $reference, $attempt_id, record: $page['records'][0], attempt_data: $data ) : null;
 					$base['source_reference'] = null !== $page && $page['available'] && 1 === count( $page['records'] ) ? $this->source_reference( $page['records'][0] ) : null;
 					$base['source_label']     = $this->provider_label( $data['provider'], $provider_labels );
+					$base['lock_owner']       = $this->attempt_lock_owner( $base['detail']->get_id() );
 				}
 				if ( null !== $base['detail'] && 'restoration_uncertain' === $base['detail']->get_outcome()?->get_code() ) {
 					$data    = $base['detail']->safe_data();
@@ -239,6 +241,23 @@ final class DeploymentAdminPresenter {
 			return $base;
 		}
 		return $this->shared_history( $base, $provider_labels );
+	}
+
+	/**
+	 * The lock this attempt still holds, for the same operator the release route accepts. The record must name this
+	 * attempt and the current lock row, so a later holder or a foreign lock is never offered (#1333).
+	 *
+	 * @return array{token: string, operation: string, started_at: int}|null
+	 */
+	private function attempt_lock_owner( int $attempt_id ): ?array {
+		if ( ! current_user_can( 'manage_options' ) || ! current_user_can( 'update_plugins' ) || ! current_user_can( 'update_themes' ) ) {
+			return null;
+		}
+		try {
+			return ( new WordPressUpdaterLock() )->recorded_attempt_owner( $attempt_id );
+		} catch ( Throwable ) {
+			return null; // An unreadable lock offers no release.
+		}
 	}
 
 	/**

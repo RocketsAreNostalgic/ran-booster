@@ -150,7 +150,7 @@ function fixture() {
 	return state;
 }
 
-function init(state, extra = {}) {
+function init(state, extra = {}, parsedShape = {}) {
 	const navigation = [];
 	const assigned = [];
 	const windowListeners = new Map();
@@ -173,9 +173,35 @@ function init(state, extra = {}) {
 		},
 		DOMParser: class {
 			parseFromString(html) {
+				const region =
+					!parsedShape.missingRegion &&
+					html.includes(`id="${regionId}"`)
+						? { tagName: parsedShape.tagName ?? 'SECTION' }
+						: null;
+				const standalone =
+					parsedShape.singleBodyRegion ?? html.trim() === regionPage;
 				return {
-					getElementById: (id) =>
-						html.includes(`id="${id}"`) ? {} : null,
+					getElementById(id) {
+						if (id === regionId) {
+							return region;
+						}
+						return html.includes(`id="${id}"`) ? {} : null;
+					},
+					head: { childElementCount: parsedShape.headElements ?? 0 },
+					body: {
+						childNodes: standalone
+							? [
+									region,
+									...(parsedShape.trailingComments ?? []).map(
+										(data) => ({
+											nodeName: '#comment',
+											data,
+										})
+									),
+								]
+							: [{}],
+						firstElementChild: standalone ? region : {},
+					},
 				};
 			}
 		},
@@ -338,6 +364,8 @@ test('a lapsed session sends a tab choice to the login page without swapping', (
 	assert.deepEqual(assigned, [tabHref]);
 	assert.deepEqual(navigation, []);
 	assert.equal(state.error.hidden, true);
+	assert.equal(state.attributes.has('aria-busy'), false);
+	assert.equal(state.progress.hidden, true);
 });
 
 test('a 200 response without the region keeps the view and shows its alert', () => {
@@ -355,6 +383,208 @@ test('a 200 response without the region keeps the view and shows its alert', () 
 	assert.equal(state.progress.hidden, true);
 	assert.equal(state.error.hidden, false);
 	assert.deepEqual(state.error.focusOptions, { preventScroll: true });
+});
+
+// Run diagnostics posts from its enhanced-mutation form into the region.
+function diagnosticsPost(response, responseURL, parsedShape) {
+	const state = fixture();
+	const triggered = [];
+	const htmx = {
+		config: {},
+		trigger: (elt, name, detail) => triggered.push({ elt, name, detail }),
+	};
+	const context = init(state, { htmx }, parsedShape);
+	context.location.href =
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=diagnostics#ran-booster-run-diagnostics-heading';
+	const form = {
+		closest: (selector) =>
+			selector === 'form[data-ran-booster-enhanced-mutation]'
+				? form
+				: null,
+		getAttribute: () => null,
+	};
+	const detail = request(state, form, response, responseURL);
+	state.emit('htmx:beforeRequest', { detail });
+	const event = beforeSwap(state, state, detail);
+	if (detail.shouldSwap && !event.defaultPrevented) {
+		state.replace();
+	}
+	return { ...context, event, form, state, triggered };
+}
+
+test('a lapsed session sends Run diagnostics to this page, never the response URL', () => {
+	for (const [response, responseURL] of [
+		['<form id="loginform"></form>', 'https://attacker.example/landing'],
+		['<p>Sign in</p>', 'https://attacker.example/wp-login.php'],
+	]) {
+		const { assigned, event, navigation, triggered } = diagnosticsPost(
+			response,
+			responseURL
+		);
+
+		assert.equal(event.detail.shouldSwap, false);
+		assert.equal(event.defaultPrevented, true);
+		assert.deepEqual(assigned, [
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=diagnostics',
+		]);
+		assert.deepEqual(triggered, []);
+		assert.deepEqual(navigation, []);
+	}
+});
+
+test('a Run diagnostics 200 without the region keeps the view and fails through its form', () => {
+	const { assigned, event, form, state, triggered } = diagnosticsPost(
+		'<html><body><p>Request blocked</p></body></html>',
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting'
+	);
+
+	assert.equal(event.detail.shouldSwap, false);
+	assert.equal(event.defaultPrevented, true);
+	assert.deepEqual(assigned, []);
+	// The form's own failure path clears its busy controls and shows its alert.
+	assert.deepEqual(triggered, [
+		{ elt: form, name: 'htmx:swapError', detail: event.detail },
+	]);
+	assert.equal(state.region.isConnected, true);
+	// The tab strip's alert belongs to tab navigation and stays hidden.
+	assert.equal(state.error.hidden, true);
+});
+
+test('a Run diagnostics 200 with the region inside a full page fails through its form', () => {
+	const { assigned, event, form, triggered } = diagnosticsPost(
+		`<!doctype html><html><body><main>${regionPage}</main></body></html>`
+	);
+
+	assert.equal(event.detail.shouldSwap, false);
+	assert.equal(event.defaultPrevented, true);
+	assert.deepEqual(assigned, []);
+	assert.deepEqual(triggered, [
+		{ elt: form, name: 'htmx:swapError', detail: event.detail },
+	]);
+});
+
+// DOMParser supplies html, head and body for a fragment and normalizes these
+// document wrappers away. Keep the parsed body identical for these cases.
+for (const [description, response, headElements] of [
+	[
+		'a complete document with a doctype',
+		`<!doctype html><html><head></head><body>${regionPage}</body></html>`,
+		0,
+	],
+	[
+		'a complete document without a doctype',
+		` \n<!-- proxy response --><HTML><HEAD></HEAD><BODY>${regionPage}</BODY></HTML>`,
+		0,
+	],
+	[
+		'wrappers between comments',
+		`<!--><html><head></head><body>${regionPage}</body></html><!-- proxy -->`,
+		0,
+	],
+	['an empty head before the region', `<head></head>${regionPage}`, 0],
+	['a body wrapper', `<body>${regionPage}</body>`, 0],
+	[
+		'a nonempty head before the region',
+		`<head><title>Admin</title></head>${regionPage}`,
+		1,
+	],
+	['a title before the region', `<title>Admin</title>${regionPage}`, 1],
+	[
+		'a meta element before the region',
+		`<meta charset="UTF-8">${regionPage}`,
+		1,
+	],
+	['trailing wrapper tags', `${regionPage}</BODY><!-- proxy --></HTML>`, 0],
+	['a trailing opening html tag', `${regionPage}<html>`, 0],
+	['a trailing closing html tag', `${regionPage}</html>`, 0],
+	['a trailing doctype', `${regionPage}<!doctype html>`, 0],
+]) {
+	test(`a Run diagnostics 200 with ${description} fails through its form`, () => {
+		const { assigned, event, form, state, triggered } = diagnosticsPost(
+			response,
+			undefined,
+			{ singleBodyRegion: true, headElements }
+		);
+
+		assert.equal(event.detail.shouldSwap, false);
+		assert.equal(event.defaultPrevented, true);
+		assert.equal(state.region, event.detail.target);
+		assert.deepEqual(assigned, []);
+		assert.deepEqual(triggered, [
+			{ elt: form, name: 'htmx:swapError', detail: event.detail },
+		]);
+	});
+}
+
+for (const [description, markup, parsedShape] of [
+	[
+		'escaped markup and surrounding comments',
+		` \n<!-- <html> --><section id="${regionId}">Plain text &lt;html&gt;</section><!-- </body> --!>`,
+		{ trailingComments: [' </body> '] },
+	],
+	[
+		'a quoted attribute containing wrapper-shaped text',
+		`<DIV id="${regionId}" data-description="<html>">Results</DIV >`,
+		{ tagName: 'DIV' },
+	],
+	[
+		'wrapper-shaped text in a textarea',
+		`<section id="${regionId}"><textarea readonly><html> text</textarea></section>`,
+		{},
+	],
+	[
+		'a trailing comment containing a closing tag',
+		`${regionPage}<!-- closing tag </section> --> <!-- second comment -->`,
+		{ trailingComments: [' closing tag </section> ', ' second comment '] },
+	],
+]) {
+	test(`a diagnostics region accepts ${description}`, () => {
+		const { event, state, triggered } = diagnosticsPost(markup, undefined, {
+			singleBodyRegion: true,
+			...parsedShape,
+		});
+
+		assert.equal(event.detail.shouldSwap, true);
+		assert.equal(event.defaultPrevented, false);
+		assert.notEqual(state.region, event.detail.target);
+		assert.deepEqual(triggered, []);
+	});
+}
+
+test('unclosed comments do not extend a Diagnostics fragment', () => {
+	const comment = ` ${'large comment '.repeat(65_536)} </section>`;
+	for (const [response, parsedShape] of [
+		[`<!--${comment}${regionPage}`, { missingRegion: true }],
+		[
+			`${regionPage}<!--${comment}`,
+			{ singleBodyRegion: true, trailingComments: [comment] },
+		],
+	]) {
+		const { event, form, state, triggered } = diagnosticsPost(
+			response,
+			undefined,
+			parsedShape
+		);
+
+		assert.equal(event.detail.shouldSwap, false);
+		assert.equal(event.defaultPrevented, true);
+		assert.equal(state.region, event.detail.target);
+		assert.deepEqual(triggered, [
+			{ elt: form, name: 'htmx:swapError', detail: event.detail },
+		]);
+	}
+});
+
+test('a Run diagnostics 200 holding the region still swaps', () => {
+	const { assigned, event, triggered } = diagnosticsPost(
+		regionPage,
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting'
+	);
+
+	assert.equal(event.detail.shouldSwap, true);
+	assert.equal(event.defaultPrevented, false);
+	assert.deepEqual(assigned, []);
+	assert.deepEqual(triggered, []);
 });
 
 test('a failed Troubleshooting tab request keeps the view and shows its alert', () => {

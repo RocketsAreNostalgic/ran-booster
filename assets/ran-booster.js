@@ -539,20 +539,24 @@
 						requestElement?.closest?.(
 							'.ran-booster-troubleshooting__tabs'
 						)
-					)) ||
-				Boolean(
-					requestElement?.closest?.('#ran-booster-provider-tasks')
-				)
+					))
 			);
 		}
 
 		const troubleshootingRegion =
 			'ran-booster-troubleshooting-diagnostics-region';
+		const taskError = '[data-ran-booster-provider-task-error]';
 		const guardedRegions = new WeakSet();
 		let activeRequest = null;
 		let repositoryNavigation;
 
-		function setBusy(isBusy) {
+		function repositoryTaskError(requestElement) {
+			return requestElement
+				?.closest?.('.ran-booster-repository-detail')
+				?.querySelector?.(taskError);
+		}
+
+		function setBusy(isBusy, requestElement) {
 			const region = currentTaskRegion();
 			if (!region) {
 				return;
@@ -560,9 +564,6 @@
 
 			const progress = region.querySelector(
 				'[data-ran-booster-provider-task-progress]'
-			);
-			const error = region.querySelector(
-				'[data-ran-booster-provider-task-error]'
 			);
 
 			if (isBusy) {
@@ -573,8 +574,15 @@
 			if (progress) {
 				progress.hidden = !isBusy;
 			}
-			if (isBusy && error) {
-				error.hidden = true;
+			if (isBusy) {
+				for (const error of [
+					region.querySelector(taskError),
+					repositoryTaskError(requestElement),
+				]) {
+					if (error) {
+						error.hidden = true;
+					}
+				}
 			}
 		}
 
@@ -586,15 +594,15 @@
 			if (event.detail?.xhr !== activeRequest) {
 				return;
 			}
-			revealFailure();
+			revealFailure(event.detail.requestConfig?.elt || event.detail.elt);
 		}
 
-		function revealFailure() {
+		function revealFailure(requestElement) {
 			activeRequest = null;
 			setBusy(false);
-			const error = currentTaskRegion()?.querySelector(
-				'[data-ran-booster-provider-task-error]'
-			);
+			const error =
+				repositoryTaskError(requestElement) ||
+				currentTaskRegion()?.querySelector(taskError);
 			if (error) {
 				error.hidden = false;
 				error.focus?.({ preventScroll: true });
@@ -602,76 +610,184 @@
 			}
 		}
 
-		// A Troubleshooting view must come back as a page holding its region. A
-		// lapsed session answers 200 with the login page, which hx-select would
-		// swap in as nothing. Returns false after handling the response itself.
-		function acceptsTroubleshootingResponse(detail) {
-			if (detail.target?.id !== troubleshootingRegion) {
-				return true;
+		function isStandaloneRegion(markup, response, region) {
+			const body = response.body;
+			const nodes = Array.from(body.childNodes);
+			if (
+				response.head.childElementCount ||
+				body.firstElementChild !== region ||
+				nodes.some(
+					(node) =>
+						node !== region &&
+						node.nodeName !== '#comment' &&
+						(node.nodeName !== '#text' || node.textContent.trim())
+				)
+			) {
+				return false;
 			}
+
+			// Match the region's source boundaries. DOMParser normalizes away
+			// document wrappers and can retain unclosed comments in the body.
+			markup = markup.replace(/\r\n?/g, '\n').replaceAll('\0', '\uFFFD');
+			const leadingComment = /\s*<!--(?:-?>|[\s\S]*?--!?>)/y;
+			let start = 0;
+			while (leadingComment.test(markup)) {
+				start = leadingComment.lastIndex;
+			}
+			const opening = /\s*<([^\s/>]+)(?=[\s/>])/y;
+			opening.lastIndex = start;
+			const tagName = region.tagName.toLowerCase();
+			if (opening.exec(markup)?.[1].toLowerCase() !== tagName) {
+				return false;
+			}
+
+			let end = markup.length;
+			for (let index = nodes.length - 1; ; index--) {
+				while (end > 0 && /\s/.test(markup[end - 1])) {
+					end--;
+				}
+				const node = nodes[index];
+				if (node === region) {
+					break;
+				}
+				if (node.nodeName === '#comment') {
+					const terminator = markup.endsWith('--!>', end)
+						? '--!>'
+						: '-->';
+					let comment = `<!--${node.data}${terminator}`;
+					if (!node.data && !markup.endsWith(comment, end)) {
+						comment = markup.endsWith('<!--->', end)
+							? '<!--->'
+							: '<!-->';
+					}
+					if (!markup.endsWith(comment, end)) {
+						return false;
+					}
+					end -= comment.length;
+				}
+			}
+			const closing = markup.slice(markup.lastIndexOf('<', end - 1), end);
+			return (
+				/^<\/([^\s/>]+)\s*>$/.exec(closing)?.[1].toLowerCase() ===
+				tagName
+			);
+		}
+
+		// A swap must come back holding the region it replaces. A lapsed session
+		// answers 200 with the login page, and a proxy can answer 200 with its own
+		// page; hx-select would swap in nothing, and a bare swap the whole page.
+		// Returns 'swap' or, after cancelling the swap and its history push,
+		// 'login' for a sign-in response or 'failed'.
+		function checkRegionResponse(event, standalone) {
+			const detail = event.detail;
+			const id = detail.target?.id;
+			const markup = String(detail.serverResponse ?? '');
 			const response = new DOMParser().parseFromString(
-				String(detail.serverResponse ?? ''),
+				markup,
 				'text/html'
 			);
-			if (response.getElementById(troubleshootingRegion)) {
-				return true;
+			const region = response.getElementById(id);
+			// Diagnostics posts swap the response directly, with no hx-select.
+			if (
+				region &&
+				(!standalone || isStandaloneRegion(markup, response, region))
+			) {
+				return 'swap';
 			}
-			// Cancelling the swap also skips its history push.
 			detail.shouldSwap = false;
+			event.preventDefault?.();
 			let login = Boolean(response.getElementById('loginform'));
 			try {
 				login ||= new URL(
 					detail.xhr?.responseURL || ''
 				).pathname.endsWith('/wp-login.php');
 			} catch {}
-			const destination = (
-				detail.requestConfig?.elt || detail.elt
-			)?.getAttribute?.('href');
-			if (login && destination) {
-				activeRequest = null;
-				window.location.assign(destination);
-				return false;
-			}
-			revealFailure();
-			return false;
+			return login ? 'login' : 'failed';
 		}
 
 		document.addEventListener('htmx:beforeRequest', function (event) {
 			const target = event.detail?.target;
+			const taskSwap = handlesTaskRegion(event);
 			if (
-				target?.id === troubleshootingRegion &&
+				(target?.id === troubleshootingRegion || taskSwap) &&
 				!guardedRegions.has(target)
 			) {
-				// The tabs and the Diagnostics form share one hx-sync boundary on
-				// the region, but a response that lands after the region was
-				// replaced fires only on the detached node, never on document.
+				// A response that lands after its target was replaced fires only
+				// on the detached node, never on document: the provider and
+				// repository tabs sync separately, and the Troubleshooting tabs
+				// and Diagnostics form can each outlive the other's swap.
 				guardedRegions.add(target);
 				target.addEventListener?.('htmx:beforeSwap', function (swap) {
-					if (!target.isConnected) {
+					if (
+						!target.isConnected &&
+						(target.id === troubleshootingRegion ||
+							handlesTaskRegion(swap))
+					) {
+						swap.detail.shouldSwap = false;
 						swap.preventDefault();
 					}
 				});
 			}
-			if (handlesTaskRegion(event)) {
+			if (taskSwap) {
 				activeRequest = event.detail.xhr;
 				repositoryNavigation = undefined;
-				setBusy(true);
+				setBusy(
+					true,
+					event.detail.requestConfig?.elt || event.detail.elt
+				);
 			}
 		});
 
 		document.addEventListener(
 			'htmx:beforeSwap',
 			function (event) {
-				if (
-					handlesTaskRegion(event) &&
-					event.detail.shouldSwap &&
-					event.detail.xhr === activeRequest &&
-					acceptsTroubleshootingResponse(event.detail)
-				) {
-					repositoryNavigation =
-						window.ranBoosterUI?.repositoryNavigation?.snapshot(
-							event.detail.target
-						);
+				const detail = event.detail;
+				if (!detail?.shouldSwap) {
+					return;
+				}
+				const taskSwap = handlesTaskRegion(event);
+				const requestElement = detail.requestConfig?.elt || detail.elt;
+				const diagnosticsForm =
+					!taskSwap &&
+					detail.target?.id === troubleshootingRegion &&
+					requestElement?.closest?.(
+						'form[data-ran-booster-enhanced-mutation]'
+					);
+				if (!taskSwap && !diagnosticsForm) {
+					return;
+				}
+				if (taskSwap && detail.xhr !== activeRequest) {
+					// Cancel the swap and history push for a superseded request.
+					detail.shouldSwap = false;
+					event.preventDefault?.();
+					return;
+				}
+				const outcome = checkRegionResponse(
+					event,
+					Boolean(diagnosticsForm)
+				);
+				if (outcome === 'login') {
+					if (taskSwap) {
+						activeRequest = null;
+						setBusy(false);
+					}
+					const page = new URL(window.location.href);
+					page.hash = '';
+					window.location.assign(
+						requestElement?.getAttribute?.('href') || page.href
+					);
+				} else if (taskSwap) {
+					if (outcome === 'swap') {
+						repositoryNavigation =
+							window.ranBoosterUI?.repositoryNavigation?.snapshot(
+								detail.target
+							);
+					} else {
+						revealFailure(requestElement);
+					}
+				} else if (outcome === 'failed') {
+					// Run diagnostics clears busy controls and shows its form alert.
+					htmx.trigger(diagnosticsForm, 'htmx:swapError', detail);
 				}
 			},
 			true

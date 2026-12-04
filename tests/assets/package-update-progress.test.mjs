@@ -809,6 +809,23 @@ for (const [change, loaded, current] of [
 	});
 }
 
+test('a runnable row stays blocked when its eligibility could not be read', async () => {
+	const reason = 'Could not confirm package status. Reload the page.';
+	const row = reinstallingRow(32, '1', reviewReason, saved());
+
+	await settleRow(row, {
+		state: 'succeeded',
+		can_run: false,
+		settled_reason: reason,
+	});
+
+	assert.equal(row.button.getAttribute('data-update-can-run'), '0');
+	assert.equal(row.button.getAttribute('aria-disabled'), 'true');
+	assert.equal(row.button.getAttribute('aria-describedby'), row.bubble.id);
+	assert.equal(row.bubble.textContent, reason);
+	assert.equal(row.message.textContent, 'Package reinstalled.');
+});
+
 test('a stale form keeps the server reason while the package is still blocked', async () => {
 	const row = reinstallingRow(30, '1', reviewReason, saved());
 

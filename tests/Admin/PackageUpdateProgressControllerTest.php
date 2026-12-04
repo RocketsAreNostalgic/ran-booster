@@ -198,18 +198,26 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 		}
 	}
 
-	public function test_eligibility_is_left_out_when_the_managed_package_cannot_be_read(): void {
+	public function test_reinstall_fails_closed_when_eligibility_cannot_be_read(): void {
 		$attempt = $this->queued_attempt();
-		$_POST   = $this->request_for( $attempt );
 		$this->settle( $attempt, 'succeeded', 'deployed' );
+		$this->queued_attempt();
+		$_POST      = $this->request_for( $attempt );
 		$unreadable = $this->createStub( PluginRepository::class );
 		$unreadable->method( 'booster_plugin_from_file' )->willThrowException( new \RuntimeException( 'unreadable' ) );
 
 		$result = $this->controller( null, true, $unreadable )->handle();
 
+		self::assertTrue( $result['success'] );
 		self::assertSame(
-			array( 'attempt_id', 'reference', 'state' ),
-			array_keys( $result['data']['items'][ (string) $attempt->get_id() ] )
+			array(
+				'attempt_id'     => $attempt->get_id(),
+				'reference'      => $attempt->get_correlation_id(),
+				'state'          => 'succeeded',
+				'can_run'        => false,
+				'settled_reason' => 'Could not confirm package status. Reload the page before reinstalling.',
+			),
+			$result['data']['items'][ (string) $attempt->get_id() ]
 		);
 	}
 

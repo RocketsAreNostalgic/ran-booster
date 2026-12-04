@@ -92,7 +92,11 @@ final readonly class PackageUpdateProgressController {
 				try {
 					$item += $this->row_eligibility( $attempt, $package_type, $providers );
 				} catch ( Throwable $failure ) {
-					// The run state is still true without it; the row keeps what it rendered with.
+					// The run state is still true, but a row nobody could check is not offered Reinstall.
+					$item += array(
+						'can_run'        => false,
+						'settled_reason' => __( 'Could not confirm package status. Reload the page before reinstalling.', 'ran-booster' ),
+					);
 					BoosterLogger::log_exception(
 						'package reinstall eligibility unavailable',
 						$failure,

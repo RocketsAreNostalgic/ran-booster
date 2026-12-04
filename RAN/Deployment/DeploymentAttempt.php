@@ -51,7 +51,7 @@ final readonly class DeploymentAttempt {
 			$source                  = self::one_of( $row['source'] ?? null, array( 'manual', 'webhook' ) );
 			$operation               = self::one_of( $row['operation'] ?? null, array( 'install', 'update' ) );
 			$package_type            = self::one_of( $row['package_type'] ?? null, array( 'plugin', 'theme' ) );
-			$package_slug            = self::safe_text( $row['package_slug'] ?? null, 191 );
+			$package_slug            = is_string( $row['package_slug'] ?? null ) ? $row['package_slug'] : '';
 			$package_source          = self::one_of( $row['package_source'] ?? null, array( 'branch' ) );
 			$package_source_revision = self::non_negative_int( $row['package_source_revision'] ?? null );
 			$provider                = self::provider( $row['provider'] ?? null );
@@ -64,12 +64,13 @@ final readonly class DeploymentAttempt {
 			$mutation_started_at     = self::nullable_date( $row['mutation_started_at'] ?? null );
 			$outcome_code            = self::nullable_identifier( $row['outcome_code'] ?? null, 64 );
 			$outcome                 = null === $outcome_code ? null : DeploymentOutcome::from_code( $outcome_code );
-			$request                 = DeploymentRequest::from_json( self::safe_text( $row['request_json'] ?? null, 4096 ) );
+			$request                 = DeploymentRequest::from_json( is_string( $row['request_json'] ?? null ) ? $row['request_json'] : '' );
 			$created_at              = self::date( $row['created_at'] ?? null );
 			$finished_at             = self::nullable_date( $row['finished_at'] ?? null );
 			$resolved_at             = self::nullable_date( $row['resolved_at'] ?? null );
 			$resolved_by             = self::nullable_positive_int( $row['resolved_by'] ?? null );
 
+			// The request and its folder are checked as admission checked them: the request is rebuilt by its own constructor.
 			if ( ! PackageDirectory::is_valid_name( $package_slug ) ) {
 				throw new InvalidArgumentException( 'The stored package folder is invalid.' );
 			}

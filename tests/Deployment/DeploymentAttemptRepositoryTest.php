@@ -634,6 +634,25 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		}
 	}
 
+	public function test_a_camel_case_package_file_passes_construction_admission_and_readback_alike(): void {
+		$identifier = 'example/ReleaseCandidateBuild202612040001.php';
+		foreach ( array( 'install', 'update' ) as $operation ) {
+			$request = new DeploymentRequest( 'org/example', 'profile_1', true, 'main', 'example', null, DeploymentPolicy::AUTOMATIC, 1, expected_identifier: $identifier );
+			if ( 'update' === $operation ) {
+				// Manage the package under its file identifier, as an adopted plugin is.
+				$token                           = (string) $this->request( 'example' )->adoption_token;
+				$this->database->management      = array( $identifier => $token );
+				$this->database->management_rows = array( $identifier => $this->database->management_rows['example'] );
+				$request                         = new DeploymentRequest( 'org/example', 'profile_1', true, 'main', 'example', null, DeploymentPolicy::AUTOMATIC, 1, null, $identifier, $token );
+			}
+			self::assertSame( $request->to_json(), DeploymentRequest::from_json( $request->to_json() )->to_json() );
+			$attempt = $this->repository->admit_and_claim_manual( $operation, 'plugin', 'gh', 'R_example', $request, 'main', 'branch', 1 );
+			$stored  = $this->repository->find_exact( $attempt->get_id() );
+			self::assertSame( $request->to_json(), $stored?->get_request()->to_json() );
+			$this->repository->finish( $attempt->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+		}
+	}
+
 	#[\PHPUnit\Framework\Attributes\DataProviderExternal( CredentialShapedRefTest::class, 'token_shapes' )]
 	public function test_token_shaped_provider_text_is_refused_before_any_write( string $token ): void {
 		$request = $this->request( 'example', false );

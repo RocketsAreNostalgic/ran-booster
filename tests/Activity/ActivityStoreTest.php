@@ -624,13 +624,27 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 
 	#[\PHPUnit\Framework\Attributes\DataProviderExternal( \RAN\Tests\Deployment\CredentialShapedRefTest::class, 'token_shapes' )]
 	public function test_token_shaped_provider_text_is_refused_before_storage( string $token ): void {
-		foreach ( array( 'diagnostic_code', 'installed_version', 'candidate_version', 'offered_version', 'webhook_local_code', 'deployment_package_slug', 'deployment_requested_ref', 'deployment_resolved_ref' ) as $key ) {
+		foreach ( array( 'diagnostic_code', 'installed_version', 'candidate_version', 'offered_version', 'webhook_local_code', 'deployment_requested_ref', 'deployment_resolved_ref' ) as $key ) {
 			self::assertFalse( $this->store->complete( 1, 'failed', 'provider_failed', facts: array( $key => $token ) ), $key );
 		}
 		self::assertFalse( $this->store->complete( 1, 'failed', $token ) );
 		self::assertFalse( $this->store->progress( 1, $token ) );
 		self::assertSame( array(), $this->connection->queries );
 		self::assertSame( array(), $this->connection->prepared );
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProviderExternal( \RAN\Tests\Deployment\CredentialShapedRefTest::class, 'token_shapes' )]
+	public function test_a_token_shaped_operation_never_reaches_an_insert( string $token ): void {
+		// The second is a snake_case token that the earlier operation pattern admitted.
+		foreach ( array( $token, 'ghp_canary1301abcdefghijklmnop' ) as $operation ) {
+			try {
+				( new BoundActivityReporter( $this->store, 'gh', static fn (): ?array => null ) )->begin( new ActivityRequest( $operation ) );
+				self::fail( 'A token-shaped operation was accepted.' );
+			} catch ( \InvalidArgumentException $failure ) {
+				self::assertSame( 'The activity target or operation is invalid.', $failure->getMessage() );
+			}
+		}
+		self::assertSame( array(), $this->connection->inserted );
 	}
 
 	public function test_legitimate_codes_versions_and_refs_are_stored(): void {

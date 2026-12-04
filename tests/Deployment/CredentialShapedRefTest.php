@@ -26,6 +26,11 @@ final class CredentialShapedRefTest extends TestCase {
 		yield 'Bitbucket API token' => array( 'ATATT3' . $tail );
 		yield 'JWT' => array( 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMzAxIn0.c2ln' );
 		yield 'bare high-entropy token' => array( 'Zq7' . $tail );
+		yield 'digit-free GitLab token' => array( 'glpat-abcdefghijKLMNOPQRST' );
+		yield 'digit-free Bitbucket app password' => array( 'ATBBabcdefghijklmnopQRSTUVWXYZabcdefghij' );
+		yield 'base64url token with separators' => array( 'Ab3dE5fG7hJ9kL1m_N3pQ5rS7tU9vW1xY_A1b2C3d4A' );
+		yield 'project-scoped key' => array( 'sk-proj-' . $tail );
+		yield 'Slack bot token' => array( 'xoxb-123456789012-canary' );
 		yield 'bearer value' => array( 'Bearer canary1301value' );
 		yield 'Bitbucket token user' => array( 'x-token-auth:canary1301' );
 		yield 'credential assignment' => array( 'token=canary1301' );
@@ -51,6 +56,11 @@ final class CredentialShapedRefTest extends TestCase {
 			'{a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d}',
 			'72d3162e-cc78-11e3-81ab-4c9367dc0958',
 			'MDEwOlJlcG9zaXRvcnkxMjk2MjY5',
+			'example/ReleaseCandidateBuild202612040001.php',
+			'Feature-Add-Login-Button-For-Users-2024-Q4',
+			'WooCommerceSubscriptionsGiftingAddOnV2',
+			'sk-login-button-styles',
+			'task/npm_upgrade-lockfile-2026',
 			'The provider rate limit was reached. Try again later.',
 		) as $value ) {
 			yield $value => array( $value );

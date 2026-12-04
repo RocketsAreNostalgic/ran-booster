@@ -9,6 +9,7 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 	public string $prefix                          = 'wp_';
 	public string $base_prefix                     = 'wp_';
 	public string $options                         = 'wp_options';
+	public string $sitemeta                        = 'wp_sitemeta';
 	public string $usermeta                        = 'wp_usermeta';
 	public int|string|null $lower_case_table_names = 0;
 	/** Optional override to simulate an unexpected table-name row returned by information_schema. */
@@ -113,6 +114,39 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 			$name = stripslashes( $matches[2] );
 			return array_key_exists( $name, $options ) ? array( (object) array( 'option_name' => $name ) ) : array();
 		}
+		if ( preg_match( '/^SELECT option_value FROM `([^`]+)` WHERE option_name = \'([^\']+)\' AND CAST\(option_name AS BINARY\) = CAST\(\'([^\']+)\' AS BINARY\) LIMIT 1$/', $query, $matches ) === 1
+			&& $matches[1] === $this->options
+			&& $matches[2] === $matches[3]
+		) {
+			$option_name = stripslashes( $matches[2] );
+			if ( array_key_exists( $option_name, $options ) ) {
+				return array( (object) array( 'option_value' => maybe_serialize( $options[ $option_name ] ) ) );
+			}
+			if ( str_starts_with( $option_name, '_site_transient_' ) ) {
+				$transient_name = substr( $option_name, strlen( '_site_transient_' ) );
+				if ( array_key_exists( $transient_name, $GLOBALS['ran_booster_uninstall_transients'] ) ) {
+					return array( (object) array( 'option_value' => maybe_serialize( $GLOBALS['ran_booster_uninstall_transients'][ $transient_name ] ) ) );
+				}
+			}
+			return array();
+		}
+		if ( preg_match( '/^SELECT meta_value FROM `([^`]+)` WHERE site_id = (\d+) AND meta_key = \'([^\']+)\' AND CAST\(meta_key AS BINARY\) = CAST\(\'([^\']+)\' AS BINARY\) LIMIT 1$/', $query, $matches ) === 1
+			&& $matches[1] === $this->sitemeta
+			&& $matches[3] === $matches[4]
+		) {
+			$site_id  = (int) $matches[2];
+			$meta_key = stripslashes( $matches[3] );
+			if ( array_key_exists( $meta_key, $GLOBALS['ran_booster_uninstall_sitemeta'][ $site_id ] ?? array() ) ) {
+				return array( (object) array( 'meta_value' => maybe_serialize( $GLOBALS['ran_booster_uninstall_sitemeta'][ $site_id ][ $meta_key ] ) ) );
+			}
+			if ( str_starts_with( $meta_key, '_site_transient_' ) ) {
+				$transient_name = substr( $meta_key, strlen( '_site_transient_' ) );
+				if ( array_key_exists( $transient_name, $GLOBALS['ran_booster_uninstall_transients'] ) ) {
+					return array( (object) array( 'meta_value' => maybe_serialize( $GLOBALS['ran_booster_uninstall_transients'][ $transient_name ] ) ) );
+				}
+			}
+			return array();
+		}
 		if ( str_starts_with( $query, 'SELECT option_name FROM ' ) ) {
 			return array_key_exists( \RAN\Storage\Database::VERSION_OPTION, $options ) ? array( (object) array( 'option_name' => \RAN\Storage\Database::VERSION_OPTION ) ) : array();
 		}
@@ -193,10 +227,12 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 	public function prepare( string $query, mixed ...$arguments ): string {
 		foreach ( $arguments as $argument ) {
 			$placeholder = substr( $query, (int) strpos( $query, '%' ), 2 );
-			$replacement = '%i' === $placeholder
-				? '`' . str_replace( '`', '``', (string) $argument ) . '`'
-				: "'" . addslashes( (string) $argument ) . "'";
-			$query       = (string) preg_replace( '/%[is]/', $replacement, $query, 1 );
+			$replacement = match ( $placeholder ) {
+				'%i' => '`' . str_replace( '`', '``', (string) $argument ) . '`',
+				'%d' => (string) (int) $argument,
+				default => "'" . addslashes( (string) $argument ) . "'",
+			};
+			$query = (string) preg_replace( '/%[isd]/', $replacement, $query, 1 );
 		}
 
 		return $query;
@@ -222,6 +258,55 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 		$this->writes[] = $query;
 		if ( null !== $this->failure_contains && str_contains( $query, $this->failure_contains ) ) {
 			return false;
+		}
+		if ( 1 === preg_match( '/^UPDATE `([^`]+)` SET option_value = \'((?:\\\\.|[^\'])*)\' WHERE option_name = \'([^\']+)\' AND CAST\(option_name AS BINARY\) = CAST\(\'([^\']+)\' AS BINARY\) LIMIT 1$/s', $query, $matches )
+			&& $matches[1] === $this->options
+			&& $matches[3] === $matches[4]
+		) {
+			$serialized  = stripslashes( $matches[2] );
+			$option_name = stripslashes( $matches[3] );
+			if ( str_starts_with( $option_name, '_site_transient_' ) ) {
+				$transient_name                                        = substr( $option_name, strlen( '_site_transient_' ) );
+				$GLOBALS['ran_booster_uninstall_written_transients'][] = $transient_name;
+				if ( ( $GLOBALS['ran_booster_uninstall_unwritable_transient'] ?? null ) === $transient_name ) {
+					return false;
+				}
+				if ( ( $GLOBALS['ran_booster_uninstall_transient_persist_noop'] ?? null ) === $transient_name ) {
+					return 0;
+				}
+				$GLOBALS['ran_booster_uninstall_transients'][ $transient_name ] = maybe_unserialize( $serialized );
+				if ( array_key_exists( $option_name, $GLOBALS['ran_booster_uninstall_options'] ) ) {
+					$GLOBALS['ran_booster_uninstall_options'][ $option_name ] = $serialized;
+				}
+				return 1;
+			}
+			$GLOBALS['ran_booster_uninstall_options'][ $option_name ] = $serialized;
+			return 1;
+		}
+		if ( 1 === preg_match( '/^UPDATE `([^`]+)` SET meta_value = \'((?:\\\\.|[^\'])*)\' WHERE site_id = (\d+) AND meta_key = \'([^\']+)\' AND CAST\(meta_key AS BINARY\) = CAST\(\'([^\']+)\' AS BINARY\) LIMIT 1$/s', $query, $matches )
+			&& $matches[1] === $this->sitemeta
+			&& $matches[4] === $matches[5]
+		) {
+			$serialized = stripslashes( $matches[2] );
+			$site_id    = (int) $matches[3];
+			$meta_key   = stripslashes( $matches[4] );
+			if ( str_starts_with( $meta_key, '_site_transient_' ) ) {
+				$transient_name                                        = substr( $meta_key, strlen( '_site_transient_' ) );
+				$GLOBALS['ran_booster_uninstall_written_transients'][] = $transient_name;
+				if ( ( $GLOBALS['ran_booster_uninstall_unwritable_transient'] ?? null ) === $transient_name ) {
+					return false;
+				}
+				if ( ( $GLOBALS['ran_booster_uninstall_transient_persist_noop'] ?? null ) === $transient_name ) {
+					return 0;
+				}
+				$GLOBALS['ran_booster_uninstall_transients'][ $transient_name ] = maybe_unserialize( $serialized );
+				if ( array_key_exists( $meta_key, $GLOBALS['ran_booster_uninstall_sitemeta'][ $site_id ] ?? array() ) ) {
+					$GLOBALS['ran_booster_uninstall_sitemeta'][ $site_id ][ $meta_key ] = $serialized;
+				}
+				return 1;
+			}
+			$GLOBALS['ran_booster_uninstall_sitemeta'][ $site_id ][ $meta_key ] = $serialized;
+			return 1;
 		}
 		if ( 1 === preg_match( '/^DROP TABLE IF EXISTS `([^`]+)`$/', $query, $matches ) ) {
 			$this->tables = array_values(

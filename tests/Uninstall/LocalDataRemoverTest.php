@@ -49,6 +49,15 @@ final class LocalDataRemoverTest extends TestCase {
 		$GLOBALS['ran_booster_uninstall_multisite']                         = false;
 		$GLOBALS['ran_booster_uninstall_current_blog_id']                   = 1;
 		$GLOBALS['ran_booster_uninstall_main_site_id']                      = 1;
+		$GLOBALS['ran_booster_uninstall_network_id']                        = 1;
+		$GLOBALS['ran_booster_uninstall_sitemeta']                          = array();
+		$GLOBALS['ran_booster_uninstall_ext_object_cache']                  = false;
+		$GLOBALS['ran_booster_uninstall_ext_cache_local']                   = array();
+		$GLOBALS['ran_booster_uninstall_ext_cache_backend']                 = array();
+		$GLOBALS['ran_booster_uninstall_ext_cache_set_fails']               = null;
+		$GLOBALS['ran_booster_uninstall_ext_cache_backend_noop']            = null;
+		$GLOBALS['ran_booster_uninstall_cache_gets']                        = array();
+		$GLOBALS['ran_booster_uninstall_cache_deletes']                     = array();
 		$GLOBALS['ran_booster_uninstall_deleted_transients']                = array();
 		$GLOBALS['ran_booster_uninstall_deleted_site_options']              = array();
 		$GLOBALS['ran_booster_uninstall_written_transients']                = array();
@@ -1137,6 +1146,67 @@ final class LocalDataRemoverTest extends TestCase {
 		self::assertSame( array( 'standalone-theme' ), array_keys( $themes->no_update ) );
 		self::assertSame( array( 'standalone-theme' ), array_keys( $themes->ran_wp_release_updater_metadata_offers ) );
 		self::assertSame( array(), $GLOBALS['ran_booster_uninstall_deleted_transients'] );
+		self::assertSame( array(), $GLOBALS['ran_booster_uninstall_deleted_site_options'] );
+		self::assertSame( array(), $GLOBALS['ran_booster_uninstall_filtered_transient_calls'] );
+		if ( $multisite ) {
+			self::assertContains(
+				array(
+					'key'   => '1:_site_transient_update_plugins',
+					'group' => 'site-options',
+				),
+				$GLOBALS['ran_booster_uninstall_cache_deletes']
+			);
+			self::assertContains(
+				array(
+					'key'   => '1:notoptions',
+					'group' => 'site-options',
+				),
+				$GLOBALS['ran_booster_uninstall_cache_deletes']
+			);
+			self::assertContains(
+				array(
+					'key'   => 'update_plugins',
+					'group' => 'site-transient',
+				),
+				$GLOBALS['ran_booster_uninstall_cache_deletes']
+			);
+			self::assertContains(
+				array(
+					'key'   => '1:_site_transient_update_themes',
+					'group' => 'site-options',
+				),
+				$GLOBALS['ran_booster_uninstall_cache_deletes']
+			);
+		} else {
+			self::assertContains(
+				array(
+					'key'   => '_site_transient_update_plugins',
+					'group' => 'options',
+				),
+				$GLOBALS['ran_booster_uninstall_cache_deletes']
+			);
+			self::assertContains(
+				array(
+					'key'   => 'alloptions',
+					'group' => 'options',
+				),
+				$GLOBALS['ran_booster_uninstall_cache_deletes']
+			);
+			self::assertContains(
+				array(
+					'key'   => 'notoptions',
+					'group' => 'options',
+				),
+				$GLOBALS['ran_booster_uninstall_cache_deletes']
+			);
+			self::assertContains(
+				array(
+					'key'   => '_site_transient_update_themes',
+					'group' => 'options',
+				),
+				$GLOBALS['ran_booster_uninstall_cache_deletes']
+			);
+		}
 		self::assertSame( 'wordpress-lock', $GLOBALS['ran_booster_uninstall_transients']['auto_updater.lock'] );
 		self::assertSame( 'preserved', $GLOBALS['ran_booster_uninstall_transients']['unrelated_transient'] );
 	}
@@ -1459,6 +1529,141 @@ final class LocalDataRemoverTest extends TestCase {
 		self::assertSame( array( 'standalone-consumer/standalone-consumer.php' ), array_keys( $GLOBALS['ran_booster_uninstall_transients']['update_plugins']->ran_wp_release_updater_metadata_offers ) );
 		self::assertSame( array( 'standalone-theme' ), array_keys( $GLOBALS['ran_booster_uninstall_transients']['update_themes']->response ) );
 		self::assertSame( array( 'standalone-theme' ), array_keys( $GLOBALS['ran_booster_uninstall_transients']['update_themes']->ran_wp_release_updater_metadata_offers ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_divergent_metadata_file_alias_is_not_derived_and_preserves_independent_option(): void {
+		$this->setUp();
+		$plugin_config            = ( new \RAN\WordPress\ManagedReleaseConfiguration( 'canonical-example', 'divergent-header.php' ) )->to_json();
+		$this->database->packages = array(
+			array(
+				'package_type'          => 1,
+				'package'               => 'installed-example/installed-entry.php',
+				'source'                => \RAN\PackageSource::RELEASE_ASSET->value,
+				'release_configuration' => $plugin_config,
+			),
+		);
+		$installed_option         = $this->updater_authority_option( 'plugin', 'installed-example', 'installed-entry.php' );
+		$canonical_option         = $this->updater_authority_option( 'plugin', 'canonical-example', 'installed-entry.php' );
+		$divergent_option         = $this->updater_authority_option( 'plugin', 'canonical-example', 'divergent-header.php' );
+		$GLOBALS['ran_booster_uninstall_options'][ $installed_option ] = 'installed-state';
+		$GLOBALS['ran_booster_uninstall_options'][ $canonical_option ] = 'canonical-state';
+		$GLOBALS['ran_booster_uninstall_options'][ $divergent_option ] = 'independent-state';
+
+		$this->remover( $this->secrets( null ), $this->createStub( WpConfigSecretsPathWriter::class ) )->remove();
+
+		self::assertArrayNotHasKey( $installed_option, $GLOBALS['ran_booster_uninstall_options'] );
+		self::assertArrayNotHasKey( $canonical_option, $GLOBALS['ran_booster_uninstall_options'] );
+		self::assertSame( 'independent-state', $GLOBALS['ran_booster_uninstall_options'][ $divergent_option ] );
+		self::assertNotContains( $divergent_option, $GLOBALS['ran_booster_uninstall_deleted_options'] );
+	}
+
+	#[DataProvider( 'site_modes' )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_authoritative_transient_db_read_failure_aborts_before_dropping_tables( bool $multisite ): void {
+		$this->setUp();
+		$GLOBALS['ran_booster_uninstall_multisite']                    = $multisite;
+		$GLOBALS['ran_booster_uninstall_transients']['update_plugins'] = (object) array(
+			'last_checked' => 1770000000,
+			'response'     => array(
+				'renamed-booster/ran-booster.php' => (object) array( 'new_version' => '1.0.0-beta.55' ),
+				'standalone/standalone.php'       => (object) array( 'new_version' => '2.1.0' ),
+			),
+		);
+		$this->database->read_failure_contains                         = '_site_transient_update_plugins';
+		$remover = $this->remover( $this->secrets( null ), $this->createStub( WpConfigSecretsPathWriter::class ) );
+
+		try {
+			$remover->remove();
+			self::fail( 'An authoritative update-transient read error must abort uninstall before dropping tables.' );
+		} catch ( RuntimeException $failure ) {
+			self::assertSame( 'Booster updater state could not be removed.', $failure->getMessage() );
+		}
+
+		self::assertContains( 'wp_ran_booster_packages', $this->database->tables );
+		self::assertSame( array(), $GLOBALS['ran_booster_uninstall_filtered_transient_calls'] );
+		self::assertSame( array(), $GLOBALS['ran_booster_uninstall_deleted_transients'] );
+		self::assertSame( array(), $GLOBALS['ran_booster_uninstall_deleted_site_options'] );
+
+		$this->database->read_failure_contains = null;
+		$remover->remove();
+		self::assertSame( array( 'standalone/standalone.php' ), array_keys( $GLOBALS['ran_booster_uninstall_transients']['update_plugins']->response ) );
+		self::assertNotContains( 'wp_ran_booster_packages', $this->database->tables );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_two_tier_external_object_cache_forces_reads_and_fails_closed_when_cache_set_fails_or_backend_keeps_keys(): void {
+		$this->setUp();
+		$GLOBALS['ran_booster_uninstall_ext_object_cache'] = true;
+		$this->database->packages                          = array(
+			array(
+				'package_type' => 1,
+				'package'      => 'acme-plugin/acme-plugin.php',
+				'source'       => \RAN\PackageSource::RELEASE_ASSET->value,
+			),
+		);
+		$backend_transient                                 = (object) array(
+			'last_checked'                           => 1770000000,
+			'response'                               => array(
+				'acme-plugin/acme-plugin.php' => (object) array( 'new_version' => '1.1.0' ),
+				'standalone/standalone.php'   => (object) array( 'new_version' => '2.1.0' ),
+			),
+			'ran_wp_release_updater_metadata_offers' => array(
+				'acme-plugin/acme-plugin.php' => array( 'checked' => '1.0.0' ),
+				'standalone/standalone.php'   => array( 'checked' => '2.0.0' ),
+			),
+		);
+		$GLOBALS['ran_booster_uninstall_ext_cache_backend']['site-transient']['update_plugins'] = $backend_transient;
+		// Case 1: wp_cache_set() updates the local tier but returns false while persistent backend still has Booster's keys.
+		$GLOBALS['ran_booster_uninstall_ext_cache_set_fails'] = 'update_plugins';
+		$remover = $this->remover( $this->secrets( null ), $this->createStub( WpConfigSecretsPathWriter::class ) );
+
+		try {
+			$remover->remove();
+			self::fail( 'A failed wp_cache_set() in a two-tier object cache must abort uninstall before dropping tables.' );
+		} catch ( RuntimeException $failure ) {
+			self::assertSame( 'Booster updater state could not be removed.', $failure->getMessage() );
+		}
+
+		self::assertContains( 'wp_ran_booster_packages', $this->database->tables );
+		self::assertSame( array(), $GLOBALS['ran_booster_uninstall_deleted_transients'] );
+		self::assertSame( array(), $GLOBALS['ran_booster_uninstall_cache_deletes'] );
+		// Verify local tier was updated (where an unforced read would falsely look clean), while backend remained intact.
+		self::assertArrayNotHasKey( 'acme-plugin/acme-plugin.php', $GLOBALS['ran_booster_uninstall_ext_cache_local']['site-transient']['update_plugins']->response );
+		self::assertArrayHasKey( 'acme-plugin/acme-plugin.php', $GLOBALS['ran_booster_uninstall_ext_cache_backend']['site-transient']['update_plugins']->response );
+		self::assertArrayHasKey( 'standalone/standalone.php', $GLOBALS['ran_booster_uninstall_ext_cache_backend']['site-transient']['update_plugins']->response );
+		foreach ( $GLOBALS['ran_booster_uninstall_cache_gets'] as $get ) {
+			self::assertTrue( $get['force'] );
+		}
+
+		// Case 2: wp_cache_set() returns true but backend still retains Booster keys; forced re-read must catch it.
+		$GLOBALS['ran_booster_uninstall_ext_cache_set_fails']    = null;
+		$GLOBALS['ran_booster_uninstall_ext_cache_backend_noop'] = 'update_plugins';
+		$GLOBALS['ran_booster_uninstall_cache_gets']             = array();
+
+		try {
+			$remover->remove();
+			self::fail( 'Forced re-read must abort when persistent external cache backend still retains Booster keys.' );
+		} catch ( RuntimeException $failure ) {
+			self::assertSame( 'Booster updater state could not be removed.', $failure->getMessage() );
+		}
+
+		self::assertContains( 'wp_ran_booster_packages', $this->database->tables );
+		self::assertCount( 2, $GLOBALS['ran_booster_uninstall_cache_gets'] );
+		foreach ( $GLOBALS['ran_booster_uninstall_cache_gets'] as $get ) {
+			self::assertTrue( $get['force'] );
+		}
+
+		// Case 3: Persistent backend accepts the write; retry succeeds cleanly and preserves standalone offers.
+		$GLOBALS['ran_booster_uninstall_ext_cache_backend_noop'] = null;
+		$remover->remove();
+		$stored = $GLOBALS['ran_booster_uninstall_ext_cache_backend']['site-transient']['update_plugins'];
+		self::assertSame( array( 'standalone/standalone.php' ), array_keys( $stored->response ) );
+		self::assertSame( array( 'standalone/standalone.php' ), array_keys( $stored->ran_wp_release_updater_metadata_offers ) );
+		self::assertNotContains( 'wp_ran_booster_packages', $this->database->tables );
 	}
 
 	/** @return SecretsFile&\PHPUnit\Framework\MockObject\Stub */

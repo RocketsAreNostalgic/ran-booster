@@ -2,7 +2,7 @@
 /**
  * Global WordPress update-call doubles, required only inside separate-process tests: Booster matches these exact
  * global names on the call stack. Each wp_update_*() call takes the next queued package list, reads its transient through the queued read filters, saves it,
- * runs each package's check and saves it again (the checked value unless a test queues an unchanged one); set_site_transient() runs the queued pre-save filters, skips an
+ * runs each package's check and saves it again (the checked value unless a test queues an unchanged one); set_site_transient() runs Booster's pre-save filter and the queued ones, skips an
  * unchanged value without firing anything, and otherwise writes and fires the save action Booster listens on.
  *
  * @package RAN\Booster\Tests
@@ -52,6 +52,8 @@ if ( ! function_exists( 'set_site_transient' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
 	function set_site_transient( string $transient, mixed $value, int $expiration = 0 ): bool {
 		unset( $expiration );
+		// Booster's pre_set_site_transient_{$transient} filter sees every save WordPress starts.
+		\RAN\Activity\ActivityStore::update_checks_saving( $transient );
 		foreach ( $GLOBALS['ran_booster_pre_set_filters'] ?? array() as $filter ) {
 			$filter( $transient, $value );
 		}

@@ -47,6 +47,10 @@ final class ActivityStore {
 
 	/** @var array<string, int> The line of the outermost update call's first save, by transient: its preliminary save. */
 	private static array $preliminary = array();
+	/** Whether the response has ended with a download, so listeners' output is discarded for the rest of the request. */
+	private static bool $discarding = false;
+	/** Whether Booster's last shutdown callback is running, the only place WordPress's shutdown action delivers. */
+	private static bool $finishing = false;
 
 	public function __construct( private ?object $database = null, ?string $table = null ) {
 		if ( null === $this->database ) {
@@ -435,13 +439,43 @@ final class ActivityStore {
 
 	/**
 	 * Fires the held outcomes in order; work that ends the request inside announce_after() calls this first. Each
-	 * outcome leaves the queue before its listeners run, so a listener's exception never repeats one.
+	 * outcome leaves the queue before its listeners run, so a listener's exception never repeats one. During
+	 * WordPress's shutdown action they wait for Booster's last callback, so a listener cannot skip Booster's own
+	 * shutdown work, and after a download anything listeners print is discarded.
 	 */
 	public static function announce_held(): void {
-		while ( array() !== self::$held ) {
-			$next = array_shift( self::$held );
-			$next();
+		if ( ! self::$finishing && function_exists( 'doing_action' ) && doing_action( 'shutdown' ) ) {
+			return;
 		}
+		$level     = ob_get_level();
+		$buffering = self::$discarding && ob_start( static fn (): string => '' );
+		try {
+			while ( array() !== self::$held ) {
+				$next = array_shift( self::$held );
+				$next();
+			}
+		} finally {
+			// Closes the buffers listeners left above the discarding one, stopping at one PHP will not remove or that has
+			// its own output handler, so cleanup never loops or runs listener code that could replace their exception.
+			while ( $buffering && ob_get_level() > $level ) {
+				$status = ob_get_status();
+				if ( ob_get_level() > $level + 1 && ( 0 === ( $status['flags'] & PHP_OUTPUT_HANDLER_REMOVABLE ) || 'default output handler' !== $status['name'] ) ) {
+					break;
+				}
+				ob_end_clean();
+			}
+		}
+	}
+
+	/** Booster's last shutdown callback: fires what is still held, after Booster's own shutdown work. */
+	public static function announce_at_shutdown(): void {
+		self::$finishing = true;
+		self::announce_held();
+	}
+
+	/** The response has ended with a download: whatever listeners print for the rest of the request is discarded. */
+	public static function discard_output(): void {
+		self::$discarding = true;
 	}
 
 	/**
@@ -458,25 +492,36 @@ final class ActivityStore {
 	}
 
 	/**
+	 * Records the update call's preliminary save as WordPress starts it, whether or not it is then written.
+	 * WordPress's update call saves directly twice, preliminary then final from a later line, so a direct save from
+	 * a line no later than the recorded one starts a new call.
+	 */
+	public static function update_checks_saving( string $transient ): void {
+		$line = self::direct_save( $transient );
+		if ( null !== $line && $line <= ( self::$preliminary[ $transient ] ?? PHP_INT_MAX ) ) {
+			self::$preliminary[ $transient ] = $line;
+		}
+	}
+
+	/**
 	 * Ends the hold when this save is the update call's own final save, begun after the hold: not its preliminary
-	 * save, a save nested inside another save, or one a nested call or another hook makes. WordPress's update call
-	 * saves directly twice, preliminary then final from a later line, so a direct save from a line no later than
-	 * the recorded preliminary one starts a new call.
+	 * save, a save nested inside another save, or one a nested call or another hook makes.
 	 */
 	public static function update_checks_saved( string $transient ): void {
-		[ $calls, $saves ] = self::update_calls( $transient );
-		if ( 1 === $saves && 1 === count( $calls ) && 'set_site_transient' === $calls[0][0] ) {
-			$line = $calls[0][1];
-			if ( $line <= ( self::$preliminary[ $transient ] ?? PHP_INT_MAX ) ) {
-				self::$preliminary[ $transient ] = $line;
-			} else {
-				unset( self::$preliminary[ $transient ] );
-				if ( $line > ( self::$deferred[ $transient ] ?? PHP_INT_MAX ) ) {
-					unset( self::$deferred[ $transient ] );
-				}
+		$line = self::direct_save( $transient );
+		if ( null !== $line && $line > ( self::$preliminary[ $transient ] ?? PHP_INT_MAX ) ) {
+			unset( self::$preliminary[ $transient ] );
+			if ( $line > ( self::$deferred[ $transient ] ?? PHP_INT_MAX ) ) {
+				unset( self::$deferred[ $transient ] );
 			}
 		}
 		self::release();
+	}
+
+	/** The line of the outermost update call's own set_site_transient() call when this is it, and no save is nested. */
+	private static function direct_save( string $transient ): ?int {
+		[ $calls, $saves ] = self::update_calls( $transient );
+		return 1 === $saves && 1 === count( $calls ) && 'set_site_transient' === $calls[0][0] ? $calls[0][1] : null;
 	}
 
 	/**

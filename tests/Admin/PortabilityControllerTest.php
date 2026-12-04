@@ -1042,6 +1042,8 @@ final class PortabilityControllerTest extends TestCase {
 		unset( $_SERVER['HTTP_HX_REQUEST'] );
 		unset( $GLOBALS['ran_booster_activity_options'] );
 		$this->export_activity = null;
+		// An export discards listeners' output for the rest of its request; each test is its own request.
+		( new \ReflectionProperty( \RAN\Activity\ActivityStore::class, 'discarding' ) )->setValue( null, false );
 
 		parent::tearDown();
 	}
@@ -1638,14 +1640,15 @@ final class PortabilityControllerTest extends TestCase {
 
 	/** @return iterable<string, array{string, array{int, string|null}}> */
 	public static function export_request_ends(): iterable {
-		// WordPress's shutdown flush cannot remove the unremovable buffer either; it stays open beneath the export's
-		// shutdown buffer until exit.
-		yield 'a listener leaves an unremovable buffer' => array( 'unremovable', array( 3, null ) );
+		// WordPress's shutdown flush cannot remove the unremovable buffer either; it stays open until exit.
+		yield 'a listener leaves an unremovable buffer' => array( 'unremovable', array( 2, null ) );
 		// Only WordPress's shutdown flush runs the listener's handler, so its failure surfaces there.
 		yield 'a listener leaves a buffer with its own handler' => array( 'own handler', array( 1, 'Handler failure.' ) );
-		// An earlier held outcome's listener throws, so the export's outcome waits for the shutdown announcement,
-		// which runs after WordPress has flushed every buffer.
-		yield 'an earlier held listener throws' => array( 'held', array( 1, null ) );
+		// An earlier held outcome's listener throws, so the export's outcome waits for Booster's next announcement,
+		// here another update check's save before the request ends, or the shutdown announcement, which runs after
+		// WordPress has flushed every buffer.
+		yield 'an earlier held listener throws, then a save announces' => array( 'held, then saved', array( 0, null ) );
+		yield 'an earlier held listener throws, then shutdown announces' => array( 'held', array( 0, null ) );
 	}
 
 	/** @param array{int, string|null} $shutdown */
@@ -1711,7 +1714,7 @@ namespace {
 	);
 	$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $argv ): void {
 		$GLOBALS['ran_booster_heard'][] = $record['operation'];
-		if ( 'held' === $argv[2] ) {
+		if ( str_starts_with( $argv[2], 'held' ) ) {
 			echo 'printed';
 			return;
 		}
@@ -1728,8 +1731,8 @@ namespace {
 		throw new \DomainException( 'Listener failure.' );
 	};
 	// Booster's release checks announce what is still held at shutdown, after its own shutdown work.
-	add_action( 'shutdown', array( \RAN\Activity\ActivityStore::class, 'announce_held' ), PHP_INT_MAX );
-	if ( 'held' === $argv[2] ) {
+	add_action( 'shutdown', array( \RAN\Activity\ActivityStore::class, 'announce_at_shutdown' ), PHP_INT_MAX );
+	if ( str_starts_with( $argv[2], 'held' ) ) {
 		// Held work the export runs inside already holds an outcome whose listener throws.
 		( new \ReflectionProperty( \RAN\Activity\ActivityStore::class, 'held' ) )->setValue(
 			null,
@@ -1750,6 +1753,10 @@ namespace {
 		$caught = $exception;
 	}
 	$open = ob_get_level();
+	if ( 'held, then saved' === $argv[2] ) {
+		// Another update check's save announces before the request ends.
+		\RAN\Activity\ActivityStore::update_checks_saved( 'update_themes' );
+	}
 	// WordPress's shutdown action: wp_ob_end_flush_all() first meets the buffers the listener left, then the other
 	// callbacks run by priority.
 	$failure = null;
@@ -1793,7 +1800,7 @@ PHP;
 		// beneath any the listener left, and its shutdown buffer holds what the shutdown announcement prints.
 		// Cleanup ran no listener code, so the listener's exception escaped intact, and the export was announced.
 		self::assertSame( 'ZIP-BYTES', $stdout );
-		$open = 'held' === $buffer ? 0 : 2;
+		$open = str_starts_with( $buffer, 'held' ) ? 0 : 2;
 		self::assertSame( array( 'DomainException', 'Listener failure.', true, $open, $shutdown, array( 'blueprint.export' ) ), json_decode( (string) $stderr, true, 4, JSON_THROW_ON_ERROR ) );
 	}
 

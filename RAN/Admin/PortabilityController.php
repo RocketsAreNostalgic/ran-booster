@@ -115,42 +115,18 @@ final readonly class PortabilityController {
 
 	/**
 	 * The ZIP is sent: ran_booster_activity_recorded listeners run after the row and log line, outside the
-	 * recording's catch, and whatever they print or flush is discarded so nothing follows the download.
+	 * recording's catch, and whatever they print or flush until the request ends is discarded so nothing follows
+	 * the download.
 	 */
 	private function record_export( PackageBlueprint $blueprint ): void {
-		$level     = ob_get_level();
-		$buffering = ob_start( static fn (): string => '' );
-		// Outcomes a listener's exception leaves queued for WordPress's shutdown announcement, which runs after its
-		// flush of every buffer, are announced inside a discarding buffer too, so nothing ever follows the ZIP.
-		if ( function_exists( 'add_action' ) ) {
-			add_action(
-				'shutdown',
-				static function (): void {
-					ob_start( static fn (): string => '' );
-				},
-				PHP_INT_MAX - 1,
-				0
-			);
-		}
-		try {
-			\RAN\Activity\ActivityStore::announce_after(
-				function () use ( $blueprint ): void {
-					$this->record_export_activity( $blueprint );
-				}
-			);
-			// The request ends here, so an export inside other Booster work announces that work's outcomes too.
-			\RAN\Activity\ActivityStore::announce_held();
-		} finally {
-			// Closes the buffers listeners left above the export's own, stopping at one PHP will not remove or that has
-			// its own output handler, so cleanup never loops or runs listener code that could replace their exception.
-			while ( $buffering && ob_get_level() > $level ) {
-				$status = ob_get_status();
-				if ( ob_get_level() > $level + 1 && ( 0 === ( $status['flags'] & PHP_OUTPUT_HANDLER_REMOVABLE ) || 'default output handler' !== $status['name'] ) ) {
-					break;
-				}
-				ob_end_clean();
+		\RAN\Activity\ActivityStore::discard_output();
+		\RAN\Activity\ActivityStore::announce_after(
+			function () use ( $blueprint ): void {
+				$this->record_export_activity( $blueprint );
 			}
-		}
+		);
+		// The request ends here, so an export inside other Booster work announces that work's outcomes too.
+		\RAN\Activity\ActivityStore::announce_held();
 	}
 
 	/** After delivery only: one site-level Activity row and one codes-only log line, each with the export's counts. */

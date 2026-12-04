@@ -269,9 +269,9 @@ completion work for the operation:
   WordPress's `wp_ob_end_flush_all()` runs that handler at `shutdown`, and a
   failure there ends the request. Nor may it leave an unremovable buffer open:
   WordPress cannot flush it at `shutdown` and reports a notice for each
-  attempt, and it stays open until PHP exits. Outcomes still held when a
-  listener's exception escapes the export are announced at `shutdown` inside a
-  buffer that also discards what they print;
+  attempt, and it stays open until PHP exits. For the rest of that request,
+  whatever listeners print is discarded the same way wherever Booster
+  announces, including outcomes a listener's exception left waiting;
 - a Blueprint apply: listeners run after the package's result is settled and
   logged, and before the response is sent, so a listener cannot turn that
   result into a failure;
@@ -286,15 +286,16 @@ completion work for the operation:
   check or the plugins page: when the check writes changed update data, its
   listeners run once `wp_update_plugins()` or `wp_update_themes()` has checked
   its packages and written that data with its own final `set_site_transient()`
-  call, so a listener cannot stop the remaining packages being checked or that
-  save. The check's earlier save, other saves made while it runs, including
-  one made inside that final save's own filters or by another check started
-  inside it, and Booster operations that finish meanwhile do not release them.
-  WordPress fires nothing when it finds the data unchanged and skips the write,
-  or when the check fails to save or an exception leaves it. Those outcomes
-  fire when Booster next finishes an operation in that request or, in a
-  request where Booster's release checks run, at WordPress's `shutdown`
-  action, whichever comes first.
+  call, whether or not its earlier save was written, so a listener cannot stop
+  the remaining packages being checked or that save. The check's earlier save,
+  other saves made while it runs, including one made inside that final save's
+  own filters or by another check started inside it, and Booster operations
+  that finish meanwhile do not release them.
+  WordPress fires nothing when it finds the final data unchanged and skips the
+  write, or when the check fails to save or an exception leaves it. Those
+  outcomes fire when Booster next finishes an operation in that request or, in
+  a request where Booster's release checks run, at the end of WordPress's
+  `shutdown` action, whichever comes first.
 
 Anywhere else, the action fires straight after the outcome is stored.
 
@@ -304,10 +305,13 @@ has run, and the request ends with that error unless something above Booster
 catches it. If Booster's own operation throws instead, no listener runs while
 that exception propagates, so the caller receives Booster's exception. In both
 cases outcomes still waiting fire later in the same request if Booster
-finishes another operation, or at WordPress's `shutdown` action in a request
-where Booster's release checks run; none fires twice. Catching the exception
-further up leaves the hook on WordPress's current-filter stack for the rest of
-the request, so catch whatever your listener can throw inside the listener.
+finishes another operation, or at the end of WordPress's `shutdown` action in a
+request where Booster's release checks run; none fires twice. Once `shutdown`
+has begun, outcomes fire only from Booster's last `shutdown` callback, after
+Booster's own shutdown work, so a listener cannot skip that work. Catching the
+exception further up leaves the hook on WordPress's current-filter stack for
+the rest of the request, so catch whatever your listener can throw inside the
+listener.
 Delivery is not guaranteed, for example if the process stops after the write.
 Activity remains the record.
 

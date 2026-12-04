@@ -475,12 +475,14 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertNull( $registrar->target( 'theme', 'example-theme' ) );
 		self::assertSame( 'repository_read_failed', $registrar->failure_code( 'plugin', 'unavailable/unavailable.php' ) );
 		self::assertSame( 'repository_release_owner_exists', $registrar->failure_code( 'theme', 'example-theme' ) );
-		self::assertCount( 10, $GLOBALS['ran_booster_runtime_actions'] );
+		self::assertCount( 12, $GLOBALS['ran_booster_runtime_actions'] );
 		self::assertSame(
 			array(
 				'ran_wp_release_updater_check_started_v1',
 				'ran_wp_release_updater_check_completed_v1',
+				'pre_set_site_transient_update_plugins',
 				'set_site_transient_update_plugins',
+				'pre_set_site_transient_update_themes',
 				'set_site_transient_update_themes',
 				'shutdown',
 				'upgrader_pre_download',
@@ -758,9 +760,22 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			)
 		);
 
+		// Ordinary shutdown callbacks write the theme check's transient and finish other Booster work first.
+		$GLOBALS['ran_booster_runtime_actions'][] = array(
+			'hook'     => 'shutdown',
+			'callback' => static fn () => \RAN\WordPress\ManagedReleaseTargetRegistrar::announce_update_checks( 'update_themes' ),
+			'priority' => 10,
+		);
+		$GLOBALS['ran_booster_runtime_actions'][] = array(
+			'hook'     => 'shutdown',
+			'callback' => static fn () => \RAN\Activity\ActivityStore::announce_after( static fn (): null => null ),
+			'priority' => 10,
+		);
+
 		// WordPress runs shutdown callbacks by priority, then in the order they were added, until one throws.
 		$shutdown = array_values( array_filter( $GLOBALS['ran_booster_runtime_actions'], static fn ( array $action ): bool => 'shutdown' === $action['hook'] ) );
 		usort( $shutdown, static fn ( array $first, array $second ): int => $first['priority'] <=> $second['priority'] );
+		$GLOBALS['ran_booster_runtime_action'] = 'shutdown';
 		try {
 			foreach ( $shutdown as $action ) {
 				( $action['callback'] )();
@@ -5790,6 +5805,21 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	#[DataProvider( 'update_calls' )]
+	public function test_a_changed_final_save_announces_even_when_the_preliminary_save_was_unchanged( string $transient ): void {
+		$heard = $this->update_call_world( false );
+		// WordPress skips the preliminary write when last_checked already holds the current second.
+		$GLOBALS['ran_booster_transients'][ $transient ] = 'preliminary';
+		$GLOBALS['ran_booster_update_calls']             = array( array( self::check( 'no_newer_candidate' ), self::check( 'update_available' ) ) );
+		self::update( $transient )();
+
+		// Both checks were announced before the call returned.
+		self::assertSame( array( "{$transient}=preliminary unchanged", "{$transient}=checked" ), $GLOBALS['ran_booster_saves'] );
+		self::assertSame( array( 'no_newer_candidate', 'update_available' ), array_column( $heard->getArrayCopy(), 0 ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	#[DataProvider( 'update_calls' )]
 	public function test_an_unchanged_update_save_announces_at_the_next_announcement_or_the_request_end( string $transient ): void {
 		$heard                                        = $this->update_call_world( false );
 		$GLOBALS['ran_booster_checked'][ $transient ] = 'preliminary';
@@ -5799,8 +5829,8 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		// WordPress decided after every filter that the value needs no write, and fired nothing.
 		self::assertSame( array( "{$transient}=preliminary", "{$transient}=preliminary unchanged" ), $GLOBALS['ran_booster_saves'] );
 		self::assertSame( array(), $heard->getArrayCopy() );
-		// WordPress's shutdown action runs announce_held(), as the next Booster announcement would.
-		\RAN\Activity\ActivityStore::announce_held();
+		// Booster's last shutdown callback delivers them, as the next Booster announcement would.
+		\RAN\Activity\ActivityStore::announce_at_shutdown();
 		self::assertSame( array( 'no_newer_candidate', 'update_available' ), array_column( $heard->getArrayCopy(), 0 ) );
 	}
 

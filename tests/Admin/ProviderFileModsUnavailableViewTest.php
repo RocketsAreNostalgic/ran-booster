@@ -7,11 +7,14 @@ namespace RAN\Tests\Admin;
 use DOMDocument;
 use DOMXPath;
 use LogicException;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\AdminStatusSummaryRenderer;
 use RAN\Admin\Component\ProviderManagementTableRenderer;
 use RAN\Admin\Component\RepositoryDetailRenderer;
 use RAN\Admin\Component\RepositoryTableRenderer;
+use RAN\Admin\ProviderProfileAdminController;
 use RAN\Admin\ProviderRepositoryRowsNormalizer;
 use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Dashboard;
@@ -63,8 +66,10 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 	protected function tearDown(): void {
 		unset(
 			$GLOBALS['ran_booster_package_mutation_guard_file_mods'],
-			$GLOBALS['ran_booster_package_mutation_guard_contexts']
+			$GLOBALS['ran_booster_package_mutation_guard_contexts'],
+			$GLOBALS['ran_booster_package_view_multisite']
 		);
+		$_GET = array();
 
 		parent::tearDown();
 	}
@@ -183,62 +188,294 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertStringContainsString( 'ran-booster-secret-search', $html );
 	}
 
-	public function test_used_by_links_each_covered_branch_repository_to_its_push_to_deploy_card_on_every_visit(): void {
-		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
-		$webhooks   = array(
-			array(
-				'id'         => 'owner_hook',
-				'label'      => '<script>alert("label")</script>',
-				'scope'      => 'owner',
-				'target'     => 'acme',
-				'source'     => 'file',
-				'immutable'  => false,
-				'configured' => true,
-			),
-			array(
-				'id'           => 'beta_hook',
-				'label'        => 'Beta secret',
-				'scope'        => 'repository',
-				'target'       => 'acme/beta',
-				'authority_id' => '102',
-				'source'       => 'file',
-				'immutable'    => false,
-				'configured'   => true,
-			),
+	public function test_used_by_counts_every_covered_branch_repository_and_links_only_one_live_row(): void {
+		// No save result is involved: a later visit renders the same disclosure.
+		foreach ( array( 1, 2 ) as $visit ) {
+			$xpath = $this->xpath( $this->render_push_fixture() );
+			$owner = $this->disclosure( $xpath, 'owner_hook' );
+			$beta  = $this->disclosure( $xpath, 'beta_hook' );
+
+			self::assertSame( '6 Branch repositories', $owner['summary'], 'visit ' . $visit );
+			self::assertSame(
+				array(
+					'acme/<img src=x onerror=alert(1)>' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101&repository_view=branch#ran-booster-repository-webhook-heading',
+					'acme/beta'                         => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=102&repository_view=branch#ran-booster-repository-webhook-heading',
+					'acme/moved'                        => null,
+					'acme/no-id'                        => null,
+					'acme/old'                          => null,
+					'acme/partial'                      => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=505&repository_view=branch#ran-booster-repository-incomplete-inventory-heading',
+				),
+				$owner['items']
+			);
+			self::assertSame( '1 Branch repository', $beta['summary'] );
+			self::assertSame( array( 'acme/beta' ), array_keys( $beta['items'] ) );
+		}
+	}
+
+	public function test_a_changed_secret_lists_its_repositories_even_when_renamed_out_of_the_filtered_list(): void {
+		$_GET  = ProviderProfileAdminController::rotation_args( 'fixture', 'owner_hook' );
+		$html  = $this->render_push_fixture(
+			static function ( array $data ): array {
+				$data['provider_list_state']['search'] = 'Old label';
+
+				return $data;
+			}
 		);
-		$repository = static fn ( string $name, ?string $id, string $coverage ): array => array(
+		$xpath = $this->xpath( $html );
+
+		self::assertSame( array(), $this->disclosure( $xpath, 'owner_hook' )['items'], 'The renamed row is filtered out of the table.' );
+		$notice = $this->rotation_notice( $xpath );
+		self::assertNotNull( $notice );
+		self::assertSame( 'Update the webhook secret on Fixture for these repositories.', $notice['message'] );
+		self::assertSame( array( 'acme/<img src=x onerror=alert(1)>', 'acme/beta', 'acme/moved', 'acme/no-id', 'acme/old', 'acme/partial' ), array_keys( $notice['items'] ) );
+		self::assertNull( $notice['items']['acme/no-id'] );
+		self::assertStringNotContainsString( '<img src=x', $html );
+		self::assertStringNotContainsString( '<script>alert("label")', $html );
+
+		// Singular manual copy and pagination/sorting moving the row off the current page.
+		$_GET         = ProviderProfileAdminController::rotation_args( 'fixture', 'beta_hook' );
+		$paged_notice = $this->rotation_notice(
+			$this->xpath(
+				$this->render_push_fixture(
+					static function ( array $data ): array {
+						$data['provider_list_state']['paged']   = 2;
+						$data['provider_list_state']['orderby'] = 'name';
+						$data['provider_list_state']['order']   = 'desc';
+
+						return $data;
+					}
+				)
+			)
+		);
+		self::assertNotNull( $paged_notice );
+		self::assertSame( 'Update the webhook secret on Fixture for this repository.', $paged_notice['message'] );
+		self::assertSame(
+			array( 'acme/beta' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=102&repository_view=branch#ran-booster-repository-webhook-heading' ),
+			$paged_notice['items']
+		);
+	}
+
+	public function test_a_managed_provider_asks_to_set_up_or_repair_and_targets_the_automation_heading(): void {
+		$enable_managed = static function ( array $data ): array {
+			self::assertFalse( $data['provider']['capabilities']['webhook_lifecycle'], 'The fixture provider has no managed webhooks.' );
+			$data['provider']['capabilities']['webhook_lifecycle'] = true;
+
+			return $data;
+		};
+
+		$_GET          = ProviderProfileAdminController::rotation_args( 'fixture', 'beta_hook' );
+		$single_xpath  = $this->xpath( $this->render_push_fixture( $enable_managed ) );
+		$single_notice = $this->rotation_notice( $single_xpath );
+		$expected_beta = array( 'acme/beta' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=102&repository_view=branch#ran-booster-repository-webhook-automation-heading' );
+
+		self::assertNotNull( $single_notice );
+		self::assertSame( 'Check Push-to-Deploy on this repository and run Set up or Repair if it uses this secret. Pushes signed with the old value are rejected until it is updated.', $single_notice['message'] );
+		self::assertSame( $expected_beta, $single_notice['items'] );
+		self::assertSame( $expected_beta, $this->disclosure( $single_xpath, 'beta_hook' )['items'] );
+
+		$_GET         = ProviderProfileAdminController::rotation_args( 'fixture', 'owner_hook' );
+		$multi_xpath  = $this->xpath( $this->render_push_fixture( $enable_managed ) );
+		$multi_notice = $this->rotation_notice( $multi_xpath );
+
+		self::assertNotNull( $multi_notice );
+		self::assertSame( 'Check Push-to-Deploy on these repositories and run Set up or Repair if they use this secret. Pushes signed with the old value are rejected until they are updated.', $multi_notice['message'] );
+		self::assertSame(
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101&repository_view=branch#ran-booster-repository-webhook-automation-heading',
+			$multi_notice['items']['acme/<img src=x onerror=alert(1)>'] ?? null
+		);
+		self::assertSame(
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=505&repository_view=branch#ran-booster-repository-incomplete-inventory-heading',
+			$multi_notice['items']['acme/partial'] ?? null
+		);
+	}
+
+	public function test_a_forged_stale_unknown_or_unused_rotation_marker_shows_no_notice(): void {
+		$markers = array(
+			'unsigned'       => array( ProviderProfileAdminController::ROTATED_SECRET => 'owner_hook' ),
+			'forged nonce'   => array( ProviderProfileAdminController::ROTATED_SECRET_NONCE => 'forged' ) + ProviderProfileAdminController::rotation_args( 'fixture', 'owner_hook' ),
+			'other provider' => ProviderProfileAdminController::rotation_args( 'other', 'owner_hook' ),
+			'unknown secret' => ProviderProfileAdminController::rotation_args( 'fixture', 'missing_hook' ),
+			'no repository'  => ProviderProfileAdminController::rotation_args( 'fixture', 'unused_hook' ),
+		);
+		foreach ( $markers as $name => $marker ) {
+			$_GET = $marker;
+			self::assertNull( $this->rotation_notice( $this->xpath( $this->render_push_fixture() ) ), $name );
+		}
+
+		$_GET = ProviderProfileAdminController::rotation_args( 'fixture', 'owner_hook' );
+		self::assertNull(
+			$this->rotation_notice(
+				$this->xpath(
+					$this->render_push_fixture(
+						static function ( array $data ): array {
+							$data['provider_view'] = 'credentials';
+
+							return $data;
+						}
+					)
+				)
+			),
+			'A signing-secret rotation notice never renders on another provider view.'
+		);
+	}
+
+	public function test_an_unavailable_repository_inventory_never_reads_as_no_repositories(): void {
+		$_GET = ProviderProfileAdminController::rotation_args( 'fixture', 'unused_hook' );
+		foreach ( array(
+			'readiness missing'    => null,
+			'database unavailable' => array( 'database_unavailable' ),
+			'packages unavailable' => array( 'managed_packages_unavailable' ),
+		) as $name => $reasons ) {
+			$notice = $this->rotation_notice(
+				$this->xpath(
+					$this->render_push_fixture(
+						static function ( array $data ) use ( $reasons ): array {
+							if ( null === $reasons ) {
+								unset( $data['webhook_assistance_readiness'] );
+							} else {
+								$data['webhook_assistance_readiness']['site']['reason_codes'] = $reasons;
+							}
+
+							return $data;
+						}
+					)
+				)
+			);
+			self::assertNotNull( $notice, $name );
+			self::assertSame( 'Booster could not list the repositories that use this secret. Pushes signed with the old value are rejected until each repository is updated.', $notice['message'] );
+			self::assertSame( array(), $notice['items'] );
+		}
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_push_to_deploy_links_use_the_network_admin_on_multisite(): void {
+		$GLOBALS['ran_booster_package_view_multisite'] = true;
+		$_GET   = ProviderProfileAdminController::rotation_args( 'fixture', 'beta_hook' );
+		$xpath  = $this->xpath( $this->render_push_fixture() );
+		$expect = array( 'acme/beta' => 'https://example.test/wp-admin/network/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=102&repository_view=branch#ran-booster-repository-webhook-heading' );
+
+		self::assertSame( $expect, $this->disclosure( $xpath, 'beta_hook' )['items'] );
+		self::assertSame( $expect, $this->rotation_notice( $xpath )['items'] ?? null );
+	}
+
+	/** @param (\Closure(array<string, mixed>): array<string, mixed>)|null $adjust */
+	private function render_push_fixture( ?\Closure $adjust = null ): string {
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+		$webhook    = static fn ( string $id, string $label, string $scope, string $target, ?string $authority = null ): array => array(
+			'id'         => $id,
+			'label'      => $label,
+			'scope'      => $scope,
+			'target'     => $target,
+			'source'     => 'file',
+			'immutable'  => false,
+			'configured' => true,
+		) + ( null === $authority ? array() : array( 'authority_id' => $authority ) );
+		$repository = static fn ( string $name, ?string $id ): array => array(
+			'provider_code'         => 'fixture',
 			'repository'            => $name,
 			'repository_id'         => $id,
-			'local_secret_coverage' => $coverage,
+			'local_secret_coverage' => 'shared',
 		);
-		$readiness  = array(
-			$repository( 'acme/<img src=x onerror=alert(1)>', '101', 'shared' ),
-			$repository( 'acme/beta', '102', 'repository' ),
-			$repository( 'acme/no-id', null, 'shared' ),
-			$repository( 'other/delta', '201', 'none' ),
-		);
+		$row        = static fn ( string $target, string $id, array $extra = array() ): array => array(
+			'target'        => $target,
+			'repository_id' => $id,
+			'source'        => 'branch',
+		) + $extra;
 
-		// No save result is involved: a later visit renders the same links.
-		foreach ( array( 1, 2 ) as $visit ) {
-			$html  = $this->render_provider( 'signing-secrets', array(), $webhooks, array(), array( 'owner', 'repository' ), $readiness );
-			$xpath = $this->xpath( $html );
-			$links = $xpath->query( '//ul[contains(@class,"ran-booster-webhook-secret-repositories")]/li/a' );
-			self::assertNotFalse( $links );
-			self::assertSame( 2, $links->length, 'visit ' . $visit );
-			$hrefs = array();
-			$names = array();
-			foreach ( $links as $link ) {
-				self::assertInstanceOf( \DOMElement::class, $link );
-				$hrefs[] = $link->getAttribute( 'href' );
-				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns this property name.
-				$names[] = $link->textContent;
-			}
-			self::assertSame( array( 'acme/<img src=x onerror=alert(1)>', 'acme/beta' ), $names );
-			self::assertStringContainsString( 'panel=repositories&repository=101&repository_view=branch#ran-booster-repository-webhook-automation-heading', $hrefs[0] );
-			self::assertStringContainsString( 'panel=repositories&repository=102&repository_view=branch#ran-booster-repository-webhook-automation-heading', $hrefs[1] );
-			self::assertStringNotContainsString( '<img src=x', $html );
-			self::assertStringNotContainsString( '<script>alert("label")', $html );
+		return $this->render_provider(
+			'signing-secrets',
+			array(),
+			array(
+				$webhook( 'owner_hook', '<script>alert("label")</script> Renamed', 'owner', 'acme' ),
+				$webhook( 'beta_hook', 'Beta secret', 'repository', 'acme/beta', '102' ),
+				$webhook( 'unused_hook', 'Unused secret', 'repository', 'other/none' ),
+			),
+			array(),
+			array( 'owner', 'repository' ),
+			array(
+				$repository( 'acme/<img src=x onerror=alert(1)>', '101' ),
+				$repository( 'acme/beta', '102' ),
+				// Its provider identity conflicts across two live rows, so no single card can be named.
+				$repository( 'acme/moved', null ),
+				$repository( 'acme/no-id', null ),
+				$repository( 'acme/old', '303' ),
+				$repository( 'acme/partial', '505' ),
+				$repository( 'other/delta', '201' ),
+			),
+			array(
+				'repositories' => array(
+					$row( 'acme/<img src=x onerror=alert(1)>', '101' ),
+					$row( 'acme/beta', '102' ),
+					$row( 'acme/moved', '606' ),
+					$row( 'acme/moved', '607' ),
+					$row( 'acme/old', '303', array( 'historical' => true ) ),
+					$row( 'acme/partial', '505', array( 'package_summaries_omitted' => 1 ) ),
+					$row( 'other/delta', '201' ),
+				),
+			),
+			$adjust
+		);
+	}
+
+	/** @return array{summary: string, items: array<string, ?string>} */
+	private function disclosure( DOMXPath $xpath, string $secret_id ): array {
+		$details = $xpath->query( '//tr[.//*[@value="' . $secret_id . '"] or .//a[contains(@href,"' . $secret_id . '")]]//details[contains(@class,"ran-booster-webhook-secret-repositories")]' );
+		self::assertNotFalse( $details );
+		if ( 0 === $details->length ) {
+			return array(
+				'summary' => '',
+				'items'   => array(),
+			);
 		}
+		self::assertSame( 1, $details->length );
+		$detail = $details->item( 0 );
+		self::assertInstanceOf( \DOMNode::class, $detail );
+		$summary = $xpath->query( './summary', $detail );
+		self::assertNotFalse( $summary );
+		$summary_node = $summary->item( 0 );
+		self::assertInstanceOf( \DOMNode::class, $summary_node );
+
+		return array(
+			'summary' => trim( (string) $summary_node->textContent ), // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns this property name.
+			'items'   => $this->list_items( $xpath, $detail ),
+		);
+	}
+
+	/** @return array{message: string, items: array<string, ?string>}|null */
+	private function rotation_notice( DOMXPath $xpath ): ?array {
+		$notices = $xpath->query( '//*[@data-ran-booster-webhook-rotation-notice]' );
+		self::assertNotFalse( $notices );
+		if ( 0 === $notices->length ) {
+			return null;
+		}
+		self::assertSame( 1, $notices->length );
+		$notice = $notices->item( 0 );
+		self::assertInstanceOf( \DOMNode::class, $notice );
+		$message = $xpath->query( './/p', $notice );
+		self::assertNotFalse( $message );
+		$message_node = $message->item( 0 );
+		self::assertInstanceOf( \DOMNode::class, $message_node );
+
+		return array(
+			'message' => trim( (string) $message_node->textContent ), // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns this property name.
+			'items'   => $this->list_items( $xpath, $notice ),
+		);
+	}
+
+	/** @return array<string, ?string> Each listed repository and its link, or null when it is plain text. */
+	private function list_items( DOMXPath $xpath, ?\DOMNode $context ): array {
+		$items = array();
+		$list  = $xpath->query( './/ul/li', $context );
+		foreach ( false === $list ? array() : $list as $item ) {
+			self::assertInstanceOf( \DOMNode::class, $item );
+			$link = $xpath->query( './a', $item );
+			$href = false !== $link && $link->item( 0 ) instanceof \DOMElement ? $link->item( 0 )->getAttribute( 'href' ) : null;
+			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns this property name.
+			$items[ trim( (string) $item->textContent ) ] = $href;
+		}
+
+		return $items;
 	}
 
 	public function test_signing_secrets_below_the_default_limit_report_capacity_without_a_rows_control(): void {
@@ -565,8 +802,10 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 	 * @param array<string, mixed> $form_request
 	 * @param list<'owner'|'repository'> $scope_codes
 	 * @param list<array<string, mixed>>|null $readiness_repositories Webhook readiness repositories, when the test supplies them.
+	 * @param array<string, mixed>|null $provider_repositories The provider's repository inventory, when the test supplies it.
+	 * @param (\Closure(array<string, mixed>): array<string, mixed>)|null $adjust Changes the page data before the rows and list are projected.
 	 */
-	private function render_provider( string $view, array $credentials, array $webhooks, array $form_request = array(), array $scope_codes = array( 'owner', 'repository' ), ?array $readiness_repositories = null ): string {
+	private function render_provider( string $view, array $credentials, array $webhooks, array $form_request = array(), array $scope_codes = array( 'owner', 'repository' ), ?array $readiness_repositories = null, ?array $provider_repositories = null, ?\Closure $adjust = null ): string {
 		$presenter = $this->presenter( $credentials, $webhooks, $scope_codes );
 		$data      = $presenter->build( 'fixture' );
 		if ( null !== $readiness_repositories ) {
@@ -594,8 +833,14 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			'repository_detail_renderer'         => new RepositoryDetailRenderer(),
 			'repository_table_renderer'          => new RepositoryTableRenderer(),
 		);
-		$data  = array_merge( $data, ( new ProviderRepositoryRowsNormalizer() )->project_page( $data, null ) );
-		$data  = array_merge( $data, $presenter->build_profile_list_projection( $data ) );
+		if ( null !== $provider_repositories ) {
+			$data['provider_repositories'] = $provider_repositories;
+		}
+		if ( null !== $adjust ) {
+			$data = $adjust( $data );
+		}
+		$data = array_merge( $data, ( new ProviderRepositoryRowsNormalizer() )->project_page( $data, null ) );
+		$data = array_merge( $data, $presenter->build_profile_list_projection( $data ) );
 
 		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Bind the fixed presenter projection to its production view.
 		extract( $data );

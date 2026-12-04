@@ -54,13 +54,17 @@ if ( ! function_exists( __NAMESPACE__ . '\\esc_url' ) ) {
 
 if ( ! function_exists( __NAMESPACE__ . '\\wp_create_nonce' ) ) {
 	function wp_create_nonce( string $action ): string {
-		return \RAN\wp_create_nonce( $action );
+		return function_exists( 'RAN\\wp_create_nonce' ) ? \RAN\wp_create_nonce( $action ) : 'nonce-for-' . hash( 'sha256', $action );
 	}
 }
 
 if ( ! function_exists( __NAMESPACE__ . '\\wp_verify_nonce' ) ) {
 	function wp_verify_nonce( string $nonce, string $action ): int|false {
-		return \RAN\wp_verify_nonce( $nonce, $action );
+		if ( function_exists( 'RAN\\wp_verify_nonce' ) ) {
+			return \RAN\wp_verify_nonce( $nonce, $action );
+		}
+
+		return hash_equals( wp_create_nonce( $action ), $nonce ) ? 1 : false;
 	}
 }
 

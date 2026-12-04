@@ -237,6 +237,34 @@ final class WebhookProfileStorageTest extends TestCase {
 		}
 	}
 
+	public function test_save_webhook_reports_secret_value_changes_atomically_from_the_write(): void {
+		$changed = true;
+		$id      = $this->secrets->save_webhook( 'gh', null, $this->owner( 'Acme', 'acme' ), str_repeat( 'a', 32 ), $changed );
+		self::assertFalse( $changed, 'Creating a new secret never counts as a value rotation.' );
+
+		$changed = true;
+		$this->secrets->save_webhook( 'gh', $id, $this->owner( 'Acme renamed', 'acme' ), '', $changed );
+		self::assertFalse( $changed, 'A label-only edit leaves the secret value unchanged.' );
+
+		$changed = true;
+		$this->secrets->save_webhook( 'gh', $id, $this->owner( 'Acme same', 'acme' ), str_repeat( 'a', 32 ), $changed );
+		self::assertFalse( $changed, 'Submitting the identical secret value does not raise revision.' );
+
+		$changed = false;
+		$this->secrets->save_webhook( 'gh', $id, $this->owner( 'Acme rotated', 'acme' ), str_repeat( 'b', 32 ), $changed );
+		self::assertTrue( $changed, 'Replacing an existing secret value raises revision and reports a change.' );
+		self::assertSame( 2, $this->secrets->webhook_profiles( 'gh' )[ $id ]['revision'] );
+
+		$changed = true;
+		try {
+			$this->secrets->save_webhook( 'gh', $id, $this->owner( 'Acme bad', 'acme' ), 'too-short', $changed );
+			self::fail( 'An invalid replacement secret must be rejected.' );
+		} catch ( InvalidWebhookInput $failure ) {
+			self::assertSame( InvalidWebhookInput::INVALID_SECRET, $failure->reason );
+			self::assertFalse( $changed, 'A failed write resets the out-parameter to false.' );
+		}
+	}
+
 	public function test_removed_global_scope_and_constant_are_unavailable(): void {
 		$policy = ShippedSecretPolicyCatalog::create()->webhook_policy( 'gh' );
 		self::assertSame( array(), $policy->get_constant_names() );

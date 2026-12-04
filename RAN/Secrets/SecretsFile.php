@@ -867,13 +867,16 @@ class SecretsFile {
 	 * Create or update a provider webhook secret and return its stable ID.
 	 *
 	 * @param array<string, mixed> $metadata Non-secret label, scope and target.
+	 * @param bool|null $value_changed Set to whether this write replaced an existing secret's value.
 	 */
 	public function save_webhook(
 		ProviderCode|string $provider,
 		?string $id,
 		array $metadata,
-		#[\SensitiveParameter] ?string $secret
+		#[\SensitiveParameter] ?string $secret,
+		?bool &$value_changed = null
 	): string {
+		$value_changed = false;
 		$this->assert_available();
 		$provider_code = $this->provider_value( $provider );
 		$id            = $this->writable_id( $id, 'wh' );
@@ -894,7 +897,7 @@ class SecretsFile {
 				: (int) $existing['revision'] + 1;
 		}
 
-		return $this->mutate(
+		$saved_id = $this->mutate(
 			function ( #[\SensitiveParameter] array $document ) use ( $provider_code, $id, $record, $existing ): array {
 				if ( ( $document[ self::WEBHOOKS ][ $provider_code ][ $id ] ?? null ) !== $existing ) {
 					throw new RuntimeException( 'Webhook material changed while it was being validated.' );
@@ -914,6 +917,10 @@ class SecretsFile {
 				return array( $document, $id );
 			}
 		);
+		// The write lock refused any record that changed since $existing was read.
+		$value_changed = is_array( $existing ) && $record['revision'] !== (int) $existing['revision'];
+
+		return $saved_id;
 	}
 
 	public function delete_webhook( ProviderCode|string $provider, string $id ): bool {

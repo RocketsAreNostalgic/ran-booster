@@ -14,6 +14,14 @@ function admin_url( string $path = '' ): string {
 	return 'https://example.test/wp-admin/' . ltrim( $path, '/' );
 }
 
+function network_admin_url( string $path = '' ): string {
+	return 'https://example.test/wp-admin/network/' . ltrim( $path, '/' );
+}
+
+function is_multisite(): bool {
+	return (bool) ( $GLOBALS['ran_booster_interaction_test_multisite'] ?? false );
+}
+
 function wp_make_link_relative( string $link ): string {
 	return (string) preg_replace( '|^(https?:)?//[^/]+(/?.*)|i', '$2', $link );
 }

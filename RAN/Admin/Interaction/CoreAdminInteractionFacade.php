@@ -119,9 +119,11 @@ final class CoreAdminInteractionFacade implements
 	public function prepare_pending_feedback(): void {
 		$this->flow->prepare_pending_feedback();
 	}
+	/** @param array<string, string> $rotation ProviderProfileAdminController::rotation_args() for a secret whose value changed. */
 	public function provider_profile_request(
 		string $action,
-		string $provider
+		string $provider,
+		array $rotation = array()
 	): SignedAdminInteractionRequest {
 		$contract = self::PROVIDER_PROFILE_ACTIONS[ $action ] ?? null;
 		if ( ! is_array( $contract ) || 1 !== preg_match( '/^[a-z][a-z0-9_-]{0,31}$/D', $provider ) ) {
@@ -157,7 +159,7 @@ final class CoreAdminInteractionFacade implements
 			'core:' . $action,
 			ProviderProfileAdminController::TARGET_KEY,
 			ProviderProfileAdminController::TARGET_SELECTOR,
-			add_query_arg( $args, admin_url( 'admin.php' ) ),
+			add_query_arg( $args + $rotation, is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ),
 			$contract['error']
 		);
 	}
@@ -234,9 +236,12 @@ final class CoreAdminInteractionFacade implements
 				return null;
 			}
 			parse_str( (string) ( $url['query'] ?? '' ), $query );
+			$action  = substr( $operation, strlen( 'core:' ) );
+			$tab     = is_string( $query['tab'] ?? null ) ? $query['tab'] : '';
 			$request = $this->provider_profile_request(
-				substr( $operation, strlen( 'core:' ) ),
-				is_string( $query['tab'] ?? null ) ? $query['tab'] : ''
+				$action,
+				$tab,
+				'save-webhook-profile' === $action ? ProviderProfileAdminController::verified_rotation( $tab, $query ) : array()
 			);
 			return hash_equals( $return_url, $request->canonical_url )
 				&& hash_equals( $error_id, $request->error_region_id )

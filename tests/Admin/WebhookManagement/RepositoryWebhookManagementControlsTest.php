@@ -187,6 +187,9 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		$controls->render_repository_webhook_setup( 'gh', '101', 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101', true, 'owner/repo' );
 		$fail_html = (string) ob_get_clean();
 
+		// The managed card keeps both heading ids that Used by and the secret-change notice link to.
+		self::assertMatchesRegularExpression( '/<h3[^>]*\bid="ran-booster-repository-webhook-heading"/', $fail_html );
+		self::assertMatchesRegularExpression( '/<h4[^>]*\bid="ran-booster-repository-webhook-automation-heading"/', $fail_html );
 		self::assertStringContainsString( 'role="status"', $fail_html );
 		self::assertStringContainsString( 'aria-live="off"', $fail_html );
 		self::assertStringNotContainsString( 'role="alert"', $fail_html );

@@ -174,7 +174,7 @@ final class WebhookReadinessTest extends TestCase {
 		self::assertSame( array( 'repository_identity_unavailable' ), $projection['repositories'][0]['reason_codes'] );
 	}
 
-	public function test_covered_repositories_follow_repository_secret_precedence_over_branch_repositories_only(): void {
+	public function test_owner_secrets_cover_every_branch_repository_under_the_owner(): void {
 		$owner        = array(
 			'scope'      => 'owner',
 			'target'     => 'Owner',
@@ -186,6 +186,12 @@ final class WebhookReadinessTest extends TestCase {
 			'authority_id' => '102',
 			'configured'   => true,
 		);
+		$by_locator   = array(
+			'scope'        => 'repository',
+			'target'       => 'OWNER/no-id',
+			'authority_id' => '999',
+			'configured'   => true,
+		);
 		$readiness    = $this->readiness(
 			array(
 				$this->branch_package( 'owner/zeta.php', 'owner/zeta', '106', '' ),
@@ -194,6 +200,8 @@ final class WebhookReadinessTest extends TestCase {
 				$this->branch_package( 'owner/beta.php', 'owner/beta', '102', '' ),
 				$this->branch_package( 'owner/gamma.php', 'owner/gamma', '103', '', PackageSource::RELEASE_ASSET ),
 				$this->branch_package( 'owner/no-id.php', 'owner/no-id', '', '' ),
+				$this->branch_package( 'owner/split-one.php', 'owner/split', '107', '' ),
+				$this->branch_package( 'owner/split-two.php', 'owner/split', '108', '' ),
 				$this->branch_package( 'other/delta.php', 'other/delta', '201', '' ),
 			),
 			array(),
@@ -204,30 +212,16 @@ final class WebhookReadinessTest extends TestCase {
 			)
 		);
 		$repositories = $readiness->evaluate( 'gh' )['repositories'];
+		$covered      = static fn ( array $profile ): array => array_map(
+			static fn ( array $entry ): string => $entry['repository'] . '=' . ( $entry['repository_id'] ?? 'none' ),
+			WebhookReadiness::covered_repositories( $repositories, $profile )
+		);
 
-		self::assertSame(
-			array(
-				array(
-					'repository'    => 'owner/alpha',
-					'repository_id' => '101',
-				),
-				array(
-					'repository'    => 'owner/zeta',
-					'repository_id' => '106',
-				),
-			),
-			WebhookReadiness::covered_repositories( $repositories, $owner )
-		);
-		self::assertSame(
-			array(
-				array(
-					'repository'    => 'owner/beta',
-					'repository_id' => '102',
-				),
-			),
-			WebhookReadiness::covered_repositories( $repositories, $repository )
-		);
-		self::assertSame( array(), WebhookReadiness::covered_repositories( $repositories, array( 'configured' => false ) + $owner ) );
+		// Intake accepts the owner signature even where a repository secret exists, so owner/beta stays listed.
+		self::assertSame( array( 'owner/alpha=101', 'owner/beta=102', 'owner/no-id=none', 'owner/split=none', 'owner/zeta=106' ), $covered( $owner ) );
+		self::assertSame( array( 'owner/beta=102' ), $covered( $repository ) );
+		self::assertSame( array( 'owner/no-id=none' ), $covered( $by_locator ) );
+		self::assertSame( array(), $covered( array( 'configured' => false ) + $owner ) );
 	}
 
 	public function test_webhook_profile_choices_filters_to_mutable_file_profiles_applicable_to_repository(): void {

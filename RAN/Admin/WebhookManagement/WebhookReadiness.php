@@ -378,23 +378,22 @@ final class WebhookReadiness {
 	 */
 	private function repository_readiness( string $provider, array $site_reasons, ?array $profiles ): array {
 		$repositories = array();
+		$packages     = array_values(
+			array_filter(
+				array_merge( $this->plugins->all_deployment_plugins(), $this->themes->all_deployment_themes() ),
+				static fn ( mixed $package ): bool => $package instanceof Package && $provider === $package->get_provider_code()
+			)
+		);
 		// All package sources contribute identities, as on the Repositories list.
-		// Prefix provider ID keys to keep them as strings.
-		$ids_by_key = array();
-		$keys_by_id = array();
-		foreach ( array_merge( $this->plugins->all_deployment_plugins(), $this->themes->all_deployment_themes() ) as $package ) {
-			if ( ! $package instanceof Package || $provider !== $package->get_provider_code() ) {
-				continue;
-			}
-
+		$conflicting_keys = array();
+		foreach ( array_keys( self::identity_conflicts( $packages ) ) as $index ) {
+			$conflicting_keys[ self::repository_key( (string) $packages[ $index ]->get_repository() ) ] = true;
+		}
+		foreach ( $packages as $package ) {
 			$repository    = (string) $package->get_repository();
 			$key           = self::repository_key( $repository );
 			$repository_id = $package->get_provider_repository_id();
 			$repository_id = is_string( $repository_id ) && $this->valid_repository_id( $repository_id ) ? $repository_id : null;
-			if ( null !== $repository_id ) {
-				$ids_by_key[ $key ][ 'id:' . $repository_id ] = true;
-				$keys_by_id[ 'id:' . $repository_id ][ $key ] = true;
-			}
 			if ( PackageSource::BRANCH !== $package->get_source() ) {
 				continue;
 			}
@@ -430,11 +429,7 @@ final class WebhookReadiness {
 		foreach ( $repositories as $key => $entry ) {
 			$reasons       = array();
 			$repository_id = $entry['repository_id'];
-			if ( 1 < count( $ids_by_key[ $key ] ?? array() )
-				|| ( null !== $repository_id && (
-					$entry['missing_identity'] || 1 < count( $keys_by_id[ 'id:' . $repository_id ] ?? array() )
-				) )
-			) {
+			if ( isset( $conflicting_keys[ $key ] ) || ( null !== $repository_id && $entry['missing_identity'] ) ) {
 				$reasons[]     = 'repository_identity_conflict';
 				$repository_id = null;
 			} elseif ( null === $repository_id ) {
@@ -542,6 +537,35 @@ final class WebhookReadiness {
 	 */
 	public static function repository_key( string $repository ): string {
 		return strtolower( trim( $repository, " \t\n\r\0\x0B/" ) );
+	}
+
+	/**
+	 * The one rule for packages that disagree about a repository's identity:
+	 * two provider IDs under one repository key, or one ID under two keys.
+	 * IDs compare exactly; a package without an ID takes no part.
+	 *
+	 * @template TKey of array-key
+	 * @param array<TKey, Package> $packages One provider's packages.
+	 * @return array<TKey, list<TKey>> Each conflicting package's key, mapped to the keys of the packages it disagrees with.
+	 */
+	public static function identity_conflicts( array $packages ): array {
+		$identities = array();
+		foreach ( $packages as $index => $package ) {
+			$id = AdminRoutes::repository_id( $package->get_provider_repository_id() );
+			if ( '' !== $id ) {
+				$identities[ $index ] = array( $id, self::repository_key( (string) $package->get_repository() ) );
+			}
+		}
+		$conflicts = array();
+		foreach ( $identities as $index => list( $id, $key ) ) {
+			foreach ( $identities as $other => list( $other_id, $other_key ) ) {
+				if ( ( $other_key === $key ) !== ( $other_id === $id ) ) {
+					$conflicts[ $index ][] = $other;
+				}
+			}
+		}
+
+		return $conflicts;
 	}
 
 	/** @param array<string, mixed> $profile */

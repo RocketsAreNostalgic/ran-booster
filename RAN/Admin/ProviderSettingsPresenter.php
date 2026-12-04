@@ -6,7 +6,9 @@ namespace RAN\Admin;
 
 use RAN\Admin\Interaction\CoreAdminInteractionFacade;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
+use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\PackageMutationGuard;
+use RAN\Logging\BoosterLogger;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ArchiveRequest;
@@ -436,6 +438,7 @@ final readonly class ProviderSettingsPresenter {
 					$provider,
 					(string) $package->get_repository()
 				) ?? '' ),
+				'identity_conflicts'   => $this->identity_conflict_packages( $provider_code, $package ),
 			);
 		} catch ( Throwable ) {
 			return null;
@@ -557,6 +560,70 @@ final readonly class ProviderSettingsPresenter {
 		}
 
 		return $outcome;
+	}
+
+	/**
+	 * Confirm repository: look the saved address up on the provider, with the access the branch check
+	 * uses, and compare its ID with the saved one. Read-only: a package stays bound to the repository
+	 * ID it was adopted with (AdoptionIdentity), so a different ID is reported, never recorded.
+	 *
+	 * @return array{outcome: 'current'|'renamed'|'different'|'unavailable', repository?: string, repository_id?: string}
+	 */
+	public function confirm_package_repository( Package $package ): array {
+		$provider_code = (string) $package->get_provider_code();
+		$request       = array(
+			'provider'          => $provider_code,
+			'repository'        => (string) $package->get_repository(),
+			'credential_id'     => $package->get_credential_id(),
+			'deployment_policy' => DeploymentPolicy::MANUAL->value,
+		);
+		try {
+			$provider = $this->providers->get( $provider_code );
+			$profile  = $package->is_private() || '' !== $package->get_credential_id() ? null : $this->effective_branch_check_profile( $package );
+			$trusted  = null !== $profile && $provider instanceof CredentialedPublicRepositoryBrowser
+				&& $provider->get_public_repository_browse_metadata()->supports_provider_default_profile
+				? array( 'profile_id' => $profile )
+				: null;
+			$resolved = ( new PackageRepositoryRequestResolver( $this->providers ) )->resolve( $request, $trusted );
+			$id       = (string) $resolved['provider_repository_id'];
+			$locator  = (string) $resolved['repository'];
+			$result   = match ( true ) {
+				! hash_equals( (string) $package->get_provider_repository_id(), $id ) => array(
+					'outcome'       => 'different',
+					'repository'    => $locator,
+					'repository_id' => $id,
+				),
+				WebhookReadiness::repository_key( $locator ) !== WebhookReadiness::repository_key( $request['repository'] ) => array(
+					'outcome'    => 'renamed',
+					'repository' => $locator,
+				),
+				default => array( 'outcome' => 'current' ),
+			};
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'repository identity confirmation failed',
+				$failure,
+				array(
+					'operation' => 'repository_confirm',
+					'provider'  => $provider_code,
+					'step'      => 'repository_confirm',
+				)
+			);
+			return array( 'outcome' => 'unavailable' );
+		}
+		BoosterLogger::log(
+			'repository identity confirmed',
+			array(
+				'event'        => 'repository_identity_confirmed',
+				'operation'    => 'repository_confirm',
+				'outcome_code' => $result['outcome'],
+				'package_slug' => (string) $package->get_slug(),
+				'provider'     => $provider_code,
+				'step'         => 'repository_confirm',
+			)
+		);
+
+		return $result;
 	}
 
 	/**
@@ -928,22 +995,7 @@ final readonly class ProviderSettingsPresenter {
 		}
 
 		try {
-			$packages = array_merge(
-				array_map(
-					static fn ( Package $package ): array => array(
-						'package' => $package,
-						'type'    => 'plugin',
-					),
-					array_values( $this->plugins->all_deployment_plugins() )
-				),
-				array_map(
-					static fn ( Package $package ): array => array(
-						'package' => $package,
-						'type'    => 'theme',
-					),
-					array_values( $this->themes->all_deployment_themes() )
-				)
-			);
+			$packages = $this->provider_packages( $provider );
 		} catch ( Throwable ) {
 				return array(
 					'available'    => false,
@@ -952,29 +1004,13 @@ final readonly class ProviderSettingsPresenter {
 				);
 		}
 
-		$owners                    = array();
-		$repositories              = array();
-		$ids_by_locator            = array();
-		$locators_by_repository_id = array();
-		foreach ( $packages as $entry ) {
-			$package = $entry['package'];
-			if ( $package->get_provider_code() !== $provider ) {
-				continue;
-			}
-
-			$repository_id = AdminRoutes::repository_id( $package->get_provider_repository_id() );
-			if ( '' !== $repository_id ) {
-				$locator_key = WebhookReadiness::repository_key( (string) $package->get_repository() );
-				$ids_by_locator[ $locator_key ][ 'id:' . $repository_id ]            = true;
-				$locators_by_repository_id[ 'id:' . $repository_id ][ $locator_key ] = true;
-			}
-		}
-
-		foreach ( $packages as $entry ) {
+		$owners       = array();
+		$repositories = array();
+		$conflicts    = WebhookReadiness::identity_conflicts( array_column( $packages, 'package' ) );
+		foreach ( $packages as $index => $entry ) {
 			$package = $entry['package'];
 			$source  = $package->get_source();
-			if ( $package->get_provider_code() !== $provider
-				|| ( $branch_only && PackageSource::BRANCH !== $source ) ) {
+			if ( $branch_only && PackageSource::BRANCH !== $source ) {
 				continue;
 			}
 
@@ -983,16 +1019,12 @@ final readonly class ProviderSettingsPresenter {
 			if ( '' === $target ) {
 				continue;
 			}
-			$locator_key       = WebhookReadiness::repository_key( $target );
-			$identity_conflict = '' !== $repository_id && (
-				1 < count( $ids_by_locator[ $locator_key ] ?? array() )
-				|| 1 < count( $locators_by_repository_id[ 'id:' . $repository_id ] ?? array() )
-			);
+			$identity_conflict = isset( $conflicts[ $index ] );
 
 			// Provider IDs, not mutable locators or package source, are the live-row
 			// authority. An absent ID stays visible for review but is never operable.
 			$key   = '' === $repository_id
-				? 'historical:' . hash( 'sha256', $target . '|' . $source->value . '|' . (string) $package->get_identifier() )
+				? 'historical:' . hash( 'sha256', WebhookReadiness::repository_key( $target ) . '|' . $source->value )
 				: $repository_id;
 			$parts = explode( '/', trim( $target, '/' ), 2 );
 			if ( 2 === count( $parts ) && '' !== trim( $parts[0] ) ) {
@@ -1011,6 +1043,7 @@ final readonly class ProviderSettingsPresenter {
 					'package_references'            => array(),
 					'branch_package_references'     => array(),
 					'package_summaries'             => array(),
+					'identity_packages'             => array(),
 					'deployment_policies'           => array(
 						'automatic' => 0,
 						'manual'    => 0,
@@ -1043,6 +1076,12 @@ final readonly class ProviderSettingsPresenter {
 			if ( self::MAX_REPOSITORY_PACKAGE_SUMMARIES > count( $repositories[ $key ]['package_summaries'] ) ) {
 				$repositories[ $key ]['package_summaries'][] = $this->package_summary( $package, $source, $entry['type'] );
 			}
+			// A review-only row links every package behind its identity problem, including those in other rows.
+			if ( '' === $repository_id || $identity_conflict ) {
+				foreach ( array_merge( array( $index ), $conflicts[ $index ] ?? array() ) as $affected ) {
+					$repositories[ $key ]['identity_packages'][ $packages[ $affected ]['type'] . ':' . $packages[ $affected ]['package']->get_identifier() ] = $affected;
+				}
+			}
 			$policy = $package->get_deployment_policy()->value;
 			++$repositories[ $key ]['deployment_policies'][ $policy ];
 			if ( 'automatic' === $policy ) {
@@ -1055,6 +1094,12 @@ final readonly class ProviderSettingsPresenter {
 			sort( $repository['branch_package_references'], SORT_STRING );
 			usort( $repository['package_summaries'], static fn ( array $left, array $right ): int => strcmp( $left['identifier'], $right['identifier'] ) );
 			$repository['package_summaries_omitted'] = max( 0, $repository['package_count'] - count( $repository['package_summaries'] ) );
+			ksort( $repository['identity_packages'], SORT_STRING );
+			$repository['identity_packages_omitted'] = max( 0, count( $repository['identity_packages'] ) - self::MAX_REPOSITORY_PACKAGE_SUMMARIES );
+			$repository['identity_packages']         = array_map(
+				fn ( int $affected ): array => $this->package_summary( $packages[ $affected ]['package'], $packages[ $affected ]['package']->get_source(), $packages[ $affected ]['type'] ),
+				array_values( array_slice( $repository['identity_packages'], 0, self::MAX_REPOSITORY_PACKAGE_SUMMARIES ) )
+			);
 			$source_keys                             = array_keys( $repository['sources'] );
 			sort( $source_keys, SORT_STRING );
 			$repository['source'] = 2 === count( $source_keys ) ? 'mixed' : ( $source_keys[0] ?? PackageSource::BRANCH->value );
@@ -1070,6 +1115,54 @@ final readonly class ProviderSettingsPresenter {
 			'owners'       => array_values( $owners ),
 			'repositories' => array_values( $repositories ),
 		);
+	}
+
+	/**
+	 * The packages that disagree with this one about its repository's identity.
+	 *
+	 * @return list<array{display_name: string, settings_url: string}>
+	 */
+	private function identity_conflict_packages( string $provider, Package $package ): array {
+		$packages = $this->provider_packages( $provider );
+		$self     = null;
+		foreach ( $packages as $index => $entry ) {
+			if ( $entry['package']->get_identifier() === $package->get_identifier() && ( $entry['package'] instanceof \RAN\Theme ) === ( $package instanceof \RAN\Theme ) ) {
+				$self = $index;
+			}
+		}
+		$others = null === $self ? array() : WebhookReadiness::identity_conflicts( array_column( $packages, 'package' ) )[ $self ] ?? array();
+
+		return array_map(
+			fn ( int $other ): array => array_intersect_key(
+				$this->package_summary( $packages[ $other ]['package'], $packages[ $other ]['package']->get_source(), $packages[ $other ]['type'] ),
+				array_flip( array( 'display_name', 'settings_url' ) )
+			),
+			array_slice( $others, 0, self::MAX_REPOSITORY_PACKAGE_SUMMARIES )
+		);
+	}
+
+	/**
+	 * One provider's managed plugins and themes.
+	 *
+	 * @return list<array{package: Package, type: 'plugin'|'theme'}>
+	 */
+	private function provider_packages( string $provider ): array {
+		$packages = array();
+		foreach ( array(
+			'plugin' => $this->plugins?->all_deployment_plugins() ?? array(),
+			'theme'  => $this->themes?->all_deployment_themes() ?? array(),
+		) as $type => $typed ) {
+			foreach ( $typed as $package ) {
+				if ( $package->get_provider_code() === $provider ) {
+					$packages[] = array(
+						'package' => $package,
+						'type'    => $type,
+					);
+				}
+			}
+		}
+
+		return $packages;
 	}
 
 	/** @return array{type:string,identifier:string,display_name:string,settings_url:string,source:string,source_revision:int,branch:string,subdirectory:string,deployment_policy:string} */

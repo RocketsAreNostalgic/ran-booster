@@ -197,7 +197,8 @@
 	color: var(--ran-booster-text);
 }
 
-.ran-booster-admin .ran-booster-repository-record__overview > p {
+.ran-booster-admin .ran-booster-repository-record__overview > p,
+.ran-booster-admin .ran-booster-repository-record__packages {
 	margin: var(--ran-booster-space-4) 0 0;
 	color: var(--ran-booster-text-muted);
 	line-height: 1.4;

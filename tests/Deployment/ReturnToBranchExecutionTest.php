@@ -288,6 +288,50 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		}
 	}
 
+	public function test_a_return_whose_lock_release_is_refused_or_fails_announces_nothing(): void {
+		foreach ( array( 'refused', 'thrown' ) as $case ) {
+			$GLOBALS['ran_booster_admitted_download_fixture'] = $this->plugin_zip( 'example', 'example.php', '1.3.0' );
+			$GLOBALS['ran_booster_admitted_http_responses']   = array( 200 );
+			$lock = new class( $case ) extends WordPressUpdaterLock {
+				public function __construct( private string $failure ) {}
+
+				public function release( string $token ): bool {
+					parent::release( $token );
+					if ( 'thrown' === $this->failure ) {
+						throw new RuntimeException( 'lock storage failed' );
+					}
+
+					return false;
+				}
+			};
+			Recorder::reset();
+			$facade = $this->build_facade(
+				$this->package( 'plugin', 'example/example.php', 'example', '1.0.0', branch: 'main' ),
+				$this->archive_provider( resolved_commit: self::COMMIT_A ),
+				new RuntimeReleaseStore(),
+				$this->succeeding_executor(),
+				lock: $lock
+			);
+
+			$result = $facade->return_to_branch(
+				'plugin',
+				'example/example.php',
+				1,
+				'nonce',
+				array(
+					'branch'            => 'develop',
+					'commit'            => self::COMMIT_A,
+					'branch_version'    => '1.3.0',
+					'installed_version' => '1.0.0',
+					'allow_older'       => false,
+				)
+			);
+
+			self::assertSame( 'branch_restored', $result->code(), $case );
+			self::assertSame( array(), Recorder::fired(), $case . ': the action fires only once the lock is released.' );
+		}
+	}
+
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_return_to_branch_invalidates_only_target_once_without_double_invalidating_update_cache(): void {

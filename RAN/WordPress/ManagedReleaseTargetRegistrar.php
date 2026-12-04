@@ -632,6 +632,8 @@ final class ManagedReleaseTargetRegistrar {
 			}
 			if ( null !== $lock_token ) {
 				$this->native_updates[ $key ]['lock'] = $lock_token;
+				// The version this install replaces, read again now that no other update can change it.
+				$this->native_updates[ $key ]['previous'] = $this->installed_version( $target['type'], $target['identifier'] );
 			}
 
 			return $reply;
@@ -831,7 +833,7 @@ final class ManagedReleaseTargetRegistrar {
 		if ( isset( self::$exact_installs[ $key ] ) ) {
 			self::$exact_installs[ $key ] = $arguments;
 		} elseif ( $pending['automatic'] ) {
-			PackageInstalledAction::announce_after_wordpress_lock( $arguments );
+			PackageInstalledAction::announce_after_wordpress_lock( $arguments, fn (): bool => null !== $version && $this->installed_version( $type, $identifier ) === $version );
 		} else {
 			PackageInstalledAction::announce( ...$arguments );
 		}

@@ -1148,6 +1148,26 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertSame( array( self::installed_release_context( 'update', 'v2.0.0' ) ), Recorder::fired() );
 	}
 
+	public function test_an_automatic_update_that_wordpress_rolls_back_before_releasing_its_lock_announces_nothing(): void {
+		$installed                             = new \ArrayObject( array( 'version' => '1.0.0' ) );
+		[ $registrar, , $facade ]              = $this->native_plugin_registrar( $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::AUTOMATIC ), installed: $installed );
+		$upgrader                              = (object) array( 'skin' => new \Automatic_Upgrader_Skin() );
+		$GLOBALS['ran_booster_runtime_action'] = 'wp_maybe_auto_update';
+		self::offer_release( $facade );
+
+		self::assertFalse( $registrar->authorize_native_download( false, 'package.zip', $upgrader, self::NATIVE_EXTRA ) );
+		self::assertFalse( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ) );
+		$owner                = $registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
+		$installed['version'] = '2.0.0';
+		$registrar->complete_provider_native_mutation( $owner, 'plugin', self::NATIVE_PLUGIN, 'verified_success' );
+		// WordPress's fatal-error check restores the earlier files before it deletes its lock.
+		$installed['version'] = '1.0.0';
+		Recorder::delete_option( 'auto_updater.lock' );
+
+		self::assertSame( array(), Recorder::fired() );
+		self::assertStringContainsString( '"outcome_code":"install_not_kept"', implode( "\n", $this->captured_log_lines() ) );
+	}
+
 	public function test_a_provider_without_private_finalization_announces_after_its_lock_release_and_never_on_failure(): void {
 		foreach ( array( 'succeeded', 'failed', 'release_failed' ) as $case ) {
 			Recorder::reset();
@@ -1163,6 +1183,8 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			);
 
 			self::assertFalse( $registrar->authorize_native_download( false, 'package.zip', $upgrader, self::NATIVE_EXTRA ), $case );
+			// Another update lands before this one takes the updater lock; the replaced version is the one under the lock.
+			$installed['version'] = '1.1.0';
 			self::assertFalse( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ), $case );
 			$installed['version'] = '2.0.0';
 			$registrar->complete_native_mutation( $upgrader, self::NATIVE_EXTRA );
@@ -1173,7 +1195,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 				continue;
 			}
 			self::assertSame( array( array( '1700000002' ) ), $released );
-			self::assertSame( array( self::installed_release_context( 'update', null ) ), Recorder::fired() );
+			self::assertSame( array( array_replace( self::installed_release_context( 'update', null ), array( 'previous_version' => '1.1.0' ) ) ), Recorder::fired() );
 		}
 	}
 

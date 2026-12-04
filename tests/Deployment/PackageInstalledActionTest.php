@@ -113,6 +113,51 @@ final class PackageInstalledActionTest extends TestCase {
 		self::assertStringNotContainsString( 'listener-secret-sentinel', $lines );
 	}
 
+	public function test_a_listener_whose_nested_hook_throws_leaves_the_filter_stack_as_it_found_it(): void {
+		$this->start_log_capture();
+		Recorder::listen(
+			static function (): void {
+				\RAN\Deployment\do_action( 'example_nested_build_hook' );
+			}
+		);
+		\RAN\Deployment\add_action(
+			'example_nested_build_hook',
+			static function (): void {
+				throw new \RuntimeException( 'nested failure', 7 );
+			}
+		);
+		$GLOBALS['wp_current_filter'] = array( 'outer_hook' ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- No WordPress runtime is loaded; the test owns the filter stack.
+
+		PackageInstalledAction::announce( 'plugin', 'example/example.php', 'branch', 'manual', '2.0.0', null );
+
+		self::assertSame( array( 'outer_hook' ), $GLOBALS['wp_current_filter'] );
+		self::assertStringContainsString( '"exception_code":"7"', implode( "\n", $this->captured_log_lines() ) );
+		unset( $GLOBALS['wp_current_filter'], $GLOBALS['ran_booster_package_installed_listeners']['example_nested_build_hook'] );
+	}
+
+	public function test_an_automatic_update_that_is_no_longer_installed_when_wordpress_deletes_its_lock_fires_nothing(): void {
+		$this->start_log_capture();
+		PackageInstalledAction::announce_after_wordpress_lock(
+			array(
+				'type'             => 'plugin',
+				'identifier'       => 'example/example.php',
+				'source'           => 'releases',
+				'trigger'          => 'update',
+				'version'          => '2.0.0',
+				'previous_version' => '1.0.0',
+			),
+			static fn (): bool => false
+		);
+
+		Recorder::delete_option( 'auto_updater.lock' );
+		$fired = Recorder::fired();
+
+		self::assertSame( array(), $fired );
+		$lines = implode( "\n", $this->captured_log_lines() );
+		self::assertStringContainsString( 'package installed action withheld', $lines );
+		self::assertStringContainsString( '"outcome_code":"install_not_kept"', $lines );
+	}
+
 	public function test_an_automatic_update_waits_for_wordpress_to_delete_its_lock_and_fires_once(): void {
 		PackageInstalledAction::announce_after_wordpress_lock(
 			array(
@@ -123,7 +168,8 @@ final class PackageInstalledActionTest extends TestCase {
 				'version'          => '2.0.0',
 				'previous_version' => '1.0.0',
 				'release_tag'      => 'v2.0.0',
-			)
+			),
+			static fn (): bool => true
 		);
 
 		$while_locked = Recorder::fired();

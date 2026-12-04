@@ -345,8 +345,8 @@ theme, and only when that succeeded. It covers every route:
 
 | `trigger` | Route |
 | --- | --- |
-| `manual` | A branch install or update started from the dashboard or a Blueprint, or an install of a chosen release. |
-| `reinstall` | A branch package reinstalled from the bulk Reinstall queue. |
+| `manual` | A branch install, update or per-package Reinstall started from the dashboard or a Blueprint; a new release install from the install form or a Blueprint; or an install of a chosen release. |
+| `reinstall` | A branch package reinstalled from the bulk Reinstall queue. The per-package Reinstall button reports `manual`. |
 | `push` | A branch deploy started by a repository webhook. |
 | `update` | A WordPress update of a package that follows releases, whether automatic or started from the Updates or Plugins screen. |
 | `switch` | A switch from Branch to Releases, or from Releases to Branch. |
@@ -369,7 +369,8 @@ The one argument is a read-only array holding only these fields:
 
 Text values are `null` when empty, longer than 255 bytes or holding control
 characters. Credentials, provider responses, messages and package settings are
-never passed. A single-file plugin has no folder and fires nothing.
+never passed. Booster manages only plugins that live in their own folder, so
+`slug` and `path` always name that folder.
 
 The action never fires for a failed, rolled-back, refused or unverified
 operation, for a branch check that finds nothing new, for a working copy that
@@ -379,9 +380,10 @@ installed, or for a WordPress update of a package Booster does not manage.
 It fires after the updater lock is released, so a listener never runs while
 the install holds it. WordPress's automatic updater keeps its own lock until
 its whole run ends; for those updates the action fires once WordPress deletes
-that lock. A branch deploy fires after its Activity outcome is stored.
-Listeners run synchronously in the request, worker or cron run that installed
-the package.
+that lock, and only if the update is still installed then. WordPress may have
+rolled it back after its fatal-error check. A branch deploy fires after its
+Activity outcome is stored. Listeners run synchronously in the request, worker
+or cron run that installed the package.
 
 A listener's exception is caught and logged by class and code, and the install
 stays successful. As with any WordPress action, it stops later listeners on the

@@ -135,6 +135,7 @@ final class DeploymentRequestTest extends TestCase {
 		foreach ( array( 'token=ref-canary-840', 'feature/BEARER:ref-canary-840', 'authorization=ref-canary-840', 'secret:ref-canary-840', 'password=ref-canary-840', 'signature:ref-canary-840', 'https://ref-canary-840@example.test/repo', 'ssh://ref-canary-840@example.test/repo' ) as $ref ) {
 			yield $ref => array( $ref );
 		}
+		yield from CredentialShapedRefTest::token_shapes();
 	}
 
 	#[DataProvider( 'credential_shaped_refs' )]
@@ -152,6 +153,41 @@ final class DeploymentRequestTest extends TestCase {
 				self::assertNull( $failure->getPrevious() );
 				self::assertStringNotContainsString( 'ref-canary-840', $failure->getMessage() );
 			}
+		}
+	}
+
+	#[DataProvider( 'package_identity_tokens' )]
+	public function test_token_shaped_package_identities_are_refused_when_built_and_when_read_back( string $token ): void {
+		$folder  = new DeploymentRequest( 'group/package', null, false, 'main', 'example', null, DeploymentPolicy::MANUAL, 1 );
+		$initial = new DeploymentRequest( 'group/package', null, false, 'main', 'example', null, DeploymentPolicy::MANUAL, 1, expected_identifier: 'example/example.php' );
+		foreach ( array(
+			static fn (): DeploymentRequest => new DeploymentRequest( 'group/package', null, false, 'main', $token, null, DeploymentPolicy::MANUAL, 1 ),
+			static fn (): DeploymentRequest => new DeploymentRequest( 'group/package', null, false, 'main', 'example', null, DeploymentPolicy::MANUAL, 1, expected_identifier: 'example/' . $token . '.php' ),
+			static fn (): DeploymentRequest => DeploymentRequest::from_json( str_replace( '"package_slug":"example"', '"package_slug":"' . $token . '"', $folder->to_json() ) ),
+			static fn (): DeploymentRequest => DeploymentRequest::from_json( str_replace( 'example/example.php', 'example/' . $token . '.php', $initial->to_json() ) ),
+		) as $factory ) {
+			try {
+				$factory();
+				self::fail( 'A token-shaped package identity was accepted.' );
+			} catch ( InvalidArgumentException ) {
+				self::addToAssertionCount( 1 );
+			}
+		}
+	}
+
+	/** @return iterable<string, array{string}> Token shapes that are otherwise valid folder and file names. */
+	public static function package_identity_tokens(): iterable {
+		$tail = str_repeat( 'aB3dE5fG', 4 );
+		yield 'GitHub PAT' => array( 'ghp_' . $tail );
+		yield 'Bitbucket app password' => array( 'ATBB' . $tail );
+		yield 'bare high-entropy token' => array( 'Zq7' . $tail );
+	}
+
+	public function test_word_like_package_identities_pass_when_built_and_when_read_back(): void {
+		foreach ( array( 'npm_updateconfiguration', 'ReleaseCandidateBuild202612040001' ) as $name ) {
+			$request = new DeploymentRequest( 'group/package', null, false, 'task/npm_updateconfiguration', 'example', null, DeploymentPolicy::MANUAL, 1, expected_identifier: 'example/' . $name . '.php' );
+			self::assertSame( $request->to_json(), DeploymentRequest::from_json( $request->to_json() )->to_json() );
+			self::assertSame( $name, ( new DeploymentRequest( 'group/package', null, false, 'main', $name, null, DeploymentPolicy::MANUAL, 1 ) )->package_slug );
 		}
 	}
 

@@ -33,7 +33,8 @@ final readonly class ProviderDiagnosticResult {
 			throw new InvalidArgumentException( 'Provider diagnostic status is invalid.' );
 		}
 
-		if ( 1 !== preg_match( '/\A[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*\z/', $code ) || strlen( $code ) > 96 ) {
+		// The shared identifier screen: the same closed shape and 96-byte bound, and no token shape.
+		if ( FailureText::identifier( $code ) !== $code ) {
 			throw new InvalidArgumentException( 'Provider diagnostic code is invalid.' );
 		}
 

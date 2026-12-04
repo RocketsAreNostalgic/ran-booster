@@ -7,6 +7,7 @@ namespace RAN\Activity;
 use Closure;
 use InvalidArgumentException;
 use RAN\AdoptionIdentity;
+use RAN\Deployment\CredentialShapedRef;
 use RAN\Logging\BoosterLogger;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
@@ -25,7 +26,7 @@ final class ActivityStore {
 	/** Seconds before a repeated background skip of the same kind is recorded again. */
 	public const SKIPPED_HEARTBEAT = 86400;
 	/** Credentials embedded in a URL, or a credential word followed by a value: refused in any stored text fact. */
-	public const SECRET_SHAPE = '/(?:https?:\/\/|[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s]*@|\b(?:authorization|bearer|token|secret|password|signature)\b\s*[:=]/i';
+	public const SECRET_SHAPE = CredentialShapedRef::SECRET_SHAPE;
 	/** A vendor token prefix, a Bitbucket token prefix or a run of 32 or more hex digits: refused in each stored name. */
 	public const TOKEN_SHAPE = '/(?<![a-z0-9])(?:' . BoosterLogger::TOKEN_PREFIXES . ')|AT(?:BB|CTT3|ATT3)|[0-9A-Fa-f]{32,}/';
 	private const PURPOSES   = array( 'branch.check', 'release.check', 'workflow.assessment' );
@@ -1068,10 +1069,10 @@ final class ActivityStore {
 				'partial_reason' => in_array( $value, array( null, 'local_incomplete', 'deadline_exhausted', 'remote_calls_exhausted', 'provider_unavailable', 'provider_results_invalid', 'result_limit_exhausted' ), true ),
 				'deployment_attempt_id' => is_int( $value ) && $value > 0,
 				'deployment_source' => in_array( $value, array( 'manual', 'webhook' ), true ),
-				'deployment_package_slug' => is_string( $value ) && '' !== $value && strlen( $value ) <= 191 && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1F\x7F]/', $value ),
+				'deployment_package_slug' => is_string( $value ) && '' !== $value && strlen( $value ) <= 191 && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1F\x7F]/', $value ) && ! CredentialShapedRef::matches( $value ),
 				'deployment_state' => in_array( $value, array( 'queued', 'running', 'succeeded', 'failed', 'needs_attention' ), true ),
-				'deployment_requested_ref' => null === $value || ( is_string( $value ) && strlen( $value ) <= 255 && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1F\x7F]/', $value ) && ! preg_match( self::SECRET_SHAPE, $value ) ),
-				'deployment_resolved_ref' => null === $value || ( is_string( $value ) && strlen( $value ) <= 191 && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1F\x7F]/', $value ) && ! preg_match( self::SECRET_SHAPE, $value ) ),
+				'deployment_requested_ref' => null === $value || ( is_string( $value ) && strlen( $value ) <= 255 && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1F\x7F]/', $value ) && ! CredentialShapedRef::matches( $value ) ),
+				'deployment_resolved_ref' => null === $value || ( is_string( $value ) && strlen( $value ) <= 191 && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1F\x7F]/', $value ) && ! CredentialShapedRef::matches( $value ) ),
 				'deployment_mutation_started_at', 'deployment_finished_at' => null === $value || ( is_string( $value ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $value ) ),
 				'deployment_resolved_at' => null === $value || ( is_string( $value ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $value ) ),
 				'deployment_resolved_by' => null === $value || ( is_int( $value ) && $value > 0 ),
@@ -1087,7 +1088,9 @@ final class ActivityStore {
 				continue;
 			}
 			if ( ! in_array( $key, array( 'installed_version', 'candidate_version', 'offered_version', 'relationship', 'candidate_validation_code', 'assessment', 'revision', 'observation_kind', 'failure_stage', 'diagnostic_code', 'diagnostic_available', 'correlation_reference', 'webhook_local_code' ), true )
-				|| ( null !== $value && ! ( 'diagnostic_available' === $key && is_bool( $value ) ) && ( ! is_string( $value ) || strlen( $value ) > 96 || preg_match( '/[^A-Za-z0-9_.+\/-]/', $value ) ) ) ) {
+				|| ( null !== $value && ! ( 'diagnostic_available' === $key && is_bool( $value ) ) && ( ! is_string( $value ) || strlen( $value ) > 96 || preg_match( '/[^A-Za-z0-9_.+\/-]/', $value ) || CredentialShapedRef::matches( $value ) ) )
+				// A provider diagnostic code must also pass the shared identifier screen.
+				|| ( 'diagnostic_code' === $key && is_string( $value ) && FailureText::identifier( $value ) !== $value ) ) {
 				throw new InvalidArgumentException( 'Invalid activity facts.' );
 			}
 		}

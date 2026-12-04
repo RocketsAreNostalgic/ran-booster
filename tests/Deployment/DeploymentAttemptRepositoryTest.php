@@ -634,6 +634,51 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		}
 	}
 
+	/** @return iterable<string, array{string}> */
+	public static function word_like_package_files(): iterable {
+		yield 'CamelCase and date' => array( 'example/ReleaseCandidateBuild202612040001.php' );
+		yield 'npm-prefixed word' => array( 'example/npm_updateconfiguration.php' );
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'word_like_package_files' )]
+	public function test_a_word_like_package_file_passes_construction_admission_and_readback_alike( string $identifier ): void {
+		foreach ( array( 'install', 'update' ) as $operation ) {
+			$request = new DeploymentRequest( 'org/example', 'profile_1', true, 'main', 'example', null, DeploymentPolicy::AUTOMATIC, 1, expected_identifier: $identifier );
+			if ( 'update' === $operation ) {
+				// Manage the package under its file identifier, as an adopted plugin is.
+				$token                           = (string) $this->request( 'example' )->adoption_token;
+				$this->database->management      = array( $identifier => $token );
+				$this->database->management_rows = array( $identifier => $this->database->management_rows['example'] );
+				$request                         = new DeploymentRequest( 'org/example', 'profile_1', true, 'main', 'example', null, DeploymentPolicy::AUTOMATIC, 1, null, $identifier, $token );
+			}
+			self::assertSame( $request->to_json(), DeploymentRequest::from_json( $request->to_json() )->to_json() );
+			$attempt = $this->repository->admit_and_claim_manual( $operation, 'plugin', 'gh', 'R_example', $request, 'task/npm_updateconfiguration', 'branch', 1 );
+			$stored  = $this->repository->find_exact( $attempt->get_id() );
+			self::assertSame( $request->to_json(), $stored?->get_request()->to_json() );
+			$this->repository->finish( $attempt->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+		}
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProviderExternal( CredentialShapedRefTest::class, 'token_shapes' )]
+	public function test_token_shaped_provider_text_is_refused_before_any_write( string $token ): void {
+		$request = $this->request( 'example', false );
+		foreach ( array(
+			fn () => $this->repository->admit_and_claim_manual( 'install', 'plugin', 'gh', $token, $request, 'main', 'branch', 0 ),
+			fn () => $this->repository->admit_and_claim_manual( 'install', 'plugin', 'gh', 'R_example', $request, $token, 'branch', 0 ),
+			fn () => $this->repository->admit_webhook_batch( 'gh', $token, str_repeat( 'b', 64 ), array( $this->target( 'example' ) ) ),
+			fn () => $this->repository->record_resolved_ref( 1, $token ),
+		) as $write ) {
+			$queries = $this->database->queries;
+			try {
+				$write();
+				self::fail( 'Token-shaped provider text was accepted.' );
+			} catch ( DeploymentStorageFailure $failure ) {
+				self::assertSame( DeploymentStorageFailure::invalid_record()->getMessage(), $failure->getMessage() );
+				self::assertSame( $queries, $this->database->queries );
+			}
+		}
+	}
+
 	public function test_shared_row_limit_configuration_defaults_and_only_accepts_bounded_integers(): void {
 		self::assertSame(
 			array(

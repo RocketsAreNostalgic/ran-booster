@@ -443,6 +443,21 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 		);
 	}
 
+	public function test_diagnostic_result_codes_pass_the_shared_identifier_screen(): void {
+		foreach ( array( 'provider_rate_limited', 'http_403', 'release_digest_mismatch', 'gh.repository.denied' ) as $code ) {
+			self::assertSame( $code, ( new ProviderDiagnosticResult( ProviderDiagnosticResult::PASSED, $code, 'Safe message.', 'Safe remediation.' ) )->code );
+		}
+		// Snake-case token shapes that the closed code pattern alone admits.
+		foreach ( array( 'ghp_' . str_repeat( 'canary', 4 ), 'github_pat_' . str_repeat( 'canary', 4 ), 'npm_' . str_repeat( 'canary', 4 ), 'sha256_canary1301' ) as $code ) {
+			try {
+				new ProviderDiagnosticResult( ProviderDiagnosticResult::PASSED, $code, 'Safe message.', 'Safe remediation.' );
+				self::fail( 'A token-shaped diagnostic code was accepted.' );
+			} catch ( InvalidArgumentException $failure ) {
+				self::assertSame( 'Provider diagnostic code is invalid.', $failure->getMessage() );
+			}
+		}
+	}
+
 	/** @return list<array{string, string}> */
 	public static function unsafe_diagnostic_text(): array {
 		return array(

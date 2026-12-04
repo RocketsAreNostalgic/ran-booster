@@ -385,14 +385,12 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 			);
 		}
 		$token = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
-		yield 'a token as the codes' => array(
-			array(
-				'operation' => $token,
-				'reason'    => $token,
-			),
+		// A token-shaped reason is now refused before storage; a stored token operation is still screened on the way out.
+		yield 'a token as the operation' => array(
+			array( 'operation' => $token ),
 			'example/example.php',
 			'',
-			'',
+			'no_candidates',
 		);
 	}
 
@@ -622,6 +620,55 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		foreach ( array( '', str_repeat( 'a', 31 ), str_repeat( 'A', 32 ), $correlation . "\n", $correlation . 'password=canary' ) as $invalid ) {
 			self::assertFalse( $this->store->activity_history( array( 'correlation' => $invalid ), limit: 2 )['available'] );
 		}
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProviderExternal( \RAN\Tests\Deployment\CredentialShapedRefTest::class, 'token_shapes' )]
+	public function test_token_shaped_provider_text_is_refused_before_storage( string $token ): void {
+		foreach ( array( 'diagnostic_code', 'installed_version', 'candidate_version', 'offered_version', 'webhook_local_code', 'deployment_package_slug', 'deployment_requested_ref', 'deployment_resolved_ref' ) as $key ) {
+			self::assertFalse( $this->store->complete( 1, 'failed', 'provider_failed', facts: array( $key => $token ) ), $key );
+		}
+		self::assertFalse( $this->store->complete( 1, 'failed', $token ) );
+		self::assertFalse( $this->store->progress( 1, $token ) );
+		self::assertSame( array(), $this->connection->queries );
+		self::assertSame( array(), $this->connection->prepared );
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProviderExternal( \RAN\Tests\Deployment\CredentialShapedRefTest::class, 'token_shapes' )]
+	public function test_a_token_shaped_operation_never_reaches_an_insert( string $token ): void {
+		// The second is a snake_case token that the operation pattern alone admits.
+		foreach ( array( $token, 'ghp_' . str_repeat( 'canary', 4 ) ) as $operation ) {
+			try {
+				( new BoundActivityReporter( $this->store, 'gh', static fn (): ?array => null ) )->begin( new ActivityRequest( $operation ) );
+				self::fail( 'A token-shaped operation was accepted.' );
+			} catch ( \InvalidArgumentException $failure ) {
+				self::assertSame( 'The activity target or operation is invalid.', $failure->getMessage() );
+			}
+		}
+		self::assertSame( array(), $this->connection->inserted );
+	}
+
+	public function test_the_operation_grammar_is_unchanged_for_ordinary_codes(): void {
+		$reporter = new BoundActivityReporter( $this->store, 'gh', static fn (): array => self::capture() );
+		foreach ( array( 'example.stage..done', 'release.check', 'npm_publish' ) as $operation ) {
+			$reporter->begin( new ActivityRequest( $operation, new RepositoryReference( 'owner/repository', '123', false, null ), 'plugin', 'example/example.php' ) );
+		}
+		self::assertSame( array( 'example.stage..done', 'release.check', 'npm_publish' ), array_column( $this->connection->inserted, 'operation' ) );
+	}
+
+	public function test_legitimate_codes_versions_and_refs_are_stored(): void {
+		$facts = array(
+			'candidate_version'        => '1.0.0-beta.44+build.7',
+			'deployment_requested_ref' => 'dependabot/npm_and_yarn/lodash-4.17.21',
+			'deployment_resolved_ref'  => str_repeat( '0123456789abcdef', 2 ) . '01234567',
+			'diagnostic_code'          => 'release_digest_mismatch',
+			'webhook_local_code'       => 'http_403',
+		);
+		self::assertTrue( $this->store->complete( 1, 'failed', 'provider_rate_limited', facts: $facts ) );
+		$complete = end( $this->connection->prepared );
+		self::assertIsArray( $complete );
+		self::assertContains( (string) wp_json_encode( $facts ), $complete['args'] );
+		// A provider diagnostic code also needs the shared identifier shape, which a version-like value lacks.
+		self::assertFalse( $this->store->complete( 1, 'failed', 'provider_failed', facts: array( 'diagnostic_code' => 'Release/Digest' ) ) );
 	}
 
 	public function test_branch_refusal_fact_accepts_only_the_closed_value(): void {

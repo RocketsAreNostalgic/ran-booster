@@ -298,7 +298,7 @@ final class SupportReportTest extends TestCase {
 
 	public function test_diagnostic_export_does_not_trust_display_prose_or_known_prefixes(): void {
 		$rows = array();
-		foreach ( array( 'local.runtime.ready', 'gh.repository.denied', 'gh.repository.denied.private-canary', 'privateprovider.private-canary', "gh.repository.denied\0private-canary", "gh.repository.denied\xff" ) as $code ) {
+		foreach ( array( 'local.runtime.ready', 'gh.repository.denied', 'gh.repository.denied.private-canary', 'privateprovider.private-canary', "gh.repository.denied\0private-canary", "gh.repository.denied\xff", 'gh.repository.ghp_' . str_repeat( 'canary', 4 ) ) as $code ) {
 			$rows[] = array(
 				'status'      => 'fail',
 				'code'        => $code,

@@ -1360,13 +1360,28 @@ class SecretsFile {
 		#[\SensitiveParameter] PackageBlueprint $blueprint,
 		#[\SensitiveParameter] BlueprintCredential $needle
 	): bool {
+		$expected = self::credential_value_json( $needle );
 		foreach ( $blueprint->credentials as $credential ) {
-			if ( $credential->to_array() === $needle->to_array() ) {
+			$candidate = self::credential_value_json( $credential );
+			if ( null !== $expected && null !== $candidate && hash_equals( $expected, $candidate ) ) {
 				return true;
 			}
 		}
 
 		return false;
+	}
+
+	/**
+	 * Encode a credential's exact values so an empty configuration, which
+	 * `to_array()` returns as a new object, compares by value, not identity.
+	 */
+	private static function credential_value_json( #[\SensitiveParameter] BlueprintCredential $credential ): ?string {
+		try {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Comparison input only; native throwing JSON keeps exact scalar types and fails closed.
+			return json_encode( $credential->to_array(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION );
+		} catch ( JsonException ) {
+			return null;
+		}
 	}
 
 	/** @param array<string, mixed> $record */

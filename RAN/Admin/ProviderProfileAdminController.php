@@ -715,8 +715,11 @@ class ProviderProfileAdminController {
 		$actionable_error    = $storage_unavailable
 			? $this->storage_unavailable_error()
 			: $this->input_error( $exception );
-		$error               = $this->record_failure( $exception, $action, 'credential_profile', $actionable_error );
-		$htmx_request        = $this->is_htmx_request();
+		// Take the refusal before the failure notice consumes it, so a signed response can carry it too (#1336).
+		$lock_holder = WordPressUpdaterLock::take_refusal();
+		$error       = $this->record_failure( $exception, $action, 'credential_profile', $actionable_error );
+		$this->dashboard->name_refusing_lock_owner( $lock_holder );
+		$htmx_request = $this->is_htmx_request();
 		// Render the authorized native credential failure in this POST so its
 		// allowlisted draft never needs a redirect, URL payload or persisted store.
 		if ( 'save-access-profile' === $action && ! $htmx_request ) {
@@ -738,7 +741,7 @@ class ProviderProfileAdminController {
 				$this->bounded_interaction_error( $error, $storage_unavailable )
 			);
 		}
-		$this->interaction->respond_to_provider_profile_unexpected_failure( $request );
+		$this->interaction->respond_to_provider_profile_unexpected_failure( $request, $lock_holder );
 	}
 	private function storage_unavailable_error(): string {
 		/* translators: Keep under 255 UTF-8 bytes so signed admin interaction notices can display this guidance verbatim. */

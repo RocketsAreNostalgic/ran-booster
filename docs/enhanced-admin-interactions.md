@@ -124,6 +124,15 @@ replaces the failure text, and it shows again on each reload while the nonce is
 valid. Enhanced failures render inline from the response body and never use the
 row.
 
+One Core-only exception: when the updater lock refuses a Core provider-profile
+action (#1336), the unexpected failure also carries the refusing lock token as
+`ran_booster_interaction_lock`, inside the signed values. An enhanced request
+then reloads the page with `HX-Redirect` instead of swapping the error into the
+submitted form. The landing page shows the failure and, only while that exact
+token still holds the lock, the same owner notice and token-bound Release form
+as #1331. A changed, added or malformed token fails the whole marker. Add-on
+outcomes never carry a token.
+
 What an add-on gets from `respond()`, with no new API and no change to the
 exact API 3 guard:
 

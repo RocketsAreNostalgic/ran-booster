@@ -8,6 +8,7 @@ use Closure;
 use InvalidArgumentException;
 use RAN\Admin\Component\NoticeIcon;
 use RAN\Admin\Feedback\FeedbackFlash;
+use RAN\WordPress\WordPressUpdaterLock;
 use Throwable;
 
 /**
@@ -23,6 +24,7 @@ final class SignedAdminInteractionFlow {
 	private const QUERY_RETURN       = 'ran_booster_interaction_return';
 	private const QUERY_ERROR_REGION = 'ran_booster_interaction_error_region';
 	private const QUERY_NONCE        = '_ran_booster_interaction_nonce';
+	private const QUERY_LOCK         = 'ran_booster_interaction_lock';
 
 	/** The one-shot per-user row that carries an outcome's display text, so the text never enters a URL (R16). */
 	public const MESSAGE_META_KEY = '_ran_booster_interaction_outcome';
@@ -90,17 +92,21 @@ final class SignedAdminInteractionFlow {
 			&& hash_equals( $request->target_key, $payload['target'] );
 	}
 
+	/** @param string|null $lock_holder The updater lock token whose read refused this action; the landing page names that owner only (#1336). */
 	public function respond(
 		SignedAdminInteractionRequest $request,
 		string $kind,
-		string $message
+		string $message,
+		?string $lock_holder = null
 	): never {
 		$this->assert_outcome( $kind, $message );
+		$lock = null !== $lock_holder && 1 === preg_match( WordPressUpdaterLock::OWNER_TOKEN, $lock_holder ) ? $lock_holder : null;
 		if ( $this->is_enhanced_request( $request ) ) {
-			if ( $this->has_success_feedback( $kind ) ) {
+			if ( $this->has_success_feedback( $kind ) || null !== $lock ) {
 				// A success reloads the page, as a provider save does: the message is held server side and shown by the page it lands on, which a located swap would reach only through its follow-up request.
+				// A lock refusal loads the page too, so it can offer that owner's Release form outside the submitted form.
 				( $this->emit_status )( $this->status( $kind ) );
-				( $this->emit_header )( 'HX-Redirect', $this->signed_outcome_url( $request, $kind, $message ) );
+				( $this->emit_header )( 'HX-Redirect', $this->signed_outcome_url( $request, $kind, $message, $lock ) );
 				( $this->terminate )();
 			}
 
@@ -112,7 +118,7 @@ final class SignedAdminInteractionFlow {
 			( $this->terminate )();
 		}
 
-		( $this->redirect )( $this->signed_outcome_url( $request, $kind, $message ) );
+		( $this->redirect )( $this->signed_outcome_url( $request, $kind, $message, $lock ) );
 		( $this->terminate )();
 	}
 
@@ -229,6 +235,7 @@ final class SignedAdminInteractionFlow {
 							return;
 						}
 						echo '<div class="' . esc_attr( $class . ( $booster ? ' inline ran-wp-ui-notice ran-wp-ui-box-sizing is-' . $intent : '' ) ) . '"' . ( 'error' === $intent ? ' data-feedback-key="interaction_' . esc_attr( $outcome['kind'] ) . '"' : '' ) . ' data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="' . esc_attr( $intent ) . '" data-ran-booster-ui-notice-scope="global" role="' . esc_attr( $role ) . '"><div' . ( $booster ? ' class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description"' : '' ) . ' data-ran-booster-ui-notice-content><p>' . esc_html( $outcome['message'] ) . '</p></div>' . ( $booster ? NoticeIcon::markup( $intent ) : '' ) . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- NoticeIcon::markup() escapes its path data; every other value is escaped here.
+						self::render_lock_owner( $outcome['lock'] );
 					}
 				);
 			}
@@ -237,10 +244,23 @@ final class SignedAdminInteractionFlow {
 		return $verified;
 	}
 
+	/** Name the Booster owner of the lock that refused the action, with the #1331 Release form, only while that exact token still holds it. */
+	private static function render_lock_owner( ?string $lock ): void {
+		try {
+			$updater_lock_owner = null === $lock ? null : ( new WordPressUpdaterLock() )->recorded_owner();
+		} catch ( Throwable ) {
+			$updater_lock_owner = null;
+		}
+		if ( null !== $lock && null !== $updater_lock_owner && hash_equals( $lock, $updater_lock_owner['token'] ) ) {
+			require dirname( __DIR__, 3 ) . '/views/updater-lock-owner.php';
+		}
+	}
+
 	private function signed_outcome_url(
 		SignedAdminInteractionRequest $request,
 		string $kind,
-		string $message
+		string $message,
+		?string $lock = null
 	): string {
 		$args = array(
 			self::QUERY_OPERATION    => $request->operation,
@@ -249,6 +269,10 @@ final class SignedAdminInteractionFlow {
 			self::QUERY_RETURN       => $request->canonical_url,
 			self::QUERY_ERROR_REGION => $request->error_region_id,
 		);
+		if ( null !== $lock ) {
+			// The token is signed with the marker, so a changed or added token invalidates the whole outcome.
+			$args[ self::QUERY_LOCK ] = $lock;
+		}
 		self::hold_message( $this->nonce_action( $args ), $message );
 		$args[ self::QUERY_NONCE ] = wp_create_nonce( $this->nonce_action( $args ) );
 
@@ -262,7 +286,7 @@ final class SignedAdminInteractionFlow {
 	}
 
 	/**
-	 * @return array{request: SignedAdminInteractionRequest, kind: AdminInteractionOutcome::SUCCESS|AdminInteractionOutcome::ACCEPTED|AdminInteractionOutcome::VALIDATION_FAILURE|AdminInteractionOutcome::UNEXPECTED_FAILURE, message: string, fallback: bool}|null
+	 * @return array{request: SignedAdminInteractionRequest, kind: AdminInteractionOutcome::SUCCESS|AdminInteractionOutcome::ACCEPTED|AdminInteractionOutcome::VALIDATION_FAILURE|AdminInteractionOutcome::UNEXPECTED_FAILURE, message: string, fallback: bool, lock: ?string}|null
 	 */
 	private function pending_outcome(): ?array {
 		$operation  = $this->query_string( self::QUERY_OPERATION );
@@ -271,6 +295,20 @@ final class SignedAdminInteractionFlow {
 		$return_url = $this->query_string( self::QUERY_RETURN );
 		$error_id   = $this->query_string( self::QUERY_ERROR_REGION );
 		$nonce      = $this->query_string( self::QUERY_NONCE );
+		$lock       = null;
+		// A present token must match verbatim: arrays, oversized values, or padding fail the marker instead of reading as absent.
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Presence and exact format only; the token joins the marker nonce verified below.
+		if ( array_key_exists( self::QUERY_LOCK, $_GET ) ) {
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Bounded and matched against OWNER_TOKEN before marker nonce verification.
+			$raw_lock = $_GET[ self::QUERY_LOCK ];
+			if ( ! is_string( $raw_lock ) || strlen( $raw_lock ) > 2048 ) {
+				return null;
+			}
+			$lock = wp_unslash( $raw_lock );
+			if ( 1 !== preg_match( WordPressUpdaterLock::OWNER_TOKEN, $lock ) ) {
+				return null;
+			}
+		}
 		if ( null === $operation
 			|| null === $target
 			|| null === $kind
@@ -296,6 +334,9 @@ final class SignedAdminInteractionFlow {
 			self::QUERY_RETURN       => $return_url,
 			self::QUERY_ERROR_REGION => $error_id,
 		);
+		if ( null !== $lock ) {
+			$args[ self::QUERY_LOCK ] = $lock;
+		}
 		if ( false === wp_verify_nonce( $nonce, $this->nonce_action( $args ) ) ) {
 			return null;
 		}
@@ -314,6 +355,7 @@ final class SignedAdminInteractionFlow {
 			'kind'     => $kind,
 			'message'  => $message,
 			'fallback' => $fallback,
+			'lock'     => $lock,
 		);
 	}
 

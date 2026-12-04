@@ -1486,6 +1486,27 @@ test('a taken success strips the result arguments on first render', () => {
 	]);
 });
 
+test('a lock refusal landing strips the signed lock token with the rest of its marker', () => {
+	const env = build();
+	const replaced = [];
+	env.window.history = {
+		state: null,
+		replaceState: (state, title, url) => replaced.push(String(url)),
+	};
+	env.window.location.href =
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&ran_booster_interaction_operation=core%3Adelete-access-profile&ran_booster_interaction_target=t&ran_booster_interaction_outcome=unexpected_failure&ran_booster_interaction_return=r&ran_booster_interaction_error_region=e&ran_booster_interaction_lock=1700000000.123456789123456789123456789&_ran_booster_interaction_nonce=n';
+	env.notice({
+		key: 'interaction_unexpected_failure',
+		intent: 'error',
+		text: 'We could not complete that request. Please try again.',
+	});
+	env.run();
+	assert.equal(env.notices.length, 1);
+	assert.deepEqual(replaced, [
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials',
+	]);
+});
+
 test('a Core provider interaction landing focuses the section heading, and nothing else does', () => {
 	const HEADING = '[data-ran-booster-provider-profile-focus]';
 	const landing = (query, { heading = true, items = true } = {}) => {

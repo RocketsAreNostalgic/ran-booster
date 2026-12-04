@@ -72,7 +72,8 @@ class RepositoryBranchCheckEvidenceStore {
 
 	private ?ActivityStore $activity = null;
 	/** @var array<string,array{id:?int,profile:string,target:string,nonce:string}> */
-	private array $pending = array();
+	private array $pending                    = array();
+	private ?string $last_recorded_checked_at = null;
 
 	public function __construct( ?ActivityStore $activity = null ) {
 		$this->activity = $activity;
@@ -84,10 +85,11 @@ class RepositoryBranchCheckEvidenceStore {
 
 	/** Clear the verification fence before optional reporting or remote work. */
 	public function begin_check( string $type, Package $package, ?string $profile_id ): ActivityProgress {
-		$key     = $this->key( $type, $package );
-		$nonce   = bin2hex( random_bytes( 16 ) );
-		$target  = $this->target_fingerprint( $package );
-		$profile = $this->profile_fingerprint( $package, $profile_id );
+		$this->last_recorded_checked_at = null;
+		$key                            = $this->key( $type, $package );
+		$nonce                          = bin2hex( random_bytes( 16 ) );
+		$target                         = $this->target_fingerprint( $package );
+		$profile                        = $this->profile_fingerprint( $package, $profile_id );
 		$this->mutate(
 			static function ( array $all ) use ( $key, $nonce ): array {
 				unset( $all['records'][ $key ] );
@@ -245,6 +247,69 @@ class RepositoryBranchCheckEvidenceStore {
 		return $this->all()['generation'];
 	}
 
+	/** Exact UTC `checked_at` written by the most recent `record()` call when its nonce won, or null otherwise. */
+	public function last_recorded_checked_at(): ?string {
+		return $this->last_recorded_checked_at;
+	}
+
+	/**
+	 * Whether a replayed cached branch check has been superseded by a newer stored branch check
+	 * or a newer matching terminal update attempt.
+	 *
+	 * @param array<mixed, mixed>|null $evidence
+	 */
+	public static function is_replayed_check_superseded(
+		?string $replayed_outcome,
+		?string $replayed_at,
+		?array $evidence,
+		bool $provider_unavailable = false
+	): bool {
+		if ( null === $replayed_outcome || null === $evidence ) {
+			return false;
+		}
+		$replayed_normalized = 'subdirectory_deferred' === $replayed_outcome ? 'verified' : $replayed_outcome;
+		$replayed_ts         = self::utc_timestamp( $replayed_at );
+
+		$stored_outcome = is_string( $evidence['outcome'] ?? null ) && in_array( $evidence['outcome'], self::OUTCOMES, true )
+			? $evidence['outcome']
+			: null;
+		$stored_at      = null !== $stored_outcome && is_string( $evidence['checked_at'] ?? null ) && '' !== $evidence['checked_at']
+			? $evidence['checked_at']
+			: null;
+		if ( 'provider_unavailable' === $stored_outcome && ! $provider_unavailable ) {
+			$stored_outcome = null;
+			$stored_at      = null;
+		}
+		$stored_ts = self::utc_timestamp( $stored_at );
+
+		if ( null !== $stored_outcome ) {
+			if ( null !== $replayed_ts && null !== $stored_ts ) {
+				if ( $stored_ts > $replayed_ts || ( $stored_ts === $replayed_ts && $stored_outcome !== $replayed_normalized ) ) {
+					return true;
+				}
+			} elseif ( null === $replayed_ts && $stored_outcome !== $replayed_normalized ) {
+				return true;
+			}
+		}
+
+		$update         = is_array( $evidence['update_attempt'] ?? null ) ? $evidence['update_attempt'] : null;
+		$update_outcome = is_string( $update['outcome'] ?? null ) && in_array( $update['outcome'], self::OUTCOMES, true )
+			? $update['outcome']
+			: null;
+		$update_ts      = null !== $update_outcome
+			? self::utc_timestamp( is_string( $update['earliest_at'] ?? null ) ? $update['earliest_at'] : ( is_string( $update['at'] ?? null ) ? $update['at'] : null ) )
+			: null;
+
+		if ( null !== $update_ts ) {
+			if ( null !== $replayed_ts ) {
+				return $update_ts > $replayed_ts;
+			}
+			return null === $stored_ts || $update_ts > $stored_ts;
+		}
+
+		return false;
+	}
+
 	/**
 	 * @return array{outcome: StoredBranchCheckOutcome, checked_at: string}|null
 	 */
@@ -265,7 +330,8 @@ class RepositoryBranchCheckEvidenceStore {
 
 	/** Publish the still-current check's result, whether or not it passed. */
 	public function record( string $type, Package $package, ?string $profile_id, string $outcome, ?string $profile_fingerprint = null ): void {
-		$key = $this->key( $type, $package );
+		$this->last_recorded_checked_at = null;
+		$key                            = $this->key( $type, $package );
 		if ( ! isset( $this->pending[ $key ] ) ) {
 			throw new RuntimeException( 'The repository branch check was not started.' );
 		}
@@ -275,18 +341,20 @@ class RepositoryBranchCheckEvidenceStore {
 		}
 		unset( $profile_id ); // The pre-work capture remains authoritative.
 		unset( $this->pending[ $key ] );
+		$recorded_at = null;
 		$this->mutate(
-			static function ( array $all ) use ( $key, $pending, $outcome, $profile_fingerprint ): array {
+			static function ( array $all ) use ( $key, $pending, $outcome, $profile_fingerprint, &$recorded_at ): array {
 				$current = $all['records'][ $key ] ?? null;
 				if ( ! is_array( $current ) || ( $current['nonce'] ?? null ) !== $pending['nonce'] ) {
 					return $all;
 				}
 				unset( $all['records'][ $key ] );
 				if ( in_array( $outcome, self::OUTCOMES, true ) ) {
+					$recorded_at            = gmdate( 'Y-m-d\\TH:i:s\\Z' );
 					$all['records'][ $key ] = array(
 						'nonce'      => $pending['nonce'],
 						'outcome'    => $outcome,
-						'checked_at' => gmdate( 'Y-m-d\\TH:i:s\\Z' ),
+						'checked_at' => $recorded_at,
 						'target'     => $pending['target'],
 						'profile'    => $profile_fingerprint ?? $pending['profile'],
 					);
@@ -294,7 +362,8 @@ class RepositoryBranchCheckEvidenceStore {
 				return $all;
 			}
 		);
-		$status = match ( $outcome ) {
+		$this->last_recorded_checked_at = $recorded_at;
+		$status                         = match ( $outcome ) {
 			'verified' => 'succeeded',
 			'subdirectory_unavailable', 'branch_unavailable', 'branch_redirected', 'credential_rejected', 'credential_expired', 'access_denied', 'not_found_or_no_access', 'repository_changed' => 'rejected',
 			default => 'failed',

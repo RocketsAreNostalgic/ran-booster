@@ -902,6 +902,128 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertStringNotContainsString( 'selected credential', $warning_message );
 	}
 
+	public function test_reopening_superseded_save_and_check_url_suppresses_stale_branch_check_notice(): void {
+		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
+		$provider = new DashboardBranchCheckProvider();
+		$package  = $this->managed_package( 'example/example.php', 'Example', 'repo-42' );
+		$plugins  = $this->createStub( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+		$check = \RAN\Admin\PackageAdminController::repository_branch_check_args( $package, 'plugin' );
+		$saved = array(
+			'package'                   => 'example/example.php',
+			'ran_booster_result'        => 'edit',
+			'ran_booster_package'       => 'example/example.php',
+			'_ran_booster_notice_nonce' => \RAN\wp_create_nonce( 'ran-booster-package-success|plugin|edit|example/example.php' ),
+		);
+
+		// Case 1: Reopening the signed save-and-check URL after a newer passing branch check suppresses the stale warning notice.
+		$stored_evidence = $this->createStub( \RAN\Admin\RepositoryBranchCheckEvidenceStore::class );
+		$stored_evidence->method( 'profile_fingerprint_for' )->willReturn( 'current-access' );
+		$stored_evidence->method( 'find' )->willReturn(
+			array(
+				'outcome'    => 'verified',
+				'checked_at' => '2026-11-21T10:10:00Z',
+			)
+		);
+		$dashboard = $this->dashboard(
+			$this->throwing_secrets(),
+			plugins: $plugins,
+			providers: new ProviderRegistry( array( $provider ) ),
+			branch_check_evidence: $stored_evidence
+		);
+		$action    = \RAN\Admin\PackageAdminController::repository_branch_check_action( $package, 'plugin' );
+		$marker    = 'ran_booster_branch_check_' . hash(
+			'sha256',
+			\RAN\get_current_user_id() . "\0" . $action . "\0" . $check['_ran_booster_repository_branch_nonce'] . "\0" . $check['ran_booster_repository_branch_check'] . "\0current-access"
+		);
+		$GLOBALS['ran_booster_dashboard_test_transients'][ $marker ] = array(
+			'outcome'    => 'credential_rejected',
+			'checked_at' => '2026-11-21T10:00:00Z',
+		);
+
+		$_GET = $saved + $check;
+		$data = $dashboard->get_plugins()['data'];
+
+		self::assertSame( 'credential_rejected', $data['repository_branch_check_outcome'] );
+		self::assertTrue( $data['repository_branch_check_replayed'] );
+		self::assertSame( '2026-11-21T10:00:00Z', $data['repository_branch_check_replayed_at'] );
+		self::assertCount( 1, $dashboard->messages, 'A superseded replayed check must not emit ran_booster_package_branch_check.' );
+		self::assertSame( 'success', $dashboard->messages[0]['type'] );
+		self::assertFalse( $data['package_source']['advanced_open'] );
+
+		// Case 2: Reopening the signed save-and-check URL after a newer passing update attempt also suppresses the stale warning notice.
+		$failed_evidence = $this->createStub( \RAN\Admin\RepositoryBranchCheckEvidenceStore::class );
+		$failed_evidence->method( 'profile_fingerprint_for' )->willReturn( 'current-access' );
+		$failed_evidence->method( 'current_generation' )->willReturn( 0 );
+		$failed_evidence->method( 'find' )->willReturn(
+			array(
+				'outcome'    => 'credential_rejected',
+				'checked_at' => '2026-11-21T10:00:00Z',
+			)
+		);
+		require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
+		$attempt_db       = new \RAN\Tests\Deployment\AttemptRepositoryDatabase();
+		$attempt_req      = new \RAN\Deployment\DeploymentRequest(
+			(string) $package->get_repository(),
+			null,
+			false,
+			(string) $package->get_branch(),
+			(string) $package->get_slug(),
+			null,
+			\RAN\Deployment\DeploymentPolicy::MANUAL,
+			1,
+			50 * 1024 * 1024,
+			'example/example.php',
+			\RAN\AdoptionIdentity::of( $package )
+		);
+		$attempt_db->rows = array(
+			9 => array(
+				'id'                      => 9,
+				'correlation_id'          => str_repeat( 'b', 32 ),
+				'source'                  => 'manual',
+				'operation'               => 'update',
+				'package_type'            => 'plugin',
+				'package_slug'            => (string) $package->get_slug(),
+				'package_source'          => 'branch',
+				'package_source_revision' => 1,
+				'provider'                => 'gh',
+				'provider_repository_id'  => 'repo-42',
+				'requested_ref'           => (string) $package->get_branch(),
+				'resolved_ref'            => null,
+				'delivery_id'             => null,
+				'delivery_digest'         => null,
+				'state'                   => \RAN\Deployment\DeploymentState::SUCCEEDED->value,
+				'mutation_started_at'     => null,
+				'outcome_code'            => \RAN\Deployment\DeploymentOutcome::CODE_DEPLOYED,
+				'request_json'            => $attempt_req->to_json(),
+				'created_at'              => '2026-11-21 10:04:00',
+				'finished_at'             => '2026-11-21 10:05:00',
+				'resolved_at'             => null,
+				'resolved_by'             => null,
+			),
+		);
+		$attempts         = new DeploymentAttemptRepository(
+			$attempt_db,
+			'wp_ran_booster_deployment_attempts',
+			static fn (): \DateTimeImmutable => new \DateTimeImmutable( '2026-11-21 10:05:00', new \DateTimeZone( 'UTC' ) ),
+			database_lifecycle: $this->createStub( Database::class )
+		);
+		$dashboard_update = $this->dashboard(
+			$this->throwing_secrets(),
+			deployment_attempts: $attempts,
+			plugins: $plugins,
+			providers: new ProviderRegistry( array( $provider ) ),
+			branch_check_evidence: $failed_evidence
+		);
+
+		$_GET        = $saved + $check;
+		$update_data = $dashboard_update->get_plugins()['data'];
+
+		self::assertCount( 1, $dashboard_update->messages, 'A newer passing update must also suppress the replayed ran_booster_package_branch_check notice.' );
+		self::assertSame( 'success', $dashboard_update->messages[0]['type'] );
+		self::assertFalse( $update_data['package_source']['advanced_open'] );
+	}
+
 	public function test_repository_branch_check_fails_closed_when_cleanup_fails(): void {
 		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
 		$provider  = new DashboardBranchCheckProvider( cleanup_fails: true );
@@ -5668,7 +5790,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 			$plugin_repository,
 			new Booster(),
 			$theme_repository,
-			new ProviderSettingsPresenter( $providers, $secrets, new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages' ), $public_lookup_profiles ?? new InMemoryPublicRepositoryLookupProfileStore(), new \RAN\Tests\Support\InMemoryCredentialExpiryObservationStore(), null, $plugin_repository, $theme_repository, $webhook_assistance, $branch_check_evidence ?? new DashboardBranchCheckEvidenceStore(), $branch_check_lock, $github_supplier ),
+			new ProviderSettingsPresenter( $providers, $secrets, new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages' ), $public_lookup_profiles ?? new InMemoryPublicRepositoryLookupProfileStore(), new \RAN\Tests\Support\InMemoryCredentialExpiryObservationStore(), null, $plugin_repository, $theme_repository, $webhook_assistance, $branch_check_evidence ?? new DashboardBranchCheckEvidenceStore(), $branch_check_lock, $github_supplier, deployment_attempts: $deployment_attempts ),
 			$troubleshooting ?? new TroubleshootingService( new LocalTroubleshootingService( $secrets ), $providers ),
 			new AdminTabRegistry( $providers ),
 			new ProviderDocumentationPresenter( $providers ),

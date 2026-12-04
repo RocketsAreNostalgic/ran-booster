@@ -176,6 +176,7 @@ final class DeploymentOutcomeMessage {
 			'provider_rate_limited'          => __( 'The Git provider rate limit was reached. Wait for its quota to reset or use an authenticated credential.', 'ran-booster' ),
 			'provider_selection_changed'     => __( 'The GitHub implementation changed after this deployment was requested. Review the current Git provider and submit a new deployment.', 'ran-booster' ),
 			'provider_unavailable'           => __( 'The Git provider could not be reached or returned an invalid response. Try again later.', 'ran-booster' ),
+			'provider_unregistered'          => __( 'The saved Git provider is not active on this site. Activate the provider add-on and try again.', 'ran-booster' ),
 			'archive_compressed_too_large'   => sprintf(
 				/* translators: %s: the Download limits control in Booster Settings. */
 				__( 'The repository ZIP exceeds this site\'s configured archive download limit. Reduce the repository size or review %s; configuration overrides may lock the value.', 'ran-booster' ),

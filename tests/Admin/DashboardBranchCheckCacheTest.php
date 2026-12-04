@@ -201,16 +201,44 @@ final class DashboardBranchCheckCacheTest extends TestCase {
 		self::assertNull( $owner->getValue( $dashboard ) );
 	}
 
+	public function test_fresh_check_transient_does_not_borrow_a_newer_concurrent_store_timestamp(): void {
+		$lock = $this->createStub( WordPressUpdaterLock::class );
+		$lock->method( 'acquire' )->willReturnCallback(
+			static function (): string {
+				throw new \RuntimeException( 'Controlled verifier lock failure.' );
+			}
+		);
+		$evidence = $this->createStub( RepositoryBranchCheckEvidenceStore::class );
+		$evidence->method( 'profile_fingerprint_for' )->willReturn( 'current-access' );
+		$evidence->method( 'last_recorded_checked_at' )->willReturn( null );
+		$evidence->method( 'find' )->willReturn(
+			array(
+				'outcome'    => 'unable_to_check',
+				'checked_at' => '2099-01-01T00:00:00Z',
+			)
+		);
+		list( $dashboard, $package ) = $this->branch_check_dashboard( $lock, evidence: $evidence );
+
+		$outcome = ( new ReflectionMethod( Dashboard::class, 'requested_package_repository_branch_check' ) )->invoke( $dashboard, $package, 'plugin' );
+		self::assertSame( 'unable_to_check', $outcome );
+		$cached = array_values( $GLOBALS['ran_booster_dashboard_test_transients'] );
+		self::assertCount( 1, $cached );
+		self::assertIsArray( $cached[0] );
+		self::assertNotSame( '2099-01-01T00:00:00Z', $cached[0]['checked_at'] ?? null );
+	}
+
 	/** @return array{Dashboard, AbstractPackage} */
-	private function branch_check_dashboard( WordPressUpdaterLock $lock, PackageSource $source = PackageSource::BRANCH ): array {
+	private function branch_check_dashboard( WordPressUpdaterLock $lock, PackageSource $source = PackageSource::BRANCH, ?RepositoryBranchCheckEvidenceStore $evidence = null ): array {
 		$package = $this->createStub( AbstractPackage::class );
 		$package->method( 'get_identifier' )->willReturn( 'example/example.php' );
 		$package->method( 'get_adoption_token' )->willReturn( 'gh:repo-42:11111111-1111-4111-8111-111111111111' );
 		$package->method( 'get_source' )->willReturn( $source );
 		$package->method( 'get_source_revision' )->willReturn( 1 );
-		$evidence = $this->createStub( RepositoryBranchCheckEvidenceStore::class );
-		$evidence->method( 'profile_fingerprint_for' )->willReturn( 'current-access' );
-		$evidence->method( 'find' )->willReturn( null );
+		if ( null === $evidence ) {
+			$evidence = $this->createStub( RepositoryBranchCheckEvidenceStore::class );
+			$evidence->method( 'profile_fingerprint_for' )->willReturn( 'current-access' );
+			$evidence->method( 'find' )->willReturn( null );
+		}
 		$profiles = $this->createStub( PublicRepositoryLookupProfileStore::class );
 		$profiles->method( 'get' )->willReturn( null );
 		$presenter = ( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor();

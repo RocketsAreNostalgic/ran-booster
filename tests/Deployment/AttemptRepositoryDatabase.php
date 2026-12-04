@@ -565,11 +565,31 @@ namespace RAN\Tests\Deployment {
 					$allowed = array_map( 'stripslashes', $code_items[1] );
 					$rows    = array_values( array_filter( $rows, static fn ( array $row ): bool => in_array( (string) ( $row['outcome_code'] ?? '' ), $allowed, true ) ) );
 				}
-				if ( preg_match( '/attempts\.id < (\d+)/', $query, $before_match ) === 1 ) {
+				if ( preg_match( "/COALESCE\\(attempts\\.finished_at, attempts\\.created_at\\) < '([^']+)' OR \\(COALESCE\\(attempts\\.finished_at, attempts\\.created_at\\) = '([^']+)' AND attempts\\.id < (\\d+)\\)/", $query, $cursor_match ) === 1 ) {
+					$before_at = stripslashes( $cursor_match[1] );
+					$before_id = (int) $cursor_match[3];
+					$rows      = array_values(
+						array_filter(
+							$rows,
+							static function ( array $row ) use ( $before_at, $before_id ): bool {
+								$completed = (string) ( $row['finished_at'] ?? $row['created_at'] ?? '' );
+								return $completed < $before_at || ( $completed === $before_at && (int) $row['id'] < $before_id );
+							}
+						)
+					);
+				} elseif ( preg_match( '/attempts\.id < (\d+)/', $query, $before_match ) === 1 ) {
 					$before_id = (int) $before_match[1];
 					$rows      = array_values( array_filter( $rows, static fn ( array $row ): bool => (int) $row['id'] < $before_id ) );
 				}
-				usort( $rows, static fn ( array $a, array $b ): int => $b['id'] <=> $a['id'] );
+				if ( str_contains( $query, 'ORDER BY COALESCE(attempts.finished_at, attempts.created_at) DESC, attempts.id DESC' ) ) {
+					usort(
+						$rows,
+						static fn ( array $a, array $b ): int => array( (string) ( $b['finished_at'] ?? $b['created_at'] ?? '' ), (int) $b['id'] )
+							<=> array( (string) ( $a['finished_at'] ?? $a['created_at'] ?? '' ), (int) $a['id'] )
+					);
+				} else {
+					usort( $rows, static fn ( array $a, array $b ): int => $b['id'] <=> $a['id'] );
+				}
 				if ( preg_match( '/LIMIT (\d+)/', $query, $limit_match ) === 1 ) {
 					$rows = array_slice( $rows, 0, (int) $limit_match[1] );
 				}

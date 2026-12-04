@@ -291,6 +291,132 @@ final class PackageBranchCheckFailureTest extends TestCase {
 		self::assertCount( 2, $paged_db->queries, 'Bounded paging should continue past 20 ineligible eligible-code rows to find row 1.' );
 	}
 
+	public function test_unregistered_provider_update_failure_does_not_override_passing_branch_check_after_provider_returns(): void {
+		$package      = $this->evidence_package( 'main', true, 'cred-1' );
+		$outcome_code = DeploymentOutcome::from_provider_failure( \RAN\RepositoryProvider\UnknownProvider::for_code() )->get_code();
+		self::assertSame( DeploymentOutcome::CODE_PROVIDER_UNREGISTERED, $outcome_code );
+		$unregistered = $this->attempt_row(
+			$outcome_code,
+			DeploymentState::FAILED,
+			'2026-11-21 10:05:00',
+			'main',
+			true,
+			'cred-1',
+			12
+		);
+		$presenter    = $this->presenter_with_evidence(
+			array(
+				'outcome'    => 'verified',
+				'checked_at' => '2026-11-21T10:00:00Z',
+			),
+			array( 12 => $unregistered )
+		);
+
+		self::assertSame(
+			array(
+				'outcome'    => 'verified',
+				'checked_at' => '2026-11-21T10:00:00Z',
+			),
+			$presenter->package_repository_branch_evidence( 'plugin', $package )
+		);
+	}
+
+	public function test_completion_chronology_prefers_later_finished_attempt_and_pages_by_completed_at_cursor(): void {
+		$package   = $this->evidence_package( 'main', true, 'cred-1' );
+		$sha_a     = str_repeat( 'a', 40 );
+		$sha_b     = str_repeat( 'b', 40 );
+		$rows      = array(
+			7 => $this->attempt_row(
+				DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED,
+				DeploymentState::FAILED,
+				'2026-11-21 10:10:00',
+				'main',
+				true,
+				'cred-1',
+				7,
+				source: 'webhook',
+				requested_ref: $sha_a
+			),
+			8 => $this->attempt_row(
+				DeploymentOutcome::CODE_DEPLOYED,
+				DeploymentState::SUCCEEDED,
+				'2026-11-21 10:05:00',
+				'main',
+				true,
+				'cred-1',
+				8,
+				source: 'webhook',
+				requested_ref: $sha_b
+			),
+		);
+		$presenter = $this->presenter_with_evidence(
+			array(
+				'outcome'    => 'verified',
+				'checked_at' => '2026-11-21T10:00:00Z',
+			),
+			$rows
+		);
+
+		self::assertSame(
+			array(
+				'outcome'        => 'verified',
+				'checked_at'     => '2026-11-21T10:00:00Z',
+				'update_attempt' => array(
+					'outcome' => 'credential_rejected',
+					'at'      => '2026-11-21T10:10:00Z',
+				),
+			),
+			$presenter->package_repository_branch_evidence( 'plugin', $package )
+		);
+
+		// Tuple (completed_at, id) paging must continue across >20 ineligible rows even when row 1 sits at the end of page 1 and the matching attempt has a higher id.
+		$paged_rows = array(
+			50 => $this->attempt_row(
+				DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED,
+				DeploymentState::FAILED,
+				'2026-11-21 10:05:00',
+				'main',
+				true,
+				'cred-1',
+				50
+			),
+		);
+		for ( $i = 1; $i <= 22; ++$i ) {
+			$paged_rows[ $i ] = $this->attempt_row(
+				DeploymentOutcome::CODE_DEPLOYED,
+				DeploymentState::SUCCEEDED,
+				sprintf( '2026-11-21 10:%02d:00', 10 + $i ),
+				'main',
+				true,
+				'cred-1',
+				$i,
+				selected_commit: str_pad( dechex( $i ), 40, '0', STR_PAD_LEFT )
+			);
+		}
+		$paged_db        = new AttemptRepositoryDatabase();
+		$paged_presenter = $this->presenter_with_evidence(
+			array(
+				'outcome'    => 'verified',
+				'checked_at' => '2026-11-21T10:00:00Z',
+			),
+			$paged_rows,
+			database: $paged_db
+		);
+
+		self::assertSame(
+			array(
+				'outcome'        => 'verified',
+				'checked_at'     => '2026-11-21T10:00:00Z',
+				'update_attempt' => array(
+					'outcome' => 'credential_rejected',
+					'at'      => '2026-11-21T10:05:00Z',
+				),
+			),
+			$paged_presenter->package_repository_branch_evidence( 'plugin', $package )
+		);
+		self::assertCount( 2, $paged_db->queries );
+	}
+
 	public function test_package_branch_evidence_retains_branch_constrained_webhook_updates_and_network_failures(): void {
 		$package   = $this->evidence_package( 'main', true, 'cred-a' );
 		$sha       = str_repeat( 'c', 40 );

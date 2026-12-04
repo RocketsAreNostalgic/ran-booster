@@ -700,9 +700,10 @@ final class DeploymentAttemptRepository {
 	}
 
 	/**
-	 * Recent terminal attempts for one managed package adoption, newest first.
+	 * Recent terminal attempts for one managed package adoption, ordered by completion chronology.
 	 *
 	 * @param list<string>|null $outcome_codes Optional closed outcome-code allowlist applied before LIMIT.
+	 * @param string|null       $before_completed_at Optional `Y-m-d H:i:s` cursor paired with `$before_id` for tuple keyset pagination.
 	 * @return list<DeploymentAttempt>
 	 */
 	public function recent_terminal_package_attempts(
@@ -711,7 +712,8 @@ final class DeploymentAttemptRepository {
 		?string $adoption_token = null,
 		int $limit = 20,
 		?int $before_id = null,
-		?array $outcome_codes = null
+		?array $outcome_codes = null,
+		?string $before_completed_at = null
 	): array {
 		if ( null === $adoption_token ) {
 			return array();
@@ -750,9 +752,22 @@ final class DeploymentAttemptRepository {
 			);
 		}
 		if ( null !== $before_id ) {
-			$query .= $this->prepare( ' AND attempts.id < %d', $this->positive_id( $before_id ) );
+			$cursor_id = $this->positive_id( $before_id );
+			if ( null !== $before_completed_at ) {
+				if ( 1 !== preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $before_completed_at ) ) {
+					throw DeploymentStorageFailure::invalid_record();
+				}
+				$query .= $this->prepare(
+					' AND (COALESCE(attempts.finished_at, attempts.created_at) < %s OR (COALESCE(attempts.finished_at, attempts.created_at) = %s AND attempts.id < %d))',
+					$before_completed_at,
+					$before_completed_at,
+					$cursor_id
+				);
+			} else {
+				$query .= $this->prepare( ' AND attempts.id < %d', $cursor_id );
+			}
 		}
-		$query   .= $this->prepare( ' ORDER BY attempts.id DESC LIMIT %d', $limit );
+		$query   .= $this->prepare( ' ORDER BY COALESCE(attempts.finished_at, attempts.created_at) DESC, attempts.id DESC LIMIT %d', $limit );
 		$attempts = array_map( array( DeploymentAttempt::class, 'from_database' ), $this->read_rows( $query ) );
 		foreach ( $attempts as $attempt ) {
 			if ( $attempt->get_request()->adoption_token !== $adoption_token ) {

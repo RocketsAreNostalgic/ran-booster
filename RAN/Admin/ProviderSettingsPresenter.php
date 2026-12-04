@@ -453,8 +453,12 @@ final readonly class ProviderSettingsPresenter {
 		}
 	}
 
-	/** @return BranchCheckOutcome */
-	public function check_package_repository_branch( string $type, Package $package ): string {
+	/**
+	 * @param string|null $checked_at Populated with the exact UTC ISO-8601 timestamp bound to this check.
+	 * @return BranchCheckOutcome
+	 */
+	public function check_package_repository_branch( string $type, Package $package, ?string &$checked_at = null ): string {
+		$checked_at = gmdate( 'Y-m-d\\TH:i:s\\Z' );
 		if ( PackageSource::BRANCH !== $package->get_source() ) {
 			return 'unable_to_check';
 		}
@@ -477,7 +481,11 @@ final readonly class ProviderSettingsPresenter {
 			$result = 'unable_to_check';
 		}
 		// A ran_booster_activity_recorded listener runs after the check's result is settled, never inside its recording.
-		return $began ? \RAN\Activity\ActivityStore::announce_after( fn (): string => $this->record_package_repository_branch_check( $type, $package, $profile_id, $result, $profile_fingerprint ) ) : 'unable_to_check';
+		return $began ? \RAN\Activity\ActivityStore::announce_after(
+			function () use ( $type, $package, $profile_id, $result, $profile_fingerprint, &$checked_at ): string {
+				return $this->record_package_repository_branch_check( $type, $package, $profile_id, $result, $profile_fingerprint, $checked_at );
+			}
+		) : 'unable_to_check';
 	}
 
 	/** @return BranchCheckOutcome */
@@ -548,6 +556,7 @@ final readonly class ProviderSettingsPresenter {
 
 	/**
 	 * @param BranchCheckOutcome $outcome
+	 * @param string|null        $checked_at
 	 * @return BranchCheckOutcome
 	 */
 	private function record_package_repository_branch_check(
@@ -555,10 +564,15 @@ final readonly class ProviderSettingsPresenter {
 		Package $package,
 		?string $profile_id,
 		string $outcome,
-		string $profile_fingerprint
+		string $profile_fingerprint,
+		?string &$checked_at = null
 	): string {
 		try {
 			$this->branch_check_evidence->record( $type, $package, $profile_id, $outcome, $profile_fingerprint );
+			$exact_at = $this->branch_check_evidence->last_recorded_checked_at();
+			if ( null !== $exact_at ) {
+				$checked_at = $exact_at;
+			}
 		} catch ( Throwable ) {
 			return 'unable_to_check';
 		}
@@ -677,20 +691,23 @@ final readonly class ProviderSettingsPresenter {
 		if ( null === $adoption_token || '' === $slug ) {
 			return null;
 		}
-		$provider_code      = (string) $package->get_provider_code();
-		$provider_id        = (string) ( $package->get_provider_repository_id() ?? '' );
-		$repository         = (string) $package->get_repository();
-		$branch             = (string) $package->get_branch();
-		$is_private         = (bool) $package->get_private();
-		$credential_id      = '' === $package->get_credential_id() ? null : $package->get_credential_id();
-		$uses_credential    = null !== $credential_id || $is_private;
-		$current_generation = $uses_credential ? $this->branch_check_evidence->current_generation() : null;
-		$provider_missing   = ! isset( $this->providers->metadata()[ $provider_code ] );
-		$timezone           = function_exists( 'wp_timezone' ) ? wp_timezone() : new DateTimeZone( 'UTC' );
-		$page_size          = 20;
-		$before_id          = null;
+		$provider_code       = (string) $package->get_provider_code();
+		$provider_id         = (string) ( $package->get_provider_repository_id() ?? '' );
+		$repository          = (string) $package->get_repository();
+		$branch              = (string) $package->get_branch();
+		$is_private          = (bool) $package->get_private();
+		$credential_id       = '' === $package->get_credential_id() ? null : $package->get_credential_id();
+		$uses_credential     = null !== $credential_id || $is_private;
+		$current_generation  = $uses_credential ? $this->branch_check_evidence->current_generation() : null;
+		$provider_missing    = ! isset( $this->providers->metadata()[ $provider_code ] );
+		$timezone            = function_exists( 'wp_timezone' ) ? wp_timezone() : new DateTimeZone( 'UTC' );
+		$page_size           = 20;
+		$before_id           = null;
+		$before_completed_at = null;
+		$pages               = 0;
 
-		while ( true ) {
+		while ( $pages < 5000 ) {
+			++$pages;
 			try {
 				$attempts = $this->deployment_attempts->recent_terminal_package_attempts(
 					$type,
@@ -698,7 +715,8 @@ final readonly class ProviderSettingsPresenter {
 					$adoption_token,
 					$page_size,
 					$before_id,
-					RepositoryBranchCheckEvidenceStore::DEPLOYMENT_EVIDENCE_CODES
+					RepositoryBranchCheckEvidenceStore::DEPLOYMENT_EVIDENCE_CODES,
+					$before_completed_at
 				);
 			} catch ( Throwable ) {
 				return null;
@@ -763,12 +781,22 @@ final readonly class ProviderSettingsPresenter {
 				);
 			}
 
-			$next_before_id = $attempts[ count( $attempts ) - 1 ]->get_id();
-			if ( count( $attempts ) < $page_size || $next_before_id <= 1 || ( null !== $before_id && $next_before_id >= $before_id ) ) {
+			$last_attempt        = $attempts[ count( $attempts ) - 1 ];
+			$last_data           = $last_attempt->safe_data();
+			$next_before_id      = $last_attempt->get_id();
+			$next_before_at      = $last_data['finished_at'] ?? $last_data['created_at'];
+			$cursor_did_not_move = null !== $before_id
+				&& null !== $before_completed_at
+				&& ( $next_before_at > $before_completed_at
+					|| ( $next_before_at === $before_completed_at && $next_before_id >= $before_id ) );
+			if ( count( $attempts ) < $page_size || $cursor_did_not_move ) {
 				return null;
 			}
-			$before_id = $next_before_id;
+			$before_id           = $next_before_id;
+			$before_completed_at = $next_before_at;
 		}
+
+		return null;
 	}
 
 	private function effective_branch_check_profile( Package $package ): ?string {

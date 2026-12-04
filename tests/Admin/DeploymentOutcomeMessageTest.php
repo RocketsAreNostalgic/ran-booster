@@ -135,6 +135,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			'provider_rate_limited'             => 'Wait for its quota to reset',
 			'provider_selection_changed'        => 'submit a new deployment',
 			'provider_unavailable'              => 'Try again later',
+			'provider_unregistered'             => 'Activate the provider add-on',
 			'archive_compressed_too_large'      => 'Reduce the repository size',
 			'archive_expanded_too_large'        => 'Reduce the repository contents',
 			'archive_limit_invalid'             => 'Set the configured constant',

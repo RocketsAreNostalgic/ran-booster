@@ -137,23 +137,13 @@ $stored_branch_check_ts   = \RAN\Admin\RepositoryBranchCheckEvidenceStore::utc_t
 $update_attempt_ts        = \RAN\Admin\RepositoryBranchCheckEvidenceStore::utc_timestamp(
 	is_string( $update_attempt_evidence['earliest_at'] ?? null ) ? $update_attempt_evidence['earliest_at'] : $update_attempt_at
 );
-$replayed_normalized      = 'subdirectory_deferred' === $repository_branch_check_outcome ? 'verified' : $repository_branch_check_outcome;
-$stored_supersedes_replay = $branch_check_replayed
-	&& null !== $stored_branch_check_outcome
-	&& (
-		( null !== $branch_check_replayed_ts && null !== $stored_branch_check_ts
-			&& ( $stored_branch_check_ts > $branch_check_replayed_ts
-				|| ( $stored_branch_check_ts === $branch_check_replayed_ts && $stored_branch_check_outcome !== $replayed_normalized ) ) )
-		|| ( null === $branch_check_replayed_ts && $stored_branch_check_outcome !== $replayed_normalized )
+$replay_superseded        = $branch_check_replayed
+	&& \RAN\Admin\RepositoryBranchCheckEvidenceStore::is_replayed_check_superseded(
+		$repository_branch_check_outcome,
+		$branch_check_replayed_at,
+		$repository_branch_check_evidence,
+		! empty( $provider_unavailable )
 	);
-$update_supersedes_replay = $branch_check_replayed
-	&& null !== $update_attempt_outcome
-	&& null !== $update_attempt_ts
-	&& (
-		( null !== $branch_check_replayed_ts && $update_attempt_ts > $branch_check_replayed_ts )
-		|| ( null === $branch_check_replayed_ts && ( null === $stored_branch_check_ts || $update_attempt_ts > $stored_branch_check_ts ) )
-	);
-$replay_superseded        = $stored_supersedes_replay || $update_supersedes_replay;
 $use_replayed_check_row   = $branch_check_replayed
 	&& ! $replay_superseded
 	&& null !== $repository_branch_check_outcome

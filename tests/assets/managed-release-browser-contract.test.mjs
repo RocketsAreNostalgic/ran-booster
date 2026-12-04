@@ -730,41 +730,69 @@ test('managed browser links disabled older releases to Allow downgrades when Set
 	}
 });
 
-test('managed browser explains a blocked older release that is the only one shown', async () => {
-	const url =
-		'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-downgrades';
-	for (const [settingsUrl, translations] of [
-		[url, {}],
-		[undefined, {}],
+const olderOnly = (translations = {}) =>
+	createHarness(
 		[
-			url,
 			{
-				'Older releases need %s in Settings.':
-					'In Settings, %1$s lets older releases install.',
-			},
-		],
-	]) {
-		const harness = createHarness(
-			[
-				{
-					successful: true,
-					code: 'release_candidates_available',
-					data: {
-						installed_version: '2.0.0',
-						candidates: [
-							candidate(
+				successful: true,
+				code: 'release_candidates_available',
+				data: {
+					installed_version: '2.0.0',
+					candidates: [
+						{
+							...candidate(
 								'old',
 								'1.0.0',
 								'older',
 								'2026-08-02T00:00:00Z'
 							),
-						],
-					},
+							latest_eligible: true,
+						},
+					],
 				},
-			],
-			'offer',
-			translations
-		);
+			},
+		],
+		'offer',
+		translations
+	);
+const downgradesUrl =
+	'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-downgrades';
+const explanations = (harness) =>
+	descendants(harness.nodes.get('candidate-list')).filter(
+		(node) => node.tagName === 'p' && !node.className
+	);
+const parts = (node) =>
+	node.children.map((child) =>
+		typeof child === 'string' ? child : `<${child.tagName}>`
+	);
+
+test('managed browser explains a blocked older release that is the only one shown', async () => {
+	const sentence = 'Older releases need %s in Settings.';
+	for (const [settingsUrl, translations, expected] of [
+		[downgradesUrl, {}, ['Older releases need ', '<a>', ' in Settings.']],
+		[undefined, {}, null],
+		[
+			downgradesUrl,
+			{ [sentence]: 'In Settings, %1$s lets older releases install.' },
+			['In Settings, ', '<a>', ' lets older releases install.'],
+		],
+		[
+			downgradesUrl,
+			{ 'Allow downgrades': '   ' },
+			['Older releases need ', '<a>', ' in Settings.'],
+		],
+		[
+			downgradesUrl,
+			{ [sentence]: 'Older releases need this setting.' },
+			['Older releases need this setting. ', '<a>'],
+		],
+		[
+			downgradesUrl,
+			{ [sentence]: 'Use %1$s; %1$s is in Settings.' },
+			['Use ', '<a>', '; ', '<a>', ' is in Settings.'],
+		],
+	]) {
+		const harness = olderOnly(translations);
 		if (settingsUrl) {
 			harness.browser.dataset.ranBoosterManagedReleaseDowngradesUrl =
 				settingsUrl;
@@ -781,27 +809,51 @@ test('managed browser explains a blocked older release that is the only one show
 			list.find((node) => node.tagName === 'input').disabled,
 			true
 		);
-		const warnings = list.filter(
-			(node) => node.tagName === 'p' && !node.className
-		);
-		assert.equal(warnings.length, 1, 'One explanation.');
-		const [warning] = warnings;
+		const notes = explanations(harness);
+		assert.equal(notes.length, 1, 'One explanation.');
+		const [note] = notes;
 		if (!settingsUrl) {
-			assert.match(warning.textContent, /Downgrades are unavailable/);
-			assert.equal(warning.children.length, 0, 'No link without a URL.');
+			assert.match(note.textContent, /Downgrades are unavailable/);
+			assert.equal(note.children.length, 0, 'No link without a URL.');
 			continue;
 		}
-		const link = warning.children.find((node) => node.tagName === 'a');
-		assert.equal(link.href, url);
-		assert.equal(link.textContent, 'Allow downgrades');
-		assert.deepEqual(
-			warning.children.map((node) =>
-				typeof node === 'string' ? node : `<${node.tagName}>`
+		assert.deepEqual(parts(note), expected, JSON.stringify(translations));
+		for (const link of note.children.filter(
+			(child) => child.tagName === 'a'
+		)) {
+			assert.equal(link.href, downgradesUrl);
+			assert.equal(
+				link.textContent,
+				'Allow downgrades',
+				'A blank translated name falls back to the default.'
+			);
+		}
+	}
+});
+
+test('branch release browser never calls an eligible older release a blocked downgrade', async () => {
+	for (const settingsUrl of [downgradesUrl, undefined]) {
+		const harness = olderOnly();
+		Object.assign(harness.browser.dataset, {
+			ranBoosterBranchStable: 'list',
+		});
+		if (settingsUrl) {
+			harness.browser.dataset.ranBoosterManagedReleaseDowngradesUrl =
+				settingsUrl;
+		}
+		harness.browser.closest = () => null;
+		harness.initialize(harness.browser);
+		await flush();
+		assert.ok(
+			descendants(harness.nodes.get('candidate-list')).some((node) =>
+				node.textContent?.includes('1.0.0')
 			),
-			translations['Older releases need %s in Settings.']
-				? ['In Settings, ', '<a>', ' lets older releases install.']
-				: ['Older releases need ', '<a>', ' in Settings.'],
-			'A numbered placeholder places the link too.'
+			'The older release is listed.'
+		);
+		assert.deepEqual(
+			explanations(harness),
+			[],
+			'A switch from Branch may land on an older release.'
 		);
 	}
 });

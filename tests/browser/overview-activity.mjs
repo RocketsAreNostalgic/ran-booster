@@ -30,7 +30,7 @@ export async function measureOverviewActivity(tab) {
 			) {
 				result = blend(
 					result,
-					color(getComputedStyle(current).backgroundColor)
+					color(window.getComputedStyle(current).backgroundColor)
 				);
 			}
 			return blend(result, [255, 255, 255, 1]);
@@ -62,17 +62,18 @@ export async function measureOverviewActivity(tab) {
 			cardPresent: Boolean(card),
 			listPresent: Boolean(list),
 			rows: rows.map((row, index) => {
-				const style = getComputedStyle(row);
+				const style = window.getComputedStyle(row);
 				const rect = row.getBoundingClientRect();
 				const content = row.querySelector(':scope > div');
 				const badge = row.querySelector(':scope > .ran-booster-badge');
-				if (!content || !badge)
+				if (!content || !badge) {
 					throw new Error(
 						`Activity row ${index + 1} is missing content or badge.`
 					);
+				}
 				const contentRect = content.getBoundingClientRect();
 				const badgeRect = badge.getBoundingClientRect();
-				const badgeStyle = getComputedStyle(badge);
+				const badgeStyle = window.getComputedStyle(badge);
 				const range = document.createRange();
 				range.selectNodeContents(badge);
 				const lines = [...range.getClientRects()].filter(
@@ -88,7 +89,9 @@ export async function measureOverviewActivity(tab) {
 					height: rect.height,
 					width: row.clientWidth,
 					contentWidth: contentRect.width,
-					contentFontSize: number(getComputedStyle(content).fontSize),
+					contentFontSize: number(
+						window.getComputedStyle(content).fontSize
+					),
 					sharesVerticalBand:
 						Math.min(contentRect.bottom, badgeRect.bottom) -
 							Math.max(contentRect.top, badgeRect.top) >
@@ -160,14 +163,17 @@ export async function assertOverviewActivity(
 ) {
 	const result = await measureOverviewActivity(tab);
 	const assert = (condition, message) => {
-		if (!condition) throw new Error(message);
+		if (!condition) {
+			throw new Error(message);
+		}
 	};
 	assert(result.cardPresent, 'Overview Activity card is missing.');
-	if (expectedRows !== undefined)
+	if (expectedRows !== undefined) {
 		assert(
 			result.rows.length === expectedRows,
 			`Expected ${expectedRows} Activity rows, found ${result.rows.length}.`
 		);
+	}
 	result.rows.forEach((row, index) => {
 		const label = `Activity row ${index + 1}`;
 		assert(
@@ -196,11 +202,12 @@ export async function assertOverviewActivity(
 			row.badge.contrast >= 4.5,
 			`${label} badge contrast is below 4.5:1.`
 		);
-		if (compact && row.badge.lines <= 1)
+		if (compact && row.badge.lines <= 1) {
 			assert(
 				row.badge.height <= 22,
 				`${label} one-line badge exceeds 22px.`
 			);
+		}
 	});
 	return result;
 }

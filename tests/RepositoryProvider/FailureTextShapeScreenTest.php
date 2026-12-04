@@ -15,8 +15,9 @@ use RAN\UpdaterSupport\V1\FailureText;
 
 /**
  * Core applies the shared ran-updater-support screener at every failure-text sink.
- * The shared hostile/benign corpus is the cross-package contract: the policy itself
- * is tested in that package, and these tests prove Core's sinks honour it.
+ * Direct FailureText::display() and FailureText::strict() corpus checks live in
+ * the locked ran/updater-support package (tests/failure-text.php); these tests
+ * prove Core's sinks honour the shared corpus and 512-byte sink bound.
  */
 #[CoversClass( ProviderDiagnosticResult::class )]
 #[CoversClass( InvalidCredentialInput::class )]
@@ -47,16 +48,6 @@ final class FailureTextShapeScreenTest extends TestCase {
 	}
 
 	/** @return array<string, array{string}> */
-	public static function strict_only(): array {
-		return self::labelled( 'strict_only' );
-	}
-
-	/** @return array<string, array{string}> */
-	public static function display_only(): array {
-		return self::labelled( 'display_only' );
-	}
-
-	/** @return array<string, array{string}> */
 	public static function benign(): array {
 		return self::labelled( 'benign' );
 	}
@@ -65,30 +56,6 @@ final class FailureTextShapeScreenTest extends TestCase {
 		foreach ( array( 'hostile', 'strict_only', 'display_only', 'benign' ) as $group ) {
 			self::assertNotSame( array(), self::corpus()[ $group ] ?? array(), $group );
 		}
-	}
-
-	#[DataProvider( 'hostile' )]
-	public function test_hostile_text_is_dropped_by_display_and_strict( string $text ): void {
-		self::assertNull( FailureText::display( $text, 512 ) );
-		self::assertNull( FailureText::strict( $text, 512 ) );
-	}
-
-	#[DataProvider( 'strict_only' )]
-	public function test_credential_prose_is_dropped_by_strict_and_kept_by_display( string $text ): void {
-		self::assertNull( FailureText::strict( $text, 512 ) );
-		self::assertNotNull( FailureText::display( $text, 512 ) );
-	}
-
-	#[DataProvider( 'display_only' )]
-	public function test_curated_sentences_are_kept_by_display_and_dropped_by_strict( string $text ): void {
-		self::assertNotNull( FailureText::display( $text, 512 ) );
-		self::assertNull( FailureText::strict( $text, 512 ) );
-	}
-
-	#[DataProvider( 'benign' )]
-	public function test_benign_text_survives_both_modes( string $text ): void {
-		self::assertNotNull( FailureText::display( $text, 512 ) );
-		self::assertNotNull( FailureText::strict( $text, 512 ) );
 	}
 
 	#[DataProvider( 'hostile' )]
@@ -148,9 +115,11 @@ final class FailureTextShapeScreenTest extends TestCase {
 	}
 
 	#[DataProvider( 'benign' )]
-	public function test_benign_entries_are_accepted_by_the_diagnostic_result( string $text ): void {
+	public function test_benign_entries_are_accepted_by_the_diagnostic_result_within_the_sink_bound( string $text ): void {
 		if ( strlen( $text ) > 512 ) {
-			self::markTestSkipped( 'Longer than the 512 byte sink bound.' );
+			$this->assert_over_length_rejected_by_sinks( $text );
+
+			return;
 		}
 		self::assertSame( $text, ( new ProviderDiagnosticResult( 'pass', 'x', $text, 'No action required.' ) )->message );
 	}
@@ -163,14 +132,68 @@ final class FailureTextShapeScreenTest extends TestCase {
 	}
 
 	public function test_text_longer_than_the_sink_bound_is_not_accepted_by_a_validating_sink(): void {
-		$this->expectException( InvalidArgumentException::class );
+		$at_limit   = str_repeat( 'Plain prose. ', 39 ) . 'Ok ok';
+		$over_limit = $at_limit . '.';
 
-		new ProviderDiagnosticResult( 'fail', 'x', str_repeat( 'a ', 257 ), 'Retry later.' );
+		self::assertSame( 512, strlen( $at_limit ) );
+		self::assertSame( 513, strlen( $over_limit ) );
+		self::assertSame( $at_limit, FailureText::display( $at_limit, 512 ) );
+		self::assertSame( $at_limit, FailureText::strict( $at_limit, 512 ) );
+		self::assertSame( $over_limit, FailureText::display( $over_limit, FailureText::MAX_INPUT_LENGTH ), 'The 513-byte fixture must pass shape screening so only the 512-byte sink limit rejects it.' );
+		self::assertSame( $over_limit, FailureText::strict( $over_limit, FailureText::MAX_INPUT_LENGTH ), 'The 513-byte fixture must pass strict shape screening so only the 512-byte sink limit rejects it.' );
+
+		$diagnostic = new ProviderDiagnosticResult( 'pass', 'x', $at_limit, $at_limit );
+		self::assertSame( $at_limit, $diagnostic->message );
+		self::assertSame( $at_limit, $diagnostic->remediation );
+
+		$credential = new InvalidCredentialInput( InvalidCredentialInput::INVALID_SECRET_SHAPE, $at_limit );
+		self::assertSame( $at_limit, $credential->getMessage() );
+
+		$configuration = array(
+			'endpoint'     => 'matched',
+			'events'       => 'matched',
+			'content_type' => 'matched',
+			'active'       => 'matched',
+		);
+		$webhook       = new RepositoryWebhookOperationResult( 'succeeded', 'configured_pending_delivery', '2026-08-02T20:00:00Z', '77', $configuration, 'configured_pending_delivery', $at_limit );
+		self::assertSame( $at_limit, $webhook->to_array()['remediation'] );
+
+		$this->assert_over_length_rejected_by_sinks( $over_limit );
 	}
 
 	public function test_surrounding_spaces_are_not_a_valid_message(): void {
 		$this->expectException( InvalidArgumentException::class );
 
 		new ProviderDiagnosticResult( 'fail', 'x', ' Retry later. ', 'Retry later.' );
+	}
+
+	private function assert_over_length_rejected_by_sinks( string $text ): void {
+		self::assertGreaterThan( 512, strlen( $text ) );
+		foreach ( array( array( $text, 'Retry later.' ), array( 'Retry later.', $text ) ) as $pair ) {
+			$rejected = false;
+			try {
+				new ProviderDiagnosticResult( 'fail', 'x', $pair[0], $pair[1] );
+			} catch ( InvalidArgumentException ) {
+				$rejected = true;
+			}
+			self::assertTrue( $rejected, 'Over-length text was accepted by ProviderDiagnosticResult.' );
+		}
+
+		$failure = new InvalidCredentialInput( InvalidCredentialInput::INVALID_SECRET_SHAPE, $text );
+		self::assertSame( 'The secret does not have the expected format. Check it and try again.', $failure->getMessage() );
+
+		$configuration = array(
+			'endpoint'     => 'matched',
+			'events'       => 'matched',
+			'content_type' => 'matched',
+			'active'       => 'matched',
+		);
+		$rejected      = false;
+		try {
+			new RepositoryWebhookOperationResult( 'succeeded', 'configured_pending_delivery', '2026-08-02T20:00:00Z', '77', $configuration, 'configured_pending_delivery', $text );
+		} catch ( InvalidArgumentException ) {
+			$rejected = true;
+		}
+		self::assertTrue( $rejected, 'Over-length remediation was accepted by RepositoryWebhookOperationResult.' );
 	}
 }

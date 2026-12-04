@@ -33,14 +33,15 @@ export async function assertCreateNoteFits(tab, fallbackHeight) {
 
 export async function assertNavigationProgress(tab, selector, busy = false) {
 	return tab.playwright.evaluate(
-		({ selector, busy }) => {
-			const progress = document.querySelector(selector);
+		({ progressSelector, isBusy }) => {
+			const progress = document.querySelector(progressSelector);
 			const spinner = progress?.querySelector('.spinner.is-active');
-			if (!progress || !spinner)
+			if (!progress || !spinner) {
 				throw new Error('Progress spinner is missing.');
+			}
 			const rect = progress.getBoundingClientRect();
-			const spinnerStyle = getComputedStyle(spinner);
-			const progressStyle = getComputedStyle(progress);
+			const spinnerStyle = window.getComputedStyle(spinner);
+			const progressStyle = window.getComputedStyle(progress);
 			if (
 				rect.width <= 0 ||
 				rect.height <= 0 ||
@@ -48,9 +49,9 @@ export async function assertNavigationProgress(tab, selector, busy = false) {
 			) {
 				throw new Error('Progress slot is not reserved.');
 			}
-			if ((spinnerStyle.visibility === 'visible') !== busy) {
+			if ((spinnerStyle.visibility === 'visible') !== isBusy) {
 				throw new Error(
-					`Spinner visibility is ${spinnerStyle.visibility}; busy is ${busy}.`
+					`Spinner visibility is ${spinnerStyle.visibility}; busy is ${isBusy}.`
 				);
 			}
 			return {
@@ -59,7 +60,7 @@ export async function assertNavigationProgress(tab, selector, busy = false) {
 				visibility: spinnerStyle.visibility,
 			};
 		},
-		{ selector, busy }
+		{ progressSelector: selector, isBusy: busy }
 	);
 }
 
@@ -124,21 +125,23 @@ export async function assertSourceRouteKeyboardRegression(
 export async function assertPackageSettingsContainment(tab) {
 	await tab.playwright.waitForLoadState({ state: 'load' });
 	return tab.playwright.evaluate(() => {
-		const assert = (condition, message) => {
-			if (!condition) throw new Error(message);
+		const assertCondition = (condition, message) => {
+			if (!condition) {
+				throw new Error(message);
+			}
 		};
 		const main = document.querySelector(
 			'.ran-booster-package-settings__main'
 		);
-		assert(main, 'Package settings main region is missing.');
-		assert(
+		assertCondition(main, 'Package settings main region is missing.');
+		assertCondition(
 			document.documentElement.scrollWidth <= window.innerWidth + 1,
 			'Package page causes horizontal viewport overflow.'
 		);
 
 		const mainRect = main.getBoundingClientRect();
 		const visible = (element) => {
-			const style = getComputedStyle(element);
+			const style = window.getComputedStyle(element);
 			const rect = element.getBoundingClientRect();
 			return (
 				style.display !== 'none' &&
@@ -149,7 +152,10 @@ export async function assertPackageSettingsContainment(tab) {
 		};
 		const boxedParent = (element) => {
 			let parent = element.parentElement;
-			while (parent && getComputedStyle(parent).display === 'contents') {
+			while (
+				parent &&
+				window.getComputedStyle(parent).display === 'contents'
+			) {
 				parent = parent.parentElement;
 			}
 			return parent;
@@ -158,26 +164,28 @@ export async function assertPackageSettingsContainment(tab) {
 			const rect = element.getBoundingClientRect();
 			const parentRect =
 				boxedParent(element)?.getBoundingClientRect() || mainRect;
-			assert(
+			assertCondition(
 				rect.left >= parentRect.left - 1 &&
 					rect.right <= parentRect.right + 1,
 				`${label} escapes its parent region.`
 			);
-			assert(
+			assertCondition(
 				element.scrollWidth <= element.clientWidth + 2,
 				`${label} has horizontal overflow.`
 			);
 		};
 
 		main.querySelectorAll('button, .button').forEach((button) => {
-			if (visible(button))
+			if (visible(button)) {
 				assertInside(button, `Button ${button.textContent.trim()}`);
+			}
 		});
 		main.querySelectorAll(
 			'.ran-booster-package-danger-zone__actions label'
 		).forEach((label) => {
-			if (visible(label))
+			if (visible(label)) {
 				assertInside(label, `Danger label ${label.textContent.trim()}`);
+			}
 		});
 
 		const reinstall = main.querySelector(
@@ -187,12 +195,12 @@ export async function assertPackageSettingsContainment(tab) {
 			const reason = document.getElementById(
 				reinstall.getAttribute('aria-describedby') || ''
 			);
-			assert(
+			assertCondition(
 				reason?.getAttribute('role') === 'tooltip',
 				'A disabled Reinstall must describe itself with a reason tooltip.'
 			);
 		}
-		assert(
+		assertCondition(
 			!main.querySelector('[data-ran-booster-reinstall-guidance]'),
 			'The inline Reinstall guidance line is removed.'
 		);
@@ -203,7 +211,7 @@ export async function assertPackageSettingsContainment(tab) {
 
 async function activeElementState(tab, expectedSelector = '') {
 	return tab.playwright.evaluate((selector) => {
-		const active = document.activeElement;
+		const active = document.documentElement?.ownerDocument?.activeElement;
 		return {
 			id: active?.id || '',
 			inWpBody: Boolean(active?.closest?.('#wpbody-content')),
@@ -216,7 +224,9 @@ async function activeElementState(tab, expectedSelector = '') {
 }
 
 function assert(condition, message) {
-	if (!condition) throw new Error(message);
+	if (!condition) {
+		throw new Error(message);
+	}
 }
 
 function assertEqual(actual, expected, message) {

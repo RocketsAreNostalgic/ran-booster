@@ -149,13 +149,7 @@ final class CredentialSelfDestructPurgerTest extends TestCase {
 		$GLOBALS['ran_booster_purger_test_doing_ajax'] = $doing_ajax;
 		$GLOBALS['ran_booster_purger_test_logged_in']  = $logged_in;
 		$GLOBALS['ran_booster_purger_test_can_manage'] = $can_manage;
-		// phpcs:ignore Squiz.PHP.Eval.Discouraged -- Isolated separate-process test defines namespace-local WordPress gate functions without leaking across tests.
-		eval(
-			'namespace RAN\\Admin;
-			function wp_doing_ajax(): bool { return (bool) $GLOBALS["ran_booster_purger_test_doing_ajax"]; }
-			function is_user_logged_in(): bool { return (bool) $GLOBALS["ran_booster_purger_test_logged_in"]; }
-			function current_user_can( string $cap ): bool { return "manage_options" === $cap && (bool) $GLOBALS["ran_booster_purger_test_can_manage"]; }'
-		);
+		require_once dirname( __DIR__ ) . '/Support/CredentialSelfDestructPurgerWordPressFunctions.php';
 
 		$secrets = new PurgerSecretsFile( array() );
 		$purger  = new CredentialSelfDestructPurger(

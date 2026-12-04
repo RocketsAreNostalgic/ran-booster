@@ -5929,6 +5929,55 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	#[DataProvider( 'update_calls' )]
+	public function test_a_same_type_update_started_from_the_generic_post_save_action_announces_before_returning( string $transient ): void {
+		$heard                               = $this->update_call_world( false );
+		$GLOBALS['ran_booster_update_calls'] = array(
+			array( self::check( 'no_newer_candidate' ) ),
+			array( self::check( 'update_available' ) ),
+		);
+		/** @var \ArrayObject<int, array{string, int, list<string>}> $after_nested */
+		$after_nested = new \ArrayObject();
+		/** @var \ArrayObject<int, array{string, int, list<string>}> $after_post_save */
+		$after_post_save                         = new \ArrayObject();
+		$started                                 = false;
+		$GLOBALS['ran_booster_post_set_actions'] = array(
+			static function ( string $saved, mixed $value ) use ( $transient, $heard, $after_nested, $after_post_save, &$started ): void {
+				if ( $transient === $saved && 'checked' === $value && ! $started ) {
+					$started = true;
+					// Reset the transient so the nested call's preliminary and final saves both write.
+					unset( $GLOBALS['ran_booster_transients'][ $transient ] );
+					self::update( $transient )();
+					$after_nested->exchangeArray( $heard->getArrayCopy() );
+					// An outcome stored after the nested call returns also announces before the outer call returns.
+					$GLOBALS['ran_booster_check']( 'no_candidates' );
+					$after_post_save->exchangeArray( $heard->getArrayCopy() );
+				}
+			},
+		);
+		self::update( $transient )();
+
+		$outer_saves  = array( "{$transient}=preliminary", "{$transient}=checked" );
+		$nested_saves = array_merge( $outer_saves, $outer_saves );
+		self::assertSame(
+			array(
+				array( 'no_newer_candidate', 1, $outer_saves ),
+				array( 'update_available', 2, $nested_saves ),
+			),
+			$after_nested->getArrayCopy()
+		);
+		self::assertSame(
+			array(
+				array( 'no_newer_candidate', 1, $outer_saves ),
+				array( 'update_available', 2, $nested_saves ),
+				array( 'no_candidates', 3, $nested_saves ),
+			),
+			$after_post_save->getArrayCopy()
+		);
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	#[DataProvider( 'update_calls' )]
 	public function test_an_unchanged_update_save_announces_at_the_next_announcement_or_the_request_end( string $transient ): void {
 		$heard                                        = $this->update_call_world( false );
 		$GLOBALS['ran_booster_checked'][ $transient ] = 'preliminary';

@@ -47,7 +47,7 @@ final class ActivityStore {
 
 	/** @var array<string, int> The line of the outermost update call's first save, by transient: its preliminary save. */
 	private static array $preliminary = array();
-	/** @var array<string, int> The final save line of an update call whose hold was already released, by transient. */
+	/** @var array<string, array<int, int>> Final save lines of update calls whose holds were already released, by transient and bottom-up stack depth. */
 	private static array $saved = array();
 	/** Whether the response has ended with a download, so listeners' output is discarded for the rest of the request. */
 	private static bool $discarding = false;
@@ -486,8 +486,7 @@ final class ActivityStore {
 	 */
 	public static function defer_update_checks(): void {
 		foreach ( array( 'update_plugins', 'update_themes' ) as $transient ) {
-			$calls = self::update_calls( $transient )[0];
-			if ( array() !== $calls && ( 1 !== count( $calls ) || array( 'set_site_transient', self::$saved[ $transient ] ?? 0 ) !== $calls[0] ) ) {
+			if ( array() !== self::update_calls( $transient )[0] ) {
 				self::$deferred[ $transient ] = true;
 			}
 		}
@@ -499,12 +498,9 @@ final class ActivityStore {
 	 * a line no later than the recorded one starts a new call.
 	 */
 	public static function update_checks_saving( string $transient ): void {
-		$line = self::direct_save( $transient );
-		if ( null !== $line ) {
-			unset( self::$saved[ $transient ] );
-			if ( $line <= ( self::$preliminary[ $transient ] ?? PHP_INT_MAX ) ) {
-				self::$preliminary[ $transient ] = $line;
-			}
+		$save = self::direct_save( $transient );
+		if ( null !== $save && $save[0] <= ( self::$preliminary[ $transient ] ?? PHP_INT_MAX ) ) {
+			self::$preliminary[ $transient ] = $save[0];
 		}
 	}
 
@@ -513,31 +509,48 @@ final class ActivityStore {
 	 * another save, or one a nested call or another hook makes.
 	 */
 	public static function update_checks_saved( string $transient ): void {
-		$line = self::direct_save( $transient );
-		if ( null !== $line && $line > ( self::$preliminary[ $transient ] ?? PHP_INT_MAX ) ) {
+		$save = self::direct_save( $transient );
+		if ( null !== $save && $save[0] > ( self::$preliminary[ $transient ] ?? PHP_INT_MAX ) ) {
 			unset( self::$preliminary[ $transient ], self::$deferred[ $transient ] );
-			self::$saved[ $transient ] = $line;
+			self::$saved[ $transient ][ $save[1] ] = $save[0];
 		}
 		self::release();
 	}
 
-	/** The line of the outermost update call's own set_site_transient() call when this is it, and no save is nested. */
-	private static function direct_save( string $transient ): ?int {
+	/**
+	 * The line and stack depth of the outermost active update call's own set_site_transient() call when this is it,
+	 * and no save is nested.
+	 *
+	 * @return ?array{int, int}
+	 */
+	private static function direct_save( string $transient ): ?array {
 		[ $calls, $saves ] = self::update_calls( $transient );
-		return 1 === $saves && 1 === count( $calls ) && 'set_site_transient' === $calls[0][0] ? $calls[0][1] : null;
+		return 1 === $saves && 1 === count( $calls ) && 'set_site_transient' === $calls[0][0] ? array( $calls[0][1], $calls[0][2] ) : null;
 	}
 
 	/**
 	 * Read from the real call stack, because WordPress leaves a hook an exception unwound on its current-filter
-	 * list: each live global wp_update_{transient}() call, innermost first, with the global function it is calling
-	 * and the line it calls it from, and how many global set_site_transient() calls are live inside the outermost
-	 * one, so a save that started the update call does not count.
+	 * list: each active global wp_update_{transient}() call above any already-saved outer call, innermost first, with
+	 * the global function it is calling, the line it calls it from and its bottom-up stack depth, and how many global
+	 * set_site_transient() calls are live inside the outermost active one.
 	 *
-	 * @return array{list<array{string, int}>, int}
+	 * @return array{list<array{string, int, int}>, int}
 	 */
 	private static function update_calls( string $transient ): array {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- Reads which WordPress update call is still running; nothing is printed or stored.
 		$frames = debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS );
+		$total  = count( $frames );
+		foreach ( self::$saved[ $transient ] ?? array() as $depth => $saved_line ) {
+			$idx    = $total - $depth;
+			$frame  = $frames[ $idx ] ?? array();
+			$callee = $idx > 0 ? ( $frames[ $idx - 1 ] ?? array() ) : array();
+			if ( isset( $frame['class'] ) || isset( $callee['class'] ) || ( $frame['function'] ?? '' ) !== 'wp_' . $transient || 'set_site_transient' !== ( $callee['function'] ?? '' ) || ( $callee['line'] ?? 0 ) !== $saved_line ) {
+				unset( self::$saved[ $transient ][ $depth ] );
+			}
+		}
+		if ( array() === ( self::$saved[ $transient ] ?? null ) ) {
+			unset( self::$saved[ $transient ] );
+		}
 		$calls  = array();
 		$saves  = 0;
 		$inside = 0;
@@ -547,8 +560,12 @@ final class ActivityStore {
 			}
 			$inside += 'set_site_transient' === $frame['function'] ? 1 : 0;
 			if ( 'wp_' . $transient === $frame['function'] ) {
+				$depth = $total - $index;
+				if ( isset( self::$saved[ $transient ][ $depth ] ) ) {
+					break;
+				}
 				$callee  = $frames[ $index - 1 ] ?? array();
-				$calls[] = array( isset( $callee['class'] ) ? '' : $callee['function'] ?? '', $callee['line'] ?? 0 );
+				$calls[] = array( isset( $callee['class'] ) ? '' : $callee['function'] ?? '', $callee['line'] ?? 0, $depth );
 				$saves   = $inside;
 			}
 		}
@@ -559,7 +576,7 @@ final class ActivityStore {
 	private static function release(): void {
 		foreach ( array_keys( self::$deferred + self::$saved ) as $transient ) {
 			if ( array() === self::update_calls( $transient )[0] ) {
-				unset( self::$deferred[ $transient ], self::$saved[ $transient ] );
+				unset( self::$deferred[ $transient ] );
 			}
 		}
 		if ( 0 === self::$holding && array() === self::$deferred ) {

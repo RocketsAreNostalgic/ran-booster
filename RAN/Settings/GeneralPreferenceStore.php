@@ -19,6 +19,7 @@ final class GeneralPreferenceStore {
 		'numeric'               => array( 'history_rows', 'history_days', 'max_download_bytes' ),
 		'branch_sources'        => array( 'branch_sources' ),
 		'prerelease_sources'    => array( 'prerelease_sources' ),
+		'downgrades'            => array( 'downgrades' ),
 	);
 
 	/**
@@ -26,7 +27,7 @@ final class GeneralPreferenceStore {
 	 * saved only on its own, never by an all-fields save. A document without its counter is still
 	 * valid: the counter starts at zero.
 	 */
-	private const LATER_SCOPES = array( 'branch_sources', 'prerelease_sources' );
+	private const LATER_SCOPES = array( 'branch_sources', 'prerelease_sources', 'downgrades' );
 
 	private const DEFAULTS = array(
 		'hide_github'           => false,
@@ -36,6 +37,7 @@ final class GeneralPreferenceStore {
 		'max_download_bytes'    => PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES,
 		'branch_sources'        => false,
 		'prerelease_sources'    => false,
+		'downgrades'            => false,
 	);
 
 	/** @return array{exists:bool,token:string,malformed:bool} */
@@ -308,7 +310,7 @@ final class GeneralPreferenceStore {
 		$parsed = array();
 		foreach ( $editable as $key ) {
 			$value = $submitted[ $key ];
-			if ( in_array( $key, array( 'hide_github', 'self_update_discovery', 'branch_sources', 'prerelease_sources' ), true ) ) {
+			if ( in_array( $key, array( 'hide_github', 'self_update_discovery', 'branch_sources', 'prerelease_sources', 'downgrades' ), true ) ) {
 				if ( ! is_string( $value ) || ! in_array( $value, array( '0', '1' ), true ) ) {
 					return null;
 				}
@@ -387,18 +389,19 @@ final class GeneralPreferenceStore {
 			'max_download_bytes'    => $this->integer_projection( $document, 'max_download_bytes', 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', PackageArtifactLimit::MINIMUM_ARTIFACT_BYTES, PackageArtifactLimit::MAXIMUM_ARTIFACT_BYTES ),
 			'branch_sources'        => $this->source_override_projection( $document, 'branch_sources' ),
 			'prerelease_sources'    => $this->source_override_projection( $document, 'prerelease_sources' ),
+			'downgrades'            => $this->source_override_projection( $document, 'downgrades' ),
 		);
 	}
 
 	/**
-	 * A development site forces it on and locked, as PackageSourceGate allows both sources
+	 * A development site forces it on and locked, as PackageSourceGate allows every override
 	 * there first; the saved value is kept, unread, for when the site stops being one. Then
-	 * its own constant (RAN_BOOSTER_ALLOW_BRANCH_SOURCES or RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES)
-	 * wins. A saved "on" holds only for the site address it was turned on for, so a database
-	 * copied to another site arrives with it off ('address_changed').
+	 * its own constant (RAN_BOOSTER_ALLOW_ and the key in upper case) wins. A saved "on" holds only
+	 * for the site address it was turned on for, so a database copied to another site arrives
+	 * with it off ('address_changed').
 	 *
 	 * @param array<string,mixed> $document
-	 * @param 'branch_sources'|'prerelease_sources' $key
+	 * @param 'branch_sources'|'prerelease_sources'|'downgrades' $key
 	 * @return array{value:bool,source:'default'|'saved'|'code',locked:bool,error:?string}
 	 */
 	private function source_override_projection( array $document, string $key ): array {
@@ -553,7 +556,7 @@ final class GeneralPreferenceStore {
 		return match ( $key ) {
 			'hide_github' => false,
 			'self_update_discovery' => true,
-			'branch_sources', 'prerelease_sources' => false,
+			'branch_sources', 'prerelease_sources', 'downgrades' => false,
 			default => throw new \LogicException( 'Unknown boolean preference.' ),
 		};
 	}

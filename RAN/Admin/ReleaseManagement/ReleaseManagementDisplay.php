@@ -581,7 +581,10 @@ final class ReleaseManagementDisplay {
 				data-ran-booster-branch-preview="<?php echo esc_attr( $nonce_actions['branch_list_prerelease'] ); ?>"
 				<?php } else { ?>
 				data-ran-booster-managed-release-post-url="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"
-				data-ran-booster-managed-release-older="<?php echo 'manual' === $status->deployment_policy() && \RAN\Deployment\PackageSourceGate::allows( 'prerelease_sources' ) ? 'true' : 'false'; ?>"
+				data-ran-booster-managed-release-older="<?php echo 'manual' === $status->deployment_policy() && \RAN\Deployment\PackageSourceGate::allows( 'downgrades' ) ? 'true' : 'false'; ?>"
+					<?php if ( 'manual' === $status->deployment_policy() && ! \RAN\Deployment\PackageSourceGate::allows( 'downgrades' ) && current_user_can( 'manage_options' ) ) { ?>
+				data-ran-booster-managed-release-downgrades-url="<?php echo esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster-settings#ran-booster-general-downgrades' ); ?>"
+				<?php } ?>
 				data-ran-booster-managed-release-inspect-nonce="<?php echo esc_attr( $inspect_nonce ); ?>"
 				<?php } ?>
 			data-ran-booster-managed-release-ajax-url="<?php echo esc_url( admin_url( 'admin-ajax.php' ) ); ?>"

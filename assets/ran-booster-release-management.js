@@ -836,10 +836,29 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					)
 				) {
 					const warning = document.createElement('p');
-					warning.textContent = wp.i18n.__(
-						'Downgrades are unavailable because package data migrations may not be reversible. For recovery, follow the package-specific instructions or restore a backup.',
-						'ran-booster'
-					);
+					const settingsUrl =
+						managedBrowser.dataset
+							.ranBoosterManagedReleaseDowngradesUrl;
+					if (settingsUrl) {
+						const link = document.createElement('a');
+						link.href = settingsUrl;
+						link.textContent = wp.i18n.__(
+							'Allow downgrades',
+							'ran-booster'
+						);
+						/* translators: %s: the linked "Allow downgrades" setting name. */
+						const sentence = wp.i18n.__(
+							'Older releases need %s in Settings.',
+							'ran-booster'
+						);
+						const [before, after = ''] = sentence.split('%s');
+						warning.append(before, link, after);
+					} else {
+						warning.textContent = wp.i18n.__(
+							'Downgrades are unavailable because package data migrations may not be reversible. For recovery, follow the package-specific instructions or restore a backup.',
+							'ran-booster'
+						);
+					}
 					body.append(warning);
 				}
 				earlier.forEach((candidate) =>

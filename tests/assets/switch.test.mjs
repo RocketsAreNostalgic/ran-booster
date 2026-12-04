@@ -495,6 +495,7 @@ test('every General switch scope mounts the public switch', () => {
 		'self_update_discovery',
 		'branch_sources',
 		'prerelease_sources',
+		'downgrades',
 	]) {
 		const f = fixture();
 		const s = f.generalSwitch({ scope });

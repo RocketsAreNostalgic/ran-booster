@@ -526,6 +526,7 @@
 						'ran-booster-general-self_update_discovery',
 						'ran-booster-general-branch_sources',
 						'ran-booster-general-prerelease_sources',
+						'ran-booster-general-downgrades',
 						'ran-booster-general-numeric',
 					].includes(detail.target.id)) ||
 				(packageType &&
@@ -931,6 +932,7 @@
 				'self_update_discovery',
 				'branch_sources',
 				'prerelease_sources',
+				'downgrades',
 			].includes(form.dataset?.ranBoosterSettingsScope);
 			const controls = Array.from(
 				new Set([

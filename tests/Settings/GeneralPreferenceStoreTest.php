@@ -688,6 +688,7 @@ final class GeneralPreferenceStoreTest extends TestCase {
 	public static function source_overrides(): iterable {
 		yield 'branch' => array( 'branch_sources', 'prerelease_sources', 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES' );
 		yield 'pre-release' => array( 'prerelease_sources', 'branch_sources', 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES' );
+		yield 'downgrades' => array( 'downgrades', 'prerelease_sources', 'RAN_BOOSTER_ALLOW_DOWNGRADES' );
 	}
 
 	#[DataProvider( 'source_overrides' )]
@@ -788,10 +789,12 @@ final class GeneralPreferenceStoreTest extends TestCase {
 		);
 		self::assertFalse( $store->snapshot()['malformed'] );
 		self::assertArrayNotHasKey( 'package_sources', $store->projection() );
-		self::assertSame( array( false, false ), array( $store->projection()['branch_sources']['value'], $store->projection()['prerelease_sources']['value'] ) );
+		self::assertSame( array( false, false, false ), array( $store->projection()['branch_sources']['value'], $store->projection()['prerelease_sources']['value'], $store->projection()['downgrades']['value'] ) );
 		self::assertSame( 'saved', $store->save( $store->view_snapshot()['tokens']['numeric'], array_slice( $this->submission(), 2 ), $lock, $eligible, 'numeric' ) );
 		self::assertSame( 'saved', $store->save( $store->view_snapshot()['tokens']['branch_sources'], array( 'branch_sources' => '1' ), $lock, $eligible, 'branch_sources' ) );
 		self::assertSame( 'saved', $store->save( $store->view_snapshot()['tokens']['prerelease_sources'], array( 'prerelease_sources' => '1' ), $lock, $eligible, 'prerelease_sources' ) );
+		self::assertFalse( $store->projection()['downgrades']['value'], 'Allow Preview tracks does not turn on downgrades.' );
+		self::assertSame( 'saved', $store->save( $store->view_snapshot()['tokens']['downgrades'], array( 'downgrades' => '1' ), $lock, $eligible, 'downgrades' ) );
 		self::assertSame(
 			array(
 				'hide_github'           => 2,
@@ -800,6 +803,7 @@ final class GeneralPreferenceStoreTest extends TestCase {
 				'package_sources'       => 3,
 				'branch_sources'        => 1,
 				'prerelease_sources'    => 1,
+				'downgrades'            => 1,
 			),
 			\RAN\Settings\maybe_unserialize( $GLOBALS['ran_booster_general_preference_raw'] )['_revisions']
 		);
@@ -823,8 +827,8 @@ final class GeneralPreferenceStoreTest extends TestCase {
 			'locked' => true,
 			'error'  => null,
 		);
-		self::assertSame( array( $on, $on ), array( $store->projection()['branch_sources'], $store->projection()['prerelease_sources'] ), 'A development site wins over the saved value and over a false constant, as PackageSourceGate does.' );
-		foreach ( array( 'branch_sources', 'prerelease_sources' ) as $key ) {
+		self::assertSame( array( $on, $on, $on ), array( $store->projection()['branch_sources'], $store->projection()['prerelease_sources'], $store->projection()['downgrades'] ), 'A development site wins over the saved value and over a false constant, as PackageSourceGate does.' );
+		foreach ( array( 'branch_sources', 'prerelease_sources', 'downgrades' ) as $key ) {
 			self::assertSame( 'invalid', $store->save( $store->view_snapshot()['tokens'][ $key ], array( $key => '0' ), static fn ( callable $operation ): string => $operation(), static fn (): bool => true, $key ), $key );
 		}
 		self::assertSame( $saved, $GLOBALS['ran_booster_general_preference_raw'], 'A posted save leaves the stored value untouched.' );
@@ -832,11 +836,16 @@ final class GeneralPreferenceStoreTest extends TestCase {
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		self::assertSame( array( false, 'address_changed' ), array( $store->projection()['branch_sources']['value'], $store->projection()['branch_sources']['error'] ), 'The saved value applies again once it is no longer a development site.' );
 		self::assertSame( array( false, 'code' ), array( $store->projection()['prerelease_sources']['value'], $store->projection()['prerelease_sources']['source'] ) );
+		self::assertSame( array( false, 'default' ), array( $store->projection()['downgrades']['value'], $store->projection()['downgrades']['source'] ) );
 	}
 
 	#[DataProvider( 'source_overrides' )]
 	public function test_each_source_constant_wins_and_locks_only_its_own_setting( string $key, string $other, string $constant ): void {
-		'RAN_BOOSTER_ALLOW_BRANCH_SOURCES' === $constant ? define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', true ) : define( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', true );
+		match ( $constant ) {
+			'RAN_BOOSTER_ALLOW_BRANCH_SOURCES' => define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', true ),
+			'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES' => define( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', true ),
+			default => define( 'RAN_BOOSTER_ALLOW_DOWNGRADES', true ),
+		};
 		$GLOBALS['ran_booster_test_home_url'] = 'https://example.com';
 		$this->seed(
 			array(
@@ -872,7 +881,11 @@ final class GeneralPreferenceStoreTest extends TestCase {
 
 	#[DataProvider( 'source_overrides' )]
 	public function test_an_invalid_source_constant_counts_as_off( string $key, string $other, string $constant ): void {
-		'RAN_BOOSTER_ALLOW_BRANCH_SOURCES' === $constant ? define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', 'yes' ) : define( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', 'yes' );
+		match ( $constant ) {
+			'RAN_BOOSTER_ALLOW_BRANCH_SOURCES' => define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', 'yes' ),
+			'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES' => define( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', 'yes' ),
+			default => define( 'RAN_BOOSTER_ALLOW_DOWNGRADES', 'yes' ),
+		};
 		$projection = ( new GeneralPreferenceStore() )->projection();
 		self::assertSame( array( false, 'invalid_code' ), array( $projection[ $key ]['value'], $projection[ $key ]['error'] ) );
 		self::assertSame( array( 'default', null ), array( $projection[ $other ]['source'], $projection[ $other ]['error'] ) );

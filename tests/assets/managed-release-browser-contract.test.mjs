@@ -680,6 +680,56 @@ test('managed browser selects and explicitly reviews the newest current candidat
 	);
 });
 
+test('managed browser links disabled older releases to Allow downgrades when Settings can help', async () => {
+	const url =
+		'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-downgrades';
+	for (const settingsUrl of [url, undefined]) {
+		const harness = createHarness([
+			{
+				successful: true,
+				code: 'release_candidates_available',
+				data: {
+					installed_version: '2.0.0',
+					candidates: [
+						candidate(
+							'same',
+							'2.0.0',
+							'same',
+							'2026-08-03T00:00:00Z'
+						),
+						candidate(
+							'old',
+							'1.0.0',
+							'older',
+							'2026-08-02T00:00:00Z'
+						),
+					],
+				},
+			},
+		]);
+		if (settingsUrl) {
+			harness.browser.dataset.ranBoosterManagedReleaseDowngradesUrl =
+				settingsUrl;
+		}
+		harness.initialize(harness.browser);
+		await flush();
+		const warning = descendants(harness.nodes.get('candidate-list')).find(
+			(node) => node.tagName === 'details'
+		).children[1].children[0];
+		if (!settingsUrl) {
+			assert.match(warning.textContent, /Downgrades are unavailable/);
+			assert.equal(warning.children.length, 0, 'No link without a URL.');
+			continue;
+		}
+		const [before, link, after] = warning.children;
+		assert.equal(before, 'Older releases need ');
+		assert.equal(link.tagName, 'a');
+		assert.equal(link.href, url);
+		assert.equal(link.textContent, 'Allow downgrades');
+		assert.equal(after, ' in Settings.');
+	}
+});
+
 test('managed browser keeps the preselected newer candidate outside earlier releases', async () => {
 	const harness = createHarness([
 		{

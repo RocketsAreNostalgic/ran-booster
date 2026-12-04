@@ -1055,6 +1055,7 @@ test('General request capture tracks every scoped target and ignores others', ()
 		['ran-booster-general-self_update_discovery', true],
 		['ran-booster-general-branch_sources', true],
 		['ran-booster-general-prerelease_sources', true],
+		['ran-booster-general-downgrades', true],
 		['ran-booster-general-numeric', true],
 		['ran-booster-general-other', false],
 	]) {
@@ -2094,6 +2095,7 @@ test('General busy state leaves only the mounted switch subtree operable', () =>
 		'self_update_discovery',
 		'branch_sources',
 		'prerelease_sources',
+		'downgrades',
 		'numeric',
 	]) {
 		const state = fixture();

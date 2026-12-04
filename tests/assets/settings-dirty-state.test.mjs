@@ -1791,6 +1791,7 @@ test('startup keeps held General controls stable until activation completes', ()
 		'self_update_discovery',
 		'branch_sources',
 		'prerelease_sources',
+		'downgrades',
 	]) {
 		for (const target of [
 			'track',

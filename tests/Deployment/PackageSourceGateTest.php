@@ -51,19 +51,21 @@ final class PackageSourceGateTest extends TestCase {
 		self::assertSame( ! $development, PackageSourceGate::pauses( PackageSource::BRANCH ) );
 		self::assertSame( ! $development, PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, 'prerelease' ) );
 		self::assertFalse( PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, 'stable' ), 'Stable releases are never paused.' );
+		self::assertSame( $development, PackageSourceGate::allows( 'downgrades' ), 'Only a development site allows downgrades without the override.' );
 	}
 
-	/** @return iterable<string, array{list<string>, bool, bool}> Saved overrides, then whether branch and Preview are paused. */
+	/** @return iterable<string, array{list<string>, bool, bool, bool}> Saved overrides, then whether branch and Preview are paused and downgrades refused. */
 	public static function saved_overrides(): iterable {
-		yield 'neither' => array( array(), true, true );
-		yield 'branch only' => array( array( 'branch_sources' ), false, true );
-		yield 'pre-release only' => array( array( 'prerelease_sources' ), true, false );
-		yield 'both' => array( array( 'branch_sources', 'prerelease_sources' ), false, false );
+		yield 'none' => array( array(), true, true, true );
+		yield 'branch only' => array( array( 'branch_sources' ), false, true, true );
+		yield 'pre-release only' => array( array( 'prerelease_sources' ), true, false, true );
+		yield 'downgrades only' => array( array( 'downgrades' ), true, true, false );
+		yield 'all' => array( array( 'branch_sources', 'prerelease_sources', 'downgrades' ), false, false, false );
 	}
 
 	/** @param list<string> $saved */
 	#[DataProvider( 'saved_overrides' )]
-	public function test_each_saved_override_allows_only_its_own_source_at_its_address( array $saved, bool $branch, bool $preview ): void {
+	public function test_each_saved_override_allows_only_its_own_source_at_its_address( array $saved, bool $branch, bool $preview, bool $downgrades_refused ): void {
 		$this->site( 'production', 'https://example.com/' );
 		$document = array();
 		foreach ( $saved as $key ) {
@@ -73,12 +75,12 @@ final class PackageSourceGateTest extends TestCase {
 			);
 		}
 		$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize( $document );
-		self::assertSame( array( $branch, $preview ), array( PackageSourceGate::pauses( PackageSource::BRANCH ), PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, 'prerelease' ) ) );
+		self::assertSame( array( $branch, $preview, $downgrades_refused ), array( PackageSourceGate::pauses( PackageSource::BRANCH ), PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, 'prerelease' ), ! PackageSourceGate::allows( 'downgrades' ) ) );
 		self::assertFalse( PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, 'stable' ) );
 
 		$GLOBALS['ran_booster_test_home_url'] = 'https://copy.example.com';
 		unset( $GLOBALS['ran_booster_general_preference_cached_option'] );
-		self::assertSame( array( true, true ), array( PackageSourceGate::pauses( PackageSource::BRANCH ), PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, 'prerelease' ) ), 'A copied database arrives paused.' );
+		self::assertSame( array( true, true, true ), array( PackageSourceGate::pauses( PackageSource::BRANCH ), PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, 'prerelease' ), ! PackageSourceGate::allows( 'downgrades' ) ), 'A copied database arrives paused, with downgrades refused.' );
 		try {
 			PackageSourceGate::assert_allowed( PackageSource::RELEASE_ASSET, 'prerelease' );
 			self::fail( 'A paused Preview track must be refused.' );
@@ -120,21 +122,27 @@ final class PackageSourceGateTest extends TestCase {
 		self::assertTrue( PackageSourceGate::pauses( PackageSource::BRANCH, fresh: true ), 'A fence that cannot read the setting stays paused.' );
 	}
 
-	/** @return iterable<string, array{string, bool}> The constant, then whether it allows branch sources rather than Preview. */
+	/** @return iterable<string, array{string, list<bool>}> The constant, then whether branch and Preview stay paused and downgrades stay refused. */
 	public static function source_constants(): iterable {
-		yield 'branch' => array( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', true );
-		yield 'pre-release' => array( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', false );
+		yield 'branch' => array( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', array( false, true, true ) );
+		yield 'pre-release' => array( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', array( true, false, true ) );
+		yield 'downgrades' => array( 'RAN_BOOSTER_ALLOW_DOWNGRADES', array( true, true, false ) );
 	}
 
+	/** @param list<bool> $expected */
 	#[DataProvider( 'source_constants' )]
-	public function test_each_constant_allows_only_its_own_source_on_any_site( string $constant, bool $branch ): void {
-		'RAN_BOOSTER_ALLOW_BRANCH_SOURCES' === $constant ? define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', true ) : define( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', true );
+	public function test_each_constant_allows_only_its_own_source_on_any_site( string $constant, array $expected ): void {
+		match ( $constant ) {
+			'RAN_BOOSTER_ALLOW_BRANCH_SOURCES' => define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', true ),
+			'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES' => define( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', true ),
+			default => define( 'RAN_BOOSTER_ALLOW_DOWNGRADES', true ),
+		};
 		$this->site( 'production', 'https://example.com' );
 
-		$paused = static fn ( bool $fresh ): array => array( PackageSourceGate::pauses( PackageSource::BRANCH, fresh: $fresh ), PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, 'prerelease', $fresh ) );
-		self::assertSame( array( ! $branch, $branch ), $paused( false ) );
+		$paused = static fn ( bool $fresh ): array => array( PackageSourceGate::pauses( PackageSource::BRANCH, fresh: $fresh ), PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, 'prerelease', $fresh ), ! PackageSourceGate::allows( 'downgrades', $fresh ) );
+		self::assertSame( $expected, $paused( false ) );
 		unset( $GLOBALS['wpdb'] );
-		self::assertSame( array( ! $branch, $branch ), $paused( true ), 'A fence reads its own constant before the database.' );
+		self::assertSame( $expected, $paused( true ), 'A fence reads its own constant before the database.' );
 	}
 
 	public function test_a_package_reads_its_release_channel_only_where_preview_tracks_are_paused(): void {

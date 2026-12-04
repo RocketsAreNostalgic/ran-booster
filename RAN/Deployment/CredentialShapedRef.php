@@ -14,10 +14,10 @@ final class CredentialShapedRef extends InvalidArgumentException {
 
 	/**
 	 * A structured vendor prefix followed by 16 letters or digits; an ambiguous one (`npm_`, `sk-`, `gh?-`) only when what
-	 * follows mixes both cases, so `npm_publishbuild20261204` is a word; an AWS key id; Slack's prefixes with their digit
+	 * follows mixes both cases, so `npm_publishbuild20261204` is a word; a Google API key; an AWS key id; Slack's prefixes with their digit
 	 * groups; a bearer value; or Bitbucket's token user.
 	 */
-	private const TOKEN_SHAPE = '/(?<![A-Za-z0-9])(?:(?:gh[pousr]_|github_pat_|gl(?:pat|dt|rt|cbt|ptt|soat)-|(?:sk|pk|rk)_(?:live|test)_|shp(?:at|ca|pa|ss)_|dop_v1_|ya29\.|AT(?:BB|CTT3|ATT3)|eyJ)[A-Za-z0-9]{16}|(?:npm_|sk-|gh[pousr]-)(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])[A-Za-z0-9]{16}|A(?:KI|SI)A[0-9A-Z]{16}|xox[abprs]-[0-9]{6}|xapp-[0-9]+-[A-Za-z0-9]{8})|(?i:bearer)\s+[A-Za-z0-9._~+\/=-]{8}|(?i:x-token-auth)/';
+	private const TOKEN_SHAPE = '/(?<![A-Za-z0-9])(?:(?:gh[pousr]_|github_pat_|gl(?:pat|dt|rt|cbt|ptt|soat)-|(?:sk|pk|rk)_(?:live|test)_|shp(?:at|ca|pa|ss)_|dop_v1_|ya29\.|AT(?:BB|CTT3|ATT3)|eyJ)[A-Za-z0-9]{16}|(?:npm_|sk-|gh[pousr]-)(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])[A-Za-z0-9]{16}|AIza[A-Za-z0-9_-]{35}|A(?:KI|SI|RO|ID|BI|CC|GP|NP|NV|PK)A[0-9A-Z]{16}|xox[abprs]-[0-9]{6}|xapp-[0-9]+-[A-Za-z0-9]{8})|(?i:bearer)\s+[A-Za-z0-9._~+\/=-]{8}|(?i:x-token-auth)/';
 
 	public function __construct() {
 		parent::__construct( 'The configured ref resembles a credential.' );

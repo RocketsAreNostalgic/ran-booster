@@ -31,6 +31,9 @@ final class CredentialShapedRefTest extends TestCase {
 		yield 'digit-free GitLab token' => array( 'glpat-' . str_repeat( 'abcdEFGH', 3 ) );
 		yield 'npm token' => array( 'npm_' . $tail );
 		yield 'AWS access key id' => array( 'AKIA' . str_repeat( 'Q7', 8 ) );
+		yield 'AWS role id' => array( 'AROA' . str_repeat( 'Q7', 8 ) );
+		yield 'digit-free Google API key' => array( 'AIza' . str_repeat( 'abcde', 7 ) );
+		yield 'Google API key mixed only after 16' => array( 'AIza' . str_repeat( 'q', 16 ) . '_' . str_repeat( 'aB3-', 4 ) . 'xy' );
 		yield 'JWT' => array( implode( '.', array( 'eyJ' . $tail, 'eyJ' . $tail, 'c2ln' ) ) );
 		yield 'bare high-entropy token' => array( 'Zq7' . $tail );
 		yield 'base64url token with separators' => array( implode( '_', array( $tail, $tail ) ) );

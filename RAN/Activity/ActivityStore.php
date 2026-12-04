@@ -42,7 +42,7 @@ final class ActivityStore {
 	private static int $holding = 0;
 	/** @var list<Closure(): void> Stored outcomes whose action has not fired yet. */
 	private static array $held = array();
-	/** @var array<string, true> WordPress's own update calls, by transient, holding the outcomes stored meanwhile. */
+	/** @var array<string, int> WordPress's own update calls holding outcomes, by transient: the line the outermost call was at when the hold began. */
 	private static array $deferred = array();
 
 	public function __construct( private ?object $database = null, ?string $table = null ) {
@@ -447,44 +447,53 @@ final class ActivityStore {
 	 */
 	public static function defer_update_checks(): void {
 		foreach ( array( 'update_plugins', 'update_themes' ) as $transient ) {
-			if ( array() !== self::update_calls( $transient ) ) {
-				self::$deferred[ $transient ] = true;
+			$calls = self::update_calls( $transient )[0];
+			if ( array() !== $calls ) {
+				self::$deferred[ $transient ] ??= end( $calls )[1];
 			}
 		}
 	}
 
 	/**
-	 * Ends the hold when this save of the transient is the update call's own: a save made inside it, such as a
-	 * nested call's or another hook's, keeps the hold.
+	 * Ends the hold when this save is the update call's own, begun after the hold: not its preliminary save, a save
+	 * nested inside another save, or one a nested call or another hook makes.
 	 */
 	public static function update_checks_saved( string $transient ): void {
-		if ( array( 'set_site_transient' ) === self::update_calls( $transient ) ) {
+		[ $calls, $saves ] = self::update_calls( $transient );
+		if ( 1 === $saves && 1 === count( $calls ) && 'set_site_transient' === $calls[0][0] && $calls[0][1] > ( self::$deferred[ $transient ] ?? PHP_INT_MAX ) ) {
 			unset( self::$deferred[ $transient ] );
 		}
 		self::release();
 	}
 
 	/**
-	 * What each live update call for the transient is calling now, read from the real call stack: WordPress leaves
-	 * a hook an exception unwound on its current-filter list, so that list cannot tell a live call from a dead one.
+	 * Read from the real call stack, because WordPress leaves a hook an exception unwound on its current-filter
+	 * list: each live global wp_update_{transient}() call, innermost first, with the global function it is calling
+	 * and the line it calls it from, and how many global set_site_transient() calls are live.
 	 *
-	 * @return list<string>
+	 * @return array{list<array{string, int}>, int}
 	 */
 	private static function update_calls( string $transient ): array {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- Reads which WordPress update call is still running; nothing is printed or stored.
 		$frames = debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS );
 		$calls  = array();
+		$saves  = 0;
 		foreach ( $frames as $index => $frame ) {
+			if ( isset( $frame['class'] ) ) {
+				continue;
+			}
+			$saves += 'set_site_transient' === $frame['function'] ? 1 : 0;
 			if ( 'wp_' . $transient === $frame['function'] ) {
-				$calls[] = $frames[ $index - 1 ]['function'] ?? '';
+				$callee  = $frames[ $index - 1 ] ?? array();
+				$calls[] = array( isset( $callee['class'] ) ? '' : $callee['function'] ?? '', $callee['line'] ?? 0 );
 			}
 		}
-		return $calls;
+		return array( $calls, $saves );
 	}
 
 	/** Fires the held outcomes once no Booster work holds them and every update call holding them has ended. */
 	private static function release(): void {
-		self::$deferred = array_filter( self::$deferred, static fn ( string $transient ): bool => array() !== self::update_calls( $transient ), ARRAY_FILTER_USE_KEY );
+		self::$deferred = array_filter( self::$deferred, static fn ( string $transient ): bool => array() !== self::update_calls( $transient )[0], ARRAY_FILTER_USE_KEY );
 		if ( 0 === self::$holding && array() === self::$deferred ) {
 			self::announce_held();
 		}

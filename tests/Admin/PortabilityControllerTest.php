@@ -1636,7 +1636,17 @@ final class PortabilityControllerTest extends TestCase {
 		self::assertSame( $zip, $printed );
 	}
 
-	public function test_a_listener_buffer_that_cannot_be_removed_ends_cleanup_and_keeps_the_listener_exception(): void {
+	/** @return iterable<string, array{string, array{int, string|null}}> */
+	public static function listener_buffers_cleanup_leaves(): iterable {
+		// WordPress's shutdown flush cannot remove the unremovable buffer either, so both stay open until exit.
+		yield 'unremovable' => array( 'unremovable', array( 2, null ) );
+		// Only WordPress's shutdown flush runs the listener's handler, so its failure surfaces there.
+		yield 'own handler' => array( 'own handler', array( 1, 'Handler failure.' ) );
+	}
+
+	/** @param array{int, string|null} $shutdown */
+	#[DataProvider( 'listener_buffers_cleanup_leaves' )]
+	public function test_a_listener_buffer_cleanup_cannot_safely_close_ends_it_and_keeps_the_listener_exception( string $buffer, array $shutdown ): void {
 		$repo_root = realpath( dirname( __DIR__, 2 ) );
 		self::assertIsString( $repo_root );
 		// A child process, because PHPUnit cannot remove a buffer PHP marks unremovable; PHP closes it at exit.
@@ -1689,8 +1699,16 @@ namespace {
 		( new \ReflectionClass( \RAN\Admin\ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
 		activity: new \RAN\Activity\ActivityStore( $database, 'test_activity' )
 	);
-	$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function (): void {
-		ob_start( null, 0, PHP_OUTPUT_HANDLER_STDFLAGS & ~PHP_OUTPUT_HANDLER_REMOVABLE );
+	$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function () use ( $argv ): void {
+		if ( 'unremovable' === $argv[2] ) {
+			ob_start( null, 0, PHP_OUTPUT_HANDLER_STDFLAGS & ~PHP_OUTPUT_HANDLER_REMOVABLE );
+		} else {
+			ob_start(
+				static function (): never {
+					throw new \RuntimeException( 'Handler failure.' );
+				}
+			);
+		}
 		echo 'trailing';
 		throw new \DomainException( 'Listener failure.' );
 	};
@@ -1701,13 +1719,25 @@ namespace {
 	} catch ( \Throwable $exception ) {
 		$caught = $exception;
 	}
-	// Reported on stderr: anything printed now lands in the buffers the listener left open.
-	fwrite( STDERR, json_encode( array( get_debug_type( $caught ), $caught?->getMessage(), null === $caught?->getPrevious(), ob_get_level() ) ) );
+	$open = ob_get_level();
+	// WordPress's shutdown flush, wp_ob_end_flush_all(), then meets the buffers the listener left.
+	$failure = null;
+	// Its notices for a buffer it cannot remove are not under test.
+	set_error_handler( static fn (): bool => true );
+	try {
+		for ( $levels = ob_get_level(), $i = 0; $i < $levels; $i++ ) {
+			ob_end_flush();
+		}
+	} catch ( \Throwable $exception ) {
+		$failure = $exception->getMessage();
+	}
+	// Reported on stderr: anything printed now may land in a buffer the listener left open.
+	fwrite( STDERR, json_encode( array( get_debug_type( $caught ), $caught?->getMessage(), null === $caught?->getPrevious(), $open, array( ob_get_level(), $failure ) ) ) );
 }
 PHP;
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- An unremovable output buffer can only be closed when its own process exits.
 		$process = proc_open(
-			array( PHP_BINARY, '-d', 'max_execution_time=20', '-r', $probe, '--', $repo_root ),
+			array( PHP_BINARY, '-d', 'max_execution_time=20', '-r', $probe, '--', $repo_root, $buffer ),
 			array(
 				1 => array( 'pipe', 'w' ),
 				2 => array( 'pipe', 'w' ),
@@ -1724,9 +1754,10 @@ PHP;
 		fclose( $pipes[2] );
 		self::assertSame( 0, proc_close( $process ), (string) $stderr );
 
-		// Cleanup stopped at the unremovable buffer, the listener's exception escaped intact, and the buffers
-		// left open, the export's discarding one beneath the listener's, sent nothing after the ZIP at exit.
-		self::assertSame( array( 'DomainException', 'Listener failure.', true, 2 ), json_decode( (string) $stderr, true, 4, JSON_THROW_ON_ERROR ) );
+		// Cleanup stopped at the listener's buffer without running its code, the listener's exception escaped
+		// intact, and nothing reached the response after the ZIP through shutdown or exit: the export's
+		// discarding buffer lies beneath the listener's.
+		self::assertSame( array( 'DomainException', 'Listener failure.', true, 2, $shutdown ), json_decode( (string) $stderr, true, 4, JSON_THROW_ON_ERROR ) );
 		self::assertSame( 'ZIP-BYTES', $stdout );
 	}
 

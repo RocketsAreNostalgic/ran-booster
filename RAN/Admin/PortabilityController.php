@@ -129,8 +129,13 @@ final readonly class PortabilityController {
 			// The request ends here, so an export inside other Booster work announces that work's outcomes too.
 			\RAN\Activity\ActivityStore::announce_held();
 		} finally {
-			// Closes what is left above the export's own level, stopping at a buffer PHP will not let it remove.
-			while ( $buffering && ob_get_level() > $level && 0 !== ( ob_get_status()['flags'] & PHP_OUTPUT_HANDLER_REMOVABLE ) ) {
+			// Closes the buffers listeners left above the export's own, stopping at one PHP will not remove or that has
+			// its own output handler, so cleanup never loops or runs listener code that could replace their exception.
+			while ( $buffering && ob_get_level() > $level ) {
+				$status = ob_get_status();
+				if ( ob_get_level() > $level + 1 && ( 0 === ( $status['flags'] & PHP_OUTPUT_HANDLER_REMOVABLE ) || 'default output handler' !== $status['name'] ) ) {
+					break;
+				}
 				ob_end_clean();
 			}
 		}

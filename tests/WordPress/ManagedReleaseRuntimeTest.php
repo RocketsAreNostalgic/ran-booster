@@ -14,7 +14,6 @@ require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
 require_once __DIR__ . '/ManagedReleaseActivityWordPressFunctions.php';
 require_once __DIR__ . '/../Storage/StorageTestEnvironment.php';
 require_once __DIR__ . '/RuntimeReleaseProvider.php';
-require_once __DIR__ . '/UpdateCallDouble.php';
 require_once __DIR__ . '/../Support/WPError.php';
 require_once __DIR__ . '/../Support/WordPressUpgraderSkins.php';
 require_once __DIR__ . '/../Support/InMemoryPublicRepositoryLookupProfileStore.php';
@@ -476,17 +475,14 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertNull( $registrar->target( 'theme', 'example-theme' ) );
 		self::assertSame( 'repository_read_failed', $registrar->failure_code( 'plugin', 'unavailable/unavailable.php' ) );
 		self::assertSame( 'repository_release_owner_exists', $registrar->failure_code( 'theme', 'example-theme' ) );
-		self::assertCount( 13, $GLOBALS['ran_booster_runtime_actions'] );
+		self::assertCount( 10, $GLOBALS['ran_booster_runtime_actions'] );
 		self::assertSame(
 			array(
 				'ran_wp_release_updater_check_started_v1',
 				'ran_wp_release_updater_check_completed_v1',
 				'set_site_transient_update_plugins',
-				'pre_update_option__site_transient_update_plugins',
-				'pre_update_site_option__site_transient_update_plugins',
 				'set_site_transient_update_themes',
-				'pre_update_option__site_transient_update_themes',
-				'pre_update_site_option__site_transient_update_themes',
+				'shutdown',
 				'upgrader_pre_download',
 				'upgrader_pre_install',
 				'site_transient_update_plugins',
@@ -2210,7 +2206,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 
 	/** @return list<array{hook: string, callback: callable, priority: int, acceptedArgs: int}> */
 	private function shutdown_rechecks(): array {
-		return array_values( array_filter( $GLOBALS['ran_booster_runtime_actions'] ?? array(), static fn ( array $action ): bool => 'shutdown' === $action['hook'] ) );
+		return array_values( array_filter( $GLOBALS['ran_booster_runtime_actions'] ?? array(), static fn ( array $action ): bool => 'shutdown' === $action['hook'] && $action['callback'] instanceof \Closure ) );
 	}
 
 	#[DataProvider( 'release_adoption_targets' )]
@@ -5669,97 +5665,53 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		return null === $latest ? 'none' : $latest['status'] . ':' . $latest['reason'];
 	}
 
-	public function test_word_press_update_call_announces_its_checks_only_once_its_transient_is_saved(): void {
+	/**
+	 * Prepares this separate process for WordPress's update calls: global doubles of wp_update_plugins(),
+	 * wp_update_themes() and set_site_transient(), and a listener recording each announcement's reason, the
+	 * rows stored and the saves made by then. Checks run through check().
+	 *
+	 * @return \ArrayObject<int, array{string, int, list<string>}>
+	 */
+	private function update_call_world( bool $throwing = true ): \ArrayObject {
+		require_once __DIR__ . '/UpdateCallWordPressFunctions.php';
 		[$registrar, , $connection] = $this->recording_world();
-		$fired                      = new \ArrayObject();
-		$seen                       = new \ArrayObject();
-		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $fired, $seen, $connection ): void {
-			$fired->append( $record['reason'] );
-			$seen->append( array( count( $connection->rows ), UpdateCallDouble::$written ) );
-			throw new \RuntimeException( 'listener ' . count( $fired ) );
+		/** @var \ArrayObject<int, array{string, int, list<string>}> $heard */
+		$heard = new \ArrayObject();
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $heard, $connection, $throwing ): void {
+			$heard->append( array( $record['reason'], count( $connection->rows ), $GLOBALS['ran_booster_saves'] ?? array() ) );
+			if ( $throwing ) {
+				throw new \RuntimeException( 'listener ' . count( $heard ) );
+			}
 		};
-		UpdateCallDouble::$written = array();
+		$GLOBALS['ran_booster_check'] = fn ( string $reason ) => $this->emit_check( $registrar, 'release_list_failed' === $reason ? 'failed' : 'succeeded', $reason );
+		return $heard;
+	}
+
+	/**
+	 * One package's check, as the update call's hostname filter runs it.
+	 *
+	 * @return \Closure(): null
+	 */
+	private static function check( string $reason ): \Closure {
+		return static function () use ( $reason ): null {
+			$GLOBALS['ran_booster_check']( $reason );
+			return null;
+		};
+	}
+
+	/** Starts WordPress's update call for the transient, which takes the next queued package list. */
+	private static function update( string $transient ): \Closure {
+		return static fn () => 'update_plugins' === $transient ? wp_update_plugins() : wp_update_themes();
+	}
+
+	/** Runs an update call whose first announcement's listener throws, as WordPress lets it propagate. */
+	private static function first_listener_throws( \Closure $run ): void {
 		try {
-			// Each package of WordPress's call stores its check; no listener runs inside the call to abort it.
-			UpdateCallDouble::wp_update_plugins(
-				fn () => $this->emit_check( $registrar, 'succeeded', 'no_newer_candidate' ),
-				fn () => $this->emit_check( $registrar, 'failed', 'release_list_failed' ),
-				// A changed value about to be saved: its save action, not the pre-update filter, announces.
-				static fn () => ManagedReleaseTargetRegistrar::announce_unchanged_update_checks( (object) array( 'last_checked' => 1 ), (object) array( 'last_checked' => 2 ), '_site_transient_update_plugins' ),
-				fn () => $this->emit_check( $registrar, 'succeeded', 'update_available' )
-			);
+			$run();
 			self::fail( 'The listener exception must propagate.' );
 		} catch ( \RuntimeException $exception ) {
 			self::assertSame( 'listener 1', $exception->getMessage() );
 		}
-		// The first listener ran once every package was checked and the call's own save was written.
-		self::assertSame( array( 'no_newer_candidate' ), $fired->getArrayCopy() );
-		self::assertSame( array( array( 3, array( 'update_plugins', 'update_plugins' ) ) ), $seen->getArrayCopy() );
-		try {
-			// The rest stay queued: a later unchanged save announces the next one.
-			$same = (object) array( 'last_checked' => 3 );
-			ManagedReleaseTargetRegistrar::announce_unchanged_update_checks( $same, clone $same, '_site_transient_update_plugins' );
-			self::fail( 'The listener exception must propagate.' );
-		} catch ( \RuntimeException $exception ) {
-			self::assertSame( 'listener 2', $exception->getMessage() );
-		}
-		self::assertSame( array( 'no_newer_candidate', 'release_list_failed' ), $fired->getArrayCopy() );
-		// The third outcome drains with nothing attached, so the final list shows it never reached a listener.
-		unset( $GLOBALS['ran_booster_activity_listeners'] );
-		\RAN\Activity\ActivityStore::announce_held();
-
-		// Outside WordPress's update call a check announces straight after its write.
-		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $fired ): void {
-			$fired->append( $record['reason'] );
-		};
-		try {
-			$this->emit_check( $registrar, 'succeeded', 'no_candidates' );
-		} finally {
-			unset( $GLOBALS['ran_booster_activity_listeners'] );
-		}
-		self::assertSame( array( 'no_newer_candidate', 'release_list_failed', 'no_candidates' ), $fired->getArrayCopy() );
-	}
-
-	/** @return iterable<string, array{string, string, list<string>}> */
-	public static function nested_update_calls(): iterable {
-		yield 'a theme check started inside the plugin check' => array( 'update_plugins', 'update_themes', array( 'update_plugins', 'update_themes', 'update_themes unchanged', 'update_plugins', 'update_plugins', 'update_plugins', 'update_plugins' ) );
-		yield 'a plugin check started inside the theme check' => array( 'update_themes', 'update_plugins', array( 'update_themes', 'update_plugins', 'update_plugins', 'update_themes', 'update_themes', 'update_themes unchanged', 'update_themes unchanged' ) );
-	}
-
-	/** @param list<string> $saves */
-	#[\PHPUnit\Framework\Attributes\DataProvider( 'nested_update_calls' )]
-	public function test_a_save_inside_an_update_call_never_announces_it_before_its_own_save( string $outer, string $inner, array $saves ): void {
-		[$registrar, , $connection] = $this->recording_world();
-		$fired                      = new \ArrayObject();
-		$seen                       = new \ArrayObject();
-		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $fired, $seen, $connection ): void {
-			$fired->append( $record['reason'] );
-			$seen->append( array( count( $connection->rows ), UpdateCallDouble::$written ) );
-			throw new \RuntimeException( 'listener ' . count( $fired ) );
-		};
-		UpdateCallDouble::$written = array();
-		try {
-			UpdateCallDouble::update(
-				$outer,
-				fn () => $this->emit_check( $registrar, 'succeeded', 'no_newer_candidate' ),
-				// A package's filter starts the other call, with its own saves and check.
-				fn () => UpdateCallDouble::update( $inner, fn () => $this->emit_check( $registrar, 'failed', 'release_list_failed' ) ),
-				// Another hook saves the outer transient, then starts the same call again.
-				static fn () => UpdateCallDouble::set_site_transient( $outer ),
-				fn () => UpdateCallDouble::update( $outer, fn () => $this->emit_check( $registrar, 'succeeded', 'update_available' ) ),
-				fn () => $this->emit_check( $registrar, 'succeeded', 'no_candidates' )
-			);
-			self::fail( 'The listener exception must propagate.' );
-		} catch ( \RuntimeException $exception ) {
-			self::assertSame( 'listener 1', $exception->getMessage() );
-		} finally {
-			unset( $GLOBALS['ran_booster_activity_listeners'] );
-			\RAN\Activity\ActivityStore::announce_held();
-		}
-
-		// Only the outer call's own last save announced, after every package was checked.
-		self::assertSame( array( 'no_newer_candidate' ), $fired->getArrayCopy() );
-		self::assertSame( array( array( 4, $saves ) ), $seen->getArrayCopy() );
 	}
 
 	/** @return iterable<string, array{string}> */
@@ -5768,70 +5720,190 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		yield 'themes' => array( 'update_themes' );
 	}
 
-	#[\PHPUnit\Framework\Attributes\DataProvider( 'update_calls' )]
-	public function test_booster_work_between_packages_or_before_the_save_never_announces_the_call_early( string $transient ): void {
-		[$registrar, , $connection] = $this->recording_world();
-		$fired                      = new \ArrayObject();
-		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $fired, $connection ): void {
-			$fired->append( array( $record['reason'], count( $connection->rows ), count( UpdateCallDouble::$written ) ) );
-		};
-		UpdateCallDouble::$written = array();
-		// Booster work in the pre-save filter, and in another filter between packages, such as clean_url.
-		UpdateCallDouble::$before_write = static fn () => \RAN\Activity\ActivityStore::announce_after( static fn (): null => null );
-		try {
-			UpdateCallDouble::update(
-				$transient,
-				fn () => $this->emit_check( $registrar, 'succeeded', 'no_newer_candidate' ),
-				fn () => \RAN\Activity\ActivityStore::announce_after( fn () => $this->emit_check( $registrar, 'failed', 'release_list_failed' ) ),
-				static fn () => \RAN\Activity\ActivityStore::announce_after( static fn (): null => null ),
-				fn () => $this->emit_check( $registrar, 'succeeded', 'update_available' )
-			);
-		} finally {
-			UpdateCallDouble::$before_write = null;
-			unset( $GLOBALS['ran_booster_activity_listeners'] );
-		}
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	#[DataProvider( 'update_calls' )]
+	public function test_word_press_update_call_announces_its_checks_only_once_its_own_save_is_written( string $transient ): void {
+		$heard                               = $this->update_call_world();
+		$GLOBALS['ran_booster_update_calls'] = array( array( self::check( 'no_newer_candidate' ), self::check( 'release_list_failed' ), self::check( 'update_available' ) ) );
+		self::first_listener_throws( self::update( $transient ) );
 
-		// Every listener ran after all three checks and the call's own second save.
-		self::assertSame(
-			array(
-				array( 'no_newer_candidate', 3, 2 ),
-				array( 'release_list_failed', 3, 2 ),
-				array( 'update_available', 3, 2 ),
-			),
-			$fired->getArrayCopy()
-		);
+		// The first listener ran once every package was checked and the call's own second save was written.
+		self::assertSame( array( array( 'no_newer_candidate', 3, array( "{$transient}=preliminary", "{$transient}=checked" ) ) ), $heard->getArrayCopy() );
+		// The rest stay queued until Booster next announces.
+		try {
+			\RAN\Activity\ActivityStore::announce_after( static fn (): null => null );
+		} catch ( \RuntimeException $exception ) {
+			self::assertSame( 'listener 2', $exception->getMessage() );
+		}
+		self::assertSame( array( 'no_newer_candidate', 'release_list_failed' ), array_column( $heard->getArrayCopy(), 0 ) );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	#[DataProvider( 'update_calls' )]
+	public function test_an_unchanged_update_save_announces_at_the_next_announcement_or_the_request_end( string $transient ): void {
+		$heard                                        = $this->update_call_world( false );
+		$GLOBALS['ran_booster_checked'][ $transient ] = 'preliminary';
+		$GLOBALS['ran_booster_update_calls']          = array( array( self::check( 'no_newer_candidate' ), self::check( 'update_available' ) ) );
+		self::update( $transient )();
+
+		// WordPress decided after every filter that the value needs no write, and fired nothing.
+		self::assertSame( array( "{$transient}=preliminary", "{$transient}=preliminary unchanged" ), $GLOBALS['ran_booster_saves'] );
+		self::assertSame( array(), $heard->getArrayCopy() );
+		// WordPress's shutdown action runs announce_held(), as the next Booster announcement would.
+		\RAN\Activity\ActivityStore::announce_held();
+		self::assertSame( array( 'no_newer_candidate', 'update_available' ), array_column( $heard->getArrayCopy(), 0 ) );
+	}
+
+	/** @return iterable<string, array{string, string}> */
+	public static function nested_update_calls(): iterable {
+		yield 'a theme check started inside the plugin check' => array( 'update_plugins', 'update_themes' );
+		yield 'a plugin check started inside the theme check' => array( 'update_themes', 'update_plugins' );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	#[DataProvider( 'nested_update_calls' )]
+	public function test_saves_inside_an_update_call_never_announce_it_before_its_own_save( string $outer, string $inner ): void {
+		$heard                               = $this->update_call_world();
+		$GLOBALS['ran_booster_update_calls'] = array(
+			array(
+				self::check( 'no_newer_candidate' ),
+				// A package's filter starts the other call, then the same call again.
+				self::update( $inner ),
+				self::update( $outer ),
+				// Another hook saves the outer transient.
+				static fn () => set_site_transient( $outer, 'other' ),
+				self::check( 'no_candidates' ),
+			),
+			array( self::check( 'release_list_failed' ) ),
+			array( self::check( 'update_available' ) ),
+		);
+		self::first_listener_throws( self::update( $outer ) );
+
+		// Only the outer call's own last save announced, after every package was checked.
+		self::assertSame( array( array( 'no_newer_candidate', 4, $GLOBALS['ran_booster_saves'] ) ), $heard->getArrayCopy() );
+		self::assertSame( "{$outer}=checked", end( $GLOBALS['ran_booster_saves'] ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	#[DataProvider( 'update_calls' )]
+	public function test_a_write_nested_in_the_final_pre_save_filter_never_announces_the_call( string $transient ): void {
+		$heard                                  = $this->update_call_world();
+		$GLOBALS['ran_booster_update_calls']    = array( array( self::check( 'no_newer_candidate' ), self::check( 'release_list_failed' ), self::check( 'update_available' ) ) );
+		$GLOBALS['ran_booster_pre_set_filters'] = array(
+			static function ( string $saving, mixed $value ): void {
+				if ( 'checked' === $value && ! isset( $GLOBALS['ran_booster_nested'] ) ) {
+					$GLOBALS['ran_booster_nested'] = true;
+					set_site_transient( $saving, 'nested' );
+				}
+			},
+		);
+		self::first_listener_throws( self::update( $transient ) );
+
+		self::assertSame( array( array( 'no_newer_candidate', 3, array( "{$transient}=preliminary", "{$transient}=nested", "{$transient}=checked" ) ) ), $heard->getArrayCopy() );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	#[DataProvider( 'update_calls' )]
+	public function test_a_call_started_from_the_preliminary_save_never_lets_that_save_announce( string $transient ): void {
+		$heard                                  = $this->update_call_world();
+		$GLOBALS['ran_booster_update_calls']    = array(
+			array( self::check( 'no_newer_candidate' ), self::check( 'release_list_failed' ), self::check( 'update_available' ) ),
+			array( self::check( 'no_candidates' ), self::check( 'no_candidates' ), self::check( 'no_candidates' ) ),
+		);
+		$GLOBALS['ran_booster_pre_set_filters'] = array(
+			static function ( string $saving, mixed $value ): void {
+				if ( 'preliminary' === $value && ! isset( $GLOBALS['ran_booster_started'] ) ) {
+					$GLOBALS['ran_booster_started'] = true;
+					self::update( $saving )();
+				}
+			},
+		);
+		self::first_listener_throws( self::update( $transient ) );
+
+		// The inner call's checks are held through the outer preliminary save; all six run before any announcement.
+		self::assertSame( array( array( 'no_candidates', 6, $GLOBALS['ran_booster_saves'] ) ), $heard->getArrayCopy() );
+		self::assertSame( "{$transient}=checked", end( $GLOBALS['ran_booster_saves'] ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	#[DataProvider( 'update_calls' )]
+	public function test_booster_work_between_packages_or_before_a_save_never_announces_the_call_early( string $transient ): void {
+		$heard                                  = $this->update_call_world( false );
+		$GLOBALS['ran_booster_update_calls']    = array(
+			array(
+				self::check( 'no_newer_candidate' ),
+				// Booster work in another filter between packages, such as clean_url, storing an outcome of its own.
+				static fn () => \RAN\Activity\ActivityStore::announce_after( self::check( 'release_list_failed' ) ),
+				static fn () => \RAN\Activity\ActivityStore::announce_after( static fn (): null => null ),
+				self::check( 'update_available' ),
+			),
+		);
+		$GLOBALS['ran_booster_pre_set_filters'] = array( static fn () => \RAN\Activity\ActivityStore::announce_after( static fn (): null => null ) );
+		self::update( $transient )();
+
+		// Every listener ran after all three checks and the call's own second save.
+		$saves = array( "{$transient}=preliminary", "{$transient}=checked" );
+		self::assertSame( array( array( 'no_newer_candidate', 3, $saves ), array( 'release_list_failed', 3, $saves ), array( 'update_available', 3, $saves ) ), $heard->getArrayCopy() );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_an_update_call_an_exception_unwound_releases_its_outcomes_at_the_next_announcement(): void {
+		$heard                               = $this->update_call_world( false );
+		$failure                             = new \LogicException( 'Package filter failed.' );
+		$GLOBALS['ran_booster_update_calls'] = array(
+			array(
+				self::check( 'no_newer_candidate' ),
+				static function () use ( $failure ): never {
+					throw $failure;
+				},
+			),
+		);
+		// WordPress pops no hook an exception unwinds, so its hostname filter stays on the current-filter list.
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- This separate process models the hook WordPress leaves behind.
+		$GLOBALS['wp_current_filter'][] = 'update_plugins_github.com';
+		try {
+			wp_update_plugins();
+		} catch ( \LogicException $caught ) {
+			self::assertSame( $failure, $caught );
+		}
+		self::assertSame( array(), $heard->getArrayCopy() );
+
+		// The next Booster operation delivers the stranded outcome and its own, each once.
+		\RAN\Activity\ActivityStore::announce_after( self::check( 'update_available' ) );
+		self::assertSame( array( 'no_newer_candidate', 'update_available' ), array_column( $heard->getArrayCopy(), 0 ) );
+		\RAN\Activity\ActivityStore::announce_held();
+		self::assertCount( 2, $heard );
+	}
+
+	public function test_a_method_named_like_an_update_call_holds_nothing(): void {
 		[$registrar] = $this->recording_world();
 		$fired       = new \ArrayObject();
 		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $fired ): void {
 			$fired->append( $record['reason'] );
 		};
-		$failure = new \RuntimeException( 'Package filter failed.' );
-		// WordPress pops no hook an exception unwinds, so its hostname filter stays on the current-filter list.
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- This isolated double models the hook WordPress leaves behind and pops it below.
-		$GLOBALS['wp_current_filter'][] = 'update_plugins_github.com';
-		try {
-			try {
-				UpdateCallDouble::wp_update_plugins(
-					fn () => $this->emit_check( $registrar, 'succeeded', 'no_newer_candidate' ),
-					static function () use ( $failure ): never {
-						throw $failure;
-					}
-				);
-			} catch ( \RuntimeException $caught ) {
-				self::assertSame( $failure, $caught );
+		$wrapper = new class() {
+			public function wp_update_plugins( \Closure $check ): void {
+				$check();
 			}
-			self::assertSame( array(), $fired->getArrayCopy() );
 
-			// The next Booster operation delivers the stranded outcome and its own, each once.
-			\RAN\Activity\ActivityStore::announce_after( fn () => $this->emit_check( $registrar, 'succeeded', 'update_available' ) );
-			self::assertSame( array( 'no_newer_candidate', 'update_available' ), $fired->getArrayCopy() );
-			\RAN\Activity\ActivityStore::announce_held();
+			public function wp_update_themes( \Closure $check ): void {
+				$check();
+			}
+		};
+		try {
+			// Only WordPress's global functions hold: a check inside a method of the same name announces at once.
+			$wrapper->wp_update_plugins( fn () => $this->emit_check( $registrar, 'succeeded', 'no_newer_candidate' ) );
+			self::assertSame( array( 'no_newer_candidate' ), $fired->getArrayCopy() );
+			$wrapper->wp_update_themes( fn () => $this->emit_check( $registrar, 'succeeded', 'update_available' ) );
 			self::assertCount( 2, $fired );
 		} finally {
-			array_pop( $GLOBALS['wp_current_filter'] );
 			unset( $GLOBALS['ran_booster_activity_listeners'] );
 			\RAN\Activity\ActivityStore::announce_held();
 		}

@@ -215,11 +215,13 @@ final class CoreAdminInteractionFacade implements
 			$message
 		);
 	}
-	public function respond_to_provider_profile_unexpected_failure( SignedAdminInteractionRequest $request ): never {
+	/** @param string|null $lock_holder The updater lock token that refused the action, if one did. */
+	public function respond_to_provider_profile_unexpected_failure( SignedAdminInteractionRequest $request, ?string $lock_holder = null ): never {
 		$this->flow->respond(
 			$request,
 			AdminInteractionOutcome::UNEXPECTED_FAILURE,
-			'We could not complete that request. Please try again.'
+			'We could not complete that request. Please try again.',
+			$lock_holder
 		);
 	}
 

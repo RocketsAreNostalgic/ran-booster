@@ -12,6 +12,7 @@ require_once __DIR__ . '/Interaction/AdminInteractionWordPressFunctions.php';
 require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -71,6 +72,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	private SecretsFile $secrets;
 	private ProviderRegistry $providers;
 	private WordPressUpdaterLock $updater_lock;
+	private mixed $previous_database = null;
+	private bool $replaced_database  = false;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
@@ -102,6 +105,12 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
 		$this->stop_log_capture();
+		WordPressUpdaterLock::take_refusal();
+		if ( $this->replaced_database ) {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the database boundary replaced by hold_updater_lock().
+			$GLOBALS['wpdb'] = $this->previous_database;
+		}
+		unset( $GLOBALS['ran_booster_interaction_test_actions'], $GLOBALS['ran_booster_interaction_test_nonce_tick'] );
 		$_GET  = array();
 		$_POST = array();
 		unset(
@@ -1369,6 +1378,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( 'We could not complete that request. Please try again.', $response->feedback_message );
 		self::assertArrayHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
 		self::assertSame( array( 'fixture' => 'credential_existing' ), $lookup->profiles );
+		// A failure no lock refused carries no owner.
+		self::assertStringNotContainsString( 'ran_booster_interaction_lock', (string) $interaction->url );
 	}
 
 	public function test_access_profile_lock_release_failure_does_not_report_save_success(): void {
@@ -2038,6 +2049,156 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertCount( 1, $this->secrets->credential_profiles( 'fixture' ) );
 	}
 
+	/** @return iterable<string, array{string, bool}> */
+	public static function lock_refused_profile_actions(): iterable {
+		yield 'delete, no JavaScript' => array( 'delete-access-profile', false );
+		yield 'delete, enhanced' => array( 'delete-access-profile', true );
+		yield 'save, enhanced' => array( 'save-access-profile', true );
+	}
+
+	#[DataProvider( 'lock_refused_profile_actions' )]
+	public function test_a_lock_refusal_names_its_owner_with_the_release_form_on_the_landing_page( string $action, bool $enhanced ): void {
+		$token       = $this->hold_updater_lock();
+		$interaction = new CapturingProviderProfileInteraction();
+		$dashboard   = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'add_message' );
+		$dashboard->expects( self::once() )->method( 'add_failure_message' );
+		// The in-POST page names the same owner, so a native render keeps the #1331 notice.
+		$dashboard->expects( self::once() )->method( 'name_refusing_lock_owner' )->with( $token );
+		$_GET['view']         = 'credentials';
+		$_POST['ran_booster'] = $this->lock_refused_request( $action );
+		if ( $enhanced ) {
+			$_SERVER['HTTP_HX_REQUEST']       = 'true';
+			$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
+			$_POST['ran_booster_interaction'] = array(
+				'operation' => 'core:' . $action,
+				'target'    => ProviderProfileAdminController::TARGET_KEY,
+			);
+		}
+
+		ob_start();
+		try {
+			$response = $interaction->dispatch( $this->dispatcher( $dashboard, $this->secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore() ) );
+		} finally {
+			$html = (string) ob_get_clean();
+		}
+
+		self::assertSame( 'unexpected_failure', $response->kind );
+		self::assertSame( $enhanced, $interaction->enhanced_redirect );
+		// The refusal loads the page instead of swapping an error into the submitted form.
+		self::assertNull( $interaction->retarget );
+		self::assertSame( '', $html );
+		self::assertSame( $enhanced ? 500 : null, $interaction->status );
+		self::assertArrayHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertStringContainsString( 'ran_booster_interaction_lock=' . rawurlencode( $token ), (string) $interaction->url );
+		self::assertStringNotContainsString( 'secret-canary', (string) $interaction->url );
+
+		// The landing page claims the outcome text the response held for it.
+		$GLOBALS['ran_booster_interaction_test_meta'][1][ SignedAdminInteractionFlow::MESSAGE_META_KEY ] = $interaction->held_row;
+		$landing = $this->land_on( (string) $interaction->url );
+		self::assertStringContainsString( 'We could not complete that request. Please try again.', $landing );
+		self::assertStringContainsString( 'id="ran-booster-updater-lock-owner"', $landing );
+		self::assertStringContainsString( 'name="_wpnonce" value="ran-booster-release-updater-lock|' . $token . '"', $landing );
+		self::assertStringContainsString( 'name="ran_booster[action]" value="release-updater-lock"', $landing );
+		self::assertStringContainsString( 'name="ran_booster[lock_token]" value="' . $token . '"', $landing );
+		self::assertStringContainsString( 'name="ran_booster[confirm_stopped]" value="1" required', $landing );
+		self::assertStringNotContainsString( 'secret-canary', $landing );
+		// The refusal is reported once.
+		self::assertNull( WordPressUpdaterLock::take_refusal() );
+	}
+
+	public function test_a_lock_owner_renders_only_from_an_intact_marker_while_that_token_holds_the_lock(): void {
+		$token                = $this->hold_updater_lock();
+		$interaction          = new CapturingProviderProfileInteraction();
+		$_GET['view']         = 'credentials';
+		$_POST['ran_booster'] = $this->lock_refused_request( 'delete-access-profile' );
+		$interaction->dispatch( $this->dispatcher( $this->createMock( Dashboard::class ), $this->secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore() ) );
+		$url   = (string) $interaction->url;
+		$other = time() . '.' . str_repeat( '7', 27 );
+		self::assertNotSame( $token, $other );
+		$lock_arg = 'ran_booster_interaction_lock=' . rawurlencode( $token );
+
+		foreach ( array(
+			'another well-formed token' => str_replace( $lock_arg, 'ran_booster_interaction_lock=' . rawurlencode( $other ), $url ),
+			'a malformed token'         => str_replace( $lock_arg, 'ran_booster_interaction_lock=1.2', $url ),
+			'the token removed'         => str_replace( '&' . $lock_arg, '', $url ),
+		) as $label => $tampered ) {
+			self::assertNotSame( $url, $tampered, $label );
+			self::assertSame( '', $this->land_on( $tampered ), $label . ' must invalidate the whole signed outcome.' );
+		}
+
+		// WordPress accepts a nonce from either tick.
+		$GLOBALS['ran_booster_interaction_test_nonce_tick'] = 2;
+		self::assertStringContainsString( 'name="ran_booster[lock_token]" value="' . $token . '"', $this->land_on( $url ) );
+
+		// A later operation took the lock: the outcome stays, and no Release form is offered for a token that no longer holds it.
+		$this->database()->option_rows = array(
+			'auto_updater.lock'                => $other,
+			WordPressUpdaterLock::OWNER_OPTION => $other . '|package_operation|' . time(),
+		);
+
+		$landing = $this->land_on( $url );
+		self::assertStringContainsString( 'The result details are not available.', $landing );
+		self::assertStringNotContainsString( 'ran-booster-updater-lock-owner', $landing );
+		self::assertStringNotContainsString( 'release-updater-lock', $landing );
+	}
+
+	/** Hold the real updater lock as another Booster operation and route the profile controller through the real lock; returns the holder's token. */
+	private function hold_updater_lock(): string {
+		$this->previous_database = $GLOBALS['wpdb'] ?? null;
+		$this->replaced_database = true;
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The updater lock reads its rows through this isolated fake.
+		$GLOBALS['wpdb'] = new \RAN\Tests\Deployment\AttemptRepositoryDatabase();
+		WordPressUpdaterLock::take_refusal();
+		$token              = ( new WordPressUpdaterLock() )->acquire();
+		$this->updater_lock = new WordPressUpdaterLock();
+
+		return $token;
+	}
+
+	private function database(): \RAN\Tests\Deployment\AttemptRepositoryDatabase {
+		$database = $GLOBALS['wpdb'];
+		self::assertInstanceOf( \RAN\Tests\Deployment\AttemptRepositoryDatabase::class, $database );
+
+		return $database;
+	}
+
+	/** @return array<string, mixed> */
+	private function lock_refused_request( string $action ): array {
+		return 'delete-access-profile' === $action
+			? array(
+				'action'   => 'delete-access-profile',
+				'provider' => 'fixture',
+				'id'       => 'credential_existing',
+			)
+			: array(
+				'action'        => 'save-access-profile',
+				'provider'      => 'fixture',
+				'label'         => 'Refused credential',
+				'kind'          => 'api-key',
+				'configuration' => array( 'tenant' => 'deployment' ),
+				'secret'        => 'secret-canary-lock-refusal',
+			);
+	}
+
+	/** Load the signed outcome URL as the next admin GET and return the notices it renders. */
+	private function land_on( string $url ): string {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Focused signed redirect fixture.
+		parse_str( (string) parse_url( $url, PHP_URL_QUERY ), $query );
+		$_GET                      = $query;
+		$_POST                     = array();
+		$_SERVER['REQUEST_METHOD'] = 'GET';
+		unset( $_SERVER['HTTP_HX_REQUEST'], $_SERVER['HTTP_HX_TARGET'] );
+		$GLOBALS['ran_booster_interaction_test_actions'] = array();
+		( new CoreAdminInteractionFacade() )->prepare_pending_feedback();
+		ob_start();
+		foreach ( $GLOBALS['ran_booster_interaction_test_actions']['admin_notices'] ?? array() as $notice ) {
+			$notice['callback']();
+		}
+
+		return (string) ob_get_clean();
+	}
+
 	private function native_failure( Dashboard $dashboard, CapturingProviderProfileInteraction $interaction, Dispatcher $dispatcher ): string {
 		$fiber = new \Fiber( static fn () => $dispatcher->dispatch_post_requests() );
 		$fiber->start();
@@ -2211,6 +2372,8 @@ final class CapturingProviderProfileInteraction {
 	public ?int $status                               = null;
 	public ?string $retarget                          = null;
 	public bool $enhanced_redirect                    = false;
+	public ?string $url                               = null;
+	public mixed $held_row                            = null;
 	private CoreAdminInteractionFacade $facade;
 
 	public function __construct() {
@@ -2250,6 +2413,7 @@ final class CapturingProviderProfileInteraction {
 	}
 
 	private function capture_redirect( string $url ): void {
+		$this->url = $url;
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Focused signed redirect fixture.
 		$query = parse_url( $url, PHP_URL_QUERY );
 		parse_str( is_string( $query ) ? $query : '', $args );
@@ -2266,8 +2430,9 @@ final class CapturingProviderProfileInteraction {
 		\PHPUnit\Framework\Assert::assertIsString( $outcome );
 		\PHPUnit\Framework\Assert::assertArrayNotHasKey( 'ran_booster_interaction_message', $args );
 		// The text travels in the one-shot per-user row, never in the URL.
-		$held    = $GLOBALS['ran_booster_interaction_test_meta'][1][ SignedAdminInteractionFlow::MESSAGE_META_KEY ]['message'] ?? '';
-		$message = is_string( $held ) ? $held : '';
+		$this->held_row = $GLOBALS['ran_booster_interaction_test_meta'][1][ SignedAdminInteractionFlow::MESSAGE_META_KEY ] ?? null;
+		$held           = $GLOBALS['ran_booster_interaction_test_meta'][1][ SignedAdminInteractionFlow::MESSAGE_META_KEY ]['message'] ?? '';
+		$message        = is_string( $held ) ? $held : '';
 		unset( $GLOBALS['ran_booster_interaction_test_meta'][1][ SignedAdminInteractionFlow::MESSAGE_META_KEY ] );
 		$request        = new SignedAdminInteractionRequest(
 			$operation,

@@ -12,25 +12,30 @@ use RAN\UpdaterSupport\V1\FailureText;
 /** The one Core screen for stored deployment and Activity text; the corpus is shared with every place that stores provider text. */
 final class CredentialShapedRefTest extends TestCase {
 
-	/** @return iterable<string, array{string}> Token shapes; the canary tails are not real credentials. */
+	/** @return iterable<string, array{string}> Token shapes, built from repeated parts so no realistic credential literal is committed. */
 	public static function token_shapes(): iterable {
-		$tail = 'Canary1301aB3dE5fG7hJ9kL1mN3pQ5r';
+		$tail = str_repeat( 'aB3dE5fG', 4 );
 		yield 'GitHub classic PAT' => array( 'ghp_' . $tail );
-		yield 'GitHub fine-grained PAT' => array( 'github_pat_11ABCDE0123456789_' . $tail );
+		yield 'GitHub fine-grained PAT' => array( 'github_pat_' . str_repeat( '11AB', 4 ) . '_' . $tail );
 		yield 'GitHub OAuth token' => array( 'gho_' . $tail );
 		yield 'GitHub server token' => array( 'ghs_' . $tail );
 		yield 'GitHub user token' => array( 'ghu_' . $tail );
 		yield 'GitHub refresh token' => array( 'ghr_' . $tail );
 		yield 'nested GitHub PAT' => array( 'feature/ghp_' . $tail );
+		yield 'GitHub PAT mixed only after 16' => array( 'ghp_' . str_repeat( 'q', 16 ) . $tail );
 		yield 'Bitbucket app password' => array( 'ATBB' . $tail );
+		yield 'Bitbucket app password mixed only after 16' => array( 'ATBB' . str_repeat( 'q', 16 ) . $tail );
+		yield 'digit-free Bitbucket app password' => array( 'ATBB' . str_repeat( 'abcdEFGH', 5 ) );
 		yield 'Bitbucket API token' => array( 'ATATT3' . $tail );
-		yield 'JWT' => array( 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMzAxIn0.c2ln' );
+		yield 'GitLab token mixed only after 16' => array( 'glpat-' . str_repeat( 'q', 16 ) . 'R5sT' );
+		yield 'digit-free GitLab token' => array( 'glpat-' . str_repeat( 'abcdEFGH', 3 ) );
+		yield 'npm token' => array( 'npm_' . $tail );
+		yield 'AWS access key id' => array( 'AKIA' . str_repeat( 'Q7', 8 ) );
+		yield 'JWT' => array( implode( '.', array( 'eyJ' . $tail, 'eyJ' . $tail, 'c2ln' ) ) );
 		yield 'bare high-entropy token' => array( 'Zq7' . $tail );
-		yield 'digit-free GitLab token' => array( 'glpat-abcdefghijKLMNOPQRST' );
-		yield 'digit-free Bitbucket app password' => array( 'ATBBabcdefghijKLMNOPqrstuvwxyzABCDEFGHIJ' );
-		yield 'base64url token with separators' => array( 'Ab3dE5fG7hJ9kL1m_N3pQ5rS7tU9vW1xY_A1b2C3d4A' );
+		yield 'base64url token with separators' => array( implode( '_', array( $tail, $tail ) ) );
 		yield 'project-scoped key' => array( 'sk-proj-' . $tail );
-		yield 'Slack bot token' => array( 'xoxb-123456789012-canary' );
+		yield 'Slack bot token' => array( 'xoxb-' . str_repeat( '1', 12 ) . '-canary' );
 		yield 'bearer value' => array( 'Bearer canary1301value' );
 		yield 'Bitbucket token user' => array( 'x-token-auth:canary1301' );
 		yield 'credential assignment' => array( 'token=canary1301' );
@@ -62,6 +67,7 @@ final class CredentialShapedRefTest extends TestCase {
 			'sk-login-button-styles',
 			'task/npm_upgrade-lockfile-2026',
 			'task/npm_updateconfiguration',
+			'task/npm_publishbuild20261204',
 			'example/npm_updateconfiguration.php',
 			'sk-loginbuttonstyles',
 			'The provider rate limit was reached. Try again later.',

@@ -635,8 +635,8 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 
 	#[\PHPUnit\Framework\Attributes\DataProviderExternal( \RAN\Tests\Deployment\CredentialShapedRefTest::class, 'token_shapes' )]
 	public function test_a_token_shaped_operation_never_reaches_an_insert( string $token ): void {
-		// The second is a snake_case token that the earlier operation pattern admitted.
-		foreach ( array( $token, 'ghp_canary1301abcdefghijklmnop' ) as $operation ) {
+		// The second is a snake_case token that the operation pattern alone admits.
+		foreach ( array( $token, 'ghp_' . str_repeat( 'canary', 4 ) ) as $operation ) {
 			try {
 				( new BoundActivityReporter( $this->store, 'gh', static fn (): ?array => null ) )->begin( new ActivityRequest( $operation ) );
 				self::fail( 'A token-shaped operation was accepted.' );
@@ -645,6 +645,14 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 			}
 		}
 		self::assertSame( array(), $this->connection->inserted );
+	}
+
+	public function test_the_operation_grammar_is_unchanged_for_ordinary_codes(): void {
+		$reporter = new BoundActivityReporter( $this->store, 'gh', static fn (): array => self::capture() );
+		foreach ( array( 'example.stage..done', 'release.check', 'npm_publish' ) as $operation ) {
+			$reporter->begin( new ActivityRequest( $operation, new RepositoryReference( 'owner/repository', '123', false, null ), 'plugin', 'example/example.php' ) );
+		}
+		self::assertSame( array( 'example.stage..done', 'release.check', 'npm_publish' ), array_column( $this->connection->inserted, 'operation' ) );
 	}
 
 	public function test_legitimate_codes_versions_and_refs_are_stored(): void {

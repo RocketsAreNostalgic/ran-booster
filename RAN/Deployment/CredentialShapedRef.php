@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace RAN\Deployment;
 
 use InvalidArgumentException;
-use RAN\Logging\BoosterLogger;
 
 /** A configured ref cannot enter the secret-free execution record. */
 final class CredentialShapedRef extends InvalidArgumentException {
@@ -14,10 +13,11 @@ final class CredentialShapedRef extends InvalidArgumentException {
 	public const SECRET_SHAPE = '/(?:https?:\/\/|[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s]*@|\b(?:authorization|bearer|token|secret|password|signature)\b\s*[:=]/i';
 
 	/**
-	 * A vendor prefix followed by 16 letters and digits including a capital or digit (so `npm_updateconfiguration` is a word,
-	 * not a token), Slack's prefix followed by digits, a bearer value, or Bitbucket's token user.
+	 * A structured vendor prefix followed by 16 letters or digits; an ambiguous one (`npm_`, `sk-`, `gh?-`) only when what
+	 * follows mixes both cases, so `npm_publishbuild20261204` is a word; an AWS key id; Slack's prefixes with their digit
+	 * groups; a bearer value; or Bitbucket's token user.
 	 */
-	private const TOKEN_SHAPE = '/(?<![A-Za-z0-9])(?:' . BoosterLogger::TOKEN_PREFIXES . '|AT(?:BB|CTT3|ATT3)|eyJ)(?=[A-Za-z0-9]{0,15}[A-Z0-9])[A-Za-z0-9]{16}|(?<![A-Za-z0-9])xox[abprs]-[0-9]{6}|(?i:bearer)\s+[A-Za-z0-9._~+\/=-]{8}|(?i:x-token-auth)/';
+	private const TOKEN_SHAPE = '/(?<![A-Za-z0-9])(?:(?:gh[pousr]_|github_pat_|gl(?:pat|dt|rt|cbt|ptt|soat)-|(?:sk|pk|rk)_(?:live|test)_|shp(?:at|ca|pa|ss)_|dop_v1_|ya29\.|AT(?:BB|CTT3|ATT3)|eyJ)[A-Za-z0-9]{16}|(?:npm_|sk-|gh[pousr]-)(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])[A-Za-z0-9]{16}|A(?:KI|SI)A[0-9A-Z]{16}|xox[abprs]-[0-9]{6}|xapp-[0-9]+-[A-Za-z0-9]{8})|(?i:bearer)\s+[A-Za-z0-9._~+\/=-]{8}|(?i:x-token-auth)/';
 
 	public function __construct() {
 		parent::__construct( 'The configured ref resembles a credential.' );

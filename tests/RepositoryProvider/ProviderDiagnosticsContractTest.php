@@ -448,7 +448,7 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 			self::assertSame( $code, ( new ProviderDiagnosticResult( ProviderDiagnosticResult::PASSED, $code, 'Safe message.', 'Safe remediation.' ) )->code );
 		}
 		// Snake-case token shapes that the closed code pattern alone admits.
-		foreach ( array( 'ghp_canary1301abcdefghijklmnop', 'github_pat_canary1301abcdefghij', 'npm_canary1301abcdefghijklmnop', 'sha256_canary1301' ) as $code ) {
+		foreach ( array( 'ghp_' . str_repeat( 'canary', 4 ), 'github_pat_' . str_repeat( 'canary', 4 ), 'npm_' . str_repeat( 'canary', 4 ), 'sha256_canary1301' ) as $code ) {
 			try {
 				new ProviderDiagnosticResult( ProviderDiagnosticResult::PASSED, $code, 'Safe message.', 'Safe remediation.' );
 				self::fail( 'A token-shaped diagnostic code was accepted.' );

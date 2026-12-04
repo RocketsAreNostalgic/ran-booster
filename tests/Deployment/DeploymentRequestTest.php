@@ -177,7 +177,7 @@ final class DeploymentRequestTest extends TestCase {
 
 	/** @return iterable<string, array{string}> Token shapes that are otherwise valid folder and file names. */
 	public static function package_identity_tokens(): iterable {
-		$tail = 'Canary1301aB3dE5fG7hJ9kL1mN3pQ5r';
+		$tail = str_repeat( 'aB3dE5fG', 4 );
 		yield 'GitHub PAT' => array( 'ghp_' . $tail );
 		yield 'Bitbucket app password' => array( 'ATBB' . $tail );
 		yield 'bare high-entropy token' => array( 'Zq7' . $tail );

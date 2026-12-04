@@ -42,11 +42,18 @@ $ran_booster_changed_status = ( static function (): int {
 		fwrite( STDERR, "Cannot find {$base}; run git fetch origin main first.\n" );
 		return 2;
 	}
+	$merge_base = $git( array( 'merge-base', $base, 'HEAD' ) );
+	if ( null === $merge_base || '' === trim( $merge_base ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Report CLI failure to standard error.
+		fwrite( STDERR, "Cannot determine merge-base between {$base} and HEAD.\n" );
+		return 2;
+	}
+	$merge_base = trim( $merge_base );
 	// NUL-delimited names (-z), so quotes, backslashes, spaces and newlines in a name are preserved; the pathspec keeps only maintained development PHP.
 	$specs = array( '--', 'scripts/*.php', 'tests/*.php' );
 	$names = array();
 	foreach ( array(
-		array( 'diff', '-z', '--name-only', '--diff-filter=d', $base ),
+		array( 'diff', '-z', '--name-only', '--diff-filter=d', $merge_base ),
 		array( 'ls-files', '-z', '--others', '--exclude-standard' ),
 	) as $command ) {
 		$list = $git( array_merge( $command, $specs ) );

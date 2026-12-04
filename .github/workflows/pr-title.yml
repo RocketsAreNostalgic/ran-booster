@@ -8,8 +8,7 @@ concurrency:
   group: pr-title-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   title:
@@ -36,7 +35,7 @@ jobs:
             echo "::error::The title is ${#PR_TITLE} characters; the limit is 64."
             exit 1
           fi
-          if [[ "$PR_TITLE" == 'fix(deps)'* ]]; then
-            echo "::error::Change fix(deps) to build(deps), because dependency updates are not user-visible fixes."
+          if [[ "$PR_TITLE" =~ ^fix\(deps(-dev)?\)!?: ]]; then
+            echo "::error::Change fix(deps) or fix(deps-dev) to build(deps) or build(deps-dev), because dependency updates are not user-visible fixes."
             exit 1
           fi

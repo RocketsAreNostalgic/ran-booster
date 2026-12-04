@@ -299,3 +299,22 @@ test('foundation fails before publishing controls when either WordPress host ser
 		assert.equal(run.status, 0, `${missing}: ${run.stderr}`);
 	}
 });
+
+test('asset build CLIs reject unknown flags instead of writing', () => {
+	for (const args of [
+		['scripts/build-ui.mjs', '--chek'],
+		['scripts/build-wpds-tokens.mjs', '--chek'],
+		['tools/wp-ui-static/cli.mjs', '--chek'],
+		['tools/wp-ui-static/cli.mjs', 'unexpected-positional'],
+	]) {
+		const run = spawnSync(process.execPath, args, {
+			cwd: fileURLToPath(root),
+			encoding: 'utf8',
+		});
+		assert.notEqual(
+			run.status,
+			0,
+			`${args.join(' ')} must reject unknown arguments`
+		);
+	}
+});

@@ -73,7 +73,10 @@
             "Composer\\Config::disableProcessTimeout",
             "@php scripts/analyze-development.php"
         ],
-        "analyze:changed": "@php scripts/analyze-changed.php",
+        "analyze:changed": [
+            "Composer\\Config::disableProcessTimeout",
+            "@php scripts/analyze-changed.php"
+        ],
         "test:delivery-intake-race": "bash tests/WordPress/delivery-intake-race.sh",
         "test:worker-hard-stop": "bash tests/WordPress/worker-hard-stop.sh",
         "test:native-lock-race": "bash tests/WordPress/native-updater-lock-race.sh",

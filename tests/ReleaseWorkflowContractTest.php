@@ -123,7 +123,7 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		self::assertStringContainsString( '- wordpress', $workflow ); // phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText -- YAML job key is lowercase.
 		self::assertStringContainsString( 'test "$WORDPRESS_RESULT" = success', $workflow );
 		self::assertStringContainsString( 'test "$RELEASE_CANDIDATE_RESULT" = success', $workflow );
-		self::assertStringContainsString( "name: Quality\n    if: \${{ always() }}", $workflow );
+		self::assertStringContainsString( "name: Quality\n    if: \${{ !cancelled() }}", $workflow );
 		self::assertStringContainsString( 'DEVELOPMENT_ANALYSIS_RESULT: ${{ needs.development-analysis.result }}', $workflow );
 	}
 
@@ -193,6 +193,11 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		self::assertStringContainsString( 'runtime_version=${package_version#v}', $workflow );
 		self::assertStringContainsString( '.extra["ran-updater-runtime-protocol"]', $workflow );
 		self::assertStringContainsString( 'cmp -s "$expected_runtime_copy" "$runtime_copy"', $workflow );
+		self::assertStringNotContainsString( "\t", $workflow, 'quality.yml must not embed raw TAB bytes.' );
+		self::assertSame( 1, preg_match( '/^  runtime-archive:\n(?:(?!^  [a-z]).)*/ms', $workflow, $archive_job ) );
+		self::assertStringContainsString( 'Read back the neutral updater runtime contract', $archive_job[0] ?? '' );
+		self::assertStringNotContainsString( 'github.run_id', $workflow );
+		self::assertStringContainsString( "if: \${{ success() && steps.phpstan-cache-restore.outcome == 'success' && steps.phpstan-cache-restore.outputs.cache-hit != 'true' }}", $workflow );
 	}
 
 	public function test_candidate_behavior_invokes_the_validator_through_bash(): void {

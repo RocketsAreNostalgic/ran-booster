@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPStan\DependencyInjection\ContainerFactory;
+use PhpParser\Error as PhpParserError;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
@@ -39,8 +40,14 @@ $ran_booster_analysis_status = ( static function (): int {
 	$classes    = array();
 	foreach ( $files as $file ) {
 		// Parse declarations without loading executable fixture code or trusting an analysis result cache.
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read discovered maintained source only for the conservative execution partition.
-		$nodes     = $parser->parse( (string) file_get_contents( $file ) ) ?? array();
+		try {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read discovered maintained source only for the conservative execution partition.
+			$nodes = $parser->parse( (string) file_get_contents( $file ) ) ?? array();
+		} catch ( PhpParserError ) {
+			// Leave files with syntax errors isolated so PHPStan reports the parse failure directly.
+			unset( $candidates[ $file ] );
+			continue;
+		}
 		$traverser = new NodeTraverser( new NameResolver() );
 		$nodes     = $traverser->traverse( $nodes );
 		$named     = false;
@@ -114,30 +121,93 @@ $ran_booster_analysis_status = ( static function (): int {
 			$all[] = array( $profile, $group );
 		}
 	}
-	$assigned = array();
-	foreach ( $all as $index => list( $profile, $group ) ) {
-		if ( (int) $part[1] - 1 === $index % (int) $part[2] ) {
-			$assigned[ $profile ][] = $group;
+	// Order larger groups first so the batch starts immediately and shards balance by estimated work rather than raw group index.
+	usort(
+		$all,
+		static function ( array $left, array $right ): int {
+			$size_order = count( $right[1] ) <=> count( $left[1] );
+			if ( 0 !== $size_order ) {
+				return $size_order;
+			}
+			$profile_order = strcmp( $left[0], $right[0] );
+			return 0 !== $profile_order ? $profile_order : strcmp( $left[1][0], $right[1][0] );
+		}
+	);
+	$shard_index = (int) $part[1] - 1;
+	$shard_count = (int) $part[2];
+	$shard_loads = array_fill( 0, $shard_count, 0 );
+	$queue       = array();
+	foreach ( $all as $item ) {
+		$target = 0;
+		for ( $candidate = 1; $candidate < $shard_count; ++$candidate ) {
+			if ( $shard_loads[ $candidate ] < $shard_loads[ $target ] ) {
+				$target = $candidate;
+			}
+		}
+		$file_count              = count( $item[1] );
+		$shard_loads[ $target ] += 1 + (int) ceil( ( $file_count - 1 ) / 12 );
+		if ( $target === $shard_index ) {
+			$queue[] = $item;
 		}
 	}
 	$status = 0;
 	// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Report numeric CLI coverage and process counts, not HTML.
-	printf( "Development analysis: %d files; %d batched; %d isolated; %s processes; shard %s: %d of %d groups.\n", count( $files ), count( $batch ), count( $files ) - count( $batch ), $workers, $shard, array_sum( array_map( 'count', $assigned ) ), count( $all ) );
-	foreach ( $assigned as $profile => $groups ) {
-		foreach ( array_chunk( $groups, (int) $workers ) as $wave ) {
-			$running = array();
-			foreach ( $wave as $group ) {
+	printf( "Development analysis: %d files; %d batched; %d isolated; %s processes; shard %s: %d of %d groups.\n", count( $files ), count( $batch ), count( $files ) - count( $batch ), $workers, $shard, count( $queue ), count( $all ) );
+	$max_workers = (int) $workers;
+	$runner_tmp  = sys_get_temp_dir() . '/ran-phpstan-dev-' . bin2hex( random_bytes( 8 ) );
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create a private per-run directory for isolated worker tmpDirs and wrapper configs.
+	if ( ! mkdir( $runner_tmp, 0700, true ) ) {
+		return 2;
+	}
+	$neon_quote   = static fn( string $value ): string => "'" . str_replace( "'", "''", $value ) . "'";
+	$null_input   = 'Windows' === PHP_OS_FAMILY ? 'NUL' : '/dev/null';
+	$worker_slots = array();
+	$running      = array();
+	try {
+		$free_slots = range( 0, $max_workers - 1 );
+		while ( array() !== $queue || array() !== $running ) {
+			while ( 2 !== $status && array() !== $queue && array() !== $free_slots ) {
+				$slot                    = array_shift( $free_slots );
+				list( $profile, $group ) = array_shift( $queue );
+				$slot_key                = $slot . ':' . $profile;
+				if ( ! isset( $worker_slots[ $slot_key ] ) ) {
+					$profile_slug = preg_replace( '/[^a-z0-9_-]+/i', '-', $profile );
+					$slot_tmp     = $runner_tmp . '/worker-' . $slot . '-' . ( is_string( $profile_slug ) ? $profile_slug : 'profile' );
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolate each concurrent worker's PHPStan container and cache directory.
+					if ( ! mkdir( $slot_tmp, 0700, true ) ) {
+						$status = 2;
+						break;
+					}
+					$wrapper_config = $runner_tmp . '/worker-' . $slot . '-' . ( is_string( $profile_slug ) ? $profile_slug : 'profile' ) . '.neon';
+					$wrapper_body   = "includes:\n\t- " . $neon_quote( $root . '/' . $profile ) . "\n\nparameters:\n\ttmpDir: " . $neon_quote( $slot_tmp ) . "\n";
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write a private worker config overriding only tmpDir.
+					if ( false === file_put_contents( $wrapper_config, $wrapper_body ) ) {
+						$status = 2;
+						break;
+					}
+					$worker_slots[ $slot_key ] = array( $wrapper_config, $slot_tmp );
+				}
+				list( $slot_config, $slot_tmp ) = $worker_slots[ $slot_key ];
+				// Clear any prior resultCache.php before reusing a worker's compiled container so isolated fixture worlds never share cached results.
+				$result_cache = $slot_tmp . '/resultCache.php';
+				if ( is_file( $result_cache ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this worker slot's private result cache between groups.
+					unlink( $result_cache );
+				}
 				// Each child retains its own PHP process and file selection. Temporary files avoid pipe deadlocks and interleaved diagnostics.
 				$output = tmpfile();
 				if ( false === $output ) {
 					$status = 2;
 					break;
 				}
-				$config = $root . '/' . $profile;
 				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Concurrent analyzers retain isolated symbol worlds and never execute fixture source.
 				$process = proc_open(
-					array_merge( array( PHP_BINARY, $root . '/vendor/bin/phpstan', 'analyse', '--configuration=' . $config, '--no-progress', '--memory-limit=1G' ), $group ),
-					array( STDIN, $output, $output ),
+					array_merge( array( PHP_BINARY, $root . '/vendor/bin/phpstan', 'analyse', '--configuration=' . $slot_config, '--no-progress', '--memory-limit=1G' ), $group ),
+					array(
+						0 => array( 'file', $null_input, 'r' ),
+						1 => $output,
+						2 => $output,
+					),
 					$pipes,
 					$root
 				);
@@ -147,21 +217,59 @@ $ran_booster_analysis_status = ( static function (): int {
 					$status = 2;
 					break;
 				}
-				$running[] = array( $process, $output );
+				$running[ $slot ] = array( $process, $output );
 			}
-			foreach ( $running as list( $process, $output ) ) {
-				if ( 0 !== proc_close( $process ) ) {
+			if ( array() === $running ) {
+				break;
+			}
+			$reaped = false;
+			foreach ( $running as $slot => list( $process, $output ) ) {
+				if ( 1 === $max_workers || 2 === $status ) {
+					$exit_code = proc_close( $process );
+				} else {
+					$proc_status = proc_get_status( $process );
+					if ( $proc_status['running'] ) {
+						continue;
+					}
+					$reported_code = $proc_status['exitcode'];
+					$closed_code   = proc_close( $process );
+					$exit_code     = -1 !== $reported_code ? $reported_code : $closed_code;
+				}
+				if ( 0 !== $exit_code ) {
 					$status = max( 1, $status );
 				}
 				rewind( $output );
 				stream_copy_to_stream( $output, STDOUT );
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release the completed child output and remove its private temporary file.
 				fclose( $output );
+				unset( $running[ $slot ] );
+				$free_slots[] = $slot;
+				$reaped       = true;
 			}
-			if ( 2 === $status ) {
-				return $status;
+			if ( ! $reaped ) {
+				usleep( 20000 );
 			}
 		}
+	} finally {
+		foreach ( $running as list( $process, $output ) ) {
+			proc_close( $process );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Clean up any remaining child temporary stream on abnormal exit.
+			fclose( $output );
+		}
+		if ( is_dir( $runner_tmp ) ) {
+			foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $runner_tmp, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $entry ) {
+				if ( ! $entry instanceof SplFileInfo ) {
+					continue;
+				}
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this runner's private per-worker cache directory.
+				$entry->isDir() && ! $entry->isLink() ? rmdir( $entry->getPathname() ) : unlink( $entry->getPathname() );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the now-empty runner temporary root.
+			rmdir( $runner_tmp );
+		}
+	}
+	if ( 2 === $status ) {
+		return $status;
 	}
 	// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Report numeric CLI timing for the complete development stage.
 	printf( "Development analysis completed in %.2f seconds.\n", ( hrtime( true ) - $started ) / 1000000000 );

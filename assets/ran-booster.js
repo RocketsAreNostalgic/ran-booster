@@ -610,6 +610,69 @@
 			}
 		}
 
+		function isStandaloneRegion(markup, response, region) {
+			const body = response.body;
+			const nodes = Array.from(body.childNodes);
+			if (
+				response.head.childElementCount ||
+				body.firstElementChild !== region ||
+				nodes.some(
+					(node) =>
+						node !== region &&
+						node.nodeName !== '#comment' &&
+						(node.nodeName !== '#text' || node.textContent.trim())
+				)
+			) {
+				return false;
+			}
+
+			// Match the region's source boundaries. DOMParser normalizes away
+			// document wrappers and can retain unclosed comments in the body.
+			markup = markup.replace(/\r\n?/g, '\n').replaceAll('\0', '\uFFFD');
+			const leadingComment = /\s*<!--(?:-?>|[\s\S]*?--!?>)/y;
+			let start = 0;
+			while (leadingComment.test(markup)) {
+				start = leadingComment.lastIndex;
+			}
+			const opening = /\s*<([^\s/>]+)(?=[\s/>])/y;
+			opening.lastIndex = start;
+			const tagName = region.tagName.toLowerCase();
+			if (opening.exec(markup)?.[1].toLowerCase() !== tagName) {
+				return false;
+			}
+
+			let end = markup.length;
+			for (let index = nodes.length - 1; ; index--) {
+				while (end > 0 && /\s/.test(markup[end - 1])) {
+					end--;
+				}
+				const node = nodes[index];
+				if (node === region) {
+					break;
+				}
+				if (node.nodeName === '#comment') {
+					const terminator = markup.endsWith('--!>', end)
+						? '--!>'
+						: '-->';
+					let comment = `<!--${node.data}${terminator}`;
+					if (!node.data && !markup.endsWith(comment, end)) {
+						comment = markup.endsWith('<!--->', end)
+							? '<!--->'
+							: '<!-->';
+					}
+					if (!markup.endsWith(comment, end)) {
+						return false;
+					}
+					end -= comment.length;
+				}
+			}
+			const closing = markup.slice(markup.lastIndexOf('<', end - 1), end);
+			return (
+				/^<\/([^\s/>]+)\s*>$/.exec(closing)?.[1].toLowerCase() ===
+				tagName
+			);
+		}
+
 		// A swap must come back holding the region it replaces. A lapsed session
 		// answers 200 with the login page, and a proxy can answer 200 with its own
 		// page; hx-select would swap in nothing, and a bare swap the whole page.
@@ -624,26 +687,10 @@
 				'text/html'
 			);
 			const region = response.getElementById(id);
-			// Diagnostics posts have no hx-select. Check the source because
-			// DOMParser can normalize a full document to the fragment's shape.
+			// Diagnostics posts swap the response directly, with no hx-select.
 			if (
 				region &&
-				(!standalone ||
-					(response.head.childElementCount === 0 &&
-						!/<(?:!doctype|\/?(?:html|head|body))(?=[\s/>])/i.test(
-							markup.replace(
-								/<!--(?:-?>|[\s\S]*?(?:--!?>|$))/g,
-								' '
-							)
-						) &&
-						Array.from(response.body.childNodes).every(
-							(node) =>
-								node === region ||
-								node.nodeName === '#comment' ||
-								(node.nodeName === '#text' &&
-									!node.textContent.trim())
-						) &&
-						response.body.firstElementChild === region))
+				(!standalone || isStandaloneRegion(markup, response, region))
 			) {
 				return 'swap';
 			}

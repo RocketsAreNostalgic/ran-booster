@@ -173,7 +173,11 @@ function init(state, extra = {}, parsedShape = {}) {
 		},
 		DOMParser: class {
 			parseFromString(html) {
-				const region = html.includes(`id="${regionId}"`) ? {} : null;
+				const region =
+					!parsedShape.missingRegion &&
+					html.includes(`id="${regionId}"`)
+						? { tagName: parsedShape.tagName ?? 'SECTION' }
+						: null;
 				const standalone =
 					parsedShape.singleBodyRegion ?? html.trim() === regionPage;
 				return {
@@ -185,7 +189,17 @@ function init(state, extra = {}, parsedShape = {}) {
 					},
 					head: { childElementCount: parsedShape.headElements ?? 0 },
 					body: {
-						childNodes: standalone ? [region] : [{}],
+						childNodes: standalone
+							? [
+									region,
+									...(parsedShape.trailingComments ?? []).map(
+										(data) => ({
+											nodeName: '#comment',
+											data,
+										})
+									),
+								]
+							: [{}],
 						firstElementChild: standalone ? region : {},
 					},
 				};
@@ -481,6 +495,9 @@ for (const [description, response, headElements] of [
 		1,
 	],
 	['trailing wrapper tags', `${regionPage}</BODY><!-- proxy --></HTML>`, 0],
+	['a trailing opening html tag', `${regionPage}<html>`, 0],
+	['a trailing closing html tag', `${regionPage}</html>`, 0],
+	['a trailing doctype', `${regionPage}<!doctype html>`, 0],
 ]) {
 	test(`a Run diagnostics 200 with ${description} fails through its form`, () => {
 		const { assigned, event, form, state, triggered } = diagnosticsPost(
@@ -499,17 +516,63 @@ for (const [description, response, headElements] of [
 	});
 }
 
-test('a diagnostics region accepts plain text and escaped markup with surrounding comments', () => {
-	const { event, state, triggered } = diagnosticsPost(
+for (const [description, markup, parsedShape] of [
+	[
+		'escaped markup and surrounding comments',
 		` \n<!-- <html> --><section id="${regionId}">Plain text &lt;html&gt;</section><!-- </body> --!>`,
-		undefined,
-		{ singleBodyRegion: true }
-	);
+		{ trailingComments: [' </body> '] },
+	],
+	[
+		'a quoted attribute containing wrapper-shaped text',
+		`<DIV id="${regionId}" data-description="<html>">Results</DIV >`,
+		{ tagName: 'DIV' },
+	],
+	[
+		'wrapper-shaped text in a textarea',
+		`<section id="${regionId}"><textarea readonly><html> text</textarea></section>`,
+		{},
+	],
+	[
+		'a trailing comment containing a closing tag',
+		`${regionPage}<!-- closing tag </section> --> <!-- second comment -->`,
+		{ trailingComments: [' closing tag </section> ', ' second comment '] },
+	],
+]) {
+	test(`a diagnostics region accepts ${description}`, () => {
+		const { event, state, triggered } = diagnosticsPost(markup, undefined, {
+			singleBodyRegion: true,
+			...parsedShape,
+		});
 
-	assert.equal(event.detail.shouldSwap, true);
-	assert.equal(event.defaultPrevented, false);
-	assert.notEqual(state.region, event.detail.target);
-	assert.deepEqual(triggered, []);
+		assert.equal(event.detail.shouldSwap, true);
+		assert.equal(event.defaultPrevented, false);
+		assert.notEqual(state.region, event.detail.target);
+		assert.deepEqual(triggered, []);
+	});
+}
+
+test('unclosed comments do not extend a Diagnostics fragment', () => {
+	const comment = ` ${'large comment '.repeat(65_536)} </section>`;
+	for (const [response, parsedShape] of [
+		[`<!--${comment}${regionPage}`, { missingRegion: true }],
+		[
+			`${regionPage}<!--${comment}`,
+			{ singleBodyRegion: true, trailingComments: [comment] },
+		],
+	]) {
+		const { event, form, state, triggered } = diagnosticsPost(
+			response,
+			undefined,
+			parsedShape
+		);
+
+		assert.equal(event.detail.shouldSwap, false);
+		assert.equal(event.defaultPrevented, true);
+		assert.equal(state.region, event.detail.target);
+		assert.deepEqual(triggered, [
+			{ elt: form, name: 'htmx:swapError', detail: event.detail },
+		]);
+	}
 });
 
 test('a Run diagnostics 200 holding the region still swaps', () => {

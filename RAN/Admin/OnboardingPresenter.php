@@ -248,7 +248,7 @@ final readonly class OnboardingPresenter {
 					'url'      => add_query_arg( 'panel', 'repositories', $provider['url'] ) . ( '' === $entry['id'] ? '' : '#' . RepositoryTableRenderer::anchor( $entry['id'] ) ),
 					'badge'    => '' === $entry['id'] ? __( 'No repository ID', 'ran-booster' ) : __( 'Repository ID conflict', 'ran-booster' ),
 					'critical' => $entry['critical'],
-					'type'     => '',
+					'type'     => 'repository',
 				);
 			}
 		}
@@ -260,7 +260,7 @@ final readonly class OnboardingPresenter {
 	 * Needs attention: each managed package's failed or uncertain Core update for its current adoption, a
 	 * row per source setting whose saved "on" was for another site address, a row per repository without
 	 * one stable ID, then credential reminders.
-	 * Critical rows sort first; five are shown, and the count opens the hidden updates' filtered list.
+	 * Critical rows sort first; five are shown, and the count opens the list that holds the hidden rows.
 	 *
 	 * @param list<array{0:'plugin'|'theme',1:\RAN\Package}> $managed
 	 * @param array{status:string,total:?int,items:list<array{provider_label:string,label:string,badge_label:string,stage:string,url:string}>} $credentials
@@ -334,14 +334,15 @@ final readonly class OnboardingPresenter {
 			);
 		}
 		usort( $items, static fn ( array $a, array $b ): int => $b['critical'] <=> $a['critical'] );
-		$hidden = array_column( array_slice( $items, 5 ), 'type' );
+		$hidden       = array_column( array_reverse( array_slice( $items, 5 ) ), 'url', 'type' );
+		$repositories = isset( $hidden['repository'] ) ? explode( '#', $hidden['repository'], 2 )[0] : $activity_url;
 		return array(
 			'updates_available' => $read['available'],
 			'items'             => array_slice( $items, 0, 5 ),
 			'total'             => count( $items ),
 			'hidden_critical'   => count( array_filter( array_slice( $items, 5 ), static fn ( array $item ): bool => $item['critical'] ) ),
-			// One list can be opened: plugins first, then themes; hidden credential rows alone keep Activity.
-			'more_url'          => in_array( 'plugin', $hidden, true ) ? admin_url( 'admin.php?page=ran-booster-plugins&attention=failed' ) : ( in_array( 'theme', $hidden, true ) ? admin_url( 'admin.php?page=ran-booster-themes&attention=failed' ) : $activity_url ),
+			// One list can be opened: plugins, then themes, then a hidden repository row's Repositories panel; hidden credential rows alone keep Activity.
+			'more_url'          => isset( $hidden['plugin'] ) ? admin_url( 'admin.php?page=ran-booster-plugins&attention=failed' ) : ( isset( $hidden['theme'] ) ? admin_url( 'admin.php?page=ran-booster-themes&attention=failed' ) : $repositories ),
 		);
 	}
 }

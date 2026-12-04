@@ -612,7 +612,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertSame( $shown, str_contains( $html, 'name="ran_booster_repository_confirm" value="1"' ) );
 	}
 
-	/** @return iterable<string, array{array<string, string>, string, string}> */
+	/** @return iterable<string, array{0: array<string, string>, 1: string, 2: string, 3?: string}> */
 	public static function confirm_results(): iterable {
 		yield 'current' => array( array( 'outcome' => 'current' ), 'success', 'The Git provider confirms this package&#039;s repository ID is current.' );
 		yield 'renamed' => array(
@@ -622,6 +622,16 @@ final class PackageBranchReadinessViewTest extends TestCase {
 			),
 			'info',
 			'The repository is now named <code>owner/new&lt;name&gt;</code>; save the package settings to record the new name.',
+		);
+		// A Disabled save keeps the stored name without asking the provider, so the advice turns updates on.
+		yield 'renamed while Disabled' => array(
+			array(
+				'outcome'    => 'renamed',
+				'repository' => 'owner/new<name>',
+			),
+			'info',
+			'The repository is now named <code>owner/new&lt;name&gt;</code>. To record the new name, set Updates to Manual or Automatic and save the package settings.',
+			DeploymentPolicy::DISABLED->value,
 		);
 		yield 'different' => array(
 			array(
@@ -637,8 +647,9 @@ final class PackageBranchReadinessViewTest extends TestCase {
 
 	/** @param array<string, string> $result */
 	#[DataProvider( 'confirm_results' )]
-	public function test_confirm_repository_result_compares_the_saved_and_provider_ids( array $result, string $intent, string $message ): void {
+	public function test_confirm_repository_result_compares_the_saved_and_provider_ids( array $result, string $intent, string $message, string $stored_policy = 'manual' ): void {
 		$repository_confirm_result  = $result;
+		$stored_deployment_policy   = $stored_policy;
 		$provider_code              = 'gh';
 		$provider_webhook_available = true;
 		$branch_value               = 'main';
@@ -666,6 +677,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringContainsString( '<div id="ran-booster-repository-confirm-result" class="notice notice-' . $intent . ' inline', $html );
 		self::assertStringContainsString( 'role="status" tabindex="-1"', $html );
 		self::assertStringContainsString( $message, $html );
+		self::assertSame( 'renamed' === $result['outcome'] && 'disabled' !== $stored_policy, str_contains( $html, 'save the package settings to record the new name.' ) );
 		self::assertStringNotContainsString( '<form method="post"', $html );
 	}
 

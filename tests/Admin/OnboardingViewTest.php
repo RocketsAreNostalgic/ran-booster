@@ -1223,21 +1223,21 @@ final class OnboardingViewTest extends TestCase {
 					'url'      => '/gh?panel=repositories#' . \RAN\Admin\Component\RepositoryTableRenderer::anchor( '01' ),
 					'badge'    => 'Repository ID conflict',
 					'critical' => true,
-					'type'     => '',
+					'type'     => 'repository',
 				),
 				array(
 					'label'    => 'GitHub: owner/old-name',
 					'url'      => '/gh?panel=repositories#' . \RAN\Admin\Component\RepositoryTableRenderer::anchor( '7' ),
 					'badge'    => 'Repository ID conflict',
 					'critical' => false,
-					'type'     => '',
+					'type'     => 'repository',
 				),
 				array(
 					'label'    => 'GitHub: owner/new-name',
 					'url'      => '/gh?panel=repositories#' . \RAN\Admin\Component\RepositoryTableRenderer::anchor( '7' ),
 					'badge'    => 'Repository ID conflict',
 					'critical' => false,
-					'type'     => '',
+					'type'     => 'repository',
 				),
 			),
 			$attention['items']
@@ -1252,6 +1252,37 @@ final class OnboardingViewTest extends TestCase {
 		self::assertSame( array( 'GitHub: owner/legacy', '/gh?panel=repositories', 'No repository ID', false ), array_values( array_intersect_key( $missing['items'][0], array_flip( array( 'label', 'url', 'badge', 'critical' ) ) ) ) );
 	}
 
+	public function test_hidden_repository_rows_open_the_repositories_panel_not_activity(): void {
+		$packages = array();
+		foreach ( range( 1, 7 ) as $number ) {
+			$packages[] = $this->identity_package( 'gh', 'owner/legacy-' . $number, ' ', \RAN\PackageSource::RELEASE_ASSET, \RAN\Deployment\DeploymentPolicy::MANUAL );
+		}
+		$attention = $this->identity_attention( $packages );
+
+		self::assertSame( 7, $attention['total'] );
+		self::assertCount( 5, $attention['items'] );
+		self::assertSame( 0, $attention['hidden_critical'] );
+		self::assertSame( '/gh?panel=repositories', $attention['more_url'] );
+	}
+
+	public function test_hidden_critical_repository_rows_open_their_own_providers_panel(): void {
+		$packages = array();
+		foreach ( range( 1, 5 ) as $number ) {
+			$packages[] = $this->identity_package( 'gh', 'owner/automatic-' . $number, ' ', \RAN\PackageSource::BRANCH, \RAN\Deployment\DeploymentPolicy::AUTOMATIC );
+		}
+		// Critical rows sort first, so the hidden rows are Bitbucket's two critical rows, then GitHub's warning.
+		$packages[] = $this->identity_package( 'gh', 'owner/manual', ' ', \RAN\PackageSource::BRANCH, \RAN\Deployment\DeploymentPolicy::MANUAL );
+		$packages[] = $this->identity_package( 'bb', 'team/split', '1', \RAN\PackageSource::BRANCH, \RAN\Deployment\DeploymentPolicy::AUTOMATIC );
+		$packages[] = $this->identity_package( 'bb', 'team/split', '2', \RAN\PackageSource::BRANCH, \RAN\Deployment\DeploymentPolicy::MANUAL );
+		$packages[] = $this->identity_package( 'bb', 'team/legacy', ' ', \RAN\PackageSource::BRANCH, \RAN\Deployment\DeploymentPolicy::AUTOMATIC );
+		$attention  = $this->identity_attention( $packages );
+
+		self::assertSame( 8, $attention['total'] );
+		self::assertSame( array_fill( 0, 5, true ), array_column( $attention['items'], 'critical' ) );
+		self::assertSame( 2, $attention['hidden_critical'] );
+		self::assertSame( '/bb?panel=repositories', $attention['more_url'] );
+	}
+
 	/**
 	 * @param list<\RAN\Package> $packages
 	 * @return array<string, mixed>
@@ -1262,6 +1293,13 @@ final class OnboardingViewTest extends TestCase {
 				'key'      => 'gh',
 				'label'    => 'GitHub',
 				'url'      => '/gh',
+				'active'   => false,
+				'provider' => true,
+			),
+			array(
+				'key'      => 'bb',
+				'label'    => 'Bitbucket',
+				'url'      => '/bb',
 				'active'   => false,
 				'provider' => true,
 			),

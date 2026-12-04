@@ -139,8 +139,12 @@ $repository_confirm_message = match ( $repository_confirm_result['outcome'] ?? n
 	null => null,
 	'current' => esc_html__( 'The Git provider confirms this package\'s repository ID is current.', 'ran-booster' ),
 	'renamed' => sprintf(
-		/* translators: %s: the repository's current name on the Git provider. */
-		esc_html__( 'The Git provider confirms this package\'s repository ID. The repository is now named %s; save the package settings to record the new name.', 'ran-booster' ),
+		// A Disabled save keeps the stored name without asking the provider, so only a Manual or Automatic save records the new one.
+		\RAN\Deployment\DeploymentPolicy::DISABLED->value === ( $stored_deployment_policy ?? $deployment_policy ?? null )
+			/* translators: %s: the repository's current name on the Git provider. */
+			? esc_html__( 'The Git provider confirms this package\'s repository ID. The repository is now named %s. To record the new name, set Updates to Manual or Automatic and save the package settings.', 'ran-booster' )
+			/* translators: %s: the repository's current name on the Git provider. */
+			: esc_html__( 'The Git provider confirms this package\'s repository ID. The repository is now named %s; save the package settings to record the new name.', 'ran-booster' ),
 		'<code>' . esc_html( (string) ( $repository_confirm_result['repository'] ?? '' ) ) . '</code>'
 	),
 	'different' => sprintf(

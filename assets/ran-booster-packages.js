@@ -1390,7 +1390,8 @@
 			updateSummary();
 		}
 
-		function updateRow(row, state) {
+		function updateRow(row, item) {
+			const state = item.state;
 			const labels = settings.labels;
 			const stateLabels = {
 				queued: labels.queued,
@@ -1475,10 +1476,32 @@
 			const inProgress = state === 'queued' || state === 'running';
 			const needsAttention = state === 'needs_attention';
 
+			// A settled run reports today's eligibility; without it the row keeps what it loaded with.
+			const current = typeof item.can_run === 'boolean';
+			if (button && current) {
+				const form = button.closest?.('form');
+				// The form still submits what the row loaded with, and a changed package refuses that.
+				const stale =
+					item.can_run &&
+					Object.entries(item.expected ?? {}).some(
+						([name, value]) =>
+							form?.querySelector(
+								`input[name="ran_booster[${name}]"]`
+							)?.value !== value
+					);
+				button.setAttribute(
+					'data-update-can-run',
+					item.can_run && !stale ? '1' : '0'
+				);
+				button.setAttribute(
+					'data-ran-booster-settled-reason',
+					(stale ? item.reload_reason : item.settled_reason) ?? ''
+				);
+			}
 			if (button) {
 				button.disabled =
 					inProgress ||
-					needsAttention ||
+					(needsAttention && !current) ||
 					button.getAttribute('data-update-can-run') !== '1';
 				if (inProgress) {
 					button.setAttribute('aria-busy', 'true');
@@ -1486,18 +1509,39 @@
 				} else {
 					button.removeAttribute('aria-busy');
 					button.removeAttribute('aria-disabled');
-					if (!button.disabled) {
+					const wrapper = button.closest?.(
+						'.ran-booster-reason-tooltip'
+					);
+					const reason = wrapper?.querySelector?.('[role="tooltip"]');
+					const settledReason = button.getAttribute(
+						'data-ran-booster-settled-reason'
+					);
+					if (button.disabled && reason && settledReason) {
+						// The row loaded mid-reinstall, so its bubble still gives that as the reason.
+						reason.textContent = settledReason;
+						button.setAttribute('aria-disabled', 'true');
+						button.setAttribute('aria-describedby', reason.id);
+						wrapper.setAttribute(
+							'data-ran-booster-reason-tooltip',
+							''
+						);
+						if (
+							window.ranBoosterReasonTooltipInitialized === true
+						) {
+							button.disabled = false;
+							button.removeAttribute('title');
+						} else {
+							button.setAttribute('title', settledReason);
+						}
+					} else {
+						// Enabled, or disabled with no reason to give: drop the in-progress one.
 						button.removeAttribute('title');
 						button.removeAttribute('aria-describedby');
-						const wrapper = button.closest?.(
-							'.ran-booster-reason-tooltip'
-						);
 						wrapper?.removeAttribute(
 							'data-ran-booster-reason-tooltip'
 						);
-						const reason =
-							wrapper?.querySelector?.('[role="tooltip"]');
 						if (reason) {
+							reason.textContent = '';
 							reason.hidden = true;
 						}
 					}
@@ -1519,7 +1563,14 @@
 				} else {
 					let nextLabel =
 						button?.getAttribute('data-idle-label') || '';
-					if (state === 'needs_attention') {
+					// Unless eligibility was read and the row is runnable again.
+					if (
+						needsAttention &&
+						!(
+							current &&
+							button?.getAttribute('data-update-can-run') === '1'
+						)
+					) {
 						nextLabel = labels.needsAttention;
 					}
 					buttonLabel.textContent = nextLabel;
@@ -1641,7 +1692,7 @@
 						) {
 							return;
 						}
-						if (updateRow(entry.row, item.state)) {
+						if (updateRow(entry.row, item)) {
 							tracked.delete(id);
 							if (item.state === 'skipped') {
 								++skipped;

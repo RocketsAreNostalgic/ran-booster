@@ -7,7 +7,6 @@ namespace RAN\Admin;
 use InvalidArgumentException;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Package;
-use RAN\PackageSource;
 use RAN\InvalidPackageSubdirectory;
 use RAN\RepositoryProvider\ArchiveRequest;
 use RAN\RepositoryProvider\RepositoryReference;
@@ -142,8 +141,8 @@ final readonly class PackageRepositoryRequestResolver {
 		$branch        = is_string( $branch_input ) ? trim( sanitize_text_field( wp_unslash( $branch_input ) ) ) : '';
 		$stored_branch = (string) $stored->get_branch();
 		// An empty field asks for the repository's default branch, which only the provider knows; a different branch needs it too.
-		// A release-managed package with no stored branch keeps its empty stored branch without asking the provider.
-		if ( $branch !== $stored_branch || ( '' === $branch && PackageSource::RELEASE_ASSET !== $stored->get_source() ) ) {
+		// A stored branch is never empty, so the comparison covers both.
+		if ( $branch !== $stored_branch ) {
 			return null;
 		}
 

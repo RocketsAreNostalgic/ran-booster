@@ -295,7 +295,7 @@ function environment(rows, responses) {
 			}
 			const items = {};
 			rows.forEach((item) => {
-				const state =
+				const value =
 					typeof response === 'string'
 						? response
 						: response[item.row.getAttribute('data-attempt-id')];
@@ -304,7 +304,7 @@ function environment(rows, responses) {
 						item.row.getAttribute('data-attempt-id')
 					),
 					reference: item.reference,
-					state,
+					...(typeof value === 'string' ? { state: value } : value),
 				};
 			});
 
@@ -579,6 +579,320 @@ test('failure is retryable while needs-attention remains blocked', async () => {
 		delete globalThis.window;
 	}
 });
+
+// A row as the view renders it mid-reinstall: the bubble gives the in-progress reason.
+function reinstallingRow(id, canRun, settledReason, formFields = {}) {
+	const row = rowFixture(id, 'running');
+	const bubble = element();
+	bubble.id = `ran-booster-reinstall-reason-${id}`;
+	bubble.hidden = true;
+	bubble.textContent = 'A reinstall is already in progress.';
+	const wrapper = element({ 'data-ran-booster-reason-tooltip': '' });
+	wrapper.querySelector = (selector) =>
+		selector === '[role="tooltip"]' ? bubble : null;
+	Object.entries({
+		'aria-busy': 'true',
+		'aria-describedby': bubble.id,
+		'aria-disabled': 'true',
+		'data-ran-booster-settled-reason': settledReason,
+		'data-update-can-run': canRun,
+		title: bubble.textContent,
+	}).forEach(([name, value]) => row.button.setAttribute(name, value));
+	const form = {
+		querySelector(selector) {
+			const name = selector.match(
+				/^input\[name="ran_booster\[(\w+)\]"\]$/
+			)?.[1];
+			return name in formFields ? { value: formFields[name] } : null;
+		},
+	};
+	row.button.closest = (selector) =>
+		({ '.ran-booster-reason-tooltip': wrapper, form })[selector] ?? null;
+
+	return { ...row, bubble, wrapper };
+}
+
+for (const guarded of [true, false]) {
+	test(`a finished reinstall that stays disabled restores its reason (tooltip guard ${guarded ? 'ready' : 'absent'})`, async () => {
+		const cases = [
+			[21, '0', 'succeeded', 'Restore the Git provider.'],
+			[22, '0', 'failed', 'Set Updates to Manual or Automatic.'],
+			[23, '0', 'skipped', 'Restore the repository credential.'],
+			[24, '1', 'needs_attention', 'Review the prior deployment.'],
+		];
+		const rows = cases.map(([id, canRun, , reason]) =>
+			reinstallingRow(id, canRun, reason)
+		);
+		const fixture = environment(rows, [
+			Object.fromEntries(cases.map(([id, , state]) => [id, state])),
+		]);
+		fixture.window.ranBoosterReasonTooltipInitialized = guarded;
+		globalThis.document = fixture.document;
+		globalThis.window = fixture.window;
+
+		try {
+			loadFunction('initPackageUpdateProgress')();
+			await runTimer(fixture.timers);
+
+			rows.forEach((row, index) => {
+				const reason = cases[index][3];
+				assert.equal(row.button.getAttribute('aria-busy'), null);
+				assert.equal(row.button.getAttribute('aria-disabled'), 'true');
+				assert.equal(
+					row.button.getAttribute('aria-describedby'),
+					row.bubble.id
+				);
+				assert.equal(row.bubble.textContent, reason);
+				assert.equal(
+					row.wrapper.hasAttribute('data-ran-booster-reason-tooltip'),
+					true
+				);
+				// The guard keeps the button focusable; without it native disabled and title carry the reason.
+				assert.equal(row.button.disabled, !guarded);
+				assert.equal(
+					row.button.getAttribute('title'),
+					guarded ? null : reason
+				);
+			});
+		} finally {
+			delete globalThis.document;
+			delete globalThis.window;
+		}
+	});
+}
+
+test('a finished reinstall that is enabled again drops the in-progress reason', async () => {
+	const row = reinstallingRow(25, '1', 'Review the prior deployment.');
+	const fixture = environment([row], ['succeeded']);
+	fixture.window.ranBoosterReasonTooltipInitialized = true;
+	globalThis.document = fixture.document;
+	globalThis.window = fixture.window;
+
+	try {
+		loadFunction('initPackageUpdateProgress')();
+		await runTimer(fixture.timers);
+
+		assert.equal(row.button.disabled, false);
+		assert.equal(row.button.getAttribute('aria-disabled'), null);
+		assert.equal(row.button.getAttribute('aria-describedby'), null);
+		assert.equal(row.button.getAttribute('title'), null);
+		assert.equal(
+			row.wrapper.hasAttribute('data-ran-booster-reason-tooltip'),
+			false
+		);
+		assert.equal(row.bubble.hidden, true);
+		assert.equal(row.bubble.textContent, '');
+	} finally {
+		delete globalThis.document;
+		delete globalThis.window;
+	}
+});
+
+async function settleRow(row, item) {
+	const fixture = environment(
+		[row],
+		[{ [row.row.getAttribute('data-attempt-id')]: item }]
+	);
+	fixture.window.ranBoosterReasonTooltipInitialized = true;
+	globalThis.document = fixture.document;
+	globalThis.window = fixture.window;
+
+	try {
+		loadFunction('initPackageUpdateProgress')();
+		await runTimer(fixture.timers);
+	} finally {
+		delete globalThis.document;
+		delete globalThis.window;
+	}
+}
+
+const reviewReason = 'Review the prior deployment.';
+
+for (const [change, state, reason] of [
+	['the provider became unavailable', 'failed', 'Restore the Git provider.'],
+	[
+		'updates were turned off',
+		'succeeded',
+		'Set Updates to Manual or Automatic.',
+	],
+]) {
+	test(`a row that loaded runnable is blocked when ${change} during the run`, async () => {
+		const row = reinstallingRow(26, '1', reviewReason);
+
+		await settleRow(row, { state, can_run: false, settled_reason: reason });
+
+		assert.equal(row.button.getAttribute('data-update-can-run'), '0');
+		assert.equal(row.button.getAttribute('aria-disabled'), 'true');
+		assert.equal(
+			row.button.getAttribute('aria-describedby'),
+			row.bubble.id
+		);
+		assert.equal(row.bubble.textContent, reason);
+		assert.equal(
+			row.wrapper.hasAttribute('data-ran-booster-reason-tooltip'),
+			true
+		);
+		assert.equal(row.button.disabled, false);
+	});
+}
+
+const reloadReason = 'This package changed. Reload the page.';
+
+function saved(overrides = {}) {
+	return {
+		expected_credential_id: '',
+		expected_deployment_policy: 'manual',
+		expected_source_revision: '1',
+		...overrides,
+	};
+}
+
+test('a row that loaded blocked is enabled when the provider returns during the run', async () => {
+	const row = reinstallingRow(27, '0', 'Restore the Git provider.', saved());
+
+	await settleRow(row, {
+		state: 'succeeded',
+		can_run: true,
+		settled_reason: '',
+		expected: saved(),
+		reload_reason: reloadReason,
+	});
+
+	assert.equal(row.button.getAttribute('data-update-can-run'), '1');
+	assert.equal(row.button.disabled, false);
+	assert.equal(row.button.getAttribute('aria-disabled'), null);
+	assert.equal(row.button.getAttribute('aria-describedby'), null);
+	assert.equal(row.button.getAttribute('title'), null);
+	assert.equal(row.bubble.textContent, '');
+	assert.equal(
+		row.wrapper.hasAttribute('data-ran-booster-reason-tooltip'),
+		false
+	);
+});
+
+for (const [change, loaded, current] of [
+	[
+		'updates went from Disabled to Manual',
+		saved({ expected_deployment_policy: 'disabled' }),
+		saved(),
+	],
+	[
+		'another credential was saved',
+		saved(),
+		saved({ expected_credential_id: 'profile_2' }),
+	],
+	[
+		'the source revision moved on',
+		saved(),
+		saved({ expected_source_revision: '3' }),
+	],
+	['the form lacks a saved field', {}, saved()],
+]) {
+	test(`a form the server would refuse stays blocked when ${change}`, async () => {
+		const row = reinstallingRow(29, '0', 'Set Updates to Manual.', loaded);
+
+		await settleRow(row, {
+			state: 'succeeded',
+			can_run: true,
+			settled_reason: '',
+			expected: current,
+			reload_reason: reloadReason,
+		});
+
+		assert.equal(row.button.getAttribute('data-update-can-run'), '0');
+		assert.equal(row.button.getAttribute('aria-disabled'), 'true');
+		assert.equal(
+			row.button.getAttribute('aria-describedby'),
+			row.bubble.id
+		);
+		assert.equal(row.bubble.textContent, reloadReason);
+	});
+}
+
+test('a runnable row stays blocked when its eligibility could not be read', async () => {
+	const reason = 'Could not confirm package status. Reload the page.';
+	const row = reinstallingRow(32, '1', reviewReason, saved());
+
+	await settleRow(row, {
+		state: 'succeeded',
+		can_run: false,
+		settled_reason: reason,
+	});
+
+	assert.equal(row.button.getAttribute('data-update-can-run'), '0');
+	assert.equal(row.button.getAttribute('aria-disabled'), 'true');
+	assert.equal(row.button.getAttribute('aria-describedby'), row.bubble.id);
+	assert.equal(row.bubble.textContent, reason);
+	assert.equal(row.message.textContent, 'Package reinstalled.');
+});
+
+test('a stale form keeps the server reason while the package is still blocked', async () => {
+	const row = reinstallingRow(30, '1', reviewReason, saved());
+
+	await settleRow(row, {
+		state: 'succeeded',
+		can_run: false,
+		settled_reason: 'A reinstall is already in progress.',
+		expected: saved({ expected_deployment_policy: 'automatic' }),
+		reload_reason: reloadReason,
+	});
+
+	assert.equal(row.button.getAttribute('aria-disabled'), 'true');
+	assert.equal(row.bubble.textContent, 'A reinstall is already in progress.');
+});
+
+for (const [resolution, canRun, label] of [
+	['is resolved before the poll sees it', true, 'Reinstall plugin'],
+	['is still unresolved', false, 'Needs attention'],
+]) {
+	test(`a needs-attention run that ${resolution} follows current eligibility`, async () => {
+		const row = reinstallingRow(31, '1', reviewReason, saved());
+
+		await settleRow(row, {
+			state: 'needs_attention',
+			can_run: canRun,
+			settled_reason: canRun ? '' : reviewReason,
+			expected: saved(),
+			reload_reason: reloadReason,
+		});
+
+		assert.equal(
+			row.button.getAttribute('aria-disabled'),
+			canRun ? null : 'true'
+		);
+		assert.equal(row.label.textContent, label);
+		assert.equal(row.message.textContent, 'Needs attention.');
+	});
+}
+
+for (const [missing, initialReason, payload] of [
+	['no rendered reason', null, {}],
+	['an empty rendered reason', '', {}],
+	[
+		'an empty server reason',
+		reviewReason,
+		{ can_run: false, settled_reason: '' },
+	],
+]) {
+	test(`a finished disabled row with ${missing} drops the in-progress reason`, async () => {
+		const row = reinstallingRow(28, '0', initialReason ?? '');
+		if (initialReason === null) {
+			row.button.removeAttribute('data-ran-booster-settled-reason');
+		}
+
+		await settleRow(row, { state: 'failed', ...payload });
+
+		assert.equal(row.button.disabled, true);
+		assert.equal(row.button.getAttribute('aria-describedby'), null);
+		assert.equal(row.button.getAttribute('title'), null);
+		assert.equal(row.bubble.textContent, '');
+		assert.equal(row.bubble.hidden, true);
+		assert.equal(
+			row.wrapper.hasAttribute('data-ran-booster-reason-tooltip'),
+			false
+		);
+	});
+}
 
 test('a run the pause refused is skipped, not a failure', async () => {
 	const skipped = rowFixture(11);

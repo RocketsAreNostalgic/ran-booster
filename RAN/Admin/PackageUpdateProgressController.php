@@ -8,8 +8,10 @@ use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentAttempt;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Logging\BoosterLogger;
-use RAN\Package;
+use RAN\PackageSource;
+use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeNotFound;
 use RAN\Storage\ThemeRepository;
 use Throwable;
 
@@ -88,15 +90,7 @@ final readonly class PackageUpdateProgressController {
 			// A settled row needs today's eligibility, which may have changed since the page loaded.
 			if ( ! in_array( $item['state'], array( 'queued', 'running' ), true ) ) {
 				try {
-					$package = $this->managed_package( $attempt, $package_type );
-					if ( null !== $package ) {
-						$providers ??= array_column( $this->provider_settings->build_package_list(), null, 'code' );
-						$current     = PackagePagePresenter::reinstall_eligibility( $package, $providers[ (string) $package->get_provider_code() ] ?? null );
-						$item       += array(
-							'can_run'        => $current['can_run'],
-							'settled_reason' => $current['settled_reason'],
-						);
-					}
+					$item += $this->row_eligibility( $attempt, $package_type, $providers );
 				} catch ( Throwable $failure ) {
 					// The run state is still true without it; the row keeps what it rendered with.
 					BoosterLogger::log_exception(
@@ -116,20 +110,43 @@ final readonly class PackageUpdateProgressController {
 	}
 
 	/**
-	 * The package an attempt ran against, while it is still the same managed lifetime.
+	 * What the list would now offer on the row this attempt ran against, judged on the newest attempt.
 	 *
-	 * @throws Throwable When the managed package cannot be read.
+	 * @param array<array-key, array<string, mixed>>|null $providers The provider list, read once per request when first needed.
+	 * @return array{can_run?: bool, settled_reason?: string, expected?: array<string, string>, reload_reason?: string} Empty when the attempt names no row.
+	 * @throws Throwable When the package, its activity or the providers cannot be read.
 	 */
-	private function managed_package( DeploymentAttempt $attempt, string $package_type ): ?Package {
+	private function row_eligibility( DeploymentAttempt $attempt, string $package_type, ?array &$providers ): array {
 		$request = $attempt->get_request();
 		if ( null === $request->installed_identifier || $attempt->safe_data()['package_type'] !== $package_type ) {
-			return null;
+			return array();
 		}
-		$package = 'plugin' === $package_type
-			? $this->plugins->booster_plugin_from_file( $request->installed_identifier )
-			: $this->themes->booster_theme_from_stylesheet( $request->installed_identifier );
+		$reload  = __( 'This package changed. Reload the page before reinstalling.', 'ran-booster' );
+		$changed = array(
+			'can_run'        => false,
+			'settled_reason' => $reload,
+		);
+		try {
+			$package = 'plugin' === $package_type
+				? $this->plugins->booster_plugin_from_file( $request->installed_identifier )
+				: $this->themes->booster_theme_from_stylesheet( $request->installed_identifier );
+		} catch ( PluginNotFound | ThemeNotFound ) {
+			return $changed;
+		}
+		// Switching to Releases keeps the adoption token, but that row has no branch Reinstall.
+		if ( AdoptionIdentity::of( $package ) !== $request->adoption_token || PackageSource::BRANCH !== $package->get_source() ) {
+			return $changed;
+		}
+		$providers ??= array_column( $this->provider_settings->build_package_list(), null, 'code' );
+		$latest      = $this->attempts->package_activity_summary( $package_type, (string) $package->get_slug(), $request->adoption_token )['latest'];
+		$current     = PackagePagePresenter::reinstall_eligibility( $package, $providers[ (string) $package->get_provider_code() ] ?? null, $latest );
 
-		return AdoptionIdentity::of( $package ) === $request->adoption_token ? $package : null;
+		return array(
+			'can_run'        => '' === $current['disabled_reason'],
+			'settled_reason' => $current['disabled_reason'],
+			'expected'       => PackagePagePresenter::expected_package_fields( $package ),
+			'reload_reason'  => $reload,
+		);
 	}
 
 	/** @return mixed */

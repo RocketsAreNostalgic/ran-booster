@@ -13,6 +13,7 @@ use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentRequest;
 use RAN\ManagedRepository;
+use RAN\PackageSource;
 use RAN\Plugin;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Storage\PluginNotFound;
@@ -40,7 +41,12 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 			$this->database,
 			'wp_ran_booster_deployment_attempts',
 			static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-07-23 00:00:00 UTC' ),
-			static fn ( int $length ): string => str_repeat( "\x01", $length ),
+			// Distinct bytes per call, so a second admitted attempt gets its own correlation ID.
+			static function ( int $length ): string {
+				static $call = 0;
+
+				return str_repeat( chr( ++$call ), $length );
+			},
 			$this->createStub( \RAN\Storage\Database::class )
 		);
 	}
@@ -96,7 +102,7 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 		return array(
 			'provider became unavailable' => array( false, DeploymentPolicy::MANUAL, 'failed', false, 'Restore the Git provider before reinstalling.' ),
 			'updates were turned off'     => array( true, DeploymentPolicy::DISABLED, 'succeeded', false, 'Set Updates to Manual or Automatic before reinstalling.' ),
-			'provider returned'           => array( true, DeploymentPolicy::MANUAL, 'succeeded', true, 'Review the prior deployment in Activity before reinstalling.' ),
+			'provider returned'           => array( true, DeploymentPolicy::MANUAL, 'succeeded', true, '' ),
 		);
 	}
 
@@ -112,6 +118,41 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 		self::assertSame( $state, $item['state'] );
 		self::assertSame( $can_run, $item['can_run'] );
 		self::assertSame( $reason, $item['settled_reason'] );
+		self::assertSame( $policy->value, $item['expected']['expected_deployment_policy'] );
+		self::assertSame( 'branch', $item['expected']['expected_source'] );
+		self::assertSame( 'This package changed. Reload the page before reinstalling.', $item['reload_reason'] );
+	}
+
+	/** @return array<string, array{?string, bool, string}> */
+	public static function newer_attempts(): array {
+		return array(
+			'queued'                           => array( null, true, 'A reinstall is already in progress.' ),
+			// The list puts a run in progress ahead of every other reason.
+			'queued without a provider'        => array( null, false, 'A reinstall is already in progress.' ),
+			'unresolved needs attention'       => array( 'needs_attention', true, 'Review the prior deployment in Activity before reinstalling.' ),
+			'needs attention without provider' => array( 'needs_attention', false, 'Restore the Git provider before reinstalling.' ),
+		);
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'newer_attempts' )]
+	public function test_eligibility_follows_the_newest_attempt_while_the_polled_one_keeps_its_state( ?string $newer_state, bool $registered, string $reason ): void {
+		$attempt = $this->queued_attempt();
+		$this->settle( $attempt, 'succeeded', 'deployed' );
+		$newer = $this->queued_attempt();
+		if ( null !== $newer_state ) {
+			$this->settle( $newer, $newer_state, 'interrupted' );
+		}
+		$_POST = $this->request_for( $attempt );
+
+		$result = $this->controller( null, $registered )->handle();
+		$item   = $result['data']['items'][ (string) $attempt->get_id() ];
+
+		self::assertGreaterThan( $attempt->get_id(), $newer->get_id() );
+		self::assertSame( $attempt->get_id(), $item['attempt_id'] );
+		self::assertSame( $attempt->get_correlation_id(), $item['reference'] );
+		self::assertSame( 'succeeded', $item['state'] );
+		self::assertFalse( $item['can_run'] );
+		self::assertSame( $reason, $item['settled_reason'] );
 	}
 
 	public function test_a_running_attempt_reads_no_package(): void {
@@ -125,26 +166,51 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 		self::assertArrayNotHasKey( 'can_run', $result['data']['items'][ (string) $attempt->get_id() ] );
 	}
 
-	public function test_eligibility_is_left_out_when_the_managed_package_cannot_be_matched(): void {
+	public function test_a_package_that_no_longer_matches_the_row_is_never_offered_reinstall(): void {
 		$attempt = $this->queued_attempt();
 		$_POST   = $this->request_for( $attempt );
 		$this->settle( $attempt, 'succeeded', 'deployed' );
+		// Switching to Releases keeps the adoption token.
+		$released = $this->managed_plugin( DeploymentPolicy::MANUAL );
+		$released->set_source( PackageSource::RELEASE_ASSET, 2 );
 		$relinked = $this->managed_plugin( DeploymentPolicy::MANUAL, 'gh:R_example:22222222-2222-4222-8222-222222222222' );
 		$gone     = $this->createStub( PluginRepository::class );
 		$gone->method( 'booster_plugin_from_file' )->willThrowException( new PluginNotFound() );
 
-		foreach ( array( $this->controller( $relinked ), $this->controller( null, true, $gone ) ) as $controller ) {
+		foreach ( array(
+			'released' => $this->controller( $released ),
+			'relinked' => $this->controller( $relinked ),
+			'gone'     => $this->controller( null, true, $gone ),
+		) as $label => $controller ) {
 			$result = $controller->handle();
 
 			self::assertSame(
 				array(
-					'attempt_id' => $attempt->get_id(),
-					'reference'  => $attempt->get_correlation_id(),
-					'state'      => 'succeeded',
+					'attempt_id'     => $attempt->get_id(),
+					'reference'      => $attempt->get_correlation_id(),
+					'state'          => 'succeeded',
+					'can_run'        => false,
+					'settled_reason' => 'This package changed. Reload the page before reinstalling.',
 				),
-				$result['data']['items'][ (string) $attempt->get_id() ]
+				$result['data']['items'][ (string) $attempt->get_id() ],
+				$label
 			);
 		}
+	}
+
+	public function test_eligibility_is_left_out_when_the_managed_package_cannot_be_read(): void {
+		$attempt = $this->queued_attempt();
+		$_POST   = $this->request_for( $attempt );
+		$this->settle( $attempt, 'succeeded', 'deployed' );
+		$unreadable = $this->createStub( PluginRepository::class );
+		$unreadable->method( 'booster_plugin_from_file' )->willThrowException( new \RuntimeException( 'unreadable' ) );
+
+		$result = $this->controller( null, true, $unreadable )->handle();
+
+		self::assertSame(
+			array( 'attempt_id', 'reference', 'state' ),
+			array_keys( $result['data']['items'][ (string) $attempt->get_id() ] )
+		);
 	}
 
 	public function test_mismatched_reference_does_not_disclose_the_attempt(): void {
@@ -278,7 +344,10 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 	}
 
 	private function managed_plugin( DeploymentPolicy $policy, string $adoption_token = 'gh:R_example:11111111-1111-4111-8111-111111111111' ): Plugin {
-		$plugin = new Plugin();
+		$plugin = Plugin::from_wp_array(
+			'example/example.php',
+			array( 'Network' => false ) + array_fill_keys( array( 'Name', 'PluginURI', 'Version', 'Description', 'Author', 'AuthorURI', 'TextDomain', 'DomainPath', 'Title', 'AuthorName' ), '' )
+		);
 		$plugin->set_repository( new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ) );
 		$plugin->set_deployment_policy( $policy );
 		$plugin->set_adoption_token( $adoption_token );

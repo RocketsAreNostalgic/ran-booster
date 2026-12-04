@@ -581,7 +581,7 @@ test('failure is retryable while needs-attention remains blocked', async () => {
 });
 
 // A row as the view renders it mid-reinstall: the bubble gives the in-progress reason.
-function reinstallingRow(id, canRun, settledReason) {
+function reinstallingRow(id, canRun, settledReason, formFields = {}) {
 	const row = rowFixture(id, 'running');
 	const bubble = element();
 	bubble.id = `ran-booster-reinstall-reason-${id}`;
@@ -598,8 +598,16 @@ function reinstallingRow(id, canRun, settledReason) {
 		'data-update-can-run': canRun,
 		title: bubble.textContent,
 	}).forEach(([name, value]) => row.button.setAttribute(name, value));
+	const form = {
+		querySelector(selector) {
+			const name = selector.match(
+				/^input\[name="ran_booster\[(\w+)\]"\]$/
+			)?.[1];
+			return name in formFields ? { value: formFields[name] } : null;
+		},
+	};
 	row.button.closest = (selector) =>
-		selector === '.ran-booster-reason-tooltip' ? wrapper : null;
+		({ '.ran-booster-reason-tooltip': wrapper, form })[selector] ?? null;
 
 	return { ...row, bubble, wrapper };
 }
@@ -728,13 +736,26 @@ for (const [change, state, reason] of [
 	});
 }
 
+const reloadReason = 'This package changed. Reload the page.';
+
+function saved(overrides = {}) {
+	return {
+		expected_credential_id: '',
+		expected_deployment_policy: 'manual',
+		expected_source_revision: '1',
+		...overrides,
+	};
+}
+
 test('a row that loaded blocked is enabled when the provider returns during the run', async () => {
-	const row = reinstallingRow(27, '0', 'Restore the Git provider.');
+	const row = reinstallingRow(27, '0', 'Restore the Git provider.', saved());
 
 	await settleRow(row, {
 		state: 'succeeded',
 		can_run: true,
-		settled_reason: reviewReason,
+		settled_reason: '',
+		expected: saved(),
+		reload_reason: reloadReason,
 	});
 
 	assert.equal(row.button.getAttribute('data-update-can-run'), '1');
@@ -748,6 +769,84 @@ test('a row that loaded blocked is enabled when the provider returns during the 
 		false
 	);
 });
+
+for (const [change, loaded, current] of [
+	[
+		'updates went from Disabled to Manual',
+		saved({ expected_deployment_policy: 'disabled' }),
+		saved(),
+	],
+	[
+		'another credential was saved',
+		saved(),
+		saved({ expected_credential_id: 'profile_2' }),
+	],
+	[
+		'the source revision moved on',
+		saved(),
+		saved({ expected_source_revision: '3' }),
+	],
+	['the form lacks a saved field', {}, saved()],
+]) {
+	test(`a form the server would refuse stays blocked when ${change}`, async () => {
+		const row = reinstallingRow(29, '0', 'Set Updates to Manual.', loaded);
+
+		await settleRow(row, {
+			state: 'succeeded',
+			can_run: true,
+			settled_reason: '',
+			expected: current,
+			reload_reason: reloadReason,
+		});
+
+		assert.equal(row.button.getAttribute('data-update-can-run'), '0');
+		assert.equal(row.button.getAttribute('aria-disabled'), 'true');
+		assert.equal(
+			row.button.getAttribute('aria-describedby'),
+			row.bubble.id
+		);
+		assert.equal(row.bubble.textContent, reloadReason);
+	});
+}
+
+test('a stale form keeps the server reason while the package is still blocked', async () => {
+	const row = reinstallingRow(30, '1', reviewReason, saved());
+
+	await settleRow(row, {
+		state: 'succeeded',
+		can_run: false,
+		settled_reason: 'A reinstall is already in progress.',
+		expected: saved({ expected_deployment_policy: 'automatic' }),
+		reload_reason: reloadReason,
+	});
+
+	assert.equal(row.button.getAttribute('aria-disabled'), 'true');
+	assert.equal(row.bubble.textContent, 'A reinstall is already in progress.');
+});
+
+for (const [resolution, canRun, label] of [
+	['is resolved before the poll sees it', true, 'Reinstall plugin'],
+	['is still unresolved', false, 'Needs attention'],
+]) {
+	test(`a needs-attention run that ${resolution} follows current eligibility`, async () => {
+		const row = reinstallingRow(31, '1', reviewReason, saved());
+
+		await settleRow(row, {
+			state: 'needs_attention',
+			can_run: canRun,
+			settled_reason: canRun ? '' : reviewReason,
+			expected: saved(),
+			reload_reason: reloadReason,
+		});
+
+		assert.equal(
+			row.button.getAttribute('aria-disabled'),
+			canRun ? null : 'true'
+		);
+		assert.equal(row.label.textContent, label);
+		assert.equal(row.message.textContent, 'Needs attention.');
+	});
+}
 
 for (const [missing, initialReason, payload] of [
 	['no rendered reason', null, {}],

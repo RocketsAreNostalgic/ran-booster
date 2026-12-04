@@ -9,7 +9,10 @@ use LogicException;
 use RAN\Admin\Component\AdminActionNormalizer;
 use RAN\Admin\Component\AdminPackageSourceChoiceNormalizer;
 use RAN\Admin\Component\StatusBadge;
+use RAN\AdoptionIdentity;
+use RAN\Deployment\DeploymentAttempt;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Deployment\DeploymentState;
 use RAN\Deployment\PackageSourceGate;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;
@@ -110,29 +113,64 @@ final class PackagePagePresenter {
 	 * The list's one Reinstall rule, shared by its rows and the progress poll that settles them.
 	 *
 	 * @param array<string, mixed>|null $provider The package's provider-list row; null when it is not registered.
-	 * @return array{credential: array<string, mixed>|null, provider_can_deploy: bool, credential_available: bool, can_run: bool, settled_reason: string}
+	 * @param DeploymentAttempt|null    $latest   The newest attempt for this package lifetime.
+	 * @return array{credential: array<string, mixed>|null, provider_can_deploy: bool, credential_available: bool, can_run: bool, in_progress: bool, needs_attention: bool, disabled_reason: string, settled_reason: string}
 	 */
-	public static function reinstall_eligibility( Package $package, ?array $provider ): array {
+	public static function reinstall_eligibility( Package $package, ?array $provider, ?DeploymentAttempt $latest ): array {
 		$profiles             = is_array( $provider['credential_profiles'] ?? null ) ? $provider['credential_profiles'] : array();
 		$credential_id        = '' !== $package->get_credential_id() ? $package->get_credential_id() : (string) ( $provider['default_credential_id'] ?? '' );
 		$credential           = array_column( $profiles, null, 'id' )[ $credential_id ] ?? null;
 		$provider_can_deploy  = null !== $provider && true === $provider['deploy'];
 		$credential_available = ! $package->get_private() || is_array( $credential );
 		$policy_disabled      = DeploymentPolicy::DISABLED === $package->get_deployment_policy();
+		$can_run              = $provider_can_deploy && $credential_available && ! $policy_disabled;
+		$branch_attempt       = PackageSource::BRANCH === $package->get_source() ? $latest : null;
+		$in_progress          = in_array( $branch_attempt?->get_state(), array( DeploymentState::QUEUED, DeploymentState::RUNNING ), true );
+		$needs_attention      = true === $branch_attempt?->requires_operator_resolution();
+		// The reason the button gives if it is disabled with no reinstall in progress.
+		$settled_reason = match ( true ) {
+			null === $provider      => __( 'Restore the Git provider before reinstalling.', 'ran-booster' ),
+			! $provider_can_deploy  => __( 'This Git provider cannot deploy packages.', 'ran-booster' ),
+			! $credential_available => __( 'Restore the repository credential before reinstalling.', 'ran-booster' ),
+			$policy_disabled        => __( 'Set Updates to Manual or Automatic before reinstalling.', 'ran-booster' ),
+			default                 => __( 'Review the prior deployment in Activity before reinstalling.', 'ran-booster' ),
+		};
 
 		return array(
 			'credential'           => is_array( $credential ) ? $credential : null,
 			'provider_can_deploy'  => $provider_can_deploy,
 			'credential_available' => $credential_available,
-			'can_run'              => $provider_can_deploy && $credential_available && ! $policy_disabled,
-			// The reason the button gives if it is disabled with no reinstall in progress.
-			'settled_reason'       => match ( true ) {
-				null === $provider      => __( 'Restore the Git provider before reinstalling.', 'ran-booster' ),
-				! $provider_can_deploy  => __( 'This Git provider cannot deploy packages.', 'ran-booster' ),
-				! $credential_available => __( 'Restore the repository credential before reinstalling.', 'ran-booster' ),
-				$policy_disabled        => __( 'Set Updates to Manual or Automatic before reinstalling.', 'ran-booster' ),
-				default                 => __( 'Review the prior deployment in Activity before reinstalling.', 'ran-booster' ),
+			'can_run'              => $can_run,
+			'in_progress'          => $in_progress,
+			'needs_attention'      => $needs_attention,
+			'disabled_reason'      => match ( true ) {
+				$in_progress                  => __( 'A reinstall is already in progress.', 'ran-booster' ),
+				! $can_run || $needs_attention => $settled_reason,
+				default                       => '',
 			},
+			'settled_reason'       => $settled_reason,
+		);
+	}
+
+	/**
+	 * The saved-package snapshot a package form submits; a submit that no longer matches the package is refused.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function expected_package_fields( Package $package ): array {
+		return array(
+			'expected_provider'               => (string) $package->get_provider_code(),
+			'expected_provider_repository_id' => (string) ( $package->get_provider_repository_id() ?? '' ),
+			'expected_repository'             => (string) $package->get_repository(),
+			'expected_branch'                 => (string) $package->get_branch(),
+			'expected_credential_id'          => $package->get_credential_id(),
+			'expected_subdirectory'           => (string) $package->get_subdirectory(),
+			'expected_private'                => $package->get_private() ? '1' : '0',
+			'expected_package_slug'           => (string) $package->get_slug(),
+			'expected_deployment_policy'      => $package->get_deployment_policy()->value,
+			'expected_source'                 => $package->get_source()->value,
+			'expected_adoption_token'         => (string) AdoptionIdentity::of( $package ),
+			'expected_source_revision'        => (string) $package->get_source_revision(),
 		);
 	}
 

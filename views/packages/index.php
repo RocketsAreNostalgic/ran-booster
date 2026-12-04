@@ -413,24 +413,18 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 				? $last_successful_activity['finished_at']
 				: '';
 			$installed_version              = $package->get_version();
-			$reinstall_eligibility          = \RAN\Admin\PackagePagePresenter::reinstall_eligibility( $package, $package_provider );
+			$reinstall_eligibility          = \RAN\Admin\PackagePagePresenter::reinstall_eligibility( $package, $package_provider, $latest_attempt instanceof \RAN\Deployment\DeploymentAttempt ? $latest_attempt : null );
 			$configured_credential          = $reinstall_eligibility['credential'];
 			$provider_can_deploy            = $reinstall_eligibility['provider_can_deploy'];
 			$credential_available           = $reinstall_eligibility['credential_available'];
 			$update_can_run                 = $reinstall_eligibility['can_run'];
-			$update_in_progress             = ! $release_managed && in_array( $latest_activity_state, array( 'queued', 'running' ), true );
-			$update_needs_attention         = ! $release_managed
-				&& $latest_attempt instanceof \RAN\Deployment\DeploymentAttempt
-				&& $latest_attempt->requires_operator_resolution();
+			$update_in_progress             = $reinstall_eligibility['in_progress'];
+			$update_needs_attention         = $reinstall_eligibility['needs_attention'];
 			$idle_update_label              = __( 'Reinstall', 'ran-booster' );
-			$reinstall_disabled             = ! $update_can_run || $update_in_progress || $update_needs_attention;
-			$reinstall_reason               = match ( true ) {
-				$release_managed || ! $reinstall_disabled => '',
-				$update_in_progress                       => __( 'A reinstall is already in progress.', 'ran-booster' ),
-				default                                   => $reinstall_eligibility['settled_reason'],
-			};
-			$provider_label = ! $provider_unavailable ? (string) $package_provider['label'] : $provider_code;
-			$source_label   = $release_managed
+			$reinstall_reason               = $release_managed ? '' : $reinstall_eligibility['disabled_reason'];
+			$reinstall_disabled             = '' !== $reinstall_reason;
+			$provider_label                 = ! $provider_unavailable ? (string) $package_provider['label'] : $provider_code;
+			$source_label                   = $release_managed
 				? __( 'Releases', 'ran-booster' )
 				: sprintf(
 					/* translators: %s is the repository branch name. */
@@ -681,8 +675,8 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 							<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo esc_attr( (string) $package->get_identifier() ); ?>">
 							<?php require __DIR__ . '/expected-package.php'; ?>
 							<?php $reinstall_reason_id = 'ran-booster-reinstall-reason-' . $package_row_number; ?>
-							<span class="ran-booster-reason-tooltip"<?php echo $reinstall_disabled && '' !== $reinstall_reason ? ' data-ran-booster-reason-tooltip' : ''; ?>>
-								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' button-update-package' . ( $update_in_progress ? ' ran-booster-update-is-active' : '' ) ); ?>" <?php disabled( $reinstall_disabled ); ?> aria-disabled="<?php echo $reinstall_disabled ? 'true' : 'false'; ?>"<?php echo $reinstall_disabled && '' !== $reinstall_reason ? ' title="' . esc_attr( $reinstall_reason ) . '" aria-describedby="' . esc_attr( $reinstall_reason_id ) . '"' : ''; ?> data-ran-booster-update-button data-idle-label="<?php echo esc_attr( $idle_update_label ); ?>" data-update-can-run="<?php echo esc_attr( $update_can_run ? '1' : '0' ); ?>" data-reinstall-confirm-message="<?php esc_attr_e( 'Reinstall from the saved branch and overwrite local changes?', 'ran-booster' ); ?>"<?php echo $update_in_progress ? ' aria-busy="true" data-ran-booster-settled-reason="' . esc_attr( $reinstall_eligibility['settled_reason'] ) . '"' : ''; ?>>
+							<span class="ran-booster-reason-tooltip"<?php echo $reinstall_disabled ? ' data-ran-booster-reason-tooltip' : ''; ?>>
+								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' button-update-package' . ( $update_in_progress ? ' ran-booster-update-is-active' : '' ) ); ?>" <?php disabled( $reinstall_disabled ); ?> aria-disabled="<?php echo $reinstall_disabled ? 'true' : 'false'; ?>"<?php echo $reinstall_disabled ? ' title="' . esc_attr( $reinstall_reason ) . '" aria-describedby="' . esc_attr( $reinstall_reason_id ) . '"' : ''; ?> data-ran-booster-update-button data-idle-label="<?php echo esc_attr( $idle_update_label ); ?>" data-update-can-run="<?php echo esc_attr( $update_can_run ? '1' : '0' ); ?>" data-reinstall-confirm-message="<?php esc_attr_e( 'Reinstall from the saved branch and overwrite local changes?', 'ran-booster' ); ?>"<?php echo $update_in_progress ? ' aria-busy="true" data-ran-booster-settled-reason="' . esc_attr( $reinstall_eligibility['settled_reason'] ) . '"' : ''; ?>>
 									<span data-ran-booster-update-label><?php esc_html_e( 'Reinstall', 'ran-booster' ); ?></span>
 								</button>
 								<span id="<?php echo esc_attr( $reinstall_reason_id ); ?>" class="ran-booster-reason-tooltip__bubble" role="tooltip" hidden><?php echo esc_html( $reinstall_reason ); ?></span>

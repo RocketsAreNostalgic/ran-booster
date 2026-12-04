@@ -1477,20 +1477,31 @@
 			const needsAttention = state === 'needs_attention';
 
 			// A settled run reports today's eligibility; without it the row keeps what it loaded with.
-			if (button && typeof item.can_run === 'boolean') {
+			const current = typeof item.can_run === 'boolean';
+			if (button && current) {
+				const form = button.closest?.('form');
+				// The form still submits what the row loaded with, and a changed package refuses that.
+				const stale =
+					item.can_run &&
+					Object.entries(item.expected ?? {}).some(
+						([name, value]) =>
+							form?.querySelector(
+								`input[name="ran_booster[${name}]"]`
+							)?.value !== value
+					);
 				button.setAttribute(
 					'data-update-can-run',
-					item.can_run ? '1' : '0'
+					item.can_run && !stale ? '1' : '0'
 				);
 				button.setAttribute(
 					'data-ran-booster-settled-reason',
-					item.settled_reason ?? ''
+					(stale ? item.reload_reason : item.settled_reason) ?? ''
 				);
 			}
 			if (button) {
 				button.disabled =
 					inProgress ||
-					needsAttention ||
+					(needsAttention && !current) ||
 					button.getAttribute('data-update-can-run') !== '1';
 				if (inProgress) {
 					button.setAttribute('aria-busy', 'true');
@@ -1552,7 +1563,14 @@
 				} else {
 					let nextLabel =
 						button?.getAttribute('data-idle-label') || '';
-					if (state === 'needs_attention') {
+					// Unless eligibility was read and the row is runnable again.
+					if (
+						needsAttention &&
+						!(
+							current &&
+							button?.getAttribute('data-update-can-run') === '1'
+						)
+					) {
 						nextLabel = labels.needsAttention;
 					}
 					buttonLabel.textContent = nextLabel;

@@ -173,9 +173,20 @@ function init(state, extra = {}) {
 		},
 		DOMParser: class {
 			parseFromString(html) {
+				const region = html.includes(`id="${regionId}"`) ? {} : null;
+				const standalone = html.trim() === regionPage;
 				return {
-					getElementById: (id) =>
-						html.includes(`id="${id}"`) ? {} : null,
+					getElementById(id) {
+						if (id === regionId) {
+							return region;
+						}
+						return html.includes(`id="${id}"`) ? {} : null;
+					},
+					head: { childElementCount: 0 },
+					body: {
+						childNodes: standalone ? [region] : [{}],
+						firstElementChild: standalone ? region : {},
+					},
 				};
 			}
 		},
@@ -338,6 +349,8 @@ test('a lapsed session sends a tab choice to the login page without swapping', (
 	assert.deepEqual(assigned, [tabHref]);
 	assert.deepEqual(navigation, []);
 	assert.equal(state.error.hidden, true);
+	assert.equal(state.attributes.has('aria-busy'), false);
+	assert.equal(state.progress.hidden, true);
 });
 
 test('a 200 response without the region keeps the view and shows its alert', () => {
@@ -417,6 +430,19 @@ test('a Run diagnostics 200 without the region keeps the view and fails through 
 	assert.equal(state.region.isConnected, true);
 	// The tab strip's alert belongs to tab navigation and stays hidden.
 	assert.equal(state.error.hidden, true);
+});
+
+test('a Run diagnostics 200 with the region inside a full page fails through its form', () => {
+	const { assigned, event, form, triggered } = diagnosticsPost(
+		`<!doctype html><html><body><main>${regionPage}</main></body></html>`
+	);
+
+	assert.equal(event.detail.shouldSwap, false);
+	assert.equal(event.defaultPrevented, true);
+	assert.deepEqual(assigned, []);
+	assert.deepEqual(triggered, [
+		{ elt: form, name: 'htmx:swapError', detail: event.detail },
+	]);
 });
 
 test('a Run diagnostics 200 holding the region still swaps', () => {

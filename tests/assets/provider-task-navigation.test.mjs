@@ -564,6 +564,7 @@ function regionGuardFixture() {
 			ranBoosterUI: {
 				repositoryNavigation: {
 					snapshot: (region) => snapshots.push(region),
+					transfer() {},
 				},
 			},
 		},
@@ -644,9 +645,8 @@ test('a lapsed session sends a provider or repository tab to its own link, never
 	]);
 	assert.deepEqual(snapshots, []);
 	assert.equal(state.error.hidden, true);
-	// The view stays busy while the browser leaves for the login page.
-	assert.equal(state.attributes.get('aria-busy'), 'true');
-	assert.equal(state.progress.hidden, false);
+	assert.equal(state.attributes.has('aria-busy'), false);
+	assert.equal(state.progress.hidden, true);
 });
 
 test('a provider or repository tab 200 without its region keeps the view and shows its alert', () => {
@@ -699,4 +699,188 @@ test('a provider or repository tab 200 holding its region still swaps', () => {
 	assert.deepEqual(snapshots, [state.panel, profileRegion]);
 	assert.deepEqual(assigned, []);
 	assert.equal(state.error.hidden, true);
+});
+
+// A swap target that keeps its own listeners, as HTMX fires a late response's
+// events only on its detached target.
+function swapTarget(id) {
+	const listeners = [];
+	return {
+		id,
+		isConnected: true,
+		addEventListener(name, handler) {
+			listeners.push({ name, handler });
+		},
+		fire(event) {
+			listeners
+				.filter((listener) => listener.name === 'htmx:beforeSwap')
+				.forEach((listener) => listener.handler(event));
+		},
+	};
+}
+
+// HTMX's beforeSwap reaches document only while the target is connected.
+function deliver(state, detail) {
+	const event = {
+		defaultPrevented: false,
+		detail,
+		preventDefault() {
+			this.defaultPrevented = true;
+		},
+	};
+	if (detail.target.isConnected) {
+		state.listeners.get('htmx:beforeSwap')(event);
+	}
+	detail.target.fire?.(event);
+	return event;
+}
+
+test('a superseded provider or repository response never swaps, in either completion order', () => {
+	const invalid = [
+		['<form id="loginform"></form>', 'https://example.test/wp-login.php'],
+		['<p>Request blocked</p>', 'https://example.test/wp-admin/'],
+	];
+	for (const [response, responseURL] of invalid) {
+		for (const olderLast of [false, true]) {
+			for (const detached of olderLast ? [false, true] : [false]) {
+				const { assigned, link, snapshots, state } =
+					regionGuardFixture();
+				const profileRegion = swapTarget(
+					'ran-booster-provider-profile-region'
+				);
+				const panel = swapTarget('ran-booster-provider-task-panel');
+				const request = (target, elt, serverResponse, url) => ({
+					target,
+					elt,
+					requestConfig: { elt },
+					serverResponse,
+					shouldSwap: true,
+					xhr: { responseURL: url },
+				});
+				// The repository tab is chosen, then a provider task tab: the
+				// two strips sync separately, so both stay in flight.
+				const older = request(
+					profileRegion,
+					link(
+						repositoryHref,
+						'.ran-booster-repository-detail__tabs'
+					),
+					response,
+					responseURL
+				);
+				const newer = request(
+					panel,
+					link(taskHref, null),
+					'<section id="ran-booster-provider-task-panel"></section>',
+					taskHref
+				);
+				state.listeners.get('htmx:beforeRequest')({ detail: older });
+				state.listeners.get('htmx:beforeRequest')({ detail: newer });
+
+				let late;
+				if (!olderLast) {
+					late = deliver(state, older);
+				}
+				const fresh = deliver(state, newer);
+				state.listeners.get('htmx:afterSwap')({ detail: newer });
+				if (olderLast) {
+					profileRegion.isConnected = !detached;
+					late = deliver(state, older);
+				}
+				state.listeners.get('htmx:afterRequest')({ detail: older });
+
+				const label = `${responseURL} olderLast=${olderLast} detached=${detached}`;
+				assert.equal(late.detail.shouldSwap, false, label);
+				assert.equal(late.defaultPrevented, true, label);
+				assert.equal(fresh.detail.shouldSwap, true, label);
+				assert.equal(fresh.defaultPrevented, false, label);
+				assert.deepEqual(snapshots, [panel], label);
+				assert.deepEqual(assigned, [], label);
+				assert.equal(state.error.hidden, true, label);
+				assert.equal(state.attributes.has('aria-busy'), false, label);
+				assert.equal(state.progress.hidden, true, label);
+			}
+		}
+	}
+});
+
+test('a repository tab 200 without its region shows the repository alert, not the provider one', () => {
+	const { assigned, state, swap } = regionGuardFixture();
+	const repositoryError = {
+		hidden: true,
+		focusOptions: null,
+		focus(options) {
+			this.focusOptions = options;
+		},
+		scrollIntoView() {},
+	};
+	const detail = {
+		querySelector: (selector) =>
+			selector === '[data-ran-booster-provider-task-error]'
+				? repositoryError
+				: null,
+	};
+	const repositoryTab = {
+		closest: (selector) =>
+			({
+				'.ran-booster-repository-detail__tabs': {},
+				'.ran-booster-repository-detail': detail,
+			})[selector] ?? null,
+		getAttribute: (name) => (name === 'href' ? repositoryHref : null),
+	};
+	const event = swap(
+		{ id: 'ran-booster-provider-profile-region' },
+		repositoryTab,
+		'<p>Request blocked</p>',
+		repositoryHref
+	);
+
+	assert.equal(event.detail.shouldSwap, false);
+	assert.deepEqual(assigned, []);
+	assert.equal(repositoryError.hidden, false);
+	assert.deepEqual(repositoryError.focusOptions, { preventScroll: true });
+	assert.equal(state.error.hidden, true);
+	assert.equal(state.error.focusOptions, null);
+
+	// The next repository tab choice hides the repository alert again.
+	state.listeners.get('htmx:beforeRequest')({
+		detail: {
+			target: { id: 'ran-booster-provider-profile-region' },
+			elt: repositoryTab,
+			requestConfig: { elt: repositoryTab },
+			xhr: {},
+		},
+	});
+	assert.equal(repositoryError.hidden, true);
+});
+
+test('an unrelated swap is untouched while a provider task request is in flight', () => {
+	const { link, state } = regionGuardFixture();
+	const task = {
+		target: state.panel,
+		elt: link(taskHref, null),
+		requestConfig: { elt: link(taskHref, null) },
+		xhr: {},
+	};
+	state.listeners.get('htmx:beforeRequest')({ detail: task });
+	const unrelated = swapTarget('ran-booster-package-mutation-error');
+	const elt = {
+		closest: (selector) =>
+			selector === '#ran-booster-provider-tasks' ? state.region : null,
+	};
+	const mutation = {
+		target: unrelated,
+		elt,
+		requestConfig: { elt },
+		serverResponse: '<p>Saved</p>',
+		shouldSwap: true,
+		xhr: {},
+	};
+	state.listeners.get('htmx:beforeRequest')({ detail: mutation });
+	const event = deliver(state, mutation);
+	state.listeners.get('htmx:afterRequest')({ detail: mutation });
+
+	assert.equal(event.detail.shouldSwap, true);
+	assert.equal(event.defaultPrevented, false);
+	assert.equal(state.attributes.get('aria-busy'), 'true');
 });

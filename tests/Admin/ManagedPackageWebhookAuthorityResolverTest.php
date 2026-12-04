@@ -5,16 +5,17 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin;
 
 use PHPUnit\Framework\TestCase;
-use RAN\AbstractPackage;
 use RAN\Admin\CredentialRequestException;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\ManagedRepository;
 use RAN\PackageSource;
+use RAN\Plugin;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
 use RAN\RepositoryProvider\SignedWebhookVerification;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Theme;
 
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
 
@@ -32,7 +33,7 @@ final class ManagedPackageWebhookAuthorityResolverTest extends TestCase {
 
 	public function test_it_returns_the_only_provider_owned_stable_repository_identity(): void {
 		$resolver = $this->resolver(
-			array( AuthorityPackage::make( 'plugin/example.php', 'Owner/Example', 'gh', 'repository-42' ) )
+			array( AuthorityPlugin::make( 'plugin/example.php', 'Owner/Example', 'gh', 'repository-42' ) )
 		);
 
 		self::assertSame(
@@ -43,8 +44,8 @@ final class ManagedPackageWebhookAuthorityResolverTest extends TestCase {
 
 	public function test_it_accepts_multiple_packages_for_the_same_provider_repository(): void {
 		$resolver = $this->resolver(
-			array( AuthorityPackage::make( 'plugin/example.php', 'owner/example', 'gh', 'repository-42' ) ),
-			array( AuthorityPackage::make( 'example-theme', 'owner/example', 'gh', 'repository-42' ) )
+			array( AuthorityPlugin::make( 'plugin/example.php', 'owner/example', 'gh', 'repository-42' ) ),
+			array( AuthorityTheme::make( 'example-theme', 'owner/example', 'gh', 'repository-42' ) )
 		);
 
 		self::assertSame(
@@ -56,8 +57,8 @@ final class ManagedPackageWebhookAuthorityResolverTest extends TestCase {
 	public function test_it_rejects_conflicting_stable_identities_for_one_locator(): void {
 		$GLOBALS['ran_booster_repository_admin_translations']['ran-booster']['Choose a managed repository with exactly one stable Git provider identity before creating a repository-scoped webhook secret.'] = 'Identité unique traduite.';
 		$resolver = $this->resolver(
-			array( AuthorityPackage::make( 'plugin/example.php', 'owner/example', 'gh', 'repository-42' ) ),
-			array( AuthorityPackage::make( 'example-theme', 'owner/example', 'gh', 'repository-99' ) )
+			array( AuthorityPlugin::make( 'plugin/example.php', 'owner/example', 'gh', 'repository-42' ) ),
+			array( AuthorityTheme::make( 'example-theme', 'owner/example', 'gh', 'repository-99' ) )
 		);
 
 		$this->expectException( CredentialRequestException::class );
@@ -68,7 +69,7 @@ final class ManagedPackageWebhookAuthorityResolverTest extends TestCase {
 	public function test_it_rejects_amatching_package_without_stable_identity(): void {
 		$GLOBALS['ran_booster_repository_admin_translations']['ran-booster']['This managed package does not have a stable repository identity. Re-save its repository settings before creating a repository-scoped webhook secret.'] = 'Identité traduite.';
 		$resolver = $this->resolver(
-			array( AuthorityPackage::make( 'plugin/example.php', 'owner/example', 'gh', null ) )
+			array( AuthorityPlugin::make( 'plugin/example.php', 'owner/example', 'gh', null ) )
 		);
 
 		$this->expectException( CredentialRequestException::class );
@@ -79,8 +80,8 @@ final class ManagedPackageWebhookAuthorityResolverTest extends TestCase {
 	public function test_it_ignores_other_providers_and_locator_mismatches(): void {
 		$resolver = $this->resolver(
 			array(
-				AuthorityPackage::make( 'plugin/other-provider.php', 'owner/example', 'bb', 'bb-42' ),
-				AuthorityPackage::make( 'plugin/other-repository.php', 'owner/other', 'gh', 'repository-99' ),
+				AuthorityPlugin::make( 'plugin/other-provider.php', 'owner/example', 'bb', 'bb-42' ),
+				AuthorityPlugin::make( 'plugin/other-repository.php', 'owner/other', 'gh', 'repository-99' ),
 			)
 		);
 
@@ -91,7 +92,7 @@ final class ManagedPackageWebhookAuthorityResolverTest extends TestCase {
 
 	public function test_it_returns_the_canonical_managed_owner_case_insensitively(): void {
 		$resolver = $this->resolver(
-			array( AuthorityPackage::make( 'plugin/example.php', 'ExampleOwner/example', 'gh', 'repository-42' ) )
+			array( AuthorityPlugin::make( 'plugin/example.php', 'ExampleOwner/example', 'gh', 'repository-42' ) )
 		);
 
 		self::assertSame( 'ExampleOwner', $resolver->resolve_owner( ProviderCode::parse( 'gh' ), 'exampleowner' ) );
@@ -100,7 +101,7 @@ final class ManagedPackageWebhookAuthorityResolverTest extends TestCase {
 	public function test_it_rejects_owners_without_amanaged_repository(): void {
 		$GLOBALS['ran_booster_repository_admin_translations']['ran-booster']['Choose an account owner from the managed repositories before creating an owner-scoped webhook secret.'] = 'Propriétaire traduit.';
 		$resolver = $this->resolver(
-			array( AuthorityPackage::make( 'plugin/example.php', 'owner/example', 'gh', 'repository-42' ) )
+			array( AuthorityPlugin::make( 'plugin/example.php', 'owner/example', 'gh', 'repository-42' ) )
 		);
 
 		$this->expectException( CredentialRequestException::class );
@@ -109,7 +110,7 @@ final class ManagedPackageWebhookAuthorityResolverTest extends TestCase {
 	}
 
 	public function test_it_excludes_release_managed_packages_from_repository_and_owner_webhook_authority(): void {
-		$package = AuthorityPackage::make( 'plugin/example.php', 'owner/example', 'gh', 'repository-42' );
+		$package = AuthorityPlugin::make( 'plugin/example.php', 'owner/example', 'gh', 'repository-42' );
 		$package->set_source( PackageSource::RELEASE_ASSET, 2 );
 		$resolver = $this->resolver( array( $package ) );
 
@@ -128,8 +129,8 @@ final class ManagedPackageWebhookAuthorityResolverTest extends TestCase {
 	}
 
 	public function test_exact_plugin_and_theme_authority_reads_use_only_their_exact_repository_lookups(): void {
-		$plugin   = AuthorityPackage::make( 'plugin/example.php', 'owner/example', 'gh', 'repository-42' );
-		$theme    = AuthorityPackage::make( 'example-theme', 'owner/theme', 'gh', 'repository-43' );
+		$plugin   = AuthorityPlugin::make( 'plugin/example.php', 'owner/example', 'gh', 'repository-42' );
+		$theme    = AuthorityTheme::make( 'example-theme', 'owner/theme', 'gh', 'repository-43' );
 		$resolver = new ManagedPackageWebhookAuthorityResolver(
 			new ExactAuthorityPluginRepository( array( 'plugin/example.php' => $plugin ) ),
 			new ExactAuthorityThemeRepository( array( 'example-theme' => $theme ) )
@@ -154,8 +155,8 @@ final class ManagedPackageWebhookAuthorityResolverTest extends TestCase {
 
 
 	/**
-	 * @param list<AuthorityPackage> $plugins
-	 * @param list<AuthorityPackage> $themes
+	 * @param list<AuthorityPlugin> $plugins
+	 * @param list<AuthorityTheme>  $themes
 	 */
 	private function resolver( array $plugins, array $themes = array() ): ManagedPackageWebhookAuthorityResolver {
 		return new ManagedPackageWebhookAuthorityResolver(
@@ -166,9 +167,10 @@ final class ManagedPackageWebhookAuthorityResolverTest extends TestCase {
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused authority fixtures stay beside their tests.
-final class AuthorityPackage extends AbstractPackage {
+final class AuthorityPlugin extends Plugin {
 
-	public function __construct( private readonly string $identifier = '', private readonly ?string $authority_id = null ) {
+	public function __construct( string $identifier = '', private readonly ?string $authority_id = null ) {
+		$this->file = $identifier;
 	}
 
 	public static function make(
@@ -186,16 +188,36 @@ final class AuthorityPackage extends AbstractPackage {
 	public function get_provider_repository_id(): ?string {
 		return $this->authority_id;
 	}
+}
 
-	public function get_identifier(): mixed {
-		return $this->identifier;
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused authority fixtures stay beside their tests.
+final class AuthorityTheme extends Theme {
+
+	public function __construct( string $identifier = '', private readonly ?string $authority_id = null ) {
+		$this->stylesheet = $identifier;
+	}
+
+	public static function make(
+		string $identifier,
+		string $locator,
+		string $provider,
+		?string $authority_id
+	): self {
+		$package = new self( $identifier, $authority_id );
+		$package->set_repository( new ManagedRepository( $provider, $locator, $authority_id ?? 'missing-for-test', 'main' ) );
+
+		return $package;
+	}
+
+	public function get_provider_repository_id(): ?string {
+		return $this->authority_id;
 	}
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused authority fixtures stay beside their tests.
 final class AuthorityPluginRepository extends PluginRepository {
 
-	/** @param list<AuthorityPackage> $packages */
+	/** @param list<AuthorityPlugin> $packages */
 	public function __construct( private readonly array $packages ) {
 	}
 
@@ -203,7 +225,7 @@ final class AuthorityPluginRepository extends PluginRepository {
 	public function all_deployment_plugins( ?\RAN\PackageSource $source = null ): array {
 		$packages = array();
 		foreach ( $this->packages as $package ) {
-			$packages[ $package->get_identifier() ] = $package;
+			$packages[ (string) $package->get_identifier() ] = $package;
 		}
 		return $packages;
 	}
@@ -212,7 +234,7 @@ final class AuthorityPluginRepository extends PluginRepository {
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused authority fixtures stay beside their tests.
 final class AuthorityThemeRepository extends ThemeRepository {
 
-	/** @param list<AuthorityPackage> $packages */
+	/** @param list<AuthorityTheme> $packages */
 	public function __construct( private readonly array $packages ) {
 	}
 
@@ -220,7 +242,7 @@ final class AuthorityThemeRepository extends ThemeRepository {
 	public function all_deployment_themes( ?\RAN\PackageSource $source = null ): array {
 		$packages = array();
 		foreach ( $this->packages as $package ) {
-			$packages[ $package->get_identifier() ] = $package;
+			$packages[ (string) $package->get_identifier() ] = $package;
 		}
 		return $packages;
 	}
@@ -228,12 +250,10 @@ final class AuthorityThemeRepository extends ThemeRepository {
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused authority fixtures stay beside their tests.
 final class ExactAuthorityPluginRepository extends PluginRepository {
-	/** @param array<string, AuthorityPackage> $packages */
+	/** @param array<string, Plugin> $packages */
 	public function __construct( private readonly array $packages ) {}
 
-	/** @return AuthorityPackage */
-	// @phpstan-ignore method.childReturnType (This shared neutral Package fixture models exact lookup for both repository kinds without plugin-specific behavior.)
-	public function booster_plugin_from_file( $file ): AuthorityPackage {
+	public function booster_plugin_from_file( $file ): Plugin {
 		if ( ! is_string( $file ) || ! isset( $this->packages[ $file ] ) ) {
 			throw new \RuntimeException( 'Exact plugin lookup did not match.' );
 		}
@@ -249,12 +269,10 @@ final class ExactAuthorityPluginRepository extends PluginRepository {
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused authority fixtures stay beside their tests.
 final class ExactAuthorityThemeRepository extends ThemeRepository {
-	/** @param array<string, AuthorityPackage> $packages */
+	/** @param array<string, Theme> $packages */
 	public function __construct( private readonly array $packages ) {}
 
-	/** @return AuthorityPackage */
-	// @phpstan-ignore method.childReturnType (This shared neutral Package fixture models exact lookup for both repository kinds without theme-specific behavior.)
-	public function booster_theme_from_stylesheet( $stylesheet ): AuthorityPackage {
+	public function booster_theme_from_stylesheet( $stylesheet ): Theme {
 		if ( ! is_string( $stylesheet ) || ! isset( $this->packages[ $stylesheet ] ) ) {
 			throw new \RuntimeException( 'Exact theme lookup did not match.' );
 		}

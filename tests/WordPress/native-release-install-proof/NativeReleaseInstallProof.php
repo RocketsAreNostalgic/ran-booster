@@ -4,10 +4,12 @@
 
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 
-require_once ABSPATH . 'wp-admin/includes/plugin.php';
-require_once ABSPATH . 'wp-admin/includes/theme.php';
-require_once ABSPATH . 'wp-admin/includes/file.php';
-require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+if ( ! defined( 'RAN_BOOSTER_NATIVE_RELEASE_INSTALL_PROOF_LIBRARY_ONLY' ) ) {
+	require_once ABSPATH . 'wp-admin/includes/plugin.php';
+	require_once ABSPATH . 'wp-admin/includes/theme.php';
+	require_once ABSPATH . 'wp-admin/includes/file.php';
+	require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+}
 
 final class RAN_Booster_NativeReleaseInstallProof {
 
@@ -466,10 +468,15 @@ final class RAN_Booster_NativeReleaseInstallProof {
 			if ( str_starts_with( $name, 'RAN\\' ) && ( ! is_string( $file ) || ! str_starts_with( $file, $plugins . 'ran-booster/' ) ) ) {
 				throw new RuntimeException( 'A RAN class loaded from outside the installed Core.' ); }
 		}
+		if ( self::archive_bytes_match( $zip->getFromName( 'ran-booster/__missing_attestation_control__.php' ), false ) ) {
+			throw new RuntimeException( 'Archive byte attestation accepted a failed read.' );
+		}
 		foreach ( get_included_files() as $file ) {
 			if ( str_starts_with( $file, $plugins . 'ran-booster/' ) ) {
+				$archive_bytes = $zip->getFromName( substr( $file, strlen( $plugins ) ) );
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Compare loaded runtime bytes with the archive entry.
-				$loaded[ $file ] = $zip->getFromName( substr( $file, strlen( $plugins ) ) ) === file_get_contents( $file );
+				$file_bytes      = file_get_contents( $file );
+				$loaded[ $file ] = self::archive_bytes_match( $archive_bytes, $file_bytes );
 			}
 		}
 		$upgraders = array();
@@ -489,6 +496,14 @@ final class RAN_Booster_NativeReleaseInstallProof {
 				'wordpress_upgrader_sha256'     => $upgraders,
 			)
 		) . "\n";
+	}
+
+	/**
+	 * Require both the archive entry and installed file read to succeed before comparing bytes,
+	 * so two failed reads (false === false) never pass attestation.
+	 */
+	public static function archive_bytes_match( string|false $archive_bytes, string|false $file_bytes ): bool {
+		return is_string( $archive_bytes ) && is_string( $file_bytes ) && $archive_bytes === $file_bytes;
 	}
 
 	/** Read the count after WordPress has invoked the HTTP callback. */
@@ -513,10 +528,12 @@ final class RAN_Booster_NativeReleaseInstallProof {
 	}
 }
 
-$ran_booster_native_release_proof = new RAN_Booster_NativeReleaseInstallProof( (string) getenv( 'RAN_NATIVE_RELEASE_INSTALL_PROOF_TYPE' ), (string) getenv( 'RAN_NATIVE_RELEASE_INSTALL_PROOF_CASE' ) );
-match ( getenv( 'RAN_NATIVE_RELEASE_INSTALL_PROOF_PHASE' ) ) {
-	'seed' => $ran_booster_native_release_proof->seed(),
-	'run' => $ran_booster_native_release_proof->run(),
-	'readback' => $ran_booster_native_release_proof->readback(),
-	default => throw new RuntimeException( 'Unknown proof phase.' ),
-};
+if ( ! defined( 'RAN_BOOSTER_NATIVE_RELEASE_INSTALL_PROOF_LIBRARY_ONLY' ) ) {
+	$ran_booster_native_release_proof = new RAN_Booster_NativeReleaseInstallProof( (string) getenv( 'RAN_NATIVE_RELEASE_INSTALL_PROOF_TYPE' ), (string) getenv( 'RAN_NATIVE_RELEASE_INSTALL_PROOF_CASE' ) );
+	match ( getenv( 'RAN_NATIVE_RELEASE_INSTALL_PROOF_PHASE' ) ) {
+		'seed' => $ran_booster_native_release_proof->seed(),
+		'run' => $ran_booster_native_release_proof->run(),
+		'readback' => $ran_booster_native_release_proof->readback(),
+		default => throw new RuntimeException( 'Unknown proof phase.' ),
+	};
+}

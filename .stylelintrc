@@ -5,7 +5,12 @@
 		"vendor/**/*"
 	],
 	"rules": {
-		"selector-class-pattern": null,
+		"selector-class-pattern": [
+			"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:__[a-z0-9]+(?:-[a-z0-9]+)*)?(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$",
+			{
+				"resolveNestedSelectors": true
+			}
+		],
 		"no-descending-specificity": null,
 		"rule-empty-line-before": [
 			"always-multi-line",

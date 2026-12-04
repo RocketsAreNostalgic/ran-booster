@@ -191,9 +191,9 @@ Site code and audit tools may use these WordPress actions. Each is per site: it
 fires in the site whose tables recorded the event and keeps no network-wide
 state.
 
-An action that fires after a managed package installs or updates is planned
-separately in [#925](https://github.com/RocketsAreNostalgic/ran-booster/issues/925)
-and is not available yet. Until it is, listen here and filter on `operation`.
+Use `ran_booster_package_installed` to act after a managed package's files
+change, for example to schedule a build. Use `ran_booster_activity_recorded` to
+audit outcomes, including failures.
 
 ### `ran_booster_activity_recorded`
 
@@ -337,3 +337,83 @@ add_action(
 	}
 );
 ```
+
+### `ran_booster_package_installed`
+
+Fires once after Booster installs or updates the files of a managed plugin or
+theme, and only when that succeeded. It covers every route:
+
+| `trigger` | Route |
+| --- | --- |
+| `manual` | A branch install, update or per-package Reinstall started from the dashboard or a Blueprint; a new release install from the install form or a Blueprint; or an install of a chosen release. |
+| `reinstall` | A branch package reinstalled from the bulk Reinstall queue. The per-package Reinstall button reports `manual`. |
+| `push` | A branch deploy started by a repository webhook. |
+| `update` | A WordPress update of a package that follows releases, whether automatic or started from the Updates or Plugins screen. |
+| `switch` | A switch from Branch to Releases, or from Releases to Branch. |
+
+The one argument is a read-only array holding only these fields:
+
+| Field | Value |
+| --- | --- |
+| `package_type` | `plugin` or `theme`. |
+| `identifier` | The plugin file, such as `example/example.php`, or the theme stylesheet. |
+| `slug` | The package folder. |
+| `path` | The package folder's absolute path. |
+| `source` | `branch` or `releases`: what the installed files came from. |
+| `trigger` | One of the triggers above. |
+| `version` | The installed version header, or `null`. |
+| `previous_version` | The version it replaced, or `null` for a new install or when Booster did not read it. |
+| `branch` | The configured branch for a `branch` source, otherwise `null`. |
+| `commit` | The installed commit for a `branch` source, otherwise `null`. |
+| `release_tag` | The installed release's tag for a `releases` source, or `null` when Booster cannot confirm which release WordPress installed. |
+
+Text values are `null` when empty, longer than 255 bytes or holding control
+characters. Credentials, provider responses, messages and package settings are
+never passed. Booster manages only plugins that live in their own folder, so
+`slug` and `path` always name that folder.
+
+The action never fires for a failed, rolled-back, refused or unverified
+operation, for a branch check that finds nothing new, for a working copy that
+Booster refuses to deploy over, for linking a package that is already
+installed, or for a WordPress update of a package Booster does not manage.
+
+It fires after the updater lock is released, so a listener never runs while
+the install holds it. WordPress's automatic updater keeps its own lock until
+its whole run ends; for those updates the action fires once WordPress deletes
+that lock, and only if the update is still installed then. WordPress may have
+rolled it back after its fatal-error check. A branch deploy fires after its
+Activity outcome is stored. Listeners run synchronously in the request, worker
+or cron run that installed the package.
+
+A listener's exception is caught and logged by class and code, and the install
+stays successful. As with any WordPress action, it stops later listeners on the
+hook in that run.
+
+Delivery is not guaranteed, for example if the process stops after the
+install. Activity remains the record.
+
+Keep listeners quick. Schedule the slow work instead of doing it in the
+listener:
+
+```php
+add_action(
+	'ran_booster_package_installed',
+	static function ( array $package ): void {
+		if ( 'plugin' === $package['package_type'] && 'example' === $package['slug'] ) {
+			wp_schedule_single_event( time(), 'example_build_assets', array( $package['path'], $package['version'] ) );
+		}
+	}
+);
+```
+
+Action Scheduler's `as_enqueue_async_action()` or a non-blocking request to a
+CI webhook work the same way. Before building on the site, consider:
+
+- A build that runs inside the listener blocks the request, worker or update
+  that installed the package.
+- Building on the web server needs the build toolchain there and write access
+  to the package folder.
+- The next install or update replaces the package folder, including anything
+  built into it.
+- The recommended path is to build in CI and publish the built files in the
+  release ZIP, so the site installs files that are ready to run.

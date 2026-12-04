@@ -11,6 +11,7 @@ require_once dirname( __DIR__ ) . '/Support/WPError.php';
 require_once __DIR__ . '/Interaction/AdminInteractionWordPressFunctions.php';
 require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -33,9 +34,12 @@ use RAN\RepositoryProvider\Admin\CredentialKindMetadata;
 use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\RepositoryProvider\Admin\WebhookScopeMetadata;
 use RAN\RepositoryProvider\CredentialExpiryReport;
+use RAN\RepositoryProvider\CredentialValidationResult;
+use RAN\RepositoryProvider\CredentialValidator;
 use RAN\RepositoryProvider\InvalidCredentialInput;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialPolicySupplier;
+use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
@@ -59,6 +63,8 @@ use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 // Direct local filesystem operations exercise the encrypted sidecar fixture.
 
 final class CredentialProfileInteractionDispatcherTest extends TestCase {
+
+	use \RAN\Tests\Support\CapturesBoosterLog;
 
 	private string $directory;
 	private string $path;
@@ -95,6 +101,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
+		$this->stop_log_capture();
 		$_GET  = array();
 		$_POST = array();
 		unset(
@@ -105,7 +112,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			$GLOBALS['ran_booster_test_nonce_checks'],
 			$GLOBALS['ran_booster_test_capabilities'],
 			$GLOBALS['ran_booster_test_nonce_valid'],
-			$GLOBALS['ran_booster_repository_admin_translations']
+			$GLOBALS['ran_booster_repository_admin_translations'],
+			$GLOBALS['ran_booster_activity_options']
 		);
 
 		InMemorySiteKeyStore::reset( $this->path );
@@ -841,6 +849,289 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame(
 			'Replacement credential',
 			$this->secrets->credential_profiles( 'fixture' )['credential_existing']['label']
+		);
+	}
+
+	/** @return array<string, array{CredentialValidationResult, string}> */
+	public static function accepted_checks(): array {
+		return array(
+			'known expiry'        => array( CredentialValidationResult::valid( CredentialExpiryReport::known( '2027-11-13T08:30:00Z' ) ), ' It expires on 2027-11-13.' ),
+			'unknown expiry'      => array( CredentialValidationResult::valid( CredentialExpiryReport::unknown() ), ' Fixture accepted it but did not report an expiry date.' ),
+			'expiry not reported' => array( CredentialValidationResult::valid(), ' Fixture accepted it but did not report an expiry date.' ),
+		);
+	}
+
+	#[DataProvider( 'accepted_checks' )]
+	public function test_saving_a_new_secret_checks_it_once_after_the_save_has_finished( CredentialValidationResult $result, string $check ): void {
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$database                                = new \RAN\Tests\Activity\ActivityConnection();
+		$events                                  = $this->recording_lock();
+		$expiry                                  = new InMemoryCredentialExpiryObservationStore();
+		$checked                                 = array();
+		$this->use_checking_provider(
+			function ( string $id ) use ( $events, &$checked, $result ): CredentialValidationResult {
+				$events->append( 'check' );
+				$checked[] = array( $id, $this->secrets->credential_material_tag( 'fixture', $id ) );
+				self::assertSame( 'Deployment access', $this->secrets->credential_profiles( 'fixture' )[ $id ]['label'] ?? null );
+				$this->assert_secrets_lock_is_free();
+				return $result;
+			}
+		);
+		$_GET['view']         = 'credentials';
+		$_POST['ran_booster'] = $this->new_access_request();
+
+		$response = $this->dispatch_save( $expiry, new \RAN\Activity\ActivityStore( $database, 'test_activity' ) );
+
+		self::assertSame( 'success', $response->kind );
+		self::assertSame( 'Repository credential saved.' . $check, $response->feedback_message );
+		self::assertSame( array( 'lock', 'unlock', 'check' ), $events->getArrayCopy() );
+		self::assertCount( 1, $checked );
+		[ $id, $tag ] = $checked[0];
+		self::assertNotNull( $tag );
+		self::assertSame( $tag, $this->secrets->credential_material_tag( 'fixture', $id ) );
+		self::assertSame( $result->expiry?->expires_at, $expiry->get( 'fixture', $id )['provider_expires_at'] ?? null );
+		self::assertSame( 'credential.validate', $database->inserted[0]['operation'] ?? null );
+		$completion = end( $database->prepared );
+		self::assertIsArray( $completion );
+		self::assertSame( array( 'succeeded', 'credential.valid' ), array_slice( $completion['args'], 0, 2 ) );
+	}
+
+	public function test_replacing_a_secret_records_the_new_secrets_expiry_instead_of_asking_for_validate(): void {
+		$events  = $this->recording_lock();
+		$checked = array();
+		$this->use_checking_provider(
+			function ( string $id ) use ( $events, &$checked ): CredentialValidationResult {
+				$events->append( 'check' );
+				$checked[] = $this->secrets->credential_material_tag( 'fixture', $id );
+				$this->assert_secrets_lock_is_free();
+				return CredentialValidationResult::valid( CredentialExpiryReport::known( '2027-11-13T08:30:00Z' ) );
+			}
+		);
+		$expiry     = $this->observed_expiry();
+		$before_tag = $this->secrets->credential_material_tag( 'fixture', 'credential_existing' );
+		self::assertSame( '2026-09-10T12:00:00Z', $expiry->get( 'fixture', 'credential_existing' )['provider_expires_at'] ?? null );
+		$_GET['view']         = 'credentials';
+		$_POST['ran_booster'] = array(
+			'action'        => 'save-access-profile',
+			'provider'      => 'fixture',
+			'id'            => 'credential_existing',
+			'label'         => 'Replacement credential',
+			'kind'          => 'api-key',
+			'configuration' => array( 'tenant' => 'existing' ),
+			'secret'        => 'replacement-secret-canary',
+			'expires_on'    => '',
+		);
+
+		$response = $this->dispatch_save( $expiry );
+
+		self::assertSame( 'success', $response->kind );
+		self::assertSame( 'Repository credential replaced. It expires on 2027-11-13.', $response->feedback_message );
+		self::assertSame( array( 'lock', 'unlock', 'check' ), $events->getArrayCopy() );
+		self::assertCount( 1, $checked );
+		self::assertNotSame( $before_tag, $checked[0] );
+		self::assertSame( $this->secrets->credential_material_tag( 'fixture', 'credential_existing' ), $checked[0] );
+		// The previous secret's 2026-09-10 observation no longer applies; only the new secret's check is current.
+		self::assertSame( '2027-11-13T08:30:00Z', $expiry->get( 'fixture', 'credential_existing' )['provider_expires_at'] ?? null );
+	}
+
+	/** @return array<string, array{array<string, string>, string}> */
+	public static function metadata_only_saves(): array {
+		return array(
+			'label'                       => array( array( 'label' => 'Renamed credential' ), 'Repository credential saved.' ),
+			'manual expiry'               => array( array( 'expires_on' => '2027-08-01' ), 'Repository credential saved.' ),
+			'automatic removal'           => array(
+				array(
+					'expires_on'    => '2027-08-01',
+					'self_destruct' => '1',
+				),
+				'Repository credential saved with automatic removal enabled.',
+			),
+			'empty secret with new label' => array(
+				array(
+					'label'  => 'Another label',
+					'secret' => '   ',
+				),
+				'Repository credential saved.',
+			),
+		);
+	}
+
+	/** @param array<string, string> $changes */
+	#[DataProvider( 'metadata_only_saves' )]
+	public function test_a_save_that_keeps_the_secret_does_not_check_it( array $changes, string $message ): void {
+		$calls = 0;
+		// Counted rather than failed inside the stub: the save path catches a throwing check.
+		$this->use_checking_provider(
+			static function () use ( &$calls ): CredentialValidationResult {
+				++$calls;
+				return CredentialValidationResult::valid();
+			}
+		);
+		$_GET['view']         = 'credentials';
+		$_POST['ran_booster'] = $changes + array(
+			'action'        => 'save-access-profile',
+			'provider'      => 'fixture',
+			'id'            => 'credential_existing',
+			'label'         => 'Existing credential',
+			'kind'          => 'api-key',
+			'configuration' => array( 'tenant' => 'existing' ),
+			'secret'        => '',
+		);
+
+		$response = $this->dispatch_save( new InMemoryCredentialExpiryObservationStore() );
+
+		self::assertSame( 0, $calls );
+		self::assertSame( 'success', $response->kind );
+		self::assertSame( $message, $response->feedback_message );
+		self::assertSame( 'fixture-existing-access-secret', $this->secrets->credential_material( 'fixture', 'credential_existing' )['secret'] ?? null );
+	}
+
+	/** @return array<string, array{\Closure(): CredentialValidationResult, string, string}> */
+	public static function failed_checks(): array {
+		return array(
+			'rejected'     => array(
+				static fn (): CredentialValidationResult => CredentialValidationResult::invalid(),
+				'Repository credential saved. The repository provider rejected this credential.',
+				'',
+			),
+			'rate limited' => array(
+				static fn (): CredentialValidationResult => CredentialValidationResult::rate_limited( new ProviderFailure( 'rate_limited', 429, 180 ) ),
+				'Repository credential saved. The Git provider rate limit has been reached. Try again in about 3 minutes.',
+				'"reason":"rate_limited"',
+			),
+			'unreachable'  => array(
+				static fn (): CredentialValidationResult => CredentialValidationResult::unavailable(),
+				'Repository credential saved. The repository provider could not validate this credential. Try again later.',
+				'',
+			),
+			'throws'       => array(
+				static function (): CredentialValidationResult {
+					throw new \RuntimeException( 'Authorization: Bearer confidential-fixture-secret' );
+				},
+				'Repository credential saved. Booster could not check it with the Git provider. Use Validate to try again.',
+				'"exception_class":"RuntimeException"',
+			),
+		);
+	}
+
+	/** @param \Closure(): CredentialValidationResult $check */
+	#[DataProvider( 'failed_checks' )]
+	public function test_a_failed_check_keeps_the_saved_secret_and_says_why( \Closure $check, string $message, string $logged ): void {
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$database                                = new \RAN\Tests\Activity\ActivityConnection();
+		$expiry                                  = new InMemoryCredentialExpiryObservationStore();
+		$this->start_log_capture();
+		$this->use_checking_provider( $check );
+		$_GET['view']         = 'credentials';
+		$_POST['ran_booster'] = $this->new_access_request();
+
+		$response = $this->dispatch_save( $expiry, new \RAN\Activity\ActivityStore( $database, 'test_activity' ) );
+
+		self::assertSame( 'success', $response->kind );
+		self::assertSame( $message, $response->feedback_message );
+		$saved = array_values( array_filter( $this->secrets->credential_profiles( 'fixture' ), static fn ( array $profile ): bool => 'Deployment access' === $profile['label'] ) );
+		self::assertCount( 1, $saved );
+		self::assertSame( 'secret-canary-access', $this->secrets->credential_material( 'fixture', $saved[0]['id'] )['secret'] ?? null );
+		self::assertSame( array(), $expiry->get( 'fixture', $saved[0]['id'] ) );
+		$completion = end( $database->prepared );
+		self::assertIsArray( $completion );
+		self::assertContains( $completion['args'][0], array( 'rejected', 'failed' ) );
+		$lines = implode( "\n", $this->captured_log_lines() );
+		self::assertStringNotContainsString( 'confidential', $lines . $response->feedback_message );
+		self::assertStringNotContainsString( 'secret-canary-access', $lines );
+		if ( '' !== $logged ) {
+			self::assertStringContainsString( $logged, $lines );
+			self::assertStringContainsString( '"operation":"credential_validation"', $lines );
+		}
+	}
+
+	public function test_automatic_removal_confirmation_keeps_the_check_result_and_earlier_provider_deadline(): void {
+		$manual   = gmdate( 'Y-m-d', time() + 60 * 86400 );
+		$provider = gmdate( 'Y-m-d', time() + 30 * 86400 );
+		$this->use_checking_provider(
+			static fn (): CredentialValidationResult => CredentialValidationResult::valid( CredentialExpiryReport::known( $provider . 'T00:00:00Z' ) )
+		);
+		$_GET['view']         = 'credentials';
+		$_POST['ran_booster'] = array(
+			'expires_on'    => $manual,
+			'self_destruct' => '1',
+		) + $this->new_access_request();
+
+		$response = $this->dispatch_save( new InMemoryCredentialExpiryObservationStore() );
+
+		self::assertSame( 'success', $response->kind );
+		self::assertSame( 'Repository credential saved with automatic removal enabled. It expires on ' . $provider . '.', $response->feedback_message );
+		$saved = array_values( array_filter( $this->secrets->credential_profiles( 'fixture' ), static fn ( array $profile ): bool => 'Deployment access' === $profile['label'] ) );
+		self::assertCount( 1, $saved );
+		// The earlier provider expiry becomes the encrypted removal deadline.
+		self::assertSame( $provider, $this->secrets->credential_material( 'fixture', $saved[0]['id'] )['destroy_on'] ?? null );
+	}
+
+	/**
+	 * Reopen the fixture sidecar with a provider that can check credentials.
+	 *
+	 * @param (\Closure(string): CredentialValidationResult)|(\Closure(): CredentialValidationResult) $validate
+	 */
+	private function use_checking_provider( \Closure $validate ): void {
+		$policies        = new ProviderSecretPolicyCatalog();
+		$this->secrets   = SecretsFileTestFactory::create( $this->path, array(), $policies );
+		$this->providers = new ProviderRegistry( array( $this->provider( validate: $validate ) ), $policies );
+	}
+
+	/** @return \ArrayObject<int, string> The updater lock's acquire and release order. */
+	private function recording_lock(): \ArrayObject {
+		$events = new \ArrayObject();
+		$lock   = $this->createStub( WordPressUpdaterLock::class );
+		$lock->method( 'acquire' )->willReturnCallback(
+			static function () use ( $events ): string {
+				$events->append( 'lock' );
+				return 'credential-fixture-lock';
+			}
+		);
+		$lock->method( 'release' )->willReturnCallback(
+			static function () use ( $events ): bool {
+				$events->append( 'unlock' );
+				return true;
+			}
+		);
+		$this->updater_lock = $lock;
+
+		return $events;
+	}
+
+	/** The secrets file's own lock is free, so a provider call can never hold the save. */
+	private function assert_secrets_lock_is_free(): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- flock needs a native handle on the fixture's lock file.
+		$handle = fopen( $this->path . '.lock', 'c' );
+		self::assertIsResource( $handle );
+		try {
+			self::assertTrue( flock( $handle, LOCK_EX | LOCK_NB ) );
+			flock( $handle, LOCK_UN );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Closes the native handle opened above.
+			fclose( $handle );
+		}
+	}
+
+	/** @return array<string, mixed> */
+	private function new_access_request(): array {
+		return array(
+			'action'        => 'save-access-profile',
+			'provider'      => 'fixture',
+			'label'         => 'Deployment access',
+			'kind'          => 'api-key',
+			'configuration' => array( 'tenant' => 'deployment' ),
+			'secret'        => 'secret-canary-access',
+		);
+	}
+
+	private function dispatch_save( InMemoryCredentialExpiryObservationStore $expiry, ?\RAN\Activity\ActivityStore $activity = null ): CapturedProviderProfileResponse {
+		$dashboard = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'add_failure_message' );
+		$interaction = new CapturingProviderProfileInteraction();
+
+		return $interaction->dispatch(
+			$this->dispatcher( $dashboard, $this->secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore(), $expiry, activity: $activity )
 		);
 	}
 
@@ -1794,8 +2085,11 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 	}
 
-	/** @param list<WebhookScopeMetadata>|null $webhook_scopes */
-	private function provider( ?array $webhook_scopes = null ): RepositoryProvider {
+	/**
+	 * @param list<WebhookScopeMetadata>|null $webhook_scopes
+	 * @param (\Closure(string): CredentialValidationResult)|null $validate A credential check, when the fixture offers one.
+	 */
+	private function provider( ?array $webhook_scopes = null, ?\Closure $validate = null ): RepositoryProvider {
 		$code           = ProviderCode::parse( 'fixture' );
 		$webhook_policy = $this->createStub( ProviderWebhookPolicy::class );
 		$webhook_policy->method( 'get_provider' )->willReturn( $code );
@@ -1812,12 +2106,18 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			);
 
 		$provider = $this->createStubForIntersectionOfInterfaces(
-			array(
-				RepositoryProvider::class,
-				ProviderCredentialPolicySupplier::class,
-				WebhookNormalizer::class,
+			array_merge(
+				array(
+					RepositoryProvider::class,
+					ProviderCredentialPolicySupplier::class,
+					WebhookNormalizer::class,
+				),
+				null === $validate ? array() : array( CredentialValidator::class )
 			)
 		);
+		if ( null !== $validate ) {
+			$provider->method( 'validate_credential' )->willReturnCallback( $validate );
+		}
 		$provider->method( 'get_metadata' )
 			->willReturn(
 				new ProviderMetadata(
@@ -1855,7 +2155,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		?InMemoryCredentialExpiryObservationStore $expiry_observations = null,
 		?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null,
 		?PluginRepository $plugins = null,
-		?ThemeRepository $themes = null
+		?ThemeRepository $themes = null,
+		?\RAN\Activity\ActivityStore $activity = null
 	): Dispatcher {
 		$plugins ??= new class() extends PluginRepository { public function __construct() {} };
 		$themes  ??= new class() extends ThemeRepository { public function __construct() {} };
@@ -1885,7 +2186,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				$lookup,
 				$expiry_observations ?? new InMemoryCredentialExpiryObservationStore(),
 				$interaction->facade(),
-				$branch_check_evidence ?? $this->createStub( RepositoryBranchCheckEvidenceStore::class )
+				$branch_check_evidence ?? $this->createStub( RepositoryBranchCheckEvidenceStore::class ),
+				$activity
 			)
 		);
 	}

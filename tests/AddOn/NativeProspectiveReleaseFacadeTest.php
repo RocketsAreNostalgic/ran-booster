@@ -13,6 +13,7 @@ namespace RAN\Tests\AddOn;
 	require_once __DIR__ . '/../Support/ProspectiveReleaseFacadeWordPressFunctions.php';
 	require_once __DIR__ . '/../Settings/GeneralPreferenceStoreWordPressFunctions.php';
 	require_once __DIR__ . '/../fixtures/ran-booster-release-capability-provider/src/Providers.php';
+	require_once __DIR__ . '/../Support/PackageInstalledActionRecorder.php';
 
 	use PHPUnit\Framework\Attributes\DataProvider;
 	use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -26,6 +27,7 @@ namespace RAN\Tests\AddOn;
 use RAN\Deployment\ReleaseArtifactCleanupFailure;
 	use RAN\PackageSource;
 	use RAN\Plugin;
+	use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
 	use RAN\RepositoryProvider\ArchiveRequest;
 	use RAN\RepositoryProvider\PreparedArchive;
 	use RAN\RepositoryProvider\ProviderCode;
@@ -104,6 +106,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 		$GLOBALS['ran_booster_package_mutation_guard_contexts']  = array();
+		Recorder::reset();
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
@@ -118,6 +121,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		$this->acquisition   = null;
 		unset( $GLOBALS['ran_booster_prospective_options'] );
 		unset( $GLOBALS['ran_booster_wp_pusher_active_plugins'] );
+		Recorder::reset();
 	}
 
 	public function test_installed_fixture_hands_the_exact_artifact_to_core_once(): void {
@@ -1107,6 +1111,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'installation_cleanup_failed', $result->code() );
+		self::assertSame( array(), Recorder::fired() );
 		self::assertSame( 0, $executor->install_calls );
 		self::assertSame( 0, $plugins->adoption_calls );
 	}
@@ -1132,6 +1137,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'installation_cleanup_failed', $result->code() );
+		self::assertSame( array(), Recorder::fired() );
 		self::assertSame( 0, $executor->install_calls );
 		self::assertSame( 0, $plugins->adoption_calls );
 		self::assertSame( 1, $this->acquisition->handoff_calls );
@@ -1185,12 +1191,24 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		self::assertFileDoesNotExist( (string) $this->artifact_path );
 	}
 
+	// Its own process, so the plugin root it defines for the announced path never leaks into other test worlds.
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_successful_install_uses_core_executor_and_adopts_release_asset_with_manual_policy(): void {
+		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
+			define( 'WP_PLUGIN_DIR', sys_get_temp_dir() . '/ran-booster-prospective-plugins' );
+		}
 		$plugins  = new ProspectivePluginRepository();
 		$executor = new ProspectiveExecutor();
 		$lock     = new ProspectiveUpdaterLock();
 		$facade   = $this->facade( $plugins, $executor, 17, $lock );
 		$this->set_ready_release();
+		$lock_held = array();
+		Recorder::listen(
+			static function () use ( $lock, &$lock_held ): void {
+				$lock_held[] = $lock->acquire_calls > $lock->release_calls;
+			}
+		);
 
 		$result = $facade->install(
 			'plugin',
@@ -1242,6 +1260,25 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		self::assertSame( 1, $lock->acquire_calls );
 		self::assertSame( 1, $lock->release_calls );
 		self::assertFileDoesNotExist( (string) $this->artifact_path );
+		self::assertSame( array( false ), $lock_held, 'Announced once, after the updater lock is released.' );
+		self::assertSame(
+			array(
+				array(
+					'package_type'     => 'plugin',
+					'identifier'       => 'example/example.php',
+					'slug'             => 'example',
+					'path'             => rtrim( WP_PLUGIN_DIR, '/\\' ) . '/example',
+					'source'           => 'releases',
+					'trigger'          => 'manual',
+					'version'          => '1.2.3',
+					'previous_version' => null,
+					'branch'           => null,
+					'commit'           => null,
+					'release_tag'      => 'v1.2.3',
+				),
+			),
+			Recorder::fired()
+		);
 	}
 
 	public function test_opaque_release_id_propagates_exactly_through_facade_inspection_and_installation(): void {
@@ -1610,6 +1647,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'installation_cleanup_failed', $result->code() );
+		self::assertSame( array(), Recorder::fired() );
 		self::assertSame( array(), $result->data() );
 		self::assertSame( 1, $lock->acquire_calls );
 		self::assertSame( 1, $lock->release_calls );
@@ -1653,6 +1691,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'installation_cleanup_failed', $result->code() );
+		self::assertSame( array(), Recorder::fired() );
 		self::assertSame( array(), $result->data() );
 		self::assertSame( 0, $lock->acquire_calls );
 		self::assertSame( 0, $lock->release_calls );
@@ -1743,6 +1782,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		self::assertSame( 'installed_but_unmanaged', $result->code() );
 		self::assertSame( 0, $plugins->adoption_calls );
 		self::assertFileDoesNotExist( (string) $this->artifact_path );
+		self::assertSame( array(), Recorder::fired(), 'An install Booster could not adopt is not a managed install.' );
 	}
 
 	public function test_wrong_installed_version_is_reported_with_its_actual_identity(): void {
@@ -1796,6 +1836,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'installation_cleanup_failed', $result->code() );
+		self::assertSame( array(), Recorder::fired() );
 		self::assertSame( 1, $this->acquisition->discard_calls );
 		self::assertSame( 0, $lock->release_calls );
 		self::assertFileExists( (string) $this->artifact_path );
@@ -1923,6 +1964,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'installation_cleanup_failed', $result->code() );
+		self::assertSame( array(), Recorder::fired() );
 		self::assertSame(
 			array(
 				'identifier' => 'example/example.php',
@@ -1954,6 +1996,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'installation_cleanup_failed', $result->code() );
+		self::assertSame( array(), Recorder::fired() );
 		self::assertSame(
 			array(
 				'identifier' => 'example/example.php',
@@ -2191,6 +2234,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'installation_cleanup_failed', $result->code() );
+		self::assertSame( array(), Recorder::fired() );
 		self::assertSame( 1, $this->acquisition->handoff_calls );
 		self::assertSame( 0, $executor->install_calls );
 		self::assertSame( 1, $lock->release_calls );

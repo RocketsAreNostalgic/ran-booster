@@ -296,7 +296,7 @@ final class SignedAdminInteractionFlow {
 			self::QUERY_RETURN       => $return_url,
 			self::QUERY_ERROR_REGION => $error_id,
 		);
-		if ( 1 !== wp_verify_nonce( $nonce, $this->nonce_action( $args ) ) ) {
+		if ( false === wp_verify_nonce( $nonce, $this->nonce_action( $args ) ) ) {
 			return null;
 		}
 		$held     = self::claim_message( $this->nonce_action( $args ) );

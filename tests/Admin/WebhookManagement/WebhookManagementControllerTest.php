@@ -7,6 +7,7 @@ namespace RAN\Tests\Admin\WebhookManagement;
 require_once dirname( __DIR__ ) . '/AdminViewWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/Activity/ActivityWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/Activity/InMemoryActivityConnection.php';
+require_once __DIR__ . '/RepositoryWebhookManagementControlsWordPressFunctions.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -43,6 +44,7 @@ final class WebhookManagementControllerTest extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
 		$_GET = array();
+		unset( $GLOBALS['ran_booster_repository_webhook_management_nonce_tick'] );
 	}
 
 	/** @return iterable<string, array{string}> */
@@ -463,6 +465,54 @@ final class WebhookManagementControllerTest extends TestCase {
 		self::assertNull( $second['remediation'] );
 	}
 
+	/** @return array<string, array{int}> */
+	public static function valid_nonce_ticks(): array {
+		return array(
+			'current tick'  => array( 1 ),
+			'previous tick' => array( 2 ),
+		);
+	}
+
+	#[DataProvider( 'valid_nonce_ticks' )]
+	public function test_default_nonce_check_accepts_both_valid_ticks_and_rejects_an_invalid_nonce( int $tick ): void {
+		$GLOBALS['ran_booster_repository_webhook_management_nonce_tick'] = $tick;
+		$provider = new ControllerTestLifecycleProvider(
+			upsert_result: self::op_result( 'ambiguous', 'custom_provider_code', 'unknown', 'unknown', null, 'Check webhook delivery logs on GitHub.' )
+		);
+		$harness  = $this->harness( $provider, native_nonce: true );
+		$native   = static fn ( string $action ): string => 'nonce-for-' . hash( 'sha256', $action );
+
+		// Mutation.
+		$harness['controller']->handle_admin_post( $this->post_request( 'upsert', 'cred_1', self::SECRET_ID ), 'forged' );
+		self::assertCount( 0, $provider->calls );
+		$redirect = $harness['controller']->handle_admin_post(
+			$this->post_request( 'upsert', 'cred_1', self::SECRET_ID ),
+			$native( 'ran_booster_repository_webhook_upsert_gh_101' )
+		);
+		self::assertSame( 'upsert', $provider->calls[0] ?? null );
+
+		// Signed result and remediation verification.
+		$query = $this->query_of( $redirect );
+		$_GET  = array_merge( $query, array( '_ran_booster_webhook_result_nonce' => 'forged' ) );
+		self::assertNull( $harness['controller']->panel_context( 'gh', '101' )['result'] );
+		$_GET    = $query;
+		$context = $harness['controller']->panel_context( 'gh', '101' );
+		self::assertSame( 'custom_provider_code', $context['result'] );
+		self::assertSame( 'Check webhook delivery logs on GitHub.', $context['remediation'] );
+
+		// Delivery polling.
+		$since = '2026-09-05T12:00:00Z';
+		$poll  = array(
+			'provider_code' => 'gh',
+			'repository_id' => '101',
+			'since'         => $since,
+			'_wpnonce'      => 'forged',
+		);
+		self::assertNull( $harness['controller']->delivery_status( $poll ) );
+		$poll['_wpnonce'] = $native( WebhookManagementController::delivery_nonce_action( 'gh', '101', $since ) );
+		self::assertIsBool( $harness['controller']->delivery_status( $poll ) );
+	}
+
 	public function test_validate_failures_bypass_single_paragraph_interaction_responder_while_upsert_failures_stay_inline(): void {
 		$responses = array();
 		$facade    = new class( $responses ) implements \RAN\Admin\Interaction\AdminInteractionFacade {
@@ -603,7 +653,7 @@ final class WebhookManagementControllerTest extends TestCase {
 	 *   secrets: ControllerTestSecretsFile
 	 * }
 	 */
-	private function harness( ControllerTestLifecycleProvider $provider, array $state_rows = array(), ?callable $clock = null, ?callable $can_manage = null, ?\RAN\Activity\ActivityStore $activity = null, string $repository_id = '101' ): array {
+	private function harness( ControllerTestLifecycleProvider $provider, array $state_rows = array(), ?callable $clock = null, ?callable $can_manage = null, ?\RAN\Activity\ActivityStore $activity = null, string $repository_id = '101', bool $native_nonce = false ): array {
 		$package = $this->createMock( Package::class );
 		$package->method( 'get_identifier' )->willReturn( 'owner/one.php' );
 		$package->method( 'get_provider_code' )->willReturn( 'gh' );
@@ -665,8 +715,8 @@ final class WebhookManagementControllerTest extends TestCase {
 			$registry,
 			new ManagedPackageWebhookAuthorityResolver( $plugin_repo, $theme_repo ),
 			$can_manage ?? static fn (): bool => true,
-			static fn ( string $nonce, string $action ): bool => hash_equals( 'nonce:' . $action, $nonce ),
-			static fn ( string $action ): string => 'nonce:' . $action,
+			$native_nonce ? null : static fn ( string $nonce, string $action ): bool => hash_equals( 'nonce:' . $action, $nonce ),
+			$native_nonce ? static fn ( string $action ): string => 'nonce-for-' . hash( 'sha256', $action ) : static fn ( string $action ): string => 'nonce:' . $action,
 			static function ( string $action, string $payload ) use ( &$held_remediation ): void {
 				$held_remediation = array( $action => $payload );
 			},

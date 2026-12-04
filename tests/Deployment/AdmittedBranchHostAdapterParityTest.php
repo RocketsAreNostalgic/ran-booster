@@ -16,6 +16,7 @@ require_once __DIR__ . '/../RepositoryProvider/AuthenticatedPreparedArchiveWordP
 require_once __DIR__ . '/../Logging/LoggingWordPressFunctions.php';
 require_once __DIR__ . '/../Support/PackageOperationWordPressFunctions.php';
 require_once __DIR__ . '/DeploymentCoordinatorWordPressFunctions.php';
+require_once __DIR__ . '/../Support/PackageInstalledActionRecorder.php';
 
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -63,6 +64,7 @@ use RuntimeException;
 use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 use RAN\Tests\RepositoryProvider\Support\EmptyAuthenticatedWebhookDeliveryEvidenceReader;
 use RAN\Tests\RepositoryProvider\Support\RepositoryResolverSecretsStub;
+use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
 use RAN\Tests\Support\RepositorySourceGuardDatabase;
 use ZipArchive;
 
@@ -125,6 +127,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		$this->source_database  = new RepositorySourceGuardDatabase();
 		$this->source_guard     = new RepositorySourceGuard( $this->source_database, $this->createStub( Database::class ) );
 		$this->plugins->managed = array( 'fixture' => $this->plugin() );
+		Recorder::reset();
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
@@ -157,6 +160,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		);
 		\RAN\RepositoryProvider\authenticated_archive_hooks_reset();
 		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue( array() );
+		Recorder::reset();
 	}
 
 	#[DataProvider( 'overwrite_targets' )]
@@ -505,6 +509,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 			self::assertSame( $attempt->get_id(), $this->activity_facts()['deployment_attempt_id'] ?? null );
 			self::assertSame( 1, substr_count( $lines, '"branch_refusal":"target_is_working_copy"' ) );
 			self::assertSame( 0, $executor->calls );
+			self::assertSame( array(), Recorder::fired(), 'A working copy installs nothing, so nothing is announced.' );
 			self::assertDirectoryExists( $target . '/.git' );
 		} finally {
 			$this->remove_tree( $target );
@@ -1568,6 +1573,135 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		self::assertStringNotContainsString( 'deployment execution threw', $lines );
 	}
 
+	/** @return iterable<string, array{string}> */
+	public static function deployed_branch_routes(): iterable {
+		yield 'manual install' => array( 'manual' );
+		yield 'reinstall from the queue' => array( 'reinstall' );
+		yield 'push delivery' => array( 'push' );
+	}
+
+	#[DataProvider( 'deployed_branch_routes' )]
+	public function test_a_deployed_branch_route_announces_one_install_after_the_updater_lock_is_released( string $route ): void {
+		$commit    = str_repeat( 'a', 40 );
+		$lock_held = array();
+		Recorder::listen(
+			function () use ( &$lock_held ): void {
+				$lock_held[] = array_key_exists( 'auto_updater.lock', $this->database->option_rows );
+			}
+		);
+		$executor                  = new ParityCoreExecutor();
+		$executor->after_execution = function (): void {
+			$this->plugins->installed = $this->plugin( version: '2.0.0' );
+		};
+		$this->download_fixture( 'example' );
+		$coordinator = $this->coordinator( new ParityRepositoryProvider( new ParityProviderArchive( $commit ) ), executor: $executor );
+
+		$code = match ( $route ) {
+			'manual' => $coordinator->execute_manual(
+				\RAN\PackageOperation::from_input(
+					'install-plugin',
+					array(
+						'provider'               => 'gh',
+						'provider_repository_id' => 'R_install_plugin',
+						'repository'             => 'owner/install-plugin',
+						'branch'                 => 'main',
+						'package_slug'           => 'example',
+						'expected_identifier'    => 'example/example.php',
+						'credential_id'          => 'credential-token-sentinel',
+					)
+				)
+			)['outcome_code'],
+			'reinstall' => $coordinator->execute_claimed( $this->running_update() )->get_code(),
+			default => $coordinator->execute_claimed( $this->running_webhook_update( $commit ) )->get_code(),
+		};
+
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $code );
+		self::assertSame( array( false ), $lock_held, 'The listener runs once, after the updater lock row is gone.' );
+		self::assertSame(
+			array(
+				array(
+					'package_type'     => 'plugin',
+					'identifier'       => 'example/example.php',
+					'slug'             => 'example',
+					'path'             => rtrim( WP_PLUGIN_DIR, '/\\' ) . '/example',
+					'source'           => 'branch',
+					'trigger'          => $route,
+					'version'          => '2.0.0',
+					'previous_version' => 'manual' === $route ? null : '1.0.0',
+					'branch'           => 'main',
+					'commit'           => $commit,
+					'release_tag'      => null,
+				),
+			),
+			Recorder::fired()
+		);
+		self::assertStringNotContainsString( 'credential-token-sentinel', (string) wp_json_encode( Recorder::fired() ) );
+	}
+
+	public function test_a_deployed_branch_theme_announces_its_theme_folder(): void {
+		$attempt = $this->running_theme_update();
+		$fixture = $this->download_fixture( 'example' );
+		$zip     = new ZipArchive();
+		self::assertTrue( $zip->open( $fixture ) );
+		$zip->deleteName( 'example/example.php' );
+		$zip->addFromString( 'example/style.css', "/*\nTheme Name: Example\nVersion: 2.0.0\n*/\n" );
+		$zip->close();
+		$executor                  = new ParityCoreExecutor();
+		$executor->after_execution = function (): void {
+			( new \ReflectionProperty( \RAN\Theme::class, 'version' ) )->setValue( $this->themes->managed, '2.0.0' );
+		};
+
+		$outcome = $this->coordinator( new ParityRepositoryProvider( new ParityProviderArchive( str_repeat( 'a', 40 ) ) ), executor: $executor )->execute_claimed( $attempt );
+
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $outcome->get_code() );
+		$fired = Recorder::fired();
+		self::assertCount( 1, $fired );
+		self::assertSame( 'theme', $fired[0]['package_type'] );
+		self::assertSame( 'example', $fired[0]['identifier'] );
+		self::assertSame( rtrim( Recorder::theme_root( 'example' ), '/\\' ) . '/example', $fired[0]['path'] );
+		self::assertSame( array( '1.0.0', '2.0.0', 'reinstall' ), array( $fired[0]['previous_version'], $fired[0]['version'], $fired[0]['trigger'] ) );
+	}
+
+	public function test_a_failed_or_unverified_branch_deployment_announces_nothing(): void {
+		$provider                  = new ParityRepositoryProvider( null );
+		$provider->prepare_failure = new RuntimeException( 'expired credential', 401 );
+		self::assertSame( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, $this->coordinator( $provider )->execute_claimed( $this->running_webhook_update() )->get_code() );
+		self::assertSame( array(), Recorder::fired() );
+
+		// The files were written, but the installed version is not the archive's, so the install is not a success.
+		$this->database->rows = array();
+		$this->download_fixture( 'example' );
+		self::assertSame( DeploymentOutcome::CODE_INSTALLED_VERSION_MISMATCH, $this->coordinator( new ParityRepositoryProvider( new ParityProviderArchive( str_repeat( 'a', 40 ) ) ) )->execute_claimed( $this->running_update() )->get_code() );
+		self::assertSame( array(), Recorder::fired() );
+	}
+
+	public function test_a_throwing_listener_leaves_the_branch_deployment_succeeded_and_is_logged(): void {
+		Recorder::listen(
+			static function (): never {
+				throw new \DomainException( 'token=listener-secret-sentinel' );
+			}
+		);
+		$executor                  = new ParityCoreExecutor();
+		$executor->after_execution = function (): void {
+			$this->plugins->installed = $this->plugin( version: '2.0.0' );
+		};
+		$this->download_fixture( 'example' );
+		$outcome = null;
+		$lines   = $this->captured_logs(
+			function () use ( $executor, &$outcome ): void {
+				$outcome = $this->coordinator( new ParityRepositoryProvider( new ParityProviderArchive( str_repeat( 'a', 40 ) ) ), executor: $executor )->execute_claimed( $this->running_update() );
+			}
+		);
+
+		self::assertInstanceOf( DeploymentOutcome::class, $outcome );
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $outcome->get_code() );
+		self::assertSame( DeploymentState::SUCCEEDED->value, $this->database->rows[0]['state'] );
+		self::assertArrayNotHasKey( 'auto_updater.lock', $this->database->option_rows );
+		self::assertStringContainsString( 'package installed listener failed', $lines );
+		self::assertStringNotContainsString( 'deployment execution threw', $lines );
+		self::assertStringNotContainsString( 'listener-secret-sentinel', $lines );
+	}
+
 	public function test_lock_release_storage_failure_is_settled_as_interrupted_and_logged_by_class_and_code(): void {
 		$this->enable_activity();
 		$outcome = null;
@@ -2621,6 +2755,11 @@ final class ParityCoreExecutor extends WordPressCorePackageExecutor {
 			( $this->after_execution )();
 		}
 		return CorePackageExecutionResult::succeeded();
+	}
+
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- The fixture implementation of update_theme retains the production method contract; these inputs do not affect this controlled result.
+	public function update_theme( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory, string $stylesheet ): CorePackageExecutionResult {
+		return $this->update_plugin( $artifact, $package_slug, $subdirectory, $stylesheet );
 	}
 
 	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- The fixture implementation of install_plugin retains the production method contract; these inputs do not affect this controlled result.

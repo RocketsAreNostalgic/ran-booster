@@ -736,7 +736,7 @@ final class ReleaseManagementControls {
 				$nonce_action = $this->request_boundary( fn (): string => $this->tracking->nonce_action( $operation, $type, $identifier, $revision ), '' );
 				if ( '' === $nonce_action ) {
 					$outcome = $this->package_outcome( $type, $identifier, 'service_unavailable', false );
-				} elseif ( '' !== $nonce && 1 === wp_verify_nonce( $nonce, $nonce_action ) ) {
+				} elseif ( '' !== $nonce && false !== wp_verify_nonce( $nonce, $nonce_action ) ) {
 					if ( 'enable' === $operation && '' === $channel && ! array_key_exists( 'release_channel', $request ) ) {
 						$channel = 'stable';
 					}
@@ -761,7 +761,7 @@ final class ReleaseManagementControls {
 							$release_action  = $this->confirmed_release_nonce_action( $type, $identifier, $revision, $channel, $release_id, $release_tag, $release_version, '1' === $older_value, $installed_proof, $nonce, $artifact_id, $digest );
 							$older_confirmed = is_string( $request['confirm_older_release'] ?? null ) && '1' === wp_unslash( $request['confirm_older_release'] );
 
-							if ( '' === $artifact_id || 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $digest ) || '' === $installed_proof || '' === $release_id || '' === $release_tag || '' === $release_version || '' === $release_nonce || ! in_array( $older_value, array( '0', '1' ), true ) || 1 !== wp_verify_nonce( $release_nonce, $release_action ) ) {
+							if ( '' === $artifact_id || 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $digest ) || '' === $installed_proof || '' === $release_id || '' === $release_tag || '' === $release_version || '' === $release_nonce || ! in_array( $older_value, array( '0', '1' ), true ) || false === wp_verify_nonce( $release_nonce, $release_action ) ) {
 								$outcome = $this->package_outcome( $type, $identifier, 'release_selection_changed', false );
 							} elseif ( ( '1' === $older_value ) !== $older_confirmed ) {
 								$outcome = $this->package_outcome( $type, $identifier, 'release_older', false );
@@ -819,7 +819,7 @@ final class ReleaseManagementControls {
 								|| 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $commit )
 								|| '' === $branch_version || '' === $installed_proof || '' === $return_nonce
 								|| ! in_array( $older_value, array( '0', '1' ), true )
-								|| 1 !== wp_verify_nonce( $return_nonce, $return_action ) ) {
+								|| false === wp_verify_nonce( $return_nonce, $return_action ) ) {
 								$outcome = $this->package_outcome( $type, $identifier, 'branch_selection_changed', false );
 							} elseif ( ( '1' === $older_value ) !== $older_confirmed ) {
 								$outcome = $this->package_outcome( $type, $identifier, 'downgrade_blocked', false );
@@ -910,7 +910,7 @@ final class ReleaseManagementControls {
 		}
 		$mutation_action = $this->request_boundary( fn (): string => $this->tracking->nonce_action( $mutation_op, $type, $identifier, $revision ), '' );
 		$action          = $this->request_boundary( fn (): string => $this->tracking->nonce_action( $preflight_op, $type, $identifier, $revision, $channel ), '' );
-		if ( '' === $mutation_action || '' === $action || '' === $nonce || 1 !== wp_verify_nonce( $nonce, $action ) ) {
+		if ( '' === $mutation_action || '' === $action || '' === $nonce || false === wp_verify_nonce( $nonce, $action ) ) {
 			return 'invalid_request';
 		}
 
@@ -1286,7 +1286,7 @@ final class ReleaseManagementControls {
 			);
 		}
 		$action = $this->request_boundary( fn (): string => $this->tracking->nonce_action( $operation, $type, $identifier, $revision, $channel ), '' );
-		if ( '' === $action || '' === $nonce || 1 !== wp_verify_nonce( $nonce, $action ) ) {
+		if ( '' === $action || '' === $nonce || false === wp_verify_nonce( $nonce, $action ) ) {
 			return $fallback;
 		}
 		$release_id = is_string( $request['release_id'] ?? null ) ? wp_unslash( $request['release_id'] ) : '';
@@ -1333,7 +1333,7 @@ final class ReleaseManagementControls {
 		if ( null === $nonce_action || '' === $nonce_action ) {
 			return $this->prospective_outcome( $type, 'service_unavailable' );
 		}
-		if ( '' === $nonce || 1 !== wp_verify_nonce( $nonce, $nonce_action ) ) {
+		if ( '' === $nonce || false === wp_verify_nonce( $nonce, $nonce_action ) ) {
 			return $fallback;
 		}
 
@@ -1733,7 +1733,7 @@ final class ReleaseManagementControls {
 		}
 
 		$successful = '1' === $success;
-		if ( 1 !== wp_verify_nonce( $nonce, $this->result_nonce_action( $code, $successful, $type, $identifier, $channel, $reason, $detail, $return_branch ) ) ) {
+		if ( false === wp_verify_nonce( $nonce, $this->result_nonce_action( $code, $successful, $type, $identifier, $channel, $reason, $detail, $return_branch ) ) ) {
 			return null;
 		}
 

@@ -1575,3 +1575,160 @@
 	background: var(--wpds-color-background-surface-warning-weak);
 	color: var(--wpds-color-foreground-content-warning);
 }
+
+/*
+ * Shared Popover (RAN\Admin\Component\Popover). A background hint is an
+ * info toggle beside the heading, control or text it explains. Without
+ * JavaScript it is a native disclosure that opens the text in place; the
+ * public Popover replaces the toggle with a trigger of the same size and
+ * portals the popup above the admin chrome. An anchor row keeps the toggle
+ * beside its subject and lets the opened fallback take a full row.
+ */
+
+.ran-booster-popover-anchor {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	column-gap: var(--ran-booster-space-4);
+}
+
+.ran-booster-popover {
+	display: inline-block;
+	vertical-align: middle;
+}
+
+.ran-booster-popover[hidden] {
+	display: none;
+}
+
+.ran-booster-popover[open] {
+	display: block;
+	flex-basis: 100%;
+}
+
+.ran-booster-popover > summary {
+	list-style: none;
+}
+
+.ran-booster-popover > summary::-webkit-details-marker {
+	display: none;
+}
+
+.ran-booster-popover__host {
+	display: inline-flex;
+	vertical-align: middle;
+}
+
+.ran-booster-popover > summary,
+.ran-booster-popover__trigger,
+.ran-booster-popover__close {
+	display: inline-flex;
+	box-sizing: border-box;
+	align-items: center;
+	justify-content: center;
+	min-inline-size: var(--ran-booster-space-24);
+	min-block-size: var(--ran-booster-space-24);
+	margin: 0;
+	padding: 0;
+	border: 0;
+	border-radius: var(--ran-booster-radius-control);
+	background: transparent;
+	color: var(--ran-booster-text-muted);
+	cursor: pointer;
+}
+
+.ran-booster-popover > summary:hover,
+.ran-booster-popover__trigger:hover,
+.ran-booster-popover__trigger[data-popup-open],
+.ran-booster-popover__close:hover {
+	color: var(--ran-booster-link-strong);
+}
+
+.ran-booster-popover > summary:focus-visible,
+.ran-booster-popover__trigger:focus-visible,
+.ran-booster-popover__close:focus-visible {
+	outline: 2px solid var(--ran-booster-color-blue-300);
+	outline-offset: 0;
+}
+
+.ran-booster-popover__content {
+	margin-block: var(--ran-booster-space-8);
+	padding-inline-start: var(--ran-booster-space-12);
+	border-inline-start: 2px solid var(--ran-booster-divider);
+}
+
+.ran-booster-popover__content > :first-child {
+	margin-block-start: 0;
+}
+
+.ran-booster-popover__content > :last-child {
+	margin-block-end: 0;
+}
+
+/*
+ * The public positioner reads --wp-ui-popover-z-index, which only the WordPress
+ * compat overlay slot supplies, and only while wp-components is loaded. Booster
+ * names its modal layer on the positioner so the popup still covers the admin
+ * bar without that slot.
+ */
+
+div:has(> .ran-booster-popover__popup) {
+	--wp-ui-popover-z-index: var(--ran-booster-layer-modal);
+}
+
+/* The popup is portalled outside .ran-booster-admin, so it names its own scale. */
+.ran-booster-popover__popup {
+	box-sizing: border-box;
+	max-inline-size: min(360px, calc(100vw - 2 * var(--ran-booster-space-16)));
+	font-size: var(--ran-booster-font-size-md);
+}
+
+.ran-booster-popover__header {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--ran-booster-space-8);
+	margin-block-end: var(--ran-booster-space-4);
+}
+
+/* Two classes outrank the public UI's own heading size. */
+.ran-booster-popover__popup .ran-booster-popover__title {
+	margin: 0;
+	font-size: var(--ran-booster-font-size-md);
+	font-weight: var(--ran-booster-font-weight-semibold);
+	line-height: var(--ran-booster-line-height-heading);
+}
+
+.ran-booster-popover__close {
+	flex: none;
+	margin-block-start: calc(-1 * var(--ran-booster-space-2));
+	margin-inline-end: calc(-1 * var(--ran-booster-space-4));
+}
+
+.ran-booster-popover__body > .ran-booster-popover__content {
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.ran-booster-popover__body p {
+	margin-block: 0 var(--ran-booster-space-8);
+}
+
+.ran-booster-popover__body p:last-child {
+	margin-block-end: 0;
+}
+
+@media (forced-colors: active) {
+	.ran-booster-popover > summary,
+	.ran-booster-popover__trigger,
+	.ran-booster-popover__close {
+		color: ButtonText;
+	}
+
+	.ran-booster-popover > summary:focus-visible,
+	.ran-booster-popover__trigger:focus-visible,
+	.ran-booster-popover__close:focus-visible {
+		outline-color: Highlight;
+	}
+}

@@ -159,6 +159,9 @@ final class OnboardingViewTest extends TestCase {
 		self::assertStringNotContainsString( '<dt>Configuration constant</dt>', $html );
 		self::assertStringContainsString( 'Booster checks a private location', $html );
 		$xpath = $this->storage_xpath( $html );
+		// Background beside the setup button moves into the shared Popover once, keeping its msgid (#783).
+		self::assertSame( 1, substr_count( $html, 'Booster checks a private location' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[input[@value="create-secure-storage"] and contains(@class,"ran-booster-popover-anchor")]/details[@data-ran-booster-popover and summary/span[@class="screen-reader-text" and .="About default storage setup"]]/div[@data-ran-booster-popover-content]/p[starts-with(.,"Booster checks a private location")])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage"]//form[input[@name="ran_booster[action]" and @value="create-secure-storage"] and not(ancestor::details[not(parent::div[@data-ran-booster-ui-disclosure="settings-card"])])])' ) );
 		self::assertSame( 2.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details/div[@data-ran-booster-ui-disclosure-content]/div[@class="ran-booster-onboarding__storage-manual" and @data-ran-booster-ui-disclosure="settings-storage" and @data-ran-booster-ui-disclosure-density="compact"]/details[@data-ran-booster-ui-disclosure-fallback and contains(@class,"storage-manual") and div[@data-ran-booster-ui-disclosure-content]]//ol/li)' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage"]//div[@class="ran-booster-onboarding__storage-manual" and @data-ran-booster-ui-disclosure="settings-storage" and @data-ran-booster-ui-disclosure-density="compact"]/details[@data-ran-booster-ui-disclosure-fallback and contains(@class,"storage-manual") and div[@data-ran-booster-ui-disclosure-content]]/ancestor::details[not(parent::div[@data-ran-booster-ui-disclosure="settings-card"])])' ) );
@@ -244,6 +247,8 @@ final class OnboardingViewTest extends TestCase {
 		self::assertStringContainsString( 'name="ran_booster[recovery_token]" value="' . $token . '"', $html );
 		self::assertStringNotContainsString( 'name="ran_booster[candidate_path]"', $html );
 		self::assertStringContainsString( 'current registered Git provider credential shape', $html );
+		self::assertSame( 1, substr_count( $html, 'current registered Git provider credential shape' ) );
+		self::assertSame( 1.0, $this->storage_xpath( $html )->evaluate( 'count(//form[input[@value="adopt-secure-storage"]]/details[@data-ran-booster-popover and summary/span[.="What this check proves"]]/div[@data-ran-booster-popover-content]/p[contains(.,"current registered Git provider credential shape")])' ) );
 	}
 
 	public function test_renders_an_explicit_typed_orphaned_key_reset_with_permanent_loss_warning(): void {

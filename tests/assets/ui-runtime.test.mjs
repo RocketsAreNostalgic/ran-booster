@@ -53,8 +53,8 @@ test('manifest identifies two canonical assets and separate page budgets', () =>
 		gzipSync(foundation).length + gzipSync(adapter).length <= 29900,
 		'foundation and adapter gzip sum'
 	);
-	assert.ok(overlay.length <= 345000, 'overlay raw');
-	assert.ok(gzipSync(overlay).length <= 90000, 'overlay gzip');
+	assert.ok(overlay.length <= 375000, 'overlay raw');
+	assert.ok(gzipSync(overlay).length <= 96000, 'overlay gzip');
 	assert.ok(
 		overlay.toString('utf8').includes(`./${entries.foundation}`),
 		'overlay imports canonical foundation'
@@ -129,6 +129,13 @@ test('host React loads the foundation once and overlay extends the same object',
 			'Tab',
 		]);
 		assert.ok(ui.Input);
+		assert.deepEqual(Object.keys(ui.Popover).sort(), [
+			'Close',
+			'Popup',
+			'Root',
+			'Title',
+			'Trigger',
+		]);
 		const render = require('react-dom/server').renderToStaticMarkup;
 		const switchMarkup = render(
 			React.createElement(ui.Switch, { checked: true })
@@ -210,6 +217,39 @@ test('host React loads the foundation once and overlay extends the same object',
 		assert.match(
 			pair,
 			/hidden=""[^>]*role="tabpanel"[^>]*>panel changelog/
+		);
+		// The public Popover trigger is a native button that announces a
+		// collapsed dialog popup; the popup itself portals only after mount.
+		const popoverMarkup = render(
+			React.createElement(
+				ui.Popover.Root,
+				null,
+				React.createElement(
+					ui.Popover.Trigger,
+					{
+						type: 'button',
+						className: 'ran-booster-popover__trigger',
+					},
+					React.createElement(
+						'span',
+						{ className: 'screen-reader-text' },
+						'About captured events'
+					)
+				),
+				React.createElement(
+					ui.Popover.Popup,
+					null,
+					React.createElement(ui.Popover.Title, null, 'About')
+				)
+			)
+		);
+		assert.match(popoverMarkup, /^<button[^>]*type="button"/);
+		assert.match(popoverMarkup, /aria-haspopup="dialog"/);
+		assert.match(popoverMarkup, /aria-expanded="false"/);
+		assert.match(popoverMarkup, /class="ran-booster-popover__trigger"/);
+		assert.match(
+			popoverMarkup,
+			/<span class="screen-reader-text">About captured events<\/span><\/button>$/
 		);
 		const close = render(
 			React.createElement(

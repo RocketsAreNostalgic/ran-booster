@@ -7,11 +7,12 @@ namespace RAN\Admin;
 use RAN\Dashboard;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
-use RAN\RepositoryProvider\{Admin\ProviderAdminMetadata, CredentialedPublicRepositoryBrowser, CredentialValidator, InvalidCredentialInput, InvalidWebhookInput, ProviderCode, ProviderRegistry, UnsupportedProviderCapability, WebhookNormalizer};
+use RAN\RepositoryProvider\{Admin\ProviderAdminMetadata, CredentialedPublicRepositoryBrowser, CredentialValidator, InvalidCredentialInput, InvalidWebhookInput, ProviderCode, ProviderRegistry, RepositoryWebhookLifecycle, UnsupportedProviderCapability, WebhookNormalizer};
 use RAN\Secrets\{SecretsFile, SecretsStorageUnavailable};
 use RAN\Storage\CredentialUsageReader;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\Admin\Interaction\{CoreAdminInteractionFacade, SignedAdminInteractionRequest};
+use RAN\Admin\WebhookManagement\WebhookReadiness;
 
 /** @internal Core provider-profile request and response owner. */
 class ProviderProfileAdminController {
@@ -37,7 +38,8 @@ class ProviderProfileAdminController {
 		private CredentialExpiryObservationStore $expiry_observations,
 		private ?CoreAdminInteractionFacade $interaction = null,
 		?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null,
-		private ?\RAN\Activity\ActivityStore $activity = null
+		private ?\RAN\Activity\ActivityStore $activity = null,
+		private ?WebhookReadiness $webhook_readiness = null
 	) {
 
 		$this->branch_check_evidence = $branch_check_evidence ?? new RepositoryBranchCheckEvidenceStore();
@@ -472,6 +474,7 @@ class ProviderProfileAdminController {
 
 			$target = $this->webhook_authorities->resolve_owner( $provider, $target );
 		}
+		$previous = null === $id ? null : ( $this->secrets->webhook_profiles( $provider )[ $id ] ?? null );
 		try {
 			$saved_id = $this->secrets->save_webhook(
 				$provider,
@@ -508,7 +511,27 @@ class ProviderProfileAdminController {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 			throw new CredentialRequestException( __( 'Booster could not verify that the Push-to-Deploy secret was saved.', 'ran-booster' ) );
 		}
-		return __( 'Push-to-Deploy secret saved.', 'ran-booster' );
+		// SecretsFile raises the revision only when an existing secret's value changes.
+		$changed = is_array( $previous ) && ( $previous['revision'] ?? null ) !== ( $saved_profile['revision'] ?? null );
+		try {
+			$count = $changed && null !== $this->webhook_readiness
+				? count( WebhookReadiness::covered_repositories( $this->webhook_readiness->evaluate( $provider->value )['repositories'], $saved_profile ) )
+				: 0;
+		} catch ( \Throwable ) {
+			$count = 0;
+		}
+		if ( 0 === $count ) {
+			return __( 'Push-to-Deploy secret saved.', 'ran-booster' );
+		}
+		$git_provider = $this->providers->get( $provider );
+		$message      = $git_provider instanceof RepositoryWebhookLifecycle
+			/* translators: "Used by" names the signing-secret table column that lists the repositories. Keep under 255 UTF-8 bytes. */
+			? _n( 'Push-to-Deploy secret saved. Run Set up on the repository under Used by. Pushes to it are rejected until it uses the new value.', 'Push-to-Deploy secret saved. Run Set up on the repositories under Used by. Pushes to them are rejected until they use the new value.', $count, 'ran-booster' )
+			/* translators: %s: Git provider name. "Used by" names the signing-secret table column that lists the repositories. Keep under 255 UTF-8 bytes. */
+			: sprintf( _n( 'Push-to-Deploy secret saved. Update the webhook secret on %s for the repository under Used by.', 'Push-to-Deploy secret saved. Update the webhook secret on %s for the repositories under Used by.', $count, 'ran-booster' ), $git_provider->get_metadata()->label );
+
+		// The signed result notice carries at most 255 bytes, so an overlong translation keeps the plain result.
+		return strlen( $message ) <= 255 ? $message : __( 'Push-to-Deploy secret saved.', 'ran-booster' );
 	}
 	private function delete_access_profile( ProviderCode $provider, ?string $id ): string {
 		if ( null === $id ) {

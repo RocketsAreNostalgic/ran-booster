@@ -174,6 +174,62 @@ final class WebhookReadinessTest extends TestCase {
 		self::assertSame( array( 'repository_identity_unavailable' ), $projection['repositories'][0]['reason_codes'] );
 	}
 
+	public function test_covered_repositories_follow_repository_secret_precedence_over_branch_repositories_only(): void {
+		$owner        = array(
+			'scope'      => 'owner',
+			'target'     => 'Owner',
+			'configured' => true,
+		);
+		$repository   = array(
+			'scope'        => 'repository',
+			'target'       => 'owner/beta',
+			'authority_id' => '102',
+			'configured'   => true,
+		);
+		$readiness    = $this->readiness(
+			array(
+				$this->branch_package( 'owner/zeta.php', 'owner/zeta', '106', '' ),
+				$this->branch_package( 'owner/alpha.php', 'owner/alpha', '101', '' ),
+				$this->branch_package( 'owner/alpha-two.php', 'owner/alpha', '101', '' ),
+				$this->branch_package( 'owner/beta.php', 'owner/beta', '102', '' ),
+				$this->branch_package( 'owner/gamma.php', 'owner/gamma', '103', '', PackageSource::RELEASE_ASSET ),
+				$this->branch_package( 'owner/no-id.php', 'owner/no-id', '', '' ),
+				$this->branch_package( 'other/delta.php', 'other/delta', '201', '' ),
+			),
+			array(),
+			array(),
+			array(
+				'wh_owner' => $owner,
+				'wh_beta'  => $repository,
+			)
+		);
+		$repositories = $readiness->evaluate( 'gh' )['repositories'];
+
+		self::assertSame(
+			array(
+				array(
+					'repository'    => 'owner/alpha',
+					'repository_id' => '101',
+				),
+				array(
+					'repository'    => 'owner/zeta',
+					'repository_id' => '106',
+				),
+			),
+			WebhookReadiness::covered_repositories( $repositories, $owner )
+		);
+		self::assertSame(
+			array(
+				array(
+					'repository'    => 'owner/beta',
+					'repository_id' => '102',
+				),
+			),
+			WebhookReadiness::covered_repositories( $repositories, $repository )
+		);
+		self::assertSame( array(), WebhookReadiness::covered_repositories( $repositories, array( 'configured' => false ) + $owner ) );
+	}
+
 	public function test_webhook_profile_choices_filters_to_mutable_file_profiles_applicable_to_repository(): void {
 		$matching_repo_id  = 'wh_' . str_repeat( 'a', 24 );
 		$matching_owner_id = 'wh_' . str_repeat( 'b', 24 );
@@ -364,13 +420,13 @@ final class WebhookReadinessTest extends TestCase {
 		);
 	}
 
-	private function branch_package( string $identifier, string $repository, string $repository_id, string $credential_id ): Package {
+	private function branch_package( string $identifier, string $repository, string $repository_id, string $credential_id, PackageSource $source = PackageSource::BRANCH ): Package {
 		$package = $this->createMock( Package::class );
 		$package->method( 'get_identifier' )->willReturn( $identifier );
 		$package->method( 'get_provider_code' )->willReturn( 'gh' );
 		$package->method( 'get_repository' )->willReturn( new ManagedRepository( 'gh', $repository, '' === $repository_id ? 'placeholder-id' : $repository_id, 'main', '' !== $credential_id, '' === $credential_id ? null : $credential_id ) );
 		$package->method( 'get_provider_repository_id' )->willReturn( '' === $repository_id ? null : $repository_id );
-		$package->method( 'get_source' )->willReturn( PackageSource::BRANCH );
+		$package->method( 'get_source' )->willReturn( $source );
 		$package->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::AUTOMATIC );
 		$package->method( 'get_credential_id' )->willReturn( $credential_id );
 

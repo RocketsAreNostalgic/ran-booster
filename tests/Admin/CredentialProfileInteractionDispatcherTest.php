@@ -22,8 +22,13 @@ use RAN\Admin\PackageAdminController;
 use RAN\Admin\PackageRepositoryRequestResolver;
 use RAN\Admin\ProviderProfileAdminController;
 use RAN\Admin\RepositoryBranchCheckEvidenceStore;
+use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Dashboard;
+use RAN\Deployment\DeploymentPolicy;
 use RAN\Dispatcher;
+use RAN\ManagedRepository;
+use RAN\Package;
+use RAN\PackageSource;
 use RAN\RepositoryProvider\Admin\CredentialFieldMetadata;
 use RAN\RepositoryProvider\Admin\CredentialKindMetadata;
 use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
@@ -37,6 +42,7 @@ use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
 use RAN\RepositoryProvider\RepositoryProvider;
+use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageUnavailable;
@@ -529,6 +535,154 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
 		}
 		self::assertSame( $before, array( $this->secrets->credential_profiles( 'fixture' ), $this->secrets->webhook_profiles( 'fixture' ) ) );
+	}
+
+	public function test_changing_an_owner_secret_value_asks_for_set_up_in_native_and_enhanced_responses(): void {
+		$managed = 'Push-to-Deploy secret saved. Run Set up on the repositories under Used by. Pushes to them are rejected until they use the new value.';
+		foreach ( array( false, true ) as $enhanced ) {
+			$response = $this->save_changed_webhook( 'webhook_owner', 'owner', 'owner', 'secret-canary-owner-' . ( $enhanced ? 'b' : 'a' ) . self::SECRET_PADDING, true, $enhanced );
+
+			self::assertSame( $enhanced, $this->last_interaction?->enhanced_redirect );
+			self::assertSame( 'success', $response->kind );
+			self::assertSame( $managed, $response->feedback_message );
+			self::assertStringNotContainsString( 'secret-canary', $response->request->canonical_url );
+		}
+	}
+
+	public function test_changing_a_repository_secret_value_asks_for_set_up_on_its_one_repository(): void {
+		self::assertSame(
+			'Push-to-Deploy secret saved. Run Set up on the repository under Used by. Pushes to it are rejected until it uses the new value.',
+			$this->save_changed_webhook( 'webhook_beta', 'repository', 'owner/beta', 'secret-canary-beta' . self::SECRET_PADDING, true )->feedback_message
+		);
+	}
+
+	public function test_a_provider_without_managed_webhooks_asks_for_the_secret_on_the_git_provider(): void {
+		self::assertSame(
+			'Push-to-Deploy secret saved. Update the webhook secret on Fixture for the repositories under Used by.',
+			$this->save_changed_webhook( 'webhook_owner', 'owner', 'owner', 'secret-canary-owner' . self::SECRET_PADDING, false )->feedback_message
+		);
+		self::assertSame(
+			'Push-to-Deploy secret saved. Update the webhook secret on Fixture for the repository under Used by.',
+			$this->save_changed_webhook( 'webhook_beta', 'repository', 'owner/beta', 'secret-canary-beta' . self::SECRET_PADDING, false, true )->feedback_message
+		);
+	}
+
+	public function test_saves_that_leave_every_delivery_valid_keep_the_plain_message(): void {
+		$cases = array(
+			'label only'      => array( 'webhook_owner', 'owner', 'owner', '' ),
+			'unchanged value' => array( 'webhook_owner', 'owner', 'owner', 'fixture-owner-webhook-secret-value' ),
+			'new secret'      => array( null, 'repository', 'owner/zeta', 'secret-canary-new-zeta' . self::SECRET_PADDING ),
+			'no branch user'  => array( 'webhook_existing', 'owner', 'existing-workspace', 'secret-canary-unused' . self::SECRET_PADDING ),
+		);
+		foreach ( $cases as $name => $case ) {
+			$this->tearDown();
+			$this->setUp();
+			self::assertSame( 'Push-to-Deploy secret saved.', $this->save_changed_webhook( $case[0], $case[1], $case[2], $case[3], true )->feedback_message, $name );
+		}
+	}
+
+	private const SECRET_PADDING = '-fixture-webhook-secret-padding';
+
+	private ?CapturingProviderProfileInteraction $last_interaction = null;
+
+	private function save_changed_webhook( ?string $id, string $scope, string $target, string $secret, bool $managed_webhooks, bool $enhanced = false ): CapturedProviderProfileResponse {
+		$policies        = new ProviderSecretPolicyCatalog();
+		$this->providers = new ProviderRegistry(
+			array(
+				$this->provider(
+					array(
+						new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner' ),
+						new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository' ),
+					),
+					$managed_webhooks
+				),
+			),
+			$policies
+		);
+		$packages        = array(
+			$this->fixture_package( 'owner/zeta', '106' ),
+			$this->fixture_package( 'owner/alpha', '101' ),
+			$this->fixture_package( 'owner/beta', '102' ),
+			$this->fixture_package( 'owner/gamma', '103', PackageSource::RELEASE_ASSET ),
+		);
+		$plugins         = $this->createStub( PluginRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( $packages );
+		$themes = $this->createStub( ThemeRepository::class );
+		$themes->method( 'all_deployment_themes' )->willReturn( array() );
+		foreach ( array(
+			'webhook_owner' => array( 'owner', 'owner', '', 'fixture-owner-webhook-secret-value' ),
+			'webhook_beta'  => array( 'repository', 'owner/beta', '102', 'fixture-beta-webhook-secret-value' ),
+		) as $seed_id => $seed ) {
+			$this->secrets->save_webhook(
+				'fixture',
+				$seed_id,
+				array(
+					'label'        => 'Seeded ' . $seed_id,
+					'scope'        => $seed[0],
+					'target'       => $seed[1],
+					'authority_id' => $seed[2],
+					'origin'       => 'manual',
+				),
+				$seed[3]
+			);
+		}
+
+		$interaction = new CapturingProviderProfileInteraction();
+		$dashboard   = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'add_message' );
+		$dashboard->method( 'add_failure_message' )
+			->willReturnCallback(
+				static function ( mixed $error, \Throwable $exception ): void {
+					unset( $error );
+					self::fail( 'Unexpected mutation failure: ' . $exception->getMessage() );
+				}
+			);
+		$_GET['view']         = 'signing-secrets';
+		$_POST['ran_booster'] = array_filter(
+			array(
+				'action'   => 'save-webhook-profile',
+				'provider' => 'fixture',
+				'id'       => $id,
+				'label'    => 'Edited <b>label</b>',
+				'scope'    => $scope,
+				'target'   => $target,
+				'secret'   => $secret,
+			),
+			static fn ( ?string $value ): bool => null !== $value
+		);
+		unset( $_SERVER['HTTP_HX_REQUEST'], $_SERVER['HTTP_HX_TARGET'], $_POST['ran_booster_interaction'] );
+		if ( $enhanced ) {
+			$_SERVER['HTTP_HX_REQUEST']       = 'true';
+			$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
+			$_POST['ran_booster_interaction'] = array(
+				'operation' => 'core:save-webhook-profile',
+				'target'    => ProviderProfileAdminController::TARGET_KEY,
+			);
+		}
+		$readiness              = new WebhookReadiness(
+			$plugins,
+			$themes,
+			$this->secrets,
+			$this->createStub( Database::class ),
+			static fn (): bool => true,
+			static fn (): string => 'https://example.com/wp-json/ran-booster/v1/webhooks/fixture'
+		);
+		$this->last_interaction = $interaction;
+
+		return $interaction->dispatch( $this->dispatcher( $dashboard, $this->secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore(), null, null, $plugins, $themes, $readiness ) );
+	}
+
+	private function fixture_package( string $repository, string $repository_id, PackageSource $source = PackageSource::BRANCH ): Package {
+		$package = $this->createStub( Package::class );
+		$package->method( 'get_identifier' )->willReturn( $repository . '/plugin.php' );
+		$package->method( 'get_provider_code' )->willReturn( 'fixture' );
+		$package->method( 'get_repository' )->willReturn( new ManagedRepository( 'fixture', $repository, $repository_id, 'main', false, null ) );
+		$package->method( 'get_provider_repository_id' )->willReturn( $repository_id );
+		$package->method( 'get_source' )->willReturn( $source );
+		$package->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::AUTOMATIC );
+		$package->method( 'get_credential_id' )->willReturn( '' );
+
+		return $package;
 	}
 
 	public function test_automatic_removal_uses_the_recorded_expiry_as_its_encrypted_deadline(): void {
@@ -1643,7 +1797,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	}
 
 	/** @param list<WebhookScopeMetadata>|null $webhook_scopes */
-	private function provider( ?array $webhook_scopes = null ): RepositoryProvider {
+	private function provider( ?array $webhook_scopes = null, bool $managed_webhooks = false ): RepositoryProvider {
 		$code           = ProviderCode::parse( 'fixture' );
 		$webhook_policy = $this->createStub( ProviderWebhookPolicy::class );
 		$webhook_policy->method( 'get_provider' )->willReturn( $code );
@@ -1660,10 +1814,13 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			);
 
 		$provider = $this->createStubForIntersectionOfInterfaces(
-			array(
-				RepositoryProvider::class,
-				ProviderCredentialPolicySupplier::class,
-				WebhookNormalizer::class,
+			array_merge(
+				array(
+					RepositoryProvider::class,
+					ProviderCredentialPolicySupplier::class,
+					WebhookNormalizer::class,
+				),
+				$managed_webhooks ? array( RepositoryWebhookLifecycle::class ) : array()
 			)
 		);
 		$provider->method( 'get_metadata' )
@@ -1703,7 +1860,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		?InMemoryCredentialExpiryObservationStore $expiry_observations = null,
 		?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null,
 		?PluginRepository $plugins = null,
-		?ThemeRepository $themes = null
+		?ThemeRepository $themes = null,
+		?WebhookReadiness $webhook_readiness = null
 	): Dispatcher {
 		$plugins ??= new class() extends PluginRepository { public function __construct() {} };
 		$themes  ??= new class() extends ThemeRepository { public function __construct() {} };
@@ -1733,7 +1891,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				$lookup,
 				$expiry_observations ?? new InMemoryCredentialExpiryObservationStore(),
 				$interaction->facade(),
-				$branch_check_evidence ?? $this->createStub( RepositoryBranchCheckEvidenceStore::class )
+				$branch_check_evidence ?? $this->createStub( RepositoryBranchCheckEvidenceStore::class ),
+				webhook_readiness: $webhook_readiness
 			)
 		);
 	}
@@ -1756,6 +1915,7 @@ final class CapturingProviderProfileInteraction {
 	public ?CapturedProviderProfileResponse $response = null;
 	public ?int $status                               = null;
 	public ?string $retarget                          = null;
+	public bool $enhanced_redirect                    = false;
 	private CoreAdminInteractionFacade $facade;
 
 	public function __construct() {
@@ -1763,6 +1923,10 @@ final class CapturingProviderProfileInteraction {
 			emit_header: function ( string $name, string $value ): void {
 				if ( 'HX-Retarget' === $name ) {
 					$this->retarget = $value;
+				}
+				if ( 'HX-Redirect' === $name ) {
+					$this->enhanced_redirect = true;
+					$this->capture_redirect( $value );
 				}
 			},
 			emit_status: function ( int $status ): void {

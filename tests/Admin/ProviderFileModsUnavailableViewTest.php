@@ -183,6 +183,64 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertStringContainsString( 'ran-booster-secret-search', $html );
 	}
 
+	public function test_used_by_links_each_covered_branch_repository_to_its_push_to_deploy_card_on_every_visit(): void {
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+		$webhooks   = array(
+			array(
+				'id'         => 'owner_hook',
+				'label'      => '<script>alert("label")</script>',
+				'scope'      => 'owner',
+				'target'     => 'acme',
+				'source'     => 'file',
+				'immutable'  => false,
+				'configured' => true,
+			),
+			array(
+				'id'           => 'beta_hook',
+				'label'        => 'Beta secret',
+				'scope'        => 'repository',
+				'target'       => 'acme/beta',
+				'authority_id' => '102',
+				'source'       => 'file',
+				'immutable'    => false,
+				'configured'   => true,
+			),
+		);
+		$repository = static fn ( string $name, ?string $id, string $coverage ): array => array(
+			'repository'            => $name,
+			'repository_id'         => $id,
+			'local_secret_coverage' => $coverage,
+		);
+		$readiness  = array(
+			$repository( 'acme/<img src=x onerror=alert(1)>', '101', 'shared' ),
+			$repository( 'acme/beta', '102', 'repository' ),
+			$repository( 'acme/no-id', null, 'shared' ),
+			$repository( 'other/delta', '201', 'none' ),
+		);
+
+		// No save result is involved: a later visit renders the same links.
+		foreach ( array( 1, 2 ) as $visit ) {
+			$html  = $this->render_provider( 'signing-secrets', array(), $webhooks, array(), array( 'owner', 'repository' ), $readiness );
+			$xpath = $this->xpath( $html );
+			$links = $xpath->query( '//ul[contains(@class,"ran-booster-webhook-secret-repositories")]/li/a' );
+			self::assertNotFalse( $links );
+			self::assertSame( 2, $links->length, 'visit ' . $visit );
+			$hrefs = array();
+			$names = array();
+			foreach ( $links as $link ) {
+				self::assertInstanceOf( \DOMElement::class, $link );
+				$hrefs[] = $link->getAttribute( 'href' );
+				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns this property name.
+				$names[] = $link->textContent;
+			}
+			self::assertSame( array( 'acme/<img src=x onerror=alert(1)>', 'acme/beta' ), $names );
+			self::assertStringContainsString( 'panel=repositories&repository=101&repository_view=branch#ran-booster-repository-webhook-automation-heading', $hrefs[0] );
+			self::assertStringContainsString( 'panel=repositories&repository=102&repository_view=branch#ran-booster-repository-webhook-automation-heading', $hrefs[1] );
+			self::assertStringNotContainsString( '<img src=x', $html );
+			self::assertStringNotContainsString( '<script>alert("label")', $html );
+		}
+	}
+
 	public function test_signing_secrets_below_the_default_limit_report_capacity_without_a_rows_control(): void {
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 
@@ -506,11 +564,22 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 	 * @param list<array<string, mixed>> $webhooks
 	 * @param array<string, mixed> $form_request
 	 * @param list<'owner'|'repository'> $scope_codes
+	 * @param list<array<string, mixed>>|null $readiness_repositories Webhook readiness repositories, when the test supplies them.
 	 */
-	private function render_provider( string $view, array $credentials, array $webhooks, array $form_request = array(), array $scope_codes = array( 'owner', 'repository' ) ): string {
+	private function render_provider( string $view, array $credentials, array $webhooks, array $form_request = array(), array $scope_codes = array( 'owner', 'repository' ), ?array $readiness_repositories = null ): string {
 		$presenter = $this->presenter( $credentials, $webhooks, $scope_codes );
 		$data      = $presenter->build( 'fixture' );
-		$data     += array(
+		if ( null !== $readiness_repositories ) {
+			$data['webhook_assistance_readiness'] = array(
+				'site'         => array(
+					'status'       => 'ready',
+					'reason_codes' => array(),
+					'callback_url' => 'https://example.com/wp-json/ran-booster/v1/webhooks/fixture',
+				),
+				'repositories' => $readiness_repositories,
+			);
+		}
+		$data += array(
 			'credential_validation_feedback'     => null,
 			'provider_view'                      => $view,
 			'provider_task'                      => 'status',
@@ -525,8 +594,8 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			'repository_detail_renderer'         => new RepositoryDetailRenderer(),
 			'repository_table_renderer'          => new RepositoryTableRenderer(),
 		);
-		$data      = array_merge( $data, ( new ProviderRepositoryRowsNormalizer() )->project_page( $data, null ) );
-		$data      = array_merge( $data, $presenter->build_profile_list_projection( $data ) );
+		$data  = array_merge( $data, ( new ProviderRepositoryRowsNormalizer() )->project_page( $data, null ) );
+		$data  = array_merge( $data, $presenter->build_profile_list_projection( $data ) );
 
 		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Bind the fixed presenter projection to its production view.
 		extract( $data );

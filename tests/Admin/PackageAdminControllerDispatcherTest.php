@@ -1184,6 +1184,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			\RAN\Admin\BulkPackageActionService::class,
 			\RAN\Admin\Interaction\CoreAdminInteractionFacade::class,
 			\RAN\Admin\ProviderTabLinks::class,
+			\RAN\Admin\WebhookManagement\WebhookReadiness::class,
 			\RAN\Deployment\DeploymentAttemptRepository::class,
 			\RAN\Deployment\DeploymentCoordinator::class,
 			\RAN\Logging\TemporaryDebugCapture::class,

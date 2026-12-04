@@ -205,6 +205,15 @@ $render_webhook_cell    = static function ( array $profile, string $column ) use
 
 	if ( 'usage' === $column ) {
 		echo esc_html( $profile['usage_label'] );
+		if ( array() !== ( $profile['push_repositories'] ?? array() ) ) {
+			?>
+			<ul class="ran-booster-webhook-secret-repositories">
+				<?php foreach ( $profile['push_repositories'] as $push_repository ) { ?>
+					<li><a href="<?php echo esc_url( $push_repository['url'] ); ?>"><?php echo esc_html( $push_repository['repository'] ); ?></a></li>
+				<?php } ?>
+			</ul>
+			<?php
+		}
 
 		return;
 	}

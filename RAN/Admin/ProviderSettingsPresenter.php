@@ -1379,20 +1379,21 @@ final readonly class ProviderSettingsPresenter {
 			$immutable  = ! empty( $profile['immutable'] );
 			$source     = is_string( $profile['source'] ?? null ) ? $profile['source'] : 'file';
 			$profiles[] = array(
-				'id'         => is_string( $profile['id'] ?? null ) ? $profile['id'] : '',
-				'provider'   => $provider,
-				'label'      => is_string( $profile['label'] ?? null ) ? $profile['label'] : '',
-				'scope'      => $scope,
-				'target'     => is_string( $profile['target'] ?? null ) ? $profile['target'] : '',
-				'revision'   => is_int( $profile['revision'] ?? null ) ? $profile['revision'] : 1,
-				'origin'     => is_string( $profile['origin'] ?? null ) ? $profile['origin'] : 'manual',
-				'source'     => $source,
-				'immutable'  => $immutable,
-				'configured' => ! empty( $profile['configured'] ),
-				'editable'   => ! $immutable && 'constant' !== $source,
+				'id'           => is_string( $profile['id'] ?? null ) ? $profile['id'] : '',
+				'provider'     => $provider,
+				'label'        => is_string( $profile['label'] ?? null ) ? $profile['label'] : '',
+				'scope'        => $scope,
+				'target'       => is_string( $profile['target'] ?? null ) ? $profile['target'] : '',
+				'authority_id' => is_string( $profile['authority_id'] ?? null ) ? $profile['authority_id'] : '',
+				'revision'     => is_int( $profile['revision'] ?? null ) ? $profile['revision'] : 1,
+				'origin'       => is_string( $profile['origin'] ?? null ) ? $profile['origin'] : 'manual',
+				'source'       => $source,
+				'immutable'    => $immutable,
+				'configured'   => ! empty( $profile['configured'] ),
+				'editable'     => ! $immutable && 'constant' !== $source,
 				// A scope the provider no longer lists stays visible so it can be deleted, never edited.
-				'retired'    => null === $admin->get_webhook_scope( $scope ),
-				'usage'      => $this->webhook_profile_usage( $profile, $managed_repositories ),
+				'retired'      => null === $admin->get_webhook_scope( $scope ),
+				'usage'        => $this->webhook_profile_usage( $profile, $managed_repositories ),
 			);
 		}
 
@@ -1510,6 +1511,23 @@ final readonly class ProviderSettingsPresenter {
 		$webhook_limit         = SecretsFile::webhook_profile_limit();
 		$stored_webhooks       = count( array_filter( $webhooks, static fn ( mixed $profile ): bool => is_array( $profile ) && 'constant' !== ( $profile['source'] ?? null ) ) );
 		$webhook_rows          = $this->webhook_rows( $webhooks, $scope_labels, $stored_webhooks > $webhook_limit );
+		$readiness             = is_array( $data['webhook_assistance_readiness']['repositories'] ?? null ) ? $data['webhook_assistance_readiness']['repositories'] : array();
+		foreach ( $webhook_rows as $index => $row ) {
+			// The Branch repositories this secret signs for, each linked to its Push-to-Deploy card (#1454).
+			$webhook_rows[ $index ]['push_repositories'] = array_map(
+				static fn ( array $covered ): array => array(
+					'repository' => $covered['repository'],
+					'url'        => $provider_url(
+						array(
+							'panel'           => 'repositories',
+							'repository'      => rawurlencode( $covered['repository_id'] ),
+							'repository_view' => 'branch',
+						)
+					) . '#ran-booster-repository-webhook-automation-heading',
+				),
+				WebhookReadiness::covered_repositories( $readiness, $row )
+			);
+		}
 		$credential_list       = $this->filter_and_page( $credential_projection['rows'], 'credentials', $state, is_string( $data['replace_credential'] ?? null ) ? $data['replace_credential'] : '' );
 		$webhook_list          = $this->filter_and_page( $webhook_rows, 'secrets', $state );
 		$urls                  = $this->list_urls( $provider_url, $provider_code, $state, $credential_list, $webhook_list );

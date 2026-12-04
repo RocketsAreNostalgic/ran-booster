@@ -5852,6 +5852,58 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	#[DataProvider( 'update_calls' )]
+	public function test_an_outcome_stored_in_the_final_pre_save_filter_announces_after_that_save( string $transient ): void {
+		$heard                                  = $this->update_call_world( false );
+		$GLOBALS['ran_booster_update_calls']    = array( array() );
+		$GLOBALS['ran_booster_pre_set_filters'] = array(
+			static function ( string $saving, mixed $value ) use ( $transient ): void {
+				if ( $transient === $saving && 'checked' === $value ) {
+					$GLOBALS['ran_booster_check']( 'update_available' );
+				}
+			},
+		);
+		self::update( $transient )();
+
+		$saves = array( "{$transient}=preliminary", "{$transient}=checked" );
+		self::assertSame( array( array( 'update_available', 1, $saves ) ), $heard->getArrayCopy() );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	#[DataProvider( 'update_calls' )]
+	public function test_a_second_update_call_announces_an_outcome_held_from_an_earlier_unchanged_final_pre_save_filter( string $transient ): void {
+		$heard                                        = $this->update_call_world( false );
+		$GLOBALS['ran_booster_checked'][ $transient ] = 'preliminary';
+		$GLOBALS['ran_booster_update_calls']          = array( array(), array( self::check( 'update_available' ) ) );
+		$pre_save_calls                               = 0;
+		$GLOBALS['ran_booster_pre_set_filters']       = array(
+			static function ( string $saving ) use ( $transient, &$pre_save_calls ): void {
+				if ( $transient === $saving && 2 === ++$pre_save_calls ) {
+					$GLOBALS['ran_booster_check']( 'no_newer_candidate' );
+				}
+			},
+		);
+		// Check 1 holds an outcome from its final pre-save filter and skips the unchanged write.
+		self::update( $transient )();
+		self::assertSame( array(), $heard->getArrayCopy() );
+
+		// Check 2 writes changed data; its preliminary save does not release early, and its final save announces both.
+		unset( $GLOBALS['ran_booster_checked'][ $transient ], $GLOBALS['ran_booster_transients'][ $transient ] );
+		self::update( $transient )();
+
+		$saves = array( "{$transient}=preliminary", "{$transient}=preliminary unchanged", "{$transient}=preliminary", "{$transient}=checked" );
+		self::assertSame(
+			array(
+				array( 'no_newer_candidate', 2, $saves ),
+				array( 'update_available', 2, $saves ),
+			),
+			$heard->getArrayCopy()
+		);
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	#[DataProvider( 'update_calls' )]
 	public function test_an_unchanged_update_save_announces_at_the_next_announcement_or_the_request_end( string $transient ): void {
 		$heard                                        = $this->update_call_world( false );
 		$GLOBALS['ran_booster_checked'][ $transient ] = 'preliminary';

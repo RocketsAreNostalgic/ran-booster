@@ -42,7 +42,7 @@ final class ActivityStore {
 	private static int $holding = 0;
 	/** @var list<Closure(): void> Stored outcomes whose action has not fired yet. */
 	private static array $held = array();
-	/** @var array<string, int> WordPress's own update calls holding outcomes, by transient: the line the outermost call was at when the hold began. */
+	/** @var array<string, true> WordPress's own update calls holding outcomes, by transient. */
 	private static array $deferred = array();
 
 	/** @var array<string, int> The line of the outermost update call's first save, by transient: its preliminary save. */
@@ -484,9 +484,8 @@ final class ActivityStore {
 	 */
 	public static function defer_update_checks(): void {
 		foreach ( array( 'update_plugins', 'update_themes' ) as $transient ) {
-			$calls = self::update_calls( $transient )[0];
-			if ( array() !== $calls ) {
-				self::$deferred[ $transient ] ??= end( $calls )[1];
+			if ( array() !== self::update_calls( $transient )[0] ) {
+				self::$deferred[ $transient ] = true;
 			}
 		}
 	}
@@ -504,16 +503,13 @@ final class ActivityStore {
 	}
 
 	/**
-	 * Ends the hold when this save is the update call's own final save, begun after the hold: not its preliminary
-	 * save, a save nested inside another save, or one a nested call or another hook makes.
+	 * Ends the hold when this save is the update call's own final save: not its preliminary save, a save nested inside
+	 * another save, or one a nested call or another hook makes.
 	 */
 	public static function update_checks_saved( string $transient ): void {
 		$line = self::direct_save( $transient );
 		if ( null !== $line && $line > ( self::$preliminary[ $transient ] ?? PHP_INT_MAX ) ) {
-			unset( self::$preliminary[ $transient ] );
-			if ( $line > ( self::$deferred[ $transient ] ?? PHP_INT_MAX ) ) {
-				unset( self::$deferred[ $transient ] );
-			}
+			unset( self::$preliminary[ $transient ], self::$deferred[ $transient ] );
 		}
 		self::release();
 	}

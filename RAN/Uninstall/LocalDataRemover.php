@@ -25,7 +25,6 @@ use RAN\Secrets\SecretsFile;
 use RAN\Secrets\WpConfigSecretsPathWriter;
 use RAN\Storage\Database;
 use RAN\Storage\SchemaConnection;
-use RAN\WordPress\ReleaseRecheck;
 use RuntimeException;
 
 /**
@@ -58,6 +57,9 @@ class LocalDataRemover {
 	);
 
 	private const UPDATER_OPTION_PREFIX = 'ran_wp_gh_op_v1_';
+
+	/** Per-identity offer maps in WordPress's update transients; `checked` and `last_checked` stay intact. */
+	private const UPDATE_TRANSIENT_MAPS = array( 'response', 'no_update', 'ran_wp_release_updater_metadata_offers' );
 
 	private object $database;
 	private ?string $verified_table_prefix = null;
@@ -220,6 +222,8 @@ class LocalDataRemover {
 	protected function clear_updater_state(): void {
 		$database = $this->database;
 		if ( ! function_exists( 'delete_option' )
+			|| ! function_exists( 'get_site_transient' )
+			|| ! function_exists( 'set_site_transient' )
 			|| ( ! $database instanceof \wpdb && ! $database instanceof SchemaConnection )
 			|| ! isset( $database->options )
 			|| ! is_string( $database->options )
@@ -228,33 +232,17 @@ class LocalDataRemover {
 			throw new RuntimeException( 'Booster updater state could not be removed.' );
 		}
 
-		try {
-			$query = $database->prepare(
-				'SELECT option_name FROM %i WHERE option_name LIKE %s',
-				$database->options,
-				$database->esc_like( self::UPDATER_OPTION_PREFIX ) . '%'
-			);
-			$rows  = $this->custody_rows( $database, $query );
-		} catch ( \Throwable ) {
-			throw new RuntimeException( 'Booster updater state could not be removed.' );
-		}
+		$targets = $this->owned_updater_targets();
 
-		$options = array();
-		foreach ( $rows as $row ) {
-			$name = $row->option_name ?? null;
-			if ( is_string( $name ) && 1 === preg_match( '/\Aran_wp_gh_op_v1_[0-9a-f]{32}\z/D', $name ) ) {
-				$options[] = $name;
-			}
-		}
-
-		foreach ( array_values( array_unique( $options ) ) as $option ) {
+		foreach ( $this->updater_authority_options( $targets ) as $option ) {
 			delete_option( $option );
 			if ( ! $this->option_is_absent( $option ) ) {
 				throw new RuntimeException( 'Booster updater state could not be removed.' );
 			}
 		}
 
-		$this->prune_updater_transients();
+		$this->prune_update_transient( 'update_plugins', $targets['plugin'] );
+		$this->prune_update_transient( 'update_themes', $targets['theme'] );
 	}
 
 	/** Bypass WordPress option caches after deletion, including their negative cache. */
@@ -271,11 +259,8 @@ class LocalDataRemover {
 		}
 	}
 
-	private function prune_updater_transients(): void {
-		if ( ! function_exists( 'get_site_transient' ) && ! function_exists( 'get_site_option' ) ) {
-			return;
-		}
-
+	/** @return array{plugin: list<string>, theme: list<string>} */
+	private function owned_updater_targets(): array {
 		$plugin_targets = array( 'ran-booster/ran-booster.php' );
 		if ( defined( 'WP_UNINSTALL_PLUGIN' ) && is_string( constant( 'WP_UNINSTALL_PLUGIN' ) ) && '' !== constant( 'WP_UNINSTALL_PLUGIN' ) ) {
 			$plugin_targets[] = str_replace( '\\', '/', constant( 'WP_UNINSTALL_PLUGIN' ) );
@@ -292,16 +277,118 @@ class LocalDataRemover {
 			}
 		}
 
-		$managed        = $this->managed_release_targets();
-		$plugin_targets = array_values( array_unique( array_merge( $plugin_targets, $managed['plugin'] ) ) );
-		$theme_targets  = array_values( array_unique( $managed['theme'] ) );
+		$managed = $this->managed_release_targets();
 
-		if ( array() !== $plugin_targets ) {
-			ReleaseRecheck::evict( 'plugin', ...$plugin_targets );
+		return array(
+			'plugin' => array_values( array_unique( array_merge( $plugin_targets, $managed['plugin'] ) ) ),
+			'theme'  => array_values( array_unique( $managed['theme'] ) ),
+		);
+	}
+
+	/**
+	 * Derive exact legacy updater authority option keys only for verified Booster-owned targets.
+	 *
+	 * @param array{plugin: list<string>, theme: list<string>} $targets
+	 * @return list<string>
+	 */
+	private function updater_authority_options( array $targets ): array {
+		$options = array();
+		foreach ( $targets['plugin'] as $identifier ) {
+			$normalized = trim( str_replace( '\\', '/', $identifier ), '/' );
+			$directory  = dirname( $normalized );
+			$file       = basename( $normalized );
+			if ( '' === $directory || '.' === $directory || '' === $file ) {
+				continue;
+			}
+			$options[] = $this->package_updater_authority_option( 'plugin', $directory, $file );
 		}
-		if ( array() !== $theme_targets ) {
-			ReleaseRecheck::evict( 'theme', ...$theme_targets );
+		foreach ( $targets['theme'] as $stylesheet ) {
+			$normalized = trim( str_replace( '\\', '/', $stylesheet ), '/' );
+			if ( '' === $normalized || str_contains( $normalized, '/' ) ) {
+				continue;
+			}
+			$options[] = $this->package_updater_authority_option( 'theme', $normalized, 'style.css' );
 		}
+
+		return array_values( array_unique( $options ) );
+	}
+
+	private function package_updater_authority_option( string $type, string $directory, string $file ): string {
+		$target = implode( "\0", array( $type, $directory, $file ) );
+
+		return self::UPDATER_OPTION_PREFIX . substr( hash( 'sha256', $target ), 0, 32 );
+	}
+
+	/**
+	 * Prune only verified Booster-owned keys from a shared WordPress update transient without
+	 * ever deleting the whole transient on write failure.
+	 *
+	 * @param list<string> $targets
+	 */
+	private function prune_update_transient( string $transient_name, array $targets ): void {
+		if ( array() === $targets ) {
+			return;
+		}
+
+		try {
+			$transient = get_site_transient( $transient_name );
+		} catch ( \Throwable ) {
+			throw new RuntimeException( 'Booster updater state could not be removed.' );
+		}
+		if ( ! is_object( $transient ) ) {
+			return;
+		}
+
+		$copy    = clone $transient;
+		$changed = false;
+		foreach ( self::UPDATE_TRANSIENT_MAPS as $map ) {
+			if ( ! isset( $copy->{$map} ) || ! is_array( $copy->{$map} ) ) {
+				continue;
+			}
+			foreach ( $targets as $target ) {
+				if ( array_key_exists( $target, $copy->{$map} ) ) {
+					unset( $copy->{$map}[ $target ] );
+					$changed = true;
+				}
+			}
+		}
+		if ( ! $changed ) {
+			return;
+		}
+
+		try {
+			$written = set_site_transient( $transient_name, $copy );
+		} catch ( \Throwable ) {
+			throw new RuntimeException( 'Booster updater state could not be removed.' );
+		}
+		if ( true === $written ) {
+			return;
+		}
+
+		try {
+			$stored = get_site_transient( $transient_name );
+		} catch ( \Throwable ) {
+			throw new RuntimeException( 'Booster updater state could not be removed.' );
+		}
+		if ( is_object( $stored ) && $this->transient_has_any_target( $stored, $targets ) ) {
+			throw new RuntimeException( 'Booster updater state could not be removed.' );
+		}
+	}
+
+	/** @param list<string> $targets */
+	private function transient_has_any_target( object $transient, array $targets ): bool {
+		foreach ( self::UPDATE_TRANSIENT_MAPS as $map ) {
+			if ( ! isset( $transient->{$map} ) || ! is_array( $transient->{$map} ) ) {
+				continue;
+			}
+			foreach ( $targets as $target ) {
+				if ( array_key_exists( $target, $transient->{$map} ) ) {
+					return true;
+				}
+			}
+		}
+
+		return false;
 	}
 
 	/** @return array{plugin: list<string>, theme: list<string>} */
@@ -315,7 +402,7 @@ class LocalDataRemover {
 			|| null === $this->lower_case_table_names
 			|| ( ! $database instanceof \wpdb && ! $database instanceof SchemaConnection )
 		) {
-			return $empty;
+			throw new RuntimeException( 'Booster updater state could not be removed.' );
 		}
 
 		$table = $this->verified_table_prefix . 'ran_booster_packages';
@@ -328,10 +415,18 @@ class LocalDataRemover {
 				0 === $mode ? $table : strtolower( $table )
 			);
 			$found        = $this->custody_rows( $database, $exists_query );
-			if ( 1 !== count( $found ) || ! $this->table_name_matches_mode( $table, $found[0]->table_name ?? null, $mode ) ) {
-				return $empty;
-			}
+		} catch ( \Throwable ) {
+			throw new RuntimeException( 'Booster updater state could not be removed.' );
+		}
 
+		if ( array() === $found ) {
+			return $empty;
+		}
+		if ( 1 !== count( $found ) || ! $this->table_name_matches_mode( $table, $found[0]->table_name ?? null, $mode ) ) {
+			throw new RuntimeException( 'Booster updater state could not be removed.' );
+		}
+
+		try {
 			$rows = $this->custody_rows(
 				$database,
 				$database->prepare(
@@ -341,7 +436,7 @@ class LocalDataRemover {
 				)
 			);
 		} catch ( \Throwable ) {
-			return $empty;
+			throw new RuntimeException( 'Booster updater state could not be removed.' );
 		}
 
 		$targets = $empty;
@@ -349,12 +444,14 @@ class LocalDataRemover {
 			$type    = $row->package_type ?? null;
 			$package = $row->package ?? null;
 			if ( ! is_string( $package ) || '' === $package ) {
-				continue;
+				throw new RuntimeException( 'Booster updater state could not be removed.' );
 			}
 			if ( 1 === $type || '1' === $type ) {
 				$targets['plugin'][] = $package;
 			} elseif ( 2 === $type || '2' === $type ) {
 				$targets['theme'][] = $package;
+			} else {
+				throw new RuntimeException( 'Booster updater state could not be removed.' );
 			}
 		}
 
@@ -386,8 +483,9 @@ class LocalDataRemover {
 		}
 		try {
 			$query = $database->prepare(
-				'SELECT umeta_id FROM %i WHERE CAST(meta_key AS BINARY) = CAST(%s AS BINARY) LIMIT 1',
+				'SELECT umeta_id FROM %i WHERE meta_key = %s AND CAST(meta_key AS BINARY) = CAST(%s AS BINARY) LIMIT 1',
 				$database->usermeta,
+				$meta_key,
 				$meta_key
 			);
 			return array() === $this->custody_rows( $database, $query );
@@ -456,6 +554,8 @@ class LocalDataRemover {
 		if ( ! function_exists( 'wp_clear_scheduled_hook' )
 			|| ! function_exists( 'delete_option' )
 			|| ! function_exists( 'get_option' )
+			|| ! function_exists( 'get_site_transient' )
+			|| ! function_exists( 'set_site_transient' )
 			|| ! function_exists( 'delete_metadata' )
 			|| ! isset( $this->database->prefix, $this->database->usermeta )
 			|| ! is_string( $this->database->prefix )

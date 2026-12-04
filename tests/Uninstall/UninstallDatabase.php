@@ -110,20 +110,13 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 			$name = stripslashes( $matches[2] );
 			return array_key_exists( $name, $options ) ? array( (object) array( 'option_name' => $name ) ) : array();
 		}
-		if ( preg_match( '/^SELECT option_name FROM `([^`]+)` WHERE option_name LIKE \'([^\']+)\'$/', $query, $matches ) === 1 && $matches[1] === $this->options ) {
-			$pattern = self::like_to_regex( stripslashes( $matches[2] ) );
-			$rows    = array();
-			foreach ( array_keys( $options ) as $name ) {
-				if ( is_string( $name ) && 1 === preg_match( $pattern, $name ) ) {
-					$rows[] = (object) array( 'option_name' => $name );
-				}
-			}
-			return $rows;
-		}
 		if ( str_starts_with( $query, 'SELECT option_name FROM ' ) ) {
 			return array_key_exists( \RAN\Storage\Database::VERSION_OPTION, $options ) ? array( (object) array( 'option_name' => \RAN\Storage\Database::VERSION_OPTION ) ) : array();
 		}
-		if ( preg_match( '/^SELECT umeta_id FROM `([^`]+)` WHERE CAST\(meta_key AS BINARY\) = CAST\(\'([^\']+)\' AS BINARY\) LIMIT 1$/', $query, $matches ) === 1 && $matches[1] === $this->usermeta ) {
+		if ( preg_match( '/^SELECT umeta_id FROM `([^`]+)` WHERE meta_key = \'([^\']+)\' AND CAST\(meta_key AS BINARY\) = CAST\(\'([^\']+)\' AS BINARY\) LIMIT 1$/', $query, $matches ) === 1
+			&& $matches[1] === $this->usermeta
+			&& $matches[2] === $matches[3]
+		) {
 			$meta_key = stripslashes( $matches[2] );
 			return array_key_exists( $meta_key, $this->user_meta ) && array() !== $this->user_meta[ $meta_key ]
 				? array( (object) array( 'umeta_id' => 1 ) )
@@ -227,25 +220,5 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 		}
 
 		return 0;
-	}
-
-	private static function like_to_regex( string $like ): string {
-		$regex  = '/\A';
-		$length = strlen( $like );
-		for ( $i = 0; $i < $length; ++$i ) {
-			$char = $like[ $i ];
-			if ( '\\' === $char && $i + 1 < $length ) {
-				$regex .= preg_quote( $like[ ++$i ], '/' );
-			} elseif ( '%' === $char ) {
-				$regex .= '.*';
-			} elseif ( '_' === $char ) {
-				$regex .= '.';
-			} else {
-				$regex .= preg_quote( $char, '/' );
-			}
-		}
-
-		// Model MySQL default case-insensitive LIKE collation so PHP-side exact filtering is exercised too.
-		return $regex . '\z/siD';
 	}
 }

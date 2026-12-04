@@ -43,6 +43,10 @@ if ( ! function_exists( 'set_site_transient' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- The isolated uninstall fixture must provide this exact WordPress function identity.
 	function set_site_transient( string $name, mixed $value, int $expiration = 0 ): bool {
 		unset( $expiration );
+		$GLOBALS['ran_booster_uninstall_written_transients'][] = $name;
+		if ( ( $GLOBALS['ran_booster_uninstall_unwritable_transient'] ?? null ) === $name ) {
+			return false;
+		}
 		$GLOBALS['ran_booster_uninstall_transients'][ $name ] = $value;
 
 		return true;

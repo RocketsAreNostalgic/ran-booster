@@ -21,22 +21,196 @@ $portability_protected_summary = __( '%1$s, %2$s. Credential permissions have no
 $portability_package_only_summary = __( '%s, no repository credentials.', 'ran-booster' );
 /* translators: %d: number of selected managed packages. */
 $portability_initial_package_count = sprintf( _nx( '%d package', '%d packages', $portability_export_package_count, 'Selected managed packages', 'ran-booster' ), $portability_export_package_count );
-$render_portability_extension      = static function ( string $hook, string $step ): void {
-	$buffer_level = ob_get_level();
-	ob_start();
-	try {
-		/** @var 'ran_booster_portability_render_migration_modes'|'ran_booster_portability_render_migration_flows' $hook The two local call sites below supply these literal hooks. */
-		do_action( $hook ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- Both callers supply literal ran_booster_portability_* extension hooks.
-		$markup = (string) ob_get_clean();
-		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Add-ons own and escape their bounded extension markup.
-		echo $markup;
-	} catch ( \Throwable $failure ) {
-		while ( ob_get_level() > $buffer_level ) {
-			ob_end_clean();
+$portability_migration             = ( static function (): array {
+	// WordPress dispatches each migration hook as usual, but every add-on callback runs in its own buffer and error boundary.
+	$claims = array(
+		'modes' => array(),
+		'flows' => array(),
+	);
+	$drop   = static function ( string $kind, string $code ): void {
+		\RAN\Logging\BoosterLogger::log(
+			'portability extension markup dropped',
+			array(
+				'step'         => 'portability_migration_' . $kind . '_render',
+				'outcome_code' => $code,
+			)
+		);
+	};
+	// Collect and close the buffers above $level, or null when one may not be removed; a throwing handler propagates.
+	$collect = static function ( int $level ): ?string {
+		$markup = '';
+		while ( ob_get_level() > $level ) {
+			$flags = (int) ( ob_get_status()['flags'] ?? 0 );
+			if ( 0 === ( $flags & PHP_OUTPUT_HANDLER_REMOVABLE ) ) {
+				if ( 0 !== ( $flags & PHP_OUTPUT_HANDLER_CLEANABLE ) ) {
+					ob_clean();
+				}
+				return null;
+			}
+			$markup = (string) ob_get_contents() . $markup;
+			if ( ! ob_end_clean() ) {
+				return null;
+			}
 		}
-		\RAN\Logging\BoosterLogger::log_exception( 'portability extension rendering failed', $failure, array( 'step' => $step ) );
+		return $markup;
+	};
+	// Discard the buffers above $level even when their handlers throw, stopping at one that may not be removed.
+	$discard = static function ( int $level ) use ( $collect ): void {
+		while ( ob_get_level() > $level ) {
+			try {
+				if ( null === $collect( ob_get_level() - 1 ) ) {
+					return;
+				}
+			} catch ( \Throwable $failure ) {
+				unset( $failure );
+			}
+		}
+	};
+	// One callback: its output, including buffers it left open, or null when it failed.
+	$run = static function ( mixed $listener, array $arguments, string $kind ) use ( $collect, $discard, $drop ): ?string {
+		$level  = ob_get_level();
+		$markup = null;
+		try {
+			ob_start();
+			if ( is_callable( $listener ) ) {
+				call_user_func_array( $listener, $arguments );
+			}
+			$markup = $collect( $level );
+			if ( null === $markup ) {
+				$drop( $kind, 'unremovable_buffer' );
+			}
+		} catch ( \Throwable $failure ) {
+			$markup = null;
+			\RAN\Logging\BoosterLogger::log_exception( 'portability extension rendering failed', $failure, array( 'step' => 'portability_migration_' . $kind . '_render' ) );
+		}
+		$discard( $level );
+		return $markup;
+	};
+	foreach ( array(
+		'modes' => 'ran_booster_portability_render_migration_modes',
+		'flows' => 'ran_booster_portability_render_migration_flows',
+	) as $kind => $hook ) {
+		$step   = 'portability_migration_' . $kind . '_render';
+		$chunks = array();
+		// Wrap each registered callback in place, keeping its key so remove_action() still finds it; rewrap after each call to catch late additions.
+		$wrap = static function () use ( $hook, $kind, &$chunks, $run, &$wrap ): void {
+			$listeners = $GLOBALS['wp_filter'][ $hook ] ?? null;
+			foreach ( $listeners instanceof \WP_Hook ? $listeners->callbacks : array() as $priority => $entries ) {
+				foreach ( (array) $entries as $key => $entry ) {
+					if ( ! $listeners instanceof \WP_Hook || ! is_array( $entry ) || array_key_exists( 'ran_booster_listener', $entry ) ) {
+						continue;
+					}
+					$listener = $entry['function'] ?? null;
+					$listeners->callbacks[ $priority ][ $key ]['ran_booster_listener'] = $listener;
+					$listeners->callbacks[ $priority ][ $key ]['function']             = static function ( mixed ...$arguments ) use ( $listener, $kind, &$chunks, $run, &$wrap ): void {
+						$chunks[] = $run( $listener, $arguments, $kind );
+						$wrap();
+					};
+				}
+			}
+		};
+		// WordPress runs the "all" hook before it reads any priority of $hook, so wrapping last there also catches callbacks "all" adds.
+		$last  = static function ( mixed $tag ) use ( $hook, $wrap ): void {
+			if ( $hook === $tag ) {
+				$wrap();
+			}
+		};
+		$level = ob_get_level();
+		ob_start(); // Anything printed outside a callback's own buffer is discarded.
+		try {
+			$wrap();
+			add_action( 'all', $last, PHP_INT_MAX );
+			/** @var 'ran_booster_portability_render_migration_modes'|'ran_booster_portability_render_migration_flows' $hook The literal map above supplies these hooks. */
+			do_action( $hook ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- The literal map above supplies both ran_booster_portability_* extension hooks.
+		} catch ( \Throwable $failure ) {
+			\RAN\Logging\BoosterLogger::log_exception( 'portability extension rendering failed', $failure, array( 'step' => $step ) );
+		} finally {
+			$listeners = $GLOBALS['wp_filter'][ $hook ] ?? null;
+			foreach ( $listeners instanceof \WP_Hook ? $listeners->callbacks : array() as $priority => $entries ) {
+				foreach ( (array) $entries as $key => $entry ) {
+					if ( $listeners instanceof \WP_Hook && is_array( $entry ) && array_key_exists( 'ran_booster_listener', $entry ) ) {
+						$listeners->callbacks[ $priority ][ $key ]['function'] = $entry['ran_booster_listener'];
+						unset( $listeners->callbacks[ $priority ][ $key ]['ran_booster_listener'] );
+					}
+				}
+			}
+			remove_action( 'all', $last, PHP_INT_MAX );
+			$discard( $level );
+		}
+		foreach ( $chunks as $markup ) {
+			if ( null === $markup || '' === trim( $markup ) ) {
+				continue;
+			}
+			// A tile has one mode control and no flow; a flow has one flow root and no mode control.
+			$found = array(
+				'modes' => array(),
+				'flows' => array(),
+			);
+			$ids   = array();
+			$tags  = new \WP_HTML_Tag_Processor( $markup );
+			while ( $tags->next_tag() ) {
+				$id = $tags->get_attribute( 'id' );
+				$id = is_string( $id ) && str_starts_with( $id, 'ran-booster-portability-' ) ? substr( $id, 24 ) : null;
+				if ( null !== $tags->get_attribute( 'data-portability-mode' ) ) {
+					$found['modes'][] = $tags->get_attribute( 'data-portability-mode' );
+				}
+				if ( $tags->has_class( 'ran-booster-portability__flow' ) ) {
+					$found['flows'][] = $id ?? '';
+				}
+				if ( null !== $id ) {
+					$ids[] = $id;
+				}
+			}
+			$name = 1 === count( $found[ $kind ] ) && array() === $found[ 'modes' === $kind ? 'flows' : 'modes' ] && is_string( $found[ $kind ][0] ) ? $found[ $kind ][0] : '';
+			// Every Core-namespace ID the add-on prints is its flow root, once, or starts with "<mode>-".
+			$stray = array_filter( $ids, static fn ( string $id ): bool => $id !== $name && ! str_starts_with( $id, $name . '-' ) );
+			$roots = count( array_keys( $ids, $name, true ) );
+			$name  = 1 === preg_match( '/\A[a-z0-9][a-z0-9-]{0,63}\z/', $name ) && array() === $stray && ( 'flows' === $kind ? 1 : 0 ) === $roots ? $name : '';
+			// Core's own Transporter IDs begin with these segments, so an add-on mode may not.
+			if ( '' !== $name && in_array( explode( '-', $name )[0], array( 'credential', 'credentials', 'export', 'file', 'heading', 'import', 'mode', 'package', 'password', 'review', 'target' ), true ) ) {
+				$drop( $kind, 'reserved' );
+			} elseif ( '' === $name ) {
+				$drop( $kind, 'invalid' );
+			} else {
+				$claims[ $kind ][ $name ][] = array( $markup, $ids );
+			}
+		}
 	}
-};
+	// A mode is a candidate only when exactly one rendered tile and one rendered flow claim its name; any other count drops every half of it.
+	$pairs = array();
+	foreach ( array_unique( array_merge( array_keys( $claims['modes'] ), array_keys( $claims['flows'] ) ) ) as $name ) {
+		$counts = array( count( $claims['modes'][ $name ] ?? array() ), count( $claims['flows'][ $name ] ?? array() ) );
+		if ( array( 1, 1 ) === $counts ) {
+			$pairs[ $name ] = array(
+				'modes' => $claims['modes'][ $name ][0],
+				'flows' => $claims['flows'][ $name ][0],
+			);
+			continue;
+		}
+		foreach ( $claims as $kind => $by_name ) {
+			foreach ( $by_name[ $name ] ?? array() as $dropped ) {
+				$drop( $kind, max( $counts ) > 1 ? 'duplicate' : 'unpaired' );
+			}
+		}
+	}
+	// Candidates that print the same Core-namespace ID, such as one's flow root nested in another, would break each other, so both drop.
+	$ids       = array_map( static fn ( array $pair ): array => array_merge( $pair['modes'][1], $pair['flows'][1] ), $pairs );
+	$migration = array(
+		'modes' => array(),
+		'flows' => array(),
+	);
+	foreach ( $pairs as $name => $pair ) {
+		$clash = array() !== array_intersect( $ids[ $name ], array_merge( ...array_values( array_diff_key( $ids, array( $name => true ) ) ) ) );
+		foreach ( $pair as $kind => $claim ) {
+			if ( $clash ) {
+				$drop( $kind, 'duplicate' );
+			} else {
+				$migration[ $kind ][ $name ] = $claim[0];
+			}
+		}
+	}
+	return $migration;
+} )();
 
 ?>
 <section class="ran-booster-page-shell ran-booster-portability" aria-labelledby="ran-booster-portability-heading">
@@ -47,22 +221,34 @@ $render_portability_extension      = static function ( string $hook, string $ste
 
 	<section class="ran-booster-card ran-booster-portability__chooser" data-ran-booster-card="transporter" aria-labelledby="ran-booster-portability-mode-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 		<h3 id="ran-booster-portability-mode-heading" class="ran-booster-section__title" tabindex="-1"><?php esc_html_e( 'What do you want to do on this site?', 'ran-booster' ); ?></h3>
-		<div class="ran-booster-portability__mode-options">
-			<button type="button" class="ran-booster-portability__mode" data-portability-mode="export" aria-controls="ran-booster-portability-export" aria-expanded="false" aria-pressed="false">
-				<span class="ran-booster-portability__mode-icon dashicons dashicons-database-export" aria-hidden="true"></span>
-				<span class="ran-booster-portability__mode-text">
-					<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Create a Blueprint', 'ran-booster' ); ?></span>
-					<span class="ran-booster-portability__mode-description"><?php esc_html_e( 'Capture the packages Booster manages here.', 'ran-booster' ); ?></span>
-				</span>
-			</button>
-			<button type="button" class="ran-booster-portability__mode" data-portability-mode="import" aria-controls="ran-booster-portability-import" aria-expanded="false" aria-pressed="false">
-				<span class="ran-booster-portability__mode-icon dashicons dashicons-database-import" aria-hidden="true"></span>
-				<span class="ran-booster-portability__mode-text">
-					<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Open a Blueprint', 'ran-booster' ); ?></span>
-					<span class="ran-booster-portability__mode-description"><?php esc_html_e( 'Review a Blueprint from another site before accepting changes.', 'ran-booster' ); ?></span>
-				</span>
-			</button>
-			<?php $render_portability_extension( 'ran_booster_portability_render_migration_modes', 'portability_migration_modes_render' ); ?>
+		<div class="ran-booster-portability__mode-options ran-booster-portability__mode-options--<?php echo array() === $portability_migration['modes'] ? 'native' : 'migration'; ?>">
+			<div class="ran-booster-portability__mode-group">
+				<button type="button" class="ran-booster-portability__mode" data-portability-mode="export" aria-controls="ran-booster-portability-export" aria-expanded="false" aria-pressed="false">
+					<span class="ran-booster-portability__mode-icon dashicons dashicons-database-export" aria-hidden="true"></span>
+					<span class="ran-booster-portability__mode-text">
+						<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Create a Blueprint', 'ran-booster' ); ?></span>
+						<span class="ran-booster-portability__mode-description"><?php esc_html_e( 'Capture the packages Booster manages here.', 'ran-booster' ); ?></span>
+					</span>
+				</button>
+				<button type="button" class="ran-booster-portability__mode" data-portability-mode="import" aria-controls="ran-booster-portability-import" aria-expanded="false" aria-pressed="false">
+					<span class="ran-booster-portability__mode-icon dashicons dashicons-database-import" aria-hidden="true"></span>
+					<span class="ran-booster-portability__mode-text">
+						<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Open a Blueprint', 'ran-booster' ); ?></span>
+						<span class="ran-booster-portability__mode-description"><?php esc_html_e( 'Review a Blueprint from another site before accepting changes.', 'ran-booster' ); ?></span>
+					</span>
+				</button>
+			</div>
+			<?php if ( array() !== $portability_migration['modes'] ) : ?>
+				<div class="ran-booster-portability__mode-group ran-booster-portability__mode-group--migration"><?php echo implode( '', $portability_migration['modes'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Add-ons own and escape their bounded, paired extension markup. ?></div>
+			<?php else : ?>
+				<a class="ran-booster-portability__mode ran-booster-portability__mode--extensions" href="<?php echo esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster-extensions' ); ?>">
+					<span class="ran-booster-portability__mode-icon dashicons dashicons-admin-plugins" aria-hidden="true"></span>
+					<span class="ran-booster-portability__mode-text">
+						<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Browse extensions', 'ran-booster' ); ?></span>
+						<span class="ran-booster-portability__mode-description"><?php esc_html_e( 'Extensions add migration from other tools.', 'ran-booster' ); ?></span>
+					</span>
+				</a>
+			<?php endif; ?>
 		</div>
 	</div></div></section>
 
@@ -321,5 +507,5 @@ $render_portability_extension      = static function ( string $hook, string $ste
 		</div>
 	</div></div></section>
 
-	<?php $render_portability_extension( 'ran_booster_portability_render_migration_flows', 'portability_migration_flows_render' ); ?>
+	<?php echo implode( '', $portability_migration['flows'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Add-ons own and escape their bounded, paired extension markup. ?>
 </section>

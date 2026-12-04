@@ -16,6 +16,7 @@
  * @var bool|null $saved_branch_check_uses_credential
  * @var bool|null $saved_update_uses_credential
  * @var bool|null $repository_branch_check_replayed
+ * @var string|null $repository_branch_check_replayed_at
  */
 
 defined( 'WPINC' ) || die;
@@ -123,22 +124,54 @@ $update_attempt_at       = null !== $update_attempt_outcome
 if ( null === $update_attempt_at ) {
 	$update_attempt_outcome = null;
 }
-// The branch line reports a freshly executed check, else the newer of the last branch check (or cached replay) and last matching update attempt; a check that left the subfolder for later passed the branch.
-$branch_check_replayed  = true === ( $repository_branch_check_replayed ?? false );
-$branch_check_now       = null !== $repository_branch_check_outcome && ! $branch_check_replayed;
-$stored_branch_check_ts = \RAN\Admin\RepositoryBranchCheckEvidenceStore::utc_timestamp( $stored_branch_check_at );
-$update_attempt_ts      = \RAN\Admin\RepositoryBranchCheckEvidenceStore::utc_timestamp(
+// The branch line reports a freshly executed check, else the newer of the last branch check (or un-superseded cached replay) and last matching update attempt; a check that left the subfolder for later passed the branch.
+$branch_check_replayed    = true === ( $repository_branch_check_replayed ?? false );
+$branch_check_replayed_at = $branch_check_replayed
+	&& is_string( $repository_branch_check_replayed_at ?? null )
+	&& null !== \RAN\Admin\RepositoryBranchCheckEvidenceStore::utc_timestamp( $repository_branch_check_replayed_at )
+	? $repository_branch_check_replayed_at
+	: null;
+$branch_check_replayed_ts = \RAN\Admin\RepositoryBranchCheckEvidenceStore::utc_timestamp( $branch_check_replayed_at );
+$branch_check_now         = null !== $repository_branch_check_outcome && ! $branch_check_replayed;
+$stored_branch_check_ts   = \RAN\Admin\RepositoryBranchCheckEvidenceStore::utc_timestamp( $stored_branch_check_at );
+$update_attempt_ts        = \RAN\Admin\RepositoryBranchCheckEvidenceStore::utc_timestamp(
 	is_string( $update_attempt_evidence['earliest_at'] ?? null ) ? $update_attempt_evidence['earliest_at'] : $update_attempt_at
 );
-$update_evidence_wins   = ! $branch_check_now
+$replayed_normalized      = 'subdirectory_deferred' === $repository_branch_check_outcome ? 'verified' : $repository_branch_check_outcome;
+$stored_supersedes_replay = $branch_check_replayed
+	&& null !== $stored_branch_check_outcome
+	&& (
+		( null !== $branch_check_replayed_ts && null !== $stored_branch_check_ts
+			&& ( $stored_branch_check_ts > $branch_check_replayed_ts
+				|| ( $stored_branch_check_ts === $branch_check_replayed_ts && $stored_branch_check_outcome !== $replayed_normalized ) ) )
+		|| ( null === $branch_check_replayed_ts && $stored_branch_check_outcome !== $replayed_normalized )
+	);
+$update_supersedes_replay = $branch_check_replayed
 	&& null !== $update_attempt_outcome
 	&& null !== $update_attempt_ts
-	&& ( null === $stored_branch_check_outcome || null === $stored_branch_check_ts || $update_attempt_ts > $stored_branch_check_ts );
-$branch_check_result    = match ( true ) {
-	$branch_check_now                      => $repository_branch_check_outcome,
-	$update_evidence_wins                  => $update_attempt_outcome,
-	null !== $repository_branch_check_outcome => $repository_branch_check_outcome,
-	default                                => $stored_branch_check_outcome,
+	&& (
+		( null !== $branch_check_replayed_ts && $update_attempt_ts > $branch_check_replayed_ts )
+		|| ( null === $branch_check_replayed_ts && ( null === $stored_branch_check_ts || $update_attempt_ts > $stored_branch_check_ts ) )
+	);
+$replay_superseded        = $stored_supersedes_replay || $update_supersedes_replay;
+$use_replayed_check_row   = $branch_check_replayed
+	&& ! $replay_superseded
+	&& null !== $repository_branch_check_outcome
+	&& (
+		( null !== $branch_check_replayed_ts && ( null === $stored_branch_check_ts || $branch_check_replayed_ts > $stored_branch_check_ts ) )
+		|| ( null === $branch_check_replayed_ts && null === $stored_branch_check_outcome )
+	);
+$effective_check_outcome  = $use_replayed_check_row ? $repository_branch_check_outcome : $stored_branch_check_outcome;
+$effective_check_at       = $use_replayed_check_row ? $branch_check_replayed_at : $stored_branch_check_at;
+$effective_check_ts       = $use_replayed_check_row ? $branch_check_replayed_ts : $stored_branch_check_ts;
+$update_evidence_wins     = ! $branch_check_now
+	&& null !== $update_attempt_outcome
+	&& null !== $update_attempt_ts
+	&& ( null === $effective_check_outcome || null === $effective_check_ts || $update_attempt_ts > $effective_check_ts );
+$branch_check_result      = match ( true ) {
+	$branch_check_now     => $repository_branch_check_outcome,
+	$update_evidence_wins => $update_attempt_outcome,
+	default               => $effective_check_outcome,
 };
 $branch_check_result             = 'subdirectory_deferred' === $branch_check_result ? 'verified' : $branch_check_result;
 $repository_branch_verified      = in_array( $branch_check_result, array( 'verified', 'subdirectory_unavailable', 'subdirectory_unverified' ), true );
@@ -155,7 +188,7 @@ $row_uses_credential             = $update_evidence_wins ? $update_uses_credenti
 $saved_subdirectory_value        = isset( $saved_subdirectory_value ) && is_string( $saved_subdirectory_value )
 	? trim( $saved_subdirectory_value )
 	: '';
-$notice_branch_check_outcome     = $update_evidence_wins ? null : $repository_branch_check_outcome;
+$notice_branch_check_outcome     = ( $update_evidence_wins || $replay_superseded ) ? null : $repository_branch_check_outcome;
 $branch_check_sentences          = \RAN\Admin\PackageAdminController::repository_branch_check_sentences( $notice_branch_check_outcome, $branch_check_credential_label, $branch_check_uses_credential );
 $repository_branch_check_message = null !== $branch_check_sentences ? implode( ' ', $branch_check_sentences ) : null;
 
@@ -194,10 +227,15 @@ $evidence_date_line = match ( true ) {
 		__( 'Last update attempt: %s.', 'ran-booster' ),
 		$update_attempt_at
 	),
-	null !== $stored_branch_check_ts && null !== $stored_branch_check_at && ( ! $branch_check_now || $branch_check_result === $stored_branch_check_outcome ) => sprintf(
+	$branch_check_now && null !== $stored_branch_check_ts && null !== $stored_branch_check_at && $branch_check_result === $stored_branch_check_outcome => sprintf(
 		/* translators: %s: UTC timestamp of the last repository branch check. */
 		__( 'Last checked: %s.', 'ran-booster' ),
 		$stored_branch_check_at
+	),
+	! $branch_check_now && null !== $effective_check_ts && null !== $effective_check_at => sprintf(
+		/* translators: %s: UTC timestamp of the last repository branch check. */
+		__( 'Last checked: %s.', 'ran-booster' ),
+		$effective_check_at
 	),
 	default => null,
 };
@@ -251,8 +289,8 @@ $saved_repository_message = $identity_ready
 				_n( '%s records a different name or ID for this repository. Use Confirm repository.', '%s record a different name or ID for this repository. Use Confirm repository.', count( $identity_conflict_links ), 'ran-booster' ),
 				implode( ', ', $identity_conflict_links )
 			) ) );
-// The subfolder row uses this request's check, else a stored "not found" or "could not be checked"; a stored pass may have left the subfolder for later, so it says nothing.
-$subdirectory_check_outcome = $repository_branch_check_outcome
+// The subfolder row uses this request's un-superseded check, else a stored "not found" or "could not be checked"; a stored pass may have left the subfolder for later, so it says nothing.
+$subdirectory_check_outcome = ( $replay_superseded ? null : $repository_branch_check_outcome )
 	?? ( in_array( $stored_branch_check_outcome, array( 'subdirectory_unavailable', 'subdirectory_unverified' ), true ) ? $stored_branch_check_outcome : null );
 $saved_subdirectory_message = '' === $saved_subdirectory_value
 	? __( 'Repository root (no subdirectory).', 'ran-booster' )

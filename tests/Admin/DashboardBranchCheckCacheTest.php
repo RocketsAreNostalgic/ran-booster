@@ -90,24 +90,36 @@ final class DashboardBranchCheckCacheTest extends TestCase {
 		list( $dashboard, $package ) = $this->branch_check_dashboard( $lock );
 		$check                       = new ReflectionMethod( Dashboard::class, 'requested_package_repository_branch_check' );
 		$replayed                    = new ReflectionProperty( Dashboard::class, 'repository_branch_check_replayed' );
+		$replayed_at                 = new ReflectionProperty( Dashboard::class, 'repository_branch_check_replayed_at' );
 
 		self::assertSame( 'unable_to_check', $check->invoke( $dashboard, $package, 'plugin' ) );
 		self::assertFalse( $replayed->getValue( $dashboard ) );
+		self::assertNull( $replayed_at->getValue( $dashboard ) );
 		self::assertSame( 1, $checks );
 		self::assertCount( $write_failure ? 0 : 1, $GLOBALS['ran_booster_dashboard_test_transients'] );
 		$GLOBALS['ran_booster_dashboard_test_transients'] = array();
 		self::assertSame( 'unable_to_check', $check->invoke( $dashboard, $package, 'plugin' ) );
 		self::assertFalse( $replayed->getValue( $dashboard ) );
+		self::assertNull( $replayed_at->getValue( $dashboard ) );
 		self::assertSame( 2, $checks, 'A cache miss must enter fresh verification even when writing its previous result failed.' );
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Reconstruct the cache key from the fixture nonce already verified by the production route.
 		$marker = 'ran_booster_branch_check_' . hash( 'sha256', \RAN\get_current_user_id() . "\0" . PackageAdminController::repository_branch_check_action( $package, 'plugin' ) . "\0" . $_GET['_ran_booster_repository_branch_nonce'] . "\0" . $_GET['ran_booster_repository_branch_check'] . "\0current-access" );
-		$GLOBALS['ran_booster_dashboard_test_transients'][ $marker ] = $outcome;
+		$GLOBALS['ran_booster_dashboard_test_transients'][ $marker ] = array(
+			'outcome'    => $outcome,
+			'checked_at' => '2026-12-04T10:00:00Z',
+		);
 		self::assertSame( $outcome, $check->invoke( $dashboard, $package, 'plugin' ) );
 		self::assertTrue( $replayed->getValue( $dashboard ), 'A cached transient hit must be marked as a replay.' );
+		self::assertSame( '2026-12-04T10:00:00Z', $replayed_at->getValue( $dashboard ) );
 		self::assertSame( 2, $checks, 'A cached failure must not trigger another verification.' );
+		$GLOBALS['ran_booster_dashboard_test_transients'][ $marker ] = $outcome;
+		self::assertSame( $outcome, $check->invoke( $dashboard, $package, 'plugin' ) );
+		self::assertTrue( $replayed->getValue( $dashboard ), 'A legacy string transient hit must also be marked as a replay.' );
+		self::assertNull( $replayed_at->getValue( $dashboard ) );
 		$GLOBALS['ran_booster_dashboard_test_transients'][ $marker ] = 'verified';
 		self::assertSame( 'unable_to_check', $check->invoke( $dashboard, $package, 'plugin' ) );
 		self::assertFalse( $replayed->getValue( $dashboard ) );
+		self::assertNull( $replayed_at->getValue( $dashboard ) );
 		self::assertSame( 3, $checks, 'Cached verified without stored evidence must not suppress fresh verification.' );
 	}
 
@@ -163,7 +175,11 @@ final class DashboardBranchCheckCacheTest extends TestCase {
 		// reached the caller rather than turning into another unable_to_check.
 		self::assertInstanceOf( \DomainException::class, $thrown );
 		self::assertSame( array( 'branch.check unable_to_check 1' ), $heard->getArrayCopy() );
-		self::assertSame( array( 'unable_to_check' ), array_values( $GLOBALS['ran_booster_dashboard_test_transients'] ) );
+		$cached_values = array_values( $GLOBALS['ran_booster_dashboard_test_transients'] );
+		self::assertCount( 1, $cached_values );
+		self::assertIsArray( $cached_values[0] );
+		self::assertSame( 'unable_to_check', $cached_values[0]['outcome'] ?? null );
+		self::assertNotNull( RepositoryBranchCheckEvidenceStore::utc_timestamp( is_string( $cached_values[0]['checked_at'] ?? null ) ? $cached_values[0]['checked_at'] : null ) );
 		self::assertCount( 1, array_filter( $lines, static fn ( string $line ): bool => str_contains( $line, 'repository branch check completed' ) ) );
 	}
 

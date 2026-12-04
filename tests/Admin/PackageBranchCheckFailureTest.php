@@ -199,6 +199,98 @@ final class PackageBranchCheckFailureTest extends TestCase {
 		);
 	}
 
+	public function test_credential_rejection_remains_visible_behind_twenty_five_source_paused_and_ineligible_attempts(): void {
+		$package = $this->evidence_package( 'main', true, 'cred-1' );
+		$paused  = array(
+			1 => $this->attempt_row(
+				DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED,
+				DeploymentState::FAILED,
+				'2026-11-21 10:05:00',
+				'main',
+				true,
+				'cred-1',
+				1
+			),
+		);
+		for ( $i = 2; $i <= 26; ++$i ) {
+			$paused[ $i ] = $this->attempt_row(
+				DeploymentOutcome::CODE_SOURCE_PAUSED,
+				DeploymentState::FAILED,
+				sprintf( '2026-11-21 10:%02d:00', 4 + $i ),
+				'main',
+				true,
+				'cred-1',
+				$i
+			);
+		}
+		$paused_db = new AttemptRepositoryDatabase();
+		$presenter = $this->presenter_with_evidence(
+			array(
+				'outcome'    => 'verified',
+				'checked_at' => '2026-11-21T10:00:00Z',
+			),
+			$paused,
+			database: $paused_db
+		);
+		self::assertSame(
+			array(
+				'outcome'        => 'verified',
+				'checked_at'     => '2026-11-21T10:00:00Z',
+				'update_attempt' => array(
+					'outcome' => 'credential_rejected',
+					'at'      => '2026-11-21T10:05:00Z',
+				),
+			),
+			$presenter->package_repository_branch_evidence( 'plugin', $package )
+		);
+		self::assertCount( 1, $paused_db->queries, 'SQL outcome filtering should skip all 25 source_paused rows in one query.' );
+
+		$ineligible = array(
+			1 => $this->attempt_row(
+				DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED,
+				DeploymentState::FAILED,
+				'2026-11-21 10:05:00',
+				'main',
+				true,
+				'cred-1',
+				1
+			),
+		);
+		for ( $i = 2; $i <= 26; ++$i ) {
+			$ineligible[ $i ] = $this->attempt_row(
+				DeploymentOutcome::CODE_DEPLOYED,
+				DeploymentState::SUCCEEDED,
+				sprintf( '2026-11-21 10:%02d:00', 4 + $i ),
+				'main',
+				true,
+				'cred-1',
+				$i,
+				selected_commit: str_pad( dechex( $i ), 40, '0', STR_PAD_LEFT )
+			);
+		}
+		$paged_db        = new AttemptRepositoryDatabase();
+		$paged_presenter = $this->presenter_with_evidence(
+			array(
+				'outcome'    => 'verified',
+				'checked_at' => '2026-11-21T10:00:00Z',
+			),
+			$ineligible,
+			database: $paged_db
+		);
+		self::assertSame(
+			array(
+				'outcome'        => 'verified',
+				'checked_at'     => '2026-11-21T10:00:00Z',
+				'update_attempt' => array(
+					'outcome' => 'credential_rejected',
+					'at'      => '2026-11-21T10:05:00Z',
+				),
+			),
+			$paged_presenter->package_repository_branch_evidence( 'plugin', $package )
+		);
+		self::assertCount( 2, $paged_db->queries, 'Bounded paging should continue past 20 ineligible eligible-code rows to find row 1.' );
+	}
+
 	public function test_package_branch_evidence_retains_branch_constrained_webhook_updates_and_network_failures(): void {
 		$package   = $this->evidence_package( 'main', true, 'cred-a' );
 		$sha       = str_repeat( 'c', 40 );

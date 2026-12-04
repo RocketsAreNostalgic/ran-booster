@@ -560,6 +560,15 @@ namespace RAN\Tests\Deployment {
 					$fragment = stripslashes( $fragment_match[1] );
 					$rows     = array_values( array_filter( $rows, static fn ( array $row ): bool => str_contains( (string) $row['request_json'], $fragment ) ) );
 				}
+				if ( preg_match( '/attempts\.outcome_code IN \(([^)]+)\)/', $query, $codes_match ) === 1 ) {
+					preg_match_all( "/'((?:\\\\.|[^'])*)'/", $codes_match[1], $code_items );
+					$allowed = array_map( 'stripslashes', $code_items[1] );
+					$rows    = array_values( array_filter( $rows, static fn ( array $row ): bool => in_array( (string) ( $row['outcome_code'] ?? '' ), $allowed, true ) ) );
+				}
+				if ( preg_match( '/attempts\.id < (\d+)/', $query, $before_match ) === 1 ) {
+					$before_id = (int) $before_match[1];
+					$rows      = array_values( array_filter( $rows, static fn ( array $row ): bool => (int) $row['id'] < $before_id ) );
+				}
 				usort( $rows, static fn ( array $a, array $b ): int => $b['id'] <=> $a['id'] );
 				if ( preg_match( '/LIMIT (\d+)/', $query, $limit_match ) === 1 ) {
 					$rows = array_slice( $rows, 0, (int) $limit_match[1] );

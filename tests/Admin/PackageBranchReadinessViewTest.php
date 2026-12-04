@@ -1708,4 +1708,57 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Last checked:', $html );
 		self::assertStringNotContainsString( 'not-a-date', $html );
 	}
+
+	public function test_superseded_cached_check_replay_shows_newer_stored_check_and_suppresses_stale_warning(): void {
+		$provider_code                       = 'gh';
+		$provider_webhook_available          = true;
+		$branch_value                        = 'main';
+		$deployment_policy                   = DeploymentPolicy::MANUAL->value;
+		$is_package_edit                     = true;
+		$repository_branch_check_outcome     = 'credential_rejected';
+		$repository_branch_check_replayed    = true;
+		$repository_branch_check_replayed_at = '2026-11-21T10:00:00Z';
+		$saved_branch_check_credential_label = 'Deploy PAT';
+		$repository_branch_check_evidence    = array(
+			'outcome'        => 'verified',
+			'checked_at'     => '2026-11-21T10:10:00Z',
+			'update_attempt' => array(
+				'outcome' => 'verified',
+				'at'      => '2026-11-21T10:05:00Z',
+			),
+		);
+		$package_branch_readiness            = array(
+			'site'       => array(
+				'status'       => 'ready',
+				'reason_codes' => array(),
+			),
+			'repository' => array(
+				'repository_id' => 'repo-42',
+				'reason_codes'  => array(),
+			),
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$html = (string) ob_get_clean();
+
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $html );
+		self::assertStringContainsString( 'Booster reached it at the last check.', $html );
+		self::assertStringContainsString( 'Last checked: 2026-11-21T10:10:00Z.', $html );
+		self::assertStringNotContainsString( 'rejected the credential', $html );
+		self::assertStringNotContainsString( 'Deploy PAT', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-repository-branch-check', $html );
+
+		// A legacy string transient replay without a timestamp is also superseded when the stored check differs.
+		$repository_branch_check_replayed_at = null;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$legacy = (string) ob_get_clean();
+
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $legacy );
+		self::assertStringContainsString( 'Booster reached it at the last check.', $legacy );
+		self::assertStringContainsString( 'Last checked: 2026-11-21T10:10:00Z.', $legacy );
+		self::assertStringNotContainsString( 'rejected the credential', $legacy );
+		self::assertStringNotContainsString( 'data-ran-booster-repository-branch-check', $legacy );
+	}
 }

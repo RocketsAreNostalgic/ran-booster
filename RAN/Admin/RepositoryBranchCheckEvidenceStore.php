@@ -49,6 +49,27 @@ class RepositoryBranchCheckEvidenceStore {
 		'provider_unreachable',
 	);
 
+	/**
+	 * Deployment outcome codes that reflect repository/provider reachability for branch-check evidence.
+	 *
+	 * @var list<string>
+	 */
+	public const DEPLOYMENT_EVIDENCE_CODES = array(
+		DeploymentOutcome::CODE_DEPLOYED,
+		DeploymentOutcome::CODE_NO_CHANGE,
+		DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED,
+		DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_UNAVAILABLE,
+		DeploymentOutcome::CODE_PROVIDER_ACCESS_DENIED,
+		DeploymentOutcome::CODE_PROVIDER_REPOSITORY_MISSING,
+		DeploymentOutcome::CODE_PROVIDER_REFERENCE_UNAVAILABLE,
+		DeploymentOutcome::CODE_PROVIDER_REDIRECTED,
+		DeploymentOutcome::CODE_PROVIDER_REPOSITORY_CHANGED,
+		DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED,
+		DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE,
+		DeploymentOutcome::CODE_PROVIDER_REQUEST_INVALID,
+		DeploymentOutcome::CODE_PROVIDER_FAILED,
+	);
+
 	private ?ActivityStore $activity = null;
 	/** @var array<string,array{id:?int,profile:string,target:string,nonce:string}> */
 	private array $pending = array();

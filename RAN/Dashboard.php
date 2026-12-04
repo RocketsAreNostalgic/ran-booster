@@ -50,6 +50,7 @@ use WP_Error;
 
 /**
  * @phpstan-import-type BranchCheckOutcome from RepositoryBranchCheckEvidenceStore
+ * @phpstan-import-type PackageProviderSettings from ProviderSettingsPresenter
  */
 class Dashboard {
 	/** @var list<mixed> */
@@ -58,7 +59,8 @@ class Dashboard {
 	/** @var array{token: string, operation: string, started_at: int}|null The recorded owner of a lock that refused this request's action. */
 	private ?array $updater_lock_owner = null;
 
-	private bool $repository_branch_check_replayed = false;
+	private bool $repository_branch_check_replayed       = false;
+	private ?string $repository_branch_check_replayed_at = null;
 
 	/** @var Booster */
 	private $booster;
@@ -1006,10 +1008,21 @@ class Dashboard {
 			if ( null !== $package ) {
 				try {
 					$repository_branch_check_outcome = $this->requested_package_repository_branch_check( $package, $type );
+					$package_provider_settings       = CredentialAuthority::package_choices(
+						$this->provider_settings->build_existing_package_form( (string) ( $package->get_provider_code() ?? '' ) ),
+						(string) ( $package->get_provider_code() ?? '' ),
+						$package->get_credential_id()
+					);
 					// A save that returns with a failed check says so beside the saved notice, linking to the card that shows it.
-					$save_check_sentences = 'edit' === ( $saved['operation'] ?? null ) && ( $saved['identifier'] ?? null ) === $identifier
-						? PackageAdminController::repository_branch_check_sentences( $repository_branch_check_outcome )
-						: null;
+					$save_check_sentences = null;
+					if ( 'edit' === ( $saved['operation'] ?? null ) && ( $saved['identifier'] ?? null ) === $identifier ) {
+						$save_check_context   = $this->package_branch_check_credential_context( $package, $package_provider_settings );
+						$save_check_sentences = PackageAdminController::repository_branch_check_sentences(
+							$repository_branch_check_outcome,
+							$save_check_context['label'],
+							$save_check_context['uses_credential']
+						);
+					}
 					if ( null !== $save_check_sentences ) {
 						// The link reuses this check's verified value and nonce, so the card reopens on its cached result without the saved notice.
 						$return_args = array( 'return_type' => $type );
@@ -1095,23 +1108,24 @@ class Dashboard {
 							$package_branch_readiness['verified_push_at']        = $verified_push['received_at'];
 						}
 					}
-					$edit_data                                     = $package_view->edit(
+					$edit_data                                        = $package_view->edit(
 						$package,
-						CredentialAuthority::package_choices( $this->provider_settings->build_existing_package_form( (string) ( $package->get_provider_code() ?? '' ) ), (string) ( $package->get_provider_code() ?? '' ), $package->get_credential_id() ),
+						$package_provider_settings,
 						$package_branch_readiness,
 						$this->requested_package_source_view(),
 						$this->requested_advanced_settings_open() || null !== $save_check_sentences || $release_save_check_warning
 					);
-					$edit_data['repository_branch_check_outcome']  = $repository_branch_check_outcome;
-					$edit_data['repository_branch_check_replayed'] = $this->repository_branch_check_replayed;
-					$edit_data['repository_branch_check_evidence'] = $repository_branch_check_evidence;
-					$edit_data['repository_branch_check_args']     = PackageSource::BRANCH === $package->get_source()
+					$edit_data['repository_branch_check_outcome']     = $repository_branch_check_outcome;
+					$edit_data['repository_branch_check_replayed']    = $this->repository_branch_check_replayed;
+					$edit_data['repository_branch_check_replayed_at'] = $this->repository_branch_check_replayed_at;
+					$edit_data['repository_branch_check_evidence']    = $repository_branch_check_evidence;
+					$edit_data['repository_branch_check_args']        = PackageSource::BRANCH === $package->get_source()
 						? PackageAdminController::repository_branch_check_args( $package, $type )
 						: null;
-					$edit_data['repository_confirm_args']          = PackageSource::BRANCH === $package->get_source() && current_user_can( 'manage_options' )
+					$edit_data['repository_confirm_args']             = PackageSource::BRANCH === $package->get_source() && current_user_can( 'manage_options' )
 						? PackageAdminController::repository_confirm_args( $package, $type )
 						: null;
-					$edit_data['repository_confirm_result']        = $this->requested_package_repository_confirm( $package, $type );
+					$edit_data['repository_confirm_result']           = $this->requested_package_repository_confirm( $package, $type );
 					return $this->render(
 						'packages/edit',
 						$edit_data
@@ -1247,9 +1261,53 @@ class Dashboard {
 		};
 	}
 
+	/**
+	 * Resolve the screened credential label and credential-use flag for a package's branch check.
+	 *
+	 * @param PackageProviderSettings $package_provider_settings
+	 * @return array{label: ?string, uses_credential: bool}
+	 */
+	private function package_branch_check_credential_context( Package $package, array $package_provider_settings ): array {
+		$provider_code            = (string) ( $package->get_provider_code() ?? '' );
+		$selected_provider_option = null;
+		foreach ( $package_provider_settings['providers'] as $provider_option ) {
+			if ( $provider_option['code'] === $provider_code ) {
+				$selected_provider_option = $provider_option;
+				break;
+			}
+		}
+		$saved_credential_id = $package->get_credential_id();
+		$default_id          = null !== $selected_provider_option ? $selected_provider_option['default_credential_id'] : '';
+		$effective_id        = '' !== $saved_credential_id
+			? $saved_credential_id
+			: ( $package->is_private() ? $default_id : '' );
+		$credential_labels   = null !== $selected_provider_option
+			? array_column( $selected_provider_option['credential_profiles'], 'label', 'id' )
+			: array();
+		$label               = '' !== $effective_id && isset( $credential_labels[ $effective_id ] ) && '' !== $credential_labels[ $effective_id ]
+			? (string) $credential_labels[ $effective_id ]
+			: null;
+		$public_lookup       = null !== $selected_provider_option ? $selected_provider_option['public_lookup'] : null;
+		$uses_public_lookup  = '' === $saved_credential_id
+			&& ! $package->is_private()
+			&& is_array( $public_lookup )
+			&& true === $public_lookup['supports_default']
+			&& false === $public_lookup['stale']
+			&& '' !== $public_lookup['configured_id'];
+		if ( null === $label && $uses_public_lookup && '' !== $public_lookup['configured_label'] ) {
+			$label = $public_lookup['configured_label'];
+		}
+
+		return array(
+			'label'           => $label,
+			'uses_credential' => '' !== $saved_credential_id || $package->is_private() || $uses_public_lookup,
+		);
+	}
+
 	/** @return BranchCheckOutcome|null */
 	private function requested_package_repository_branch_check( Package $package, string $type ): ?string {
-		$this->repository_branch_check_replayed = false;
+		$this->repository_branch_check_replayed    = false;
+		$this->repository_branch_check_replayed_at = null;
 		if ( ! isset( $_GET['ran_booster_repository_branch_check'] )
 			|| ! is_string( $_GET['ran_booster_repository_branch_check'] )
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- This one-time request value is followed by capability and action-specific nonce verification before the provider check.
@@ -1266,16 +1324,30 @@ class Dashboard {
 			return null;
 		}
 		// The request's one-time value keys the result, so a reload reuses it and a new request asks again.
-		$marker    = 'ran_booster_branch_check_' . hash(
+		$marker         = 'ran_booster_branch_check_' . hash(
 			'sha256',
 			get_current_user_id() . "\0" . $action . "\0" . $nonce . "\0" . $_GET['ran_booster_repository_branch_check'] . "\0"
 			. $this->provider_settings->package_repository_branch_check_access_fingerprint( $package )
 		);
-		$completed = get_transient( $marker );
-		if ( is_string( $completed ) && ( 'subdirectory_deferred' === $completed || in_array( $completed, RepositoryBranchCheckEvidenceStore::OUTCOMES, true ) ) ) {
-			if ( ! in_array( $completed, array( 'verified', 'subdirectory_deferred' ), true ) || 'verified' === ( $this->provider_settings->package_repository_branch_evidence( $type, $package )['outcome'] ?? null ) ) {
-				$this->repository_branch_check_replayed = true;
-				return $completed;
+		$completed      = get_transient( $marker );
+		$cached_outcome = null;
+		$cached_at      = null;
+		if ( is_array( $completed )
+			&& is_string( $completed['outcome'] ?? null )
+			&& ( 'subdirectory_deferred' === $completed['outcome'] || in_array( $completed['outcome'], RepositoryBranchCheckEvidenceStore::OUTCOMES, true ) ) ) {
+			$cached_outcome = $completed['outcome'];
+			$cached_at      = is_string( $completed['checked_at'] ?? null )
+				&& null !== RepositoryBranchCheckEvidenceStore::utc_timestamp( $completed['checked_at'] )
+				? $completed['checked_at']
+				: null;
+		} elseif ( is_string( $completed ) && ( 'subdirectory_deferred' === $completed || in_array( $completed, RepositoryBranchCheckEvidenceStore::OUTCOMES, true ) ) ) {
+			$cached_outcome = $completed;
+		}
+		if ( null !== $cached_outcome ) {
+			if ( ! in_array( $cached_outcome, array( 'verified', 'subdirectory_deferred' ), true ) || 'verified' === ( $this->provider_settings->package_repository_branch_evidence( $type, $package )['outcome'] ?? null ) ) {
+				$this->repository_branch_check_replayed    = true;
+				$this->repository_branch_check_replayed_at = $cached_at;
+				return $cached_outcome;
 			}
 		}
 
@@ -1287,7 +1359,21 @@ class Dashboard {
 				if ( 'unable_to_check' === $outcome ) {
 					$this->name_refusing_lock_owner( \RAN\WordPress\WordPressUpdaterLock::take_refusal() );
 				}
-				set_transient( $marker, $outcome, 3600 );
+				$stored_evidence = $this->provider_settings->package_repository_branch_evidence( $type, $package );
+				$expected_stored = 'subdirectory_deferred' === $outcome ? 'verified' : $outcome;
+				$stored_at       = is_string( $stored_evidence['checked_at'] ?? null ) ? $stored_evidence['checked_at'] : null;
+				$checked_at      = ( $stored_evidence['outcome'] ?? null ) === $expected_stored
+					&& null !== RepositoryBranchCheckEvidenceStore::utc_timestamp( $stored_at )
+					? $stored_at
+					: gmdate( 'Y-m-d\\TH:i:s\\Z' );
+				set_transient(
+					$marker,
+					array(
+						'outcome'    => $outcome,
+						'checked_at' => $checked_at,
+					),
+					3600
+				);
 				BoosterLogger::log(
 					'repository branch check completed',
 					array(

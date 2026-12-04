@@ -874,6 +874,34 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertSame( array(), $dashboard->messages );
 	}
 
+	public function test_anonymous_public_package_not_found_save_and_check_notice_does_not_mention_selected_credential(): void {
+		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
+		$provider = new DashboardBranchCheckProvider( prepare_failure: 'repository_not_found_or_no_access' );
+		$package  = $this->managed_package( 'example/example.php', 'Example', 'repo-42' );
+		$plugins  = $this->createStub( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+		$dashboard = $this->dashboard(
+			$this->throwing_secrets(),
+			plugins: $plugins,
+			providers: new ProviderRegistry( array( $provider ) )
+		);
+		$check     = \RAN\Admin\PackageAdminController::repository_branch_check_args( $package, 'plugin' );
+		$_GET      = array(
+			'package'                   => 'example/example.php',
+			'ran_booster_result'        => 'edit',
+			'ran_booster_package'       => 'example/example.php',
+			'_ran_booster_notice_nonce' => \RAN\wp_create_nonce( 'ran-booster-package-success|plugin|edit|example/example.php' ),
+		) + $check;
+		$data      = $dashboard->get_plugins()['data'];
+
+		self::assertSame( 'not_found_or_no_access', $data['repository_branch_check_outcome'] );
+		self::assertCount( 2, $dashboard->messages );
+		$warning_message = (string) ( $dashboard->messages[1]['message'] ?? '' );
+		self::assertStringContainsString( 'The repository was not found, or it is private and requires a credential.', $warning_message );
+		self::assertStringContainsString( 'Check that the repository exists, or select a credential that can access it.', $warning_message );
+		self::assertStringNotContainsString( 'selected credential', $warning_message );
+	}
+
 	public function test_repository_branch_check_fails_closed_when_cleanup_fails(): void {
 		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
 		$provider  = new DashboardBranchCheckProvider( cleanup_fails: true );
@@ -3644,6 +3672,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 				'package_working_copy',
 				'repository_branch_check_outcome',
 				'repository_branch_check_replayed',
+				'repository_branch_check_replayed_at',
 				'repository_branch_check_evidence',
 				'repository_branch_check_args',
 				'repository_confirm_args',

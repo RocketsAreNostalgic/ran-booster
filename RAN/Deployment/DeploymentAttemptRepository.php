@@ -702,9 +702,17 @@ final class DeploymentAttemptRepository {
 	/**
 	 * Recent terminal attempts for one managed package adoption, newest first.
 	 *
+	 * @param list<string>|null $outcome_codes Optional closed outcome-code allowlist applied before LIMIT.
 	 * @return list<DeploymentAttempt>
 	 */
-	public function recent_terminal_package_attempts( string $package_type, string $package_slug, ?string $adoption_token = null, int $limit = 20 ): array {
+	public function recent_terminal_package_attempts(
+		string $package_type,
+		string $package_slug,
+		?string $adoption_token = null,
+		int $limit = 20,
+		?int $before_id = null,
+		?array $outcome_codes = null
+	): array {
 		if ( null === $adoption_token ) {
 			return array();
 		}
@@ -712,24 +720,39 @@ final class DeploymentAttemptRepository {
 		$fragment = '"adoption_token":"' . $adoption_token . '"';
 		$this->assert_package_type( $package_type );
 		$this->assert_package_slug( $package_slug );
-		$limit    = $this->history_limit( $limit );
-		$query    = $this->prepare(
+		$limit = $this->history_limit( $limit );
+		$query = $this->prepare(
 			'SELECT * FROM %i AS attempts
 			WHERE attempts.package_type = %s
 				AND attempts.package_slug = %s
 				AND attempts.state IN (%s, %s, %s)
 				AND attempts.finished_at IS NOT NULL
-				AND LOCATE(BINARY %s, BINARY attempts.request_json) > 0
-			ORDER BY attempts.id DESC LIMIT %d',
+				AND LOCATE(BINARY %s, BINARY attempts.request_json) > 0',
 			$this->table_name,
 			$package_type,
 			$package_slug,
 			DeploymentState::SUCCEEDED->value,
 			DeploymentState::FAILED->value,
 			DeploymentState::NEEDS_ATTENTION->value,
-			$fragment,
-			$limit
+			$fragment
 		);
+		if ( null !== $outcome_codes ) {
+			$codes = array_values( array_unique( $outcome_codes ) );
+			if ( array() === $codes ) {
+				return array();
+			}
+			foreach ( $codes as $code ) {
+				DeploymentOutcome::from_code( $code );
+			}
+			$query .= $this->prepare(
+				' AND attempts.outcome_code IN (' . implode( ', ', array_fill( 0, count( $codes ), '%s' ) ) . ')',
+				...$codes
+			);
+		}
+		if ( null !== $before_id ) {
+			$query .= $this->prepare( ' AND attempts.id < %d', $this->positive_id( $before_id ) );
+		}
+		$query   .= $this->prepare( ' ORDER BY attempts.id DESC LIMIT %d', $limit );
 		$attempts = array_map( array( DeploymentAttempt::class, 'from_database' ), $this->read_rows( $query ) );
 		foreach ( $attempts as $attempt ) {
 			if ( $attempt->get_request()->adoption_token !== $adoption_token ) {

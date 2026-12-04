@@ -677,11 +677,6 @@ final readonly class ProviderSettingsPresenter {
 		if ( null === $adoption_token || '' === $slug ) {
 			return null;
 		}
-		try {
-			$attempts = $this->deployment_attempts->recent_terminal_package_attempts( $type, $slug, $adoption_token );
-		} catch ( Throwable ) {
-			return null;
-		}
 		$provider_code      = (string) $package->get_provider_code();
 		$provider_id        = (string) ( $package->get_provider_repository_id() ?? '' );
 		$repository         = (string) $package->get_repository();
@@ -692,64 +687,88 @@ final readonly class ProviderSettingsPresenter {
 		$current_generation = $uses_credential ? $this->branch_check_evidence->current_generation() : null;
 		$provider_missing   = ! isset( $this->providers->metadata()[ $provider_code ] );
 		$timezone           = function_exists( 'wp_timezone' ) ? wp_timezone() : new DateTimeZone( 'UTC' );
+		$page_size          = 20;
+		$before_id          = null;
 
-		foreach ( $attempts as $attempt ) {
-			if ( ! $attempt->get_state()->is_terminal() ) {
-				continue;
+		while ( true ) {
+			try {
+				$attempts = $this->deployment_attempts->recent_terminal_package_attempts(
+					$type,
+					$slug,
+					$adoption_token,
+					$page_size,
+					$before_id,
+					RepositoryBranchCheckEvidenceStore::DEPLOYMENT_EVIDENCE_CODES
+				);
+			} catch ( Throwable ) {
+				return null;
 			}
-			$data    = $attempt->safe_data();
-			$request = $attempt->get_request();
-			$code    = $data['outcome_code'];
-			$at      = $data['finished_at'];
-			if ( null === $code || null === $at
-				|| 'update' !== $data['operation']
-				|| PackageSource::BRANCH->value !== $data['package_source']
-				|| null !== $request->selected_commit
-				|| null !== $request->expected_identifier
-				|| $provider_code !== $data['provider']
-				|| $provider_id !== $data['provider_repository_id']
-				|| $repository !== $request->repository
-				|| $branch !== $request->configured_branch
-				|| ( 'webhook' !== $data['source'] && $branch !== $data['requested_ref'] )
-				|| $is_private !== $request->is_private
-				|| $credential_id !== $request->credential_id ) {
-				continue;
+			if ( array() === $attempts ) {
+				return null;
 			}
-			if ( null !== $current_generation ) {
-				if ( $current_generation > 0 && $request->credential_generation !== $current_generation ) {
+
+			foreach ( $attempts as $attempt ) {
+				if ( ! $attempt->get_state()->is_terminal() ) {
 					continue;
 				}
-				if ( 0 === $current_generation && null !== $request->credential_generation && 0 !== $request->credential_generation ) {
+				$data    = $attempt->safe_data();
+				$request = $attempt->get_request();
+				$code    = $data['outcome_code'];
+				$at      = $data['finished_at'];
+				if ( null === $code || null === $at
+					|| 'update' !== $data['operation']
+					|| PackageSource::BRANCH->value !== $data['package_source']
+					|| null !== $request->selected_commit
+					|| null !== $request->expected_identifier
+					|| $provider_code !== $data['provider']
+					|| $provider_id !== $data['provider_repository_id']
+					|| $repository !== $request->repository
+					|| $branch !== $request->configured_branch
+					|| ( 'webhook' !== $data['source'] && $branch !== $data['requested_ref'] )
+					|| $is_private !== $request->is_private
+					|| $credential_id !== $request->credential_id ) {
 					continue;
 				}
-			}
-			if ( $provider_missing && \RAN\Deployment\DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE === $code ) {
-				continue;
-			}
-			$outcome = RepositoryBranchCheckEvidenceStore::outcome_from_deployment_code( $code, $branch === $data['requested_ref'] );
-			if ( null === $outcome ) {
-				continue;
-			}
-			$bounds = RepositoryBranchCheckEvidenceStore::local_timestamp_utc_bounds( $at, $timezone );
-			if ( null === $bounds ) {
-				continue;
-			}
-			$utc = new DateTimeZone( 'UTC' );
-			if ( $bounds['earliest'] === $bounds['latest'] ) {
+				if ( null !== $current_generation ) {
+					if ( $current_generation > 0 && $request->credential_generation !== $current_generation ) {
+						continue;
+					}
+					if ( 0 === $current_generation && null !== $request->credential_generation && 0 !== $request->credential_generation ) {
+						continue;
+					}
+				}
+				if ( $provider_missing && \RAN\Deployment\DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE === $code ) {
+					continue;
+				}
+				$outcome = RepositoryBranchCheckEvidenceStore::outcome_from_deployment_code( $code, $branch === $data['requested_ref'] );
+				if ( null === $outcome ) {
+					continue;
+				}
+				$bounds = RepositoryBranchCheckEvidenceStore::local_timestamp_utc_bounds( $at, $timezone );
+				if ( null === $bounds ) {
+					continue;
+				}
+				$utc = new DateTimeZone( 'UTC' );
+				if ( $bounds['earliest'] === $bounds['latest'] ) {
+					return array(
+						'outcome' => $outcome,
+						'at'      => ( new DateTimeImmutable( '@' . $bounds['earliest'] ) )->setTimezone( $utc )->format( 'Y-m-d\TH:i:s\Z' ),
+					);
+				}
+
 				return array(
-					'outcome' => $outcome,
-					'at'      => ( new DateTimeImmutable( '@' . $bounds['earliest'] ) )->setTimezone( $utc )->format( 'Y-m-d\TH:i:s\Z' ),
+					'outcome'     => $outcome,
+					'at'          => $at,
+					'earliest_at' => ( new DateTimeImmutable( '@' . $bounds['earliest'] ) )->setTimezone( $utc )->format( 'Y-m-d\TH:i:s\Z' ),
 				);
 			}
 
-			return array(
-				'outcome'     => $outcome,
-				'at'          => $at,
-				'earliest_at' => ( new DateTimeImmutable( '@' . $bounds['earliest'] ) )->setTimezone( $utc )->format( 'Y-m-d\TH:i:s\Z' ),
-			);
+			$next_before_id = $attempts[ count( $attempts ) - 1 ]->get_id();
+			if ( count( $attempts ) < $page_size || $next_before_id <= 1 || ( null !== $before_id && $next_before_id >= $before_id ) ) {
+				return null;
+			}
+			$before_id = $next_before_id;
 		}
-
-		return null;
 	}
 
 	private function effective_branch_check_profile( Package $package ): ?string {

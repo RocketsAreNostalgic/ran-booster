@@ -6,7 +6,6 @@ namespace RAN\Tests\Portability;
 
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\PublicRepositoryLookupProfileStore;
 use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\PackageOperationService;
 use RAN\Portability\BlueprintCredential;
@@ -18,6 +17,7 @@ use RAN\Portability\PackageBlueprint;
 use RAN\Portability\PortabilityApplicationService;
 use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderCredentialPolicy;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
@@ -30,10 +30,12 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
+use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use ReflectionClass;
 
 require_once __DIR__ . '/../Support/PackageOperationGlobalWordPressFunctions.php';
 require_once __DIR__ . '/../Support/PackageOperationWordPressFunctions.php';
+require_once __DIR__ . '/../Support/InMemoryPublicRepositoryLookupProfileStore.php';
 
 /** Apply of one reviewed public lookup decision, apart from any package row. */
 final class PublicLookupApplyTest extends TestCase {
@@ -42,45 +44,16 @@ final class PublicLookupApplyTest extends TestCase {
 
 	private SecretsFile $secrets;
 
-	private PublicRepositoryLookupProfileStore $lookups;
+	private InMemoryPublicRepositoryLookupProfileStore $lookups;
 
-	/** @var \ArrayObject<string, string> Saved lookup profiles by provider. */
-	private \ArrayObject $profiles;
-
-	/** @var \ArrayObject<int, string> Bumps and saves, in order. */
-	private \ArrayObject $writes;
+	/** @var list<string> Each bump records the saved profile it saw, so a bump after the save shows. */
+	private array $bumps = array();
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
-		$this->path     = sys_get_temp_dir() . '/ran-booster-lookup-' . bin2hex( random_bytes( 8 ) ) . '.php';
-		$this->secrets  = SecretsFileTestFactory::create( $this->path, array(), ShippedSecretPolicyCatalog::create() );
-		$this->profiles = new \ArrayObject();
-		$this->writes   = new \ArrayObject();
-		$this->lookups  = new class( $this->profiles, $this->writes ) extends PublicRepositoryLookupProfileStore {
-			/**
-			 * @param \ArrayObject<string, string> $profiles
-			 * @param \ArrayObject<int, string>    $writes
-			 */
-			public function __construct( private \ArrayObject $profiles, private \ArrayObject $writes ) {
-			}
-
-			public function set( string $provider, ?string $profile_id ): void {
-				$this->writes[] = 'set:' . $provider . '=' . $profile_id;
-				parent::set( $provider, $profile_id );
-			}
-
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The in-memory fixture has no cache to bypass.
-			protected function read_option( bool $fresh = false ): mixed {
-				return $this->profiles->getArrayCopy();
-			}
-
-			/** @param array<string, string> $replacement */
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassBeforeLastUsed -- The in-memory fixture has no concurrent writer to compare against.
-			protected function write_option( mixed $expected, array $replacement ): bool {
-				$this->profiles->exchangeArray( $replacement );
-				return true;
-			}
-		};
+		$this->path    = sys_get_temp_dir() . '/ran-booster-lookup-' . bin2hex( random_bytes( 8 ) ) . '.php';
+		$this->secrets = SecretsFileTestFactory::create( $this->path, array(), ShippedSecretPolicyCatalog::create() );
+		$this->lookups = new InMemoryPublicRepositoryLookupProfileStore();
 		$this->secrets->save_credential(
 			'gh',
 			'saved-profile',
@@ -113,22 +86,49 @@ final class PublicLookupApplyTest extends TestCase {
 		self::assertSame( 'lookup_set', $result['status'] );
 		self::assertIsString( $id );
 		self::assertSame( 'Lookup token', $this->secrets->credential_profiles( 'gh' )[ $id ]['label'] ?? null );
-		self::assertSame( array( 'bump:gh', 'set:gh=' . $id ), $this->writes->getArrayCopy() );
+		self::assertSame( array( 'gh=' ), $this->bumps );
 		self::assertSame( 'unchanged', $service->apply_public_lookup( $blueprint, 0, BlueprintCredentialAction::IMPORT, null, $id )['status'] );
-		self::assertCount( 2, $this->writes->getArrayCopy() );
+		self::assertCount( 1, $this->bumps );
 	}
 
 	public function test_saved_credential_replaces_and_unchanged_or_leave_writes_nothing(): void {
-		$this->profiles->exchangeArray( array( 'gh' => 'old-profile' ) );
-		$service = $this->service();
+		$this->lookups->profiles = array( 'gh' => 'old-profile' );
+		$service                 = $this->service();
 
 		self::assertSame( 'unchanged', $service->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::LEAVE, null, 'old-profile' )['status'] );
 		self::assertSame( 'failed', $service->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::TARGET, 'missing-profile', 'old-profile' )['status'] );
-		self::assertSame( array(), $this->writes->getArrayCopy() );
+		self::assertSame( array(), $this->bumps );
 		self::assertSame( 'lookup_replaced', $service->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::TARGET, 'saved-profile', 'old-profile' )['status'] );
-		self::assertSame( array( 'bump:gh', 'set:gh=saved-profile' ), $this->writes->getArrayCopy() );
+		self::assertSame( array( 'gh=old-profile' ), $this->bumps );
+		self::assertSame( array( 'gh' => 'saved-profile' ), $this->lookups->profiles );
 		self::assertSame( 'unchanged', $service->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::TARGET, 'saved-profile', 'saved-profile' )['status'] );
-		self::assertCount( 2, $this->writes->getArrayCopy() );
+		self::assertCount( 1, $this->bumps );
+	}
+
+	public function test_saved_choices_follow_current_provider_policy(): void {
+		// A record the current GitHub policy no longer accepts stays listed but cannot become the lookup.
+		$permissive = new ProviderSecretPolicyCatalog();
+		$permissive->register( ProviderCode::parse( 'gh' ), self::any_kind_policy(), ShippedSecretPolicyCatalog::create()->webhook_policy( 'gh' ) );
+		SecretsFileTestFactory::create( $this->path, array(), $permissive )->save_credential(
+			'gh',
+			'wrong-kind',
+			array(
+				'label'         => 'Retained',
+				'kind'          => 'app',
+				'configuration' => array(),
+			),
+			'retained-secret'
+		);
+		$service = $this->service();
+
+		self::assertTrue( $this->secrets->credential_profiles( 'gh' )['wrong-kind']['configured'] );
+		self::assertFalse( $service->accepts_lookup_profile( 'gh', 'wrong-kind' ) );
+		self::assertSame( 'failed', $service->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::TARGET, 'wrong-kind', '' )['status'] );
+		self::assertSame( array(), $this->lookups->profiles );
+
+		$this->secrets = SecretsFileTestFactory::create( $this->path, array( 'RAN_BOOSTER_GITHUB_TOKEN' => 'ghp_' . str_repeat( 'b', 36 ) ), ShippedSecretPolicyCatalog::create() );
+		self::assertSame( 'lookup_set', $this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::TARGET, SecretsFile::CONSTANT_PROFILE, '' )['status'] );
+		self::assertSame( array( 'gh' => SecretsFile::CONSTANT_PROFILE ), $this->lookups->profiles );
 	}
 
 	public function test_a_lookup_changed_since_review_is_refused_before_any_write(): void {
@@ -137,20 +137,48 @@ final class PublicLookupApplyTest extends TestCase {
 			array( array( 'gh' => 'old-profile' ), '' ),
 			array( array( 'gh' => 'new-profile' ), 'old-profile' ),
 		) as list( $profiles, $expected ) ) {
-			$this->profiles->exchangeArray( $profiles );
-			$result = $this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::IMPORT, null, $expected );
+			$this->lookups->profiles = $profiles;
+			$result                  = $this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::IMPORT, null, $expected );
 			self::assertSame( 'changed', $result['status'] );
 			self::assertSame( 'Public repository lookup changed on this site. Review the Blueprint again.', $result['message'] );
+			self::assertSame( $profiles, $this->lookups->profiles );
 		}
-		self::assertSame( array(), $this->writes->getArrayCopy() );
+		self::assertSame( array(), $this->bumps );
 		self::assertSame( array(), array_diff( array_keys( $this->secrets->credential_profiles( 'gh' ) ), array( 'saved-profile' ) ) );
+
+		// Neither the check nor the write trusts a stale cached read.
+		$this->lookups->profiles   = array( 'gh' => 'new-profile' );
+		$this->lookups->stale_read = array( 'gh' => 'old-profile' );
+		self::assertSame( 'changed', $this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::TARGET, 'saved-profile', 'old-profile' )['status'] );
+	}
+
+	public function test_a_change_during_the_write_is_refused_for_the_same_provider_and_retried_for_another(): void {
+		$lookups                 = $this->lookups;
+		$lookups->before_write   = static function () use ( $lookups ): void {
+			$lookups->profiles['gh'] = SecretsFile::CONSTANT_PROFILE;
+		};
+		$this->lookups->profiles = array( 'gh' => 'old-profile' );
+		self::assertSame( 'changed', $this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::TARGET, 'saved-profile', 'old-profile' )['status'] );
+		self::assertSame( array( 'gh' => SecretsFile::CONSTANT_PROFILE ), $lookups->profiles );
+
+		$lookups->before_write = static function () use ( $lookups ): void {
+			$lookups->profiles['bb'] = 'other-profile';
+		};
+		self::assertSame( 'lookup_replaced', $this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::TARGET, 'saved-profile', SecretsFile::CONSTANT_PROFILE )['status'] );
+		self::assertSame(
+			array(
+				'bb' => 'other-profile',
+				'gh' => 'saved-profile',
+			),
+			$lookups->profiles
+		);
 	}
 
 	public function test_a_provider_without_default_lookup_is_unavailable_and_a_role_less_credential_is_invalid(): void {
 		foreach ( array( $this->service( false ), $this->service( null ) ) as $service ) {
 			self::assertSame( 'provider_unavailable', $service->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::IMPORT, null, '' )['status'] );
 		}
-		self::assertSame( array(), $this->writes->getArrayCopy() );
+		self::assertSame( array(), $this->bumps );
 
 		$package = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', '123', 'owner/repository', 'main', null );
 		$plain   = new PackageBlueprint(
@@ -186,14 +214,17 @@ final class PublicLookupApplyTest extends TestCase {
 
 	/** @param bool|null $supports_default Null registers no provider. */
 	private function service( ?bool $supports_default = true ): PortabilityApplicationService {
-		$evidence = new class( $this->writes ) extends RepositoryBranchCheckEvidenceStore {
-			/** @param \ArrayObject<int, string> $writes */
-			public function __construct( private \ArrayObject $writes ) {
+		$evidence = new class(
+			function ( string $provider ): void {
+				$this->bumps[] = $provider . '=' . ( $this->lookups->profiles[ $provider ] ?? '' );
+			}
+		) extends RepositoryBranchCheckEvidenceStore {
+			public function __construct( private \Closure $record ) {
 				parent::__construct();
 			}
 
 			public function bump_provider_generation( string $provider ): void {
-				$this->writes[] = 'bump:' . $provider;
+				( $this->record )( $provider );
 			}
 		};
 		$plugins  = $this->createStub( PluginRepository::class );
@@ -209,6 +240,33 @@ final class PublicLookupApplyTest extends TestCase {
 			public_lookup_profiles: $this->lookups,
 			branch_check_evidence: $evidence
 		);
+	}
+
+	private static function any_kind_policy(): ProviderCredentialPolicy {
+		return new class() implements ProviderCredentialPolicy {
+			public function get_provider(): ProviderCode {
+				return ProviderCode::parse( 'gh' );
+			}
+
+			/** @return array{label:string,kind:string,configuration:array<string,mixed>,secret:string} */
+			public function normalize_credential( array $metadata, mixed $secret ): array {
+				return array(
+					'label'         => (string) $metadata['label'],
+					'kind'          => (string) $metadata['kind'],
+					'configuration' => array(),
+					'secret'        => (string) $secret,
+				);
+			}
+
+			public function get_constant_names(): array {
+				return array();
+			}
+
+			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture keeps the production contract; it has no constant credential.
+			public function credential_from_constants( array $constants ): ?array {
+				return null;
+			}
+		};
 	}
 
 	private static function provider( bool $supports_default ): RepositoryProvider&CredentialedPublicRepositoryBrowser {

@@ -484,6 +484,12 @@ final class ManagedPackageBlueprintExporterTest extends TestCase {
 					self::addToAssertionCount( 1 );
 				}
 			}
+
+			// A cached preference another request has since cleared cannot grant the exception.
+			$lookups->profiles   = array();
+			$lookups->stale_read = array( 'gh' => 'lookup-profile' );
+			$this->expectException( InvalidArgumentException::class );
+			$exporter->export( array( 'gh' => array( 'package-profile', 'lookup-profile' ) ) );
 		} finally {
 			foreach ( array( $path, $path . '.lock' ) as $file ) {
 				if ( is_file( $file ) ) {

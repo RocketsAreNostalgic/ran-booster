@@ -183,13 +183,15 @@ from any package card for the same record. When the target has no lookup
 setting it offers *Import this credential*, *Use a saved credential* or *Leave
 unset* (the default). When it has one, it offers *Keep current* (the default),
 *Replace with this credential* or *Replace with a saved credential*. Saved
-choices are the provider's configured profiles, including a `wp-config.php`
-credential. A provider that is missing or has no default lookup is shown as
+choices are the provider's configured profiles that its current credential
+policy still accepts, including a `wp-config.php` credential. A provider that is missing or has no default lookup is shown as
 unavailable.
 
 Apply sends the lookup decision on its own, after any selected package rows or
 with none. It carries the lookup profile the reviewer saw; if the target's
-setting has changed since, Apply refuses with *Review the Blueprint again*.
+setting has changed since, including during the save itself, Apply refuses
+with *Review the Blueprint again*. If the response is lost, the page says the
+outcome is unconfirmed rather than unchanged.
 Otherwise it invalidates earlier public checks and saves the profile, as the
 provider credentials screen does. It logs one code-only line and records no
 Activity row.

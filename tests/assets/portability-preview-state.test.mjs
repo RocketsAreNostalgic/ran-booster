@@ -541,6 +541,9 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 	);
 	const lookupTarget = lookupControl('[data-portability-lookup-target]', '');
 	lookupTarget.disabled = true;
+	lookupTarget.options = (options.lookupChoices ?? ['saved-id']).map(
+		(value) => ({ value, disabled: false })
+	);
 	const lookupAttributes = {
 		'data-portability-lookup-ordinal': '0',
 		'data-portability-lookup-current': options.lookupCurrent ?? '',
@@ -1857,11 +1860,102 @@ test('a saved lookup choice carries its target and a changed lookup drops the de
 			state.results.items.at(-1).textContent,
 			'All selected changes were applied.'
 		);
+		assert.equal(state.noticeCalls.at(-1).intent, 'warning');
 		assert.equal(state.lookupActions.target.checked, true);
 		assert.equal(state.apply.disabled, false);
 
 		state.lookupCard.attributes['data-portability-lookup-current'] =
 			'other-id';
+		state.listeners.get('form:submit')({ preventDefault() {} });
+		await tick();
+		assert.equal(state.apply.disabled, true);
+	} finally {
+		cleanup();
+	}
+});
+
+test('a lookup import counts in the summary, a lost response is unconfirmed and a refusal is never a success', async () => {
+	const responses = [
+		{
+			json: async () => {
+				throw new SyntaxError('Unexpected end of JSON input');
+			},
+		},
+		success('', {
+			message:
+				'Public repository lookup is unavailable for this Git provider on this site.',
+			status: 'provider_unavailable',
+		}),
+	];
+	const state = importFixture(
+		(data) =>
+			data.get('action') === 'ran_booster_apply_blueprint'
+				? responses.shift()
+				: success('<table>review</table>'),
+		{ '<table>review</table>': [] },
+		{ lookup: true }
+	);
+
+	try {
+		loadFunction('initPortabilityPreview')();
+		state.listeners.get('form:submit')({ preventDefault() {} });
+		await tick();
+		chooseLookup(state, 'import');
+		assert.match(
+			state.applySummary.textContent,
+			/Credentials to import: 1/
+		);
+		assert.match(
+			state.applySummary.textContent,
+			/Saved credentials to use: 0/
+		);
+
+		await state.listeners.get('apply:click')();
+		assert.match(
+			state.results.items[0].children[0].children[0].textContent,
+			/could not confirm whether public repository lookup changed/
+		);
+		assert.equal(state.noticeCalls.at(-1).intent, 'warning');
+		assert.notEqual(
+			state.results.items.at(-1).textContent,
+			'All selected changes were applied.'
+		);
+
+		// The live setting is unchanged on review, so the decision stands and can be retried.
+		assert.equal(state.apply.disabled, false);
+		await state.listeners.get('apply:click')();
+		assert.equal(state.noticeCalls.at(-1).intent, 'error');
+		assert.ok(
+			state.noticeCalls.every(({ intent }) => intent !== 'success')
+		);
+	} finally {
+		cleanup();
+	}
+});
+
+test('a saved lookup choice that disappears on review is dropped rather than left blank', async () => {
+	const state = importFixture(
+		() => success('<table>review</table>'),
+		{ '<table>review</table>': [] },
+		{
+			lookup: true,
+			lookupCurrent: 'old-id',
+			lookupChoices: ['saved-id', 'other-id'],
+		}
+	);
+
+	try {
+		loadFunction('initPortabilityPreview')();
+		state.listeners.get('form:submit')({ preventDefault() {} });
+		await tick();
+		chooseLookup(state, 'target', 'saved-id');
+		assert.equal(state.apply.disabled, false);
+		assert.match(
+			state.applySummary.textContent,
+			/Saved credentials to use: 1/
+		);
+
+		state.lookupTarget.options = [{ value: 'other-id', disabled: false }];
 		state.listeners.get('form:submit')({ preventDefault() {} });
 		await tick();
 		assert.equal(state.apply.disabled, true);

@@ -67,16 +67,15 @@ final readonly class PortabilityApplicationService {
 		if ( ! $browser instanceof CredentialedPublicRepositoryBrowser || ! $browser->get_public_repository_browse_metadata()->supports_provider_default_profile ) {
 			return $this->result( 'provider_unavailable', __( 'Public repository lookup is unavailable for this Git provider on this site.', 'ran-booster' ) );
 		}
-		$current = $this->public_lookup_profiles->get( $credential->provider ) ?? '';
+		$changed = $this->result( 'changed', __( 'Public repository lookup changed on this site. Review the Blueprint again.', 'ran-booster' ) );
+		$current = $this->public_lookup_profiles->get_fresh( $credential->provider ) ?? '';
 		if ( ! hash_equals( $expected_current_id, $current ) ) {
-			return $this->result( 'changed', __( 'Public repository lookup changed on this site. Review the Blueprint again.', 'ran-booster' ) );
+			return $changed;
 		}
 		if ( BlueprintCredentialAction::IMPORT === $action ) {
 			$this->assert_local_secret_store_ready();
 			$profile_id = $this->secrets->import_credentials_if_absent( $blueprint, $credential )[0] ?? throw new InvalidArgumentException();
-		} elseif ( BlueprintCredentialAction::TARGET === $action && null !== $target_id
-			&& 1 === preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/', $target_id )
-			&& ! empty( $this->secrets->credential_profiles( $credential->provider )[ $target_id ]['configured'] ) ) {
+		} elseif ( BlueprintCredentialAction::TARGET === $action && null !== $target_id && $this->accepts_lookup_profile( $credential->provider, $target_id ) ) {
 			$profile_id = $target_id;
 		} elseif ( BlueprintCredentialAction::TARGET === $action ) {
 			return $this->result( 'failed', __( 'The saved credential is no longer available. Review the Blueprint again.', 'ran-booster' ) );
@@ -86,12 +85,24 @@ final readonly class PortabilityApplicationService {
 		if ( $profile_id === $current ) {
 			return $this->result( 'unchanged', __( 'Public repository lookup already uses this credential.', 'ran-booster' ) );
 		}
+		// Invalidate first, as the credentials screen does; a refused write only over-invalidates.
 		$this->branch_check_evidence->bump_provider_generation( $credential->provider );
-		$this->public_lookup_profiles->set( $credential->provider, $profile_id );
+		if ( ! $this->public_lookup_profiles->set_if_current( $credential->provider, $profile_id, $current ) ) {
+			return $changed;
+		}
 
 		return '' === $current
 			? $this->result( 'lookup_set', __( 'Public repository lookup now uses this credential.', 'ran-booster' ) )
 			: $this->result( 'lookup_replaced', __( 'Public repository lookup credential replaced.', 'ran-booster' ) );
+	}
+
+	/** Whether the current provider policy still accepts this saved credential, as a lookup choice or target. */
+	public function accepts_lookup_profile( string $provider, string $profile_id ): bool {
+		try {
+			return 1 === preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/', $profile_id ) && $this->secrets->has_available_credential( $provider, $profile_id );
+		} catch ( Throwable ) {
+			return false;
+		}
 	}
 
 	/** @return array{state:string,current:?array<string,mixed>,requested:array<string,mixed>,differences:list<string>,requested_selection:?array<string,mixed>,installed_equality:string,source_access:string,package_inspection:string} */

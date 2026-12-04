@@ -223,12 +223,16 @@ Review (PT-019) gives each lookup credential its own card, apart from any
 package card. With no target setting the choices are import, use a saved
 credential, or leave unset. With one, they are keep current, replace with this
 credential, or replace with a saved credential. Saved choices include a
-`wp-config.php` credential, matching the provider credentials screen. Keep or
+`wp-config.php` credential, matching the provider credentials screen, and
+Review and Apply both offer only profiles the current provider policy accepts. Keep or
 leave is the default, so Apply never changes a target's lookup unasked.
 
 Apply carries the reviewed current lookup profile as `expected_current_id` and
 refuses as `changed` when a fresh read differs, whether the setting was added,
-cleared or replaced. Apply may run with no package selected. It invalidates
+cleared or replaced. The store repeats that check on every compare-and-set
+snapshot, so a same-provider change during the write is refused while another
+provider's change is retried. Export's lookup check also reads past the option
+cache. Apply may run with no package selected. It invalidates
 earlier public checks before saving, as the credentials screen does, and its
 outcome is never a package outcome.
 

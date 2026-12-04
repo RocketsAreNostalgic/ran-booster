@@ -4059,8 +4059,8 @@ PHP;
 	}
 
 	public function test_lookup_cards_offer_option_a_choices_for_each_target_lookup_state(): void {
-		$package    = $this->blueprint_package( 'plugin', null, 'fixture' );
-		$blueprint  = new PackageBlueprint(
+		$package   = $this->blueprint_package( 'plugin', null, 'fixture' );
+		$blueprint = new PackageBlueprint(
 			array( $package ),
 			array(
 				new BlueprintCredential(
@@ -4080,7 +4080,7 @@ PHP;
 				new BlueprintCredential( 'missing', 'Orphan token', 'api-key', array(), 'orphan-secret-canary', array(), true ),
 			)
 		);
-		$profiles   = array(
+		$profiles  = array(
 			array(
 				'id'         => 'saved_one',
 				'label'      => 'Saved one',
@@ -4099,10 +4099,28 @@ PHP;
 				'source'     => 'file',
 				'configured' => false,
 			),
+			array(
+				'id'         => 'wrong_kind',
+				'label'      => 'Retained wrong kind',
+				'source'     => 'file',
+				'configured' => true,
+			),
 		);
+		$secrets   = $this->createStub( SecretsFile::class );
+		// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed -- The callback keeps the stubbed method's signature; only the profile matters.
+		$secrets->method( 'has_available_credential' )->willReturnCallback( static fn ( ProviderCode|string $provider, ?string $id = null ): bool => 'wrong_kind' !== $id );
 		$reflection = new ReflectionClass( PortabilityController::class );
 		$controller = $this->controller();
 		$reflection->getProperty( 'links' )->setValue( $controller, null );
+		$reflection->getProperty( 'application' )->setValue(
+			$controller,
+			new PortabilityApplicationService(
+				new BlueprintReviewer( $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ) ),
+				new BlueprintRepositoryVerifier( new ProviderRegistry( array(), new ProviderSecretPolicyCatalog() ), $secrets ),
+				( new ReflectionClass( PackageOperationService::class ) )->newInstanceWithoutConstructor(),
+				$secrets
+			)
+		);
 		$render = function ( string $current, string $label ) use ( $reflection, $controller, $blueprint, $profiles ): string {
 			$provider_list = array(
 				array(
@@ -4129,8 +4147,9 @@ PHP;
 			self::assertStringContainsString( $expected, $unset );
 		}
 		self::assertMatchesRegularExpression( '/name="lookup_decisions\[0\]\[action\]" value="leave" data-portability-lookup-action\s+checked/', $unset );
-		// Only the package card lists it; lookup choices are configured profiles only.
+		// Only the package card lists these; lookup choices are configured profiles the current policy accepts.
 		self::assertSame( 1, substr_count( $unset, 'value="unconfigured"' ) );
+		self::assertSame( 1, substr_count( $unset, 'value="wrong_kind"' ) );
 		self::assertSame( 1, substr_count( $unset, 'Public repository lookup is unavailable for this Git provider on this site.' ) );
 		self::assertStringNotContainsString( 'lookup_decisions[1]', $unset );
 
@@ -4161,7 +4180,7 @@ PHP;
 		);
 		$this->set_uploaded_blueprint( $file );
 		$secrets = $this->createStub( SecretsFile::class );
-		$secrets->method( 'credential_profiles' )->willReturn( array( 'saved-profile' => array( 'configured' => true ) ) );
+		$secrets->method( 'has_available_credential' )->willReturn( true );
 		$lookups           = new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore();
 		$evidence          = new class() extends \RAN\Admin\RepositoryBranchCheckEvidenceStore {
 			public int $bumps = 0;
@@ -4214,7 +4233,9 @@ PHP;
 				array( true, true, 'import', 'saved-profile', '' ),
 				array( true, false, 'target', 'saved-profile', 'other-profile' ),
 				array( true, false, 'target', 'saved-profile', '' ),
+				array( true, false, 'target', 'other-profile', 'saved-profile' ),
 			) as list( $authority, $file_mods, $action, $target, $expected ) ) {
+				$lookups->fail_writes                                    = 'other-profile' === $target && 'saved-profile' === $expected;
 				$GLOBALS['ran_booster_repository_admin_capabilities']    = array( 'activate_plugins' => $authority );
 				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $file_mods;
 				$_POST['lookup_action']                                  = $action;
@@ -4225,6 +4246,7 @@ PHP;
 				}
 				$result     = $controller->handle_apply();
 				$outcomes[] = $result['success'] ? $result['data']['status'] : $result['status'];
+				$message    = $result['data']['message'] ?? null;
 			}
 			$lines = $this->captured_log_lines();
 		} finally {
@@ -4234,15 +4256,17 @@ PHP;
 			unlink( $file );
 		}
 
-		self::assertSame( array( 403, 403, 400, 'changed', 'lookup_set' ), $outcomes );
+		self::assertSame( array( 403, 403, 400, 'changed', 'lookup_set', 'failed' ), $outcomes );
+		self::assertSame( 'Public repository lookup was not changed. Review the Blueprint again.', $message ?? null );
 		self::assertSame( array( 'gh' => 'saved-profile' ), $lookups->profiles );
-		self::assertSame( 1, $evidence->bumps );
+		self::assertSame( 2, $evidence->bumps );
 		self::assertSame(
 			array(
 				'[ran-booster] Blueprint credential use refused. {"operation":"portability_credentials","outcome_code":"credential_authority_missing"}',
 				'[ran-booster] Blueprint credential use refused. {"operation":"portability_credentials","outcome_code":"file_mods_disallowed"}',
 				'[ran-booster] Blueprint lookup credential apply finished. {"operation":"portability_apply","step":"public_lookup","outcome_code":"changed","provider":"gh"}',
 				'[ran-booster] Blueprint lookup credential apply finished. {"operation":"portability_apply","step":"public_lookup","outcome_code":"lookup_set","provider":"gh"}',
+				'[ran-booster] Blueprint lookup credential apply finished. {"operation":"portability_apply","step":"public_lookup","outcome_code":"failed","provider":"gh"}',
 			),
 			$lines
 		);
@@ -4275,7 +4299,7 @@ PHP;
 		$this->export_activity                   = new \RAN\Tests\Activity\ActivityConnection();
 
 		return new PortabilityController(
-			new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets ?? new SecretsFile( null, array() ) ),
+			new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets ?? new SecretsFile( null, array() ), public_lookup_profiles: new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore() ),
 			new BlueprintArchive(),
 			( new ReflectionClass( PortabilityApplicationService::class ) )->newInstanceWithoutConstructor(),
 			( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),

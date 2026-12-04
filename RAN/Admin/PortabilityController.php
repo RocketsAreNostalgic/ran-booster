@@ -683,16 +683,18 @@ final readonly class PortabilityController {
 			$provider = $credential->provider;
 			$result   = $this->application->apply_public_lookup( $blueprint, $ordinal, $action, $target, $expected );
 		} catch ( Throwable $failure ) {
-			if ( isset( $refusal_code ) ) {
-				$message = self::archive_refusal_message( $refusal_code );
-				return fn (): mixed => wp_send_json_success(
-					array(
-						'status'  => 'failed',
-						'message' => $message,
-					)
+			$result = array(
+				'status'  => 'failed',
+				'message' => isset( $refusal_code ) ? self::archive_refusal_message( $refusal_code ) : __( 'Public repository lookup was not changed. Review the Blueprint again.', 'ran-booster' ),
+			);
+			if ( ! isset( $refusal_code ) && $failure instanceof LocalSecretStoreUnavailable ) {
+				$result = array(
+					'status'           => 'failed',
+					'category'         => LocalSecretStoreUnavailable::CATEGORY,
+					'message'          => __( 'Target credential storage is unavailable. Configure secure storage, then review the Blueprint again.', 'ran-booster' ),
+					'credential_state' => 'unavailable',
 				);
 			}
-			$result = $this->apply_failure( $failure );
 		}
 		BoosterLogger::log(
 			'Blueprint lookup credential apply finished.',
@@ -701,6 +703,7 @@ final readonly class PortabilityController {
 					'operation'    => 'portability_apply',
 					'step'         => 'public_lookup',
 					'outcome_code' => $result['status'],
+					'state'        => $result['category'] ?? null,
 					'provider'     => $provider,
 				)
 			)
@@ -1280,7 +1283,13 @@ final readonly class PortabilityController {
 					'decision_required' => ! empty( $provider['provider_default_public_lookup_profile'] ),
 					'current_id'        => $current,
 					'current_label'     => (string) ( $lookup['configured_label'] ?? '' ),
-					'target_choices'    => array_values( array_filter( $provider['credential_profiles'] ?? array(), static fn ( array $candidate ): bool => ! empty( $candidate['configured'] ) && ( $candidate['id'] ?? null ) !== $current ) ),
+					'target_choices'    => array_values(
+						array_filter(
+							$provider['credential_profiles'] ?? array(),
+							fn ( array $candidate ): bool => ! empty( $candidate['configured'] ) && ( $candidate['id'] ?? null ) !== $current
+								&& $this->application->accepts_lookup_profile( $credential->provider, (string) ( $candidate['id'] ?? '' ) )
+						)
+					),
 				);
 			}
 			if ( array() === $credential->packages ) {

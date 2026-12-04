@@ -179,7 +179,7 @@ final readonly class ManagedPackageBlueprintExporter {
 				continue;
 			}
 			// A fresh read: a credential no selected package uses travels only as the provider's current lookup profile.
-			$lookup = ( $lookups[ $provider ] ??= (string) $this->public_lookup_profiles->get( $provider ) ) === $credential_id;
+			$lookup = ( $lookups[ $provider ] ??= (string) $this->public_lookup_profiles->get_fresh( $provider ) ) === $credential_id;
 			if ( null === $package && ! $lookup ) {
 				continue;
 			}

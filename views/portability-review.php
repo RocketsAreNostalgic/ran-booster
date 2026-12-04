@@ -260,7 +260,7 @@ $portability_credential_rows      = array_diff_key( $portability_credential_rows
 		$ordinal        = max( 0, (int) ( $lookup['ordinal'] ?? 0 ) );
 		$current_id     = (string) ( $lookup['current_id'] ?? '' );
 		$current_label  = '' !== (string) ( $lookup['current_label'] ?? '' ) ? (string) $lookup['current_label'] : __( 'Unavailable saved credential', 'ran-booster' );
-		$target_choices = is_array( $lookup['target_choices'] ?? null ) ? array_slice( $lookup['target_choices'], 0, 50 ) : array();
+		$target_choices = is_array( $lookup['target_choices'] ?? null ) ? $lookup['target_choices'] : array();
 		$target_id      = 'ran-booster-portability-credential-lookup-target-' . $ordinal;
 		// The target keeps its lookup setting unless the reviewer chooses otherwise.
 		$lookup_actions = '' === $current_id

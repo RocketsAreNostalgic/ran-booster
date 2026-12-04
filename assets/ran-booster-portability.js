@@ -644,7 +644,8 @@
 				master.indeterminate =
 					selected > 0 && selected < choices.length;
 			}
-			const lookupChanges = pendingLookups().length;
+			const lookupDecisions = pendingLookups();
+			const lookupChanges = lookupDecisions.length;
 			if (apply) {
 				apply.disabled =
 					(selected === 0 && lookupChanges === 0) || !reviewConfirmed;
@@ -677,6 +678,14 @@
 					)?.value;
 					if (savedCredential) {
 						targets.add('package:' + savedCredential);
+					}
+				});
+				// A dual-use record counts once: its ordinal is shared with the package decision.
+				lookupDecisions.forEach(function ([ordinal, decision]) {
+					if (decision.action === 'import') {
+						imports.add(ordinal);
+					} else {
+						targets.add('package:' + decision.targetId);
 					}
 				});
 				const packageChanges = selectedRowElements.filter(
@@ -795,20 +804,29 @@
 									'"]'
 							)
 						: null;
+					const target = card.querySelector(
+						'[data-portability-lookup-target]'
+					);
+					const savedGone =
+						decision?.action === 'target' &&
+						!Array.from(target?.options || []).some(
+							(option) =>
+								option.value === decision.targetId &&
+								!option.disabled
+						);
 					if (
 						!decision ||
 						!choice ||
 						choice.disabled ||
+						savedGone ||
 						decision.expected !==
 							card.getAttribute('data-portability-lookup-current')
 					) {
+						// The rendered default (Leave unset or Keep current) stands.
 						lookups.delete(ordinal);
 						return;
 					}
 					choice.checked = true;
-					const target = card.querySelector(
-						'[data-portability-lookup-target]'
-					);
 					if (target) {
 						target.disabled = decision.action !== 'target';
 						target.value = decision.targetId;
@@ -828,7 +846,13 @@
 			let resultType = 'success';
 			if (result.status === 'failed') {
 				resultType = 'error';
-			} else if (result.status === 'skipped') {
+			} else if (result.status === 'provider_unavailable') {
+				resultType = 'error';
+			} else if (
+				result.status === 'skipped' ||
+				result.status === 'changed' ||
+				result.status === 'unconfirmed'
+			) {
 				resultType = 'warning';
 			} else if (result.status === 'pending') {
 				resultType = 'info';
@@ -1224,6 +1248,26 @@
 			}
 		});
 
+		// One Apply request; a refusal uses the server's message, a lost response the given result.
+		async function postApply(data, refusedMessage, lostResult) {
+			try {
+				const response = await window.fetch(settings.ajaxUrl, {
+					method: 'POST',
+					body: data,
+					credentials: 'same-origin',
+				});
+				const payload = await response.json();
+				return payload?.success
+					? payload.data
+					: {
+							status: 'failed',
+							message: payload?.data?.message || refusedMessage,
+						};
+			} catch {
+				return lostResult;
+			}
+		}
+
 		apply?.addEventListener('click', async function () {
 			const rows = selectedRows();
 			const lookupChanges = pendingLookups();
@@ -1294,49 +1338,28 @@
 							: '0'
 					);
 					appendCredentialDecisions(data);
-					try {
-						const response = await window.fetch(settings.ajaxUrl, {
-							method: 'POST',
-							body: data,
-							credentials: 'same-origin',
-						});
-						const payload = await response.json();
-						const result = payload?.success
-							? payload.data
-							: {
-									status: 'failed',
-									message:
-										payload?.data?.message ||
-										__(
-											'Package apply failed.',
-											'ran-booster'
-										),
-								};
-						if (
-							!result ||
-							![
-								'installed',
-								'adopted',
-								'credential_available',
-							].includes(result.status)
-						) {
-							appliedEverySelection = false;
+					const result = await postApply(
+						data,
+						__('Package apply failed.', 'ran-booster'),
+						{
+							status: 'failed',
+							message: __(
+								'Package apply failed. Review the blueprint again.',
+								'ran-booster'
+							),
 						}
-						renderResult(result, row, rendered);
-					} catch {
+					);
+					if (
+						!result ||
+						![
+							'installed',
+							'adopted',
+							'credential_available',
+						].includes(result.status)
+					) {
 						appliedEverySelection = false;
-						renderResult(
-							{
-								status: 'failed',
-								message: __(
-									'Package apply failed. Review the blueprint again.',
-									'ran-booster'
-								),
-							},
-							row,
-							rendered
-						);
 					}
+					renderResult(result, row, rendered);
 				}
 
 				// Lookup decisions run after the package rows, or on their own.
@@ -1363,34 +1386,21 @@
 					if (decision.action === 'target') {
 						data.set('lookup_target_id', decision.targetId);
 					}
-					let result;
-					try {
-						const response = await window.fetch(settings.ajaxUrl, {
-							method: 'POST',
-							body: data,
-							credentials: 'same-origin',
-						});
-						const payload = await response.json();
-						result = payload?.success
-							? payload.data
-							: {
-									status: 'failed',
-									message:
-										payload?.data?.message ||
-										__(
-											'Public repository lookup was not changed.',
-											'ran-booster'
-										),
-								};
-					} catch {
-						result = {
-							status: 'failed',
+					// A lost or unreadable response does not show the setting was left alone.
+					const result = await postApply(
+						data,
+						__(
+							'Public repository lookup was not changed.',
+							'ran-booster'
+						),
+						{
+							status: 'unconfirmed',
 							message: __(
-								'Public repository lookup was not changed. Review the blueprint again.',
+								'Booster could not confirm whether public repository lookup changed. Review the Blueprint again to see the current setting.',
 								'ran-booster'
 							),
-						};
-					}
+						}
+					);
 					if (
 						![
 							'lookup_set',

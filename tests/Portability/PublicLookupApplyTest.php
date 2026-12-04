@@ -212,6 +212,25 @@ final class PublicLookupApplyTest extends TestCase {
 		self::assertSame( array( 'gh=saved-profile', 'gh=saved-profile' ), $this->bumps );
 	}
 
+	public function test_an_unchanged_retry_whose_lookup_changes_meanwhile_is_refused_without_invalidation(): void {
+		self::assertSame( 'lookup_set', $this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::IMPORT, null, '' )['status'] );
+		$imported    = (string) $this->lookups->get( 'gh' );
+		$this->bumps = array();
+
+		// Another request replaces the lookup while the retry imports the credential it already uses.
+		$lookups                   = $this->lookups;
+		$lookups->after_fresh_read = static function () use ( $lookups ): void {
+			$lookups->profiles['gh'] = 'saved-profile';
+		};
+		self::assertSame( 'changed', $this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::IMPORT, null, $imported )['status'] );
+		self::assertSame( array( 'gh' => 'saved-profile' ), $lookups->profiles );
+		self::assertSame( array(), $this->bumps );
+
+		$lookups->profiles = array( 'gh' => $imported );
+		self::assertSame( 'unchanged', $this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::IMPORT, null, $imported )['status'] );
+		self::assertSame( array( 'gh=' . $imported ), $this->bumps );
+	}
+
 	public function test_a_provider_without_default_lookup_is_unavailable_and_a_role_less_credential_is_invalid(): void {
 		foreach ( array( $this->service( false ), $this->service( null ) ) as $service ) {
 			self::assertSame( 'provider_unavailable', $service->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::IMPORT, null, '' )['status'] );

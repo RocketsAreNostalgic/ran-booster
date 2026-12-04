@@ -86,6 +86,9 @@ final readonly class PortabilityApplicationService {
 			$profile_id = $current;
 		}
 		if ( $profile_id === $current ) {
+			if ( ! hash_equals( $current, $this->public_lookup_profiles->get_fresh( $credential->provider ) ?? '' ) ) {
+				return $changed;
+			}
 			// An explicit retry repeats the invalidation, recovering one that failed after an earlier save.
 			$this->invalidate_public_checks( $credential->provider );
 			return $this->result( 'unchanged', __( 'Public repository lookup already uses this credential.', 'ran-booster' ) );

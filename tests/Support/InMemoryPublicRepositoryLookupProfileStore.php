@@ -13,6 +13,9 @@ final class InMemoryPublicRepositoryLookupProfileStore extends PublicRepositoryL
 
 	public ?\Closure $before_write = null;
 
+	/** Runs once after the next fresh read returns, as a change by another request would. */
+	public ?\Closure $after_fresh_read = null;
+
 	/** @var array<string, mixed>|null */
 	public ?array $stale_read = null;
 
@@ -22,7 +25,17 @@ final class InMemoryPublicRepositoryLookupProfileStore extends PublicRepositoryL
 	 * @return array<string, mixed>
 	 */
 	protected function read_option( bool $fresh = false ): array {
-		return ! $fresh && null !== $this->stale_read ? $this->stale_read : $this->profiles;
+		if ( ! $fresh ) {
+			return $this->stale_read ?? $this->profiles;
+		}
+		$profiles               = $this->profiles;
+		$callback               = $this->after_fresh_read;
+		$this->after_fresh_read = null;
+		if ( null !== $callback ) {
+			$callback();
+		}
+
+		return $profiles;
 	}
 
 	/**

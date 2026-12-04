@@ -238,7 +238,8 @@ commits, unlike the credentials screen, so a `changed` refusal never
 invalidates. A check begun before the save carries the old generation, and one
 begun between the save and the invalidation is only invalidated early. If the
 invalidation fails, the committed outcome is still reported; an `unchanged`
-retry invalidates again, which recovers it.
+retry invalidates again, which recovers it. That retry first rereads the
+lookup and returns `changed` without invalidating if it moved meanwhile.
 
 An ordinary stale review returns `changed` from the fresh comparison, before
 anything is written to the sidecar. Only a concurrent change in the narrow

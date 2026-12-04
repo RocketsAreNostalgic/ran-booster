@@ -7,7 +7,7 @@ namespace RAN\Admin;
 use RAN\Dashboard;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
-use RAN\RepositoryProvider\{Admin\ProviderAdminMetadata, CredentialedPublicRepositoryBrowser, CredentialValidator, InvalidCredentialInput, InvalidWebhookInput, ProviderCode, ProviderRegistry, UnsupportedProviderCapability, WebhookNormalizer};
+use RAN\RepositoryProvider\{Admin\ProviderAdminMetadata, CredentialedPublicRepositoryBrowser, CredentialValidationResult, CredentialValidator, InvalidCredentialInput, InvalidWebhookInput, ProviderCode, ProviderRegistry, UnsupportedProviderCapability, WebhookNormalizer};
 use RAN\Secrets\{SecretsFile, SecretsStorageUnavailable};
 use RAN\Storage\CredentialUsageReader;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -96,75 +96,22 @@ class ProviderProfileAdminController {
 	/** @param array<string, mixed> $request Untrusted request fields, validated before use. */
 	public function manage_credential_validation( array $request, bool $htmx_request ): void {
 		$this->authorize( 'ran-booster-save-secrets' );
-		$provider    = null;
-		$id          = null;
-		$message     = null;
-		$error       = null;
-		$status      = 200;
-		$activity_id = null;
-		$result      = null;
+		$provider = null;
+		$id       = null;
+		$message  = null;
+		$error    = null;
+		$status   = 200;
 		try {
 			$provider = $this->provider_code( $request );
 			$id       = $this->profile_id( $request );
 			if ( null === $id ) {
 				throw new CredentialRequestException( __( 'Choose a repository credential to validate.', 'ran-booster' ) );
 			}
-			try {
-				$validator = $this->providers->require_capability( $provider, CredentialValidator::class );
-			} catch ( UnsupportedProviderCapability ) {
+			$result = $this->check_credential( $provider, $id );
+			if ( null === $result ) {
 				throw new CredentialRequestException( __( 'Credential validation is unavailable for this Git provider.', 'ran-booster' ) );
 			}
-			$activity_id = $this->begin_credential_activity( $provider, $id );
-			// A result is recorded only for the material that was checked; the tag is read before the provider call.
-			try {
-				$material_tag = $this->secrets->credential_material_tag( $provider, $id );
-			} catch ( \Throwable ) {
-				$material_tag = null;
-			}
-			$result = $validator->validate_credential( $id );
-			$this->complete_credential_activity( $activity_id, $result );
-			if ( null !== $result->failure ) {
-				BoosterLogger::log_failure(
-					'credential validation failed',
-					$result->failure,
-					array(
-						'operation' => 'credential_validation',
-						'provider'  => $provider->value,
-					)
-				);
-			}
 			if ( $result->is_valid() ) {
-				if ( null !== $result->expiry ) {
-					$skipped = 'material_tag_unavailable';
-					if ( null !== $material_tag ) {
-						$current = $this->expiry_observations->record_provider_expiry(
-							$provider->value,
-							$id,
-							$result->expiry,
-							gmdate( 'Y-m-d\\TH:i:s\\Z' ),
-							$material_tag
-						);
-						// A configured constant is read-only, and validation never writes the sidecar while file changes are disallowed.
-						if ( SecretsFile::CONSTANT_PROFILE !== $id && $result->expiry->is_known() && is_string( $result->expiry->expires_at ) && ! PackageMutationGuard::file_mods_disabled() ) {
-							$current = $this->secrets->record_credential_provider_expiry(
-								$provider,
-								$id,
-								substr( $result->expiry->expires_at, 0, 10 ),
-								$material_tag
-							) && $current;
-						}
-						$skipped = $current ? null : 'material_tag_changed';
-					}
-					if ( null !== $skipped ) {
-						BoosterLogger::log(
-							'Credential validation result not recorded.',
-							array(
-								'operation'    => 'credential_validation',
-								'outcome_code' => $skipped,
-							)
-						);
-					}
-				}
 				$message = __( 'Repository credential validated successfully.', 'ran-booster' );
 
 				if ( ! $htmx_request ) {
@@ -183,10 +130,6 @@ class ProviderProfileAdminController {
 				}
 			}
 		} catch ( \Throwable $exception ) {
-			if ( null === $result ) {
-				// A throwing validator must not leave its row in progress.
-				$this->complete_credential_activity( $activity_id, null );
-			}
 			$error  = $this->record_failure( $exception, 'validate-access-profile', 'credential_validation', $this->input_error( $exception ) );
 			$status = $exception instanceof CredentialRequestException ? 422 : 500;
 		}
@@ -216,6 +159,106 @@ class ProviderProfileAdminController {
 		}
 	}
 
+	/**
+	 * Check a saved credential with its provider, with its Activity entry, failure log and expiry record.
+	 * Returns null when the provider cannot check credentials.
+	 */
+	private function check_credential( ProviderCode $provider, string $id ): ?CredentialValidationResult {
+		try {
+			$validator = $this->providers->require_capability( $provider, CredentialValidator::class );
+		} catch ( UnsupportedProviderCapability ) {
+			return null;
+		}
+		$activity_id = $this->begin_credential_activity( $provider, $id );
+		// A result is recorded only for the material that was checked; the tag is read before the provider call.
+		try {
+			$material_tag = $this->secrets->credential_material_tag( $provider, $id );
+		} catch ( \Throwable ) {
+			$material_tag = null;
+		}
+		try {
+			$result = $validator->validate_credential( $id );
+		} catch ( \Throwable $failure ) {
+			// A throwing validator must not leave its row in progress.
+			$this->complete_credential_activity( $activity_id, null );
+			throw $failure;
+		}
+		$this->complete_credential_activity( $activity_id, $result );
+		if ( null !== $result->failure ) {
+			BoosterLogger::log_failure(
+				'credential validation failed',
+				$result->failure,
+				array(
+					'operation' => 'credential_validation',
+					'provider'  => $provider->value,
+				)
+			);
+		}
+		if ( $result->is_valid() && null !== $result->expiry ) {
+			$skipped = 'material_tag_unavailable';
+			if ( null !== $material_tag ) {
+				$current = $this->expiry_observations->record_provider_expiry(
+					$provider->value,
+					$id,
+					$result->expiry,
+					gmdate( 'Y-m-d\\TH:i:s\\Z' ),
+					$material_tag
+				);
+				// A configured constant is read-only, and validation never writes the sidecar while file changes are disallowed.
+				if ( SecretsFile::CONSTANT_PROFILE !== $id && $result->expiry->is_known() && is_string( $result->expiry->expires_at ) && ! PackageMutationGuard::file_mods_disabled() ) {
+					$current = $this->secrets->record_credential_provider_expiry(
+						$provider,
+						$id,
+						substr( $result->expiry->expires_at, 0, 10 ),
+						$material_tag
+					) && $current;
+				}
+				$skipped = $current ? null : 'material_tag_changed';
+			}
+			if ( null !== $skipped ) {
+				BoosterLogger::log(
+					'Credential validation result not recorded.',
+					array(
+						'operation'    => 'credential_validation',
+						'outcome_code' => $skipped,
+					)
+				);
+			}
+		}
+		return $result;
+	}
+
+	/** The save stands whatever the check finds; the notice reports both. */
+	private function with_check_result( string $message, ProviderCode $provider, string $id ): string {
+		try {
+			$result = $this->check_credential( $provider, $id );
+			if ( null === $result ) {
+				return $message;
+			}
+			$expires_at = $result->expiry?->expires_at;
+			if ( ! $result->is_valid() ) {
+				$check = (string) $result->get_display_message();
+			} elseif ( is_string( $expires_at ) ) {
+				/* translators: %s is the credential expiry date in YYYY-MM-DD format. */
+				$check = sprintf( __( 'It expires on %s.', 'ran-booster' ), substr( $expires_at, 0, 10 ) );
+			} else {
+				/* translators: %s is the Git provider name. */
+				$check = sprintf( __( '%s accepted it but did not report an expiry date.', 'ran-booster' ), $this->providers->get( $provider )->get_metadata()->label );
+			}
+		} catch ( \Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'credential check after save failed',
+				$failure,
+				array(
+					'operation' => 'credential_validation',
+					'provider'  => $provider->value,
+				)
+			);
+			$check = __( 'Booster could not check it with the Git provider. Use Validate to try again.', 'ran-booster' );
+		}
+		return $this->bounded_interaction_error( $message . ' ' . $check, false );
+	}
+
 	private function begin_credential_activity( ProviderCode $provider, string $id ): ?int {
 		return $this->activity?->begin(
 			$provider->value,
@@ -233,7 +276,7 @@ class ProviderProfileAdminController {
 	}
 
 	/** Record validation evidence only; this does not claim expiry settings were saved. */
-	private function complete_credential_activity( ?int $id, ?\RAN\RepositoryProvider\CredentialValidationResult $result ): void {
+	private function complete_credential_activity( ?int $id, ?CredentialValidationResult $result ): void {
 		if ( null === $id ) {
 			return;
 		}
@@ -391,8 +434,9 @@ class ProviderProfileAdminController {
 			&& null !== $provider_expiry
 			&& $manual_expiry === $provider_expiry;
 
-		return $this->updater_lock->run(
-			function () use ( $provider, $id, $secret, $label, $kind, $configuration, $self_destruct, $manual_expiry_submitted, $manual_expiry, $manual_expiry_is_provider_fallback ): string {
+		$saved_id = '';
+		$message  = $this->updater_lock->run(
+			function () use ( $provider, $id, $secret, $label, $kind, $configuration, $self_destruct, $manual_expiry_submitted, $manual_expiry, $manual_expiry_is_provider_fallback, &$saved_id ): string {
 				$existing_profile = null === $id ? null : ( $this->secrets->credential_profiles( $provider )[ $id ] ?? null );
 				$is_replacement   = is_array( $existing_profile ) && '' !== $secret;
 				$access_changed   = is_array( $existing_profile )
@@ -439,10 +483,12 @@ class ProviderProfileAdminController {
 				return $self_destruct
 						? __( 'Repository credential saved with automatic removal enabled.', 'ran-booster' )
 					: ( $is_replacement
-							? __( 'Repository credential replaced. Validate it to refresh Git provider expiry information.', 'ran-booster' )
+							? __( 'Repository credential replaced.', 'ran-booster' )
 							: __( 'Repository credential saved.', 'ran-booster' ) );
 			}
 		);
+		// The check runs after the save has written and released its locks, so a slow provider cannot hold or undo it.
+		return '' === $secret ? $message : $this->with_check_result( $message, $provider, $saved_id );
 	}
 	/**
 	 * @param array<string, mixed> $request Untrusted request fields, validated before use.

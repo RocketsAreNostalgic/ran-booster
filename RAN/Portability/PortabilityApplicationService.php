@@ -24,10 +24,8 @@ use RAN\Plugin;
 use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Secrets\SecretsFile;
-use RAN\Storage\CredentialUsageReader;
 use RAN\Theme;
 use RAN\WordPress\ManagedReleaseStore;
-use RAN\WordPress\WordPressUpdaterLock;
 use Throwable;
 
 /**
@@ -47,16 +45,15 @@ final readonly class PortabilityApplicationService {
 		private ?ProspectiveReleaseFacade $prospective_releases = null,
 		private ?ProviderRegistry $providers = null,
 		private PublicRepositoryLookupProfileStore $public_lookup_profiles = new PublicRepositoryLookupProfileStore(),
-		private RepositoryBranchCheckEvidenceStore $branch_check_evidence = new RepositoryBranchCheckEvidenceStore(),
-		private WordPressUpdaterLock $updater_lock = new WordPressUpdaterLock(),
-		private CredentialUsageReader $credential_usage = new CredentialUsageReader()
+		private RepositoryBranchCheckEvidenceStore $branch_check_evidence = new RepositoryBranchCheckEvidenceStore()
 	) {
 	}
 
 	/**
 	 * Applies one reviewed lookup decision on its own, never as a package outcome. The reviewed current profile must
 	 * still be the target's, so a change between Review and Apply is refused rather than overwritten, and a refusal
-	 * leaves no trace: no invalidation and no credential imported for it.
+	 * never invalidates. A stale review is refused before any import; a credential imported before a concurrent
+	 * change is kept, as package Apply keeps one, so it is never deleted from under another request.
 	 *
 	 * @return array{status:string,message:string,credential_state:string}
 	 */
@@ -78,12 +75,9 @@ final readonly class PortabilityApplicationService {
 		if ( ! hash_equals( $expected_current_id, $current ) ) {
 			return $changed;
 		}
-		$created = false;
 		if ( BlueprintCredentialAction::IMPORT === $action ) {
 			$this->assert_local_secret_store_ready();
-			$import     = $this->secrets->import_credential_if_absent( $blueprint, $credential );
-			$profile_id = $import['id'];
-			$created    = $import['created'];
+			$profile_id = $this->secrets->import_credentials_if_absent( $blueprint, $credential )[0] ?? throw new InvalidArgumentException();
 		} elseif ( BlueprintCredentialAction::TARGET === $action && null !== $target_id && $this->accepts_lookup_profile( $credential->provider, $target_id ) ) {
 			$profile_id = $target_id;
 		} elseif ( BlueprintCredentialAction::TARGET === $action ) {
@@ -96,14 +90,7 @@ final readonly class PortabilityApplicationService {
 			$this->invalidate_public_checks( $credential->provider );
 			return $this->result( 'unchanged', __( 'Public repository lookup already uses this credential.', 'ran-booster' ) );
 		}
-		try {
-			$saved = $this->public_lookup_profiles->set_if_current( $credential->provider, $profile_id, $current );
-		} catch ( Throwable $failure ) {
-			$this->forget_unassigned_import( $credential->provider, $profile_id, $created );
-			throw $failure;
-		}
-		if ( ! $saved ) {
-			$this->forget_unassigned_import( $credential->provider, $profile_id, $created );
+		if ( ! $this->public_lookup_profiles->set_if_current( $credential->provider, $profile_id, $current ) ) {
 			return $changed;
 		}
 		// Invalidate once the save commits: a check begun before it carries the old generation, and one begun between
@@ -120,28 +107,6 @@ final readonly class PortabilityApplicationService {
 			$this->branch_check_evidence->bump_provider_generation( $provider );
 		} catch ( Throwable $failure ) {
 			BoosterLogger::log_exception( 'Blueprint lookup check invalidation failed.', $failure, self::lookup_log_context( $provider ) );
-		}
-	}
-
-	/**
-	 * Removes a credential this call created, under the updater lock that package changes and credential removal
-	 * hold, and only while fresh reads show neither the lookup nor a managed package uses it. Any failure keeps the
-	 * credential and never replaces the outcome.
-	 */
-	private function forget_unassigned_import( string $provider, string $profile_id, bool $created ): void {
-		if ( ! $created ) {
-			return;
-		}
-		try {
-			$this->updater_lock->run(
-				function () use ( $provider, $profile_id ): void {
-					if ( $profile_id !== $this->public_lookup_profiles->get_fresh( $provider ) && 0 === $this->credential_usage->read( $provider, $profile_id )['total'] ) {
-						$this->secrets->delete_credential( $provider, $profile_id );
-					}
-				}
-			);
-		} catch ( Throwable $failure ) {
-			BoosterLogger::log_exception( 'Blueprint lookup import cleanup failed.', $failure, self::lookup_log_context( $provider ) );
 		}
 	}
 

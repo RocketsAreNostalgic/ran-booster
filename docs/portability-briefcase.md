@@ -193,9 +193,9 @@ setting has changed since, including during the save itself, Apply refuses
 with *Review the Blueprint again*. If the response is lost, the page says the
 outcome is unconfirmed rather than unchanged.
 Otherwise it saves the profile, then invalidates earlier public checks. A
-refused save leaves no trace: nothing is invalidated, and a credential imported
-for it is removed again if this Apply created it and nothing uses it. It logs one code-only line
-and records no Activity row.
+refused save invalidates nothing. If the lookup changed while Apply was
+importing, the imported credential stays saved on the target and appears on
+the credentials screen. It logs one code-only line and records no Activity row.
 
 V2 documents are still read. Their bytes, artifact identity and imported
 credential IDs are unchanged; a V2 record carrying `public_lookup` is refused.

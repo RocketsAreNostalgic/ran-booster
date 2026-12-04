@@ -30,17 +30,12 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
-use RAN\Tests\Support\CredentialUsageDatabase;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
-use RAN\Storage\CredentialUsageReader;
-use RAN\Storage\Database;
-use RAN\WordPress\WordPressUpdaterLock;
 use ReflectionClass;
 
 require_once __DIR__ . '/../Support/PackageOperationGlobalWordPressFunctions.php';
 require_once __DIR__ . '/../Support/PackageOperationWordPressFunctions.php';
 require_once __DIR__ . '/../Support/InMemoryPublicRepositoryLookupProfileStore.php';
-require_once __DIR__ . '/../Support/CredentialUsageDatabase.php';
 
 /** Apply of one reviewed public lookup decision, apart from any package row. */
 final class PublicLookupApplyTest extends TestCase {
@@ -57,16 +52,11 @@ final class PublicLookupApplyTest extends TestCase {
 	/** Bumps still to fail after they are recorded. */
 	private int $failing_bumps = 0;
 
-	private bool $lock_available = true;
-
-	private CredentialUsageDatabase $usage;
-
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
 		$this->path    = sys_get_temp_dir() . '/ran-booster-lookup-' . bin2hex( random_bytes( 8 ) ) . '.php';
 		$this->secrets = SecretsFileTestFactory::create( $this->path, array(), ShippedSecretPolicyCatalog::create() );
 		$this->lookups = new InMemoryPublicRepositoryLookupProfileStore();
-		$this->usage   = new CredentialUsageDatabase();
 		$this->secrets->save_credential(
 			'gh',
 			'saved-profile',
@@ -151,7 +141,9 @@ final class PublicLookupApplyTest extends TestCase {
 			array( array( 'gh' => 'new-profile' ), 'old-profile' ),
 		) as list( $profiles, $expected ) ) {
 			$this->lookups->profiles = $profiles;
+			$sidecar                 = hash_file( 'sha256', $this->path );
 			$result                  = $this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::IMPORT, null, $expected );
+			self::assertSame( $sidecar, hash_file( 'sha256', $this->path ) );
 			self::assertSame( 'changed', $result['status'] );
 			self::assertSame( 'Public repository lookup changed on this site. Review the Blueprint again.', $result['message'] );
 			self::assertSame( $profiles, $this->lookups->profiles );
@@ -179,23 +171,23 @@ final class PublicLookupApplyTest extends TestCase {
 			self::assertSame( array( 'gh' => SecretsFile::CONSTANT_PROFILE ), $lookups->profiles );
 		}
 
-		// Import: the credential this call created is removed again.
+		// Import: the concurrent lookup stands, nothing is invalidated, and the imported credential is kept rather than
+		// deleted from under a concurrent lookup save or package adoption that may already use it.
 		$lookups->profiles     = array();
 		$lookups->before_write = $race;
 		self::assertSame( 'changed', $this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::IMPORT, null, '' )['status'] );
-		self::assertSame( array( 'saved-profile' ), array_keys( $this->secrets->credential_profiles( 'gh' ) ) );
+		self::assertSame( array( 'gh' => SecretsFile::CONSTANT_PROFILE ), $lookups->profiles );
 		self::assertSame( array(), $this->bumps );
+		$kept = array_values( array_diff( array_keys( $this->secrets->credential_profiles( 'gh' ) ), array( 'saved-profile' ) ) );
+		self::assertCount( 1, $kept );
 
-		// An import that reused an existing credential never removes it.
+		// A later Apply reuses the kept credential.
 		$lookups->profiles = array();
 		self::assertSame( 'lookup_set', $this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::IMPORT, null, '' )['status'] );
-		$imported              = (string) $lookups->get( 'gh' );
-		$lookups->profiles     = array();
-		$lookups->before_write = $race;
-		self::assertSame( 'changed', $this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::IMPORT, null, '' )['status'] );
-		self::assertArrayHasKey( $imported, $this->secrets->credential_profiles( 'gh' ) );
-		self::assertSame( array( 'gh=' . $imported ), $this->bumps );
+		self::assertSame( array( 'gh' => $kept[0] ), $lookups->profiles );
+		self::assertSame( array( 'gh=' . $kept[0] ), $this->bumps );
 
+		$lookups->profiles     = array( 'gh' => SecretsFile::CONSTANT_PROFILE );
 		$lookups->before_write = static function () use ( $lookups ): void {
 			$lookups->profiles['bb'] = 'other-profile';
 		};
@@ -207,53 +199,6 @@ final class PublicLookupApplyTest extends TestCase {
 			),
 			$lookups->profiles
 		);
-	}
-
-	public function test_refused_import_cleanup_keeps_a_concurrent_or_used_credential_and_never_hides_the_outcome(): void {
-		// The sidecar decides creation inside its lock: a second instance importing the same record reuses it.
-		$concurrent = SecretsFileTestFactory::create( $this->path, array(), ShippedSecretPolicyCatalog::create() );
-		$first      = $concurrent->import_credential_if_absent( $this->blueprint(), $this->blueprint()->credentials[0] );
-		self::assertTrue( $first['created'] );
-		self::assertSame(
-			array(
-				'id'      => $first['id'],
-				'created' => false,
-			),
-			$this->secrets->import_credential_if_absent( $this->blueprint(), $this->blueprint()->credentials[0] )
-		);
-		$this->secrets->delete_credential( 'gh', $first['id'] );
-
-		$lookups = $this->lookups;
-		$race    = static function () use ( $lookups ): void {
-			$lookups->profiles['gh'] = SecretsFile::CONSTANT_PROFILE;
-		};
-		// A managed package took the new credential, or the cleanup cannot run: the credential stays, the outcome stands.
-		foreach ( array( 'used', 'locked' ) as $case ) {
-			$this->usage->count    = 'used' === $case ? '1' : '0';
-			$this->usage->rows     = 'used' === $case ? array(
-				(object) array(
-					'type'    => '1',
-					'package' => 'example/example.php',
-				),
-			) : array();
-			$this->lock_available  = 'locked' !== $case;
-			$lookups->profiles     = array();
-			$lookups->before_write = $race;
-			self::assertSame( 'changed', $this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::IMPORT, null, '' )['status'], $case );
-			self::assertArrayHasKey( $first['id'], $this->secrets->credential_profiles( 'gh' ), $case );
-			$this->secrets->delete_credential( 'gh', $first['id'] );
-		}
-
-		// A failed save keeps its own error even when the cleanup fails too.
-		$lookups->profiles    = array();
-		$lookups->fail_writes = true;
-		try {
-			$this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::IMPORT, null, '' );
-			self::fail( 'Expected the save failure.' );
-		} catch ( \RuntimeException $failure ) {
-			self::assertSame( 'Booster could not save the public repository lookup preference.', $failure->getMessage() );
-		}
-		self::assertSame( array(), $this->bumps );
 	}
 
 	public function test_a_committed_save_stands_when_invalidation_fails_and_a_retry_invalidates_again(): void {
@@ -334,22 +279,7 @@ final class PublicLookupApplyTest extends TestCase {
 			$this->secrets,
 			providers: $registry,
 			public_lookup_profiles: $this->lookups,
-			branch_check_evidence: $evidence,
-			updater_lock: new class( fn (): bool => $this->lock_available ) extends WordPressUpdaterLock {
-				public function __construct( private \Closure $available ) {
-				}
-
-				public function acquire( string $owner_operation = WordPressUpdaterLock::DEFAULT_OPERATION ): string {
-					unset( $owner_operation );
-					return ( $this->available )() ? 'fixture-lock' : throw new \RuntimeException( 'Fixture lock unavailable.' );
-				}
-
-				public function release( string $token ): bool {
-					unset( $token );
-					return true;
-				}
-			},
-			credential_usage: new CredentialUsageReader( $this->usage, 'wp_ran_booster_packages', $this->createStub( Database::class ) )
+			branch_check_evidence: $evidence
 		);
 	}
 

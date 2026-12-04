@@ -240,14 +240,16 @@ begun between the save and the invalidation is only invalidated early. If the
 invalidation fails, the committed outcome is still reported; an `unchanged`
 retry invalidates again, which recovers it.
 
-A credential imported for a refused or failed save is removed again only when
-the sidecar reported, inside its lock, that this call created it. The removal
-runs under the updater lock that package changes and credential removal hold,
-and only while fresh reads show that neither the lookup nor a managed package
-uses it. Any cleanup failure keeps the credential and never replaces the
-outcome. One residual is accepted: a package Apply of the same Blueprint that
-reuses the credential before taking the updater lock could find it removed,
-and then fails on the missing credential instead of using it silently.
+An ordinary stale review returns `changed` from the fresh comparison, before
+anything is written to the sidecar. Only a concurrent change in the narrow
+window between that comparison and the compare-and-set can refuse a save after
+an import. The administrator-authorized, deterministic Blueprint credential is
+then kept in the sidecar, as package Apply keeps one imported before adoption
+fails. Deleting it was rejected: neither a concurrent lookup save nor a Branch
+adoption that reuses the credential holds a lock the deletion could share, so
+deletion could remove a credential another request has just selected. The kept
+record is reused by a later Apply and can be removed from the credentials
+screen.
 
 V2 bytes, artifact identity and portable credential IDs are unchanged, and a
 V2 record carrying the role is refused. Earlier Booster releases refuse V3

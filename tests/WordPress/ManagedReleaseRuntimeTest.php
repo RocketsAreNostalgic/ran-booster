@@ -19,6 +19,7 @@ require_once __DIR__ . '/../Support/WordPressUpgraderSkins.php';
 require_once __DIR__ . '/../Support/InMemoryPublicRepositoryLookupProfileStore.php';
 require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
 require_once __DIR__ . '/../Portability/WpPusherCoexistenceWordPressFunctions.php';
+require_once __DIR__ . '/../Support/PackageInstalledActionRecorder.php';
 
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -64,6 +65,7 @@ use RAN\WordPress\ManagedReleaseSubdirectoryNotSupported;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
+use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
 
 final class ManagedReleaseRuntimeTest extends TestCase {
 	use \RAN\Tests\Support\CapturesBoosterLog;
@@ -85,12 +87,14 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
 		$GLOBALS['ran_booster_runtime_actions'] = array();
 		$this->start_log_capture();
+		Recorder::reset();
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
 		$this->stop_log_capture();
 		unset( $GLOBALS['ran_booster_runtime_action'], $GLOBALS['ran_booster_runtime_actions'], $GLOBALS['ran_booster_wp_pusher_active_plugins'] );
+		Recorder::reset();
 	}
 
 	public function test_configuration_uses_canonical_stable_json(): void {
@@ -1044,7 +1048,202 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 
 		self::assertSame( array(), $store->transitions );
 		self::assertSame( array( '1700000002' ), $lock->releases );
+		self::assertSame( array(), Recorder::fired(), 'A switch whose source change rolled back announces nothing.' );
 		$this->assert_native_authority_error( $registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA ) );
+	}
+
+	/** @return array<string, mixed> The context a managed release install announces for the native plugin. */
+	private static function installed_release_context( string $trigger, ?string $tag, string $version = '2.0.0' ): array {
+		return array(
+			'package_type'     => 'plugin',
+			'identifier'       => self::NATIVE_PLUGIN,
+			'slug'             => 'example',
+			'path'             => rtrim( WP_PLUGIN_DIR, '/\\' ) . '/example',
+			'source'           => 'releases',
+			'trigger'          => $trigger,
+			'version'          => $version,
+			'previous_version' => '1.0.0',
+			'branch'           => null,
+			'commit'           => null,
+			'release_tag'      => $tag,
+		);
+	}
+
+	private static function offer_release( RuntimeUpdaterFacade $facade, string $version = '2.0.0' ): void {
+		$facade->replace_diagnostics(
+			array(
+				'candidate_validation' => array(
+					'code'                   => 'release_identity_verified',
+					'release_tag'            => 'v' . $version,
+					'release_version'        => $version,
+					'package_header_version' => $version,
+				),
+			)
+		);
+	}
+
+	public function test_a_native_release_update_announces_once_after_its_lock_is_released(): void {
+		$installed                     = new \ArrayObject( array( 'version' => '1.0.0' ) );
+		$package                       = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, credential_id: 'credential-token-sentinel' );
+		[ $registrar, $lock, $facade ] = $this->native_plugin_registrar( $package, installed: $installed );
+		$released                      = array();
+		$upgrader                      = new \stdClass();
+		self::offer_release( $facade );
+		Recorder::listen(
+			static function () use ( $lock, &$released ): void {
+				$released[] = $lock->releases;
+			}
+		);
+
+		self::assertFalse( $registrar->authorize_native_download( false, 'package.zip', $upgrader, self::NATIVE_EXTRA ) );
+		self::assertFalse( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ) );
+		$owner                = $registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
+		$installed['version'] = '2.0.0';
+		$registrar->complete_native_mutation( $upgrader, self::NATIVE_EXTRA );
+		self::assertSame( array(), Recorder::fired(), 'WordPress completion is not the GitHub install result.' );
+		$registrar->complete_provider_native_mutation( $owner, 'plugin', self::NATIVE_PLUGIN, 'verified_success' );
+
+		self::assertSame( array( array( '1700000002' ) ), $released );
+		self::assertSame( array( self::installed_release_context( 'update', 'v2.0.0' ) ), Recorder::fired() );
+		self::assertStringNotContainsString( 'credential-token-sentinel', (string) json_encode( Recorder::fired() ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Test inspection of the fired context.
+	}
+
+	public function test_an_uncertain_or_unmanaged_native_update_announces_nothing(): void {
+		[ $registrar ] = $this->native_plugin_registrar( $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL ) );
+		self::assertFalse( $registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA ) );
+		self::assertFalse( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ) );
+		$owner = $registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
+		$registrar->complete_provider_native_mutation( $owner, 'plugin', self::NATIVE_PLUGIN, 'uncertain' );
+
+		// A plugin Booster does not manage updates through WordPress alone.
+		$registrar->complete_native_mutation(
+			new \stdClass(),
+			array(
+				'plugin' => 'unmanaged/unmanaged.php',
+				'action' => 'update',
+				'type'   => 'plugin',
+			)
+		);
+
+		self::assertSame( array(), Recorder::fired() );
+	}
+
+	public function test_an_automatic_release_update_announces_only_after_wordpress_releases_its_lock(): void {
+		$installed                             = new \ArrayObject( array( 'version' => '1.0.0' ) );
+		[ $registrar, $lock, $facade ]         = $this->native_plugin_registrar( $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::AUTOMATIC ), installed: $installed );
+		$upgrader                              = (object) array( 'skin' => new \Automatic_Upgrader_Skin() );
+		$GLOBALS['ran_booster_runtime_action'] = 'wp_maybe_auto_update';
+		self::offer_release( $facade );
+
+		self::assertFalse( $registrar->authorize_native_download( false, 'package.zip', $upgrader, self::NATIVE_EXTRA ) );
+		self::assertFalse( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ) );
+		$owner                = $registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
+		$installed['version'] = '2.0.0';
+		$registrar->complete_provider_native_mutation( $owner, 'plugin', self::NATIVE_PLUGIN, 'verified_success' );
+
+		self::assertSame( array(), $lock->releases );
+		self::assertSame( array(), Recorder::fired(), 'WordPress still holds its automatic-update lock.' );
+		Recorder::delete_option( 'auto_updater.lock' );
+		Recorder::delete_option( 'auto_updater.lock' );
+		self::assertSame( array( self::installed_release_context( 'update', 'v2.0.0' ) ), Recorder::fired() );
+	}
+
+	public function test_a_provider_without_private_finalization_announces_after_its_lock_release_and_never_on_failure(): void {
+		foreach ( array( 'succeeded', 'failed', 'release_failed' ) as $case ) {
+			Recorder::reset();
+			$installed              = new \ArrayObject( array( 'version' => '1.0.0' ) );
+			[ $registrar, $lock ]   = $this->native_plugin_registrar( $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, provider: 'xp' ), installed: $installed, provider: 'xp' );
+			$lock->release_succeeds = 'release_failed' !== $case;
+			$released               = array();
+			$upgrader               = 'failed' === $case ? (object) array( 'result' => new \WP_Error( 'install_failed', 'failed' ) ) : (object) array( 'result' => array() );
+			Recorder::listen(
+				static function () use ( $lock, &$released ): void {
+					$released[] = $lock->releases;
+				}
+			);
+
+			self::assertFalse( $registrar->authorize_native_download( false, 'package.zip', $upgrader, self::NATIVE_EXTRA ), $case );
+			self::assertFalse( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ), $case );
+			$installed['version'] = '2.0.0';
+			$registrar->complete_native_mutation( $upgrader, self::NATIVE_EXTRA );
+
+			self::assertSame( array( '1700000002' ), $lock->releases, $case );
+			if ( 'succeeded' !== $case ) {
+				self::assertSame( array(), Recorder::fired(), $case );
+				continue;
+			}
+			self::assertSame( array( array( '1700000002' ) ), $released );
+			self::assertSame( array( self::installed_release_context( 'update', null ) ), Recorder::fired() );
+		}
+	}
+
+	public function test_a_registrar_switch_announces_its_committed_source_change_once(): void {
+		$installed                     = new \ArrayObject( array( 'version' => '1.0.0' ) );
+		$branch                        = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH, source_revision: 3 );
+		[ $registrar, $lock, $facade ] = $this->native_plugin_registrar( $branch, installed: $installed );
+		self::offer_release( $facade );
+		self::assertTrue( $registrar->admit_switch( 'plugin', $branch, new ManagedReleaseConfiguration( 'example', 'example.php' ), 7 ) );
+		self::assertFalse( $registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA ) );
+		self::assertFalse( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ) );
+		$owner                = $registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
+		$installed['version'] = '2.0.0';
+		$registrar->complete_provider_native_mutation( $owner, 'plugin', self::NATIVE_PLUGIN, 'verified_success' );
+
+		self::assertSame( array( '1700000002' ), $lock->releases );
+		self::assertSame( array( self::installed_release_context( 'switch', 'v2.0.0' ) ), Recorder::fired() );
+	}
+
+	/** @return iterable<string, array{bool, string, int}> */
+	public static function exact_release_installs(): iterable {
+		yield 'chosen release installed' => array( false, 'update_completed', 1 );
+		yield 'switch installed' => array( true, 'update_completed', 1 );
+		yield 'chosen release with uncertain finalization' => array( false, 'lease_release_failed', 0 );
+		yield 'switch with uncertain finalization' => array( true, 'lease_release_failed', 0 );
+	}
+
+	#[DataProvider( 'exact_release_installs' )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_an_exact_release_install_announces_once_only_when_the_updater_reports_it_installed( bool $switching, string $code, int $announced ): void {
+		require_once __DIR__ . '/ReadOnlyCheckWordPressFunctions.php';
+		$installed                     = new \ArrayObject( array( 'version' => '1.0.0' ) );
+		$package                       = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, source: $switching ? PackageSource::BRANCH : PackageSource::RELEASE_ASSET, source_revision: 3 );
+		[ $registrar, $lock, $facade ] = $this->native_plugin_registrar( $package, installed: $installed );
+		self::offer_release( $facade );
+		if ( $switching ) {
+			self::assertTrue( $registrar->admit_switch( 'plugin', $package, new ManagedReleaseConfiguration( 'example', 'example.php' ), 7 ) );
+		}
+		$during                                 = new \ArrayObject();
+		$GLOBALS['ran_booster_read_only_check'] = array(
+			'calls'      => array(),
+			'transients' => array(),
+			'answer'     => static function () use ( $registrar, $installed, $during, $code ): array {
+				$upgrader = new \stdClass();
+				$registrar->authorize_native_download( false, 'package.zip', $upgrader, self::NATIVE_EXTRA );
+				$registrar->fence_native_mutation( false, self::NATIVE_EXTRA );
+				$owner                 = $registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
+				$installed['version'] = '1.5.0';
+				$registrar->complete_provider_native_mutation( $owner, 'plugin', self::NATIVE_PLUGIN, 'verified_success' );
+				$during->append( Recorder::fired() );
+
+				return array(
+					'status'               => 'update_completed' === $code ? 'installed' : 'failed',
+					'code'                 => $code,
+					'finalization_pending' => false,
+					'finalization'         => array(
+						'commit'          => 'completed',
+						'host_completion' => 'completed',
+					),
+				);
+			},
+		);
+
+		$outcome = ManagedReleaseTargetRegistrar::install_release( 'plugin', self::NATIVE_PLUGIN, '101', 'v1.5.0', true, '1.5.0' );
+
+		self::assertSame( 1 === $announced ? 'installed' : 'uncertain', $outcome );
+		self::assertSame( array( array() ), $during->getArrayCopy(), 'The install waits for the updater result.' );
+		self::assertSame( array( '1700000002' ), $lock->releases );
+		self::assertSame( 1 === $announced ? array( self::installed_release_context( $switching ? 'switch' : 'manual', 'v1.5.0', '1.5.0' ) ) : array(), Recorder::fired() );
 	}
 
 	public function test_staging_authority_or_policy_change_refuses_native_begin(): void {
@@ -6368,16 +6567,40 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 
 	/**
 	 * @param Package|callable(): Package|null $live
+	 * @param \ArrayObject<string, string>|null $installed The installed version header, read when Booster reads the plugin.
 	 * @return array{ManagedReleaseTargetRegistrar, RuntimeUpdaterLock, RuntimeUpdaterFacade, RuntimeReleaseStore}
 	 */
 	private function native_plugin_registrar(
 		Package $registered,
 		Package|callable|null $live = null,
 		?\RAN\Activity\ActivityStore $activity = null,
-		?DeploymentAttemptRepository $attempts = null
+		?DeploymentAttemptRepository $attempts = null,
+		?\ArrayObject $installed = null,
+		string $provider = 'gh'
 	): array {
 		$plugins = $this->createStub( PluginRepository::class );
 		$plugins->method( 'all_deployment_plugins' )->willReturn( array( self::NATIVE_PLUGIN => $registered ) );
+		if ( null !== $installed ) {
+			// The header version on disk, which the test changes when the install writes the new release.
+			$plugins->method( 'installed_plugin_from_file' )->willReturnCallback(
+				static fn ( string $file ): \RAN\Plugin => \RAN\Plugin::from_wp_array(
+					$file,
+					array(
+						'Name'        => 'Example',
+						'PluginURI'   => '',
+						'Version'     => $installed['version'] ?? '',
+						'Description' => '',
+						'Author'      => '',
+						'AuthorURI'   => '',
+						'TextDomain'  => '',
+						'DomainPath'  => '',
+						'Network'     => false,
+						'Title'       => 'Example',
+						'AuthorName'  => '',
+					)
+				)
+			);
+		}
 		$live = $live ?? $registered;
 		if ( is_callable( $live ) ) {
 			$plugins->method( 'booster_plugin_from_file' )->willReturnCallback( $live );
@@ -6399,6 +6622,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			$store,
 			$lock,
 			$this->release_metadata_registry(
+				$provider,
 				target_factory: static function ( mixed ...$options ) use ( $facade ): object {
 					unset( $options );
 

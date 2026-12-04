@@ -96,6 +96,10 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 	private ?ProviderPreparedArchive $provider_archive = null;
 	private ?string $mutation_lock_token               = null;
 	private ?DeploymentOutcome $provider_observation   = null;
+	/** @var array{identifier:string,version:string,active:bool}|null The in-lock baseline and the verified installed state. */
+	private ?array $baseline_state = null;
+	/** @var array{identifier:string,version:string,active:bool}|null */
+	private ?array $installed_state = null;
 
 	public function __construct(
 		private DeploymentAttempt $attempt,
@@ -456,10 +460,27 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			if ( ! hash_equals( $deployment->installed_identifier, $identifier ) ) {
 				$this->stage( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED );
 			}
-			return array( 'identifier' => $identifier ) + $this->package_runtime_state( $package );
+			$baseline = array( 'identifier' => $identifier ) + $this->package_runtime_state( $package );
+			if ( ! $defer_existing ) {
+				$this->baseline_state = $baseline;
+			}
+			return $baseline;
 		} catch ( PackageStorageFailure $failure ) {
 			$this->stage_package_storage_failure( $failure );
 		}
+	}
+
+	/**
+	 * The installed package, version and previous version after a deployed outcome, for ran_booster_package_installed.
+	 *
+	 * @return array{identifier:string,version:string,previous_version:?string}|null
+	 */
+	public function installed_facts(): ?array {
+		return null === $this->installed_state ? null : array(
+			'identifier'       => $this->installed_state['identifier'],
+			'version'          => $this->installed_state['version'],
+			'previous_version' => $this->baseline_state['version'] ?? null,
+		);
 	}
 
 	public function maintenance_active(): bool {
@@ -494,7 +515,8 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		if ( '' === $identifier || ( null !== $known && $identifier !== $known ) || ( null !== $this->attempt->get_request()->expected_identifier && $identifier !== $this->attempt->get_request()->expected_identifier ) ) {
 			throw new RuntimeException( 'The installed package identity is unavailable.' );
 		}
-		return array( 'identifier' => $identifier ) + $this->package_runtime_state( $package );
+		$this->installed_state = array( 'identifier' => $identifier ) + $this->package_runtime_state( $package );
+		return $this->installed_state;
 	}
 
 	public function baseline_now( BranchDeploymentDeclaration $deployment, array $baseline ): ?array {

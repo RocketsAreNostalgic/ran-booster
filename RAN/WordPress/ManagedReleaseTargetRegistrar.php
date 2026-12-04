@@ -6,6 +6,7 @@ namespace RAN\WordPress;
 
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Deployment\PackageInstalledAction;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Deployment\PackageSourceGate;
 use RAN\Logging\BoosterLogger;
@@ -46,7 +47,7 @@ final class ManagedReleaseTargetRegistrar {
 	private ?string $core_self_update_plugin_identifier = null;
 	private RepositorySourceGuard $source_guard;
 
-	/** @var array<string, array{authority: array<string, int|string>, automatic: bool, lock: ?string, restore: bool, native_owner?:string, switch_upgrader?:object}> */
+	/** @var array<string, array{authority: array<string, int|string>, automatic: bool, lock: ?string, restore: bool, target: array{type: 'plugin'|'theme', identifier: string}, previous: ?string, offer: array{}|array{string, string}, native_owner?:string, switch_upgrader?:object}> */
 	private array $native_updates = array();
 
 	/** @var array<string, int> */
@@ -69,6 +70,9 @@ final class ManagedReleaseTargetRegistrar {
 
 	/** @var array<string,callable():bool> Active, request-local consent checks for chosen release installs. */
 	private static array $chosen_guards = array();
+
+	/** @var array<string, true|array{type: string, identifier: string, source: string, trigger: string, version: ?string, previous_version: ?string, release_tag: ?string}> install_release() in progress, then its completed install, announced only if it reports installed. */
+	private static array $exact_installs = array();
 
 	public function __construct(
 		private PluginRepository $plugins,
@@ -265,13 +269,33 @@ final class ManagedReleaseTargetRegistrar {
 		if ( null !== $chosen_guard ) {
 			self::$chosen_guards[ $key ] = $chosen_guard;
 		}
+		self::$exact_installs[ $key ] = true;
 		try {
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- The shared release updater owns this documented exact-install filter.
 			$report = null === $confirmation ? apply_filters( 'ran_wp_release_updater_install_exact_release_v1', null, $type, $identifier, $release_identity, $tag, $version, $allow_older )
 				: apply_filters( 'ran_wp_release_updater_install_confirmed_release_v1', null, $type, $identifier, $release_identity, $tag, $version, $allow_older, $confirmation ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Shared updater confirmation contract.
 		} finally {
 			unset( self::$chosen_guards[ $key ] );
+			$installed = self::take_exact_install( $key );
 		}
+		$outcome = self::exact_install_outcome( $report );
+		// The completed install released its updater lock; announce it only when the updater also reports it installed.
+		if ( 'installed' === $outcome && null !== $installed ) {
+			PackageInstalledAction::announce( ...array( 'release_tag' => $tag ) + $installed );
+		}
+
+		return $outcome;
+	}
+
+	/** @return array{type: string, identifier: string, source: string, trigger: string, version: ?string, previous_version: ?string, release_tag: ?string}|null The install that completed while the filter ran, if any. */
+	private static function take_exact_install( string $key ): ?array {
+		$installed = self::$exact_installs[ $key ] ?? null;
+		unset( self::$exact_installs[ $key ] );
+
+		return is_array( $installed ) ? $installed : null;
+	}
+
+	private static function exact_install_outcome( mixed $report ): string {
 		if ( ! is_array( $report ) || ! is_string( $report['code'] ?? null ) ) {
 			return 'unsupported';
 		}
@@ -503,11 +527,15 @@ final class ManagedReleaseTargetRegistrar {
 				return $this->native_update_error( 'authority_changed' );
 			}
 		}
+		$offer                        = $this->status( $target['type'], $target['identifier'] );
 		$this->native_updates[ $key ] = array(
 			'authority' => $authority,
 			'automatic' => $automatic,
 			'lock'      => $outer_lock,
 			'restore'   => ! empty( $hook_extra['temp_backup'] ),
+			'target'    => $target,
+			'previous'  => $this->installed_version( $target['type'], $target['identifier'] ),
+			'offer'     => null === $offer ? array() : array( $offer->candidate_package_header_version, $offer->candidate_release_tag ),
 		);
 		if ( $switch ) {
 			$this->native_updates[ $key ]['switch_upgrader'] = $upgrader;
@@ -714,6 +742,9 @@ final class ManagedReleaseTargetRegistrar {
 				);
 			}
 		}
+		if ( $committed ) {
+			$this->announce_installed( $pending, null !== $switch );
+		}
 	}
 
 	/** @param array<string, mixed> $hook_extra */
@@ -735,16 +766,27 @@ final class ManagedReleaseTargetRegistrar {
 			return;
 		}
 		unset( $this->native_updates[ $key ] );
-		if ( null === $pending
-			|| $pending['automatic']
-			|| null === $pending['lock'] ) {
+		if ( null === $pending ) {
 			return;
 		}
-		$release = function () use ( $pending ): void {
+		$failed = ( $upgrader->skin->result ?? null ) instanceof \WP_Error
+			|| ( $upgrader->result ?? null ) instanceof \WP_Error;
+		// GitHub completes only through its private finalization, and this path never commits a switch.
+		$announce = ! $failed && 'gh' !== ( $pending['authority']['provider'] ?? null ) && ! isset( $pending['switch_upgrader'] );
+		if ( $pending['automatic'] || null === $pending['lock'] ) {
+			if ( $announce && $pending['automatic'] ) {
+				$this->announce_installed( $pending, false );
+			}
+
+			return;
+		}
+		$released = false;
+		$release  = function () use ( $pending, &$released ): void {
 			try {
 				if ( ! $this->updater_lock->release( $pending['lock'] ) ) {
 					throw new \RuntimeException( 'The native update lock was replaced.' );
 				}
+				$released = true;
 			} catch ( Throwable $failure ) {
 				BoosterLogger::log_exception(
 					'native update lock release failed',
@@ -753,14 +795,60 @@ final class ManagedReleaseTargetRegistrar {
 				);
 			}
 		};
-		$failed  = ( $upgrader->skin->result ?? null ) instanceof \WP_Error
-			|| ( $upgrader->result ?? null ) instanceof \WP_Error;
 		if ( $failed && $pending['restore'] && ( ! function_exists( 'doing_action' ) || ! doing_action( 'shutdown' ) ) ) {
 			add_action( 'shutdown', $release, PHP_INT_MAX - 1, 0 );
 
 			return;
 		}
 		$release();
+		if ( $released && $announce ) {
+			$this->announce_installed( $pending, false );
+		}
+	}
+
+	/**
+	 * Announce one completed managed release install whose updater lock is released: now, after WordPress releases
+	 * its automatic-update lock, or once install_release() confirms the install.
+	 *
+	 * @param array{automatic: bool, target: array{type: 'plugin'|'theme', identifier: string}, previous: ?string, offer: array{}|array{string, string}} $pending
+	 */
+	private function announce_installed( array $pending, bool $switched ): void {
+		$type       = $pending['target']['type'];
+		$identifier = $pending['target']['identifier'];
+		$key        = self::key( $type, $identifier );
+		$version    = $this->installed_version( $type, $identifier );
+		$offer      = $pending['offer'];
+		$arguments  = array(
+			'type'             => $type,
+			'identifier'       => $identifier,
+			'source'           => 'releases',
+			'trigger'          => $switched ? 'switch' : ( isset( self::$exact_installs[ $key ] ) ? 'manual' : 'update' ),
+			'version'          => $version,
+			'previous_version' => $pending['previous'],
+			// The offer authorized at download names the release only when its header version is the one installed.
+			'release_tag'      => array() !== $offer && null !== $version && '' !== $offer[1] && $offer[0] === $version ? $offer[1] : null,
+		);
+		if ( isset( self::$exact_installs[ $key ] ) ) {
+			self::$exact_installs[ $key ] = $arguments;
+		} elseif ( $pending['automatic'] ) {
+			PackageInstalledAction::announce_after_wordpress_lock( $arguments );
+		} else {
+			PackageInstalledAction::announce( ...$arguments );
+		}
+	}
+
+	private function installed_version( string $type, string $identifier ): ?string {
+		try {
+			// WordPress clears its theme cache only after the upgrader finishes, so read the installed header afresh.
+			if ( 'theme' === $type && function_exists( 'wp_clean_themes_cache' ) ) {
+				wp_clean_themes_cache( false );
+			}
+			$version = ( 'plugin' === $type ? $this->plugins->installed_plugin_from_file( $identifier ) : $this->themes->installed_theme_from_stylesheet( $identifier ) )->get_version();
+
+			return '' === $version ? null : $version;
+		} catch ( Throwable ) {
+			return null;
+		}
 	}
 
 	/** @param array<string, mixed> $event Optional observational protocol; never update authority. */

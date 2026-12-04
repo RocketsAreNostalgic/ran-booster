@@ -11,6 +11,7 @@ use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\ReleaseArtifactCleanupFailure;
 use RAN\Deployment\ReleaseArtifactCustodian;
+use RAN\Deployment\PackageInstalledAction;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Deployment\PackageSourceGate;
 use RAN\Logging\BoosterLogger;
@@ -335,7 +336,14 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			return ProspectiveReleaseResult::failure( 'unable_to_check' );
 		}
 
-		return $this->install_exact( $type, $repository, $release, $channel, $expected_identifier, $initial_policy );
+		$result = $this->install_exact( $type, $repository, $release, $channel, $expected_identifier, $initial_policy );
+		$data   = $result->data();
+		// Success means the release is installed, adopted and cleaned up, and the updater lock is released.
+		if ( $result->successful() && 'installed' === $result->code() && is_string( $data['identifier'] ?? null ) ) {
+			PackageInstalledAction::announce( $type, $data['identifier'], 'releases', 'manual', is_string( $data['version'] ?? null ) ? $data['version'] : null, null, release_tag: $tag );
+		}
+
+		return $result;
 	}
 
 	/** @param array<string, mixed> $request

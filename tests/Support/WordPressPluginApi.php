@@ -18,6 +18,18 @@ if ( ! function_exists( 'add_action' ) ) {
 	}
 }
 
+if ( ! function_exists( 'remove_action' ) ) {
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
+	function remove_action( string $hook, callable $callback, int $priority = 10 ): bool {
+		$removed = isset( $GLOBALS['wp_filter'][ $hook ] ) && $GLOBALS['wp_filter'][ $hook ]->remove_filter( $hook, $callback, $priority );
+		if ( $removed && array() === $GLOBALS['wp_filter'][ $hook ]->callbacks ) {
+			unset( $GLOBALS['wp_filter'][ $hook ] );
+		}
+
+		return $removed;
+	}
+}
+
 if ( ! function_exists( 'do_action' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
 	function do_action( string $hook, mixed ...$arguments ): void {

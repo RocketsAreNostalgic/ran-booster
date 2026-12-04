@@ -4,11 +4,19 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
-
+#[RunTestsInSeparateProcesses]
 final class PortabilityViewTest extends TestCase {
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
+	protected function setUp(): void {
+		parent::setUp();
+		// The view dispatches its migration hooks through the plugin API, so only this test's own process loads these doubles.
+		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
+		require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+	}
 
 	public function test_renders_the_two_modes_and_an_empty_import_review(): void {
 		$html = $this->render_view();

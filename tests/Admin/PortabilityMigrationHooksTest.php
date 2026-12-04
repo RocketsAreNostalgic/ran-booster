@@ -156,6 +156,55 @@ final class PortabilityMigrationHooksTest extends TestCase {
 		self::assertStringNotContainsString( 'data-portability-mode="removed"', $html );
 	}
 
+	public function test_a_listener_added_from_the_all_hook_to_an_empty_migration_hook_renders(): void {
+		add_action(
+			'all',
+			function ( string $hook ): void {
+				if ( self::MODES === $hook ) {
+					add_action( self::MODES, $this->printer( $this->tile( 'alpha' ) ) );
+				} elseif ( self::FLOWS === $hook ) {
+					add_action( self::FLOWS, $this->printer( $this->flow( 'alpha' ) ) );
+				}
+			}
+		);
+		[ $html, $log ] = $this->render( array() );
+
+		self::assertSame( array(), $log );
+		self::assertSame( 1.0, $this->xpath( $html )->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-group--migration")]/button[@data-portability-mode="alpha"])' ) );
+		self::assertSame( 1, substr_count( $html, 'id="ran-booster-portability-alpha"' ) );
+	}
+
+	public function test_a_failing_listener_added_from_the_all_hook_is_contained(): void {
+		add_action(
+			'all',
+			static function ( string $hook ): void {
+				if ( self::MODES === $hook ) {
+					add_action(
+						self::MODES,
+						static function (): void {
+							echo 'all-canary';
+							throw new \RuntimeException( 'fixture failure' );
+						},
+						5
+					);
+				}
+			}
+		);
+		[ $html, $log ] = $this->render(
+			array(
+				self::MODES => array( $this->printer( $this->tile( 'alpha' ) ) ),
+				self::FLOWS => array( $this->printer( $this->flow( 'alpha' ) ) ),
+			)
+		);
+
+		// The failure never escaped WordPress's dispatch, so the hook finished and left the filter stack.
+		self::assertFalse( doing_action( self::MODES ) );
+		self::assertFalse( current_filter() );
+		self::assertStringNotContainsString( 'all-canary', $html );
+		self::assertSame( 1, substr_count( $html, 'data-portability-mode="alpha"' ) );
+		self::assertSame( array( $this->failure( 'modes' ) ), $log );
+	}
+
 	public function test_a_failing_migrator_loses_only_its_own_output_and_is_logged_once(): void {
 		$level          = ob_get_level();
 		[ $html, $log ] = $this->render(
@@ -270,6 +319,40 @@ final class PortabilityMigrationHooksTest extends TestCase {
 		self::assertStringNotContainsString( 'escaped-canary', $html );
 		self::assertSame( 1, substr_count( $html, 'data-portability-mode="alpha"' ) );
 		self::assertSame( array( $this->failure( 'modes' ) ), $log );
+	}
+
+	public function test_a_buffer_that_may_not_be_removed_drops_its_callback_without_diagnostics(): void {
+		$pipes = array();
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- A non-removable buffer would stall PHPUnit's own buffer cleanup, so the probe runs in a PHP process of its own.
+		$process = proc_open(
+			array( PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=-1', __DIR__ . '/portability-unremovable-buffer.php' ),
+			array(
+				1 => array( 'pipe', 'w' ),
+				2 => array( 'pipe', 'w' ),
+			),
+			$pipes
+		);
+		self::assertIsResource( $process );
+		$output = (string) stream_get_contents( $pipes[1] );
+		$errors = (string) stream_get_contents( $pipes[2] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the probe's own pipes.
+		fclose( $pipes[1] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the probe's own pipes.
+		fclose( $pipes[2] );
+		[ $report, $html ] = explode( "\n", $output, 2 ) + array( '', '' );
+
+		self::assertSame( 0, proc_close( $process ) );
+		self::assertSame( '', $errors );
+		self::assertSame(
+			array(
+				'diagnostics' => array(),
+				'log'         => array( $this->dropped( 'modes', 'unremovable_buffer' ) ),
+			),
+			json_decode( $report, true )
+		);
+		self::assertStringNotContainsString( 'stuck', $html );
+		self::assertSame( 1.0, $this->xpath( $html )->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-group--migration")]/button[@data-portability-mode="alpha"])' ) );
+		self::assertSame( 1, substr_count( $html, 'id="ran-booster-portability-alpha"' ) );
 	}
 
 	public function test_unpaired_tiles_and_flows_are_dropped_and_logged(): void {
@@ -482,6 +565,23 @@ final class PortabilityMigrationHooksTest extends TestCase {
 		self::assertSame( array(), $log );
 		self::assertStringContainsString( $flow, $html );
 		self::assertSame( 1, substr_count( $html, 'data-portability-mode="wp-pusher"' ) );
+	}
+
+	public function test_pairs_that_print_the_same_core_namespace_id_both_drop(): void {
+		[ $html, $log ] = $this->render(
+			array(
+				self::MODES => array( $this->printer( $this->tile( 'alpha' ) ), $this->printer( $this->tile( 'alpha-heading' ) ), $this->printer( $this->tile( 'beta' ) ) ),
+				// The alpha flow nests ran-booster-portability-alpha-heading, which is the alpha-heading flow's root.
+				self::FLOWS => array( $this->printer( $this->flow( 'alpha' ) ), $this->printer( $this->flow( 'alpha-heading' ) ), $this->printer( $this->flow( 'beta' ) ) ),
+			)
+		);
+
+		self::assertStringNotContainsString( 'data-portability-mode="alpha', $html );
+		self::assertStringNotContainsString( 'id="ran-booster-portability-alpha', $html );
+		// The beta pair keeps its own nested heading ID.
+		self::assertSame( 1, substr_count( $html, 'data-portability-mode="beta"' ) );
+		self::assertSame( 1, substr_count( $html, 'id="ran-booster-portability-beta-heading"' ) );
+		self::assertSame( array( $this->dropped( 'modes', 'duplicate' ), $this->dropped( 'flows', 'duplicate' ), $this->dropped( 'modes', 'duplicate' ), $this->dropped( 'flows', 'duplicate' ) ), $log );
 	}
 
 	private function printer( string $markup ): \Closure {

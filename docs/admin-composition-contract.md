@@ -922,10 +922,15 @@ each callback inside its own output buffer and `Throwable` boundary, including
 callbacks added during dispatch, and restores the original callables
 afterwards. A failing callback loses only its own output, and Core logs the
 failure once under the `portability_migration_modes_render` or
-`portability_migration_flows_render` step. Core collects or discards any buffer
-a callback opens and leaves open, even when that buffer's handler throws. A
-callback must not close a buffer it did not open: anything it prints after
-closing Core's buffer is discarded.
+`portability_migration_flows_render` step. Core collects or discards any
+removable buffer a callback opens and leaves open, even when that buffer's
+handler throws. A callback must not close a buffer it did not open: anything it
+prints after closing Core's buffer is discarded. A callback must not leave a
+non-removable buffer open either: Core cannot close it, so it drops that
+callback's output, empties the buffer when it is cleanable, and logs
+`unremovable_buffer`. Core starts each dispatch with a temporary callback at
+`PHP_INT_MIN`, so callbacks added from the `all` hook run inside their own
+boundary too, unless they are added at `PHP_INT_MIN` themselves.
 
 Each modes callback prints one tile: exactly one element with
 `data-portability-mode="<mode>"` and no `.ran-booster-portability__flow`
@@ -944,12 +949,16 @@ entities.
 Core owns the IDs on its Transporter page. A mode is reserved when its first
 hyphen-separated segment is one that Core's own `ran-booster-portability-*` IDs
 start with: `credential`, `credentials`, `export`, `file`, `heading`, `import`,
-`mode`, `package`, `password`, `review` or `target`. A mode prints only when exactly one tile and exactly one flow
-claim it. If more than one callback claims a mode on either hook, Core drops
-every tile and flow for that mode, so one add-on's tile is never paired with
-another add-on's flow. Use a mode named for your add-on, such as `wp-pusher`.
-Every dropped chunk is logged with an `outcome_code` of `invalid`, `reserved`,
-`duplicate` or `unpaired`. Core wraps its own Create and Open tiles and the
+`mode`, `package`, `password`, `review` or `target`. Core renders a mode only
+when exactly one successfully rendered tile and one successfully rendered flow
+claim that mode name (the zero-argument hooks do not carry callback ownership
+identity). If more than one callback claims a mode on either hook, Core drops
+every tile and flow for that mode. Core also drops both pairs when two pairs
+print the same `ran-booster-portability-*` ID, for example when mode `alpha`
+nests `ran-booster-portability-alpha-heading` and mode `alpha-heading` exists.
+Use a mode named for your add-on, such as `wp-pusher`. Every dropped chunk is
+logged with an `outcome_code` of `invalid`, `reserved`, `duplicate`,
+`unpaired` or `unremovable_buffer`. Core wraps its own Create and Open tiles and the
 add-on tiles in separate groups; add-ons print only their own tile. When no
 pair survives, Core shows its own link to Extensions in place of the add-on
 tiles.

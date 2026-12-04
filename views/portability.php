@@ -36,35 +36,38 @@ $portability_migration             = ( static function (): array {
 			)
 		);
 	};
-	// Collect and close the buffers above $level. A buffer that will not close ends the walk; a throwing handler propagates.
-	$collect = static function ( int $level ): string {
+	// Collect and close the buffers above $level, or null when one may not be removed; a throwing handler propagates.
+	$collect = static function ( int $level ): ?string {
 		$markup = '';
 		while ( ob_get_level() > $level ) {
-			$depth  = ob_get_level();
+			$flags = (int) ( ob_get_status()['flags'] ?? 0 );
+			if ( 0 === ( $flags & PHP_OUTPUT_HANDLER_REMOVABLE ) ) {
+				if ( 0 !== ( $flags & PHP_OUTPUT_HANDLER_CLEANABLE ) ) {
+					ob_clean();
+				}
+				return null;
+			}
 			$markup = (string) ob_get_contents() . $markup;
-			ob_end_clean();
-			if ( ob_get_level() >= $depth ) {
-				break;
+			if ( ! ob_end_clean() ) {
+				return null;
 			}
 		}
 		return $markup;
 	};
-	// Discard the buffers above $level even when their handlers throw.
+	// Discard the buffers above $level even when their handlers throw, stopping at one that may not be removed.
 	$discard = static function ( int $level ) use ( $collect ): void {
 		while ( ob_get_level() > $level ) {
-			$depth = ob_get_level();
 			try {
-				$collect( $depth - 1 );
+				if ( null === $collect( ob_get_level() - 1 ) ) {
+					return;
+				}
 			} catch ( \Throwable $failure ) {
 				unset( $failure );
-			}
-			if ( ob_get_level() >= $depth ) {
-				break;
 			}
 		}
 	};
 	// One callback: its output, including buffers it left open, or null when it failed.
-	$run = static function ( mixed $listener, array $arguments, string $step ) use ( $collect, $discard ): ?string {
+	$run = static function ( mixed $listener, array $arguments, string $kind ) use ( $collect, $discard, $drop ): ?string {
 		$level  = ob_get_level();
 		$markup = null;
 		try {
@@ -73,9 +76,12 @@ $portability_migration             = ( static function (): array {
 				call_user_func_array( $listener, $arguments );
 			}
 			$markup = $collect( $level );
+			if ( null === $markup ) {
+				$drop( $kind, 'unremovable_buffer' );
+			}
 		} catch ( \Throwable $failure ) {
 			$markup = null;
-			\RAN\Logging\BoosterLogger::log_exception( 'portability extension rendering failed', $failure, array( 'step' => $step ) );
+			\RAN\Logging\BoosterLogger::log_exception( 'portability extension rendering failed', $failure, array( 'step' => 'portability_migration_' . $kind . '_render' ) );
 		}
 		$discard( $level );
 		return $markup;
@@ -84,23 +90,20 @@ $portability_migration             = ( static function (): array {
 		'modes' => 'ran_booster_portability_render_migration_modes',
 		'flows' => 'ran_booster_portability_render_migration_flows',
 	) as $kind => $hook ) {
-		$step      = 'portability_migration_' . $kind . '_render';
-		$chunks    = array();
-		$listeners = $GLOBALS['wp_filter'][ $hook ] ?? null;
+		$step   = 'portability_migration_' . $kind . '_render';
+		$chunks = array();
 		// Wrap each registered callback in place, keeping its key so remove_action() still finds it; rewrap after each call to catch late additions.
-		$wrap  = static function () use ( $listeners, &$chunks, $run, $step, &$wrap ): void {
-			if ( ! $listeners instanceof \WP_Hook ) {
-				return;
-			}
-			foreach ( $listeners->callbacks as $priority => $entries ) {
+		$wrap  = static function () use ( $hook, $kind, &$chunks, $run, &$wrap ): void {
+			$listeners = $GLOBALS['wp_filter'][ $hook ] ?? null;
+			foreach ( $listeners instanceof \WP_Hook ? $listeners->callbacks : array() as $priority => $entries ) {
 				foreach ( (array) $entries as $key => $entry ) {
-					if ( ! is_array( $entry ) || array_key_exists( 'ran_booster_listener', $entry ) ) {
+					if ( ! $listeners instanceof \WP_Hook || ! is_array( $entry ) || ( $entry['function'] ?? null ) === $wrap || array_key_exists( 'ran_booster_listener', $entry ) ) {
 						continue;
 					}
 					$listener = $entry['function'] ?? null;
 					$listeners->callbacks[ $priority ][ $key ]['ran_booster_listener'] = $listener;
-					$listeners->callbacks[ $priority ][ $key ]['function']             = static function ( mixed ...$arguments ) use ( $listener, &$chunks, $run, $step, &$wrap ): void {
-						$chunks[] = $run( $listener, $arguments, $step );
+					$listeners->callbacks[ $priority ][ $key ]['function']             = static function ( mixed ...$arguments ) use ( $listener, $kind, &$chunks, $run, &$wrap ): void {
+						$chunks[] = $run( $listener, $arguments, $kind );
 						$wrap();
 					};
 				}
@@ -110,11 +113,14 @@ $portability_migration             = ( static function (): array {
 		ob_start(); // Anything printed outside a callback's own buffer is discarded.
 		try {
 			$wrap();
+			// The wrapper also runs first in the dispatch, so callbacks added from the "all" hook are wrapped too.
+			add_action( $hook, $wrap, PHP_INT_MIN, 0 ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- The literal map above supplies both ran_booster_portability_* extension hooks.
 			/** @var 'ran_booster_portability_render_migration_modes'|'ran_booster_portability_render_migration_flows' $hook The literal map above supplies these hooks. */
 			do_action( $hook ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- The literal map above supplies both ran_booster_portability_* extension hooks.
 		} catch ( \Throwable $failure ) {
 			\RAN\Logging\BoosterLogger::log_exception( 'portability extension rendering failed', $failure, array( 'step' => $step ) );
 		} finally {
+			$listeners = $GLOBALS['wp_filter'][ $hook ] ?? null;
 			foreach ( $listeners instanceof \WP_Hook ? $listeners->callbacks : array() as $priority => $entries ) {
 				foreach ( (array) $entries as $key => $entry ) {
 					if ( $listeners instanceof \WP_Hook && is_array( $entry ) && array_key_exists( 'ran_booster_listener', $entry ) ) {
@@ -123,6 +129,7 @@ $portability_migration             = ( static function (): array {
 					}
 				}
 			}
+			remove_action( $hook, $wrap, PHP_INT_MIN );
 			$discard( $level );
 		}
 		foreach ( $chunks as $markup ) {
@@ -160,24 +167,40 @@ $portability_migration             = ( static function (): array {
 			} elseif ( '' === $name ) {
 				$drop( $kind, 'invalid' );
 			} else {
-				$claims[ $kind ][ $name ][] = $markup;
+				$claims[ $kind ][ $name ][] = array( $markup, $ids );
 			}
 		}
 	}
-	// A mode prints only when exactly one tile and one flow claim it; any other claim count drops every half of it.
+	// A mode is a candidate only when exactly one rendered tile and one rendered flow claim its name; any other count drops every half of it.
+	$pairs = array();
+	foreach ( array_unique( array_merge( array_keys( $claims['modes'] ), array_keys( $claims['flows'] ) ) ) as $name ) {
+		$counts = array( count( $claims['modes'][ $name ] ?? array() ), count( $claims['flows'][ $name ] ?? array() ) );
+		if ( array( 1, 1 ) === $counts ) {
+			$pairs[ $name ] = array(
+				'modes' => $claims['modes'][ $name ][0],
+				'flows' => $claims['flows'][ $name ][0],
+			);
+			continue;
+		}
+		foreach ( $claims as $kind => $by_name ) {
+			foreach ( $by_name[ $name ] ?? array() as $dropped ) {
+				$drop( $kind, max( $counts ) > 1 ? 'duplicate' : 'unpaired' );
+			}
+		}
+	}
+	// Candidates that print the same Core-namespace ID, such as one's flow root nested in another, would break each other, so both drop.
+	$ids       = array_map( static fn ( array $pair ): array => array_merge( $pair['modes'][1], $pair['flows'][1] ), $pairs );
 	$migration = array(
 		'modes' => array(),
 		'flows' => array(),
 	);
-	foreach ( array_unique( array_merge( array_keys( $claims['modes'] ), array_keys( $claims['flows'] ) ) ) as $name ) {
-		$counts = array( count( $claims['modes'][ $name ] ?? array() ), count( $claims['flows'][ $name ] ?? array() ) );
-		foreach ( $claims as $kind => $by_name ) {
-			if ( array( 1, 1 ) === $counts ) {
-				$migration[ $kind ][ $name ] = $by_name[ $name ][0];
-				continue;
-			}
-			foreach ( $by_name[ $name ] ?? array() as $dropped ) {
-				$drop( $kind, max( $counts ) > 1 ? 'duplicate' : 'unpaired' );
+	foreach ( $pairs as $name => $pair ) {
+		$clash = array() !== array_intersect( $ids[ $name ], array_merge( ...array_values( array_diff_key( $ids, array( $name => true ) ) ) ) );
+		foreach ( $pair as $kind => $claim ) {
+			if ( $clash ) {
+				$drop( $kind, 'duplicate' );
+			} else {
+				$migration[ $kind ][ $name ] = $claim[0];
 			}
 		}
 	}

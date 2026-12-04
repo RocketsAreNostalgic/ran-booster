@@ -289,7 +289,8 @@ final class BoosterServiceProvider {
 					$container->make( WordPressWorkerWakeup::class ),
 					ABSPATH . '.maintenance',
 					$container->make( WordPressUpdaterLock::class ),
-					$container->make( BackgroundDeploymentFailureEmail::class )
+					$container->make( BackgroundDeploymentFailureEmail::class ),
+					branch_check_evidence: $container->make( RepositoryBranchCheckEvidenceStore::class )
 				);
 			}
 		);

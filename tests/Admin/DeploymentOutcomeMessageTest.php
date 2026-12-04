@@ -66,7 +66,8 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		self::assertSame( DeploymentOutcomeMessage::for_code( 'provider_access_denied' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'permission_denied' ) );
 		self::assertSame( DeploymentOutcomeMessage::for_code( 'provider_repository_missing' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'repository_not_found_or_no_access' ) );
 		self::assertSame( DeploymentOutcomeMessage::for_code( 'provider_repository_changed' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'repository_identity_changed' ) );
-		self::assertSame( DeploymentOutcomeMessage::for_code( 'provider_unavailable' ), DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unreachable' ) );
+		self::assertSame( 'The Git provider could not be reached during the branch check. Try again later.', DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unreachable' ) );
+		self::assertNotSame( DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unavailable' ), DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unreachable' ) );
 	}
 
 	public function test_each_unmatched_push_reason_has_its_own_sentence_and_the_shared_note(): void {

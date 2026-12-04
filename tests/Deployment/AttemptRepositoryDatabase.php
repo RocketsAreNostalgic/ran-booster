@@ -545,6 +545,28 @@ namespace RAN\Tests\Deployment {
 
 				return array_map( static fn ( array $row ): object => (object) $row, $selected );
 			}
+			if ( str_contains( $query, 'attempts.finished_at IS NOT NULL' )
+				&& preg_match( "/attempts\\.package_type = '([^']+)'\\s+AND attempts\\.package_slug = '([^']+)'/", $query, $matches ) === 1 ) {
+				$rows = array_values(
+					array_filter(
+						$this->rows,
+						static fn ( array $row ): bool => stripslashes( $matches[1] ) === $row['package_type']
+							&& stripslashes( $matches[2] ) === $row['package_slug']
+							&& in_array( (string) $row['state'], array( 'succeeded', 'failed', 'needs_attention' ), true )
+							&& null !== ( $row['finished_at'] ?? null )
+					)
+				);
+				if ( preg_match( "/LOCATE\\(BINARY '((?:\\\\.|[^'])*)', BINARY attempts\\.request_json\\)/", $query, $fragment_match ) === 1 ) {
+					$fragment = stripslashes( $fragment_match[1] );
+					$rows     = array_values( array_filter( $rows, static fn ( array $row ): bool => str_contains( (string) $row['request_json'], $fragment ) ) );
+				}
+				usort( $rows, static fn ( array $a, array $b ): int => $b['id'] <=> $a['id'] );
+				if ( preg_match( '/LIMIT (\d+)/', $query, $limit_match ) === 1 ) {
+					$rows = array_slice( $rows, 0, (int) $limit_match[1] );
+				}
+
+				return array_map( static fn ( array $row ): object => (object) $row, $rows );
+			}
 			if ( str_contains( $query, "WHERE provider = 'gh' AND (state = 'running' OR (state = 'needs_attention' AND (resolved_at IS NULL OR resolved_by IS NULL)))" ) ) {
 				$blocked = array_filter( $this->rows, static fn ( array $row ): bool => 'gh' === $row['provider'] && ( 'running' === $row['state'] || ( 'needs_attention' === $row['state'] && ( null === ( $row['resolved_at'] ?? null ) || null === ( $row['resolved_by'] ?? null ) ) ) ) );
 				return array_map( static fn ( array $row ): object => (object) array( 'id' => $row['id'] ), array_slice( array_values( $blocked ), 0, 1 ) );

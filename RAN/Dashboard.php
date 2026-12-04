@@ -58,6 +58,8 @@ class Dashboard {
 	/** @var array{token: string, operation: string, started_at: int}|null The recorded owner of a lock that refused this request's action. */
 	private ?array $updater_lock_owner = null;
 
+	private bool $repository_branch_check_replayed = false;
+
 	/** @var Booster */
 	private $booster;
 
@@ -1101,6 +1103,7 @@ class Dashboard {
 						$this->requested_advanced_settings_open() || null !== $save_check_sentences || $release_save_check_warning
 					);
 					$edit_data['repository_branch_check_outcome']  = $repository_branch_check_outcome;
+					$edit_data['repository_branch_check_replayed'] = $this->repository_branch_check_replayed;
 					$edit_data['repository_branch_check_evidence'] = $repository_branch_check_evidence;
 					$edit_data['repository_branch_check_args']     = PackageSource::BRANCH === $package->get_source()
 						? PackageAdminController::repository_branch_check_args( $package, $type )
@@ -1246,6 +1249,7 @@ class Dashboard {
 
 	/** @return BranchCheckOutcome|null */
 	private function requested_package_repository_branch_check( Package $package, string $type ): ?string {
+		$this->repository_branch_check_replayed = false;
 		if ( ! isset( $_GET['ran_booster_repository_branch_check'] )
 			|| ! is_string( $_GET['ran_booster_repository_branch_check'] )
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- This one-time request value is followed by capability and action-specific nonce verification before the provider check.
@@ -1270,6 +1274,7 @@ class Dashboard {
 		$completed = get_transient( $marker );
 		if ( is_string( $completed ) && ( 'subdirectory_deferred' === $completed || in_array( $completed, RepositoryBranchCheckEvidenceStore::OUTCOMES, true ) ) ) {
 			if ( ! in_array( $completed, array( 'verified', 'subdirectory_deferred' ), true ) || 'verified' === ( $this->provider_settings->package_repository_branch_evidence( $type, $package )['outcome'] ?? null ) ) {
+				$this->repository_branch_check_replayed = true;
 				return $completed;
 			}
 		}

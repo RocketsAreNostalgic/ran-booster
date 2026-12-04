@@ -59,7 +59,7 @@ final class DeploymentOutcomeMessage {
 			'permission_denied', 'access_denied' => self::for_code( 'provider_access_denied' ),
 			'repository_not_found_or_no_access', 'not_found_or_no_access' => self::for_code( 'provider_repository_missing' ),
 			'repository_identity_changed', 'repository_changed' => self::for_code( 'provider_repository_changed' ),
-			'provider_unreachable' => self::for_code( 'provider_unavailable' ),
+			'provider_unreachable' => __( 'The Git provider could not be reached during the branch check. Try again later.', 'ran-booster' ),
 			'unable_to_check' => __( 'The branch check could not complete. Review the package settings and try again.', 'ran-booster' ),
 			'provider_unavailable' => self::for_code( 'provider_unavailable' ),
 			'verified' => __( 'Repository branch and archive verified.', 'ran-booster' ),

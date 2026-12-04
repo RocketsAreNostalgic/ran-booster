@@ -700,6 +700,47 @@ final class DeploymentAttemptRepository {
 	}
 
 	/**
+	 * Recent terminal attempts for one managed package adoption, newest first.
+	 *
+	 * @return list<DeploymentAttempt>
+	 */
+	public function recent_terminal_package_attempts( string $package_type, string $package_slug, ?string $adoption_token = null, int $limit = 20 ): array {
+		if ( null === $adoption_token ) {
+			return array();
+		}
+		AdoptionIdentity::parse( $adoption_token );
+		$fragment = '"adoption_token":"' . $adoption_token . '"';
+		$this->assert_package_type( $package_type );
+		$this->assert_package_slug( $package_slug );
+		$limit    = $this->history_limit( $limit );
+		$query    = $this->prepare(
+			'SELECT * FROM %i AS attempts
+			WHERE attempts.package_type = %s
+				AND attempts.package_slug = %s
+				AND attempts.state IN (%s, %s, %s)
+				AND attempts.finished_at IS NOT NULL
+				AND LOCATE(BINARY %s, BINARY attempts.request_json) > 0
+			ORDER BY attempts.id DESC LIMIT %d',
+			$this->table_name,
+			$package_type,
+			$package_slug,
+			DeploymentState::SUCCEEDED->value,
+			DeploymentState::FAILED->value,
+			DeploymentState::NEEDS_ATTENTION->value,
+			$fragment,
+			$limit
+		);
+		$attempts = array_map( array( DeploymentAttempt::class, 'from_database' ), $this->read_rows( $query ) );
+		foreach ( $attempts as $attempt ) {
+			if ( $attempt->get_request()->adoption_token !== $adoption_token ) {
+				throw DeploymentStorageFailure::inconsistent();
+			}
+		}
+
+		return $attempts;
+	}
+
+	/**
 	 * Reconcile after an administrator confirms the stop or the owning runner throws.
 	 */
 	public function reconcile_confirmed_stopped( int $attempt_id, ?DateTimeInterface $at = null, bool $runner_throw = false ): DeploymentAttempt {

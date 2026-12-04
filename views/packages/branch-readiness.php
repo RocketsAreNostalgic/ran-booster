@@ -13,6 +13,9 @@
  * @var bool $provider_webhook_available
  * @var string|null $saved_branch_check_credential_label
  * @var string|null $saved_update_credential_label
+ * @var bool|null $saved_branch_check_uses_credential
+ * @var bool|null $saved_update_uses_credential
+ * @var bool|null $repository_branch_check_replayed
  */
 
 defined( 'WPINC' ) || die;
@@ -120,18 +123,22 @@ $update_attempt_at       = null !== $update_attempt_outcome
 if ( null === $update_attempt_at ) {
 	$update_attempt_outcome = null;
 }
-// The branch line reports this request's check, else the newer of the last branch check and last matching update attempt; a check that left the subfolder for later passed the branch.
-$branch_check_now       = null !== $repository_branch_check_outcome;
+// The branch line reports a freshly executed check, else the newer of the last branch check (or cached replay) and last matching update attempt; a check that left the subfolder for later passed the branch.
+$branch_check_replayed  = true === ( $repository_branch_check_replayed ?? false );
+$branch_check_now       = null !== $repository_branch_check_outcome && ! $branch_check_replayed;
 $stored_branch_check_ts = \RAN\Admin\RepositoryBranchCheckEvidenceStore::utc_timestamp( $stored_branch_check_at );
-$update_attempt_ts      = \RAN\Admin\RepositoryBranchCheckEvidenceStore::utc_timestamp( $update_attempt_at );
+$update_attempt_ts      = \RAN\Admin\RepositoryBranchCheckEvidenceStore::utc_timestamp(
+	is_string( $update_attempt_evidence['earliest_at'] ?? null ) ? $update_attempt_evidence['earliest_at'] : $update_attempt_at
+);
 $update_evidence_wins   = ! $branch_check_now
 	&& null !== $update_attempt_outcome
 	&& null !== $update_attempt_ts
 	&& ( null === $stored_branch_check_outcome || null === $stored_branch_check_ts || $update_attempt_ts > $stored_branch_check_ts );
 $branch_check_result    = match ( true ) {
-	$branch_check_now     => $repository_branch_check_outcome,
-	$update_evidence_wins => $update_attempt_outcome,
-	default               => $stored_branch_check_outcome,
+	$branch_check_now                      => $repository_branch_check_outcome,
+	$update_evidence_wins                  => $update_attempt_outcome,
+	null !== $repository_branch_check_outcome => $repository_branch_check_outcome,
+	default                                => $stored_branch_check_outcome,
 };
 $branch_check_result             = 'subdirectory_deferred' === $branch_check_result ? 'verified' : $branch_check_result;
 $repository_branch_verified      = in_array( $branch_check_result, array( 'verified', 'subdirectory_unavailable', 'subdirectory_unverified' ), true );
@@ -141,11 +148,15 @@ $branch_check_credential_label   = isset( $saved_branch_check_credential_label )
 $update_credential_label         = isset( $saved_update_credential_label ) && is_string( $saved_update_credential_label ) && '' !== trim( $saved_update_credential_label )
 	? trim( $saved_update_credential_label )
 	: null;
+$branch_check_uses_credential    = isset( $saved_branch_check_uses_credential ) ? true === $saved_branch_check_uses_credential : true;
+$update_uses_credential          = isset( $saved_update_uses_credential ) ? true === $saved_update_uses_credential : true;
 $row_credential_label            = $update_evidence_wins ? $update_credential_label : $branch_check_credential_label;
+$row_uses_credential             = $update_evidence_wins ? $update_uses_credential : $branch_check_uses_credential;
 $saved_subdirectory_value        = isset( $saved_subdirectory_value ) && is_string( $saved_subdirectory_value )
 	? trim( $saved_subdirectory_value )
 	: '';
-$branch_check_sentences          = \RAN\Admin\PackageAdminController::repository_branch_check_sentences( $repository_branch_check_outcome, $branch_check_credential_label );
+$notice_branch_check_outcome     = $update_evidence_wins ? null : $repository_branch_check_outcome;
+$branch_check_sentences          = \RAN\Admin\PackageAdminController::repository_branch_check_sentences( $notice_branch_check_outcome, $branch_check_credential_label, $branch_check_uses_credential );
 $repository_branch_check_message = null !== $branch_check_sentences ? implode( ' ', $branch_check_sentences ) : null;
 
 $repository_branch_check_intent = null !== $repository_branch_check_message ? 'warning' : 'error';
@@ -167,7 +178,7 @@ $branch_check_known = match ( true ) {
 	'provider_unavailable' === $branch_check_result      => __( 'The Git provider is unavailable, so Booster couldn\'t check.', 'ran-booster' ),
 	null !== $branch_check_result                        => implode(
 		' ',
-		\RAN\Admin\PackageAdminController::repository_branch_check_sentences( $branch_check_result, $row_credential_label )
+		\RAN\Admin\PackageAdminController::repository_branch_check_sentences( $branch_check_result, $row_credential_label, $row_uses_credential )
 			?? array( __( 'Booster couldn\'t reach it.', 'ran-booster' ) )
 	),
 	default                                              => __( 'Booster hasn\'t checked it yet.', 'ran-booster' ),
@@ -183,7 +194,7 @@ $evidence_date_line = match ( true ) {
 		__( 'Last update attempt: %s.', 'ran-booster' ),
 		$update_attempt_at
 	),
-	null !== $stored_branch_check_at && ( ! $branch_check_now || $branch_check_result === $stored_branch_check_outcome ) => sprintf(
+	null !== $stored_branch_check_ts && null !== $stored_branch_check_at && ( ! $branch_check_now || $branch_check_result === $stored_branch_check_outcome ) => sprintf(
 		/* translators: %s: UTC timestamp of the last repository branch check. */
 		__( 'Last checked: %s.', 'ran-booster' ),
 		$stored_branch_check_at

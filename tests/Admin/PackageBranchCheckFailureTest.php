@@ -30,6 +30,7 @@ use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryProvider;
+use RAN\Storage\Database;
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
 use ReflectionClass;
 use ReflectionMethod;
@@ -108,7 +109,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 				'outcome'    => 'verified',
 				'checked_at' => '2026-11-21T10:00:00Z',
 			),
-			$row
+			array( 7 => $row )
 		);
 
 		$evidence = $presenter->package_repository_branch_evidence( 'plugin', $package );
@@ -135,7 +136,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 			is_private: true,
 			credential_id: 'cred-a'
 		);
-		$presenter = $this->presenter_with_evidence( null, $row );
+		$presenter = $this->presenter_with_evidence( null, array( 7 => $row ) );
 
 		self::assertSame(
 			array(
@@ -150,29 +151,125 @@ final class PackageBranchCheckFailureTest extends TestCase {
 
 	public function test_package_branch_evidence_ignores_local_policy_and_mismatched_update_attempts(): void {
 		$package = $this->evidence_package( 'main', true, 'cred-a' );
+		$sha     = str_repeat( 'b', 40 );
 		$cases   = array(
-			'source paused'        => $this->attempt_row( DeploymentOutcome::CODE_SOURCE_PAUSED, DeploymentState::FAILED, '2026-11-21 10:05:00', 'main', true, 'cred-a' ),
-			'policy blocked'       => $this->attempt_row( DeploymentOutcome::CODE_POLICY_BLOCKED, DeploymentState::FAILED, '2026-11-21 10:05:00', 'main', true, 'cred-a' ),
-			'different branch'     => $this->attempt_row( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, DeploymentState::FAILED, '2026-11-21 10:05:00', 'release', true, 'cred-a' ),
-			'different credential' => $this->attempt_row( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, DeploymentState::FAILED, '2026-11-21 10:05:00', 'main', true, 'cred-b' ),
-			'different privacy'    => $this->attempt_row( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, DeploymentState::FAILED, '2026-11-21 10:05:00', 'main', false, 'cred-a' ),
-			'queued attempt'       => $this->attempt_row( null, DeploymentState::QUEUED, null, 'main', true, 'cred-a' ),
+			'source paused'                => $this->attempt_row( DeploymentOutcome::CODE_SOURCE_PAUSED, DeploymentState::FAILED, '2026-11-21 10:05:00', 'main', true, 'cred-a' ),
+			'policy blocked'               => $this->attempt_row( DeploymentOutcome::CODE_POLICY_BLOCKED, DeploymentState::FAILED, '2026-11-21 10:05:00', 'main', true, 'cred-a' ),
+			'different branch'             => $this->attempt_row( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, DeploymentState::FAILED, '2026-11-21 10:05:00', 'release', true, 'cred-a' ),
+			'different credential'         => $this->attempt_row( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, DeploymentState::FAILED, '2026-11-21 10:05:00', 'main', true, 'cred-b' ),
+			'different privacy'            => $this->attempt_row( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, DeploymentState::FAILED, '2026-11-21 10:05:00', 'main', false, 'cred-a' ),
+			'queued attempt'               => $this->attempt_row( null, DeploymentState::QUEUED, null, 'main', true, 'cred-a' ),
+			'missing historical commit'    => $this->attempt_row( DeploymentOutcome::CODE_PROVIDER_REFERENCE_UNAVAILABLE, DeploymentState::FAILED, '2026-11-21 10:05:00', 'main', true, 'cred-a', requested_ref: $sha, selected_commit: $sha ),
+			'successful historical commit' => $this->attempt_row( DeploymentOutcome::CODE_DEPLOYED, DeploymentState::SUCCEEDED, '2026-11-21 10:05:00', 'main', true, 'cred-a', requested_ref: $sha, selected_commit: $sha ),
+			'local provider unavailable'   => $this->attempt_row( DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE, DeploymentState::FAILED, '2026-11-21 10:05:00', 'main', true, 'cred-a', requested_ref: $sha, selected_commit: $sha ),
+			'webhook missing commit sha'   => $this->attempt_row( DeploymentOutcome::CODE_PROVIDER_REFERENCE_UNAVAILABLE, DeploymentState::FAILED, '2026-11-21 10:05:00', 'main', true, 'cred-a', source: 'webhook', requested_ref: $sha ),
 		);
 		foreach ( $cases as $label => $row ) {
-			$presenter = $this->presenter_with_evidence( null, $row );
+			$presenter = $this->presenter_with_evidence( null, array( 7 => $row ) );
 			self::assertNull( $presenter->package_repository_branch_evidence( 'plugin', $package ), $label );
 		}
 	}
 
-	public function test_package_branch_evidence_survives_unreadable_attempt_storage(): void {
+	public function test_package_branch_evidence_keeps_earlier_relevant_failure_behind_newer_ineligible_attempts(): void {
 		$package   = $this->evidence_package( 'main', true, 'cred-a' );
+		$rows      = array(
+			1 => $this->attempt_row( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, DeploymentState::FAILED, '2026-11-21 10:05:00', 'main', true, 'cred-a', id: 1 ),
+			2 => $this->attempt_row( DeploymentOutcome::CODE_SOURCE_PAUSED, DeploymentState::FAILED, '2026-11-21 10:06:00', 'main', true, 'cred-a', id: 2 ),
+			3 => $this->attempt_row( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, DeploymentState::FAILED, '2026-11-21 10:07:00', 'other-branch', true, 'cred-a', id: 3 ),
+			4 => $this->attempt_row( null, DeploymentState::QUEUED, null, 'main', true, 'cred-a', id: 4 ),
+		);
 		$presenter = $this->presenter_with_evidence(
 			array(
 				'outcome'    => 'verified',
 				'checked_at' => '2026-11-21T10:00:00Z',
 			),
-			null,
-			fail_reads: true
+			$rows
+		);
+
+		self::assertSame(
+			array(
+				'outcome'        => 'verified',
+				'checked_at'     => '2026-11-21T10:00:00Z',
+				'update_attempt' => array(
+					'outcome' => 'credential_rejected',
+					'at'      => '2026-11-21T10:05:00Z',
+				),
+			),
+			$presenter->package_repository_branch_evidence( 'plugin', $package )
+		);
+	}
+
+	public function test_package_branch_evidence_retains_branch_constrained_webhook_updates_and_network_failures(): void {
+		$package   = $this->evidence_package( 'main', true, 'cred-a' );
+		$sha       = str_repeat( 'c', 40 );
+		$webhook   = $this->attempt_row( DeploymentOutcome::CODE_DEPLOYED, DeploymentState::SUCCEEDED, '2026-11-21 10:05:00', 'main', true, 'cred-a', source: 'webhook', requested_ref: $sha );
+		$presenter = $this->presenter_with_evidence( null, array( 7 => $webhook ) );
+		self::assertSame(
+			array(
+				'update_attempt' => array(
+					'outcome' => 'verified',
+					'at'      => '2026-11-21T10:05:00Z',
+				),
+			),
+			$presenter->package_repository_branch_evidence( 'plugin', $package )
+		);
+
+		$network   = $this->attempt_row( DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE, DeploymentState::FAILED, '2026-11-21 10:06:00', 'main', true, 'cred-a' );
+		$presenter = $this->presenter_with_evidence( null, array( 8 => $network ) );
+		self::assertSame(
+			array(
+				'update_attempt' => array(
+					'outcome' => 'provider_unreachable',
+					'at'      => '2026-11-21T10:06:00Z',
+				),
+			),
+			$presenter->package_repository_branch_evidence( 'plugin', $package )
+		);
+	}
+
+	public function test_package_branch_evidence_discards_stale_update_attempts_after_in_place_credential_replacement(): void {
+		$package = $this->evidence_package( 'main', true, 'cred-a' );
+		foreach ( array(
+			'replaced rejected credential' => array( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, DeploymentState::FAILED ),
+			'replaced working credential'  => array( DeploymentOutcome::CODE_DEPLOYED, DeploymentState::SUCCEEDED ),
+		) as $label => [ $code, $state ] ) {
+			$stale_gen  = $this->attempt_row( $code, $state, '2026-11-21 10:05:00', 'main', true, 'cred-a', id: 1, credential_generation: 1 );
+			$legacy_row = $this->attempt_row( $code, $state, '2026-11-21 10:04:00', 'main', true, 'cred-a', id: 2, credential_generation: null );
+			$presenter  = $this->presenter_with_evidence(
+				null,
+				array(
+					1 => $stale_gen,
+					2 => $legacy_row,
+				),
+				current_generation: 2
+			);
+			self::assertNull( $presenter->package_repository_branch_evidence( 'plugin', $package ), $label );
+
+			$fresh_gen = $this->attempt_row( $code, $state, '2026-11-21 10:08:00', 'main', true, 'cred-a', id: 3, credential_generation: 2 );
+			$presenter = $this->presenter_with_evidence(
+				null,
+				array(
+					1 => $stale_gen,
+					3 => $fresh_gen,
+				),
+				current_generation: 2
+			);
+			$evidence  = $presenter->package_repository_branch_evidence( 'plugin', $package );
+			self::assertSame( '2026-11-21T10:08:00Z', $evidence['update_attempt']['at'] ?? null, $label );
+		}
+	}
+
+	public function test_package_branch_evidence_survives_unreadable_attempt_storage(): void {
+		$package   = $this->evidence_package( 'main', true, 'cred-a' );
+		$database  = new AttemptRepositoryDatabase();
+		$presenter = $this->presenter_with_evidence(
+			array(
+				'outcome'    => 'verified',
+				'checked_at' => '2026-11-21T10:00:00Z',
+			),
+			array(),
+			fail_reads: true,
+			database: $database
 		);
 
 		self::assertSame(
@@ -182,6 +279,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 			),
 			$presenter->package_repository_branch_evidence( 'plugin', $package )
 		);
+		self::assertNotEmpty( $database->queries, 'Storage-failure degradation test must reach the attempt SQL read path.' );
 	}
 
 	public function test_read_failure_is_typed_and_preparation_is_always_cleaned_without_acquiring_an_archive(): void {
@@ -273,7 +371,19 @@ final class PackageBranchCheckFailureTest extends TestCase {
 	}
 
 	/** @return array<string, mixed> */
-	private function attempt_row( ?string $outcome_code, DeploymentState $state, ?string $finished_at, string $branch, bool $is_private, ?string $credential_id ): array {
+	private function attempt_row(
+		?string $outcome_code,
+		DeploymentState $state,
+		?string $finished_at,
+		string $branch,
+		bool $is_private,
+		?string $credential_id,
+		int $id = 7,
+		string $source = 'manual',
+		?string $requested_ref = null,
+		?string $selected_commit = null,
+		?int $credential_generation = null
+	): array {
 		$request = new DeploymentRequest(
 			'owner/repository',
 			$credential_id,
@@ -282,16 +392,18 @@ final class PackageBranchCheckFailureTest extends TestCase {
 			'example',
 			null,
 			DeploymentPolicy::MANUAL,
-			1,
+			'webhook' === $source ? null : 1,
 			50 * 1024 * 1024,
 			'example/example.php',
-			'gh:repo-42:11111111-1111-4111-8111-111111111111'
+			'gh:repo-42:11111111-1111-4111-8111-111111111111',
+			selected_commit: $selected_commit,
+			credential_generation: $credential_generation
 		);
 
 		return array(
-			'id'                      => 7,
-			'correlation_id'          => str_repeat( 'a', 32 ),
-			'source'                  => 'manual',
+			'id'                      => $id,
+			'correlation_id'          => str_pad( dechex( $id ), 32, 'a', STR_PAD_LEFT ),
+			'source'                  => $source,
 			'operation'               => 'update',
 			'package_type'            => 'plugin',
 			'package_slug'            => 'example',
@@ -299,10 +411,10 @@ final class PackageBranchCheckFailureTest extends TestCase {
 			'package_source_revision' => 1,
 			'provider'                => 'gh',
 			'provider_repository_id'  => 'repo-42',
-			'requested_ref'           => $branch,
+			'requested_ref'           => $requested_ref ?? $branch,
 			'resolved_ref'            => null,
-			'delivery_id'             => null,
-			'delivery_digest'         => null,
+			'delivery_id'             => 'webhook' === $source ? 'delivery-' . $id : null,
+			'delivery_digest'         => 'webhook' === $source ? str_repeat( 'd', 64 ) : null,
 			'state'                   => $state->value,
 			'mutation_started_at'     => null,
 			'outcome_code'            => $outcome_code,
@@ -316,24 +428,33 @@ final class PackageBranchCheckFailureTest extends TestCase {
 
 	/**
 	 * @param array{outcome: string, checked_at: string}|null $check_evidence
-	 * @param array<string, mixed>|null                       $attempt_row
+	 * @param array<int, array<string, mixed>>                $attempt_rows
 	 */
-	private function presenter_with_evidence( ?array $check_evidence, ?array $attempt_row, bool $fail_reads = false ): ProviderSettingsPresenter {
+	private function presenter_with_evidence(
+		?array $check_evidence,
+		array $attempt_rows = array(),
+		bool $fail_reads = false,
+		int $current_generation = 0,
+		?AttemptRepositoryDatabase $database = null
+	): ProviderSettingsPresenter {
 		$store = $this->createStub( RepositoryBranchCheckEvidenceStore::class );
 		$store->method( 'find' )->willReturn( $check_evidence );
+		$store->method( 'current_generation' )->willReturn( $current_generation );
 		$profiles = $this->createStub( PublicRepositoryLookupProfileStore::class );
 		$profiles->method( 'get' )->willReturn( null );
-		$database = new AttemptRepositoryDatabase();
-		if ( null !== $attempt_row ) {
-			$database->rows[7] = $attempt_row;
+		$database ??= new AttemptRepositoryDatabase();
+		if ( array() !== $attempt_rows ) {
+			$database->rows = $attempt_rows;
 		}
 		$database->fail_reads = $fail_reads;
 		$attempts             = new DeploymentAttemptRepository(
 			$database,
 			'wp_ran_booster_deployment_attempts',
-			static fn (): \DateTimeImmutable => new \DateTimeImmutable( '2026-11-21 10:05:00', new \DateTimeZone( 'UTC' ) )
+			static fn (): \DateTimeImmutable => new \DateTimeImmutable( '2026-11-21 10:05:00', new \DateTimeZone( 'UTC' ) ),
+			database_lifecycle: $this->createStub( Database::class )
 		);
 		$presenter            = ( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor();
+		( new ReflectionProperty( ProviderSettingsPresenter::class, 'providers' ) )->setValue( $presenter, new ProviderRegistry( array( $this->provider( 'gh' ) ) ) );
 		( new ReflectionProperty( ProviderSettingsPresenter::class, 'branch_check_evidence' ) )->setValue( $presenter, $store );
 		( new ReflectionProperty( ProviderSettingsPresenter::class, 'public_lookup_profiles' ) )->setValue( $presenter, $profiles );
 		( new ReflectionProperty( ProviderSettingsPresenter::class, 'deployment_attempts' ) )->setValue( $presenter, $attempts );

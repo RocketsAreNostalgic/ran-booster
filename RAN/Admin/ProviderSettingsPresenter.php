@@ -644,7 +644,7 @@ final readonly class ProviderSettingsPresenter {
 	 * @return array{
 	 *   outcome?: StoredBranchCheckOutcome,
 	 *   checked_at?: string,
-	 *   update_attempt?: array{outcome: StoredBranchCheckOutcome, at: string}
+	 *   update_attempt?: array{outcome: StoredBranchCheckOutcome, at: string, earliest_at?: string}
 	 * }|null
 	 */
 	public function package_repository_branch_evidence( string $type, Package $package ): ?array {
@@ -662,10 +662,11 @@ final readonly class ProviderSettingsPresenter {
 	}
 
 	/**
-	 * The latest terminal update attempt matching this package's current repository, branch and credential,
-	 * when its outcome describes repository/provider reachability.
+	 * The newest eligible terminal branch-update attempt matching this package's current repository,
+	 * branch, credential, and credential-access generation, when its outcome describes repository or
+	 * provider reachability.
 	 *
-	 * @return array{outcome: StoredBranchCheckOutcome, at: string}|null
+	 * @return array{outcome: StoredBranchCheckOutcome, at: string, earliest_at?: string}|null
 	 */
 	private function latest_matching_update_attempt_evidence( string $type, Package $package ): ?array {
 		if ( ! isset( $this->deployment_attempts ) || PackageSource::BRANCH !== $package->get_source() ) {
@@ -677,41 +678,78 @@ final readonly class ProviderSettingsPresenter {
 			return null;
 		}
 		try {
-			$latest = $this->deployment_attempts->package_activity_summary( $type, $slug, $adoption_token )['latest'];
+			$attempts = $this->deployment_attempts->recent_terminal_package_attempts( $type, $slug, $adoption_token );
 		} catch ( Throwable ) {
 			return null;
 		}
-		if ( ! $latest instanceof DeploymentAttempt || ! $latest->get_state()->is_terminal() ) {
-			return null;
-		}
-		$data    = $latest->safe_data();
-		$request = $latest->get_request();
-		$code    = $data['outcome_code'];
-		$at      = $data['finished_at'];
-		if ( null === $code || null === $at
-			|| PackageSource::BRANCH->value !== $data['package_source']
-			|| (string) $package->get_provider_code() !== $data['provider']
-			|| (string) ( $package->get_provider_repository_id() ?? '' ) !== $data['provider_repository_id']
-			|| (string) $package->get_repository() !== $request->repository
-			|| (string) $package->get_branch() !== $request->configured_branch
-			|| (bool) $package->get_private() !== $request->is_private
-			|| ( '' === $package->get_credential_id() ? null : $package->get_credential_id() ) !== $request->credential_id ) {
-			return null;
-		}
-		$outcome = RepositoryBranchCheckEvidenceStore::outcome_from_deployment_code( $code );
-		if ( null === $outcome ) {
-			return null;
-		}
-		$timezone = function_exists( 'wp_timezone' ) ? wp_timezone() : new DateTimeZone( 'UTC' );
-		$parsed   = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $at, $timezone );
-		if ( ! $parsed instanceof DateTimeImmutable || $parsed->format( 'Y-m-d H:i:s' ) !== $at ) {
-			return null;
+		$provider_code      = (string) $package->get_provider_code();
+		$provider_id        = (string) ( $package->get_provider_repository_id() ?? '' );
+		$repository         = (string) $package->get_repository();
+		$branch             = (string) $package->get_branch();
+		$is_private         = (bool) $package->get_private();
+		$credential_id      = '' === $package->get_credential_id() ? null : $package->get_credential_id();
+		$uses_credential    = null !== $credential_id || $is_private;
+		$current_generation = $uses_credential ? $this->branch_check_evidence->current_generation() : null;
+		$provider_missing   = ! isset( $this->providers->metadata()[ $provider_code ] );
+		$timezone           = function_exists( 'wp_timezone' ) ? wp_timezone() : new DateTimeZone( 'UTC' );
+
+		foreach ( $attempts as $attempt ) {
+			if ( ! $attempt->get_state()->is_terminal() ) {
+				continue;
+			}
+			$data    = $attempt->safe_data();
+			$request = $attempt->get_request();
+			$code    = $data['outcome_code'];
+			$at      = $data['finished_at'];
+			if ( null === $code || null === $at
+				|| 'update' !== $data['operation']
+				|| PackageSource::BRANCH->value !== $data['package_source']
+				|| null !== $request->selected_commit
+				|| null !== $request->expected_identifier
+				|| $provider_code !== $data['provider']
+				|| $provider_id !== $data['provider_repository_id']
+				|| $repository !== $request->repository
+				|| $branch !== $request->configured_branch
+				|| ( 'webhook' !== $data['source'] && $branch !== $data['requested_ref'] )
+				|| $is_private !== $request->is_private
+				|| $credential_id !== $request->credential_id ) {
+				continue;
+			}
+			if ( null !== $current_generation ) {
+				if ( $current_generation > 0 && $request->credential_generation !== $current_generation ) {
+					continue;
+				}
+				if ( 0 === $current_generation && null !== $request->credential_generation && 0 !== $request->credential_generation ) {
+					continue;
+				}
+			}
+			if ( $provider_missing && \RAN\Deployment\DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE === $code ) {
+				continue;
+			}
+			$outcome = RepositoryBranchCheckEvidenceStore::outcome_from_deployment_code( $code, $branch === $data['requested_ref'] );
+			if ( null === $outcome ) {
+				continue;
+			}
+			$bounds = RepositoryBranchCheckEvidenceStore::local_timestamp_utc_bounds( $at, $timezone );
+			if ( null === $bounds ) {
+				continue;
+			}
+			$utc = new DateTimeZone( 'UTC' );
+			if ( $bounds['earliest'] === $bounds['latest'] ) {
+				return array(
+					'outcome' => $outcome,
+					'at'      => ( new DateTimeImmutable( '@' . $bounds['earliest'] ) )->setTimezone( $utc )->format( 'Y-m-d\TH:i:s\Z' ),
+				);
+			}
+
+			return array(
+				'outcome'     => $outcome,
+				'at'          => $at,
+				'earliest_at' => ( new DateTimeImmutable( '@' . $bounds['earliest'] ) )->setTimezone( $utc )->format( 'Y-m-d\TH:i:s\Z' ),
+			);
 		}
 
-		return array(
-			'outcome' => $outcome,
-			'at'      => $parsed->setTimezone( new DateTimeZone( 'UTC' ) )->format( 'Y-m-d\TH:i:s\Z' ),
-		);
+		return null;
 	}
 
 	private function effective_branch_check_profile( Package $package ): ?string {

@@ -1573,4 +1573,139 @@ final class PackageBranchReadinessViewTest extends TestCase {
 			'not_found_or_no_access'   => array( 'not_found_or_no_access', true ),
 		);
 	}
+
+	public function test_cached_check_replay_yields_to_a_newer_update_attempt(): void {
+		$provider_code                    = 'gh';
+		$provider_webhook_available       = true;
+		$branch_value                     = 'main';
+		$deployment_policy                = DeploymentPolicy::MANUAL->value;
+		$is_package_edit                  = true;
+		$repository_branch_check_outcome  = 'verified';
+		$repository_branch_check_replayed = true;
+		$repository_branch_check_evidence = array(
+			'outcome'        => 'verified',
+			'checked_at'     => '2026-11-21T10:00:00Z',
+			'update_attempt' => array(
+				'outcome' => 'credential_rejected',
+				'at'      => '2026-11-21T10:05:00Z',
+			),
+		);
+		$saved_update_credential_label    = 'Deploy PAT';
+		$package_branch_readiness         = array(
+			'site'       => array(
+				'status'       => 'ready',
+				'reason_codes' => array(),
+			),
+			'repository' => array(
+				'repository_id' => 'repo-42',
+				'reason_codes'  => array(),
+			),
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$html = (string) ob_get_clean();
+
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-warning">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $html );
+		self::assertStringContainsString( 'The Git provider rejected the credential &quot;Deploy PAT&quot;. Replace or update it.', $html );
+		self::assertStringContainsString( 'Last update attempt: 2026-11-21T10:05:00Z.', $html );
+		self::assertStringNotContainsString( 'Booster can reach it.', $html );
+		self::assertStringNotContainsString( 'Booster reached it at the last check.', $html );
+
+		// A replayed failed check also yields to a newer passing update and does not show a stale warning notice.
+		$repository_branch_check_outcome  = 'credential_rejected';
+		$repository_branch_check_evidence = array(
+			'outcome'        => 'credential_rejected',
+			'checked_at'     => '2026-11-21T10:00:00Z',
+			'update_attempt' => array(
+				'outcome' => 'verified',
+				'at'      => '2026-11-21T10:05:00Z',
+			),
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$recovered = (string) ob_get_clean();
+
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $recovered );
+		self::assertStringContainsString( 'Booster reached it during the last update.', $recovered );
+		self::assertStringContainsString( 'Last update: 2026-11-21T10:05:00Z.', $recovered );
+		self::assertStringNotContainsString( 'data-ran-booster-repository-branch-check', $recovered );
+		self::assertStringNotContainsString( 'Deploy PAT', $recovered );
+	}
+
+	public function test_dst_ambiguous_update_timestamp_does_not_override_a_branch_check_inside_the_overlap(): void {
+		$provider_code                    = 'gh';
+		$provider_webhook_available       = true;
+		$branch_value                     = 'main';
+		$deployment_policy                = DeploymentPolicy::MANUAL->value;
+		$is_package_edit                  = true;
+		$repository_branch_check_evidence = array(
+			'outcome'        => 'verified',
+			'checked_at'     => '2026-10-25T00:45:00Z',
+			'update_attempt' => array(
+				'outcome'     => 'credential_rejected',
+				'at'          => '2026-10-25 01:15:00',
+				'earliest_at' => '2026-10-25T00:15:00Z',
+			),
+		);
+		$package_branch_readiness         = array(
+			'site'       => array(
+				'status'       => 'ready',
+				'reason_codes' => array(),
+			),
+			'repository' => array(
+				'repository_id' => 'repo-42',
+				'reason_codes'  => array(),
+			),
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$html = (string) ob_get_clean();
+
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $html );
+		self::assertStringContainsString( 'Booster reached it at the last check.', $html );
+		self::assertStringContainsString( 'Last checked: 2026-10-25T00:45:00Z.', $html );
+
+		// When the branch check predates the earliest possible UTC instant, the update still wins.
+		$repository_branch_check_evidence['checked_at'] = '2026-10-25T00:00:00Z';
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$older_check = (string) ob_get_clean();
+
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-warning">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $older_check );
+		self::assertStringContainsString( 'Last update attempt: 2026-10-25 01:15:00.', $older_check );
+	}
+
+	public function test_anonymous_public_not_found_avoids_naming_a_selected_credential_and_invalid_checked_at_is_omitted(): void {
+		$provider_code                      = 'gh';
+		$provider_webhook_available         = true;
+		$branch_value                       = 'main';
+		$deployment_policy                  = DeploymentPolicy::MANUAL->value;
+		$is_package_edit                    = true;
+		$saved_branch_check_uses_credential = false;
+		$repository_branch_check_evidence   = array(
+			'outcome'    => 'not_found_or_no_access',
+			'checked_at' => 'not-a-date',
+		);
+		$package_branch_readiness           = array(
+			'site'       => array(
+				'status'       => 'ready',
+				'reason_codes' => array(),
+			),
+			'repository' => array(
+				'repository_id' => 'repo-42',
+				'reason_codes'  => array(),
+			),
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'The repository was not found, or it is private and requires a credential. Check that the repository exists, or select a credential that can access it.', $html );
+		self::assertStringNotContainsString( 'selected credential', $html );
+		self::assertStringNotContainsString( 'Last checked:', $html );
+		self::assertStringNotContainsString( 'not-a-date', $html );
+	}
 }

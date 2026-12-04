@@ -133,19 +133,23 @@ class RepositoryBranchCheckEvidenceStore {
 	}
 
 	/**
-	 * Map a terminal deployment attempt outcome code that reflects repository/provider reachability
-	 * into the shared branch-check outcome vocabulary, or null for local/policy outcomes.
+	 * Map a terminal branch-update deployment attempt outcome code that reflects repository/provider
+	 * reachability into the shared branch-check outcome vocabulary, or null for local/policy outcomes.
 	 *
+	 * Callers must exclude non-update, selected-commit, and expected-identifier attempts (the local
+	 * updater-capability emitters of `provider_unavailable`) before calling this helper.
+	 *
+	 * @param bool $branch_ref_requested True when `requested_ref` was the tracking branch itself rather than a commit SHA.
 	 * @return StoredBranchCheckOutcome|null
 	 */
-	public static function outcome_from_deployment_code( string $code ): ?string {
+	public static function outcome_from_deployment_code( string $code, bool $branch_ref_requested = true ): ?string {
 		return match ( $code ) {
 			DeploymentOutcome::CODE_DEPLOYED, DeploymentOutcome::CODE_NO_CHANGE => 'verified',
 			DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED => 'credential_rejected',
 			DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_UNAVAILABLE => 'credential_unavailable',
 			DeploymentOutcome::CODE_PROVIDER_ACCESS_DENIED => 'access_denied',
 			DeploymentOutcome::CODE_PROVIDER_REPOSITORY_MISSING => 'not_found_or_no_access',
-			DeploymentOutcome::CODE_PROVIDER_REFERENCE_UNAVAILABLE => 'branch_unavailable',
+			DeploymentOutcome::CODE_PROVIDER_REFERENCE_UNAVAILABLE => $branch_ref_requested ? 'branch_unavailable' : null,
 			DeploymentOutcome::CODE_PROVIDER_REDIRECTED => 'branch_redirected',
 			DeploymentOutcome::CODE_PROVIDER_REPOSITORY_CHANGED => 'repository_changed',
 			DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED => 'rate_limited',
@@ -165,6 +169,59 @@ class RepositoryBranchCheckEvidenceStore {
 		return $parsed instanceof DateTimeImmutable && $parsed->format( 'Y-m-d\TH:i:s\Z' ) === $value
 			? $parsed->getTimestamp()
 			: null;
+	}
+
+	/**
+	 * Resolve a site-local `Y-m-d H:i:s` timestamp into its `[earliest, latest]` UTC Unix-second bounds.
+	 *
+	 * During a DST fall-back overlap, the same wall-clock string maps to two distinct UTC instants; returning
+	 * both bounds lets callers compare conservatively against UTC evidence timestamps.
+	 *
+	 * @return array{earliest: int, latest: int}|null
+	 */
+	public static function local_timestamp_utc_bounds( string $value, DateTimeZone $timezone ): ?array {
+		if ( 1 !== preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $value ) ) {
+			return null;
+		}
+		$parsed = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $value, $timezone );
+		$as_utc = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $value, new DateTimeZone( 'UTC' ) );
+		if ( ! $parsed instanceof DateTimeImmutable || ! $as_utc instanceof DateTimeImmutable || $parsed->format( 'Y-m-d H:i:s' ) !== $value ) {
+			return null;
+		}
+
+		$base_utc    = $parsed->getTimestamp();
+		$offsets     = array( $parsed->getOffset() );
+		$transitions = $timezone->getTransitions( $base_utc - 86400, $base_utc + 86400 );
+		if ( is_array( $transitions ) ) {
+			foreach ( $transitions as $transition ) {
+				if ( is_int( $transition['offset'] ?? null ) ) {
+					$offsets[] = $transition['offset'];
+				}
+			}
+		}
+
+		$wall_as_utc = $as_utc->getTimestamp();
+		$matches     = array();
+		foreach ( array_unique( $offsets ) as $offset ) {
+			$candidate = $wall_as_utc - $offset;
+			$roundtrip = ( new DateTimeImmutable( '@' . $candidate ) )->setTimezone( $timezone );
+			if ( $roundtrip->format( 'Y-m-d H:i:s' ) === $value ) {
+				$matches[] = $candidate;
+			}
+		}
+		if ( array() === $matches ) {
+			return null;
+		}
+
+		return array(
+			'earliest' => min( $matches ),
+			'latest'   => max( $matches ),
+		);
+	}
+
+	/** Current credential-access generation used to invalidate stale observational evidence. */
+	public function current_generation(): int {
+		return $this->all()['generation'];
 	}
 
 	/**

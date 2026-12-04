@@ -1026,7 +1026,7 @@ final class PackageAdminController {
 	 *
 	 * @return array{0: string, 1?: string}|null
 	 */
-	public static function repository_branch_check_sentences( ?string $outcome, ?string $credential_label = null ): ?array {
+	public static function repository_branch_check_sentences( ?string $outcome, ?string $credential_label = null, bool $uses_credential = true ): ?array {
 		$label = is_string( $credential_label ) && '' !== trim( $credential_label ) ? trim( $credential_label ) : null;
 
 		return match ( $outcome ) {
@@ -1066,16 +1066,21 @@ final class PackageAdminController {
 					__( 'The Git provider denied access.', 'ran-booster' ),
 					__( 'Check the credential permissions and repository access.', 'ran-booster' ),
 				),
-			'not_found_or_no_access' => null !== $label
-				? array(
+			'not_found_or_no_access' => match ( true ) {
+				null !== $label => array(
 					/* translators: %s: saved credential name. */
 					sprintf( __( 'The repository was not found, or the credential "%s" cannot access it.', 'ran-booster' ), $label ),
 					__( 'Check that the repository exists and that this credential can access it.', 'ran-booster' ),
-				)
-				: array(
+				),
+				! $uses_credential => array(
+					__( 'The repository was not found, or it is private and requires a credential.', 'ran-booster' ),
+					__( 'Check that the repository exists, or select a credential that can access it.', 'ran-booster' ),
+				),
+				default => array(
 					__( 'The repository was not found, or the selected credential cannot access it.', 'ran-booster' ),
 					__( 'Check that it exists and that the selected credential can access it.', 'ran-booster' ),
 				),
+			},
 			'repository_changed' => array(
 				__( 'The repository changed identity.', 'ran-booster' ),
 				__( 'Review the package source.', 'ran-booster' ),

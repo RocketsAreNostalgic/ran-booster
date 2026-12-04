@@ -3643,6 +3643,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 				'package_paused',
 				'package_working_copy',
 				'repository_branch_check_outcome',
+				'repository_branch_check_replayed',
 				'repository_branch_check_evidence',
 				'repository_branch_check_args',
 				'repository_confirm_args',

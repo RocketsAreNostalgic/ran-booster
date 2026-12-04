@@ -35,7 +35,8 @@ final readonly class BulkPackageActionService {
 		private ProviderRegistry $providers,
 		private SecretsFile $secrets,
 		private DeploymentCoordinator $deployments,
-		private WordPressUpdaterLock $updater_lock
+		private WordPressUpdaterLock $updater_lock,
+		private ?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null
 	) {
 	}
 
@@ -281,7 +282,8 @@ final readonly class BulkPackageActionService {
 				$user_id > 0 ? $user_id : null,
 				null,
 				(string) $package->get_identifier(),
-				AdoptionIdentity::of( $package )
+				AdoptionIdentity::of( $package ),
+				credential_generation: $this->branch_check_evidence?->current_generation()
 			);
 			$targets[]     = array(
 				'package_type'            => $action->package_type,

@@ -145,18 +145,20 @@ if ( null === $saved_branch_check_credential_label
 	&& '' !== $selected_provider_option['public_lookup']['configured_label'] ) {
 	$saved_branch_check_credential_label = (string) $selected_provider_option['public_lookup']['configured_label'];
 }
-$package_source_choices     = is_array( $package_source['choices'] ?? null ) ? $package_source['choices'] : array();
-$package_advanced_sections  = is_array( $package_source['advanced_sections'] ?? null ) ? $package_source['advanced_sections'] : array();
-$package_advanced_summary   = is_string( $package_source['advanced_summary'] ?? null )
+$saved_update_uses_credential       = '' !== $saved_credential_id || $package->is_private();
+$saved_branch_check_uses_credential = $saved_update_uses_credential || null !== $saved_branch_check_credential_label;
+$package_source_choices             = is_array( $package_source['choices'] ?? null ) ? $package_source['choices'] : array();
+$package_advanced_sections          = is_array( $package_source['advanced_sections'] ?? null ) ? $package_source['advanced_sections'] : array();
+$package_advanced_summary           = is_string( $package_source['advanced_summary'] ?? null )
 	? $package_source['advanced_summary']
 	: __( 'Branch · repository default', 'ran-booster' );
-$package_source_view        = is_string( $package_source['selected'] ?? null ) ? $package_source['selected'] : $package->get_source()->value;
-$package_current_source     = is_string( $package_source['current'] ?? null ) ? $package_source['current'] : $package->get_source()->value;
-$package_source_unavailable = array_key_exists( 'unavailable', $package_source ?? array() )
+$package_source_view                = is_string( $package_source['selected'] ?? null ) ? $package_source['selected'] : $package->get_source()->value;
+$package_current_source             = is_string( $package_source['current'] ?? null ) ? $package_source['current'] : $package->get_source()->value;
+$package_source_unavailable         = array_key_exists( 'unavailable', $package_source ?? array() )
 	? true === $package_source['unavailable']
 	: \RAN\PackageSource::BRANCH !== $package->get_source();
-$package_source_mode        = 'edit';
-$package_repository_ready   = true;
+$package_source_mode                = 'edit';
+$package_repository_ready           = true;
 // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
 $package_advanced_open = isset( $_POST['ran_booster'] )
 	|| true === ( $package_source['advanced_open'] ?? false );

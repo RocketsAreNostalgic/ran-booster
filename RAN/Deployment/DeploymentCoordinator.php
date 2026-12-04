@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\Deployment;
 
 use RAN\Activity\ActivityStore;
+use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\AdoptionIdentity;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;
@@ -52,7 +53,8 @@ class DeploymentCoordinator {
 		private WordPressUpdaterLock $updater_lock,
 		private ?DeploymentFailureNotifier $failure_notifier = null,
 		?RepositorySourceGuard $source_guard = null,
-		?WordPressCorePackageExecutor $branch_executor = null
+		?WordPressCorePackageExecutor $branch_executor = null,
+		private ?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null
 	) {
 		$this->branch_executor = $branch_executor ?? new WordPressCorePackageExecutor();
 		$this->source_guard    = $source_guard ?? new RepositorySourceGuard();
@@ -483,7 +485,8 @@ class DeploymentCoordinator {
 			PackageArtifactLimit::resolve(),
 			(string) $package->get_identifier(),
 			AdoptionIdentity::of( $package ) ?? throw new RuntimeException( 'The adoption identity is unavailable.' ),
-			selected_commit: $selected_commit
+			selected_commit: $selected_commit,
+			credential_generation: $this->branch_check_evidence?->current_generation()
 		);
 	}
 

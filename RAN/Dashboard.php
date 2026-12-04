@@ -15,6 +15,7 @@ use RAN\Admin\DevelopmentEnvironmentDetector;
 use RAN\Admin\DevelopmentSafetyNoticeController;
 use RAN\Admin\DeploymentAdminPresenter;
 use RAN\Admin\OnboardingPresenter;
+use RAN\Admin\PackageConnectionEligibility;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageAdminController;
 use RAN\Admin\ProviderDocumentationPresenter;
@@ -1691,7 +1692,7 @@ class Dashboard {
 		return $this->render(
 			'packages/create',
 			array_merge(
-				array( 'recovery_identifier' => $relink ),
+				array( 'recovery_identifier' => $relink ) + ( '' === $relink && 'plugin' === $package_view->get_type() ? $this->requested_connection() : array() ),
 				$package_view->create(
 					CredentialAuthority::package_choices( $this->provider_settings->build_package_form( $this->requested_provider() ) ),
 					$this->has_requested_provider(),
@@ -1942,6 +1943,24 @@ class Dashboard {
 		return is_string( $diagnostic_id ) && preg_match( '/^[a-z0-9][a-z0-9._-]{0,190}$/D', $diagnostic_id ) === 1
 			? $diagnostic_id
 			: 'ran_booster_admin_' . $severity;
+	}
+
+	/**
+	 * Read the Plugins screen's "Connect to Booster" preselection (#959). It only
+	 * fills the form; installing still checks capability, nonce and folder name.
+	 *
+	 * @return array{connect_identifier?: string, connect_repository?: string}
+	 */
+	private function requested_connection(): array {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only, pattern-checked form prefill; adoption validates the target and nonce.
+		$identifier = isset( $_GET['connect'] ) && is_string( $_GET['connect'] ) ? wp_unslash( $_GET['connect'] ) : '';
+		if ( 1 !== preg_match( PackageConnectionEligibility::PLUGIN_FILE, $identifier ) ) {
+			return array();
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only, pattern-checked form prefill; adoption validates the repository and nonce.
+		$repository = isset( $_GET['repository'] ) && is_string( $_GET['repository'] ) ? wp_unslash( $_GET['repository'] ) : '';
+
+		return array( 'connect_identifier' => $identifier ) + ( 1 === preg_match( PackageConnectionEligibility::REPOSITORY, $repository ) ? array( 'connect_repository' => $repository ) : array() );
 	}
 
 	private function requested_provider(): ?string {

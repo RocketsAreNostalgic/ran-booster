@@ -140,6 +140,34 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertFalse( $predicate->invoke( $dashboard, false ) );
 	}
 
+	public function test_connect_preselection_accepts_only_a_foldered_plugin_and_an_owner_repository(): void {
+		$read      = new ReflectionMethod( Dashboard::class, 'requested_connection' );
+		$dashboard = $this->dashboard( $this->throwing_secrets() );
+
+		$_GET = array(
+			'connect'    => 'my-plugin/my-plugin.php',
+			'repository' => 'Owner/my-plugin',
+		);
+		self::assertSame(
+			array(
+				'connect_identifier' => 'my-plugin/my-plugin.php',
+				'connect_repository' => 'Owner/my-plugin',
+			),
+			$read->invoke( $dashboard )
+		);
+
+		$_GET['repository'] = 'owner/"><script>alert(1)</script>';
+		self::assertSame( array( 'connect_identifier' => 'my-plugin/my-plugin.php' ), $read->invoke( $dashboard ), 'An unusable repository leaves the field empty.' );
+
+		foreach ( array( 'hello.php', '../../wp-config.php', 'x/"><svg onload=alert(1)>.php', array( 'x/x.php' ) ) as $connect ) {
+			$_GET = array(
+				'connect'    => $connect,
+				'repository' => 'owner/repo',
+			);
+			self::assertSame( array(), $read->invoke( $dashboard ), 'An unusable plugin file prefills nothing.' );
+		}
+	}
+
 	public function test_repository_branch_check_rejects_missing_and_stale_nonce_without_provider_work(): void {
 		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
 		$provider  = new DashboardBranchCheckProvider();

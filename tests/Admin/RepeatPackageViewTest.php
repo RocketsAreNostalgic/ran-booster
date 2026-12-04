@@ -2163,6 +2163,46 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringContainsString( '<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none" data-ran-booster-activity-badge hidden></span>', $render( null ) );
 	}
 
+	public function test_connect_preselects_link_mode_the_installed_plugin_and_the_repository(): void {
+		$package_view              = PackagePagePresenter::plugin();
+		$package_provider_settings = $this->provider_settings( true );
+		$explicit_provider         = true;
+		$open_repository_picker    = false;
+		$connect_identifier        = 'my-plugin/my-plugin.php';
+		$connect_repository        = 'Owner/my-plugin';
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$html = (string) ob_get_clean();
+		$form = $this->form_by_id( $html, 'ran-booster-package-create-form' );
+
+		self::assertStringContainsString( 'Connect this installed plugin: <code>my-plugin/my-plugin.php</code>', $form );
+		self::assertStringNotContainsString( 'To restore published-release management', $form );
+		self::assertStringContainsString( '<input type="hidden" name="ran_booster[exact_identifier]" value="1">', $form );
+		self::assertStringContainsString( '<input type="hidden" name="ran_booster[dry-run]" value="1">', $form );
+		self::assertStringContainsString( '<input type="hidden" name="ran_booster[file]" value="my-plugin/my-plugin.php">', $form );
+		self::assertMatchesRegularExpression( '/<input type="checkbox" name="ran_booster\[dry-run\]"[^>]*checked="checked"/', $form );
+		self::assertMatchesRegularExpression( '/name="ran_booster\[repository\]"[^>]*value="Owner\/my-plugin"/', $form );
+		self::assertStringContainsString( 'data-ran-booster-explicit-provider="1"', $form );
+
+		// A failed submit repopulates what the person typed, not the link's prefill.
+		$_POST = array( 'ran_booster' => array( 'repository' => 'owner/typed' ) );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		self::assertMatchesRegularExpression( '/name="ran_booster\[repository\]"[^>]*value="owner\/typed"/', (string) ob_get_clean() );
+		$_POST = array();
+
+		// Recovery keeps its own instruction and target when both are present.
+		$recovery_identifier = 'recovered/recovered.php';
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$recovery = (string) ob_get_clean();
+		self::assertStringContainsString( 'To restore published-release management', $recovery );
+		self::assertStringContainsString( 'name="ran_booster[file]" value="recovered/recovered.php"', $recovery );
+		self::assertStringNotContainsString( 'Connect this installed plugin', $recovery );
+		self::assertMatchesRegularExpression( '/name="ran_booster\[repository\]"[^>]*value=""/', $recovery );
+	}
+
 	/** @return array{default_provider: string, providers: list<array<string, mixed>>} */
 	private function provider_settings( bool $available ): array {
 		return array(

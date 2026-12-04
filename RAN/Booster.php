@@ -64,6 +64,9 @@ class Booster {
 	/** @var string|null Bootstrap assigns the plugin location before runtime use. */
 	public $booster_url;
 
+	/** @var array{managed: array<string, Package>|null, eligibility: \RAN\Admin\PackageConnectionEligibility|null}|null Plugins-screen row state, read on first use. */
+	private ?array $plugin_row_state = null;
+
 	/** @internal Core constructs the live runtime with its request-local container. */
 	public function __construct( ?CoreContainer $container = null ) {
 		$this->container = $container ?? new CoreContainer();
@@ -604,58 +607,111 @@ class Booster {
 		return 'data:image/svg+xml;base64,' . base64_encode( $svg );
 	}
 
-	/** @return void */
+	/**
+	 * Register row links for the native Plugins screen only, so other admin
+	 * screens and AJAX requests read no inventory or plugin headers (#959).
+	 * Its live installed-plugin search renders the same rows over AJAX.
+	 *
+	 * @return void
+	 */
 	public function register_plugin_action_links() {
-		if ( current_user_can( 'manage_options' ) && ! is_multisite() ) {
-			$plugin_file = plugin_basename( $this->booster_path . 'ran-booster.php' );
-			$export_url  = admin_url( 'admin.php?page=ran-booster-transporter#ran-booster-portability-export' );
-			$export_link = '<a href="' . esc_url( $export_url ) . '">' . esc_html__( 'Export settings before deleting', 'ran-booster' ) . '</a>';
+		add_action( 'load-plugins.php', array( $this, 'prepare_plugin_action_links' ) );
+		add_action( 'wp_ajax_search-plugins', array( $this, 'prepare_plugin_action_links' ), 0 );
+	}
 
-			add_filter(
-				'plugin_action_links_' . $plugin_file,
-				function ( $links ) use ( $export_link ) {
-					$links[] = $export_link;
-					return $links;
-				}
-			);
-		}
-
-		if ( $this->is_passive_troubleshooting_request() ) {
+	/** @return void */
+	public function prepare_plugin_action_links() {
+		if ( ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
+		$this->plugin_row_state = null;
+		add_filter( is_multisite() ? 'network_admin_plugin_action_links' : 'plugin_action_links', array( $this, 'filter_plugin_action_links' ), 10, 4 );
+	}
 
+	/**
+	 * @param mixed $links       Row links from WordPress or other plugins.
+	 * @param mixed $plugin_file Plugin basename.
+	 * @param mixed $plugin_data Installed plugin headers.
+	 * @param mixed $context     Plugins screen status view.
+	 * @return mixed
+	 */
+	public function filter_plugin_action_links( $links, $plugin_file = '', $plugin_data = array(), $context = '' ) {
+		if ( ! is_array( $links ) || ! is_string( $plugin_file ) || in_array( $context, array( 'mustuse', 'dropins' ), true ) ) {
+			return $links;
+		}
+		$own_file = plugin_basename( $this->booster_path . 'ran-booster.php' );
+		if ( $own_file === $plugin_file || \RAN\Deployment\PackageMutationGuard::is_booster_plugin_file( $plugin_file ) ) {
+			if ( ! is_multisite() ) {
+				$links[] = '<a href="' . esc_url( admin_url( 'admin.php?page=ran-booster-transporter#ran-booster-portability-export' ) ) . '">' . esc_html__( 'Export settings before deleting', 'ran-booster' ) . '</a>';
+			}
+			return $links;
+		}
+		$this->plugin_row_state ??= $this->plugin_row_state();
+		if ( null === $this->plugin_row_state['managed'] ) {
+			return $links;
+		}
+		$base = is_multisite() ? network_admin_url( 'admin.php' ) : get_admin_url( null, 'admin.php' );
+		if ( isset( $this->plugin_row_state['managed'][ $plugin_file ] ) ) {
+			$package = $this->plugin_row_state['managed'][ $plugin_file ]->get_identifier();
+			$args    = array( 'page' => 'ran-booster-plugins' ) + ( $package === $plugin_file ? array( 'package' => rawurlencode( $plugin_file ) ) : array() );
+			$links[] = '<a href="' . esc_url( add_query_arg( $args, $base ) ) . '">' . esc_html__( 'Manage with Booster', 'ran-booster' ) . '</a>';
+			return $links;
+		}
+		$eligibility = $this->plugin_row_state['eligibility'];
+		$update_uri  = is_array( $plugin_data ) && is_string( $plugin_data['UpdateURI'] ?? null ) ? $plugin_data['UpdateURI'] : '';
+		$connection  = null !== $eligibility && 1 === preg_match( \RAN\Admin\PackageConnectionEligibility::PLUGIN_FILE, $plugin_file )
+			? $eligibility->connection( $plugin_file, $update_uri )
+			: null;
+		if ( null !== $connection ) {
+			$args    = array_map(
+				'rawurlencode',
+				array_filter(
+					array(
+						'page'       => 'ran-booster-plugins-create',
+						'connect'    => $plugin_file,
+						'provider'   => $connection['provider'],
+						'repository' => $connection['repository'],
+					)
+				)
+			);
+			$links[] = '<a href="' . esc_url( add_query_arg( $args, $base ) ) . '">' . esc_html__( 'Connect to Booster', 'ran-booster' ) . '</a>';
+		}
+
+		return $links;
+	}
+
+	/**
+	 * Read the managed inventory once per Plugins screen. Optional links must not
+	 * prevent access to damaged-settings review and removal, so a storage failure
+	 * offers neither link: an unknown inventory cannot prove a plugin unmanaged.
+	 *
+	 * @return array{managed: array<string, Package>|null, eligibility: \RAN\Admin\PackageConnectionEligibility|null}
+	 */
+	private function plugin_row_state(): array {
+		$unavailable = array(
+			'managed'     => null,
+			'eligibility' => null,
+		);
 		try {
 			$this->service( 'RAN\Storage\Database' )->require_ready();
-		} catch ( DatabaseCompatibilityFailure | DatabaseLifecycleFailure ) {
-			return;
+			$managed = $this->service( 'RAN\Storage\PluginRepository' )->all_booster_plugins();
+		} catch ( DatabaseCompatibilityFailure | DatabaseLifecycleFailure | \RAN\Storage\PackageStorageFailure | \InvalidArgumentException ) {
+			return $unavailable;
+		}
+		$eligibility = null;
+		if ( \RAN\Runtime\RuntimeSupport::current()->allows_managed_operations() ) {
+			try {
+				$providers = array_values( $this->service( ProviderRegistry::class )->metadata() );
+			} catch ( \Throwable ) {
+				$providers = array();
+			}
+			$eligibility = new \RAN\Admin\PackageConnectionEligibility( $providers, get_site_transient( 'update_plugins' ) );
 		}
 
-		$repository = $this->service( 'RAN\Storage\PluginRepository' );
-		try {
-			$plugins = $repository->all_booster_plugins();
-		} catch ( \RAN\Storage\PackageStorageFailure | \InvalidArgumentException ) {
-			// Optional links must not prevent access to damaged-settings review and removal.
-			return;
-		}
-		$url = is_multisite()
-			? network_admin_url( 'admin.php?page=ran-booster-plugins' )
-			: get_admin_url( null, 'admin.php?page=ran-booster-plugins' );
-
-		$prefix = is_multisite()
-			? 'network_admin_plugin_action_links_'
-			: 'plugin_action_links_';
-
-		$link = '<a href="' . esc_url( $url ) . '">' . esc_html__( 'Manage with RAN Booster', 'ran-booster' ) . '</a>';
-
-		foreach ( $plugins as $plugin ) {
-			add_filter(
-				$prefix . $plugin->file,
-				function ( $links ) use ( $link ) {
-					$links[] = $link;
-					return $links;
-				}
-			);
-		}
+		return array(
+			'managed'     => $managed,
+			'eligibility' => $eligibility,
+		);
 	}
 
 	/**

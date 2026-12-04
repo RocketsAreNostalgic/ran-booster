@@ -66,3 +66,37 @@ if ( ! function_exists( __NAMESPACE__ . '\\esc_html__' ) ) {
 		return htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' );
 	}
 }
+
+if ( ! function_exists( __NAMESPACE__ . '\\get_admin_url' ) ) {
+	function get_admin_url( ?int $blog_id = null, string $path = '' ): string {
+		unset( $blog_id );
+
+		return 'https://example.test/wp-admin/' . ltrim( $path, '/' );
+	}
+}
+
+if ( ! function_exists( __NAMESPACE__ . '\\network_admin_url' ) ) {
+	function network_admin_url( string $path = '' ): string {
+		return 'https://example.test/wp-admin/network/' . ltrim( $path, '/' );
+	}
+}
+
+if ( ! function_exists( __NAMESPACE__ . '\\add_query_arg' ) ) {
+	/** @param array<string, string> $args Values already encoded, as WordPress expects. */
+	function add_query_arg( array $args, string $url ): string {
+		$pairs = array();
+		foreach ( $args as $key => $value ) {
+			$pairs[] = $key . '=' . $value;
+		}
+
+		return $url . ( str_contains( $url, '?' ) ? '&' : '?' ) . implode( '&', $pairs );
+	}
+}
+
+if ( ! function_exists( __NAMESPACE__ . '\\get_site_transient' ) ) {
+	function get_site_transient( string $transient ): mixed {
+		$GLOBALS['ran_booster_plugin_row_transient_reads'][] = $transient;
+
+		return $GLOBALS['ran_booster_plugin_row_transients'][ $transient ] ?? false;
+	}
+}

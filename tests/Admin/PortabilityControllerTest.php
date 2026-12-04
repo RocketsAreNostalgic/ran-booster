@@ -1042,6 +1042,8 @@ final class PortabilityControllerTest extends TestCase {
 		unset( $_SERVER['HTTP_HX_REQUEST'] );
 		unset( $GLOBALS['ran_booster_activity_options'] );
 		$this->export_activity = null;
+		// An export discards listeners' output for the rest of its request; each test is its own request.
+		( new \ReflectionProperty( \RAN\Activity\ActivityStore::class, 'discarding' ) )->setValue( null, false );
 
 		parent::tearDown();
 	}
@@ -1575,7 +1577,8 @@ final class PortabilityControllerTest extends TestCase {
 		);
 	}
 
-	public function test_a_throwing_activity_listener_runs_after_the_export_is_recorded_and_prints_nothing(): void {
+	/** A controller whose export stores its Activity row and reads it back for the announcement. */
+	private function recording_export_controller(): PortabilityController {
 		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
 		$database                                = new \RAN\Tests\Activity\ActivityConnection();
 		$database->read_results                  = array(
@@ -1597,14 +1600,235 @@ final class PortabilityControllerTest extends TestCase {
 				),
 			),
 		);
-		$controller                              = new PortabilityController(
+
+		return new PortabilityController(
 			( new ReflectionClass( ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
 			new BlueprintArchive(),
 			( new ReflectionClass( PortabilityApplicationService::class ) )->newInstanceWithoutConstructor(),
 			( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
 			activity: new \RAN\Activity\ActivityStore( $database, 'test_activity' )
 		);
-		$heard                                   = new \ArrayObject();
+	}
+
+	public function test_a_listener_flushing_its_output_adds_no_byte_after_the_export_zip(): void {
+		$controller = $this->recording_export_controller();
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function (): void {
+			echo 'trailing';
+			ob_flush();
+			throw new \DomainException( 'Listener failure.' );
+		};
+		// The response so far ends with the ZIP's end-of-central-directory record.
+		$zip   = 'ZIP-BYTES' . "PK\x05\x06" . str_repeat( "\0", 18 );
+		$level = ob_get_level();
+		ob_start();
+		echo $zip; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Stands in for the ZIP the export emits.
+		$thrown = null;
+		try {
+			( new ReflectionClass( PortabilityController::class ) )->getMethod( 'record_export' )->invoke( $controller, new PackageBlueprint( array( $this->blueprint_package() ) ) );
+		} catch ( \DomainException $exception ) {
+			$thrown = $exception;
+		} finally {
+			$open    = ob_get_level();
+			$printed = (string) ob_get_clean();
+			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_options'] );
+		}
+
+		self::assertInstanceOf( \DomainException::class, $thrown );
+		self::assertSame( $level + 1, $open );
+		self::assertSame( $zip, $printed );
+	}
+
+	/** @return iterable<string, array{string, array{int, string|null}}> */
+	public static function export_request_ends(): iterable {
+		// WordPress's shutdown flush cannot remove the unremovable buffer either; it stays open until exit.
+		yield 'a listener leaves an unremovable buffer' => array( 'unremovable', array( 2, null ) );
+		// Only WordPress's shutdown flush runs the listener's handler, so its failure surfaces there.
+		yield 'a listener leaves a buffer with its own handler' => array( 'own handler', array( 1, 'Handler failure.' ) );
+		// An earlier held outcome's listener throws, so the export's outcome waits for Booster's next announcement,
+		// here another update check's save before the request ends, or the shutdown announcement, which runs after
+		// WordPress has flushed every buffer.
+		yield 'an earlier held listener throws, then a save announces' => array( 'held, then saved', array( 0, null ) );
+		yield 'an earlier held listener throws, then shutdown announces' => array( 'held', array( 0, null ) );
+	}
+
+	/** @param array{int, string|null} $shutdown */
+	#[DataProvider( 'export_request_ends' )]
+	public function test_nothing_follows_the_export_zip_and_the_listener_exception_escapes_intact( string $buffer, array $shutdown ): void {
+		$repo_root = realpath( dirname( __DIR__, 2 ) );
+		self::assertIsString( $repo_root );
+		// A child process, because PHPUnit cannot remove a buffer PHP marks unremovable; PHP closes it at exit.
+		$probe = <<<'PHP'
+namespace RAN\Admin {
+	function get_current_user_id(): int {
+		return 0;
+	}
+
+	function wp_json_encode( mixed $value ): string|false {
+		return json_encode( $value );
+	}
+}
+namespace {
+	// WordPress's add_action(), keeping each shutdown callback with its priority.
+	function add_action( string $hook, callable $callback, int $priority = 10 ): bool {
+		$GLOBALS['ran_booster_shutdown'][] = array( $priority, $callback );
+		return true;
+	}
+
+	require $argv[1] . '/vendor/autoload.php';
+	require $argv[1] . '/tests/Activity/ActivityWordPressFunctions.php';
+	require $argv[1] . '/tests/Activity/ActivityConnection.php';
+	// A strict site turns notices into exceptions, which would replace the listener's own.
+	set_error_handler(
+		static function ( int $level, string $message ): never {
+			throw new \ErrorException( $message, 0, $level );
+		}
+	);
+	$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+	$database = new \RAN\Tests\Activity\ActivityConnection();
+	// The stored export row the announcement reads back.
+	$database->read_results = array(
+		array(
+			(object) array(
+				'correlation'      => str_repeat( 'e', 32 ),
+				'operation'        => 'blueprint.export',
+				'provider'         => '',
+				'subject_type'     => 'site',
+				'subject_identity' => 'site',
+				'status'           => 'succeeded',
+				'stage'            => '',
+				'reason'           => 'blueprint.exported',
+				'actor'            => '0',
+				'started_at'       => '2026-12-03 10:00:00',
+				'completed_at'     => \RAN\Tests\Activity\ActivityConnection::WRITTEN,
+				'facts'            => \RAN\Tests\Activity\ActivityConnection::WRITTEN,
+				'provenance'       => 'core',
+			),
+		),
+	);
+	$controller = new \RAN\Admin\PortabilityController(
+		( new \ReflectionClass( \RAN\Portability\ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
+		new \RAN\Portability\BlueprintArchive(),
+		( new \ReflectionClass( \RAN\Portability\PortabilityApplicationService::class ) )->newInstanceWithoutConstructor(),
+		( new \ReflectionClass( \RAN\Admin\ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
+		activity: new \RAN\Activity\ActivityStore( $database, 'test_activity' )
+	);
+	$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $argv ): void {
+		$GLOBALS['ran_booster_heard'][] = $record['operation'];
+		if ( str_starts_with( $argv[2], 'held' ) ) {
+			echo 'printed';
+			return;
+		}
+		if ( 'unremovable' === $argv[2] ) {
+			ob_start( null, 0, PHP_OUTPUT_HANDLER_STDFLAGS & ~PHP_OUTPUT_HANDLER_REMOVABLE );
+		} else {
+			ob_start(
+				static function (): never {
+					throw new \RuntimeException( 'Handler failure.' );
+				}
+			);
+		}
+		echo 'trailing';
+		throw new \DomainException( 'Listener failure.' );
+	};
+	// Booster's release checks announce what is still held at shutdown, after its own shutdown work.
+	add_action( 'shutdown', array( \RAN\Activity\ActivityStore::class, 'announce_at_shutdown' ), PHP_INT_MAX );
+	if ( str_starts_with( $argv[2], 'held' ) ) {
+		// Held work the export runs inside already holds an outcome whose listener throws.
+		( new \ReflectionProperty( \RAN\Activity\ActivityStore::class, 'held' ) )->setValue(
+			null,
+			array(
+				static function (): never {
+					throw new \DomainException( 'Listener failure.' );
+				},
+			)
+		);
+	}
+	echo 'ZIP-BYTES';
+	$caught = null;
+	try {
+		\RAN\Activity\ActivityStore::announce_after(
+			static fn () => ( new \ReflectionClass( $controller ) )->getMethod( 'record_export' )->invoke( $controller, new \RAN\Portability\PackageBlueprint( array( new \RAN\Portability\BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'R_example', 'owner/example', 'main', null ) ) ) )
+		);
+	} catch ( \Throwable $exception ) {
+		$caught = $exception;
+	}
+	$open = ob_get_level();
+	if ( 'held, then saved' === $argv[2] ) {
+		// Another update check's save announces before the request ends.
+		\RAN\Activity\ActivityStore::update_checks_saved( 'update_themes' );
+	}
+	// WordPress's shutdown action: wp_ob_end_flush_all() first meets the buffers the listener left, then the other
+	// callbacks run by priority.
+	$failure = null;
+	// Its notices for a buffer it cannot remove are not under test.
+	set_error_handler( static fn (): bool => true );
+	try {
+		for ( $levels = ob_get_level(), $i = 0; $i < $levels; $i++ ) {
+			ob_end_flush();
+		}
+		usort( $GLOBALS['ran_booster_shutdown'], static fn ( array $first, array $second ): int => $first[0] <=> $second[0] );
+		foreach ( $GLOBALS['ran_booster_shutdown'] as $action ) {
+			( $action[1] )();
+		}
+	} catch ( \Throwable $exception ) {
+		$failure = $exception->getMessage();
+	}
+	// Reported on stderr: anything printed now may land in a buffer the listener left open.
+	fwrite( STDERR, json_encode( array( get_debug_type( $caught ), $caught?->getMessage(), null === $caught?->getPrevious(), $open, array( ob_get_level(), $failure ), $GLOBALS['ran_booster_heard'] ?? array() ) ) );
+}
+PHP;
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- An unremovable output buffer can only be closed when its own process exits.
+		$process = proc_open(
+			array( PHP_BINARY, '-d', 'max_execution_time=20', '-r', $probe, '--', $repo_root, $buffer ),
+			array(
+				1 => array( 'pipe', 'w' ),
+				2 => array( 'pipe', 'w' ),
+			),
+			$pipes,
+			$repo_root
+		);
+		self::assertIsResource( $process );
+		$stdout = stream_get_contents( $pipes[1] );
+		$stderr = stream_get_contents( $pipes[2] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
+		fclose( $pipes[1] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
+		fclose( $pipes[2] );
+		self::assertSame( 0, proc_close( $process ), (string) $stderr );
+
+		// Nothing reached the response after the ZIP through shutdown or exit: the export's discarding buffer lies
+		// beneath any the listener left, and its shutdown buffer holds what the shutdown announcement prints.
+		// Cleanup ran no listener code, so the listener's exception escaped intact, and the export was announced.
+		self::assertSame( 'ZIP-BYTES', $stdout );
+		$open = str_starts_with( $buffer, 'held' ) ? 0 : 2;
+		self::assertSame( array( 'DomainException', 'Listener failure.', true, $open, $shutdown, array( 'blueprint.export' ) ), json_decode( (string) $stderr, true, 4, JSON_THROW_ON_ERROR ) );
+	}
+
+	public function test_an_export_inside_held_work_announces_before_the_request_ends(): void {
+		$controller = $this->recording_export_controller();
+		$heard      = new \ArrayObject();
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $heard ): void {
+			$heard->append( $record['operation'] . ' ' . $record['reason'] );
+		};
+		ob_start();
+		try {
+			\RAN\Activity\ActivityStore::announce_after(
+				function () use ( $controller, $heard ): void {
+					( new ReflectionClass( PortabilityController::class ) )->getMethod( 'record_export' )->invoke( $controller, new PackageBlueprint( array( $this->blueprint_package() ) ) );
+					// handle_export() exits next, so the enclosing work never reaches its own announcement.
+					self::assertSame( array( 'blueprint.export blueprint.exported' ), $heard->getArrayCopy() );
+				}
+			);
+		} finally {
+			ob_end_clean();
+			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_options'] );
+		}
+		self::assertCount( 1, $heard );
+	}
+
+	public function test_a_throwing_activity_listener_runs_after_the_export_is_recorded_and_prints_nothing(): void {
+		$controller = $this->recording_export_controller();
+		$heard      = new \ArrayObject();
 		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $heard ): void {
 			$heard->append( $record['operation'] . ' ' . $record['reason'] );
 			echo 'LISTENER-OUTPUT';

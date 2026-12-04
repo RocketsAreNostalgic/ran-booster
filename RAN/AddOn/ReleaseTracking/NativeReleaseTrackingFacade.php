@@ -806,7 +806,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 	}
 
 	private function schedule_native_recheck( string $type, string $identifier ): void {
-		add_action( 'shutdown', fn () => ( $this->invalidate_native )( $type, $identifier ), PHP_INT_MAX, 0 );
+		add_action( 'shutdown', fn () => ( $this->invalidate_native )( $type, $identifier ), PHP_INT_MAX - 1, 0 );
 	}
 
 

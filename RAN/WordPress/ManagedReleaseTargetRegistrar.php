@@ -147,12 +147,21 @@ final class ManagedReleaseTargetRegistrar {
 		if ( function_exists( 'add_filter' ) ) {
 			add_action( 'ran_wp_release_updater_check_started_v1', array( $this, 'activity_check_started' ), 1 );
 			add_action( 'ran_wp_release_updater_check_completed_v1', array( $this, 'activity_check_completed' ), 1, 2 );
-			// WordPress's own check announces its outcomes once its transient is saved, or found unchanged and skipped.
+			// WordPress's own check announces its outcomes once its final save is written; every save it starts is
+			// seen first, written or not. WordPress fires nothing after it decides an unchanged value needs no write, so
+			// those wait for the next announcement or the request's end, after Booster's own shutdown work at
+			// PHP_INT_MAX - 1 so a listener's exception cannot skip it.
 			foreach ( array( 'update_plugins', 'update_themes' ) as $transient ) {
-				add_action( "set_site_transient_{$transient}", array( self::class, 'announce_update_checks' ), PHP_INT_MAX, 0 );
-				add_filter( "pre_update_option__site_transient_{$transient}", array( self::class, 'announce_unchanged_update_checks' ), PHP_INT_MAX, 2 );
-				add_filter( "pre_update_site_option__site_transient_{$transient}", array( self::class, 'announce_unchanged_update_checks' ), PHP_INT_MAX, 2 );
+				add_filter(
+					"pre_set_site_transient_{$transient}",
+					static function ( mixed $value ) use ( $transient ): mixed {
+						\RAN\Activity\ActivityStore::update_checks_saving( $transient );
+						return $value;
+					}
+				);
+				add_action( "set_site_transient_{$transient}", static fn () => self::announce_update_checks( $transient ), PHP_INT_MAX, 0 );
 			}
+			add_action( 'shutdown', array( \RAN\Activity\ActivityStore::class, 'announce_at_shutdown' ), PHP_INT_MAX, 0 );
 			if ( $attach_deferred_hooks ) {
 				add_filter( 'upgrader_pre_download', array( $this, 'authorize_native_download' ), PHP_INT_MIN, 4 );
 				add_filter( 'upgrader_pre_install', array( $this, 'fence_native_mutation' ), 1, 2 );
@@ -509,7 +518,7 @@ final class ManagedReleaseTargetRegistrar {
 						$this->complete_pending_native_mutation( $upgrader, $key );
 					}
 				},
-				PHP_INT_MAX,
+				PHP_INT_MAX - 1,
 				0
 			);
 		}
@@ -747,7 +756,7 @@ final class ManagedReleaseTargetRegistrar {
 		$failed  = ( $upgrader->skin->result ?? null ) instanceof \WP_Error
 			|| ( $upgrader->result ?? null ) instanceof \WP_Error;
 		if ( $failed && $pending['restore'] && ( ! function_exists( 'doing_action' ) || ! doing_action( 'shutdown' ) ) ) {
-			add_action( 'shutdown', $release, PHP_INT_MAX, 0 );
+			add_action( 'shutdown', $release, PHP_INT_MAX - 1, 0 );
 
 			return;
 		}
@@ -854,23 +863,12 @@ final class ManagedReleaseTargetRegistrar {
 		if ( in_array( $event['reason'], array( 'policy_disabled', 'policy_forced_off' ), true ) && ! isset( $this->manual_checks[ $key ] ) && $this->activity->discard_repeated_skip( $id, $event['reason'] ) ) {
 			return;
 		}
-		// Inside WordPress's own update loop a listener's exception would skip the remaining packages and the transient.
-		if ( array() !== preg_grep( '/\Aupdate_(?:plugins|themes)_/', $GLOBALS['wp_current_filter'] ?? array() ) ) {
-			\RAN\Activity\ActivityStore::defer( true );
-		}
+		\RAN\Activity\ActivityStore::defer_update_checks();
 		$this->activity->complete( $id, $event['status'], $reason, facts: $facts, effect: 'succeeded' === $event['status'] ? 'established' : 'none' );
 	}
 
-	public static function announce_update_checks(): void {
-		\RAN\Activity\ActivityStore::defer( false );
-	}
-
-	/** WordPress skips saving a value equal to the stored one, so no save action follows; announce here instead. */
-	public static function announce_unchanged_update_checks( mixed $value, mixed $old_value ): mixed {
-		if ( $value === $old_value || maybe_serialize( $value ) === maybe_serialize( $old_value ) ) {
-			\RAN\Activity\ActivityStore::defer( false );
-		}
-		return $value;
+	public static function announce_update_checks( string $transient ): void {
+		\RAN\Activity\ActivityStore::update_checks_saved( $transient );
 	}
 
 	/**

@@ -479,7 +479,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertSame( array( 'inner work finished', 'completion work', 'listener', 'caller' ), $events->getArrayCopy() );
 	}
 
-	public function test_work_that_throws_still_announces_its_stored_outcome(): void {
+	public function test_work_that_throws_keeps_its_stored_outcome_queued_for_the_next_announcement(): void {
 		$heard                          = self::listen();
 		$this->connection->read_results = array( array( (object) self::stored_row() ) );
 		$failure                        = new \RuntimeException( 'Booster work failed after storing its outcome.' );
@@ -495,6 +495,9 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 			self::assertSame( $failure, $caught );
 		}
 
+		// No listener runs while the work's exception unwinds; the outcome waits for Booster's next announcement.
+		self::assertCount( 0, $heard );
+		ActivityStore::announce_held();
 		self::assertCount( 1, $heard );
 	}
 
@@ -515,35 +518,33 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 	}
 
 	public function test_a_repeated_needs_attention_write_keeps_its_first_completion_time_and_fires_nothing(): void {
-		$heard                          = self::listen();
-		$facts                          = array(
+		$heard       = self::listen();
+		$facts       = array(
 			'deployment_outcome' => 'interrupted',
 			'deployment_state'   => 'needs_attention',
 		);
-		$first                          = self::stored_row(
-			array(
-				'status'       => 'incomplete',
-				'stage'        => 'deployment.needs_attention',
-				'reason'       => '',
-				'facts'        => (string) wp_json_encode( $facts ),
-				'completed_at' => '2026-11-27 10:00:01',
-			)
-		);
-		$correlation                    = str_repeat( 'a', 32 );
-		$this->connection->read_results = array( array(), array( (object) $first ) );
+		$correlation = str_repeat( 'a', 32 );
+		// The row already has its completion time, so the completing write changes nothing; the revision then lands.
+		$this->connection->query_results = array( 0, 1 );
 		$this->start_log_capture();
 		try {
-			self::assertTrue( $this->store->progress_by_correlation( $correlation, 'deployment.needs_attention', facts: $facts ) );
+			self::assertTrue( $this->store->progress_by_correlation( $correlation, 'deployment.needs_attention', 'A revised diagnosis.', $facts ) );
 			$this->store->settle_transaction( true );
 			$lines = $this->captured_log_lines();
 		} finally {
 			$this->stop_log_capture();
 		}
 
-		// The write keeps the first completion time, so the readback differs from the time this write offered.
-		self::assertNotSame( array(), preg_grep( "/completed_at = COALESCE\(completed_at, '/", $this->connection->queries ) );
+		self::assertSame(
+			array(
+				"UPDATE ran_booster_activity SET stage = %s, message = %s, facts = %s, completed_at = %s WHERE correlation = %s AND status = 'incomplete' AND completed_at IS NULL",
+				"UPDATE ran_booster_activity SET stage = %s, message = %s, facts = %s WHERE correlation = %s AND status = 'incomplete'",
+			),
+			array_slice( array_column( $this->connection->prepared, 'sql' ), -2 )
+		);
+		// Nothing is announced or read back, whatever second the repeat falls in.
 		self::assertCount( 0, $heard );
-		self::assertSame( array( '[ran-booster] An Activity action was not fired. {"step":"activity.recorded","event":"unconfirmed","correlation_id":"' . $correlation . '"}' ), $lines );
+		self::assertSame( array(), $lines );
 	}
 
 	public function test_a_rollback_runs_no_listener_for_outcomes_still_queued(): void {
@@ -1169,7 +1170,11 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertTrue( $this->store->progress_by_correlation( $correlation, 'deployment.running', facts: array( 'deployment_state' => 'running' ) ) );
 		self::assertStringNotContainsString( 'completed_at', (string) end( $this->connection->queries ) );
 		self::assertTrue( $this->store->progress_by_correlation( $correlation, 'deployment.needs_attention', facts: array( 'deployment_state' => 'needs_attention' ) ) );
-		self::assertMatchesRegularExpression( "/, completed_at = COALESCE\(completed_at, '\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}'\) WHERE correlation = %s/", (string) end( $this->connection->queries ) );
+		// The write that finds no completion time sets it; with that row changed, no second write follows.
+		self::assertStringEndsWith( ", completed_at = %s WHERE correlation = %s AND status = 'incomplete' AND completed_at IS NULL", (string) end( $this->connection->queries ) );
+		$write = end( $this->connection->prepared );
+		self::assertIsArray( $write );
+		self::assertMatchesRegularExpression( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', (string) $write['args'][3] );
 	}
 
 	public function test_decisive_update_outcomes_classify_review_failure_and_clearing(): void {

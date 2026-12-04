@@ -12,7 +12,6 @@ use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\Storage\DeploymentWriteConnection;
 use RAN\UpdaterSupport\V1\FailureText;
-use Throwable;
 
 /**
  * Durable reporting; deployment writes join the journal's database transaction.
@@ -43,10 +42,17 @@ final class ActivityStore {
 	private static int $holding = 0;
 	/** @var list<Closure(): void> Stored outcomes whose action has not fired yet. */
 	private static array $held = array();
-	/** The last exception a listener threw, so announce_after() leaves the rest queued instead of draining them again. */
-	private static ?Throwable $listener_exception = null;
-	/** Set by defer() while WordPress's own update check runs; its transient save or Booster's outermost work ends it. */
-	private static bool $deferred = false;
+	/** @var array<string, true> WordPress's own update calls holding outcomes, by transient. */
+	private static array $deferred = array();
+
+	/** @var array<string, int> The line of the outermost update call's first save, by transient: its preliminary save. */
+	private static array $preliminary = array();
+	/** @var array<string, array<int, int>> Final save lines of update calls whose holds were already released, by transient and bottom-up stack depth. */
+	private static array $saved = array();
+	/** Whether the response has ended with a download, so listeners' output is discarded for the rest of the request. */
+	private static bool $discarding = false;
+	/** Whether Booster's last shutdown callback is running, the only place WordPress's shutdown action delivers. */
+	private static bool $finishing = false;
 
 	public function __construct( private ?object $database = null, ?string $table = null ) {
 		if ( null === $this->database ) {
@@ -279,21 +285,17 @@ final class ActivityStore {
 		if ( ! $this->transactional_storage() ) {
 			return $this->unrecorded( 'progress', 'unavailable', correlation: $correlation );
 		}
-		// A deployment needing attention has finished; record that once, on the clock complete() uses.
+		// A deployment needing attention has finished; record that once, on the clock complete() uses. Only the
+		// write that sets the time changed a row without one, so a repeat, even within that second, is told apart.
 		$now      = gmdate( 'Y-m-d H:i:s' );
-		$finished = 'needs_attention' === ( $facts['deployment_state'] ?? null ) ? ", completed_at = COALESCE(completed_at, '" . $now . "')" : '';
-		$result   = $this->query(
-			$this->prepare(
-				"UPDATE {$this->table} SET stage = %s, message = %s, facts = %s$finished WHERE correlation = %s AND status = 'incomplete'",
-				$code,
-				$message,
-				$encoded,
-				$correlation
-			)
-		);
-		// This stage is the stored outcome of a deployment, whose row stays incomplete. A row that already had a
-		// completion time keeps it, so the readback refuses that repeat instead of announcing it again.
-		if ( 1 === $result && 'deployment.needs_attention' === $code ) {
+		$set      = "UPDATE {$this->table} SET stage = %s, message = %s, facts = %s";
+		$where    = "WHERE correlation = %s AND status = 'incomplete'";
+		$finished = 'needs_attention' === ( $facts['deployment_state'] ?? null )
+			? $this->query( $this->prepare( "$set, completed_at = %s $where AND completed_at IS NULL", $code, $message, $encoded, $now, $correlation ) )
+			: 0;
+		$result   = 0 === $finished ? $this->query( $this->prepare( "$set $where", $code, $message, $encoded, $correlation ) ) : $finished;
+		// This stage is the stored outcome of a deployment, whose row stays incomplete; only its first write announces.
+		if ( 1 === $finished && 'deployment.needs_attention' === $code ) {
 			$this->uncommitted[] = array(
 				'correlation = %s',
 				$correlation,
@@ -419,7 +421,8 @@ final class ActivityStore {
 
 	/**
 	 * Runs Booster's work and holds the action for every outcome stored meanwhile until the outermost such work has
-	 * returned or thrown, so a listener's exception cannot skip that work's own completion steps.
+	 * returned, so a listener's exception cannot skip that work's own completion steps. Work that throws leaves its
+	 * outcomes queued for the next announcement, so no listener replaces that exception.
 	 *
 	 * @template T
 	 * @param Closure(): T $work
@@ -427,47 +430,156 @@ final class ActivityStore {
 	 */
 	public static function announce_after( Closure $work ): mixed {
 		++self::$holding;
-		$thrown = null;
 		try {
-			return $work();
-		} catch ( Throwable $exception ) {
-			$thrown = $exception;
-			throw $exception;
+			$result = $work();
 		} finally {
-			if ( 0 === --self::$holding ) {
-				self::$deferred = false;
-				// A listener exception unwinding from announce_held() keeps the rest queued for the next announcement.
-				if ( null === $thrown || $thrown !== self::$listener_exception ) {
-					self::announce_held();
-				}
-			}
+			--self::$holding;
 		}
+		self::release();
+		return $result;
 	}
 
 	/**
 	 * Fires the held outcomes in order; work that ends the request inside announce_after() calls this first. Each
-	 * outcome leaves the queue before its listeners run, so a listener's exception never repeats one.
+	 * outcome leaves the queue before its listeners run, so a listener's exception never repeats one. During
+	 * WordPress's shutdown action they wait for Booster's last callback, so a listener cannot skip Booster's own
+	 * shutdown work, and after a download anything listeners print is discarded.
 	 */
 	public static function announce_held(): void {
-		while ( array() !== self::$held ) {
-			$next = array_shift( self::$held );
-			try {
+		if ( ! self::$finishing && function_exists( 'doing_action' ) && doing_action( 'shutdown' ) ) {
+			return;
+		}
+		$level     = ob_get_level();
+		$buffering = self::$discarding && ob_start( static fn (): string => '' );
+		try {
+			while ( array() !== self::$held ) {
+				$next = array_shift( self::$held );
 				$next();
-			} catch ( Throwable $exception ) {
-				// Rethrown untouched: only remembered so the enclosing announce_after() does not run the rest.
-				self::$listener_exception = $exception;
-				throw $exception;
+			}
+		} finally {
+			// Closes the buffers listeners left above the discarding one, stopping at one PHP will not remove or that has
+			// its own output handler, so cleanup never loops or runs listener code that could replace their exception.
+			while ( $buffering && ob_get_level() > $level ) {
+				$status = ob_get_status();
+				if ( ob_get_level() > $level + 1 && ( 0 === ( $status['flags'] & PHP_OUTPUT_HANDLER_REMOVABLE ) || 'default output handler' !== $status['name'] ) ) {
+					break;
+				}
+				ob_end_clean();
+			}
+		}
+	}
+
+	/** Booster's last shutdown callback: fires what is still held, after Booster's own shutdown work. */
+	public static function announce_at_shutdown(): void {
+		self::$finishing = true;
+		self::announce_held();
+	}
+
+	/** The response has ended with a download: whatever listeners print for the rest of the request is discarded. */
+	public static function discard_output(): void {
+		self::$discarding = true;
+	}
+
+	/**
+	 * Holds outcomes stored while WordPress's own update call runs, wp_update_plugins() or wp_update_themes(), until
+	 * that call has saved its transient, so a listener's exception cannot skip its remaining packages or that save.
+	 */
+	public static function defer_update_checks(): void {
+		foreach ( array( 'update_plugins', 'update_themes' ) as $transient ) {
+			if ( array() !== self::update_calls( $transient )[0] ) {
+				self::$deferred[ $transient ] = true;
 			}
 		}
 	}
 
 	/**
-	 * Holds outcomes stored while WordPress's own update check runs until it has saved its transient. Booster's
-	 * outermost announce_after() also ends the hold, so a check that saves nothing does not keep it.
+	 * Records the update call's preliminary save as WordPress starts it, whether or not it is then written.
+	 * WordPress's update call saves directly twice, preliminary then final from a later line, so a direct save from
+	 * a line no later than the recorded one starts a new call.
 	 */
-	public static function defer( bool $deferred ): void {
-		self::$deferred = $deferred;
-		if ( ! $deferred && 0 === self::$holding ) {
+	public static function update_checks_saving( string $transient ): void {
+		$save = self::direct_save( $transient );
+		if ( null !== $save && $save[0] <= ( self::$preliminary[ $transient ] ?? PHP_INT_MAX ) ) {
+			self::$preliminary[ $transient ] = $save[0];
+		}
+	}
+
+	/**
+	 * Ends the hold when this save is the update call's own final save: not its preliminary save, a save nested inside
+	 * another save, or one a nested call or another hook makes.
+	 */
+	public static function update_checks_saved( string $transient ): void {
+		$save = self::direct_save( $transient );
+		if ( null !== $save && $save[0] > ( self::$preliminary[ $transient ] ?? PHP_INT_MAX ) ) {
+			unset( self::$preliminary[ $transient ], self::$deferred[ $transient ] );
+			self::$saved[ $transient ][ $save[1] ] = $save[0];
+		}
+		self::release();
+	}
+
+	/**
+	 * The line and stack depth of the outermost active update call's own set_site_transient() call when this is it,
+	 * and no save is nested.
+	 *
+	 * @return ?array{int, int}
+	 */
+	private static function direct_save( string $transient ): ?array {
+		[ $calls, $saves ] = self::update_calls( $transient );
+		return 1 === $saves && 1 === count( $calls ) && 'set_site_transient' === $calls[0][0] ? array( $calls[0][1], $calls[0][2] ) : null;
+	}
+
+	/**
+	 * Read from the real call stack, because WordPress leaves a hook an exception unwound on its current-filter
+	 * list: each active global wp_update_{transient}() call above any already-saved outer call, innermost first, with
+	 * the global function it is calling, the line it calls it from and its bottom-up stack depth, and how many global
+	 * set_site_transient() calls are live inside the outermost active one.
+	 *
+	 * @return array{list<array{string, int, int}>, int}
+	 */
+	private static function update_calls( string $transient ): array {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- Reads which WordPress update call is still running; nothing is printed or stored.
+		$frames = debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS );
+		$total  = count( $frames );
+		foreach ( self::$saved[ $transient ] ?? array() as $depth => $saved_line ) {
+			$idx    = $total - $depth;
+			$frame  = $frames[ $idx ] ?? array();
+			$callee = $idx > 0 ? ( $frames[ $idx - 1 ] ?? array() ) : array();
+			if ( isset( $frame['class'] ) || isset( $callee['class'] ) || ( $frame['function'] ?? '' ) !== 'wp_' . $transient || 'set_site_transient' !== ( $callee['function'] ?? '' ) || ( $callee['line'] ?? 0 ) !== $saved_line ) {
+				unset( self::$saved[ $transient ][ $depth ] );
+			}
+		}
+		if ( array() === ( self::$saved[ $transient ] ?? null ) ) {
+			unset( self::$saved[ $transient ] );
+		}
+		$calls  = array();
+		$saves  = 0;
+		$inside = 0;
+		foreach ( $frames as $index => $frame ) {
+			if ( isset( $frame['class'] ) ) {
+				continue;
+			}
+			$inside += 'set_site_transient' === $frame['function'] ? 1 : 0;
+			if ( 'wp_' . $transient === $frame['function'] ) {
+				$depth = $total - $index;
+				if ( isset( self::$saved[ $transient ][ $depth ] ) ) {
+					break;
+				}
+				$callee  = $frames[ $index - 1 ] ?? array();
+				$calls[] = array( isset( $callee['class'] ) ? '' : $callee['function'] ?? '', $callee['line'] ?? 0, $depth );
+				$saves   = $inside;
+			}
+		}
+		return array( $calls, $saves );
+	}
+
+	/** Fires the held outcomes once no Booster work holds them and every update call holding them has ended. */
+	private static function release(): void {
+		foreach ( array_keys( self::$deferred + self::$saved ) as $transient ) {
+			if ( array() === self::update_calls( $transient )[0] ) {
+				unset( self::$deferred[ $transient ] );
+			}
+		}
+		if ( 0 === self::$holding && array() === self::$deferred ) {
 			self::announce_held();
 		}
 	}
@@ -481,9 +593,7 @@ final class ActivityStore {
 		foreach ( $outcomes as list( $where, $value, $written ) ) {
 			self::$held[] = fn () => $this->fire( $where, $value, $written );
 		}
-		if ( 0 === self::$holding && ! self::$deferred ) {
-			self::announce_held();
-		}
+		self::release();
 	}
 
 	/**

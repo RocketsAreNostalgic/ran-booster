@@ -96,10 +96,8 @@ final class ActivityConnection implements DeploymentWriteConnection {
 				continue;
 			}
 			if ( str_contains( $write['sql'], 'completed_at = %s' ) ) {
-				return (string) $write['args'][6];
-			}
-			if ( 1 === preg_match( "/COALESCE\\(completed_at, '([^']+)'\\)/", $write['sql'], $match ) ) {
-				return $match[1];
+				// A deployment needing attention sets only its completion time after the stage, message and facts.
+				return (string) $write['args'][ str_contains( $write['sql'], 'completed_at IS NULL' ) ? 3 : 6 ];
 			}
 		}
 		return null;

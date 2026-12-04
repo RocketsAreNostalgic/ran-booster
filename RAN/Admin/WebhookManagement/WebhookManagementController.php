@@ -62,7 +62,7 @@ final class WebhookManagementController {
 			? static fn (): bool => CredentialAuthority::held()
 			: \Closure::fromCallable( $can_manage );
 		$this->verify_nonce      = null === $verify_nonce
-			? static fn ( string $nonce, string $action ): bool => 1 === wp_verify_nonce( $nonce, $action )
+			? static fn ( string $nonce, string $action ): bool => false !== wp_verify_nonce( $nonce, $action )
 			: \Closure::fromCallable( $verify_nonce );
 		$this->create_nonce      = null === $create_nonce
 			? static fn ( string $action ): string => wp_create_nonce( $action )

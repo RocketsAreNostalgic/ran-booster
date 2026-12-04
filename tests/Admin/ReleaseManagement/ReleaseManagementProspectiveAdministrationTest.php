@@ -139,6 +139,44 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 		self::assertSame( array( 'install', 'plugin', $prospective->calls[0][2], 'release:opaque/042', 'v1.2.3-rc.1', $fingerprint, 'prerelease', $this->nonce( 'install', 'plugin' ) ), $prospective->calls[2] );
 	}
 
+	/** @return array<string, array{int}> */
+	public static function valid_nonce_ticks(): array {
+		return array(
+			'current tick'  => array( 1 ),
+			'previous tick' => array( 2 ),
+		);
+	}
+
+	#[DataProvider( 'valid_nonce_ticks' )]
+	public function test_prospective_nonce_accepts_both_valid_ticks_and_rejects_an_invalid_nonce( int $tick ): void {
+		$GLOBALS['ran_booster_release_management_test_nonce_age'] = $tick;
+		$prospective                             = new ProspectiveReleaseFacadeDouble();
+		$prospective->results['list_candidates'] = ProspectiveReleaseResult::success(
+			'release_candidates_available',
+			array(
+				'channel'    => 'prerelease',
+				'candidates' => array(
+					array(
+						'release_id'           => 'release:opaque/042',
+						'tag'                  => 'v1.2.3-rc.1',
+						'version'              => '1.2.3-rc.1',
+						'prerelease'           => true,
+						'published_at'         => '2026-07-28T09:00:00Z',
+						'expected_asset_names' => array( 'package-1.2.3-rc.1.zip' ),
+					),
+				),
+			)
+		);
+		$controls                                = ReleaseManagementFixture::controls( prospective: $prospective );
+		$request                                 = $this->request( 'list_candidates', 'plugin', 'acme', 'prerelease' );
+
+		$forged = $controls->process_prospective_request( 'list_candidates', array( '_wpnonce' => 'forged' ) + $request );
+		self::assertSame( 'invalid_request', $forged['code'] );
+		self::assertCount( 0, $prospective->calls );
+		self::assertTrue( $controls->process_prospective_request( 'list_candidates', $request )['successful'] );
+		self::assertSame( 'list_candidates', $prospective->calls[0][0] ?? null );
+	}
+
 	public function test_prospective_pane_carries_type_and_install_script_suppresses_branch_dispatcher(): void {
 		$controls = ReleaseManagementFixture::controls();
 		ob_start();

@@ -53,7 +53,7 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		$GLOBALS['ran_booster_interaction_test_actions']      = array();
 		$GLOBALS['ran_booster_interaction_test_translations'] = array();
 		$GLOBALS['ran_booster_interaction_test_meta']         = array();
-		unset( $GLOBALS['ran_booster_notice_scope_screen'], $GLOBALS['ran_booster_interaction_test_user'], $GLOBALS['ran_booster_interaction_test_blog'], $GLOBALS['ran_booster_interaction_test_write_fails'], $GLOBALS['ran_booster_interaction_test_multisite'] );
+		unset( $GLOBALS['ran_booster_notice_scope_screen'], $GLOBALS['ran_booster_interaction_test_user'], $GLOBALS['ran_booster_interaction_test_blog'], $GLOBALS['ran_booster_interaction_test_write_fails'], $GLOBALS['ran_booster_interaction_test_multisite'], $GLOBALS['ran_booster_interaction_test_nonce_tick'] );
 		$_GET  = array();
 		$_POST = array();
 		unset( $_SERVER['HTTP_HX_REQUEST'], $_SERVER['HTTP_HX_TARGET'] );
@@ -620,6 +620,31 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 			self::assertArrayNotHasKey( 'admin_notices', $GLOBALS['ran_booster_interaction_test_actions'] );
 			self::assertNotNull( $this->held_row(), 'A rejected marker must not consume the row.' );
 		}
+	}
+
+	/** @return array<string, array{int}> */
+	public static function valid_nonce_ticks(): array {
+		return array(
+			'current tick'  => array( 1 ),
+			'previous tick' => array( 2 ),
+		);
+	}
+
+	#[DataProvider( 'valid_nonce_ticks' )]
+	public function test_pending_feedback_accepts_both_valid_nonce_ticks_and_rejects_an_invalid_nonce( int $tick ): void {
+		$url = $this->redirect_for( AdminInteractionOutcome::success( $this->request(), 'Held across ticks.' ) );
+		$GLOBALS['ran_booster_interaction_test_nonce_tick'] = $tick;
+
+		$GLOBALS['ran_booster_interaction_test_actions'] = array();
+		$this->load_query_from_url( $url );
+		$_GET['_ran_booster_interaction_nonce'] = 'forged';
+		$this->facade()->prepare_pending_feedback();
+		self::assertArrayNotHasKey( 'admin_notices', $GLOBALS['ran_booster_interaction_test_actions'] );
+		self::assertNotNull( $this->held_row(), 'An invalid nonce must not consume the row.' );
+
+		$html = $this->pending_html( $url );
+		self::assertStringContainsString( 'Held across ticks.', $html );
+		self::assertNull( $this->held_row(), 'A valid nonce on either tick claims the row.' );
 	}
 
 	public function test_no_outcome_row_carries_a_secret_shaped_event_id(): void {

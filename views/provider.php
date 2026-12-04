@@ -599,13 +599,8 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 								?>
 							<section class="ran-booster-settings-section ran-booster-card ran-booster-provider-receiver" data-ran-booster-card="provider" data-ran-booster-receiver-setup><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 								<?php if ( $receiver_tabs ) { ?>
-								<div class="<?php echo esc_attr( \RAN\Admin\Component\SectionTabs::STRIP_CLASS ); ?> ran-booster-provider-receiver__tabs hide-if-no-js">
-									<ul class="<?php echo esc_attr( \RAN\Admin\Component\SectionTabs::LIST_CLASS ); ?>" role="tablist" aria-label="<?php esc_attr_e( 'Webhook setup', 'ran-booster' ); ?>">
-										<li role="presentation"><button type="button" role="tab" id="ran-booster-receiver-tab-automated" class="<?php echo esc_attr( \RAN\Admin\Component\SectionTabs::TAB_CLASS ); ?> current" aria-selected="true" aria-controls="ran-booster-receiver-panel-automated" data-ran-booster-receiver-tab="automated"><?php esc_html_e( 'Automated setup', 'ran-booster' ); ?></button></li>
-										<li role="presentation"><button type="button" role="tab" id="ran-booster-receiver-tab-manual" class="<?php echo esc_attr( \RAN\Admin\Component\SectionTabs::TAB_CLASS ); ?>" aria-selected="false" aria-controls="ran-booster-receiver-panel-manual" tabindex="-1" data-ran-booster-receiver-tab="manual"><?php esc_html_e( 'Manual setup', 'ran-booster' ); ?></button></li>
-									</ul>
-								</div>
-								<div id="ran-booster-receiver-panel-automated" class="ran-booster-provider-receiver__panel" role="tabpanel" aria-labelledby="ran-booster-receiver-tab-automated" data-ran-booster-receiver-panel="automated">
+								<div class="ran-booster-provider-receiver__tabs" data-ran-booster-receiver-tabs data-ran-booster-receiver-tabs-label="<?php esc_attr_e( 'Webhook setup', 'ran-booster' ); ?>">
+								<div class="ran-booster-provider-receiver__panel" data-ran-booster-receiver-panel="automated" data-ran-booster-receiver-panel-label="<?php esc_attr_e( 'Automated setup', 'ran-booster' ); ?>">
 									<p class="ran-booster-section__description"><?php esc_html_e( 'Booster can set up a Push-to-Deploy webhook for you. Choose a repository below to get started.', 'ran-booster' ); ?></p>
 									<form class="ran-booster-provider-receiver__form" method="get" action="<?php echo esc_url( (string) strtok( $overview_url, '?' ) ); ?>">
 										<?php foreach ( $receiver_form as $receiver_field => $receiver_value ) { ?>
@@ -640,7 +635,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 															echo esc_html(
 																$receiver_set
 																	/* translators: %s: repository name. */
-																	? sprintf( __( '🟢 %s — webhook set up', 'ran-booster' ), $receiver_name )
+																	? sprintf( __( '%s — webhook set up', 'ran-booster' ), $receiver_name )
 																	: $receiver_name
 															);
 														}
@@ -653,7 +648,11 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 									</form>
 								</div>
 								<?php } ?>
-								<div<?php echo $receiver_tabs ? ' id="ran-booster-receiver-panel-manual" class="ran-booster-provider-receiver__panel hide-if-js" role="tabpanel" aria-labelledby="ran-booster-receiver-tab-manual" data-ran-booster-receiver-panel="manual"' : ' class="ran-booster-provider-receiver__panel"'; ?>>
+								<?php if ( $receiver_tabs ) { ?>
+								<div class="ran-booster-provider-receiver__panel hide-if-js" data-ran-booster-receiver-panel="manual" data-ran-booster-receiver-panel-label="<?php esc_attr_e( 'Manual setup', 'ran-booster' ); ?>">
+								<?php } else { ?>
+								<div class="ran-booster-provider-receiver__panel">
+								<?php } ?>
 							<p class="ran-booster-section__description"><?php esc_html_e( 'Generate a webhook for Push-to-Deploy manually using these values. Use a unique generated secret for each repository.', 'ran-booster' ); ?></p>
 							<dl class="ran-booster-webhook-endpoint ran-booster-summary-grid">
 								<div>
@@ -695,6 +694,9 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 								<p><a href="<?php echo esc_url( $task_urls['repositories'] ); ?>" hx-get="<?php echo esc_url( $task_request_urls['repositories'] ); ?>" hx-boost="true"><?php esc_html_e( 'Manage repositories', 'ran-booster' ); ?></a></p>
 							<?php } ?>
 								</div>
+								<?php if ( $receiver_tabs ) { ?>
+								</div>
+								<?php } ?>
 							</div></div></section>
 							<?php } ?>
 				</section>

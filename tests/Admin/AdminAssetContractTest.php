@@ -2242,7 +2242,10 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-provider-automated-setup', $css );
 		// The receiver Card pads its content and bleeds the tab strip to both borders, keeping the tab inset.
 		self::assertMatchesRegularExpression( '/\.ran-booster-provider-receiver\.ran-booster-settings-section\[data-ran-booster-card="provider"\]\.ran-booster-card\s+> \.ran-booster-card__surface\s+> \.ran-booster-card__content \{\s+padding: var\(--ran-booster-space-20\) var\(--ran-booster-receiver-inset\)\s+var\(--ran-booster-space-24\);/', $css );
-		self::assertMatchesRegularExpression( '/\.ran-booster-provider-receiver__tabs \{\s+margin-block: 0 var\(--ran-booster-space-20\);\s+margin-inline: calc\(-1 \* var\(--ran-booster-receiver-inset\)\);\s+padding-inline: var\(--ran-booster-receiver-inset\);/', $css );
+		self::assertMatchesRegularExpression( '/\.ran-booster-provider-receiver__tablist \{\s+inline-size: auto;\s+margin-block: 0 var\(--ran-booster-space-20\);\s+margin-inline: calc\(-1 \* var\(--ran-booster-receiver-inset\)\);\s+padding-inline: var\(--ran-booster-receiver-inset\);\s+border-block-end: 1px solid var\(--ran-booster-divider\);/', $css );
+		// The retired hand-rolled tab strip leaves no styling behind.
+		self::assertStringNotContainsString( '.ran-booster-provider-receiver__tabs {', $css );
+		self::assertDoesNotMatchRegularExpression( '/\.ran-booster-provider-receiver\s+\.ran-section-navigation/', $css );
 		self::assertStringNotContainsString( 'ran-booster-provider-task-actions', $css );
 		self::assertStringContainsString( "document.addEventListener('htmx:afterSwap'", $script );
 		self::assertStringContainsString( "'ran-booster:provider-tasks-ready'", $script );

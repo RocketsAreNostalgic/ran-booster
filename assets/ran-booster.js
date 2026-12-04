@@ -64,30 +64,191 @@
 		window.addEventListener('resize', publish);
 	}
 
-	// The webhook receiver card: Automated/Manual tabs and the repository
-	// chooser. Without JavaScript both panels stay visible and the GET form
-	// still works, so this only adds tab switching and the button state.
-	function selectReceiverTab(tab, focus) {
-		const tabs = Array.from(
-			tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]')
-		);
-		const card = tab.closest('[data-ran-booster-receiver-setup]');
-		tabs.forEach(function (item) {
-			const active = item === tab;
-			item.setAttribute('aria-selected', active ? 'true' : 'false');
-			item.setAttribute('tabindex', active ? '0' : '-1');
-			item.classList.toggle('current', active);
-			const panel = card.querySelector(
-				'#' + item.getAttribute('aria-controls')
-			);
-			if (panel) {
-				panel.classList.remove('hide-if-js');
-				panel.hidden = !active;
-			}
-		});
-		if (focus) {
-			tab.focus();
+	// The webhook receiver card: Automated/Manual setup. Without JavaScript
+	// both panels stay visible and the GET form still works. With the overlay
+	// runtime, the panels move, never cloned, into public WordPress UI Tabs,
+	// which own the tab roles, selection, arrow-key/Home/End movement and the
+	// sliding indicator. They move back before htmx removes the region, and
+	// a page whose runtime never arrives shows both panels.
+	function initReceiverTabs() {
+		const selector = '[data-ran-booster-receiver-tabs]';
+		const parts = ['Root', 'List', 'Tab', 'Panel'];
+		const mounted = new Map();
+
+		function components() {
+			const ui = window.ranBoosterUI;
+			const element = window.wp?.element;
+			return ui?.version === '0.26.0' &&
+				parts.every((part) => ui.Tabs?.[part]) &&
+				typeof element?.createElement === 'function' &&
+				typeof element.createRoot === 'function' &&
+				typeof element.flushSync === 'function'
+				? { tabs: ui.Tabs, element }
+				: null;
 		}
+
+		function panelsOf(container) {
+			return Array.from(
+				container.querySelectorAll(
+					':scope > [data-ran-booster-receiver-panel]'
+				)
+			);
+		}
+
+		function reveal(container) {
+			panelsOf(container).forEach((panel) =>
+				panel.classList.remove('hide-if-js')
+			);
+		}
+
+		function teardown(container) {
+			const entry = mounted.get(container);
+			if (!entry) {
+				return;
+			}
+			mounted.delete(container);
+			entry.panels.forEach((panel) => container.appendChild(panel));
+			try {
+				entry.flushSync(() => entry.root.unmount());
+			} catch {
+				// The panels are already back in the fallback.
+			}
+			entry.hidden.forEach((panel) => panel.classList.add('hide-if-js'));
+			entry.host.remove();
+			container.hidden = false;
+		}
+
+		function mount(container, available) {
+			const label = container.getAttribute(
+				'data-ran-booster-receiver-tabs-label'
+			);
+			const panels = panelsOf(container);
+			const entries = panels.map((panel) => [
+				panel.getAttribute('data-ran-booster-receiver-panel'),
+				panel.getAttribute('data-ran-booster-receiver-panel-label'),
+			]);
+			if (
+				!label ||
+				panels.length < 2 ||
+				entries.some(([value, text]) => !value || !text)
+			) {
+				return false;
+			}
+			const { tabs } = available;
+			const { createElement, createRoot, flushSync } = available.element;
+			const host = container.ownerDocument.createElement('div');
+			host.className = 'ran-booster-provider-receiver__tabs-host';
+			let root;
+			try {
+				root = createRoot(host);
+			} catch {
+				return false;
+			}
+			container.before(host);
+			// React owns each slot; this script owns the panel moved into it.
+			const slot = (panel) => (node) => {
+				if (node && panel.parentNode !== node) {
+					node.appendChild(panel);
+				}
+			};
+			try {
+				flushSync(() => {
+					root.render(
+						createElement(
+							tabs.Root,
+							{ defaultValue: entries[0][0] },
+							createElement(
+								tabs.List,
+								{
+									className:
+										'ran-booster-provider-receiver__tablist',
+									variant: 'minimal',
+									activateOnFocus: true,
+									'aria-label': label,
+								},
+								entries.map(([value, text]) =>
+									createElement(
+										tabs.Tab,
+										{ key: value, value },
+										text
+									)
+								)
+							),
+							entries.map(([value], index) =>
+								createElement(
+									tabs.Panel,
+									{ key: value, value, keepMounted: true },
+									createElement('div', {
+										ref: slot(panels[index]),
+									})
+								)
+							)
+						)
+					);
+				});
+			} catch {
+				panels.forEach((panel) => container.appendChild(panel));
+				try {
+					root.unmount();
+				} catch {
+					// Nothing was rendered.
+				}
+				host.remove();
+				return false;
+			}
+			const hidden = panels.filter((panel) =>
+				panel.classList.contains('hide-if-js')
+			);
+			hidden.forEach((panel) => panel.classList.remove('hide-if-js'));
+			container.hidden = true;
+			mounted.set(container, { host, root, panels, hidden, flushSync });
+			return true;
+		}
+
+		function initialize(scope) {
+			[...mounted.keys()]
+				.filter((container) => !container.isConnected)
+				.forEach(teardown);
+			if (!scope?.querySelectorAll) {
+				return;
+			}
+			const found = Array.from(scope.querySelectorAll(selector));
+			if (scope.matches?.(selector)) {
+				found.unshift(scope);
+			}
+			const available = components();
+			// Script modules have run by the window load, so a page still
+			// without the runtime then shows both panels.
+			const settled = document.readyState === 'complete';
+			found
+				.filter(
+					(container) =>
+						container.isConnected && !mounted.has(container)
+				)
+				.forEach((container) => {
+					const done = available && mount(container, available);
+					if (!done && settled) {
+						reveal(container);
+					}
+				});
+		}
+
+		function teardownWithin(scope) {
+			[...mounted.keys()]
+				.filter((container) => scope?.contains?.(container))
+				.forEach(teardown);
+		}
+
+		// The provider tasks set hx-history="false", so htmx takes no history
+		// snapshot of this card; only a swap removes it.
+		document.addEventListener?.('htmx:beforeCleanupElement', (event) =>
+			teardownWithin(event.detail?.elt)
+		);
+		document.addEventListener?.('htmx:load', (event) =>
+			initialize(event.detail?.elt || event.target)
+		);
+		window.addEventListener?.('load', () => initialize(document));
+		initialize(document);
 	}
 
 	function syncReceiverSubmit(select) {
@@ -109,40 +270,7 @@
 			return;
 		}
 		document.ranBoosterReceiverBound = true;
-		document.addEventListener?.('click', function (event) {
-			const tab = event.target?.closest?.(
-				'[data-ran-booster-receiver-tab]'
-			);
-			if (tab) {
-				selectReceiverTab(tab, false);
-			}
-		});
-		document.addEventListener?.('keydown', function (event) {
-			const tab = event.target?.closest?.(
-				'[data-ran-booster-receiver-tab]'
-			);
-			const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
-			if (!tab || !keys.includes(event.key)) {
-				return;
-			}
-			const tabs = Array.from(
-				tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]')
-			);
-			let index = tabs.indexOf(tab);
-			if (event.key === 'Home') {
-				index = 0;
-			} else if (event.key === 'End') {
-				index = tabs.length - 1;
-			} else {
-				index =
-					(index +
-						(event.key === 'ArrowRight' ? 1 : -1) +
-						tabs.length) %
-					tabs.length;
-			}
-			event.preventDefault();
-			selectReceiverTab(tabs[index], true);
-		});
+		initReceiverTabs();
 		document.addEventListener?.('change', function (event) {
 			const select = event.target?.closest?.(
 				'[data-ran-booster-receiver-repository]'

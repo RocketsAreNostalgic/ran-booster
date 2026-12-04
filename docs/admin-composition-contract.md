@@ -138,6 +138,37 @@ outside-click, focus return, layering, RTL, forced colours and the no-JavaScript
 fallback. Installed WordPress admin, screen reader and native zoom acceptance
 remain separate.
 
+### Webhook receiver setup Tabs
+
+The provider Webhook receiver card switches between Automated setup and Manual
+setup with the public `Tabs` export of `@wordpress/ui` 0.26.0 (`Tabs.Root`,
+`List`, `Tab` and `Panel`), already published on `window.ranBoosterUI.Tabs` by
+the overlay module that loads on every provider page. The overlay is
+unchanged, so this adds no bundle bytes. `initReceiverTabs` in
+`assets/ran-booster.js` mounts it on WordPress's own React (`wp-element`)
+(#1417).
+
+- **Markup:** `views/provider.php` renders a `data-ran-booster-receiver-tabs`
+  container whose two child panels carry their value and tab label. There are
+  no server tab roles.
+- **No JavaScript:** both panels show, stacked. The GET form and the copy
+  tools work as before.
+- **Enhanced:** the script moves each panel, never cloned, into a kept-mounted
+  `Tabs.Panel`, under a `minimal` tab list named "Webhook setup" that selects
+  as focus moves. The library owns the tab roles, `aria-selected`, the
+  tab-to-panel links, arrow-key, Home and End movement, and the sliding
+  indicator. Booster CSS gives the list the full-bleed card rule and the
+  shared thin section navigation's 36px height, weight and indicator colour.
+  An htmx cleanup moves the panels back first, and `htmx:load` enhances a
+  swapped-in card. The provider tasks keep `hx-history="false"`, so there is
+  no history snapshot to restore.
+- **Before enhancement:** WordPress's `hide-if-js` hides the Manual panel so
+  the layout does not jump. A page whose runtime is still missing at the
+  window load shows both panels.
+
+Installed WordPress admin, browser keyboard, screen reader and forced-colour
+acceptance remain separate.
+
 ### Approved exception: snackbar host
 
 The owner approved one exception to the `@wordpress/ui` rule (#755):

@@ -101,12 +101,30 @@
 			);
 		}
 
+		// Moving a node drops focus to the page; hand it back to the control.
+		function refocus(element) {
+			if (
+				element?.isConnected &&
+				element.ownerDocument.activeElement !== element
+			) {
+				element.focus({ preventScroll: true });
+			}
+		}
+
+		function focusWithin(node) {
+			const active = node.ownerDocument.activeElement;
+			return active && active !== node && node.contains(active)
+				? active
+				: null;
+		}
+
 		function teardown(container) {
 			const entry = mounted.get(container);
 			if (!entry) {
 				return;
 			}
 			mounted.delete(container);
+			const focused = focusWithin(entry.host);
 			entry.panels.forEach((panel) => container.appendChild(panel));
 			try {
 				entry.flushSync(() => entry.root.unmount());
@@ -116,6 +134,7 @@
 			entry.hidden.forEach((panel) => panel.classList.add('hide-if-js'));
 			entry.host.remove();
 			container.hidden = false;
+			refocus(focused);
 		}
 
 		function mount(container, available) {
@@ -144,6 +163,13 @@
 			} catch {
 				return false;
 			}
+			// A control focused before enhancement keeps focus, and its panel
+			// opens selected so it stays visible.
+			const focused = focusWithin(container);
+			const selected = Math.max(
+				0,
+				panels.findIndex((panel) => panel.contains(focused))
+			);
 			container.before(host);
 			// React owns each slot; this script owns the panel moved into it.
 			const slot = (panel) => (node) => {
@@ -156,7 +182,7 @@
 					root.render(
 						createElement(
 							tabs.Root,
-							{ defaultValue: entries[0][0] },
+							{ defaultValue: entries[selected][0] },
 							createElement(
 								tabs.List,
 								{
@@ -194,6 +220,7 @@
 					// Nothing was rendered.
 				}
 				host.remove();
+				refocus(focused);
 				return false;
 			}
 			const hidden = panels.filter((panel) =>
@@ -202,6 +229,7 @@
 			hidden.forEach((panel) => panel.classList.remove('hide-if-js'));
 			container.hidden = true;
 			mounted.set(container, { host, root, panels, hidden, flushSync });
+			refocus(focused);
 			return true;
 		}
 

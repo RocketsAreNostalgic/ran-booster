@@ -62,7 +62,23 @@ function install({ runtime = true, failRender = false, ready = 'complete' }) {
 			siblings.splice(siblings.indexOf(this), 0, node);
 			node.parentNode = this.parentNode;
 		}
+		// Like a browser, focus only moves to an element that is shown.
+		focus(options) {
+			this.focusOptions = options;
+			let node = this;
+			while (node) {
+				if (node.hidden || node.classes.has('hide-if-js')) {
+					return;
+				}
+				node = node.parentNode;
+			}
+			doc.activeElement = this;
+		}
+		// Moving or removing the focused element drops focus to the page.
 		remove() {
+			if (this.contains(doc.activeElement)) {
+				doc.activeElement = doc.body;
+			}
 			if (this.parentNode) {
 				const siblings = this.parentNode.childNodes;
 				siblings.splice(siblings.indexOf(this), 1);
@@ -107,6 +123,7 @@ function install({ runtime = true, failRender = false, ready = 'complete' }) {
 		querySelectorAll: (selector) => doc.body.querySelectorAll(selector),
 	};
 	doc.body = new Node('body');
+	doc.activeElement = doc.body;
 
 	const roots = [];
 	const element = {
@@ -183,9 +200,13 @@ function install({ runtime = true, failRender = false, ready = 'complete' }) {
 		};
 		const automated = panel('automated', 'Automated setup', false);
 		const manual = panel('manual', 'Manual setup', true);
+		const select = new Node('select');
+		automated.appendChild(select);
+		const copy = new Node('button');
+		manual.appendChild(copy);
 		section.appendChild(container);
 		doc.body.appendChild(section);
-		return { section, container, automated, manual };
+		return { section, container, automated, manual, select, copy };
 	}
 
 	const initReceiverTabs = Function(
@@ -252,6 +273,60 @@ test('the receiver panels move into public WordPress UI Tabs', () => {
 	// A second pass over the same card does not mount again.
 	page.fire('document', 'htmx:load', { elt: page.doc.body });
 	assert.equal(page.roots.length, 1);
+});
+
+test('a control focused before the tabs mount keeps focus', () => {
+	const page = install({});
+	const { select } = page.card();
+	select.focus();
+
+	page.initReceiverTabs();
+
+	assert.equal(page.roots[0].tree.props.defaultValue, 'automated');
+	assert.equal(page.doc.activeElement, select);
+	assert.deepEqual(select.focusOptions, { preventScroll: true });
+
+	// A cleanup moving the panels back hands focus back too.
+	page.fire('document', 'htmx:beforeCleanupElement', {
+		elt: page.doc.body,
+	});
+	assert.equal(page.doc.activeElement, select);
+});
+
+test('focus in the manual panel opens that tab and stays there', () => {
+	const page = install({});
+	const { manual, copy } = page.card();
+	// Without the js class the manual panel is shown before enhancement.
+	manual.classList.remove('hide-if-js');
+	copy.focus();
+
+	page.initReceiverTabs();
+
+	assert.equal(page.roots[0].tree.props.defaultValue, 'manual');
+	assert.equal(page.doc.activeElement, copy);
+});
+
+test('a failed render still hands focus back', () => {
+	const page = install({ failRender: true });
+	const { container, select } = page.card();
+	select.focus();
+	const original = page.window.wp.element.createRoot;
+	page.window.wp.element.createRoot = (host) => {
+		const root = original(host);
+		const render = root.render;
+		root.render = (tree) => {
+			// React may commit a slot before an error escapes.
+			const slot = page.doc.createElement('div');
+			host.appendChild(slot);
+			slot.appendChild(container.childNodes[0]);
+			render(tree);
+		};
+		return root;
+	};
+
+	page.initReceiverTabs();
+
+	assert.equal(page.doc.activeElement, select);
 });
 
 test('htmx cleanup restores the fallback and a swapped card mounts again', () => {

@@ -164,7 +164,9 @@ unchanged, so this adds no bundle bytes. `initReceiverTabs` in
   no history snapshot to restore.
 - **Before enhancement:** WordPress's `hide-if-js` hides the Manual panel so
   the layout does not jump. A page whose runtime is still missing at the
-  window load shows both panels.
+  window load shows both panels. A control focused before the mount keeps
+  focus, and its panel opens selected; a teardown hands focus back the same
+  way.
 
 Installed WordPress admin, browser keyboard, screen reader and forced-colour
 acceptance remain separate.

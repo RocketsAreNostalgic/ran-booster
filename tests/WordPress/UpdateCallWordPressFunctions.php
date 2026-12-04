@@ -64,6 +64,9 @@ if ( ! function_exists( 'set_site_transient' ) ) {
 		$GLOBALS['ran_booster_transients'][ $transient ] = $value;
 		$GLOBALS['ran_booster_saves'][]                  = "{$transient}={$value}";
 		\RAN\WordPress\ManagedReleaseTargetRegistrar::announce_update_checks( $transient );
+		foreach ( $GLOBALS['ran_booster_post_set_actions'] ?? array() as $action ) {
+			$action( $transient, $value );
+		}
 		return true;
 	}
 }

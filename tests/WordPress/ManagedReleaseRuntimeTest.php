@@ -5904,6 +5904,31 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	#[DataProvider( 'update_calls' )]
+	public function test_a_generic_post_save_action_outcome_announces_before_the_update_call_returns( string $transient ): void {
+		$heard                                   = $this->update_call_world( false );
+		$GLOBALS['ran_booster_update_calls']     = array( array( self::check( 'no_newer_candidate' ) ) );
+		$GLOBALS['ran_booster_post_set_actions'] = array(
+			static function ( string $saved, mixed $value ) use ( $transient ): void {
+				if ( $transient === $saved && 'checked' === $value ) {
+					$GLOBALS['ran_booster_check']( 'update_available' );
+				}
+			},
+		);
+		self::update( $transient )();
+
+		$saves = array( "{$transient}=preliminary", "{$transient}=checked" );
+		self::assertSame(
+			array(
+				array( 'no_newer_candidate', 1, $saves ),
+				array( 'update_available', 2, $saves ),
+			),
+			$heard->getArrayCopy()
+		);
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	#[DataProvider( 'update_calls' )]
 	public function test_an_unchanged_update_save_announces_at_the_next_announcement_or_the_request_end( string $transient ): void {
 		$heard                                        = $this->update_call_world( false );
 		$GLOBALS['ran_booster_checked'][ $transient ] = 'preliminary';

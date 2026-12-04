@@ -47,6 +47,8 @@ final class ActivityStore {
 
 	/** @var array<string, int> The line of the outermost update call's first save, by transient: its preliminary save. */
 	private static array $preliminary = array();
+	/** @var array<string, int> The final save line of an update call whose hold was already released, by transient. */
+	private static array $saved = array();
 	/** Whether the response has ended with a download, so listeners' output is discarded for the rest of the request. */
 	private static bool $discarding = false;
 	/** Whether Booster's last shutdown callback is running, the only place WordPress's shutdown action delivers. */
@@ -484,7 +486,8 @@ final class ActivityStore {
 	 */
 	public static function defer_update_checks(): void {
 		foreach ( array( 'update_plugins', 'update_themes' ) as $transient ) {
-			if ( array() !== self::update_calls( $transient )[0] ) {
+			$calls = self::update_calls( $transient )[0];
+			if ( array() !== $calls && ( 1 !== count( $calls ) || array( 'set_site_transient', self::$saved[ $transient ] ?? 0 ) !== $calls[0] ) ) {
 				self::$deferred[ $transient ] = true;
 			}
 		}
@@ -497,8 +500,11 @@ final class ActivityStore {
 	 */
 	public static function update_checks_saving( string $transient ): void {
 		$line = self::direct_save( $transient );
-		if ( null !== $line && $line <= ( self::$preliminary[ $transient ] ?? PHP_INT_MAX ) ) {
-			self::$preliminary[ $transient ] = $line;
+		if ( null !== $line ) {
+			unset( self::$saved[ $transient ] );
+			if ( $line <= ( self::$preliminary[ $transient ] ?? PHP_INT_MAX ) ) {
+				self::$preliminary[ $transient ] = $line;
+			}
 		}
 	}
 
@@ -510,6 +516,7 @@ final class ActivityStore {
 		$line = self::direct_save( $transient );
 		if ( null !== $line && $line > ( self::$preliminary[ $transient ] ?? PHP_INT_MAX ) ) {
 			unset( self::$preliminary[ $transient ], self::$deferred[ $transient ] );
+			self::$saved[ $transient ] = $line;
 		}
 		self::release();
 	}
@@ -550,7 +557,11 @@ final class ActivityStore {
 
 	/** Fires the held outcomes once no Booster work holds them and every update call holding them has ended. */
 	private static function release(): void {
-		self::$deferred = array_filter( self::$deferred, static fn ( string $transient ): bool => array() !== self::update_calls( $transient )[0], ARRAY_FILTER_USE_KEY );
+		foreach ( array_keys( self::$deferred + self::$saved ) as $transient ) {
+			if ( array() === self::update_calls( $transient )[0] ) {
+				unset( self::$deferred[ $transient ], self::$saved[ $transient ] );
+			}
+		}
 		if ( 0 === self::$holding && array() === self::$deferred ) {
 			self::announce_held();
 		}

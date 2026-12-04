@@ -170,6 +170,7 @@ final class SignedAdminInteractionFlow {
 	}
 	/**
 	 * Verify any pending signed interaction outcome on this request and schedule its feedback.
+	 * Returns the outcome only when its held result was freshly claimed (not on neutral fallback reloads).
 	 *
 	 * @return array{request: SignedAdminInteractionRequest, kind: AdminInteractionOutcome::SUCCESS|AdminInteractionOutcome::ACCEPTED|AdminInteractionOutcome::VALIDATION_FAILURE|AdminInteractionOutcome::UNEXPECTED_FAILURE}|null
 	 */
@@ -181,10 +182,12 @@ final class SignedAdminInteractionFlow {
 		}
 
 		$request  = $outcome['request'];
-		$verified = array(
-			'request' => $request,
-			'kind'    => $outcome['kind'],
-		);
+		$verified = $outcome['fallback']
+			? null
+			: array(
+				'request' => $request,
+				'kind'    => $outcome['kind'],
+			);
 		if ( $this->is_htmx_target( $request ) ) {
 			// The neutral fallback is a persistent notice, never a timed success event.
 			if ( ! $outcome['fallback'] && $this->has_success_feedback( $outcome['kind'] ) ) {

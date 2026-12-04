@@ -852,6 +852,35 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 			self::assertNull( $facade->verified_rotated_webhook( 'other' ) );
 		}
 
+		// Reloading the unchanged signed redirect URL (native or HTMX) after the held result is consumed clears the rotation marker.
+		foreach ( array( false, true ) as $enhanced ) {
+			$this->setUp();
+			$_GET    = array( 'view' => 'signing-secrets' );
+			$facade  = $this->facade();
+			$request = $facade->provider_profile_request( 'save-webhook-profile', 'fixture', ProviderProfileAdminController::rotation_args( 'fixture', 'webhook_owner' ) );
+			if ( $enhanced ) {
+				$_SERVER['HTTP_HX_REQUEST']       = 'true';
+				$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
+				$_POST['ran_booster_interaction'] = array(
+					'operation' => 'core:save-webhook-profile',
+					'target'    => ProviderProfileAdminController::TARGET_KEY,
+				);
+			}
+			$this->capture_termination(
+				fn () => $facade->respond_to_provider_profile_success( $request, 'Push-to-Deploy secret saved.' )
+			);
+			unset( $_SERVER['HTTP_HX_REQUEST'], $_SERVER['HTTP_HX_TARGET'], $_POST['ran_booster_interaction'] );
+			$destination = $enhanced ? ( $this->header( 'HX-Redirect' ) ?? '' ) : ( $this->redirects[0] ?? '' );
+			self::assertNotSame( '', $destination );
+			$this->load_query_from_url( $destination );
+
+			$facade->prepare_pending_feedback();
+			self::assertSame( 'webhook_owner', $facade->verified_rotated_webhook( 'fixture' ), $enhanced ? 'HTMX first load' : 'Native first load' );
+
+			$facade->prepare_pending_feedback();
+			self::assertNull( $facade->verified_rotated_webhook( 'fixture' ), $enhanced ? 'HTMX reload clears marker' : 'Native reload clears marker' );
+		}
+
 		// A forged marker changes the rebuilt return, so the signed outcome no longer matches.
 		$this->setUp();
 		$_GET    = array( 'view' => 'signing-secrets' );

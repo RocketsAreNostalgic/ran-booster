@@ -435,6 +435,63 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertSame( $expect, $this->rotation_notice( $xpath )['items'] ?? null );
 	}
 
+	public function test_reloading_the_unchanged_signed_url_without_js_does_not_repeat_the_rotation_notice(): void {
+		foreach ( array( false, true ) as $enhanced ) {
+			$GLOBALS['ran_booster_interaction_test_actions'] = array();
+			$GLOBALS['ran_booster_interaction_test_meta']    = array();
+			$_GET        = array( 'view' => 'signing-secrets' );
+			$redirected  = '';
+			$hx_redirect = '';
+			$facade      = new CoreAdminInteractionFacade(
+				static function ( string $name, string $value ) use ( &$hx_redirect ): void {
+					if ( 'HX-Redirect' === $name ) {
+						$hx_redirect = $value;
+					}
+				},
+				static function ( int $status ): void {
+					unset( $status );
+				},
+				static function ( string $url ) use ( &$redirected ): void {
+					$redirected = $url;
+				},
+				static function (): never {
+					throw new LogicException( 'terminated' );
+				}
+			);
+			$request     = $facade->provider_profile_request( 'save-webhook-profile', 'fixture', ProviderProfileAdminController::rotation_args( 'fixture', 'beta_hook' ) );
+			if ( $enhanced ) {
+				$_SERVER['HTTP_HX_REQUEST']       = 'true';
+				$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
+				$_POST['ran_booster_interaction'] = array(
+					'operation' => 'core:save-webhook-profile',
+					'target'    => ProviderProfileAdminController::TARGET_KEY,
+				);
+			}
+			try {
+				$facade->respond_to_provider_profile_success( $request, 'Push-to-Deploy secret saved.' );
+			} catch ( LogicException $exception ) {
+				self::assertSame( 'terminated', $exception->getMessage() );
+			}
+			unset( $_SERVER['HTTP_HX_REQUEST'], $_SERVER['HTTP_HX_TARGET'], $_POST['ran_booster_interaction'] );
+			$destination = $enhanced ? $hx_redirect : $redirected;
+			self::assertNotSame( '', $destination );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Focused signed redirect fixture.
+			parse_str( (string) parse_url( $destination, PHP_URL_QUERY ), $query );
+			$_GET = $query;
+
+			$facade->prepare_pending_feedback();
+			$first_xpath = $this->xpath( $this->render_push_fixture( null, $facade ) );
+			self::assertNotNull( $this->rotation_notice( $first_xpath ), $enhanced ? 'HTMX first load shows notice' : 'Native first load shows notice' );
+
+			// Second request to the exact same unchanged URL falls back to neutral feedback and must not repeat the inline warning.
+			$facade->prepare_pending_feedback();
+			self::assertNull( $facade->verified_rotated_webhook( 'fixture' ) );
+			$reload_xpath = $this->xpath( $this->render_push_fixture( null, $facade ) );
+			self::assertNull( $this->rotation_notice( $reload_xpath ), $enhanced ? 'HTMX reload hides notice' : 'Native reload hides notice' );
+			self::assertSame( array( 'acme/beta' ), array_keys( $this->disclosure( $reload_xpath, 'beta_hook' )['items'] ) );
+		}
+	}
+
 	/**
 	 * @param (\Closure(array<string, mixed>): array<string, mixed>)|null $adjust
 	 * @param list<array<string, mixed>> $extra_webhooks

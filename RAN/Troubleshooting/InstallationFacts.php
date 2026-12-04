@@ -163,6 +163,7 @@ final class InstallationFacts {
 					'max_download_bytes'    => 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES',
 					'branch_sources'        => 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES',
 					'prerelease_sources'    => 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES',
+					'downgrades'            => 'RAN_BOOSTER_ALLOW_DOWNGRADES',
 				)[ $key ];
 				$value = is_bool( $field['value'] ) ? ( $field['value'] ? 'Enabled' : 'Disabled' ) : (string) $field['value'];
 				if ( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES' === $name && 'invalid_code' === ( $field['error'] ?? null ) ) {
@@ -185,7 +186,7 @@ final class InstallationFacts {
 				$rows[ $name ] = ( $field['error'] ?? null ) ? 'Invalid; effective default ' . $value : $value . '; source=' . $field['source'] . ( $field['locked'] ? '; locked' : '' );
 			}
 		} catch ( \Throwable ) {
-			$rows += array_fill_keys( array( 'RAN_BOOSTER_HIDE_GITHUB_UI', 'RAN_BOOSTER_SELF_UPDATE_MODE', 'RAN_BOOSTER_HISTORY_ROWS', 'RAN_BOOSTER_HISTORY_DAYS', 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES' ), 'Unavailable' );
+			$rows += array_fill_keys( array( 'RAN_BOOSTER_HIDE_GITHUB_UI', 'RAN_BOOSTER_SELF_UPDATE_MODE', 'RAN_BOOSTER_HISTORY_ROWS', 'RAN_BOOSTER_HISTORY_DAYS', 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', 'RAN_BOOSTER_ALLOW_DOWNGRADES' ), 'Unavailable' );
 		}
 		$limit                                   = SecretsFile::webhook_profile_limit();
 		$rows['RAN_BOOSTER_MAX_WEBHOOK_SECRETS'] = ! defined( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS' )

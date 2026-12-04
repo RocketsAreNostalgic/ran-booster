@@ -19,7 +19,8 @@ use RAN\WordPress\ManagedReleaseStore;
  * for branch sources, RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES or the saved pre-release
  * setting for the Preview track. Each saved setting is bound to this site's address. Stable releases are never paused by it, and
  * Booster's own updates never reach it. A database copied to another address
- * arrives paused.
+ * arrives paused. The same rules answer whether an older release may be chosen
+ * (RAN_BOOSTER_ALLOW_DOWNGRADES or the saved downgrade setting); that pauses nothing.
  */
 final class PackageSourceGate {
 
@@ -51,7 +52,7 @@ final class PackageSourceGate {
 	}
 
 	/**
-	 * @param 'branch_sources'|'prerelease_sources' $override Which override to read.
+	 * @param 'branch_sources'|'prerelease_sources'|'downgrades' $override Which override to read; downgrades pause nothing.
 	 * @param bool $fresh Read the saved setting past this request's option cache; a mutation fence passes true.
 	 */
 	public static function allows( string $override, bool $fresh = false ): bool {
@@ -68,12 +69,13 @@ final class PackageSourceGate {
 		} catch ( \RuntimeException $failure ) {
 			if ( ! isset( self::$logged_unreadable[ $override ] ) ) {
 				self::$logged_unreadable[ $override ] = true;
+				$downgrades                           = 'downgrades' === $override;
 				BoosterLogger::log_exception(
-					'Package source setting unreadable; paused.',
+					$downgrades ? 'Downgrade setting unreadable; refused.' : 'Package source setting unreadable; paused.',
 					$failure,
 					array(
 						'source' => $override,
-						'state'  => 'paused',
+						'state'  => $downgrades ? 'refused' : 'paused',
 					)
 				);
 			}

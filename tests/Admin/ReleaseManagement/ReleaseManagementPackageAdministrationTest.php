@@ -916,6 +916,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( '<fieldset class="ran-booster-release-candidates" data-ran-booster-managed-release-candidates hidden>', $html );
 		self::assertStringContainsString( 'hidden aria-disabled="true" data-ran-booster-managed-release-review>Review selected release</button>', $html );
 		self::assertStringNotContainsString( 'Downgrades are unavailable because package data migrations may not be reversible.', $html );
+		self::assertStringContainsString( 'data-ran-booster-managed-release-older="true"', $html, 'A development site allows downgrades.' );
+		self::assertStringNotContainsString( 'downgrades-url', $html );
 		self::assertStringContainsString( '<strong>Installed identity and Update URI</strong>', $html );
 		self::assertStringContainsString( '<strong>Release status</strong>', $html );
 		self::assertStringNotContainsString( '<strong>Package root</strong>', $html );
@@ -943,6 +945,37 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			$inspect['data']['native_offer']
 		);
 		self::assertSame( array( 'inspect_candidate', 'plugin', 'example/example.php', 3, '42', 'v1.2.0', 'stable', 'nonce-for-release-tracking-inspect_candidate-plugin-example/example.php-3-stable' ), $tracking->calls[1] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_managed_browser_links_older_releases_to_allow_downgrades_only_where_it_can_help(): void {
+		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
+		require_once __DIR__ . '/../../Support/PackageViewWordPressFunctions.php';
+		$GLOBALS['ran_booster_test_environment_type'] = 'production';
+		define( 'RAN_BOOSTER_ALLOW_DOWNGRADES', false );
+		define( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', true );
+		$render = static function ( string $policy ): string {
+			$controls = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', deployment_policy: $policy ) ) );
+			$package  = new PackageProjection( 'release_asset' );
+			ob_start();
+			$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+			return (string) ob_get_clean();
+		};
+		$link   = 'data-ran-booster-managed-release-downgrades-url="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-downgrades"';
+
+		$html = $render( 'manual' );
+		self::assertStringContainsString( 'data-ran-booster-managed-release-older="false"', $html, 'Allow Preview tracks does not allow downgrades.' );
+		self::assertStringContainsString( $link, $html );
+		$GLOBALS['ran_booster_release_management_test_multisite'] = true;
+		self::assertStringContainsString( 'data-ran-booster-managed-release-downgrades-url="https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-general-downgrades"', $render( 'manual' ), 'The link is network-aware.' );
+		$GLOBALS['ran_booster_release_management_test_multisite']           = false;
+		$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array( 'manage_options' );
+		self::assertStringNotContainsString( 'downgrades-url', $render( 'manual' ), 'A user who cannot open Settings gets no link.' );
+		unset( $GLOBALS['ran_booster_release_management_test_denied_capabilities'] );
+		$html = $render( 'automatic' );
+		self::assertStringContainsString( 'data-ran-booster-managed-release-older="false"', $html );
+		self::assertStringNotContainsString( 'downgrades-url', $html, 'The setting cannot help an Automatic package.' );
 	}
 
 	public function test_replacement_adoption_during_inspection_cannot_receive_install_consent(): void {
@@ -1044,13 +1077,54 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'chosen_installed', $controls->process_admin_post_request( 'install_chosen', $post ) );
 		self::assertSame( array( false, false, true ), array_column( $GLOBALS['ran_booster_read_only_check']['calls'], 7 ) );
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
-		define( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', false );
-		self::assertStringContainsString( 'invalid_request', $controls->process_admin_post_request( 'install_chosen', $post ) );
+		define( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', true );
+		define( 'RAN_BOOSTER_ALLOW_DOWNGRADES', false );
+		self::assertStringContainsString( 'invalid_request', $controls->process_admin_post_request( 'install_chosen', $post ), 'Allow Preview tracks does not allow a downgrade.' );
 		self::assertCount( 3, $GLOBALS['ran_booster_read_only_check']['calls'] );
 		$tracking->set_status( ReleaseManagementFixture::status( 'release_asset', $type, deployment_policy: 'automatic' ) );
 		self::assertStringContainsString( 'invalid_request', $controls->process_admin_post_request( 'install_chosen', array_merge( $request, $chosen ) ) );
 		$result = $controls->process_managed_browser_request( 'inspect_candidate', $request );
 		self::assertEmpty( $result['data']['chosen_install'] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_allow_downgrades_alone_lets_a_manual_package_install_an_older_stable_release(): void {
+		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
+		require_once __DIR__ . '/../../WordPress/ReadOnlyCheckWordPressFunctions.php';
+		$GLOBALS['ran_booster_test_environment_type'] = 'production';
+		define( 'RAN_BOOSTER_ALLOW_DOWNGRADES', true );
+		define( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', false );
+		$tracking                       = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', installed_version: '1.0.1' ) );
+		$tracking->candidate_inspection = new ReleaseTrackingPreflight( ReleaseTrackingPreflight::READY, 'example-plugin', '1.0.0', release_tag: 'v1.0.0', release_identity: '42', artifact_identity: 'asset42', artifact_sha256: str_repeat( 'a', 64 ) );
+		$controls                       = ReleaseManagementFixture::controls( $tracking );
+		$request                        = array(
+			'expected_type'            => 'plugin',
+			'expected_identifier'      => 'example/example.php',
+			'expected_source_revision' => '3',
+			'release_channel'          => 'stable',
+			'release_id'               => '42',
+			'release_tag'              => 'v1.0.0',
+			'_wpnonce'                 => \RAN\Admin\ReleaseManagement\wp_create_nonce( $tracking->nonce_action( 'inspect_candidate', 'plugin', 'example/example.php', 3, 'stable' ) ),
+		);
+		$older                          = $controls->process_managed_browser_request( 'inspect_candidate', $request );
+		self::assertSame( 'older', $older['data']['version_relationship'] );
+		$GLOBALS['ran_booster_read_only_check'] = array(
+			'calls'  => array(),
+			'answer' => array(
+				'status'               => 'installed',
+				'code'                 => 'update_completed',
+				'finalization_pending' => false,
+				'finalization'         => array(
+					'commit'          => 'completed',
+					'host_completion' => 'completed',
+				),
+			),
+		);
+		$post                                   = array_merge( $request, $older['data']['chosen_install'], array( 'confirm_older' => '1' ) );
+		self::assertStringContainsString( 'chosen_installed', $controls->process_admin_post_request( 'install_chosen', $post ) );
+		self::assertSame( array( true ), array_column( $GLOBALS['ran_booster_read_only_check']['calls'], 7 ), 'The install is confirmed as older.' );
+		self::assertTrue( \RAN\Deployment\PackageSourceGate::pauses( \RAN\PackageSource::RELEASE_ASSET, 'prerelease' ), 'Preview tracks stay paused.' );
 	}
 
 	#[DataProvider( 'managed_picker_relationships' )]

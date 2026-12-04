@@ -129,6 +129,13 @@ reads "Set in configuration." On a development site both are shown on and
 locked, ahead of any constant, and a save cannot change them; the saved values
 are kept and apply again if the site stops being a development site.
 
+A third override, Allow downgrades (Downgrades), follows the same rules, with
+`RAN_BOOSTER_ALLOW_DOWNGRADES`, its own scope and its own address binding. It
+lets a Manual Releases package install an older release from its list. It
+pauses nothing, so turning it off clears no update offers. Allow Preview tracks
+does not allow downgrades. Switching from Branch to an older release needs only
+its confirmation.
+
 Hide GitHub UI requires another locally admitted provider, no managed GitHub
 packages (including Disabled/release/branch records), no active custom replacement
 and no recovery/unknown condition. It removes the GitHub tab from navigation and

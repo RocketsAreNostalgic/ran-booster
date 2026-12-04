@@ -17,6 +17,7 @@
 					'self_update_discovery',
 					'branch_sources',
 					'prerelease_sources',
+					'downgrades',
 				].includes(form.dataset.ranBoosterSettingsScope) &&
 				(form.matches(':active') || form.querySelector(':active'))
 		);

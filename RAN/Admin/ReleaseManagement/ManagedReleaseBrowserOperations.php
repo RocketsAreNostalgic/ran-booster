@@ -228,7 +228,7 @@ final class ManagedReleaseBrowserOperations {
 		return match ( self::version_relationship( $version, $status->installed_version() ) ) {
 			'same' => true,
 			'newer' => $release_id !== $status->native_offer_release_id() || '' === self::persisted_offer_version( $status ),
-			'older' => PackageSourceGate::allows( 'prerelease_sources', true ),
+			'older' => PackageSourceGate::allows( 'downgrades', true ),
 			default => false,
 		};
 	}

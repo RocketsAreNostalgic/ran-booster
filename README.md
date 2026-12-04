@@ -245,7 +245,13 @@ tracks in Settings, General preferences, or set its constant:
 ```php
 define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', true );
 define( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', true );
+define( 'RAN_BOOSTER_ALLOW_DOWNGRADES', true );
 ```
+
+Installing an older release from a Manual package's release list is a
+downgrade. It has its own override under the same rules: Allow downgrades, or
+`RAN_BOOSTER_ALLOW_DOWNGRADES`. Switching from Branch to an older release needs
+only its confirmation.
 
 Stable releases and Booster's own updates are never paused. See
 [Settings](docs/settings.md) for the saved settings and their address binding.

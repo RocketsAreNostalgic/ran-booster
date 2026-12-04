@@ -815,6 +815,54 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				);
 				candidateList.append(installed);
 			}
+			// Explain older releases blocked by downgrade policy once: in the earlier list when one is there, else under
+			// the shown release. A switch from Branch may land on an older release, so its browser never explains this.
+			const hasOlder = (rows) =>
+				rows.some(
+					(candidate) => candidate.version_relationship === 'older'
+				);
+			let olderNote = null;
+			if (!branch && !canInspect('older') && hasOlder(releases)) {
+				olderNote = document.createElement('p');
+				const settingsUrl =
+					managedBrowser.dataset
+						.ranBoosterManagedReleaseDowngradesUrl;
+				if (settingsUrl) {
+					const name =
+						wp.i18n.__('Allow downgrades', 'ran-booster').trim() ||
+						'Allow downgrades';
+					/* translators: %s: the linked "Allow downgrades" setting name. */
+					const sentence = wp.i18n.__(
+						'Older releases need %s in Settings.',
+						'ran-booster'
+					);
+					const parts = sentence.split(/%(?:1\$)?s/);
+					if (parts.length === 1) {
+						// A translation without a placeholder keeps its text and gets the link after it.
+						parts.push('');
+						parts[0] += ' ';
+					}
+					parts.forEach((part, index) => {
+						if (index > 0) {
+							const link = document.createElement('a');
+							link.href = settingsUrl;
+							link.textContent = name;
+							olderNote.append(link);
+						}
+						if (part) {
+							olderNote.append(part);
+						}
+					});
+				} else {
+					olderNote.textContent = wp.i18n.__(
+						'Downgrades are unavailable because package data migrations may not be reversible. For recovery, follow the package-specific instructions or restore a backup.',
+						'ran-booster'
+					);
+				}
+				if (!hasOlder(earlier)) {
+					candidateList.append(olderNote);
+				}
+			}
 			if (earlier.length > 0) {
 				const { host: disclosure, body } = earlierReleasesDisclosure(
 					wp.i18n.sprintf(
@@ -828,19 +876,8 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 						earlier.length
 					)
 				);
-				if (
-					!canInspect('older') &&
-					earlier.some(
-						(candidate) =>
-							candidate.version_relationship === 'older'
-					)
-				) {
-					const warning = document.createElement('p');
-					warning.textContent = wp.i18n.__(
-						'Downgrades are unavailable because package data migrations may not be reversible. For recovery, follow the package-specific instructions or restore a backup.',
-						'ran-booster'
-					);
-					body.append(warning);
+				if (olderNote && hasOlder(earlier)) {
+					body.append(olderNote);
 				}
 				earlier.forEach((candidate) =>
 					appendCandidate(candidate, body)

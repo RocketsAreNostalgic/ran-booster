@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFile, realpath, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { parseArgs } from 'node:util';
 
 /*
  * WordPress 7.1 registers a `wp-theme` style that defines the --wpds-* design
@@ -11,10 +13,19 @@ import { join } from 'node:path';
  *
  * Usage: node scripts/build-wpds-tokens.mjs [--check]
  */
+const { values: cli } = parseArgs({
+	args: process.argv.slice(2),
+	allowPositionals: false,
+	strict: true,
+	options: {
+		check: { type: 'boolean', default: false },
+	},
+});
 const out = 'assets/lib/ran-booster-wpds-tokens.css';
 const manifestOut = out.replace(/\.css$/, '.json');
-const uiRoot = await realpath('node_modules/@wordpress/ui');
-const themeRoot = join(uiRoot, '..', 'theme');
+const uiPackage = await realpath('node_modules/@wordpress/ui/package.json');
+const uiRequire = createRequire(uiPackage);
+const themeRoot = dirname(uiRequire.resolve('@wordpress/theme/package.json'));
 const source = await readFile(
 	join(themeRoot, 'prebuilt/css/design-tokens.css'),
 	'utf8'
@@ -40,7 +51,7 @@ const json = `${JSON.stringify(
 	'\t'
 )}\n`;
 
-if (process.argv.includes('--check')) {
+if (cli.check) {
 	for (const [path, expected] of [
 		[out, css],
 		[manifestOut, json],

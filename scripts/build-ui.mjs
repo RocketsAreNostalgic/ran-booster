@@ -4,7 +4,17 @@ import commonjs from '@rollup/plugin-commonjs';
 import { transform } from 'esbuild';
 import { createHash } from 'node:crypto';
 import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
+
+const { values: cli } = parseArgs({
+	args: process.argv.slice(2),
+	allowPositionals: false,
+	strict: true,
+	options: {
+		check: { type: 'boolean', default: false },
+	},
+});
 
 const globals = {
 	react: 'React',
@@ -21,6 +31,22 @@ const ensure = (condition, message) => {
 		throw new Error(message);
 	}
 };
+const pkg = JSON.parse(await readFile('package.json', 'utf8'));
+const expectedUiVersion = pkg.devDependencies?.['@wordpress/ui'];
+const installedUiVersion = JSON.parse(
+	await readFile('node_modules/@wordpress/ui/package.json', 'utf8')
+).version;
+const runtimeEntrySource = await readFile(
+	'scripts/ui-runtime-entry.js',
+	'utf8'
+);
+const entryVersionMatch = runtimeEntrySource.match(/\bversion:\s*'([^']+)'/);
+ensure(
+	typeof expectedUiVersion === 'string' &&
+		installedUiVersion === expectedUiVersion &&
+		entryVersionMatch?.[1] === expectedUiVersion,
+	`UI runtime version mismatch: package.json=${expectedUiVersion}, installed=${installedUiVersion}, ui-runtime-entry.js=${entryVersionMatch?.[1] ?? 'missing'}`
+);
 const prefix = '\0wordpress-host:';
 const host = {
 	name: 'wordpress-host-globals',
@@ -157,7 +183,7 @@ const own = (name) =>
 const stale = (await readdir(dir)).filter(
 	(name) => own(name) && !files.has(name)
 );
-if (process.argv.includes('--check')) {
+if (cli.check) {
 	ensure(stale.length === 0, `Stale UI assets: ${stale.join(', ')}`);
 	for (const [name, content] of files) {
 		ensure(

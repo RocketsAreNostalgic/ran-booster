@@ -265,6 +265,8 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 				'conditional duplicate'  => $prefix . 'if (true) { class BatchFirst {} }',
 				'case variant duplicate' => $prefix . 'class BATCHFIRST {}',
 				'same-file duplicate'    => $prefix . 'if (true) { class BatchCandidate {} } else { class BATCHCANDIDATE {} }',
+				'syntax error'           => $prefix . 'class BatchBroken { public function (',
+				'duplicate use alias'    => $prefix . "use Foo\\Bar as DupAlias;\nuse Baz\\Qux as DupAlias;\nclass BatchCandidate {}",
 			);
 			foreach ( $isolated as $reason => $source ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Each declaration probe is parsed, never loaded or executed.
@@ -293,14 +295,14 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Both batched and isolated branches must report their own real body error.
 				file_put_contents( $fixture . '/' . $path, $prefix . 'class ' . $class . ' { public function body_error(): int { return "invalid"; } }' );
 			}
-			foreach ( array( 1, 2, 4 ) as $workers ) {
-				list( $status, $output ) = $this->run_development_runner( $fixture, array(), $workers );
-				self::assertSame( 1, $status, $output );
-				self::assertStringContainsString( 'BatchAdded::body_error()', $output );
-				self::assertStringContainsString( 'BatchInstalled::body_error()', $output );
-				self::assertStringContainsString( 'partition_consumer()', $output );
-				self::assertStringContainsString( 'return.type', $output );
-			}
+			// Serial mode covers all three real diagnostics in one full run; parallel workers are covered by the four-worker shards and two-worker passing run.
+			list( $status, $output ) = $this->run_development_runner( $fixture, array(), 1 );
+			self::assertSame( 1, $status, $output );
+			self::assertStringContainsString( '1 processes;', $output );
+			self::assertStringContainsString( 'BatchAdded::body_error()', $output );
+			self::assertStringContainsString( 'BatchInstalled::body_error()', $output );
+			self::assertStringContainsString( 'partition_consumer()', $output );
+			self::assertStringContainsString( 'return.type', $output );
 			// CI shards must be disjoint and complete, and each must fail on the errors of its own groups.
 			$errors = array(
 				'BatchAdded::body_error()'     => 0,
@@ -310,6 +312,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 			$counts = array();
 			foreach ( array( '1/2', '2/2' ) as $shard ) {
 				list( $status, $output ) = $this->run_development_runner( $fixture, array(), 4, $shard );
+				self::assertStringContainsString( '4 processes;', $output );
 				if ( 1 !== preg_match( '~shard ' . preg_quote( $shard, '~' ) . ': (\d+) of (\d+) groups~', $output, $matches ) ) {
 					self::fail( 'Expected the shard group count: ' . $output );
 				}
@@ -326,6 +329,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 			self::assertSame( array( 1, 1, 1 ), array_values( $errors ), 'Each body error must be reported by exactly one shard.' );
 			self::assertSame( $counts[0][1], $counts[1][1] );
 			self::assertSame( $counts[0][1], $counts[0][0] + $counts[1][0] );
+			self::assertGreaterThan( 0, $counts[0][0] );
 			self::assertGreaterThan( 0, $counts[1][0] );
 			foreach ( array( '0/2', '3/2', '1', '1/0', '10/10', 'a/b', ' 1/2' ) as $shard ) {
 				list( $status, $output ) = $this->run_development_runner( $fixture, array(), 4, $shard );
@@ -341,8 +345,22 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Correct only the deliberate body violations.
 				file_put_contents( $fixture . '/' . $path, $prefix . 'class ' . $class . ' { public function body_error(): int { return 1; } }' );
 			}
-			list( $status, $output ) = $this->run_development_runner( $fixture, array(), 4 );
+			$worker_tmp = $fixture . '/runner-%odd%-tmp';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolate TMPDIR (with paired percent signs to guard NEON escaping) and verify per-worker cache cleanup after completion.
+			self::assertTrue( mkdir( $worker_tmp, 0700 ) );
+			list( $status, $output ) = $this->run_development_runner( $fixture, array(), 2, null, $worker_tmp );
 			self::assertSame( 0, $status, $output );
+			self::assertStringContainsString( '2 processes;', $output );
+			self::assertSame( array( '.', '..' ), scandir( $worker_tmp ), 'Isolated per-worker PHPStan tmpDirs must be removed on completion.' );
+			// Duplicate use aliases throw during NameResolver traversal and must stay isolated for PHPStan to report cleanly instead of crashing the runner.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Exercise NameResolver error isolation end to end in the private fixture.
+			file_put_contents( $fixture . '/tests/Candidate.php', $prefix . "use Foo\\Bar as DupAlias;\nuse Baz\\Qux as DupAlias;\nclass BatchCandidate {}" );
+			list( $status, $output ) = $this->run_development_runner( $fixture, array(), 2, null, $worker_tmp );
+			self::assertSame( 1, $status, $output );
+			self::assertStringContainsString( 'DupAlias', $output );
+			self::assertSame( array( '.', '..' ), scandir( $worker_tmp ), 'Isolated per-worker PHPStan tmpDirs must be removed after a failing run.' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Restore clean fixture before the profile-move check.
+			file_put_contents( $fixture . '/tests/Candidate.php', $clean );
 			list( $status, $output ) = $this->run_development_runner( $fixture, array(), 0 );
 			self::assertSame( 2, $status, $output );
 			self::assertStringContainsString( 'must be 1, 2 or 4', $output );
@@ -548,7 +566,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 	/** @param list<string> $arguments
 	 * @return array{int, string}
 	 */
-	private function run_development_runner( string $root, array $arguments, ?int $workers = null, ?string $shard = null ): array {
+	private function run_development_runner( string $root, array $arguments, ?int $workers = null, ?string $shard = null, ?string $tmpdir = null ): array {
 		$environment = getenv();
 		unset( $environment['PHPSTAN_DEVELOPMENT_SHARD'] );
 		if ( null !== $workers ) {
@@ -556,6 +574,9 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 		}
 		if ( null !== $shard ) {
 			$environment['PHPSTAN_DEVELOPMENT_SHARD'] = $shard;
+		}
+		if ( null !== $tmpdir ) {
+			$environment['TMPDIR'] = $tmpdir;
 		}
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Query only the maintained runner's real selection; do not execute analyzed fixtures.
 		$process = proc_open(

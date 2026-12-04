@@ -179,6 +179,26 @@ final class AdmittedBranchExecutionTest extends TestCase {
 		self::assertSame( $token, WordPressUpdaterLock::take_refusal() );
 	}
 
+	public function test_a_branch_deployment_records_its_own_attempt_as_the_lock_owner(): void {
+		$attempt  = $this->running_update();
+		$adapter  = $this->adapter( $attempt, new ProviderRegistry() );
+		$lock     = new WordPressUpdaterLock();
+		$observed = $adapter->run(
+			static fn (): array => array(
+				$lock->recorded_owner(),
+				$lock->recorded_attempt_owner( $attempt->get_id() ),
+				$lock->recorded_attempt_owner( $attempt->get_id() + 1 ),
+			)
+		);
+		self::assertIsArray( $observed[0] );
+		self::assertSame( 'deployment_attempt_' . $attempt->get_id(), $observed[0]['operation'] );
+		self::assertSame( $observed[0], $observed[1] );
+		self::assertNull( $observed[2] );
+		// Releasing the lock forgets the record, so the attempt's page offers nothing afterwards.
+		self::assertNull( $lock->recorded_attempt_owner( $attempt->get_id() ) );
+		self::assertArrayNotHasKey( WordPressUpdaterLock::OWNER_OPTION, $this->database->option_rows );
+	}
+
 	public function test_provider_archive_is_cleaned_when_its_resolved_revision_is_invalid(): void {
 		$archive     = new BoundaryProviderArchive( '' );
 		$provider    = new BoundaryRepositoryProvider( $archive );

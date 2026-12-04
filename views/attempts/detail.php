@@ -149,5 +149,20 @@ $package_settings_label = 'theme' === $package_type
 				<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"><?php esc_html_e( 'Reconcile stopped worker', 'ran-booster' ); ?></button>
 			</form>
 		<?php } ?>
+		<?php
+		// The presenter offers only a lock whose owner record names this attempt and the current lock row (#1333).
+		$lock_owner = $deployment_activity['lock_owner'] ?? null;
+		if ( is_array( $lock_owner ) && is_string( $lock_owner['token'] ?? null ) && is_int( $lock_owner['started_at'] ?? null ) ) {
+			?>
+			<form method="post" action="" data-hx-boost="false">
+				<?php /* translators: %s: date and time the deployment took the package lock. */ ?>
+				<p><?php echo esc_html( sprintf( __( 'This deployment still holds the package lock it took at %s.', 'ran-booster' ), (string) wp_date( 'Y-m-d H:i:s T', $lock_owner['started_at'] ) ) ); ?></p>
+				<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-release-updater-lock|' . $lock_owner['token'] ); ?>
+				<input type="hidden" name="ran_booster[action]" value="release-updater-lock">
+				<input type="hidden" name="ran_booster[lock_token]" value="<?php echo esc_attr( $lock_owner['token'] ); ?>">
+				<p><label><input type="checkbox" name="ran_booster[confirm_stopped]" value="1" required> <?php esc_html_e( 'I have confirmed that this deployment has stopped.', 'ran-booster' ); ?></label></p>
+				<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"><?php esc_html_e( 'Release', 'ran-booster' ); ?></button>
+			</form>
+		<?php } ?>
 	<?php } ?>
 </section>

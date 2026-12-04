@@ -172,6 +172,22 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 		);
 	}
 
+	/** The owner operation a Branch deployment attempt records, so its Activity page can tell its own lock (#1333). */
+	public static function attempt_operation( int $attempt_id ): string {
+		return 'deployment_attempt_' . $attempt_id;
+	}
+
+	/**
+	 * The recorded owner, only while it names the exact current lock row and was taken by this deployment attempt.
+	 *
+	 * @return array{token: string, operation: string, started_at: int}|null
+	 * @phpstan-impure Reads the lock row and its owner record.
+	 */
+	public function recorded_attempt_owner( int $attempt_id ): ?array {
+		$owner = $attempt_id > 0 ? $this->recorded_owner() : null;
+		return null !== $owner && hash_equals( self::attempt_operation( $attempt_id ), $owner['operation'] ) ? $owner : null;
+	}
+
 	/** Release a lock the operator confirmed stopped, only while the Booster record still names this exact token. */
 	public function release_recorded_owner( string $token ): bool {
 		$owner    = 1 === preg_match( self::OWNER_TOKEN, $token ) ? $this->recorded_owner() : null;

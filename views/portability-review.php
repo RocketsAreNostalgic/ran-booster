@@ -407,6 +407,10 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 					data-portability-release-review="<?php echo esc_attr( (string) wp_json_encode( $release_review ) ); ?>"
 					data-portability-release-review-nonce="<?php echo esc_attr( $release_review_nonce ); ?>"<?php endif; ?>
 				<?php
+				if ( is_string( $row['review_nonce'] ?? null ) ) :
+					?>
+					data-portability-review-nonce="<?php echo esc_attr( $row['review_nonce'] ); ?>"<?php endif; ?>
+				<?php
 				if ( true === ( $row['credential_recovery'] ?? false ) ) :
 					?>
 					data-portability-credential-recovery="true"<?php endif; ?>

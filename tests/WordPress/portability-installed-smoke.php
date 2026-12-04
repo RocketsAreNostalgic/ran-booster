@@ -85,8 +85,8 @@ $ran_booster_no_calls  = static function () use ( $ran_booster_assert ): void {
 };
 
 // Send a genuine authenticated multipart request through WordPress admin-ajax.
-// A new session is used only for this request and destroyed afterwards.
-$ran_booster_dashboard = static function ( bool $apply, string $credential_action = 'import', bool $adopt = true ) use ( $ran_booster_identity, $ran_booster_repository, $ran_booster_assert ): array {
+// When no shared session is passed, a new session is used only for this request and destroyed afterwards.
+$ran_booster_dashboard = static function ( bool $apply, string $credential_action = 'import', bool $adopt = true, ?string $review_nonce = null, ?string $session_token = null, ?int $session_expiry = null ) use ( $ran_booster_identity, $ran_booster_repository, $ran_booster_assert ): array {
 	$blueprint = new PackageBlueprint(
 		array( new BlueprintPackage( 'plugin', $ran_booster_identity, 'Consumer proof', 'gh', 'offline-fixture:' . $ran_booster_repository, $ran_booster_repository, 'main', null ) ),
 		array(
@@ -109,16 +109,20 @@ $ran_booster_dashboard = static function ( bool $apply, string $credential_actio
 	if ( ! is_string( $archive ) || ! is_file( $archive ) || is_link( $archive ) || realpath( $archive ) !== $archive ) {
 		throw new RuntimeException( 'Private runner-owned archive required.' );
 	}
-	$sessions                    = WP_Session_Tokens::get_instance( get_current_user_id() );
-	$expiry                      = time() + 600;
-	$token                       = $sessions->create( $expiry );
-	$logged                      = wp_generate_auth_cookie( get_current_user_id(), $expiry, 'logged_in', $token );
+	$sessions     = WP_Session_Tokens::get_instance( get_current_user_id() );
+	$owns_session = false;
+	if ( null === $session_token || null === $session_expiry ) {
+		$owns_session   = true;
+		$session_expiry = time() + 600;
+		$session_token  = $sessions->create( $session_expiry );
+	}
+	$logged                      = wp_generate_auth_cookie( get_current_user_id(), $session_expiry, 'logged_in', $session_token );
 	$_COOKIE[ LOGGED_IN_COOKIE ] = $logged;
 	try {
 		if ( 0 === filesize( $archive ) ) {
 			( new BlueprintArchive() )->write_to( $archive, $blueprint, 'consumer-proof-password' );
 		}
-		$fields   = array(
+		$fields = array(
 			'action'                          => $apply ? PortabilityController::APPLY_ACTION : PortabilityController::PREVIEW_ACTION,
 			'nonce'                           => wp_create_nonce( $apply ? PortabilityController::APPLY_NONCE_ACTION : PortabilityController::PREVIEW_NONCE_ACTION ),
 			'password'                        => 'consumer-proof-password',
@@ -128,6 +132,9 @@ $ran_booster_dashboard = static function ( bool $apply, string $credential_actio
 			'adopt'                           => $adopt ? '1' : '0',
 			'selected_rows[]'                 => '0',
 		);
+		if ( null !== $review_nonce ) {
+			$fields['review_nonce'] = $review_nonce;
+		}
 		$boundary = 'ran-consumer-' . bin2hex( random_bytes( 12 ) );
 		$body     = '';
 		foreach ( $fields as $name => $value ) {
@@ -144,7 +151,7 @@ $ran_booster_dashboard = static function ( bool $apply, string $credential_actio
 				'redirection' => 0,
 				'headers'     => array(
 					'Content-Type' => 'multipart/form-data; boundary=' . $boundary,
-					'Cookie'       => LOGGED_IN_COOKIE . '=' . $logged . '; ' . AUTH_COOKIE . '=' . wp_generate_auth_cookie( get_current_user_id(), $expiry, 'auth', $token ),
+					'Cookie'       => LOGGED_IN_COOKIE . '=' . $logged . '; ' . AUTH_COOKIE . '=' . wp_generate_auth_cookie( get_current_user_id(), $session_expiry, 'auth', $session_token ),
 				),
 				'body'        => $body,
 			)
@@ -157,7 +164,9 @@ $ran_booster_dashboard = static function ( bool $apply, string $credential_actio
 		}
 		return $decoded['data'];
 	} finally {
-		$sessions->destroy( $token );
+		if ( $owns_session ) {
+			$sessions->destroy( $session_token );
+		}
 		unset( $_COOKIE[ LOGGED_IN_COOKIE ] );
 	}
 };
@@ -354,57 +363,114 @@ switch ( $ran_booster_phase ) {
 	case 'dashboard-review':
 	case 'dashboard-success-review':
 		$ran_booster_counts_before = Fixture::counters();
-		$ran_booster_data          = $ran_booster_dashboard( false );
-		$ran_booster_html          = $ran_booster_data['html'] ?? null;
-		$ran_booster_assert( is_string( $ran_booster_html ), 'dashboard HTML review required' );
-		if ( ! is_string( $ran_booster_html ) ) {
-			throw new RuntimeException( 'Missing dashboard review.' );
+		$ran_booster_sessions      = WP_Session_Tokens::get_instance( get_current_user_id() );
+		$ran_booster_session_token = null;
+		$ran_booster_session_exp   = null;
+		if ( $ran_booster_dashboard_success ) {
+			$ran_booster_session_exp   = time() + 600;
+			$ran_booster_session_token = $ran_booster_sessions->create( $ran_booster_session_exp );
 		}
-		$ran_booster_document = new DOMDocument();
-		$ran_booster_document->loadHTML( '<?xml encoding="UTF-8">' . $ran_booster_html, LIBXML_NOERROR | LIBXML_NOWARNING );
-		$ran_booster_rows = ( new DOMXPath( $ran_booster_document ) )->query( '//tr[@data-portability-row="0"]' );
-		$ran_booster_row  = false === $ran_booster_rows ? null : $ran_booster_rows->item( 0 );
-		$ran_booster_assert( $ran_booster_row instanceof DOMElement && 'adopt' === $ran_booster_row->getAttribute( 'data-portability-action' ), 'actionable uploaded dashboard review required' );
-		if ( ! $ran_booster_row instanceof DOMElement ) {
-			throw new RuntimeException( 'Missing dashboard row.' );
+		try {
+			$ran_booster_data = $ran_booster_dashboard( false, 'import', true, null, $ran_booster_session_token, $ran_booster_session_exp );
+			$ran_booster_html = $ran_booster_data['html'] ?? null;
+			$ran_booster_assert( is_string( $ran_booster_html ), 'dashboard HTML review required' );
+			if ( ! is_string( $ran_booster_html ) ) {
+				throw new RuntimeException( 'Missing dashboard review.' );
+			}
+			$ran_booster_document = new DOMDocument();
+			$ran_booster_document->loadHTML( '<?xml encoding="UTF-8">' . $ran_booster_html, LIBXML_NOERROR | LIBXML_NOWARNING );
+			$ran_booster_rows = ( new DOMXPath( $ran_booster_document ) )->query( '//tr[@data-portability-row="0"]' );
+			$ran_booster_row  = false === $ran_booster_rows ? null : $ran_booster_rows->item( 0 );
+			$ran_booster_assert( $ran_booster_row instanceof DOMElement && 'adopt' === $ran_booster_row->getAttribute( 'data-portability-action' ), 'actionable uploaded dashboard review required' );
+			if ( ! $ran_booster_row instanceof DOMElement ) {
+				throw new RuntimeException( 'Missing dashboard row.' );
+			}
+			$ran_booster_review_nonce = $ran_booster_row->getAttribute( 'data-portability-review-nonce' );
+			$ran_booster_assert( '' !== $ran_booster_review_nonce, 'dashboard review must render row review nonce' );
+			if ( $ran_booster_dashboard_success ) {
+				// Keep this review's WordPress session alive across the separate no-consent and Apply phases so review_nonce verifies in the same session.
+				update_option(
+					'ran_booster_consumer_dashboard_review',
+					array(
+						'token'        => $ran_booster_session_token,
+						'expiry'       => $ran_booster_session_exp,
+						'user'         => get_current_user_id(),
+						'review_nonce' => $ran_booster_review_nonce,
+					),
+					false
+				);
+			}
+			wp_cache_delete( Fixture::COUNTERS, 'options' );
+			$ran_booster_counts_after = Fixture::counters();
+			$ran_booster_assert( $ran_booster_counts_after['credential_material_returns'] > $ran_booster_counts_before['credential_material_returns'], 'dashboard preview really used the temporary imported credential' );
+		} catch ( Throwable $ran_booster_failure ) {
+			if ( is_string( $ran_booster_session_token ) ) {
+				$ran_booster_sessions->destroy( $ran_booster_session_token );
+				delete_option( 'ran_booster_consumer_dashboard_review' );
+			}
+			throw $ran_booster_failure;
 		}
-		// A string marker survives the option round trip into the next WP-CLI process; a boolean true reads back as '1'.
-		update_option( 'ran_booster_consumer_dashboard_review', 'reviewed', false );
-		wp_cache_delete( Fixture::COUNTERS, 'options' );
-		$ran_booster_counts_after = Fixture::counters();
-		$ran_booster_assert( $ran_booster_counts_after['credential_material_returns'] > $ran_booster_counts_before['credential_material_returns'], 'dashboard preview really used the temporary imported credential' );
 		break;
 	case 'dashboard-success-no-consent':
 	case 'dashboard-success-apply':
-		if ( 'reviewed' !== get_option( 'ran_booster_consumer_dashboard_review' ) ) {
+		$ran_booster_review_state = get_option( 'ran_booster_consumer_dashboard_review' );
+		if ( ! is_array( $ran_booster_review_state )
+			|| ! is_string( $ran_booster_review_state['token'] ?? null ) || '' === $ran_booster_review_state['token']
+			|| ! is_int( $ran_booster_review_state['expiry'] ?? null )
+			|| get_current_user_id() !== ( $ran_booster_review_state['user'] ?? null )
+			|| ! is_string( $ran_booster_review_state['review_nonce'] ?? null ) || '' === $ran_booster_review_state['review_nonce'] ) {
 			throw new RuntimeException( 'Fresh dashboard review prerequisite is missing.' );
 		}
-		$ran_booster_before = $ran_booster_snapshot();
+		$ran_booster_session_token = $ran_booster_review_state['token'];
+		$ran_booster_session_exp   = $ran_booster_review_state['expiry'];
+		$ran_booster_review_nonce  = $ran_booster_review_state['review_nonce'];
+		$ran_booster_before        = $ran_booster_snapshot();
 		$ran_booster_assert( ! $ran_booster_before['managed'], 'dashboard success needs a distinct unmanaged target' );
 		if ( 'dashboard-success-no-consent' === $ran_booster_phase ) {
+			// Pass the real review_nonce rendered in the same session. Because review binds the credential
+			// decision and adopt flag (and no real review can emit an adopt-row nonce for leave or adopt=0),
+			// the controller's review_nonce check stops both unconsented variants first while the service's
+			// credential-decision and adopt-consent guards remain defense in depth.
 			foreach ( array( array( 'leave', true ), array( 'import', false ) ) as [ $ran_booster_decision, $ran_booster_adopt ] ) {
-				$ran_booster_data = $ran_booster_dashboard( true, $ran_booster_decision, $ran_booster_adopt );
+				$ran_booster_data = $ran_booster_dashboard( true, $ran_booster_decision, $ran_booster_adopt, $ran_booster_review_nonce, $ran_booster_session_token, $ran_booster_session_exp );
 				$ran_booster_assert( 'skipped' === ( $ran_booster_data['status'] ?? null ) && 'none' === ( $ran_booster_data['credential_state'] ?? null ), 'missing import or adoption consent must skip' );
 				$ran_booster_assert( $ran_booster_before === $ran_booster_snapshot(), 'unconsented dashboard action must preserve bytes, ciphertext and rows' );
+			}
+			// Verify missing and forged review_nonce values are refused on an otherwise valid Apply in the same session.
+			foreach ( array( null, 'forged-review-nonce' ) as $ran_booster_invalid_nonce ) {
+				$ran_booster_data = $ran_booster_dashboard( true, 'import', true, $ran_booster_invalid_nonce, $ran_booster_session_token, $ran_booster_session_exp );
+				$ran_booster_assert(
+					'skipped' === ( $ran_booster_data['status'] ?? null )
+						&& 'none' === ( $ran_booster_data['credential_state'] ?? null )
+						&& 'The reviewed selection changed or expired. Review the Blueprint again.' === ( $ran_booster_data['message'] ?? null ),
+					'missing or forged review nonce must skip before verification or mutation'
+				);
+				$ran_booster_assert( $ran_booster_before === $ran_booster_snapshot(), 'missing or forged review nonce must preserve bytes, ciphertext and rows' );
 			}
 			wp_cache_delete( Fixture::COUNTERS, 'options' );
 			$ran_booster_no_calls();
 			break;
 		}
-		$ran_booster_profiles_before = array_keys( $ran_booster_secrets->credential_profiles( 'gh' ) );
-		$ran_booster_data            = $ran_booster_dashboard( true );
-		$ran_booster_assert( 'adopted' === ( $ran_booster_data['status'] ?? null ) && 'transferred_available' === ( $ran_booster_data['credential_state'] ?? null ), 'real dashboard Apply must adopt and import the selected credential' );
-		$ran_booster_after = $ran_booster_snapshot();
-		$ran_booster_assert( $ran_booster_after['managed'] && $ran_booster_before['target'] === $ran_booster_after['target'] && $ran_booster_before['ciphertext'] !== $ran_booster_after['ciphertext'], 'dashboard adoption preserves package bytes and persists credential import' );
-		$ran_booster_assert( $ran_booster_before['tables'][1] === $ran_booster_after['tables'][1] && ! is_plugin_active( $ran_booster_identity ), 'dashboard adoption neither deploys nor activates the target' );
-		$ran_booster_added = array_values( array_diff( array_keys( $ran_booster_secrets->credential_profiles( 'gh' ) ), $ran_booster_profiles_before ) );
-		$ran_booster_assert( 1 === count( $ran_booster_added ), 'dashboard imports exactly one new credential profile' );
-		$ran_booster_package = $ran_booster_plugins->booster_plugin_from_file( $ran_booster_identity );
-		$ran_booster_assert( ( $ran_booster_added[0] ?? null ) === $ran_booster_package->get_credential_id(), 'dashboard binds the imported profile to its target' );
-		update_option( 'ran_booster_consumer_dashboard_import', $ran_booster_package->get_credential_id(), false );
-		wp_cache_delete( Fixture::COUNTERS, 'options' );
-		$ran_booster_counts = Fixture::counters();
-		$ran_booster_assert( $ran_booster_counts['provider_calls'] > 0 && $ran_booster_counts['credential_material_returns'] > 0, 'dashboard Apply freshly verifies through the superseding provider with the imported material' );
+		$ran_booster_sessions = WP_Session_Tokens::get_instance( get_current_user_id() );
+		try {
+			$ran_booster_profiles_before = array_keys( $ran_booster_secrets->credential_profiles( 'gh' ) );
+			$ran_booster_data            = $ran_booster_dashboard( true, 'import', true, $ran_booster_review_nonce, $ran_booster_session_token, $ran_booster_session_exp );
+			$ran_booster_assert( 'adopted' === ( $ran_booster_data['status'] ?? null ) && 'transferred_available' === ( $ran_booster_data['credential_state'] ?? null ), 'real dashboard Apply must adopt and import the selected credential' );
+			$ran_booster_after = $ran_booster_snapshot();
+			$ran_booster_assert( $ran_booster_after['managed'] && $ran_booster_before['target'] === $ran_booster_after['target'] && $ran_booster_before['ciphertext'] !== $ran_booster_after['ciphertext'], 'dashboard adoption preserves package bytes and persists credential import' );
+			$ran_booster_assert( $ran_booster_before['tables'][1] === $ran_booster_after['tables'][1] && ! is_plugin_active( $ran_booster_identity ), 'dashboard adoption neither deploys nor activates the target' );
+			$ran_booster_added = array_values( array_diff( array_keys( $ran_booster_secrets->credential_profiles( 'gh' ) ), $ran_booster_profiles_before ) );
+			$ran_booster_assert( 1 === count( $ran_booster_added ), 'dashboard imports exactly one new credential profile' );
+			$ran_booster_package = $ran_booster_plugins->booster_plugin_from_file( $ran_booster_identity );
+			$ran_booster_assert( ( $ran_booster_added[0] ?? null ) === $ran_booster_package->get_credential_id(), 'dashboard binds the imported profile to its target' );
+			update_option( 'ran_booster_consumer_dashboard_import', $ran_booster_package->get_credential_id(), false );
+			wp_cache_delete( Fixture::COUNTERS, 'options' );
+			$ran_booster_counts = Fixture::counters();
+			$ran_booster_assert( $ran_booster_counts['provider_calls'] > 0 && $ran_booster_counts['credential_material_returns'] > 0, 'dashboard Apply freshly verifies through the superseding provider with the imported material' );
+		} finally {
+			$ran_booster_sessions->destroy( $ran_booster_session_token );
+			delete_option( 'ran_booster_consumer_dashboard_review' );
+		}
 		break;
 	default:
 		throw new RuntimeException( 'Unknown consumer proof phase.' );

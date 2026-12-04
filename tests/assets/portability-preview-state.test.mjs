@@ -107,6 +107,9 @@ function row(
 			if (attribute === 'data-portability-release-review-nonce') {
 				return item.releaseReviewNonce ?? null;
 			}
+			if (attribute === 'data-portability-review-nonce') {
+				return item.reviewNonce ?? null;
+			}
 			if (attribute === 'data-portability-row') {
 				return String(index);
 			}
@@ -2131,6 +2134,63 @@ test('each Apply request carries its complete selected subset and later Apply re
 			releaseReviewNonce: null,
 		});
 		assert.equal(submitted.length, 3);
+	} finally {
+		cleanup();
+	}
+});
+
+test('each branch Apply carries its own row review nonce captured when Apply starts', async () => {
+	const submitted = [];
+	const state = importFixture(
+		(data) => {
+			if (data.get('action') !== 'ran_booster_apply_blueprint') {
+				return success('<table>review</table>');
+			}
+			submitted.push({
+				row: data.get('row'),
+				reviewNonce: data.get('review_nonce') ?? null,
+				releaseReviewNonce: data.get('release_review_nonce') ?? null,
+			});
+			if (submitted.length === 1) {
+				state.rows()[1].reviewNonce = 'changed-after-apply-start';
+			}
+			return success('', { status: 'installed' });
+		},
+		{
+			'<table>review</table>': [
+				['2', 'install', true],
+				['9', 'adopt', true],
+				['11', 'install', true],
+			],
+		}
+	);
+
+	try {
+		loadFunction('initPortabilityPreview')();
+		await state.listeners.get('form:submit')({ preventDefault() {} });
+		await tick();
+		state.rows()[0].reviewNonce = 'install-review-nonce';
+		state.rows()[1].reviewNonce = 'adopt-review-nonce';
+		state.rows()[2].releaseReview = JSON.stringify({ release_id: '366' });
+		state.rows()[2].releaseReviewNonce = 'release-review-nonce';
+		await state.listeners.get('apply:click')();
+		assert.deepEqual(submitted, [
+			{
+				row: '2',
+				reviewNonce: 'install-review-nonce',
+				releaseReviewNonce: null,
+			},
+			{
+				row: '9',
+				reviewNonce: 'adopt-review-nonce',
+				releaseReviewNonce: null,
+			},
+			{
+				row: '11',
+				reviewNonce: null,
+				releaseReviewNonce: 'release-review-nonce',
+			},
+		]);
 	} finally {
 		cleanup();
 	}

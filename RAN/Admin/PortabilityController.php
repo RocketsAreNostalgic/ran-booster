@@ -607,6 +607,8 @@ final readonly class PortabilityController {
 				return fn (): mixed => $this->credential_refused( $refusal );
 			}
 			$release_review = null;
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- handle_apply validates its purpose-specific nonce before reading adopt.
+			$adopt = '1' === (string) ( $_POST['adopt'] ?? '' );
 			if ( $package instanceof BlueprintPackage && null !== $package->release_configuration && 'install' === $this->requested_action() ) {
 				try {
 					$release_review = $this->release_review_from_request();
@@ -618,12 +620,16 @@ final readonly class PortabilityController {
 					$again = $this->review_again( $package );
 					return fn (): mixed => wp_send_json_success( $again );
 				}
+			} elseif ( $package instanceof BlueprintPackage
+				&& ! $this->valid_review_nonce( 'review_nonce', $this->row_review_nonce_action( $blueprint, $row, $this->requested_action(), $adopt, $target_credentials[ $row ] ?? null, $decisions ) ) ) {
+				// Every other row is bound to its review the same stateless way (PT-019): nothing is stored between them.
+				$again = $this->review_again( $package, __( 'The reviewed selection changed or expired. Review the Blueprint again.', 'ran-booster' ) );
+				return fn (): mixed => wp_send_json_success( $again );
 			}
 			$can_install = $package instanceof BlueprintPackage
 				&& current_user_can( 'plugin' === $package->type ? 'install_plugins' : 'install_themes' );
 
-			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- handle_apply validates its purpose-specific nonce before reading adopt.
-			$result = $this->application->apply( $blueprint, $row, $this->requested_action(), $decisions, $target_credentials[ $row ] ?? null, ( '1' === (string) ( $_POST['adopt'] ?? '' ) ), $can_install, $this->selected_rows(), $release_review );
+			$result = $this->application->apply( $blueprint, $row, $this->requested_action(), $decisions, $target_credentials[ $row ] ?? null, $adopt, $can_install, $this->selected_rows(), $release_review );
 			$this->log_apply_result( $package, $result['status'], $result['credential_state'] );
 			return fn (): mixed => wp_send_json_success( $result );
 		} catch ( PackageStorageFailure $failure ) {
@@ -737,6 +743,8 @@ final readonly class PortabilityController {
 			$row['repository_conflict'] = isset( $local_report['repository_conflicts'][ $index ] );
 			if ( isset( $row['release_review'] ) ) {
 				$row['release_review_nonce'] = wp_create_nonce( $this->release_review_nonce_action( $blueprint, $index, $row['release_review'], $target_credential_ids[ $index ] ?? null, $credential_decisions ) );
+			} else {
+				$row['review_nonce'] = wp_create_nonce( $this->row_review_nonce_action( $blueprint, $index, $item->action->value, TargetPackageAction::ADOPT === $item->action, $target_credential_ids[ $index ] ?? null, $credential_decisions ) );
 			}
 			$rows[] = $row;
 		}
@@ -805,15 +813,45 @@ final readonly class PortabilityController {
 	/** @param array<int, array{action:BlueprintCredentialAction,target_id:?string}> $credential_decisions
 	 * @param array{release_id:string,tag:string,version:string,channel:string,fingerprint:string,package_root:string,main_file:string} $release_review */
 	private function valid_release_review_nonce( PackageBlueprint $blueprint, int $row, array $release_review, ?string $target_credential_id, array $credential_decisions ): bool {
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- This is the purpose-specific review nonce bound to the complete release-install intent.
-		$nonce = $_POST['release_review_nonce'] ?? null;
+		return $this->valid_review_nonce( 'release_review_nonce', $this->release_review_nonce_action( $blueprint, $row, $release_review, $target_credential_id, $credential_decisions ) );
+	}
 
-		return is_string( $nonce ) && false !== wp_verify_nonce( wp_unslash( $nonce ), $this->release_review_nonce_action( $blueprint, $row, $release_review, $target_credential_id, $credential_decisions ) );
+	/** Either tick of a purpose-specific review nonce, bound to the complete apply intent its action hashes. */
+	private function valid_review_nonce( string $field, string $action ): bool {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- This is the purpose-specific review nonce; handle_apply has validated its operation nonce.
+		$nonce = $_POST[ $field ] ?? null;
+
+		return is_string( $nonce ) && false !== wp_verify_nonce( wp_unslash( $nonce ), $action );
 	}
 
 	/** @param array<int, array{action:BlueprintCredentialAction,target_id:?string}> $credential_decisions
 	 * @param array{release_id:string,tag:string,version:string,channel:string,fingerprint:string,package_root:string,main_file:string} $release_review */
 	private function release_review_nonce_action( PackageBlueprint $blueprint, int $row, array $release_review, ?string $target_credential_id, array $credential_decisions ): string {
+		return $this->review_nonce_action( 'release-review', $blueprint, $row, array( 'release_review' => $release_review ), $target_credential_id, $credential_decisions );
+	}
+
+	/** @param array<int, array{action:BlueprintCredentialAction,target_id:?string}> $credential_decisions */
+	private function row_review_nonce_action( PackageBlueprint $blueprint, int $row, ?string $review_action, bool $adopt, ?string $target_credential_id, array $credential_decisions ): string {
+		return $this->review_nonce_action(
+			'row-review',
+			$blueprint,
+			$row,
+			array(
+				'review_action' => $review_action,
+				'adopt'         => $adopt,
+			),
+			$target_credential_id,
+			$credential_decisions
+		);
+	}
+
+	/**
+	 * The artifact identity covers every package's provider, repository, branch, subdirectory and release policy.
+	 *
+	 * @param array<string, mixed>                                                  $intent
+	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string}> $credential_decisions
+	 */
+	private function review_nonce_action( string $purpose, PackageBlueprint $blueprint, int $row, array $intent, ?string $target_credential_id, array $credential_decisions ): string {
 		$decisions = array();
 		foreach ( $credential_decisions as $ordinal => $decision ) {
 			$decisions[ $ordinal ] = array(
@@ -823,22 +861,22 @@ final readonly class PortabilityController {
 		}
 		ksort( $decisions, SORT_NUMERIC );
 		$scope = array(
-			'artifact_identity'    => $blueprint->artifact_identity(),
-			'row'                  => $row,
-			'release_review'       => $release_review,
+			'artifact_identity' => $blueprint->artifact_identity(),
+			'row'               => $row,
+		) + $intent + array(
 			'target_credential_id' => $target_credential_id,
 			'credential_decisions' => $decisions,
 		);
 
-		return 'ran-booster-portability-release-review|' . hash( 'sha256', (string) wp_json_encode( $scope ) );
+		return 'ran-booster-portability-' . $purpose . '|' . hash( 'sha256', (string) wp_json_encode( $scope ) );
 	}
 
 	/** @return array{status:string,message:string,credential_state:string} */
-	private function review_again( BlueprintPackage $package ): array {
+	private function review_again( BlueprintPackage $package, ?string $message = null ): array {
 		$this->log_apply_result( $package, 'skipped', 'none' );
 		return array(
 			'status'           => 'skipped',
-			'message'          => __( 'The reviewed release evidence changed or expired. Review the Blueprint again.', 'ran-booster' ),
+			'message'          => $message ?? __( 'The reviewed release evidence changed or expired. Review the Blueprint again.', 'ran-booster' ),
 			'credential_state' => 'none',
 		);
 	}

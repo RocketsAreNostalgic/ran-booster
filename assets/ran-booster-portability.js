@@ -1304,6 +1304,7 @@
 						row.getAttribute(
 							'data-portability-release-review-nonce'
 						),
+						row.getAttribute('data-portability-review-nonce'),
 					],
 				])
 			);
@@ -1330,11 +1331,14 @@
 					selectedIndexes.forEach((index) =>
 						data.append('selected_rows[]', index)
 					);
-					const [releaseReview, releaseReviewNonce] =
+					const [releaseReview, releaseReviewNonce, reviewNonce] =
 						releaseReviews.get(row) || [];
 					if (releaseReview !== null && releaseReviewNonce !== null) {
 						data.set('release_review', releaseReview);
 						data.set('release_review_nonce', releaseReviewNonce);
+					}
+					if (reviewNonce) {
+						data.set('review_nonce', reviewNonce);
 					}
 					data.set('action', 'ran_booster_apply_blueprint');
 					data.set('nonce', form.dataset.portabilityApplyNonce || '');

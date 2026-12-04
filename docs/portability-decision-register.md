@@ -234,13 +234,20 @@ snapshot, so a same-provider change during the write is refused while another
 provider's change is retried. Export's lookup check also reads past the option
 cache. Apply may run with no package selected, and its outcome is never a
 package outcome. It invalidates earlier public checks only after the save
-commits, unlike the credentials screen, so a `changed` refusal has no side
-effects. A check begun before the save carries the old generation, and one
-begun between the save and the invalidation is only invalidated early. A
-credential imported for a refused save is removed again unless it existed
-before or has since become the lookup. A concurrent package Apply of the same
-Blueprint could reuse that credential in the gap; this is accepted as a narrow
-residual.
+commits, unlike the credentials screen, so a `changed` refusal never
+invalidates. A check begun before the save carries the old generation, and one
+begun between the save and the invalidation is only invalidated early. If the
+invalidation fails, the committed outcome is still reported; an `unchanged`
+retry invalidates again, which recovers it.
+
+A credential imported for a refused or failed save is removed again only when
+the sidecar reported, inside its lock, that this call created it. The removal
+runs under the updater lock that package changes and credential removal hold,
+and only while fresh reads show that neither the lookup nor a managed package
+uses it. Any cleanup failure keeps the credential and never replaces the
+outcome. One residual is accepted: a package Apply of the same Blueprint that
+reuses the credential before taking the updater lock could find it removed,
+and then fails on the missing credential instead of using it silently.
 
 V2 bytes, artifact identity and portable credential IDs are unchanged, and a
 V2 record carrying the role is refused. Earlier Booster releases refuse V3

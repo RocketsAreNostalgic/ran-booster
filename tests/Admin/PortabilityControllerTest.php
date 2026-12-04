@@ -4192,6 +4192,8 @@ PHP;
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture keeps the production contract and only counts calls.
 			public function bump_provider_generation( string $provider ): void {
 				++$this->bumps;
+				// The committed save must still be reported when invalidation fails.
+				throw new \RuntimeException( 'Fixture evidence store unavailable.' );
 			}
 		};
 		$provider          = new class() implements \RAN\RepositoryProvider\RepositoryProvider, \RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser {
@@ -4269,6 +4271,7 @@ PHP;
 				'[ran-booster] Blueprint credential use refused. {"operation":"portability_credentials","outcome_code":"credential_authority_missing"}',
 				'[ran-booster] Blueprint credential use refused. {"operation":"portability_credentials","outcome_code":"file_mods_disallowed"}',
 				'[ran-booster] Blueprint lookup credential apply finished. {"operation":"portability_apply","step":"public_lookup","outcome_code":"changed","provider":"gh"}',
+				'[ran-booster] Blueprint lookup check invalidation failed. {"operation":"portability_apply","step":"public_lookup","provider":"gh","exception_class":"RuntimeException","exception_code":"0"}',
 				'[ran-booster] Blueprint lookup credential apply finished. {"operation":"portability_apply","step":"public_lookup","outcome_code":"lookup_set","provider":"gh"}',
 				'[ran-booster] Blueprint lookup credential apply finished. {"operation":"portability_apply","step":"public_lookup","outcome_code":"failed","provider":"gh"}',
 			),

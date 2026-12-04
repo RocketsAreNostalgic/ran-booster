@@ -194,7 +194,7 @@ with *Review the Blueprint again*. If the response is lost, the page says the
 outcome is unconfirmed rather than unchanged.
 Otherwise it saves the profile, then invalidates earlier public checks. A
 refused save leaves no trace: nothing is invalidated, and a credential imported
-for it is removed again unless it already existed. It logs one code-only line
+for it is removed again if this Apply created it and nothing uses it. It logs one code-only line
 and records no Activity row.
 
 V2 documents are still read. Their bytes, artifact identity and imported

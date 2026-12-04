@@ -552,8 +552,34 @@ class SecretsFile {
 		#[\SensitiveParameter] PackageBlueprint $blueprint,
 		#[\SensitiveParameter] BlueprintCredential ...$credentials
 	): array {
+		return $this->import_portable( $blueprint, array_values( $credentials ) )[0];
+	}
+
+	/**
+	 * Import one credential as import_credentials_if_absent() does. Whether this call created the record is decided
+	 * inside the sidecar lock, so an identical record another request imported first is reported as reused.
+	 *
+	 * @return array{id: string, created: bool}
+	 */
+	public function import_credential_if_absent(
+		#[\SensitiveParameter] PackageBlueprint $blueprint,
+		#[\SensitiveParameter] BlueprintCredential $credential
+	): array {
+		list( $ids, $created ) = $this->import_portable( $blueprint, array( $credential ) );
+
+		return array(
+			'id'      => $ids[0] ?? throw new RuntimeException( 'The portability credential could not be imported.' ),
+			'created' => $created,
+		);
+	}
+
+	/**
+	 * @param list<BlueprintCredential> $credentials
+	 * @return array{0: list<string>, 1: bool} IDs in order, and whether any record was created.
+	 */
+	private function import_portable( #[\SensitiveParameter] PackageBlueprint $blueprint, #[\SensitiveParameter] array $credentials ): array {
 		if ( array() === $credentials ) {
-			return array();
+			return array( array(), false );
 		}
 		$this->assert_available();
 
@@ -576,7 +602,7 @@ class SecretsFile {
 					$ids[] = $entry['id'];
 				}
 
-				return array( $document, $ids, $changed );
+				return array( $document, array( $ids, $changed ), $changed );
 			}
 		);
 	}

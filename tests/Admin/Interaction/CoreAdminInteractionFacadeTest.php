@@ -812,7 +812,7 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		$request = $this->facade()->provider_profile_request( 'save-webhook-profile', 'fixture' );
 
 		self::assertSame(
-			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=repository:42/example',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=repository%3A42%2Fexample',
 			$request->canonical_url
 		);
 
@@ -852,33 +852,41 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 			self::assertNull( $facade->verified_rotated_webhook( 'other' ) );
 		}
 
-		// Reloading the unchanged signed redirect URL (native or HTMX) after the held result is consumed clears the rotation marker.
-		foreach ( array( false, true ) as $enhanced ) {
-			$this->setUp();
-			$_GET    = array( 'view' => 'signing-secrets' );
-			$facade  = $this->facade();
-			$request = $facade->provider_profile_request( 'save-webhook-profile', 'fixture', ProviderProfileAdminController::rotation_args( 'fixture', 'webhook_owner' ) );
-			if ( $enhanced ) {
-				$_SERVER['HTTP_HX_REQUEST']       = 'true';
-				$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
-				$_POST['ran_booster_interaction'] = array(
-					'operation' => 'core:save-webhook-profile',
-					'target'    => ProviderProfileAdminController::TARGET_KEY,
+		// Reloading the unchanged signed redirect URL (native or HTMX) after the held result is consumed clears the rotation marker,
+		// including when search filters contain &, +, or # characters that WordPress add_query_arg() requires callers to encode.
+		foreach ( array( '', 'Acme & Co', 'Acme+Co', 'Acme #2' ) as $search ) {
+			foreach ( array( false, true ) as $enhanced ) {
+				$this->setUp();
+				$_GET    = array( 'view' => 'signing-secrets' ) + ( '' === $search ? array() : array( 's' => $search ) );
+				$facade  = $this->facade();
+				$request = $facade->provider_profile_request( 'save-webhook-profile', 'fixture', ProviderProfileAdminController::rotation_args( 'fixture', 'webhook_owner' ) );
+				if ( $enhanced ) {
+					$_SERVER['HTTP_HX_REQUEST']       = 'true';
+					$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
+					$_POST['ran_booster_interaction'] = array(
+						'operation' => 'core:save-webhook-profile',
+						'target'    => ProviderProfileAdminController::TARGET_KEY,
+					);
+				}
+				$this->capture_termination(
+					fn () => $facade->respond_to_provider_profile_success( $request, 'Push-to-Deploy secret saved.' )
 				);
+				unset( $_SERVER['HTTP_HX_REQUEST'], $_SERVER['HTTP_HX_TARGET'], $_POST['ran_booster_interaction'] );
+				$destination = $enhanced ? ( $this->header( 'HX-Redirect' ) ?? '' ) : ( $this->redirects[0] ?? '' );
+				self::assertNotSame( '', $destination );
+				$loaded = $this->load_query_from_url( $destination );
+				if ( '' !== $search ) {
+					self::assertSame( $search, $loaded['s'] ?? null );
+				}
+
+				$label = ( $enhanced ? 'HTMX' : 'Native' ) . ( '' === $search ? '' : ' (' . $search . ')' );
+				$facade->prepare_pending_feedback();
+				self::assertCount( 1, $GLOBALS['ran_booster_interaction_test_actions']['admin_notices'] ?? array(), $label . ' first load' );
+				self::assertSame( 'webhook_owner', $facade->verified_rotated_webhook( 'fixture' ), $label . ' first load' );
+
+				$facade->prepare_pending_feedback();
+				self::assertNull( $facade->verified_rotated_webhook( 'fixture' ), $label . ' reload clears marker' );
 			}
-			$this->capture_termination(
-				fn () => $facade->respond_to_provider_profile_success( $request, 'Push-to-Deploy secret saved.' )
-			);
-			unset( $_SERVER['HTTP_HX_REQUEST'], $_SERVER['HTTP_HX_TARGET'], $_POST['ran_booster_interaction'] );
-			$destination = $enhanced ? ( $this->header( 'HX-Redirect' ) ?? '' ) : ( $this->redirects[0] ?? '' );
-			self::assertNotSame( '', $destination );
-			$this->load_query_from_url( $destination );
-
-			$facade->prepare_pending_feedback();
-			self::assertSame( 'webhook_owner', $facade->verified_rotated_webhook( 'fixture' ), $enhanced ? 'HTMX first load' : 'Native first load' );
-
-			$facade->prepare_pending_feedback();
-			self::assertNull( $facade->verified_rotated_webhook( 'fixture' ), $enhanced ? 'HTMX reload clears marker' : 'Native reload clears marker' );
 		}
 
 		// A forged marker changes the rebuilt return, so the signed outcome no longer matches.
@@ -1070,11 +1078,14 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		return null;
 	}
 
-	private function load_query_from_url( string $url ): void {
+	/** @return array<array-key, mixed> */
+	private function load_query_from_url( string $url ): array {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Focused local URL fixture.
 		$query = (string) parse_url( $url, PHP_URL_QUERY );
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The tested facade verifies the signed query after this fixture assignment.
-		parse_str( $query, $_GET );
+		parse_str( $query, $parsed );
+		$_GET = $parsed;
+
+		return $parsed;
 	}
 }
 

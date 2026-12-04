@@ -187,7 +187,13 @@ final class CoreAdminInteractionFacade implements
 			'core:' . $action,
 			ProviderProfileAdminController::TARGET_KEY,
 			ProviderProfileAdminController::TARGET_SELECTOR,
-			add_query_arg( $args + $rotation, is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ),
+			add_query_arg(
+				array_map(
+					static fn ( int|string $value ): string => rawurlencode( (string) $value ),
+					$args + $rotation
+				),
+				is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' )
+			),
 			$contract['error']
 		);
 	}

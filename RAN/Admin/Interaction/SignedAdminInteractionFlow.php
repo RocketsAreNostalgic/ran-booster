@@ -296,7 +296,9 @@ final class SignedAdminInteractionFlow {
 		$error_id   = $this->query_string( self::QUERY_ERROR_REGION );
 		$nonce      = $this->query_string( self::QUERY_NONCE );
 		$lock       = $this->query_string( self::QUERY_LOCK );
-		if ( ( null !== $lock && 1 !== preg_match( WordPressUpdaterLock::OWNER_TOKEN, $lock ) )
+		// A present token must be one well-formed string: an array or oversized value fails the marker instead of reading as absent.
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Presence only; the token joins the marker nonce verified below.
+		if ( ( array_key_exists( self::QUERY_LOCK, $_GET ) && 1 !== preg_match( WordPressUpdaterLock::OWNER_TOKEN, (string) $lock ) )
 			|| null === $operation
 			|| null === $target
 			|| null === $kind

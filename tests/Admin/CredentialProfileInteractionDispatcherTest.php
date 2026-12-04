@@ -2122,9 +2122,30 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			'another well-formed token' => str_replace( $lock_arg, 'ran_booster_interaction_lock=' . rawurlencode( $other ), $url ),
 			'a malformed token'         => str_replace( $lock_arg, 'ran_booster_interaction_lock=1.2', $url ),
 			'the token removed'         => str_replace( '&' . $lock_arg, '', $url ),
+			// A value query_string() cannot read must not pass for an absent token.
+			'an array token'            => str_replace( $lock_arg, 'ran_booster_interaction_lock%5B%5D=1.2', $url ),
+			'an oversized token'        => str_replace( $lock_arg, 'ran_booster_interaction_lock=' . str_repeat( '1', 2049 ), $url ),
 		) as $label => $tampered ) {
 			self::assertNotSame( $url, $tampered, $label );
 			self::assertSame( '', $this->land_on( $tampered ), $label . ' must invalidate the whole signed outcome.' );
+		}
+
+		// The same values added to a marker that carried no token fail it too.
+		$interaction               = new CapturingProviderProfileInteraction();
+		$this->updater_lock        = $this->createStub( WordPressUpdaterLock::class );
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_POST['ran_booster']      = array(
+			'action'   => 'delete-access-profile',
+			'provider' => 'fixture',
+			'id'       => 'missing_profile',
+		);
+		$_GET                      = array( 'view' => 'credentials' );
+		$interaction->dispatch( $this->dispatcher( $this->createMock( Dashboard::class ), $this->secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore() ) );
+		$tokenless = (string) $interaction->url;
+		self::assertStringNotContainsString( 'ran_booster_interaction_lock', $tokenless );
+		self::assertNotSame( '', $this->land_on( $tokenless ) );
+		foreach ( array( 'ran_booster_interaction_lock%5B%5D=1.2', 'ran_booster_interaction_lock=' . str_repeat( '1', 2049 ) ) as $added ) {
+			self::assertSame( '', $this->land_on( $tokenless . '&' . $added ), $added );
 		}
 
 		// WordPress accepts a nonce from either tick.

@@ -977,6 +977,11 @@ final class SettingsPageTest extends TestCase {
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@id="ran-booster-save-numeric-bottom"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $general . '//*[@data-ran-booster-card-footer])' ) );
 
+		// The derived branch ceiling is background, so it sits once in the shared Popover beside the download hint (#783).
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form . '/fieldset[legend="Download limits"]/div[contains(@class, "ran-booster-popover-anchor")][p[@class="description" and .="Limits the compressed repository ZIP."]]/details[@data-ran-booster-popover and not(@open) and summary/span[@class="screen-reader-text" and .="About branch package limits"]]/div[@data-ran-booster-popover-content]/p[starts-with(., "Branch packages have a separate expanded-content ceiling of 200 MiB")])' ) );
+		self::assertSame( 1, substr_count( $html, 'expanded-content ceiling' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//details[@data-ran-booster-popover]/descendant-or-self::*[@id])' ), 'A popover holds no id, so no aria-describedby can point at text that leaves the page.' );
+
 		// Without JavaScript the native details keep every control reachable, open.
 		self::assertSame( 2.0, $xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure="settings-card"]/details[@open])' ) );
 	}

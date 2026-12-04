@@ -29,15 +29,20 @@ final class PortabilityViewTest extends TestCase {
 		$heading_panels = $xpath->query( '//*[@id="ran-booster-portability-heading"]/ancestor::*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-panel ")]' );
 		self::assertInstanceOf( \DOMNodeList::class, $heading_panels );
 		self::assertCount( 0, $heading_panels );
-		$export_copy       = $xpath->query( '//*[@id="ran-booster-portability-export"]//header/p' );
+		// The intro is background, so it sits in the shared Popover beside the heading (#783).
+		$export_copy       = $xpath->query( '//*[@id="ran-booster-portability-export"]//header/details[@data-ran-booster-popover]/div[@data-ran-booster-popover-content]/p' );
+		$export_paragraphs = $xpath->query( '//*[@id="ran-booster-portability-export"]//header/p' );
 		$export_disclosure = $xpath->query( '//*[@id="ran-booster-portability-export"]//header/details' );
 		$deletion_notice   = $xpath->query( '//*[@id="ran-booster-portability-export"]//header//*[contains(concat(" ", normalize-space(@class), " "), " notice ")]' );
 		self::assertInstanceOf( \DOMNodeList::class, $export_copy );
+		self::assertInstanceOf( \DOMNodeList::class, $export_paragraphs );
 		self::assertInstanceOf( \DOMNodeList::class, $export_disclosure );
 		self::assertInstanceOf( \DOMNodeList::class, $deletion_notice );
 		self::assertCount( 1, $export_copy );
-		self::assertCount( 0, $export_disclosure );
+		self::assertCount( 0, $export_paragraphs );
+		self::assertCount( 1, $export_disclosure );
 		self::assertCount( 0, $deletion_notice );
+		self::assertStringContainsString( '<span class="screen-reader-text">About Blueprints</span>', $html );
 		$description = $export_copy->item( 0 );
 		self::assertInstanceOf( \DOMElement::class, $description );
 		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes this platform-owned property in camelCase.

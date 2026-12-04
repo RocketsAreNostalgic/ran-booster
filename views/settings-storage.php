@@ -90,11 +90,11 @@ $storage_card_open = 'storage_healthy' !== $storage_status || null !== $storage_
 			<?php } ?>
 
 			<?php if ( $secrets_storage['can_provision'] ) { ?>
-				<p class="description"><?php esc_html_e( 'Booster checks a private location and, if it is safe, updates wp-config.php. The encrypted file and its separate database key are created when you save the first credential.', 'ran-booster' ); ?></p>
-				<form class="ran-booster-onboarding__storage-actions" method="post" action="<?php echo esc_url( $secrets_storage['action_url'] ); ?>">
+				<form class="ran-booster-onboarding__storage-actions ran-booster-popover-anchor" method="post" action="<?php echo esc_url( $secrets_storage['action_url'] ); ?>">
 					<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-create-secure-storage' ); ?>
 					<input type="hidden" name="ran_booster[action]" value="create-secure-storage">
 					<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"><?php esc_html_e( 'Set up default storage', 'ran-booster' ); ?></button>
+					<?php \RAN\Admin\Component\Popover::print( __( 'About default storage setup', 'ran-booster' ), '<p>' . esc_html__( 'Booster checks a private location and, if it is safe, updates wp-config.php. The encrypted file and its separate database key are created when you save the first credential.', 'ran-booster' ) . '</p>' ); ?>
 				</form>
 			<?php } elseif ( $storage_setup_unavailable ) { ?>
 				<p class="ran-booster-onboarding__storage-actions">
@@ -111,12 +111,12 @@ $storage_card_open = 'storage_healthy' !== $storage_status || null !== $storage_
 								<p class="description"><strong><?php esc_html_e( 'Verified storage directory:', 'ran-booster' ); ?></strong> <code><?php echo esc_html( $storage_recovery['candidate_directory'] ); ?></code></p>
 							<?php } ?>
 							<?php if ( $storage_recovery['can_adopt'] ) { ?>
-								<p class="description"><?php esc_html_e( 'This proves decryption, canonical storage and the current registered Git provider credential shape. It does not contact a Git provider or prove that a credential is still active. Adoption changes only Booster’s owned wp-config.php pointer; it does not move or delete files.', 'ran-booster' ); ?></p>
-								<form class="ran-booster-onboarding__storage-actions" method="post" action="<?php echo esc_url( $secrets_storage['action_url'] ); ?>">
+								<form class="ran-booster-onboarding__storage-actions ran-booster-popover-anchor" method="post" action="<?php echo esc_url( $secrets_storage['action_url'] ); ?>">
 									<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-adopt-secure-storage' ); ?>
 									<input type="hidden" name="ran_booster[action]" value="adopt-secure-storage">
 									<input type="hidden" name="ran_booster[recovery_token]" value="<?php echo esc_attr( $storage_recovery['token'] ); ?>">
 									<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"><?php esc_html_e( 'Adopt existing storage', 'ran-booster' ); ?></button>
+									<?php \RAN\Admin\Component\Popover::print( __( 'What this check proves', 'ran-booster' ), '<p>' . esc_html__( 'This proves decryption, canonical storage and the current registered Git provider credential shape. It does not contact a Git provider or prove that a credential is still active. Adoption changes only Booster’s owned wp-config.php pointer; it does not move or delete files.', 'ran-booster' ) . '</p>' ); ?>
 								</form>
 							<?php } else { ?>
 								<p class="ran-booster-onboarding__storage-actions">

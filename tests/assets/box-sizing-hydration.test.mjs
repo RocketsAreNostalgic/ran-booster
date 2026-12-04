@@ -188,6 +188,13 @@ const coverage = {
 	},
 	// Overlay-only: tooltips and Dialog inputs render on the client.
 	tooltip: () => {},
+	// The Popover positioner is portalled and wraps no server markup: the
+	// fallback <details> is hidden, not wrapped, so nothing in flow shifts.
+	popover: () => {
+		const script = read('assets/ran-booster-popover.js');
+		assert.match(script, /details\.hidden = true;/);
+		assert.doesNotMatch(script, /container:/);
+	},
 	'form/primitives/input-layout': () => {},
 };
 

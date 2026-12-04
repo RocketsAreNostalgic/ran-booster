@@ -79,6 +79,65 @@ no URL, flash or persistent draft store is added.
 Installed WordPress, assistive-technology and native-zoom acceptance are separate
 from synthetic browser fixtures and source gates.
 
+### Shared Popover for background hints
+
+Background hints on Settings, Troubleshooting and Transporter use the public
+`Popover` export of `@wordpress/ui` 0.26.0 (`Popover.Root`, `Trigger`, `Popup`,
+`Title` and `Close`), published on `window.ranBoosterUI.Popover` by the overlay
+module and driven by `assets/ran-booster-popover.js` on WordPress's own React
+(`wp-element`) (#783). Jetpack's `icon-tooltip` was a behaviour reference only;
+no Jetpack or `@wordpress/components` code is used.
+
+- **Markup:** `RAN\Admin\Component\Popover::print( $label, $content_html )`
+  renders a closed native `<details>` with an info toggle named by `$label`
+  (screen-reader text) and the escaped hint body. It carries no id.
+- **No JavaScript:** the toggle opens the text in place.
+- **Enhanced:** the script hides the `<details>`, adds a trigger of the same
+  24px size after it, and moves the same content node into the popup only
+  while it is open, so the text is never on the page twice. The popup is a
+  non-modal dialog titled by `$label`, with a Close button. The library owns
+  click, tap, Enter and Space activation, Escape and outside-click
+  dismissal, focus return to the trigger, RTL and the portal above Card
+  overflow. Booster sets `--wp-ui-popover-z-index` to its modal layer on the
+  positioner, so the popup covers the admin bar even where the WordPress
+  overlay slot is absent. An htmx cleanup or history snapshot restores the
+  fallback first; `htmx:load` enhances swapped-in hints.
+- **Before enhancement:** the module is deferred, so a reader can reach the
+  native hint first. A hint already open stays open and enhances when it is
+  closed. If its summary has focus, focus moves to the new trigger, and a
+  teardown hands it back to the summary.
+- **Layout:** put the hint beside its subject inside a
+  `.ran-booster-popover-anchor` row: a heading, a button or a short hint.
+  `<details>` is not phrasing content, so it never goes inside a heading,
+  label or paragraph.
+
+What may go in a popover: background a reader needs once, such as what a check
+proves or how a limit is derived. What may not: warnings, errors, destructive or
+credential consequences, consent, privacy notes, disabled-control reasons,
+status, and anything that gates a decision. Where a string mixes the two, only
+the background moves. Moving a string keeps its msgid. No `aria-describedby` may
+point at popover text, because the enhanced popover removes it from the page
+while closed.
+
+**Overlay size (owner decision, 4 December 2026).** The full Popover set does
+not fit the earlier overlay cap of 345,000 raw / 90,000 gzip bytes. The owner
+chose to raise the cap rather than grant a native Popover API exception.
+`scripts/build-ui.mjs` and `tests/assets/ui-runtime.test.mjs` now enforce
+375,000 raw / 96,000 gzip bytes. The foundation cap is unchanged.
+
+| Overlay bundle                     | Raw bytes | Gzip bytes | Modules |
+| ---------------------------------- | --------- | ---------- | ------- |
+| Before #783                        | 337,175   | 88,876     | 370     |
+| With `Popover` (Root, Trigger, Popup, Title, Close) | 370,288 | 94,714 | 401 |
+
+The added modules are Base UI's popover positioning. They add no third-party
+package to the bundle, so the shipped licence set is unchanged.
+
+Synthetic headless-Chrome checks covered keyboard, pointer, Escape,
+outside-click, focus return, layering, RTL, forced colours and the no-JavaScript
+fallback. Installed WordPress admin, screen reader and native zoom acceptance
+remain separate.
+
 ### Approved exception: snackbar host
 
 The owner approved one exception to the `@wordpress/ui` rule (#755):

@@ -898,9 +898,15 @@ class Booster {
 		wp_enqueue_style( 'ran-booster-styles' );
 		wp_enqueue_style( 'wp-components' );
 		$provider_dialog = 'toplevel_page_ran-booster' === $hook && $this->is_provider_admin_tab( $requested_tab );
-		$this->load_ui_assets( $provider_dialog || in_array( $hook, self::PACKAGE_PAGE_HOOKS, true ) || 'ran-booster_page_ran-booster-extensions' === $hook );
+		// Settings, Troubleshooting and Transporter background hints use the shared Popover (#783).
+		$popover_screen = $is_transporter_page || 'ran-booster_page_ran-booster-settings' === $hook || ( 'toplevel_page_ran-booster' === $hook && 'troubleshooting' === $requested_tab );
+		$this->load_ui_assets( $provider_dialog || $popover_screen || in_array( $hook, self::PACKAGE_PAGE_HOOKS, true ) || 'ran-booster_page_ran-booster-extensions' === $hook );
 		if ( $provider_dialog ) {
 			wp_enqueue_script( 'ran-booster-dialog' );
+		}
+		if ( $popover_screen ) {
+			$popover_script_path = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-popover.js';
+			wp_enqueue_script( 'ran-booster-popover', trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster-popover.js', array( 'wp-element' ), $this->asset_version( $popover_script_path ), true );
 		}
 		if ( 'ran-booster_page_ran-booster-settings' === $hook ) {
 			wp_enqueue_script( 'ran-booster-settings', trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster-settings.js', array( 'wp-i18n', 'ran-booster-cards', 'ran-booster-announce' ), $this->asset_version( trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-settings.js' ), true );

@@ -2121,6 +2121,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		foreach ( array(
 			'another well-formed token' => str_replace( $lock_arg, 'ran_booster_interaction_lock=' . rawurlencode( $other ), $url ),
 			'a malformed token'         => str_replace( $lock_arg, 'ran_booster_interaction_lock=1.2', $url ),
+			'a padded token'            => str_replace( $lock_arg, 'ran_booster_interaction_lock=' . rawurlencode( ' ' . $token . ' ' ), $url ),
 			'the token removed'         => str_replace( '&' . $lock_arg, '', $url ),
 			// A value query_string() cannot read must not pass for an absent token.
 			'an array token'            => str_replace( $lock_arg, 'ran_booster_interaction_lock%5B%5D=1.2', $url ),

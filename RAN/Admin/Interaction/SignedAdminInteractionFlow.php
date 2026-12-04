@@ -295,11 +295,21 @@ final class SignedAdminInteractionFlow {
 		$return_url = $this->query_string( self::QUERY_RETURN );
 		$error_id   = $this->query_string( self::QUERY_ERROR_REGION );
 		$nonce      = $this->query_string( self::QUERY_NONCE );
-		$lock       = $this->query_string( self::QUERY_LOCK );
-		// A present token must be one well-formed string: an array or oversized value fails the marker instead of reading as absent.
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Presence only; the token joins the marker nonce verified below.
-		if ( ( array_key_exists( self::QUERY_LOCK, $_GET ) && 1 !== preg_match( WordPressUpdaterLock::OWNER_TOKEN, (string) $lock ) )
-			|| null === $operation
+		$lock       = null;
+		// A present token must match verbatim: arrays, oversized values, or padding fail the marker instead of reading as absent.
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Presence and exact format only; the token joins the marker nonce verified below.
+		if ( array_key_exists( self::QUERY_LOCK, $_GET ) ) {
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Bounded and matched against OWNER_TOKEN before marker nonce verification.
+			$raw_lock = $_GET[ self::QUERY_LOCK ];
+			if ( ! is_string( $raw_lock ) || strlen( $raw_lock ) > 2048 ) {
+				return null;
+			}
+			$lock = wp_unslash( $raw_lock );
+			if ( 1 !== preg_match( WordPressUpdaterLock::OWNER_TOKEN, $lock ) ) {
+				return null;
+			}
+		}
+		if ( null === $operation
 			|| null === $target
 			|| null === $kind
 			|| null === $return_url

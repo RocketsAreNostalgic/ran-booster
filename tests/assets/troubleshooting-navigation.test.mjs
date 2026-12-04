@@ -357,6 +357,80 @@ test('a 200 response without the region keeps the view and shows its alert', () 
 	assert.deepEqual(state.error.focusOptions, { preventScroll: true });
 });
 
+// Run diagnostics posts from its enhanced-mutation form into the region.
+function diagnosticsPost(response, responseURL) {
+	const state = fixture();
+	const triggered = [];
+	const htmx = {
+		config: {},
+		trigger: (elt, name, detail) => triggered.push({ elt, name, detail }),
+	};
+	const context = init(state, { htmx });
+	context.location.href =
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=diagnostics#ran-booster-run-diagnostics-heading';
+	const form = {
+		closest: (selector) =>
+			selector === 'form[data-ran-booster-enhanced-mutation]'
+				? form
+				: null,
+		getAttribute: () => null,
+	};
+	const detail = request(state, form, response, responseURL);
+	state.emit('htmx:beforeRequest', { detail });
+	const event = beforeSwap(state, state, detail);
+	return { ...context, event, form, state, triggered };
+}
+
+test('a lapsed session sends Run diagnostics to this page, never the response URL', () => {
+	for (const [response, responseURL] of [
+		['<form id="loginform"></form>', 'https://attacker.example/landing'],
+		['<p>Sign in</p>', 'https://attacker.example/wp-login.php'],
+	]) {
+		const { assigned, event, navigation, triggered } = diagnosticsPost(
+			response,
+			responseURL
+		);
+
+		assert.equal(event.detail.shouldSwap, false);
+		assert.equal(event.defaultPrevented, true);
+		assert.deepEqual(assigned, [
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=diagnostics',
+		]);
+		assert.deepEqual(triggered, []);
+		assert.deepEqual(navigation, []);
+	}
+});
+
+test('a Run diagnostics 200 without the region keeps the view and fails through its form', () => {
+	const { assigned, event, form, state, triggered } = diagnosticsPost(
+		'<html><body><p>Request blocked</p></body></html>',
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting'
+	);
+
+	assert.equal(event.detail.shouldSwap, false);
+	assert.equal(event.defaultPrevented, true);
+	assert.deepEqual(assigned, []);
+	// The form's own failure path clears its busy controls and shows its alert.
+	assert.deepEqual(triggered, [
+		{ elt: form, name: 'htmx:swapError', detail: event.detail },
+	]);
+	assert.equal(state.region.isConnected, true);
+	// The tab strip's alert belongs to tab navigation and stays hidden.
+	assert.equal(state.error.hidden, true);
+});
+
+test('a Run diagnostics 200 holding the region still swaps', () => {
+	const { assigned, event, triggered } = diagnosticsPost(
+		regionPage,
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting'
+	);
+
+	assert.equal(event.detail.shouldSwap, true);
+	assert.equal(event.defaultPrevented, false);
+	assert.deepEqual(assigned, []);
+	assert.deepEqual(triggered, []);
+});
+
 test('a failed Troubleshooting tab request keeps the view and shows its alert', () => {
 	const state = fixture();
 	init(state);

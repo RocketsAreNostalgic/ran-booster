@@ -8318,3 +8318,117 @@ test('a queued Save HX-Location follow-up GET keeps inputs locked and delivers s
 		assert.deepEqual(assigned, []);
 	}
 });
+
+test('a Run diagnostics 200 without its region leaves the form idle with its alert shown', () => {
+	const state = fixture();
+	const regionId = 'ran-booster-troubleshooting-diagnostics-region';
+	// Both runtimes listen on one document, as on the Troubleshooting page.
+	const handlers = new Map();
+	const region = {
+		id: regionId,
+		isConnected: true,
+		addEventListener() {},
+		querySelector: (selector) =>
+			selector === '.ran-booster-troubleshooting__tabs' ? {} : null,
+	};
+	const document = {
+		...state.document,
+		addEventListener(name, handler, capture) {
+			const list = handlers.get(name) ?? [];
+			handlers.set(
+				name,
+				capture ? [handler, ...list] : [...list, handler]
+			);
+		},
+		getElementById: (id) =>
+			id === regionId ? region : state.document.getElementById(id),
+	};
+	const emit = (name, detail) => {
+		const event = {
+			defaultPrevented: false,
+			detail,
+			target: detail.elt,
+			preventDefault() {
+				this.defaultPrevented = true;
+			},
+		};
+		(handlers.get(name) ?? []).forEach((handler) => handler(event));
+		return event;
+	};
+	const htmx = {
+		config: {},
+		trigger(elt, name, detail) {
+			detail.elt = elt;
+			emit(name, detail);
+		},
+	};
+	state.form.closest = (selector) =>
+		selector === 'form[data-ran-booster-enhanced-mutation]'
+			? state.form
+			: null;
+	state.form.addEventListener = () => {};
+	state.form.removeEventListener = () => {};
+	loadFunction('initEnhancedMutationFeedback', {
+		document,
+		window: state.window,
+	})();
+	const start = legacySource.indexOf(
+		'\tfunction initProviderTaskNavigation('
+	);
+	const end = legacySource.indexOf('\tfunction initDocumentationDeepLinks(');
+	Function(
+		'CustomEvent',
+		'DOMParser',
+		'document',
+		'htmx',
+		'initProviderRepositoryFilter',
+		'window',
+		`"use strict"; ${legacySource.slice(start, end)}; initProviderTaskNavigation();`
+	)(
+		class {},
+		class {
+			parseFromString(html) {
+				return {
+					getElementById: (id) =>
+						html.includes(`id="${id}"`) ? {} : null,
+				};
+			}
+		},
+		document,
+		htmx,
+		() => {},
+		{ ...state.window, addEventListener() {} }
+	);
+
+	const detail = {
+		elt: state.form,
+		requestConfig: { elt: state.form },
+		serverResponse: '<html><body><p>Request blocked</p></body></html>',
+		shouldSwap: true,
+		target: region,
+		xhr: {
+			status: 200,
+			responseURL: 'https://example.test/wp-admin/admin.php',
+			addEventListener() {},
+			removeEventListener() {},
+		},
+	};
+	emit('htmx:beforeRequest', detail);
+	assert.equal(state.formAttributes.get('aria-busy'), 'true');
+	assert.equal(state.button.disabled, true);
+
+	const swap = emit('htmx:beforeSwap', detail);
+	emit('htmx:afterRequest', detail);
+
+	assert.equal(swap.detail.shouldSwap, false);
+	assert.equal(swap.defaultPrevented, true);
+	assert.deepEqual(state.assignedUrls, []);
+	assert.equal(state.formAttributes.has('aria-busy'), false);
+	assert.equal(state.button.disabled, false);
+	assert.equal(state.error.hidden, false);
+	assert.equal(
+		state.error.textContent,
+		'We could not complete that request. Please try again.'
+	);
+	assert.deepEqual(state.error.focusOptions, { preventScroll: true });
+});

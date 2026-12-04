@@ -602,38 +602,41 @@
 			}
 		}
 
-		// A Troubleshooting view must come back as a page holding its region. A
-		// lapsed session answers 200 with the login page, which hx-select would
-		// swap in as nothing. Returns false after handling the response itself.
-		function acceptsTroubleshootingResponse(detail) {
-			if (detail.target?.id !== troubleshootingRegion) {
-				return true;
-			}
+		// A swap must come back holding the region it replaces. A lapsed session
+		// answers 200 with the login page, and a proxy can answer 200 with its own
+		// page; hx-select would swap in nothing, and a bare swap the whole page.
+		// Returns 'swap' or, after cancelling the swap and its history push,
+		// 'login' once navigating for sign-in or 'failed'.
+		function checkRegionResponse(event) {
+			const detail = event.detail;
+			const id = detail.target?.id;
 			const response = new DOMParser().parseFromString(
 				String(detail.serverResponse ?? ''),
 				'text/html'
 			);
-			if (response.getElementById(troubleshootingRegion)) {
-				return true;
+			if (!id || response.getElementById(id)) {
+				return 'swap';
 			}
-			// Cancelling the swap also skips its history push.
 			detail.shouldSwap = false;
+			event.preventDefault?.();
 			let login = Boolean(response.getElementById('loginform'));
 			try {
 				login ||= new URL(
 					detail.xhr?.responseURL || ''
 				).pathname.endsWith('/wp-login.php');
 			} catch {}
-			const destination = (
-				detail.requestConfig?.elt || detail.elt
-			)?.getAttribute?.('href');
-			if (login && destination) {
-				activeRequest = null;
-				window.location.assign(destination);
-				return false;
+			if (!login) {
+				return 'failed';
 			}
-			revealFailure();
-			return false;
+			// Never the response URL: only the chosen link or this page.
+			const page = new URL(window.location.href);
+			page.hash = '';
+			window.location.assign(
+				(detail.requestConfig?.elt || detail.elt)?.getAttribute?.(
+					'href'
+				) || page.href
+			);
+			return 'login';
 		}
 
 		document.addEventListener('htmx:beforeRequest', function (event) {
@@ -662,16 +665,38 @@
 		document.addEventListener(
 			'htmx:beforeSwap',
 			function (event) {
+				const detail = event.detail;
+				if (!detail?.shouldSwap) {
+					return;
+				}
+				if (handlesTaskRegion(event)) {
+					if (detail.xhr !== activeRequest) {
+						return;
+					}
+					const outcome = checkRegionResponse(event);
+					if (outcome === 'swap') {
+						repositoryNavigation =
+							window.ranBoosterUI?.repositoryNavigation?.snapshot(
+								detail.target
+							);
+					} else if (outcome === 'login') {
+						activeRequest = null;
+					} else {
+						revealFailure();
+					}
+					return;
+				}
+				const form = (
+					detail.requestConfig?.elt || detail.elt
+				)?.closest?.('form[data-ran-booster-enhanced-mutation]');
 				if (
-					handlesTaskRegion(event) &&
-					event.detail.shouldSwap &&
-					event.detail.xhr === activeRequest &&
-					acceptsTroubleshootingResponse(event.detail)
+					form &&
+					detail.target?.id === troubleshootingRegion &&
+					checkRegionResponse(event) === 'failed'
 				) {
-					repositoryNavigation =
-						window.ranBoosterUI?.repositoryNavigation?.snapshot(
-							event.detail.target
-						);
+					// Run diagnostics reports through its form's own failure path,
+					// which clears the busy controls and shows the form's alert.
+					htmx.trigger(form, 'htmx:swapError', detail);
 				}
 			},
 			true

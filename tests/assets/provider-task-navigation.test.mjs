@@ -537,3 +537,166 @@ test('provider repository filter formats contextual plural translations in JavaS
 	]);
 	assert.equal(input.dataset.ranBoosterRepositoryFilterBound, 'true');
 });
+
+// A provider or repository tab swap whose 200 response may lack its region.
+function regionGuardFixture() {
+	const state = fixture();
+	const assigned = [];
+	const snapshots = [];
+	const init = loadFunction('initProviderTaskNavigation', {
+		CustomEvent: TestCustomEvent,
+		DOMParser: class {
+			parseFromString(html) {
+				return {
+					getElementById: (id) =>
+						html.includes(`id="${id}"`) ? {} : null,
+				};
+			}
+		},
+		document: state.document,
+		initProviderRepositoryFilter() {},
+		window: {
+			location: {
+				href: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=status#ran-booster-provider-tasks',
+				assign: (url) => assigned.push(url),
+			},
+			addEventListener() {},
+			ranBoosterUI: {
+				repositoryNavigation: {
+					snapshot: (region) => snapshots.push(region),
+				},
+			},
+		},
+	});
+	init();
+	const link = (href, strip) => ({
+		closest: (selector) => (selector === strip ? {} : null),
+		getAttribute: (name) => (name === 'href' ? href : null),
+	});
+	const swap = (target, elt, serverResponse, responseURL) => {
+		const detail = {
+			target,
+			elt,
+			requestConfig: { elt },
+			serverResponse,
+			shouldSwap: true,
+			xhr: { responseURL },
+		};
+		const event = {
+			defaultPrevented: false,
+			detail,
+			preventDefault() {
+				this.defaultPrevented = true;
+			},
+		};
+		state.listeners.get('htmx:beforeRequest')({ detail });
+		state.listeners.get('htmx:beforeSwap')(event);
+		state.listeners.get('htmx:afterRequest')({ detail });
+		return event;
+	};
+	return { assigned, link, snapshots, state, swap };
+}
+
+const taskHref =
+	'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories';
+const repositoryHref =
+	'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&repository=acme%2Fsite&view=branch';
+
+test('a lapsed session sends a provider or repository tab to its own link, never the response URL', () => {
+	const { assigned, link, snapshots, state, swap } = regionGuardFixture();
+	const taskTab = link(taskHref, null);
+	const repositoryTab = link(
+		repositoryHref,
+		'.ran-booster-repository-detail__tabs'
+	);
+	const profileRegion = { id: 'ran-booster-provider-profile-region' };
+
+	// The login form alone, served from another origin, proves a login page.
+	const byForm = swap(
+		state.panel,
+		taskTab,
+		'<form id="loginform"></form>',
+		'https://attacker.example/landing'
+	);
+	// A login page reached by redirect is known by its path alone.
+	const byPath = swap(
+		profileRegion,
+		repositoryTab,
+		'<p>Sign in</p>',
+		'https://attacker.example/wp-login.php?reauth=1'
+	);
+	// A control in the panel without a link of its own reloads this page.
+	const byControl = swap(
+		state.panel,
+		{ closest: () => ({}), getAttribute: () => null },
+		'<form id="loginform"></form>',
+		'https://example.test/wp-login.php'
+	);
+
+	for (const event of [byForm, byPath, byControl]) {
+		assert.equal(event.detail.shouldSwap, false);
+		assert.equal(event.defaultPrevented, true);
+	}
+	assert.deepEqual(assigned, [
+		taskHref,
+		repositoryHref,
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=status',
+	]);
+	assert.deepEqual(snapshots, []);
+	assert.equal(state.error.hidden, true);
+	// The view stays busy while the browser leaves for the login page.
+	assert.equal(state.attributes.get('aria-busy'), 'true');
+	assert.equal(state.progress.hidden, false);
+});
+
+test('a provider or repository tab 200 without its region keeps the view and shows its alert', () => {
+	for (const [target, strip] of [
+		[null, null],
+		[
+			{ id: 'ran-booster-provider-profile-region' },
+			'.ran-booster-repository-detail__tabs',
+		],
+	]) {
+		const { assigned, link, snapshots, state, swap } = regionGuardFixture();
+		const event = swap(
+			target || state.panel,
+			link(taskHref, strip),
+			'<html><body><p>Request blocked</p></body></html>',
+			'https://example.test/wp-admin/admin.php?page=ran-booster'
+		);
+
+		assert.equal(event.detail.shouldSwap, false);
+		assert.equal(event.defaultPrevented, true);
+		assert.deepEqual(assigned, []);
+		assert.deepEqual(snapshots, []);
+		assert.equal(state.attributes.has('aria-busy'), false);
+		assert.equal(state.progress.hidden, true);
+		assert.equal(state.error.hidden, false);
+		assert.deepEqual(state.error.focusOptions, { preventScroll: true });
+	}
+});
+
+test('a provider or repository tab 200 holding its region still swaps', () => {
+	const { assigned, link, snapshots, state, swap } = regionGuardFixture();
+	const profileRegion = { id: 'ran-booster-provider-profile-region' };
+	const task = swap(
+		state.panel,
+		link(taskHref, null),
+		'<section id="ran-booster-provider-task-panel"></section>',
+		taskHref
+	);
+	const repository = swap(
+		profileRegion,
+		link(repositoryHref, '.ran-booster-repository-detail__tabs'),
+		'<div id="ran-booster-provider-profile-region"></div>',
+		repositoryHref
+	);
+
+	for (const event of [task, repository]) {
+		assert.equal(event.detail.shouldSwap, true);
+		assert.equal(event.defaultPrevented, false);
+	}
+	assert.deepEqual(snapshots, [state.panel, profileRegion]);
+	assert.deepEqual(assigned, []);
+	assert.equal(state.error.hidden, true);
+});

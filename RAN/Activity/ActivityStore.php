@@ -45,6 +45,9 @@ final class ActivityStore {
 	/** @var array<string, int> WordPress's own update calls holding outcomes, by transient: the line the outermost call was at when the hold began. */
 	private static array $deferred = array();
 
+	/** @var array<string, int> The line of the outermost update call's first save, by transient: its preliminary save. */
+	private static array $preliminary = array();
+
 	public function __construct( private ?object $database = null, ?string $table = null ) {
 		if ( null === $this->database ) {
 			global $wpdb;
@@ -455,13 +458,23 @@ final class ActivityStore {
 	}
 
 	/**
-	 * Ends the hold when this save is the update call's own, begun after the hold: not its preliminary save, a save
-	 * nested inside another save, or one a nested call or another hook makes.
+	 * Ends the hold when this save is the update call's own final save, begun after the hold: not its preliminary
+	 * save, a save nested inside another save, or one a nested call or another hook makes. WordPress's update call
+	 * saves directly twice, preliminary then final from a later line, so a direct save from a line no later than
+	 * the recorded preliminary one starts a new call.
 	 */
 	public static function update_checks_saved( string $transient ): void {
 		[ $calls, $saves ] = self::update_calls( $transient );
-		if ( 1 === $saves && 1 === count( $calls ) && 'set_site_transient' === $calls[0][0] && $calls[0][1] > ( self::$deferred[ $transient ] ?? PHP_INT_MAX ) ) {
-			unset( self::$deferred[ $transient ] );
+		if ( 1 === $saves && 1 === count( $calls ) && 'set_site_transient' === $calls[0][0] ) {
+			$line = $calls[0][1];
+			if ( $line <= ( self::$preliminary[ $transient ] ?? PHP_INT_MAX ) ) {
+				self::$preliminary[ $transient ] = $line;
+			} else {
+				unset( self::$preliminary[ $transient ] );
+				if ( $line > ( self::$deferred[ $transient ] ?? PHP_INT_MAX ) ) {
+					unset( self::$deferred[ $transient ] );
+				}
+			}
 		}
 		self::release();
 	}

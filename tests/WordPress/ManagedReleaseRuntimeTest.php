@@ -724,6 +724,54 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertSame( array( '1700000002' ), $lock->releases );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_booster_shutdown_work_finishes_before_a_held_activity_listener_can_throw(): void {
+		[ $registrar, $lock ] = $this->native_plugin_registrar( $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL ) );
+		$extra                = array_merge( self::NATIVE_EXTRA, array( 'temp_backup' => array( 'slug' => 'example' ) ) );
+		$upgrader             = (object) array(
+			'result' => array(),
+			'skin'   => (object) array( 'result' => new \WP_Error( 'install_failed', 'failed' ) ),
+		);
+		self::assertFalse( $registrar->authorize_native_download( false, 'package.zip', $upgrader, $extra ) );
+		self::assertFalse( $registrar->fence_native_mutation( false, $extra ) );
+		// WordPress may still restore a failed update, so its lock is released at shutdown.
+		$registrar->complete_native_mutation( $upgrader, $extra );
+		self::assertSame( array(), $lock->releases );
+		$invalidated = new \ArrayObject();
+		[ $facade ]  = $this->switch_facade(
+			static fn (): string => 'failed',
+			invalidate_native: static function ( string $type, string $identifier = '' ) use ( $invalidated ): void {
+				$invalidated->append( "{$type} {$identifier}" );
+			}
+		);
+		self::assertFalse( $facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' )->successful() );
+		// An outcome still held at shutdown, whose listener throws.
+		$seen = new \ArrayObject();
+		( new \ReflectionProperty( \RAN\Activity\ActivityStore::class, 'held' ) )->setValue(
+			null,
+			array(
+				static function () use ( $seen, $lock, $invalidated ): never {
+					$seen->exchangeArray( array( $lock->releases, $invalidated->getArrayCopy() ) );
+					throw new \DomainException( 'Listener failure.' );
+				},
+			)
+		);
+
+		// WordPress runs shutdown callbacks by priority, then in the order they were added, until one throws.
+		$shutdown = array_values( array_filter( $GLOBALS['ran_booster_runtime_actions'], static fn ( array $action ): bool => 'shutdown' === $action['hook'] ) );
+		usort( $shutdown, static fn ( array $first, array $second ): int => $first['priority'] <=> $second['priority'] );
+		try {
+			foreach ( $shutdown as $action ) {
+				( $action['callback'] )();
+			}
+			self::fail( 'The held listener must throw.' );
+		} catch ( \DomainException $exception ) {
+			self::assertSame( 'Listener failure.', $exception->getMessage() );
+		}
+		self::assertSame( array( array( '1700000002' ), array( 'plugin example/example.php' ) ), $seen->getArrayCopy() );
+	}
+
 	public function test_native_begin_refuses_a_second_owner_and_keeps_the_first(): void {
 		[ $registrar, $lock ] = $this->native_plugin_registrar( $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL ) );
 		self::assertFalse( $registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA ) );
@@ -1935,7 +1983,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertSame( array(), $invalidated );
 		$rechecks = $this->shutdown_rechecks();
 		self::assertCount( 1, $rechecks );
-		self::assertSame( PHP_INT_MAX, $rechecks[0]['priority'] );
+		self::assertSame( PHP_INT_MAX - 1, $rechecks[0]['priority'] );
 		( $rechecks[0]['callback'] )();
 		self::assertSame( array( array( 'plugin', 'example/example.php' ) ), $invalidated );
 		if ( 'failed' === $install ) {
@@ -5828,6 +5876,31 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		// The inner call's checks are held through the outer preliminary save; all six run before any announcement.
 		self::assertSame( array( array( 'no_candidates', 6, $GLOBALS['ran_booster_saves'] ) ), $heard->getArrayCopy() );
 		self::assertSame( "{$transient}=checked", end( $GLOBALS['ran_booster_saves'] ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	#[DataProvider( 'update_calls' )]
+	public function test_a_call_started_from_the_initial_read_never_lets_the_preliminary_save_announce( string $transient ): void {
+		$heard                               = $this->update_call_world();
+		$GLOBALS['ran_booster_update_calls'] = array(
+			array( self::check( 'no_newer_candidate' ), self::check( 'release_list_failed' ), self::check( 'update_available' ) ),
+			array( self::check( 'no_candidates' ), self::check( 'no_candidates' ), self::check( 'no_candidates' ) ),
+		);
+		// A site_transient_{$transient} filter on the call's first read starts the same check again.
+		$GLOBALS['ran_booster_read_filters'] = array(
+			static function ( string $reading ): void {
+				if ( ! isset( $GLOBALS['ran_booster_started'] ) ) {
+					$GLOBALS['ran_booster_started'] = true;
+					self::update( $reading )();
+				}
+			},
+		);
+		self::first_listener_throws( self::update( $transient ) );
+
+		// The outer preliminary save released nothing; every inner and outer package ran before the outer final save.
+		self::assertSame( array( array( 'no_candidates', 6, $GLOBALS['ran_booster_saves'] ) ), $heard->getArrayCopy() );
+		self::assertSame( array( "{$transient}=preliminary", "{$transient}=checked", "{$transient}=preliminary", "{$transient}=checked" ), $GLOBALS['ran_booster_saves'] );
 	}
 
 	#[RunInSeparateProcess]

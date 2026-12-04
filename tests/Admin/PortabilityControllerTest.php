@@ -1637,16 +1637,20 @@ final class PortabilityControllerTest extends TestCase {
 	}
 
 	/** @return iterable<string, array{string, array{int, string|null}}> */
-	public static function listener_buffers_cleanup_leaves(): iterable {
-		// WordPress's shutdown flush cannot remove the unremovable buffer either, so both stay open until exit.
-		yield 'unremovable' => array( 'unremovable', array( 2, null ) );
+	public static function export_request_ends(): iterable {
+		// WordPress's shutdown flush cannot remove the unremovable buffer either; it stays open beneath the export's
+		// shutdown buffer until exit.
+		yield 'a listener leaves an unremovable buffer' => array( 'unremovable', array( 3, null ) );
 		// Only WordPress's shutdown flush runs the listener's handler, so its failure surfaces there.
-		yield 'own handler' => array( 'own handler', array( 1, 'Handler failure.' ) );
+		yield 'a listener leaves a buffer with its own handler' => array( 'own handler', array( 1, 'Handler failure.' ) );
+		// An earlier held outcome's listener throws, so the export's outcome waits for the shutdown announcement,
+		// which runs after WordPress has flushed every buffer.
+		yield 'an earlier held listener throws' => array( 'held', array( 1, null ) );
 	}
 
 	/** @param array{int, string|null} $shutdown */
-	#[DataProvider( 'listener_buffers_cleanup_leaves' )]
-	public function test_a_listener_buffer_cleanup_cannot_safely_close_ends_it_and_keeps_the_listener_exception( string $buffer, array $shutdown ): void {
+	#[DataProvider( 'export_request_ends' )]
+	public function test_nothing_follows_the_export_zip_and_the_listener_exception_escapes_intact( string $buffer, array $shutdown ): void {
 		$repo_root = realpath( dirname( __DIR__, 2 ) );
 		self::assertIsString( $repo_root );
 		// A child process, because PHPUnit cannot remove a buffer PHP marks unremovable; PHP closes it at exit.
@@ -1661,6 +1665,12 @@ namespace RAN\Admin {
 	}
 }
 namespace {
+	// WordPress's add_action(), keeping each shutdown callback with its priority.
+	function add_action( string $hook, callable $callback, int $priority = 10 ): bool {
+		$GLOBALS['ran_booster_shutdown'][] = array( $priority, $callback );
+		return true;
+	}
+
 	require $argv[1] . '/vendor/autoload.php';
 	require $argv[1] . '/tests/Activity/ActivityWordPressFunctions.php';
 	require $argv[1] . '/tests/Activity/ActivityConnection.php';
@@ -1699,7 +1709,12 @@ namespace {
 		( new \ReflectionClass( \RAN\Admin\ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
 		activity: new \RAN\Activity\ActivityStore( $database, 'test_activity' )
 	);
-	$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function () use ( $argv ): void {
+	$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $argv ): void {
+		$GLOBALS['ran_booster_heard'][] = $record['operation'];
+		if ( 'held' === $argv[2] ) {
+			echo 'printed';
+			return;
+		}
 		if ( 'unremovable' === $argv[2] ) {
 			ob_start( null, 0, PHP_OUTPUT_HANDLER_STDFLAGS & ~PHP_OUTPUT_HANDLER_REMOVABLE );
 		} else {
@@ -1712,15 +1727,31 @@ namespace {
 		echo 'trailing';
 		throw new \DomainException( 'Listener failure.' );
 	};
+	// Booster's release checks announce what is still held at shutdown, after its own shutdown work.
+	add_action( 'shutdown', array( \RAN\Activity\ActivityStore::class, 'announce_held' ), PHP_INT_MAX );
+	if ( 'held' === $argv[2] ) {
+		// Held work the export runs inside already holds an outcome whose listener throws.
+		( new \ReflectionProperty( \RAN\Activity\ActivityStore::class, 'held' ) )->setValue(
+			null,
+			array(
+				static function (): never {
+					throw new \DomainException( 'Listener failure.' );
+				},
+			)
+		);
+	}
 	echo 'ZIP-BYTES';
 	$caught = null;
 	try {
-		( new \ReflectionClass( $controller ) )->getMethod( 'record_export' )->invoke( $controller, new \RAN\Portability\PackageBlueprint( array( new \RAN\Portability\BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'R_example', 'owner/example', 'main', null ) ) ) );
+		\RAN\Activity\ActivityStore::announce_after(
+			static fn () => ( new \ReflectionClass( $controller ) )->getMethod( 'record_export' )->invoke( $controller, new \RAN\Portability\PackageBlueprint( array( new \RAN\Portability\BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'R_example', 'owner/example', 'main', null ) ) ) )
+		);
 	} catch ( \Throwable $exception ) {
 		$caught = $exception;
 	}
 	$open = ob_get_level();
-	// WordPress's shutdown flush, wp_ob_end_flush_all(), then meets the buffers the listener left.
+	// WordPress's shutdown action: wp_ob_end_flush_all() first meets the buffers the listener left, then the other
+	// callbacks run by priority.
 	$failure = null;
 	// Its notices for a buffer it cannot remove are not under test.
 	set_error_handler( static fn (): bool => true );
@@ -1728,11 +1759,15 @@ namespace {
 		for ( $levels = ob_get_level(), $i = 0; $i < $levels; $i++ ) {
 			ob_end_flush();
 		}
+		usort( $GLOBALS['ran_booster_shutdown'], static fn ( array $first, array $second ): int => $first[0] <=> $second[0] );
+		foreach ( $GLOBALS['ran_booster_shutdown'] as $action ) {
+			( $action[1] )();
+		}
 	} catch ( \Throwable $exception ) {
 		$failure = $exception->getMessage();
 	}
 	// Reported on stderr: anything printed now may land in a buffer the listener left open.
-	fwrite( STDERR, json_encode( array( get_debug_type( $caught ), $caught?->getMessage(), null === $caught?->getPrevious(), $open, array( ob_get_level(), $failure ) ) ) );
+	fwrite( STDERR, json_encode( array( get_debug_type( $caught ), $caught?->getMessage(), null === $caught?->getPrevious(), $open, array( ob_get_level(), $failure ), $GLOBALS['ran_booster_heard'] ?? array() ) ) );
 }
 PHP;
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- An unremovable output buffer can only be closed when its own process exits.
@@ -1754,11 +1789,12 @@ PHP;
 		fclose( $pipes[2] );
 		self::assertSame( 0, proc_close( $process ), (string) $stderr );
 
-		// Cleanup stopped at the listener's buffer without running its code, the listener's exception escaped
-		// intact, and nothing reached the response after the ZIP through shutdown or exit: the export's
-		// discarding buffer lies beneath the listener's.
-		self::assertSame( array( 'DomainException', 'Listener failure.', true, 2, $shutdown ), json_decode( (string) $stderr, true, 4, JSON_THROW_ON_ERROR ) );
+		// Nothing reached the response after the ZIP through shutdown or exit: the export's discarding buffer lies
+		// beneath any the listener left, and its shutdown buffer holds what the shutdown announcement prints.
+		// Cleanup ran no listener code, so the listener's exception escaped intact, and the export was announced.
 		self::assertSame( 'ZIP-BYTES', $stdout );
+		$open = 'held' === $buffer ? 0 : 2;
+		self::assertSame( array( 'DomainException', 'Listener failure.', true, $open, $shutdown, array( 'blueprint.export' ) ), json_decode( (string) $stderr, true, 4, JSON_THROW_ON_ERROR ) );
 	}
 
 	public function test_an_export_inside_held_work_announces_before_the_request_ends(): void {

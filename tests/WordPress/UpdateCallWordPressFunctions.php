@@ -1,7 +1,7 @@
 <?php
 /**
  * Global WordPress update-call doubles, required only inside separate-process tests: Booster matches these exact
- * global names on the call stack. Each wp_update_*() call takes the next queued package list, saves its transient,
+ * global names on the call stack. Each wp_update_*() call takes the next queued package list, reads its transient through the queued read filters, saves it,
  * runs each package's check and saves it again (the checked value unless a test queues an unchanged one); set_site_transient() runs the queued pre-save filters, skips an
  * unchanged value without firing anything, and otherwise writes and fires the save action Booster listens on.
  *
@@ -15,6 +15,7 @@ if ( ! function_exists( 'wp_update_plugins' ) ) {
 	function wp_update_plugins( mixed $extra_stats = array() ): void {
 		unset( $extra_stats );
 		$packages = array_shift( $GLOBALS['ran_booster_update_calls'] ) ?? array();
+		get_site_transient( 'update_plugins' );
 		set_site_transient( 'update_plugins', 'preliminary' );
 		foreach ( $packages as $package ) {
 			$package();
@@ -28,11 +29,22 @@ if ( ! function_exists( 'wp_update_themes' ) ) {
 	function wp_update_themes( mixed $extra_stats = array() ): void {
 		unset( $extra_stats );
 		$packages = array_shift( $GLOBALS['ran_booster_update_calls'] ) ?? array();
+		get_site_transient( 'update_themes' );
 		set_site_transient( 'update_themes', 'preliminary' );
 		foreach ( $packages as $package ) {
 			$package();
 		}
 		set_site_transient( 'update_themes', $GLOBALS['ran_booster_checked']['update_themes'] ?? 'checked' );
+	}
+}
+
+if ( ! function_exists( 'get_site_transient' ) ) {
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
+	function get_site_transient( string $transient ): mixed {
+		foreach ( $GLOBALS['ran_booster_read_filters'] ?? array() as $filter ) {
+			$filter( $transient );
+		}
+		return $GLOBALS['ran_booster_transients'][ $transient ] ?? false;
 	}
 }
 

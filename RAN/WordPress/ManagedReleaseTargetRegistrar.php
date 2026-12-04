@@ -148,11 +148,12 @@ final class ManagedReleaseTargetRegistrar {
 			add_action( 'ran_wp_release_updater_check_started_v1', array( $this, 'activity_check_started' ), 1 );
 			add_action( 'ran_wp_release_updater_check_completed_v1', array( $this, 'activity_check_completed' ), 1, 2 );
 			// WordPress's own check announces its outcomes once its transient is written. WordPress fires nothing after
-			// it decides an unchanged value needs no write, so those wait for the next announcement or the request's end.
+			// it decides an unchanged value needs no write, so those wait for the next announcement or the request's end,
+			// after Booster's own shutdown work at PHP_INT_MAX - 1 so a listener's exception cannot skip it.
 			foreach ( array( 'update_plugins', 'update_themes' ) as $transient ) {
 				add_action( "set_site_transient_{$transient}", static fn () => self::announce_update_checks( $transient ), PHP_INT_MAX, 0 );
 			}
-			add_action( 'shutdown', array( \RAN\Activity\ActivityStore::class, 'announce_held' ), 10, 0 );
+			add_action( 'shutdown', array( \RAN\Activity\ActivityStore::class, 'announce_held' ), PHP_INT_MAX, 0 );
 			if ( $attach_deferred_hooks ) {
 				add_filter( 'upgrader_pre_download', array( $this, 'authorize_native_download' ), PHP_INT_MIN, 4 );
 				add_filter( 'upgrader_pre_install', array( $this, 'fence_native_mutation' ), 1, 2 );
@@ -509,7 +510,7 @@ final class ManagedReleaseTargetRegistrar {
 						$this->complete_pending_native_mutation( $upgrader, $key );
 					}
 				},
-				PHP_INT_MAX,
+				PHP_INT_MAX - 1,
 				0
 			);
 		}
@@ -747,7 +748,7 @@ final class ManagedReleaseTargetRegistrar {
 		$failed  = ( $upgrader->skin->result ?? null ) instanceof \WP_Error
 			|| ( $upgrader->result ?? null ) instanceof \WP_Error;
 		if ( $failed && $pending['restore'] && ( ! function_exists( 'doing_action' ) || ! doing_action( 'shutdown' ) ) ) {
-			add_action( 'shutdown', $release, PHP_INT_MAX, 0 );
+			add_action( 'shutdown', $release, PHP_INT_MAX - 1, 0 );
 
 			return;
 		}

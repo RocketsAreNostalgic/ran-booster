@@ -120,6 +120,18 @@ final readonly class PortabilityController {
 	private function record_export( PackageBlueprint $blueprint ): void {
 		$level     = ob_get_level();
 		$buffering = ob_start( static fn (): string => '' );
+		// Outcomes a listener's exception leaves queued for WordPress's shutdown announcement, which runs after its
+		// flush of every buffer, are announced inside a discarding buffer too, so nothing ever follows the ZIP.
+		if ( function_exists( 'add_action' ) ) {
+			add_action(
+				'shutdown',
+				static function (): void {
+					ob_start( static fn (): string => '' );
+				},
+				PHP_INT_MAX - 1,
+				0
+			);
+		}
 		try {
 			\RAN\Activity\ActivityStore::announce_after(
 				function () use ( $blueprint ): void {

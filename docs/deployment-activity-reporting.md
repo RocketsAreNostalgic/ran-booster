@@ -265,18 +265,23 @@ completion work for the operation:
   its own output handler, without running that handler, so a listener's
   exception is never replaced. A listener must not close output buffers it did
   not open: PHP cannot stop one that closes Booster's buffer from writing after
-  the ZIP. It must not leave an unremovable buffer or one with its own handler
-  open either: those stay open past WordPress's `shutdown` action, which runs
-  the handler and lets its failure end the request;
+  the ZIP. It must not leave a buffer with its own output handler open either:
+  WordPress's `wp_ob_end_flush_all()` runs that handler at `shutdown`, and a
+  failure there ends the request. Nor may it leave an unremovable buffer open:
+  WordPress cannot flush it at `shutdown` and reports a notice for each
+  attempt, and it stays open until PHP exits. Outcomes still held when a
+  listener's exception escapes the export are announced at `shutdown` inside a
+  buffer that also discards what they print;
 - a Blueprint apply: listeners run after the package's result is settled and
   logged, and before the response is sent, so a listener cannot turn that
   result into a failure;
-- an adoption through the Portability API: listeners run after the adoption
-  result is settled, so a listener cannot turn that result into a failure.
-  Called on its own, the adoption announces before `apply()` returns. Called
-  inside other Booster work that holds announcements, or inside a WordPress
-  update check, its outcome waits with that work's and fires when the
-  outermost of them finishes;
+- an adoption through the Portability API: `apply()` records no Activity row
+  of its own. An outcome recorded while it runs is announced after the
+  adoption result is settled, so a listener cannot turn that result into a
+  failure, and before `apply()` returns, unless `apply()` was called inside
+  other Booster work that holds announcements or inside a WordPress update
+  check already holding them. Then the outcome waits with theirs and fires
+  when the outermost of them finishes;
 - a WordPress update check that Booster did not start, such as the scheduled
   check or the plugins page: when the check writes changed update data, its
   listeners run once `wp_update_plugins()` or `wp_update_themes()` has checked

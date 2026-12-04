@@ -25,6 +25,7 @@ use RAN\Secrets\SecretsFile;
 use RAN\Secrets\WpConfigSecretsPathWriter;
 use RAN\Storage\Database;
 use RAN\Storage\SchemaConnection;
+use RAN\WordPress\ManagedReleaseConfiguration;
 use RuntimeException;
 
 /**
@@ -197,10 +198,21 @@ class LocalDataRemover {
 		}
 		$read_error           = static fn (): string => (string) $database->last_error;
 		$database->last_error = '';
-		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Authoritative prepared read; cleanup must distinguish absence from errors.
-		$rows = $database->get_results( $query );
-		if ( ! is_array( $rows ) || '' !== $read_error() ) {
-			throw new RuntimeException( 'Booster could not verify recorded work before cleanup.' );
+		if ( $database instanceof \wpdb || property_exists( $database, 'last_result' ) ) {
+			$read_result           = static fn (): mixed => $database->last_result;
+			$database->last_result = null;
+			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Authoritative prepared read; cleanup must distinguish cancelled queries and errors from empty results.
+			$result = $database->query( $query );
+			$rows   = $read_result();
+			if ( false === $result || ! is_array( $rows ) || ( is_int( $result ) && count( $rows ) !== $result ) || '' !== $read_error() ) {
+				throw new RuntimeException( 'Booster could not verify recorded work before cleanup.' );
+			}
+		} else {
+			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Authoritative prepared read; cleanup must distinguish absence from errors.
+			$rows = $database->get_results( $query );
+			if ( ! is_array( $rows ) || '' !== $read_error() ) {
+				throw new RuntimeException( 'Booster could not verify recorded work before cleanup.' );
+			}
 		}
 		foreach ( $rows as $row ) {
 			if ( ! is_object( $row ) ) {
@@ -222,8 +234,7 @@ class LocalDataRemover {
 	protected function clear_updater_state(): void {
 		$database = $this->database;
 		if ( ! function_exists( 'delete_option' )
-			|| ! function_exists( 'get_site_transient' )
-			|| ! function_exists( 'set_site_transient' )
+			|| ! $this->has_update_transient_storage()
 			|| ( ! $database instanceof \wpdb && ! $database instanceof SchemaConnection )
 			|| ! isset( $database->options )
 			|| ! is_string( $database->options )
@@ -234,7 +245,7 @@ class LocalDataRemover {
 
 		$targets = $this->owned_updater_targets();
 
-		foreach ( $this->updater_authority_options( $targets ) as $option ) {
+		foreach ( $targets['options'] as $option ) {
 			delete_option( $option );
 			if ( ! $this->option_is_absent( $option ) ) {
 				throw new RuntimeException( 'Booster updater state could not be removed.' );
@@ -259,7 +270,7 @@ class LocalDataRemover {
 		}
 	}
 
-	/** @return array{plugin: list<string>, theme: list<string>} */
+	/** @return array{plugin: list<string>, theme: list<string>, options: list<string>} */
 	private function owned_updater_targets(): array {
 		$plugin_targets = array( 'ran-booster/ran-booster.php' );
 		if ( defined( 'WP_UNINSTALL_PLUGIN' ) && is_string( constant( 'WP_UNINSTALL_PLUGIN' ) ) && '' !== constant( 'WP_UNINSTALL_PLUGIN' ) ) {
@@ -277,37 +288,57 @@ class LocalDataRemover {
 			}
 		}
 
+		$plugin_targets = array_values( array_unique( $plugin_targets ) );
+		$options        = array();
+		foreach ( $plugin_targets as $identifier ) {
+			$options = array_merge( $options, $this->plugin_authority_options( $identifier, null ) );
+		}
+
 		$managed = $this->managed_release_targets();
 
 		return array(
-			'plugin' => array_values( array_unique( array_merge( $plugin_targets, $managed['plugin'] ) ) ),
-			'theme'  => array_values( array_unique( $managed['theme'] ) ),
+			'plugin'  => array_values( array_unique( array_merge( $plugin_targets, $managed['plugin'] ) ) ),
+			'theme'   => array_values( array_unique( $managed['theme'] ) ),
+			'options' => array_values( array_unique( array_merge( $options, $managed['options'] ) ) ),
 		);
 	}
 
 	/**
-	 * Derive exact legacy updater authority option keys only for verified Booster-owned targets.
+	 * Derive exact legacy updater authority option keys for a verified Booster-owned plugin target.
 	 *
-	 * @param array{plugin: list<string>, theme: list<string>} $targets
 	 * @return list<string>
 	 */
-	private function updater_authority_options( array $targets ): array {
-		$options = array();
-		foreach ( $targets['plugin'] as $identifier ) {
-			$normalized = trim( str_replace( '\\', '/', $identifier ), '/' );
-			$directory  = dirname( $normalized );
-			$file       = basename( $normalized );
-			if ( '' === $directory || '.' === $directory || '' === $file ) {
-				continue;
-			}
+	private function plugin_authority_options( string $identifier, ?ManagedReleaseConfiguration $configuration ): array {
+		$normalized = trim( str_replace( '\\', '/', $identifier ), '/' );
+		$directory  = dirname( $normalized );
+		$file       = basename( $normalized );
+		$options    = array();
+		if ( '' !== $directory && '.' !== $directory && '' !== $file ) {
 			$options[] = $this->package_updater_authority_option( 'plugin', $directory, $file );
 		}
-		foreach ( $targets['theme'] as $stylesheet ) {
-			$normalized = trim( str_replace( '\\', '/', $stylesheet ), '/' );
-			if ( '' === $normalized || str_contains( $normalized, '/' ) ) {
-				continue;
+		if ( null !== $configuration ) {
+			if ( '' !== $file ) {
+				$options[] = $this->package_updater_authority_option( 'plugin', $configuration->package_root(), $file );
 			}
+			$options[] = $this->package_updater_authority_option( 'plugin', $configuration->package_root(), $configuration->metadata_file() );
+		}
+
+		return array_values( array_unique( $options ) );
+	}
+
+	/**
+	 * Derive exact legacy updater authority option keys for a verified Booster-owned theme target.
+	 *
+	 * @return list<string>
+	 */
+	private function theme_authority_options( string $stylesheet, ?ManagedReleaseConfiguration $configuration ): array {
+		$normalized = trim( str_replace( '\\', '/', $stylesheet ), '/' );
+		$options    = array();
+		if ( '' !== $normalized && ! str_contains( $normalized, '/' ) ) {
 			$options[] = $this->package_updater_authority_option( 'theme', $normalized, 'style.css' );
+		}
+		if ( null !== $configuration ) {
+			$options[] = $this->package_updater_authority_option( 'theme', $configuration->package_root(), 'style.css' );
 		}
 
 		return array_values( array_unique( $options ) );
@@ -319,9 +350,54 @@ class LocalDataRemover {
 		return self::UPDATER_OPTION_PREFIX . substr( hash( 'sha256', $target ), 0, 32 );
 	}
 
+	private function has_update_transient_storage(): bool {
+		if ( function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache() ) {
+			return function_exists( 'wp_cache_get' ) && function_exists( 'wp_cache_set' );
+		}
+
+		return ( function_exists( 'get_site_option' ) && function_exists( 'update_site_option' ) )
+			|| ( function_exists( 'get_site_transient' ) && function_exists( 'set_site_transient' ) );
+	}
+
 	/**
-	 * Prune only verified Booster-owned keys from a shared WordPress update transient without
-	 * ever deleting the whole transient on write failure.
+	 * Read the raw stored update transient without running offer-projection read filters
+	 * (`site_transient_update_*`), keeping single-site, multisite and object-cache storage aligned.
+	 */
+	private function read_raw_update_transient( string $transient_name ): mixed {
+		if ( function_exists( 'wp_using_ext_object_cache' )
+			&& wp_using_ext_object_cache()
+			&& function_exists( 'wp_cache_get' )
+		) {
+			return wp_cache_get( $transient_name, 'site-transient' );
+		}
+		if ( function_exists( 'get_site_option' ) ) {
+			return get_site_option( '_site_transient_' . $transient_name );
+		}
+
+		return get_site_transient( $transient_name );
+	}
+
+	/**
+	 * Persist the raw stored update transient without running `pre_set_site_transient_update_*`
+	 * write filters, never deleting the shared transient on failure.
+	 */
+	private function write_raw_update_transient( string $transient_name, object $value ): bool {
+		if ( function_exists( 'wp_using_ext_object_cache' )
+			&& wp_using_ext_object_cache()
+			&& function_exists( 'wp_cache_set' )
+		) {
+			return wp_cache_set( $transient_name, $value, 'site-transient', 0 );
+		}
+		if ( function_exists( 'update_site_option' ) ) {
+			return update_site_option( '_site_transient_' . $transient_name, $value );
+		}
+
+		return set_site_transient( $transient_name, $value );
+	}
+
+	/**
+	 * Prune only verified Booster-owned keys from the raw stored WordPress update transient
+	 * without ever deleting the shared transient on write failure.
 	 *
 	 * @param list<string> $targets
 	 */
@@ -331,7 +407,7 @@ class LocalDataRemover {
 		}
 
 		try {
-			$transient = get_site_transient( $transient_name );
+			$transient = $this->read_raw_update_transient( $transient_name );
 		} catch ( \Throwable ) {
 			throw new RuntimeException( 'Booster updater state could not be removed.' );
 		}
@@ -357,16 +433,8 @@ class LocalDataRemover {
 		}
 
 		try {
-			$written = set_site_transient( $transient_name, $copy );
-		} catch ( \Throwable ) {
-			throw new RuntimeException( 'Booster updater state could not be removed.' );
-		}
-		if ( true === $written ) {
-			return;
-		}
-
-		try {
-			$stored = get_site_transient( $transient_name );
+			$this->write_raw_update_transient( $transient_name, $copy );
+			$stored = $this->read_raw_update_transient( $transient_name );
 		} catch ( \Throwable ) {
 			throw new RuntimeException( 'Booster updater state could not be removed.' );
 		}
@@ -391,11 +459,12 @@ class LocalDataRemover {
 		return false;
 	}
 
-	/** @return array{plugin: list<string>, theme: list<string>} */
+	/** @return array{plugin: list<string>, theme: list<string>, options: list<string>} */
 	private function managed_release_targets(): array {
 		$empty    = array(
-			'plugin' => array(),
-			'theme'  => array(),
+			'plugin'  => array(),
+			'theme'   => array(),
+			'options' => array(),
 		);
 		$database = $this->database;
 		if ( null === $this->verified_table_prefix
@@ -430,7 +499,7 @@ class LocalDataRemover {
 			$rows = $this->custody_rows(
 				$database,
 				$database->prepare(
-					'SELECT package_type, package FROM %i WHERE source = %s',
+					'SELECT package_type, package, release_configuration FROM %i WHERE source = %s',
 					$table,
 					PackageSource::RELEASE_ASSET->value
 				)
@@ -446,10 +515,22 @@ class LocalDataRemover {
 			if ( ! is_string( $package ) || '' === $package ) {
 				throw new RuntimeException( 'Booster updater state could not be removed.' );
 			}
+			$configuration = null;
+			$raw_config    = $row->release_configuration ?? null;
+			if ( is_string( $raw_config ) && '' !== $raw_config ) {
+				try {
+					$configuration = ManagedReleaseConfiguration::from_json( $raw_config );
+				// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Fall back to the installed identifier when damaged configuration JSON is encountered during uninstall.
+				} catch ( \InvalidArgumentException ) {
+					// Damaged configuration must not trap uninstall when the installed package identifier is valid.
+				}
+			}
 			if ( 1 === $type || '1' === $type ) {
 				$targets['plugin'][] = $package;
+				$targets['options']  = array_merge( $targets['options'], $this->plugin_authority_options( $package, $configuration ) );
 			} elseif ( 2 === $type || '2' === $type ) {
 				$targets['theme'][] = $package;
+				$targets['options'] = array_merge( $targets['options'], $this->theme_authority_options( $package, $configuration ) );
 			} else {
 				throw new RuntimeException( 'Booster updater state could not be removed.' );
 			}
@@ -554,8 +635,7 @@ class LocalDataRemover {
 		if ( ! function_exists( 'wp_clear_scheduled_hook' )
 			|| ! function_exists( 'delete_option' )
 			|| ! function_exists( 'get_option' )
-			|| ! function_exists( 'get_site_transient' )
-			|| ! function_exists( 'set_site_transient' )
+			|| ! $this->has_update_transient_storage()
 			|| ! function_exists( 'delete_metadata' )
 			|| ! isset( $this->database->prefix, $this->database->usermeta )
 			|| ! is_string( $this->database->prefix )

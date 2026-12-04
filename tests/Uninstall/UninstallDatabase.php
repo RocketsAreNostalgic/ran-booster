@@ -23,11 +23,14 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 	/** @var array<string, list<int>> */
 	public array $user_meta = array();
 
-	public ?string $failure_contains      = null;
-	public ?string $read_failure_contains = null;
+	public ?string $failure_contains         = null;
+	public ?string $read_failure_contains    = null;
+	public ?string $cancelled_query_contains = null;
+	/** @var list<object>|null */
+	public ?array $last_result = null;
 	/** @var list<array{state:?string,resolved_at:mixed,resolved_by:mixed,provider:string}> */
 	public array $attempts = array();
-	/** @var list<array{package_type:int,package:string,source:string}> */
+	/** @var list<array{package_type:int,package:string,source:string,release_configuration?:?string}> */
 	public array $packages = array();
 	/** @var list<string> */
 	public array $reads = array();
@@ -159,14 +162,15 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 			}
 			return array();
 		}
-		if ( preg_match( '/^SELECT package_type, package FROM `([^`]+)` WHERE source = \'([^\']+)\'$/', $query, $matches ) === 1 && $matches[1] === $this->prefix . 'ran_booster_packages' ) {
+		if ( preg_match( '/^SELECT package_type, package, release_configuration FROM `([^`]+)` WHERE source = \'([^\']+)\'$/', $query, $matches ) === 1 && $matches[1] === $this->prefix . 'ran_booster_packages' ) {
 			$source = stripslashes( $matches[2] );
 			$rows   = array();
 			foreach ( $this->packages as $package ) {
 				if ( $package['source'] === $source ) {
 					$rows[] = (object) array(
-						'package_type' => $package['package_type'],
-						'package'      => $package['package'],
+						'package_type'          => $package['package_type'],
+						'package'               => $package['package'],
+						'release_configuration' => $package['release_configuration'] ?? null,
 					);
 				}
 			}
@@ -199,6 +203,22 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 	}
 
 	public function query( string $query ): int|false {
+		if ( str_starts_with( $query, 'SELECT ' ) ) {
+			// Match real wpdb::query(): flush() resets last_result to array() and last_error to '' before filtering.
+			$this->last_error  = '';
+			$this->last_result = array();
+			if ( null !== $this->cancelled_query_contains && str_contains( $query, $this->cancelled_query_contains ) ) {
+				$this->reads[] = $query;
+				return false;
+			}
+			$rows = $this->get_results( $query );
+			if ( ! is_array( $rows ) ) {
+				return false;
+			}
+			$this->last_result = array_values( $rows );
+
+			return count( $this->last_result );
+		}
 		$this->writes[] = $query;
 		if ( null !== $this->failure_contains && str_contains( $query, $this->failure_contains ) ) {
 			return false;

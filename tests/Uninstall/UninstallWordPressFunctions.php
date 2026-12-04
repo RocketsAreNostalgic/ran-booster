@@ -35,7 +35,14 @@ if ( ! function_exists( 'delete_site_transient' ) ) {
 if ( ! function_exists( 'get_site_transient' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- The isolated uninstall fixture must provide this exact WordPress function identity.
 	function get_site_transient( string $name ): mixed {
-		return $GLOBALS['ran_booster_uninstall_transients'][ $name ] ?? false;
+		$GLOBALS['ran_booster_uninstall_filtered_transient_calls'][] = 'get:' . $name;
+		$value  = $GLOBALS['ran_booster_uninstall_transients'][ $name ] ?? false;
+		$filter = $GLOBALS['ran_booster_uninstall_transient_read_filter'] ?? null;
+		if ( is_callable( $filter ) ) {
+			return $filter( $name, $value );
+		}
+
+		return $value;
 	}
 }
 
@@ -43,11 +50,65 @@ if ( ! function_exists( 'set_site_transient' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- The isolated uninstall fixture must provide this exact WordPress function identity.
 	function set_site_transient( string $name, mixed $value, int $expiration = 0 ): bool {
 		unset( $expiration );
-		$GLOBALS['ran_booster_uninstall_written_transients'][] = $name;
+		$GLOBALS['ran_booster_uninstall_filtered_transient_calls'][] = 'set:' . $name;
+		$GLOBALS['ran_booster_uninstall_written_transients'][]       = $name;
 		if ( ( $GLOBALS['ran_booster_uninstall_unwritable_transient'] ?? null ) === $name ) {
 			return false;
 		}
+		$filter = $GLOBALS['ran_booster_uninstall_transient_write_filter'] ?? null;
+		if ( is_callable( $filter ) ) {
+			$value = $filter( $name, $value );
+		}
 		$GLOBALS['ran_booster_uninstall_transients'][ $name ] = $value;
+
+		return true;
+	}
+}
+
+if ( ! function_exists( 'get_site_option' ) ) {
+	function get_site_option( string $option, mixed $default = false ): mixed { // phpcs:ignore Universal.NamingConventions.NoReservedKeywordParameterNames.defaultFound, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Preserve the WordPress function parameter signature. The isolated uninstall fixture must provide this exact WordPress function identity.
+		if ( str_starts_with( $option, '_site_transient_' ) ) {
+			$name = substr( $option, strlen( '_site_transient_' ) );
+
+			return $GLOBALS['ran_booster_uninstall_transients'][ $name ] ?? $default;
+		}
+
+		return $GLOBALS['ran_booster_uninstall_options'][ $option ] ?? $default;
+	}
+}
+
+if ( ! function_exists( 'update_site_option' ) ) {
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- The isolated uninstall fixture must provide this exact WordPress function identity.
+	function update_site_option( string $option, mixed $value ): bool {
+		if ( str_starts_with( $option, '_site_transient_' ) ) {
+			$name = substr( $option, strlen( '_site_transient_' ) );
+			$GLOBALS['ran_booster_uninstall_written_transients'][] = $name;
+			if ( ( $GLOBALS['ran_booster_uninstall_unwritable_transient'] ?? null ) === $name ) {
+				return false;
+			}
+			if ( ( $GLOBALS['ran_booster_uninstall_transient_persist_noop'] ?? null ) === $name ) {
+				return true;
+			}
+			$GLOBALS['ran_booster_uninstall_transients'][ $name ] = $value;
+
+			return true;
+		}
+		$GLOBALS['ran_booster_uninstall_options'][ $option ] = $value;
+
+		return true;
+	}
+}
+
+if ( ! function_exists( 'delete_site_option' ) ) {
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- The isolated uninstall fixture must provide this exact WordPress function identity.
+	function delete_site_option( string $option ): bool {
+		$GLOBALS['ran_booster_uninstall_deleted_site_options'][] = $option;
+		if ( str_starts_with( $option, '_site_transient_' ) ) {
+			unset( $GLOBALS['ran_booster_uninstall_transients'][ substr( $option, strlen( '_site_transient_' ) ) ] );
+
+			return true;
+		}
+		unset( $GLOBALS['ran_booster_uninstall_options'][ $option ] );
 
 		return true;
 	}

@@ -915,6 +915,65 @@ Core remains source-agnostic and exception-contains each hook independently.
 These hooks are not a registry, dashboard tab or whole-view replacement, and
 they supply no Core service or data.
 
+Transporter fires both hooks through `do_action()`, so priorities,
+`remove_action()` and `add_action()` during dispatch, `doing_action()`,
+`did_action()`, `current_filter()` and the `all` hook behave as usual. Core runs
+each callback inside its own output buffer and `Throwable` boundary, including
+callbacks added during dispatch, and restores the original callables
+afterwards. A failing callback loses only its own output, and Core logs the
+failure once under the `portability_migration_modes_render` or
+`portability_migration_flows_render` step. Core collects or discards any
+removable buffer a callback opens and leaves open, even when that buffer's
+handler throws. A callback must not close a buffer it did not open: anything it
+prints after closing Core's buffer is discarded. A callback must never leave a
+non-removable buffer open. Core drops that callback's output from Transporter
+pairing, logs `unremovable_buffer`, and clears the stuck buffer when it is
+cleanable. PHP forbids unwinding past a non-removable buffer, though, so bytes
+printed before the buffer opened, or inside one that is not cleanable, cannot
+be suppressed and reach the response when PHP flushes its buffers at exit.
+When a callback throws after opening a non-removable buffer, its one
+`portability_migration_*_render` failure line records the exception instead of
+`unremovable_buffer`, and cleanup still stops at that buffer without a PHP
+diagnostic. Core wraps the migration callbacks registered before dispatch. It
+also registers a temporary callback at `PHP_INT_MAX` on the `all` hook, which
+WordPress runs before any priority of the migration hook. So a migration
+callback added, at any priority, by an `all` observer that runs before that
+temporary callback is wrapped too. An `all` observer that runs after Core’s
+sentinel can add a migration callback. Same-dispatch wrapping then depends on
+whether an already-wrapped listener re-scans the hook before WordPress enters
+the new callback’s priority.
+
+Each modes callback prints one tile: exactly one element with
+`data-portability-mode="<mode>"` and no `.ran-booster-portability__flow`
+element. Each flows callback prints one flow: exactly one
+`.ran-booster-portability__flow` element with
+`id="ran-booster-portability-<mode>"` and no `data-portability-mode` element.
+A mode matches `\A[a-z0-9][a-z0-9-]{0,63}\z`: it starts with a lowercase
+letter or digit, followed by up to 63 lowercase letters, digits or hyphens. The
+page script opens the same names from a `#ran-booster-portability-<mode>` link.
+Any other `ran-booster-portability-*` ID in either chunk must start with
+`ran-booster-portability-<mode>-`, and the flow root ID appears only once. IDs
+outside that namespace, such as `ran-booster-wp-pusher-token`, are the add-on's
+own. Core reads the markup with `WP_HTML_Tag_Processor` after decoding
+entities.
+
+Core owns the IDs on its Transporter page. A mode is reserved when its first
+hyphen-separated segment is one that Core's own `ran-booster-portability-*` IDs
+start with: `credential`, `credentials`, `export`, `file`, `heading`, `import`,
+`mode`, `package`, `password`, `review` or `target`. Core renders a mode only
+when exactly one successfully rendered tile and one successfully rendered flow
+claim that mode name (the zero-argument hooks do not carry callback ownership
+identity). If more than one callback claims a mode on either hook, Core drops
+every tile and flow for that mode. Core also drops both pairs when two pairs
+print the same `ran-booster-portability-*` ID, for example when mode `alpha`
+nests `ran-booster-portability-alpha-heading` and mode `alpha-heading` exists.
+Use a mode named for your add-on, such as `wp-pusher`. Every dropped chunk is
+logged with an `outcome_code` of `invalid`, `reserved`, `duplicate`,
+`unpaired` or `unremovable_buffer`. Core wraps its own Create and Open tiles and the
+add-on tiles in separate groups; add-ons print only their own tile. When no
+pair survives, Core shows its own link to Extensions in place of the add-on
+tiles.
+
 Core's release-management controls obtain each mutation's purpose-specific
 nonce action from the internal `ReleaseTrackingFacade`. The action is bound to
 the operation, package type, exact identifier and current source revision. The

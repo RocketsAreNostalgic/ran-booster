@@ -490,6 +490,51 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertStringContainsString( '0 plugins selected', $html );
 	}
 
+	public function test_list_reinstall_wires_its_disabled_reason_and_the_one_that_outlasts_a_run(): void {
+		$in_progress = 'A reinstall is already in progress.';
+		$disabled    = 'Set Updates to Manual or Automatic before reinstalling.';
+		$review      = 'Review the prior deployment in Activity before reinstalling.';
+		$offline     = 'Restore the Git provider before reinstalling.';
+		$cases       = array(
+			'enabled'                       => array( DeploymentPolicy::MANUAL, true, null, '', null ),
+			'disabled policy'               => array( DeploymentPolicy::DISABLED, true, null, $disabled, null ),
+			'running, enabled afterwards'   => array( DeploymentPolicy::MANUAL, true, 'running', $in_progress, $review ),
+			'running with updates disabled' => array( DeploymentPolicy::DISABLED, true, 'running', $in_progress, $disabled ),
+			'queued without a provider'     => array( DeploymentPolicy::MANUAL, false, 'queued', $in_progress, $offline ),
+		);
+		foreach ( $cases as $label => list( $policy, $registered, $state, $reason, $settled ) ) {
+			$package = $this->package();
+			$package->set_deployment_policy( $policy );
+			$packages          = array( $package );
+			$package_view      = PackagePagePresenter::plugin();
+			$package_providers = $registered ? array( $this->package_list_provider() ) : array();
+			$package_activity  = array(
+				'items'       => array(
+					(string) $package->get_identifier() => array(
+						'latest'          => null === $state ? null : $this->attempt( 5, $state, null ),
+						'last_successful' => null,
+					),
+				),
+				'unavailable' => false,
+			);
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/index.php';
+			$html = (string) ob_get_clean();
+			$tag  = preg_match( '/<button\b[^>]*data-ran-booster-update-button[^>]*>/s', $html, $matches ) ? $matches[0] : '';
+
+			self::assertNotSame( '', $tag, $label );
+			self::assertSame( '' !== $reason, str_contains( $tag, 'aria-describedby="ran-booster-reinstall-reason-1"' ), $label );
+			self::assertSame( '' !== $reason, str_contains( $html, 'class="ran-booster-reason-tooltip" data-ran-booster-reason-tooltip>' ), $label );
+			self::assertStringContainsString( 'id="ran-booster-reinstall-reason-1" class="ran-booster-reason-tooltip__bubble" role="tooltip" hidden>' . $reason . '</span>', $html, $label );
+			if ( null === $settled ) {
+				self::assertStringNotContainsString( 'data-ran-booster-settled-reason', $tag, $label );
+			} else {
+				self::assertStringContainsString( 'data-ran-booster-settled-reason="' . $settled . '"', $tag, $label );
+			}
+		}
+	}
+
 	public function test_manual_automation_remains_independent_from_word_press_activation(): void {
 		$package = $this->package();
 		$package->set_deployment_policy( DeploymentPolicy::MANUAL );

@@ -4,11 +4,19 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
-
+#[RunTestsInSeparateProcesses]
 final class PortabilityViewTest extends TestCase {
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
+	protected function setUp(): void {
+		parent::setUp();
+		// The view dispatches its migration hooks through the plugin API, so only this test's own process loads these doubles.
+		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
+		require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+	}
 
 	public function test_renders_the_two_modes_and_an_empty_import_review(): void {
 		$html = $this->render_view();
@@ -687,84 +695,6 @@ final class PortabilityViewTest extends TestCase {
 
 		self::assertSame( 128, substr_count( $html, 'data-portability-row="' ) );
 		self::assertStringContainsString( 'data-portability-row="127" data-portability-action="install"', $html );
-	}
-
-	public function test_migration_flow_hook_is_zero_argument_and_discards_partial_failure_output(): void {
-		$argument_count = null;
-		$GLOBALS['ran_booster_admin_view_actions']['ran_booster_portability_render_migration_flows'] = array(
-			static function () use ( &$argument_count ): void {
-				$argument_count = func_num_args();
-				echo '<p>Safe guidance</p>';
-			},
-		);
-
-		try {
-			$html = $this->render_view();
-			self::assertSame( 0, $argument_count );
-			self::assertStringContainsString( '<p>Safe guidance</p>', $html );
-
-			$GLOBALS['ran_booster_admin_view_actions']['ran_booster_portability_render_migration_flows'] = array(
-				static function (): void {
-					echo 'guidance-secret-canary';
-					throw new \RuntimeException( 'fixture failure' );
-				},
-			);
-
-			self::assertStringNotContainsString( 'guidance-secret-canary', $this->render_view() );
-		} finally {
-			unset( $GLOBALS['ran_booster_admin_view_actions']['ran_booster_portability_render_migration_flows'] );
-		}
-	}
-
-	public function test_extension_mode_renders_with_the_chooser_before_its_flow(): void {
-		$GLOBALS['ran_booster_admin_view_actions']['ran_booster_portability_render_migration_modes'] = array(
-			static function (): void {
-				echo '<button data-portability-mode="fixture" aria-controls="ran-booster-portability-fixture">Fixture migration</button>';
-			},
-		);
-		$GLOBALS['ran_booster_admin_view_actions']['ran_booster_portability_render_migration_flows'] = array(
-			static function (): void {
-				echo '<section class="ran-booster-portability__flow fixture-migration" id="ran-booster-portability-fixture" hidden>Fixture flow</section>';
-			},
-		);
-
-		try {
-			$html = $this->render_view();
-		} finally {
-			unset(
-				$GLOBALS['ran_booster_admin_view_actions']['ran_booster_portability_render_migration_modes'],
-				$GLOBALS['ran_booster_admin_view_actions']['ran_booster_portability_render_migration_flows']
-			);
-		}
-
-		$create  = strpos( $html, 'data-portability-mode="export"' );
-		$open    = strpos( $html, 'data-portability-mode="import"' );
-		$fixture = strpos( $html, 'data-portability-mode="fixture"' );
-		$flow    = strpos( $html, 'id="ran-booster-portability-fixture"' );
-
-		self::assertSame( 3, substr_count( $html, 'data-portability-mode=' ) );
-		self::assertIsInt( $create );
-		self::assertIsInt( $open );
-		self::assertIsInt( $fixture );
-		self::assertIsInt( $flow );
-		self::assertLessThan( $open, $create );
-		self::assertLessThan( $fixture, $open );
-		self::assertLessThan( $flow, $fixture );
-		$document = new \DOMDocument();
-		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-		$xpath = new \DOMXPath( $document );
-		$cards = $xpath->query( '//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-portability ")]/*[@data-ran-booster-card="transporter"]' );
-		self::assertInstanceOf( \DOMNodeList::class, $cards );
-		self::assertCount( 3, $cards );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-portability ")]/*[self::header]//h2)' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-portability-export" and @hidden and @aria-labelledby="ran-booster-portability-export-heading"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-portability-import" and @hidden and @aria-labelledby="ran-booster-portability-import-heading"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-portability-mode="fixture" and @aria-controls="ran-booster-portability-fixture"])' ) );
-		self::assertGreaterThan( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-portability-export"]//input)' ) );
-		self::assertGreaterThan( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-portability-import"]//input)' ) );
-		$migration_flow = $xpath->query( '//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-portability ")]/*[@id="ran-booster-portability-fixture" and @hidden and contains(concat(" ", normalize-space(@class), " "), " ran-booster-portability__flow ")]' );
-		self::assertInstanceOf( \DOMNodeList::class, $migration_flow );
-		self::assertCount( 1, $migration_flow );
 	}
 
 	/**

@@ -467,6 +467,31 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-troubleshooting__core-updates', $troubleshooting );
 	}
 
+	public function test_transporter_chooser_layout_follows_the_server_rendered_state(): void {
+		$css    = $this->asset( 'ran-booster-onboarding.css' );
+		$view   = $this->view( 'portability.php' );
+		$native = '.ran-booster-admin .ran-booster-portability__mode-options--native {';
+
+		// The view names the state; the stylesheet never counts tiles.
+		self::assertStringContainsString( "ran-booster-portability__mode-options--<?php echo array() === \$portability_migration['modes'] ? 'native' : 'migration'; ?>", $view );
+		self::assertDoesNotMatchRegularExpression( '/portability__mode[^{]*:(?:has|nth-child|nth-of-type|only-child|first-child|last-child)\b/', $css );
+		// No migrator: Create, Open and the Extensions link share one row of three equal columns.
+		self::assertMatchesRegularExpression( '/\.ran-booster-portability__mode-options--native \{\s*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/', $css );
+		self::assertMatchesRegularExpression( '/\.ran-booster-portability__mode-options--native\s+\.ran-booster-portability__mode-group \{\s*display: contents;/', $css );
+		// Migrators: two columns; each group is a flex column whose tiles grow to the shared height.
+		self::assertMatchesRegularExpression( '/\.ran-booster-portability__mode-options--migration \{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/', $css );
+		self::assertMatchesRegularExpression( '/\.ran-booster-portability__mode-options--migration\s+\.ran-booster-portability__mode-group \{\s*display: flex;\s*flex-direction: column;/', $css );
+		self::assertMatchesRegularExpression( '/\.ran-booster-portability__mode-options--migration\s+\.ran-booster-portability__mode-group\s+> \* \{\s*flex: 1 1 auto;/', $css );
+		// The Extensions link stays quieter than the two Core choices.
+		self::assertMatchesRegularExpression( '/\.ran-booster-portability__mode--extensions \{\s*border-style: dashed;/', $css );
+		// At 782px and below one column wins over both states: same specificity, later in the file.
+		$narrow = strpos( $css, "@media screen and (max-width: 782px) {\n\t.ran-booster-admin .ran-booster-portability__mode-options," );
+		self::assertIsInt( $narrow );
+		self::assertMatchesRegularExpression( '/\.ran-booster-portability__mode-options,[^{]*\{\s*grid-template-columns: minmax\(0, 1fr\);/', substr( $css, $narrow ) );
+		self::assertLessThan( $narrow, strpos( $css, $native ) );
+		self::assertLessThan( $narrow, strpos( $css, '.ran-booster-admin .ran-booster-portability__mode-options--migration {' ) );
+	}
+
 	public function test_admin_primitives_own_shared_panel_and_action_row_contracts(): void {
 		$primitives = $this->asset( 'ran-booster/25-admin-primitives.css' );
 		$debug      = $this->view( 'debug-capture.php' );
@@ -1953,7 +1978,7 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( 'initPortabilityExportSelection();', $script );
 		self::assertStringContainsString( 'initPortabilityModeChooser();', $script );
 		self::assertStringContainsString( 'initPortabilityExportSelection();', $script );
-		self::assertStringContainsString( '^#ran-booster-portability-([a-z0-9-]+)$', $script );
+		self::assertStringContainsString( '^#ran-booster-portability-([a-z0-9][a-z0-9-]{0,63})$', $script );
 		self::assertStringContainsString( 'selectMode(requestedMode);', $script );
 	}
 

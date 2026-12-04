@@ -575,16 +575,9 @@ final class PackageAdminController {
 			if ( 'unavailable' === $result->error_code && isset( $data['lock'] ) && 1 === preg_match( WordPressUpdaterLock::OWNER_TOKEN, $data['lock'] ) ) {
 				$dashboard->name_refusing_lock_owner( $data['lock'] );
 			}
-			$can_follow = current_user_can( 'manage_options' );
-			$errors     = array(
+			$errors = array(
 				'credential_unavailable' => __( 'A selected package does not have its required repository credential.', 'ran-booster' ),
 				'invalid_request'        => __( 'Choose a bulk action and a supported number of managed packages.', 'ran-booster' ),
-				'provider_unavailable'   => sprintf(
-					/* translators: 1: opening link tag to Extensions, or nothing; 2: closing link tag, or nothing. */
-					esc_html__( 'A selected package uses an unavailable %1$sGit provider%2$s.', 'ran-booster' ),
-					$can_follow ? '<a href="' . esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster-extensions' ) . '">' : '',
-					$can_follow ? '</a>' : ''
-				),
 				'stale'                  => __( 'A selected managed package changed or is no longer available. Refresh and try again.', 'ran-booster' ),
 				'unavailable'            => __( 'Booster could not safely complete this bulk action. No success was reported.', 'ran-booster' ),
 				'webhook_unavailable'    => __( 'A selected package Git provider does not support Automatic deployment.', 'ran-booster' ),

@@ -379,28 +379,6 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		return $captured;
 	}
 
-	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
-	public function test_the_bulk_provider_notice_links_extensions_on_the_network_admin_on_multisite(): void {
-		$GLOBALS['ran_booster_dashboard_test_multisite'] = true;
-		$_POST      = array();
-		$controller = new PackageAdminController();
-		$url        = $controller->bulk_redirect( 'plugin', BulkPackageResult::error( BulkPackageAction::QUEUE_UPDATE, 2, 'provider_unavailable' ), array() );
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.WP.AlternativeFunctions.parse_url_parse_url -- The test reconstructs the signed redirect query.
-		parse_str( (string) parse_url( $url, PHP_URL_QUERY ), $_GET );
-		$messages = array();
-		$controller->add_bulk_notice(
-			$this->createMock( Dashboard::class ),
-			'plugin',
-			static function ( array $message ) use ( &$messages ): void {
-				$messages[] = $message;
-			}
-		);
-
-		self::assertCount( 1, $messages );
-		self::assertSame( 'A selected package uses an unavailable <a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-extensions">Git provider</a>.', $messages[0]['message'] );
-	}
-
 	public function test_a_refused_bulk_action_names_the_refusing_lock_owner_on_its_signed_result_page(): void {
 		$previous_database = $GLOBALS['wpdb'] ?? null;
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The real updater lock reads its row through this isolated fake.
@@ -443,25 +421,6 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the database boundary replaced above.
 			$GLOBALS['wpdb'] = $previous_database;
 		}
-	}
-
-	public function test_bulk_notices_stay_plain_for_a_user_who_cannot_open_the_targets(): void {
-		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
-		$_POST                                    = array();
-		$controller                               = new PackageAdminController();
-		$url                                      = $controller->bulk_redirect( 'plugin', BulkPackageResult::error( BulkPackageAction::QUEUE_UPDATE, 2, 'provider_unavailable' ), array() );
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.WP.AlternativeFunctions.parse_url_parse_url -- The test reconstructs the signed redirect query.
-		parse_str( (string) parse_url( $url, PHP_URL_QUERY ), $_GET );
-		$messages = array();
-		$controller->add_bulk_notice(
-			$this->createMock( Dashboard::class ),
-			'plugin',
-			static function ( array $message ) use ( &$messages ): void {
-				$messages[] = $message;
-			}
-		);
-
-		self::assertSame( 'A selected package uses an unavailable Git provider.', $messages[0]['message'] );
 	}
 
 	public function test_refusal_copy_with_a_link_reaches_the_notice_as_markup_and_keeps_the_log_context_to_codes(): void {

@@ -2213,6 +2213,24 @@ final class RepeatPackageViewTest extends TestCase {
 		$unlocked = $this->form_by_id( (string) ob_get_clean(), 'ran-booster-package-create-form' );
 		self::assertMatchesRegularExpression( '/<input type="checkbox" name="ran_booster\[dry-run\]" aria-describedby="ran-booster-link-installed-help"  >/', $unlocked );
 		self::assertStringContainsString( 'Manage an installed plugin without deploying it; its folder name must match the repository.', $unlocked );
+
+		// Literal entity-like and percent-like plugin filenames double-encode cleanly and never alias.
+		$exact_cases = array(
+			'my-plugin/a&amp;b.php' => 'my-plugin/a&amp;amp;b.php',
+			'my-plugin/a&b.php'     => 'my-plugin/a&amp;b.php',
+			'my-plugin/m%20ain.php' => 'my-plugin/m%20ain.php',
+			'my-plugin/main.php'    => 'my-plugin/main.php',
+		);
+		foreach ( $exact_cases as $raw_identifier => $expected_html ) {
+			$connect_identifier = $raw_identifier;
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+			$rendered = $this->form_by_id( (string) ob_get_clean(), 'ran-booster-package-create-form' );
+
+			self::assertStringContainsString( '<code>' . $expected_html . '</code>', $rendered, $raw_identifier );
+			self::assertStringContainsString( '<input type="hidden" name="ran_booster[file]" value="' . $expected_html . '">', $rendered, $raw_identifier );
+			self::assertSame( $raw_identifier, html_entity_decode( $expected_html, ENT_QUOTES | ENT_HTML5, 'UTF-8' ), 'HTML attribute round-trip must return the exact clicked plugin.' );
+		}
 	}
 
 	/** @return array{default_provider: string, providers: list<array<string, mixed>>} */

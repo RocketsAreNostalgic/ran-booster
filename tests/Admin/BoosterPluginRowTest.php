@@ -178,6 +178,7 @@ final class BoosterPluginRowTest extends TestCase {
 		$connect = static fn ( string $query ): array => array( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&amp;' . $query . '">Connect to Booster</a>' );
 
 		self::assertSame( $connect( 'connect=my-plugin%2Fmy-plugin.php&amp;provider=gh&amp;repository=Owner%2Fmy-plugin' ), $this->row( 'my-plugin/my-plugin.php', 'https://github.com/Owner/my-plugin' ), 'Rule 1 fills in the provider and repository.' );
+		self::assertSame( $connect( 'connect=dot-repo%2Fdot-repo.php&amp;provider=gh&amp;repository=github%2F.github' ), $this->row( 'dot-repo/dot-repo.php', 'https://github.com/github/.github' ), 'Rule 1 accepts provider-valid dot-prefixed repository names.' );
 		self::assertSame( $connect( 'connect=bb-plugin%2Fbb-plugin.php&amp;provider=bb&amp;repository=workspace%2Frepo' ), $this->row( 'bb-plugin/bb-plugin.php', 'https://bitbucket.org/workspace/repo' ), 'An active Bitbucket extension counts.' );
 		self::assertSame( $connect( 'connect=private%2Fprivate.php' ), $this->row( 'private/private.php', 'false' ), 'Rule 2.' );
 		self::assertSame( $connect( 'connect=hand-built%2Fhand-built.php' ), $this->row( 'hand-built/hand-built.php' ), 'Rule 3.' );
@@ -212,6 +213,44 @@ final class BoosterPluginRowTest extends TestCase {
 		self::assertSame( array(), $this->row( 'hand-built/hand-built.php' ), 'Rule 3 waits for an update check.' );
 		self::assertCount( 1, $this->row( 'private/private.php', 'false' ) );
 		self::assertCount( 1, $this->row( 'my-plugin/my-plugin.php', 'https://github.com/owner/my-plugin' ) );
+	}
+
+	public function test_manage_and_connect_links_preserve_percent_and_entity_filenames_without_aliasing(): void {
+		$this->booster( 'ready' )->prepare_plugin_action_links();
+
+		$manage_pairs = array(
+			'my-plugin/m%20ain.php' => 'my-plugin%2Fm%2520ain.php',
+			'my-plugin/main.php'    => 'my-plugin%2Fmain.php',
+		);
+		foreach ( $manage_pairs as $file => $encoded ) {
+			$links = $this->row( $file );
+			self::assertSame(
+				array( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=' . $encoded . '">Manage with Booster</a>' ),
+				$links,
+				$file
+			);
+			self::assertSame( 1, preg_match( '/href="[^"]*\?([^"]+)"/', (string) $links[0], $match ) );
+			parse_str( html_entity_decode( $match[1] ?? '', ENT_QUOTES, 'UTF-8' ), $query );
+			self::assertSame( $file, $query['package'] ?? null );
+		}
+
+		$connect_pairs = array(
+			'unmanaged/m%20ain.php' => 'unmanaged%2Fm%2520ain.php',
+			'unmanaged/main.php'    => 'unmanaged%2Fmain.php',
+			'unmanaged/a&amp;b.php' => 'unmanaged%2Fa%26amp%3Bb.php',
+			'unmanaged/a&b.php'     => 'unmanaged%2Fa%26b.php',
+		);
+		foreach ( $connect_pairs as $file => $encoded ) {
+			$links = $this->row( $file, 'false' );
+			self::assertSame(
+				array( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&amp;connect=' . $encoded . '">Connect to Booster</a>' ),
+				$links,
+				$file
+			);
+			self::assertSame( 1, preg_match( '/href="[^"]*\?([^"]+)"/', (string) $links[0], $match ) );
+			parse_str( html_entity_decode( $match[1] ?? '', ENT_QUOTES, 'UTF-8' ), $query );
+			self::assertSame( $file, $query['connect'] ?? null );
+		}
 	}
 
 	/**
@@ -258,6 +297,8 @@ final class BoosterPluginRowTest extends TestCase {
 					return array(
 						'managed/managed.php'       => $this->plugin( 'managed/managed.php' ),
 						'Unresolved/unresolved.php' => $this->plugin( 'unresolved/unresolved.php' ),
+						'my-plugin/m%20ain.php'     => $this->plugin( 'my-plugin/m%20ain.php' ),
+						'my-plugin/main.php'        => $this->plugin( 'my-plugin/main.php' ),
 					);
 				}
 

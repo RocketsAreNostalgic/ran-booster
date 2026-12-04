@@ -24,6 +24,7 @@ final class PackageConnectionEligibilityTest extends TestCase {
 			'GitHub repository, trailing slash'       => array( 'https://github.com/owner/my-plugin/', self::match( 'gh', 'owner/my-plugin' ) ),
 			'GitHub clone URL'                        => array( 'https://github.com/owner/my-plugin.git', self::match( 'gh', 'owner/my-plugin' ) ),
 			'GitHub host in another case'             => array( '  HTTPS://GitHub.com/owner/my.plugin_2 ', self::match( 'gh', 'owner/my.plugin_2' ) ),
+			'GitHub dot-prefixed repository'          => array( 'https://github.com/github/.github', self::match( 'gh', 'github/.github' ) ),
 			'Bitbucket while its extension is active' => array( 'https://bitbucket.org/workspace/repo', self::match( 'bb', 'workspace/repo' ) ),
 			'false'                                   => array( 'false', self::NONE ),
 			'FALSE in another case'                   => array( ' False ', self::NONE ),
@@ -209,17 +210,18 @@ final class PackageConnectionEligibilityTest extends TestCase {
 		$file_255   = $folder_191 . '/' . str_repeat( 'f', 59 ) . '.php';
 		$file_256   = $folder_191 . '/' . str_repeat( 'f', 60 ) . '.php';
 
-		foreach ( array( 'my-plugin/my-plugin.php', 'My_Plugin/Main.File.php', 'my-plugin/_bootstrap.php', $folder_101 . '/main.php', $folder_191 . '/main.php', $file_255 ) as $file ) {
+		foreach ( array( 'my-plugin/my-plugin.php', 'My_Plugin/Main.File.php', 'my-plugin/_bootstrap.php', 'my-plugin/m%20ain.php', 'my-plugin/a&amp;b.php', 'my-plugin/a&b.php', $folder_101 . '/main.php', $folder_191 . '/main.php', $file_255 ) as $file ) {
 			self::assertTrue( PackageConnectionEligibility::is_supported_plugin_file( $file ), $file );
 		}
-		foreach ( array( 'hello.php', 'a/b/c.php', '../x/x.php', 'x/../x.php', 'x/x.txt', "x/x.php\n", "x/a\0b.php", 'x/sub\\file.php', '.x/x.php', 'x/.hidden.php', 'x/.php', 'x/<b>.php', 'folder./x.php', 'con/x.php', $folder_192 . '/main.php', $file_256, '' ) as $file ) {
+		foreach ( array( 'hello.php', 'a/b/c.php', '../x/x.php', 'x/../x.php', 'x/x.txt', "x/x.php\n", "x/a\0b.php", 'x/sub\\file.php', 'my-plugin/ leading.php', 'my-plugin/trailing.php ', '.x/x.php', 'x/.hidden.php', 'x/.php', 'x/<b>.php', 'folder./x.php', 'con/x.php', $folder_192 . '/main.php', $file_256, '' ) as $file ) {
 			self::assertFalse( PackageConnectionEligibility::is_supported_plugin_file( $file ), $file );
 		}
 
 		$long_repo = 'owner/' . str_repeat( 'r', 120 );
 		self::assertTrue( PackageConnectionEligibility::is_supported_repository( 'owner/repo.name_1' ) );
+		self::assertTrue( PackageConnectionEligibility::is_supported_repository( 'github/.github' ) );
 		self::assertTrue( PackageConnectionEligibility::is_supported_repository( $long_repo ) );
-		foreach ( array( 'owner', 'owner/repo/extra', '../repo', 'owner/.', 'owner/..', 'owner/"><script>', "owner/repo\n", 'owner/' . str_repeat( 'r', 510 ), '' ) as $repository ) {
+		foreach ( array( 'owner', 'owner/repo/extra', '../repo', './repo', 'owner/.', 'owner/..', 'owner/"><script>', "owner/repo\n", ' owner/repo', 'owner/ repo', 'owner/' . str_repeat( 'r', 510 ), '' ) as $repository ) {
 			self::assertFalse( PackageConnectionEligibility::is_supported_repository( $repository ), $repository );
 		}
 	}

@@ -179,16 +179,25 @@ final class DashboardIndexRoutingTest extends TestCase {
 
 		$_GET = array(
 			'connect'    => 'my-plugin/_bootstrap.php',
-			'repository' => 'Owner/my-plugin',
+			'repository' => 'github/.github',
 		);
 		self::assertSame(
 			array(
 				'connect_identifier' => 'my-plugin/_bootstrap.php',
-				'connect_repository' => 'Owner/my-plugin',
+				'connect_repository' => 'github/.github',
 			),
 			$read->invoke( $dashboard ),
-			'Valid plugin basenames starting with underscore preselect cleanly.'
+			'Valid plugin basenames starting with underscore and dot-prefixed provider repositories preselect cleanly.'
 		);
+
+		foreach ( array( 'my-plugin/m%20ain.php', 'my-plugin/main.php', 'my-plugin/a&amp;b.php', 'my-plugin/a&b.php' ) as $exact_plugin ) {
+			$_GET = array( 'connect' => $exact_plugin );
+			self::assertSame(
+				array( 'connect_identifier' => $exact_plugin ),
+				$read->invoke( $dashboard ),
+				'Connect preselection preserves exact identifier: ' . $exact_plugin
+			);
+		}
 
 		$long_plugin = str_repeat( 'a', 101 ) . '/main.php';
 		$_GET        = array(
@@ -210,12 +219,41 @@ final class DashboardIndexRoutingTest extends TestCase {
 		);
 		self::assertSame( array( 'connect_identifier' => 'my-plugin/my-plugin.php' ), $read->invoke( $dashboard ), 'An unusable repository leaves the field empty.' );
 
-		foreach ( array( 'hello.php', '../../wp-config.php', 'x/"><svg onload=alert(1)>.php', str_repeat( 'a', 192 ) . '/main.php', array( 'x/x.php' ) ) as $connect ) {
+		foreach ( array( 'hello.php', '../../wp-config.php', 'x/"><svg onload=alert(1)>.php', 'my-plugin/ leading.php', str_repeat( 'a', 192 ) . '/main.php', array( 'x/x.php' ) ) as $connect ) {
 			$_GET = array(
 				'connect'    => $connect,
 				'repository' => 'owner/repo',
 			);
 			self::assertSame( array(), $read->invoke( $dashboard ), 'An unusable plugin file prefills nothing.' );
+		}
+	}
+
+	public function test_manage_package_route_preserves_percent_and_entity_filenames_without_aliasing(): void {
+		$packages = array(
+			'my-plugin/m%20ain.php' => $this->managed_package( 'my-plugin/m%20ain.php', 'Percent Plugin', 'percent-repo' ),
+			'my-plugin/main.php'    => $this->managed_package( 'my-plugin/main.php', 'Main Plugin', 'main-repo' ),
+			'my-plugin/a&amp;b.php' => $this->managed_package( 'my-plugin/a&amp;b.php', 'Entity Plugin', 'entity-repo' ),
+			'my-plugin/a&b.php'     => $this->managed_package( 'my-plugin/a&b.php', 'Ampersand Plugin', 'amp-repo' ),
+		);
+		$plugins  = $this->createMock( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )
+			->willReturnCallback(
+				static function ( string $file ) use ( $packages ): Package {
+					if ( ! isset( $packages[ $file ] ) ) {
+						throw new PluginNotFound( $file );
+					}
+
+					return $packages[ $file ];
+				}
+			);
+		$dashboard = $this->dashboard( $this->throwing_secrets(), plugins: $plugins );
+
+		foreach ( array_keys( $packages ) as $identifier ) {
+			$_GET   = array( 'package' => $identifier );
+			$result = $dashboard->get_plugins();
+
+			self::assertSame( 'packages/edit', $result['view'], $identifier );
+			self::assertSame( $identifier, $result['data']['package']->get_identifier(), 'Manage route must select the exact clicked plugin.' );
 		}
 	}
 

@@ -168,10 +168,11 @@ $managed_package_url        = '' === $managed_package_identifier
 		>
 			<?php \RAN\Admin\Component\NonceField::print( $package_view->get_action( 'install' ) ); ?>
 			<?php if ( '' !== $link_identifier ) { ?>
-				<p><?php echo esc_html( '' !== $recovery_identifier ? __( 'Link this exact installed target. To restore published-release management, first link it, then enable release tracking in its settings.', 'ran-booster' ) : __( 'Connect this installed plugin:', 'ran-booster' ) ); ?> <code><?php echo esc_html( $link_identifier ); ?></code></p>
+				<?php $escaped_link_identifier = htmlspecialchars( $link_identifier, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); ?>
+				<p><?php echo esc_html( '' !== $recovery_identifier ? __( 'Link this exact installed target. To restore published-release management, first link it, then enable release tracking in its settings.', 'ran-booster' ) : __( 'Connect this installed plugin:', 'ran-booster' ) ); ?> <code><?php echo $escaped_link_identifier; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like plugin filenames such as a&amp;b.php cannot alias to a&b.php. ?></code></p>
 				<input type="hidden" name="ran_booster[exact_identifier]" value="1">
 				<input type="hidden" name="ran_booster[dry-run]" value="1">
-				<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo esc_attr( $link_identifier ); ?>">
+				<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo $escaped_link_identifier; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like plugin filenames such as a&amp;b.php cannot alias to a&b.php. ?>">
 			<?php } ?>
 			<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $package_view->get_action( 'install' ) ); ?>">
 			<input type="hidden" name="ran_booster[provider_repository_id]" class="ran-booster-provider-repository-id-input" value="<?php echo esc_attr( $provider_repository_id ); ?>">

@@ -53,6 +53,7 @@ final class PackageConnectionEligibility {
 		[$folder, $file] = $parts;
 
 		return PackageDirectory::is_valid_name( $folder )
+			&& trim( $file ) === $file
 			&& ! str_starts_with( $file, '.' )
 			&& str_ends_with( $file, '.php' )
 			&& 0 === preg_match( '/[<>"\'`]/', $file );
@@ -68,12 +69,19 @@ final class PackageConnectionEligibility {
 		} catch ( InvalidArgumentException ) {
 			return false;
 		}
+		if ( trim( $repository ) !== $repository ) {
+			return false;
+		}
 		$parts = explode( '/', $repository );
 		if ( 2 !== count( $parts ) ) {
 			return false;
 		}
 		foreach ( $parts as $segment ) {
-			if ( 1 !== preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]*\z/D', $segment ) ) {
+			if ( '' === $segment
+				|| '.' === $segment
+				|| '..' === $segment
+				|| 1 !== preg_match( '/\A[A-Za-z0-9._-]+\z/D', $segment )
+			) {
 				return false;
 			}
 		}

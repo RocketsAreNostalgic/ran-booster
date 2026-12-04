@@ -971,8 +971,8 @@ class Dashboard {
 		// Read-only package selection; malformed navigation never diagnoses damaged settings.
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only package navigation; mutations verify their own action nonce.
 		if ( isset( $_GET['package'] ) && is_string( $_GET['package'] ) ) {
-			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only package navigation.
-			$identifier = sanitize_text_field( wp_unslash( $_GET['package'] ) );
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only package navigation; PackageModel validates the exact identifier below without mangling percent octets.
+			$identifier = wp_unslash( $_GET['package'] );
 			try {
 				new \RAN\Storage\PackageModel( array( 'package' => $identifier ) );
 			} catch ( \InvalidArgumentException ) {

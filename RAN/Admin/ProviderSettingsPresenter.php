@@ -411,7 +411,7 @@ final readonly class ProviderSettingsPresenter {
 			}
 
 			$repository_id = $package->get_provider_repository_id();
-			$repository    = strtolower( trim( (string) $package->get_repository(), '/' ) );
+			$repository    = WebhookReadiness::repository_key( (string) $package->get_repository() );
 			$match         = null;
 			foreach ( $readiness['repositories'] as $candidate ) {
 				if ( ! is_array( $candidate ) ) {
@@ -422,7 +422,7 @@ final readonly class ProviderSettingsPresenter {
 					$match = $candidate;
 					break;
 				}
-				if ( strtolower( trim( (string) ( $candidate['repository'] ?? '' ), '/' ) ) === $repository ) {
+				if ( WebhookReadiness::repository_key( (string) ( $candidate['repository'] ?? '' ) ) === $repository ) {
 					$match = $candidate;
 				}
 			}
@@ -969,7 +969,7 @@ final readonly class ProviderSettingsPresenter {
 			if ( '' === $target ) {
 				continue;
 			}
-			$locator_key = $target;
+			$locator_key = WebhookReadiness::repository_key( $target );
 			if ( '' !== $repository_id ) {
 				$ids_by_locator[ $locator_key ][ $repository_id ]            = true;
 				$locators_by_repository_id[ $repository_id ][ $locator_key ] = true;
@@ -989,7 +989,7 @@ final readonly class ProviderSettingsPresenter {
 			if ( '' === $target ) {
 				continue;
 			}
-			$locator_key       = $target;
+			$locator_key       = WebhookReadiness::repository_key( $target );
 			$identity_conflict = '' !== $repository_id && (
 				1 < count( $ids_by_locator[ $locator_key ] ?? array() )
 				|| 1 < count( $locators_by_repository_id[ $repository_id ] ?? array() )
@@ -1136,7 +1136,7 @@ final readonly class ProviderSettingsPresenter {
 				$branch_id      = (string) ( $branch['repository_id'] ?? '' );
 				$branch_locator = (string) ( $branch['target'] ?? '' );
 				if ( ( '' !== $repository_id && '' !== $branch_id && hash_equals( $repository_id, $branch_id ) )
-					|| 0 === strcasecmp( trim( $locator, '/' ), trim( $branch_locator, '/' ) )
+					|| WebhookReadiness::repository_key( $locator ) === WebhookReadiness::repository_key( $branch_locator )
 				) {
 					$references = array_merge(
 						$references,
@@ -1446,13 +1446,13 @@ final readonly class ProviderSettingsPresenter {
 		}
 
 		$scope        = is_string( $profile['scope'] ?? null ) ? strtolower( trim( $profile['scope'] ) ) : '';
-		$target       = is_string( $profile['target'] ?? null ) ? strtolower( trim( $profile['target'], '/' ) ) : '';
+		$target       = is_string( $profile['target'] ?? null ) ? WebhookReadiness::repository_key( $profile['target'] ) : '';
 		$authority_id = is_string( $profile['authority_id'] ?? null ) ? trim( $profile['authority_id'] ) : '';
 		$matches      = array();
 		$total        = 0;
 
 		foreach ( $managed_repositories['repositories'] as $repository ) {
-			$repository_target = strtolower( trim( (string) ( $repository['target'] ?? '' ), '/' ) );
+			$repository_target = WebhookReadiness::repository_key( (string) ( $repository['target'] ?? '' ) );
 			$repository_id     = is_string( $repository['repository_id'] ?? null )
 				? trim( $repository['repository_id'] )
 				: '';
@@ -1762,14 +1762,14 @@ final readonly class ProviderSettingsPresenter {
 		$live      = array();
 		foreach ( is_array( $data['repository_table_rows'] ?? null ) ? $data['repository_table_rows'] : array() as $repository ) {
 			if ( is_array( $repository ) && is_string( $repository['detail_url'] ?? null ) && '' !== $repository['detail_url'] && empty( $repository['historical'] ) ) {
-				$live[ strtolower( trim( (string) ( $repository['repository'] ?? '' ), '/' ) ) ][] = $repository;
+				$live[ WebhookReadiness::repository_key( (string) ( $repository['repository'] ?? '' ) ) ][] = $repository;
 			}
 		}
 		$default_card = $managed ? 'ran-booster-repository-webhook-automation-heading' : 'ran-booster-repository-webhook-heading';
 		foreach ( $rows as $index => $row ) {
 			$rows[ $index ]['push_repositories'] = array_map(
 				static function ( array $covered ) use ( $live, $default_card ): array {
-					$matches = $live[ strtolower( trim( $covered['repository'], '/' ) ) ] ?? array();
+					$matches = $live[ WebhookReadiness::repository_key( $covered['repository'] ) ] ?? array();
 					$match   = 1 === count( $matches ) && null !== $covered['repository_id'] && ( $matches[0]['repository_id'] ?? null ) === $covered['repository_id'] ? $matches[0] : null;
 					// An incomplete package inventory replaces the Push-to-Deploy card with its own panel.
 					$card = 0 < (int) ( $match['package_summaries_omitted'] ?? 0 ) ? 'ran-booster-repository-incomplete-inventory-heading' : $default_card;

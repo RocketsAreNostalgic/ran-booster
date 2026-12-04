@@ -8,7 +8,6 @@ use Closure;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderCode;
-use RAN\RepositoryProvider\RepositoryLocator;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
@@ -386,7 +385,7 @@ final class WebhookReadiness {
 			}
 
 			$repository            = (string) $package->get_repository();
-			$key                   = strtolower( trim( $repository, '/' ) );
+			$key                   = self::repository_key( $repository );
 			$entry                 = $repositories[ $key ] ?? array(
 				'repository'     => $repository,
 				'packages'       => array(),
@@ -424,9 +423,6 @@ final class WebhookReadiness {
 			$valid_ids     = array_values( array_filter( $identities, 'is_string' ) );
 			$repository_id = 1 === count( $valid_ids ) ? $valid_ids[0] : null;
 
-			if ( ! $this->safe_repository( $entry['repository'] ) ) {
-				$reasons[] = 'repository_locator_invalid';
-			}
 			if ( array() === $valid_ids ) {
 				$reasons[] = 'repository_identity_unavailable';
 			} elseif ( 1 !== count( $identities )
@@ -514,7 +510,7 @@ final class WebhookReadiness {
 			$matches       = null !== $repository_id || 'owner' === ( $profile['scope'] ?? null )
 				? self::applies_to( $repository_id ?? '', $repository, $profile )
 				: false !== ( $profile['configured'] ?? true ) && 'repository' === ( $profile['scope'] ?? null )
-					&& 0 === strcasecmp( trim( (string) ( $profile['target'] ?? '' ), '/' ), trim( $repository, '/' ) );
+					&& self::repository_key( (string) ( $profile['target'] ?? '' ) ) === self::repository_key( $repository );
 			if ( $matches ) {
 				$covered[] = array(
 					'repository'    => $repository,
@@ -524,6 +520,15 @@ final class WebhookReadiness {
 		}
 
 		return $covered;
+	}
+
+	/**
+	 * The one rule for whether two saved addresses name the same repository.
+	 * Every screen that groups or matches packages by repository uses it:
+	 * surrounding whitespace and slashes are ignored, and case never matters.
+	 */
+	public static function repository_key( string $repository ): string {
+		return strtolower( trim( $repository, " \t\n\r\0\x0B/" ) );
 	}
 
 	/** @param array<string, mixed> $profile */
@@ -546,15 +551,5 @@ final class WebhookReadiness {
 
 	private function valid_mutable_webhook_profile_id( string $profile_id ): bool {
 		return 1 === preg_match( '/\Awh_[a-f0-9]{24}\z/D', $profile_id );
-	}
-
-	private function safe_repository( string $repository ): bool {
-		try {
-			RepositoryLocator::require_valid( $repository );
-
-			return true;
-		} catch ( \InvalidArgumentException ) {
-			return false;
-		}
 	}
 }

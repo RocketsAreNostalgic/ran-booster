@@ -1792,30 +1792,73 @@ final class DashboardIndexRoutingTest extends TestCase {
 		}
 	}
 
-	public function test_provider_repository_projection_does_not_fold_opaque_provider_locators(): void {
-		$_GET    = array(
-			'tab'   => 'bb',
-			'panel' => 'repositories',
-		);
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn(
+	public function test_repository_list_and_readiness_treat_case_spellings_of_one_id_as_one_ready_repository(): void {
+		$projection = $this->repository_list_and_readiness(
 			array(
-				$this->managed_package( 'plugin/upper.php', 'Uppercase Locator', 'repo-upper', provider: 'bb', repository: 'Owner/Repo' ),
-				$this->managed_package( 'plugin/lower.php', 'Lowercase Locator', 'repo-lower', provider: 'bb', repository: 'owner/repo' ),
+				$this->managed_package( 'plugin/upper.php', 'Uppercase Locator', 'repo-shared', provider: 'bb', repository: 'Owner/Repo' ),
+				$this->managed_package( 'plugin/lower.php', 'Lowercase Locator', 'repo-shared', provider: 'bb', repository: 'owner/repo' ),
 			)
 		);
 
-		$data = $this->dashboard(
-			new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ),
-			plugins: $plugins,
-			provider_credentials: true
-		)->get_index()['data'];
+		self::assertCount( 1, $projection['rows'] );
+		self::assertFalse( $projection['rows'][0]['historical'] );
+		self::assertNotSame( '', $projection['rows'][0]['detail_url'] );
+		self::assertNotContains( 'Repository identity conflict', array_column( $projection['rows'][0]['statuses'], 'label' ) );
+		self::assertCount( 1, $projection['readiness'] );
+		self::assertSame( 'repo-shared', $projection['readiness'][0]['repository_id'] );
+		self::assertSame( array(), $projection['readiness'][0]['reason_codes'] );
+	}
 
-		self::assertCount( 2, $data['repository_table_rows'] );
-		foreach ( $data['repository_table_rows'] as $row ) {
-			self::assertFalse( $row['historical'] );
-			self::assertNotSame( '', $row['repository_url'] );
+	public function test_repository_list_and_readiness_treat_slash_spellings_with_two_ids_as_one_conflict(): void {
+		$projection = $this->repository_list_and_readiness(
+			array(
+				$this->managed_package( 'plugin/slashed.php', 'Slashed Locator', 'repo-old', provider: 'bb', repository: '/Owner/Repo/' ),
+				$this->managed_package( 'plugin/plain.php', 'Plain Locator', 'repo-new', provider: 'bb', repository: 'owner/repo' ),
+			)
+		);
+
+		self::assertCount( 2, $projection['rows'] );
+		foreach ( $projection['rows'] as $row ) {
+			self::assertTrue( $row['historical'] );
+			self::assertSame( '', $row['detail_url'], 'A conflicting repository must not offer Manage repository.' );
+			self::assertSame( array(), $row['actions'] );
+			self::assertContains( 'Repository identity conflict', array_column( $row['statuses'], 'label' ) );
 		}
+		self::assertCount( 1, $projection['readiness'] );
+		self::assertNull( $projection['readiness'][0]['repository_id'] );
+		self::assertSame( array( 'repository_identity_conflict' ), $projection['readiness'][0]['reason_codes'] );
+	}
+
+	/**
+	 * @param list<Package> $packages
+	 * @return array{rows:list<array<string,mixed>>,readiness:list<array<string,mixed>>}
+	 */
+	private function repository_list_and_readiness( array $packages ): array {
+		$_GET      = array(
+			'tab'   => 'bb',
+			'panel' => 'repositories',
+		);
+		$secrets   = new class() extends SecretsFile {
+			public function __construct() {
+				parent::__construct( '/unused/test-secrets.php', array(), ShippedSecretPolicyCatalog::create() );
+			}
+
+			public function assert_managed_storage_ready(): void {
+				throw new RuntimeException( 'Signing secrets are outside these repository-matching proofs.' );
+			}
+		};
+		$plugins   = $this->createStub( PluginRepository::class );
+		$themes    = $this->createStub( ThemeRepository::class );
+		$evaluator = new WebhookReadiness( $plugins, $themes, $secrets, new ReadyDashboardDatabase(), static fn (): bool => true );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( $packages );
+		$themes->method( 'all_deployment_themes' )->willReturn( array() );
+
+		$data = $this->dashboard( $secrets, plugins: $plugins, themes: $themes, provider_credentials: true, webhook_assistance: $evaluator )->get_index()['data'];
+
+		return array(
+			'rows'      => array_values( $data['repository_table_rows'] ),
+			'readiness' => $evaluator->evaluate( 'bb' )['repositories'],
+		);
 	}
 
 	public function test_selected_add_on_uses_the_registered_tab_and_safe_context(): void {

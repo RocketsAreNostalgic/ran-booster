@@ -1636,6 +1636,100 @@ final class PortabilityControllerTest extends TestCase {
 		self::assertSame( $zip, $printed );
 	}
 
+	public function test_a_listener_buffer_that_cannot_be_removed_ends_cleanup_and_keeps_the_listener_exception(): void {
+		$repo_root = realpath( dirname( __DIR__, 2 ) );
+		self::assertIsString( $repo_root );
+		// A child process, because PHPUnit cannot remove a buffer PHP marks unremovable; PHP closes it at exit.
+		$probe = <<<'PHP'
+namespace RAN\Admin {
+	function get_current_user_id(): int {
+		return 0;
+	}
+
+	function wp_json_encode( mixed $value ): string|false {
+		return json_encode( $value );
+	}
+}
+namespace {
+	require $argv[1] . '/vendor/autoload.php';
+	require $argv[1] . '/tests/Activity/ActivityWordPressFunctions.php';
+	require $argv[1] . '/tests/Activity/ActivityConnection.php';
+	// A strict site turns notices into exceptions, which would replace the listener's own.
+	set_error_handler(
+		static function ( int $level, string $message ): never {
+			throw new \ErrorException( $message, 0, $level );
+		}
+	);
+	$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+	$database = new \RAN\Tests\Activity\ActivityConnection();
+	// The stored export row the announcement reads back.
+	$database->read_results = array(
+		array(
+			(object) array(
+				'correlation'      => str_repeat( 'e', 32 ),
+				'operation'        => 'blueprint.export',
+				'provider'         => '',
+				'subject_type'     => 'site',
+				'subject_identity' => 'site',
+				'status'           => 'succeeded',
+				'stage'            => '',
+				'reason'           => 'blueprint.exported',
+				'actor'            => '0',
+				'started_at'       => '2026-12-03 10:00:00',
+				'completed_at'     => \RAN\Tests\Activity\ActivityConnection::WRITTEN,
+				'facts'            => \RAN\Tests\Activity\ActivityConnection::WRITTEN,
+				'provenance'       => 'core',
+			),
+		),
+	);
+	$controller = new \RAN\Admin\PortabilityController(
+		( new \ReflectionClass( \RAN\Portability\ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
+		new \RAN\Portability\BlueprintArchive(),
+		( new \ReflectionClass( \RAN\Portability\PortabilityApplicationService::class ) )->newInstanceWithoutConstructor(),
+		( new \ReflectionClass( \RAN\Admin\ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
+		activity: new \RAN\Activity\ActivityStore( $database, 'test_activity' )
+	);
+	$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function (): void {
+		ob_start( null, 0, PHP_OUTPUT_HANDLER_STDFLAGS & ~PHP_OUTPUT_HANDLER_REMOVABLE );
+		echo 'trailing';
+		throw new \DomainException( 'Listener failure.' );
+	};
+	echo 'ZIP-BYTES';
+	$caught = null;
+	try {
+		( new \ReflectionClass( $controller ) )->getMethod( 'record_export' )->invoke( $controller, new \RAN\Portability\PackageBlueprint( array( new \RAN\Portability\BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'R_example', 'owner/example', 'main', null ) ) ) );
+	} catch ( \Throwable $exception ) {
+		$caught = $exception;
+	}
+	// Reported on stderr: anything printed now lands in the buffers the listener left open.
+	fwrite( STDERR, json_encode( array( get_debug_type( $caught ), $caught?->getMessage(), null === $caught?->getPrevious(), ob_get_level() ) ) );
+}
+PHP;
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- An unremovable output buffer can only be closed when its own process exits.
+		$process = proc_open(
+			array( PHP_BINARY, '-d', 'max_execution_time=20', '-r', $probe, '--', $repo_root ),
+			array(
+				1 => array( 'pipe', 'w' ),
+				2 => array( 'pipe', 'w' ),
+			),
+			$pipes,
+			$repo_root
+		);
+		self::assertIsResource( $process );
+		$stdout = stream_get_contents( $pipes[1] );
+		$stderr = stream_get_contents( $pipes[2] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
+		fclose( $pipes[1] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
+		fclose( $pipes[2] );
+		self::assertSame( 0, proc_close( $process ), (string) $stderr );
+
+		// Cleanup stopped at the unremovable buffer, the listener's exception escaped intact, and the buffers
+		// left open, the export's discarding one beneath the listener's, sent nothing after the ZIP at exit.
+		self::assertSame( array( 'DomainException', 'Listener failure.', true, 2 ), json_decode( (string) $stderr, true, 4, JSON_THROW_ON_ERROR ) );
+		self::assertSame( 'ZIP-BYTES', $stdout );
+	}
+
 	public function test_an_export_inside_held_work_announces_before_the_request_ends(): void {
 		$controller = $this->recording_export_controller();
 		$heard      = new \ArrayObject();

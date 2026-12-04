@@ -854,23 +854,18 @@ final class ManagedReleaseTargetRegistrar {
 		if ( in_array( $event['reason'], array( 'policy_disabled', 'policy_forced_off' ), true ) && ! isset( $this->manual_checks[ $key ] ) && $this->activity->discard_repeated_skip( $id, $event['reason'] ) ) {
 			return;
 		}
-		// Inside WordPress's own update loops a listener's exception would skip their remaining packages and transients.
-		foreach ( $GLOBALS['wp_current_filter'] ?? array() as $filter ) {
-			if ( 1 === preg_match( '/\Aupdate_(plugins|themes)_/', $filter, $loop ) ) {
-				\RAN\Activity\ActivityStore::defer( 'update_' . $loop[1], true );
-			}
-		}
+		\RAN\Activity\ActivityStore::defer_update_checks();
 		$this->activity->complete( $id, $event['status'], $reason, facts: $facts, effect: 'succeeded' === $event['status'] ? 'established' : 'none' );
 	}
 
 	public static function announce_update_checks( string $transient ): void {
-		\RAN\Activity\ActivityStore::defer( $transient, false );
+		\RAN\Activity\ActivityStore::update_checks_saved( $transient );
 	}
 
 	/** WordPress skips saving a value equal to the stored one, so no save action follows; announce here instead. */
 	public static function announce_unchanged_update_checks( mixed $value, mixed $old_value, string $option ): mixed {
 		if ( $value === $old_value || maybe_serialize( $value ) === maybe_serialize( $old_value ) ) {
-			\RAN\Activity\ActivityStore::defer( substr( $option, strlen( '_site_transient_' ) ), false );
+			\RAN\Activity\ActivityStore::update_checks_saved( substr( $option, strlen( '_site_transient_' ) ) );
 		}
 		return $value;
 	}

@@ -42,7 +42,7 @@ final class ActivityStore {
 	private static int $holding = 0;
 	/** @var list<Closure(): void> Stored outcomes whose action has not fired yet. */
 	private static array $held = array();
-	/** @var array<string, true> WordPress's own update loops, by transient, holding the outcomes stored meanwhile. */
+	/** @var array<string, true> WordPress's own update calls, by transient, holding the outcomes stored meanwhile. */
 	private static array $deferred = array();
 
 	public function __construct( private ?object $database = null, ?string $table = null ) {
@@ -424,10 +424,7 @@ final class ActivityStore {
 		try {
 			$result = $work();
 		} finally {
-			if ( 0 === --self::$holding ) {
-				// An update loop still running around this work keeps its hold; one that ended without saving does not.
-				self::$deferred = array_filter( self::$deferred, self::loop_running( ... ), ARRAY_FILTER_USE_KEY );
-			}
+			--self::$holding;
 		}
 		self::release();
 		return $result;
@@ -445,25 +442,49 @@ final class ActivityStore {
 	}
 
 	/**
-	 * Holds outcomes stored inside WordPress's own update loop, named by its transient, until that loop has saved
-	 * the transient. A save made while the loop still runs, such as the preliminary save of a check nested inside
-	 * it, keeps the hold, as does another loop's save.
+	 * Holds outcomes stored while WordPress's own update call runs, wp_update_plugins() or wp_update_themes(), until
+	 * that call has saved its transient, so a listener's exception cannot skip its remaining packages or that save.
 	 */
-	public static function defer( string $loop, bool $deferred ): void {
-		if ( $deferred ) {
-			self::$deferred[ $loop ] = true;
-		} elseif ( ! self::loop_running( $loop ) ) {
-			unset( self::$deferred[ $loop ] );
-			self::release();
+	public static function defer_update_checks(): void {
+		foreach ( array( 'update_plugins', 'update_themes' ) as $transient ) {
+			if ( array() !== self::update_calls( $transient ) ) {
+				self::$deferred[ $transient ] = true;
+			}
 		}
 	}
 
-	private static function loop_running( string $loop ): bool {
-		return array() !== preg_grep( '/\A' . preg_quote( $loop, '/' ) . '_/', $GLOBALS['wp_current_filter'] ?? array() );
+	/**
+	 * Ends the hold when this save of the transient is the update call's own: a save made inside it, such as a
+	 * nested call's or another hook's, keeps the hold.
+	 */
+	public static function update_checks_saved( string $transient ): void {
+		if ( array( 'set_site_transient' ) === self::update_calls( $transient ) ) {
+			unset( self::$deferred[ $transient ] );
+		}
+		self::release();
 	}
 
-	/** Fires the held outcomes once no Booster work or WordPress update loop holds them. */
+	/**
+	 * What each live update call for the transient is calling now, read from the real call stack: WordPress leaves
+	 * a hook an exception unwound on its current-filter list, so that list cannot tell a live call from a dead one.
+	 *
+	 * @return list<string>
+	 */
+	private static function update_calls( string $transient ): array {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- Reads which WordPress update call is still running; nothing is printed or stored.
+		$frames = debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS );
+		$calls  = array();
+		foreach ( $frames as $index => $frame ) {
+			if ( 'wp_' . $transient === $frame['function'] ) {
+				$calls[] = $frames[ $index - 1 ]['function'] ?? '';
+			}
+		}
+		return $calls;
+	}
+
+	/** Fires the held outcomes once no Booster work holds them and every update call holding them has ended. */
 	private static function release(): void {
+		self::$deferred = array_filter( self::$deferred, static fn ( string $transient ): bool => array() !== self::update_calls( $transient ), ARRAY_FILTER_USE_KEY );
 		if ( 0 === self::$holding && array() === self::$deferred ) {
 			self::announce_held();
 		}

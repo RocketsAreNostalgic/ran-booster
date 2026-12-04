@@ -257,8 +257,11 @@ completion work for the operation:
 - a received webhook: listeners run after Booster has finished processing it
   and before the REST response is built and sent;
 - a Blueprint export: listeners run after the ZIP is written to the response
-  and the export is recorded and logged, and before the request ends. Anything
-  a listener prints or flushes is discarded, so nothing follows the ZIP;
+  and the export is recorded and logged, and before the request ends. They run
+  inside an output buffer that discards what they print, including anything
+  they flush with `ob_flush()`. A listener must not close output buffers it did
+  not open: PHP cannot stop one that closes Booster's buffer from writing after
+  the ZIP;
 - a Blueprint apply: listeners run after the package's result is settled and
   logged, and before the response is sent, so a listener cannot turn that
   result into a failure;
@@ -266,11 +269,15 @@ completion work for the operation:
   result is settled and before it is returned, so a listener cannot turn that
   result into a failure;
 - a WordPress update check that Booster did not start, such as the scheduled
-  check or the plugins page: listeners run after WordPress has saved its plugin
-  or theme update data, or found it unchanged, so a listener cannot stop the
-  remaining packages being checked. When one check starts the other inside it,
-  listeners wait until the outer check has saved. If WordPress fails to save,
-  they wait until Booster next finishes an operation in that request.
+  check or the plugins page: listeners run once `wp_update_plugins()` or
+  `wp_update_themes()` has checked its packages and saved its update data with
+  its own `set_site_transient()` call, or found it unchanged, so a listener
+  cannot stop the remaining packages being checked or that save. Other saves made while the
+  check runs, including those of another check started inside it, and Booster
+  operations that finish meanwhile do not release them. If the check ends
+  without that save, for example because WordPress failed to save or an
+  exception left it, they fire when Booster next finishes an operation in that
+  request.
 
 Anywhere else, the action fires straight after the outcome is stored.
 

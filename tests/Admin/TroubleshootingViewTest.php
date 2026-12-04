@@ -825,7 +825,8 @@ final class TroubleshootingViewTest extends TestCase {
 				self::assertSame( $key, 'diagnostic-report' === $label_slug ? 'support-report' : $label_slug );
 			}
 			if ( 'diagnostics' === $troubleshooting_panel ) {
-				self::assertSame( 1.0, $xpath->evaluate( 'count(' . $region . '//form[@hx-target="#ran-booster-troubleshooting-diagnostics-region"])' ) );
+				// The tabs replace and the Diagnostics form drops at the same region boundary, so they never run at once.
+				self::assertSame( 1.0, $xpath->evaluate( 'count(' . $region . '//form[@hx-target="#ran-booster-troubleshooting-diagnostics-region" and @hx-sync="#ran-booster-troubleshooting-diagnostics-region:drop"])' ) );
 			}
 		}
 	}
@@ -858,7 +859,7 @@ final class TroubleshootingViewTest extends TestCase {
 				'hx-swap'     => 'outerHTML transition:false show:none',
 				'hx-push-url' => 'true',
 				'hx-history'  => 'false',
-				'hx-sync'     => 'this:replace',
+				'hx-sync'     => '#ran-booster-troubleshooting-diagnostics-region:replace',
 			) as $attribute => $value ) {
 				self::assertSame( $value, $nav->getAttribute( $attribute ), $troubleshooting_panel . ':' . $attribute );
 			}

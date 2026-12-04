@@ -546,6 +546,9 @@
 			);
 		}
 
+		const troubleshootingRegion =
+			'ran-booster-troubleshooting-diagnostics-region';
+		const guardedRegions = new WeakSet();
 		let activeRequest = null;
 		let repositoryNavigation;
 
@@ -583,6 +586,10 @@
 			if (event.detail?.xhr !== activeRequest) {
 				return;
 			}
+			revealFailure();
+		}
+
+		function revealFailure() {
 			activeRequest = null;
 			setBusy(false);
 			const error = currentTaskRegion()?.querySelector(
@@ -595,7 +602,56 @@
 			}
 		}
 
+		// A Troubleshooting view must come back as a page holding its region. A
+		// lapsed session answers 200 with the login page, which hx-select would
+		// swap in as nothing. Returns false after handling the response itself.
+		function acceptsTroubleshootingResponse(detail) {
+			if (detail.target?.id !== troubleshootingRegion) {
+				return true;
+			}
+			const response = new DOMParser().parseFromString(
+				String(detail.serverResponse ?? ''),
+				'text/html'
+			);
+			if (response.getElementById(troubleshootingRegion)) {
+				return true;
+			}
+			// Cancelling the swap also skips its history push.
+			detail.shouldSwap = false;
+			let login = Boolean(response.getElementById('loginform'));
+			try {
+				login ||= new URL(
+					detail.xhr?.responseURL || ''
+				).pathname.endsWith('/wp-login.php');
+			} catch {}
+			const destination = (
+				detail.requestConfig?.elt || detail.elt
+			)?.getAttribute?.('href');
+			if (login && destination) {
+				activeRequest = null;
+				window.location.assign(destination);
+				return false;
+			}
+			revealFailure();
+			return false;
+		}
+
 		document.addEventListener('htmx:beforeRequest', function (event) {
+			const target = event.detail?.target;
+			if (
+				target?.id === troubleshootingRegion &&
+				!guardedRegions.has(target)
+			) {
+				// The tabs and the Diagnostics form share one hx-sync boundary on
+				// the region, but a response that lands after the region was
+				// replaced fires only on the detached node, never on document.
+				guardedRegions.add(target);
+				target.addEventListener?.('htmx:beforeSwap', function (swap) {
+					if (!target.isConnected) {
+						swap.preventDefault();
+					}
+				});
+			}
 			if (handlesTaskRegion(event)) {
 				activeRequest = event.detail.xhr;
 				repositoryNavigation = undefined;
@@ -609,7 +665,8 @@
 				if (
 					handlesTaskRegion(event) &&
 					event.detail.shouldSwap &&
-					event.detail.xhr === activeRequest
+					event.detail.xhr === activeRequest &&
+					acceptsTroubleshootingResponse(event.detail)
 				) {
 					repositoryNavigation =
 						window.ranBoosterUI?.repositoryNavigation?.snapshot(

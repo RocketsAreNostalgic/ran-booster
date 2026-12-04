@@ -36,11 +36,16 @@ function loadFunction(name, dependencies) {
 	)(...Object.values(dependencies));
 }
 
+const tabHref =
+	'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=logging';
+const regionPage = `<section id="${regionId}"></section>`;
+
 // One Troubleshooting region: a tab strip with a current tab, the progress
-// status and error alert slots, and the Diagnostics form.
-function fixture() {
-	const listeners = new Map();
+// status and error alert slots. Listeners added on the region itself are kept,
+// because HTMX fires a late response's events only on its detached target.
+function makeRegion() {
 	const attributes = new Map();
+	const targetListeners = [];
 	const progress = { hidden: true };
 	const error = {
 		hidden: true,
@@ -57,6 +62,10 @@ function fixture() {
 	const strip = {};
 	const region = {
 		id: regionId,
+		isConnected: true,
+		addEventListener(name, handler) {
+			targetListeners.push({ name, handler });
+		},
 		dispatchEvent() {},
 		querySelector(selector) {
 			if (selector === '.ran-booster-troubleshooting__tabs') {
@@ -86,40 +95,70 @@ function fixture() {
 			attributes.delete(name);
 		},
 	};
-	const document = {
-		addEventListener(name, handler) {
-			listeners.set(name, [...(listeners.get(name) ?? []), handler]);
-		},
-		getElementById(id) {
-			return id === regionId ? region : null;
-		},
+	// Dispatch on the region alone, as HTMX does for a detached target.
+	const fire = (event) => {
+		for (const listener of targetListeners) {
+			if (listener.name === 'htmx:beforeSwap') {
+				listener.handler(event);
+			}
+		}
 	};
-	const emit = (name, event) =>
-		(listeners.get(name) ?? []).forEach((handler) => handler(event));
 	const tabLink = {
 		closest: (selector) =>
 			selector === '.ran-booster-troubleshooting__tabs' ? strip : null,
+		getAttribute: (name) => (name === 'href' ? tabHref : null),
 	};
-	const form = { closest: () => null };
 	return {
 		attributes,
 		currentTab,
-		document,
-		emit,
 		error,
-		form,
-		listeners,
+		fire,
 		progress,
 		region,
 		tabLink,
 	};
 }
 
+function fixture() {
+	const listeners = new Map();
+	let live = makeRegion();
+	const document = {
+		addEventListener(name, handler) {
+			listeners.set(name, [...(listeners.get(name) ?? []), handler]);
+		},
+		getElementById(id) {
+			return id === regionId ? live.region : null;
+		},
+	};
+	const emit = (name, event) =>
+		(listeners.get(name) ?? []).forEach((handler) => handler(event));
+	const state = {
+		document,
+		emit,
+		form: { closest: () => null },
+		listeners,
+		// A swap replaces the region: the old node is detached.
+		replace() {
+			live.region.isConnected = false;
+			const previous = live;
+			live = makeRegion();
+			Object.assign(state, live);
+			return previous;
+		},
+	};
+	Object.assign(state, live);
+	return state;
+}
+
 function init(state, extra = {}) {
 	const navigation = [];
+	const assigned = [];
 	const windowListeners = new Map();
 	const location = {
 		href: `https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=installation`,
+		assign(url) {
+			assigned.push(url);
+		},
 		reload() {
 			this.reloads = (this.reloads ?? 0) + 1;
 		},
@@ -130,6 +169,14 @@ function init(state, extra = {}) {
 			constructor(type, options) {
 				this.type = type;
 				this.detail = options.detail;
+			}
+		},
+		DOMParser: class {
+			parseFromString(html) {
+				return {
+					getElementById: (id) =>
+						html.includes(`id="${id}"`) ? {} : null,
+				};
 			}
 		},
 		document: state.document,
@@ -153,17 +200,39 @@ function init(state, extra = {}) {
 		},
 		...extra,
 	})();
-	return { htmx, location, navigation, windowListeners };
+	return { assigned, htmx, location, navigation, windowListeners };
 }
 
-function swap(state, elt) {
-	const detail = {
+function request(state, elt, response = regionPage, responseURL = tabHref) {
+	return {
 		target: state.region,
 		elt,
 		requestConfig: { elt },
+		serverResponse: response,
 		shouldSwap: true,
-		xhr: {},
+		xhr: { responseURL },
 	};
+}
+
+// HTMX's beforeSwap: document listeners see it only while the target is
+// connected; listeners on the target always do.
+function beforeSwap(state, owner, detail) {
+	const event = {
+		defaultPrevented: false,
+		detail,
+		preventDefault() {
+			this.defaultPrevented = true;
+		},
+	};
+	if (owner.region.isConnected) {
+		state.emit('htmx:beforeSwap', event);
+	}
+	owner.fire(event);
+	return event;
+}
+
+function swap(state, elt) {
+	const detail = request(state, elt);
 	state.emit('htmx:beforeRequest', { detail });
 	const busy = state.attributes.get('aria-busy');
 	const progressShown = !state.progress.hidden;
@@ -201,6 +270,91 @@ test('the Diagnostics form swap of the same region is not tab navigation', () =>
 		detail: { target: state.region, elt: state.form, xhr: {} },
 	});
 	assert.equal(state.error.hidden, true);
+});
+
+test('a tab response that lands after Run diagnostics replaced the region is not swapped or pushed', () => {
+	const state = fixture();
+	const { navigation } = init(state);
+	const original = { ...state };
+	const tab = request(state, state.tabLink);
+	const post = request(state, state.form);
+	state.emit('htmx:beforeRequest', { detail: post });
+	state.emit('htmx:beforeRequest', { detail: tab });
+
+	// Run diagnostics answers first and replaces the region.
+	assert.equal(beforeSwap(state, original, post).defaultPrevented, false);
+	state.replace();
+	state.emit('htmx:afterSwap', { detail: { ...post, elt: state.region } });
+
+	// The tab response now reaches only the detached region; cancelling it
+	// also skips its hx-push-url, so the URL keeps naming Diagnostics.
+	assert.equal(beforeSwap(state, original, tab).defaultPrevented, true);
+	assert.deepEqual(navigation, []);
+	assert.equal(state.attributes.has('aria-busy'), false);
+	assert.equal(state.progress.hidden, true);
+	assert.equal(state.error.hidden, true);
+
+	// The next tab choice works normally.
+	swap(state, state.tabLink);
+	assert.equal(navigation.length, 2);
+	assert.equal(state.progress.hidden, true);
+});
+
+test('a Run diagnostics response that lands after a tab swap is not swapped over the new view', () => {
+	const state = fixture();
+	const { navigation } = init(state);
+	const original = { ...state };
+	const post = request(state, state.form);
+	const tab = request(state, state.tabLink);
+	state.emit('htmx:beforeRequest', { detail: post });
+	state.emit('htmx:beforeRequest', { detail: tab });
+
+	// The tab answers first, swaps and pushes its URL.
+	assert.equal(beforeSwap(state, original, tab).defaultPrevented, false);
+	state.replace();
+	state.emit('htmx:afterSwap', { detail: { ...tab, elt: state.region } });
+	assert.deepEqual(navigation[0], ['snapshot', original.region]);
+	assert.equal(state.attributes.has('aria-busy'), false);
+	assert.equal(state.progress.hidden, true);
+
+	// The late Diagnostics response must not replace the chosen view.
+	assert.equal(beforeSwap(state, original, post).defaultPrevented, true);
+	assert.deepEqual(state.currentTab.focusOptions, { preventScroll: true });
+});
+
+test('a lapsed session sends a tab choice to the login page without swapping', () => {
+	const state = fixture();
+	const { assigned, navigation } = init(state);
+	const detail = request(
+		state,
+		state.tabLink,
+		'<form id="loginform"></form>',
+		'https://example.test/wp-login.php?redirect_to=x&reauth=1'
+	);
+	state.emit('htmx:beforeRequest', { detail });
+	state.emit('htmx:beforeSwap', { detail });
+
+	assert.equal(detail.shouldSwap, false);
+	assert.deepEqual(assigned, [tabHref]);
+	assert.deepEqual(navigation, []);
+	assert.equal(state.error.hidden, true);
+});
+
+test('a 200 response without the region keeps the view and shows its alert', () => {
+	const state = fixture();
+	const { assigned, navigation } = init(state);
+	const detail = request(state, state.tabLink, '<p>Unexpected</p>');
+	state.emit('htmx:beforeRequest', { detail });
+	state.emit('htmx:beforeSwap', { detail });
+	state.emit('htmx:afterRequest', { detail });
+
+	assert.equal(detail.shouldSwap, false);
+	assert.deepEqual(assigned, []);
+	assert.deepEqual(navigation, []);
+	assert.equal(state.attributes.has('aria-busy'), false);
+	assert.equal(state.progress.hidden, true);
+	assert.equal(state.error.hidden, false);
+	assert.deepEqual(state.error.focusOptions, { preventScroll: true });
 });
 
 test('a failed Troubleshooting tab request keeps the view and shows its alert', () => {

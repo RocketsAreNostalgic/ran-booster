@@ -67,8 +67,8 @@ $activity_detail_base_url        = add_query_arg(
 	$package_admin_url
 );
 // Activity filters by package through `activity_package`, a JSON triple of provider, type and identity; the older subject keys are ignored with a notice.
-$package_activity_url    = static fn ( string $provider, string $type, string $identifier ): string => $activity_detail_base_url . '&activity_package=' . rawurlencode( (string) wp_json_encode( array( $provider, $type, $identifier ) ) );
-$activity_state_labels   = array(
+$package_activity_url     = static fn ( string $provider, string $type, string $identifier ): string => $activity_detail_base_url . '&activity_package=' . rawurlencode( (string) wp_json_encode( array( $provider, $type, $identifier ) ) );
+$activity_state_labels    = array(
 	'queued'          => __( 'Queued', 'ran-booster' ),
 	'running'         => __( 'Running', 'ran-booster' ),
 	'succeeded'       => __( 'Succeeded', 'ran-booster' ),
@@ -76,7 +76,7 @@ $activity_state_labels   = array(
 	'skipped'         => __( 'Skipped', 'ran-booster' ),
 	'needs_attention' => __( 'Needs attention', 'ran-booster' ),
 );
-$activity_badge_variants = array(
+$activity_badge_variants  = array(
 	'queued'          => 'pending',
 	'running'         => 'pending',
 	'succeeded'       => 'ok',
@@ -84,24 +84,13 @@ $activity_badge_variants = array(
 	'skipped'         => 'neutral',
 	'needs_attention' => 'error',
 );
-$bulk_form_id            = 'ran-booster-' . $package_view->get_type() . '-bulk-form';
-$bulk_action_id          = 'ran-booster-' . $package_view->get_type() . '-bulk-action';
-$bulk_select_all_id      = 'ran-booster-' . $package_view->get_type() . '-select-all';
-$bulk_type_label         = strtolower( $package_view->get_plural_label() );
-$bulk_type_singular      = strtolower( $package_view->get_singular_label() );
-$is_plugin_list          = 'plugin' === $package_view->get_type();
-$active_theme_stylesheet = '';
-$active_theme_template   = '';
-if ( ! $is_plugin_list ) {
-	if ( function_exists( 'get_stylesheet' ) && function_exists( 'get_template' ) ) {
-		$active_theme_stylesheet = (string) get_stylesheet();
-		$active_theme_template   = (string) get_template();
-	} elseif ( function_exists( 'wp_get_theme' ) ) {
-		$active_wp_theme         = wp_get_theme();
-		$active_theme_stylesheet = (string) $active_wp_theme->get_stylesheet();
-		$active_theme_template   = (string) $active_wp_theme->get_template();
-	}
-}
+$bulk_form_id             = 'ran-booster-' . $package_view->get_type() . '-bulk-form';
+$bulk_action_id           = 'ran-booster-' . $package_view->get_type() . '-bulk-action';
+$bulk_select_all_id       = 'ran-booster-' . $package_view->get_type() . '-select-all';
+$bulk_type_label          = strtolower( $package_view->get_plural_label() );
+$bulk_type_singular       = strtolower( $package_view->get_singular_label() );
+$is_plugin_list           = 'plugin' === $package_view->get_type();
+$active_theme_state       = $is_plugin_list ? null : \RAN\Admin\PackagePagePresenter::active_theme_state();
 $install_another_url      = add_query_arg( array( 'page' => $package_view->get_create_page_slug() ) + array_map( 'rawurlencode', $package_return_args ?? array() ), $package_admin_url );
 $clear_filters_url        = add_query_arg( 'page', $package_view->get_page_slug(), $package_admin_url );
 $has_package_list_filters = array() !== array_filter(
@@ -400,56 +389,46 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 			$package_actions                = isset( $package_extension_actions[ $package_identifier ] ) && is_array( $package_extension_actions[ $package_identifier ] )
 				? $package_extension_actions[ $package_identifier ]
 				: array();
-			if ( $is_plugin_list ) {
-				$word_press_package_active = is_plugin_active( $package_identifier );
-				$word_press_state_label    = $word_press_package_active ? __( 'Enabled', 'ran-booster' ) : __( 'Disabled', 'ran-booster' );
-				$word_press_state_intent   = $word_press_package_active ? 'stable' : 'none';
-			} else {
-				$word_press_package_active = '' !== $package_identifier && $active_theme_stylesheet === $package_identifier;
-				$word_press_theme_parent   = ! $word_press_package_active && '' !== $package_identifier && $active_theme_template === $package_identifier;
-				$word_press_state_label    = $word_press_package_active
-					? __( 'Active', 'ran-booster' )
-					: ( $word_press_theme_parent ? __( 'Parent of active', 'ran-booster' ) : __( 'Inactive', 'ran-booster' ) );
-				$word_press_state_intent   = $word_press_package_active
-					? 'stable'
-					: ( $word_press_theme_parent ? 'informational' : 'none' );
-			}
-			$package_activity_summary  = isset( $package_activity[ $package_identifier ] ) && is_array( $package_activity[ $package_identifier ] )
+			$word_press_state               = \RAN\Admin\PackagePagePresenter::wordpress_state( $package_view->get_type(), $package_identifier, $active_theme_state );
+			$word_press_package_active      = $word_press_state['active'];
+			$word_press_state_label         = $word_press_state['label'];
+			$word_press_state_intent        = $word_press_state['intent'];
+			$package_activity_summary       = isset( $package_activity[ $package_identifier ] ) && is_array( $package_activity[ $package_identifier ] )
 				? $package_activity[ $package_identifier ]
 				: array();
-			$check_summary             = is_array( $package_activity_summary['check'] ?? null ) ? $package_activity_summary['check'] : null;
-			$latest_check              = is_array( $check_summary['latest'] ?? null ) ? $check_summary['latest'] : null;
-			$observed_check            = is_array( $check_summary['observation'] ?? null ) ? $check_summary['observation'] : null;
-			$earlier_check             = is_array( $check_summary['earlier'] ?? null ) ? $check_summary['earlier'] : null;
-			$latest_attempt            = $package_activity_summary['latest'] ?? null;
-			$last_successful_attempt   = $package_activity_summary['last_successful'] ?? null;
-			$latest_activity           = $latest_attempt instanceof \RAN\Deployment\DeploymentAttempt ? $latest_attempt->safe_data() : null;
-			$last_successful_activity  = $last_successful_attempt instanceof \RAN\Deployment\DeploymentAttempt ? $last_successful_attempt->safe_data() : null;
-			$latest_activity_state     = is_array( $latest_activity ) && is_string( $latest_activity['state'] ?? null )
+			$check_summary                  = is_array( $package_activity_summary['check'] ?? null ) ? $package_activity_summary['check'] : null;
+			$latest_check                   = is_array( $check_summary['latest'] ?? null ) ? $check_summary['latest'] : null;
+			$observed_check                 = is_array( $check_summary['observation'] ?? null ) ? $check_summary['observation'] : null;
+			$earlier_check                  = is_array( $check_summary['earlier'] ?? null ) ? $check_summary['earlier'] : null;
+			$latest_attempt                 = $package_activity_summary['latest'] ?? null;
+			$last_successful_attempt        = $package_activity_summary['last_successful'] ?? null;
+			$latest_activity                = $latest_attempt instanceof \RAN\Deployment\DeploymentAttempt ? $latest_attempt->safe_data() : null;
+			$last_successful_activity       = $last_successful_attempt instanceof \RAN\Deployment\DeploymentAttempt ? $last_successful_attempt->safe_data() : null;
+			$latest_activity_state          = is_array( $latest_activity ) && is_string( $latest_activity['state'] ?? null )
 				? \RAN\Admin\DeploymentOutcomeMessage::display_state( $latest_activity['state'], is_string( $latest_activity['outcome_code'] ?? null ) ? $latest_activity['outcome_code'] : null )
 				: '';
-			$latest_activity_id        = is_array( $latest_activity ) && is_int( $latest_activity['id'] ?? null )
+			$latest_activity_id             = is_array( $latest_activity ) && is_int( $latest_activity['id'] ?? null )
 				? $latest_activity['id']
 				: 0;
-			$latest_activity_reference = is_array( $latest_activity ) && is_string( $latest_activity['correlation_id'] ?? null )
+			$latest_activity_reference      = is_array( $latest_activity ) && is_string( $latest_activity['correlation_id'] ?? null )
 				? $latest_activity['correlation_id']
 				: '';
-			$last_successful_at        = is_array( $last_successful_activity ) && is_string( $last_successful_activity['finished_at'] ?? null )
+			$last_successful_at             = is_array( $last_successful_activity ) && is_string( $last_successful_activity['finished_at'] ?? null )
 				? $last_successful_activity['finished_at']
 				: '';
-			$installed_version         = $package->get_version();
-			$reinstall_eligibility     = \RAN\Admin\PackagePagePresenter::reinstall_eligibility( $package, $package_provider, $latest_attempt instanceof \RAN\Deployment\DeploymentAttempt ? $latest_attempt : null );
-			$configured_credential     = $reinstall_eligibility['credential'];
-			$provider_can_deploy       = $reinstall_eligibility['provider_can_deploy'];
-			$credential_available      = $reinstall_eligibility['credential_available'];
-			$update_can_run            = $reinstall_eligibility['can_run'];
-			$update_in_progress        = $reinstall_eligibility['in_progress'];
-			$update_needs_attention    = $reinstall_eligibility['needs_attention'];
-			$idle_update_label         = __( 'Reinstall', 'ran-booster' );
-			$reinstall_reason          = $release_managed ? '' : $reinstall_eligibility['disabled_reason'];
-			$reinstall_disabled        = '' !== $reinstall_reason;
-			$provider_label            = ! $provider_unavailable ? (string) $package_provider['label'] : $provider_code;
-			$source_label              = $release_managed
+			$installed_version              = $package->get_version();
+			$reinstall_eligibility          = \RAN\Admin\PackagePagePresenter::reinstall_eligibility( $package, $package_provider, $latest_attempt instanceof \RAN\Deployment\DeploymentAttempt ? $latest_attempt : null );
+			$configured_credential          = $reinstall_eligibility['credential'];
+			$provider_can_deploy            = $reinstall_eligibility['provider_can_deploy'];
+			$credential_available           = $reinstall_eligibility['credential_available'];
+			$update_can_run                 = $reinstall_eligibility['can_run'];
+			$update_in_progress             = $reinstall_eligibility['in_progress'];
+			$update_needs_attention         = $reinstall_eligibility['needs_attention'];
+			$idle_update_label              = __( 'Reinstall', 'ran-booster' );
+			$reinstall_reason               = $release_managed ? '' : $reinstall_eligibility['disabled_reason'];
+			$reinstall_disabled             = '' !== $reinstall_reason;
+			$provider_label                 = ! $provider_unavailable ? (string) $package_provider['label'] : $provider_code;
+			$source_label                   = $release_managed
 				? __( 'Releases', 'ran-booster' )
 				: sprintf(
 					/* translators: %s is the repository branch name. */

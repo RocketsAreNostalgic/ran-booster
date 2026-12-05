@@ -21,6 +21,7 @@ use RAN\Deployment\DeploymentRequest;
 use RAN\Internal\CoreContainer;
 use RAN\ManagedRepository;
 use RAN\PackageSource;
+use RAN\Plugin;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
@@ -577,6 +578,109 @@ final class ThemeScreensParityTest extends TestCase {
 		$solo = (string) ob_get_clean();
 		self::assertStringContainsString( '>Active</span>', $solo );
 		self::assertStringNotContainsString( 'Parent of active', $solo );
+	}
+
+	public function test_edit_theme_summary_uses_active_parent_of_active_and_inactive_wordpress_state(): void {
+		require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
+
+		$provider_settings = array(
+			'default_provider' => 'gh',
+			'providers'        => array(
+				array(
+					'code'                       => 'gh',
+					'label'                      => 'GitHub',
+					'owner_label'                => 'Owner',
+					'repository_url_base'        => 'https://github.com/',
+					'credentials_url'            => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
+					'available'                  => true,
+					'browse'                     => true,
+					'credentialed_public_browse' => true,
+					'provider_default_public_lookup_profile' => false,
+					'deploy'                     => true,
+					'webhooks'                   => true,
+					'default_credential_id'      => '',
+					'public_lookup'              => null,
+					'credential_profiles'        => array(),
+				),
+			),
+		);
+
+		$render_edit = static function ( PackagePagePresenter $package_view, Theme|Plugin $package ) use ( $provider_settings ): string {
+			self::assertNotSame( '', $package_view->get_type() );
+			self::assertNotSame( '', $package->get_identifier() );
+			$package_provider_settings = $provider_settings;
+			$messages                  = array();
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+
+			return (string) ob_get_clean();
+		};
+
+		$child_theme  = $this->managed_theme( 'child-theme', 'Child Theme' );
+		$parent_theme = $this->managed_theme( 'parent-theme', 'Parent Theme' );
+		$idle_theme   = $this->managed_theme( 'idle-theme', 'Idle Theme' );
+
+		$GLOBALS['ran_booster_theme_parity_active_stylesheet'] = 'child-theme';
+		$GLOBALS['ran_booster_theme_parity_active_template']   = 'parent-theme';
+		$GLOBALS['ran_booster_test_capabilities']              = array(
+			'manage_options'   => true,
+			'switch_themes'    => true,
+			'activate_plugins' => true,
+		);
+
+		$active_html = $render_edit( PackagePagePresenter::theme(), $child_theme );
+		self::assertMatchesRegularExpression( '/WordPress state<\/p>\s*<p class="ran-booster-package-summary__value">Active<\/p>/', $active_html );
+		self::assertStringNotContainsString( '>Enabled</p>', $active_html );
+		self::assertStringNotContainsString( '>Disabled</p>', $active_html );
+		self::assertStringNotContainsString( '>Activate theme</a>', $active_html );
+
+		$parent_html = $render_edit( PackagePagePresenter::theme(), $parent_theme );
+		self::assertMatchesRegularExpression( '/WordPress state<\/p>\s*<p class="ran-booster-package-summary__value">Parent of active<\/p>/', $parent_html );
+		self::assertStringNotContainsString( '>Enabled</p>', $parent_html );
+		self::assertStringNotContainsString( '>Disabled</p>', $parent_html );
+		self::assertStringContainsString( '>Activate theme</a>', $parent_html );
+
+		$inactive_html = $render_edit( PackagePagePresenter::theme(), $idle_theme );
+		self::assertMatchesRegularExpression( '/WordPress state<\/p>\s*<p class="ran-booster-package-summary__value">Inactive<\/p>/', $inactive_html );
+		self::assertStringNotContainsString( '>Enabled</p>', $inactive_html );
+		self::assertStringNotContainsString( '>Disabled</p>', $inactive_html );
+		self::assertStringContainsString( '>Activate theme</a>', $inactive_html );
+
+		// Standalone active theme (stylesheet === template) reports Active, never Parent of active.
+		$GLOBALS['ran_booster_theme_parity_active_stylesheet'] = 'parent-theme';
+		$GLOBALS['ran_booster_theme_parity_active_template']   = 'parent-theme';
+		$solo_html = $render_edit( PackagePagePresenter::theme(), $parent_theme );
+		self::assertMatchesRegularExpression( '/WordPress state<\/p>\s*<p class="ran-booster-package-summary__value">Active<\/p>/', $solo_html );
+		self::assertStringNotContainsString( 'Parent of active', $solo_html );
+
+		// Plugins keep their Enabled / Disabled WordPress state on Edit Plugin.
+		$plugin = Plugin::from_wp_array(
+			'example/example.php',
+			array(
+				'Name'        => 'Example Plugin',
+				'PluginURI'   => '',
+				'Version'     => '1.0.0',
+				'Description' => '',
+				'Author'      => '',
+				'AuthorURI'   => '',
+				'TextDomain'  => '',
+				'DomainPath'  => '',
+				'Network'     => false,
+				'Title'       => 'Example Plugin',
+				'AuthorName'  => '',
+			)
+		);
+		$plugin->set_repository( new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main', false ) );
+		$plugin->set_source( PackageSource::BRANCH, 1 );
+		$plugin->set_deployment_policy( DeploymentPolicy::MANUAL );
+
+		$GLOBALS['ran_booster_bulk_active_plugins'] = array( 'example/example.php' );
+		$enabled_plugin_html                        = $render_edit( PackagePagePresenter::plugin(), $plugin );
+		self::assertMatchesRegularExpression( '/WordPress state<\/p>\s*<p class="ran-booster-package-summary__value">Enabled<\/p>/', $enabled_plugin_html );
+
+		$GLOBALS['ran_booster_bulk_active_plugins'] = array();
+		$disabled_plugin_html                       = $render_edit( PackagePagePresenter::plugin(), $plugin );
+		self::assertMatchesRegularExpression( '/WordPress state<\/p>\s*<p class="ran-booster-package-summary__value">Disabled<\/p>/', $disabled_plugin_html );
 	}
 
 	public function test_theme_forms_and_documentation_use_theme_appropriate_copy_and_placeholders(): void {

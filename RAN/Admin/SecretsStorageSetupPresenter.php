@@ -34,7 +34,8 @@ final readonly class SecretsStorageSetupPresenter {
 	 *         token: string|null,
 	 *         can_adopt: bool,
 	 *         can_reset: bool,
-	 *         reset_confirmation: string|null
+	 *         reset_confirmation: string|null,
+	 *         config_alternatives: array{define: string, wp_cli: string}|null
 	 *     }|null,
 	 *     manual_preflight: string|null,
 	 *     directory_commands: list<string>,
@@ -60,10 +61,6 @@ final readonly class SecretsStorageSetupPresenter {
 		) {
 			$directory = dirname( $candidate );
 			$parent    = dirname( $directory );
-			$quoted    = escapeshellarg( $directory );
-			$php_path  = str_replace( array( '\\', "'" ), array( '\\\\', "\\'" ), $directory );
-
-			$root = realpath( $wordpress_root );
 
 			$manual_preflight    = __( 'Before running these commands, verify every existing path component is a real directory owned by the WordPress account and is not a symbolic link.', 'ran-booster' );
 			$directory_commands  = array(
@@ -71,13 +68,7 @@ final readonly class SecretsStorageSetupPresenter {
 					. ' && test ! -L ' . escapeshellarg( $directory )
 					. ' && install -d -m 700 -- ' . escapeshellarg( $parent ) . ' ' . escapeshellarg( $directory ),
 			);
-			$config_alternatives = array(
-				'define' => "define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '" . $php_path . "' );",
-				'wp_cli' => false === $root
-					? ''
-					: 'wp --path=' . escapeshellarg( $root )
-						. ' config set RAN_BOOSTER_ENCRYPTED_SECRETS_DIR ' . $quoted . ' --type=constant',
-			);
+			$config_alternatives = $this->config_alternatives_for_directory( $directory, $wordpress_root );
 		}
 
 		$recovery_payload = null;
@@ -86,6 +77,7 @@ final readonly class SecretsStorageSetupPresenter {
 			$recovery_candidate = is_string( $recovery['candidate_path'] ?? null )
 				? $recovery['candidate_path']
 				: null;
+			$recovery_directory = null === $recovery_candidate ? null : dirname( $recovery_candidate );
 			$recovery_token     = is_string( $recovery['token'] ?? null )
 				? $recovery['token']
 				: null;
@@ -99,7 +91,7 @@ final readonly class SecretsStorageSetupPresenter {
 				'state'               => $recovery_state,
 				'message'             => is_string( $recovery['message'] ?? null ) ? $recovery['message'] : '',
 				'candidate_path'      => $recovery_candidate,
-				'candidate_directory' => null === $recovery_candidate ? null : dirname( $recovery_candidate ),
+				'candidate_directory' => $recovery_directory,
 				'token'               => $recovery_token,
 				'can_adopt'           => ! $file_mods_disabled
 					&& 'available' === $recovery_state
@@ -109,6 +101,9 @@ final readonly class SecretsStorageSetupPresenter {
 					&& 'reset_available' === $recovery_state
 					&& null !== $reset_confirmation,
 				'reset_confirmation'  => $reset_confirmation,
+				'config_alternatives' => null === $recovery_directory
+					? null
+					: $this->config_alternatives_for_directory( $recovery_directory, $wordpress_root ),
 			);
 		}
 
@@ -134,6 +129,21 @@ final readonly class SecretsStorageSetupPresenter {
 			'manual_preflight'     => $manual_preflight,
 			'directory_commands'   => $directory_commands,
 			'config_alternatives'  => $config_alternatives,
+		);
+	}
+
+	/** @return array{define: string, wp_cli: string} */
+	private function config_alternatives_for_directory( string $directory, string $wordpress_root ): array {
+		$quoted   = escapeshellarg( $directory );
+		$php_path = str_replace( array( '\\', "'" ), array( '\\\\', "\\'" ), $directory );
+		$root     = realpath( $wordpress_root );
+
+		return array(
+			'define' => "define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '" . $php_path . "' );",
+			'wp_cli' => false === $root
+				? ''
+				: 'wp --path=' . escapeshellarg( $root )
+					. ' config set RAN_BOOSTER_ENCRYPTED_SECRETS_DIR ' . $quoted . ' --type=constant',
 		);
 	}
 

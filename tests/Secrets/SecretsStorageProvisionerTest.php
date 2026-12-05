@@ -1359,6 +1359,45 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assertSame( $sibling_128, $recovery['candidate_path'] );
 	}
 
+	public function test_non_writable_wp_config_returns_manual_required_with_checked_path_for_setup_and_adoption(): void {
+		$provisioner = $this->provisioner();
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Model a read-only wp-config.php on a managed host.
+		self::assertTrue( chmod( $this->config_path, 0444 ) );
+		try {
+			$setup = $provisioner->status();
+			self::assertSame( SecretsStorageProvisioningResult::MANUAL_REQUIRED, $setup->status() );
+			self::assertSame( 'wp_config_not_writable', $setup->code() );
+			self::assertSame( $this->candidate, $setup->candidate_path() );
+			self::assertFalse( $setup->can_provision_automatically() );
+			self::assertFalse( $provisioner->probe_called );
+			self::assertFalse( $provisioner->writer_called );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable fixture permissions for the adoption subcase.
+			self::assertTrue( chmod( $this->config_path, 0600 ) );
+		}
+
+		$old = $this->recovery_store( 'abcdef0123456789' );
+		( new WpConfigSecretsPathWriter() )->write( $this->config_path, $this->candidate );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Model a read-only wp-config.php during recovery adoption.
+		self::assertTrue( chmod( $this->config_path, 0444 ) );
+		try {
+			$adoption                        = $this->provisioner();
+			$adoption->configured            = $this->candidate;
+			$adoption->health_failure        = true;
+			$adoption->health_failure_reason = 'storage_file_missing';
+			$recovery                        = $adoption->recovery_state( $adoption->status() );
+
+			self::assertIsArray( $recovery );
+			self::assertSame( 'manual_required', $recovery['state'] );
+			self::assertSame( $old, $recovery['candidate_path'] );
+			self::assertNull( $recovery['token'] );
+			self::assertStringContainsString( 'not writable', $recovery['message'] );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore fixture permissions before tearDown.
+			self::assertTrue( chmod( $this->config_path, 0600 ) );
+		}
+	}
+
 	private function managed_diagnostic_message_for_code( string $code ): string {
 		return array(
 			'storage_key_missing'           => 'ran-booster-store.json and ran-booster-store.json.lock exist, but the matching database encryption key is missing. Restore the file and database key from the same backup; Booster will not delete unauthenticated ciphertext.',

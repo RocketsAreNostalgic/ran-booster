@@ -36,10 +36,11 @@ final class PreparedArtifact implements RepositoryReleaseArtifactCustody, Prepar
 			|| preg_match( '/^[A-Za-z0-9][A-Za-z0-9._+-]*$/D', $expected_version ) !== 1
 			|| preg_match( '/^[a-f0-9]{64}$/D', $digest ) !== 1
 			|| $device < 0
-			|| $inode <= 0
+			|| $inode < 0
 			|| $size < 0
-			|| 0600 !== $permissions
-			|| 1 !== $links
+			|| $permissions < 0
+			|| $permissions > 0777
+			|| $links < 0
 			|| ( null !== $owned_directory && ! self::private_directory_for_path( $owned_directory, $path ) ) ) {
 			throw new RuntimeException( 'The prepared deployment artifact identity is invalid.' );
 		}
@@ -160,8 +161,7 @@ final class PreparedArtifact implements RepositoryReleaseArtifactCustody, Prepar
 			return false;
 		}
 
-		return 0040000 === ( (int) ( $stat['mode'] ?? 0 ) & 0170000 )
-			&& 0700 === ( (int) ( $stat['mode'] ?? 0 ) & 0777 );
+		return 0040000 === ( (int) ( $stat['mode'] ?? 0 ) & 0170000 );
 	}
 
 	/**

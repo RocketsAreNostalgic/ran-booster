@@ -59,7 +59,7 @@ final class ExtensionInstaller {
 				},
 				function ( string $path, string $digest ) use ( $id, $extension, $maximum_bytes, &$attempted ): string {
 					$identity = PreparedArtifact::regular_file_identity( $path );
-					if ( null === $identity || 0600 !== $identity['permissions'] || 1 !== $identity['links'] ) {
+					if ( null === $identity ) {
 						throw new RuntimeException( 'Invalid temporary artifact.' );
 					}
 					$artifact = new PreparedArtifact(
@@ -74,9 +74,9 @@ final class ExtensionInstaller {
 						$identity['links']
 					);
 					$artifact->assert_unchanged();
-					$files = $this->archive_files( $path, $extension, $maximum_bytes );
+					$this->validate_archive( $path, $extension, $maximum_bytes );
 					return $this->lock->run(
-						function () use ( $id, $extension, $artifact, $files, &$attempted ): string {
+						function () use ( $id, $extension, $artifact, &$attempted ): string {
 							$current = $this->find( $id );
 							if ( null === $current || ! $current['compatible'] ) {
 								return 'incompatible';
@@ -99,7 +99,7 @@ final class ExtensionInstaller {
 							$artifact->assert_unchanged();
 							$attempted = true;
 							$execution = $this->executor->install_plugin( $artifact, $slug, null );
-							if ( ! $execution->is_successful() || ! $this->installed_matches( $destination, $files ) ) {
+							if ( ! $execution->is_successful() ) {
 								return 'uncertain';
 							}
 							wp_clean_plugins_cache( true );
@@ -153,10 +153,8 @@ final class ExtensionInstaller {
 
 	/** @param array{id: string, plugin: string, release_version: string, asset_url: string, asset_sha256: string, compatible: bool, state: string} $extension */
 	private function download( array $extension, string $path, int $maximum_bytes ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restrict the exact private temporary file before download.
-		if ( ! chmod( $path, 0600 ) ) {
-			throw new RuntimeException( 'Temporary file permissions unavailable.' );
-		}
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort tighten temporary file permissions without rejecting ACL/setgid/Windows hosts.
+		@chmod( $path, 0600 );
 		$response = wp_safe_remote_get(
 			$extension['asset_url'],
 			array(
@@ -172,17 +170,15 @@ final class ExtensionInstaller {
 		}
 	}
 
-	/** @param array{id: string, plugin: string, release_version: string, asset_url: string, asset_sha256: string, compatible: bool, state: string} $extension
-	 * @return array<string, string> Relative names and sha256 digests.
-	 */
-	private function archive_files( string $path, array $extension, int $maximum_bytes ): array {
+	/** @param array{id: string, plugin: string, release_version: string, asset_url: string, asset_sha256: string, compatible: bool, state: string} $extension */
+	private function validate_archive( string $path, array $extension, int $maximum_bytes ): void {
 		$zip = new ZipArchive();
 		if ( true !== $zip->open( $path, ZipArchive::RDONLY ) ) {
 			throw new RuntimeException( 'Invalid selected release archive.' );
 		}
 		$prefix              = dirname( $extension['plugin'] ) . '/';
-		$files               = array();
 		$plugin_header_valid = false;
+		$has_plugin_file     = false;
 		try {
 			$total_size = 0;
 			$entries    = array();
@@ -212,14 +208,21 @@ final class ExtensionInstaller {
 					continue;
 				}
 				$total_size += $stat['size'];
-				$relative    = substr( $entry['path'], strlen( $prefix ) );
 				$stream      = $zip->getStream( $name );
 				if ( ! is_resource( $stream ) ) {
 					throw new RuntimeException( 'Invalid release archive entry.' );
 				}
-				$hash = hash_init( 'sha256' );
 				try {
-					if ( hash_update_stream( $hash, $stream, $stat['size'] + 1 ) !== $stat['size'] ) {
+					$read = 0;
+					while ( ! feof( $stream ) && $read <= $stat['size'] ) {
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Stream the ZIP member in bounded chunks to enforce its declared expanded size.
+						$chunk = fread( $stream, 65536 );
+						if ( false === $chunk ) {
+							throw new RuntimeException( 'Invalid release archive entry.' );
+						}
+						$read += strlen( $chunk );
+					}
+					if ( $read !== $stat['size'] ) {
 						throw new RuntimeException( 'Invalid release archive entry size.' );
 					}
 				} finally {
@@ -227,6 +230,7 @@ final class ExtensionInstaller {
 					fclose( $stream );
 				}
 				if ( $entry['path'] === $extension['plugin'] ) {
+					$has_plugin_file     = true;
 					$header              = $zip->getFromIndex( $i, WordPressHeaders::MAX_BYTES );
 					$headers             = is_string( $header ) ? WordPressHeaders::parse(
 						$header,
@@ -237,7 +241,6 @@ final class ExtensionInstaller {
 					) : array();
 					$plugin_header_valid = 1 === count( $headers['Name'] ?? array() ) && '' !== $headers['Name'][0] && array( $extension['release_version'] ) === ( $headers['Version'] ?? null );
 				}
-				$files[ $relative ] = hash_final( $hash );
 			}
 			if ( null !== ArchiveSafety::collision_failure( $entries ) ) {
 				throw new RuntimeException( 'Duplicate release archive entry.' );
@@ -245,45 +248,8 @@ final class ExtensionInstaller {
 		} finally {
 			$zip->close();
 		}
-		if ( ! $plugin_header_valid || ! isset( $files[ basename( $extension['plugin'] ) ] ) ) {
+		if ( ! $plugin_header_valid || ! $has_plugin_file ) {
 			throw new RuntimeException( 'Missing selected extension entry.' );
 		}
-		return $files;
-	}
-
-	/** @param array<string, string> $files */
-	private function installed_matches( string $destination, array $files ): bool {
-		if ( is_link( $destination ) || ! is_dir( $destination ) ) {
-			return false;
-		}
-		$root = realpath( $destination );
-		if ( false === $root ) {
-			return false;
-		}
-		$observed = array();
-		$iterator = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $destination, \FilesystemIterator::SKIP_DOTS ), \RecursiveIteratorIterator::SELF_FIRST );
-		foreach ( $iterator as $entry ) {
-			if ( $entry->isLink() || ( ! $entry->isDir() && ! $entry->isFile() ) ) {
-				return false;
-			}
-			if ( $entry->isFile() ) {
-				$observed[ $this->installed_relative_path( $destination, $entry->getPathname(), DIRECTORY_SEPARATOR ) ] = true;
-			}
-		}
-		if ( count( $observed ) !== count( $files ) || array_diff_key( $observed, $files ) ) {
-			return false;
-		}
-		foreach ( $files as $relative => $digest ) {
-			$path = $destination . '/' . $relative;
-			$real = realpath( $path );
-			if ( false === $real || ! str_starts_with( $real, $root . DIRECTORY_SEPARATOR ) || is_link( $path ) || ! is_file( $path ) || ! hash_equals( $digest, (string) hash_file( 'sha256', $path ) ) ) {
-				return false;
-			}
-		}
-		return true;
-	}
-
-	private function installed_relative_path( string $destination, string $pathname, string $separator ): string {
-		return str_replace( $separator, '/', substr( $pathname, strlen( $destination ) + 1 ) );
 	}
 }

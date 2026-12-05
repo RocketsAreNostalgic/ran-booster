@@ -24,6 +24,13 @@ if ( ! function_exists( __NAMESPACE__ . '\\get_filesystem_method' ) ) {
 	}
 }
 
+if ( ! function_exists( __NAMESPACE__ . '\\WP_Filesystem' ) ) {
+	// phpcs:ignore WordPress.NamingConventions.ValidFunctionName.FunctionNameInvalid -- Match WordPress Core's WP_Filesystem() helper name.
+	function WP_Filesystem(): bool {
+		return (bool) ( $GLOBALS['ran_booster_admitted_wp_filesystem_ready'] ?? true );
+	}
+}
+
 if ( ! function_exists( __NAMESPACE__ . '\\get_temp_dir' ) ) {
 	function get_temp_dir(): string {
 		return (string) ( $GLOBALS['ran_booster_admitted_temp_root'] ?? sys_get_temp_dir() );

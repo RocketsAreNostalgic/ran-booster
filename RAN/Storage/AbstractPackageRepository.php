@@ -864,7 +864,7 @@ abstract class AbstractPackageRepository {
 				return $this->repository_source_result( $assessment, PackageStorageOperation::INSERT );
 			}
 			try {
-				if ( array() !== $this->package_rows( $model->package ) ) {
+				if ( array() !== $this->locked_package_rows( $model->package ) ) {
 					$wpdb->query( 'ROLLBACK' );
 					return $this->adoption_conflict();
 				}
@@ -887,16 +887,14 @@ abstract class AbstractPackageRepository {
 			);
 			$result                 = $wpdb->insert( ran_booster_table_name(), $insert_data );
 			if ( false === $result || 0 === $result ) {
+				$wpdb->query( 'ROLLBACK' );
 				try {
 					if ( array() !== $this->package_rows( $model->package ) ) {
-						$wpdb->query( 'ROLLBACK' );
 						return $this->adoption_conflict();
 					}
 				} catch ( PackageStorageFailure ) {
-					$wpdb->query( 'ROLLBACK' );
 					return $this->post_write_verification_failure( PackageStorageOperation::INSERT );
 				}
-				$wpdb->query( 'ROLLBACK' );
 				return PackageMutationResult::failed(
 					PackageStorageOperation::INSERT,
 					'ran_booster_storage_write_failed',
@@ -937,6 +935,8 @@ abstract class AbstractPackageRepository {
 
 		global $wpdb;
 
+		$this->require_storage_support( PackageStorageOperation::INSERT );
+
 		$identifier = (string) $package->get_identifier();
 		$expected   = 1 === $this->package_type()
 			? $configuration->package_root() . '/' . $configuration->metadata_file()
@@ -972,7 +972,7 @@ abstract class AbstractPackageRepository {
 				return $this->repository_source_result( $assessment, PackageStorageOperation::INSERT );
 			}
 			try {
-				if ( array() !== $this->package_rows( $model->package ) ) {
+				if ( array() !== $this->locked_package_rows( $model->package ) ) {
 					$wpdb->query( 'ROLLBACK' );
 					return $this->adoption_conflict();
 				}

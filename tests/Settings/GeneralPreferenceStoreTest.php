@@ -684,6 +684,33 @@ final class GeneralPreferenceStoreTest extends TestCase {
 		self::assertSame( $original, $GLOBALS['ran_booster_general_preference_raw'] );
 	}
 
+	public function test_failed_commit_issues_rollback_and_allows_the_next_save_on_the_connection(): void {
+		$store    = new GeneralPreferenceStore();
+		$lock     = static fn ( callable $operation ): string => $operation();
+		$eligible = static fn (): bool => true;
+		$this->seed( array( 'history_rows' => 300 ) );
+		$original = $GLOBALS['ran_booster_general_preference_raw'];
+
+		$GLOBALS['wpdb']->queries     = array();
+		$GLOBALS['wpdb']->fail_commit = true;
+		self::assertSame( 'failed', $store->save( $store->snapshot()['token'], $this->submission(), $lock, $eligible ) );
+		self::assertSame( $original, $GLOBALS['ran_booster_general_preference_raw'] );
+		self::assertFalse( $GLOBALS['wpdb']->in_transaction );
+
+		$commit_index   = array_search( 'COMMIT', $GLOBALS['wpdb']->queries, true );
+		$rollback_index = array_search( 'ROLLBACK', $GLOBALS['wpdb']->queries, true );
+		self::assertIsInt( $commit_index );
+		self::assertIsInt( $rollback_index );
+		self::assertGreaterThan( $commit_index, $rollback_index );
+
+		$GLOBALS['wpdb']->fail_commit = false;
+		$submission                   = $this->submission();
+		$submission['history_days']   = '14';
+		self::assertSame( 'saved', $store->save( $store->snapshot()['token'], $submission, $lock, $eligible ) );
+		self::assertFalse( $GLOBALS['wpdb']->in_transaction );
+		self::assertSame( 14, $store->history_days() );
+	}
+
 	/** @return iterable<string, array{string, string, string}> */
 	public static function source_overrides(): iterable {
 		yield 'branch' => array( 'branch_sources', 'prerelease_sources', 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES' );
@@ -946,10 +973,13 @@ final class GeneralPreferenceStoreTest extends TestCase {
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Narrow database double kept with its sole consumer.
 final class GeneralPreferenceDatabase {
-	public string $options                = 'wp_options';
-	public string $last_error             = '';
-	public bool $fail_writes              = false;
-	public bool $fail_commit              = false;
+	public string $options      = 'wp_options';
+	public string $last_error   = '';
+	public bool $fail_writes    = false;
+	public bool $fail_commit    = false;
+	public bool $in_transaction = false;
+	/** @var list<string> */
+	public array $queries                 = array();
 	private ?string $transaction_original = null;
 	public int $fresh_reads               = 0;
 
@@ -967,12 +997,27 @@ final class GeneralPreferenceDatabase {
 	public function query( string $query ): int|false {
 		[$sql, $arguments] = explode( "\n", $query, 2 ) + array( 1 => serialize( array() ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Controlled test transport.
 		$arguments         = unserialize( $arguments ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Controlled test transport.
+		$this->queries[]   = $sql;
+		if ( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' === $sql && $this->in_transaction ) {
+			return false;
+		}
 		if ( 'START TRANSACTION' === $sql ) {
+			$this->in_transaction       = true;
 			$this->transaction_original = $GLOBALS['ran_booster_general_preference_raw'];
 		}
-		if ( 'COMMIT' === $sql && $this->fail_commit ) {
-			$GLOBALS['ran_booster_general_preference_raw'] = $this->transaction_original;
-			return false;
+		if ( 'COMMIT' === $sql ) {
+			if ( $this->fail_commit ) {
+				return false;
+			}
+			$this->in_transaction = false;
+			return 1;
+		}
+		if ( 'ROLLBACK' === $sql ) {
+			if ( $this->in_transaction ) {
+				$GLOBALS['ran_booster_general_preference_raw'] = $this->transaction_original;
+			}
+			$this->in_transaction = false;
+			return 1;
 		}
 		if ( $this->fail_writes && ( str_contains( $sql, 'INSERT INTO' ) || str_contains( $sql, 'UPDATE' ) ) ) {
 			return false;

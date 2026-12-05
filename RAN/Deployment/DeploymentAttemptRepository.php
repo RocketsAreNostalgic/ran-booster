@@ -6,6 +6,7 @@ namespace RAN\Deployment;
 
 use DateTimeImmutable;
 use DateTimeInterface;
+use DateTimeZone;
 use RAN\Activity\ActivityRequest;
 use RAN\Activity\ActivityStore;
 use RAN\AdoptionIdentity;
@@ -60,7 +61,7 @@ final class DeploymentAttemptRepository {
 			$this->database = $wpdb;
 		}
 		$this->table_name         = $table_name ?? Database::attempt_table_name();
-		$this->clock              = $clock ?? static fn (): DateTimeImmutable => new DateTimeImmutable( 'now', wp_timezone() );
+		$this->clock              = $clock ?? static fn (): DateTimeImmutable => new DateTimeImmutable( 'now', new DateTimeZone( 'UTC' ) );
 		$this->random_bytes       = $random_bytes ?? random_bytes( ... );
 		$this->database_lifecycle = $database_lifecycle ?? new Database( $this->database );
 	}
@@ -493,7 +494,7 @@ final class DeploymentAttemptRepository {
 			throw DeploymentStorageFailure::inconsistent();
 		}
 
-		return new DateTimeImmutable( $value, wp_timezone() );
+		return new DateTimeImmutable( $value, new DateTimeZone( 'UTC' ) );
 	}
 
 	/** @return array{queued: int, running: int, needs_attention: int} */
@@ -1517,11 +1518,13 @@ final class DeploymentAttemptRepository {
 	private function now(): DateTimeImmutable {
 		$now = ( $this->clock )();
 
-		return DateTimeImmutable::createFromInterface( $now );
+		return DateTimeImmutable::createFromInterface( $now )->setTimezone( new DateTimeZone( 'UTC' ) );
 	}
 
 	private function time_string( DateTimeInterface $time ): string {
-		return $time->format( 'Y-m-d H:i:s' );
+		return DateTimeImmutable::createFromInterface( $time )
+			->setTimezone( new DateTimeZone( 'UTC' ) )
+			->format( 'Y-m-d H:i:s' );
 	}
 
 	private function positive_id( int $id ): int {

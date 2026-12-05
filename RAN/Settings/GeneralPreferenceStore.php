@@ -642,8 +642,13 @@ final class GeneralPreferenceStore {
 
 	/** @return 'saved'|'unchanged'|'stale'|'invalid'|'failed' */
 	private function finish( mixed $wpdb, bool $commit, string $result ): string {
-		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery -- Closed transaction completion selected from a boolean, never request input.
-		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'query' ) || false === $wpdb->query( $commit ? 'COMMIT' : 'ROLLBACK' ) ) {
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'query' ) ) {
+			$result = 'failed';
+		} elseif ( false === $wpdb->query( $commit ? 'COMMIT' : 'ROLLBACK' ) ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery -- Closed transaction completion selected from a boolean, never request input.
+			if ( $commit ) {
+				// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery -- Closed rollback statement clears the connection after a failed commit.
+				$wpdb->query( 'ROLLBACK' );
+			}
 			$result = 'failed';
 		}
 		$this->clear_cache();

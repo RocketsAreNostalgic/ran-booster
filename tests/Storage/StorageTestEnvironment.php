@@ -215,7 +215,10 @@ namespace RAN\Tests\Storage {
 		/** @var list<string> */
 		public array $queries = array();
 		/** @var list<string> */
-		public array $read_queries                         = array();
+		public array $read_queries = array();
+		/** @var list<string> */
+		public array $statement_log                        = array();
+		public bool $in_transaction                        = false;
 		public ?string $query_failure_contains             = null;
 		public bool $keep_dropped_tables                   = false;
 		public ?int $successful_table_reads_before_failure = null;
@@ -304,7 +307,8 @@ namespace RAN\Tests\Storage {
 		}
 
 		public function query( string $query ): int|false {
-			$this->queries[] = $query;
+			$this->queries[]       = $query;
+			$this->statement_log[] = 'query: ' . $query;
 			if ( null !== $this->query_failure_contains && str_contains( $query, $this->query_failure_contains ) ) {
 				return false;
 			}
@@ -408,6 +412,7 @@ namespace RAN\Tests\Storage {
 				return 1;
 			}
 			if ( 'START TRANSACTION' === $query ) {
+				$this->in_transaction                     = true;
 				$this->transaction_rows                   = $this->rows;
 				$this->transaction_general_settings_value = $this->general_settings_value;
 
@@ -420,6 +425,7 @@ namespace RAN\Tests\Storage {
 				if ( $this->fail_commit ) {
 					return false;
 				}
+				$this->in_transaction                     = false;
 				$this->transaction_rows                   = null;
 				$this->transaction_general_settings_value = null;
 
@@ -430,6 +436,7 @@ namespace RAN\Tests\Storage {
 					$this->rows                   = $this->transaction_rows;
 					$this->general_settings_value = $this->transaction_general_settings_value;
 				}
+				$this->in_transaction                     = false;
 				$this->transaction_rows                   = null;
 				$this->transaction_general_settings_value = null;
 
@@ -555,9 +562,15 @@ namespace RAN\Tests\Storage {
 
 		/** @param array<string, mixed> $data */
 		public function insert( string $table, array $data ): int|false {
-			$this->inserts[] = array( $table, $data );
+			$this->inserts[]       = array( $table, $data );
+			$this->statement_log[] = 'insert: ' . $table;
 			if ( null !== $this->insert_race_row ) {
-				$this->rows[]          = $this->insert_race_row;
+				// A concurrent session committed this row: inside an open SERIALIZABLE transaction it stays hidden from stale snapshots until ROLLBACK.
+				if ( null !== $this->transaction_rows ) {
+					$this->transaction_rows[] = $this->insert_race_row;
+				} else {
+					$this->rows[] = $this->insert_race_row;
+				}
 				$this->insert_race_row = null;
 			}
 
@@ -654,7 +667,8 @@ namespace RAN\Tests\Storage {
 
 		/** @return list<object>|null */
 		public function get_results( string $query ): ?array {
-			$this->read_queries[] = $query;
+			$this->read_queries[]  = $query;
+			$this->statement_log[] = 'read: ' . $query;
 			if ( 'SELECT DATABASE() AS db_name' === $query ) {
 				if ( null !== $this->before_database_read ) {
 					( $this->before_database_read )();

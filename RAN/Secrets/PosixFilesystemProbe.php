@@ -82,13 +82,10 @@ final class PosixFilesystemProbe {
 	}
 
 	private function valid_candidate( string $path ): bool {
-		return str_starts_with( $path, '/' )
+		return PosixLockedFile::is_absolute_canonical_path( $path )
 			&& 'ran-booster-store.json' === basename( $path )
 			&& '.ran-booster' === basename( dirname( dirname( $path ) ) )
-			&& self::is_managed_leaf_name( basename( dirname( $path ) ) )
-			&& ! str_contains( $path, "\0" )
-			&& ! str_contains( $path, '//' )
-			&& 0 === preg_match( '#(?:^|/)\.{1,2}(?:/|$)#', $path );
+			&& self::is_managed_leaf_name( basename( dirname( $path ) ) );
 	}
 
 	/** @return array{dev:int,ino:int}|null */
@@ -179,18 +176,6 @@ final class PosixFilesystemProbe {
 
 	/** @param resource $handle */
 	private function safe_file( string $path, mixed $handle ): bool {
-		$path_stat   = lstat( $path );
-		$handle_stat = fstat( $handle );
-
-		return false !== $path_stat
-			&& false !== $handle_stat
-			&& 0100000 === ( $path_stat['mode'] & 0170000 )
-			&& 1 === $path_stat['nlink']
-			&& 0600 === ( $path_stat['mode'] & 0777 )
-			&& 0 !== $path_stat['ino']
-			&& 0 !== $handle_stat['ino']
-			&& $path_stat['dev'] === $handle_stat['dev']
-			&& $path_stat['ino'] === $handle_stat['ino']
-			&& ( ! function_exists( 'posix_geteuid' ) || posix_geteuid() === $path_stat['uid'] );
+		return PosixLockedFile::handle_matches_path( $handle, $path, true, true, null, 0600 );
 	}
 }

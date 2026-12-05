@@ -89,6 +89,7 @@ final class TypeContractRegressionTest extends TestCase {
 <?php
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentAttempt;
+use RAN\Secrets\SecretsDocumentCodec;
 use RAN\Secrets\SecretsFile;
 use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Admin\PackagePagePresenter;
@@ -121,7 +122,7 @@ function ran_private_contracts(): array {
         Closure::bind(static function (SecretsFile $secrets): string {
             return implode(',', $secrets->mutate(static fn(array $document): array => [$document, ['saved']]));
         }, null, SecretsFile::class),
-        Closure::bind(static function (SecretsFile $secrets): int {
+        Closure::bind(static function (SecretsFile $secrets, SecretsDocumentCodec $codec): int {
             $document = $secrets->file_document();
             $length = $document['schema_version'];
             foreach ($document['credentials'] as $records) {
@@ -130,7 +131,7 @@ function ran_private_contracts(): array {
             foreach ($document['webhooks'] as $records) {
                 foreach ($records as $record) { $length += strlen($record['authority_id']) + $record['revision']; }
             }
-            $validated = $secrets->validate_document([123 => ['untrusted' => false]]);
+            $validated = $codec->validate_document([123 => ['untrusted' => false]]);
             return $length + $validated['schema_version'] + strlen($validated['credentials']['gh']['fixture']['secret'])
                 + strlen($validated['webhooks']['gh']['fixture']['authority_id']) + $validated['webhooks']['gh']['fixture']['revision'];
         }, null, SecretsFile::class),

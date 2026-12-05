@@ -21,7 +21,9 @@ use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\PackageSource;
 use RAN\Settings\GeneralPreferenceStore;
+use RAN\Secrets\PosixLockedFile;
 use RAN\Secrets\SecretsFile;
+use RAN\Secrets\WpConfigPathWriteException;
 use RAN\Secrets\WpConfigSecretsPathWriter;
 use RAN\Storage\Database;
 use RAN\Storage\SchemaConnection;
@@ -91,8 +93,7 @@ class LocalDataRemover {
 		$this->assert_cleanup_capabilities();
 		if ( null !== $config_path ) {
 			if ( null !== $sidecar_path ) {
-
-				$owned_definition = $this->config_writer->assert_owned_definition_removable( $config_path, $sidecar_path );
+				$owned_definition = $this->assert_config_definition_removable( $config_path, $sidecar_path );
 				if ( function_exists( 'is_multisite' ) && is_multisite() && ! $owned_definition ) {
 					throw new RuntimeException( 'Booster could not verify the converted installation configuration ownership.' );
 				}
@@ -835,52 +836,33 @@ class LocalDataRemover {
 		$this->verified_table_prefix = $this->database->prefix;
 	}
 
+	private function assert_config_definition_removable( string $config_path, string $sidecar_path ): bool {
+		try {
+			return $this->config_writer->assert_owned_definition_removable( $config_path, $sidecar_path );
+		} catch ( WpConfigPathWriteException $failure ) {
+			if ( 'config_owner_invalid' === $failure->reason()
+				&& ! $this->is_multisite_scope()
+				&& 'manual' === $this->config_writer->storage_path_provenance( $config_path, dirname( $sidecar_path ) )
+			) {
+				return false;
+			}
+
+			throw $failure;
+		}
+	}
+
 	protected function loaded_wp_config_path(): string {
-		$root = $this->canonical_directory( defined( 'ABSPATH' ) && is_string( constant( 'ABSPATH' ) ) ? ABSPATH : '' );
-		if ( null === $root ) {
+		$resolved = PosixLockedFile::resolve_loaded_wp_config_path(
+			defined( 'ABSPATH' ) && is_string( constant( 'ABSPATH' ) ) ? ABSPATH : '',
+			get_included_files(),
+			false,
+			true
+		);
+		if ( null === $resolved ) {
 			throw new RuntimeException( 'The loaded WordPress configuration could not be verified.' );
 		}
 
-		$supported = array();
-		$in_root   = $this->canonical_regular_file( $root . '/wp-config.php' );
-		if ( null !== $in_root ) {
-			$supported[] = $in_root;
-		}
-
-		$parent = dirname( $root );
-		if ( ! is_file( $parent . '/wp-settings.php' ) ) {
-			$above_root = $this->canonical_regular_file( $parent . '/wp-config.php' );
-			if ( null !== $above_root ) {
-				$supported[] = $above_root;
-			}
-		}
-
-		$loaded = array();
-		foreach ( get_included_files() as $included ) {
-			if ( 'wp-config.php' !== basename( $included ) ) {
-				continue;
-			}
-			$canonical = $this->canonical_regular_file( $included );
-			if ( null === $canonical ) {
-				throw new RuntimeException( 'The loaded WordPress configuration could not be verified.' );
-			}
-			$loaded[] = $canonical;
-		}
-
-		$supported = array_values( array_unique( $supported ) );
-		$loaded    = array_values( array_unique( $loaded ) );
-		if ( array() === $loaded
-			&& 1 === count( $supported )
-			&& defined( 'WP_CLI' )
-			&& true === WP_CLI
-		) {
-			return $supported[0];
-		}
-		if ( 1 !== count( $loaded ) || ! in_array( $loaded[0], $supported, true ) ) {
-			throw new RuntimeException( 'The loaded WordPress configuration could not be verified.' );
-		}
-
-		return $loaded[0];
+		return $resolved;
 	}
 
 	private function loaded_wp_config_path_for_retry(): ?string {
@@ -913,39 +895,12 @@ class LocalDataRemover {
 		$stat = lstat( $lock_path );
 		if ( is_link( $lock_path )
 			|| false === $stat
-			|| 0100000 !== ( $stat['mode'] & 0170000 )
-			|| 1 !== $stat['nlink']
+			|| ! PosixLockedFile::is_regular_single_link( $stat )
 			|| 0600 !== ( $stat['mode'] & 0777 )
 			|| 0 !== $stat['size']
-			|| ! function_exists( 'posix_geteuid' )
-			|| posix_geteuid() !== $stat['uid']
+			|| ! PosixLockedFile::owned_by_process( $stat )
 		) {
 			throw new RuntimeException( 'The Booster WordPress configuration lock could not be removed safely.' );
 		}
-	}
-
-	private function canonical_directory( string $path ): ?string {
-		if ( '' === trim( $path ) || ! stream_is_local( $path ) ) {
-			return null;
-		}
-		$real = realpath( $path );
-
-		return false !== $real && is_dir( $real ) ? rtrim( $real, '/' ) : null;
-	}
-
-	private function canonical_regular_file( string $path ): ?string {
-		if ( is_link( $path ) || ! is_file( $path ) || ! stream_is_local( $path ) ) {
-			return null;
-		}
-		$real = realpath( $path );
-		if ( false === $real || $this->normalize_path( $path ) !== $this->normalize_path( $real ) ) {
-			return null;
-		}
-
-		return $real;
-	}
-
-	private function normalize_path( string $path ): string {
-		return rtrim( str_replace( '\\', '/', $path ), '/' );
 	}
 }

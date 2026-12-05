@@ -1,0 +1,818 @@
+<?php
+
+declare(strict_types=1);
+
+namespace RAN\Secrets;
+
+// Native local filesystem operations are required to verify inode, lock and atomic-replacement semantics.
+
+/**
+ * Lock-protected encrypted secrets document repository, recovery reset and uninstall deletion.
+ *
+ * @internal Core encrypted storage collaborator owned by SecretsFile.
+ * @phpstan-import-type SecretsDocument from SecretsDocumentCodec
+ */
+final class EncryptedSecretsStore {
+
+	/**
+	 * @param \Closure(string, int): bool             $change_permissions
+	 * @param \Closure(string, string): bool          $replace_file
+	 * @param \Closure(string): bool                  $remove_file
+	 * @param \Closure(resource, string): (int|false) $write_handle
+	 * @param \Closure(): ?int                        $effective_user_id
+	 */
+	public function __construct(
+		private readonly ?string $path,
+		private readonly bool $validate_configured_path,
+		private readonly SiteKeyStore $key_store,
+		private readonly EncryptedSecretsEnvelopeCodec $codec,
+		private readonly PrivateLocationCandidateResolver $location_resolver,
+		private readonly SecretsRuntimeAvailability $availability,
+		private readonly SecretsDocumentCodec $documents,
+		private readonly \Closure $change_permissions,
+		private readonly \Closure $replace_file,
+		private readonly \Closure $remove_file,
+		private readonly \Closure $write_handle,
+		private readonly \Closure $effective_user_id
+	) {
+	}
+
+	public function with_path( string $path ): self {
+		return new self(
+			$path,
+			false,
+			$this->key_store,
+			$this->codec,
+			$this->location_resolver,
+			$this->availability,
+			$this->documents,
+			$this->change_permissions,
+			$this->replace_file,
+			$this->remove_file,
+			$this->write_handle,
+			$this->effective_user_id
+		);
+	}
+
+	public function verify_and_secure(): bool {
+		if ( ! $this->availability->is_available() || ! $this->has_managed_material() ) {
+			return false;
+		}
+
+		return $this->inspect_locked_storage( LOCK_EX, true, true );
+	}
+
+	public function assert_managed_storage_ready(): void {
+		$this->assert_available();
+		$this->assert_configured_location();
+		$this->file_document();
+	}
+
+	public function has_healthy_managed_storage(): bool {
+		$this->assert_available();
+		$this->assert_configured_location();
+
+		return $this->has_managed_material( false )
+			&& $this->inspect_locked_storage( LOCK_SH, false, false );
+	}
+
+	public function can_reset_orphaned_key_at( string $expected_path ): bool {
+		return $this->can_recover_from_missing_ciphertext_at( $expected_path )
+			&& null !== $this->load_key( false );
+	}
+
+	public function can_recover_from_missing_ciphertext_at( string $expected_path ): bool {
+		if ( ! $this->matches_expected_path( $expected_path ) ) {
+			return false;
+		}
+		$this->assert_configured_location();
+		if ( $this->has_file() ) {
+			return false;
+		}
+
+		$lock = $this->lock_path();
+		if ( ! file_exists( $lock ) && ! is_link( $lock ) ) {
+			return true;
+		}
+
+		return $this->with_lock( LOCK_SH, false, fn (): bool => ! $this->has_file() );
+	}
+
+	public function reset_orphaned_key_at( string $expected_path ): void {
+		$this->matches_expected_path( $expected_path, true );
+		$lock = $this->lock_path();
+		$this->with_lock(
+			LOCK_EX,
+			! file_exists( $lock ) && ! is_link( $lock ),
+			function (): void {
+				$key = $this->load_key( false );
+				if ( null === $key || $this->has_file() ) {
+					throw $this->unavailable( 'The encrypted Booster secrets state changed before reset.' );
+				}
+
+				$this->delete_exact_key( $key );
+			}
+		);
+	}
+
+	public function can_reset_orphaned_ciphertext_at( string $expected_path ): bool {
+		if ( ! $this->matches_expected_path( $expected_path ) ) {
+			return false;
+		}
+		$this->assert_configured_location();
+		if ( null !== $this->load_key( false ) || ! $this->has_file() ) {
+			return false;
+		}
+
+		return $this->with_lock(
+			LOCK_SH,
+			false,
+			function (): bool {
+				if ( null !== $this->load_key( false ) || ! $this->has_file() ) {
+					return false;
+				}
+				$this->deletable_file_stat( (string) $this->path, 'encrypted Booster secrets file' );
+
+				return true;
+			}
+		);
+	}
+
+	public function reset_orphaned_ciphertext_at( string $expected_path ): void {
+		$this->matches_expected_path( $expected_path, true );
+		$this->with_lock(
+			LOCK_EX,
+			false,
+			function (): void {
+				if ( null !== $this->load_key( false ) || ! $this->has_file() ) {
+					throw $this->unavailable( 'The encrypted Booster secrets state changed before reset.' );
+				}
+
+				$ciphertext = $this->deletable_file_stat( (string) $this->path, 'encrypted Booster secrets file' );
+				$this->delete_exact_file( (string) $this->path, $ciphertext, 'Could not remove the orphaned encrypted Booster secrets file safely.' );
+			}
+		);
+	}
+
+	public function assert_managed_storage_deletable(): void {
+		$has_lock = $this->deletion_lock_state( true );
+		if ( null === $has_lock ) {
+			return;
+		}
+		if ( ! $has_lock ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
+			throw $this->unavailable( 'The encrypted Booster secrets store is incomplete because its lock is missing.', SecretsStorageUnavailable::REASON_LOCK_MISSING );
+		}
+
+		$this->with_lock(
+			LOCK_SH,
+			false,
+			function ( mixed $lock ): void {
+				$key      = $this->load_key( false );
+				$has_file = $this->has_file();
+				if ( ( null !== $key ) !== $has_file ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Component presence selects one fixed pathless failure.
+					throw $this->incomplete_store( $key, $has_file );
+				}
+				if ( $has_file ) {
+					$this->deletable_file_stat( (string) $this->path, 'encrypted Booster secrets file' );
+					$this->read_encrypted_document( (string) $key );
+				}
+
+				self::assert_handle_matches_path( $lock, $this->lock_path(), 'secrets lock' );
+			}
+		);
+	}
+
+	public function delete_managed_storage(): void {
+		$this->assert_managed_storage_deletable();
+		$has_lock = $this->deletion_lock_state( false );
+		if ( null === $has_lock ) {
+			return;
+		}
+
+		$this->with_lock(
+			LOCK_EX,
+			! $has_lock,
+			function ( mixed $lock ): void {
+				$key      = $this->load_key( false );
+				$has_file = $this->has_file();
+				if ( $has_file ) {
+					if ( null === $key ) {
+						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Component presence selects one fixed pathless failure.
+						throw $this->incomplete_store( $key, $has_file );
+					}
+					$authenticated = $this->deletable_file_stat( (string) $this->path, 'encrypted Booster secrets file' );
+					$this->read_encrypted_document( $key );
+					$this->delete_exact_file( (string) $this->path, $authenticated, 'Could not remove the encrypted Booster secrets file safely.' );
+				}
+				if ( null !== $key ) {
+					$this->delete_managed_key( $key );
+				}
+
+				$lock_path = $this->lock_path();
+				self::assert_handle_matches_path( $lock, $lock_path, 'secrets lock' );
+				if ( ! ( $this->remove_file )( $lock_path ) ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
+					throw $this->unavailable( 'Could not remove the encrypted Booster secrets lock safely.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
+				}
+				clearstatcache( true, $lock_path );
+			}
+		);
+	}
+
+	/** @return SecretsDocument */
+	public function file_document(): array {
+		$this->assert_available();
+		if ( ! $this->has_managed_material() ) {
+			return $this->documents->empty_document();
+		}
+
+		return $this->with_lock(
+			LOCK_SH,
+			false,
+			fn (): array => $this->document_for_locked_state( $this->load_key(), $this->has_file() )
+		);
+	}
+
+	/**
+	 * @template TResult
+	 * @param callable(SecretsDocument): array{0: SecretsDocument, 1: TResult, 2?: bool} $mutation
+	 * @return TResult
+	 */
+	public function mutate( #[\SensitiveParameter] callable $mutation ): mixed {
+		$this->assert_configured_location();
+
+		return $this->with_lock(
+			LOCK_EX,
+			true,
+			function () use ( $mutation ): mixed {
+				$key                     = $this->load_key();
+				$has_file                = $this->has_file();
+				$document                = $this->document_for_locked_state( $key, $has_file );
+				$mutation_result         = $mutation( $document );
+				list($document, $result) = $mutation_result;
+				$write                   = array_key_exists( 2, $mutation_result ) ? $mutation_result[2] : true;
+
+				if ( $write ) {
+					$document    = $this->documents->validate_canonical_document( $document );
+					$key_created = false;
+					if ( null === $key ) {
+						$key_result  = $this->load_or_create_key();
+						$key         = $key_result['key'];
+						$key_created = $key_result['created'];
+					}
+
+					try {
+						$this->write_canonical_file( $document, $key );
+					} catch ( \Throwable $failure ) {
+						if ( $key_created && ! $has_file && ! $this->has_file() ) {
+							$this->delete_exact_key( $key );
+						}
+						throw $failure;
+					}
+				}
+
+				return $result;
+			}
+		);
+	}
+
+	public function assert_available(): void {
+		if ( ! $this->availability->is_available() ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Availability exposes one fixed, pathless operator message.
+			throw $this->unavailable( $this->availability->message() );
+		}
+	}
+
+	/** @phpstan-impure */
+	public static function has_file_at( ?string $path ): bool {
+		if ( ! is_string( $path ) || '' === $path || ( ! file_exists( $path ) && ! is_link( $path ) ) ) {
+			return false;
+		}
+		$stat = lstat( $path );
+		if ( false === $stat || 0100000 !== ( $stat['mode'] & 0170000 ) || 1 !== $stat['nlink'] ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
+			throw new SecretsStorageUnavailable( 'Refusing to use an invalid encrypted Booster secrets file.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE );
+		}
+
+		return true;
+	}
+
+	/** @param resource $handle */
+	public static function assert_handle_matches_path( mixed $handle, string $path, string $label ): void {
+		if ( ! PosixLockedFile::handle_matches_path( $handle, $path ) ) {
+			$reason = 'secrets lock' === $label
+				? SecretsStorageUnavailable::REASON_LOCK_UNUSABLE
+				: SecretsStorageUnavailable::REASON_FILE_UNUSABLE;
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal filesystem labels are fixed at each call site.
+			throw new SecretsStorageUnavailable( sprintf( 'Refusing to use an invalid encrypted Booster %s.', $label ), $reason );
+		}
+	}
+
+	public static function managed_files_are_absent( string $path ): bool {
+		clearstatcache( true );
+		$directory = dirname( $path );
+		$names     = array( basename( $path ), basename( $path ) . '.lock' );
+		while ( ! file_exists( $directory ) && ! is_link( $directory ) ) {
+			$parent = dirname( $directory );
+			if ( $parent === $directory ) {
+				return false;
+			}
+			$names     = array( basename( $directory ) );
+			$directory = $parent;
+		}
+		if ( is_link( $directory ) || ! is_dir( $directory ) || realpath( $directory ) !== $directory || ! is_executable( $directory ) ) {
+			return false;
+		}
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- A failed enumeration is an indeterminate read, handled below without leaking a path.
+		$entries = @scandir( $directory );
+
+		return false !== $entries
+			&& array() === array_intersect( array_map( 'strtolower', $names ), array_map( 'strtolower', $entries ) );
+	}
+
+	/**
+	 * @param \Closure(string, int): bool             $change_permissions
+	 * @param \Closure(resource, string): (int|false) $write_handle
+	 * @param \Closure(string, string): bool          $replace_file
+	 * @param \Closure(): ?int                        $effective_user_id
+	 */
+	public static function replace_ciphertext_at(
+		string $path,
+		#[\SensitiveParameter] string $contents,
+		\Closure $change_permissions,
+		\Closure $write_handle,
+		\Closure $replace_file,
+		\Closure $effective_user_id
+	): void {
+		$created = PosixLockedFile::create_exclusive_temporary( dirname( $path ), '.ran-booster-' );
+		if ( null === $created ) {
+			throw new SecretsStorageUnavailable( 'Could not create a temporary encrypted Booster secrets file.' );
+		}
+		list( $temporary, $handle ) = $created;
+
+		try {
+			try {
+				if ( ! $change_permissions( $temporary, 0600 ) ) {
+					throw new SecretsStorageUnavailable( 'Could not secure the temporary encrypted Booster secrets file.' );
+				}
+				self::assert_handle_matches_path( $handle, $temporary, 'temporary secrets file' );
+				$stat = fstat( $handle );
+				if ( false === $stat || 0600 !== ( $stat['mode'] & 0777 ) || ! PosixLockedFile::owned_by_process( $stat, false, $effective_user_id() ) ) {
+					throw new SecretsStorageUnavailable( 'Could not verify the temporary encrypted Booster secrets file.' );
+				}
+				if ( ! PosixLockedFile::write_all( $handle, $contents, $write_handle )
+					|| ! fflush( $handle )
+					|| ( function_exists( 'fsync' ) && ! fsync( $handle ) )
+				) {
+					throw new SecretsStorageUnavailable( 'Could not write the temporary encrypted Booster secrets file.' );
+				}
+			} finally {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the native handle acquired for atomic local replacement.
+				fclose( $handle );
+			}
+
+			if ( ! $replace_file( $temporary, $path ) ) {
+				throw new SecretsStorageUnavailable( 'Could not replace the encrypted Booster secrets file.' );
+			}
+			$temporary = '';
+		} finally {
+			if ( '' !== $temporary && ( is_file( $temporary ) || is_link( $temporary ) ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up only the same-directory temporary entry owned by this failed native replacement transaction.
+				unlink( $temporary );
+			}
+		}
+	}
+
+	/** @param LOCK_EX|LOCK_SH $operation */
+	private function inspect_locked_storage( int $operation, bool $repair_autoload, bool $repair_permissions ): bool {
+		return $this->with_lock(
+			$operation,
+			false,
+			function () use ( $repair_autoload, $repair_permissions ): bool {
+				$key      = $this->load_key( $repair_autoload );
+				$has_file = $this->has_file();
+				if ( null === $key && ! $has_file ) {
+					return false;
+				}
+				if ( null === $key || ! $has_file ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Component presence selects one fixed pathless failure.
+					throw $this->incomplete_store( $key, $has_file );
+				}
+
+				$changed = $repair_permissions ? $this->secure_existing_file() : true;
+				$this->read_encrypted_document( $key );
+
+				return $changed;
+			}
+		);
+	}
+
+	private function matches_expected_path( string $expected_path, bool $throw_on_mismatch = false ): bool {
+		$this->assert_available();
+		if ( is_string( $this->path ) && hash_equals( $this->path, $expected_path ) ) {
+			return true;
+		}
+		if ( $throw_on_mismatch ) {
+			throw $this->unavailable( 'The encrypted Booster secrets path changed before reset.' );
+		}
+
+		return false;
+	}
+
+	private function deletion_lock_state( bool $always_assert_available ): ?bool {
+		$key  = $this->load_key( false );
+		$path = $this->path;
+		if ( ! is_string( $path ) || '' === $path ) {
+			if ( null === $key ) {
+				return null;
+			}
+			throw $this->unavailable( 'The encrypted Booster secrets path is not configured.' );
+		}
+
+		$has_file  = $this->has_file();
+		$lock_path = $this->lock_path();
+		$has_lock  = file_exists( $lock_path ) || is_link( $lock_path );
+		if ( ! $has_file && null === $key && ! $has_lock ) {
+			$this->assert_managed_files_absent( $path );
+
+			return null;
+		}
+		if ( $always_assert_available || $has_file ) {
+			$this->assert_available();
+		}
+		$this->assert_configured_location();
+
+		return $has_lock;
+	}
+
+	/** @param array{dev:int,ino:int,mode:int,uid:int,nlink:int} $expected */
+	private function delete_exact_file( string $path, array $expected, string $message ): void {
+		if ( ! PosixLockedFile::unlink_exact( $path, $expected, $this->remove_file ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal filesystem failure messages are fixed at each call site.
+			throw $this->unavailable( $message );
+		}
+	}
+
+	/** @phpstan-impure */
+	private function has_file(): bool {
+		return self::has_file_at( $this->path );
+	}
+
+	private function has_managed_material( bool $repair_autoload = true ): bool {
+		if ( ! is_string( $this->path ) || '' === $this->path ) {
+			if ( null !== $this->load_key( $repair_autoload ) ) {
+				throw $this->unavailable( 'The encrypted Booster secrets path is not configured.' );
+			}
+
+			return false;
+		}
+
+		$has_file  = $this->has_file();
+		$lock      = $this->lock_path();
+		$lock_stat = file_exists( $lock ) || is_link( $lock ) ? lstat( $lock ) : false;
+		if ( false !== $lock_stat && ( 0100000 !== ( $lock_stat['mode'] & 0170000 ) || 1 !== $lock_stat['nlink'] ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
+			throw $this->unavailable( 'Refusing to use an invalid encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
+		}
+		if ( false !== $lock_stat ) {
+			return true;
+		}
+
+		if ( $has_file || null !== $this->load_key( $repair_autoload ) ) {
+			$lock_stat = file_exists( $lock ) || is_link( $lock ) ? lstat( $lock ) : false;
+			if ( false !== $lock_stat && 0100000 === ( $lock_stat['mode'] & 0170000 ) && 1 === $lock_stat['nlink'] ) {
+				return true;
+			}
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
+			throw $this->unavailable( 'The encrypted Booster secrets store is missing its lock.', SecretsStorageUnavailable::REASON_LOCK_MISSING );
+		}
+
+		return false;
+	}
+
+	/** @return SecretsDocument */
+	private function document_for_locked_state( #[\SensitiveParameter] ?string $key, bool $has_file ): array {
+		if ( null === $key && ! $has_file ) {
+			return $this->documents->empty_document();
+		}
+		if ( null === $key || ! $has_file ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Component presence selects one fixed pathless failure.
+			throw $this->incomplete_store( $key, $has_file );
+		}
+
+		return $this->read_encrypted_document( $key );
+	}
+
+	/** @return SecretsDocument */
+	private function read_encrypted_document( #[\SensitiveParameter] string $key ): array {
+		$envelope = $this->read_bounded_file();
+		try {
+			$plaintext = $this->codec->decrypt( $envelope, $key );
+		} catch ( \Throwable ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
+			throw $this->unavailable( 'The encrypted Booster secrets document could not be authenticated.', SecretsStorageUnavailable::REASON_AUTHENTICATION_FAILED );
+		}
+
+		return $this->documents->decode_canonical_plaintext( $plaintext );
+	}
+
+	private function read_bounded_file(): string {
+		if ( ! is_string( $this->path ) || '' === $this->path ) {
+			throw $this->unavailable( 'The encrypted Booster secrets path is not configured.' );
+		}
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Native read handles permit bounded reads and handle/path inode validation before trusting local bytes.
+		$handle = fopen( $this->path, 'rb' );
+		if ( false === $handle ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
+			throw $this->unavailable( 'The encrypted Booster secrets file is not readable.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE );
+		}
+
+		try {
+			self::assert_handle_matches_path( $handle, $this->path, 'secrets file' );
+			$stat = fstat( $handle );
+			if ( false === $stat
+				|| 0600 !== ( $stat['mode'] & 0777 )
+				|| $stat['size'] < 1
+				|| $stat['size'] > EncryptedSecretsEnvelopeCodec::MAX_BYTES
+				|| ! $this->owned_by_process( $stat )
+			) {
+				throw $this->unavailable( 'The encrypted Booster secrets file is not a secure bounded file.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE );
+			}
+
+			$contents = PosixLockedFile::read_bounded_handle( $handle, EncryptedSecretsEnvelopeCodec::MAX_BYTES, $stat['size'] );
+			if ( null === $contents ) {
+				throw $this->unavailable( 'The encrypted Booster secrets file could not be read safely.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE );
+			}
+
+			return $contents;
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the native handle acquired for bounded reads.
+			fclose( $handle );
+		}
+	}
+
+	/**
+	 * @template TResult
+	 * @param LOCK_EX|LOCK_SH             $operation
+	 * @param callable(resource): TResult $callback
+	 * @return TResult
+	 */
+	private function with_lock( int $operation, bool $create, #[\SensitiveParameter] callable $callback ): mixed {
+		$this->assert_configured_location();
+		$lock_path = $this->lock_path();
+		if ( is_link( $lock_path ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
+			throw $this->unavailable( 'Refusing to use an invalid encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
+		}
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- The lock requires a native handle for flock and fstat without truncating existing bytes.
+		$lock = fopen( $lock_path, $create ? 'c+b' : 'r+b' );
+		if ( false === $lock ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
+			throw $this->unavailable( 'Could not open the encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
+		}
+
+		try {
+			self::assert_handle_matches_path( $lock, $lock_path, 'secrets lock' );
+			$lock_stat = fstat( $lock );
+			if ( false === $lock_stat ) {
+				throw $this->unavailable( 'Could not inspect the encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
+			}
+			if ( 0600 !== ( $lock_stat['mode'] & 0777 ) ) {
+				if ( ! $create || ! ( $this->change_permissions )( $lock_path, 0600 ) ) {
+					throw $this->unavailable( 'Could not secure the encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
+				}
+				$lock_stat = fstat( $lock );
+			}
+			if ( false === $lock_stat || 0600 !== ( $lock_stat['mode'] & 0777 ) || ! $this->owned_by_process( $lock_stat ) ) {
+				throw $this->unavailable( 'Could not secure the encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
+			}
+			if ( ! flock( $lock, $operation ) ) {
+				throw $this->unavailable( 'Could not lock the encrypted Booster secrets store.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
+			}
+			self::assert_handle_matches_path( $lock, $lock_path, 'secrets lock' );
+
+			return $callback( $lock );
+		} finally {
+			flock( $lock, LOCK_UN );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the native handle acquired for exclusive or shared locking.
+			fclose( $lock );
+		}
+	}
+
+	/** @phpstan-assert non-empty-string $this->path */
+	private function assert_configured_location(): void {
+		if ( ! is_string( $this->path ) || '' === $this->path ) {
+			throw $this->unavailable( 'The encrypted Booster secrets path is not configured.' );
+		}
+		if ( ! PosixLockedFile::is_absolute_canonical_path( $this->path ) ) {
+			throw $this->unavailable( 'The encrypted Booster secrets path is invalid.' );
+		}
+		if ( $this->validate_configured_path && ! $this->configured_location_is_private() ) {
+			throw $this->unavailable( 'The configured encrypted Booster secrets path is not a verified private location.' );
+		}
+
+		$directory = dirname( $this->path );
+		$stat      = lstat( $directory );
+		if ( false === $stat
+			|| 0040000 !== ( $stat['mode'] & 0170000 )
+			|| 0700 !== ( $stat['mode'] & 0777 )
+			|| ! $this->owned_by_process( $stat )
+			|| ! is_readable( $directory )
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- The private local storage boundary checks actual PHP-process writability alongside canonical path and inode checks.
+			|| ! is_writable( $directory )
+		) {
+			throw $this->unavailable( 'The encrypted Booster secrets directory is not secure and writable.' );
+		}
+		if ( is_link( $this->path ) ) {
+			throw $this->unavailable( 'Refusing to write an encrypted Booster secrets file through a symbolic link.' );
+		}
+	}
+
+	private function configured_location_is_private(): bool {
+		$wordpress_root = defined( 'ABSPATH' ) && is_string( constant( 'ABSPATH' ) ) ? ABSPATH : '';
+		$content_dir    = defined( 'WP_CONTENT_DIR' ) && is_string( constant( 'WP_CONTENT_DIR' ) ) ? WP_CONTENT_DIR : '';
+		$plugin_dir     = realpath( dirname( __DIR__, 2 ) );
+		$document_root  = $_SERVER['DOCUMENT_ROOT'] ?? null;
+		$facts          = ( new SecretsStorageProvisioner() )->configuration_facts();
+
+		return false !== $plugin_dir
+			&& $this->location_resolver->validate_configured(
+				(string) $this->path,
+				$wordpress_root,
+				$content_dir,
+				$plugin_dir,
+				is_string( $document_root ) && '' !== trim( $document_root ) ? $document_root : null,
+				null !== $facts && $facts['path'] === $this->path && SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL === $facts['source']
+			);
+	}
+
+	private function secure_existing_file(): bool {
+		if ( ! is_string( $this->path ) || ! file_exists( $this->path ) ) {
+			return false;
+		}
+		if ( is_link( $this->path ) || ! is_file( $this->path ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
+			throw $this->unavailable( 'Refusing to secure an invalid encrypted Booster secrets file.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE );
+		}
+
+		clearstatcache( true, $this->path );
+		if ( 0600 === ( fileperms( $this->path ) & 0777 ) ) {
+			return false;
+		}
+		if ( ! ( $this->change_permissions )( $this->path, 0600 ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
+			throw $this->unavailable( 'Could not secure the encrypted Booster secrets file.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE );
+		}
+		clearstatcache( true, $this->path );
+		if ( 0600 !== ( fileperms( $this->path ) & 0777 ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
+			throw $this->unavailable( 'Could not secure the encrypted Booster secrets file.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE );
+		}
+
+		return true;
+	}
+
+	/** @param array<string, mixed> $document */
+	private function write_canonical_file( #[\SensitiveParameter] array $document, #[\SensitiveParameter] string $key ): void {
+		$this->assert_configured_location();
+		$path              = $this->path;
+		$previous_contents = $this->has_file() ? $this->read_bounded_file() : null;
+
+		try {
+			$contents = $this->codec->encrypt( $this->documents->encode_canonical( $document ), $key );
+		} catch ( \Throwable ) {
+			throw $this->unavailable( 'The Booster secrets document could not be encrypted.' );
+		}
+
+		$replacement_completed = false;
+		try {
+			self::replace_ciphertext_at( $path, $contents, $this->change_permissions, $this->write_handle, $this->replace_file, $this->effective_user_id );
+			$replacement_completed = true;
+			clearstatcache( true, $path );
+			$this->read_encrypted_document( $key );
+		} catch ( \Throwable $exception ) {
+			if ( $replacement_completed ) {
+				try {
+					$this->restore_previous_ciphertext( $path, $previous_contents, $key );
+				} catch ( \Throwable ) {
+					throw $this->unavailable( 'The failed Booster secrets update could not restore the previous encrypted file.' );
+				}
+			}
+			throw $exception;
+		}
+	}
+
+	private function restore_previous_ciphertext( string $path, #[\SensitiveParameter] ?string $previous_contents, #[\SensitiveParameter] string $key ): void {
+		if ( null !== $previous_contents ) {
+			self::replace_ciphertext_at( $path, $previous_contents, $this->change_permissions, $this->write_handle, $this->replace_file, $this->effective_user_id );
+			clearstatcache( true, $path );
+			$this->read_encrypted_document( $key );
+			return;
+		}
+
+		$stat = lstat( $path );
+		if ( false === $stat
+			|| 0100000 !== ( $stat['mode'] & 0170000 )
+			|| 1 !== $stat['nlink']
+			|| ! $this->owned_by_process( $stat )
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only the exact local storage entry after ownership, type and link checks.
+			|| ! unlink( $path )
+		) {
+			throw $this->unavailable( 'Could not remove the failed encrypted Booster secrets file.' );
+		}
+		clearstatcache( true, $path );
+	}
+
+	private function assert_managed_files_absent( string $path ): void {
+		$directory = dirname( $path );
+		if ( file_exists( $directory ) || is_link( $directory ) ) {
+			$this->assert_configured_location();
+		}
+		if ( ! self::managed_files_are_absent( $path ) ) {
+			throw $this->unavailable( 'The encrypted Booster secrets files could not be verified.' );
+		}
+	}
+
+	/** @return array{dev:int,ino:int,mode:int,uid:int,nlink:int} */
+	private function deletable_file_stat( string $path, string $label ): array {
+		clearstatcache( true, $path );
+		$stat = lstat( $path );
+		if ( false === $stat || 0100000 !== ( $stat['mode'] & 0170000 ) || 1 !== $stat['nlink'] || 0600 !== ( $stat['mode'] & 0777 ) || ! $this->owned_by_process( $stat ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal filesystem labels are fixed at each call site.
+			throw $this->unavailable( sprintf( 'Refusing to remove an invalid %s.', $label ), SecretsStorageUnavailable::REASON_FILE_UNUSABLE );
+		}
+
+		return $stat;
+	}
+
+	/** @param array<int|string, int> $stat */
+	private function owned_by_process( array $stat ): bool {
+		return PosixLockedFile::owned_by_process( $stat, false, ( $this->effective_user_id )() );
+	}
+
+	private function lock_path(): string {
+		return (string) $this->path . '.lock';
+	}
+
+	private function incomplete_store( #[\SensitiveParameter] ?string $key, bool $has_file ): SecretsStorageUnavailable {
+		if ( $has_file && null === $key ) {
+			return $this->unavailable( 'The encrypted Booster secrets store is incomplete: ran-booster-store.json exists but its database key is missing.', SecretsStorageUnavailable::REASON_KEY_MISSING );
+		}
+		if ( ! $has_file && null !== $key ) {
+			return $this->unavailable( 'The encrypted Booster secrets store is incomplete: its database key exists but ran-booster-store.json is missing.', SecretsStorageUnavailable::REASON_FILE_MISSING );
+		}
+
+		return $this->unavailable( 'The encrypted Booster secrets store is incomplete: only ran-booster-store.json.lock remains.', SecretsStorageUnavailable::REASON_ORPHAN_LOCK );
+	}
+
+	private function unavailable( string $message, string $reason = SecretsStorageUnavailable::REASON_GENERIC ): SecretsStorageUnavailable {
+		return new SecretsStorageUnavailable( $message, $reason );
+	}
+
+	private function load_key( bool $repair_autoload = true ): ?string {
+		try {
+			return $this->key_store->load( $repair_autoload );
+		} catch ( \Throwable ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
+			throw $this->unavailable( 'The Booster site key is unavailable.', SecretsStorageUnavailable::REASON_KEY_UNAVAILABLE );
+		}
+	}
+
+	/** @return array{key:string,created:bool} */
+	private function load_or_create_key(): array {
+		try {
+			return $this->key_store->load_or_create();
+		} catch ( \Throwable ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
+			throw $this->unavailable( 'The Booster site key could not be initialized.', SecretsStorageUnavailable::REASON_KEY_UNAVAILABLE );
+		}
+	}
+
+	private function delete_exact_key( #[\SensitiveParameter] string $key ): void {
+		try {
+			if ( ! $this->key_store->delete_exact( $key ) ) {
+				throw $this->unavailable( 'The failed Booster site key could not be removed safely.' );
+			}
+		} catch ( SecretsStorageUnavailable $failure ) {
+			throw $failure;
+		} catch ( \Throwable ) {
+			throw $this->unavailable( 'The failed Booster site key could not be removed safely.' );
+		}
+	}
+
+	private function delete_managed_key( #[\SensitiveParameter] string $key ): void {
+		try {
+			if ( $this->key_store->delete_exact( $key ) || null === $this->key_store->load( false ) ) {
+				return;
+			}
+		} catch ( \Throwable ) {
+			throw $this->unavailable( 'The Booster site key could not be removed safely.' );
+		}
+
+		throw $this->unavailable( 'The Booster site key could not be removed safely.' );
+	}
+}

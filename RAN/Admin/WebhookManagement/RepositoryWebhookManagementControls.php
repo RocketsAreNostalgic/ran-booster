@@ -512,7 +512,7 @@ final class RepositoryWebhookManagementControls {
 	}
 
 	public function handle_admin_post(): void {
-		// Validate and Repair finish, including the chained test ping, before any ran_booster_activity_recorded listener.
+		// Set up and Validate finish, including the chained test ping, before any ran_booster_activity_recorded listener.
 		$post     = $GLOBALS['_POST'] ?? null;
 		$get      = $GLOBALS['_GET'] ?? null;
 		$request  = is_array( $post ) ? wp_unslash( $post ) : array(); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- The controller verifies the operation-bound nonce before dispatch.

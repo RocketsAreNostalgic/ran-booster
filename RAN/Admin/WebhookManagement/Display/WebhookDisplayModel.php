@@ -42,7 +42,7 @@ use RAN\Deployment\PackageMutationGuard;
  * }
  */
 final class WebhookDisplayModel {
-	/** Set up and Repair results awaiting an inbound signed delivery. */
+	/** Upsert results awaiting an inbound signed delivery. */
 	private const AWAITING_DELIVERY = array( 'configured_pending_delivery', 'repaired_pending_delivery' );
 
 	public function __construct(
@@ -284,13 +284,6 @@ final class WebhookDisplayModel {
 			}
 		}
 
-		// Determine whether the primary button says Set up or Repair.
-		$has_matched_hook = match ( true ) {
-			in_array( $result_code, array( 'hook_absent', 'removed' ), true ) => false,
-			in_array( $result_code, array( 'configuration_confirmed', 'configuration_drift', 'configured_pending_delivery', 'repaired_pending_delivery' ), true ) => true,
-			default => null !== $record,
-		};
-
 		$available = array();
 		if ( $has_credential ) {
 			$available['upsert']   = true;
@@ -301,7 +294,7 @@ final class WebhookDisplayModel {
 		}
 
 		$reasons = $this->disabled_reasons( $has_credential, $file_mods_disabled );
-		$ops     = $this->operation_models( $available, $provider_code, $provider_label, $repository_id, $has_matched_hook, $reasons );
+		$ops     = $this->operation_models( $available, $provider_code, $provider_label, $repository_id, $reasons );
 
 		$delivered = null !== $since && $this->delivery_confirmed( $provider_code, $repository_id, $since );
 		$result    = null === $result_code
@@ -396,8 +389,8 @@ final class WebhookDisplayModel {
 	}
 
 	/**
-	 * Three fixed slots (#733 / #1254 Decision 3):
-	 * 1. Set up (when no hook matches) / Repair (when one does) -> `upsert`
+	 * Three fixed slots (#733 / #1254 Decision 3 / #1495 Decision 3):
+	 * 1. Set up -> `upsert`
 	 * 2. Validate (check + conditional ping) -> `validate`
 	 * 3. Remove (delete + local state/secret cleanup) -> `remove`
 	 *
@@ -410,13 +403,10 @@ final class WebhookDisplayModel {
 		string $provider_code,
 		string $provider_label,
 		string $repository_id,
-		bool $has_matched_hook,
 		array $reasons
 	): array {
 		/* translators: %s: repository provider name. */
 		$setup_description = sprintf( __( 'Create or update the webhook on %s, then send a ping.', 'ran-booster' ), $provider_label );
-		/* translators: %s: repository provider name. */
-		$repair_description = sprintf( __( 'Make the webhook on %s match this site\'s settings, then send a ping.', 'ran-booster' ), $provider_label );
 		/* translators: 1: repository provider name, 2: repository provider name (repeated). */
 		$validate_description = sprintf( __( 'Compare the webhook on %1$s with this site\'s settings, then ask %2$s to send a ping. Delivery counts only when it arrives.', 'ran-booster' ), $provider_label, $provider_label );
 		/* translators: %s: repository provider name. */
@@ -429,12 +419,10 @@ final class WebhookDisplayModel {
 		$slots = array(
 			array(
 				'key'          => 'upsert',
-				'label'        => $has_matched_hook ? __( 'Repair', 'ran-booster' ) : __( 'Set up', 'ran-booster' ),
-				'description'  => $has_matched_hook ? $repair_description : $setup_description,
-				'busy_label'   => $has_matched_hook ? __( 'Repairing…', 'ran-booster' ) : __( 'Setting up…', 'ran-booster' ),
-				'busy_message' => $has_matched_hook
-					? __( 'Updating the webhook, then sending a ping. This can take a few seconds.', 'ran-booster' )
-					: __( 'Creating the webhook, then sending a ping. This can take a few seconds.', 'ran-booster' ),
+				'label'        => __( 'Set up', 'ran-booster' ),
+				'description'  => $setup_description,
+				'busy_label'   => __( 'Setting up…', 'ran-booster' ),
+				'busy_message' => __( 'Setting up the webhook, then sending a ping. This can take a few seconds.', 'ran-booster' ),
 				'primary'      => true,
 				'destructive'  => false,
 				'confirm'      => null,
@@ -516,7 +504,7 @@ final class WebhookDisplayModel {
 			'result'                      => null,
 			'credential_choices'          => $this->credential_choices( $provider_code ),
 			'webhook_profile_choices'     => array(),
-			'operations'                  => $this->operation_models( array(), $provider_code, $provider_label, $repository_id, false, array_fill_keys( array( 'upsert', 'validate', 'remove' ), $reason ) ),
+			'operations'                  => $this->operation_models( array(), $provider_code, $provider_label, $repository_id, array_fill_keys( array( 'upsert', 'validate', 'remove' ), $reason ) ),
 			'action_help'                 => null,
 		);
 	}
@@ -524,7 +512,7 @@ final class WebhookDisplayModel {
 	/** @return list<array{heading:?string,body:string}> */
 	public function documentation( string $provider_label ): array {
 		/* translators: %s: repository provider name. */
-		$intro = sprintf( __( 'Booster can set up, repair, validate and remove one %s webhook per managed repository by matching this site\'s callback URL. Manual webhook setup remains available.', 'ran-booster' ), $provider_label );
+		$intro = sprintf( __( 'Booster can set up, validate and remove one %s webhook per managed repository by matching this site\'s callback URL. Manual webhook setup remains available.', 'ran-booster' ), $provider_label );
 		/* translators: %s: repository provider name. */
 		$credential_heading = sprintf( __( 'Saved %s access', 'ran-booster' ), $provider_label );
 		/* translators: %s: repository provider name. */
@@ -668,11 +656,10 @@ final class WebhookDisplayModel {
 
 		return match ( $code ) {
 			'ping_requested' => __( 'Ping sent. Reload to check that it arrived.', 'ran-booster' ),
-			'configured_pending_delivery' => __( 'Webhook set up. Reload to check that its first delivery arrived.', 'ran-booster' ),
-			'repaired_pending_delivery' => __( 'Webhook repaired. Reload to check that its delivery arrived.', 'ran-booster' ),
+			'configured_pending_delivery', 'repaired_pending_delivery' => __( 'Webhook set up. Reload to check that its delivery arrived.', 'ran-booster' ),
 			'configuration_confirmed' => __( 'Settings match', 'ran-booster' ),
 			/* translators: %s: repository provider name. */
-			'configuration_drift' => sprintf( __( 'The webhook settings on %s do not match this site. Repair it to update them.', 'ran-booster' ), $provider_label ),
+			'configuration_drift' => sprintf( __( 'The webhook settings on %s do not match this site. Run Set up to update them.', 'ran-booster' ), $provider_label ),
 			/* translators: %s: repository provider name. */
 			'hook_absent' => sprintf( __( 'No webhook for this site is configured on %s.', 'ran-booster' ), $provider_label ),
 			/* translators: %s: repository provider name. */
@@ -707,8 +694,8 @@ final class WebhookDisplayModel {
 			),
 			'ping_request_failed_ambiguous' => __( 'Webhook management could not confirm whether the ping was sent. Validate to try again.', 'ran-booster' ),
 			'hook_inventory_unavailable', 'hook_inventory_invalid', 'hook_inventory_incomplete' => __( 'Couldn\'t list this repository\'s webhooks on the Git provider. Nothing was changed. Try again.', 'ran-booster' ),
-			'hook_readback_invalid', 'configuration_readback_invalid', 'configuration_readback_mismatch' => __( 'The remote webhook readback did not match expected settings. Inspect or repair the webhook before relying on it.', 'ran-booster' ),
-			'hook_ownership_mismatch' => __( 'The remote webhook does not match this site. Repair it before sending a ping.', 'ran-booster' ),
+			'hook_readback_invalid', 'configuration_readback_invalid', 'configuration_readback_mismatch' => __( 'The remote webhook readback did not match expected settings. Inspect the webhook or run Set up before relying on it.', 'ran-booster' ),
+			'hook_ownership_mismatch' => __( 'The remote webhook does not match this site. Run Set up before sending a ping.', 'ran-booster' ),
 			'local_profile_release_failed' => __( 'The remote webhook was removed, but Booster could not delete the signing secret it created. Remove it in Signing secrets if unused.', 'ran-booster' ),
 			'profile_cleanup_failed' => __( 'Webhook setup failed and Booster could not delete the signing secret it created. Inspect Signing secrets before retrying.', 'ran-booster' ),
 			'record_update_failed' => __( 'The remote webhook operation completed, but Booster could not save its local state. Validate to confirm current state.', 'ran-booster' ),
@@ -784,9 +771,7 @@ final class WebhookDisplayModel {
 		}
 
 		if ( in_array( $code, self::AWAITING_DELIVERY, true ) && null !== $ping_code && 'ping_requested' !== $ping_code ) {
-			$verb         = 'repaired_pending_delivery' === $code
-				? __( 'Webhook repaired', 'ran-booster' )
-				: __( 'Webhook set up', 'ran-booster' );
+			$verb         = __( 'Webhook set up', 'ran-booster' );
 			$ping_message = $ping_remediation ?? $remediation;
 			$tail         = null !== $ping_message && strlen( $ping_message ) <= 255
 				? $ping_message

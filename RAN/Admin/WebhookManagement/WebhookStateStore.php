@@ -12,22 +12,24 @@ use Throwable;
 /**
  * Minimal per-repository webhook state stored under Core's existing option.
  *
- * Keeps only passive inbound delivery verification (`last_verified_at`) and
- * optional provenance for a Booster-created repository signing secret
- * (`created_secret_id`, `created_secret_revision`). Legacy schema-4 rows fail
- * strict parsing, are ignored on read, and drop out on the next CAS write.
+ * Keeps only passive inbound delivery verification (`last_verified_at`,
+ * `last_verified_secret_id`) and optional provenance for a Booster-created
+ * repository signing secret (`created_secret_id`, `created_secret_revision`).
+ * Legacy schema-5 rows fail strict parsing, are ignored on read, and drop out
+ * on the next CAS write.
  *
  * @internal Core webhook management persistence only.
  * @phpstan-type WebhookStateRecord array{
- *   schema_version:5,
+ *   schema_version:6,
  *   last_verified_at:?string,
+ *   last_verified_secret_id:?string,
  *   created_secret_id:?string,
  *   created_secret_revision:?int
  * }
  */
 final class WebhookStateStore {
 	public const OPTION_NAME     = 'ran_booster_assisted_hooks_installations';
-	public const SCHEMA_VERSION  = 5;
+	public const SCHEMA_VERSION  = 6;
 	public const WRITE_APPLIED   = 'applied';
 	public const WRITE_UNCHANGED = 'unchanged';
 	public const WRITE_CONFLICT  = 'conflict';
@@ -114,13 +116,22 @@ final class WebhookStateStore {
 	}
 
 	/**
-	 * Record an authenticated inbound webhook delivery timestamp while preserving
-	 * any existing Booster-created signing-secret provenance for this repository.
+	 * Record an authenticated inbound webhook delivery timestamp and verifying
+	 * secret ID while preserving any existing Booster-created signing-secret
+	 * provenance for this repository.
 	 *
 	 * @return self::WRITE_APPLIED|self::WRITE_UNCHANGED|self::WRITE_FAILED
 	 */
-	public function record_verified( string $provider_code, string $repository_id, string $verified_at ): string {
+	public function record_verified(
+		string $provider_code,
+		string $repository_id,
+		string $verified_at,
+		?string $verified_secret_id = null
+	): string {
 		if ( ! self::valid_timestamp( $verified_at ) ) {
+			return self::WRITE_FAILED;
+		}
+		if ( null !== $verified_secret_id && ! self::valid_verifying_secret_id( $verified_secret_id ) ) {
 			return self::WRITE_FAILED;
 		}
 
@@ -132,7 +143,7 @@ final class WebhookStateStore {
 
 		return $this->mutate(
 			$key,
-			static function ( ?array $current ) use ( $verified_at ): ?array {
+			static function ( ?array $current ) use ( $verified_at, $verified_secret_id ): ?array {
 				$existing_verified = $current['last_verified_at'] ?? null;
 				if ( null !== $existing_verified && self::compare_timestamps( $existing_verified, $verified_at ) >= 0 ) {
 					return $current;
@@ -141,6 +152,7 @@ final class WebhookStateStore {
 				return array(
 					'schema_version'          => self::SCHEMA_VERSION,
 					'last_verified_at'        => $verified_at,
+					'last_verified_secret_id' => $verified_secret_id,
 					'created_secret_id'       => $current['created_secret_id'] ?? null,
 					'created_secret_revision' => $current['created_secret_revision'] ?? null,
 				);
@@ -149,8 +161,9 @@ final class WebhookStateStore {
 	}
 
 	/**
-	 * Clear `last_verified_at` after upsert/secret rotation and store optional
-	 * provenance when Booster created the repository signing secret.
+	 * Clear `last_verified_at` and `last_verified_secret_id` after upsert/secret
+	 * rotation and store optional provenance when Booster created the repository
+	 * signing secret.
 	 *
 	 * @return self::WRITE_APPLIED|self::WRITE_UNCHANGED|self::WRITE_FAILED
 	 */
@@ -183,6 +196,7 @@ final class WebhookStateStore {
 				return array(
 					'schema_version'          => self::SCHEMA_VERSION,
 					'last_verified_at'        => null,
+					'last_verified_secret_id' => null,
 					'created_secret_id'       => $created_secret_id,
 					'created_secret_revision' => $created_secret_revision,
 				);
@@ -247,8 +261,8 @@ final class WebhookStateStore {
 	}
 
 	/**
-	 * Parse valid schema-5 rows and silently skip legacy/malformed rows so old
-	 * schema-4 entries drop out on the next CAS write.
+	 * Parse valid schema-6 rows and silently skip legacy/malformed rows so old
+	 * schema-5 entries drop out on the next CAS write.
 	 *
 	 * @return array{records:array<string, WebhookStateRecord>,writable:bool,dropped:bool}
 	 */
@@ -287,7 +301,7 @@ final class WebhookStateStore {
 
 	/** @return WebhookStateRecord|null */
 	private function parse_row( mixed $raw ): ?array {
-		$expected = array( 'schema_version', 'last_verified_at', 'created_secret_id', 'created_secret_revision' );
+		$expected = array( 'schema_version', 'last_verified_at', 'last_verified_secret_id', 'created_secret_id', 'created_secret_revision' );
 		if ( ! is_array( $raw )
 			|| count( $raw ) !== count( $expected )
 			|| array() !== array_diff( array_keys( $raw ), $expected )
@@ -298,6 +312,13 @@ final class WebhookStateStore {
 
 		$last_verified_at = $raw['last_verified_at'];
 		if ( null !== $last_verified_at && ( ! is_string( $last_verified_at ) || ! self::valid_timestamp( $last_verified_at ) ) ) {
+			return null;
+		}
+
+		$last_verified_secret_id = $raw['last_verified_secret_id'];
+		if ( null !== $last_verified_secret_id
+			&& ( null === $last_verified_at || ! is_string( $last_verified_secret_id ) || ! self::valid_verifying_secret_id( $last_verified_secret_id ) )
+		) {
 			return null;
 		}
 
@@ -316,6 +337,7 @@ final class WebhookStateStore {
 		return array(
 			'schema_version'          => self::SCHEMA_VERSION,
 			'last_verified_at'        => $last_verified_at,
+			'last_verified_secret_id' => $last_verified_secret_id,
 			'created_secret_id'       => $secret_id,
 			'created_secret_revision' => $secret_revision,
 		);
@@ -342,6 +364,10 @@ final class WebhookStateStore {
 
 	private static function valid_secret_id( string $secret_id ): bool {
 		return 1 === preg_match( '/\Awh_[a-f0-9]{24}\z/D', $secret_id );
+	}
+
+	private static function valid_verifying_secret_id( string $secret_id ): bool {
+		return 1 === preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $secret_id );
 	}
 
 	public static function now_utc(): string {

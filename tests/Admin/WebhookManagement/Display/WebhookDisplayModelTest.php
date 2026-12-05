@@ -131,7 +131,7 @@ final class WebhookDisplayModelTest extends TestCase {
 		self::assertIsArray( $drift['result'] );
 		self::assertSame( 'webhook_management_configuration_drift', $drift['result']['key'] ?? null );
 		self::assertSame( 'validate', $drift['result']['operation'] ?? null );
-		self::assertSame( 'The webhook settings on GitHub do not match this site. Repair it to update them.', $drift['result']['summary'] ?? null );
+		self::assertSame( 'The webhook settings on GitHub do not match this site. Run Set up to update them.', $drift['result']['summary'] ?? null );
 		self::assertCount( 2, $drift['result']['lines'] ?? array() );
 
 		$ping_failed = $model->panel( 'gh', 'GitHub', '101', 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories', 'configuration_confirmed', true, null, null, 'operation_failed', 'validate', 'succeeded', 'failed', null, 'Retry ping from provider.' );
@@ -278,8 +278,9 @@ final class WebhookDisplayModelTest extends TestCase {
 		$model     = $this->display_model(
 			array(
 				'gh:101' => array(
-					'schema_version'          => 5,
+					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
 					'last_verified_at'        => null,
+					'last_verified_secret_id' => null,
 					'created_secret_id'       => $secret_id,
 					'created_secret_revision' => 1,
 				),
@@ -312,18 +313,22 @@ final class WebhookDisplayModelTest extends TestCase {
 		self::assertSame( 'cred_1', $panel['management_credential_id'] );
 		self::assertSame( $secret_id, $panel['webhook_profile_id'] );
 		self::assertSame( array( 'upsert', 'validate', 'remove' ), array_column( $panel['operations'], 'key' ) );
-		// With existing state record, primary button says Repair; all three buttons validate booster_credential_id (novalidate=false).
-		self::assertSame( 'Repair', $panel['operations'][0]['label'] );
+		// Primary button always reads Set up / Setting up…, even when a matched hook or state record exists (#1495).
+		self::assertSame( 'Set up', $panel['operations'][0]['label'] );
+		self::assertSame( 'Setting up…', $panel['operations'][0]['busy_label'] );
+		self::assertStringNotContainsString( 'Repair', $panel['operations'][0]['description'] );
 		self::assertFalse( $panel['operations'][0]['novalidate'] );
 		self::assertSame( 'Validate', $panel['operations'][1]['label'] );
 		self::assertFalse( $panel['operations'][1]['novalidate'] );
 		self::assertSame( 'Remove', $panel['operations'][2]['label'] );
 		self::assertFalse( $panel['operations'][2]['novalidate'] );
 
-		// When last result is hook_absent or removed, slot 1 switches back to Set up.
-		$absent = $model->panel( 'gh', 'GitHub', '101', 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories', 'hook_absent', true, null, null, 'skipped', 'validate', 'succeeded' );
-		self::assertIsArray( $absent );
-		self::assertSame( 'Set up', $absent['operations'][0]['label'] );
+		foreach ( array( 'hook_absent', 'configuration_confirmed', 'configuration_drift', 'repaired_pending_delivery' ) as $code ) {
+			$state_panel = $model->panel( 'gh', 'GitHub', '101', 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories', $code, true, null, null, 'skipped', 'validate', 'succeeded' );
+			self::assertIsArray( $state_panel );
+			self::assertSame( 'Set up', $state_panel['operations'][0]['label'], $code );
+			self::assertSame( 'Setting up…', $state_panel['operations'][0]['busy_label'], $code );
+		}
 	}
 
 	public function test_panel_listens_only_until_delivery_arrives_at_or_after_since(): void {
@@ -331,8 +336,9 @@ final class WebhookDisplayModelTest extends TestCase {
 		$before    = $this->display_model(
 			array(
 				'gh:101' => array(
-					'schema_version'          => 5,
+					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
 					'last_verified_at'        => '2026-09-05T11:59:59Z',
+					'last_verified_secret_id' => null,
 					'created_secret_id'       => null,
 					'created_secret_revision' => null,
 				),
@@ -357,8 +363,9 @@ final class WebhookDisplayModelTest extends TestCase {
 		$after   = $this->display_model(
 			array(
 				'gh:101' => array(
-					'schema_version'          => 5,
+					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
 					'last_verified_at'        => '2026-09-05T12:00:00Z',
+					'last_verified_secret_id' => null,
 					'created_secret_id'       => null,
 					'created_secret_revision' => null,
 				),
@@ -386,8 +393,9 @@ final class WebhookDisplayModelTest extends TestCase {
 		$model = $this->display_model(
 			array(
 				'gh:101' => array(
-					'schema_version'          => 5,
+					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
 					'last_verified_at'        => '2026-09-05T12:00:00Z',
+					'last_verified_secret_id' => null,
 					'created_secret_id'       => null,
 					'created_secret_revision' => null,
 				),

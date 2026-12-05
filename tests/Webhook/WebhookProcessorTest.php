@@ -1097,12 +1097,13 @@ final class WebhookProcessorTest extends TestCase {
 		$request = $this->request( $body, $this->signed_headers( $body ) );
 		$probe   = static fn ( ?string $repository_id ): ProviderRegistry => new ProviderRegistry( array( new WebhookProcessorProvider( static fn (): WebhookEnvelope => WebhookEnvelope::probe( $repository_id ) ) ) );
 
-		// Booster-created hook with secret provenance preserves secret fields while setting last_verified_at.
+		// Booster-created hook with secret provenance preserves secret fields while setting last_verified_at and last_verified_secret_id.
 		$existing = $this->state_store(
 			array(
 				'gh:4001' => array(
 					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
 					'last_verified_at'        => null,
+					'last_verified_secret_id' => null,
 					'created_secret_id'       => 'wh_0123456789abcdef01234567',
 					'created_secret_revision' => 2,
 				),
@@ -1112,18 +1113,147 @@ final class WebhookProcessorTest extends TestCase {
 		$saved = $existing['store']->find( 'gh', '4001' );
 		self::assertIsArray( $saved );
 		self::assertIsString( $saved['last_verified_at'] );
+		self::assertSame( 'test-profile', $saved['last_verified_secret_id'] );
 		self::assertSame( 'wh_0123456789abcdef01234567', $saved['created_secret_id'] );
 		self::assertSame( 2, $saved['created_secret_revision'] );
 		self::assertSame( 1, ( $existing['writes'] )() );
 
-		// Hand-made hook with no prior row also records passive last_verified_at on push.
+		// Hand-made hook with no prior row also records passive last_verified_at and last_verified_secret_id on push.
 		$manual = $this->state_store();
 		self::assertSame( 202, $this->event_processor( new WebhookProcessorCoordinator(), $manual['store'] )->handle( 'gh', $request )->get_status() );
 		$manual_saved = $manual['store']->find( 'gh', '4001' );
 		self::assertIsArray( $manual_saved );
 		self::assertIsString( $manual_saved['last_verified_at'] );
+		self::assertSame( 'test-profile', $manual_saved['last_verified_secret_id'] );
 		self::assertNull( $manual_saved['created_secret_id'] );
 		self::assertNull( $manual_saved['created_secret_revision'] );
+
+		// When two secrets cover a repository (owner + repository), the verifying secret ID records whichever signed the delivery.
+		$owner_secret = str_repeat( 'a', 40 );
+		$repo_secret  = str_repeat( 'b', 40 );
+		$materials    = array(
+			'owner_profile' => array(
+				'scope'        => 'owner',
+				'target'       => 'owner',
+				'authority_id' => '',
+				'secret'       => $owner_secret,
+			),
+			'repo_profile'  => array(
+				'scope'        => 'repository',
+				'target'       => 'owner/example',
+				'authority_id' => '4001',
+				'secret'       => $repo_secret,
+			),
+		);
+		$event        = new PushEvent(
+			ProviderCode::parse( 'gh' ),
+			'owner/example',
+			'4001',
+			'main',
+			str_repeat( 'a', 40 ),
+			'delivery-two'
+		);
+		$event_reg    = new ProviderRegistry( array( new WebhookProcessorProvider( static fn (): WebhookEnvelope => WebhookEnvelope::events( $event ) ) ) );
+
+		$by_repo = $this->state_store();
+		self::assertSame(
+			202,
+			$this->processor( $event_reg, new WebhookProcessorCoordinator(), $materials, $by_repo['store'] )
+				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $repo_secret ) ) )
+				->get_status()
+		);
+		self::assertSame( 'repo_profile', $by_repo['store']->find( 'gh', '4001' )['last_verified_secret_id'] ?? null );
+
+		$by_owner = $this->state_store();
+		self::assertSame(
+			202,
+			$this->processor( $event_reg, new WebhookProcessorCoordinator(), $materials, $by_owner['store'] )
+				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_secret ) ) )
+				->get_status()
+		);
+		self::assertSame( 'owner_profile', $by_owner['store']->find( 'gh', '4001' )['last_verified_secret_id'] ?? null );
+
+		// Two covering secrets with identical bytes leave last_verified_secret_id null (ambiguous).
+		$same_bytes = array(
+			'owner_profile' => array(
+				'scope'        => 'owner',
+				'target'       => 'owner',
+				'authority_id' => '',
+				'secret'       => $owner_secret,
+			),
+			'repo_profile'  => array(
+				'scope'        => 'repository',
+				'target'       => 'owner/example',
+				'authority_id' => '4001',
+				'secret'       => $owner_secret,
+			),
+		);
+		$ambiguous  = $this->state_store();
+		self::assertSame(
+			202,
+			$this->processor( $event_reg, new WebhookProcessorCoordinator(), $same_bytes, $ambiguous['store'] )
+				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_secret ) ) )
+				->get_status()
+		);
+		$ambiguous_saved = $ambiguous['store']->find( 'gh', '4001' );
+		self::assertIsArray( $ambiguous_saved );
+		self::assertIsString( $ambiguous_saved['last_verified_at'] );
+		self::assertNull( $ambiguous_saved['last_verified_secret_id'] );
+
+		// Two-secret ping disambiguation: distinct bytes record whichever secret signed the ping,
+		// mismatched repository profiles with identical bytes are excluded, and ambiguous pings record null.
+		$ping_by_repo = $this->state_store();
+		self::assertSame(
+			200,
+			$this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), $materials, $ping_by_repo['store'] )
+				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $repo_secret ) ) )
+				->get_status()
+		);
+		self::assertSame( 'repo_profile', $ping_by_repo['store']->find( 'gh', '4001' )['last_verified_secret_id'] ?? null );
+
+		$ping_by_owner = $this->state_store();
+		self::assertSame(
+			200,
+			$this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), $materials, $ping_by_owner['store'] )
+				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_secret ) ) )
+				->get_status()
+		);
+		self::assertSame( 'owner_profile', $ping_by_owner['store']->find( 'gh', '4001' )['last_verified_secret_id'] ?? null );
+
+		$other_repo_same_bytes = array(
+			'other_repo_profile' => array(
+				'scope'        => 'repository',
+				'target'       => 'other/unrelated',
+				'authority_id' => '9999',
+				'secret'       => $owner_secret,
+			),
+			'owner_profile'      => array(
+				'scope'        => 'owner',
+				'target'       => 'owner',
+				'authority_id' => '',
+				'secret'       => $owner_secret,
+			),
+		);
+		$ping_filtered_repo    = $this->state_store();
+		self::assertSame(
+			200,
+			$this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), $other_repo_same_bytes, $ping_filtered_repo['store'] )
+				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_secret ) ) )
+				->get_status()
+		);
+		self::assertSame( 'owner_profile', $ping_filtered_repo['store']->find( 'gh', '4001' )['last_verified_secret_id'] ?? null );
+
+		$ping_ambiguous = $this->state_store();
+		self::assertSame(
+			200,
+			$this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), $same_bytes, $ping_ambiguous['store'] )
+				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_secret ) ) )
+				->get_status()
+		);
+		$ping_ambiguous_saved = $ping_ambiguous['store']->find( 'gh', '4001' );
+		self::assertIsArray( $ping_ambiguous_saved );
+		self::assertIsString( $ping_ambiguous_saved['last_verified_at'] );
+		self::assertNull( $ping_ambiguous_saved['last_verified_secret_id'] );
 
 		// Probe without repository_id or unsigned delivery writes nothing.
 		$no_repo = $this->state_store();
@@ -1220,9 +1350,9 @@ final class WebhookProcessorTest extends TestCase {
 	}
 
 	/** @return array<string, string> */
-	private function signed_headers( string $body ): array {
+	private function signed_headers( string $body, string $secret = self::WEBHOOK_SECRET ): array {
 		return array(
-			'X-Hub-Signature-256' => 'sha256=' . hash_hmac( 'sha256', $body, self::WEBHOOK_SECRET ),
+			'X-Hub-Signature-256' => 'sha256=' . hash_hmac( 'sha256', $body, $secret ),
 		);
 	}
 }

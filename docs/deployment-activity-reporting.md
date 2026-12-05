@@ -251,7 +251,7 @@ completion work for the operation:
 - a release refresh, including the updater's check loop and its result, and
   the release check that follows a package settings save, whose one-time
   result is also saved and logged first;
-- webhook Set up, Validate, Repair or Remove, including the chained test ping.
+- webhook Set up, Validate or Remove, including the chained test ping.
   When the result is shown in place, listeners run just before that response
   is sent;
 - a received webhook: listeners run after Booster has finished processing it

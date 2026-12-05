@@ -5,7 +5,7 @@
  * and ProviderRepositoryRowsNormalizer.
  *
  * @var array{message:string,available:bool}|null $github_supplier
- * @var array{message:string,repositories:list<array{repository:string,url:?string}>}|null $webhook_rotation_notice
+ * @var array{sections:list<array{message:string,repositories:list<array{repository:string,url:?string}>}>}|null $webhook_rotation_notice
  * @var string $activity_url
  * @var string $credential_management_description
  * @var string $add_credential_url
@@ -398,9 +398,11 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 <?php if ( isset( $webhook_rotation_notice ) ) { ?>
 	<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-webhook-rotation-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">
 		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-			<p><?php echo esc_html( $webhook_rotation_notice['message'] ); ?></p>
-			<?php if ( array() !== $webhook_rotation_notice['repositories'] ) { ?>
-				<?php $render_push_repositories( $webhook_rotation_notice['repositories'] ); ?>
+			<?php foreach ( $webhook_rotation_notice['sections'] as $rotation_section ) { ?>
+				<p><?php echo esc_html( $rotation_section['message'] ); ?></p>
+				<?php if ( array() !== $rotation_section['repositories'] ) { ?>
+					<?php $render_push_repositories( $rotation_section['repositories'] ); ?>
+				<?php } ?>
 			<?php } ?>
 		</div>
 		<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>

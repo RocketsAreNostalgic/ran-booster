@@ -1,7 +1,7 @@
 (function () {
 	'use strict';
 
-	// After a Set up, or a Repair or Validate whose ping was sent, the webhook
+	// After a Set up or Validate whose ping was sent, the webhook
 	// result checks back for the signed delivery: a few reads of the stored
 	// record over about ten seconds, timed from when listening starts, so a
 	// hidden tab never restarts the window. While it listens, a waiting copy

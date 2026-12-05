@@ -2048,9 +2048,12 @@ final readonly class ProviderSettingsPresenter {
 	/**
 	 * The follow-up notice for a secret whose value this user just changed, named by signed query arguments.
 	 *
+	 * Splits covered Branch repositories into definite ("Uses this secret") and hedged ("May use this secret")
+	 * lists, omitting repositories whose last recorded delivery was verified with another covering secret.
+	 *
 	 * @param list<array<string,mixed>> $rows
 	 * @param array<string,mixed> $data
-	 * @return array{message:string, repositories:list<array{repository:string, url:?string}>}|null
+	 * @return array{sections:list<array{message:string, repositories:list<array{repository:string, url:?string}>}>}|null
 	 */
 	private function rotation_notice( array $rows, array $data, string $provider_code, string $provider_label, bool $managed ): ?array {
 		$rotated = ( isset( $this->interaction ) ? $this->interaction->verified_rotated_webhook( $provider_code ) : null ) ?? '';
@@ -2062,31 +2065,74 @@ final readonly class ProviderSettingsPresenter {
 		$reasons   = is_array( $readiness ) && is_array( $readiness['site']['reason_codes'] ?? null ) ? $readiness['site']['reason_codes'] : array();
 		if ( ! is_array( $readiness ) || ! is_array( $readiness['repositories'] ?? null ) || array() !== array_intersect( $reasons, array( 'database_unavailable', 'managed_packages_unavailable' ) ) ) {
 			return array(
-				'message'      => __( 'Booster could not list the repositories that use this secret. Pushes signed with the old value are rejected until each repository is updated.', 'ran-booster' ),
-				'repositories' => array(),
+				'sections' => array(
+					array(
+						'message'      => __( 'Booster could not list the repositories that use this secret. Pushes signed with the old value are rejected until each repository is updated.', 'ran-booster' ),
+						'repositories' => array(),
+					),
+				),
 			);
 		}
-		$repositories = array();
+		$links = array();
 		foreach ( is_array( $row['push_repositories'] ?? null ) ? $row['push_repositories'] : array() as $repository ) {
 			if ( is_array( $repository ) && is_string( $repository['repository'] ?? null ) ) {
-				$repositories[] = array(
-					'repository' => $repository['repository'],
-					'url'        => is_string( $repository['url'] ?? null ) ? $repository['url'] : null,
-				);
+				$links[ WebhookReadiness::repository_key( $repository['repository'] ) ] = is_string( $repository['url'] ?? null ) ? $repository['url'] : null;
 			}
 		}
-		$count = count( $repositories );
-		if ( 0 === $count ) {
-			return null;
+		$definite = array();
+		$possible = array();
+		foreach ( $readiness['repositories'] as $entry ) {
+			if ( ! is_array( $entry ) || array() === WebhookReadiness::covered_repositories( array( $entry ), $row ) ) {
+				continue;
+			}
+			$repository_name = (string) ( $entry['repository'] ?? '' );
+			$item            = array(
+				'repository' => $repository_name,
+				'url'        => $links[ WebhookReadiness::repository_key( $repository_name ) ] ?? null,
+			);
+			$other_secrets   = array();
+			foreach ( $rows as $candidate ) {
+				$candidate_id = is_string( $candidate['id'] ?? null ) ? $candidate['id'] : '';
+				if ( '' === $candidate_id || hash_equals( $rotated, $candidate_id ) ) {
+					continue;
+				}
+				if ( array() !== WebhookReadiness::covered_repositories( array( $entry ), $candidate ) ) {
+					$other_secrets[] = $candidate_id;
+				}
+			}
+			$verified_secret = is_string( $entry['last_verified_secret_id'] ?? null ) && '' !== $entry['last_verified_secret_id']
+				? $entry['last_verified_secret_id']
+				: null;
+			if ( array() === $other_secrets || ( null !== $verified_secret && hash_equals( $rotated, $verified_secret ) ) ) {
+				$definite[] = $item;
+			} elseif ( null === $verified_secret || ! in_array( $verified_secret, $other_secrets, true ) ) {
+				$possible[] = $item;
+			}
 		}
 
-		return array(
-			'message'      => $managed
-				? _n( 'Check Push-to-Deploy on this repository and run Set up or Repair if it uses this secret. Pushes signed with the old value are rejected until it is updated.', 'Check Push-to-Deploy on these repositories and run Set up or Repair if they use this secret. Pushes signed with the old value are rejected until they are updated.', $count, 'ran-booster' )
-				/* translators: %s: Git provider name. */
-				: sprintf( _n( 'Update the webhook secret on %s for this repository.', 'Update the webhook secret on %s for these repositories.', $count, 'ran-booster' ), $provider_label ),
-			'repositories' => $repositories,
-		);
+		$sections = array();
+		if ( array() !== $definite ) {
+			$definite_count = count( $definite );
+			$sections[]     = array(
+				'message'      => $managed
+					? _n( 'Open Push-to-Deploy on this repository and run Set up. Pushes signed with the old value are rejected until its webhook is updated.', 'Open Push-to-Deploy on these repositories and run Set up. Pushes signed with the old value are rejected until their webhooks are updated.', $definite_count, 'ran-booster' )
+					/* translators: %s: Git provider name. */
+					: sprintf( _n( 'Update the webhook secret on %s for this repository. Pushes signed with the old value are rejected until its webhook is updated.', 'Update the webhook secret on %s for these repositories. Pushes signed with the old value are rejected until their webhooks are updated.', $definite_count, 'ran-booster' ), $provider_label ),
+				'repositories' => $definite,
+			);
+		}
+		if ( array() !== $possible ) {
+			$possible_count = count( $possible );
+			$sections[]     = array(
+				'message'      => $managed
+					? _n( 'Check Push-to-Deploy on this repository and run Set up if its webhook uses this secret. Pushes signed with the old value are rejected until it is updated.', 'Check Push-to-Deploy on these repositories and run Set up if their webhooks use this secret. Pushes signed with the old value are rejected until they are updated.', $possible_count, 'ran-booster' )
+					/* translators: %s: Git provider name. */
+					: sprintf( _n( 'Update the webhook secret on %s for this repository if its webhook uses this secret. Pushes signed with the old value are rejected until it is updated.', 'Update the webhook secret on %s for these repositories if their webhooks use this secret. Pushes signed with the old value are rejected until they are updated.', $possible_count, 'ran-booster' ), $provider_label ),
+				'repositories' => $possible,
+			);
+		}
+
+		return array() === $sections ? null : array( 'sections' => $sections );
 	}
 
 	/**

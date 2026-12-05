@@ -9,67 +9,85 @@ use PHPUnit\Framework\TestCase;
 use RAN\Admin\WebhookManagement\WebhookStateStore;
 
 final class WebhookStateStoreTest extends TestCase {
-	public function test_schema5_crud_and_legacy_schema4_rows_are_ignored_and_dropped_on_write(): void {
+	public function test_schema6_crud_and_legacy_schema5_rows_are_ignored_and_dropped_on_write(): void {
 		$storage = array(
 			'exists' => true,
 			'value'  => array(
 				'gh:101' => array(
-					'schema_version'              => 4,
-					'provider_code'               => 'gh',
-					'repository_id'               => '101',
-					'repository'                  => 'owner/legacy',
-					'hook_id'                     => '77',
-					'management_credential_id'    => 'credential_1',
-					'webhook_profile_id'          => 'wh_0123456789abcdef01234567',
-					'webhook_profile_scope'       => 'repository',
-					'webhook_profile_revision'    => 1,
-					'webhook_profile_disposition' => 'created',
-					'endpoint'                    => 'https://example.com/wp-json/ran-booster/v1/webhooks/gh',
-					'status'                      => 'configured',
-					'created_at'                  => '2026-08-20T01:02:03Z',
-					'checked_at'                  => '2026-08-20T01:02:03Z',
+					'schema_version'          => 5,
+					'last_verified_at'        => '2026-08-20T01:02:03Z',
+					'created_secret_id'       => 'wh_0123456789abcdef01234567',
+					'created_secret_revision' => 1,
 				),
 				'gh:202' => array(
-					'schema_version'          => 5,
+					'schema_version'          => 6,
 					'last_verified_at'        => '2026-09-01T00:00:00Z',
+					'last_verified_secret_id' => 'owner_hook',
 					'created_secret_id'       => null,
 					'created_secret_revision' => null,
+				),
+				'gh:999' => array(
+					'schema_version'          => 6,
+					'last_verified_at'        => null,
+					'last_verified_secret_id' => 'owner_hook',
+					'created_secret_id'       => 'wh_0123456789abcdef01234567',
+					'created_secret_revision' => 1,
 				),
 			),
 		);
 		$store   = $this->store( $storage );
 
-		// Legacy schema-4 row is ignored on read while schema-5 row is returned.
+		// Legacy schema-5 row and malformed schema-6 row are ignored on read while valid schema-6 row is returned.
 		self::assertNull( $store->find( 'gh', '101' ) );
+		self::assertNull( $store->find( 'gh', '999' ) );
 		self::assertSame( array( 'gh:202' ), array_keys( $store->all() ) );
 
-		// Recording upsert writes schema-5 row and drops legacy schema-4 rows from the stored option.
+		// Recording upsert writes schema-6 row and drops legacy schema-5 and malformed rows from the stored option.
 		self::assertSame( WebhookStateStore::WRITE_APPLIED, $store->record_upsert( 'gh', '303', 'wh_0123456789abcdef01234567', 2 ) );
 		self::assertArrayNotHasKey( 'gh:101', $storage['value'] );
+		self::assertArrayNotHasKey( 'gh:999', $storage['value'] );
 		self::assertArrayHasKey( 'gh:202', $storage['value'] );
 		self::assertSame(
 			array(
-				'schema_version'          => 5,
+				'schema_version'          => 6,
 				'last_verified_at'        => null,
+				'last_verified_secret_id' => null,
 				'created_secret_id'       => 'wh_0123456789abcdef01234567',
 				'created_secret_revision' => 2,
 			),
 			$store->find( 'gh', '303' )
 		);
 
-		// Passive verification preserves created_secret provenance while updating last_verified_at.
-		self::assertSame( WebhookStateStore::WRITE_APPLIED, $store->record_verified( 'gh', '303', '2026-09-02T12:34:56Z' ) );
+		// Passive verification preserves created_secret provenance while recording last_verified_at and last_verified_secret_id.
+		self::assertSame(
+			WebhookStateStore::WRITE_APPLIED,
+			$store->record_verified( 'gh', '303', '2026-09-02T12:34:56Z', 'wh_0123456789abcdef01234567' )
+		);
 		self::assertSame(
 			array(
-				'schema_version'          => 5,
+				'schema_version'          => 6,
 				'last_verified_at'        => '2026-09-02T12:34:56Z',
+				'last_verified_secret_id' => 'wh_0123456789abcdef01234567',
 				'created_secret_id'       => 'wh_0123456789abcdef01234567',
 				'created_secret_revision' => 2,
 			),
 			$store->find( 'gh', '303' )
 		);
 
-		// A subsequent upsert reusing a manual secret clears both last_verified_at and secret provenance (drops empty row).
+		// A subsequent upsert retaining Booster-created provenance clears BOTH last_verified_at and last_verified_secret_id.
+		self::assertSame( WebhookStateStore::WRITE_APPLIED, $store->record_upsert( 'gh', '303', 'wh_0123456789abcdef01234567', 3 ) );
+		self::assertSame(
+			array(
+				'schema_version'          => 6,
+				'last_verified_at'        => null,
+				'last_verified_secret_id' => null,
+				'created_secret_id'       => 'wh_0123456789abcdef01234567',
+				'created_secret_revision' => 3,
+			),
+			$store->find( 'gh', '303' )
+		);
+
+		// A subsequent upsert reusing a manual secret clears verification and secret provenance (drops empty row).
 		self::assertSame( WebhookStateStore::WRITE_APPLIED, $store->record_upsert( 'gh', '303', null, null ) );
 		self::assertNull( $store->find( 'gh', '303' ) );
 
@@ -86,25 +104,27 @@ final class WebhookStateStoreTest extends TestCase {
 		);
 		$store   = $this->store( $storage );
 
-		self::assertSame( WebhookStateStore::WRITE_APPLIED, $store->record_verified( 'gh', '505', '2026-09-03T10:00:00Z' ) );
+		self::assertSame( WebhookStateStore::WRITE_APPLIED, $store->record_verified( 'gh', '505', '2026-09-03T10:00:00Z', 'owner_hook' ) );
 		self::assertSame(
 			array(
-				'schema_version'          => 5,
+				'schema_version'          => 6,
 				'last_verified_at'        => '2026-09-03T10:00:00Z',
+				'last_verified_secret_id' => 'owner_hook',
 				'created_secret_id'       => null,
 				'created_secret_revision' => null,
 			),
 			$store->find( 'gh', '505' )
 		);
-		self::assertSame( WebhookStateStore::WRITE_UNCHANGED, $store->record_verified( 'gh', '505', '2026-09-03T10:00:00Z' ) );
-		// Same-second microsecond verification advances past whole-second and earlier microsecond timestamps.
-		self::assertSame( WebhookStateStore::WRITE_APPLIED, $store->record_verified( 'gh', '505', '2026-09-03T10:00:00.000001Z' ) );
-		self::assertSame( WebhookStateStore::WRITE_UNCHANGED, $store->record_verified( 'gh', '505', '2026-09-03T10:00:00Z' ) );
+		self::assertSame( WebhookStateStore::WRITE_UNCHANGED, $store->record_verified( 'gh', '505', '2026-09-03T10:00:00Z', 'repo_hook' ) );
+		// Same-second microsecond verification advances past whole-second and earlier microsecond timestamps and updates the verifying secret.
+		self::assertSame( WebhookStateStore::WRITE_APPLIED, $store->record_verified( 'gh', '505', '2026-09-03T10:00:00.000001Z', 'repo_hook' ) );
+		self::assertSame( WebhookStateStore::WRITE_UNCHANGED, $store->record_verified( 'gh', '505', '2026-09-03T10:00:00Z', 'owner_hook' ) );
 		self::assertSame( WebhookStateStore::WRITE_APPLIED, $store->record_verified( 'gh', '505', '2026-09-03T10:00:00.500000Z' ) );
 		self::assertSame(
 			array(
-				'schema_version'          => 5,
+				'schema_version'          => 6,
 				'last_verified_at'        => '2026-09-03T10:00:00.500000Z',
+				'last_verified_secret_id' => null,
 				'created_secret_id'       => null,
 				'created_secret_revision' => null,
 			),
@@ -160,6 +180,7 @@ final class WebhookStateStoreTest extends TestCase {
 		self::assertNull( $store->find( 'gh', '' ) );
 		self::assertSame( WebhookStateStore::WRITE_FAILED, $store->record_verified( 'gh', '', '2026-09-03T10:00:00Z' ) );
 		self::assertSame( WebhookStateStore::WRITE_FAILED, $store->record_verified( 'gh', '707', 'not-a-timestamp' ) );
+		self::assertSame( WebhookStateStore::WRITE_FAILED, $store->record_verified( 'gh', '707', '2026-09-03T10:00:00Z', 'bad id' ) );
 
 		$this->expectException( InvalidArgumentException::class );
 		WebhookStateStore::key( 'gh', "bad\nkey" );

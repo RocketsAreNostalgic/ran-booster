@@ -309,7 +309,7 @@ final class WebhookOperationCoordinator {
 		$this->complete_activity( $activity_id, 'check', $code, $check->succeeded(), $check );
 
 		if ( ! $confirmed ) {
-			// Hook absence or drift redirects so the panel updates the primary Set up / Repair label.
+			// Hook absence or drift redirects so the panel renders the settled result.
 			$inline_safe = ! $check->succeeded() && 'failed' === $state;
 
 			return $this->outcome(

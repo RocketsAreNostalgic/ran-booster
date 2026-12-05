@@ -20,6 +20,7 @@ use Throwable;
  * choices, and package credential preselection for Core webhook management.
  *
  * @internal Core webhook management readiness and target projection.
+ * @phpstan-import-type WebhookStateRecord from WebhookStateStore
  * @phpstan-type ReadinessProjection array{
  *   site: array{status: string, reason_codes: list<string>, callback_url: string},
  *   repositories: list<array<string, mixed>>
@@ -439,28 +440,30 @@ final class WebhookReadiness {
 			}
 
 			sort( $entry['packages'], SORT_STRING );
-			$eligible         = array() === $site_reasons && array() === $reasons;
-			$coverage         = self::local_secret_coverage( $entry['repository'], $repository_id, $profiles );
-			$record           = null !== $repository_id ? ( $states[ WebhookStateStore::key( $provider, $repository_id ) ] ?? null ) : null;
-			$last_verified_at = is_array( $record ) ? $record['last_verified_at'] : null;
-			$readiness[]      = array(
-				'provider_code'         => $provider,
-				'repository_id'         => $repository_id,
-				'repository'            => $entry['repository'],
-				'label'                 => $entry['repository'],
-				'package_references'    => $entry['packages'],
-				'credential_ids'        => $entry['credential_ids'],
-				'deployment_policies'   => array(
+			$eligible                = array() === $site_reasons && array() === $reasons;
+			$coverage                = self::local_secret_coverage( $entry['repository'], $repository_id, $profiles );
+			$record                  = null !== $repository_id ? ( $states[ WebhookStateStore::key( $provider, $repository_id ) ] ?? null ) : null;
+			$last_verified_at        = is_array( $record ) ? $record['last_verified_at'] : null;
+			$last_verified_secret_id = is_array( $record ) ? $record['last_verified_secret_id'] : null;
+			$readiness[]             = array(
+				'provider_code'           => $provider,
+				'repository_id'           => $repository_id,
+				'repository'              => $entry['repository'],
+				'label'                   => $entry['repository'],
+				'package_references'      => $entry['packages'],
+				'credential_ids'          => $entry['credential_ids'],
+				'deployment_policies'     => array(
 					'automatic' => $entry['automatic'],
 					'manual'    => $entry['manual'],
 					'disabled'  => $entry['disabled'],
 				),
-				'status'                => $eligible ? self::READY : self::BLOCKED,
-				'reason_codes'          => $reasons,
-				'local_secret_coverage' => $coverage,
-				'last_verified_at'      => $last_verified_at,
-				'verified'              => self::is_repository_verified( $coverage, $last_verified_at ),
-				'eligible'              => $eligible,
+				'status'                  => $eligible ? self::READY : self::BLOCKED,
+				'reason_codes'            => $reasons,
+				'local_secret_coverage'   => $coverage,
+				'last_verified_at'        => $last_verified_at,
+				'last_verified_secret_id' => $last_verified_secret_id,
+				'verified'                => self::is_repository_verified( $coverage, $last_verified_at ),
+				'eligible'                => $eligible,
 			);
 		}
 
@@ -662,7 +665,7 @@ final class WebhookReadiness {
 		return $items;
 	}
 
-	/** @return array<string, array{schema_version:5,last_verified_at:?string,created_secret_id:?string,created_secret_revision:?int}> */
+	/** @return array<string, WebhookStateRecord> */
 	private function read_webhook_states(): array {
 		$store = $this->state ?? ( function_exists( 'get_option' ) ? new WebhookStateStore() : null );
 		if ( null === $store ) {

@@ -180,9 +180,10 @@ rule exclusions retain only the parity-checked generated Admin Shell binding.
   `RepositoryWebhookLifecycle` v4 capability (`upsert`, `check`, `ping`,
   `delete` matched verbatim by callback URL, alongside `WebhookNormalizer`),
   reuses the existing admin-interaction services, and stores only minimal
-  per-repository passive verification (`last_verified_at`) and Booster-created
-  signing-secret provenance without storing remote hook IDs or an installation
-  ledger. Providers own remote webhook operations and bounded remediation; they
+  per-repository passive verification (`last_verified_at`,
+  `last_verified_secret_id`) and Booster-created signing-secret provenance
+  without storing remote hook IDs or an installation ledger. Providers own
+  remote webhook operations and bounded remediation; they
   do not supply Core UI, routes or schemas. Booster is pre-release: do not add
   or restore runtime adapters, coexistence markers, notices, add-on bridges or
   dispatch branches for the retired Assisted Hooks add-on. Any persisted-record

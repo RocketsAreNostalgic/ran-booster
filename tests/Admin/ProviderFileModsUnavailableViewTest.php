@@ -232,9 +232,12 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertSame( array(), $this->disclosure( $xpath, 'owner_hook' )['items'], 'The renamed row is filtered out of the table.' );
 		$notice = $this->rotation_notice( $xpath );
 		self::assertNotNull( $notice );
-		self::assertSame( 'Update the webhook secret on Fixture for these repositories.', $notice['message'] );
-		self::assertSame( array( 'acme/<img src=x onerror=alert(1)>', 'acme/beta', 'acme/moved', 'acme/no-id', 'acme/old', 'acme/partial' ), array_keys( $notice['items'] ) );
-		self::assertNull( $notice['items']['acme/no-id'] );
+		self::assertCount( 2, $notice['sections'] );
+		self::assertSame( 'Update the webhook secret on Fixture for these repositories. Pushes signed with the old value are rejected until their webhooks are updated.', $notice['sections'][0]['message'] );
+		self::assertSame( array( 'acme/<img src=x onerror=alert(1)>', 'acme/moved', 'acme/no-id', 'acme/old', 'acme/partial' ), array_keys( $notice['sections'][0]['items'] ) );
+		self::assertNull( $notice['sections'][0]['items']['acme/no-id'] );
+		self::assertSame( 'Update the webhook secret on Fixture for this repository if its webhook uses this secret. Pushes signed with the old value are rejected until it is updated.', $notice['sections'][1]['message'] );
+		self::assertSame( array( 'acme/beta' ), array_keys( $notice['sections'][1]['items'] ) );
 		self::assertStringNotContainsString( '<img src=x', $html );
 		self::assertStringNotContainsString( '<script>alert("label")', $html );
 
@@ -276,14 +279,15 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertSame( array(), $this->disclosure( $paged_xpath, 'beta_hook' )['items'], 'Page 2 omits beta_hook, which sits on page 1.' );
 		$paged_notice = $this->rotation_notice( $paged_xpath );
 		self::assertNotNull( $paged_notice );
-		self::assertSame( 'Update the webhook secret on Fixture for this repository.', $paged_notice['message'] );
+		self::assertCount( 1, $paged_notice['sections'] );
+		self::assertSame( 'Update the webhook secret on Fixture for this repository if its webhook uses this secret. Pushes signed with the old value are rejected until it is updated.', $paged_notice['sections'][0]['message'] );
 		self::assertSame(
 			array( 'acme/beta' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=102&repository_view=branch#ran-booster-repository-webhook-heading' ),
-			$paged_notice['items']
+			$paged_notice['sections'][0]['items']
 		);
 	}
 
-	public function test_a_managed_provider_asks_to_set_up_or_repair_and_targets_the_automation_heading(): void {
+	public function test_a_managed_provider_asks_to_set_up_and_targets_the_automation_heading(): void {
 		$enable_managed = static function ( array $data ): array {
 			self::assertFalse( $data['provider']['capabilities']['webhook_lifecycle'], 'The fixture provider has no managed webhooks.' );
 			$data['provider']['capabilities']['webhook_lifecycle'] = true;
@@ -296,23 +300,175 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$expected_beta = array( 'acme/beta' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=102&repository_view=branch#ran-booster-repository-webhook-automation-heading' );
 
 		self::assertNotNull( $single_notice );
-		self::assertSame( 'Check Push-to-Deploy on this repository and run Set up or Repair if it uses this secret. Pushes signed with the old value are rejected until it is updated.', $single_notice['message'] );
-		self::assertSame( $expected_beta, $single_notice['items'] );
+		self::assertCount( 1, $single_notice['sections'] );
+		self::assertSame( 'Check Push-to-Deploy on this repository and run Set up if its webhook uses this secret. Pushes signed with the old value are rejected until it is updated.', $single_notice['sections'][0]['message'] );
+		self::assertStringNotContainsString( 'Repair', $single_notice['sections'][0]['message'] );
+		self::assertSame( $expected_beta, $single_notice['sections'][0]['items'] );
 		self::assertSame( $expected_beta, $this->disclosure( $single_xpath, 'beta_hook' )['items'] );
 
 		$multi_xpath  = $this->xpath( $this->render_push_fixture( $enable_managed, $this->verified_rotation_interaction( 'fixture', 'owner_hook' ) ) );
 		$multi_notice = $this->rotation_notice( $multi_xpath );
 
 		self::assertNotNull( $multi_notice );
-		self::assertSame( 'Check Push-to-Deploy on these repositories and run Set up or Repair if they use this secret. Pushes signed with the old value are rejected until they are updated.', $multi_notice['message'] );
+		self::assertCount( 2, $multi_notice['sections'] );
+		self::assertSame( 'Open Push-to-Deploy on these repositories and run Set up. Pushes signed with the old value are rejected until their webhooks are updated.', $multi_notice['sections'][0]['message'] );
 		self::assertSame(
 			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101&repository_view=branch#ran-booster-repository-webhook-automation-heading',
-			$multi_notice['items']['acme/<img src=x onerror=alert(1)>'] ?? null
+			$multi_notice['sections'][0]['items']['acme/<img src=x onerror=alert(1)>'] ?? null
 		);
 		self::assertSame(
 			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=505&repository_view=branch#ran-booster-repository-incomplete-inventory-heading',
-			$multi_notice['items']['acme/partial'] ?? null
+			$multi_notice['sections'][0]['items']['acme/partial'] ?? null
 		);
+		self::assertSame( 'Check Push-to-Deploy on this repository and run Set up if its webhook uses this secret. Pushes signed with the old value are rejected until it is updated.', $multi_notice['sections'][1]['message'] );
+		self::assertSame( $expected_beta, $multi_notice['sections'][1]['items'] );
+	}
+
+	public function test_rotation_notice_splits_repositories_by_verifying_secret_for_owner_and_repository_changes(): void {
+		$webhook    = static fn ( string $id, string $label, string $scope, string $target, ?string $authority = null ): array => array(
+			'id'         => $id,
+			'label'      => $label,
+			'scope'      => $scope,
+			'target'     => $target,
+			'source'     => 'file',
+			'immutable'  => false,
+			'configured' => true,
+		) + ( null === $authority ? array() : array( 'authority_id' => $authority ) );
+		$repository = static fn ( string $name, string $id, ?string $verified_secret_id = null ): array => array(
+			'provider_code'           => 'fixture',
+			'repository'              => $name,
+			'repository_id'           => $id,
+			'local_secret_coverage'   => 'shared',
+			'last_verified_at'        => null === $verified_secret_id ? null : '2026-12-05T10:00:00Z',
+			'last_verified_secret_id' => $verified_secret_id,
+		);
+		$row        = static fn ( string $target, string $id ): array => array(
+			'target'        => $target,
+			'repository_id' => $id,
+			'source'        => 'branch',
+		);
+
+		$webhooks     = array(
+			$webhook( 'owner_hook', 'Acme owner secret', 'owner', 'acme' ),
+			$webhook( 'this_hook', 'Verified-this secret', 'repository', 'acme/verified-this', '202' ),
+			$webhook( 'other_hook', 'Verified-other secret', 'repository', 'acme/verified-other', '203' ),
+			$webhook( 'unknown_hook', 'Unknown secret', 'repository', 'acme/unknown', '204' ),
+			$webhook( 'solo_hook', 'Solo repo secret', 'repository', 'solo/only', '301' ),
+		);
+		$repositories = array(
+			$repository( 'acme/only-owner', '201', null ),
+			$repository( 'acme/verified-this', '202', 'owner_hook' ),
+			$repository( 'acme/verified-other', '203', 'other_hook' ),
+			$repository( 'acme/unknown', '204', null ),
+			$repository( 'solo/only', '301', null ),
+		);
+		$table_rows   = array(
+			'repositories' => array(
+				$row( 'acme/only-owner', '201' ),
+				$row( 'acme/verified-this', '202' ),
+				$row( 'acme/verified-other', '203' ),
+				$row( 'acme/unknown', '204' ),
+				$row( 'solo/only', '301' ),
+			),
+		);
+
+		foreach ( array( false, true ) as $managed ) {
+			$heading = $managed ? 'ran-booster-repository-webhook-automation-heading' : 'ran-booster-repository-webhook-heading';
+			$card    = static fn ( string $id ): string => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=' . $id . '&repository_view=branch#' . $heading;
+			$adjust  = static function ( array $data ) use ( $managed ): array {
+				$data['provider']['capabilities']['webhook_lifecycle'] = $managed;
+
+				return $data;
+			};
+
+			// 1. Owner-secret change: only-owner + verified-this -> definite; verified-other -> omitted; unknown -> hedged.
+			$owner_html   = $this->render_provider( 'signing-secrets', array(), $webhooks, array(), array( 'owner', 'repository' ), $repositories, $table_rows, $adjust, $this->verified_rotation_interaction( 'fixture', 'owner_hook' ) );
+			$owner_notice = $this->rotation_notice( $this->xpath( $owner_html ) );
+			self::assertNotNull( $owner_notice );
+			self::assertCount( 2, $owner_notice['sections'] );
+			self::assertSame(
+				$managed
+					? 'Open Push-to-Deploy on these repositories and run Set up. Pushes signed with the old value are rejected until their webhooks are updated.'
+					: 'Update the webhook secret on Fixture for these repositories. Pushes signed with the old value are rejected until their webhooks are updated.',
+				$owner_notice['sections'][0]['message']
+			);
+			self::assertSame(
+				array(
+					'acme/only-owner'    => $card( '201' ),
+					'acme/verified-this' => $card( '202' ),
+				),
+				$owner_notice['sections'][0]['items']
+			);
+			self::assertSame(
+				$managed
+					? 'Check Push-to-Deploy on this repository and run Set up if its webhook uses this secret. Pushes signed with the old value are rejected until it is updated.'
+					: 'Update the webhook secret on Fixture for this repository if its webhook uses this secret. Pushes signed with the old value are rejected until it is updated.',
+				$owner_notice['sections'][1]['message']
+			);
+			self::assertSame(
+				array( 'acme/unknown' => $card( '204' ) ),
+				$owner_notice['sections'][1]['items']
+			);
+			self::assertArrayNotHasKey( 'acme/verified-other', $owner_notice['items'] );
+			self::assertStringNotContainsString( 'GitHub', $owner_notice['sections'][0]['message'] . $owner_notice['sections'][1]['message'] );
+			self::assertStringNotContainsString( 'Repair', $owner_notice['sections'][0]['message'] . $owner_notice['sections'][1]['message'] );
+
+			// 2. Repository-secret change on solo/only (only covering secret, never verified) -> definite singular.
+			$solo_notice = $this->rotation_notice(
+				$this->xpath(
+					$this->render_provider( 'signing-secrets', array(), $webhooks, array(), array( 'owner', 'repository' ), $repositories, $table_rows, $adjust, $this->verified_rotation_interaction( 'fixture', 'solo_hook' ) )
+				)
+			);
+			self::assertNotNull( $solo_notice );
+			self::assertCount( 1, $solo_notice['sections'] );
+			self::assertSame(
+				$managed
+					? 'Open Push-to-Deploy on this repository and run Set up. Pushes signed with the old value are rejected until its webhook is updated.'
+					: 'Update the webhook secret on Fixture for this repository. Pushes signed with the old value are rejected until its webhook is updated.',
+				$solo_notice['sections'][0]['message']
+			);
+			self::assertSame( array( 'solo/only' => $card( '301' ) ), $solo_notice['sections'][0]['items'] );
+
+			// 3. Repository-secret change on acme/verified-other (also covered by owner_hook, verified by other_hook) -> definite singular.
+			$repo_this_notice = $this->rotation_notice(
+				$this->xpath(
+					$this->render_provider( 'signing-secrets', array(), $webhooks, array(), array( 'owner', 'repository' ), $repositories, $table_rows, $adjust, $this->verified_rotation_interaction( 'fixture', 'other_hook' ) )
+				)
+			);
+			self::assertNotNull( $repo_this_notice );
+			self::assertCount( 1, $repo_this_notice['sections'] );
+			self::assertSame(
+				$managed
+					? 'Open Push-to-Deploy on this repository and run Set up. Pushes signed with the old value are rejected until its webhook is updated.'
+					: 'Update the webhook secret on Fixture for this repository. Pushes signed with the old value are rejected until its webhook is updated.',
+				$repo_this_notice['sections'][0]['message']
+			);
+			self::assertSame( array( 'acme/verified-other' => $card( '203' ) ), $repo_this_notice['sections'][0]['items'] );
+
+			// 4. Repository-secret change on acme/verified-this (verified by owner_hook, NOT this_hook) -> omitted, so no notice renders.
+			$repo_other_notice = $this->rotation_notice(
+				$this->xpath(
+					$this->render_provider( 'signing-secrets', array(), $webhooks, array(), array( 'owner', 'repository' ), $repositories, $table_rows, $adjust, $this->verified_rotation_interaction( 'fixture', 'this_hook' ) )
+				)
+			);
+			self::assertNull( $repo_other_notice );
+
+			// 5. Repository-secret change on acme/unknown (also covered by owner_hook, no delivery recorded) -> hedged singular.
+			$repo_unknown_notice = $this->rotation_notice(
+				$this->xpath(
+					$this->render_provider( 'signing-secrets', array(), $webhooks, array(), array( 'owner', 'repository' ), $repositories, $table_rows, $adjust, $this->verified_rotation_interaction( 'fixture', 'unknown_hook' ) )
+				)
+			);
+			self::assertNotNull( $repo_unknown_notice );
+			self::assertCount( 1, $repo_unknown_notice['sections'] );
+			self::assertSame(
+				$managed
+					? 'Check Push-to-Deploy on this repository and run Set up if its webhook uses this secret. Pushes signed with the old value are rejected until it is updated.'
+					: 'Update the webhook secret on Fixture for this repository if its webhook uses this secret. Pushes signed with the old value are rejected until it is updated.',
+				$repo_unknown_notice['sections'][0]['message']
+			);
+			self::assertSame( array( 'acme/unknown' => $card( '204' ) ), $repo_unknown_notice['sections'][0]['items'] );
+		}
 	}
 
 	public function test_a_forged_stale_unknown_or_unused_rotation_marker_shows_no_notice(): void {
@@ -664,7 +820,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		);
 	}
 
-	/** @return array{message: string, items: array<string, ?string>}|null */
+	/** @return array{message: string, items: array<string, ?string>, sections: list<array{message: string, items: array<string, ?string>}>}|null */
 	private function rotation_notice( DOMXPath $xpath ): ?array {
 		$notices = $xpath->query( '//*[@data-ran-booster-webhook-rotation-notice]' );
 		self::assertNotFalse( $notices );
@@ -674,21 +830,42 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertSame( 1, $notices->length );
 		$notice = $notices->item( 0 );
 		self::assertInstanceOf( \DOMNode::class, $notice );
-		$message = $xpath->query( './/p', $notice );
-		self::assertNotFalse( $message );
-		$message_node = $message->item( 0 );
-		self::assertInstanceOf( \DOMNode::class, $message_node );
+		$content = $xpath->query( './/*[@data-ran-booster-ui-notice-content]', $notice );
+		self::assertNotFalse( $content );
+		$content_node = $content->item( 0 );
+		self::assertInstanceOf( \DOMNode::class, $content_node );
+
+		$sections = array();
+		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns childNodes, nodeName, and textContent.
+		foreach ( $content_node->childNodes as $child ) {
+			if ( ! $child instanceof \DOMElement ) {
+				continue;
+			}
+			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns tagName and textContent.
+			if ( 'p' === strtolower( $child->tagName ) ) {
+				$sections[] = array(
+					'message' => trim( (string) $child->textContent ), // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns textContent.
+					'items'   => array(),
+				);
+			} elseif ( 'ul' === strtolower( $child->tagName ) && array() !== $sections ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns tagName.
+				$last_index                       = count( $sections ) - 1;
+				$sections[ $last_index ]['items'] = $this->list_items( $xpath, $child );
+			}
+		}
+		self::assertNotEmpty( $sections );
 
 		return array(
-			'message' => trim( (string) $message_node->textContent ), // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns this property name.
-			'items'   => $this->list_items( $xpath, $notice ),
+			'message'  => $sections[0]['message'],
+			'items'    => $this->list_items( $xpath, $notice ),
+			'sections' => $sections,
 		);
 	}
 
 	/** @return array<string, ?string> Each listed repository and its link, or null when it is plain text. */
 	private function list_items( DOMXPath $xpath, ?\DOMNode $context ): array {
 		$items = array();
-		$list  = $xpath->query( './/ul/li', $context );
+		$query = $context instanceof \DOMElement && 'ul' === strtolower( $context->tagName ) ? './li' : './/ul/li'; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns tagName.
+		$list  = $xpath->query( $query, $context );
 		foreach ( false === $list ? array() : $list as $item ) {
 			self::assertInstanceOf( \DOMNode::class, $item );
 			$link = $xpath->query( './a', $item );

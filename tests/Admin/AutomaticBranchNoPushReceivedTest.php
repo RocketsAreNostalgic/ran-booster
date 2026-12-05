@@ -389,6 +389,7 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 			'gh:565105478' => array(
 				'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
 				'last_verified_at'        => '2026-11-29T12:00:00Z',
+				'last_verified_secret_id' => 'wh_0123456789abcdef01234567',
 				'created_secret_id'       => 'wh_0123456789abcdef01234567',
 				'created_secret_revision' => 1,
 			),

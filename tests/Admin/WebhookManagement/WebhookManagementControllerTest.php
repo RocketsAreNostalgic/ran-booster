@@ -139,8 +139,9 @@ final class WebhookManagementControllerTest extends TestCase {
 			$confirmed,
 			array(
 				'gh:101' => array(
-					'schema_version'          => 5,
+					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
 					'last_verified_at'        => gmdate( 'Y-m-d\TH:i:s\Z', time() + 60 ),
+					'last_verified_secret_id' => null,
 					'created_secret_id'       => null,
 					'created_secret_revision' => null,
 				),
@@ -199,8 +200,9 @@ final class WebhookManagementControllerTest extends TestCase {
 			$provider,
 			array(
 				'gh:101' => array(
-					'schema_version'          => 5,
+					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
 					'last_verified_at'        => '2026-09-05T12:00:00Z',
+					'last_verified_secret_id' => self::SECRET_ID,
 					'created_secret_id'       => self::SECRET_ID,
 					'created_secret_revision' => 3,
 				),
@@ -229,8 +231,9 @@ final class WebhookManagementControllerTest extends TestCase {
 			$provider,
 			array(
 				'gh:101' => array(
-					'schema_version'          => 5,
+					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
 					'last_verified_at'        => '2026-09-05T12:00:00.100000Z',
+					'last_verified_secret_id' => null,
 					'created_secret_id'       => null,
 					'created_secret_revision' => null,
 				),
@@ -264,8 +267,9 @@ final class WebhookManagementControllerTest extends TestCase {
 			$provider,
 			array(
 				'gh:101' => array(
-					'schema_version'          => 5,
+					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
 					'last_verified_at'        => '2026-09-05T12:00:00.000000Z',
+					'last_verified_secret_id' => self::SECRET_ID,
 					'created_secret_id'       => self::SECRET_ID,
 					'created_secret_revision' => 3,
 				),
@@ -283,8 +287,9 @@ final class WebhookManagementControllerTest extends TestCase {
 		self::assertSame( 'partial', $first_query['webhook_management_state'] ?? null );
 		self::assertSame(
 			array(
-				'schema_version'          => 5,
+				'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
 				'last_verified_at'        => null,
+				'last_verified_secret_id' => null,
 				'created_secret_id'       => self::SECRET_ID,
 				'created_secret_revision' => 3,
 			),
@@ -392,8 +397,9 @@ final class WebhookManagementControllerTest extends TestCase {
 			$provider,
 			array(
 				'gh:101' => array(
-					'schema_version'          => 5,
+					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
 					'last_verified_at'        => '2026-09-05T12:00:05Z',
+					'last_verified_secret_id' => null,
 					'created_secret_id'       => null,
 					'created_secret_revision' => null,
 				),

@@ -68,8 +68,9 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 			$registry,
 			array(
 				'gh:101' => array(
-					'schema_version'          => 5,
+					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
 					'last_verified_at'        => null,
+					'last_verified_secret_id' => null,
 					'created_secret_id'       => $secret_id,
 					'created_secret_revision' => 1,
 				),
@@ -132,8 +133,9 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 			$registry,
 			array(
 				'gh:101' => array(
-					'schema_version'          => 5,
+					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
 					'last_verified_at'        => '2026-09-05T12:00:05Z',
+					'last_verified_secret_id' => null,
 					'created_secret_id'       => null,
 					'created_secret_revision' => null,
 				),

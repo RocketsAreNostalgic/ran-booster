@@ -13,6 +13,7 @@ use RAN\Deployment\DeploymentStorageFailure;
 use RAN\RepositoryProvider\InvalidProviderCode;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\ProviderWebhookPolicy;
 use RAN\RepositoryProvider\SignedWebhookVerification;
 use RAN\RepositoryProvider\UnknownProvider;
 use RAN\RepositoryProvider\UnsupportedProviderCapability;
@@ -52,7 +53,7 @@ final readonly class WebhookProcessor {
 
 			if ( $envelope->is_probe() ) {
 				BoosterLogger::capture_webhook( 'probe_verified' );
-				$this->mark_delivery_verified( $verification, $envelope->get_repository_id() );
+				$this->mark_delivery_verified( $verification, $policy, $envelope->get_repository_id() );
 
 				return $this->response( 200, 'Webhook verified.' );
 			}
@@ -71,7 +72,7 @@ final readonly class WebhookProcessor {
 				}
 			}
 			foreach ( $envelope->get_events() as $event ) {
-				$this->mark_delivery_verified( $verification, $event->provider_repository_id );
+				$this->mark_delivery_verified( $verification, $policy, $event->provider_repository_id, $event->repository );
 			}
 			$result = $this->coordinator->accept_webhook(
 				$envelope->get_events(),
@@ -118,11 +119,16 @@ final readonly class WebhookProcessor {
 	}
 
 	/**
-	 * Record a passive inbound verification timestamp whenever Core cryptographically
-	 * verifies a signed ping or push for this repository (works identically for
-	 * Booster-created and hand-made webhooks).
+	 * Record a passive inbound verification timestamp and verifying secret ID
+	 * whenever Core cryptographically verifies a signed ping or push for this
+	 * repository (works identically for Booster-created and hand-made webhooks).
 	 */
-	private function mark_delivery_verified( SignedWebhookVerification $verification, ?string $repository_id ): void {
+	private function mark_delivery_verified(
+		SignedWebhookVerification $verification,
+		ProviderWebhookPolicy $policy,
+		?string $repository_id,
+		?string $repository = null
+	): void {
 		if ( null === $this->webhook_state || null === $repository_id || '' === trim( $repository_id ) ) {
 			return;
 		}
@@ -130,7 +136,8 @@ final readonly class WebhookProcessor {
 			$write = $this->webhook_state->record_verified(
 				$verification->get_provider()->value,
 				$repository_id,
-				WebhookStateStore::now_utc()
+				WebhookStateStore::now_utc(),
+				$this->verifying_secret_id( $verification, $policy, $repository_id, $repository )
 			);
 		} catch ( Throwable ) {
 			// Recording is best effort; the delivery response never depends on it.
@@ -143,6 +150,36 @@ final readonly class WebhookProcessor {
 			WebhookStateStore::WRITE_APPLIED === $write ? 'Webhook delivery verified the repository webhook.' : 'Webhook delivery verification could not be recorded.',
 			array( 'provider' => $verification->get_provider()->value )
 		);
+	}
+
+	/**
+	 * Return the single saved secret ID that authorized this repository's delivery,
+	 * or null when multiple matching secrets share identical bytes and cover it.
+	 */
+	private function verifying_secret_id(
+		SignedWebhookVerification $verification,
+		ProviderWebhookPolicy $policy,
+		string $repository_id,
+		?string $repository
+	): ?string {
+		$candidates = array();
+		foreach ( $verification->get_profiles() as $profile ) {
+			if ( null !== $repository ) {
+				if ( $policy->authorize_webhook( new SignedWebhookVerification( $verification->get_provider(), array( $profile ) ), $repository_id, $repository ) ) {
+					$candidates[] = $profile['id'];
+				}
+				continue;
+			}
+			if ( 'repository' === $profile['scope']
+				&& '' !== $profile['authority_id']
+				&& ! hash_equals( $repository_id, $profile['authority_id'] )
+			) {
+				continue;
+			}
+			$candidates[] = $profile['id'];
+		}
+
+		return 1 === count( $candidates ) ? $candidates[0] : null;
 	}
 
 	private function rejection_status( int $status ): int {

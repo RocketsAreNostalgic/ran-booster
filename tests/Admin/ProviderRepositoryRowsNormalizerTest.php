@@ -119,6 +119,7 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 			'gh:101' => array(
 				'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
 				'last_verified_at'        => '2026-08-20T01:02:03Z',
+				'last_verified_secret_id' => 'wh_0123456789abcdef01234567',
 				'created_secret_id'       => 'wh_0123456789abcdef01234567',
 				'created_secret_revision' => 1,
 			),
@@ -140,6 +141,7 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 			'gh:101' => array(
 				'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
 				'last_verified_at'        => '2026-08-20T01:02:03Z',
+				'last_verified_secret_id' => 'wh_0123456789abcdef01234567',
 				'created_secret_id'       => 'wh_0123456789abcdef01234567',
 				'created_secret_revision' => 1,
 			),

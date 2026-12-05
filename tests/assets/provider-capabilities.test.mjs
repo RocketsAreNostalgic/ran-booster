@@ -143,6 +143,40 @@ test('provider switching restores the picker for browsing providers', () => {
 	assert.equal(button.title, '');
 });
 
+test('provider switching toggles the install-form provider trust notice only for non-bundled providers', () => {
+	const update = loadFunction('updateProviderTrustNotice');
+	const textNode = { textContent: '' };
+	const notice = {
+		hidden: true,
+		querySelector(selector) {
+			return selector === '[data-ran-booster-provider-trust-notice-text]'
+				? textNode
+				: null;
+		},
+	};
+	const form = {
+		querySelector(selector) {
+			return selector === '[data-ran-booster-provider-trust-notice]'
+				? notice
+				: null;
+		},
+	};
+	const bitbucketNotice =
+		'The Bitbucket Cloud plugin provides Bitbucket Cloud and can read its saved credentials. Only use Git provider plugins you trust.';
+
+	update(form, { code: 'bb', trust_notice: bitbucketNotice });
+	assert.equal(notice.hidden, false);
+	assert.equal(textNode.textContent, bitbucketNotice);
+
+	update(form, { code: 'gh', trust_notice: null });
+	assert.equal(notice.hidden, true);
+	assert.equal(textNode.textContent, '');
+
+	update(form, null);
+	assert.equal(notice.hidden, true);
+	assert.equal(textNode.textContent, '');
+});
+
 test('repository picker uses one selected credential and reports partial results', () => {
 	assert.doesNotMatch(source, /All configured credentials/);
 	assert.match(source, /data\.partial === true/);

@@ -18,8 +18,18 @@
 
 .ran-booster-admin
 	.ran-booster-provider--overview
-	> :is(.ran-booster-provider-section, .ran-booster-provider__management) {
+	> :is(
+		.ran-booster-provider-section,
+		.ran-booster-provider__management,
+		.ran-booster-provider__trust-notice
+	) {
 	margin-block-end: var(--ran-booster-card-gap);
+}
+
+.ran-booster-admin
+	.ran-booster-provider.ran-booster-card
+	.ran-booster-provider__trust-notice {
+	margin-block: 0 var(--ran-booster-space-20);
 }
 
 .ran-booster-admin

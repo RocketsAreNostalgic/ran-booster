@@ -1306,13 +1306,14 @@ final readonly class PortabilityController {
 			$provider    = $providers[ $credential->provider ] ?? array();
 			$kind_labels = is_array( $provider['credential_kind_labels'] ?? null ) ? $provider['credential_kind_labels'] : array();
 			$identity    = array(
-				'ordinal'        => $ordinal,
-				'provider'       => $credential->provider,
-				'provider_label' => is_string( $provider['label'] ?? null ) ? $provider['label'] : $credential->provider,
-				'label'          => $credential->label,
-				'kind'           => $credential->kind,
-				'kind_label'     => is_string( $kind_labels[ $credential->kind ] ?? null ) ? $kind_labels[ $credential->kind ] : $credential->kind,
-				'settings_url'   => ProviderTabLinks::link( $this->links, admin_url( 'admin.php' ), $credential->provider, '&view=credentials' ),
+				'ordinal'               => $ordinal,
+				'provider'              => $credential->provider,
+				'provider_label'        => is_string( $provider['label'] ?? null ) ? $provider['label'] : $credential->provider,
+				'provider_trust_notice' => is_string( $provider['trust_notice'] ?? null ) ? $provider['trust_notice'] : null,
+				'label'                 => $credential->label,
+				'kind'                  => $credential->kind,
+				'kind_label'            => is_string( $kind_labels[ $credential->kind ] ?? null ) ? $kind_labels[ $credential->kind ] : $credential->kind,
+				'settings_url'          => ProviderTabLinks::link( $this->links, admin_url( 'admin.php' ), $credential->provider, '&view=credentials' ),
 			);
 			if ( $credential->public_lookup ) {
 				// A dual-use credential also gets this card; its decision is separate from the package decision.

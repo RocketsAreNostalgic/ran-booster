@@ -31,12 +31,7 @@ $provider_profile_interaction_values = static function ( string $action ): strin
 $credentials_read_only = isset( $file_mods_disabled ) && true === $file_mods_disabled;
 
 if ( $has_credential_settings && ! $credentials_read_only ) {
-	$credential_authorisation_description = sprintf(
-		/* translators: 1: provider label, 2: provider code. */
-		__( 'Saving this credential authorizes the active %1$s provider to read every credential saved under Git provider code %2$s. Booster does not authenticate a third-party publisher.', 'ran-booster' ),
-		$provider['label'],
-		$provider['code']
-	);
+	$provider_trust_notice         = is_string( $provider['trust_notice'] ?? null ) ? $provider['trust_notice'] : '';
 	$delete_credential_description =
 		/* translators: 1: credential label. */
 		__(
@@ -55,7 +50,9 @@ if ( $has_credential_settings && ! $credentials_read_only ) {
 					<input type="hidden" name="ran_booster[action]" value="save-access-profile">
 					<input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $provider['code'] ); ?>">
 					<input type="hidden" name="ran_booster[id]" value="<?php echo esc_attr( $credential_form['id'] ); ?>">
-					<p class="description"><?php echo esc_html( $credential_authorisation_description ); ?></p>
+					<?php if ( '' !== $provider_trust_notice ) { ?>
+						<p class="description" data-ran-booster-provider-trust-notice><?php echo esc_html( $provider_trust_notice ); ?></p>
+					<?php } ?>
 					<p><label><?php esc_html_e( 'Label', 'ran-booster' ); ?> <input type="text" name="ran_booster[label]" value="<?php echo esc_attr( $credential_form['label'] ); ?>" class="regular-text" required placeholder="<?php esc_attr_e( 'e.g. Deployment access', 'ran-booster' ); ?>"></label></p>
 				<p class="description" data-credential-native-help><?php esc_html_e( 'Complete the fields for your chosen credential type. Other credential fields are ignored.', 'ran-booster' ); ?></p>
 				<div class="ran-booster-credential-modal__field-row">

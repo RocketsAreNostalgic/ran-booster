@@ -609,8 +609,9 @@ final class PortabilityViewTest extends TestCase {
 
 		self::assertStringContainsString( '<h5 id="ran-booster-portability-credentials-heading" class="ran-booster-portability__subsection-title ran-booster-portability__credentials-title">Repository credentials</h5>', $html );
 		self::assertStringContainsString( '<strong>Before you continue:</strong>', $html );
-		self::assertStringContainsString( 'For each repository, Booster checks access with the credential you choose only.', $html );
-		self::assertStringContainsString( 'Broader permissions are unassessed. The Git provider handles repository access; Booster does not authenticate a third-party publisher.', $html );
+		self::assertStringContainsString( 'For each repository, Booster checks access with the credential you choose only. Broader permissions are unassessed.</p>', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-provider-trust-notice', $html );
+		self::assertStringNotContainsString( 'does not authenticate a third-party publisher', $html );
 		self::assertStringContainsString( 'Already-managed packages keep their saved credential.', $html );
 		self::assertStringContainsString( 'Leave these packages unchanged', $html );
 		self::assertStringContainsString( '<legend class="screen-reader-text">GitHub &lt;Cloud&gt; — Imported &lt;PAT&gt;</legend>', $html );
@@ -644,6 +645,113 @@ final class PortabilityViewTest extends TestCase {
 		self::assertStringNotContainsString( 'view-secret-canary', $html );
 		self::assertStringNotContainsString( 'configuration-canary', $html );
 		self::assertStringNotContainsString( 'source-id-canary', $html );
+	}
+
+	public function test_credential_review_shows_trust_notice_only_for_non_bundled_providers_in_the_import(): void {
+		$bitbucket_notice = 'The Bitbucket Cloud plugin provides Bitbucket Cloud and can read its saved credentials. Only use Git provider plugins you trust.';
+		$row              = $this->row( 'Private package', 'private/package.php', 'blocked', 'Credential required' );
+		$html             = $this->render_view(
+			array( $row ),
+			credential_rows: array(
+				array(
+					'ordinal'               => 0,
+					'provider_label'        => 'GitHub',
+					'provider_trust_notice' => null,
+					'label'                 => 'GitHub PAT',
+					'kind'                  => 'classic',
+					'decision_required'     => true,
+					'proposed_count'        => 1,
+					'packages'              => array(
+						array(
+							'name' => 'Private package',
+							'type' => 'Plugin',
+						),
+					),
+					'target_choices'        => array(),
+					'settings_url'          => 'https://example.test/gh',
+				),
+				array(
+					'ordinal'               => 1,
+					'provider_label'        => 'Bitbucket Cloud',
+					'provider_trust_notice' => $bitbucket_notice,
+					'label'                 => 'Bitbucket App',
+					'kind'                  => 'token',
+					'decision_required'     => true,
+					'proposed_count'        => 1,
+					'packages'              => array(
+						array(
+							'name' => 'Private package',
+							'type' => 'Plugin',
+						),
+					),
+					'target_choices'        => array(),
+					'settings_url'          => 'https://example.test/bb',
+				),
+				array(
+					'ordinal'               => 2,
+					'provider_label'        => 'Bitbucket Cloud',
+					'provider_trust_notice' => $bitbucket_notice,
+					'label'                 => 'Second Bitbucket App',
+					'kind'                  => 'token',
+					'decision_required'     => true,
+					'proposed_count'        => 1,
+					'packages'              => array(
+						array(
+							'name' => 'Private package',
+							'type' => 'Plugin',
+						),
+					),
+					'target_choices'        => array(),
+					'settings_url'          => 'https://example.test/bb',
+				),
+			)
+		);
+
+		self::assertSame( 1, substr_count( $html, $bitbucket_notice ), 'Duplicate non-bundled provider notices are deduplicated.' );
+		self::assertStringContainsString( '<span data-ran-booster-provider-trust-notice>' . $bitbucket_notice . '</span>', $html );
+		self::assertStringNotContainsString( 'does not authenticate a third-party publisher', $html );
+
+		$unchanged_addon = $this->render_view(
+			array( $row ),
+			credential_rows: array(
+				array(
+					'ordinal'               => 0,
+					'provider_label'        => 'GitHub',
+					'provider_trust_notice' => null,
+					'label'                 => 'GitHub PAT',
+					'kind'                  => 'classic',
+					'decision_required'     => true,
+					'proposed_count'        => 1,
+					'packages'              => array(
+						array(
+							'name' => 'Private package',
+							'type' => 'Plugin',
+						),
+					),
+					'target_choices'        => array(),
+					'settings_url'          => 'https://example.test/gh',
+				),
+				array(
+					'ordinal'               => 1,
+					'provider_label'        => 'Bitbucket Cloud',
+					'provider_trust_notice' => $bitbucket_notice,
+					'label'                 => 'Unchanged Bitbucket App',
+					'kind'                  => 'token',
+					'decision_required'     => false,
+					'proposed_count'        => 0,
+					'packages'              => array(
+						array(
+							'name' => 'Protected Theme',
+							'type' => 'Theme',
+						),
+					),
+					'target_choices'        => array(),
+					'settings_url'          => 'https://example.test/bb',
+				),
+			)
+		);
+		self::assertStringNotContainsString( 'data-ran-booster-provider-trust-notice', $unchanged_addon );
+		self::assertStringNotContainsString( $bitbucket_notice, $unchanged_addon );
 	}
 
 	public function test_credential_review_explains_when_only_protected_packages_remain_unchanged(): void {

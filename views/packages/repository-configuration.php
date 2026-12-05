@@ -5,11 +5,25 @@
  *
  * @var bool $package_mutation_available
  * @var bool $repository_read_only
+ * @var list<array<string, mixed>> $provider_options
+ * @var array<string, mixed> $selected_provider_option
  */
 
 defined( 'WPINC' ) || die;
 
-$repository_read_only = isset( $repository_read_only ) && true === $repository_read_only;
+$repository_read_only     = isset( $repository_read_only ) && true === $repository_read_only;
+$provider_trust_notice    = ! $repository_read_only && is_string( $selected_provider_option['trust_notice'] ?? null )
+	? $selected_provider_option['trust_notice']
+	: '';
+$has_non_bundled_provider = '' !== $provider_trust_notice;
+if ( ! $repository_read_only && ! $has_non_bundled_provider ) {
+	foreach ( $provider_options as $trust_provider_option ) {
+		if ( is_string( $trust_provider_option['trust_notice'] ?? null ) && '' !== $trust_provider_option['trust_notice'] ) {
+			$has_non_bundled_provider = true;
+			break;
+		}
+	}
+}
 
 ?>
 <section class="ran-booster-settings-section" aria-labelledby="ran-booster-package-configuration-heading">
@@ -21,8 +35,8 @@ $repository_read_only = isset( $repository_read_only ) && true === $repository_r
 			<div class="ran-booster-settings-fields">
 				<?php require __DIR__ . '/fields/provider.php'; ?>
 				<?php require __DIR__ . '/fields/credential.php'; ?>
-				<?php if ( ! $repository_read_only ) { ?>
-					<div class="notice notice-info inline ran-booster-settings-fields__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'Only install Git provider integrations you trust: an active Git provider can read its saved credentials. Booster does not authenticate a third-party publisher.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
+				<?php if ( ! $repository_read_only && $has_non_bundled_provider ) { ?>
+					<div class="notice notice-info inline ran-booster-settings-fields__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-provider-trust-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"<?php echo '' === $provider_trust_notice ? ' hidden' : ''; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-provider-trust-notice-text><?php echo esc_html( $provider_trust_notice ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
 				<?php } ?>
 				<?php require __DIR__ . '/fields/repository.php'; ?>
 				<?php if ( $repository_read_only ) { ?>

@@ -25,6 +25,7 @@ use RAN\Admin\PackageRepositoryRequestResolver;
 use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Booster;
 use RAN\Dashboard;
+use RAN\Deployment\CredentialShapedRef;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentCheckFailure;
 use RAN\Deployment\DeploymentCoordinator;
@@ -826,6 +827,50 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		);
 	}
 
+	public function test_post_admission_allowlisted_throw_from_deploy_never_rolls_back_stored_branch(): void {
+		$cases = array(
+			'post-admission check failure'      => new DeploymentCheckFailure(
+				DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED,
+				'The managed package changed after this form was opened.'
+			),
+			'post-admission credential ref'     => new CredentialShapedRef(),
+			'post-admission storage contention' => DeploymentStorageFailure::contention(
+				array(
+					'id'             => 19,
+					'correlation_id' => str_repeat( '5', 32 ),
+					'state'          => 'running',
+					'package_type'   => 'plugin',
+					'package_slug'   => 'example',
+				)
+			),
+		);
+		foreach ( $cases as $label => $thrown ) {
+			$plugin                = $this->plugin( branch: 'main' );
+			$plugins               = new BranchChangeSavePluginRepository( $plugin );
+			$coordinator           = new BranchChangeSaveCoordinator();
+			$coordinator->admitted = true;
+			$coordinator->failure  = $thrown;
+			$dashboard             = $this->dashboard( $coordinator, $plugin, plugins: $plugins );
+
+			$this->start_log_capture();
+			try {
+				$result = $dashboard->post_package_operation(
+					'edit-plugin',
+					$this->edit_input( 'plugin', array( 'branch' => 'develop' ) )
+				);
+				$lines  = $this->captured_log_lines();
+			} finally {
+				$this->stop_log_capture();
+			}
+
+			self::assertFalse( $result, $label );
+			self::assertSame( 1, $plugins->edit_calls, $label . ': post-admission throw must not roll back.' );
+			self::assertSame( 'develop', $plugin->get_branch(), $label . ': stored branch must stay on attempted branch.' );
+			$skipped = array_values( array_filter( $lines, static fn ( string $line ): bool => str_contains( $line, 'branch_change_rollback_skipped_uncertain' ) ) );
+			self::assertCount( 1, $skipped, $label . ': must log branch_change_rollback_skipped_uncertain.' );
+		}
+	}
+
 	public function test_lock_release_failure_after_committed_edit_restores_stored_branch(): void {
 		foreach ( array( false, true ) as $throw_on_release ) {
 			$plugin      = $this->plugin( branch: 'main' );
@@ -1347,10 +1392,15 @@ final class BranchChangeSaveCoordinator extends DeploymentCoordinator {
 		'outcome_code'   => DeploymentOutcome::CODE_DEPLOYED,
 	);
 	public ?\Throwable $failure = null;
+	public bool $admitted       = false;
 	/** @var (\Closure(PackageOperation): void)|null */
 	public ?\Closure $on_execute = null;
 
 	public function __construct() {
+	}
+
+	public function last_manual_attempt_admitted(): bool {
+		return $this->admitted;
 	}
 
 	/** @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string} */

@@ -61,6 +61,17 @@ const branchChangePreviewSummary = loadFunction('branchChangePreviewSummary', {
 	__,
 	sprintf,
 });
+const normalizePreviewSubdirectory = loadFunction(
+	'normalizePreviewSubdirectory'
+);
+const subdirectoryChangePreviewSummary = loadFunction(
+	'subdirectoryChangePreviewSummary',
+	{
+		__,
+		sprintf,
+		normalizePreviewSubdirectory,
+	}
+);
 const branchSaveButtonDefaults = new WeakMap();
 const syncBranchChangeSaveButton = loadFunction('syncBranchChangeSaveButton', {
 	__,
@@ -70,6 +81,8 @@ const syncBranchChangePreview = loadFunction('syncBranchChangePreview', {
 	findFormControl,
 	branchChangeBlockedReason,
 	branchChangePreviewSummary,
+	normalizePreviewSubdirectory,
+	subdirectoryChangePreviewSummary,
 	syncBranchChangeSaveButton,
 	document: {
 		querySelector: () => null,
@@ -79,19 +92,24 @@ const syncBranchChangePreview = loadFunction('syncBranchChangePreview', {
 function fieldFixture({
 	value = 'main',
 	savedBranch = 'main',
+	subdirectoryValue = '',
+	savedSubdirectory = '',
 	deployedCommit = 'a1b2c3d',
 	policyValue = 'manual',
 	paused = false,
 	workingCopy = false,
+	includeSubdirectoryInput = true,
 	includePolicySelect = true,
 	includeSaveButton = true,
 } = {}) {
 	const summary = { textContent: '' };
-	const warnings = [{ hidden: false }, { hidden: false }];
+	const warnings = [{ hidden: true }, { hidden: true }];
+	const subdirectoryWarnings = [{ hidden: true }];
 	const preview = {
 		hidden: true,
 		attributes: {
 			'data-ran-booster-saved-branch': savedBranch,
+			'data-ran-booster-saved-subdirectory': savedSubdirectory,
 			'data-ran-booster-deployed-commit': deployedCommit,
 			'data-ran-booster-branch-paused': paused ? '1' : '0',
 			'data-ran-booster-branch-working-copy': workingCopy ? '1' : '0',
@@ -107,11 +125,28 @@ function fieldFixture({
 				: null;
 		},
 		querySelectorAll(selector) {
-			return selector === '[data-ran-booster-branch-change-warning]'
-				? warnings
-				: [];
+			if (selector === '[data-ran-booster-branch-change-warning]') {
+				return warnings;
+			}
+			if (selector === '[data-ran-booster-subdirectory-change-warning]') {
+				return subdirectoryWarnings;
+			}
+			return [];
 		},
 	};
+	const subdirectoryInput = includeSubdirectoryInput
+		? {
+				value: subdirectoryValue,
+				matches(selector) {
+					return (
+						selector.includes('.ran-booster-subdirectory-input') ||
+						selector.includes(
+							'input[name="ran_booster[subdirectory]"]'
+						)
+					);
+				},
+			}
+		: null;
 	const policySelect = includePolicySelect
 		? {
 				value: policyValue,
@@ -156,7 +191,9 @@ function fieldFixture({
 				},
 			}
 		: null;
-	const elements = [policySelect, saveButton].filter(Boolean);
+	const elements = [subdirectoryInput, policySelect, saveButton].filter(
+		Boolean
+	);
 	const form = {
 		elements,
 		querySelector() {
@@ -180,7 +217,16 @@ function fieldFixture({
 				: null;
 		},
 	};
-	return { input, preview, summary, warnings, policySelect, saveButton };
+	return {
+		input,
+		subdirectoryInput,
+		preview,
+		summary,
+		warnings,
+		subdirectoryWarnings,
+		policySelect,
+		saveButton,
+	};
 }
 
 test('branchChangePreviewSummary formats exact copy with and without recorded commit', () => {
@@ -381,4 +427,271 @@ test('syncBranchChangePreview shows blocked copy, hides warnings, and keeps 30s 
 		workingCopyFixture.saveButton.getAttribute('hx-request'),
 		'{"timeout":30000}'
 	);
+});
+
+test('normalizePreviewSubdirectory and subdirectoryChangePreviewSummary mirror PackageDirectory normalization', () => {
+	assert.equal(normalizePreviewSubdirectory(''), '');
+	assert.equal(normalizePreviewSubdirectory('   '), '');
+	assert.equal(normalizePreviewSubdirectory('packages/app'), 'packages/app');
+	assert.equal(
+		normalizePreviewSubdirectory('  packages/app/  '),
+		'packages/app'
+	);
+	assert.equal(normalizePreviewSubdirectory('/'), '/');
+	assert.equal(
+		normalizePreviewSubdirectory('/packages/app'),
+		'/packages/app'
+	);
+	assert.equal(
+		normalizePreviewSubdirectory('/packages/app/'),
+		'/packages/app/'
+	);
+	assert.equal(
+		normalizePreviewSubdirectory('packages/app//'),
+		'packages/app/'
+	);
+
+	assert.equal(
+		subdirectoryChangePreviewSummary('packages/app'),
+		'Saving updates the subdirectory to packages/app. It takes effect on the next deploy.'
+	);
+	assert.equal(
+		subdirectoryChangePreviewSummary('  packages/app/  '),
+		'Saving updates the subdirectory to packages/app. It takes effect on the next deploy.'
+	);
+	assert.equal(
+		subdirectoryChangePreviewSummary(''),
+		'Saving updates the subdirectory to the repository root. It takes effect on the next deploy.'
+	);
+	assert.equal(
+		subdirectoryChangePreviewSummary('   '),
+		'Saving updates the subdirectory to the repository root. It takes effect on the next deploy.'
+	);
+});
+
+test('syncBranchChangePreview handles subdirectory-only changes, normalization, both changed, and reverting', () => {
+	const {
+		input,
+		subdirectoryInput,
+		preview,
+		summary,
+		warnings,
+		subdirectoryWarnings,
+		saveButton,
+	} = fieldFixture({
+		value: 'main',
+		savedBranch: 'main',
+		subdirectoryValue: 'packages/old',
+		savedSubdirectory: 'packages/old',
+		deployedCommit: 'a1b2c3d',
+	});
+
+	// Whitespace and single trailing slash normalize to the stored subdirectory -> hidden.
+	subdirectoryInput.value = '  packages/old/  ';
+	syncBranchChangePreview(input);
+	assert.equal(preview.hidden, true);
+	assert.equal(summary.textContent, '');
+	assert.deepEqual(
+		warnings.map((w) => w.hidden),
+		[true, true]
+	);
+	assert.deepEqual(
+		subdirectoryWarnings.map((w) => w.hidden),
+		[true]
+	);
+	assert.equal(saveButton.getAttribute('hx-request'), '{"timeout":30000}');
+
+	// Leading slash or double trailing slash never falsely matches the stored subdirectory.
+	subdirectoryInput.value = '/packages/old';
+	syncBranchChangePreview(input);
+	assert.equal(preview.hidden, false);
+	assert.equal(
+		summary.textContent,
+		'Saving updates the subdirectory to /packages/old. It takes effect on the next deploy.'
+	);
+	subdirectoryInput.value = 'packages/old//';
+	syncBranchChangePreview(input);
+	assert.equal(preview.hidden, false);
+
+	// Subdirectory-only change: shows next-deploy copy and subdirectory warning, keeps quick-save button state.
+	subdirectoryInput.value = '  packages/new/  ';
+	syncBranchChangePreview(input);
+	assert.equal(preview.hidden, false);
+	assert.equal(
+		summary.textContent,
+		'Saving updates the subdirectory to packages/new. It takes effect on the next deploy.'
+	);
+	assert.deepEqual(
+		warnings.map((w) => w.hidden),
+		[true, true]
+	);
+	assert.deepEqual(
+		subdirectoryWarnings.map((w) => w.hidden),
+		[false]
+	);
+	assert.equal(saveButton.getAttribute('hx-request'), '{"timeout":30000}');
+	assert.equal(
+		saveButton.getAttribute('data-ran-booster-busy-label'),
+		'Saving…'
+	);
+	assert.equal(
+		saveButton.getAttribute('data-ran-booster-busy-message'),
+		'Saving package settings. This can take a few seconds.'
+	);
+
+	// Clearing subdirectory previews returning to repository root.
+	subdirectoryInput.value = '   ';
+	syncBranchChangePreview(input);
+	assert.equal(preview.hidden, false);
+	assert.equal(
+		summary.textContent,
+		'Saving updates the subdirectory to the repository root. It takes effect on the next deploy.'
+	);
+	assert.deepEqual(
+		warnings.map((w) => w.hidden),
+		[true, true]
+	);
+	assert.deepEqual(
+		subdirectoryWarnings.map((w) => w.hidden),
+		[false]
+	);
+	assert.equal(saveButton.getAttribute('hx-request'), '{"timeout":30000}');
+
+	// Both branch and subdirectory changed: installs immediately, drops 30s timeout, hides duplicate subdirectory warning.
+	input.value = 'develop';
+	subdirectoryInput.value = 'packages/new';
+	syncBranchChangePreview(input);
+	assert.equal(preview.hidden, false);
+	assert.equal(
+		summary.textContent,
+		'Saving installs the develop branch now, replacing main @ a1b2c3d.'
+	);
+	assert.deepEqual(
+		warnings.map((w) => w.hidden),
+		[false, false]
+	);
+	assert.deepEqual(
+		subdirectoryWarnings.map((w) => w.hidden),
+		[true]
+	);
+	assert.equal(saveButton.getAttribute('hx-request'), null);
+	assert.equal(
+		saveButton.getAttribute('data-ran-booster-busy-label'),
+		'Saving and installing…'
+	);
+
+	// Reverting branch back to saved while subdirectory remains changed transitions back to next-deploy preview.
+	input.value = 'main';
+	syncBranchChangePreview(input);
+	assert.equal(preview.hidden, false);
+	assert.equal(
+		summary.textContent,
+		'Saving updates the subdirectory to packages/new. It takes effect on the next deploy.'
+	);
+	assert.deepEqual(
+		warnings.map((w) => w.hidden),
+		[true, true]
+	);
+	assert.deepEqual(
+		subdirectoryWarnings.map((w) => w.hidden),
+		[false]
+	);
+	assert.equal(saveButton.getAttribute('hx-request'), '{"timeout":30000}');
+	assert.equal(
+		saveButton.getAttribute('data-ran-booster-busy-label'),
+		'Saving…'
+	);
+
+	// Reverting subdirectory back to stored value hides the preview.
+	subdirectoryInput.value = 'packages/old';
+	syncBranchChangePreview(input);
+	assert.equal(preview.hidden, true);
+	assert.equal(summary.textContent, '');
+	assert.deepEqual(
+		warnings.map((w) => w.hidden),
+		[true, true]
+	);
+	assert.deepEqual(
+		subdirectoryWarnings.map((w) => w.hidden),
+		[true]
+	);
+
+	// HTML-like subdirectory values are written verbatim to textContent, never HTML.
+	subdirectoryInput.value = '<img src=x>';
+	syncBranchChangePreview(input);
+	assert.equal(preview.hidden, false);
+	assert.equal(
+		summary.textContent,
+		'Saving updates the subdirectory to <img src=x>. It takes effect on the next deploy.'
+	);
+});
+
+test('syncBranchChangePreview treats bare slash differently from empty root and stays honest under blocked states', () => {
+	const rootFixture = fieldFixture({
+		value: 'main',
+		savedBranch: 'main',
+		subdirectoryValue: '   ',
+		savedSubdirectory: '',
+	});
+	syncBranchChangePreview(rootFixture.input);
+	assert.equal(rootFixture.preview.hidden, true);
+
+	rootFixture.subdirectoryInput.value = '/';
+	syncBranchChangePreview(rootFixture.input);
+	assert.equal(rootFixture.preview.hidden, false);
+	assert.equal(
+		rootFixture.summary.textContent,
+		'Saving updates the subdirectory to /. It takes effect on the next deploy.'
+	);
+
+	// Subdirectory-only edit is still saved (not refused) under Disabled, paused, or working copy.
+	for (const blockedOverrides of [
+		{ policyValue: 'disabled' },
+		{ paused: true },
+		{ workingCopy: true },
+	]) {
+		const fixture = fieldFixture({
+			value: 'main',
+			savedBranch: 'main',
+			subdirectoryValue: 'packages/new',
+			savedSubdirectory: '',
+			...blockedOverrides,
+		});
+		syncBranchChangePreview(fixture.input);
+		assert.equal(fixture.preview.hidden, false);
+		assert.equal(
+			fixture.summary.textContent,
+			'Saving updates the subdirectory to packages/new. It takes effect on the next deploy.'
+		);
+		assert.deepEqual(
+			fixture.warnings.map((w) => w.hidden),
+			[true, true]
+		);
+		assert.deepEqual(
+			fixture.subdirectoryWarnings.map((w) => w.hidden),
+			[false]
+		);
+		assert.equal(
+			fixture.saveButton.getAttribute('hx-request'),
+			'{"timeout":30000}'
+		);
+
+		// Adding a branch change while blocked switches to blocked copy and hides all warnings.
+		fixture.input.value = 'develop';
+		syncBranchChangePreview(fixture.input);
+		assert.doesNotMatch(fixture.summary.textContent, /Saving installs/);
+		assert.doesNotMatch(fixture.summary.textContent, /Saving updates/);
+		assert.deepEqual(
+			fixture.warnings.map((w) => w.hidden),
+			[true, true]
+		);
+		assert.deepEqual(
+			fixture.subdirectoryWarnings.map((w) => w.hidden),
+			[true]
+		);
+		assert.equal(
+			fixture.saveButton.getAttribute('hx-request'),
+			'{"timeout":30000}'
+		);
+	}
 });

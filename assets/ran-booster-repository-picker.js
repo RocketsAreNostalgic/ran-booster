@@ -586,6 +586,35 @@
 				);
 	}
 
+	function normalizePreviewSubdirectory(value) {
+		const trimmed = (value || '').trim();
+		if (!trimmed) {
+			return '';
+		}
+		return !trimmed.startsWith('/') && trimmed.endsWith('/')
+			? trimmed.slice(0, -1)
+			: trimmed;
+	}
+
+	function subdirectoryChangePreviewSummary(targetSubdirectory) {
+		const target = normalizePreviewSubdirectory(targetSubdirectory);
+		if (!target) {
+			return __(
+				'Saving updates the subdirectory to the repository root. It takes effect on the next deploy.',
+				'ran-booster'
+			);
+		}
+
+		return sprintf(
+			/* translators: %s: target repository subdirectory. */
+			__(
+				'Saving updates the subdirectory to %s. It takes effect on the next deploy.',
+				'ran-booster'
+			),
+			target
+		);
+	}
+
 	function syncBranchChangeSaveButton(button, willInstall) {
 		if (!button) {
 			return;
@@ -650,21 +679,21 @@
 			findFormControl(form, '[data-ran-booster-package-settings-save]') ||
 			doc?.querySelector?.('[data-ran-booster-package-settings-save]') ||
 			null;
+		const subdirectorySelector =
+			'.ran-booster-subdirectory-input, input[name="ran_booster[subdirectory]"]';
+		const subdirectoryInput =
+			findFormControl(form, subdirectorySelector) ||
+			doc?.querySelector?.(subdirectorySelector) ||
+			null;
 		const savedBranch = (
 			preview.getAttribute('data-ran-booster-saved-branch') || ''
 		).trim();
+		const savedSubdirectory = normalizePreviewSubdirectory(
+			preview.getAttribute('data-ran-booster-saved-subdirectory') || ''
+		);
 		const summary = preview.querySelector(
 			'[data-ran-booster-branch-change-summary]'
 		);
-		const nextBranch = (input.value || '').trim();
-		if (!savedBranch || nextBranch === savedBranch) {
-			preview.hidden = true;
-			if (summary) {
-				summary.textContent = '';
-			}
-			syncBranchChangeSaveButton(saveButton, false);
-			return;
-		}
 		const warnings = preview.querySelectorAll
 			? Array.from(
 					preview.querySelectorAll(
@@ -672,22 +701,69 @@
 					)
 				)
 			: [];
-		const blockedReason = branchChangeBlockedReason(preview, form, doc);
-		const deployedCommit = (
-			preview.getAttribute('data-ran-booster-deployed-commit') || ''
-		).trim();
+		const subdirectoryWarnings = preview.querySelectorAll
+			? Array.from(
+					preview.querySelectorAll(
+						'[data-ran-booster-subdirectory-change-warning]'
+					)
+				)
+			: [];
+		const nextBranch = (input.value || '').trim();
+		const nextSubdirectory = subdirectoryInput
+			? normalizePreviewSubdirectory(subdirectoryInput.value || '')
+			: savedSubdirectory;
+		const branchChanged =
+			Boolean(savedBranch) && nextBranch !== savedBranch;
+		const subdirectoryChanged =
+			Boolean(savedBranch) && nextSubdirectory !== savedSubdirectory;
+		if (!branchChanged && !subdirectoryChanged) {
+			preview.hidden = true;
+			if (summary) {
+				summary.textContent = '';
+			}
+			warnings.forEach(function (warning) {
+				warning.hidden = true;
+			});
+			subdirectoryWarnings.forEach(function (warning) {
+				warning.hidden = true;
+			});
+			syncBranchChangeSaveButton(saveButton, false);
+			return;
+		}
+		if (branchChanged) {
+			const blockedReason = branchChangeBlockedReason(preview, form, doc);
+			const deployedCommit = (
+				preview.getAttribute('data-ran-booster-deployed-commit') || ''
+			).trim();
+			if (summary) {
+				summary.textContent = branchChangePreviewSummary(
+					nextBranch,
+					savedBranch,
+					deployedCommit,
+					blockedReason
+				);
+			}
+			warnings.forEach(function (warning) {
+				warning.hidden = blockedReason !== null;
+			});
+			subdirectoryWarnings.forEach(function (warning) {
+				warning.hidden = true;
+			});
+			syncBranchChangeSaveButton(saveButton, blockedReason === null);
+			preview.hidden = false;
+			return;
+		}
 		if (summary) {
-			summary.textContent = branchChangePreviewSummary(
-				nextBranch,
-				savedBranch,
-				deployedCommit,
-				blockedReason
-			);
+			summary.textContent =
+				subdirectoryChangePreviewSummary(nextSubdirectory);
 		}
 		warnings.forEach(function (warning) {
-			warning.hidden = blockedReason !== null;
+			warning.hidden = true;
 		});
-		syncBranchChangeSaveButton(saveButton, blockedReason === null);
+		subdirectoryWarnings.forEach(function (warning) {
+			warning.hidden = false;
+		});
+		syncBranchChangeSaveButton(saveButton, false);
 		preview.hidden = false;
 	}
 
@@ -808,6 +884,34 @@
 								: 'branch'
 						);
 					},
+					{ signal: listeners.signal }
+				);
+			});
+
+		document
+			.querySelectorAll(
+				'.ran-booster-subdirectory-input, input[name="ran_booster[subdirectory]"]'
+			)
+			.forEach(function (subdirectoryInput) {
+				function syncFromSubdirectory() {
+					const branchInput =
+						findFormControl(
+							subdirectoryInput.form,
+							'.ran-booster-branch-input'
+						) ||
+						document.querySelector('.ran-booster-branch-input');
+					if (branchInput) {
+						syncBranchChangePreview(branchInput);
+					}
+				}
+				subdirectoryInput.addEventListener(
+					'input',
+					syncFromSubdirectory,
+					{ signal: listeners.signal }
+				);
+				subdirectoryInput.addEventListener(
+					'change',
+					syncFromSubdirectory,
 					{ signal: listeners.signal }
 				);
 			});

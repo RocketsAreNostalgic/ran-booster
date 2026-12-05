@@ -9,6 +9,8 @@ require_once __DIR__ . '/../Support/InMemoryPublicRepositoryLookupProfileStore.p
 require_once __DIR__ . '/../Deployment/AttemptRepositoryDatabase.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\AbstractPackage;
 use RAN\Activity\ActivityProgress;
@@ -474,6 +476,97 @@ final class PackageBranchCheckFailureTest extends TestCase {
 			);
 			$evidence  = $presenter->package_repository_branch_evidence( 'plugin', $package );
 			self::assertSame( '2026-11-21T10:08:00Z', $evidence['update_attempt']['at'] ?? null, $label );
+		}
+	}
+
+	/** @return iterable<string, array{string}> */
+	public static function non_utc_site_timezones(): iterable {
+		yield 'behind UTC (America/New_York)' => array( 'America/New_York' );
+		yield 'ahead of UTC (Pacific/Auckland)' => array( 'Pacific/Auckland' );
+	}
+
+	#[DataProvider( 'non_utc_site_timezones' )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_package_branch_evidence_parses_utc_finished_at_accurately_under_non_utc_timezones( string $timezone ): void {
+		require_once __DIR__ . '/ConfigurableTimezoneWordPressFunctions.php';
+
+		$previous_timezone                       = date_default_timezone_get();
+		$GLOBALS['ran_booster_test_wp_timezone'] = $timezone;
+		// phpcs:ignore WordPress.DateTime.RestrictedFunctions.timezone_change_date_default_timezone_set -- Proves UTC update-attempt comparison is independent of the PHP and WordPress site timezones.
+		date_default_timezone_set( $timezone );
+		try {
+			$package = $this->evidence_package( 'main', true, 'cred-a' );
+
+			foreach ( array(
+				array(
+					'finished_at' => '2026-11-21 10:05:00',
+					'expected_at' => '2026-11-21T10:05:00Z',
+					'older_check' => '2026-11-21T10:00:00Z',
+					'newer_check' => '2026-11-21T10:10:00Z',
+				),
+				// 2026-03-08 02:35:00 UTC falls inside the America/New_York DST spring-forward gap.
+				array(
+					'finished_at' => '2026-03-08 02:35:00',
+					'expected_at' => '2026-03-08T02:35:00Z',
+					'older_check' => '2026-03-08T02:30:00Z',
+					'newer_check' => '2026-03-08T02:40:00Z',
+				),
+			) as $case ) {
+				$row       = $this->attempt_row(
+					outcome_code: DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED,
+					state: DeploymentState::FAILED,
+					finished_at: $case['finished_at'],
+					branch: 'main',
+					is_private: true,
+					credential_id: 'cred-a'
+				);
+				$presenter = $this->presenter_with_evidence(
+					array(
+						'outcome'    => 'verified',
+						'checked_at' => $case['older_check'],
+					),
+					array( 7 => $row )
+				);
+
+				$evidence = $presenter->package_repository_branch_evidence( 'plugin', $package );
+				self::assertSame(
+					array(
+						'outcome'        => 'verified',
+						'checked_at'     => $case['older_check'],
+						'update_attempt' => array(
+							'outcome' => 'credential_rejected',
+							'at'      => $case['expected_at'],
+						),
+					),
+					$evidence,
+					$timezone . ' / ' . $case['finished_at']
+				);
+				self::assertTrue(
+					RepositoryBranchCheckEvidenceStore::is_replayed_check_superseded( 'verified', $case['older_check'], $evidence ),
+					'Update 5 minutes after branch check must supersede it in ' . $timezone
+				);
+				self::assertFalse(
+					RepositoryBranchCheckEvidenceStore::is_replayed_check_superseded( 'verified', $case['newer_check'], $evidence ),
+					'Update 5 minutes before branch check must not supersede it in ' . $timezone
+				);
+			}
+
+			$invalid_row = $this->attempt_row(
+				outcome_code: DeploymentOutcome::CODE_DEPLOYED,
+				state: DeploymentState::SUCCEEDED,
+				finished_at: '2026-02-30 10:05:00',
+				branch: 'main',
+				is_private: true,
+				credential_id: 'cred-a'
+			);
+			self::assertNull(
+				$this->presenter_with_evidence( null, array( 8 => $invalid_row ) )->package_repository_branch_evidence( 'plugin', $package )
+			);
+		} finally {
+			unset( $GLOBALS['ran_booster_test_wp_timezone'] );
+			// phpcs:ignore WordPress.DateTime.RestrictedFunctions.timezone_change_date_default_timezone_set -- Restores the timezone after this isolation test.
+			date_default_timezone_set( $previous_timezone );
 		}
 	}
 

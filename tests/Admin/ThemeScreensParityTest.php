@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\BackgroundDeploymentFailureMonitor;
+use RAN\Admin\DeploymentAdminPresenter;
 use RAN\Admin\ManagedPluginFailureRows;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\ProviderSettingsPresenter;
@@ -40,7 +41,7 @@ final class ThemeScreensParityTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
-		require_once __DIR__ . '/ThemeScreensParityWpThemeStub.php';
+		require_once dirname( __DIR__ ) . '/Support/WpThemeStub.php';
 		require_once __DIR__ . '/ThemeScreensParityGlobalWordPressFunctions.php';
 		require_once __DIR__ . '/BoosterPluginRowWordPressFunctions.php';
 		require_once __DIR__ . '/BoosterPluginRowRuntimeFunctions.php';
@@ -69,7 +70,7 @@ final class ThemeScreensParityTest extends TestCase {
 			),
 		);
 		$GLOBALS['ran_booster_plugin_row_reads']               = array();
-		$GLOBALS['ran_booster_theme_parity_theme_data']        = array();
+		$GLOBALS['ran_booster_wp_theme_stub_data']             = array();
 		$GLOBALS['ran_booster_theme_parity_installed']         = array();
 		$GLOBALS['ran_booster_theme_parity_active_stylesheet'] = '';
 		$GLOBALS['ran_booster_theme_parity_active_template']   = '';
@@ -375,7 +376,12 @@ final class ThemeScreensParityTest extends TestCase {
 		};
 
 		$GLOBALS['ran_booster_repository_admin_allowed']      = true;
-		$GLOBALS['ran_booster_repository_admin_capabilities'] = array( 'update_themes' => true );
+		$GLOBALS['ran_booster_repository_admin_capabilities'] = array(
+			'manage_options' => true,
+			'update_themes'  => true,
+		);
+		$GLOBALS['ran_booster_repository_admin_user_id']      = 17;
+		$GLOBALS['ran_booster_repository_admin_user_meta']    = array();
 		$GLOBALS['ran_booster_background_failure_actions']    = array();
 		$GLOBALS['ran_booster_package_view_multisite']        = false;
 
@@ -437,11 +443,32 @@ final class ThemeScreensParityTest extends TestCase {
 		$rows_denied->register_themes();
 		self::assertSame( array(), $GLOBALS['ran_booster_background_failure_actions'] );
 
-		// Authorized single-site registers admin_notices and renders safe links.
-		$GLOBALS['ran_booster_repository_admin_capabilities']['update_themes'] = true;
+		// While the global DeploymentAdminPresenter banner is active/unacknowledged, skip the themes.php duplicate notice.
+		$GLOBALS['ran_booster_repository_admin_capabilities'] = array(
+			'manage_options' => true,
+			'update_themes'  => true,
+		);
+		$monitor = new BackgroundDeploymentFailureMonitor( $attempts, new ProviderRegistry() );
+		self::assertTrue( ( new DeploymentAdminPresenter( $monitor ) )->should_render() );
+		$rows_suppressed = new ManagedPluginFailureRows(
+			$this->createStub( PluginRepository::class ),
+			$monitor,
+			null,
+			$repo
+		);
+		$rows_suppressed->register_themes();
+		self::assertSame(
+			array(),
+			$GLOBALS['ran_booster_background_failure_actions'],
+			'No second notice stacks under the active global DeploymentAdminPresenter banner.'
+		);
+
+		// Once the global notice is acknowledged, the themes.php failure notice renders with safe links.
+		$GLOBALS['ran_booster_repository_admin_user_meta'][17][ DeploymentAdminPresenter::USER_META_KEY ] = $monitor->fingerprint();
+		self::assertFalse( ( new DeploymentAdminPresenter( $monitor ) )->should_render() );
 		$rows_single = new ManagedPluginFailureRows(
 			$this->createStub( PluginRepository::class ),
-			new BackgroundDeploymentFailureMonitor( $attempts, new ProviderRegistry() ),
+			$monitor,
 			null,
 			$repo
 		);
@@ -471,12 +498,28 @@ final class ThemeScreensParityTest extends TestCase {
 		self::assertStringNotContainsString( 'Replace credential</a>', $locked );
 		unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
 
+		// A user with update_themes but without manage_options never gets the global banner, so themes.php renders the notice.
+		$GLOBALS['ran_booster_background_failure_actions']    = array();
+		$GLOBALS['ran_booster_repository_admin_user_meta']    = array();
+		$GLOBALS['ran_booster_repository_admin_capabilities'] = array(
+			'manage_options' => false,
+			'update_themes'  => true,
+		);
+		$rows_theme_updater                                   = new ManagedPluginFailureRows(
+			$this->createStub( PluginRepository::class ),
+			$monitor,
+			null,
+			$repo
+		);
+		$rows_theme_updater->register_themes();
+		self::assertCount( 1, $GLOBALS['ran_booster_background_failure_actions']['admin_notices'] ?? array() );
+
 		// Multisite hooks network_admin_notices instead of admin_notices.
 		$GLOBALS['ran_booster_background_failure_actions'] = array();
 		$GLOBALS['ran_booster_package_view_multisite']     = true;
 		$rows_network                                      = new ManagedPluginFailureRows(
 			$this->createStub( PluginRepository::class ),
-			new BackgroundDeploymentFailureMonitor( $attempts, new ProviderRegistry() ),
+			$monitor,
 			null,
 			$repo
 		);
@@ -606,7 +649,7 @@ final class ThemeScreensParityTest extends TestCase {
 	}
 
 	private function register_installed_theme( string $stylesheet, string $version, string $update_uri, ?string $template = null ): void {
-		$GLOBALS['ran_booster_theme_parity_theme_data'][ $stylesheet ] = array(
+		$GLOBALS['ran_booster_wp_theme_stub_data'][ $stylesheet ]     = array(
 			'template' => $template ?? $stylesheet,
 			'headers'  => array(
 				'Name'      => $stylesheet,
@@ -616,11 +659,11 @@ final class ThemeScreensParityTest extends TestCase {
 			'exists'   => true,
 			'errors'   => false,
 		);
-		$GLOBALS['ran_booster_theme_parity_installed'][ $stylesheet ]  = new \WP_Theme( $stylesheet );
+		$GLOBALS['ran_booster_theme_parity_installed'][ $stylesheet ] = new \WP_Theme( $stylesheet );
 	}
 
 	private function managed_theme( string $stylesheet, string $name ): Theme {
-		$GLOBALS['ran_booster_theme_parity_theme_data'][ $stylesheet ] = array(
+		$GLOBALS['ran_booster_wp_theme_stub_data'][ $stylesheet ] = array(
 			'template' => $stylesheet,
 			'headers'  => array(
 				'Name'    => $name,

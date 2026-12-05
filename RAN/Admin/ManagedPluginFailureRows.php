@@ -56,7 +56,9 @@ final readonly class ManagedPluginFailureRows {
 
 	/** Surface managed-theme automatic deployment failures on WordPress's Themes screen (#892). */
 	public function register_themes(): void {
-		if ( null === $this->themes || ! current_user_can( 'update_themes' ) ) {
+		if ( null === $this->themes
+			|| ! current_user_can( 'update_themes' )
+			|| ( new DeploymentAdminPresenter( $this->monitor ) )->should_render() ) {
 			return;
 		}
 

@@ -101,16 +101,14 @@ final class ReleaseArtifactCustodian {
 		$path          = $directory . '/archive.zip';
 		$input         = false;
 		$output        = false;
-		$copy_identity = null;
 		$input_closed  = true;
 		$output_closed = true;
 
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- The random directory is the Core-owned custody boundary.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create a random temporary directory owned by Core.
 		if ( ! mkdir( $directory, 0700 ) ) {
 			throw new RuntimeException();
 		}
-		$directory_identity = self::private_directory_identity( $directory );
-		if ( null === $directory_identity ) {
+		if ( ! self::is_real_directory( $directory ) ) {
 			$copy_cleanup_successful = false;
 			throw new RuntimeException();
 		}
@@ -122,44 +120,41 @@ final class ReleaseArtifactCustodian {
 				throw new RuntimeException();
 			}
 			$input_closed = false;
-			if ( self::private_directory_identity( $directory ) !== $directory_identity ) {
-				throw new RuntimeException();
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- The exclusive Core destination is the temporary custody boundary.
+
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Exclusive creation prevents overwriting an existing path.
 			$output = fopen( $path, 'x+b' );
 			if ( false === $output ) {
 				throw new RuntimeException();
 			}
 			$output_closed = false;
-			$copy_identity = self::created_file_identity( $path, $output );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- The Core copy must remain private.
-			if ( null === $copy_identity || ! chmod( $path, 0600 ) ) {
-				throw new RuntimeException();
-			}
+
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_stream_copy_to_stream -- Copy is fixed-bounded without holding the archive in memory.
 			$size = stream_copy_to_stream( $input, $output, $artifact_size + 1 );
 			if ( false === $size || $artifact_size !== $size || $size > $maximum_artifact_bytes ) {
 				throw new RuntimeException();
 			}
+
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close before Core identity capture.
 			$output_closed = fclose( $output );
 			$output        = false;
 			if ( ! $output_closed ) {
 				throw new RuntimeException();
 			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close provider inspection before TOCTOU recheck.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close provider inspection before digest verification.
 			$input_closed = fclose( $input );
 			$input        = false;
 			if ( ! $input_closed ) {
 				throw new RuntimeException();
 			}
+
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort tighten permissions without rejecting ACL/setgid/Windows hosts.
+			@chmod( $path, 0600 );
 			$prepared_identity = PreparedArtifact::regular_file_identity( $path );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_hash_file -- Custody transfer requires source/copy digest continuity.
 			$copy_digest = hash_file( 'sha256', $path );
 			if ( ! is_string( $copy_digest )
 				|| ! hash_equals( $artifact_sha256, $copy_digest )
-				|| self::private_directory_identity( $directory ) !== $directory_identity
-				|| self::path_file_identity( $path ) !== $copy_identity
+				|| ! self::is_real_directory( $directory )
 				|| null === $prepared_identity
 				|| $size !== $prepared_identity['size'] ) {
 				throw new RuntimeException();
@@ -199,7 +194,7 @@ final class ReleaseArtifactCustodian {
 
 			$copy_cleanup_successful = $input_closed && $output_closed;
 			try {
-				$copy_cleanup_successful = self::remove_copy( $path, $directory, $directory_identity, $copy_identity ) && $copy_cleanup_successful;
+				$copy_cleanup_successful = self::remove_copy( $path, $directory ) && $copy_cleanup_successful;
 			} catch ( Throwable ) {
 				$copy_cleanup_successful = false;
 			}
@@ -216,19 +211,25 @@ final class ReleaseArtifactCustodian {
 		}
 	}
 
-	/**
-	 * @param array{device:int,inode:int,owner:int,group:int}                $directory_identity
-	 * @param array{device:int,inode:int,links:int,owner:int,group:int}|null $copy_identity
-	 */
-	private static function remove_copy( string $path, string $directory, array $directory_identity, ?array $copy_identity ): bool {
-		if ( self::private_directory_identity( $directory ) !== $directory_identity ) {
+	/** @phpstan-impure */
+	private static function is_real_directory( string $directory ): bool {
+		clearstatcache( true, $directory );
+
+		return ! is_link( $directory ) && is_dir( $directory );
+	}
+
+	private static function remove_copy( string $path, string $directory ): bool {
+		if ( ! self::is_real_directory( $directory ) ) {
 			return false;
 		}
-		if ( null !== $copy_identity ) {
-			if ( self::path_file_identity( $path ) !== $copy_identity ) {
+		clearstatcache( true, $path );
+		if ( file_exists( $path ) || is_link( $path ) ) {
+			if ( is_link( $path ) || ! is_file( $path ) ) {
 				return false;
 			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- This removes only the failed Core-owned copy.
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable permissions before unlinking on Windows.
+			@chmod( $path, 0600 );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the failed Core-owned copy.
 			if ( ! unlink( $path ) ) {
 				return false;
 			}
@@ -236,91 +237,13 @@ final class ReleaseArtifactCustodian {
 			if ( file_exists( $path ) || is_link( $path ) ) {
 				return false;
 			}
-		} elseif ( file_exists( $path ) || is_link( $path ) ) {
-			return false;
 		}
-		if ( self::private_directory_identity( $directory ) !== $directory_identity ) {
-			return false;
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- This removes only the failed Core-owned random directory.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only the failed Core-owned random directory.
 		if ( ! rmdir( $directory ) ) {
 			return false;
 		}
 		clearstatcache( true, $directory );
 
 		return ! file_exists( $directory ) && ! is_link( $directory );
-	}
-
-	/** @return array{device:int,inode:int,owner:int,group:int}|null */
-	private static function private_directory_identity( string $directory ): ?array {
-		clearstatcache( true, $directory );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_lstat -- Symlink-aware identity is required for the Core-owned directory.
-		$stat = lstat( $directory );
-		$mode = false === $stat ? 0 : (int) ( $stat['mode'] ?? 0 );
-		if ( false === $stat || 0040000 !== ( $mode & 0170000 ) || 0700 !== ( $mode & 0777 ) ) {
-			return null;
-		}
-
-		$identity = array(
-			'device' => (int) ( $stat['dev'] ?? -1 ),
-			'inode'  => (int) ( $stat['ino'] ?? 0 ),
-			'owner'  => (int) ( $stat['uid'] ?? -1 ),
-			'group'  => (int) ( $stat['gid'] ?? -1 ),
-		);
-
-		return $identity['device'] >= 0 && $identity['inode'] > 0 && $identity['owner'] >= 0 && $identity['group'] >= 0
-			? $identity
-			: null;
-	}
-
-	/**
-	 * @param resource $stream
-	 * @return array{device:int,inode:int,links:int,owner:int,group:int}|null
-	 */
-	private static function created_file_identity( string $path, $stream ): ?array {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fstat -- The exclusive file handle must identify the same Core-owned path.
-		$stream_stat = fstat( $stream );
-		$path_stat   = self::path_file_stat( $path );
-		if ( false === $stream_stat || null === $path_stat ) {
-			return null;
-		}
-		$stream_identity = self::stable_identity( $stream_stat );
-		$path_identity   = self::stable_identity( $path_stat );
-		if ( $path_identity['device'] < 0 || $path_identity['inode'] <= 0 || 1 !== $path_identity['links'] || $path_identity['owner'] < 0 || $path_identity['group'] < 0 ) {
-			return null;
-		}
-
-		return $stream_identity === $path_identity ? $path_identity : null;
-	}
-
-	/** @return array{device:int,inode:int,links:int,owner:int,group:int}|null */
-	private static function path_file_identity( string $path ): ?array {
-		$stat = self::path_file_stat( $path );
-
-		return null === $stat ? null : self::stable_identity( $stat );
-	}
-
-	/** @return array<string|int, int>|null */
-	private static function path_file_stat( string $path ): ?array {
-		clearstatcache( true, $path );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_lstat -- Symlink-aware identity is required for the exclusive Core-owned file.
-		$stat = lstat( $path );
-		$mode = false === $stat ? 0 : (int) ( $stat['mode'] ?? 0 );
-
-		return false !== $stat && 0100000 === ( $mode & 0170000 ) ? $stat : null;
-	}
-
-	/**
-	 * @param array<string|int, int> $stat
-	 * @return array{device:int,inode:int,links:int,owner:int,group:int}
-	 */
-	private static function stable_identity( array $stat ): array {
-		return array(
-			'device' => (int) ( $stat['dev'] ?? -1 ),
-			'inode'  => (int) ( $stat['ino'] ?? 0 ),
-			'links'  => (int) ( $stat['nlink'] ?? 0 ),
-			'owner'  => (int) ( $stat['uid'] ?? -1 ),
-			'group'  => (int) ( $stat['gid'] ?? -1 ),
-		);
 	}
 }

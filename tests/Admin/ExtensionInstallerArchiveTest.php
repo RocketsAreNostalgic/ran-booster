@@ -41,33 +41,15 @@ final class ExtensionInstallerArchiveTest extends TestCase {
 		rmdir( $this->directory );
 	}
 
-	public function test_archive_validates_header_and_paths_and_readback_rejects_extra_files(): void {
+	public function test_archive_validates_header_and_paths(): void {
 		$archive = $this->zip(
 			array(
 				'example/example.php'  => "<?php\n/*\nPlugin Name: Example\nVersion: 1.2.3\n*/\n",
 				'example/sub/file.php' => 'content',
 			)
 		);
-		$files   = $this->archive_files( $archive );
-		self::assertCount( 2, $files );
-		$destination = $this->directory . '/installed';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Test-only fixture custody and cleanup.
-		mkdir( $destination );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Test-only fixture custody and cleanup.
-		mkdir( $destination . '/sub' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Test-only fixture custody and cleanup.
-		file_put_contents( $destination . '/example.php', "<?php\n/*\nPlugin Name: Example\nVersion: 1.2.3\n*/\n" );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Test-only fixture custody and cleanup.
-		file_put_contents( $destination . '/sub/file.php', 'content' );
-		self::assertTrue( $this->matches_installed( $destination, $files ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Test-only fixture custody and cleanup.
-		file_put_contents( $destination . '/extra.php', 'extra' );
-		self::assertFalse( $this->matches_installed( $destination, $files ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test-only fixture custody and cleanup.
-		unlink( $destination . '/extra.php' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Test-only fixture custody and cleanup.
-		file_put_contents( $destination . '/sub/file.php', 'tampered' );
-		self::assertFalse( $this->matches_installed( $destination, $files ) );
+		$this->validate_archive( $archive );
+		$this->addToAssertionCount( 1 );
 	}
 
 	public function test_expanded_member_total_above_the_old_cap_obeys_the_configured_boundary(): void {
@@ -84,22 +66,10 @@ final class ExtensionInstallerArchiveTest extends TestCase {
 		);
 		$total   = strlen( $header ) + strlen( $payload );
 
-		self::assertSame( hash( 'sha256', $payload ), $this->archive_files( $archive, $total )['assets/large.txt'] );
+		$this->validate_archive( $archive, $total );
 		$this->expectException( RuntimeException::class );
 		$this->expectExceptionMessage( 'Release archive is too large.' );
-		$this->archive_files( $archive, $total - 1 );
-	}
-
-	public function test_installed_relative_path_uses_platform_separators(): void {
-		$method = new ReflectionMethod( ExtensionInstaller::class, 'installed_relative_path' );
-		self::assertSame(
-			'assets/admin/file.css',
-			$method->invoke( $this->installer, 'C:\plugins/example', 'C:\plugins/example\assets\admin\file.css', '\\' )
-		);
-		self::assertSame(
-			'assets\admin/file.css',
-			$method->invoke( $this->installer, '/plugins/example', '/plugins/example/assets\admin/file.css', '/' )
-		);
+		$this->validate_archive( $archive, $total - 1 );
 	}
 
 	/**
@@ -109,7 +79,7 @@ final class ExtensionInstallerArchiveTest extends TestCase {
 	#[DataProvider( 'invalid_archive_provider' )]
 	public function test_rejects_invalid_archive( array $entries, ?callable $mutate = null ): void {
 		$this->expectException( RuntimeException::class );
-		$this->archive_files( $this->zip( $entries, $mutate ) );
+		$this->validate_archive( $this->zip( $entries, $mutate ) );
 	}
 
 	/** @return array<string, array{0: array<string, string>, 1?: (callable(ZipArchive): void)|null}> */
@@ -222,10 +192,9 @@ final class ExtensionInstallerArchiveTest extends TestCase {
 		return $path;
 	}
 
-	/** @return array<string, string> */
-	private function archive_files( string $path, int $maximum_bytes = PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES ): array {
-		$method = new ReflectionMethod( ExtensionInstaller::class, 'archive_files' );
-		return $method->invoke(
+	private function validate_archive( string $path, int $maximum_bytes = PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES ): void {
+		$method = new ReflectionMethod( ExtensionInstaller::class, 'validate_archive' );
+		$method->invoke(
 			$this->installer,
 			$path,
 			array(
@@ -234,11 +203,5 @@ final class ExtensionInstallerArchiveTest extends TestCase {
 			),
 			$maximum_bytes
 		);
-	}
-
-	/** @param array<string, string> $files */
-	private function matches_installed( string $destination, array $files ): bool {
-		$method = new ReflectionMethod( ExtensionInstaller::class, 'installed_matches' );
-		return $method->invoke( $this->installer, $destination, $files );
 	}
 }

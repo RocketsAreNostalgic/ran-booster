@@ -808,21 +808,20 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		if ( ! class_exists( ZipArchive::class ) ) {
 			self::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_ZIP_EXTENSION_MISSING );
 		}
-		if ( $check_destination_readiness ) {
-			require_once ABSPATH . 'wp-admin/includes/file.php';
-			if ( 'direct' !== get_filesystem_method() ) {
-				self::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_FILESYSTEM_UNSUPPORTED );
-			}
-		}
 		$temp_root = self::canonical_writable_directory( get_temp_dir() );
 		if ( null === $temp_root ) {
 			self::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_DIRECTORY_UNWRITABLE );
 		}
 		if ( $check_destination_readiness ) {
-			$content_root = defined( 'WP_CONTENT_DIR' ) ? self::canonical_writable_directory( WP_CONTENT_DIR ) : null;
-			$destination  = self::canonical_writable_directory( self::destination_root( $deployment ) );
-			if ( null === $content_root || null === $destination ) {
-				self::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_DIRECTORY_UNWRITABLE );
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+			if ( 'direct' === get_filesystem_method() ) {
+				$content_root = defined( 'WP_CONTENT_DIR' ) ? self::canonical_writable_directory( WP_CONTENT_DIR ) : null;
+				$destination  = self::canonical_writable_directory( self::destination_root( $deployment ) );
+				if ( null === $content_root || null === $destination ) {
+					self::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_DIRECTORY_UNWRITABLE );
+				}
+			} elseif ( true !== WP_Filesystem() ) {
+				self::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_FILESYSTEM_UNSUPPORTED );
 			}
 		}
 		$available = disk_free_space( $temp_root );

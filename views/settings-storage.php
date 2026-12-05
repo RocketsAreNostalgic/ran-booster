@@ -123,6 +123,26 @@ $storage_card_open = 'storage_healthy' !== $storage_status || null !== $storage_
 									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" disabled aria-disabled="true" aria-describedby="ran-booster-storage-file-mods-reason"><?php esc_html_e( 'Adopt existing storage', 'ran-booster' ); ?></button>
 								</p>
 							<?php } ?>
+						<?php } elseif ( 'manual_required' === $storage_recovery_state && is_array( $storage_recovery['config_alternatives'] ?? null ) ) { ?>
+							<?php if ( null !== ( $storage_recovery['candidate_directory'] ?? null ) ) { ?>
+								<p class="description"><strong><?php esc_html_e( 'Verified storage directory:', 'ran-booster' ); ?></strong> <code><?php echo esc_html( $storage_recovery['candidate_directory'] ); ?></code></p>
+							<?php } ?>
+							<p><?php esc_html_e( 'Update the constant in wp-config.php to adopt this verified storage path:', 'ran-booster' ); ?></p>
+							<?php
+							$snippet_value      = (string) $storage_recovery['config_alternatives']['define'];
+							$snippet_label      = __( 'Adoption wp-config.php line', 'ran-booster' );
+							$snippet_copy_label = __( 'Copy adoption wp-config.php line', 'ran-booster' );
+							include __DIR__ . '/copy-setup-snippet.php';
+							?>
+							<?php if ( '' !== (string) ( $storage_recovery['config_alternatives']['wp_cli'] ?? '' ) ) { ?>
+								<p><?php esc_html_e( 'Or run this WP-CLI command:', 'ran-booster' ); ?></p>
+								<?php
+								$snippet_value      = (string) $storage_recovery['config_alternatives']['wp_cli'];
+								$snippet_label      = __( 'Adoption WP-CLI command', 'ran-booster' );
+								$snippet_copy_label = __( 'Copy adoption WP-CLI command', 'ran-booster' );
+								include __DIR__ . '/copy-setup-snippet.php';
+								?>
+							<?php } ?>
 						<?php } elseif ( $storage_can_reset || $storage_reset_unavailable ) { ?>
 							<p><strong><?php esc_html_e( 'Permanent reset:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Restore the matching ran-booster-store.json and database key from the same backup first if they are available. Resetting abandons every repository credential and webhook secret that cannot be recovered from that matching pair.', 'ran-booster' ); ?></p>
 							<p class="description"><?php esc_html_e( 'A Transporter Blueprint is not a complete credential backup. It may transfer selected repository credentials for applicable package rows, including explicit credential-only recovery for an already-managed package, but it never contains webhook secrets.', 'ran-booster' ); ?></p>

@@ -124,10 +124,18 @@ class SecretsStorageProvisioner {
 			);
 		}
 
-		if ( null === $this->loaded_wp_config_path() ) {
+		$config = $this->loaded_wp_config_path();
+		if ( null === $config ) {
 			return SecretsStorageProvisioningResult::manual_required(
 				'wp_config_unavailable',
 				__( 'Booster could not safely identify the wp-config.php loaded by WordPress.', 'ran-booster' ),
+				$candidate
+			);
+		}
+		if ( ! $this->wp_config_is_writable( $config ) ) {
+			return SecretsStorageProvisioningResult::manual_required(
+				'wp_config_not_writable',
+				__( 'wp-config.php is not writable by PHP. Add the checked path manually to wp-config.php.', 'ran-booster' ),
 				$candidate
 			);
 		}
@@ -211,7 +219,7 @@ class SecretsStorageProvisioner {
 	 * Find authenticated sibling storage without mutating or weakening policy.
 	 *
 	 * @return array{
-	 *     state: 'available'|'blocked'|'ambiguous'|'reset_available',
+	 *     state: 'available'|'blocked'|'ambiguous'|'manual_required'|'reset_available',
 	 *     message: string,
 	 *     candidate_path: string|null,
 	 *     token: string|null,
@@ -304,28 +312,47 @@ class SecretsStorageProvisioner {
 			);
 		}
 
-		$candidate   = $candidates[0];
-		$config      = $this->loaded_wp_config_path();
+		$candidate = $candidates[0];
+		if ( ! $candidate['safe'] || ! $candidate['fit'] ) {
+			return array(
+				'state'          => 'blocked',
+				'message'        => ! $candidate['safe']
+					? __( 'Booster authenticated prior credential storage, but its location does not pass the current private-path policy. Move the matching storage set to a verified private location before using it.', 'ran-booster' )
+					: __( 'Booster authenticated prior credential storage, but one or more credentials do not pass their current Git provider policy. Review or restore the matching storage set before using it.', 'ran-booster' ),
+				'candidate_path' => null,
+				'token'          => null,
+				'confirmation'   => null,
+			);
+		}
+
+		$config = $this->loaded_wp_config_path();
+		if ( null === $config || ! $this->wp_config_is_writable( $config ) ) {
+			return array(
+				'state'          => 'manual_required',
+				'message'        => null === $config
+					? __( 'Booster authenticated one prior storage set whose credentials pass their current Git provider policies, but Booster could not safely identify the wp-config.php loaded by WordPress. Update wp-config.php manually to adopt this verified storage path.', 'ran-booster' )
+					: __( 'Booster authenticated one prior storage set whose credentials pass their current Git provider policies, but wp-config.php is not writable by PHP. Update wp-config.php manually to adopt this verified storage path.', 'ran-booster' ),
+				'candidate_path' => $candidate['candidate_path'],
+				'token'          => null,
+				'confirmation'   => null,
+			);
+		}
+
 		$owned       = false;
 		$same_device = false;
 		try {
-			$owned       = null !== $config && $this->writer->assert_owned_definition_removable( $config, $current );
-			$same_device = null !== $config && $this->same_filesystem_device( dirname( $candidate['candidate_path'] ), $config );
+			$owned       = $this->writer->assert_owned_definition_removable( $config, $current );
+			$same_device = $this->same_filesystem_device( dirname( $candidate['candidate_path'] ), $config );
 		} catch ( Throwable ) {
 			$owned = false;
 		}
 
-		if ( ! $candidate['safe'] || ! $candidate['fit'] || ! $owned || ! $same_device ) {
-			$message = match ( true ) {
-				! $candidate['safe'] => __( 'Booster authenticated prior credential storage, but its location does not pass the current private-path policy. Move the matching storage set to a verified private location before using it.', 'ran-booster' ),
-				! $candidate['fit'] => __( 'Booster authenticated prior credential storage, but one or more credentials do not pass their current Git provider policy. Review or restore the matching storage set before using it.', 'ran-booster' ),
-				! $owned => __( 'Booster authenticated prior credential storage, but the active wp-config.php definition is operator-managed. Configure the verified private path manually.', 'ran-booster' ),
-				default => __( 'Booster authenticated prior credential storage, but it crosses an unsupported filesystem boundary. Configure the verified private path manually.', 'ran-booster' ),
-			};
-
+		if ( ! $owned || ! $same_device ) {
 			return array(
 				'state'          => 'blocked',
-				'message'        => $message,
+				'message'        => ! $owned
+					? __( 'Booster authenticated prior credential storage, but the active wp-config.php definition is operator-managed. Configure the verified private path manually.', 'ran-booster' )
+					: __( 'Booster authenticated prior credential storage, but it crosses an unsupported filesystem boundary. Configure the verified private path manually.', 'ran-booster' ),
 				'candidate_path' => null,
 				'token'          => null,
 				'confirmation'   => null,
@@ -1011,6 +1038,13 @@ class SecretsStorageProvisioner {
 		return 1 === count( $loaded ) && in_array( $loaded[0], $supported, true )
 			? $loaded[0]
 			: null;
+	}
+
+	private function wp_config_is_writable( string $config ): bool {
+		$directory = dirname( $config );
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Check actual PHP-process writability before offering automatic wp-config.php writes.
+		return is_writable( $config ) && is_dir( $directory ) && ! is_link( $directory ) && is_writable( $directory );
 	}
 
 	private function canonical_directory( string $path ): ?string {

@@ -109,7 +109,7 @@ if ( 'migrate' === $ran_booster_writer_action ) {
 	require_once __DIR__ . '/../Storage/HistoricalIdentityMigration.php';
 	( new \RAN\Tests\Storage\HistoricalIdentityMigration( $ran_booster_writer_database ) )->migrate_adoption_identities( ran_booster_table_name(), Database::attempt_table_name() );
 	update_option( Database::VERSION_OPTION, Database::$booster_db_version, false );
-	if ( '15.0' !== get_option( Database::VERSION_OPTION ) ) {
+	if ( '16.0' !== get_option( Database::VERSION_OPTION ) ) {
 		throw new RuntimeException( 'The current migration did not finish.' );
 	}
 	return;

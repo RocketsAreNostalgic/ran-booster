@@ -712,4 +712,50 @@ final class ManagedReleaseStoreTest extends TestCase {
 		);
 		self::assertSame( array(), $database->updates );
 	}
+
+	public function test_package_and_token_lookups_use_cast_as_binary_without_bare_binary_operator(): void {
+		$database = new ManagedReleaseStoreDatabase(
+			array(
+				'package_type'          => 1,
+				'package'               => 'Installed/Example.php',
+				'source'                => PackageSource::BRANCH->value,
+				'source_revision'       => 1,
+				'deployment_policy'     => DeploymentPolicy::MANUAL->value,
+				'release_configuration' => null,
+			)
+		);
+		$store    = new ManagedReleaseStore( $database, $this->createStub( Database::class ) );
+		$token    = 'gh:fixture-repository:11111111-1111-4111-8111-111111111111';
+
+		self::assertNull( $store->configuration( 'plugin', 'Installed/Example.php' ) );
+		self::assertTrue(
+			$store->transition(
+				'plugin',
+				'Installed/Example.php',
+				PackageSource::BRANCH,
+				1,
+				PackageSource::RELEASE_ASSET,
+				new ManagedReleaseConfiguration( 'Installed', 'Example.php' ),
+				7,
+				$token
+			)
+		);
+
+		self::assertNotEmpty( $database->prepared_queries );
+		self::assertStringContainsString( 'CAST(package AS BINARY) = CAST(%s AS BINARY)', $database->prepared_queries[0] );
+		$token_queries = array_values(
+			array_filter(
+				$database->prepared_queries,
+				static fn ( string $sql ): bool => str_contains( $sql, 'adoption_token' )
+			)
+		);
+		self::assertNotEmpty( $token_queries );
+		foreach ( $token_queries as $sql ) {
+			self::assertStringContainsString( 'CAST(package AS BINARY) = CAST(%s AS BINARY)', $sql );
+			self::assertStringContainsString( 'CAST(adoption_token AS BINARY) = CAST(%s AS BINARY)', $sql );
+		}
+		foreach ( $database->prepared_queries as $sql ) {
+			self::assertStringNotContainsString( ' BINARY ', $sql );
+		}
+	}
 }

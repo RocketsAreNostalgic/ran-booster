@@ -225,7 +225,7 @@ final class CoreSelfUpdateCheck {
 			$this->clear_option_cache();
 			return 1 === $updated && '' === trim( (string) ( $wpdb->last_error ?? '' ) );
 		}
-		$query = $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s, autoload = 'off' WHERE option_name = %s AND BINARY option_value = BINARY %s", $new, self::OPTION_NAME, $old );
+		$query = $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s, autoload = 'off' WHERE option_name = %s AND CAST(option_value AS BINARY) = CAST(%s AS BINARY)", $new, self::OPTION_NAME, $old );
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- This exact option snapshot compare-and-swap was prepared immediately above; update_option() cannot express claim ownership.
 		$updated = $wpdb->query( $query );
 		$this->clear_option_cache();

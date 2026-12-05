@@ -48,8 +48,8 @@ final class CredentialUsageReader {
 			throw new RuntimeException( 'Booster could not verify repository credential usage.' );
 		}
 		$table       = $this->table_name ?? ran_booster_table_name();
-		$where       = ' WHERE provider = %s AND credential_id = %s';
-		$count_query = $database->prepare( 'SELECT COUNT(*) FROM %i' . $where, $table, $provider_code->value, $credential_id );
+		$where       = ' WHERE provider = %s AND credential_id = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)';
+		$count_query = $database->prepare( 'SELECT COUNT(*) FROM %i' . $where, $table, $provider_code->value, $credential_id, $provider_code->value, $credential_id );
 		if ( ! is_string( $count_query ) ) {
 			throw new RuntimeException( 'Booster could not verify repository credential usage.' );
 		}
@@ -74,6 +74,8 @@ final class CredentialUsageReader {
 		$detail_query = $database->prepare(
 			'SELECT package_type AS type, package FROM %i' . $where . ' ORDER BY package_type ASC, package ASC, id ASC LIMIT %d',
 			$table,
+			$provider_code->value,
+			$credential_id,
 			$provider_code->value,
 			$credential_id,
 			self::DISPLAY_LIMIT

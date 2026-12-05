@@ -345,12 +345,12 @@ namespace RAN\Tests\Storage {
 				}
 				$new_start       = strlen( "UPDATE `wp_options` SET option_value = '" );
 				$new_end         = strpos( $query, "', autoload = 'off'" );
-				$expected_marker = "BINARY option_value = BINARY '";
+				$expected_marker = "CAST(option_value AS BINARY) = CAST('";
 				$expected_start  = strrpos( $query, $expected_marker );
 				if ( false === $new_end || false === $expected_start || null === $this->general_settings_value ) {
 					return 0;
 				}
-				$expected = substr( $query, $expected_start + strlen( $expected_marker ), -1 );
+				$expected = substr( $query, $expected_start + strlen( $expected_marker ), -strlen( "' AS BINARY)" ) );
 				if ( ! hash_equals( $this->general_settings_value, stripslashes( $expected ) ) ) {
 					return 0;
 				}
@@ -390,6 +390,15 @@ namespace RAN\Tests\Storage {
 						unset( $row['type'] );
 					}
 					unset( $row, $table );
+				}
+				preg_match_all( '/ADD (UNIQUE )?KEY\s+([a-z][a-z0-9_]*)\s*\(([^)]+)\)/i', $matches[2], $add_key_matches, PREG_SET_ORDER );
+				foreach ( $add_key_matches as $add_key ) {
+					$index_columns = $this->index_columns( $add_key[3] );
+					$this->schema_tables[ $matches[1] ]['indexes'][ $add_key[2] ] = array(
+						'unique'   => '' !== $add_key[1],
+						'columns'  => $index_columns,
+						'prefixes' => array_fill( 0, count( $index_columns ), null ),
+					);
 				}
 				preg_match_all( '/DROP INDEX ([a-z][a-z0-9_]*)/i', $matches[2], $index_matches );
 				foreach ( $index_matches[1] as $index ) {
@@ -442,7 +451,7 @@ namespace RAN\Tests\Storage {
 
 				return 1;
 			}
-			if ( 1 === preg_match( "/^UPDATE `[^`]+` SET adoption_token = '([^']+)' WHERE id = '([0-9]+)' AND adoption_token IS NULL AND BINARY provider = BINARY '([^']+)' AND BINARY provider_repository_id = BINARY '([^']+)'$/", $query, $matches ) ) {
+			if ( 1 === preg_match( "/^UPDATE `[^`]+` SET adoption_token = '([^']+)' WHERE id = '([0-9]+)' AND adoption_token IS NULL AND CAST\\(provider AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\) AND CAST\\(provider_repository_id AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\)$/", $query, $matches ) ) {
 				return $this->update(
 					'wp_ran_booster_packages',
 					array( 'adoption_token' => stripslashes( $matches[1] ) ),
@@ -454,7 +463,7 @@ namespace RAN\Tests\Storage {
 					)
 				);
 			}
-			if ( 1 === preg_match( "/^DELETE FROM (?:`[^`]+`\.)?`[^`]+` WHERE id = '([0-9]+)' AND package_type = ([12]) AND BINARY package = BINARY '([^']+)' AND BINARY adoption_token = BINARY '([^']+)'$/", $query, $matches ) ) {
+			if ( 1 === preg_match( "/^DELETE FROM (?:`[^`]+`\.)?`[^`]+` WHERE id = '([0-9]+)' AND package_type = ([12]) AND CAST\\(package AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\) AND CAST\\(adoption_token AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\)$/", $query, $matches ) ) {
 				return $this->delete(
 					'wp_ran_booster_packages',
 					array(
@@ -812,7 +821,7 @@ namespace RAN\Tests\Storage {
 						return false;
 					}
 
-					if ( preg_match( "/BINARY provider_repository_id = BINARY '([^']+)'/", $query, $repository_id_matches ) === 1
+					if ( preg_match( "/CAST\\(provider_repository_id AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\)/", $query, $repository_id_matches ) === 1
 						&& (string) ( $row['provider_repository_id'] ?? '' ) !== stripslashes( $repository_id_matches[1] )
 					) {
 						return false;
@@ -824,7 +833,7 @@ namespace RAN\Tests\Storage {
 						return false;
 					}
 
-					if ( preg_match( "/package = '([^']+)'/", $query, $package_matches ) === 1
+					if ( preg_match( "/CAST\\(package AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\)/", $query, $package_matches ) === 1
 						&& (string) ( $row['package'] ?? '' ) !== stripslashes( $package_matches[1] )
 					) {
 						return false;

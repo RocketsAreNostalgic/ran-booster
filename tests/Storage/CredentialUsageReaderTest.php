@@ -111,8 +111,109 @@ final class CredentialUsageReaderTest extends TestCase {
 		self::assertSame( array( 'plugin', 'theme' ), array_column( array_slice( $usage['packages'], 0, 2 ), 'type' ) );
 		self::assertFalse( $usage['packages'][0]['installed'] );
 		self::assertFalse( $usage['packages'][1]['installed'] );
-		self::assertSame( array( 'wp_ran_booster_packages', 'gh', 'profile_one' ), $database->prepared[0]['arguments'] );
-		self::assertSame( array( 'wp_ran_booster_packages', 'gh', 'profile_one', 20 ), $database->prepared[1]['arguments'] );
+		self::assertSame( array( 'wp_ran_booster_packages', 'gh', 'profile_one', 'gh', 'profile_one' ), $database->prepared[0]['arguments'] );
+		self::assertSame( array( 'wp_ran_booster_packages', 'gh', 'profile_one', 'gh', 'profile_one', 20 ), $database->prepared[1]['arguments'] );
+		self::assertStringContainsString( 'CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)', $database->prepared[0]['query'] );
+		self::assertStringNotContainsString( ' BINARY ', $database->prepared[0]['query'] );
+	}
+
+	public function test_credential_id_rejects_trailing_newline_via_anchored_regex(): void {
+		$database = new CredentialUsageDatabase();
+		$reader   = new CredentialUsageReader( $database, 'wp_ran_booster_packages' );
+
+		try {
+			$reader->read( 'gh', "profile_one\n" );
+			self::fail( 'A credential identity with a trailing newline must be rejected.' );
+		} catch ( RuntimeException $exception ) {
+			self::assertSame( 'The repository credential identity is invalid.', $exception->getMessage() );
+		}
+		self::assertSame( array(), $database->prepared );
+	}
+
+	public function test_credential_usage_matches_credential_ids_case_sensitively(): void {
+		$database = new class() implements \RAN\Storage\CredentialUsageConnection {
+			/** @var list<array{provider: string, credential_id: string, type: string, package: string}> */
+			public array $stored = array(
+				array(
+					'provider'      => 'gh',
+					'credential_id' => 'CredA',
+					'type'          => '1',
+					'package'       => 'upper/plugin.php',
+				),
+				array(
+					'provider'      => 'gh',
+					'credential_id' => 'creda',
+					'type'          => '1',
+					'package'       => 'lower/plugin.php',
+				),
+			);
+
+			/** @var list<string> */
+			public array $queries = array();
+
+			public function prepare( string $query, mixed ...$arguments ): string {
+				foreach ( $arguments as $argument ) {
+					$query = (string) preg_replace_callback(
+						'/%[dis]/',
+						static fn ( array $matches ): string => '%i' === $matches[0]
+							? '`' . (string) $argument . '`'
+							: ( '%d' === $matches[0] ? (string) (int) $argument : "'" . addslashes( (string) $argument ) . "'" ),
+						$query,
+						1
+					);
+				}
+
+				return $query;
+			}
+
+			public function get_var( string $query ): int {
+				$this->queries[] = $query;
+
+				return count( $this->matching_rows( $query ) );
+			}
+
+			/** @return list<object> */
+			public function get_results( string $query ): array {
+				$this->queries[] = $query;
+
+				return array_map(
+					static fn ( array $row ): object => (object) array(
+						'type'    => $row['type'],
+						'package' => $row['package'],
+					),
+					$this->matching_rows( $query )
+				);
+			}
+
+			/** @return list<array{provider: string, credential_id: string, type: string, package: string}> */
+			private function matching_rows( string $query ): array {
+				$binary = 1 === preg_match( "/CAST\\(provider AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\) AND CAST\\(credential_id AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\)/", $query, $matches );
+				if ( ! $binary ) {
+					preg_match( "/provider = '([^']+)' AND credential_id = '([^']+)'/", $query, $matches );
+				}
+				$provider      = $matches[1] ?? '';
+				$credential_id = $matches[2] ?? '';
+
+				return array_values(
+					array_filter(
+						$this->stored,
+						static fn ( array $row ): bool => $binary
+							? $row['provider'] === $provider && $row['credential_id'] === $credential_id
+							: 0 === strcasecmp( $row['provider'], $provider ) && 0 === strcasecmp( $row['credential_id'], $credential_id )
+					)
+				);
+			}
+		};
+
+		$usage = ( new CredentialUsageReader( $database, 'wp_ran_booster_packages', new \RAN\Storage\Database( new CredentialUsageDatabase() ) ) )->read( 'gh', 'CredA' );
+
+		self::assertSame( 1, $usage['total'] );
+		self::assertSame( array( 'upper/plugin.php' ), array_column( $usage['packages'], 'identifier' ) );
+		self::assertCount( 2, $database->queries );
+		foreach ( $database->queries as $sql ) {
+			self::assertStringContainsString( "CAST(provider AS BINARY) = CAST('gh' AS BINARY) AND CAST(credential_id AS BINARY) = CAST('CredA' AS BINARY)", $sql );
+			self::assertStringNotContainsString( ' BINARY ', $sql );
+		}
 	}
 
 	public function test_successful_empty_read_uses_one_exact_count_query(): void {

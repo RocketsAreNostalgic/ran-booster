@@ -142,8 +142,8 @@ if ( '' !== $ran_booster_read_error() || ! in_array( (string) $ran_booster_mode,
 $ran_booster_package_table = ran_booster_table_name();
 $ran_booster_attempt_table = Database::attempt_table_name();
 
-if ( '15.0' !== Database::$booster_db_version ) {
-	throw new RuntimeException( 'The database smoke requires the schema 15.0 lifecycle.' );
+if ( '16.0' !== Database::$booster_db_version ) {
+	throw new RuntimeException( 'The database smoke requires the schema 16.0 lifecycle.' );
 }
 
 $ran_booster_schema_seven_package = array(
@@ -326,7 +326,7 @@ try {
 	$ran_booster_assert_rejected_version( '10.5', 'unknown_schema_version' );
 	$ran_booster_assert_rejected_version( '13.0', 'unsupported_old_schema' );
 	$ran_booster_assert_rejected_version( '14.0', 'unsupported_old_schema' );
-	$ran_booster_assert_rejected_version( '16.0', 'newer_schema' );
+	$ran_booster_assert_rejected_version( '17.0', 'newer_schema' );
 	$ran_booster_assert_rejected_version( 'not-a-version', 'malformed_schema_version' );
 
 	foreach ( array( $ran_booster_package_table, $ran_booster_attempt_table ) as $ran_booster_table ) {

@@ -614,7 +614,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertTrue( $this->store->activity_history( array( 'correlation' => $correlation ), limit: 2 )['available'] );
 		$query = end( $this->connection->prepared );
 		self::assertIsArray( $query );
-		self::assertStringContainsString( 'BINARY correlation = %s', $query['sql'] );
+		self::assertStringContainsString( 'CAST(correlation AS BINARY) = CAST(%s AS BINARY)', $query['sql'] );
 		self::assertStringContainsString( 'LIMIT 2', (string) end( $this->connection->queries ) );
 		self::assertContains( $correlation, $query['args'] );
 		foreach ( array( '', str_repeat( 'a', 31 ), str_repeat( 'A', 32 ), $correlation . "\n", $correlation . 'password=canary' ) as $invalid ) {
@@ -1084,10 +1084,10 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 			$this->store->activity_filter_choices()
 		);
 		self::assertCount( 2, $this->connection->queries );
-		self::assertStringContainsString( 'SELECT BINARY provider AS provider, MAX(CASE WHEN BINARY subject_type IN', $this->connection->queries[0] );
-		self::assertStringContainsString( 'GROUP BY BINARY provider', $this->connection->queries[0] );
-		self::assertStringContainsString( 'SELECT DISTINCT BINARY provider AS provider, BINARY subject_type AS subject_type, BINARY subject_identity AS subject_identity', $this->connection->queries[1] );
-		self::assertStringContainsString( "BINARY subject_type IN ('plugin','theme')", $this->connection->queries[1] );
+		self::assertStringContainsString( 'SELECT CAST(provider AS BINARY) AS provider, MAX(CASE WHEN CAST(subject_type AS BINARY) IN', $this->connection->queries[0] );
+		self::assertStringContainsString( 'GROUP BY CAST(provider AS BINARY)', $this->connection->queries[0] );
+		self::assertStringContainsString( 'SELECT DISTINCT CAST(provider AS BINARY) AS provider, CAST(subject_type AS BINARY) AS subject_type, CAST(subject_identity AS BINARY) AS subject_identity', $this->connection->queries[1] );
+		self::assertStringContainsString( "CAST(subject_type AS BINARY) IN (CAST('plugin' AS BINARY),CAST('theme' AS BINARY))", $this->connection->queries[1] );
 		self::assertStringNotContainsString( 'SELECT *', implode( "\n", $this->connection->queries ) );
 		self::assertStringNotContainsString( 'SELECT facts', implode( "\n", $this->connection->queries ) );
 		self::assertStringContainsString( 'LIMIT 2000', $this->connection->queries[0] );
@@ -1306,7 +1306,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		);
 		self::assertTrue( $this->store->activity_history( $filters, limit: 12 )['available'] );
 		foreach ( $filters as $key => $value ) {
-			self::assertStringContainsString( 'BINARY ' . $key . ' = %s', $this->connection->queries[0] );
+			self::assertStringContainsString( 'CAST(' . $key . ' AS BINARY) = CAST(%s AS BINARY)', $this->connection->queries[0] );
 		}
 		self::assertStringContainsString( "deployment_state IN ('queued','running')", $this->connection->queries[0] );
 		self::assertStringContainsString( 'deployment_resolved_at IS NULL', $this->connection->queries[0] );
@@ -1314,7 +1314,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertStringContainsString( 'OR (', $this->connection->queries[0] );
 		self::assertStringEndsWith( 'LIMIT 12', $this->connection->queries[0] );
 		self::assertTrue( $this->store->activity_history( array( 'non_package' => '1' ) )['available'] );
-		self::assertStringContainsString( "NOT (BINARY subject_type IN ('plugin','theme') AND BINARY subject_identity <> '')", $this->connection->queries[1] );
+		self::assertStringContainsString( "NOT (CAST(subject_type AS BINARY) IN (CAST('plugin' AS BINARY),CAST('theme' AS BINARY)) AND CAST(subject_identity AS BINARY) <> CAST('' AS BINARY))", $this->connection->queries[1] );
 		self::assertFalse( $this->store->activity_history( array( 'non_package' => '0' ) )['available'] );
 		self::assertFalse( $this->store->activity_history( array( 'invented' => 'value' ) )['available'] );
 		self::assertFalse( $this->store->activity_history( array( 'context' => str_repeat( 'a', 2049 ) ) )['available'] );

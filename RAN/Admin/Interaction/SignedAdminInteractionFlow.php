@@ -420,7 +420,7 @@ final class SignedAdminInteractionFlow {
 		global $wpdb;
 		$serialized = maybe_serialize( $held );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- One conditional delete makes the observed-value claim atomic; invalidate the user metadata cache below.
-		$deleted = $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE user_id = %d AND BINARY meta_key = BINARY %s AND BINARY meta_value = BINARY %s', $wpdb->usermeta, $user_id, self::MESSAGE_META_KEY, $serialized ) );
+		$deleted = $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE user_id = %d AND CAST(meta_key AS BINARY) = CAST(%s AS BINARY) AND CAST(meta_value AS BINARY) = CAST(%s AS BINARY)', $wpdb->usermeta, $user_id, self::MESSAGE_META_KEY, $serialized ) );
 		wp_cache_delete( $user_id, 'user_meta' );
 
 		return is_int( $deleted ) && $deleted > 0;

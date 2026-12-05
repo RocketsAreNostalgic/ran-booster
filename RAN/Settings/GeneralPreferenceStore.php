@@ -628,7 +628,7 @@ final class GeneralPreferenceStore {
 		if ( ! $expected['exists'] ) {
 			$query = $wpdb->prepare( "INSERT INTO %i (option_name, option_value, autoload) VALUES (%s, %s, 'off')", $table, self::OPTION_NAME, $this->serialized( $replacement ) );
 		} else {
-			$query = $wpdb->prepare( 'UPDATE %i SET option_value = %s, autoload = \'off\' WHERE option_name = %s AND BINARY option_value = BINARY %s', $table, $this->serialized( $replacement ), self::OPTION_NAME, $this->serialized( $expected['value'] ) );
+			$query = $wpdb->prepare( 'UPDATE %i SET option_value = %s, autoload = \'off\' WHERE option_name = %s AND CAST(option_value AS BINARY) = CAST(%s AS BINARY)', $table, $this->serialized( $replacement ), self::OPTION_NAME, $this->serialized( $expected['value'] ) );
 		}
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery -- Exact prepared compare-and-set under the held option row lock.
 		$result = $wpdb->query( $query );

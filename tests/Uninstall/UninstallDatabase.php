@@ -113,7 +113,7 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 			);
 		}
 		$options = $GLOBALS['ran_booster_uninstall_options'];
-		if ( preg_match( '/^SELECT option_name FROM `([^`]+)` WHERE BINARY option_name = BINARY \'([^\']+)\' LIMIT 1$/', $query, $matches ) === 1 && $matches[1] === $this->options ) {
+		if ( preg_match( '/^SELECT option_name FROM `([^`]+)` WHERE CAST\(option_name AS BINARY\) = CAST\(\'([^\']+)\' AS BINARY\) LIMIT 1$/', $query, $matches ) === 1 && $matches[1] === $this->options ) {
 			$name = stripslashes( $matches[2] );
 			return array_key_exists( $name, $options ) ? array( (object) array( 'option_name' => $name ) ) : array();
 		}
@@ -219,7 +219,7 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 			return $rows;
 		}
 		if ( str_starts_with( $query, 'SELECT id FROM ' ) ) {
-			$expected = "SELECT id FROM `{$this->prefix}ran_booster_deployment_attempts` WHERE state IS NULL OR BINARY state NOT IN (BINARY 'succeeded', BINARY 'failed', BINARY 'needs_attention') OR (BINARY state = BINARY 'needs_attention' AND (resolved_at IS NULL OR resolved_by IS NULL)) LIMIT 1";
+			$expected = "SELECT id FROM `{$this->prefix}ran_booster_deployment_attempts` WHERE state IS NULL OR CAST(state AS BINARY) NOT IN (CAST('succeeded' AS BINARY), CAST('failed' AS BINARY), CAST('needs_attention' AS BINARY)) OR (CAST(state AS BINARY) = CAST('needs_attention' AS BINARY) AND (resolved_at IS NULL OR resolved_by IS NULL)) LIMIT 1";
 			if ( $expected !== $query ) {
 				throw new \LogicException( 'Unexpected custody predicate.' ); }
 			foreach ( $this->attempts as $attempt ) {

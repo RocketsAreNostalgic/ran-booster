@@ -177,8 +177,9 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		self::assertStringNotContainsString( 'release_discovery', $package_schema );
 		self::assertStringNotContainsString( 'status tinyint', $package_schema );
 		self::assertStringNotContainsString( 'ptd tinyint', $package_schema );
+		self::assertStringContainsString( 'KEY provider_credential (provider, credential_id)', $package_schema );
 		self::assertCount( 18, $wpdb->schema_tables['wp_ran_booster_packages']['columns'] );
-		self::assertCount( 3, $wpdb->schema_tables['wp_ran_booster_packages']['indexes'] );
+		self::assertCount( 4, $wpdb->schema_tables['wp_ran_booster_packages']['indexes'] );
 
 		$attempt_schema = $wpdb->schemas[1];
 		self::assertStringContainsString( 'package_slug varchar(191) NOT NULL', $attempt_schema );
@@ -193,7 +194,7 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		self::assertCount( 5, $wpdb->schema_tables['wp_ran_booster_deployment_attempts']['indexes'] );
 		self::assertStringContainsString( 'ENGINE=InnoDB', $attempt_schema );
 
-		self::assertSame( '15.0', $ran_booster_storage_test_options[ Database::VERSION_OPTION ] );
+		self::assertSame( '16.0', $ran_booster_storage_test_options[ Database::VERSION_OPTION ] );
 	}
 
 	public function test_invalid_casing_mode_stops_fresh_install_before_db_delta(): void {
@@ -1278,7 +1279,7 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		( new Database() )->install();
 		$attempt_schema = $wpdb->schema_tables['wp_ran_booster_deployment_attempts'];
 		unset( $wpdb->schema_tables['wp_ran_booster_packages'] );
-		$ran_booster_storage_test_options[ Database::VERSION_OPTION ] = '15.0';
+		$ran_booster_storage_test_options[ Database::VERSION_OPTION ] = '16.0';
 		$wpdb->schemas = array();
 		$wpdb->queries = array();
 
@@ -1294,7 +1295,7 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 
 		( new Database() )->install();
 		$wpdb->schemas = array();
-		$ran_booster_storage_test_options[ Database::VERSION_OPTION ] = '15.0';
+		$ran_booster_storage_test_options[ Database::VERSION_OPTION ] = '16.0';
 		$wpdb->successful_reads_before_failure                        = 0;
 		$database = new Database();
 
@@ -1318,7 +1319,7 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 
 		( new Database() )->install();
 
-		self::assertSame( '15.0', $ran_booster_storage_test_options[ Database::VERSION_OPTION ] );
+		self::assertSame( '16.0', $ran_booster_storage_test_options[ Database::VERSION_OPTION ] );
 		self::assertArrayHasKey( 'wp_ran_booster_rejected_admission_audit', $wpdb->schema_tables );
 		self::assertSame( array(), $wpdb->schemas );
 		self::assertSame( array(), $wpdb->queries );
@@ -1334,6 +1335,7 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 			'package primary key'      => array( 'wp_ran_booster_packages', 'indexes', 'PRIMARY' ),
 			'attempt primary key'      => array( 'wp_ran_booster_deployment_attempts', 'indexes', 'PRIMARY' ),
 			'package unique index'     => array( 'wp_ran_booster_packages', 'indexes', 'package_type' ),
+			'package credential index' => array( 'wp_ran_booster_packages', 'indexes', 'provider_credential' ),
 			'package provider index'   => array( 'wp_ran_booster_packages', 'indexes', 'provider_identity' ),
 			'attempt unique index'     => array( 'wp_ran_booster_deployment_attempts', 'indexes', 'webhook_target' ),
 			'attempt phase-two index'  => array( 'wp_ran_booster_deployment_attempts', 'indexes', 'queue' ),
@@ -1373,7 +1375,7 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 			'beta schema 11'     => array( '11.0', 'unsupported_old_schema' ),
 			'beta schema 12'     => array( '12.0', 'unsupported_old_schema' ),
 			'unknown transition' => array( '10.5', 'unknown_schema_version' ),
-			'newer'              => array( '16.0', 'newer_schema' ),
+			'newer'              => array( '17.0', 'newer_schema' ),
 			'wrong type'         => array( 5, 'malformed_schema_version' ),
 		);
 	}
@@ -1423,7 +1425,7 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 			self::assertSame( 'wrong_storage_engine', $failure->reason() );
 		}
 
-		self::assertSame( '15.0', $ran_booster_storage_test_options[ Database::VERSION_OPTION ] );
+		self::assertSame( '16.0', $ran_booster_storage_test_options[ Database::VERSION_OPTION ] );
 	}
 
 	public function test_changed_attempt_column_type_is_incompatible_and_preserved(): void {
@@ -1504,7 +1506,7 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 			),
 			$wpdb->rows
 		);
-		self::assertSame( '15.0', $ran_booster_storage_test_options[ Database::VERSION_OPTION ] );
+		self::assertSame( '16.0', $ran_booster_storage_test_options[ Database::VERSION_OPTION ] );
 		self::assertFalse( $database->is_ready() );
 	}
 
@@ -1524,7 +1526,7 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		}
 
 		self::assertSame( array(), $wpdb->schemas );
-		self::assertSame( '15.0', $ran_booster_storage_test_options[ Database::VERSION_OPTION ] );
+		self::assertSame( '16.0', $ran_booster_storage_test_options[ Database::VERSION_OPTION ] );
 	}
 
 	public function test_version_write_failure_is_cached_and_retryable_with_anew_lifecycle(): void {
@@ -1553,7 +1555,7 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		$ran_booster_storage_test_option_write_result = true;
 		( new Database() )->install();
 
-		self::assertSame( '15.0', $ran_booster_storage_test_options[ Database::VERSION_OPTION ] );
+		self::assertSame( '16.0', $ran_booster_storage_test_options[ Database::VERSION_OPTION ] );
 	}
 
 	/** @return array<string, array{bool, string}> */
@@ -1936,7 +1938,77 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		}
 
 		self::assertSame( array(), $wpdb->schemas );
+		self::assertSame( '16.0', $ran_booster_storage_test_options[ Database::VERSION_OPTION ] );
+	}
+
+	public function test_schema_fifteen_upgrades_in_place_by_adding_provider_credential_index(): void {
+		global $ran_booster_storage_test_options, $wpdb;
+
+		$this->install_current_schema();
+		unset( $wpdb->schema_tables['wp_ran_booster_packages']['indexes']['provider_credential'] );
+		$ran_booster_storage_test_options[ Database::VERSION_OPTION ] = '15.0';
+		$wpdb->rows[]  = array(
+			'id'            => 1,
+			'package'       => 'preserved/plugin.php',
+			'provider'      => 'gh',
+			'credential_id' => 'CredA',
+		);
+		$wpdb->schemas = array();
+		$wpdb->queries = array();
+
+		$database = new Database();
+		self::assertFalse( $database->is_ready() );
+		$database->maybe_upgrade();
+
+		self::assertTrue( $database->is_ready() );
+		self::assertSame( '16.0', $ran_booster_storage_test_options[ Database::VERSION_OPTION ] );
+		self::assertSame( array(), $wpdb->schemas );
+		self::assertSame( array( 'ALTER TABLE `wp_ran_booster_packages` ADD KEY provider_credential (provider, credential_id)' ), $wpdb->queries );
+		self::assertSame(
+			array( 'provider', 'credential_id' ),
+			$wpdb->schema_tables['wp_ran_booster_packages']['indexes']['provider_credential']['columns'] ?? null
+		);
+		self::assertFalse( $wpdb->schema_tables['wp_ran_booster_packages']['indexes']['provider_credential']['unique'] ?? true );
+		self::assertCount( 1, $wpdb->rows );
+	}
+
+	public function test_schema_fifteen_upgrade_is_idempotent_when_index_already_exists(): void {
+		global $ran_booster_storage_test_options, $wpdb;
+
+		$this->install_current_schema();
+		$ran_booster_storage_test_options[ Database::VERSION_OPTION ] = '15.0';
+		$wpdb->schemas = array();
+		$wpdb->queries = array();
+
+		( new Database() )->maybe_upgrade();
+
+		self::assertSame( '16.0', $ran_booster_storage_test_options[ Database::VERSION_OPTION ] );
+		self::assertSame( array(), $wpdb->schemas );
+		self::assertSame( array(), $wpdb->queries );
+	}
+
+	public function test_schema_fifteen_rejects_corrupt_package_table_before_ddl(): void {
+		global $ran_booster_storage_test_options, $wpdb;
+
+		$this->install_current_schema();
+		unset(
+			$wpdb->schema_tables['wp_ran_booster_packages']['indexes']['provider_credential'],
+			$wpdb->schema_tables['wp_ran_booster_packages']['indexes']['provider_identity']
+		);
+		$ran_booster_storage_test_options[ Database::VERSION_OPTION ] = '15.0';
+		$wpdb->schemas = array();
+		$wpdb->queries = array();
+
+		try {
+			( new Database() )->maybe_upgrade();
+			self::fail( 'Expected a corrupt schema-15 table to fail before DDL.' );
+		} catch ( DatabaseLifecycleFailure $failure ) {
+			self::assertSame( 'incompatible_schema', $failure->reason() );
+		}
+
 		self::assertSame( '15.0', $ran_booster_storage_test_options[ Database::VERSION_OPTION ] );
+		self::assertSame( array(), $wpdb->schemas );
+		self::assertSame( array(), $wpdb->queries );
 	}
 
 	public function test_inspect_table_storage_handles_lower_case_table_names_one_without_poisoning_core_readiness(): void {

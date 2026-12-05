@@ -427,6 +427,21 @@ class WpConfigSecretsPathWriter {
 	}
 
 	private function build_removal_candidate( string $original, string $sidecar_path ): ?string {
+		$span = $this->find_owned_definition_span( $original, $sidecar_path );
+		if ( null === $span ) {
+			return null;
+		}
+
+		return substr( $original, 0, $span['offset'] )
+			. substr( $original, $span['offset'] + $span['length'] );
+	}
+
+	/**
+	 * Locate the exact byte span of the writer-owned marker and definition block using PHP tokens.
+	 *
+	 * @return array{offset: int, length: int}|null
+	 */
+	private function find_owned_definition_span( string $original, string $sidecar_path ): ?array {
 		$tokens  = $this->tokens( $original );
 		$offset  = 0;
 		$matches = array();
@@ -440,7 +455,10 @@ class WpConfigSecretsPathWriter {
 				foreach ( array( "\n", "\r\n" ) as $line_ending ) {
 					$block = $this->owned_definition_block( $sidecar_path, $line_ending );
 					if ( substr( $original, $offset, strlen( $block ) ) === $block ) {
-						$matches[] = array( $offset, strlen( $block ) );
+						$matches[] = array(
+							'offset' => $offset,
+							'length' => strlen( $block ),
+						);
 					}
 				}
 			}
@@ -454,8 +472,7 @@ class WpConfigSecretsPathWriter {
 			$this->fail( 'owned_definition_ambiguous', 'The automatic encrypted secrets definition is ambiguous.' );
 		}
 
-		return substr( $original, 0, $matches[0][0] )
-			. substr( $original, $matches[0][0] + $matches[0][1] );
+		return $matches[0];
 	}
 
 	private function owned_definition_block( string $sidecar_path, string $line_ending ): string {
@@ -469,17 +486,17 @@ class WpConfigSecretsPathWriter {
 		string $current_sidecar_path,
 		string $replacement_sidecar_path
 	): ?string {
-		if ( null === $this->build_removal_candidate( $original, $current_sidecar_path ) ) {
+		$span = $this->find_owned_definition_span( $original, $current_sidecar_path );
+		if ( null === $span ) {
 			return null;
 		}
 
 		$line_ending = $this->line_ending( $original );
-		$current     = $this->owned_definition_block( $current_sidecar_path, $line_ending );
 		$replacement = $this->owned_definition_block( $replacement_sidecar_path, $line_ending );
-		$count       = 0;
-		$candidate   = str_replace( $current, $replacement, $original, $count );
 
-		return 1 === $count ? $candidate : null;
+		return substr( $original, 0, $span['offset'] )
+			. $replacement
+			. substr( $original, $span['offset'] + $span['length'] );
 	}
 
 	private function validate_removal_candidate( string $candidate, string $sidecar_path ): void {
@@ -516,10 +533,13 @@ class WpConfigSecretsPathWriter {
 
 		$definitions = 0;
 		foreach ( $tokens as $index => $token ) {
-			if ( ! is_array( $token ) || T_STRING !== $token[0] || 0 !== strcasecmp( $token[1], 'define' ) ) {
+			if ( is_array( $token ) && T_CONST === $token[0] ) {
+				$name = $this->literal_const_name( $tokens, $index );
+			} elseif ( $this->is_define_token( $token ) ) {
+				$name = $this->literal_define_name( $tokens, $index );
+			} else {
 				continue;
 			}
-			$name = $this->literal_define_name( $tokens, $index );
 			if ( self::DIRECTORY_CONSTANT_NAME === $name ) {
 				++$definitions;
 			}
@@ -563,7 +583,6 @@ class WpConfigSecretsPathWriter {
 				|| $original['gid'] !== $installed['gid']
 				|| ! $this->same_identity( $replaced, $installed )
 			) {
-				$this->attempt_rollback( $path, $original, $replaced );
 				$this->fail( 'replacement_readback_failed', 'The installed WordPress configuration failed verification.' );
 			}
 			$this->invalidate_opcode_cache( $path );
@@ -706,17 +725,12 @@ class WpConfigSecretsPathWriter {
 	private function contains_literal_constant_definition( array $tokens ): bool {
 		foreach ( $tokens as $index => $token ) {
 			if ( is_array( $token ) && T_CONST === $token[0] ) {
-				$constant_at = $index + 1;
-				$this->skip_whitespace( $tokens, $constant_at );
-				$name = $tokens[ $constant_at ] ?? null;
-				if ( is_array( $name )
-					&& T_STRING === $name[0]
-					&& in_array( $name[1], array( self::DIRECTORY_CONSTANT_NAME, self::UNSUPPORTED_FILE_CONSTANT_NAME ), true )
-				) {
+				$name = $this->literal_const_name( $tokens, $index );
+				if ( in_array( $name, array( self::DIRECTORY_CONSTANT_NAME, self::UNSUPPORTED_FILE_CONSTANT_NAME ), true ) ) {
 					return true;
 				}
 			}
-			if ( ! is_array( $token ) || T_STRING !== $token[0] || 0 !== strcasecmp( $token[1], 'define' ) ) {
+			if ( ! $this->is_define_token( $token ) ) {
 				continue;
 			}
 			if ( in_array(
@@ -732,16 +746,36 @@ class WpConfigSecretsPathWriter {
 	}
 
 	/**
+	 * @param array{0: int, 1: string, 2: int}|string $token
+	 */
+	private function is_define_token( array|string $token ): bool {
+		return is_array( $token )
+			&& ( ( T_STRING === $token[0] && 0 === strcasecmp( $token[1], 'define' ) )
+				|| ( T_NAME_FULLY_QUALIFIED === $token[0] && 0 === strcasecmp( $token[1], '\define' ) ) );
+	}
+
+	/**
+	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
+	 */
+	private function literal_const_name( array $tokens, int $const_at ): ?string {
+		$index = $const_at + 1;
+		$this->skip_trivia( $tokens, $index );
+		$name = $tokens[ $index ] ?? null;
+
+		return is_array( $name ) && T_STRING === $name[0] ? $name[1] : null;
+	}
+
+	/**
 	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
 	 */
 	private function literal_define_name( array $tokens, int $define_at ): ?string {
 		$index = $define_at + 1;
-		$this->skip_whitespace( $tokens, $index );
+		$this->skip_trivia( $tokens, $index );
 		if ( '(' !== ( $tokens[ $index ] ?? null ) ) {
 			return null;
 		}
 		++$index;
-		$this->skip_whitespace( $tokens, $index );
+		$this->skip_trivia( $tokens, $index );
 		$literal = $tokens[ $index ] ?? null;
 		if ( ! is_array( $literal ) || T_CONSTANT_ENCAPSED_STRING !== $literal[0] ) {
 			return null;
@@ -755,10 +789,10 @@ class WpConfigSecretsPathWriter {
 	/**
 	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
 	 */
-	private function skip_whitespace( array $tokens, int &$index ): void {
+	private function skip_trivia( array $tokens, int &$index ): void {
 		while ( isset( $tokens[ $index ] )
 			&& is_array( $tokens[ $index ] )
-			&& T_WHITESPACE === $tokens[ $index ][0]
+			&& in_array( $tokens[ $index ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true )
 		) {
 			++$index;
 		}

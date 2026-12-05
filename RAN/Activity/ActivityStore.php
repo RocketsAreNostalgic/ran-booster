@@ -759,7 +759,7 @@ final class ActivityStore {
 				if ( '1' !== $value ) {
 					return $unavailable;
 				}
-				$where[] = "NOT (BINARY subject_type IN ('plugin','theme') AND BINARY subject_identity <> '')";
+				$where[] = "NOT (CAST(subject_type AS BINARY) IN (CAST('plugin' AS BINARY),CAST('theme' AS BINARY)) AND CAST(subject_identity AS BINARY) <> CAST('' AS BINARY))";
 				continue;
 			}
 			if ( 'correlation' === $key && 1 !== preg_match( '/\A[a-f0-9]{32}\z/', $value ) ) {
@@ -776,7 +776,7 @@ final class ActivityStore {
 					: $this->prepare( 'CAST(status AS BINARY) = CAST(%s AS BINARY)', $value );
 				continue;
 			}
-			$where[] = $this->prepare( "BINARY $key = %s", $value );
+			$where[] = $this->prepare( "CAST($key AS BINARY) = CAST(%s AS BINARY)", $value );
 		}
 		if ( null !== $before ) {
 			if ( ! in_array( $before['source'], array( 'activity', 'deployment' ), true ) || $before['id'] < 1
@@ -815,8 +815,8 @@ final class ActivityStore {
 			return $unavailable;
 		}
 		$scope     = implode( ' AND ', $where );
-		$providers = $this->rows( "SELECT BINARY provider AS provider, MAX(CASE WHEN BINARY subject_type IN ('plugin','theme') AND BINARY subject_identity <> '' THEN 0 ELSE 1 END) AS has_non_package FROM {$this->table} WHERE $scope GROUP BY BINARY provider ORDER BY BINARY provider" );
-		$packages  = $this->rows( "SELECT DISTINCT BINARY provider AS provider, BINARY subject_type AS subject_type, BINARY subject_identity AS subject_identity FROM {$this->table} WHERE $scope AND BINARY subject_type IN ('plugin','theme') AND BINARY subject_identity <> '' ORDER BY BINARY provider,BINARY subject_type,BINARY subject_identity" );
+		$providers = $this->rows( "SELECT CAST(provider AS BINARY) AS provider, MAX(CASE WHEN CAST(subject_type AS BINARY) IN (CAST('plugin' AS BINARY),CAST('theme' AS BINARY)) AND CAST(subject_identity AS BINARY) <> CAST('' AS BINARY) THEN 0 ELSE 1 END) AS has_non_package FROM {$this->table} WHERE $scope GROUP BY CAST(provider AS BINARY) ORDER BY CAST(provider AS BINARY)" );
+		$packages  = $this->rows( "SELECT DISTINCT CAST(provider AS BINARY) AS provider, CAST(subject_type AS BINARY) AS subject_type, CAST(subject_identity AS BINARY) AS subject_identity FROM {$this->table} WHERE $scope AND CAST(subject_type AS BINARY) IN (CAST('plugin' AS BINARY),CAST('theme' AS BINARY)) AND CAST(subject_identity AS BINARY) <> CAST('' AS BINARY) ORDER BY CAST(provider AS BINARY),CAST(subject_type AS BINARY),CAST(subject_identity AS BINARY)" );
 		if ( null === $providers || null === $packages ) {
 			return $unavailable;
 		}
@@ -863,7 +863,7 @@ final class ActivityStore {
 			return $unavailable;
 		}
 		$where = $this->prepare(
-			'context_key = %s AND BINARY subject_type = %s AND subject_identity = %s AND adoption_token = %s AND context = %s AND BINARY purpose = %s',
+			'context_key = %s AND CAST(subject_type AS BINARY) = CAST(%s AS BINARY) AND subject_identity = %s AND adoption_token = %s AND context = %s AND CAST(purpose AS BINARY) = CAST(%s AS BINARY)',
 			hash( 'sha256', $subject_type . "\0" . $subject_identity . "\0" . $adoption_token . "\0" . $context ),
 			$subject_type,
 			$subject_identity,
@@ -900,7 +900,7 @@ final class ActivityStore {
 		if ( ! $this->available() || ! in_array( $purpose, self::PURPOSES, true ) ) {
 			return $unavailable;
 		}
-		$where = $this->prepare( 'BINARY subject_type = %s AND subject_identity = %s AND adoption_token = %s AND BINARY purpose = %s', $subject_type, $subject_identity, $adoption_token, $purpose );
+		$where = $this->prepare( 'CAST(subject_type AS BINARY) = CAST(%s AS BINARY) AND subject_identity = %s AND adoption_token = %s AND CAST(purpose AS BINARY) = CAST(%s AS BINARY)', $subject_type, $subject_identity, $adoption_token, $purpose );
 		$where = null !== $where && $established_only ? $where . " AND effect <> 'none'" : $where;
 		$rows  = null === $where ? null : $this->rows( "SELECT * FROM {$this->table} WHERE $where ORDER BY id DESC LIMIT 1" );
 
@@ -990,7 +990,7 @@ final class ActivityStore {
 			if ( null === $capture['adoption_token'] || null === $capture['purpose'] ) {
 				continue;
 			}
-			$active[] = $this->prepare( '(context_key = %s AND BINARY subject_type = %s AND subject_identity = %s AND adoption_token = %s AND context = %s AND BINARY purpose = %s)', $this->context_key( $capture ), $capture['subject_type'], $capture['subject_identity'], $capture['adoption_token'], $capture['context'], $capture['purpose'] );
+			$active[] = $this->prepare( '(context_key = %s AND CAST(subject_type AS BINARY) = CAST(%s AS BINARY) AND subject_identity = %s AND adoption_token = %s AND context = %s AND CAST(purpose AS BINARY) = CAST(%s AS BINARY))', $this->context_key( $capture ), $capture['subject_type'], $capture['subject_identity'], $capture['adoption_token'], $capture['context'], $capture['purpose'] );
 		}
 		if ( in_array( null, $active, true ) ) {
 			return false;

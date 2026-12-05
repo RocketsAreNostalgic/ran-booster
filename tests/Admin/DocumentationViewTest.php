@@ -980,7 +980,8 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringContainsString( 'marking hyphenated tags such as v1.2.3-rc.1 as prereleases', $html );
 		self::assertStringContainsString( 'matches the repository’s remote webhook by this site’s exact callback URL', $html );
 		self::assertStringContainsString( 'whether Booster set it up or you created it yourself — without storing remote hook IDs', $html );
-		self::assertStringContainsString( 'Set up (shown as Repair when a matching hook is known), Validate and Remove', $html );
+		self::assertStringContainsString( 'Set up, Validate and Remove', $html );
+		self::assertStringNotContainsString( 'shown as Repair', $html );
 		self::assertStringContainsString( 'clears Booster’s local verification timestamp, and removes any unchanged signing secret Booster created for it', $html );
 		self::assertStringContainsString( 'removing a webhook clears its verification timestamp on the repository row while earlier deliveries remain in Activity history', $html );
 		self::assertStringNotContainsString( 'cannot be validated by Booster', $html );

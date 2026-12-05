@@ -183,12 +183,12 @@ rule exclusions retain only the parity-checked generated Admin Shell binding.
   per-repository passive verification (`last_verified_at`,
   `last_verified_secret_id`) and Booster-created signing-secret provenance
   without storing remote hook IDs or an installation ledger. Providers own
-  remote webhook operations and bounded remediation; they
-  do not supply Core UI, routes or schemas. Booster is pre-release: do not add
-  or restore runtime adapters, coexistence markers, notices, add-on bridges or
-  dispatch branches for the retired Assisted Hooks add-on. Any persisted-record
-  migration must be justified separately by concrete state that controlled
-  installations deliberately need to retain.
+  remote webhook operations and bounded remediation; they do not supply Core
+  UI, routes or schemas. Booster is pre-release: do not add or restore runtime
+  adapters, coexistence markers, notices, add-on bridges or dispatch branches
+  for the retired Assisted Hooks add-on. Any persisted-record migration must be
+  justified separately by concrete state that controlled installations
+  deliberately need to retain.
 - Extend existing administration surfaces only through the documented
   WordPress-native actions and filters. Preserve the separate, bounded public
   add-on tab registry for add-ons that genuinely need their own dashboard

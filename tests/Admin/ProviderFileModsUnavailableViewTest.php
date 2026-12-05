@@ -353,6 +353,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			$webhook( 'this_hook', 'Verified-this secret', 'repository', 'acme/verified-this', '202' ),
 			$webhook( 'other_hook', 'Verified-other secret', 'repository', 'acme/verified-other', '203' ),
 			$webhook( 'unknown_hook', 'Unknown secret', 'repository', 'acme/unknown', '204' ),
+			$webhook( 'stale_hook', 'Stale secret', 'repository', 'acme/stale-secret', '205' ),
 			$webhook( 'solo_hook', 'Solo repo secret', 'repository', 'solo/only', '301' ),
 		);
 		$repositories = array(
@@ -360,6 +361,8 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			$repository( 'acme/verified-this', '202', 'owner_hook' ),
 			$repository( 'acme/verified-other', '203', 'other_hook' ),
 			$repository( 'acme/unknown', '204', null ),
+			// Two covering secrets, last verified with a deleted / non-covering secret ID -> must stay hedged, never omitted.
+			$repository( 'acme/stale-secret', '205', 'deleted_hook' ),
 			$repository( 'solo/only', '301', null ),
 		);
 		$table_rows   = array(
@@ -368,6 +371,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 				$row( 'acme/verified-this', '202' ),
 				$row( 'acme/verified-other', '203' ),
 				$row( 'acme/unknown', '204' ),
+				$row( 'acme/stale-secret', '205' ),
 				$row( 'solo/only', '301' ),
 			),
 		);
@@ -381,7 +385,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 				return $data;
 			};
 
-			// 1. Owner-secret change: only-owner + verified-this -> definite; verified-other -> omitted; unknown -> hedged.
+			// 1. Owner-secret change: only-owner + verified-this -> definite; verified-other -> omitted; unknown + stale-secret -> hedged.
 			$owner_html   = $this->render_provider( 'signing-secrets', array(), $webhooks, array(), array( 'owner', 'repository' ), $repositories, $table_rows, $adjust, $this->verified_rotation_interaction( 'fixture', 'owner_hook' ) );
 			$owner_notice = $this->rotation_notice( $this->xpath( $owner_html ) );
 			self::assertNotNull( $owner_notice );
@@ -401,12 +405,15 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			);
 			self::assertSame(
 				$managed
-					? 'Check Push-to-Deploy on this repository and run Set up if its webhook uses this secret. Pushes signed with the old value are rejected until it is updated.'
-					: 'Update the webhook secret on Fixture for this repository if its webhook uses this secret. Pushes signed with the old value are rejected until it is updated.',
+					? 'Check Push-to-Deploy on these repositories and run Set up if their webhooks use this secret. Pushes signed with the old value are rejected until they are updated.'
+					: 'Update the webhook secret on Fixture for these repositories if their webhooks use this secret. Pushes signed with the old value are rejected until they are updated.',
 				$owner_notice['sections'][1]['message']
 			);
 			self::assertSame(
-				array( 'acme/unknown' => $card( '204' ) ),
+				array(
+					'acme/unknown'      => $card( '204' ),
+					'acme/stale-secret' => $card( '205' ),
+				),
 				$owner_notice['sections'][1]['items']
 			);
 			self::assertArrayNotHasKey( 'acme/verified-other', $owner_notice['items'] );
@@ -468,6 +475,22 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 				$repo_unknown_notice['sections'][0]['message']
 			);
 			self::assertSame( array( 'acme/unknown' => $card( '204' ) ), $repo_unknown_notice['sections'][0]['items'] );
+
+			// 6. Repository-secret change on acme/stale-secret (covered by owner_hook + stale_hook, last verified with deleted_hook) -> hedged singular, never omitted.
+			$repo_stale_notice = $this->rotation_notice(
+				$this->xpath(
+					$this->render_provider( 'signing-secrets', array(), $webhooks, array(), array( 'owner', 'repository' ), $repositories, $table_rows, $adjust, $this->verified_rotation_interaction( 'fixture', 'stale_hook' ) )
+				)
+			);
+			self::assertNotNull( $repo_stale_notice );
+			self::assertCount( 1, $repo_stale_notice['sections'] );
+			self::assertSame(
+				$managed
+					? 'Check Push-to-Deploy on this repository and run Set up if its webhook uses this secret. Pushes signed with the old value are rejected until it is updated.'
+					: 'Update the webhook secret on Fixture for this repository if its webhook uses this secret. Pushes signed with the old value are rejected until it is updated.',
+				$repo_stale_notice['sections'][0]['message']
+			);
+			self::assertSame( array( 'acme/stale-secret' => $card( '205' ) ), $repo_stale_notice['sections'][0]['items'] );
 		}
 	}
 

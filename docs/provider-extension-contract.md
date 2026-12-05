@@ -142,19 +142,17 @@ This interface exposes only the four closed, callback-URL-matched actions
 `upsert`, `check`, `ping` and `delete`. There is no hook ID in the contract, no
 separate preflight fitness interface, and no operation dispatcher, callable,
 provider client, transport or credential handle in the public contract. Core
-presents them as three fixed buttons: Set up (Repair when a hook matches),
-Validate (`check`, followed by `ping` only when settings match) and Remove
-(`delete`). `upsert()` never self-pings; Core calls `ping()` explicitly after
-a succeeded upsert.
+presents them as three fixed buttons: Set up, Validate (`check`, followed by
+`ping` only when settings match) and Remove (`delete`). `upsert()` never
+self-pings; Core calls `ping()` explicitly after a succeeded upsert.
 
 Saved credential IDs are display-safe inputs. The provider resolves their
 plaintext only through its already-bound `ProviderCredentialStore` and only
 inside the selected fixed call. Webhook management accepts one saved credential
 ID (preselecting the repository's sole stored package credential when
-applicable). Set up / Repair may select one applicable saved signing-secret
-profile or request a
-new repository-scoped secret; only setup and reconfigure receive the Core-held
-signing secret.
+applicable). Set up may select one applicable saved signing-secret profile or
+request a new repository-scoped secret; only setup and reconfigure receive the
+Core-held signing secret.
 The fixed management placement also requires `WebhookNormalizer` on that same
 aggregate, proving that provider registration supplied the signing policy Core
 needs to create and retain webhook profiles. Operation facets without that

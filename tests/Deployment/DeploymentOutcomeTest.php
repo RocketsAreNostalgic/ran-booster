@@ -90,4 +90,11 @@ final class DeploymentOutcomeTest extends TestCase {
 		self::assertSame( DeploymentOutcome::CODE_STALE_EVENT, $outcome->get_code() );
 		self::assertSame( DeploymentState::FAILED, $outcome->get_state() );
 	}
+
+	public function test_unknown_provider_failure_maps_to_provider_unregistered(): void {
+		$outcome = DeploymentOutcome::from_provider_failure( \RAN\RepositoryProvider\UnknownProvider::for_code() );
+
+		self::assertSame( DeploymentOutcome::CODE_PROVIDER_UNREGISTERED, $outcome->get_code() );
+		self::assertSame( DeploymentState::FAILED, $outcome->get_state() );
+	}
 }

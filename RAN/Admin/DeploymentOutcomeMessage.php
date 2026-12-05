@@ -53,6 +53,13 @@ final class DeploymentOutcomeMessage {
 			'subdirectory_unverified' => __( 'The configured repository subdirectory could not be verified.', 'ran-booster' ),
 			'ref_not_found' => __( 'The saved branch could not be found. Check the branch name on the provider.', 'ran-booster' ),
 			'redirect_blocked' => __( 'The branch lookup was redirected. The branch may have been renamed or the repository moved. Check the current name on the provider.', 'ran-booster' ),
+			'credential_rejected' => self::for_code( 'provider_credential_rejected' ),
+			'credential_expired' => __( 'The selected credential has expired. Replace or update it.', 'ran-booster' ),
+			'credential_store_unavailable', 'credential_unavailable' => self::for_code( 'provider_credential_unavailable' ),
+			'permission_denied', 'access_denied' => self::for_code( 'provider_access_denied' ),
+			'repository_not_found_or_no_access', 'not_found_or_no_access' => self::for_code( 'provider_repository_missing' ),
+			'repository_identity_changed', 'repository_changed' => self::for_code( 'provider_repository_changed' ),
+			'provider_unreachable' => __( 'The Git provider could not be reached during the branch check. Try again later.', 'ran-booster' ),
 			'unable_to_check' => __( 'The branch check could not complete. Review the package settings and try again.', 'ran-booster' ),
 			'provider_unavailable' => self::for_code( 'provider_unavailable' ),
 			'verified' => __( 'Repository branch and archive verified.', 'ran-booster' ),
@@ -169,6 +176,7 @@ final class DeploymentOutcomeMessage {
 			'provider_rate_limited'          => __( 'The Git provider rate limit was reached. Wait for its quota to reset or use an authenticated credential.', 'ran-booster' ),
 			'provider_selection_changed'     => __( 'The GitHub implementation changed after this deployment was requested. Review the current Git provider and submit a new deployment.', 'ran-booster' ),
 			'provider_unavailable'           => __( 'The Git provider could not be reached or returned an invalid response. Try again later.', 'ran-booster' ),
+			'provider_unregistered'          => __( 'The saved Git provider is not active on this site. Activate the provider add-on and try again.', 'ran-booster' ),
 			'archive_compressed_too_large'   => sprintf(
 				/* translators: %s: the Download limits control in Booster Settings. */
 				__( 'The repository ZIP exceeds this site\'s configured archive download limit. Reduce the repository size or review %s; configuration overrides may lock the value.', 'ran-booster' ),

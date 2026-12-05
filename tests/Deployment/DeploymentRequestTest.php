@@ -260,6 +260,16 @@ final class DeploymentRequestTest extends TestCase {
 		new DeploymentRequest( 'owner/example', null, false, 'main', 'example', null, DeploymentPolicy::MANUAL, 1, null, null, 'gh:42:11111111-1111-4111-8111-111111111111' );
 	}
 
+	public function test_credential_generation_round_trips_canonically_and_rejects_negative_values(): void {
+		$request  = new DeploymentRequest( 'owner/example', 'cred-a', true, 'main', 'example', null, DeploymentPolicy::MANUAL, 1, null, 'example/main.php', 'gh:42:11111111-1111-4111-8111-111111111111', credential_generation: 3 );
+		$restored = DeploymentRequest::from_json( $request->to_json() );
+		self::assertSame( 3, $restored->credential_generation );
+		self::assertSame( $request->to_json(), $restored->to_json() );
+
+		$this->expectException( InvalidArgumentException::class );
+		new DeploymentRequest( 'owner/example', 'cred-a', true, 'main', 'example', null, DeploymentPolicy::MANUAL, 1, null, 'example/main.php', 'gh:42:11111111-1111-4111-8111-111111111111', credential_generation: -1 );
+	}
+
 	private function request(): DeploymentRequest {
 		return self::make();
 	}

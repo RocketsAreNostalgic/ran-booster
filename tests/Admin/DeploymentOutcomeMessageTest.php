@@ -59,6 +59,17 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		self::assertSame( 'The available releases could not be retrieved.', DeploymentOutcomeMessage::for_activity( 'failed', 'release_list_failed' ) );
 	}
 
+	public function test_branch_check_provider_failure_activity_reasons_reuse_actionable_outcome_messages(): void {
+		self::assertSame( DeploymentOutcomeMessage::for_code( 'provider_credential_rejected' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'credential_rejected' ) );
+		self::assertSame( 'The selected credential has expired. Replace or update it.', DeploymentOutcomeMessage::for_activity( 'rejected', 'credential_expired' ) );
+		self::assertSame( DeploymentOutcomeMessage::for_code( 'provider_credential_unavailable' ), DeploymentOutcomeMessage::for_activity( 'failed', 'credential_store_unavailable' ) );
+		self::assertSame( DeploymentOutcomeMessage::for_code( 'provider_access_denied' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'permission_denied' ) );
+		self::assertSame( DeploymentOutcomeMessage::for_code( 'provider_repository_missing' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'repository_not_found_or_no_access' ) );
+		self::assertSame( DeploymentOutcomeMessage::for_code( 'provider_repository_changed' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'repository_identity_changed' ) );
+		self::assertSame( 'The Git provider could not be reached during the branch check. Try again later.', DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unreachable' ) );
+		self::assertNotSame( DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unavailable' ), DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unreachable' ) );
+	}
+
 	public function test_each_unmatched_push_reason_has_its_own_sentence_and_the_shared_note(): void {
 		$note      = ' Repeats within an hour are not listed; turn on debug logging to see them.';
 		$sentences = array();
@@ -124,6 +135,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			'provider_rate_limited'             => 'Wait for its quota to reset',
 			'provider_selection_changed'        => 'submit a new deployment',
 			'provider_unavailable'              => 'Try again later',
+			'provider_unregistered'             => 'Activate the provider add-on',
 			'archive_compressed_too_large'      => 'Reduce the repository size',
 			'archive_expanded_too_large'        => 'Reduce the repository contents',
 			'archive_limit_invalid'             => 'Set the configured constant',

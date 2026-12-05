@@ -964,14 +964,22 @@ final class PackageBranchReadinessViewTest extends TestCase {
 	/** @return array<string, array{string, string, string}> */
 	public static function repository_branch_check_outcome_provider(): array {
 		return array(
-			'verified'              => array( 'verified', 'is-ok', 'This package tracks the branch <code>test</code>. Booster can reach it.' ),
-			'branch not found'      => array( 'branch_unavailable', 'is-warning', 'This package tracks the branch <code>test</code>. Booster couldn&#039;t find it on the provider.' ),
-			'redirected'            => array( 'branch_redirected', 'is-warning', 'This package tracks the branch <code>test</code>. Booster was redirected when it looked for it.' ),
-			'unable to check'       => array( 'unable_to_check', 'is-warning', 'This package tracks the branch <code>test</code>. Booster couldn&#039;t reach it.' ),
-			'provider unavailable'  => array( 'provider_unavailable', 'is-warning', 'This package tracks the branch <code>test</code>. The Git provider is unavailable, so Booster couldn&#039;t check.' ),
-			'subdirectory missing'  => array( 'subdirectory_unavailable', 'is-ok', 'This package tracks the branch <code>test</code>. Booster can reach it.' ),
-			'subdirectory unknown'  => array( 'subdirectory_unverified', 'is-ok', 'This package tracks the branch <code>test</code>. Booster can reach it.' ),
-			'subdirectory deferred' => array( 'subdirectory_deferred', 'is-ok', 'This package tracks the branch <code>test</code>. Booster can reach it.' ),
+			'verified'               => array( 'verified', 'is-ok', 'This package tracks the branch <code>test</code>. Booster can reach it.' ),
+			'branch not found'       => array( 'branch_unavailable', 'is-warning', 'This package tracks the branch <code>test</code>. Booster couldn&#039;t find it on the provider.' ),
+			'redirected'             => array( 'branch_redirected', 'is-warning', 'This package tracks the branch <code>test</code>. Booster was redirected when it looked for it.' ),
+			'unable to check'        => array( 'unable_to_check', 'is-warning', 'This package tracks the branch <code>test</code>. Booster couldn&#039;t reach it.' ),
+			'provider unavailable'   => array( 'provider_unavailable', 'is-warning', 'This package tracks the branch <code>test</code>. The Git provider is unavailable, so Booster couldn&#039;t check.' ),
+			'credential rejected'    => array( 'credential_rejected', 'is-warning', 'This package tracks the branch <code>test</code>. The Git provider rejected the selected credential. Replace or update it.' ),
+			'credential expired'     => array( 'credential_expired', 'is-warning', 'This package tracks the branch <code>test</code>. The selected credential has expired. Replace or update it.' ),
+			'credential unavailable' => array( 'credential_unavailable', 'is-warning', 'This package tracks the branch <code>test</code>. Booster could not read the saved credential.' ),
+			'access denied'          => array( 'access_denied', 'is-warning', 'This package tracks the branch <code>test</code>. The Git provider denied access. Check the credential permissions and repository access.' ),
+			'not found or no access' => array( 'not_found_or_no_access', 'is-warning', 'This package tracks the branch <code>test</code>. The repository was not found, or the selected credential cannot access it. Check that it exists and that the selected credential can access it.' ),
+			'repository changed'     => array( 'repository_changed', 'is-warning', 'This package tracks the branch <code>test</code>. The repository changed identity. Review the package source.' ),
+			'rate limited'           => array( 'rate_limited', 'is-warning', 'This package tracks the branch <code>test</code>. The Git provider rate limit was reached. Wait for its quota to reset or use an authenticated credential.' ),
+			'provider unreachable'   => array( 'provider_unreachable', 'is-warning', 'This package tracks the branch <code>test</code>. The Git provider could not be reached or returned an invalid response. Try again later.' ),
+			'subdirectory missing'   => array( 'subdirectory_unavailable', 'is-ok', 'This package tracks the branch <code>test</code>. Booster can reach it.' ),
+			'subdirectory unknown'   => array( 'subdirectory_unverified', 'is-ok', 'This package tracks the branch <code>test</code>. Booster can reach it.' ),
+			'subdirectory deferred'  => array( 'subdirectory_deferred', 'is-ok', 'This package tracks the branch <code>test</code>. Booster can reach it.' ),
 		);
 	}
 
@@ -1214,6 +1222,14 @@ final class PackageBranchReadinessViewTest extends TestCase {
 			'branch_redirected'        => 'The branch lookup was redirected. The branch may have been renamed or the repository moved. Check the current name on the provider.',
 			'provider_unavailable'     => 'The saved Git provider is unavailable, so Booster could not check the repository and branch.',
 			'unable_to_check'          => 'Booster could not access the saved repository and branch. Check the branch name and repository access, then try again.',
+			'credential_rejected'      => 'The Git provider rejected the selected credential. Replace or update it.',
+			'credential_expired'       => 'The selected credential has expired. Replace or update it.',
+			'credential_unavailable'   => 'Booster could not read the saved credential.',
+			'access_denied'            => 'The Git provider denied access. Check the credential permissions and repository access.',
+			'not_found_or_no_access'   => 'The repository was not found, or the selected credential cannot access it. Check that it exists and that the selected credential can access it.',
+			'repository_changed'       => 'The repository changed identity. Review the package source.',
+			'rate_limited'             => 'The Git provider rate limit was reached. Wait for its quota to reset or use an authenticated credential.',
+			'provider_unreachable'     => 'The Git provider could not be reached or returned an invalid response. Try again later.',
 			'subdirectory_unavailable' => 'The saved branch is accessible, but Booster could not find the configured subdirectory. Check the path and try again.',
 			'subdirectory_unverified'  => 'The saved branch is accessible, but Booster could not check the configured subdirectory. Try again later.',
 			'verified'                 => '',
@@ -1352,5 +1368,397 @@ final class PackageBranchReadinessViewTest extends TestCase {
 				$GLOBALS['ran_booster_test_capabilities'] = $previous_capabilities;
 			}
 		}
+	}
+
+	/**
+	 * @param array{outcome?: string, checked_at?: string, update_attempt?: array{outcome: string, at: string}} $evidence
+	 */
+	#[DataProvider( 'newest_evidence_provider' )]
+	public function test_saved_repository_row_reports_the_newest_evidence_between_branch_check_and_update_attempt(
+		array $evidence,
+		?string $request_outcome,
+		string $css_class,
+		string $expected_sentence,
+		string $expected_date_line,
+		bool $names_credential
+	): void {
+		$provider_code                       = 'gh';
+		$provider_webhook_available          = true;
+		$branch_value                        = 'main';
+		$deployment_policy                   = DeploymentPolicy::MANUAL->value;
+		$is_package_edit                     = true;
+		$repository_branch_check_evidence    = $evidence;
+		$repository_branch_check_outcome     = $request_outcome;
+		$saved_branch_check_credential_label = 'Deploy <PAT>';
+		$saved_update_credential_label       = 'Deploy <PAT>';
+		$package_branch_readiness            = array(
+			'site'       => array(
+				'status'       => 'ready',
+				'reason_codes' => array(),
+			),
+			'repository' => array(
+				'repository_id' => 'repo-42',
+				'reason_codes'  => array(),
+			),
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$html = (string) ob_get_clean();
+
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item ' . $css_class . '">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $html );
+		self::assertStringContainsString( 'This package tracks the branch <code>main</code>. ' . $expected_sentence, $html );
+		self::assertStringContainsString( $expected_date_line, $html );
+		self::assertSame( $names_credential, str_contains( $html, 'Deploy &lt;PAT&gt;' ) );
+		self::assertStringNotContainsString( 'Deploy <PAT>', $html );
+		self::assertStringNotContainsString( 'Repository access', $html );
+	}
+
+	/** @return array<string, array{array{outcome?: string, checked_at?: string, update_attempt?: array{outcome: string, at: string}}, ?string, string, string, string, bool}> */
+	public static function newest_evidence_provider(): array {
+		return array(
+			'newer failed update beats older passing check (credential rejected)' => array(
+				array(
+					'outcome'        => 'verified',
+					'checked_at'     => '2026-11-21T10:00:00Z',
+					'update_attempt' => array(
+						'outcome' => 'credential_rejected',
+						'at'      => '2026-11-21T10:05:00Z',
+					),
+				),
+				null,
+				'is-warning',
+				'The Git provider rejected the credential &quot;Deploy &lt;PAT&gt;&quot;. Replace or update it.',
+				'Last update attempt: 2026-11-21T10:05:00Z.',
+				true,
+			),
+			'newer failed update beats older passing check (rate limited, no credential named)' => array(
+				array(
+					'outcome'        => 'verified',
+					'checked_at'     => '2026-11-21T10:00:00Z',
+					'update_attempt' => array(
+						'outcome' => 'rate_limited',
+						'at'      => '2026-11-21T10:05:00Z',
+					),
+				),
+				null,
+				'is-warning',
+				'The Git provider rate limit was reached. Wait for its quota to reset or use an authenticated credential.',
+				'Last update attempt: 2026-11-21T10:05:00Z.',
+				false,
+			),
+			'newer failed update beats older passing check (provider unreachable, no credential named)' => array(
+				array(
+					'outcome'        => 'verified',
+					'checked_at'     => '2026-11-21T10:00:00Z',
+					'update_attempt' => array(
+						'outcome' => 'provider_unreachable',
+						'at'      => '2026-11-21T10:05:00Z',
+					),
+				),
+				null,
+				'is-warning',
+				'The Git provider could not be reached or returned an invalid response. Try again later.',
+				'Last update attempt: 2026-11-21T10:05:00Z.',
+				false,
+			),
+			'newer passing check beats older failed update (no credential named)' => array(
+				array(
+					'outcome'        => 'verified',
+					'checked_at'     => '2026-11-21T10:10:00Z',
+					'update_attempt' => array(
+						'outcome' => 'credential_rejected',
+						'at'      => '2026-11-21T10:05:00Z',
+					),
+				),
+				null,
+				'is-ok',
+				'Booster reached it at the last check.',
+				'Last checked: 2026-11-21T10:10:00Z.',
+				false,
+			),
+			'newer passing update beats older failed check (no credential named)' => array(
+				array(
+					'outcome'        => 'access_denied',
+					'checked_at'     => '2026-11-21T10:00:00Z',
+					'update_attempt' => array(
+						'outcome' => 'verified',
+						'at'      => '2026-11-21T10:05:00Z',
+					),
+				),
+				null,
+				'is-ok',
+				'Booster reached it during the last update.',
+				'Last update: 2026-11-21T10:05:00Z.',
+				false,
+			),
+			'failed update without prior branch check' => array(
+				array(
+					'update_attempt' => array(
+						'outcome' => 'not_found_or_no_access',
+						'at'      => '2026-11-21T10:05:00Z',
+					),
+				),
+				null,
+				'is-warning',
+				'The repository was not found, or the credential &quot;Deploy &lt;PAT&gt;&quot; cannot access it. Check that the repository exists and that this credential can access it.',
+				'Last update attempt: 2026-11-21T10:05:00Z.',
+				true,
+			),
+			'live passing check beats older failed update (no credential named)' => array(
+				array(
+					'outcome'        => 'verified',
+					'checked_at'     => '2026-11-21T10:10:00Z',
+					'update_attempt' => array(
+						'outcome' => 'credential_rejected',
+						'at'      => '2026-11-21T10:05:00Z',
+					),
+				),
+				'verified',
+				'is-ok',
+				'Booster can reach it.',
+				'Last checked: 2026-11-21T10:10:00Z.',
+				false,
+			),
+		);
+	}
+
+	#[DataProvider( 'credential_naming_provider' )]
+	public function test_credential_is_named_only_when_it_is_the_cause( string $outcome, bool $expects_credential_name ): void {
+		$provider_code                       = 'gh';
+		$provider_webhook_available          = true;
+		$branch_value                        = 'main';
+		$deployment_policy                   = DeploymentPolicy::MANUAL->value;
+		$is_package_edit                     = true;
+		$repository_branch_check_outcome     = $outcome;
+		$saved_branch_check_credential_label = 'Production PAT';
+		$saved_update_credential_label       = 'Production PAT';
+		$package_branch_readiness            = array(
+			'site'       => array(
+				'status'       => 'ready',
+				'reason_codes' => array(),
+			),
+			'repository' => array(
+				'repository_id' => 'repo-42',
+				'reason_codes'  => array(),
+			),
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$html = (string) ob_get_clean();
+
+		self::assertSame( $expects_credential_name, str_contains( $html, 'Production PAT' ), $outcome );
+		self::assertStringNotContainsString( 'Repository access', $html );
+	}
+
+	/** @return array<string, array{string, bool}> */
+	public static function credential_naming_provider(): array {
+		return array(
+			'verified'                 => array( 'verified', false ),
+			'subdirectory_deferred'    => array( 'subdirectory_deferred', false ),
+			'subdirectory_unavailable' => array( 'subdirectory_unavailable', false ),
+			'subdirectory_unverified'  => array( 'subdirectory_unverified', false ),
+			'branch_unavailable'       => array( 'branch_unavailable', false ),
+			'branch_redirected'        => array( 'branch_redirected', false ),
+			'repository_changed'       => array( 'repository_changed', false ),
+			'rate_limited'             => array( 'rate_limited', false ),
+			'provider_unreachable'     => array( 'provider_unreachable', false ),
+			'provider_unavailable'     => array( 'provider_unavailable', false ),
+			'unable_to_check'          => array( 'unable_to_check', false ),
+			'credential_rejected'      => array( 'credential_rejected', true ),
+			'credential_expired'       => array( 'credential_expired', true ),
+			'credential_unavailable'   => array( 'credential_unavailable', true ),
+			'access_denied'            => array( 'access_denied', true ),
+			'not_found_or_no_access'   => array( 'not_found_or_no_access', true ),
+		);
+	}
+
+	public function test_cached_check_replay_yields_to_a_newer_update_attempt(): void {
+		$provider_code                    = 'gh';
+		$provider_webhook_available       = true;
+		$branch_value                     = 'main';
+		$deployment_policy                = DeploymentPolicy::MANUAL->value;
+		$is_package_edit                  = true;
+		$repository_branch_check_outcome  = 'verified';
+		$repository_branch_check_replayed = true;
+		$repository_branch_check_evidence = array(
+			'outcome'        => 'verified',
+			'checked_at'     => '2026-11-21T10:00:00Z',
+			'update_attempt' => array(
+				'outcome' => 'credential_rejected',
+				'at'      => '2026-11-21T10:05:00Z',
+			),
+		);
+		$saved_update_credential_label    = 'Deploy PAT';
+		$package_branch_readiness         = array(
+			'site'       => array(
+				'status'       => 'ready',
+				'reason_codes' => array(),
+			),
+			'repository' => array(
+				'repository_id' => 'repo-42',
+				'reason_codes'  => array(),
+			),
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$html = (string) ob_get_clean();
+
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-warning">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $html );
+		self::assertStringContainsString( 'The Git provider rejected the credential &quot;Deploy PAT&quot;. Replace or update it.', $html );
+		self::assertStringContainsString( 'Last update attempt: 2026-11-21T10:05:00Z.', $html );
+		self::assertStringNotContainsString( 'Booster can reach it.', $html );
+		self::assertStringNotContainsString( 'Booster reached it at the last check.', $html );
+
+		// A replayed failed check also yields to a newer passing update and does not show a stale warning notice.
+		$repository_branch_check_outcome  = 'credential_rejected';
+		$repository_branch_check_evidence = array(
+			'outcome'        => 'credential_rejected',
+			'checked_at'     => '2026-11-21T10:00:00Z',
+			'update_attempt' => array(
+				'outcome' => 'verified',
+				'at'      => '2026-11-21T10:05:00Z',
+			),
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$recovered = (string) ob_get_clean();
+
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $recovered );
+		self::assertStringContainsString( 'Booster reached it during the last update.', $recovered );
+		self::assertStringContainsString( 'Last update: 2026-11-21T10:05:00Z.', $recovered );
+		self::assertStringNotContainsString( 'data-ran-booster-repository-branch-check', $recovered );
+		self::assertStringNotContainsString( 'Deploy PAT', $recovered );
+	}
+
+	public function test_dst_ambiguous_update_timestamp_does_not_override_a_branch_check_inside_the_overlap(): void {
+		$provider_code                    = 'gh';
+		$provider_webhook_available       = true;
+		$branch_value                     = 'main';
+		$deployment_policy                = DeploymentPolicy::MANUAL->value;
+		$is_package_edit                  = true;
+		$repository_branch_check_evidence = array(
+			'outcome'        => 'verified',
+			'checked_at'     => '2026-10-25T00:45:00Z',
+			'update_attempt' => array(
+				'outcome'     => 'credential_rejected',
+				'at'          => '2026-10-25 01:15:00',
+				'earliest_at' => '2026-10-25T00:15:00Z',
+			),
+		);
+		$package_branch_readiness         = array(
+			'site'       => array(
+				'status'       => 'ready',
+				'reason_codes' => array(),
+			),
+			'repository' => array(
+				'repository_id' => 'repo-42',
+				'reason_codes'  => array(),
+			),
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$html = (string) ob_get_clean();
+
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $html );
+		self::assertStringContainsString( 'Booster reached it at the last check.', $html );
+		self::assertStringContainsString( 'Last checked: 2026-10-25T00:45:00Z.', $html );
+
+		// When the branch check predates the earliest possible UTC instant, the update still wins.
+		$repository_branch_check_evidence['checked_at'] = '2026-10-25T00:00:00Z';
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$older_check = (string) ob_get_clean();
+
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-warning">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $older_check );
+		self::assertStringContainsString( 'Last update attempt: 2026-10-25 01:15:00.', $older_check );
+	}
+
+	public function test_anonymous_public_not_found_avoids_naming_a_selected_credential_and_invalid_checked_at_is_omitted(): void {
+		$provider_code                      = 'gh';
+		$provider_webhook_available         = true;
+		$branch_value                       = 'main';
+		$deployment_policy                  = DeploymentPolicy::MANUAL->value;
+		$is_package_edit                    = true;
+		$saved_branch_check_uses_credential = false;
+		$repository_branch_check_evidence   = array(
+			'outcome'    => 'not_found_or_no_access',
+			'checked_at' => 'not-a-date',
+		);
+		$package_branch_readiness           = array(
+			'site'       => array(
+				'status'       => 'ready',
+				'reason_codes' => array(),
+			),
+			'repository' => array(
+				'repository_id' => 'repo-42',
+				'reason_codes'  => array(),
+			),
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'The repository was not found, or it is private and requires a credential. Check that the repository exists, or select a credential that can access it.', $html );
+		self::assertStringNotContainsString( 'selected credential', $html );
+		self::assertStringNotContainsString( 'Last checked:', $html );
+		self::assertStringNotContainsString( 'not-a-date', $html );
+	}
+
+	public function test_superseded_cached_check_replay_shows_newer_stored_check_and_suppresses_stale_warning(): void {
+		$provider_code                       = 'gh';
+		$provider_webhook_available          = true;
+		$branch_value                        = 'main';
+		$deployment_policy                   = DeploymentPolicy::MANUAL->value;
+		$is_package_edit                     = true;
+		$repository_branch_check_outcome     = 'credential_rejected';
+		$repository_branch_check_replayed    = true;
+		$repository_branch_check_replayed_at = '2026-11-21T10:00:00Z';
+		$saved_branch_check_credential_label = 'Deploy PAT';
+		$repository_branch_check_evidence    = array(
+			'outcome'        => 'verified',
+			'checked_at'     => '2026-11-21T10:10:00Z',
+			'update_attempt' => array(
+				'outcome' => 'verified',
+				'at'      => '2026-11-21T10:05:00Z',
+			),
+		);
+		$package_branch_readiness            = array(
+			'site'       => array(
+				'status'       => 'ready',
+				'reason_codes' => array(),
+			),
+			'repository' => array(
+				'repository_id' => 'repo-42',
+				'reason_codes'  => array(),
+			),
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$html = (string) ob_get_clean();
+
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $html );
+		self::assertStringContainsString( 'Booster reached it at the last check.', $html );
+		self::assertStringContainsString( 'Last checked: 2026-11-21T10:10:00Z.', $html );
+		self::assertStringNotContainsString( 'rejected the credential', $html );
+		self::assertStringNotContainsString( 'Deploy PAT', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-repository-branch-check', $html );
+
+		// A legacy string transient replay without a timestamp is also superseded when the stored check differs.
+		$repository_branch_check_replayed_at = null;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$legacy = (string) ob_get_clean();
+
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $legacy );
+		self::assertStringContainsString( 'Booster reached it at the last check.', $legacy );
+		self::assertStringContainsString( 'Last checked: 2026-11-21T10:10:00Z.', $legacy );
+		self::assertStringNotContainsString( 'rejected the credential', $legacy );
+		self::assertStringNotContainsString( 'data-ran-booster-repository-branch-check', $legacy );
 	}
 }

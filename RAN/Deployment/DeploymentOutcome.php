@@ -7,6 +7,7 @@ namespace RAN\Deployment;
 use InvalidArgumentException;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\StaleDeployment;
+use RAN\RepositoryProvider\UnknownProvider;
 use Throwable;
 
 /** A closed terminal result; no provider text or arbitrary evidence is stored. */
@@ -27,6 +28,7 @@ final readonly class DeploymentOutcome {
 	public const CODE_PROVIDER_RATE_LIMITED             = 'provider_rate_limited';
 	public const CODE_PROVIDER_SELECTION_CHANGED        = 'provider_selection_changed';
 	public const CODE_PROVIDER_UNAVAILABLE              = 'provider_unavailable';
+	public const CODE_PROVIDER_UNREGISTERED             = 'provider_unregistered';
 	public const CODE_ARCHIVE_COMPRESSED_TOO_LARGE      = 'archive_compressed_too_large';
 	public const CODE_ARCHIVE_EXPANDED_TOO_LARGE        = 'archive_expanded_too_large';
 	public const CODE_ARCHIVE_LIMIT_INVALID             = 'archive_limit_invalid';
@@ -103,6 +105,7 @@ final readonly class DeploymentOutcome {
 		self::CODE_PROVIDER_RATE_LIMITED             => DeploymentState::FAILED,
 		self::CODE_PROVIDER_SELECTION_CHANGED        => DeploymentState::FAILED,
 		self::CODE_PROVIDER_UNAVAILABLE              => DeploymentState::FAILED,
+		self::CODE_PROVIDER_UNREGISTERED             => DeploymentState::FAILED,
 		self::CODE_ARCHIVE_COMPRESSED_TOO_LARGE      => DeploymentState::FAILED,
 		self::CODE_ARCHIVE_EXPANDED_TOO_LARGE        => DeploymentState::FAILED,
 		self::CODE_ARCHIVE_LIMIT_INVALID             => DeploymentState::FAILED,
@@ -183,6 +186,9 @@ final readonly class DeploymentOutcome {
 	public static function from_provider_failure( Throwable $failure ): self {
 		if ( $failure instanceof StaleDeployment ) {
 			return self::from_code( self::CODE_STALE_EVENT );
+		}
+		if ( $failure instanceof UnknownProvider ) {
+			return self::from_code( self::CODE_PROVIDER_UNREGISTERED );
 		}
 
 		// A provider's reason wins; otherwise the reason Core derives from the legacy integer code.

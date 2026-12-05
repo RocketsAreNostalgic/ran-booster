@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use DateTimeImmutable;
+use DateTimeZone;
 use RAN\Admin\Interaction\CoreAdminInteractionFacade;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
+use RAN\AdoptionIdentity;
+use RAN\Deployment\DeploymentAttempt;
+use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
@@ -54,6 +59,8 @@ use Throwable;
  *   public_lookup: array{supports_default: bool, configured_id: string, configured_label: string, stale: bool}|null
  * }
  * @phpstan-type PackageProviderSettings array{default_provider: string, providers: list<PackageProviderChoice>, restore_args?: array<string, string>}
+ * @phpstan-import-type StoredBranchCheckOutcome from RepositoryBranchCheckEvidenceStore
+ * @phpstan-import-type BranchCheckOutcome from RepositoryBranchCheckEvidenceStore
  */
 final readonly class ProviderSettingsPresenter {
 	private const MAX_REPOSITORY_PACKAGE_SUMMARIES = 20;
@@ -77,7 +84,8 @@ final readonly class ProviderSettingsPresenter {
 		?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null,
 		?WordPressUpdaterLock $branch_check_lock = null,
 		private ?GitHubSupplierNotice $github_supplier = null,
-		private ?CoreAdminInteractionFacade $interaction = null
+		private ?CoreAdminInteractionFacade $interaction = null,
+		private ?DeploymentAttemptRepository $deployment_attempts = null
 	) {
 
 		$this->public_lookup_profiles = $public_lookup_profiles ?? new PublicRepositoryLookupProfileStore();
@@ -445,8 +453,12 @@ final readonly class ProviderSettingsPresenter {
 		}
 	}
 
-	/** @return 'verified'|'subdirectory_deferred'|'subdirectory_unavailable'|'subdirectory_unverified'|'unable_to_check'|'provider_unavailable'|'branch_unavailable'|'branch_redirected' */
-	public function check_package_repository_branch( string $type, Package $package ): string {
+	/**
+	 * @param string|null $checked_at Populated with the exact UTC ISO-8601 timestamp bound to this check.
+	 * @return BranchCheckOutcome
+	 */
+	public function check_package_repository_branch( string $type, Package $package, ?string &$checked_at = null ): string {
+		$checked_at = gmdate( 'Y-m-d\\TH:i:s\\Z' );
 		if ( PackageSource::BRANCH !== $package->get_source() ) {
 			return 'unable_to_check';
 		}
@@ -469,10 +481,14 @@ final readonly class ProviderSettingsPresenter {
 			$result = 'unable_to_check';
 		}
 		// A ran_booster_activity_recorded listener runs after the check's result is settled, never inside its recording.
-		return $began ? \RAN\Activity\ActivityStore::announce_after( fn (): string => $this->record_package_repository_branch_check( $type, $package, $profile_id, $result, $profile_fingerprint ) ) : 'unable_to_check';
+		return $began ? \RAN\Activity\ActivityStore::announce_after(
+			function () use ( $type, $package, $profile_id, $result, $profile_fingerprint, &$checked_at ): string {
+				return $this->record_package_repository_branch_check( $type, $package, $profile_id, $result, $profile_fingerprint, $checked_at );
+			}
+		) : 'unable_to_check';
 	}
 
-	/** @return 'verified'|'subdirectory_deferred'|'subdirectory_unavailable'|'subdirectory_unverified'|'unable_to_check'|'provider_unavailable'|'branch_unavailable'|'branch_redirected' */
+	/** @return BranchCheckOutcome */
 	private function check_package_repository_branch_while_locked( Package $package, ?string $profile_id, \RAN\Activity\ActivityProgress $progress ): string {
 		try {
 			$provider = $this->providers->get( (string) $package->get_provider_code() );
@@ -524,11 +540,7 @@ final readonly class ProviderSettingsPresenter {
 				}
 			}
 		} catch ( Throwable $failure ) {
-			$result = match ( ProviderFailure::from_throwable( $failure )?->reason ) {
-				'ref_not_found' => 'branch_unavailable',
-				'redirect_blocked' => 'branch_redirected',
-				default => 'unable_to_check',
-			};
+			$result = RepositoryBranchCheckEvidenceStore::outcome_from_failure( ProviderFailure::from_throwable( $failure ) );
 		} finally {
 			if ( null !== $archive ) {
 				try {
@@ -543,18 +555,24 @@ final readonly class ProviderSettingsPresenter {
 	}
 
 	/**
-	 * @param 'verified'|'subdirectory_deferred'|'subdirectory_unavailable'|'subdirectory_unverified'|'unable_to_check'|'provider_unavailable'|'branch_unavailable'|'branch_redirected' $outcome
-	 * @return 'verified'|'subdirectory_deferred'|'subdirectory_unavailable'|'subdirectory_unverified'|'unable_to_check'|'provider_unavailable'|'branch_unavailable'|'branch_redirected'
+	 * @param BranchCheckOutcome $outcome
+	 * @param string|null        $checked_at
+	 * @return BranchCheckOutcome
 	 */
 	private function record_package_repository_branch_check(
 		string $type,
 		Package $package,
 		?string $profile_id,
 		string $outcome,
-		string $profile_fingerprint
+		string $profile_fingerprint,
+		?string &$checked_at = null
 	): string {
 		try {
 			$this->branch_check_evidence->record( $type, $package, $profile_id, $outcome, $profile_fingerprint );
+			$exact_at = $this->branch_check_evidence->last_recorded_checked_at();
+			if ( null !== $exact_at ) {
+				$checked_at = $exact_at;
+			}
 		} catch ( Throwable ) {
 			return 'unable_to_check';
 		}
@@ -636,9 +654,149 @@ final readonly class ProviderSettingsPresenter {
 		return $this->branch_check_evidence->profile_fingerprint_for( $package, $this->effective_branch_check_profile( $package ) );
 	}
 
-	/** @return array{outcome: 'verified'|'subdirectory_unavailable'|'subdirectory_unverified'|'unable_to_check'|'provider_unavailable'|'branch_unavailable'|'branch_redirected', checked_at: string}|null */
+	/**
+	 * @return array{
+	 *   outcome?: StoredBranchCheckOutcome,
+	 *   checked_at?: string,
+	 *   update_attempt?: array{outcome: StoredBranchCheckOutcome, at: string, earliest_at?: string}
+	 * }|null
+	 */
 	public function package_repository_branch_evidence( string $type, Package $package ): ?array {
-		return $this->branch_check_evidence->find( $type, $package, $this->effective_branch_check_profile( $package ) );
+		$check   = $this->branch_check_evidence->find( $type, $package, $this->effective_branch_check_profile( $package ) );
+		$attempt = $this->latest_matching_update_attempt_evidence( $type, $package );
+		if ( null === $check && null === $attempt ) {
+			return null;
+		}
+		$evidence = $check ?? array();
+		if ( null !== $attempt ) {
+			$evidence['update_attempt'] = $attempt;
+		}
+
+		return $evidence;
+	}
+
+	/**
+	 * The newest eligible terminal branch-update attempt matching this package's current repository,
+	 * branch, credential, and credential-access generation, when its outcome describes repository or
+	 * provider reachability.
+	 *
+	 * @return array{outcome: StoredBranchCheckOutcome, at: string, earliest_at?: string}|null
+	 */
+	private function latest_matching_update_attempt_evidence( string $type, Package $package ): ?array {
+		if ( ! isset( $this->deployment_attempts ) || PackageSource::BRANCH !== $package->get_source() ) {
+			return null;
+		}
+		$adoption_token = AdoptionIdentity::of( $package );
+		$slug           = (string) $package->get_slug();
+		if ( null === $adoption_token || '' === $slug ) {
+			return null;
+		}
+		$provider_code       = (string) $package->get_provider_code();
+		$provider_id         = (string) ( $package->get_provider_repository_id() ?? '' );
+		$repository          = (string) $package->get_repository();
+		$branch              = (string) $package->get_branch();
+		$is_private          = (bool) $package->get_private();
+		$credential_id       = '' === $package->get_credential_id() ? null : $package->get_credential_id();
+		$uses_credential     = null !== $credential_id || $is_private;
+		$current_generation  = $uses_credential ? $this->branch_check_evidence->current_generation() : null;
+		$provider_missing    = ! isset( $this->providers->metadata()[ $provider_code ] );
+		$timezone            = function_exists( 'wp_timezone' ) ? wp_timezone() : new DateTimeZone( 'UTC' );
+		$page_size           = 20;
+		$before_id           = null;
+		$before_completed_at = null;
+		$pages               = 0;
+
+		while ( $pages < 5000 ) {
+			++$pages;
+			try {
+				$attempts = $this->deployment_attempts->recent_terminal_package_attempts(
+					$type,
+					$slug,
+					$adoption_token,
+					$page_size,
+					$before_id,
+					RepositoryBranchCheckEvidenceStore::DEPLOYMENT_EVIDENCE_CODES,
+					$before_completed_at
+				);
+			} catch ( Throwable ) {
+				return null;
+			}
+			if ( array() === $attempts ) {
+				return null;
+			}
+
+			foreach ( $attempts as $attempt ) {
+				if ( ! $attempt->get_state()->is_terminal() ) {
+					continue;
+				}
+				$data    = $attempt->safe_data();
+				$request = $attempt->get_request();
+				$code    = $data['outcome_code'];
+				$at      = $data['finished_at'];
+				if ( null === $code || null === $at
+					|| 'update' !== $data['operation']
+					|| PackageSource::BRANCH->value !== $data['package_source']
+					|| null !== $request->selected_commit
+					|| null !== $request->expected_identifier
+					|| $provider_code !== $data['provider']
+					|| $provider_id !== $data['provider_repository_id']
+					|| $repository !== $request->repository
+					|| $branch !== $request->configured_branch
+					|| ( 'webhook' !== $data['source'] && $branch !== $data['requested_ref'] )
+					|| $is_private !== $request->is_private
+					|| $credential_id !== $request->credential_id ) {
+					continue;
+				}
+				if ( null !== $current_generation ) {
+					if ( $current_generation > 0 && $request->credential_generation !== $current_generation ) {
+						continue;
+					}
+					if ( 0 === $current_generation && null !== $request->credential_generation && 0 !== $request->credential_generation ) {
+						continue;
+					}
+				}
+				if ( $provider_missing && \RAN\Deployment\DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE === $code ) {
+					continue;
+				}
+				$outcome = RepositoryBranchCheckEvidenceStore::outcome_from_deployment_code( $code, $branch === $data['requested_ref'] );
+				if ( null === $outcome ) {
+					continue;
+				}
+				$bounds = RepositoryBranchCheckEvidenceStore::local_timestamp_utc_bounds( $at, $timezone );
+				if ( null === $bounds ) {
+					continue;
+				}
+				$utc = new DateTimeZone( 'UTC' );
+				if ( $bounds['earliest'] === $bounds['latest'] ) {
+					return array(
+						'outcome' => $outcome,
+						'at'      => ( new DateTimeImmutable( '@' . $bounds['earliest'] ) )->setTimezone( $utc )->format( 'Y-m-d\TH:i:s\Z' ),
+					);
+				}
+
+				return array(
+					'outcome'     => $outcome,
+					'at'          => $at,
+					'earliest_at' => ( new DateTimeImmutable( '@' . $bounds['earliest'] ) )->setTimezone( $utc )->format( 'Y-m-d\TH:i:s\Z' ),
+				);
+			}
+
+			$last_attempt        = $attempts[ count( $attempts ) - 1 ];
+			$last_data           = $last_attempt->safe_data();
+			$next_before_id      = $last_attempt->get_id();
+			$next_before_at      = $last_data['finished_at'] ?? $last_data['created_at'];
+			$cursor_did_not_move = null !== $before_id
+				&& null !== $before_completed_at
+				&& ( $next_before_at > $before_completed_at
+					|| ( $next_before_at === $before_completed_at && $next_before_id >= $before_id ) );
+			if ( count( $attempts ) < $page_size || $cursor_did_not_move ) {
+				return null;
+			}
+			$before_id           = $next_before_id;
+			$before_completed_at = $next_before_at;
+		}
+
+		return null;
 	}
 
 	private function effective_branch_check_profile( Package $package ): ?string {

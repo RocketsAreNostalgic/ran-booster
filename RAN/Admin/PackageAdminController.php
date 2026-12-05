@@ -1021,11 +1021,14 @@ final class PackageAdminController {
 
 	/**
 	 * The Branch readiness card's sentences for a check that did not pass: what was found, then what to do.
-	 * Passing and deferred-subdirectory outcomes have none.
+	 * Passing and deferred-subdirectory outcomes have none. Credential-caused outcomes name the credential
+	 * only when a non-empty label is supplied.
 	 *
 	 * @return array{0: string, 1?: string}|null
 	 */
-	public static function repository_branch_check_sentences( ?string $outcome ): ?array {
+	public static function repository_branch_check_sentences( ?string $outcome, ?string $credential_label = null, bool $uses_credential = true ): ?array {
+		$label = is_string( $credential_label ) && '' !== trim( $credential_label ) ? trim( $credential_label ) : null;
+
 		return match ( $outcome ) {
 			'branch_unavailable' => array( __( 'The saved branch could not be found.', 'ran-booster' ), __( 'Check the branch name on the provider.', 'ran-booster' ) ),
 			'branch_redirected' => array( __( 'The branch lookup was redirected.', 'ran-booster' ), __( 'The branch may have been renamed or the repository moved. Check the current name on the provider.', 'ran-booster' ) ),
@@ -1033,6 +1036,63 @@ final class PackageAdminController {
 			'unable_to_check' => array( __( 'Booster could not access the saved repository and branch.', 'ran-booster' ), __( 'Check the branch name and repository access, then try again.', 'ran-booster' ) ),
 			'subdirectory_unavailable' => array( __( 'The saved branch is accessible, but Booster could not find the configured subdirectory.', 'ran-booster' ), __( 'Check the path and try again.', 'ran-booster' ) ),
 			'subdirectory_unverified' => array( __( 'The saved branch is accessible, but Booster could not check the configured subdirectory.', 'ran-booster' ), __( 'Try again later.', 'ran-booster' ) ),
+			'credential_rejected' => array(
+				null !== $label
+					/* translators: %s: saved credential name. */
+					? sprintf( __( 'The Git provider rejected the credential "%s".', 'ran-booster' ), $label )
+					: __( 'The Git provider rejected the selected credential.', 'ran-booster' ),
+				__( 'Replace or update it.', 'ran-booster' ),
+			),
+			'credential_expired' => array(
+				null !== $label
+					/* translators: %s: saved credential name. */
+					? sprintf( __( 'The credential "%s" has expired.', 'ran-booster' ), $label )
+					: __( 'The selected credential has expired.', 'ran-booster' ),
+				__( 'Replace or update it.', 'ran-booster' ),
+			),
+			'credential_unavailable' => array(
+				null !== $label
+					/* translators: %s: saved credential name. */
+					? sprintf( __( 'Booster could not read the saved credential "%s".', 'ran-booster' ), $label )
+					: DeploymentOutcomeMessage::for_code( 'provider_credential_unavailable' ),
+			),
+			'access_denied' => null !== $label
+				? array(
+					/* translators: %s: saved credential name. */
+					sprintf( __( 'The Git provider denied access for the credential "%s".', 'ran-booster' ), $label ),
+					__( 'Check its permissions and repository access.', 'ran-booster' ),
+				)
+				: array(
+					__( 'The Git provider denied access.', 'ran-booster' ),
+					__( 'Check the credential permissions and repository access.', 'ran-booster' ),
+				),
+			'not_found_or_no_access' => match ( true ) {
+				null !== $label => array(
+					/* translators: %s: saved credential name. */
+					sprintf( __( 'The repository was not found, or the credential "%s" cannot access it.', 'ran-booster' ), $label ),
+					__( 'Check that the repository exists and that this credential can access it.', 'ran-booster' ),
+				),
+				! $uses_credential => array(
+					__( 'The repository was not found, or it is private and requires a credential.', 'ran-booster' ),
+					__( 'Check that the repository exists, or select a credential that can access it.', 'ran-booster' ),
+				),
+				default => array(
+					__( 'The repository was not found, or the selected credential cannot access it.', 'ran-booster' ),
+					__( 'Check that it exists and that the selected credential can access it.', 'ran-booster' ),
+				),
+			},
+			'repository_changed' => array(
+				__( 'The repository changed identity.', 'ran-booster' ),
+				__( 'Review the package source.', 'ran-booster' ),
+			),
+			'rate_limited' => array(
+				__( 'The Git provider rate limit was reached.', 'ran-booster' ),
+				__( 'Wait for its quota to reset or use an authenticated credential.', 'ran-booster' ),
+			),
+			'provider_unreachable' => array(
+				__( 'The Git provider could not be reached or returned an invalid response.', 'ran-booster' ),
+				__( 'Try again later.', 'ran-booster' ),
+			),
 			default => null,
 		};
 	}

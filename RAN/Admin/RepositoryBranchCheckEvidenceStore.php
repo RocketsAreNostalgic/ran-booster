@@ -4,18 +4,25 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use DateTimeImmutable;
+use DateTimeZone;
 use RAN\AdoptionIdentity;
 use RAN\Activity\ActivityStore;
 use RAN\Activity\ActivityRequest;
 use RAN\Activity\ActivityProgress;
 use RAN\Activity\RecordedActivityOperation;
 use RAN\Activity\ProgressOnly;
+use RAN\Deployment\DeploymentOutcome;
 use RAN\Package;
+use RAN\RepositoryProvider\ProviderFailure;
 use RuntimeException;
 
 /**
  * Bounded, non-secret evidence that an administrator explicitly checked a
  * package branch. It is a historical observation, never deployment authority.
+ *
+ * @phpstan-type StoredBranchCheckOutcome 'verified'|'subdirectory_unavailable'|'subdirectory_unverified'|'unable_to_check'|'provider_unavailable'|'branch_unavailable'|'branch_redirected'|'credential_rejected'|'credential_expired'|'credential_unavailable'|'access_denied'|'not_found_or_no_access'|'repository_changed'|'rate_limited'|'provider_unreachable'
+ * @phpstan-type BranchCheckOutcome StoredBranchCheckOutcome|'subdirectory_deferred'
  */
 class RepositoryBranchCheckEvidenceStore {
 
@@ -24,11 +31,49 @@ class RepositoryBranchCheckEvidenceStore {
 	private const MAX_RECORDS = 200;
 
 	/** Every result a check can end with; a stored record keeps the last one, passing or not. */
-	private const OUTCOMES = array( 'verified', 'subdirectory_unavailable', 'subdirectory_unverified', 'unable_to_check', 'provider_unavailable', 'branch_unavailable', 'branch_redirected' );
+	public const OUTCOMES = array(
+		'verified',
+		'subdirectory_unavailable',
+		'subdirectory_unverified',
+		'unable_to_check',
+		'provider_unavailable',
+		'branch_unavailable',
+		'branch_redirected',
+		'credential_rejected',
+		'credential_expired',
+		'credential_unavailable',
+		'access_denied',
+		'not_found_or_no_access',
+		'repository_changed',
+		'rate_limited',
+		'provider_unreachable',
+	);
+
+	/**
+	 * Deployment outcome codes that reflect repository/provider reachability for branch-check evidence.
+	 *
+	 * @var list<string>
+	 */
+	public const DEPLOYMENT_EVIDENCE_CODES = array(
+		DeploymentOutcome::CODE_DEPLOYED,
+		DeploymentOutcome::CODE_NO_CHANGE,
+		DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED,
+		DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_UNAVAILABLE,
+		DeploymentOutcome::CODE_PROVIDER_ACCESS_DENIED,
+		DeploymentOutcome::CODE_PROVIDER_REPOSITORY_MISSING,
+		DeploymentOutcome::CODE_PROVIDER_REFERENCE_UNAVAILABLE,
+		DeploymentOutcome::CODE_PROVIDER_REDIRECTED,
+		DeploymentOutcome::CODE_PROVIDER_REPOSITORY_CHANGED,
+		DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED,
+		DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE,
+		DeploymentOutcome::CODE_PROVIDER_REQUEST_INVALID,
+		DeploymentOutcome::CODE_PROVIDER_FAILED,
+	);
 
 	private ?ActivityStore $activity = null;
 	/** @var array<string,array{id:?int,profile:string,target:string,nonce:string}> */
-	private array $pending = array();
+	private array $pending                    = array();
+	private ?string $last_recorded_checked_at = null;
 
 	public function __construct( ?ActivityStore $activity = null ) {
 		$this->activity = $activity;
@@ -40,10 +85,11 @@ class RepositoryBranchCheckEvidenceStore {
 
 	/** Clear the verification fence before optional reporting or remote work. */
 	public function begin_check( string $type, Package $package, ?string $profile_id ): ActivityProgress {
-		$key     = $this->key( $type, $package );
-		$nonce   = bin2hex( random_bytes( 16 ) );
-		$target  = $this->target_fingerprint( $package );
-		$profile = $this->profile_fingerprint( $package, $profile_id );
+		$this->last_recorded_checked_at = null;
+		$key                            = $this->key( $type, $package );
+		$nonce                          = bin2hex( random_bytes( 16 ) );
+		$target                         = $this->target_fingerprint( $package );
+		$profile                        = $this->profile_fingerprint( $package, $profile_id );
 		$this->mutate(
 			static function ( array $all ) use ( $key, $nonce ): array {
 				unset( $all['records'][ $key ] );
@@ -85,7 +131,187 @@ class RepositoryBranchCheckEvidenceStore {
 	}
 
 	/**
-	 * @return array{outcome: 'verified'|'subdirectory_unavailable'|'subdirectory_unverified'|'unable_to_check'|'provider_unavailable'|'branch_unavailable'|'branch_redirected', checked_at: string}|null
+	 * Map a typed provider failure to the closed branch-check outcome vocabulary.
+	 *
+	 * @return StoredBranchCheckOutcome
+	 */
+	public static function outcome_from_failure( ?ProviderFailure $failure ): string {
+		if ( null === $failure ) {
+			return 'unable_to_check';
+		}
+
+		return match ( $failure->reason ) {
+			'ref_not_found', 'repository_no_default_branch' => 'branch_unavailable',
+			'redirect_blocked' => 'branch_redirected',
+			'credential_rejected', 'credential_format_invalid' => 'credential_rejected',
+			'credential_expired' => 'credential_expired',
+			'credential_missing', 'credential_store_unavailable' => 'credential_unavailable',
+			'permission_denied' => 'access_denied',
+			'repository_not_found_or_no_access', 'repository_not_found', 'owner_not_found' => 'not_found_or_no_access',
+			'repository_identity_changed' => 'repository_changed',
+			'rate_limited', 'rate_limited_secondary' => 'rate_limited',
+			'http_timeout', 'dns_failed', 'tls_failed', 'blocked_by_site', 'transport_other', 'http_5xx', 'response_invalid', 'response_too_large' => 'provider_unreachable',
+			default => 'unable_to_check',
+		};
+	}
+
+	/**
+	 * Map a terminal branch-update deployment attempt outcome code that reflects repository/provider
+	 * reachability into the shared branch-check outcome vocabulary, or null for local/policy outcomes.
+	 *
+	 * Callers must exclude non-update, selected-commit, and expected-identifier attempts (the local
+	 * updater-capability emitters of `provider_unavailable`) before calling this helper.
+	 *
+	 * @param bool $branch_ref_requested True when `requested_ref` was the tracking branch itself rather than a commit SHA.
+	 * @return StoredBranchCheckOutcome|null
+	 */
+	public static function outcome_from_deployment_code( string $code, bool $branch_ref_requested = true ): ?string {
+		return match ( $code ) {
+			DeploymentOutcome::CODE_DEPLOYED, DeploymentOutcome::CODE_NO_CHANGE => 'verified',
+			DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED => 'credential_rejected',
+			DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_UNAVAILABLE => 'credential_unavailable',
+			DeploymentOutcome::CODE_PROVIDER_ACCESS_DENIED => 'access_denied',
+			DeploymentOutcome::CODE_PROVIDER_REPOSITORY_MISSING => 'not_found_or_no_access',
+			DeploymentOutcome::CODE_PROVIDER_REFERENCE_UNAVAILABLE => $branch_ref_requested ? 'branch_unavailable' : null,
+			DeploymentOutcome::CODE_PROVIDER_REDIRECTED => 'branch_redirected',
+			DeploymentOutcome::CODE_PROVIDER_REPOSITORY_CHANGED => 'repository_changed',
+			DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED => 'rate_limited',
+			DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE => 'provider_unreachable',
+			DeploymentOutcome::CODE_PROVIDER_REQUEST_INVALID, DeploymentOutcome::CODE_PROVIDER_FAILED => 'unable_to_check',
+			default => null,
+		};
+	}
+
+	/** Parse a UTC ISO-8601 timestamp (`Y-m-d\TH:i:s\Z`) to Unix seconds, or null if invalid. */
+	public static function utc_timestamp( ?string $value ): ?int {
+		if ( ! is_string( $value ) || 1 !== preg_match( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/', $value ) ) {
+			return null;
+		}
+		$parsed = DateTimeImmutable::createFromFormat( '!Y-m-d\TH:i:s\Z', $value, new DateTimeZone( 'UTC' ) );
+
+		return $parsed instanceof DateTimeImmutable && $parsed->format( 'Y-m-d\TH:i:s\Z' ) === $value
+			? $parsed->getTimestamp()
+			: null;
+	}
+
+	/**
+	 * Resolve a site-local `Y-m-d H:i:s` timestamp into its `[earliest, latest]` UTC Unix-second bounds.
+	 *
+	 * During a DST fall-back overlap, the same wall-clock string maps to two distinct UTC instants; returning
+	 * both bounds lets callers compare conservatively against UTC evidence timestamps.
+	 *
+	 * @return array{earliest: int, latest: int}|null
+	 */
+	public static function local_timestamp_utc_bounds( string $value, DateTimeZone $timezone ): ?array {
+		if ( 1 !== preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $value ) ) {
+			return null;
+		}
+		$parsed = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $value, $timezone );
+		$as_utc = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $value, new DateTimeZone( 'UTC' ) );
+		if ( ! $parsed instanceof DateTimeImmutable || ! $as_utc instanceof DateTimeImmutable || $parsed->format( 'Y-m-d H:i:s' ) !== $value ) {
+			return null;
+		}
+
+		$base_utc    = $parsed->getTimestamp();
+		$offsets     = array( $parsed->getOffset() );
+		$transitions = $timezone->getTransitions( $base_utc - 86400, $base_utc + 86400 );
+		if ( is_array( $transitions ) ) {
+			foreach ( $transitions as $transition ) {
+				if ( is_int( $transition['offset'] ?? null ) ) {
+					$offsets[] = $transition['offset'];
+				}
+			}
+		}
+
+		$wall_as_utc = $as_utc->getTimestamp();
+		$matches     = array();
+		foreach ( array_unique( $offsets ) as $offset ) {
+			$candidate = $wall_as_utc - $offset;
+			$roundtrip = ( new DateTimeImmutable( '@' . $candidate ) )->setTimezone( $timezone );
+			if ( $roundtrip->format( 'Y-m-d H:i:s' ) === $value ) {
+				$matches[] = $candidate;
+			}
+		}
+		if ( array() === $matches ) {
+			return null;
+		}
+
+		return array(
+			'earliest' => min( $matches ),
+			'latest'   => max( $matches ),
+		);
+	}
+
+	/** Current credential-access generation used to invalidate stale observational evidence. */
+	public function current_generation(): int {
+		return $this->all()['generation'];
+	}
+
+	/** Exact UTC `checked_at` written by the most recent `record()` call when its nonce won, or null otherwise. */
+	public function last_recorded_checked_at(): ?string {
+		return $this->last_recorded_checked_at;
+	}
+
+	/**
+	 * Whether a replayed cached branch check has been superseded by a newer stored branch check
+	 * or a newer matching terminal update attempt.
+	 *
+	 * @param array<mixed, mixed>|null $evidence
+	 */
+	public static function is_replayed_check_superseded(
+		?string $replayed_outcome,
+		?string $replayed_at,
+		?array $evidence,
+		bool $provider_unavailable = false
+	): bool {
+		if ( null === $replayed_outcome || null === $evidence ) {
+			return false;
+		}
+		$replayed_normalized = 'subdirectory_deferred' === $replayed_outcome ? 'verified' : $replayed_outcome;
+		$replayed_ts         = self::utc_timestamp( $replayed_at );
+
+		$stored_outcome = is_string( $evidence['outcome'] ?? null ) && in_array( $evidence['outcome'], self::OUTCOMES, true )
+			? $evidence['outcome']
+			: null;
+		$stored_at      = null !== $stored_outcome && is_string( $evidence['checked_at'] ?? null ) && '' !== $evidence['checked_at']
+			? $evidence['checked_at']
+			: null;
+		if ( 'provider_unavailable' === $stored_outcome && ! $provider_unavailable ) {
+			$stored_outcome = null;
+			$stored_at      = null;
+		}
+		$stored_ts = self::utc_timestamp( $stored_at );
+
+		if ( null !== $stored_outcome ) {
+			if ( null !== $replayed_ts && null !== $stored_ts ) {
+				if ( $stored_ts > $replayed_ts || ( $stored_ts === $replayed_ts && $stored_outcome !== $replayed_normalized ) ) {
+					return true;
+				}
+			} elseif ( null === $replayed_ts && $stored_outcome !== $replayed_normalized ) {
+				return true;
+			}
+		}
+
+		$update         = is_array( $evidence['update_attempt'] ?? null ) ? $evidence['update_attempt'] : null;
+		$update_outcome = is_string( $update['outcome'] ?? null ) && in_array( $update['outcome'], self::OUTCOMES, true )
+			? $update['outcome']
+			: null;
+		$update_ts      = null !== $update_outcome
+			? self::utc_timestamp( is_string( $update['earliest_at'] ?? null ) ? $update['earliest_at'] : ( is_string( $update['at'] ?? null ) ? $update['at'] : null ) )
+			: null;
+
+		if ( null !== $update_ts ) {
+			if ( null !== $replayed_ts ) {
+				return $update_ts > $replayed_ts;
+			}
+			return null === $stored_ts || $update_ts > $stored_ts;
+		}
+
+		return false;
+	}
+
+	/**
+	 * @return array{outcome: StoredBranchCheckOutcome, checked_at: string}|null
 	 */
 	public function find( string $type, Package $package, ?string $profile_id ): ?array {
 		$record = $this->all()['records'][ $this->key( $type, $package ) ] ?? null;
@@ -104,7 +330,8 @@ class RepositoryBranchCheckEvidenceStore {
 
 	/** Publish the still-current check's result, whether or not it passed. */
 	public function record( string $type, Package $package, ?string $profile_id, string $outcome, ?string $profile_fingerprint = null ): void {
-		$key = $this->key( $type, $package );
+		$this->last_recorded_checked_at = null;
+		$key                            = $this->key( $type, $package );
 		if ( ! isset( $this->pending[ $key ] ) ) {
 			throw new RuntimeException( 'The repository branch check was not started.' );
 		}
@@ -114,18 +341,20 @@ class RepositoryBranchCheckEvidenceStore {
 		}
 		unset( $profile_id ); // The pre-work capture remains authoritative.
 		unset( $this->pending[ $key ] );
+		$recorded_at = null;
 		$this->mutate(
-			static function ( array $all ) use ( $key, $pending, $outcome, $profile_fingerprint ): array {
+			static function ( array $all ) use ( $key, $pending, $outcome, $profile_fingerprint, &$recorded_at ): array {
 				$current = $all['records'][ $key ] ?? null;
 				if ( ! is_array( $current ) || ( $current['nonce'] ?? null ) !== $pending['nonce'] ) {
 					return $all;
 				}
 				unset( $all['records'][ $key ] );
 				if ( in_array( $outcome, self::OUTCOMES, true ) ) {
+					$recorded_at            = gmdate( 'Y-m-d\\TH:i:s\\Z' );
 					$all['records'][ $key ] = array(
 						'nonce'      => $pending['nonce'],
 						'outcome'    => $outcome,
-						'checked_at' => gmdate( 'Y-m-d\\TH:i:s\\Z' ),
+						'checked_at' => $recorded_at,
 						'target'     => $pending['target'],
 						'profile'    => $profile_fingerprint ?? $pending['profile'],
 					);
@@ -133,15 +362,20 @@ class RepositoryBranchCheckEvidenceStore {
 				return $all;
 			}
 		);
-		$status = match ( $outcome ) {
+		$this->last_recorded_checked_at = $recorded_at;
+		$status                         = match ( $outcome ) {
 			'verified' => 'succeeded',
-			'subdirectory_unavailable', 'branch_unavailable', 'branch_redirected' => 'rejected',
+			'subdirectory_unavailable', 'branch_unavailable', 'branch_redirected', 'credential_rejected', 'credential_expired', 'access_denied', 'not_found_or_no_access', 'repository_changed' => 'rejected',
 			default => 'failed',
 		};
 		$effect = in_array( $outcome, array( 'verified', 'subdirectory_unavailable' ), true ) ? 'established' : 'none';
 		$reason = match ( $outcome ) {
 			'branch_unavailable' => 'ref_not_found',
 			'branch_redirected' => 'redirect_blocked',
+			'credential_unavailable' => 'credential_store_unavailable',
+			'access_denied' => 'permission_denied',
+			'not_found_or_no_access' => 'repository_not_found_or_no_access',
+			'repository_changed' => 'repository_identity_changed',
 			default => $outcome,
 		};
 		$this->activity_store()->complete( $pending['id'], $status, $reason, effect: $effect );

@@ -46,9 +46,10 @@ if ( ! function_exists( __NAMESPACE__ . '\\is_wp_error' ) ) {
 
 if ( ! function_exists( __NAMESPACE__ . '\\wp_strip_all_tags' ) ) {
 	function wp_strip_all_tags( mixed $value, bool $remove_breaks = false ): string {
-		unset( $remove_breaks );
+		$value = (string) preg_replace( '@<(script|style)[^>]*?>.*?</\\1>@si', '', (string) $value );
+		$value = (string) preg_replace( '/<[^>]*>/', '', $value );
 
-		return (string) $value;
+		return $remove_breaks ? trim( (string) preg_replace( '/[\r\n\t ]+/', ' ', $value ) ) : $value;
 	}
 }
 

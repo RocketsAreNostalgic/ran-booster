@@ -2732,7 +2732,7 @@ final class PackageOperationServiceTest extends TestCase {
 	}
 
 	public function test_admin_and_transporter_adoption_preserve_resolved_opaque_provider_repository_ids_with_backslashes(): void {
-		foreach ( array( "opaque\\id'42", "opaque\\\\id'42", '565105478', '{123e4567-e89b-12d3-a456-426614174000}' ) as $repository_id ) {
+		foreach ( array( "opaque\\id'42", "opaque\\\\id'42", '565105478', '{123e4567-e89b-12d3-a456-426614174000}', 'opaque<1>id', "<repo>\\id'42\"  v2" ) as $repository_id ) {
 			$admin_plugin       = Plugin::from_wp_array(
 				'example/example.php',
 				array(
@@ -2818,11 +2818,13 @@ final class PackageOperationServiceTest extends TestCase {
 					array(
 						'provider_repository_id'          => $repository_id,
 						'expected_provider_repository_id' => $repository_id,
-						'expected_adoption_token'         => 'gh:' . $repository_id . ':11111111-1111-4111-8111-111111111111',
+						'expected_adoption_token'         => 'gh:' . rawurlencode( $repository_id ) . ':11111111-1111-4111-8111-111111111111',
 					)
 				)
 			);
 			self::assertSame( $repository_id, $edit_operation->provider_repository_id, $repository_id );
+			self::assertSame( $repository_id, $edit_operation->expected_package['provider_repository_id'] ?? null, $repository_id );
+			self::assertTrue( $edit_operation->has_expected_package(), $repository_id );
 		}
 
 		$stripped_control_chars = PackageOperation::from_input(

@@ -31,6 +31,22 @@ final class PackageAdminController {
 	/** Provider answers that mean "try later", not "this repository is wrong". */
 	private const TRANSIENT_LOOKUP_CODES = array( 429, 502, 503, 504 );
 
+	/** Browser-submitted package snapshot fields decoded once at the HTTP boundary before PackageOperation::from_input(). */
+	private const EXPECTED_PACKAGE_FIELDS = array(
+		'expected_provider',
+		'expected_provider_repository_id',
+		'expected_repository',
+		'expected_branch',
+		'expected_credential_id',
+		'expected_subdirectory',
+		'expected_private',
+		'expected_package_slug',
+		'expected_deployment_policy',
+		'expected_source',
+		'expected_adoption_token',
+		'expected_source_revision',
+	);
+
 	public function __construct(
 		private ?PackageOperationService $operations = null,
 		private ?PackageRepositoryRequestResolver $repositories = null,
@@ -113,6 +129,11 @@ final class PackageAdminController {
 			$request = $this->resolve( $dashboard, $action, $request, $stored_package );
 			if ( null === $request ) {
 				return false;
+			}
+		}
+		foreach ( self::EXPECTED_PACKAGE_FIELDS as $field ) {
+			if ( is_string( $request[ $field ] ?? null ) ) {
+				$request[ $field ] = wp_unslash( $request[ $field ] );
 			}
 		}
 

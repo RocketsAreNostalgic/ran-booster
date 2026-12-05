@@ -179,7 +179,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		$pipes       = array();
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Independent PHP worker exercises concurrent delete() against a held lock.
 		$waiter = proc_open(
-			array( PHP_BINARY, '-r', $waiter_code, dirname( __DIR__, 2 ) . '/vendor/autoload.php', $this->secrets_path ),
+			array( PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=-1', '-r', $waiter_code, dirname( __DIR__, 2 ) . '/vendor/autoload.php', $this->secrets_path ),
 			array(
 				1 => array( 'pipe', 'w' ),
 				2 => array( 'pipe', 'w' ),
@@ -194,12 +194,14 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		flock( $holder, LOCK_UN );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the lock-holder fixture handle.
 		fclose( $holder );
+		$waiter_stdout = stream_get_contents( $pipes[1] );
 		$waiter_stderr = stream_get_contents( $pipes[2] );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close subprocess pipes before proc_close.
 		fclose( $pipes[1] );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close subprocess pipes before proc_close.
 		fclose( $pipes[2] );
 		self::assertSame( 1, proc_close( $waiter ) );
+		self::assertSame( '', $waiter_stdout );
 		self::assertSame( '', $waiter_stderr );
 		self::assertFileDoesNotExist( $this->capture_path );
 
@@ -211,7 +213,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 			$worker_pipes = array();
 			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Independent PHP workers prove racing deletes are idempotent and warning-free.
 			$process = proc_open(
-				array( PHP_BINARY, '-r', $delete_code, dirname( __DIR__, 2 ) . '/vendor/autoload.php', $this->secrets_path ),
+				array( PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=-1', '-r', $delete_code, dirname( __DIR__, 2 ) . '/vendor/autoload.php', $this->secrets_path ),
 				array(
 					1 => array( 'pipe', 'w' ),
 					2 => array( 'pipe', 'w' ),
@@ -223,12 +225,14 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		}
 		$deleted_count = 0;
 		foreach ( $workers as [ $process, $worker_pipes ] ) {
+			$stdout = stream_get_contents( $worker_pipes[1] );
 			$stderr = stream_get_contents( $worker_pipes[2] );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close subprocess pipes before proc_close.
 			fclose( $worker_pipes[1] );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close subprocess pipes before proc_close.
 			fclose( $worker_pipes[2] );
 			$exit = proc_close( $process );
+			self::assertSame( '', $stdout );
 			self::assertSame( '', $stderr );
 			self::assertContains( $exit, array( 0, 1 ) );
 			$deleted_count += 0 === $exit ? 1 : 0;
@@ -252,7 +256,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		$pipes         = array();
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Independent worker exercises vanished-inode delete() race.
 		$waiter = proc_open(
-			array( PHP_BINARY, '-r', $delete_waiter, $autoload, $this->secrets_path ),
+			array( PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=-1', '-r', $delete_waiter, $autoload, $this->secrets_path ),
 			array(
 				1 => array( 'pipe', 'w' ),
 				2 => array( 'pipe', 'w' ),
@@ -269,12 +273,14 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		flock( $holder, LOCK_UN );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release held inode X handle.
 		fclose( $holder );
+		$stdout = stream_get_contents( $pipes[1] );
 		$stderr = stream_get_contents( $pipes[2] );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close worker pipes.
 		fclose( $pipes[1] );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close worker pipes.
 		fclose( $pipes[2] );
 		self::assertSame( 1, proc_close( $waiter ) );
+		self::assertSame( '', $stdout );
 		self::assertSame( '', $stderr );
 		$survivor = $capture->snapshot();
 		self::assertSame( 'active', $survivor['state'] );
@@ -290,7 +296,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		$pipes       = array();
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Independent worker exercises vanished-inode stop() race.
 		$waiter = proc_open(
-			array( PHP_BINARY, '-r', $stop_waiter, $autoload, $this->secrets_path, (string) $this->now ),
+			array( PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=-1', '-r', $stop_waiter, $autoload, $this->secrets_path, (string) $this->now ),
 			array(
 				1 => array( 'pipe', 'w' ),
 				2 => array( 'pipe', 'w' ),
@@ -326,7 +332,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		$pipes        = array();
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Independent worker exercises vanished-inode start() retry.
 		$waiter = proc_open(
-			array( PHP_BINARY, '-r', $start_waiter, $autoload, $this->secrets_path, (string) $this->now ),
+			array( PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=-1', '-r', $start_waiter, $autoload, $this->secrets_path, (string) $this->now ),
 			array(
 				1 => array( 'pipe', 'w' ),
 				2 => array( 'pipe', 'w' ),
@@ -372,7 +378,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 			$pipes          = array();
 			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Independent worker proves symlink replacement is still rejected even when nlink === 0.
 			$waiter = proc_open(
-				array( PHP_BINARY, '-r', $symlink_waiter, $autoload, $this->secrets_path, (string) $this->now ),
+				array( PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=-1', '-r', $symlink_waiter, $autoload, $this->secrets_path, (string) $this->now ),
 				array(
 					1 => array( 'pipe', 'w' ),
 					2 => array( 'pipe', 'w' ),
@@ -408,13 +414,13 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		$capture  = $this->capture();
 		$capture->start();
 
-		$stress_code = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Logging/LoggingWordPressFunctions.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); $id = (int) $argv[4]; for ($i = 0; $i < 20; ++$i) { $op = ($id + $i) % 5; if (0 === $op) { $capture->start(); } elseif (1 === $op) { $capture->delete(); } elseif (2 === $op) { $capture->append("stress-" . $id . "-" . $i); } elseif (3 === $op) { $capture->stop(); } else { $s = $capture->snapshot(); if (!in_array($s["state"], array("active", "retained", "inactive"), true)) { fwrite(STDERR, "unexpected-state:" . $s["state"] . "\n"); exit(3); } } } exit(0);';
+		$stress_code = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Logging/LoggingWordPressFunctions.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); $id = (int) $argv[4]; for ($i = 0; $i < 40; ++$i) { $op = ($id + $i) % 5; if (0 === $op) { $capture->start(); } elseif (1 === $op) { $capture->delete(); } elseif (2 === $op) { $capture->append("stress-" . $id . "-" . $i); } elseif (3 === $op) { $capture->stop(); } else { $s = $capture->snapshot(); if (!in_array($s["state"], array("active", "retained", "inactive"), true)) { fwrite(STDERR, "unexpected-state:" . $s["state"] . "\n"); exit(3); } } } exit(0);';
 		$workers     = array();
 		foreach ( range( 1, 8 ) as $worker_id ) {
 			$pipes = array();
-			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- 8-process mixed start/delete/append/stop/snapshot stress test.
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- 8-process mixed start/delete/append/stop/snapshot stress test with errors directed to stderr.
 			$process = proc_open(
-				array( PHP_BINARY, '-r', $stress_code, $autoload, $this->secrets_path, (string) $this->now, (string) $worker_id ),
+				array( PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=-1', '-r', $stress_code, $autoload, $this->secrets_path, (string) $this->now, (string) $worker_id ),
 				array(
 					1 => array( 'pipe', 'w' ),
 					2 => array( 'pipe', 'w' ),
@@ -425,12 +431,14 @@ final class TemporaryDebugCaptureTest extends TestCase {
 			$workers[] = array( $process, $pipes );
 		}
 		foreach ( $workers as [ $process, $pipes ] ) {
+			$stdout = stream_get_contents( $pipes[1] );
 			$stderr = stream_get_contents( $pipes[2] );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close worker pipes before proc_close.
 			fclose( $pipes[1] );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close worker pipes before proc_close.
 			fclose( $pipes[2] );
 			self::assertSame( 0, proc_close( $process ), (string) $stderr );
+			self::assertSame( '', $stdout );
 			self::assertSame( '', $stderr );
 		}
 		self::assertContains( $capture->snapshot()['state'], array( 'active', 'retained', 'inactive' ) );
@@ -438,20 +446,34 @@ final class TemporaryDebugCaptureTest extends TestCase {
 	}
 
 	public function test_read_only_0400_capture_can_be_verified_and_deleted(): void {
-		$capture = $this->capture();
-		$capture->start();
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Verify preflight and uninstall/delete agree on read-only owned capture files.
-		self::assertTrue( chmod( $this->capture_path, 0400 ) );
+		$capture  = $this->capture();
+		$warnings = array();
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert zero PHP warnings during read-only fallback deletion.
+		set_error_handler(
+			static function ( int $severity, string $message ) use ( &$warnings ): bool {
+				$warnings[] = $severity . ':' . $message;
 
-		$capture->assert_managed_storage_deletable();
-		$capture->delete_managed_storage();
-		self::assertFileDoesNotExist( $this->capture_path );
+				return true;
+			}
+		);
+		try {
+			$capture->start();
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Verify preflight and uninstall/delete agree on read-only owned capture files.
+			self::assertTrue( chmod( $this->capture_path, 0400 ) );
 
-		$capture->start();
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Verify explicit delete() also removes read-only owned capture files.
-		self::assertTrue( chmod( $this->capture_path, 0400 ) );
-		self::assertTrue( $capture->delete() );
-		self::assertFileDoesNotExist( $this->capture_path );
+			$capture->assert_managed_storage_deletable();
+			$capture->delete_managed_storage();
+			self::assertFileDoesNotExist( $this->capture_path );
+
+			$capture->start();
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Verify explicit delete() also removes read-only owned capture files without warnings.
+			self::assertTrue( chmod( $this->capture_path, 0400 ) );
+			self::assertTrue( $capture->delete() );
+			self::assertFileDoesNotExist( $this->capture_path );
+		} finally {
+			restore_error_handler();
+		}
+		self::assertSame( array(), $warnings );
 	}
 
 	public function test_crash_truncated_and_empty_capture_can_be_deleted_restarted_and_uninstalled(): void {

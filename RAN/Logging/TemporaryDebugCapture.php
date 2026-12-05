@@ -76,7 +76,6 @@ final class TemporaryDebugCapture {
 
 				return $this->snapshot_from_document( $document, 'active' );
 			},
-			false,
 			null,
 			self::MAX_LOCK_RETRIES
 		);
@@ -94,7 +93,7 @@ final class TemporaryDebugCapture {
 
 		$this->assert_writable_location();
 
-		for ( $attempt = 0; $attempt < 3; ++$attempt ) {
+		for ( $attempt = 0; ; ++$attempt ) {
 			$result = $this->with_locked_file(
 				'r+b',
 				LOCK_EX,
@@ -120,7 +119,6 @@ final class TemporaryDebugCapture {
 
 					return $this->snapshot_from_document( $document, 'retained' );
 				},
-				true,
 				fn(): array => $this->empty_snapshot( 'inactive' )
 			);
 			if ( null !== $result ) {
@@ -128,8 +126,6 @@ final class TemporaryDebugCapture {
 			}
 			usleep( 1000 );
 		}
-
-		throw new RuntimeException( 'The Booster debug capture guard is invalid.' );
 	}
 
 	/**
@@ -241,7 +237,6 @@ final class TemporaryDebugCapture {
 					'rb',
 					LOCK_SH,
 					fn ( $handle ): string => $this->read_handle_bytes( $handle ),
-					true,
 					static fn(): ?string => null,
 					self::MAX_LOCK_RETRIES
 				);
@@ -249,13 +244,12 @@ final class TemporaryDebugCapture {
 					if ( ! $this->capture_exists() ) {
 						return $this->empty_snapshot( 'inactive' );
 					}
-					usleep( 1000 );
-					continue;
-				}
-				if ( '' !== $bytes ) {
+				} elseif ( '' !== $bytes ) {
 					break;
 				}
-				usleep( 1000 );
+				if ( $attempt < 2 ) {
+					usleep( 1000 );
+				}
 			}
 			if ( null === $bytes ) {
 				return $this->empty_snapshot( 'inactive' );
@@ -270,7 +264,7 @@ final class TemporaryDebugCapture {
 		if ( $this->expired( $document ) ) {
 			try {
 				$deleted = $this->with_locked_file(
-					'rb',
+					'r+b',
 					LOCK_EX,
 					function ( $handle ): bool {
 						$current = $this->parse_document( $this->read_handle_bytes( $handle ) );
@@ -281,8 +275,9 @@ final class TemporaryDebugCapture {
 
 						return true;
 					},
-					true,
-					static fn(): bool => true
+					static fn(): bool => true,
+					0,
+					true
 				);
 				if ( $deleted ) {
 					return $this->empty_snapshot( 'inactive' );
@@ -339,7 +334,8 @@ final class TemporaryDebugCapture {
 					$this->write_handle( $handle, $document );
 
 					return true;
-				}
+				},
+				static fn(): bool => false
 			);
 		} catch ( Throwable ) {
 			return false;
@@ -352,7 +348,7 @@ final class TemporaryDebugCapture {
 	 */
 	private function delete_verified_capture(): bool {
 		return $this->with_locked_file(
-			'rb',
+			'r+b',
 			LOCK_EX,
 			function ( $handle ): bool {
 				$this->assert_owned_or_recoverable( $this->read_handle_bytes( $handle ) );
@@ -360,8 +356,9 @@ final class TemporaryDebugCapture {
 
 				return true;
 			},
-			true,
-			static fn(): bool => false
+			static fn(): bool => false,
+			0,
+			true
 		);
 	}
 
@@ -376,29 +373,31 @@ final class TemporaryDebugCapture {
 		string $mode,
 		int $lock_type,
 		callable $operation,
-		bool $silence_open = false,
 		?callable $on_vanished = null,
-		int $vanished_retries = 0
+		int $vanished_retries = 0,
+		bool $fallback_read_only = false
 	): mixed {
 		$path = $this->path;
 		if ( null === $path ) {
 			throw new RuntimeException( 'Refusing to access an invalid Booster debug capture.' );
 		}
 
+		$tolerate_enoent = null !== $on_vanished;
 		for ( $attempt = 0; $attempt <= $vanished_retries; ++$attempt ) {
 			clearstatcache( true, $path );
 			if ( is_link( $path ) ) {
 				throw new RuntimeException( 'Refusing to access an invalid Booster debug capture.' );
 			}
 
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open the capture file directly for flock serialization; race-tolerant callers silence ENOENT.
-			$handle = $silence_open ? @fopen( $path, $mode ) : fopen( $path, $mode );
+			$enoent = false;
+			$handle = $this->open_capture_handle( $path, $mode, $tolerate_enoent, $fallback_read_only, $enoent );
 			if ( false === $handle ) {
-				if ( null !== $on_vanished && ! $this->capture_exists() ) {
+				if ( $enoent && null !== $on_vanished ) {
+					if ( $attempt < $vanished_retries && $this->capture_exists() ) {
+						continue;
+					}
+
 					return $on_vanished();
-				}
-				if ( $silence_open && $attempt < $vanished_retries && $this->capture_exists() ) {
-					continue;
 				}
 
 				throw new RuntimeException( 'Could not open the Booster debug capture.' );
@@ -427,6 +426,65 @@ final class TemporaryDebugCapture {
 		}
 
 		throw new RuntimeException( 'Refusing to access an invalid Booster debug capture.' );
+	}
+
+	/**
+	 * Open the capture file directly while distinguishing ENOENT races from
+	 * permission/path errors so non-ENOENT warnings still propagate.
+	 *
+	 * @return resource|false
+	 */
+	private function open_capture_handle(
+		string $path,
+		string $mode,
+		bool $tolerate_enoent,
+		bool $fallback_read_only,
+		bool &$enoent
+	) {
+		$enoent = false;
+		if ( ! $tolerate_enoent && ! $fallback_read_only ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open the capture file directly for flock serialization.
+			return fopen( $path, $mode );
+		}
+
+		$handle = $this->fopen_detecting_enoent( $path, $mode, $fallback_read_only, $enoent );
+		if ( false !== $handle || $enoent || ! $fallback_read_only ) {
+			return $handle;
+		}
+
+		return $this->fopen_detecting_enoent( $path, 'rb', false, $enoent );
+	}
+
+	/**
+	 * @return resource|false
+	 */
+	private function fopen_detecting_enoent( string $path, string $mode, bool $suppress_all_warnings, bool &$enoent ) {
+		$enoent   = false;
+		$previous = null;
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Suppress ENOENT (and speculative r+b fallback) warnings while forwarding real errors to any existing handler.
+		$previous = set_error_handler(
+			static function ( int $severity, string $message, string $file = '', int $line = 0 ) use ( $suppress_all_warnings, &$enoent, &$previous ): bool {
+				if ( E_WARNING === $severity && ( str_contains( $message, 'No such file or directory' ) || str_contains( $message, 'cannot find the file' ) ) ) {
+					$enoent = true;
+
+					return true;
+				}
+				if ( $suppress_all_warnings && E_WARNING === $severity ) {
+					return true;
+				}
+				if ( is_callable( $previous ) ) {
+					return (bool) $previous( $severity, $message, $file, $line );
+				}
+
+				return false;
+			}
+		);
+		try {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open the capture file directly for flock serialization.
+			return fopen( $path, $mode );
+		} finally {
+			restore_error_handler();
+		}
 	}
 
 	/**

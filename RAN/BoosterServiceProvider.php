@@ -273,7 +273,8 @@ final class BoosterServiceProvider {
 			new ManagedPluginFailureRows(
 				$container->make( PluginRepository::class ),
 				$background_failure_monitor,
-				$provider_tab_links
+				$provider_tab_links,
+				$container->make( ThemeRepository::class )
 			)
 		);
 		$container->bind( WordPressCorePackageExecutor::class, new WordPressCorePackageExecutor() );

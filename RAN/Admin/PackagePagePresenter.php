@@ -91,6 +91,65 @@ final class PackagePagePresenter {
 	}
 
 	/**
+	 * Read WordPress's currently active theme stylesheet and parent template once per render.
+	 *
+	 * @return array{stylesheet: string, template: string}
+	 */
+	public static function active_theme_state(): array {
+		if ( function_exists( 'get_stylesheet' ) && function_exists( 'get_template' ) ) {
+			return array(
+				'stylesheet' => (string) get_stylesheet(),
+				'template'   => (string) get_template(),
+			);
+		}
+		if ( function_exists( 'wp_get_theme' ) ) {
+			$theme = wp_get_theme();
+
+			return array(
+				'stylesheet' => (string) $theme->get_stylesheet(),
+				'template'   => (string) $theme->get_template(),
+			);
+		}
+
+		return array(
+			'stylesheet' => '',
+			'template'   => '',
+		);
+	}
+
+	/**
+	 * Resolve a managed plugin or theme's WordPress activation state for list and edit screens (#892).
+	 *
+	 * @param array{stylesheet: string, template: string}|null $active_theme Pre-read active theme pair for lists.
+	 * @return array{active: bool, label: string, intent: 'stable'|'informational'|'none'}
+	 */
+	public static function wordpress_state( string $type, string $identifier, ?array $active_theme = null ): array {
+		if ( 'plugin' === $type ) {
+			$active = '' !== $identifier && function_exists( 'is_plugin_active' ) && is_plugin_active( $identifier );
+
+			return array(
+				'active' => $active,
+				'label'  => $active ? __( 'Enabled', 'ran-booster' ) : __( 'Disabled', 'ran-booster' ),
+				'intent' => $active ? 'stable' : 'none',
+			);
+		}
+
+		$theme  = $active_theme ?? self::active_theme_state();
+		$active = '' !== $identifier && $theme['stylesheet'] === $identifier;
+		$parent = ! $active && '' !== $identifier && $theme['template'] === $identifier;
+
+		return array(
+			'active' => $active,
+			'label'  => $active
+				? __( 'Active', 'ran-booster' )
+				: ( $parent ? __( 'Parent of active', 'ran-booster' ) : __( 'Inactive', 'ran-booster' ) ),
+			'intent' => $active
+				? 'stable'
+				: ( $parent ? 'informational' : 'none' ),
+		);
+	}
+
+	/**
 	 * Whether an Automatic Branch package on a push-capable site has no signed push on record.
 	 *
 	 * Uses only verified push delivery evidence (never ping timestamps); returns false when

@@ -2214,6 +2214,7 @@ final class RepeatPackageViewTest extends TestCase {
 		$form = $this->form_by_id( $html, 'ran-booster-package-create-form' );
 
 		self::assertStringContainsString( 'Connect this installed plugin: <code>my-plugin/my-plugin.php</code>', $form );
+		self::assertStringContainsString( 'placeholder="example/plugin"', $form );
 		self::assertStringNotContainsString( 'To restore published-release management', $form );
 		self::assertStringContainsString( '<input type="hidden" name="ran_booster[exact_identifier]" value="1">', $form );
 		self::assertStringContainsString( '<input type="hidden" name="ran_booster[dry-run]" value="1">', $form );

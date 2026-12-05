@@ -15,19 +15,42 @@ if ( ! class_exists( 'WP_Theme' ) ) {
 		}
 
 		public function get_template(): string {
-			return $this->stylesheet;
+			$entry = $this->entry();
+
+			return is_string( $entry['template'] ?? null ) ? $entry['template'] : $this->stylesheet;
 		}
 
-		public function get( string $header ): string {
+		/** @return string|false */
+		public function get( string $header ): string|false {
+			$entry   = $this->entry();
+			$headers = is_array( $entry['headers'] ?? null ) ? $entry['headers'] : array();
+			if ( array_key_exists( $header, $headers ) ) {
+				return is_string( $headers[ $header ] ) ? $headers[ $header ] : false;
+			}
+
 			return 'Name' === $header ? 'Example theme' : '';
 		}
 
 		public function exists(): bool {
-			return true;
+			$entry = $this->entry();
+
+			return ! array_key_exists( 'exists', $entry ) || true === $entry['exists'];
 		}
 
-		public function errors(): false {
-			return false;
+		/** @return \WP_Error|false */
+		public function errors(): \WP_Error|false {
+			$entry = $this->entry();
+
+			return $entry['errors'] ?? false;
+		}
+
+		/** @return array<string, mixed> */
+		private function entry(): array {
+			$all = $GLOBALS['ran_booster_wp_theme_stub_data'] ?? array();
+
+			return is_array( $all ) && is_array( $all[ $this->stylesheet ] ?? null )
+				? $all[ $this->stylesheet ]
+				: array();
 		}
 	}
 }

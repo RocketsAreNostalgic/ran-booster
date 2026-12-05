@@ -67,6 +67,9 @@ class Booster {
 	/** @var array{managed: array<string, Package>|null, eligibility: \RAN\Admin\PackageConnectionEligibility|null}|null Plugins-screen row state, read on first use. */
 	private ?array $plugin_row_state = null;
 
+	/** @var array{managed: array<string, Package>|null, eligibility: \RAN\Admin\PackageConnectionEligibility|null}|null Themes-screen row state, read on first use. */
+	private ?array $theme_row_state = null;
+
 	/** @internal Core constructs the live runtime with its request-local container. */
 	public function __construct( ?CoreContainer $container = null ) {
 		$this->container = $container ?? new CoreContainer();
@@ -78,6 +81,7 @@ class Booster {
 		add_action( 'admin_init', array( $this, 'maybe_upgrade_database' ) );
 		add_action( 'wp_scheduled_delete', array( $this, 'prune_activity' ) );
 		add_action( 'admin_init', array( $this, 'register_plugin_action_links' ) );
+		add_action( 'admin_init', array( $this, 'register_theme_action_links' ) );
 		add_action( 'admin_init', $this->service_callback( 'RAN\Dispatcher', 'dispatch_post_requests' ) );
 		add_action(
 			'wp_ajax_' . \RAN\Admin\RepositoryPickerController::AJAX_ACTION,
@@ -165,6 +169,7 @@ class Booster {
 		// Per-site option, so not on network screens.
 		add_action( 'admin_notices', $supplier_notice );
 		add_action( 'load-plugins.php', $this->service_callback( \RAN\Admin\ManagedPluginFailureRows::class, 'register' ) );
+		add_action( 'load-themes.php', $this->service_callback( \RAN\Admin\ManagedPluginFailureRows::class, 'register_themes' ) );
 	}
 
 	/** @return null */
@@ -629,6 +634,26 @@ class Booster {
 	}
 
 	/**
+	 * Register action links for the native Themes screen only, so other admin
+	 * screens and AJAX requests read no inventory or theme headers (#892).
+	 */
+	public function register_theme_action_links(): void {
+		add_action( 'load-themes.php', array( $this, 'prepare_theme_action_links' ) );
+	}
+
+	public function prepare_theme_action_links(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		$this->theme_row_state = null;
+		if ( is_multisite() ) {
+			add_filter( 'theme_action_links', array( $this, 'filter_theme_action_links' ), 10, 3 );
+			return;
+		}
+		add_filter( 'wp_prepare_themes_for_js', array( $this, 'filter_prepared_themes_for_js' ) );
+	}
+
+	/**
 	 * @param mixed $links       Row links from WordPress or other plugins.
 	 * @param mixed $plugin_file Plugin basename.
 	 * @param mixed $plugin_data Installed plugin headers.
@@ -646,67 +671,176 @@ class Booster {
 			}
 			return $links;
 		}
-		$this->plugin_row_state ??= $this->plugin_row_state();
-		if ( null === $this->plugin_row_state['managed'] ) {
-			return $links;
-		}
-		$base = is_multisite() ? network_admin_url( 'admin.php' ) : get_admin_url( null, 'admin.php' );
-		if ( isset( $this->plugin_row_state['managed'][ $plugin_file ] ) ) {
-			$package = $this->plugin_row_state['managed'][ $plugin_file ]->get_identifier();
-			$args    = array( 'page' => 'ran-booster-plugins' ) + ( $package === $plugin_file ? array( 'package' => rawurlencode( $plugin_file ) ) : array() );
-			$links[] = '<a href="' . esc_url( add_query_arg( $args, $base ) ) . '">' . esc_html__( 'Manage with Booster', 'ran-booster' ) . '</a>';
-			return $links;
-		}
-		$eligibility       = $this->plugin_row_state['eligibility'];
-		$update_uri        = is_array( $plugin_data ) && is_string( $plugin_data['UpdateURI'] ?? null ) ? $plugin_data['UpdateURI'] : '';
-		$installed_version = is_array( $plugin_data ) && is_string( $plugin_data['Version'] ?? null ) ? $plugin_data['Version'] : null;
-		$connection        = null !== $eligibility && \RAN\Admin\PackageConnectionEligibility::is_supported_plugin_file( $plugin_file )
-			? $eligibility->connection( $plugin_file, $update_uri, $installed_version )
-			: null;
-		if ( null !== $connection ) {
-			$args    = array_map(
-				'rawurlencode',
-				array_filter(
-					array(
-						'page'       => 'ran-booster-plugins-create',
-						'connect'    => $plugin_file,
-						'provider'   => $connection['provider'],
-						'repository' => $connection['repository'],
-					)
-				)
-			);
-			$links[] = '<a href="' . esc_url( add_query_arg( $args, $base ) ) . '">' . esc_html__( 'Connect to Booster', 'ran-booster' ) . '</a>';
+		$this->plugin_row_state ??= $this->package_row_state( 'plugin' );
+		$update_uri               = is_array( $plugin_data ) && is_string( $plugin_data['UpdateURI'] ?? null ) ? $plugin_data['UpdateURI'] : '';
+		$installed_version        = is_array( $plugin_data ) && is_string( $plugin_data['Version'] ?? null ) ? $plugin_data['Version'] : null;
+		$link                     = $this->package_action_link( 'plugin', $plugin_file, $update_uri, $installed_version, $this->plugin_row_state );
+		if ( null !== $link ) {
+			$links[] = $link;
 		}
 
 		return $links;
 	}
 
 	/**
-	 * Read the managed inventory once per Plugins screen. Optional links must not
-	 * prevent access to damaged-settings review and removal, so a storage failure
-	 * offers neither link: an unknown inventory cannot prove a plugin unmanaged.
+	 * Add "Manage with Booster" or "Connect to Booster" links inside WordPress's
+	 * single-site Themes screen details payload (#892).
 	 *
+	 * @param mixed $prepared_themes Themes prepared for themes.php JavaScript.
+	 * @return mixed
+	 */
+	public function filter_prepared_themes_for_js( $prepared_themes ) {
+		if ( ! is_array( $prepared_themes ) || array() === $prepared_themes ) {
+			return $prepared_themes;
+		}
+		$this->theme_row_state ??= $this->package_row_state( 'theme' );
+		if ( null === $this->theme_row_state['managed'] ) {
+			return $prepared_themes;
+		}
+		$installed_themes = null;
+		foreach ( $prepared_themes as $key => $theme_data ) {
+			if ( ! is_array( $theme_data ) ) {
+				continue;
+			}
+			$stylesheet = is_string( $theme_data['id'] ?? null )
+				? $theme_data['id']
+				: ( is_string( $key ) ? $key : '' );
+			if ( '' === $stylesheet ) {
+				continue;
+			}
+			$link = null;
+			if ( isset( $this->theme_row_state['managed'][ $stylesheet ] ) ) {
+				$link = $this->package_action_link( 'theme', $stylesheet, '', null, $this->theme_row_state );
+			} elseif ( null !== $this->theme_row_state['eligibility']
+				&& \RAN\Admin\PackageConnectionEligibility::is_supported_theme_stylesheet( $stylesheet ) ) {
+				$installed_themes ??= wp_get_themes();
+				$wp_theme           = $installed_themes[ $stylesheet ] ?? null;
+				if ( $wp_theme instanceof \WP_Theme && $wp_theme->exists() && false === $wp_theme->errors() ) {
+					$raw_update_uri    = $wp_theme->get( 'UpdateURI' );
+					$raw_version       = $wp_theme->get( 'Version' );
+					$update_uri        = is_string( $raw_update_uri ) ? $raw_update_uri : '';
+					$installed_version = is_string( $raw_version ) ? $raw_version : null;
+					$link              = $this->package_action_link( 'theme', $stylesheet, $update_uri, $installed_version, $this->theme_row_state );
+				}
+			}
+			if ( null !== $link ) {
+				$description                            = is_string( $theme_data['description'] ?? null ) ? $theme_data['description'] : '';
+				$prefix                                 = '' !== trim( $description ) ? $description . '<br>' : '';
+				$prepared_themes[ $key ]['description'] = $prefix . '<span class="ran-booster-theme-action">' . $link . '</span>';
+			}
+		}
+
+		return $prepared_themes;
+	}
+
+	/**
+	 * Add "Manage with Booster" or "Connect to Booster" row links on Multisite's
+	 * Themes list table (#892).
+	 *
+	 * @param mixed $links   Row links from WordPress or other plugins.
+	 * @param mixed $theme   WP_Theme object for the current row.
+	 * @param mixed $context Themes screen status view.
+	 * @return mixed
+	 */
+	public function filter_theme_action_links( $links, $theme = null, $context = '' ) {
+		if ( ! is_array( $links ) || ! $theme instanceof \WP_Theme || 'broken' === $context ) {
+			return $links;
+		}
+		$stylesheet              = $theme->get_stylesheet();
+		$this->theme_row_state ??= $this->package_row_state( 'theme' );
+		if ( null === $this->theme_row_state['managed'] ) {
+			return $links;
+		}
+		if ( ! isset( $this->theme_row_state['managed'][ $stylesheet ] ) && ( ! $theme->exists() || false !== $theme->errors() ) ) {
+			return $links;
+		}
+		$raw_update_uri    = $theme->get( 'UpdateURI' );
+		$raw_version       = $theme->get( 'Version' );
+		$update_uri        = is_string( $raw_update_uri ) ? $raw_update_uri : '';
+		$installed_version = is_string( $raw_version ) ? $raw_version : null;
+		$link              = $this->package_action_link( 'theme', $stylesheet, $update_uri, $installed_version, $this->theme_row_state );
+		if ( null !== $link ) {
+			$links[] = $link;
+		}
+
+		return $links;
+	}
+
+	/**
+	 * Build a single "Manage with Booster" or "Connect to Booster" link shared by
+	 * the native Plugins and Themes screens (#959, #1416, #892).
+	 *
+	 * @param 'plugin'|'theme'                                                                                  $type
+	 * @param array{managed: array<string, Package>|null, eligibility: \RAN\Admin\PackageConnectionEligibility|null} $state
+	 */
+	private function package_action_link( string $type, string $identifier, string $update_uri, ?string $installed_version, array $state ): ?string {
+		if ( null === $state['managed'] ) {
+			return null;
+		}
+		$base      = is_multisite() ? network_admin_url( 'admin.php' ) : get_admin_url( null, 'admin.php' );
+		$page_slug = 'plugin' === $type ? 'ran-booster-plugins' : 'ran-booster-themes';
+		if ( isset( $state['managed'][ $identifier ] ) ) {
+			$package = $state['managed'][ $identifier ]->get_identifier();
+			$args    = array( 'page' => $page_slug ) + ( $package === $identifier ? array( 'package' => rawurlencode( $identifier ) ) : array() );
+
+			return '<a href="' . esc_url( add_query_arg( $args, $base ) ) . '">' . esc_html__( 'Manage with Booster', 'ran-booster' ) . '</a>';
+		}
+		$eligibility = $state['eligibility'];
+		$connection  = null !== $eligibility && \RAN\Admin\PackageConnectionEligibility::is_supported_identifier( $type, $identifier )
+			? $eligibility->connection( $identifier, $update_uri, $installed_version )
+			: null;
+		if ( null === $connection ) {
+			return null;
+		}
+		$args = array_map(
+			'rawurlencode',
+			array_filter(
+				array(
+					'page'       => $page_slug . '-create',
+					'connect'    => $identifier,
+					'provider'   => $connection['provider'],
+					'repository' => $connection['repository'],
+				)
+			)
+		);
+
+		return '<a href="' . esc_url( add_query_arg( $args, $base ) ) . '">' . esc_html__( 'Connect to Booster', 'ran-booster' ) . '</a>';
+	}
+
+	/**
+	 * Read the managed inventory once per native Plugins or Themes screen. Optional
+	 * links must not prevent access to damaged-settings review and removal, so a
+	 * storage failure offers neither link: an unknown inventory cannot prove a
+	 * package unmanaged.
+	 *
+	 * @param 'plugin'|'theme' $type
 	 * @return array{managed: array<string, Package>|null, eligibility: \RAN\Admin\PackageConnectionEligibility|null}
 	 */
-	private function plugin_row_state(): array {
+	private function package_row_state( string $type ): array {
 		$unavailable = array(
 			'managed'     => null,
 			'eligibility' => null,
 		);
 		try {
 			$this->service( 'RAN\Storage\Database' )->require_ready();
-			$managed = $this->service( 'RAN\Storage\PluginRepository' )->all_booster_plugins();
+			$managed = 'plugin' === $type
+				? $this->service( 'RAN\Storage\PluginRepository' )->all_booster_plugins()
+				: $this->service( 'RAN\Storage\ThemeRepository' )->all_booster_themes();
 		} catch ( DatabaseCompatibilityFailure | DatabaseLifecycleFailure | \RAN\Storage\PackageStorageFailure | \InvalidArgumentException ) {
 			return $unavailable;
 		}
 		$eligibility = null;
-		if ( \RAN\Runtime\RuntimeSupport::current()->allows_managed_operations() && current_user_can( 'install_plugins' ) ) {
+		$capability  = 'plugin' === $type ? 'install_plugins' : 'install_themes';
+		if ( \RAN\Runtime\RuntimeSupport::current()->allows_managed_operations() && current_user_can( $capability ) ) {
 			try {
 				$providers = array_values( $this->service( ProviderRegistry::class )->metadata() );
 			} catch ( \Throwable ) {
 				$providers = array();
 			}
-			$eligibility = new \RAN\Admin\PackageConnectionEligibility( $providers, get_site_transient( 'update_plugins' ) );
+			$eligibility = new \RAN\Admin\PackageConnectionEligibility(
+				$providers,
+				get_site_transient( 'plugin' === $type ? 'update_plugins' : 'update_themes' )
+			);
 		}
 
 		return array(

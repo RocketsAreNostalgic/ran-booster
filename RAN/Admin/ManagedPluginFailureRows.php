@@ -7,17 +7,19 @@ namespace RAN\Admin;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Package;
 use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
 use Throwable;
 
 /**
- * Adds WordPress-native inline failure rows beneath affected managed plugins.
+ * Adds WordPress-native failure notices for affected managed plugins and themes.
  */
 final readonly class ManagedPluginFailureRows {
 
 	public function __construct(
 		private PluginRepository $plugins,
 		private BackgroundDeploymentFailureMonitor $monitor,
-		private ?ProviderTabLinks $links = null
+		private ?ProviderTabLinks $links = null,
+		private ?ThemeRepository $themes = null
 	) {
 	}
 
@@ -50,6 +52,69 @@ final readonly class ManagedPluginFailureRows {
 				1
 			);
 		}
+	}
+
+	/** Surface managed-theme automatic deployment failures on WordPress's Themes screen (#892). */
+	public function register_themes(): void {
+		if ( null === $this->themes
+			|| ! current_user_can( 'update_themes' )
+			|| ( new DeploymentAdminPresenter( $this->monitor ) )->should_render() ) {
+			return;
+		}
+
+		try {
+			$themes = $this->themes->all_booster_themes();
+		} catch ( Throwable ) {
+			return;
+		}
+
+		$affected = array();
+		foreach ( $themes as $theme ) {
+			if ( ! $theme instanceof Package || ! is_string( $theme->get_identifier() ) || ! is_string( $theme->get_slug() ) ) {
+				continue;
+			}
+			$failure = $this->monitor->for_package( 'theme', $theme->get_slug() );
+			if ( null === $failure ) {
+				continue;
+			}
+			$name       = $theme->get_display_name();
+			$affected[] = array(
+				'name'    => '' !== $name ? $name : $theme->get_slug(),
+				'failure' => $failure,
+			);
+		}
+
+		if ( array() === $affected ) {
+			return;
+		}
+
+		$multisite = ( function_exists( __NAMESPACE__ . '\\is_multisite' ) || function_exists( 'is_multisite' ) ) && is_multisite();
+		add_action(
+			$multisite ? 'network_admin_notices' : 'admin_notices',
+			function () use ( $affected ): void {
+				$this->render_theme_failures( $affected );
+			}
+		);
+	}
+
+	/** @param list<array{name: string, failure: array<string, int|string|null>}> $affected */
+	private function render_theme_failures( array $affected ): void {
+		?>
+		<div class="notice notice-error" data-ran-booster-background-theme-failure-notice>
+			<?php foreach ( $affected as $item ) { ?>
+				<?php $failure = $item['failure']; ?>
+				<p>
+					<strong><?php esc_html_e( 'RAN Booster automatic deployment failed:', 'ran-booster' ); ?></strong>
+					<?php echo esc_html( $item['name'] ); ?> —
+					<?php echo wp_kses_post( DeploymentOutcomeMessage::for_code_html( (string) $failure['outcome_code'] ) ); ?>
+					<a href="<?php echo esc_url( $this->activity_url( $failure ) ); ?>"><?php esc_html_e( 'Review deployment', 'ran-booster' ); ?></a>
+					<?php if ( is_string( $failure['credential_id'] ) && '' !== $failure['credential_id'] && ! PackageMutationGuard::file_mods_disabled() ) { ?>
+						<a href="<?php echo esc_url( $this->credential_url( $failure ) ); ?>"><?php esc_html_e( 'Replace credential', 'ran-booster' ); ?></a>
+					<?php } ?>
+				</p>
+			<?php } ?>
+		</div>
+		<?php
 	}
 
 	/** @param array<string, int|string|null> $failure */

@@ -1796,7 +1796,7 @@ class Dashboard {
 		return $this->render(
 			'packages/create',
 			array_merge(
-				array( 'recovery_identifier' => $relink ) + ( ! $relink_requested && 'plugin' === $package_view->get_type() ? $this->requested_connection() : array() ),
+				array( 'recovery_identifier' => $relink ) + ( ! $relink_requested ? $this->requested_connection( $package_view->get_type() ) : array() ),
 				$package_view->create(
 					CredentialAuthority::package_choices( $this->provider_settings->build_package_form( $this->requested_provider() ) ),
 					$this->has_requested_provider(),
@@ -2050,21 +2050,22 @@ class Dashboard {
 	}
 
 	/**
-	 * Read the Plugins screen's "Connect to Booster" preselection (#959). It only
-	 * fills the form; installing still checks capability, nonce and folder name.
+	 * Read the Plugins or Themes screen's "Connect to Booster" preselection (#959, #892).
+	 * It only fills the form; installing still checks capability, nonce and folder name.
 	 *
 	 * @return array{connect_identifier?: string, connect_repository?: string}
 	 */
-	private function requested_connection(): array {
+	private function requested_connection( string $type = 'plugin' ): array {
+		$capability = 'theme' === $type ? 'install_themes' : 'install_plugins';
 		if ( ! \RAN\Runtime\RuntimeSupport::from_multisite( is_multisite() )->allows_managed_operations()
 			|| ! \RAN\Runtime\RuntimeSupport::current()->allows_managed_operations()
 			|| ! current_user_can( 'manage_options' )
-			|| ! current_user_can( 'install_plugins' ) ) {
+			|| ! current_user_can( $capability ) ) {
 			return array();
 		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only, pattern-checked form prefill; adoption validates the target and nonce.
 		$identifier = isset( $_GET['connect'] ) && is_string( $_GET['connect'] ) ? wp_unslash( $_GET['connect'] ) : '';
-		if ( ! PackageConnectionEligibility::is_supported_plugin_file( $identifier ) ) {
+		if ( ! PackageConnectionEligibility::is_supported_identifier( $type, $identifier ) ) {
 			return array();
 		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only, pattern-checked form prefill; adoption validates the repository and nonce.

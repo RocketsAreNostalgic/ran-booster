@@ -90,6 +90,7 @@ $bulk_select_all_id       = 'ran-booster-' . $package_view->get_type() . '-selec
 $bulk_type_label          = strtolower( $package_view->get_plural_label() );
 $bulk_type_singular       = strtolower( $package_view->get_singular_label() );
 $is_plugin_list           = 'plugin' === $package_view->get_type();
+$active_theme_state       = $is_plugin_list ? null : \RAN\Admin\PackagePagePresenter::active_theme_state();
 $install_another_url      = add_query_arg( array( 'page' => $package_view->get_create_page_slug() ) + array_map( 'rawurlencode', $package_return_args ?? array() ), $package_admin_url );
 $clear_filters_url        = add_query_arg( 'page', $package_view->get_page_slug(), $package_admin_url );
 $has_package_list_filters = array() !== array_filter(
@@ -388,7 +389,10 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 			$package_actions                = isset( $package_extension_actions[ $package_identifier ] ) && is_array( $package_extension_actions[ $package_identifier ] )
 				? $package_extension_actions[ $package_identifier ]
 				: array();
-			$word_press_plugin_active       = $is_plugin_list && is_plugin_active( $package_identifier );
+			$word_press_state               = \RAN\Admin\PackagePagePresenter::wordpress_state( $package_view->get_type(), $package_identifier, $active_theme_state );
+			$word_press_package_active      = $word_press_state['active'];
+			$word_press_state_label         = $word_press_state['label'];
+			$word_press_state_intent        = $word_press_state['intent'];
 			$package_activity_summary       = isset( $package_activity[ $package_identifier ] ) && is_array( $package_activity[ $package_identifier ] )
 				? $package_activity[ $package_identifier ]
 				: array();
@@ -596,7 +600,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 				: ( $policy_disabled ? __( 'Package details', 'ran-booster' ) : __( 'Deployment activity', 'ran-booster' ) );
 			?>
 		<tr
-			class="ran-booster-package-row ran-booster-package-row--primary<?php echo $word_press_plugin_active ? ' ran-booster-package-row--wordpress-active' : ''; ?>"
+			class="ran-booster-package-row ran-booster-package-row--primary<?php echo $word_press_package_active ? ' ran-booster-package-row--wordpress-active' : ''; ?>"
 			data-package-source="<?php echo esc_attr( $package->get_source()->value ); ?>"
 			<?php if ( ! $release_managed ) { ?>
 				data-ran-booster-package-progress
@@ -617,12 +621,10 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 					<span class="ran-booster-package-row__repo"><?php echo esc_html( (string) $package->repository ); ?></span>
 				</h3>
 				<div class="ran-booster-package-row__states">
-					<?php if ( $is_plugin_list ) { ?>
-						<p class="ran-booster-package-row__state ran-booster-package-row__wordpress-state">
-							<span class="ran-booster-package-row__state-label"><?php esc_html_e( 'WordPress', 'ran-booster' ); ?></span>
-							<?php \RAN\Admin\Component\StatusBadge::print_intent( $word_press_plugin_active ? __( 'Enabled', 'ran-booster' ) : __( 'Disabled', 'ran-booster' ), $word_press_plugin_active ? 'stable' : 'none' ); ?>
-						</p>
-					<?php } ?>
+					<p class="ran-booster-package-row__state ran-booster-package-row__wordpress-state">
+						<span class="ran-booster-package-row__state-label"><?php esc_html_e( 'WordPress', 'ran-booster' ); ?></span>
+						<?php \RAN\Admin\Component\StatusBadge::print_intent( $word_press_state_label, $word_press_state_intent ); ?>
+					</p>
 					<p class="ran-booster-package-row__state ran-booster-package-row__update-state">
 						<span class="ran-booster-package-row__state-label"><?php esc_html_e( 'Updates', 'ran-booster' ); ?></span>
 						<?php \RAN\Admin\Component\StatusBadge::print_intent( $automation_state_label, $automation_state_intent ); ?>
@@ -691,7 +693,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 				</div>
 			</td>
 		</tr>
-		<tr class="ran-booster-package-row ran-booster-package-row--details<?php echo $word_press_plugin_active ? ' ran-booster-package-row--wordpress-active' : ''; ?>">
+		<tr class="ran-booster-package-row ran-booster-package-row--details<?php echo $word_press_package_active ? ' ran-booster-package-row--wordpress-active' : ''; ?>">
 			<td colspan="3" class="ran-booster-package-row__details">
 				<div data-ran-booster-ui-disclosure="package-details" data-ran-booster-ui-disclosure-density="compact">
 				<details data-ran-booster-ui-disclosure-fallback class="ran-booster-disclosure">

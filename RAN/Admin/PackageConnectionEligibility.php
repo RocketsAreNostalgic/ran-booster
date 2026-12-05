@@ -61,6 +61,21 @@ final class PackageConnectionEligibility {
 	}
 
 	/**
+	 * Whether a theme stylesheet lives in its own supported folder, aligned with
+	 * PackageDirectory::is_valid_name() and PackageModel's bounds.
+	 */
+	public static function is_supported_theme_stylesheet( string $stylesheet ): bool {
+		return PackageDirectory::is_valid_name( $stylesheet );
+	}
+
+	/** Whether an installed plugin basename or theme stylesheet is supported for connection prefill. */
+	public static function is_supported_identifier( string $type, string $identifier ): bool {
+		return 'theme' === $type
+			? self::is_supported_theme_stylesheet( $identifier )
+			: ( 'plugin' === $type && self::is_supported_plugin_file( $identifier ) );
+	}
+
+	/**
 	 * Whether a repository string is a safe two-segment `owner/repository` locator
 	 * within RepositoryLocator's bounds; submit validation still decides.
 	 */

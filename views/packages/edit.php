@@ -225,10 +225,9 @@ $can_disable_updates_only   = $provider_unavailable
 	&& ! $package_source_unavailable
 	&& \RAN\Deployment\DeploymentPolicy::DISABLED !== $package->get_deployment_policy();
 $can_save_package_settings  = $package_mutation_available || $can_disable_updates_only;
-$word_press_enabled         = 'plugin' === $package_view->get_type()
-	? ( function_exists( 'is_plugin_active' ) && is_plugin_active( $identifier_value ) )
-	: ( function_exists( 'wp_get_theme' ) && wp_get_theme()->get_stylesheet() === $identifier_value );
-$word_press_state           = $word_press_enabled ? __( 'Enabled', 'ran-booster' ) : __( 'Disabled', 'ran-booster' );
+$word_press_status          = \RAN\Admin\PackagePagePresenter::wordpress_state( $package_view->get_type(), $identifier_value );
+$word_press_enabled         = $word_press_status['active'];
+$word_press_state           = $word_press_status['label'];
 $word_press_action_url      = null;
 $word_press_action_label    = null;
 if ( ! $word_press_enabled && 'plugin' === $package_view->get_type() && current_user_can( 'activate_plugins' ) ) {

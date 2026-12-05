@@ -1734,41 +1734,26 @@ div:has(> .ran-booster-popover__popup) {
 }
 
 /*
- * Static form of @wordpress/ui 0.26.0 ValidityIndicator and invalid-input border.
- * Error text sits directly under its field with no box or background.
+ * Static ValidityIndicator placement under a field and invalid-input border
+ * for the Subfolder field. Indicator typography, icon gap and colour come
+ * verbatim from ran-booster-wp-ui-static.css.
  */
 
-.ran-booster-admin .ran-booster-validity-indicator {
-	display: flex;
-	align-items: flex-start;
-	gap: var(--wpds-dimension-gap-xs);
-	margin-block: var(--ran-booster-space-6) 0;
-	padding: 0;
-	border: 0;
-	background: transparent;
-	color: var(--wpds-color-foreground-content-neutral-weak);
-	font-family: var(--wpds-typography-font-family-body);
-	font-size: var(--wpds-typography-font-size-sm);
-	line-height: var(--wpds-typography-line-height-xs);
+.ran-booster-admin .ran-booster-settings-field p.ran-wp-ui-validity-indicator {
+	margin-block: var(--wpds-dimension-gap-sm) 0;
 }
 
-.ran-booster-admin .ran-booster-validity-indicator.is-invalid {
-	color: var(--wpds-color-foreground-content-error-weak);
-}
-
-.ran-booster-admin .ran-booster-validity-indicator__icon {
-	flex-shrink: 0;
-}
-
-.ran-booster-admin :is(input, select, textarea)[aria-invalid="true"] {
+.ran-booster-admin #ran-booster-repository-subdirectory[aria-invalid="true"] {
 	border-color: var(--wpds-color-stroke-interactive-error);
 }
 
-.ran-booster-admin :is(input, select, textarea)[aria-invalid="true"]:hover {
+.ran-booster-admin
+	#ran-booster-repository-subdirectory[aria-invalid="true"]:hover {
 	border-color: var(--wpds-color-stroke-interactive-error-active);
 }
 
-.ran-booster-admin :is(input, select, textarea)[aria-invalid="true"]:focus {
+.ran-booster-admin
+	#ran-booster-repository-subdirectory[aria-invalid="true"]:focus {
 	border-color: var(--wpds-color-stroke-interactive-error);
 	box-shadow: 0 0 0 1px var(--wpds-color-stroke-interactive-error);
 }

@@ -52,7 +52,7 @@ final class NoticeIcon {
 	 * Returns the 16px decorative error icon used by static ValidityIndicator field errors (@wordpress/ui 0.26.0).
 	 */
 	public static function validity_error_markup(): string {
-		return self::svg( 'error', '', 'ran-booster-validity-indicator__icon', 16 );
+		return self::svg( 'error', '', 'ran-wp-ui-validity-indicator__icon', 16 );
 	}
 
 	/**

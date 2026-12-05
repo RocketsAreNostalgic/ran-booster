@@ -430,7 +430,7 @@ final class InstallSubfolderValidationTest extends TestCase {
 			$html
 		);
 		self::assertStringContainsString(
-			'<p id="ran-booster-repository-subdirectory-error" class="ran-booster-validity-indicator is-invalid">' . NoticeIcon::validity_error_markup() . '<span>' . esc_html( $expected_message ) . '</span></p>',
+			'<p id="ran-booster-repository-subdirectory-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid">' . NoticeIcon::validity_error_markup() . '<span>' . esc_html( $expected_message ) . '</span></p>',
 			$html
 		);
 		self::assertStringNotContainsString( 'The repository root contains:', $html );
@@ -492,7 +492,7 @@ final class InstallSubfolderValidationTest extends TestCase {
 		PackagePagePresenter::record_install_subdirectory_error( 'plugin', 'No folder plugins/missing on main.' );
 
 		$edit_html = $this->render_subdirectory_field( 'plugin', 'plugins/missing', 'edit' );
-		self::assertStringNotContainsString( 'ran-booster-validity-indicator', $edit_html );
+		self::assertStringNotContainsString( 'ran-wp-ui-validity-indicator', $edit_html );
 		self::assertStringNotContainsString( 'aria-invalid', $edit_html );
 
 		// Still available for create view until cleared or consumed.
@@ -540,19 +540,22 @@ final class InstallSubfolderValidationTest extends TestCase {
 		self::assertNull( PackagePagePresenter::plugin()->take_install_subdirectory_error() );
 	}
 
-	public function test_static_validity_indicator_styles_use_wordpress_ui_tokens_without_box(): void {
+	public function test_static_validity_indicator_styles_use_extracted_wp_ui_sheet_and_scoped_border(): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reading local repository stylesheet in test.
-		$css = (string) file_get_contents( dirname( __DIR__, 2 ) . '/assets/ran-booster/25-admin-primitives.css' );
+		$static_css = (string) file_get_contents( dirname( __DIR__, 2 ) . '/assets/lib/ran-booster-wp-ui-static.css' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reading local repository stylesheet in test.
+		$primitives = (string) file_get_contents( dirname( __DIR__, 2 ) . '/assets/ran-booster/25-admin-primitives.css' );
 
-		self::assertStringContainsString( '.ran-booster-admin .ran-booster-validity-indicator {', $css );
-		self::assertStringContainsString( 'gap: var(--wpds-dimension-gap-xs);', $css );
-		self::assertStringContainsString( 'font-size: var(--wpds-typography-font-size-sm);', $css );
-		self::assertStringContainsString( 'line-height: var(--wpds-typography-line-height-xs);', $css );
-		self::assertStringContainsString( 'background: transparent;', $css );
-		self::assertStringContainsString( 'border: 0;', $css );
-		self::assertStringContainsString( 'color: var(--wpds-color-foreground-content-error-weak);', $css );
-		self::assertStringContainsString( 'border-color: var(--wpds-color-stroke-interactive-error);', $css );
-		self::assertStringContainsString( 'border-color: var(--wpds-color-stroke-interactive-error-active);', $css );
+		self::assertStringContainsString( 'p.ran-wp-ui-reset-p{', $static_css );
+		self::assertStringContainsString( '.ran-wp-ui-validity-indicator{', $static_css );
+		self::assertStringContainsString( '.ran-wp-ui-validity-indicator.is-invalid{color:var(--wpds-color-foreground-content-error-weak,#cc1818)}', $static_css );
+		self::assertStringContainsString( '.ran-wp-ui-validity-indicator__icon{flex-shrink:0}', $static_css );
+
+		self::assertStringNotContainsString( '.ran-booster-validity-indicator', $primitives );
+		self::assertStringContainsString( 'margin-block: var(--wpds-dimension-gap-sm) 0;', $primitives );
+		self::assertStringContainsString( '#ran-booster-repository-subdirectory[aria-invalid="true"]', $primitives );
+		self::assertStringContainsString( 'border-color: var(--wpds-color-stroke-interactive-error);', $primitives );
+		self::assertStringContainsString( 'border-color: var(--wpds-color-stroke-interactive-error-active);', $primitives );
 	}
 
 	/** @return array{downloads: int, installed_count: int, last_outcome_code: string|null} */

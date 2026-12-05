@@ -62,7 +62,7 @@ final class NoticeIconTest extends TestCase {
 	public function test_validity_error_markup_draws_16px_decorative_error_icon(): void {
 		$svg = NoticeIcon::validity_error_markup();
 
-		self::assertStringStartsWith( '<svg class="ran-booster-validity-indicator__icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false">', $svg );
+		self::assertStringStartsWith( '<svg class="ran-wp-ui-validity-indicator__icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false">', $svg );
 		self::assertStringContainsString( NoticeIcon::PATHS['error'][0][0], $svg );
 		self::assertStringEndsWith( '</svg>', $svg );
 	}

@@ -264,9 +264,6 @@ final class PackageAdminController {
 		array $list_arguments,
 		\Closure $add_context_message
 	): bool|string {
-		if ( in_array( $action, array( 'install-plugin', 'install-theme' ), true ) ) {
-			PackagePagePresenter::record_install_subdirectory_error( 'install-plugin' === $action ? 'plugin' : 'theme', null );
-		}
 		try {
 			if ( null === $this->operations ) {
 				throw new LogicException( 'Package operations are not configured.' );

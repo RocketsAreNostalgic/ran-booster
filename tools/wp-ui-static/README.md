@@ -12,8 +12,8 @@ stylesheet plus a manifest.
 ## Guarantees
 
 - Declarations are copied verbatim, still inside the `wp-ui` cascade layer
-  (except the `reset-a` and `reset-button` resets, which the library itself
-  leaves unlayered).
+  (except the `reset-a`, `reset-button` and `reset-p` resets, which the library
+  itself leaves unlayered).
 - Class names are renamed from hashed to stable names following the Gutenberg
   component convention:
     - `{prefix}-{component}` is the block (the library's `root` part)
@@ -40,18 +40,21 @@ prefix; `wp-ui` is the namespace an upstream release would use.
 
 ## Supported components
 
-`Card`, `Badge`, `Notice`, `Link`, `Button` and the `Text` styles `Badge` and
-`Notice` build on, plus the shared pieces they compose: the focus ring
-(`{prefix}-outset-ring--focus-except-active`, applied on its own with no base
-class), the box-sizing reset (`{prefix}-box-sizing`), and two of the library's
-global-css-defense resets, each lifted on its own and left unlayered as the
-library leaves them:
+`Card`, `Badge`, `Notice`, `Link`, `Button`, `ValidityIndicator` and the `Text`
+styles `Badge` and `Notice` build on, plus the shared pieces they compose: the
+focus ring (`{prefix}-outset-ring--focus-except-active`, applied on its own with
+no base class), the box-sizing reset (`{prefix}-box-sizing`), and three of the
+library's global-css-defense resets, each lifted on its own and left unlayered
+as the library leaves them:
 
 - `{prefix}-reset-a`, the bare-`a` reset `Link` relies on: its `unstyled` and
   focus-ring styles only set `--_gcd-a-*` variables that this reset reads.
 - `{prefix}-reset-button`, the `button` reset `Button` relies on: it reads the
   `--_gcd-button-font-*` variables the Button sets, and outranks unlayered host
   rules such as wp-admin's `button { font-weight: inherit }`.
+- `{prefix}-reset-p`, the paragraph reset `ValidityIndicator` relies on: it
+  reads `--_gcd-p-font-size`, `--_gcd-p-line-height` and `--_gcd-p-margin`, and
+  outranks unlayered host rules such as wp-admin's `p { font-size: 13px }`.
 
 Most of these work because their CSS does not depend on state React sets at
 runtime. `Button` keys on two attributes, `[data-disabled]` and

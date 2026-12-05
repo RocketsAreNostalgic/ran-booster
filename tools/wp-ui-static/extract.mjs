@@ -90,6 +90,20 @@ export const components = [
 		match: /__outset-ring--focus-except-active:focus\b/,
 		modifiers: true,
 	},
+	{
+		name: 'reset-p',
+		file: 'form/primitives/validity-indicator/validity-indicator.mjs',
+		match: /p\._?[0-9a-f]{16}__p\{font-size:var\(--_gcd-p-/,
+		rule: /p\._?[0-9a-f]{16}__p\{[^}]*\}/,
+		root: 'p',
+	},
+	{
+		name: 'validity-indicator',
+		file: 'form/primitives/validity-indicator/validity-indicator.mjs',
+		match: /__indicator\{/,
+		root: 'indicator',
+		strip: /^indicator-/,
+	},
 ];
 
 const ensure = (condition, message) => {
@@ -105,6 +119,7 @@ const registered = (source) =>
 	);
 
 const hashed = /\._?[0-9a-f]{16}__([a-z0-9-]+)/g;
+const hashedKeyframes = /(?<!\.)_?[0-9a-f]{16}__([a-z0-9-]+)/g;
 
 /**
  * Lists the public custom properties a style declares, such as the Card's
@@ -224,9 +239,15 @@ export async function extract({ uiRoot, prefix }) {
 			`Expected a ${component.name} rule in ${component.file}`
 		);
 		const chunk = bridged(
-			(lifted ? lifted[0] : styles[0]).replace(hashed, (_, part) =>
-				rename(component, prefix, part, found)
-			),
+			(lifted ? lifted[0] : styles[0])
+				.replace(hashed, (_, part) =>
+					rename(component, prefix, part, found)
+				)
+				.replace(
+					hashedKeyframes,
+					(_, part) =>
+						`${prefix}-${component.name}-${component.strip ? part.replace(component.strip, '') : part}`
+				),
 			component.bridge
 		);
 		chunks.push(chunk);

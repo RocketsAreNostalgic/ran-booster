@@ -186,6 +186,28 @@
 			],
 			"properties": [],
 			"sourceSha256": "f5c6b667170b6f22b58521d4471a294835435d315f17c36e42ec275564abacb7"
+		},
+		"reset-p": {
+			"block": "ran-wp-ui-reset-p",
+			"elements": [],
+			"states": [],
+			"modifiers": [],
+			"properties": [],
+			"sourceSha256": "e096c6d4f7283c7eb224b553b94a28ce548545dd05e367bb218d4d0e03830fca"
+		},
+		"validity-indicator": {
+			"block": "ran-wp-ui-validity-indicator",
+			"elements": [
+				"icon",
+				"spinner"
+			],
+			"states": [
+				"is-invalid",
+				"is-valid"
+			],
+			"modifiers": [],
+			"properties": [],
+			"sourceSha256": "d9913616927300977b7975c4a59c35eea62dd83a70df53dcaf865c7d178a7217"
 		}
 	}
 }

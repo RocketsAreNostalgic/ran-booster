@@ -49,6 +49,13 @@ final class NoticeIcon {
 	}
 
 	/**
+	 * Returns the 16px decorative error icon used by static ValidityIndicator field errors (@wordpress/ui 0.26.0).
+	 */
+	public static function validity_error_markup(): string {
+		return self::svg( 'error', '', 'ran-wp-ui-validity-indicator__icon', 16 );
+	}
+
+	/**
 	 * Prints the icon markup for a Notice intent.
 	 */
 	public static function print_intent( string $intent ): void {
@@ -72,7 +79,7 @@ final class NoticeIcon {
 	/**
 	 * Returns the icon markup with extra constant attributes on the svg.
 	 */
-	private static function svg( string $intent, string $attributes ): string {
+	private static function svg( string $intent, string $attributes, string $class_name = 'ran-wp-ui-notice__icon', int $size = 24 ): string {
 		if ( ! isset( self::PATHS[ $intent ] ) ) {
 			return '';
 		}
@@ -81,6 +88,6 @@ final class NoticeIcon {
 			$paths .= '<path d="' . esc_attr( $path[0] ) . '"' . ( $path[1] ? ' stroke-linejoin="round"' : '' ) . '></path>';
 		}
 
-		return '<svg' . $attributes . ' class="ran-wp-ui-notice__icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false">' . $paths . '</svg>';
+		return '<svg' . $attributes . ' class="' . esc_attr( $class_name ) . '" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="' . $size . '" height="' . $size . '" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false">' . $paths . '</svg>';
 	}
 }

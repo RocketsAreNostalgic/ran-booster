@@ -586,6 +586,34 @@ interaction outcome notice and the extension update warning are static on Booste
 screens only, which always load the static sheet; elsewhere they keep the mounted
 markup.
 
+### Static field validity indicator
+
+Server-rendered field errors use the static form of the public
+`ValidityIndicator` export from `@wordpress/ui` 0.26.0, with no new React
+runtime (#1445, #928). `tools/wp-ui-static/extract.mjs` lifts `ValidityIndicator`
+(`ran-wp-ui-validity-indicator`, `is-invalid`, `is-valid`,
+`ran-wp-ui-validity-indicator__icon`, `ran-wp-ui-validity-indicator-jump`) and
+its unlayered paragraph defense reset (`p.ran-wp-ui-reset-p`) verbatim into
+`assets/lib/ran-booster-wp-ui-static.css`, verified by `pnpm ui:check`.
+
+```html
+<p id="ran-booster-repository-subdirectory-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid">
+	<svg class="ran-wp-ui-validity-indicator__icon" width="16" height="16" aria-hidden="true" focusable="false" …>…</svg>
+	<span>…</span>
+</p>
+```
+
+- `RAN\Admin\Component\NoticeIcon::validity_error_markup()` prints the 16px
+  decorative `error` glyph from `@wordpress/icons` 20.0.0 before the escaped
+  message span, matching `ValidityIndicator`'s layout without a box or
+  background.
+- The indicator sits directly under its control and above the control's help
+  text, spaced by `--wpds-dimension-gap-sm` (matching `ControlWithError`'s
+  `Stack gap="sm"`) through `margin-block` in `25-admin-primitives.css`.
+- The invalid control sets `aria-invalid="true"`, links both the error ID and
+  help ID in `aria-describedby`, moves focus with `autofocus`, and takes the
+  scoped `--wpds-color-stroke-interactive-error` border token.
+
 ### Status badges
 
 Status and label pills are the public Badge only. Every short status or label

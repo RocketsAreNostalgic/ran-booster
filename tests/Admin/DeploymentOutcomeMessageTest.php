@@ -322,4 +322,53 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		self::assertStringContainsString( 'already manages', $message );
 		self::assertStringNotContainsString( 'requested package bytes', $message );
 	}
+
+	public function test_install_subdirectory_copy_names_missing_folder_and_missing_headers(): void {
+		self::assertSame(
+			'No folder plugins/my-plugn on main.',
+			DeploymentOutcomeMessage::for_install_subdirectory( 'package_subdirectory_missing', 'plugin', 'plugins/my-plugn', 'main' )
+		);
+		self::assertSame(
+			'No folder themes/my-them on release/1.0.',
+			DeploymentOutcomeMessage::for_install_subdirectory( 'package_subdirectory_missing', 'theme', 'themes/my-them', 'release/1.0' )
+		);
+		self::assertSame(
+			'No folder plugins/my-plugn in the repository archive.',
+			DeploymentOutcomeMessage::for_install_subdirectory( 'package_subdirectory_missing', 'plugin', 'plugins/my-plugn', '' )
+		);
+		self::assertNull(
+			DeploymentOutcomeMessage::for_install_subdirectory( 'package_subdirectory_missing', 'plugin', '', 'main' )
+		);
+
+		foreach ( array( 'package_header_missing', 'package_plugin_missing' ) as $plugin_code ) {
+			self::assertSame(
+				'plugins/forms has no plugin header. Enter the folder that holds the main plugin file.',
+				DeploymentOutcomeMessage::for_install_subdirectory( $plugin_code, 'plugin', 'plugins/forms', 'main' ),
+				$plugin_code
+			);
+			self::assertSame(
+				'The repository root has no plugin. Enter the folder that contains it.',
+				DeploymentOutcomeMessage::for_install_subdirectory( $plugin_code, 'plugin', null, 'main' ),
+				$plugin_code
+			);
+		}
+
+		foreach ( array( 'package_header_missing', 'package_theme_missing' ) as $theme_code ) {
+			self::assertSame(
+				'themes/starter has no theme header. Enter the folder that holds the main stylesheet (style.css).',
+				DeploymentOutcomeMessage::for_install_subdirectory( $theme_code, 'theme', 'themes/starter', 'main' ),
+				$theme_code
+			);
+			self::assertSame(
+				'The repository root has no theme. Enter the folder that contains it.',
+				DeploymentOutcomeMessage::for_install_subdirectory( $theme_code, 'theme', '', 'main' ),
+				$theme_code
+			);
+		}
+
+		self::assertNull( DeploymentOutcomeMessage::for_install_subdirectory( 'package_plugin_missing', 'theme', 'themes/starter', 'main' ) );
+		self::assertNull( DeploymentOutcomeMessage::for_install_subdirectory( 'package_theme_missing', 'plugin', 'plugins/forms', 'main' ) );
+		self::assertNull( DeploymentOutcomeMessage::for_install_subdirectory( 'archive_zip_invalid', 'plugin', 'plugins/forms', 'main' ) );
+		self::assertNull( DeploymentOutcomeMessage::for_install_subdirectory( 'package_header_missing', 'other', 'plugins/forms', 'main' ) );
+	}
 }

@@ -27,11 +27,39 @@ use Throwable;
  */
 final class PackagePagePresenter {
 
+	/** @var array<string, string> Request-scoped install subfolder field error keyed by package type. */
+	private static array $install_subdirectory_errors = array();
+
 	private function __construct(
 		private readonly string $type,
 		private readonly string $identifier_field,
 		private readonly string $page_slug
 	) {
+	}
+
+	/**
+	 * Record or clear the request-scoped install-time subfolder field error for a package type (#928).
+	 */
+	public static function record_install_subdirectory_error( string $package_type, ?string $message ): void {
+		if ( ! in_array( $package_type, array( 'plugin', 'theme' ), true ) ) {
+			return;
+		}
+		if ( null === $message || '' === trim( $message ) ) {
+			unset( self::$install_subdirectory_errors[ $package_type ] );
+			return;
+		}
+
+		self::$install_subdirectory_errors[ $package_type ] = $message;
+	}
+
+	/**
+	 * Read and clear any request-scoped install-time subfolder field error for this package type.
+	 */
+	public function take_install_subdirectory_error(): ?string {
+		$message = self::$install_subdirectory_errors[ $this->type ] ?? null;
+		unset( self::$install_subdirectory_errors[ $this->type ] );
+
+		return $message;
 	}
 
 	public static function plugin(): self {

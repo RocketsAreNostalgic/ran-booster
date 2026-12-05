@@ -68,7 +68,13 @@ test('every manifest class exists in the stylesheet', () => {
 
 test('the upstream prefix produces the same stylesheet apart from the namespace', async () => {
 	const upstream = await extract({ uiRoot, prefix: 'wp-ui' });
-	assert.equal(upstream.css.replaceAll('.wp-ui-', '.ran-wp-ui-'), css);
+	assert.equal(
+		upstream.css
+			.replaceAll('.wp-ui-', '.ran-wp-ui-')
+			.replaceAll('animation:wp-ui-', 'animation:ran-wp-ui-')
+			.replaceAll('@keyframes wp-ui-', '@keyframes ran-wp-ui-'),
+		css
+	);
 });
 
 test('link and focus ring are extracted with their stable names', () => {
@@ -297,9 +303,33 @@ test('the Button loading spinner is carried but not animated', () => {
 	const line = buttonLine();
 	assert.ok(line.includes('.ran-wp-ui-button.is-loading:not('));
 	assert.ok(line.includes('.ran-wp-ui-button__spinner{'));
-	assert.doesNotMatch(css, /@keyframes/);
+	assert.doesNotMatch(line, /@keyframes/);
 	assert.ok(
 		!Object.keys(manifest.components).includes('spinner'),
 		'the Spinner component is not extracted'
 	);
+});
+
+test('a static ValidityIndicator composes the same classes as the mounted ValidityIndicator', () => {
+	const indicator = manifest.components['validity-indicator'];
+	assert.deepEqual(indicator.elements, ['icon', 'spinner']);
+	assert.deepEqual(indicator.states, ['is-invalid', 'is-valid']);
+	assert.equal(manifest.components['reset-p'].block, 'ran-wp-ui-reset-p');
+	const source = fs.readFileSync(
+		`${uiRoot}/build-module/form/primitives/validity-indicator/validity-indicator.mjs`,
+		'utf8'
+	);
+	assert.match(
+		source,
+		/clsx\(global_css_defense_module_default\.p, style_module_default\.indicator, style_module_default\[`is-\$\{type\}`\]\)/
+	);
+	for (const snippet of [
+		'p.ran-wp-ui-reset-p{font-size:var(--_gcd-p-font-size,13px);line-height:var(--_gcd-p-line-height,1.5);margin:var(--_gcd-p-margin,0)}',
+		'.ran-wp-ui-validity-indicator{',
+		'.ran-wp-ui-validity-indicator.is-invalid{color:var(--wpds-color-foreground-content-error-weak,#cc1818)}',
+		'.ran-wp-ui-validity-indicator__icon{flex-shrink:0}',
+		'@keyframes ran-wp-ui-validity-indicator-jump{',
+	]) {
+		assert.ok(css.includes(snippet), snippet);
+	}
 });

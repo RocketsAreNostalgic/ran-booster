@@ -1732,3 +1732,28 @@ div:has(> .ran-booster-popover__popup) {
 		outline-color: Highlight;
 	}
 }
+
+/*
+ * Static ValidityIndicator placement under a field and invalid-input border
+ * for the Subfolder field. Indicator typography, icon gap and colour come
+ * verbatim from ran-booster-wp-ui-static.css.
+ */
+
+.ran-booster-admin .ran-booster-settings-field p.ran-wp-ui-validity-indicator {
+	margin-block: var(--wpds-dimension-gap-sm) 0;
+}
+
+.ran-booster-admin #ran-booster-repository-subdirectory[aria-invalid="true"] {
+	border-color: var(--wpds-color-stroke-interactive-error);
+}
+
+.ran-booster-admin
+	#ran-booster-repository-subdirectory[aria-invalid="true"]:hover {
+	border-color: var(--wpds-color-stroke-interactive-error-active);
+}
+
+.ran-booster-admin
+	#ran-booster-repository-subdirectory[aria-invalid="true"]:focus {
+	border-color: var(--wpds-color-stroke-interactive-error);
+	box-shadow: 0 0 0 1px var(--wpds-color-stroke-interactive-error);
+}

@@ -256,6 +256,68 @@ final class DeploymentOutcomeMessage {
 	}
 
 	/**
+	 * Field-level install error copy for missing subfolders or missing plugin/theme headers (#928).
+	 *
+	 * Returns plain text; HTML surfaces escape the returned message before output.
+	 */
+	public static function for_install_subdirectory(
+		string $code,
+		string $package_type,
+		?string $subdirectory,
+		?string $branch = null
+	): ?string {
+		if ( ! in_array( $package_type, array( 'plugin', 'theme' ), true ) ) {
+			return null;
+		}
+		$path        = null === $subdirectory ? '' : trim( $subdirectory );
+		$branch_name = null === $branch ? '' : trim( $branch );
+
+		if ( DeploymentOutcome::CODE_PACKAGE_SUBDIRECTORY_MISSING === $code ) {
+			if ( '' === $path ) {
+				return null;
+			}
+
+			return '' !== $branch_name
+				? sprintf(
+					/* translators: 1: repository subdirectory path, 2: branch name. */
+					__( 'No folder %1$s on %2$s.', 'ran-booster' ),
+					$path,
+					$branch_name
+				)
+				: sprintf(
+					/* translators: %s: repository subdirectory path. */
+					__( 'No folder %s in the repository archive.', 'ran-booster' ),
+					$path
+				);
+		}
+
+		$is_header_missing = DeploymentOutcome::CODE_PACKAGE_HEADER_MISSING === $code
+			|| ( 'plugin' === $package_type && DeploymentOutcome::CODE_PACKAGE_PLUGIN_MISSING === $code )
+			|| ( 'theme' === $package_type && DeploymentOutcome::CODE_PACKAGE_THEME_MISSING === $code );
+		if ( ! $is_header_missing ) {
+			return null;
+		}
+
+		if ( '' !== $path ) {
+			return 'plugin' === $package_type
+				? sprintf(
+					/* translators: %s: repository subdirectory path. */
+					__( '%s has no plugin header. Enter the folder that holds the main plugin file.', 'ran-booster' ),
+					$path
+				)
+				: sprintf(
+					/* translators: %s: repository subdirectory path. */
+					__( '%s has no theme header. Enter the folder that holds the main stylesheet (style.css).', 'ran-booster' ),
+					$path
+				);
+		}
+
+		return 'plugin' === $package_type
+			? __( 'The repository root has no plugin. Enter the folder that contains it.', 'ran-booster' )
+			: __( 'The repository root has no theme. Enter the folder that contains it.', 'ran-booster' );
+	}
+
+	/**
 	 * The same copy as for_code() as escaped HTML, with a control's phrase linked to it: Troubleshooting logging, or Download limits in Booster Settings.
 	 *
 	 * Only HTML surfaces call this. Plain-text surfaces keep for_code(), and a reader who cannot open the control gets the phrase unlinked.

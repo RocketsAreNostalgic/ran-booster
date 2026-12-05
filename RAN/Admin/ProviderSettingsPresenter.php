@@ -691,7 +691,7 @@ final readonly class ProviderSettingsPresenter {
 	 * @return array{
 	 *   outcome?: StoredBranchCheckOutcome,
 	 *   checked_at?: string,
-	 *   update_attempt?: array{outcome: StoredBranchCheckOutcome, at: string, earliest_at?: string}
+	 *   update_attempt?: array{outcome: StoredBranchCheckOutcome, at: string}
 	 * }|null
 	 */
 	public function package_repository_branch_evidence( string $type, Package $package ): ?array {
@@ -713,7 +713,7 @@ final readonly class ProviderSettingsPresenter {
 	 * branch, credential, and credential-access generation, when its outcome describes repository or
 	 * provider reachability.
 	 *
-	 * @return array{outcome: StoredBranchCheckOutcome, at: string, earliest_at?: string}|null
+	 * @return array{outcome: StoredBranchCheckOutcome, at: string}|null
 	 */
 	private function latest_matching_update_attempt_evidence( string $type, Package $package ): ?array {
 		if ( ! isset( $this->deployment_attempts ) || PackageSource::BRANCH !== $package->get_source() ) {
@@ -733,7 +733,7 @@ final readonly class ProviderSettingsPresenter {
 		$uses_credential     = null !== $credential_id || $is_private;
 		$current_generation  = $uses_credential ? $this->branch_check_evidence->current_generation() : null;
 		$provider_missing    = ! isset( $this->providers->metadata()[ $provider_code ] );
-		$timezone            = function_exists( 'wp_timezone' ) ? wp_timezone() : new DateTimeZone( 'UTC' );
+		$utc                 = new DateTimeZone( 'UTC' );
 		$page_size           = 20;
 		$before_id           = null;
 		$before_completed_at = null;
@@ -795,22 +795,16 @@ final readonly class ProviderSettingsPresenter {
 				if ( null === $outcome ) {
 					continue;
 				}
-				$bounds = RepositoryBranchCheckEvidenceStore::local_timestamp_utc_bounds( $at, $timezone );
-				if ( null === $bounds ) {
+				$parsed = 1 === preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $at )
+					? DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $at, $utc )
+					: false;
+				if ( ! $parsed instanceof DateTimeImmutable || $parsed->format( 'Y-m-d H:i:s' ) !== $at ) {
 					continue;
-				}
-				$utc = new DateTimeZone( 'UTC' );
-				if ( $bounds['earliest'] === $bounds['latest'] ) {
-					return array(
-						'outcome' => $outcome,
-						'at'      => ( new DateTimeImmutable( '@' . $bounds['earliest'] ) )->setTimezone( $utc )->format( 'Y-m-d\TH:i:s\Z' ),
-					);
 				}
 
 				return array(
-					'outcome'     => $outcome,
-					'at'          => $at,
-					'earliest_at' => ( new DateTimeImmutable( '@' . $bounds['earliest'] ) )->setTimezone( $utc )->format( 'Y-m-d\TH:i:s\Z' ),
+					'outcome' => $outcome,
+					'at'      => $parsed->format( 'Y-m-d\TH:i:s\Z' ),
 				);
 			}
 

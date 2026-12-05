@@ -2001,6 +2001,110 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		}
 	}
 
+	public function test_stored_deployment_and_activity_timestamps_stay_utc_under_non_utc_timezones(): void {
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$previous_timezone                       = date_default_timezone_get();
+		// phpcs:ignore WordPress.DateTime.RestrictedFunctions.timezone_change_date_default_timezone_set -- Proves UTC storage is independent of the PHP process timezone.
+		date_default_timezone_set( 'America/New_York' );
+		try {
+			$default_clock_repository = new DeploymentAttemptRepository(
+				$this->database,
+				'wp_ran_booster_deployment_attempts',
+				database_lifecycle: $this->database_lifecycle,
+				activity: new ActivityStore( $this->database, 'wp_ran_booster_activity' )
+			);
+			$before_utc               = gmdate( 'Y-m-d H:i:s' );
+			$default_attempt          = $default_clock_repository->admit_and_claim_manual(
+				'install',
+				'plugin',
+				'gh',
+				'R_default_utc',
+				$this->request( 'default-utc', false ),
+				'main',
+				'branch',
+				0
+			);
+			$after_utc                = gmdate( 'Y-m-d H:i:s' );
+			$created_at               = $default_attempt->safe_data()['created_at'];
+			self::assertGreaterThanOrEqual( $before_utc, $created_at );
+			self::assertLessThanOrEqual( $after_utc, $created_at );
+			self::assertSame(
+				$this->database->activity_rows[0]['started_at'],
+				$this->database->activity_rows[0]['sort_at']
+			);
+			self::assertGreaterThanOrEqual( $before_utc, (string) $this->database->activity_rows[0]['sort_at'] );
+			self::assertLessThanOrEqual( $after_utc, (string) $this->database->activity_rows[0]['sort_at'] );
+
+			// 2026-03-08 02:30:00 UTC is inside the America/New_York DST spring-forward gap.
+			$karachi = new \DateTimeZone( 'Asia/Karachi' );
+			$eastern = new \DateTimeZone( 'America/New_York' );
+			$repo    = new DeploymentAttemptRepository(
+				$this->database,
+				'wp_ran_booster_deployment_attempts',
+				clock: static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-03-08 07:30:00', $karachi ),
+				database_lifecycle: $this->database_lifecycle,
+				activity: new ActivityStore( $this->database, 'wp_ran_booster_activity' )
+			);
+			$queued  = $repo->admit_webhook_batch(
+				'gh',
+				'delivery-utc-gap',
+				hash( 'sha256', 'delivery-utc-gap' ),
+				array( $this->target( 'utc-gap' ) )
+			)[0];
+			self::assertSame( '2026-03-08 02:30:00', $queued->safe_data()['created_at'] );
+
+			$earliest = $repo->earliest_queued_at();
+			self::assertInstanceOf( DateTimeImmutable::class, $earliest );
+			self::assertSame( 'UTC', $earliest->getTimezone()->getName() );
+			self::assertSame( '2026-03-08T02:30:00+00:00', $earliest->format( DATE_ATOM ) );
+
+			$evidence = $repo->latest_authenticated_delivery( ProviderCode::parse( 'gh' ) );
+			self::assertNotNull( $evidence );
+			self::assertSame( '2026-03-08 02:30:00', $evidence->received_at );
+			self::assertSame(
+				array( 'R_utc-gap' => '2026-03-08 02:30:00' ),
+				$repo->latest_verified_repository_deliveries( ProviderCode::parse( 'gh' ), array( 'R_utc-gap' ) )
+			);
+
+			$claimed = $repo->claim_next();
+			self::assertInstanceOf( DeploymentAttempt::class, $claimed );
+			$mutating = $repo->mark_mutation_started(
+				$claimed->get_id(),
+				new DateTimeImmutable( '2026-03-08 07:31:00', $karachi )
+			);
+			self::assertInstanceOf( DeploymentAttempt::class, $mutating );
+			self::assertSame( '2026-03-08 02:31:00', $mutating->safe_data()['mutation_started_at'] );
+
+			$attention = $repo->finish(
+				$claimed->get_id(),
+				DeploymentOutcome::from_code( DeploymentOutcome::CODE_INTERRUPTED ),
+				new DateTimeImmutable( '2026-03-07 21:32:00', $eastern )
+			);
+			self::assertSame( '2026-03-08 02:32:00', $attention->safe_data()['finished_at'] );
+
+			$resolved = $repo->resolve_needs_attention(
+				$claimed->get_id(),
+				$claimed->get_correlation_id(),
+				9,
+				new DateTimeImmutable( '2026-03-08 07:33:00', $karachi )
+			);
+			self::assertSame( '2026-03-08 02:33:00', $resolved->safe_data()['resolved_at'] );
+
+			$activity_row = $this->database->activity_rows[1] ?? null;
+			self::assertIsArray( $activity_row );
+			self::assertSame( $activity_row['started_at'], $activity_row['sort_at'] );
+			self::assertSame( '2026-03-08 02:33:00', $activity_row['deployment_resolved_at'] );
+			$facts = json_decode( (string) $activity_row['facts'], true );
+			self::assertIsArray( $facts );
+			self::assertSame( '2026-03-08 02:31:00', $facts['deployment_mutation_started_at'] );
+			self::assertSame( '2026-03-08 02:32:00', $facts['deployment_finished_at'] );
+			self::assertSame( '2026-03-08 02:33:00', $facts['deployment_resolved_at'] );
+		} finally {
+			// phpcs:ignore WordPress.DateTime.RestrictedFunctions.timezone_change_date_default_timezone_set -- Restores the timezone after this isolation test.
+			date_default_timezone_set( $previous_timezone );
+		}
+	}
+
 	private function assert_commit_checked(): void {
 		$last_key = array_key_last( $this->database->queries );
 		self::assertNotNull( $last_key );

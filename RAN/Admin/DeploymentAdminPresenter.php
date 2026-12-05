@@ -290,7 +290,7 @@ final class DeploymentAdminPresenter {
 				if ( null === $raw || 1 !== preg_match( '/\Av1\|([a-f0-9]{64})\|(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\|(activity|deployment)\|([1-9][0-9]*)\z/', $raw, $parts ) || null === $this->positive_integer( $parts[4] ) ) {
 					throw new \InvalidArgumentException( 'Invalid activity cursor.' );
 				}
-				$date = \DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $parts[2] );
+				$date = \DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $parts[2], new \DateTimeZone( 'UTC' ) );
 				if ( false === $date || $date->format( 'Y-m-d H:i:s' ) !== $parts[2] ) {
 					throw new \InvalidArgumentException( 'Invalid activity cursor date.' );
 				}

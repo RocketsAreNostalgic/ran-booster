@@ -345,31 +345,6 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 		self::assertNull( RepositoryBranchCheckEvidenceStore::utc_timestamp( '2026-02-30T10:00:00Z' ) );
 	}
 
-	public function test_local_timestamp_utc_bounds_preserves_dst_fallback_ambiguity(): void {
-		$london   = new \DateTimeZone( 'Europe/London' );
-		$fallback = RepositoryBranchCheckEvidenceStore::local_timestamp_utc_bounds( '2026-10-25 01:15:00', $london );
-		self::assertSame(
-			array(
-				'earliest' => ( new \DateTimeImmutable( '2026-10-25T00:15:00Z', new \DateTimeZone( 'UTC' ) ) )->getTimestamp(),
-				'latest'   => ( new \DateTimeImmutable( '2026-10-25T01:15:00Z', new \DateTimeZone( 'UTC' ) ) )->getTimestamp(),
-			),
-			$fallback
-		);
-
-		$winter = RepositoryBranchCheckEvidenceStore::local_timestamp_utc_bounds( '2026-11-21 10:05:00', $london );
-		$exact  = ( new \DateTimeImmutable( '2026-11-21T10:05:00Z', new \DateTimeZone( 'UTC' ) ) )->getTimestamp();
-		self::assertSame(
-			array(
-				'earliest' => $exact,
-				'latest'   => $exact,
-			),
-			$winter
-		);
-
-		self::assertNull( RepositoryBranchCheckEvidenceStore::local_timestamp_utc_bounds( '2026-03-29 01:30:00', $london ) );
-		self::assertNull( RepositoryBranchCheckEvidenceStore::local_timestamp_utc_bounds( 'not-a-date', $london ) );
-	}
-
 	public function test_optional_history_failures_do_not_suppress_fresh_verification(): void {
 		foreach ( array( 'fail_insert', 'fail_complete', 'fail_read' ) as $failure ) {
 			$store   = new InMemoryRepositoryBranchCheckEvidenceStore();

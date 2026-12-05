@@ -215,6 +215,13 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 			array( PackageStorageOperation::UPDATE, fn (): PackageMutationResult => $storage->edit_for_test( 'example/example.php', $this->edit_input() ) ),
 			array( PackageStorageOperation::INSERT, fn (): PackageMutationResult => $storage->store_for_test( $this->package() ) ),
 			array( PackageStorageOperation::INSERT, fn (): PackageMutationResult => $storage->adopt_for_test( $this->package() ) ),
+			array(
+				PackageStorageOperation::INSERT,
+				fn (): PackageMutationResult => $storage->adopt_release_for_test(
+					$this->release_package(),
+					new ManagedReleaseConfiguration( 'example', 'example.php' )
+				),
+			),
 		) as $case ) {
 			[ $operation, $write ] = $case;
 			try {
@@ -251,6 +258,10 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 			fn () => $storage->edit_for_test( 'example/example.php', $this->edit_input() ),
 			fn () => $storage->store_for_test( $this->package() ),
 			fn () => $storage->adopt_for_test( $this->package() ),
+			fn () => $storage->adopt_release_for_test(
+				$this->release_package(),
+				new ManagedReleaseConfiguration( 'example', 'example.php' )
+			),
 		) as $operation ) {
 			try {
 				$operation();
@@ -362,14 +373,118 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 	public function test_adoption_treats_alate_management_row_as_aconflict_rather_than_overwriting_it(): void {
 		global $wpdb;
 
-		$storage               = $this->storage();
-		$wpdb->insert_result   = false;
-		$wpdb->insert_race_row = $this->stored_row();
+		foreach ( array( 'adopt', 'release_adopt' ) as $path ) {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated database double per adoption path.
+			$wpdb                  = new StorageTestWpdb();
+			$storage               = $this->storage();
+			$wpdb->insert_result   = false;
+			$wpdb->insert_race_row = $this->stored_row();
 
-		$result = $storage->adopt_for_test( $this->package() );
+			$result = 'adopt' === $path
+				? $storage->adopt_for_test( $this->package() )
+				: $storage->adopt_release_for_test(
+					$this->release_package(),
+					new ManagedReleaseConfiguration( 'example', 'example.php' )
+				);
 
-		self::assertSame( PackageMutationStatus::CONFLICT, $result->get_status() );
-		self::assertSame( 'ran_booster_storage_adoption_conflict', $result->get_diagnostic_id() );
+			self::assertSame( PackageMutationStatus::CONFLICT, $result->get_status(), $path );
+			self::assertSame( 'ran_booster_storage_adoption_conflict', $result->get_diagnostic_id(), $path );
+			self::assertFalse( $wpdb->in_transaction, $path );
+
+			$insert_index        = array_search( 'insert: wp_ran_booster_packages', $wpdb->statement_log, true );
+			$rollback_index      = array_search( 'query: ROLLBACK', $wpdb->statement_log, true );
+			$locked_read_index   = null;
+			$conflict_read_index = null;
+			foreach ( $wpdb->statement_log as $index => $entry ) {
+				if ( str_starts_with( $entry, 'read: SELECT p.*, p.package_type AS type FROM `wp_ran_booster_packages` p WHERE package_type = 1 AND package = \'example/example.php\'' ) ) {
+					if ( str_ends_with( $entry, ' FOR UPDATE' ) ) {
+						$locked_read_index = $index;
+					} else {
+						$conflict_read_index = $index;
+					}
+				}
+			}
+			self::assertIsInt( $insert_index, $path );
+			self::assertIsInt( $rollback_index, $path );
+			self::assertIsInt( $locked_read_index, $path );
+			self::assertIsInt( $conflict_read_index, $path );
+			self::assertLessThan( $insert_index, $locked_read_index, $path . ' must lock package rows FOR UPDATE before inserting.' );
+			self::assertLessThan( $rollback_index, $insert_index, $path . ' must roll back after the failed insert.' );
+			self::assertLessThan( $conflict_read_index, $rollback_index, $path . ' must roll back before reading package_rows() for conflict detection.' );
+		}
+	}
+
+	public function test_release_adoption_prepares_storage_before_starting_transaction(): void {
+		global $wpdb;
+
+		$lifecycle = new class( $wpdb ) extends Database {
+			public bool $saw_transaction_on_first_check = false;
+			public int $calls                           = 0;
+
+			public function require_ready(): void {
+				global $wpdb;
+				++$this->calls;
+				if ( 1 === $this->calls ) {
+					$this->saw_transaction_on_first_check = $wpdb->in_transaction;
+					$wpdb->statement_log[]                = 'lifecycle: require_ready';
+				}
+				parent::require_ready();
+			}
+		};
+
+		$result = $this->storage( true, $lifecycle )->adopt_release_for_test(
+			$this->release_package(),
+			new ManagedReleaseConfiguration( 'example', 'example.php' )
+		);
+
+		self::assertSame( PackageMutationStatus::CHANGED, $result->get_status() );
+		self::assertFalse( $lifecycle->saw_transaction_on_first_check );
+		$ready_index = array_search( 'lifecycle: require_ready', $wpdb->statement_log, true );
+		$iso_index   = array_search( 'query: SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', $wpdb->statement_log, true );
+		$start_index = array_search( 'query: START TRANSACTION', $wpdb->statement_log, true );
+		self::assertIsInt( $ready_index );
+		self::assertIsInt( $iso_index );
+		self::assertIsInt( $start_index );
+		self::assertLessThan( $iso_index, $ready_index );
+		self::assertLessThan( $start_index, $ready_index );
+	}
+
+	public function test_adoption_failed_commit_rolls_back_and_leaves_connection_clean(): void {
+		global $wpdb;
+
+		foreach ( array( 'adopt', 'release_adopt' ) as $path ) {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated database double per adoption path.
+			$wpdb              = new StorageTestWpdb();
+			$storage           = $this->storage();
+			$wpdb->fail_commit = true;
+
+			$failed = 'adopt' === $path
+				? $storage->adopt_for_test( $this->package() )
+				: $storage->adopt_release_for_test(
+					$this->release_package(),
+					new ManagedReleaseConfiguration( 'example', 'example.php' )
+				);
+
+			$this->assert_ambiguous_write( $failed, PackageStorageOperation::INSERT );
+			self::assertFalse( $wpdb->in_transaction, $path );
+			self::assertSame( array(), $wpdb->rows, $path );
+			$commit_index   = array_search( 'COMMIT', $wpdb->queries, true );
+			$rollback_index = array_search( 'ROLLBACK', $wpdb->queries, true );
+			self::assertIsInt( $commit_index, $path );
+			self::assertIsInt( $rollback_index, $path );
+			self::assertGreaterThan( $commit_index, $rollback_index, $path );
+
+			$wpdb->fail_commit = false;
+			$retried           = 'adopt' === $path
+				? $storage->adopt_for_test( $this->package() )
+				: $storage->adopt_release_for_test(
+					$this->release_package(),
+					new ManagedReleaseConfiguration( 'example', 'example.php' )
+				);
+			self::assertSame( PackageMutationStatus::CHANGED, $retried->get_status(), $path );
+			self::assertFalse( $wpdb->in_transaction, $path );
+			self::assertCount( 1, $wpdb->rows, $path );
+		}
 	}
 
 	public function test_package_privacy_matches_mysql_tinyint_scalars_after_public_and_private_writes(): void {

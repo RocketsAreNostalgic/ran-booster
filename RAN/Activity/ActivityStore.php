@@ -268,6 +268,7 @@ final class ActivityStore {
 		if ( null !== $token && ! AdoptionIdentity::matches( $token, $provider, $request->repository->provider_repository_id ?? '' ) ) {
 			return 'refused';
 		}
+		$now  = gmdate( 'Y-m-d H:i:s' );
 		$data = array_merge(
 			$capture,
 			array(
@@ -276,8 +277,8 @@ final class ActivityStore {
 				'correlation' => $correlation,
 				'context_key' => $this->context_key( $capture ),
 				'actor'       => $capture['actor'] ?? 0,
-				'started_at'  => gmdate( 'Y-m-d H:i:s' ),
-				'sort_at'     => current_time( 'mysql' ),
+				'started_at'  => $now,
+				'sort_at'     => $now,
 				'status'      => 'incomplete',
 				'message'     => '',
 				'remediation' => '',
@@ -1239,7 +1240,7 @@ final class ActivityStore {
 			}
 		}
 		foreach ( $facts as $key => $value ) {
-			$expiry = 'expires_at' === $key && is_string( $value ) ? \DateTimeImmutable::createFromFormat( '!Y-m-d\TH:i:s\Z', $value ) : false;
+			$expiry = 'expires_at' === $key && is_string( $value ) ? \DateTimeImmutable::createFromFormat( '!Y-m-d\TH:i:s\Z', $value, new \DateTimeZone( 'UTC' ) ) : false;
 			$valid  = match ( $key ) {
 				'source_code' => true,
 				'expiry_state' => in_array( $value, array( 'not_reported', 'unknown', 'known' ), true ),

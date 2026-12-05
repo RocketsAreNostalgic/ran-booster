@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\RepositoryProvider;
 
 use DateTimeImmutable;
+use DateTimeZone;
 use InvalidArgumentException;
 
 /**
@@ -17,7 +18,7 @@ final readonly class AuthenticatedWebhookDeliveryEvidence {
 		public string $received_at,
 		public bool $matched_managed_package
 	) {
-		$received = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $this->received_at );
+		$received = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $this->received_at, new DateTimeZone( 'UTC' ) );
 		if ( false === $received || $received->format( 'Y-m-d H:i:s' ) !== $this->received_at ) {
 			throw new InvalidArgumentException( 'Authenticated webhook delivery evidence requires a valid timestamp.' );
 		}

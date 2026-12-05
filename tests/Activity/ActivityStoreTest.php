@@ -1608,4 +1608,58 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertTrue( $this->store->install() );
 		self::assertStringNotContainsString( 'WHERE JSON_VALID(facts)', implode( "\n", $this->connection->queries ) );
 	}
+
+	public function test_activity_timestamps_and_utc_fact_validation_stay_utc_under_non_utc_timezone(): void {
+		$previous_timezone = date_default_timezone_get();
+		// phpcs:ignore WordPress.DateTime.RestrictedFunctions.timezone_change_date_default_timezone_set -- Proves UTC storage and parsing are independent of the PHP process timezone.
+		date_default_timezone_set( 'America/New_York' );
+		try {
+			$before_utc  = gmdate( 'Y-m-d H:i:s' );
+			$correlation = str_repeat( 'b', 32 );
+			$id          = $this->store->begin( 'gh', self::request(), self::capture(), $correlation );
+			$after_utc   = gmdate( 'Y-m-d H:i:s' );
+
+			self::assertSame( 1, $id );
+			$inserted = $this->connection->inserted[0];
+			self::assertSame( $inserted['started_at'], $inserted['sort_at'] );
+			self::assertNotSame( '2026-10-12 17:00:00', $inserted['sort_at'] );
+			self::assertGreaterThanOrEqual( $before_utc, (string) $inserted['sort_at'] );
+			self::assertLessThanOrEqual( $after_utc, (string) $inserted['sort_at'] );
+
+			$before_progress = gmdate( 'Y-m-d H:i:s' );
+			self::assertTrue(
+				$this->store->progress_by_correlation(
+					$correlation,
+					'deployment.needs_attention',
+					facts: array(
+						'deployment_attempt_id'  => 9,
+						'deployment_state'       => 'needs_attention',
+						'deployment_resolved_at' => '2026-03-08 02:30:00',
+					)
+				)
+			);
+			$after_progress = gmdate( 'Y-m-d H:i:s' );
+			$progress_call  = end( $this->connection->prepared );
+			self::assertIsArray( $progress_call );
+			self::assertGreaterThanOrEqual( $before_progress, (string) $progress_call['args'][3] );
+			self::assertLessThanOrEqual( $after_progress, (string) $progress_call['args'][3] );
+			self::assertContains( '2026-03-08 02:30:00', $progress_call['args'] );
+
+			// 2026-03-08T02:30:00Z is valid UTC even though 02:30 does not exist in America/New_York.
+			self::assertTrue(
+				$this->store->complete(
+					$id,
+					'succeeded',
+					'checked',
+					facts: array(
+						'expiry_state' => 'known',
+						'expires_at'   => '2026-03-08T02:30:00Z',
+					)
+				)
+			);
+		} finally {
+			// phpcs:ignore WordPress.DateTime.RestrictedFunctions.timezone_change_date_default_timezone_set -- Restores the timezone after this isolation test.
+			date_default_timezone_set( $previous_timezone );
+		}
+	}
 }

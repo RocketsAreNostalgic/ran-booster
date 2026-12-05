@@ -1570,6 +1570,15 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertStringNotContainsString( 'JSON_EXTRACT', $history_sql );
 		self::assertSame( 1, substr_count( $history_sql, 'ROW_NUMBER() OVER' ) );
 
+		// Non-deployment and non-ASCII outcomes skip ascii_bin deployment_state to prevent MySQL collation errors.
+		foreach ( array( 'skipped', 'échec' ) as $non_deployment_outcome ) {
+			$this->connection->queries = array();
+			self::assertTrue( $this->store->activity_history( array( 'outcome' => $non_deployment_outcome ) )['available'] );
+			$outcome_sql = $this->connection->queries[0] ?? '';
+			self::assertStringContainsString( 'CAST(status AS BINARY) = CAST(%s AS BINARY)', $outcome_sql );
+			self::assertStringNotContainsString( 'deployment_state = %s', $outcome_sql );
+		}
+
 		$capture                   = self::capture();
 		$this->connection->queries = array();
 		self::assertTrue(
@@ -1586,5 +1595,17 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		$decisive_sql = $this->connection->queries[0] ?? '';
 		self::assertStringContainsString( "deployment_attempt_id IS NOT NULL AND deployment_state = 'needs_attention' AND deployment_resolved_at IS NULL", $decisive_sql );
 		self::assertStringNotContainsString( 'JSON_EXTRACT', $decisive_sql );
+	}
+
+	public function test_install_backfills_when_version_option_is_missing_but_skips_when_already_v2(): void {
+		$GLOBALS['ran_booster_activity_options'] = array();
+		$this->connection->queries               = array();
+		self::assertTrue( $this->store->install() );
+		self::assertStringContainsString( 'WHERE JSON_VALID(facts)', implode( "\n", $this->connection->queries ) );
+		self::assertSame( ActivityStore::SCHEMA_VERSION, $GLOBALS['ran_booster_activity_options'][ ActivityStore::VERSION_OPTION ] );
+
+		$this->connection->queries = array();
+		self::assertTrue( $this->store->install() );
+		self::assertStringNotContainsString( 'WHERE JSON_VALID(facts)', implode( "\n", $this->connection->queries ) );
 	}
 }

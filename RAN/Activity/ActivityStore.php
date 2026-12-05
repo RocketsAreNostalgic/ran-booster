@@ -36,6 +36,7 @@ final class ActivityStore {
 	private const PURPOSES   = array( 'branch.check', 'release.check', 'workflow.assessment' );
 	/** Failed deployment reasons that neither show nor clear a failed update. */
 	private const UPDATE_REFUSALS    = array( 'lock_unavailable', 'policy_blocked', 'provider_rate_limited', 'provider_selection_changed', 'source_paused', 'stale_event' );
+	private const DEPLOYMENT_STATES  = array( 'queued', 'running', 'succeeded', 'failed', 'needs_attention' );
 	private const BASE_COLUMNS       = array( 'id', 'correlation', 'sort_at', 'started_at', 'completed_at', 'provider', 'subject_type', 'subject_identity', 'adoption_token', 'context', 'context_key', 'operation', 'purpose', 'provenance', 'actor', 'status', 'stage', 'reason', 'message', 'remediation', 'facts', 'effect' );
 	private const PROJECTION_COLUMNS = array(
 		'deployment_attempt_id'  => 'bigint unsigned NULL DEFAULT NULL',
@@ -768,9 +769,13 @@ final class ActivityStore {
 			if ( ! in_array( $key, array( 'subject_type', 'subject_identity', 'provider', 'operation', 'status', 'adoption_token', 'context', 'purpose', 'correlation' ), true ) || strlen( $value ) > 2048 ) {
 				return $unavailable;
 			}
-			$where[] = $outcome_filter
-				? $this->prepare( '(CAST(status AS BINARY) = CAST(%s AS BINARY) OR deployment_state = %s)', $value, $value )
-				: $this->prepare( "BINARY $key = %s", $value );
+			if ( $outcome_filter ) {
+				$where[] = in_array( $value, self::DEPLOYMENT_STATES, true )
+					? $this->prepare( '(CAST(status AS BINARY) = CAST(%s AS BINARY) OR deployment_state = %s)', $value, $value )
+					: $this->prepare( 'CAST(status AS BINARY) = CAST(%s AS BINARY)', $value );
+				continue;
+			}
+			$where[] = $this->prepare( "BINARY $key = %s", $value );
 		}
 		if ( null !== $before ) {
 			if ( ! in_array( $before['source'], array( 'activity', 'deployment' ), true ) || $before['id'] < 1
@@ -1053,19 +1058,19 @@ final class ActivityStore {
 	private function projection_assignments( array $facts ): array {
 		$clauses = array();
 		$args    = array();
-		if ( isset( $facts['deployment_attempt_id'] ) && is_int( $facts['deployment_attempt_id'] ) ) {
+		if ( isset( $facts['deployment_attempt_id'] ) && is_int( $facts['deployment_attempt_id'] ) && $facts['deployment_attempt_id'] > 0 ) {
 			$clauses[] = 'deployment_attempt_id = %d';
 			$args[]    = $facts['deployment_attempt_id'];
 		} else {
 			$clauses[] = 'deployment_attempt_id = NULL';
 		}
-		if ( isset( $facts['deployment_state'] ) && is_string( $facts['deployment_state'] ) ) {
+		if ( isset( $facts['deployment_state'] ) && is_string( $facts['deployment_state'] ) && in_array( $facts['deployment_state'], self::DEPLOYMENT_STATES, true ) ) {
 			$clauses[] = 'deployment_state = %s';
 			$args[]    = $facts['deployment_state'];
 		} else {
 			$clauses[] = 'deployment_state = NULL';
 		}
-		if ( isset( $facts['deployment_resolved_at'] ) && is_string( $facts['deployment_resolved_at'] ) ) {
+		if ( isset( $facts['deployment_resolved_at'] ) && is_string( $facts['deployment_resolved_at'] ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $facts['deployment_resolved_at'] ) ) {
 			$clauses[] = 'deployment_resolved_at = %s';
 			$args[]    = $facts['deployment_resolved_at'];
 		} else {
@@ -1093,7 +1098,7 @@ final class ActivityStore {
 		if ( array() !== $column_alters && false === $this->query( "ALTER TABLE {$this->table} " . implode( ', ', $column_alters ) ) ) {
 			return null;
 		}
-		if ( ( '1' === $version || array() !== $column_alters ) && ! $this->backfill_projections() ) {
+		if ( self::SCHEMA_VERSION !== $version && ! $this->backfill_projections() ) {
 			return null;
 		}
 		$index_alters = array();
@@ -1249,7 +1254,7 @@ final class ActivityStore {
 				'deployment_attempt_id' => is_int( $value ) && $value > 0,
 				'deployment_source' => in_array( $value, array( 'manual', 'webhook' ), true ),
 				'deployment_package_slug' => is_string( $value ) && '' !== $value && strlen( $value ) <= 191 && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1F\x7F]/', $value ) && ! CredentialShapedRef::matches( $value ),
-				'deployment_state' => in_array( $value, array( 'queued', 'running', 'succeeded', 'failed', 'needs_attention' ), true ),
+				'deployment_state' => in_array( $value, self::DEPLOYMENT_STATES, true ),
 				'deployment_requested_ref' => null === $value || ( is_string( $value ) && strlen( $value ) <= 255 && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1F\x7F]/', $value ) && ! CredentialShapedRef::matches( $value ) ),
 				'deployment_resolved_ref' => null === $value || ( is_string( $value ) && strlen( $value ) <= 191 && 1 === preg_match( '//u', $value ) && ! preg_match( '/[\x00-\x1F\x7F]/', $value ) && ! CredentialShapedRef::matches( $value ) ),
 				'deployment_mutation_started_at', 'deployment_finished_at' => null === $value || ( is_string( $value ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $value ) ),

@@ -490,8 +490,8 @@ class Database {
 	 * }
 	 * @throws DatabaseLifecycleFailure When the table cannot be read, is not InnoDB, or has invalid metadata.
 	 */
-	public function inspect_table_storage( string $table_name, bool $ignore_prefix_indexes = false, ?string $database = null ): array {
-		return $this->inspect_table( $table_name, $ignore_prefix_indexes, $database );
+	public function inspect_table_storage( string $table_name ): array {
+		return $this->inspect_table( $table_name );
 	}
 
 	/**

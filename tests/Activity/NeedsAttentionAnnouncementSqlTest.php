@@ -80,7 +80,7 @@ final class NeedsAttentionSqlConnection extends SchemaConnection implements Depl
 				fn ( array $token ): string => match ( $token[0] ) {
 					'%i' => '`' . str_replace( '`', '``', (string) $argument ) . '`',
 					'%d' => (string) (int) $argument,
-					default => str_replace( array( '\\', '$' ), array( '\\\\', '\\$' ), $this->database->quote( (string) $argument ) ),
+					default => (string) $this->database->quote( (string) $argument ),
 				},
 				$query,
 				1

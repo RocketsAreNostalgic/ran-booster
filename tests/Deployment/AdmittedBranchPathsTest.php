@@ -170,6 +170,34 @@ final class AdmittedBranchPathsTest extends TestCase {
 		}
 	}
 
+	public function test_local_readiness_accepts_non_direct_wp_filesystem_when_initialized_and_rejects_unavailable(): void {
+		$wp_includes = ABSPATH . 'wp-admin/includes';
+		if ( ! is_dir( $wp_includes ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Stub WordPress file.php include for readiness test.
+			mkdir( $wp_includes, 0700, true );
+		}
+		if ( ! file_exists( $wp_includes . '/file.php' ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Stub WordPress file.php include for readiness test.
+			file_put_contents( $wp_includes . '/file.php', "<?php\n" );
+		}
+		$declaration = new BranchDeploymentDeclaration( '1', 'theme', 'registered', 'owner/registered', 'R_registered', 'main', null, 'install', null, null );
+		$method      = new \ReflectionMethod( AdmittedBranchHostAdapter::class, 'assert_local_readiness' );
+
+		$GLOBALS['ran_booster_admitted_temp_root']           = $this->base . '/themes';
+		$GLOBALS['ran_booster_admitted_filesystem_method']   = 'ssh2';
+		$GLOBALS['ran_booster_admitted_wp_filesystem_ready'] = true;
+		$method->invoke( null, $declaration, 1024, true );
+		$this->addToAssertionCount( 1 );
+
+		$GLOBALS['ran_booster_admitted_wp_filesystem_ready'] = false;
+		try {
+			$method->invoke( null, $declaration, 1024, true );
+			self::fail( 'Unavailable WP_Filesystem must fail readiness cleanly.' );
+		} catch ( \RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure $failure ) {
+			self::assertSame( \RAN\Deployment\DeploymentOutcome::CODE_DEPLOYMENT_FILESYSTEM_UNSUPPORTED, $failure->outcome_code );
+		}
+	}
+
 	private function plugin( string $identifier, string $token ): Plugin {
 		$plugin = Plugin::from_wp_array(
 			$identifier,

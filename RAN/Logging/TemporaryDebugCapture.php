@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Logging;
 
-// Direct local filesystem operations provide the atomic, permission and private-location guarantees required by this bounded sidecar.
-
 use Closure;
 use RuntimeException;
 use Throwable;
@@ -13,13 +11,13 @@ use Throwable;
 /**
  * A short-lived, bounded capture of Booster's already-sanitized log lines.
  *
- * This is intentionally not a general logging subsystem. It owns one guarded
- * sidecar beside the credential file and never intercepts PHP or WordPress logs.
+ * This is intentionally not a general logging subsystem. It owns one bounded
+ * temporary log file beside the credential file and never intercepts PHP or
+ * WordPress logs.
  */
 final class TemporaryDebugCapture {
 
 	private const FILE_NAME         = 'ran-booster-debug.php';
-	private const LOCK_SUFFIX       = '.lock';
 	private const HEADER            = "<?php exit; ?>\n";
 	private const OWNER             = 'ran-booster';
 	private const FORMAT_VERSION    = 1;
@@ -28,15 +26,13 @@ final class TemporaryDebugCapture {
 	private const MAX_ENTRIES       = 400;
 	private const MAX_ENTRY_BYTES   = 4096;
 	private const MAX_FILE_BYTES    = 262144;
+	private const MAX_LOCK_RETRIES  = 8;
 
-	private ?string $path;
-	private Closure $clock;
-
+	private readonly ?string $path;
+	private readonly Closure $clock;
 
 	public function __construct( ?string $secrets_path, ?callable $clock = null ) {
-
-		$this->path = is_string( $secrets_path ) && '' !== trim( $secrets_path )
-
+		$this->path  = is_string( $secrets_path ) && '' !== trim( $secrets_path )
 			? dirname( $secrets_path ) . DIRECTORY_SEPARATOR . self::FILE_NAME
 			: null;
 		$this->clock = null === $clock
@@ -55,12 +51,13 @@ final class TemporaryDebugCapture {
 	 * @return array<string, mixed>
 	 */
 	public function start(): array {
-		return $this->with_exclusive_lock(
-			function (): array {
-				$had_file = $this->capture_exists();
-				if ( $had_file ) {
-					$this->read_document();
-				}
+		$this->assert_writable_location();
+
+		return $this->with_locked_file(
+			'c+b',
+			LOCK_EX,
+			function ( $handle ): array {
+				$this->assert_owned_or_recoverable( $this->read_handle_bytes( $handle ) );
 
 				$now      = $this->now();
 				$document = array(
@@ -71,10 +68,16 @@ final class TemporaryDebugCapture {
 					'entries'      => array(),
 				);
 
-				$this->write_document( $document, $had_file );
+				$this->write_handle( $handle, $document );
+				if ( is_string( $this->path ) ) {
+					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort tighten permissions without rejecting ACL/setgid/Windows hosts.
+					@chmod( $this->path, 0600 );
+				}
 
 				return $this->snapshot_from_document( $document, 'active' );
-			}
+			},
+			null,
+			self::MAX_LOCK_RETRIES
 		);
 	}
 
@@ -88,103 +91,109 @@ final class TemporaryDebugCapture {
 			return $this->empty_snapshot( 'inactive' );
 		}
 
-		return $this->with_exclusive_lock(
-			function (): array {
-				if ( ! $this->capture_exists() ) {
-					return $this->empty_snapshot( 'inactive' );
-				}
+		$this->assert_writable_location();
 
-				$document = $this->read_document();
-				if ( $this->expired( $document ) ) {
-					$this->delete_owned_file();
+		for ( $attempt = 0; ; ++$attempt ) {
+			$result = $this->with_locked_file(
+				'r+b',
+				LOCK_EX,
+				function ( $handle ) use ( $attempt ): ?array {
+					$bytes = $this->read_handle_bytes( $handle );
+					if ( '' === $bytes && $attempt < 2 ) {
+						return null;
+					}
 
-					return $this->empty_snapshot( 'inactive' );
-				}
+					$document = $this->parse_document( $bytes );
+					if ( $this->expired( $document ) ) {
+						$this->delete_owned_file();
 
-				if ( 'active' === $this->state( $document ) ) {
-					$now                      = $this->now();
-					$document['active_until'] = $this->timestamp( $now );
-					$document['expires_at']   = $this->timestamp( $now + self::RETENTION_SECONDS );
-					$this->write_document( $document, true );
-				}
+						return $this->empty_snapshot( 'inactive' );
+					}
 
-				return $this->snapshot_from_document( $document, 'retained' );
+					if ( 'active' === $this->state( $document ) ) {
+						$now                      = $this->now();
+						$document['active_until'] = $this->timestamp( $now );
+						$document['expires_at']   = $this->timestamp( $now + self::RETENTION_SECONDS );
+						$this->write_handle( $handle, $document );
+					}
+
+					return $this->snapshot_from_document( $document, 'retained' );
+				},
+				fn(): array => $this->empty_snapshot( 'inactive' )
+			);
+			if ( null !== $result ) {
+				return $result;
 			}
-		);
+			usleep( 1000 );
+		}
 	}
 
 	/**
-	 * Delete only a valid capture owned by Booster.
+	 * Delete only a valid or crash-truncated capture owned by Booster.
 	 */
 	public function delete(): bool {
 		if ( ! $this->capture_exists() ) {
 			return false;
 		}
 
-		return $this->with_exclusive_lock(
-			function (): bool {
-				if ( ! $this->capture_exists() ) {
-					return false;
-				}
+		$this->assert_writable_location();
 
-				$this->read_document();
-				$this->delete_owned_file();
-
-				return true;
-			}
-		);
+		return $this->delete_verified_capture();
 	}
 
 	/**
 	 * Verify exact managed capture ownership without changing the filesystem.
 	 */
 	public function assert_managed_storage_deletable(): void {
-		if ( ! is_string( $this->path ) || '' === $this->path ) {
+		$path = $this->path;
+		if ( null === $path ) {
 			return;
 		}
 
-		$lock_path = $this->path . self::LOCK_SUFFIX;
-		$has_file  = $this->capture_exists();
-		$has_lock  = file_exists( $lock_path ) || is_link( $lock_path );
+		$legacy_lock = $path . '.lock';
+		$has_file    = $this->capture_exists();
+		$has_lock    = file_exists( $legacy_lock ) || is_link( $legacy_lock );
 		if ( ! $has_file && ! $has_lock ) {
-			$directory = dirname( $this->path );
+			$directory = dirname( $path );
 			if ( file_exists( $directory ) || is_link( $directory ) ) {
 				$this->assert_writable_location();
 			}
 
 			return;
 		}
-		if ( ! $has_lock ) {
-			throw new RuntimeException( 'The Booster debug capture is missing its lock.' );
-		}
 
 		$this->assert_writable_location();
-		$this->with_exclusive_lock(
-			function (): void {
-				if ( $this->capture_exists() ) {
-					$this->read_document();
+		if ( is_link( $legacy_lock ) ) {
+			throw new RuntimeException( 'Refusing to delete an invalid Booster debug capture lock.' );
+		}
+		if ( $has_file ) {
+			$this->with_locked_file(
+				'rb',
+				LOCK_SH,
+				function ( $handle ): void {
+					$this->assert_owned_or_recoverable( $this->read_handle_bytes( $handle ) );
 				}
-			},
-			false
-		);
+			);
+		}
 	}
 
 	/**
-	 * Permanently remove the verified Booster capture and its exact lock.
+	 * Permanently remove the verified Booster capture and any legacy lock file.
 	 *
-	 * This uninstall-only seam is idempotent, but it never deletes malformed,
-	 * symlinked, insecure or foreign capture material.
+	 * This uninstall-only seam is idempotent, but it never deletes foreign or
+	 * symlinked material.
 	 */
 	public function delete_managed_storage(): void {
-		if ( ! is_string( $this->path ) || '' === $this->path ) {
+		$path = $this->path;
+		if ( null === $path ) {
 			return;
 		}
 
-		$lock_path = $this->path . self::LOCK_SUFFIX;
-		$has_file  = $this->capture_exists();
-		$has_lock  = file_exists( $lock_path ) || is_link( $lock_path );
+		$legacy_lock = $path . '.lock';
+		$has_file    = $this->capture_exists();
+		$has_lock    = file_exists( $legacy_lock ) || is_link( $legacy_lock );
 		if ( ! $has_file && ! $has_lock ) {
-			$directory = dirname( $this->path );
+			$directory = dirname( $path );
 			if ( file_exists( $directory ) || is_link( $directory ) ) {
 				$this->assert_writable_location();
 			}
@@ -193,25 +202,19 @@ final class TemporaryDebugCapture {
 		}
 
 		$this->assert_writable_location();
-		$this->with_exclusive_lock(
-			function (): void {
-				if ( $this->capture_exists() ) {
-					$this->read_document();
-					$this->delete_owned_file();
-				}
-
-				$lock_path = $this->path . self::LOCK_SUFFIX;
-				if ( is_link( $lock_path ) ) {
-					throw new RuntimeException( 'Refusing to delete an invalid Booster debug capture lock.' );
-				}
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only the exact local storage entry after the surrounding native ownership, type and identity checks.
-				if ( ! unlink( $lock_path ) ) {
-					throw new RuntimeException( 'Could not delete the Booster debug capture lock safely.' );
-				}
-				clearstatcache( true, $lock_path );
-			},
-			false
-		);
+		if ( is_link( $legacy_lock ) ) {
+			throw new RuntimeException( 'Refusing to delete an invalid Booster debug capture lock.' );
+		}
+		if ( $has_file ) {
+			$this->delete_verified_capture();
+		}
+		if ( $has_lock ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up any leftover legacy lock file after checking it is not a symbolic link.
+			if ( ! unlink( $legacy_lock ) ) {
+				throw new RuntimeException( 'Could not delete the Booster debug capture lock safely.' );
+			}
+			clearstatcache( true, $legacy_lock );
+		}
 	}
 
 	/**
@@ -223,36 +226,70 @@ final class TemporaryDebugCapture {
 		if ( ! $this->location_available() ) {
 			return $this->empty_snapshot( 'unavailable' );
 		}
-
 		if ( ! $this->capture_exists() ) {
 			return $this->empty_snapshot( 'inactive' );
 		}
 
 		try {
-			return $this->with_exclusive_lock(
-				function (): array {
+			$bytes = null;
+			for ( $attempt = 0; $attempt < 3; ++$attempt ) {
+				$bytes = $this->with_locked_file(
+					'rb',
+					LOCK_SH,
+					fn ( $handle ): string => $this->read_handle_bytes( $handle ),
+					static fn(): ?string => null,
+					self::MAX_LOCK_RETRIES
+				);
+				if ( null === $bytes ) {
 					if ( ! $this->capture_exists() ) {
 						return $this->empty_snapshot( 'inactive' );
 					}
+				} elseif ( '' !== $bytes ) {
+					break;
+				}
+				if ( $attempt < 2 ) {
+					usleep( 1000 );
+				}
+			}
+			if ( null === $bytes ) {
+				return $this->empty_snapshot( 'inactive' );
+			}
+			$document = $this->parse_document( $bytes );
+		} catch ( RuntimeException ) {
+			return $this->capture_exists()
+				? $this->empty_snapshot( 'malformed' )
+				: $this->empty_snapshot( 'inactive' );
+		}
 
-					try {
-						$document = $this->read_document();
-					} catch ( RuntimeException ) {
-						return $this->empty_snapshot( 'malformed' );
-					}
-
-					if ( $this->expired( $document ) ) {
+		if ( $this->expired( $document ) ) {
+			try {
+				$deleted = $this->with_locked_file(
+					'r+b',
+					LOCK_EX,
+					function ( $handle ): bool {
+						$current = $this->parse_document( $this->read_handle_bytes( $handle ) );
+						if ( ! $this->expired( $current ) ) {
+							return false;
+						}
 						$this->delete_owned_file();
 
-						return $this->empty_snapshot( 'inactive' );
-					}
-
-					return $this->snapshot_from_document( $document, $this->state( $document ) );
+						return true;
+					},
+					static fn(): bool => true,
+					0,
+					true
+				);
+				if ( $deleted ) {
+					return $this->empty_snapshot( 'inactive' );
 				}
-			);
-		} catch ( RuntimeException ) {
-			return $this->empty_snapshot( 'unavailable' );
+			} catch ( RuntimeException ) {
+				return $this->capture_exists()
+					? $this->empty_snapshot( 'unavailable' )
+					: $this->empty_snapshot( 'inactive' );
+			}
 		}
+
+		return $this->snapshot_from_document( $document, $this->state( $document ) );
 	}
 
 	/**
@@ -260,17 +297,15 @@ final class TemporaryDebugCapture {
 	 */
 	public function append( string $line, int $minimum_interval = 0 ): bool {
 		try {
-			if ( ! $this->capture_exists() ) {
+			if ( ! $this->location_available() || ! $this->capture_exists() ) {
 				return false;
 			}
 
-			return $this->with_exclusive_lock(
-				function () use ( $line, $minimum_interval ): bool {
-					if ( ! $this->capture_exists() ) {
-						return false;
-					}
-
-					$document = $this->read_document();
+			return $this->with_locked_file(
+				'r+b',
+				LOCK_EX,
+				function ( $handle ) use ( $line, $minimum_interval ): bool {
+					$document = $this->parse_document( $this->read_handle_bytes( $handle ) );
 					if ( $this->expired( $document ) ) {
 						$this->delete_owned_file();
 
@@ -286,7 +321,6 @@ final class TemporaryDebugCapture {
 						$at     = strtotime( $entry['at'] );
 						$latest = null === $latest ? $at : max( $latest, $at );
 					}
-					// Samples use the newest retained timestamp; ordinary capture keeps its existing append behavior.
 					if ( $minimum_interval > 0 && null !== $latest
 						&& ( $latest > $now || $now - $latest < $minimum_interval ) ) {
 						return false;
@@ -297,10 +331,11 @@ final class TemporaryDebugCapture {
 						'line' => $this->one_line( $line ),
 					);
 					$document['entries']   = array_slice( $document['entries'], -self::MAX_ENTRIES );
-					$this->write_document( $document, true );
+					$this->write_handle( $handle, $document );
 
 					return true;
-				}
+				},
+				static fn(): bool => false
 			);
 		} catch ( Throwable ) {
 			return false;
@@ -308,49 +343,182 @@ final class TemporaryDebugCapture {
 	}
 
 	/**
+	 * Delete an existing owned or recoverable capture under an exclusive lock,
+	 * returning false cleanly if a concurrent deletion already removed it.
+	 */
+	private function delete_verified_capture(): bool {
+		return $this->with_locked_file(
+			'r+b',
+			LOCK_EX,
+			function ( $handle ): bool {
+				$this->assert_owned_or_recoverable( $this->read_handle_bytes( $handle ) );
+				$this->delete_owned_file();
+
+				return true;
+			},
+			static fn(): bool => false,
+			0,
+			true
+		);
+	}
+
+	/**
 	 * @template TResult
+	 * @param int<0, 7>                   $lock_type
 	 * @param callable(resource): TResult $operation
+	 * @param ?callable(): TResult        $on_vanished
 	 * @return TResult
 	 */
-	private function with_exclusive_lock( callable $operation, bool $repair_existing_permissions = true ): mixed {
-		$this->assert_writable_location();
-		$lock_path = $this->path . self::LOCK_SUFFIX;
-
-		if ( is_link( $lock_path ) ) {
-			throw new RuntimeException( 'Refusing to use an invalid Booster debug capture lock.' );
+	private function with_locked_file(
+		string $mode,
+		int $lock_type,
+		callable $operation,
+		?callable $on_vanished = null,
+		int $vanished_retries = 0,
+		bool $fallback_read_only = false
+	): mixed {
+		$path = $this->path;
+		if ( null === $path ) {
+			throw new RuntimeException( 'Refusing to access an invalid Booster debug capture.' );
 		}
 
-		$had_lock = file_exists( $lock_path );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- The lock requires a native handle for flock and fstat without truncating existing bytes.
-		$lock = fopen( $lock_path, 'c+b' );
-		if ( false === $lock ) {
-			throw new RuntimeException( 'Could not open the Booster debug capture lock.' );
+		$tolerate_enoent = null !== $on_vanished;
+		for ( $attempt = 0; $attempt <= $vanished_retries; ++$attempt ) {
+			clearstatcache( true, $path );
+			if ( is_link( $path ) ) {
+				throw new RuntimeException( 'Refusing to access an invalid Booster debug capture.' );
+			}
+
+			$enoent = false;
+			$handle = $this->open_capture_handle( $path, $mode, $tolerate_enoent, $fallback_read_only, $enoent );
+			if ( false === $handle ) {
+				if ( $enoent && null !== $on_vanished ) {
+					if ( $attempt < $vanished_retries && $this->capture_exists() ) {
+						continue;
+					}
+
+					return $on_vanished();
+				}
+
+				throw new RuntimeException( 'Could not open the Booster debug capture.' );
+			}
+
+			$locked = false;
+			try {
+				if ( ! flock( $handle, $lock_type ) ) {
+					throw new RuntimeException( 'Could not lock the Booster debug capture.' );
+				}
+				$locked = true;
+				if ( $this->verify_locked_handle( $path, $handle ) ) {
+					return $operation( $handle );
+				}
+			} finally {
+				if ( $locked ) {
+					flock( $handle, LOCK_UN );
+				}
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release the locked capture handle.
+				fclose( $handle );
+			}
+
+			if ( $attempt === $vanished_retries && null !== $on_vanished ) {
+				return $on_vanished();
+			}
 		}
 
+		throw new RuntimeException( 'Refusing to access an invalid Booster debug capture.' );
+	}
+
+	/**
+	 * Open the capture file directly while distinguishing ENOENT races from
+	 * permission/path errors so non-ENOENT warnings still propagate.
+	 *
+	 * @return resource|false
+	 */
+	private function open_capture_handle(
+		string $path,
+		string $mode,
+		bool $tolerate_enoent,
+		bool $fallback_read_only,
+		bool &$enoent
+	) {
+		$enoent = false;
+		if ( ! $tolerate_enoent && ! $fallback_read_only ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open the capture file directly for flock serialization.
+			return fopen( $path, $mode );
+		}
+
+		$handle = $this->fopen_detecting_enoent( $path, $mode, $fallback_read_only, $enoent );
+		if ( false !== $handle || $enoent || ! $fallback_read_only ) {
+			return $handle;
+		}
+
+		return $this->fopen_detecting_enoent( $path, 'rb', false, $enoent );
+	}
+
+	/**
+	 * @return resource|false
+	 */
+	private function fopen_detecting_enoent( string $path, string $mode, bool $suppress_all_warnings, bool &$enoent ) {
+		$enoent   = false;
+		$previous = null;
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Suppress ENOENT (and speculative r+b fallback) warnings while forwarding real errors to any existing handler.
+		$previous = set_error_handler(
+			static function ( int $severity, string $message, string $file = '', int $line = 0 ) use ( $suppress_all_warnings, &$enoent, &$previous ): bool {
+				if ( E_WARNING === $severity && ( str_contains( $message, 'No such file or directory' ) || str_contains( $message, 'cannot find the file' ) ) ) {
+					$enoent = true;
+
+					return true;
+				}
+				if ( $suppress_all_warnings && E_WARNING === $severity ) {
+					return true;
+				}
+				if ( is_callable( $previous ) ) {
+					return (bool) $previous( $severity, $message, $file, $line );
+				}
+
+				return false;
+			}
+		);
 		try {
-			$lock_stat = fstat( $lock );
-			if ( false === $lock_stat
-				|| 0100000 !== ( $lock_stat['mode'] & 0170000 )
-				|| ! $this->owned_by_process( $lock_stat )
-			) {
-				throw new RuntimeException( 'Could not inspect the Booster debug capture lock.' );
-			}
-			if ( 0600 !== ( $lock_stat['mode'] & 0777 )
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set and verify native POSIX permission bits on the private file before it can be trusted or installed.
-				&& ( ( $had_lock && ! $repair_existing_permissions ) || ! chmod( $lock_path, 0600 ) )
-			) {
-				throw new RuntimeException( 'Could not secure the Booster debug capture lock.' );
-			}
-			if ( ! flock( $lock, LOCK_EX ) ) {
-				throw new RuntimeException( 'Could not lock the Booster debug capture.' );
-			}
-
-			return $operation( $lock );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open the capture file directly for flock serialization.
+			return fopen( $path, $mode );
 		} finally {
-			flock( $lock, LOCK_UN );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the native handle acquired for bounded reads, exclusive locking or atomic local replacement.
-			fclose( $lock );
+			restore_error_handler();
 		}
+	}
+
+	/**
+	 * Verify the locked handle still matches the regular file at $path.
+	 *
+	 * Returns false only when the opened regular-file inode was unlinked
+	 * concurrently and $path is absent or replaced by another regular file.
+	 * Symlinks and non-regular files always fail closed.
+	 *
+	 * @param resource $handle
+	 */
+	private function verify_locked_handle( string $path, $handle ): bool {
+		$handle_stat = fstat( $handle );
+		clearstatcache( true, $path );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing path is distinguished from symlink/non-regular replacement below.
+		$path_stat = @lstat( $path );
+
+		if ( false === $handle_stat || 0100000 !== ( $handle_stat['mode'] & 0170000 ) ) {
+			throw new RuntimeException( 'Refusing to access an invalid Booster debug capture.' );
+		}
+		if ( false !== $path_stat && 0100000 !== ( $path_stat['mode'] & 0170000 ) ) {
+			throw new RuntimeException( 'Refusing to access an invalid Booster debug capture.' );
+		}
+		if ( 0 === $handle_stat['nlink'] ) {
+			return false;
+		}
+		if ( false === $path_stat
+			|| $handle_stat['dev'] !== $path_stat['dev']
+			|| $handle_stat['ino'] !== $path_stat['ino']
+		) {
+			throw new RuntimeException( 'Refusing to access an invalid Booster debug capture.' );
+		}
+
+		return true;
 	}
 
 	private function assert_writable_location(): void {
@@ -360,71 +528,45 @@ final class TemporaryDebugCapture {
 	}
 
 	private function location_available(): bool {
-		if ( ! is_string( $this->path ) || '' === $this->path ) {
+		if ( null === $this->path ) {
 			return false;
 		}
 
 		$directory = dirname( $this->path );
-		if ( ! file_exists( $directory ) && ! is_link( $directory ) ) {
-			return false;
-		}
 
-		$stat = lstat( $directory );
-
-		return false !== $stat
-			&& 0040000 === ( $stat['mode'] & 0170000 )
-			&& 0700 === ( $stat['mode'] & 0777 )
-			&& $this->owned_by_process( $stat )
-			&& is_readable( $directory )
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- The private local storage boundary checks actual PHP-process writability alongside canonical path and inode checks.
-			&& is_writable( $directory );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Verify local directory readability and writability without following symlinks.
+		return ! is_link( $directory ) && is_dir( $directory ) && is_readable( $directory ) && is_writable( $directory );
 	}
 
+	/** @phpstan-impure */
 	private function capture_exists(): bool {
-		if ( ! is_string( $this->path ) || '' === $this->path ) {
+		if ( null === $this->path ) {
 			return false;
 		}
 
-		if ( is_link( $this->path ) ) {
-			return true;
-		}
+		clearstatcache( true, $this->path );
 
-		return file_exists( $this->path );
+		return is_link( $this->path ) || file_exists( $this->path );
 	}
 
-	/**
-	 * @return array<string, mixed>
-	 */
-	private function read_document(): array {
-		if ( ! is_string( $this->path ) || '' === $this->path || is_link( $this->path ) ) {
-			throw new RuntimeException( 'Refusing to read an invalid Booster debug capture.' );
+	/** @param resource $handle */
+	private function read_handle_bytes( $handle ): string {
+		if ( ! rewind( $handle ) ) {
+			throw new RuntimeException( 'The Booster debug capture is not readable.' );
 		}
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- The native read handle supplies fstat type/mode/size checks and a bounded stream read.
-		$handle = fopen( $this->path, 'rb' );
-		if ( false === $handle ) {
+		$contents = stream_get_contents( $handle, self::MAX_FILE_BYTES + 1 );
+		if ( false === $contents ) {
 			throw new RuntimeException( 'The Booster debug capture is not readable.' );
 		}
 
-		try {
-			$stat = fstat( $handle );
-			if ( false === $stat
-				|| 0100000 !== ( $stat['mode'] & 0170000 )
-				|| 0600 !== ( $stat['mode'] & 0777 )
-				|| $stat['size'] > self::MAX_FILE_BYTES
-			) {
-				throw new RuntimeException( 'The Booster debug capture is not a secure bounded file.' );
-			}
+		return $contents;
+	}
 
-			$contents = stream_get_contents( $handle, self::MAX_FILE_BYTES + 1 );
-			if ( false === $contents || strlen( $contents ) > self::MAX_FILE_BYTES ) {
-				throw new RuntimeException( 'The Booster debug capture exceeds its size limit.' );
-			}
-		} finally {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the native handle acquired for bounded reads, exclusive locking or atomic local replacement.
-			fclose( $handle );
+	/** @return array<string, mixed> */
+	private function parse_document( string $contents ): array {
+		if ( strlen( $contents ) > self::MAX_FILE_BYTES ) {
+			throw new RuntimeException( 'The Booster debug capture exceeds its size limit.' );
 		}
-
 		if ( ! str_starts_with( $contents, self::HEADER ) ) {
 			throw new RuntimeException( 'The Booster debug capture guard is invalid.' );
 		}
@@ -438,14 +580,12 @@ final class TemporaryDebugCapture {
 		}
 
 		$metadata = $this->decode_line( array_shift( $lines ) );
-		if ( self::OWNER !== ( $metadata['owner'] ?? null ) || self::FORMAT_VERSION !== ( $metadata['format'] ?? null ) ) {
-			throw new RuntimeException( 'The Booster debug capture ownership marker is invalid.' );
-		}
-
-		if ( array( 'owner', 'format', 'active_until', 'expires_at' ) !== array_keys( $metadata ) ) {
+		if ( self::OWNER !== ( $metadata['owner'] ?? null )
+			|| self::FORMAT_VERSION !== ( $metadata['format'] ?? null )
+			|| array( 'owner', 'format', 'active_until', 'expires_at' ) !== array_keys( $metadata )
+		) {
 			throw new RuntimeException( 'The Booster debug capture metadata is invalid.' );
 		}
-
 		foreach ( array( 'active_until', 'expires_at' ) as $field ) {
 			if ( ! is_string( $metadata[ $field ] ?? null ) || false === strtotime( $metadata[ $field ] ) ) {
 				throw new RuntimeException( 'The Booster debug capture timestamps are invalid.' );
@@ -475,6 +615,53 @@ final class TemporaryDebugCapture {
 		return $metadata;
 	}
 
+	private function assert_owned_or_recoverable( string $contents ): void {
+		try {
+			$this->parse_document( $contents );
+
+			return;
+		} catch ( RuntimeException $failure ) {
+			if ( ! $this->is_recoverable_capture( $contents ) ) {
+				throw $failure;
+			}
+		}
+	}
+
+	/** Allow replacing or deleting a crash-truncated/corrupted capture or partial/empty PHP exit guard. */
+	private function is_recoverable_capture( string $contents ): bool {
+		if ( str_starts_with( self::HEADER, $contents ) ) {
+			return true;
+		}
+		if ( strlen( $contents ) > self::MAX_FILE_BYTES || ! str_starts_with( $contents, self::HEADER ) ) {
+			return false;
+		}
+
+		$lines = explode( "\n", substr( $contents, strlen( self::HEADER ) ) );
+		if ( '' === end( $lines ) ) {
+			array_pop( $lines );
+		}
+		if ( array() === $lines ) {
+			return true;
+		}
+
+		$first = json_decode( $lines[0], true );
+		if ( is_array( $first ) && JSON_ERROR_NONE === json_last_error()
+			&& array_key_exists( 'owner', $first )
+			&& self::OWNER !== $first['owner']
+		) {
+			return false;
+		}
+
+		foreach ( $lines as $line ) {
+			$decoded = json_decode( $line, true );
+			if ( ! is_array( $decoded ) || JSON_ERROR_NONE !== json_last_error() ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
 	/**
 	 * @return array<string, mixed>
 	 */
@@ -488,12 +675,16 @@ final class TemporaryDebugCapture {
 	}
 
 	/**
+	 * @param resource             $handle
 	 * @param array<string, mixed> $document
 	 */
-	private function write_document( array $document, bool $expected_existing ): void {
+	private function write_handle( $handle, array $document ): void {
 		$path = $this->path;
-		if ( null === $path ) {
+		if ( null === $path || ! $this->location_available() ) {
 			throw new RuntimeException( 'The Booster debug capture location is not available.' );
+		}
+		if ( ! $this->verify_locked_handle( $path, $handle ) ) {
+			throw new RuntimeException( 'Refusing to access an invalid Booster debug capture.' );
 		}
 
 		$contents = $this->encode_document( $document );
@@ -507,74 +698,19 @@ final class TemporaryDebugCapture {
 			throw new RuntimeException( 'The Booster debug capture metadata exceeds its size limit.' );
 		}
 
-		$directory = dirname( $path );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Verify the private directory before native exclusive creation so missing/unwritable paths fail closed without fallback.
-		if ( ! is_dir( $directory ) || is_link( $directory ) || ! is_writable( $directory ) ) {
-			throw new RuntimeException( 'Could not create a temporary Booster debug capture.' );
+		if ( ! rewind( $handle ) || ! ftruncate( $handle, 0 ) ) {
+			throw new RuntimeException( 'Could not write the Booster debug capture.' );
 		}
-		$temporary        = '';
-		$temporary_handle = false;
-		for ( $attempt = 0; $attempt < 8; ++$attempt ) {
-			$candidate = $directory . DIRECTORY_SEPARATOR . '.ran-booster-debug-' . bin2hex( random_bytes( 12 ) );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Exclusive native creation keeps the temporary file in the verified private directory without tempnam() /tmp fallback.
-			$opened = fopen( $candidate, 'x+b' );
-			if ( false !== $opened ) {
-				$temporary        = $candidate;
-				$temporary_handle = $opened;
-				break;
+		for ( $offset = 0; $offset < $size; ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write through the exclusively locked capture handle.
+			$written = fwrite( $handle, substr( $contents, $offset ) );
+			if ( false === $written || 0 === $written ) {
+				throw new RuntimeException( 'Could not write the Booster debug capture.' );
 			}
+			$offset += $written;
 		}
-		if ( false === $temporary_handle || '' === $temporary ) {
-			throw new RuntimeException( 'Could not create a temporary Booster debug capture.' );
-		}
-
-		try {
-			try {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set and verify native POSIX permission bits on the private file before it can be trusted or installed.
-				if ( is_link( $temporary ) || ! chmod( $temporary, 0600 ) ) {
-					throw new RuntimeException( 'Could not secure the temporary Booster debug capture.' );
-				}
-				$stat      = fstat( $temporary_handle );
-				$path_stat = lstat( $temporary );
-				if ( false === $stat
-					|| false === $path_stat
-					|| 0100000 !== ( $stat['mode'] & 0170000 )
-					|| 0100000 !== ( $path_stat['mode'] & 0170000 )
-					|| $stat['dev'] !== $path_stat['dev']
-					|| $stat['ino'] !== $path_stat['ino']
-					|| 1 !== $path_stat['nlink']
-					|| 0600 !== ( $stat['mode'] & 0777 )
-					|| ! $this->owned_by_process( $stat )
-				) {
-					throw new RuntimeException( 'Could not verify the temporary Booster debug capture.' );
-				}
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write through the verified native handle so short writes and flush failures preserve the atomic replacement boundary.
-				$written = fwrite( $temporary_handle, $contents );
-				if ( false === $written || strlen( $contents ) !== $written || ! fflush( $temporary_handle ) ) {
-					throw new RuntimeException( 'Could not write the temporary Booster debug capture.' );
-				}
-			} finally {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the native handle acquired for bounded reads, exclusive locking or atomic local replacement.
-				fclose( $temporary_handle );
-			}
-
-			if ( $expected_existing ) {
-				$this->read_document();
-			} elseif ( $this->capture_exists() ) {
-				throw new RuntimeException( 'Refusing to replace an unexpected Booster debug capture.' );
-			}
-
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Same-directory native rename supplies the atomic replacement required by the verified local-file transaction.
-			if ( ! rename( $temporary, $path ) ) {
-				throw new RuntimeException( 'Could not replace the Booster debug capture.' );
-			}
-
-			$temporary = '';
-		} finally {
-			if ( '' !== $temporary && ( is_file( $temporary ) || is_link( $temporary ) ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up only the same-directory temporary entry owned by this failed native replacement transaction.
-				unlink( $temporary );
-			}
+		if ( ! fflush( $handle ) ) {
+			throw new RuntimeException( 'Could not write the Booster debug capture.' );
 		}
 	}
 
@@ -588,8 +724,7 @@ final class TemporaryDebugCapture {
 
 		$contents = self::HEADER . $this->encode_line( $metadata ) . "\n";
 		foreach ( $entries as $entry ) {
-			$encoded   = $this->encode_entry( $entry );
-			$contents .= $encoded . "\n";
+			$contents .= $this->encode_entry( $entry ) . "\n";
 		}
 
 		return $contents;
@@ -609,7 +744,6 @@ final class TemporaryDebugCapture {
 			$encoded       = $this->encode_line( $entry );
 			$encoded_size  = strlen( $encoded );
 		}
-
 		if ( $encoded_size > self::MAX_ENTRY_BYTES ) {
 			throw new RuntimeException( 'A Booster debug capture entry could not be bounded.' );
 		}
@@ -641,19 +775,11 @@ final class TemporaryDebugCapture {
 			throw new RuntimeException( 'The Booster debug capture location is not available.' );
 		}
 
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only the exact local storage entry after the surrounding native ownership, type and identity checks.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only the verified non-symlink local capture file.
 		if ( is_link( $path ) || ! unlink( $path ) ) {
 			throw new RuntimeException( 'Could not delete the Booster debug capture.' );
 		}
-	}
-
-	/** @param array<string|int, int> $stat */
-	private function owned_by_process( array $stat ): bool {
-		$effective_user_id = function_exists( 'posix_geteuid' ) ? posix_geteuid() : null;
-
-		return null !== $effective_user_id
-			&& isset( $stat['uid'] )
-			&& $stat['uid'] === $effective_user_id;
+		clearstatcache( true, $path );
 	}
 
 	/**
@@ -661,11 +787,8 @@ final class TemporaryDebugCapture {
 	 */
 	private function state( array $document ): string {
 		$active_until = strtotime( $document['active_until'] );
-		if ( false === $active_until || $this->now() >= $active_until ) {
-			return 'retained';
-		}
 
-		return 'active';
+		return false === $active_until || $this->now() >= $active_until ? 'retained' : 'active';
 	}
 
 	/** @param array<string, mixed> $document */

@@ -47,6 +47,38 @@ final class PreparedArtifactTest extends TestCase {
 		self::assertFileExists( $path );
 	}
 
+	public function test_relaxed_posix_permissions_and_owned_directory_still_enforce_digest_custody(): void {
+		$directory = sys_get_temp_dir() . '/ran-booster-claim-dir-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable test directory with non-0700 mode.
+		self::assertTrue( mkdir( $directory, 0755 ) );
+		$path = $directory . '/archive.zip';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable test artifact bytes.
+		file_put_contents( $path, 'relaxed mode artifact' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Exercise non-0600 mode on ACL/Windows/shared hosts.
+		chmod( $path, 0644 );
+		$identity = PreparedArtifact::regular_file_identity( $path );
+		self::assertIsArray( $identity );
+		$digest = hash_file( 'sha256', $path );
+		self::assertIsString( $digest );
+
+		$artifact = new PreparedArtifact(
+			$path,
+			str_repeat( 'b', 40 ),
+			'1.2.3',
+			$digest,
+			$identity['device'],
+			$identity['inode'],
+			$identity['size'],
+			$identity['permissions'],
+			$identity['links'],
+			$directory
+		);
+		$artifact->assert_unchanged();
+		$artifact->cleanup();
+		self::assertFileDoesNotExist( $path );
+		self::assertDirectoryDoesNotExist( $directory );
+	}
+
 	private function artifact(): PreparedArtifact {
 		$path = tempnam( sys_get_temp_dir(), 'ran-booster-claim-' );
 		self::assertIsString( $path );

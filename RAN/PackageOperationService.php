@@ -135,13 +135,7 @@ final readonly class PackageOperationService {
 	 * @return array{status: 'already-managed', package: Package}|array{status: 'failed', outcome_code: 'package_already_exists'}
 	 */
 	private function managed_folder_answer( PackageOperation $operation ): array {
-		try {
-			$slug      = (string) $operation->package_slug;
-			$installed = 'plugin' === $operation->package_type ? $this->plugins->from_slug( $slug ) : $this->themes->from_slug( $slug );
-			$existing  = $this->find( $operation->package_type, (string) $installed->get_identifier() );
-		} catch ( \Throwable ) {
-			$existing = null; // A managed row has the folder but its package cannot be read, for example because the files are gone.
-		}
+		$existing = $this->managed_in_folder( $operation->package_type, (string) $operation->package_slug );
 
 		return null !== $existing && null !== $this->matching_existing_target( $operation, $existing )
 			? array(
@@ -182,15 +176,16 @@ final readonly class PackageOperationService {
 		}
 
 		$deployment_succeeded = true;
-		$safe['package']      = $this->deployed_package( $operation );
-		if ( 'install' === $operation->operation && DeploymentOutcome::CODE_ALREADY_MANAGED === $outcome_code ) {
+		$already_managed      = 'install' === $operation->operation && DeploymentOutcome::CODE_ALREADY_MANAGED === $outcome_code;
+		$safe['package']      = $this->deployed_package( $operation, $already_managed );
+		if ( $already_managed ) {
 			$safe['status'] = 'already-managed';
 		}
 
 		return $safe;
 	}
 
-	private function deployed_package( PackageOperation $operation ): Package {
+	private function deployed_package( PackageOperation $operation, bool $already_managed = false ): Package {
 		if ( 'update' === $operation->operation ) {
 			return $this->find(
 				$operation->package_type,
@@ -198,7 +193,12 @@ final readonly class PackageOperationService {
 			);
 		}
 
-		$slug       = $operation->package_slug ?? throw new RuntimeException( 'The package slug is unavailable.' );
+		$slug = $operation->package_slug ?? throw new RuntimeException( 'The package slug is unavailable.' );
+		if ( $already_managed ) {
+			return $this->managed_in_folder( $operation->package_type, $slug )
+				?? throw new RuntimeException( 'The installed package identity is unavailable.' );
+		}
+
 		$installed  = 'plugin' === $operation->package_type
 			? $this->plugins->from_slug( $slug )
 			: $this->themes->from_slug( $slug );
@@ -208,6 +208,38 @@ final readonly class PackageOperationService {
 		}
 
 		return $this->find( $operation->package_type, $identifier );
+	}
+
+	private function managed_in_folder( string $type, string $slug ): ?Package {
+		try {
+			$installed  = 'plugin' === $type ? $this->plugins->from_slug( $slug ) : $this->themes->from_slug( $slug );
+			$identifier = $installed->get_identifier();
+			if ( is_string( $identifier ) && '' !== $identifier ) {
+				return $this->find( $type, $identifier );
+			}
+		} catch ( \Throwable ) {
+			$installed = null; // Exact-spelling lookup misses a mixed-case managed folder (or a shared folder whose managed file is not first).
+		}
+
+		try {
+			$managed = 'plugin' === $type ? $this->plugins->all_deployment_plugins() : $this->themes->all_deployment_themes();
+		} catch ( \Throwable ) {
+			return null;
+		}
+
+		$matches = array();
+		foreach ( $managed as $package ) {
+			$identifier = $package->get_identifier();
+			if ( ! is_string( $identifier ) || '' === $identifier ) {
+				continue;
+			}
+			$folder = 'plugin' === $type ? explode( '/', $identifier )[0] : $identifier;
+			if ( PackageDirectory::names_collide( $folder, $slug ) ) {
+				$matches[] = $package;
+			}
+		}
+
+		return 1 === count( $matches ) ? $matches[0] : null;
 	}
 
 	/**

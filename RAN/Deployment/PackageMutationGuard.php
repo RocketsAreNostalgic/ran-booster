@@ -116,11 +116,71 @@ final class PackageMutationGuard {
 		return 'plugin' === $type && PackageDirectory::names_collide( 'ran-booster', $folder );
 	}
 
-	/** Anything already at an install destination, including an empty folder or a dangling link. */
+	/**
+	 * Anything already at an install destination, including an empty folder, a
+	 * dangling link, or an entry whose name differs only in ASCII letter case.
+	 */
 	public static function install_destination_exists( string $type, string $folder ): bool {
-		// A full filesystem path: the filesystem decides, not the PackageDirectory folder-name rule.
-		$root = 'plugin' === $type ? WP_PLUGIN_DIR : get_theme_root( $folder );
-		return file_exists( $root . '/' . $folder ) || is_link( $root . '/' . $folder );
+		if ( 'plugin' === $type ) {
+			return self::root_has_destination_entry( WP_PLUGIN_DIR, $folder );
+		}
+
+		$roots = array( get_theme_root( $folder ) );
+		if ( function_exists( __NAMESPACE__ . '\\get_theme_roots' ) || function_exists( 'get_theme_roots' ) ) {
+			$theme_roots = get_theme_roots();
+			if ( is_array( $theme_roots ) ) {
+				foreach ( array_keys( $theme_roots ) as $stylesheet ) {
+					$name = (string) $stylesheet;
+					if ( PackageDirectory::names_collide( $name, $folder ) ) {
+						$roots[] = get_theme_root( $name );
+					}
+				}
+			}
+		}
+		if ( is_array( $GLOBALS['wp_theme_directories'] ?? null ) ) {
+			foreach ( $GLOBALS['wp_theme_directories'] as $directory ) {
+				if ( is_string( $directory ) && '' !== $directory ) {
+					$roots[] = $directory;
+				}
+			}
+		}
+
+		foreach ( array_unique( $roots ) as $root ) {
+			if ( self::root_has_destination_entry( $root, $folder ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private static function root_has_destination_entry( string $root, string $folder ): bool {
+		if ( '' === $root ) {
+			return false;
+		}
+		$path = rtrim( $root, '/\\' ) . '/' . $folder;
+		if ( file_exists( $path ) || is_link( $path ) ) {
+			return true;
+		}
+
+		return self::directory_has_colliding_entry( $root, $folder );
+	}
+
+	private static function directory_has_colliding_entry( string $root, string $folder ): bool {
+		if ( ! is_dir( $root ) || ! is_readable( $root ) ) {
+			return false;
+		}
+		$entries = scandir( $root );
+		if ( ! is_array( $entries ) ) {
+			return false;
+		}
+		foreach ( $entries as $entry ) {
+			if ( '.' !== $entry && '..' !== $entry && PackageDirectory::names_collide( $entry, $folder ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	public static function is_booster_plugin_file( mixed $identifier ): bool {

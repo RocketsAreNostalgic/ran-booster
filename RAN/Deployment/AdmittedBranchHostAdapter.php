@@ -23,6 +23,7 @@ use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
+use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Archive\ArchiveOffer;
 use RAN\WPBranchUpdater\V1\Archive\ArchiveValidator;
@@ -891,23 +892,52 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 
 	private function existing_management_matches_install_target(): bool {
 		try {
-			$data       = $this->attempt->safe_data();
-			$request    = $this->attempt->get_request();
-			$installed  = $this->installed_package( (string) $data['package_type'], $request->package_slug );
-			$identifier = (string) $installed->get_identifier();
-			if ( '' === $identifier ) {
+			$data     = $this->attempt->safe_data();
+			$request  = $this->attempt->get_request();
+			$existing = $this->managed_in_folder( (string) $data['package_type'], $request->package_slug );
+			if ( null === $existing ) {
 				return false;
 			}
-			$existing = $this->package_from_identifier( (string) $data['package_type'], $identifier );
-			return hash_equals( $identifier, (string) $existing->get_identifier() )
+			$identifier = (string) $existing->get_identifier();
+			return '' !== $identifier
 				&& $existing->get_provider_code() === $data['provider']
 				&& hash_equals( (string) $existing->get_provider_repository_id(), (string) $data['provider_repository_id'] )
 				&& hash_equals( (string) $existing->get_repository(), $request->repository )
 				&& hash_equals( (string) $existing->get_subdirectory(), (string) $request->subdirectory )
-				&& hash_equals( (string) $existing->get_slug(), $request->package_slug );
+				&& PackageDirectory::names_collide( (string) $existing->get_slug(), $request->package_slug );
 		} catch ( Throwable ) {
 			return false;
 		}
+	}
+
+	private function managed_in_folder( string $type, string $slug ): ?Package {
+		try {
+			$installed  = $this->installed_package( $type, $slug );
+			$identifier = (string) $installed->get_identifier();
+			if ( '' !== $identifier ) {
+				$existing = $this->package_from_identifier( $type, $identifier );
+				if ( hash_equals( $identifier, (string) $existing->get_identifier() ) ) {
+					return $existing;
+				}
+			}
+		} catch ( Throwable ) {
+			$installed = null; // Exact-spelling lookup misses a mixed-case managed folder (or a shared folder whose managed file is not first).
+		}
+
+		$managed = 'plugin' === $type ? $this->plugins->all_deployment_plugins() : $this->themes->all_deployment_themes();
+		$matches = array();
+		foreach ( $managed as $package ) {
+			$identifier = (string) $package->get_identifier();
+			if ( '' === $identifier ) {
+				continue;
+			}
+			$folder = 'plugin' === $type ? explode( '/', $identifier )[0] : $identifier;
+			if ( PackageDirectory::names_collide( $folder, $slug ) ) {
+				$matches[] = $package;
+			}
+		}
+
+		return 1 === count( $matches ) ? $matches[0] : null;
 	}
 
 	private function existing_management_matches_installed_target( Package $installed ): bool {

@@ -148,4 +148,43 @@ final class PackageMutationGuardTest extends TestCase {
 			unlink( $root . '/' . $entries['link'] );
 		}
 	}
+
+	public function test_mixed_case_plugin_destination_entries_collide_on_case_sensitive_scan(): void {
+		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
+			define( 'WP_PLUGIN_DIR', sys_get_temp_dir() . '/ran-booster-guard-plugins' );
+		}
+		$root = (string) constant( 'WP_PLUGIN_DIR' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Provide the disposable plugin root when no earlier suite did.
+		self::assertTrue( is_dir( $root ) || mkdir( $root, 0700, true ) );
+		$prefix  = 'Ran-Booster-Case-' . bin2hex( random_bytes( 6 ) );
+		$entries = array(
+			'folder' => $prefix . '-Folder',
+			'file'   => $prefix . '-File',
+			'link'   => $prefix . '-Link',
+		);
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable mixed-case folder owned by this test.
+		mkdir( $root . '/' . $entries['folder'] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable mixed-case file owned by this test.
+		file_put_contents( $root . '/' . $entries['file'], '' );
+		symlink( $root . '/' . $prefix . '-Missing', $root . '/' . $entries['link'] );
+		$scan = new \ReflectionMethod( PackageMutationGuard::class, 'directory_has_colliding_entry' );
+		try {
+			foreach ( $entries as $kind => $entry ) {
+				$lower = strtolower( $entry );
+				self::assertTrue( PackageMutationGuard::install_destination_exists( 'plugin', $lower ), $kind );
+				// Exercise the directory scan directly so case-insensitive hosts also verify the ext4 code path.
+				self::assertTrue( (bool) $scan->invoke( null, $root, $lower ), 'scan ' . $kind );
+			}
+			self::assertFalse( PackageMutationGuard::install_destination_exists( 'plugin', strtolower( $prefix ) . '-folder-extra' ) );
+			self::assertFalse( (bool) $scan->invoke( null, $root, strtolower( $prefix ) . '-folder-extra' ) );
+			self::assertFalse( (bool) $scan->invoke( null, $root, strtolower( $prefix ) . '-absent' ) );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only the disposable folder owned by this test.
+			rmdir( $root . '/' . $entries['folder'] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the disposable entries owned by this test.
+			unlink( $root . '/' . $entries['file'] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the disposable entries owned by this test.
+			unlink( $root . '/' . $entries['link'] );
+		}
+	}
 }

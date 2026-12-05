@@ -26,8 +26,10 @@ Core compares package folder names with the shared updater-support
   expected identity. Connecting by name tries the source name first, then its
   lower-case new-install form.
 - `names_collide()` for locks, scopes and collisions: an install into a managed
-  folder, an interrupted native update, the native-recovery directory scope, a
-  theme that names itself as its parent, and Booster's own folder.
+  or already-occupied destination folder, adopting a folder that collides with a
+  managed package, resolving a repeat install of a managed folder, an
+  interrupted native update, the native-recovery directory scope, a theme that
+  names itself as its parent, and Booster's own folder.
 - `collision_key()` for keys: the directory entries checked after a deletion.
 
 A value checked against its own stored or WordPress-reported spelling, such as
@@ -44,8 +46,11 @@ Exceptions, commented where they are made unless noted:
   still managed.
 - The uninstall context check folds the same way inline, because
   `uninstall.php` does not load updater-support.
-- Full filesystem paths, such as destination existence and child-path checks,
-  are decided by the filesystem.
+- Full filesystem paths, such as child-path checks, are decided by the
+  filesystem. Install-destination existence checks the direct filesystem path
+  first and then compares directory entries with `names_collide()`, so an
+  unmanaged mixed-case folder blocks a fresh install on case-sensitive hosts
+  too.
 - Database lookups take the table collation's case rule, as the next section
   describes. Only the unfinished-attempt lock carries a comment.
 

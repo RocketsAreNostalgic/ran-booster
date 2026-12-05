@@ -74,6 +74,43 @@ final class AdmittedBranchPathsTest extends TestCase {
 		self::assertFalse( $exists( 'absent' ) );
 	}
 
+	public function test_theme_destination_collision_detects_mixed_case_folders_across_default_and_secondary_roots(): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable mixed-case theme folders in default and secondary roots.
+		mkdir( $this->base . '/themes/Mixed-Default', 0700 );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable mixed-case theme folders in default and secondary roots.
+		mkdir( $this->base . '/secondary/Mixed-Secondary', 0700 );
+		$GLOBALS['ran_booster_paths_theme_roots']['Mixed-Secondary'] = $this->base . '/secondary';
+		$scan = new \ReflectionMethod( PackageMutationGuard::class, 'directory_has_colliding_entry' );
+		try {
+			self::assertTrue( PackageMutationGuard::install_destination_exists( 'theme', 'mixed-default' ) );
+			self::assertTrue( (bool) $scan->invoke( null, $this->base . '/themes', 'mixed-default' ) );
+			self::assertFalse( PackageMutationGuard::install_destination_exists( 'theme', 'mixed-default-child' ) );
+
+			// Secondary root discovered via get_theme_roots() even when get_theme_root('mixed-secondary') falls back to default root.
+			$GLOBALS['ran_booster_paths_theme_roots_map'] = array(
+				'Mixed-Secondary' => '/secondary',
+			);
+			unset( $GLOBALS['wp_theme_directories'] );
+			self::assertTrue( PackageMutationGuard::install_destination_exists( 'theme', 'mixed-secondary' ) );
+
+			// Secondary root discovered via $wp_theme_directories even when the entry has no style.css in get_theme_roots().
+			$GLOBALS['ran_booster_paths_theme_roots_map'] = '/themes';
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated process models WordPress's registered theme directory list.
+			$GLOBALS['wp_theme_directories'] = array(
+				$this->base . '/themes',
+				$this->base . '/secondary',
+			);
+			self::assertTrue( PackageMutationGuard::install_destination_exists( 'theme', 'mixed-secondary' ) );
+			self::assertFalse( PackageMutationGuard::install_destination_exists( 'theme', 'mixed-secondary-child' ) );
+		} finally {
+			unset( $GLOBALS['ran_booster_paths_theme_roots_map'], $GLOBALS['wp_theme_directories'] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only the disposable mixed-case theme folders.
+			rmdir( $this->base . '/themes/Mixed-Default' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only the disposable mixed-case theme folders.
+			rmdir( $this->base . '/secondary/Mixed-Secondary' );
+		}
+	}
+
 	public function test_a_managed_plugin_in_a_shared_folder_is_resolved_by_its_exact_identifier(): void {
 		$database = new AttemptRepositoryDatabase();
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- This isolated process assigns the WordPress database double.

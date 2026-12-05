@@ -11,6 +11,13 @@ if ( ! function_exists( __NAMESPACE__ . '\\get_theme_root' ) ) {
 	}
 }
 
+if ( ! function_exists( __NAMESPACE__ . '\\get_theme_roots' ) ) {
+	/** @return array<string, string>|string */
+	function get_theme_roots(): array|string {
+		return $GLOBALS['ran_booster_paths_theme_roots_map'] ?? '/themes';
+	}
+}
+
 if ( ! function_exists( __NAMESPACE__ . '\\get_option' ) ) {
 	// phpcs:ignore Universal.NamingConventions.NoReservedKeywordParameterNames.defaultFound -- Bounded WordPress double with the WordPress parameter signature; no package is active.
 	function get_option( string $option, mixed $default = false ): mixed {

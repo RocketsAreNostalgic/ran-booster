@@ -396,12 +396,10 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 			$locked_read_index   = null;
 			$conflict_read_index = null;
 			foreach ( $wpdb->statement_log as $index => $entry ) {
-				if ( str_starts_with( $entry, 'read: SELECT p.*, p.package_type AS type FROM `wp_ran_booster_packages` p WHERE package_type = 1 AND package = \'example/example.php\'' ) ) {
-					if ( str_ends_with( $entry, ' FOR UPDATE' ) ) {
-						$locked_read_index = $index;
-					} else {
-						$conflict_read_index = $index;
-					}
+				if ( 'read: SELECT p.*, p.package_type AS type FROM `wp_ran_booster_packages` p WHERE package_type = 1 FOR UPDATE' === $entry ) {
+					$locked_read_index = $index;
+				} elseif ( 'read: SELECT p.*, p.package_type AS type FROM `wp_ran_booster_packages` p WHERE package_type = 1' === $entry ) {
+					$conflict_read_index = $index;
 				}
 			}
 			self::assertIsInt( $insert_index, $path );

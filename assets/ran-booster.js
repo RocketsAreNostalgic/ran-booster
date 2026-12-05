@@ -18,6 +18,7 @@
 		initDocumentationDeepLinks();
 		initTroubleshootingCredentialChoices();
 		initProviderRepositoryFilter();
+		initCredentialUsageToggles();
 		initProviderTaskNavigation();
 		initActivityHistoryAppend();
 		initAutoSubmitSelects();
@@ -1275,6 +1276,56 @@
 		}
 
 		input.addEventListener('input', update);
+	}
+
+	function initCredentialUsageToggles() {
+		if (
+			initCredentialUsageToggles.bound ||
+			typeof document.addEventListener !== 'function'
+		) {
+			return;
+		}
+		initCredentialUsageToggles.bound = true;
+
+		document.addEventListener('click', function (event) {
+			const button = event.target?.closest?.(
+				'[data-ran-booster-credential-usage-toggle]'
+			);
+			if (!button) {
+				return;
+			}
+			const targetId = button.getAttribute('aria-controls');
+			if (!targetId) {
+				return;
+			}
+			const panel = document.getElementById(targetId);
+			if (!panel) {
+				return;
+			}
+			const nextOpen = panel.hidden;
+			panel.hidden = !nextOpen;
+			button.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+			const nextLabel = nextOpen
+				? button.getAttribute('data-hide-label')
+				: button.getAttribute('data-show-label');
+			if (nextLabel) {
+				button.textContent = nextLabel;
+			}
+			const resultRow = panel.closest(
+				'.ran-booster-provider-management-table__result'
+			);
+			if (resultRow) {
+				const notice = resultRow.querySelector(
+					'[data-ran-booster-ui-notice]'
+				);
+				const health = resultRow.querySelector(
+					'.ran-booster-credential-health'
+				);
+				const hasNotice =
+					!!notice && !notice.hidden && (!health || !health.hidden);
+				resultRow.hidden = !nextOpen && !hasNotice;
+			}
+		});
 	}
 
 	function documentationState(root, source = '') {

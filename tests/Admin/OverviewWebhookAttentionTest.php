@@ -1,0 +1,496 @@
+<?php
+
+declare(strict_types=1);
+
+namespace RAN\Tests\Admin;
+
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\TestCase;
+use RAN\Admin\Component\RepositoryTableRenderer;
+use RAN\Admin\OnboardingPresenter;
+use RAN\Admin\WebhookManagement\WebhookReadiness;
+use RAN\Admin\WebhookManagement\WebhookStateStore;
+use RAN\Booster;
+use RAN\BoosterServiceProvider;
+use RAN\Dashboard;
+use RAN\Deployment\DeploymentPolicy;
+use RAN\Internal\CoreContainer;
+use RAN\ManagedRepository;
+use RAN\Package;
+use RAN\PackageSource;
+use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
+use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageUnavailable;
+use RAN\Storage\Database;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
+
+require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+
+final class OverviewWebhookAttentionTest extends TestCase {
+	public function test_automatic_branch_repository_without_signing_secret_raises_critical_attention(): void {
+		$package = $this->package( 'gh', 'owner/auto-repo', '101', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC );
+		$result  = $this->overview_attention(
+			array( $package ),
+			profiles: array(),
+			callback_url: 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
+		);
+
+		self::assertSame( 1, $result['total'] );
+		self::assertSame( 'GitHub: owner/auto-repo', $result['items'][0]['label'] );
+		self::assertSame( 'No signing secret', $result['items'][0]['badge'] );
+		self::assertTrue( $result['items'][0]['critical'] );
+		self::assertStringContainsString( 'panel=repositories', $result['items'][0]['url'] );
+		self::assertStringContainsString( 'repository=101', $result['items'][0]['url'] );
+		self::assertStringContainsString( 'repository_view=branch', $result['items'][0]['url'] );
+	}
+
+	public function test_unavailable_secret_storage_raises_critical_attention_linking_to_settings(): void {
+		$package = $this->package( 'gh', 'owner/auto-repo', '101', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC );
+		$result  = $this->overview_attention(
+			array( $package ),
+			profiles: null,
+			callback_url: 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
+		);
+
+		self::assertSame( 1, $result['total'] );
+		self::assertSame( 'Webhook signing secrets are unavailable', $result['items'][0]['label'] );
+		self::assertSame( 'Signing secret unavailable', $result['items'][0]['badge'] );
+		self::assertTrue( $result['items'][0]['critical'] );
+		self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-storage', $result['items'][0]['url'] );
+	}
+
+	public function test_unready_site_receiver_raises_non_critical_row_linking_to_push_readiness(): void {
+		$packages = array(
+			$this->package( 'gh', 'owner/auto-repo', '101', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC ),
+			$this->package( 'bb', 'workspace/auto-bb', '202', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC ),
+		);
+		$plugins  = $this->plugins( $packages );
+		$themes   = $this->themes( array() );
+		$secrets  = $this->createStub( SecretsFile::class );
+		$secrets->method( 'webhook_profiles' )->willReturnCallback(
+			static fn ( string $provider ): array => 'gh' === $provider
+				? array(
+					'wh_0123456789abcdef01234567' => array(
+						'scope'        => 'repository',
+						'authority_id' => '101',
+						'target'       => 'owner/auto-repo',
+						'configured'   => true,
+					),
+				)
+				: array(
+					'wh_fedcba9876543210fedcba98' => array(
+						'scope'        => 'repository',
+						'authority_id' => '202',
+						'target'       => 'workspace/auto-bb',
+						'configured'   => true,
+					),
+				)
+		);
+		$readiness = new WebhookReadiness(
+			$plugins,
+			$themes,
+			$secrets,
+			$this->createStub( Database::class ),
+			static fn (): bool => true,
+			static fn ( string $provider ): string => 'http://site.local/wp-json/ran-booster/v1/webhooks/' . $provider,
+			new WebhookStateStore(
+				static fn (): bool => true,
+				static fn (): array => array(
+					'exists' => false,
+					'value'  => array(),
+				)
+			)
+		);
+		$tabs      = $this->tabs();
+		array_splice(
+			$tabs,
+			1,
+			0,
+			array(
+				array(
+					'key'      => 'bb',
+					'label'    => 'Bitbucket',
+					'url'      => '/bb',
+					'active'   => false,
+					'provider' => true,
+				),
+			)
+		);
+
+		$result = ( new OnboardingPresenter( $readiness ) )->build_overview(
+			$tabs,
+			'/install-plugin',
+			'/install-theme',
+			$plugins,
+			$themes,
+			null,
+			null,
+			array(),
+			null,
+			array()
+		)['attention'];
+
+		// Site-wide receiver failure uses the approved 2026-12-04 wording and is emitted once across providers.
+		self::assertSame( 1, $result['total'] );
+		self::assertSame( 'This site needs a public HTTPS URL to receive webhooks; manual updates still work.', $result['items'][0]['label'] );
+		self::assertSame( 'Not ready', $result['items'][0]['badge'] );
+		self::assertFalse( $result['items'][0]['critical'] );
+		self::assertSame( '/gh?panel=status', $result['items'][0]['url'] );
+	}
+
+	public function test_hidden_repository_webhook_attention_more_url_opens_repositories_list_not_single_repository(): void {
+		$packages = array();
+		for ( $i = 1; $i <= 6; ++$i ) {
+			$packages[] = $this->package( 'gh', 'owner/auto-repo-' . $i, (string) ( 100 + $i ), PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC );
+		}
+
+		$result = $this->overview_attention(
+			$packages,
+			profiles: array(),
+			callback_url: 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
+		);
+
+		self::assertSame( 6, $result['total'] );
+		self::assertCount( 5, $result['items'] );
+		self::assertSame( 1, $result['hidden_critical'] );
+		self::assertSame( '/gh?panel=repositories', $result['more_url'] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_bootstrap_container_resolves_dashboard_with_webhook_readiness_for_overview(): void {
+		require_once __DIR__ . '/DevelopmentEnvironmentDetectorWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/FeedbackWordPressFunctions.php';
+		require_once __DIR__ . '/DashboardRoutingWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/TroubleshootingGetWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/ExternalFixturePluginWordPressFunctions.php';
+		if ( ! defined( 'ABSPATH' ) ) {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress ABSPATH constant in isolated bootstrap test.
+			define( 'ABSPATH', dirname( __DIR__ ) . '/fixtures/wordpress/' );
+		}
+		$_GET                                     = array(
+			'page' => 'ran-booster',
+			'tab'  => 'overview',
+		);
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => true );
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated bootstrap test supplies WordPress's global database prefix.
+		$GLOBALS['wpdb'] = new \RAN\Tests\RepositoryProvider\HostSelectionDatabase();
+
+		$container = new CoreContainer();
+		$booster   = new Booster( $container );
+		$database  = $this->createStub( Database::class );
+		$package   = $this->package( 'gh', 'owner/bootstrap-auto', '501', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC );
+		$plugins   = $this->plugins( array( $package ) );
+		$themes    = $this->themes( array() );
+
+		$secrets_path = sys_get_temp_dir() . '/ran-booster-overview-bootstrap-' . bin2hex( random_bytes( 8 ) ) . '.php';
+		try {
+			( new BoosterServiceProvider(
+				static fn ( ProviderSecretPolicyCatalog $policies ): SecretsFile => new SecretsFile( $secrets_path, array(), $policies )
+			) )->register( $container, $booster, ( require dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/bootstrap.php' ), $GLOBALS['wpdb']->basename );
+			$container->bind( Booster::class, $booster );
+			$container->bind( Database::class, $database );
+			$container->bind( PluginRepository::class, $plugins );
+			$container->bind( ThemeRepository::class, $themes );
+			$core_policy = \RAN\WordPress\CoreSelfUpdatePolicy::detect( dirname( __DIR__, 2 ) . '/ran-booster.php', '1.0.0-beta.52' );
+			$container->bind(
+				\RAN\Troubleshooting\CoreSelfUpdateStatus::class,
+				new \RAN\Troubleshooting\CoreSelfUpdateStatus(
+					static fn (): \RAN\WordPress\CoreSelfUpdatePolicy => $core_policy,
+					null
+				)
+			);
+			$add_on_registry = new \RAN\Admin\AdminAddOnRegistry( array(), 17, 17 );
+			$add_on_registry->seal();
+			$container->bind( \RAN\Admin\AdminAddOnRegistry::class, $add_on_registry );
+			$container->bind( \RAN\Admin\CoreSelfUpdateDevelopmentNotice::class, new \RAN\Admin\CoreSelfUpdateDevelopmentNotice( $core_policy ) );
+			$container->make( \RAN\RepositoryProvider\ProviderRegistry::class )->seal();
+
+			// Resolve Dashboard strictly through CoreContainer reflection with zero manual injection.
+			$dashboard = $container->make( Dashboard::class );
+			self::assertInstanceOf( Dashboard::class, $dashboard );
+			ob_start();
+			$dashboard->get_index();
+			$html = (string) ob_get_clean();
+			self::assertStringContainsString( 'GitHub: owner/bootstrap-auto', $html );
+			self::assertStringContainsString( 'No signing secret', $html );
+			self::assertStringContainsString( 'panel=repositories', $html );
+			self::assertStringContainsString( 'repository=501', $html );
+			self::assertStringContainsString( 'repository_view=branch', $html );
+		} finally {
+			unset( $_GET['page'], $_GET['tab'], $GLOBALS['wpdb'], $GLOBALS['ran_booster_test_capabilities'] );
+		}
+	}
+
+	public function test_silence_missing_verification_and_stale_timestamps_never_raise_attention(): void {
+		$package  = $this->package( 'gh', 'owner/auto-repo', '101', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC );
+		$profiles = array(
+			'wh_0123456789abcdef01234567' => array(
+				'scope'        => 'repository',
+				'authority_id' => '101',
+				'target'       => 'owner/auto-repo',
+				'configured'   => true,
+			),
+		);
+
+		// Readable secret, no push / no last_verified_at yet -> 0 attention items.
+		$unverified = $this->overview_attention(
+			array( $package ),
+			profiles: $profiles,
+			states: array(),
+			callback_url: 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
+		);
+		self::assertSame( 0, $unverified['total'] );
+
+		// Readable secret, very old last_verified_at -> still 0 attention items (no age rule).
+		$stale = $this->overview_attention(
+			array( $package ),
+			profiles: $profiles,
+			states: array(
+				'gh:101' => array(
+					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
+					'last_verified_at'        => '2020-01-01T00:00:00Z',
+					'created_secret_id'       => null,
+					'created_secret_revision' => null,
+				),
+			),
+			callback_url: 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
+		);
+		self::assertSame( 0, $stale['total'] );
+	}
+
+	public function test_manual_disabled_and_release_packages_never_raise_webhook_attention(): void {
+		$packages = array(
+			$this->package( 'gh', 'owner/manual', '101', PackageSource::BRANCH, DeploymentPolicy::MANUAL ),
+			$this->package( 'gh', 'owner/disabled', '102', PackageSource::BRANCH, DeploymentPolicy::DISABLED ),
+			$this->package( 'gh', 'owner/release', '103', PackageSource::RELEASE_ASSET, DeploymentPolicy::AUTOMATIC ),
+		);
+
+		// Even with broken storage AND local HTTP callback URL, non-Automatic-Branch packages raise nothing.
+		$result = $this->overview_attention(
+			$packages,
+			profiles: null,
+			callback_url: 'http://localhost/wp-json/ran-booster/v1/webhooks/gh'
+		);
+
+		self::assertSame( 0, $result['total'] );
+	}
+
+	public function test_missing_and_conflicting_repository_ids_raise_derived_attention_by_shared_key_rule(): void {
+		$packages = array(
+			$this->package( 'gh', 'Owner/Conflict/', '101', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC ),
+			$this->package( 'gh', 'owner/conflict', '202', PackageSource::BRANCH, DeploymentPolicy::MANUAL ),
+			$this->package( 'gh', 'owner/missing-id', ' ', PackageSource::BRANCH, DeploymentPolicy::MANUAL ),
+		);
+
+		$result = $this->overview_attention(
+			$packages,
+			profiles: array(),
+			callback_url: 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
+		);
+
+		self::assertSame( 2, $result['total'] );
+		// Critical Automatic Branch conflict sorts first.
+		self::assertSame( 'Repository ID conflict', $result['items'][0]['badge'] );
+		self::assertTrue( $result['items'][0]['critical'] );
+		self::assertStringContainsString( '#' . RepositoryTableRenderer::anchor( '101' ), $result['items'][0]['url'] );
+		// Manual missing-ID is a non-critical warning linking to Repositories.
+		self::assertSame( 'No repository ID', $result['items'][1]['badge'] );
+		self::assertFalse( $result['items'][1]['critical'] );
+		self::assertSame( '/gh?panel=repositories', $result['items'][1]['url'] );
+	}
+
+	public function test_connections_verified_count_and_overview_share_one_stateless_evaluator(): void {
+		$package   = $this->package( 'gh', 'owner/shared', '101', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC );
+		$readiness = $this->readiness(
+			array( $package ),
+			profiles: array(
+				'wh_0123456789abcdef01234567' => array(
+					'scope'        => 'repository',
+					'authority_id' => '101',
+					'target'       => 'owner/shared',
+					'configured'   => true,
+				),
+			),
+			states: array(),
+			callback_url: 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
+		);
+
+		$projection = $readiness->evaluate( 'gh' );
+		// Secret exists without last_verified_at: Connections counts 0 verified, Overview raises 0 attention items.
+		self::assertFalse( $projection['repositories'][0]['verified'] );
+		$attention = WebhookReadiness::overview_attention_items( $projection, 'GitHub', '/gh', '/settings#ran-booster-storage' );
+		self::assertSame( array(), $attention );
+
+		// Same repository with last_verified_at recorded: Connections counts 1 verified, Overview still 0 attention items.
+		$verified_readiness  = $this->readiness(
+			array( $package ),
+			profiles: array(
+				'wh_0123456789abcdef01234567' => array(
+					'scope'        => 'repository',
+					'authority_id' => '101',
+					'target'       => 'owner/shared',
+					'configured'   => true,
+				),
+			),
+			states: array(
+				'gh:101' => array(
+					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
+					'last_verified_at'        => '2026-12-04T12:00:00Z',
+					'created_secret_id'       => null,
+					'created_secret_revision' => null,
+				),
+			),
+			callback_url: 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
+		);
+		$verified_projection = $verified_readiness->evaluate( 'gh' );
+		self::assertTrue( $verified_projection['repositories'][0]['verified'] );
+		self::assertSame( array(), WebhookReadiness::overview_attention_items( $verified_projection, 'GitHub', '/gh', '/settings#ran-booster-storage' ) );
+
+		// Same repository with last_verified_at recorded BUT no readable secret: NOT verified on Connections AND flagged on Overview!
+		$secret_missing_readiness  = $this->readiness(
+			array( $package ),
+			profiles: array(),
+			states: array(
+				'gh:101' => array(
+					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
+					'last_verified_at'        => '2026-12-04T12:00:00Z',
+					'created_secret_id'       => null,
+					'created_secret_revision' => null,
+				),
+			),
+			callback_url: 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
+		);
+		$secret_missing_projection = $secret_missing_readiness->evaluate( 'gh' );
+		self::assertFalse( $secret_missing_projection['repositories'][0]['verified'] );
+		$missing_attention = WebhookReadiness::overview_attention_items( $secret_missing_projection, 'GitHub', '/gh', '/settings#ran-booster-storage' );
+		self::assertCount( 1, $missing_attention );
+		self::assertSame( 'No signing secret', $missing_attention[0]['badge'] );
+	}
+
+	/**
+	 * @param list<Package>                                   $packages
+	 * @param array<string, array<string, mixed>>|null        $profiles Null simulates unavailable/unreadable secrets storage.
+	 * @param array<string, array<string, mixed>>             $states
+	 * @return array<string, mixed>
+	 */
+	private function overview_attention( array $packages, ?array $profiles, array $states = array(), string $callback_url = 'https://example.com/wp-json/ran-booster/v1/webhooks/gh' ): array {
+		$plugins   = $this->plugins( $packages );
+		$themes    = $this->themes( array() );
+		$readiness = $this->readiness( $packages, $profiles, $states, $callback_url, $plugins, $themes );
+
+		return ( new OnboardingPresenter() )->build_overview(
+			$this->tabs(),
+			'/install-plugin',
+			'/install-theme',
+			$plugins,
+			$themes,
+			null,
+			null,
+			array(),
+			null,
+			array(),
+			$readiness
+		)['attention'];
+	}
+
+	/**
+	 * @param list<Package>                            $packages
+	 * @param array<string, array<string, mixed>>|null $profiles
+	 * @param array<string, array<string, mixed>>      $states
+	 */
+	private function readiness(
+		array $packages,
+		?array $profiles,
+		array $states,
+		string $callback_url,
+		?PluginRepository $plugins = null,
+		?ThemeRepository $themes = null
+	): WebhookReadiness {
+		$plugins ??= $this->plugins( $packages );
+		$themes  ??= $this->themes( array() );
+		$secrets   = $this->createStub( SecretsFile::class );
+		if ( null === $profiles ) {
+			$secrets->method( 'assert_managed_storage_ready' )->willThrowException( new SecretsStorageUnavailable( 'Unavailable.' ) );
+			$secrets->method( 'webhook_profiles' )->willThrowException( new SecretsStorageUnavailable( 'Unavailable.' ) );
+		} else {
+			$secrets->method( 'webhook_profiles' )->willReturn( $profiles );
+		}
+		$database = $this->createStub( Database::class );
+		$store    = new WebhookStateStore(
+			static fn (): bool => true,
+			static fn (): array => array(
+				'exists' => array() !== $states,
+				'value'  => $states,
+			)
+		);
+
+		return new WebhookReadiness(
+			$plugins,
+			$themes,
+			$secrets,
+			$database,
+			static fn (): bool => true,
+			static fn (): string => $callback_url,
+			$store
+		);
+	}
+
+	/** @param list<Package> $packages */
+	private function plugins( array $packages ): PluginRepository {
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'all_booster_plugins' )->willReturn( $packages );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( $packages );
+
+		return $plugins;
+	}
+
+	/** @param list<Package> $packages */
+	private function themes( array $packages ): ThemeRepository {
+		$themes = $this->createStub( ThemeRepository::class );
+		$themes->method( 'all_booster_themes' )->willReturn( $packages );
+		$themes->method( 'all_deployment_themes' )->willReturn( $packages );
+
+		return $themes;
+	}
+
+	private function package( string $provider, string $repository, string $id, PackageSource $source, DeploymentPolicy $policy ): Package {
+		$package = $this->createStub( Package::class );
+		$package->method( 'get_provider_code' )->willReturn( $provider );
+		$package->method( 'get_provider_repository_id' )->willReturn( $id );
+		$package->method( 'get_repository' )->willReturn( new ManagedRepository( $provider, $repository, $id, 'main', false, null ) );
+		$package->method( 'get_source' )->willReturn( $source );
+		$package->method( 'get_deployment_policy' )->willReturn( $policy );
+		$package->method( 'get_identifier' )->willReturn( 'slug/' . preg_replace( '/[^a-z0-9]+/i', '-', $repository ) . '.php' );
+		$package->method( 'get_credential_id' )->willReturn( '' );
+
+		return $package;
+	}
+
+	/** @return list<array{key: string, label: string, url: string, active: bool, provider: bool}> */
+	private function tabs(): array {
+		$tabs = array(
+			array(
+				'key'      => 'gh',
+				'label'    => 'GitHub',
+				'url'      => '/gh',
+				'active'   => false,
+				'provider' => true,
+			),
+		);
+		foreach ( array( 'portability', 'documentation', 'troubleshooting' ) as $key ) {
+			$tabs[] = array(
+				'key'      => $key,
+				'label'    => $key,
+				'url'      => '/' . $key,
+				'active'   => false,
+				'provider' => false,
+			);
+		}
+
+		return $tabs;
+	}
+}

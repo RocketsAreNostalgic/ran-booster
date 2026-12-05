@@ -1260,7 +1260,7 @@
 			}
 		}
 
-		// A credential result fills its own table row, shown only with a result.
+		// A credential result fills its own table row, shown only with a result or open usage list.
 		function syncCredentialResultRow(region) {
 			const row = region?.closest?.(
 				'.ran-booster-provider-management-table__result'
@@ -1269,7 +1269,12 @@
 				const notice = region.querySelector?.(
 					'[data-ran-booster-ui-notice]'
 				);
-				row.hidden = region.hidden || !notice || notice.hidden;
+				const usagePanel = row.querySelector?.(
+					'[data-ran-booster-credential-usage-panel]'
+				);
+				const hasNotice = !region.hidden && !!notice && !notice.hidden;
+				const hasUsage = !!usagePanel && !usagePanel.hidden;
+				row.hidden = !hasNotice && !hasUsage;
 			}
 		}
 

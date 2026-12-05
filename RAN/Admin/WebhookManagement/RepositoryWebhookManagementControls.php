@@ -428,7 +428,7 @@ final class RepositoryWebhookManagementControls {
 			array(
 				'label'   => __( 'Git provider receiver', 'ran-booster' ),
 				'message' => $receiver_ready
-					? __( 'This site can receive webhook deliveries.', 'ran-booster' )
+					? esc_html( WebhookDisplayModel::receiver_ready_message() )
 					: ( null !== $site_reason ? (string) WebhookDisplayModel::site_reason_message( $site_reason, true ) : esc_html__( 'Webhook setup is unavailable until Booster can confirm this managed repository.', 'ran-booster' ) ),
 				'state'   => $receiver_ready ? 'is-ok' : ( null === $site ? 'is-pending' : 'is-warning' ),
 			),

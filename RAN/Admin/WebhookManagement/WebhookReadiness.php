@@ -60,7 +60,8 @@ final class WebhookReadiness {
 		private readonly SecretsFile $secrets,
 		private readonly Database $database,
 		?callable $can_manage = null,
-		?callable $endpoint = null
+		?callable $endpoint = null,
+		private readonly ?WebhookStateStore $state = null
 	) {
 		$this->can_manage = null === $can_manage
 			? static fn (): bool => current_user_can( 'manage_options' )
@@ -425,6 +426,7 @@ final class WebhookReadiness {
 		}
 
 		ksort( $repositories, SORT_NATURAL | SORT_FLAG_CASE );
+		$states    = $this->read_webhook_states();
 		$readiness = array();
 		foreach ( $repositories as $key => $entry ) {
 			$reasons       = array();
@@ -437,8 +439,11 @@ final class WebhookReadiness {
 			}
 
 			sort( $entry['packages'], SORT_STRING );
-			$eligible    = array() === $site_reasons && array() === $reasons;
-			$readiness[] = array(
+			$eligible         = array() === $site_reasons && array() === $reasons;
+			$coverage         = self::local_secret_coverage( $entry['repository'], $repository_id, $profiles );
+			$record           = null !== $repository_id ? ( $states[ WebhookStateStore::key( $provider, $repository_id ) ] ?? null ) : null;
+			$last_verified_at = is_array( $record ) ? $record['last_verified_at'] : null;
+			$readiness[]      = array(
 				'provider_code'         => $provider,
 				'repository_id'         => $repository_id,
 				'repository'            => $entry['repository'],
@@ -452,12 +457,223 @@ final class WebhookReadiness {
 				),
 				'status'                => $eligible ? self::READY : self::BLOCKED,
 				'reason_codes'          => $reasons,
-				'local_secret_coverage' => self::local_secret_coverage( $entry['repository'], $repository_id, $profiles ),
+				'local_secret_coverage' => $coverage,
+				'last_verified_at'      => $last_verified_at,
+				'verified'              => self::is_repository_verified( $coverage, $last_verified_at ),
 				'eligible'              => $eligible,
 			);
 		}
 
 		return $readiness;
+	}
+
+	/**
+	 * Option B verified count rule: a Branch repository counts as verified only
+	 * when it has both a readable signing secret and a recorded signed delivery
+	 * timestamp (`last_verified_at`), with no expiry or age rule.
+	 */
+	public static function is_repository_verified( string $local_secret_coverage, ?string $last_verified_at ): bool {
+		return in_array( $local_secret_coverage, array( self::SECRET_REPOSITORY, self::SECRET_SHARED ), true )
+			&& null !== $last_verified_at
+			&& '' !== trim( $last_verified_at );
+	}
+
+	/**
+	 * Shared Push-to-Deploy readiness disclosure roll-up for a connection page.
+	 * Checks only push-blocking rows in order: webhook receiver, webhook secrets,
+	 * then a verified webhook on each Branch repository.
+	 *
+	 * @param list<string> $site_reason_codes
+	 * @return array{state: string, summary: string, badge: string, badge_intent: string, open: bool, verified_label: string}
+	 */
+	public static function push_readiness_summary(
+		bool $provider_capable,
+		bool $site_ready,
+		array $site_reason_codes,
+		bool $storage_unavailable,
+		int $ready_secret_count,
+		bool $secrets_over_limit,
+		int $branch_repository_count,
+		int $verified_branch_repository_count
+	): array {
+		$verified_label = sprintf(
+			/* translators: 1: number of verified Branch repositories, 2: total number of Branch repositories. */
+			__( '%1$d of %2$d Branch repositories verified', 'ran-booster' ),
+			$verified_branch_repository_count,
+			$branch_repository_count
+		);
+
+		if ( 0 >= $branch_repository_count ) {
+			return array(
+				'state'          => 'neutral',
+				'summary'        => __( 'No Branch repositories yet', 'ran-booster' ),
+				'badge'          => __( 'No Branch repositories', 'ran-booster' ),
+				'badge_intent'   => 'none',
+				'open'           => false,
+				'verified_label' => __( 'No Branch repositories', 'ran-booster' ),
+			);
+		}
+
+		if ( ! $provider_capable || ! $site_ready ) {
+			$primary = Display\WebhookDisplayModel::primary_site_reason( $site_reason_codes );
+			$summary = match ( $primary ) {
+				'callback_requires_public_https' => __( 'This site needs a public HTTPS address', 'ran-booster' ),
+				'secrets_storage_unavailable'    => __( 'Secure credential storage is unavailable', 'ran-booster' ),
+				'database_unavailable'           => __( 'Database storage needs attention', 'ran-booster' ),
+				'managed_packages_unavailable'   => __( 'Managed packages are unavailable', 'ran-booster' ),
+				default                          => __( 'Webhook receiver is not ready', 'ran-booster' ),
+			};
+
+			return array(
+				'state'          => 'not_ready',
+				'summary'        => $summary,
+				'badge'          => __( 'Not ready', 'ran-booster' ),
+				'badge_intent'   => 'medium',
+				'open'           => true,
+				'verified_label' => $verified_label,
+			);
+		}
+
+		if ( $storage_unavailable || $secrets_over_limit || 0 >= $ready_secret_count ) {
+			$summary = $storage_unavailable
+				? __( 'Secure credential storage is unavailable', 'ran-booster' )
+				: ( $secrets_over_limit
+					? __( 'Signing secrets exceed the limit', 'ran-booster' )
+					: __( 'No webhook secret yet', 'ran-booster' ) );
+
+			return array(
+				'state'          => 'not_ready',
+				'summary'        => $summary,
+				'badge'          => __( 'Not ready', 'ran-booster' ),
+				'badge_intent'   => 'medium',
+				'open'           => true,
+				'verified_label' => $verified_label,
+			);
+		}
+
+		if ( $verified_branch_repository_count < $branch_repository_count ) {
+			return array(
+				'state'          => 'not_ready',
+				'summary'        => $verified_label,
+				'badge'          => __( 'Not ready', 'ran-booster' ),
+				'badge_intent'   => 'medium',
+				'open'           => true,
+				'verified_label' => $verified_label,
+			);
+		}
+
+		return array(
+			'state'          => 'set_up',
+			'summary'        => $verified_label,
+			'badge'          => __( 'Set up', 'ran-booster' ),
+			'badge_intent'   => 'stable',
+			'open'           => false,
+			'verified_label' => $verified_label,
+		);
+	}
+
+	/**
+	 * Shared Overview Needs attention rules for one provider's stateless
+	 * readiness projection. Scoped strictly to repositories with a Branch
+	 * package set to Automatic. Silence, missing `last_verified_at`, stale
+	 * timestamps, and Manual/Disabled/Releases packages never raise attention.
+	 *
+	 * @param ReadinessProjection $readiness
+	 * @return list<array{label:string,url:string,badge:string,critical:bool,type:string}>
+	 */
+	public static function overview_attention_items(
+		array $readiness,
+		string $provider_label,
+		string $provider_url,
+		string $settings_storage_url,
+		bool &$storage_attention_added = false,
+		bool &$receiver_attention_added = false
+	): array {
+		$automatic = array();
+		foreach ( $readiness['repositories'] as $repository ) {
+			$policies = is_array( $repository['deployment_policies'] ?? null ) ? $repository['deployment_policies'] : array();
+			if ( 0 < (int) ( $policies['automatic'] ?? 0 ) ) {
+				$automatic[] = $repository;
+			}
+		}
+		if ( array() === $automatic ) {
+			return array();
+		}
+
+		$items        = array();
+		$site_reasons = $readiness['site']['reason_codes'];
+		$storage_down = in_array( 'secrets_storage_unavailable', $site_reasons, true );
+
+		if ( $storage_down ) {
+			if ( ! $storage_attention_added ) {
+				$storage_attention_added = true;
+				$items[]                 = array(
+					'label'    => __( 'Webhook signing secrets are unavailable', 'ran-booster' ),
+					'url'      => $settings_storage_url,
+					'badge'    => __( 'Signing secret unavailable', 'ran-booster' ),
+					'critical' => true,
+					'type'     => 'webhook',
+				);
+			}
+		} else {
+			foreach ( $automatic as $repository ) {
+				$reasons = is_array( $repository['reason_codes'] ?? null ) ? $repository['reason_codes'] : array();
+				if ( array() !== array_intersect( $reasons, array( 'repository_identity_unavailable', 'repository_identity_conflict' ) ) ) {
+					continue;
+				}
+				$coverage = is_string( $repository['local_secret_coverage'] ?? null ) ? $repository['local_secret_coverage'] : self::SECRET_UNKNOWN;
+				if ( self::SECRET_NONE !== $coverage ) {
+					continue;
+				}
+				$repository_id = is_string( $repository['repository_id'] ?? null ) ? $repository['repository_id'] : '';
+				$name          = is_string( $repository['repository'] ?? null ) ? $repository['repository'] : '';
+				$target_url    = '' !== $repository_id
+					? add_query_arg(
+						array(
+							'panel'           => 'repositories',
+							'repository'      => rawurlencode( $repository_id ),
+							'repository_view' => 'branch',
+						),
+						$provider_url
+					)
+					: add_query_arg( 'view', 'signing-secrets', $provider_url );
+
+				$items[] = array(
+					'label'    => $provider_label . ': ' . $name,
+					'url'      => $target_url,
+					'badge'    => __( 'No signing secret', 'ran-booster' ),
+					'critical' => true,
+					'type'     => 'repository',
+				);
+			}
+		}
+
+		if ( ! $receiver_attention_added && in_array( 'callback_requires_public_https', $site_reasons, true ) ) {
+			$receiver_attention_added = true;
+			$items[]                  = array(
+				'label'    => Display\WebhookDisplayModel::receiver_unavailable_message(),
+				'url'      => add_query_arg( 'panel', 'status', $provider_url ),
+				'badge'    => __( 'Not ready', 'ran-booster' ),
+				'critical' => false,
+				'type'     => 'webhook',
+			);
+		}
+
+		return $items;
+	}
+
+	/** @return array<string, array{schema_version:5,last_verified_at:?string,created_secret_id:?string,created_secret_revision:?int}> */
+	private function read_webhook_states(): array {
+		$store = $this->state ?? ( function_exists( 'get_option' ) ? new WebhookStateStore() : null );
+		if ( null === $store ) {
+			return array();
+		}
+
+		try {
+			return $store->all();
+		} catch ( Throwable ) {
+			return array();
+		}
 	}
 
 	/** @param array<string, array<string, mixed>>|null $profiles */

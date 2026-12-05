@@ -862,6 +862,47 @@
 	color: var(--ran-booster-text-danger);
 }
 
+.ran-booster-admin .ran-booster-credential-usage__count {
+	display: block;
+}
+
+.ran-booster-admin .ran-booster-credential-usage__list,
+.ran-booster-admin .ran-booster-credential-usage__full-list,
+.ran-booster-admin .ran-booster-push-readiness__packages {
+	margin: var(--ran-booster-space-4) 0 0;
+	padding-inline-start: 0;
+	list-style: none;
+	font-size: var(--ran-booster-font-size-sm);
+	line-height: 1.45;
+}
+
+.ran-booster-admin .ran-booster-credential-usage__toggle {
+	margin-block-start: var(--ran-booster-space-4);
+	font-size: var(--ran-booster-font-size-sm);
+}
+
+.ran-booster-admin .ran-booster-credential-usage__panel {
+	margin-block-start: var(--ran-booster-space-8);
+}
+
+.ran-booster-admin .ran-booster-credential-usage__panel-heading {
+	margin: 0 0 var(--ran-booster-space-4);
+}
+
+.ran-booster-admin .ran-booster-credential-usage__full-list {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--ran-booster-space-4) var(--ran-booster-space-12);
+}
+
+.ran-booster-admin .ran-booster-provider-expiry-packages {
+	margin-block-start: var(--ran-booster-space-10);
+}
+
+.ran-booster-admin .ran-booster-provider-expiry-packages > p {
+	margin: 0;
+}
+
 /* Credential lists own the Card's interior spacing. */
 .ran-booster-admin
 	[data-ran-booster-card="provider"].ran-booster-card

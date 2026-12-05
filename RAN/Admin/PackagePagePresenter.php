@@ -441,6 +441,39 @@ final class PackagePagePresenter {
 	}
 
 	/**
+	 * Normalize a repository subdirectory input for edit-preview comparison without rejecting invalid draft text.
+	 *
+	 * Mirrors PackageDirectory::normalize() trimming and single trailing-slash stripping while leaving
+	 * leading or extra slashes intact so invalid paths never match a stored subdirectory.
+	 */
+	public static function normalize_preview_subdirectory( string $subdirectory ): string {
+		$trimmed = trim( $subdirectory );
+		if ( '' === $trimmed ) {
+			return '';
+		}
+
+		return ! str_starts_with( $trimmed, '/' ) && str_ends_with( $trimmed, '/' )
+			? substr( $trimmed, 0, -1 )
+			: $trimmed;
+	}
+
+	/**
+	 * Preview sentence shown before saving a Branch package with a changed subdirectory only.
+	 */
+	public static function subdirectory_change_preview_summary( string $target_subdirectory ): string {
+		$target = self::normalize_preview_subdirectory( $target_subdirectory );
+		if ( '' === $target ) {
+			return __( 'Saving updates the subdirectory to the repository root. It takes effect on the next deploy.', 'ran-booster' );
+		}
+
+		return sprintf(
+			/* translators: %s: target repository subdirectory. */
+			__( 'Saving updates the subdirectory to %s. It takes effect on the next deploy.', 'ran-booster' ),
+			$target
+		);
+	}
+
+	/**
 	 * @template TProviderSettings of array<string, mixed>
 	 * @param TProviderSettings $package_provider_settings
 	 * @return array{

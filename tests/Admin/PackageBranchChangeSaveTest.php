@@ -1123,13 +1123,16 @@ final class PackageBranchChangeSaveTest extends TestCase {
 			self::assertStringContainsString( 'data-ran-booster-deployed-commit="a1b2c3d"', $html_hidden );
 			self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info" hidden>', $html_hidden );
 			self::assertStringContainsString( 'Booster can&#039;t tell whether this is newer than what&#039;s installed until it downloads the branch.', $html_hidden );
-			self::assertStringContainsString( 'Installs immediately. Changing branches replaces the code, but it cannot roll back database changes. If this matters, have a recent database backup ready.', $html_hidden );
+			self::assertStringContainsString( 'Installs immediately. Changing the branch or subdirectory replaces the code, but it cannot roll back database changes. If this matters, have a recent database backup ready.', $html_hidden );
+			self::assertStringContainsString( 'data-ran-booster-saved-subdirectory=""', $html_hidden );
+			self::assertStringContainsString( 'data-ran-booster-subdirectory-change-warning hidden>Changing the branch or subdirectory replaces the code, but it cannot roll back database changes. If this matters, have a recent database backup ready.', $html_hidden );
 
 			// Failed POST repopulating a changed branch: visible immediately with exact preview sentence.
 			$_POST        = array( 'ran_booster' => array( 'branch' => 'develop' ) );
 			$html_visible = $this->render_edit_view( $presenter, $package, 'a1b2c3d' );
 			self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info">', $html_visible );
 			self::assertStringContainsString( 'Saving installs the develop branch now, replacing main @ a1b2c3d.', $html_visible );
+			self::assertStringContainsString( 'data-ran-booster-subdirectory-change-warning hidden>', $html_visible );
 
 			// Without recorded commit: clean fallback without "@".
 			$html_no_commit = $this->render_edit_view( $presenter, $package, null );
@@ -1141,6 +1144,175 @@ final class PackageBranchChangeSaveTest extends TestCase {
 			$release_pkg->set_source( PackageSource::RELEASE_ASSET, 2 );
 			$html_release = $this->render_edit_view( $presenter, $release_pkg, 'a1b2c3d' );
 			self::assertStringNotContainsString( 'id="ran-booster-branch-change-preview"', $html_release );
+		}
+	}
+
+	public function test_subdirectory_only_edit_saves_without_deploying(): void {
+		$plugin      = $this->plugin( branch: 'main', subdirectory: 'packages/old' );
+		$plugins     = new BranchChangeSavePluginRepository( $plugin );
+		$coordinator = new BranchChangeSaveCoordinator();
+		$dashboard   = $this->dashboard( $coordinator, $plugin, plugins: $plugins );
+
+		$result = $dashboard->post_package_operation(
+			'edit-plugin',
+			$this->edit_input(
+				'plugin',
+				array(
+					'subdirectory'          => 'packages/new',
+					'expected_subdirectory' => 'packages/old',
+				)
+			)
+		);
+
+		self::assertIsString( $result );
+		self::assertSame( 1, $plugins->edit_calls );
+		self::assertSame( 0, $coordinator->calls, 'Subdirectory-only edits save settings without installing immediately.' );
+		self::assertSame( 'packages/new', $plugin->get_subdirectory() );
+	}
+
+	public function test_subdirectory_change_preview_normalization_summary_and_edit_view_rendering(): void {
+		self::assertSame( '', PackagePagePresenter::normalize_preview_subdirectory( '' ) );
+		self::assertSame( '', PackagePagePresenter::normalize_preview_subdirectory( '   ' ) );
+		self::assertSame( 'packages/app', PackagePagePresenter::normalize_preview_subdirectory( 'packages/app' ) );
+		self::assertSame( 'packages/app', PackagePagePresenter::normalize_preview_subdirectory( '  packages/app/  ' ) );
+		self::assertSame( '/', PackagePagePresenter::normalize_preview_subdirectory( '/' ) );
+		self::assertSame( '/packages/app', PackagePagePresenter::normalize_preview_subdirectory( '/packages/app' ) );
+		self::assertSame( '/packages/app/', PackagePagePresenter::normalize_preview_subdirectory( '/packages/app/' ) );
+		self::assertSame( 'packages/app/', PackagePagePresenter::normalize_preview_subdirectory( 'packages/app//' ) );
+
+		self::assertSame(
+			'Saving updates the subdirectory to packages/app. It takes effect on the next deploy.',
+			PackagePagePresenter::subdirectory_change_preview_summary( '  packages/app/  ' )
+		);
+		self::assertSame(
+			'Saving updates the subdirectory to the repository root. It takes effect on the next deploy.',
+			PackagePagePresenter::subdirectory_change_preview_summary( '   ' )
+		);
+
+		foreach ( array( PackagePagePresenter::plugin(), PackagePagePresenter::theme() ) as $presenter ) {
+			$package = 'plugin' === $presenter->get_type()
+				? $this->plugin( branch: 'main', subdirectory: 'packages/old' )
+				: $this->theme( branch: 'main', subdirectory: 'packages/old' );
+
+			// Unchanged GET and normalized-equivalent POST keep the preview hidden.
+			$_POST       = array();
+			$html_hidden = $this->render_edit_view( $presenter, $package, 'a1b2c3d' );
+			self::assertStringContainsString( 'class="regular-text ran-booster-subdirectory-input"', $html_hidden );
+			self::assertStringContainsString( 'data-ran-booster-saved-subdirectory="packages/old"', $html_hidden );
+			self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info" hidden>', $html_hidden );
+
+			$_POST                = array(
+				'ran_booster' => array(
+					'branch'       => 'main',
+					'subdirectory' => '  packages/old/  ',
+				),
+			);
+			$html_normalized_same = $this->render_edit_view( $presenter, $package, 'a1b2c3d' );
+			self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info" hidden>', $html_normalized_same );
+
+			// Subdirectory-only change (named -> named): visible, honest next-deploy copy, immediate warnings hidden.
+			$_POST       = array(
+				'ran_booster' => array(
+					'branch'       => 'main',
+					'subdirectory' => 'packages/new/',
+				),
+			);
+			$html_subdir = $this->render_edit_view( $presenter, $package, 'a1b2c3d' );
+			self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info">', $html_subdir );
+			self::assertStringContainsString( 'Saving updates the subdirectory to packages/new. It takes effect on the next deploy.', $html_subdir );
+			self::assertStringNotContainsString( 'Saving installs', $html_subdir );
+			self::assertStringContainsString( 'data-ran-booster-branch-change-warning hidden>', $html_subdir );
+			self::assertStringContainsString( 'data-ran-booster-subdirectory-change-warning>Changing the branch or subdirectory replaces the code, but it cannot roll back database changes. If this matters, have a recent database backup ready.', $html_subdir );
+
+			// Subdirectory-only change (named -> repository root).
+			$_POST        = array(
+				'ran_booster' => array(
+					'branch'       => 'main',
+					'subdirectory' => '   ',
+				),
+			);
+			$html_to_root = $this->render_edit_view( $presenter, $package, 'a1b2c3d' );
+			self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info">', $html_to_root );
+			self::assertStringContainsString( 'Saving updates the subdirectory to the repository root. It takes effect on the next deploy.', $html_to_root );
+			self::assertStringContainsString( 'data-ran-booster-subdirectory-change-warning>', $html_to_root );
+
+			// Both branch and subdirectory changed: installs immediately, hides subdirectory-only warning.
+			$_POST     = array(
+				'ran_booster' => array(
+					'branch'       => 'develop',
+					'subdirectory' => 'packages/new',
+				),
+			);
+			$html_both = $this->render_edit_view( $presenter, $package, 'a1b2c3d' );
+			self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info">', $html_both );
+			self::assertStringContainsString( 'Saving installs the develop branch now, replacing main @ a1b2c3d.', $html_both );
+			self::assertStringContainsString( 'data-ran-booster-branch-change-warning>Installs immediately. Changing the branch or subdirectory replaces the code, but it cannot roll back database changes. If this matters, have a recent database backup ready.', $html_both );
+			self::assertStringContainsString( 'data-ran-booster-subdirectory-change-warning hidden>', $html_both );
+
+			// Both changed while blocked (Disabled): blocked summary shown, all warnings hidden.
+			$disabled_pkg = 'plugin' === $presenter->get_type()
+				? $this->plugin( branch: 'main', subdirectory: 'packages/old' )
+				: $this->theme( branch: 'main', subdirectory: 'packages/old' );
+			$disabled_pkg->set_deployment_policy( DeploymentPolicy::DISABLED );
+			$html_both_blocked = $this->render_edit_view( $presenter, $disabled_pkg, 'a1b2c3d' );
+			self::assertStringContainsString( 'Updates are set to Disabled', $html_both_blocked );
+			self::assertStringContainsString( 'data-ran-booster-branch-change-warning hidden>', $html_both_blocked );
+			self::assertStringContainsString( 'data-ran-booster-subdirectory-change-warning hidden>', $html_both_blocked );
+
+			// Subdirectory-only change while Disabled, paused, or working copy still shows honest next-deploy preview.
+			$_POST                = array(
+				'ran_booster' => array(
+					'branch'       => 'main',
+					'subdirectory' => 'packages/new',
+				),
+			);
+			$html_subdir_disabled = $this->render_edit_view( $presenter, $disabled_pkg, 'a1b2c3d' );
+			self::assertStringContainsString( 'Saving updates the subdirectory to packages/new. It takes effect on the next deploy.', $html_subdir_disabled );
+			self::assertStringContainsString( 'data-ran-booster-subdirectory-change-warning>', $html_subdir_disabled );
+			$html_subdir_paused = $this->render_edit_view( $presenter, $package, 'a1b2c3d', paused: true );
+			self::assertStringContainsString( 'Saving updates the subdirectory to packages/new. It takes effect on the next deploy.', $html_subdir_paused );
+			$html_subdir_working = $this->render_edit_view( $presenter, $package, 'a1b2c3d', working_copy: true );
+			self::assertStringContainsString( 'Saving updates the subdirectory to packages/new. It takes effect on the next deploy.', $html_subdir_working );
+
+			// Invalid leading slash never matches root; HTML-like values are escaped.
+			$root_pkg = 'plugin' === $presenter->get_type()
+				? $this->plugin( branch: 'main', subdirectory: null )
+				: $this->theme( branch: 'main', subdirectory: null );
+			$_POST    = array(
+				'ran_booster' => array(
+					'branch'       => 'main',
+					'subdirectory' => '/',
+				),
+			);
+			self::assertStringContainsString(
+				'Saving updates the subdirectory to /. It takes effect on the next deploy.',
+				$this->render_edit_view( $presenter, $root_pkg, 'a1b2c3d' )
+			);
+			$_POST        = array(
+				'ran_booster' => array(
+					'branch'       => 'main',
+					'subdirectory' => 'a & b',
+				),
+			);
+			$html_escaped = $this->render_edit_view( $presenter, $root_pkg, 'a1b2c3d' );
+			self::assertStringContainsString(
+				'Saving updates the subdirectory to a &amp; b. It takes effect on the next deploy.',
+				$html_escaped
+			);
+			self::assertStringNotContainsString(
+				'Saving updates the subdirectory to a & b.',
+				$html_escaped
+			);
+
+			// Provider unavailable ($branch_read_only) suppresses the preview even on changed POST.
+			$_POST            = array(
+				'ran_booster' => array(
+					'branch'       => 'develop',
+					'subdirectory' => 'packages/new',
+				),
+			);
+			$html_unavailable = $this->render_edit_view( $presenter, $package, 'a1b2c3d', provider_available: false );
+			self::assertStringNotContainsString( 'id="ran-booster-branch-change-preview"', $html_unavailable );
 		}
 	}
 
@@ -1213,10 +1385,12 @@ final class PackageBranchChangeSaveTest extends TestCase {
 	private function theme(
 		string $stylesheet = 'example',
 		string $provider_repo_id = 'R_example',
-		string $branch = 'main'
+		string $branch = 'main',
+		?string $subdirectory = null
 	): Theme {
 		$theme = new BranchChangeSaveTheme( $stylesheet );
 		$theme->set_repository( new ManagedRepository( 'gh', 'owner/example', $provider_repo_id, $branch ) );
+		$theme->set_subdirectory( $subdirectory );
 		$theme->set_deployment_policy( DeploymentPolicy::MANUAL );
 		$theme->set_source( PackageSource::BRANCH, 1 );
 		$theme->set_adoption_token( self::ADOPTION_TOKEN );
@@ -1309,7 +1483,8 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		Package $package,
 		?string $deployed_commit,
 		bool $working_copy = false,
-		bool $paused = false
+		bool $paused = false,
+		bool $provider_available = true
 	): string {
 		$package_provider_settings = array(
 			'default_provider' => 'gh',
@@ -1320,7 +1495,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 					'owner_label'                => 'Owner',
 					'repository_url_base'        => 'https://github.com/',
 					'credentials_url'            => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
-					'available'                  => true,
+					'available'                  => $provider_available,
 					'browse'                     => true,
 					'credentialed_public_browse' => true,
 					'provider_default_public_lookup_profile' => true,

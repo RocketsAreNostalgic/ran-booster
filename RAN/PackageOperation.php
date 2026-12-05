@@ -477,7 +477,7 @@ final readonly class PackageOperation {
 	}
 
 	private static function provider_repository_id( string $value ): ?string {
-		$value = wp_strip_all_tags( wp_unslash( $value ), true );
+		$value = wp_strip_all_tags( $value, true );
 		$value = (string) preg_replace( '/[\x00-\x1F\x7F]/u', '', $value );
 
 		return '' === $value ? null : $value;

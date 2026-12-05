@@ -35,7 +35,11 @@ function wp_die( string $message ): void {
 
 if ( ! function_exists( __NAMESPACE__ . '\\wp_unslash' ) ) {
 	function wp_unslash( mixed $value ): mixed {
-		return $value;
+		if ( is_array( $value ) ) {
+			return array_map( __NAMESPACE__ . '\\wp_unslash', $value );
+		}
+
+		return is_string( $value ) ? stripslashes( $value ) : $value;
 	}
 }
 

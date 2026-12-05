@@ -915,6 +915,10 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		self::assertSame( '1' === $browser_result['private'], $programmatic_result->private );
 		self::assertSame( $browser_result['credential_id'], $programmatic_result->credential_id );
 		self::assertSame( $browser_result['repository_default_branch'], $programmatic_result->default_branch );
+		self::assertSame(
+			$programmatic_result->provider_repository_id,
+			PackageOperation::from_input( 'install-plugin', $browser_result )->provider_repository_id
+		);
 	}
 
 	public function test_prospective_candidate_reader_browser_and_programmatic_paths_resolve_the_same_identity_and_credential_scope(): void {

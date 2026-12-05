@@ -235,4 +235,14 @@ final class RepositorySourceGuardTest extends TestCase {
 			$result['other_packages']
 		);
 	}
+
+	public function test_sources_conflict_enforces_single_release_exclusivity_without_synthetic_rows(): void {
+		self::assertFalse( RepositorySourceGuard::sources_conflict( array() ) );
+		self::assertFalse( RepositorySourceGuard::sources_conflict( array( PackageSource::BRANCH ) ) );
+		self::assertFalse( RepositorySourceGuard::sources_conflict( array( PackageSource::BRANCH, PackageSource::BRANCH ) ) );
+		self::assertFalse( RepositorySourceGuard::sources_conflict( array( PackageSource::RELEASE_ASSET ) ) );
+		self::assertTrue( RepositorySourceGuard::sources_conflict( array( PackageSource::BRANCH, PackageSource::RELEASE_ASSET ) ) );
+		self::assertTrue( RepositorySourceGuard::sources_conflict( array( PackageSource::RELEASE_ASSET, PackageSource::BRANCH ) ) );
+		self::assertTrue( RepositorySourceGuard::sources_conflict( array( PackageSource::RELEASE_ASSET, PackageSource::RELEASE_ASSET ) ) );
+	}
 }

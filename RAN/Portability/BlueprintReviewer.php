@@ -38,32 +38,14 @@ final readonly class BlueprintReviewer {
 	 */
 	public function repository_conflicts( PackageBlueprint $blueprint ): array {
 		$groups    = array();
-		$releases  = array();
 		$conflicts = array();
 		foreach ( $blueprint->packages as $index => $package ) {
 			$key                      = $package->provider . "\0" . $package->provider_repository_id;
-			$groups[ $key ][ $index ] = (object) array(
-				'type'                   => 'plugin' === $package->type ? 1 : 2,
-				'package'                => $package->identifier,
-				'source'                 => null === $package->release_configuration ? PackageSource::BRANCH->value : PackageSource::RELEASE_ASSET->value,
-				'provider'               => $package->provider,
-				'provider_repository_id' => $package->provider_repository_id,
-			);
-			if ( null !== $package->release_configuration ) {
-				$releases[ $key ] = $package;
-			}
+			$groups[ $key ][ $index ] = null === $package->release_configuration ? PackageSource::BRANCH : PackageSource::RELEASE_ASSET;
 		}
-		foreach ( $releases as $key => $release ) {
-			$assessment = RepositorySourceGuard::assess_rows(
-				$groups[ $key ],
-				$release->provider,
-				$release->provider_repository_id,
-				'plugin' === $release->type ? 1 : 2,
-				$release->identifier,
-				PackageSource::RELEASE_ASSET
-			);
-			if ( in_array( $assessment['code'], array( 'repository_source_conflict', 'repository_release_owner_exists' ), true ) ) {
-				foreach ( $groups[ $key ] as $index => $unused ) {
+		foreach ( $groups as $group ) {
+			if ( RepositorySourceGuard::sources_conflict( array_values( $group ) ) ) {
+				foreach ( $group as $index => $unused ) {
 					$conflicts[ $index ] = true;
 				}
 			}

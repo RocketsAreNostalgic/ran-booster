@@ -8,11 +8,12 @@ use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\AddOn\Portability\PortabilityCandidate;
+use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
-use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
-use RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult;
+use RAN\Admin\PackageRepositoryRequestResolver;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Deployment\PreparedArtifact;
 use RAN\ManagedRepository;
 use RAN\PackageSource;
 use RAN\Plugin;
@@ -32,10 +33,14 @@ use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryProvider;
+use RAN\RepositoryProvider\RepositoryReleaseAcquirer;
+use RAN\RepositoryProvider\RepositoryReleaseArtifact;
+use RAN\RepositoryProvider\RepositoryReleaseArtifactCustody;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
+use RAN\RepositoryProvider\RepositoryReleaseInspectionRejected;
 use RAN\RepositoryProvider\RepositoryReleaseInspector;
 use RAN\RepositoryProvider\RepositoryReleaseMetadata;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
@@ -48,6 +53,9 @@ use RAN\Storage\ThemeRepository;
 use RAN\Storage\PackageMutationResult;
 use RAN\Storage\PackageStorageOperation;
 use RAN\Tests\Support\RepositorySourceGuardDatabase;
+use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
+use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
+use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\ManagedReleaseStore;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
@@ -57,6 +65,8 @@ use RuntimeException;
 
 require_once __DIR__ . '/../Support/PackageOperationGlobalWordPressFunctions.php';
 require_once __DIR__ . '/../Support/PackageOperationWordPressFunctions.php';
+require_once __DIR__ . '/../Support/ProspectiveReleaseFacadeWordPressFunctions.php';
+require_once __DIR__ . '/../Deployment/PackageMutationGuardWordPressFunctions.php';
 require_once __DIR__ . '/../Runtime/RuntimeSupportWordPressFunctions.php';
 require_once __DIR__ . '/WpPusherCoexistenceWordPressFunctions.php';
 require_once __DIR__ . '/../Support/RepositorySourceGuardDatabase.php';
@@ -64,8 +74,12 @@ require_once __DIR__ . '/../Support/RepositorySourceGuardDatabase.php';
 final class PortabilityApplicationServiceTest extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
-		$GLOBALS['ran_booster_wp_pusher_active_plugins']  = array();
-		$GLOBALS['ran_booster_wp_pusher_network_plugins'] = array();
+		$GLOBALS['ran_booster_wp_pusher_active_plugins']         = array();
+		$GLOBALS['ran_booster_wp_pusher_network_plugins']        = array();
+		$GLOBALS['ran_booster_prospective_options']              = array();
+		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+		$GLOBALS['ran_booster_package_mutation_guard_contexts']  = array();
 	}
 
 	public function test_each_service_preview_owns_one_observation_lifetime(): void {
@@ -283,68 +297,30 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$plugins = $this->createMock( PluginRepository::class );
 		$plugins->expects( self::once() )->method( 'is_installed' )->with( 'example/example.php' )->willReturn( false );
 		$plugins->expects( self::once() )->method( 'has_management_record' )->with( 'example/example.php' )->willReturn( false );
-		$provider = $this->provider();
-		$provider->expects( self::once() )->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$facade = $this->createMock( ProspectiveReleaseFacade::class );
-		$facade->expects( self::exactly( 2 ) )->method( 'nonce_action' )->willReturnCallback(
-			static function ( string $operation, string $type ): string {
-				self::assertContains( $operation, array( 'list_candidates', 'inspect' ) );
+		$provider = $this->release_provider();
+		$provider->expects( self::exactly( 3 ) )->method( 'resolve_repository' )->willReturn( $this->descriptor() );
+		$provider->expects( self::once() )->method( 'list_release_candidates' )->willReturnCallback(
+			function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference, string $channel ): RepositoryReleaseCandidateList {
 				self::assertSame( 'plugin', $type );
-				return 'nonce-' . $operation;
-			}
-		);
-		$facade->expects( self::once() )->method( 'list_candidates' )->willReturnCallback(
-			static function ( string $type, array $request, string $channel, string $nonce ): ProspectiveReleaseResult {
-				self::assertSame( 'plugin', $type );
-				self::assertSame(
-					array(
-						'provider'               => 'gh',
-						'repository'             => 'owner/repository',
-						'provider_repository_id' => 'repository-id',
-						'credential_id'          => null,
-						'private'                => false,
-						'deployment_policy'      => 'manual',
-					),
-					$request
-				);
+				self::assertSame( 'owner/repository', $reference->locator );
+				self::assertSame( 'repository-id', $reference->provider_repository_id );
+				self::assertNull( $reference->credential_id );
+				self::assertFalse( $reference->private );
 				self::assertSame( 'stable', $channel );
-				self::assertSame( wp_create_nonce( 'nonce-list_candidates' ), $nonce );
-				return ProspectiveReleaseResult::success(
-					'release_candidates_available',
-					array(
-						'candidates' => array(
-							array(
-								'release_id' => '42',
-								'tag'        => 'v1.2.3',
-								'version'    => '1.2.3',
-							),
-						),
-					)
-				);
+				return $this->candidate_list();
 			}
 		);
-		$facade->expects( self::once() )->method( 'inspect' )->willReturnCallback(
-			static function ( string $type, array $request, string $release_id, string $tag, string $channel, string $nonce ): ProspectiveReleaseResult {
-				unset( $request );
+		$provider->expects( self::once() )->method( 'inspect_release' )->willReturnCallback(
+			function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference, string $release_id, string $tag, string $channel ): RepositoryReleaseInspection {
 				self::assertSame( 'plugin', $type );
+				self::assertSame( 'repository-id', $reference->provider_repository_id );
 				self::assertSame( '42', $release_id );
 				self::assertSame( 'v1.2.3', $tag );
 				self::assertSame( 'stable', $channel );
-				self::assertSame( wp_create_nonce( 'nonce-inspect' ), $nonce );
-				return ProspectiveReleaseResult::success(
-					'release_ready',
-					array(
-						'release_id'   => '42',
-						'tag'          => 'v1.2.3',
-						'version'      => '1.2.3',
-						'channel'      => 'stable',
-						'package_root' => 'example',
-						'main_file'    => 'example.php',
-						'fingerprint'  => 'v2:' . str_repeat( 'a', 64 ),
-					)
-				);
+				return $this->release_inspection_object();
 			}
 		);
+		$facade  = $this->prospective_facade( $provider, $plugins );
 		$package = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', '', null, new ManagedReleaseConfiguration( 'example', 'example.php' ) );
 
 		$result = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, prospective: $facade )->review( new PackageBlueprint( array( $package ) ) )[0];
@@ -369,36 +345,24 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$plugins = $this->createMock( PluginRepository::class );
 		$plugins->method( 'is_installed' )->willReturn( false );
 		$plugins->method( 'has_management_record' )->willReturn( false );
-		$provider = $this->provider();
+		$provider = $this->release_provider();
 		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$facade = $this->createMock( ProspectiveReleaseFacade::class );
-		$facade->method( 'nonce_action' )->willReturn( 'nonce' );
-		$facade->expects( self::once() )->method( 'list_candidates' )->willReturn(
-			ProspectiveReleaseResult::success(
-				'release_candidates_available',
+		$provider->expects( self::once() )->method( 'list_release_candidates' )->willReturn(
+			new RepositoryReleaseCandidateList(
 				array(
-					'candidates' => array(
-						array(
-							'release_id' => 'first',
-							'tag'        => 'v1.2.3',
-							'version'    => '1.2.3',
-						),
-						array(
-							'release_id' => 'second',
-							'tag'        => 'v1.2.2',
-							'version'    => '1.2.2',
-						),
-					),
+					new RepositoryReleaseCandidate( 'first', 'v1.2.3', '1.2.3', false, '2026-08-17T12:00:00Z', array( 'example.zip' ) ),
+					new RepositoryReleaseCandidate( 'second', 'v1.2.2', '1.2.2', false, '2026-08-16T12:00:00Z', array( 'example.zip' ) ),
 				)
 			)
 		);
-		$facade->expects( self::once() )->method( 'inspect' )->willReturnCallback(
-			static function ( string $type, array $request, string $release_id, string $tag, string $channel, string $nonce ): ProspectiveReleaseResult {
-				unset( $type, $request, $tag, $channel, $nonce );
+		$provider->expects( self::once() )->method( 'inspect_release' )->willReturnCallback(
+			static function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference, string $release_id ): never {
+				unset( $type, $reference );
 				self::assertSame( 'first', $release_id );
-				return ProspectiveReleaseResult::failure( 'release_invalid' );
+				throw RepositoryReleaseInspectionRejected::invalid_release();
 			}
 		);
+		$facade  = $this->prospective_facade( $provider, $plugins );
 		$package = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', '', null, new ManagedReleaseConfiguration( 'example', 'example.php' ) );
 
 		$result = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, prospective: $facade )->review( new PackageBlueprint( array( $package ) ) )[0];
@@ -441,39 +405,12 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$plugins = $this->createMock( PluginRepository::class );
 		$plugins->expects( self::once() )->method( 'is_installed' )->willReturn( false );
 		$plugins->expects( self::once() )->method( 'has_management_record' )->willReturn( false );
-		$provider = $this->provider();
-		$provider->expects( self::once() )->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$facade = $this->createMock( ProspectiveReleaseFacade::class );
-		$facade->method( 'nonce_action' )->willReturn( 'nonce' );
-		$facade->method( 'list_candidates' )->willReturn(
-			ProspectiveReleaseResult::success(
-				'release_candidates_available',
-				array(
-					'candidates' => array(
-						array(
-							'release_id' => 'fresh',
-							'tag'        => 'v1.2.3',
-							'version'    => '1.2.3',
-						),
-					),
-				)
-			)
-		);
-		$facade->method( 'inspect' )->willReturn(
-			ProspectiveReleaseResult::success(
-				'release_ready',
-				array(
-					'release_id'   => 'fresh',
-					'tag'          => 'v1.2.3',
-					'version'      => '1.2.3',
-					'channel'      => 'stable',
-					'package_root' => 'example',
-					'main_file'    => 'example.php',
-					'fingerprint'  => 'v2:' . str_repeat( 'a', 64 ),
-				)
-			)
-		);
-		$facade->expects( self::never() )->method( 'install' );
+		$provider = $this->release_provider();
+		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
+		$provider->method( 'list_release_candidates' )->willReturn( $this->candidate_list( 'fresh' ) );
+		$provider->method( 'inspect_release' )->willReturn( $this->release_inspection_object( 'fresh' ) );
+		$provider->expects( self::never() )->method( 'acquire_release' );
+		$facade  = $this->prospective_facade( $provider, $plugins );
 		$package = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', '', null, new ManagedReleaseConfiguration( 'example', 'example.php' ) );
 		$review  = array(
 			'release_id'   => 'reviewed',
@@ -492,88 +429,51 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	}
 
 	public function test_release_install_apply_binds_reviewed_release_and_reads_back_management(): void {
-		$plugin = Plugin::from_wp_array(
-			'example/example.php',
-			array(
-				'Name'        => 'Example',
-				'PluginURI'   => '',
-				'Version'     => '1.2.3',
-				'Description' => '',
-				'Author'      => '',
-				'AuthorURI'   => '',
-				'TextDomain'  => '',
-				'DomainPath'  => '',
-				'Network'     => false,
-				'Title'       => 'Example',
-				'AuthorName'  => '',
-			)
+		$plugin  = $this->release_managed_plugin( '' );
+		$state   = (object) array(
+			'installed' => false,
+			'managed'   => false,
 		);
-		$plugin->set_repository( new ManagedRepository( 'gh', 'owner/repository', 'repository-id', 'main', false, null ) );
-		$plugin->set_source( PackageSource::RELEASE_ASSET, 1 );
-		$plugin->set_deployment_policy( DeploymentPolicy::DISABLED );
 		$plugins = $this->createMock( PluginRepository::class );
-		$plugins->expects( self::exactly( 3 ) )->method( 'is_installed' )->with( 'example/example.php' )->willReturn( false, false, true );
-		$plugins->expects( self::exactly( 3 ) )->method( 'has_management_record' )->with( 'example/example.php' )->willReturn( false, false, true );
+		$plugins->method( 'is_installed' )->with( 'example/example.php' )->willReturnCallback( static fn (): bool => $state->installed );
+		$plugins->method( 'has_management_record' )->with( 'example/example.php' )->willReturnCallback( static fn (): bool => $state->managed );
+		$plugins->method( 'installed_plugin_from_file' )->with( 'example/example.php' )->willReturn( $plugin );
+		$plugins->expects( self::once() )->method( 'adopt_release' )->willReturnCallback(
+			static function ( Plugin $adopted ) use ( $state ): PackageMutationResult {
+				self::assertSame( DeploymentPolicy::DISABLED, $adopted->get_deployment_policy() );
+				$state->managed = true;
+				return PackageMutationResult::changed( PackageStorageOperation::INSERT );
+			}
+		);
 		$plugins->expects( self::once() )->method( 'booster_plugin_from_file' )->with( 'example/example.php' )->willReturn( $plugin );
-		$provider = $this->provider();
-		$provider->expects( self::once() )->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$facade = $this->createMock( ProspectiveReleaseFacade::class );
-		$facade->method( 'nonce_action' )->willReturn( 'nonce' );
-		$facade->method( 'list_candidates' )->willReturn(
-			ProspectiveReleaseResult::success(
-				'release_candidates_available',
-				array(
-					'candidates' => array(
-						array(
-							'release_id' => '42',
-							'tag'        => 'v1.2.3',
-							'version'    => '1.2.3',
-						),
-					),
-				)
-			)
-		);
-		$facade->method( 'inspect' )->willReturn(
-			ProspectiveReleaseResult::success(
-				'release_ready',
-				array(
-					'release_id'   => '42',
-					'tag'          => 'v1.2.3',
-					'version'      => '1.2.3',
-					'channel'      => 'stable',
-					'package_root' => 'example',
-					'main_file'    => 'example.php',
-					'fingerprint'  => 'v2:' . str_repeat( 'a', 64 ),
-				)
-			)
-		);
-		$facade->expects( self::once() )->method( 'install' )->willReturnCallback(
-			static function ( string $type, array $request, string $release_id, string $tag, string $fingerprint, string $channel, string $nonce, ?string $identifier, DeploymentPolicy $policy ): ProspectiveReleaseResult {
+		$provider = $this->release_provider();
+		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
+		$provider->method( 'list_release_candidates' )->willReturn( $this->candidate_list() );
+		$provider->method( 'inspect_release' )->willReturn( $this->release_inspection_object() );
+		$provider->expects( self::once() )->method( 'acquire_release' )->willReturnCallback(
+			function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference, string $release_id, string $tag, string $fingerprint, string $channel ): RepositoryReleaseArtifact {
 				self::assertSame( 'plugin', $type );
+				self::assertSame( 'repository-id', $reference->provider_repository_id );
 				self::assertSame( '42', $release_id );
 				self::assertSame( 'v1.2.3', $tag );
 				self::assertSame( 'v2:' . str_repeat( 'a', 64 ), $fingerprint );
 				self::assertSame( 'stable', $channel );
-				self::assertSame( 'example/example.php', $identifier );
-				self::assertSame( DeploymentPolicy::DISABLED, $policy );
-				self::assertSame( 'disabled', $request['deployment_policy'] );
-				self::assertSame( wp_create_nonce( 'nonce' ), $nonce );
-				return ProspectiveReleaseResult::success( 'installed' );
+				return $this->release_artifact( 'example', 'example.php', '1.2.3' );
 			}
 		);
+		$executor = $this->createMock( WordPressCorePackageExecutor::class );
+		$executor->expects( self::once() )->method( 'install_plugin' )->willReturnCallback(
+			static function () use ( $state ): CorePackageExecutionResult {
+				$state->installed = true;
+				return CorePackageExecutionResult::succeeded();
+			}
+		);
+		$facade = $this->prospective_facade( $provider, $plugins, executor: $executor );
 		$config = new ManagedReleaseConfiguration( 'example', 'example.php' );
 		$store  = $this->createStub( ManagedReleaseStore::class );
 		$store->method( 'configuration' )->willReturn( $config );
 		$package = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', '', null, $config );
-		$review  = array(
-			'release_id'   => '42',
-			'tag'          => 'v1.2.3',
-			'version'      => '1.2.3',
-			'channel'      => 'stable',
-			'fingerprint'  => 'v2:' . str_repeat( 'a', 64 ),
-			'package_root' => 'example',
-			'main_file'    => 'example.php',
-		);
+		$review  = $this->release_review();
 
 		$result = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, prospective: $facade, store: $store )->apply( new PackageBlueprint( array( $package ) ), 0, 'install', array(), null, false, true, null, $review );
 
@@ -584,13 +484,12 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$plugins = $this->createMock( PluginRepository::class );
 		$plugins->expects( self::exactly( 2 ) )->method( 'is_installed' )->with( 'example/example.php' )->willReturn( false, true );
 		$plugins->expects( self::exactly( 2 ) )->method( 'has_management_record' )->with( 'example/example.php' )->willReturn( false, false );
-		$provider = $this->provider();
-		$provider->expects( self::once() )->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$facade = $this->createMock( ProspectiveReleaseFacade::class );
-		$facade->method( 'nonce_action' )->willReturn( 'nonce' );
-		$facade->expects( self::once() )->method( 'list_candidates' )->willReturn( $this->release_candidates() );
-		$facade->expects( self::once() )->method( 'inspect' )->willReturn( $this->release_inspection() );
-		$facade->expects( self::never() )->method( 'install' );
+		$provider = $this->release_provider();
+		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
+		$provider->expects( self::once() )->method( 'list_release_candidates' )->willReturn( $this->candidate_list() );
+		$provider->expects( self::once() )->method( 'inspect_release' )->willReturn( $this->release_inspection_object() );
+		$provider->expects( self::never() )->method( 'acquire_release' );
+		$facade  = $this->prospective_facade( $provider, $plugins );
 		$package = $this->release_package();
 
 		$result = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, prospective: $facade )->apply( new PackageBlueprint( array( $package ) ), 0, 'install', array(), null, false, true, null, $this->release_review() );
@@ -638,32 +537,34 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				: null
 		);
 		$secrets->expects( self::never() )->method( 'import_credentials_if_absent' );
-		$provider = $this->provider();
-		$provider->expects( self::exactly( 2 ) )->method( 'resolve_repository' )->willReturnCallback(
-			function ( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): RepositoryDescriptor {
+		$provider = $this->release_provider();
+		$provider->expects( self::exactly( 6 ) )->method( 'resolve_repository' )->willReturnCallback(
+			static function ( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): RepositoryDescriptor {
 				self::assertSame( 'temporary-id', $request->credential_id );
 				return new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'example', 'repository-id', false, 'main', 'temporary-id' );
 			}
 		);
-		$facade = $this->createMock( ProspectiveReleaseFacade::class );
-		$facade->method( 'nonce_action' )->willReturn( 'nonce' );
-		$facade->expects( self::exactly( 2 ) )->method( 'list_candidates' )->willReturnCallback(
-			function ( string $type, array $request ): ProspectiveReleaseResult {
+		$provider->expects( self::exactly( 2 ) )->method( 'list_release_candidates' )->willReturnCallback(
+			function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference ): RepositoryReleaseCandidateList {
 				self::assertSame( 'plugin', $type );
-				self::assertSame( 'temporary-id', $request['credential_id'] );
-				return $this->release_candidates();
+				self::assertSame( 'temporary-id', $reference->credential_id );
+				return $this->candidate_list();
 			}
 		);
 		$inspections = 0;
-		$facade->expects( self::exactly( 2 ) )->method( 'inspect' )->willReturnCallback(
-			function ( string $type, array $request ) use ( &$inspections ): ProspectiveReleaseResult {
+		$provider->expects( self::exactly( 2 ) )->method( 'inspect_release' )->willReturnCallback(
+			function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference ) use ( &$inspections ): RepositoryReleaseInspection {
 				self::assertSame( 'plugin', $type );
-				self::assertSame( 'temporary-id', $request['credential_id'] );
+				self::assertSame( 'temporary-id', $reference->credential_id );
 				++$inspections;
-				return 1 === $inspections ? $this->release_inspection() : ProspectiveReleaseResult::failure( 'release_invalid' );
+				if ( 1 === $inspections ) {
+					return $this->release_inspection_object();
+				}
+				throw RepositoryReleaseInspectionRejected::invalid_release();
 			}
 		);
-		$facade->expects( self::never() )->method( 'install' );
+		$provider->expects( self::never() )->method( 'acquire_release' );
+		$facade  = $this->prospective_facade( $provider, $plugins );
 		$service = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, prospective: $facade, secrets: $secrets );
 
 		$preview = $service->review(
@@ -700,10 +601,22 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	}
 
 	public function test_successful_transferred_release_install_passes_the_persistent_imported_id_to_native_install(): void {
+		$plugin  = $this->release_managed_plugin( 'persisted-id' );
+		$state   = (object) array(
+			'installed' => false,
+			'managed'   => false,
+		);
 		$plugins = $this->createMock( PluginRepository::class );
-		$plugins->expects( self::exactly( 4 ) )->method( 'is_installed' )->willReturn( false, false, false, true );
-		$plugins->expects( self::exactly( 4 ) )->method( 'has_management_record' )->willReturn( false, false, false, true );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $this->release_managed_plugin( 'persisted-id' ) );
+		$plugins->method( 'is_installed' )->willReturnCallback( static fn (): bool => $state->installed );
+		$plugins->method( 'has_management_record' )->willReturnCallback( static fn (): bool => $state->managed );
+		$plugins->method( 'installed_plugin_from_file' )->willReturn( $plugin );
+		$plugins->method( 'adopt_release' )->willReturnCallback(
+			static function () use ( $state ): PackageMutationResult {
+				$state->managed = true;
+				return PackageMutationResult::changed( PackageStorageOperation::INSERT );
+			}
+		);
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $plugin );
 		$credential     = new BlueprintCredential(
 			'gh',
 			'Imported PAT',
@@ -746,20 +659,26 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				return array( 'persisted-id' );
 			}
 		);
-		$provider = $this->provider();
+		$provider = $this->release_provider();
 		$provider->method( 'resolve_repository' )->willReturnCallback( static fn ( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): RepositoryDescriptor => new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'example', 'repository-id', false, 'main', $request->credential_id ) );
-		$facade = $this->createMock( ProspectiveReleaseFacade::class );
-		$facade->method( 'nonce_action' )->willReturn( 'nonce' );
-		$facade->method( 'list_candidates' )->willReturn( $this->release_candidates() );
-		$facade->method( 'inspect' )->willReturn( $this->release_inspection() );
-		$facade->expects( self::once() )->method( 'install' )->willReturnCallback(
-			static function ( string $type, array $request ): ProspectiveReleaseResult {
+		$provider->method( 'list_release_candidates' )->willReturn( $this->candidate_list() );
+		$provider->method( 'inspect_release' )->willReturn( $this->release_inspection_object() );
+		$provider->expects( self::once() )->method( 'acquire_release' )->willReturnCallback(
+			function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference ): RepositoryReleaseArtifact {
 				self::assertSame( 'plugin', $type );
-				self::assertSame( 'persisted-id', $request['credential_id'] );
-				return ProspectiveReleaseResult::success( 'installed' );
+				self::assertSame( 'persisted-id', $reference->credential_id );
+				return $this->release_artifact( 'example', 'example.php', '1.2.3' );
 			}
 		);
-		$store = $this->createStub( ManagedReleaseStore::class );
+		$executor = $this->createMock( WordPressCorePackageExecutor::class );
+		$executor->expects( self::once() )->method( 'install_plugin' )->willReturnCallback(
+			static function () use ( $state ): CorePackageExecutionResult {
+				$state->installed = true;
+				return CorePackageExecutionResult::succeeded();
+			}
+		);
+		$facade = $this->prospective_facade( $provider, $plugins, executor: $executor );
+		$store  = $this->createStub( ManagedReleaseStore::class );
 		$store->method( 'configuration' )->willReturn( new ManagedReleaseConfiguration( 'example', 'example.php' ) );
 		$service = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, prospective: $facade, store: $store, secrets: $secrets );
 		$preview = $service->review(
@@ -795,10 +714,22 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	}
 
 	public function test_transferred_release_target_choice_uses_the_saved_profile_for_preview_fresh_review_and_native_install(): void {
+		$plugin  = $this->release_managed_plugin( 'saved-target-id' );
+		$state   = (object) array(
+			'installed' => false,
+			'managed'   => false,
+		);
 		$plugins = $this->createMock( PluginRepository::class );
-		$plugins->expects( self::exactly( 4 ) )->method( 'is_installed' )->willReturn( false, false, false, true );
-		$plugins->expects( self::exactly( 4 ) )->method( 'has_management_record' )->willReturn( false, false, false, true );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $this->release_managed_plugin( 'saved-target-id' ) );
+		$plugins->method( 'is_installed' )->willReturnCallback( static fn (): bool => $state->installed );
+		$plugins->method( 'has_management_record' )->willReturnCallback( static fn (): bool => $state->managed );
+		$plugins->method( 'installed_plugin_from_file' )->willReturn( $plugin );
+		$plugins->method( 'adopt_release' )->willReturnCallback(
+			static function () use ( $state ): PackageMutationResult {
+				$state->managed = true;
+				return PackageMutationResult::changed( PackageStorageOperation::INSERT );
+			}
+		);
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $plugin );
 		$credential = new BlueprintCredential(
 			'gh',
 			'Imported PAT',
@@ -826,32 +757,38 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			) : null
 		);
 		$secrets->expects( self::never() )->method( 'import_credentials_if_absent' );
-		$provider = $this->provider();
+		$provider = $this->release_provider();
 		$provider->method( 'resolve_repository' )->willReturnCallback( static fn ( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): RepositoryDescriptor => new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'example', 'repository-id', false, 'main', $request->credential_id ) );
-		$facade = $this->createMock( ProspectiveReleaseFacade::class );
-		$facade->method( 'nonce_action' )->willReturn( 'nonce' );
-		$facade->expects( self::exactly( 2 ) )->method( 'list_candidates' )->willReturnCallback(
-			function ( string $type, array $request ): ProspectiveReleaseResult {
+		$provider->expects( self::exactly( 2 ) )->method( 'list_release_candidates' )->willReturnCallback(
+			function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference ): RepositoryReleaseCandidateList {
 				self::assertSame( 'plugin', $type );
-				self::assertSame( 'saved-target-id', $request['credential_id'] );
-				return $this->release_candidates();
+				self::assertSame( 'saved-target-id', $reference->credential_id );
+				return $this->candidate_list();
 			}
 		);
-		$facade->expects( self::exactly( 2 ) )->method( 'inspect' )->willReturnCallback(
-			function ( string $type, array $request ): ProspectiveReleaseResult {
+		$provider->expects( self::exactly( 2 ) )->method( 'inspect_release' )->willReturnCallback(
+			function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference ): RepositoryReleaseInspection {
 				self::assertSame( 'plugin', $type );
-				self::assertSame( 'saved-target-id', $request['credential_id'] );
-				return $this->release_inspection();
+				self::assertSame( 'saved-target-id', $reference->credential_id );
+				return $this->release_inspection_object();
 			}
 		);
-		$facade->expects( self::once() )->method( 'install' )->willReturnCallback(
-			static function ( string $type, array $request ): ProspectiveReleaseResult {
+		$provider->expects( self::once() )->method( 'acquire_release' )->willReturnCallback(
+			function ( string $type, \RAN\RepositoryProvider\RepositoryReference $reference ): RepositoryReleaseArtifact {
 				self::assertSame( 'plugin', $type );
-				self::assertSame( 'saved-target-id', $request['credential_id'] );
-				return ProspectiveReleaseResult::success( 'installed' );
+				self::assertSame( 'saved-target-id', $reference->credential_id );
+				return $this->release_artifact( 'example', 'example.php', '1.2.3' );
 			}
 		);
-		$store = $this->createStub( ManagedReleaseStore::class );
+		$executor = $this->createMock( WordPressCorePackageExecutor::class );
+		$executor->expects( self::once() )->method( 'install_plugin' )->willReturnCallback(
+			static function () use ( $state ): CorePackageExecutionResult {
+				$state->installed = true;
+				return CorePackageExecutionResult::succeeded();
+			}
+		);
+		$facade = $this->prospective_facade( $provider, $plugins, executor: $executor );
+		$store  = $this->createStub( ManagedReleaseStore::class );
 		$store->method( 'configuration' )->willReturn( new ManagedReleaseConfiguration( 'example', 'example.php' ) );
 		$service = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, prospective: $facade, store: $store, secrets: $secrets );
 		$preview = $service->review(
@@ -887,36 +824,37 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	}
 
 	public function test_release_install_refuses_mismatched_authoritative_postinstall_readback(): void {
-		$plugins = $this->createMock( PluginRepository::class );
-		$plugins->expects( self::exactly( 3 ) )->method( 'is_installed' )->with( 'example/example.php' )->willReturn( false, false, true );
-		$plugins->expects( self::exactly( 3 ) )->method( 'has_management_record' )->with( 'example/example.php' )->willReturn( false, false, true );
-		$installed = Plugin::from_wp_array(
-			'example/example.php',
-			array(
-				'Name'        => 'Example',
-				'PluginURI'   => '',
-				'Version'     => '1.2.3',
-				'Description' => '',
-				'Author'      => '',
-				'AuthorURI'   => '',
-				'TextDomain'  => '',
-				'DomainPath'  => '',
-				'Network'     => false,
-				'Title'       => 'Example',
-				'AuthorName'  => '',
-			)
+		$installed  = $this->release_managed_plugin( '' );
+		$mismatched = $this->release_managed_plugin( '' );
+		$mismatched->set_repository( new ManagedRepository( 'gh', 'owner/other', 'other-id', 'main', false, null ) );
+		$state   = (object) array(
+			'installed' => false,
+			'managed'   => false,
 		);
-		$installed->set_repository( new ManagedRepository( 'gh', 'owner/other', 'other-id', 'main', false, null ) );
-		$installed->set_source( PackageSource::RELEASE_ASSET, 1 );
-		$installed->set_deployment_policy( DeploymentPolicy::DISABLED );
-		$plugins->expects( self::once() )->method( 'booster_plugin_from_file' )->with( 'example/example.php' )->willReturn( $installed );
-		$provider = $this->provider();
-		$provider->expects( self::once() )->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$facade = $this->createMock( ProspectiveReleaseFacade::class );
-		$facade->method( 'nonce_action' )->willReturn( 'nonce' );
-		$facade->method( 'list_candidates' )->willReturn( $this->release_candidates() );
-		$facade->method( 'inspect' )->willReturn( $this->release_inspection() );
-		$facade->expects( self::once() )->method( 'install' )->willReturn( ProspectiveReleaseResult::success( 'installed' ) );
+		$plugins = $this->createMock( PluginRepository::class );
+		$plugins->method( 'is_installed' )->with( 'example/example.php' )->willReturnCallback( static fn (): bool => $state->installed );
+		$plugins->method( 'has_management_record' )->with( 'example/example.php' )->willReturnCallback( static fn (): bool => $state->managed );
+		$plugins->method( 'installed_plugin_from_file' )->with( 'example/example.php' )->willReturn( $installed );
+		$plugins->method( 'adopt_release' )->willReturnCallback(
+			static function () use ( $state ): PackageMutationResult {
+				$state->managed = true;
+				return PackageMutationResult::changed( PackageStorageOperation::INSERT );
+			}
+		);
+		$plugins->expects( self::once() )->method( 'booster_plugin_from_file' )->with( 'example/example.php' )->willReturn( $mismatched );
+		$provider = $this->release_provider();
+		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
+		$provider->method( 'list_release_candidates' )->willReturn( $this->candidate_list() );
+		$provider->method( 'inspect_release' )->willReturn( $this->release_inspection_object() );
+		$provider->expects( self::once() )->method( 'acquire_release' )->willReturn( $this->release_artifact( 'example', 'example.php', '1.2.3' ) );
+		$executor = $this->createMock( WordPressCorePackageExecutor::class );
+		$executor->expects( self::once() )->method( 'install_plugin' )->willReturnCallback(
+			static function () use ( $state ): CorePackageExecutionResult {
+				$state->installed = true;
+				return CorePackageExecutionResult::succeeded();
+			}
+		);
+		$facade        = $this->prospective_facade( $provider, $plugins, executor: $executor );
 		$configuration = new ManagedReleaseConfiguration( 'example', 'example.php' );
 		$store         = $this->createStub( ManagedReleaseStore::class );
 		$store->method( 'configuration' )->willReturn( $configuration );
@@ -928,12 +866,17 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	}
 
 	public function test_release_install_binds_and_reads_back_a_theme_management_record(): void {
+		$state  = (object) array(
+			'installed' => false,
+			'managed'   => false,
+		);
 		$themes = $this->createMock( ThemeRepository::class );
-		$themes->expects( self::exactly( 3 ) )->method( 'is_installed' )->with( 'example-theme' )->willReturn( false, false, true );
-		$themes->expects( self::exactly( 3 ) )->method( 'has_management_record' )->with( 'example-theme' )->willReturn( false, false, true );
+		$themes->method( 'is_installed' )->with( 'example-theme' )->willReturnCallback( static fn (): bool => $state->installed );
+		$themes->method( 'has_management_record' )->with( 'example-theme' )->willReturnCallback( static fn (): bool => $state->managed );
 		$installed = $this->createStub( \RAN\Theme::class );
 		$installed->method( 'get_source' )->willReturn( PackageSource::RELEASE_ASSET );
 		$installed->method( 'get_identifier' )->willReturn( 'example-theme' );
+		$installed->method( 'get_version' )->willReturn( '1.2.3' );
 		$installed->method( 'get_display_name' )->willReturn( 'Example Theme' );
 		$installed->method( 'get_provider_code' )->willReturn( 'gh' );
 		$installed->method( 'get_provider_repository_id' )->willReturn( 'repository-id' );
@@ -942,14 +885,27 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$installed->method( 'get_credential_id' )->willReturn( '' );
 		$installed->method( 'is_private' )->willReturn( false );
 		$installed->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::DISABLED );
+		$themes->method( 'installed_theme_from_stylesheet' )->with( 'example-theme' )->willReturn( $installed );
+		$themes->expects( self::once() )->method( 'adopt_release' )->willReturnCallback(
+			static function () use ( $state ): PackageMutationResult {
+				$state->managed = true;
+				return PackageMutationResult::changed( PackageStorageOperation::INSERT );
+			}
+		);
 		$themes->expects( self::once() )->method( 'booster_theme_from_stylesheet' )->with( 'example-theme' )->willReturn( $installed );
-		$provider = $this->provider();
-		$provider->expects( self::once() )->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$facade = $this->createMock( ProspectiveReleaseFacade::class );
-		$facade->method( 'nonce_action' )->willReturn( 'nonce' );
-		$facade->method( 'list_candidates' )->willReturn( $this->release_candidates() );
-		$facade->method( 'inspect' )->willReturn( $this->release_theme_inspection() );
-		$facade->expects( self::once() )->method( 'install' )->willReturn( ProspectiveReleaseResult::success( 'installed' ) );
+		$provider = $this->release_provider();
+		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
+		$provider->method( 'list_release_candidates' )->willReturn( $this->candidate_list() );
+		$provider->method( 'inspect_release' )->willReturn( $this->release_inspection_object( '42', 'example-theme', 'style.css' ) );
+		$provider->expects( self::once() )->method( 'acquire_release' )->willReturn( $this->release_artifact( 'example-theme', 'style.css', '1.2.3' ) );
+		$executor = $this->createMock( WordPressCorePackageExecutor::class );
+		$executor->expects( self::once() )->method( 'install_theme' )->willReturnCallback(
+			static function () use ( $state ): CorePackageExecutionResult {
+				$state->installed = true;
+				return CorePackageExecutionResult::succeeded();
+			}
+		);
+		$facade        = $this->prospective_facade( $provider, themes: $themes, executor: $executor );
 		$configuration = new ManagedReleaseConfiguration( 'example-theme', 'style.css' );
 		$store         = $this->createStub( ManagedReleaseStore::class );
 		$store->method( 'configuration' )->willReturn( $configuration );
@@ -961,45 +917,58 @@ final class PortabilityApplicationServiceTest extends TestCase {
 
 	#[DataProvider( 'release_install_failure_outcomes' )]
 	public function test_release_install_apply_reports_uncertain_native_outcomes_without_adoption( string $code, string $message, string $expected_status ): void {
+		$state   = (object) array( 'installed' => false );
 		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturn( false );
+		$plugins->method( 'is_installed' )->willReturnCallback(
+			static function () use ( $code, $state ): bool {
+				if ( 'management_state_uncertain' === $code && $state->installed ) {
+					throw new RuntimeException( 'disk unreadable' );
+				}
+				return $state->installed;
+			}
+		);
 		$plugins->method( 'has_management_record' )->willReturn( false );
-		$provider = $this->provider();
+		$plugins->method( 'installed_plugin_from_file' )->willReturn( $this->release_managed_plugin( '' ) );
+		$plugins->method( 'adopt_release' )->willReturn(
+			'installed_but_unmanaged' === $code
+				? PackageMutationResult::failed( PackageStorageOperation::INSERT, 'ran_booster_storage_query_failed', 'Could not adopt release.' )
+				: PackageMutationResult::changed( PackageStorageOperation::INSERT )
+		);
+		$provider = $this->release_provider();
 		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$facade = $this->createMock( ProspectiveReleaseFacade::class );
-		$facade->method( 'nonce_action' )->willReturn( 'nonce' );
-		$facade->method( 'list_candidates' )->willReturn(
-			ProspectiveReleaseResult::success(
-				'release_candidates_available',
-				array(
-					'candidates' => array(
-						array(
-							'release_id' => '42',
-							'tag'        => 'v1.2.3',
-							'version'    => '1.2.3',
-						),
-					),
-				)
-			)
+		$provider->method( 'list_release_candidates' )->willReturn( $this->candidate_list() );
+		$provider->method( 'inspect_release' )->willReturn( $this->release_inspection_object() );
+		$provider->method( 'acquire_release' )->willReturnCallback( fn (): RepositoryReleaseArtifact => $this->release_artifact( 'example', 'example.php', '1.2.3' ) );
+		$executor = $this->createStub( WordPressCorePackageExecutor::class );
+		$executor->method( 'install_plugin' )->willReturnCallback(
+			static function () use ( $state ): CorePackageExecutionResult {
+				$state->installed = true;
+				return CorePackageExecutionResult::succeeded();
+			}
 		);
-		$facade->method( 'inspect' )->willReturn(
-			ProspectiveReleaseResult::success(
-				'release_ready',
-				array(
-					'release_id'   => '42',
-					'tag'          => 'v1.2.3',
-					'version'      => '1.2.3',
-					'channel'      => 'stable',
-					'package_root' => 'example',
-					'main_file'    => 'example.php',
-					'fingerprint'  => 'v2:' . str_repeat( 'a', 64 ),
-				)
-			)
+		$lock = $this->createStub( WordPressUpdaterLock::class );
+		$lock->method( 'acquire' )->willReturn( 'lock-token' );
+		$lock->method( 'current_token' )->willReturn( 'lock-token' );
+		$lock->method( 'release' )->willReturn( 'installation_cleanup_failed' !== $code );
+		$facade  = $this->prospective_facade(
+			$provider,
+			$plugins,
+			executor: $executor,
+			lock: $lock,
+			unresolved_attempt: static fn (): bool => 'operation_in_progress' === $code
 		);
-		$facade->expects( self::once() )->method( 'install' )->willReturn( ProspectiveReleaseResult::failure( $code ) );
-		$package = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', '', null, new ManagedReleaseConfiguration( 'example', 'example.php' ) );
-
-		$result = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, prospective: $facade )->apply( new PackageBlueprint( array( $package ) ), 0, 'install', array(), null, false, true, null, $this->release_review() );
+		$channel = 'source_paused' === $code ? 'prerelease' : 'stable';
+		$package = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', '', null, new ManagedReleaseConfiguration( 'example', 'example.php', $channel ) );
+		$review  = array_replace( $this->release_review(), array( 'channel' => $channel ) );
+		if ( 'source_paused' === $code ) {
+			$GLOBALS['ran_booster_test_environment_type'] = 'production';
+			$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
+		}
+		try {
+			$result = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, prospective: $facade )->apply( new PackageBlueprint( array( $package ) ), 0, 'install', array(), null, false, true, null, $review );
+		} finally {
+			unset( $GLOBALS['ran_booster_test_environment_type'], $GLOBALS['ran_booster_test_home_url'] );
+		}
 
 		self::assertSame( $expected_status, $result['status'] );
 		self::assertStringContainsString( $message, $result['message'] );
@@ -1390,6 +1359,207 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		yield 'database unsupported after provider verification' => array( true );
 	}
 
+	public function test_blueprint_preview_writes_nothing_while_explicit_adoption_adopts_without_fake_form_arrays(): void {
+		$installed      = Plugin::from_wp_array(
+			'example/example.php',
+			array(
+				'Name'        => 'Example',
+				'PluginURI'   => '',
+				'Version'     => '1.0.0',
+				'Description' => '',
+				'Author'      => '',
+				'AuthorURI'   => '',
+				'TextDomain'  => '',
+				'DomainPath'  => '',
+				'Network'     => false,
+				'Title'       => 'Example',
+				'AuthorName'  => '',
+			)
+		);
+		$adopted_writes = 0;
+		$plugins        = $this->createMock( PluginRepository::class );
+		$plugins->method( 'is_installed' )->with( 'example/example.php' )->willReturn( true );
+		$plugins->method( 'has_management_record' )->with( 'example/example.php' )->willReturn( false );
+		$plugins->method( 'installed_plugin_from_file' )->with( 'example/example.php' )->willReturn( $installed );
+		$plugins->method( 'booster_plugin_from_file' )->with( 'example/example.php' )->willReturn( $installed );
+		$plugins->expects( self::once() )->method( 'adopt' )->willReturnCallback(
+			static function ( Plugin $plugin ) use ( &$adopted_writes ): PackageMutationResult {
+				++$adopted_writes;
+				self::assertSame( 'example/example.php', $plugin->get_identifier() );
+				self::assertSame( 'persisted-pat', $plugin->get_credential_id() );
+				self::assertTrue( (bool) $plugin->is_private() );
+				self::assertSame( DeploymentPolicy::DISABLED, $plugin->get_deployment_policy() );
+				return PackageMutationResult::changed( PackageStorageOperation::INSERT );
+			}
+		);
+		$coordinator = $this->createMock( DeploymentCoordinator::class );
+		$coordinator->expects( self::never() )->method( 'execute_manual' );
+		$lock = $this->createStub( WordPressUpdaterLock::class );
+		$lock->method( 'try_acquire_without_reclaim' )->willReturn( 'lock-token' );
+		$lock->method( 'release' )->willReturn( true );
+		$operations            = new PackageOperationService(
+			$plugins,
+			$this->createStub( ThemeRepository::class ),
+			$coordinator,
+			( new ReflectionClass( PackageRemovalService::class ) )->newInstanceWithoutConstructor(),
+			$lock,
+			new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) )
+		);
+		$credential            = new BlueprintCredential(
+			'gh',
+			'Imported PAT',
+			'classic',
+			array(),
+			'temporary-secret',
+			array(
+				array(
+					'type'       => 'plugin',
+					'identifier' => 'example/example.php',
+				),
+			)
+		);
+		$persisted_credentials = 0;
+		$secrets               = $this->createMock( SecretsFile::class );
+		$secrets->method( 'with_temporary_credential' )->willReturnCallback(
+			static function ( ProviderCode|string $provider, array $metadata, string $secret, callable $operation ): mixed {
+				unset( $provider, $metadata, $secret );
+				return $operation( 'temporary-id' );
+			}
+		);
+		$secrets->method( 'credential_material' )->willReturn(
+			array(
+				'id'       => 'temporary-id',
+				'provider' => 'gh',
+				'source'   => 'temporary',
+				'kind'     => 'classic',
+				'secret'   => 'temporary-secret',
+			)
+		);
+		$secrets->expects( self::once() )->method( 'import_credentials_if_absent' )->willReturnCallback(
+			static function () use ( &$persisted_credentials ): array {
+				++$persisted_credentials;
+				return array( 'persisted-pat' );
+			}
+		);
+		$provider = $this->provider();
+		$provider->method( 'resolve_repository' )->willReturnCallback(
+			static fn ( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): RepositoryDescriptor => new RepositoryDescriptor(
+				ProviderCode::parse( 'gh' ),
+				'owner/repository',
+				'example',
+				'repository-id',
+				true,
+				'main',
+				$request->credential_id
+			)
+		);
+		$service   = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, $operations, secrets: $secrets );
+		$blueprint = new PackageBlueprint( array( $this->package() ), array( $credential ) );
+		$decisions = array(
+			0 => array(
+				'action'    => \RAN\Portability\BlueprintCredentialAction::IMPORT,
+				'target_id' => null,
+			),
+		);
+
+		// 1. Preview performs zero management, credential, or filesystem writes.
+		$preview = $service->review( $blueprint, $decisions );
+		self::assertSame( TargetPackageAction::ADOPT, $preview[0]->action );
+		self::assertSame( 0, $adopted_writes );
+		self::assertSame( 0, $persisted_credentials );
+
+		// 2. Apply without explicit adoption consent skips with zero writes.
+		$unconsented = $service->apply( $blueprint, 0, 'adopt', $decisions, null, false, true, null );
+		self::assertSame( 'skipped', $unconsented['status'] );
+		self::assertSame( 0, $adopted_writes );
+		self::assertSame( 0, $persisted_credentials );
+
+		// 3. Explicit adoption imports the credential and persists the disabled management record.
+		$adopted = $service->apply( $blueprint, 0, 'adopt', $decisions, null, true, true, null );
+		self::assertSame( 'adopted', $adopted['status'] );
+		self::assertSame( 'transferred_available', $adopted['credential_state'] );
+		self::assertSame( 1, $adopted_writes );
+		self::assertSame( 1, $persisted_credentials );
+	}
+
+	public function test_previously_valid_candidate_and_blueprint_reviews_are_refused_when_target_changes(): void {
+		$installed_state = true;
+		$repo_id         = 'repository-id';
+		$plugins         = $this->createMock( PluginRepository::class );
+		$plugins->method( 'is_installed' )->willReturnCallback(
+			static function () use ( &$installed_state ): bool {
+				return $installed_state;
+			}
+		);
+		$plugins->method( 'has_management_record' )->willReturn( false );
+		$plugins->expects( self::never() )->method( 'adopt' );
+		$provider = $this->provider();
+		$provider->method( 'resolve_repository' )->willReturnCallback(
+			static function () use ( &$repo_id ): RepositoryDescriptor {
+				return new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'example', $repo_id, false, 'main', null );
+			}
+		);
+		$service   = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider );
+		$candidate = new PortabilityCandidate( 'plugin', 'example/example.php', 'Example', 'gh', 'owner/repository', 'main' );
+
+		$review = $service->review_candidate( $candidate );
+		self::assertSame( \RAN\AddOn\Portability\PortabilityReviewResult::ADOPT, $review->action );
+
+		// Target repository identity moves after review: apply_candidate refuses with review_changed.
+		$repo_id = 'repository-id-changed';
+		$applied = $service->apply_candidate( $candidate, $review->fingerprint );
+		self::assertSame( \RAN\AddOn\Portability\PortabilityApplyResult::BLOCKED, $applied->status );
+		self::assertSame( 'review_changed', $applied->reason );
+		self::assertFalse( $applied->target_verified );
+
+		// Blueprint branch review changes from adopt to install when package disappears: apply refuses.
+		$repo_id   = 'repository-id';
+		$blueprint = new PackageBlueprint( array( $this->package() ) );
+		$plan      = $service->review( $blueprint );
+		self::assertSame( TargetPackageAction::ADOPT, $plan[0]->action );
+		$installed_state = false;
+		$result          = $service->apply( $blueprint, 0, 'adopt', array(), null, true, true, null );
+		self::assertSame( 'skipped', $result['status'] );
+		self::assertStringContainsString( 'changed since review', $result['message'] );
+	}
+
+	public function test_blueprint_release_review_and_apply_refuse_unauthorized_actor_on_internal_facade(): void {
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'is_installed' )->willReturn( false );
+		$plugins->method( 'has_management_record' )->willReturn( false );
+		$provider = $this->release_provider();
+		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
+		$provider->expects( self::never() )->method( 'list_release_candidates' );
+		$provider->expects( self::never() )->method( 'inspect_release' );
+		$provider->expects( self::never() )->method( 'acquire_release' );
+		$executor = $this->createMock( WordPressCorePackageExecutor::class );
+		$executor->expects( self::never() )->method( 'install_plugin' );
+		$registry  = new ProviderRegistry( array( $provider ), new ProviderSecretPolicyCatalog() );
+		$facade    = new NativeProspectiveReleaseFacade(
+			new PackageRepositoryRequestResolver( $registry ),
+			$executor,
+			$plugins,
+			$this->createStub( ThemeRepository::class ),
+			$this->createStub( WordPressUpdaterLock::class ),
+			$registry,
+			can_manage: static fn (): bool => false,
+			verify_nonce: static fn (): bool => self::fail( 'Internal Blueprint release operations must not verify CSRF nonces.' ),
+			current_user_id: static fn (): int => 7,
+			source_guard: new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ),
+			unresolved_attempt: static fn (): bool => false,
+			destination_exists: static fn (): bool => false
+		);
+		$service   = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, prospective: $facade );
+		$blueprint = new PackageBlueprint( array( $this->release_package() ) );
+
+		$plan = $service->review( $blueprint );
+		self::assertSame( TargetPackageAction::BLOCKED, $plan[0]->action );
+		self::assertNull( $plan[0]->release_review );
+
+		$applied = $service->apply( $blueprint, 0, 'install', array(), null, false, true, null, $this->release_review() );
+		self::assertSame( 'skipped', $applied['status'] );
+	}
+
 	/** @return iterable<string, array{bool}> */
 	public static function apply_entrypoints(): iterable {
 		yield 'uploaded Blueprint' => array( false );
@@ -1442,27 +1612,132 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		return new BlueprintPackage( 'theme', 'example-theme', 'Example Theme', 'gh', 'repository-id', 'owner/repository', '', null, new ManagedReleaseConfiguration( 'example-theme', 'style.css' ) );
 	}
 
-	private function release_candidates(): ProspectiveReleaseResult {
-		return ProspectiveReleaseResult::success(
-			'release_candidates_available',
+	/** @return RepositoryProvider&\PHPUnit\Framework\MockObject\MockObject */
+	private function release_provider(): RepositoryProvider {
+		$provider = $this->createMockForIntersectionOfInterfaces(
 			array(
-				'candidates' => array(
-					array(
-						'release_id' => '42',
-						'tag'        => 'v1.2.3',
-						'version'    => '1.2.3',
-					),
-				),
+				RepositoryProvider::class,
+				RepositoryReleaseCandidateListing::class,
+				RepositoryReleaseInspector::class,
+				RepositoryReleaseAcquirer::class,
+				RepositoryReleaseMetadata::class,
+				RepositoryReleaseNativeTargets::class,
+			)
+		);
+		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://provider.example.test/', 'Owner' ) );
+		$provider->method( 'release_details_url' )->willReturn( 'https://provider.example.test/owner/repository/releases/tag/v1.2.3' );
+		self::assertInstanceOf( RepositoryProvider::class, $provider );
+		return $provider;
+	}
+
+	/**
+	 * @param (callable(string, string): bool)|null $unresolved_attempt
+	 */
+	private function prospective_facade(
+		RepositoryProvider $provider,
+		?PluginRepository $plugins = null,
+		?ThemeRepository $themes = null,
+		?WordPressCorePackageExecutor $executor = null,
+		?WordPressUpdaterLock $lock = null,
+		?callable $unresolved_attempt = null
+	): NativeProspectiveReleaseFacade {
+		$registry = new ProviderRegistry( array( $provider ), new ProviderSecretPolicyCatalog() );
+		if ( null === $lock ) {
+			$lock = $this->createStub( WordPressUpdaterLock::class );
+			$lock->method( 'acquire' )->willReturn( 'lock-token' );
+			$lock->method( 'current_token' )->willReturn( 'lock-token' );
+			$lock->method( 'release' )->willReturn( true );
+		}
+
+		return new NativeProspectiveReleaseFacade(
+			new PackageRepositoryRequestResolver( $registry ),
+			$executor ?? $this->createStub( WordPressCorePackageExecutor::class ),
+			$plugins ?? $this->createStub( PluginRepository::class ),
+			$themes ?? $this->createStub( ThemeRepository::class ),
+			$lock,
+			$registry,
+			can_manage: static fn (): bool => true,
+			verify_nonce: static fn (): bool => self::fail( 'Internal Blueprint release operations must not verify CSRF nonces.' ),
+			current_user_id: static fn (): int => 7,
+			source_guard: new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ),
+			unresolved_attempt: $unresolved_attempt ?? static fn (): bool => false,
+			destination_exists: static fn (): bool => false
+		);
+	}
+
+	private function candidate_list( string $release_id = '42' ): RepositoryReleaseCandidateList {
+		return new RepositoryReleaseCandidateList(
+			array(
+				new RepositoryReleaseCandidate( $release_id, 'v1.2.3', '1.2.3', false, '2026-08-17T12:00:00Z', array( 'example.zip' ) ),
 			)
 		);
 	}
 
-	private function release_inspection(): ProspectiveReleaseResult {
-		return ProspectiveReleaseResult::success( 'release_ready', $this->release_review() );
+	private function release_inspection_object( string $release_id = '42', string $package_root = 'example', string $main_file = 'example.php' ): RepositoryReleaseInspection {
+		return new RepositoryReleaseInspection(
+			$release_id,
+			'v1.2.3',
+			'1.2.3',
+			str_repeat( 'c', 40 ),
+			$package_root,
+			$main_file,
+			'v2:' . str_repeat( 'a', 64 )
+		);
 	}
 
-	private function release_theme_inspection(): ProspectiveReleaseResult {
-		return ProspectiveReleaseResult::success( 'release_ready', $this->release_theme_review() );
+	private function release_artifact( string $package_root, string $main_file, string $version ): RepositoryReleaseArtifact {
+		$path = tempnam( sys_get_temp_dir(), 'ran-booster-bp-release-' );
+		self::assertIsString( $path );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Test-only synthetic release archive fixture.
+		file_put_contents( $path, 'synthetic-release-archive' );
+		$identity = PreparedArtifact::regular_file_identity( $path );
+		self::assertNotNull( $identity );
+		$prepared = new PreparedArtifact(
+			$path,
+			str_repeat( 'c', 40 ),
+			$version,
+			hash( 'sha256', 'synthetic-release-archive' ),
+			$identity['device'],
+			$identity['inode'],
+			$identity['size'],
+			$identity['permissions'],
+			$identity['links']
+		);
+
+		return new class( $prepared, $package_root, $main_file, $version ) implements RepositoryReleaseArtifact {
+			public function __construct(
+				private readonly PreparedArtifact $prepared,
+				private readonly string $package_root,
+				private readonly string $main_file,
+				private readonly string $version
+			) {
+			}
+
+			public function package_root(): string {
+				return $this->package_root;
+			}
+
+			public function main_file(): string {
+				return $this->main_file;
+			}
+
+			public function version(): string {
+				return $this->version;
+			}
+
+			public function identifier( string $type ): string {
+				return 'plugin' === $type ? $this->package_root . '/' . $this->main_file : $this->package_root;
+			}
+
+			public function handoff_to_core(): RepositoryReleaseArtifactCustody {
+				return $this->prepared;
+			}
+
+			public function discard(): bool {
+				$this->prepared->cleanup();
+				return true;
+			}
+		};
 	}
 
 	/** @return array{release_id:string,tag:string,version:string,channel:string,fingerprint:string,package_root:string,main_file:string} */
@@ -1489,7 +1764,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		);
 	}
 
-	private function service( PluginRepository $plugins, ThemeRepository $themes, RepositoryProvider $provider, ?PackageOperationService $operations = null, ?ProspectiveReleaseFacade $prospective = null, ?ManagedReleaseStore $store = null, ?SecretsFile $secrets = null ): PortabilityApplicationService {
+	private function service( PluginRepository $plugins, ThemeRepository $themes, RepositoryProvider $provider, ?PackageOperationService $operations = null, ?NativeProspectiveReleaseFacade $prospective = null, ?ManagedReleaseStore $store = null, ?SecretsFile $secrets = null ): PortabilityApplicationService {
 		$catalog   = new ProviderSecretPolicyCatalog();
 		$secrets ??= new SecretsFile( null, array(), $catalog );
 		$registry = new ProviderRegistry( array( $provider ), $catalog );

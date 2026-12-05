@@ -609,8 +609,9 @@ final class PortabilityViewTest extends TestCase {
 
 		self::assertStringContainsString( '<h5 id="ran-booster-portability-credentials-heading" class="ran-booster-portability__subsection-title ran-booster-portability__credentials-title">Repository credentials</h5>', $html );
 		self::assertStringContainsString( '<strong>Before you continue:</strong>', $html );
-		self::assertStringContainsString( 'For each repository, Booster checks access with the credential you choose only.', $html );
-		self::assertStringContainsString( 'Broader permissions are unassessed. The Git provider handles repository access; Booster does not authenticate a third-party publisher.', $html );
+		self::assertStringContainsString( 'For each repository, Booster checks access with the credential you choose only. Broader permissions are unassessed.</p>', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-provider-trust-notice', $html );
+		self::assertStringNotContainsString( 'does not authenticate a third-party publisher', $html );
 		self::assertStringContainsString( 'Already-managed packages keep their saved credential.', $html );
 		self::assertStringContainsString( 'Leave these packages unchanged', $html );
 		self::assertStringContainsString( '<legend class="screen-reader-text">GitHub &lt;Cloud&gt; — Imported &lt;PAT&gt;</legend>', $html );
@@ -644,6 +645,93 @@ final class PortabilityViewTest extends TestCase {
 		self::assertStringNotContainsString( 'view-secret-canary', $html );
 		self::assertStringNotContainsString( 'configuration-canary', $html );
 		self::assertStringNotContainsString( 'source-id-canary', $html );
+	}
+
+	public function test_credential_review_shows_trust_notice_only_for_non_bundled_providers_in_the_import(): void {
+		$bitbucket_notice = 'The Bitbucket Cloud plugin provides Bitbucket Cloud and can read its saved credentials. Only use Git provider plugins you trust.';
+		$row              = $this->row( 'Private package', 'private/package.php', 'blocked', 'Credential required' );
+
+		// 1. Mixed import: embedded GitHub credential + Bitbucket package row (no embedded Bitbucket credential, selects a saved Bitbucket credential).
+		$bitbucket_package_row               = $this->row( 'Bitbucket package', 'bb/package.php', 'blocked', 'Credential required' );
+		$bitbucket_package_row['provider']   = 'bb';
+		$bitbucket_package_row['credential'] = array(
+			'choices'      => array(
+				array(
+					'id'     => 'bb-saved',
+					'label'  => 'Saved Bitbucket',
+					'source' => 'file',
+				),
+			),
+			'selected_id'  => null,
+			'settings_url' => 'https://example.test/bb',
+		);
+		$mixed_html                          = $this->render_view(
+			array( $row, $bitbucket_package_row ),
+			credential_rows: array(
+				array(
+					'ordinal'           => 0,
+					'provider_label'    => 'GitHub',
+					'label'             => 'GitHub PAT',
+					'kind'              => 'classic',
+					'decision_required' => true,
+					'proposed_count'    => 1,
+					'packages'          => array(
+						array(
+							'name' => 'Private package',
+							'type' => 'Plugin',
+						),
+					),
+					'target_choices'    => array(),
+					'settings_url'      => 'https://example.test/gh',
+				),
+			),
+			provider_trust_notices: array( $bitbucket_notice, $bitbucket_notice )
+		);
+
+		self::assertSame( 1, substr_count( $mixed_html, $bitbucket_notice ), 'Duplicate non-bundled provider notices are deduplicated and rendered once.' );
+		self::assertStringContainsString( '<span data-ran-booster-provider-trust-notice>' . $bitbucket_notice . '</span>', $mixed_html );
+		self::assertStringContainsString( 'name="target_credentials[1]"', $mixed_html );
+		self::assertStringNotContainsString( 'does not authenticate a third-party publisher', $mixed_html );
+
+		// 2. Package-only import with a non-bundled provider (no embedded credentials): trust notice still renders cleanly.
+		$package_only_html = $this->render_view(
+			array( $bitbucket_package_row ),
+			provider_trust_notices: array( $bitbucket_notice )
+		);
+		self::assertSame( 1, substr_count( $package_only_html, $bitbucket_notice ) );
+		self::assertStringContainsString( '<p class="description" data-ran-booster-provider-trust-notice>' . $bitbucket_notice . '</p>', $package_only_html );
+		self::assertStringNotContainsString( '<strong>Before you continue:</strong>', $package_only_html );
+
+		// 3. Bundled-only package import (no embedded credentials): no trust notice renders.
+		$bundled_package_only = $this->render_view( array( $row ) );
+		self::assertStringNotContainsString( 'data-ran-booster-provider-trust-notice', $bundled_package_only );
+		self::assertStringNotContainsString( 'Only use Git provider plugins you trust', $bundled_package_only );
+
+		// 4. Embedded non-bundled credential with decision_required => false still shows the non-bundled trust notice.
+		$unchanged_addon = $this->render_view(
+			array( $row ),
+			credential_rows: array(
+				array(
+					'ordinal'           => 0,
+					'provider_label'    => 'Bitbucket Cloud',
+					'label'             => 'Unchanged Bitbucket App',
+					'kind'              => 'token',
+					'decision_required' => false,
+					'proposed_count'    => 0,
+					'packages'          => array(
+						array(
+							'name' => 'Protected Theme',
+							'type' => 'Theme',
+						),
+					),
+					'target_choices'    => array(),
+					'settings_url'      => 'https://example.test/bb',
+				),
+			),
+			provider_trust_notices: array( $bitbucket_notice )
+		);
+		self::assertSame( 1, substr_count( $unchanged_addon, $bitbucket_notice ) );
+		self::assertStringContainsString( '<p class="description" data-ran-booster-provider-trust-notice>' . $bitbucket_notice . '</p>', $unchanged_addon );
 	}
 
 	public function test_credential_review_explains_when_only_protected_packages_remain_unchanged(): void {
@@ -747,6 +835,7 @@ final class PortabilityViewTest extends TestCase {
 	 * @param list<array<string, mixed>>|null $export_rows Export rows.
 	 * @param list<array<string, mixed>> $export_credential_groups Credential groups.
 	 * @param list<array<string, mixed>> $credential_rows Credential review rows.
+	 * @param list<string> $provider_trust_notices Non-bundled provider trust notices for the import.
 	 */
 	private function render_view(
 		array $rows = array(),
@@ -754,10 +843,12 @@ final class PortabilityViewTest extends TestCase {
 		bool $export_unavailable = false,
 		array $export_credential_groups = array(),
 		bool $export_credentials_unavailable = false,
-		array $credential_rows = array()
+		array $credential_rows = array(),
+		array $provider_trust_notices = array()
 	): string {
 		$portability_review_rows                    = $rows;
 		$portability_credential_rows                = $credential_rows;
+		$non_bundled_provider_trust_notices         = $provider_trust_notices;
 		$portability_export_rows                    = $export_rows ?? array(
 			array(
 				'name'       => 'Example <Plugin>',

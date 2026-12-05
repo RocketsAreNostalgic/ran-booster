@@ -278,6 +278,7 @@ test('hidden credential input created when no select exists does not throw in up
 		}),
 		updateRepositoryPickerAvailability() {},
 		updateDeploymentPolicyAvailability() {},
+		updateProviderTrustNotice() {},
 	});
 
 	const fixture = formFixture({ branch: 'inside' });

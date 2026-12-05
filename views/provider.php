@@ -84,6 +84,7 @@ if ( ! defined( 'WPINC' ) ) {
 
 $credentials_read_only          = isset( $file_mods_disabled ) && true === $file_mods_disabled;
 $file_mods_notice_id            = 'ran-booster-provider-file-mods-notice';
+$provider_trust_notice          = is_string( $provider['trust_notice'] ?? null ) ? $provider['trust_notice'] : '';
 $webhook_can_add                = $has_webhook_settings && array() !== $provider['webhook_scopes'];
 $webhook_capacity_note          = sprintf( /* translators: %d: the Git provider's signing-secret limit. */ __( 'Limit of %d signing secrets reached.', 'ran-booster' ), $webhook_secret_limit ) . ' '
 	. ( $webhook_owner_scope ? __( 'One shared owner secret can verify several repositories.', 'ran-booster' ) : __( 'Remove a secret before adding another.', 'ran-booster' ) );
@@ -371,6 +372,10 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
 		<?php } ?>
 		</section>
+	<?php } ?>
+
+	<?php if ( '' !== $provider_trust_notice && ! $is_repository_detail ) { ?>
+		<div class="notice notice-info inline ran-booster-provider__trust-notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-provider-trust-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $provider_trust_notice ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
 	<?php } ?>
 
 	<?php if ( $storage_unavailable && ! $is_repository_detail ) { ?>

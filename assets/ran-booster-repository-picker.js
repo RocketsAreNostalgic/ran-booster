@@ -90,6 +90,30 @@
 				);
 	}
 
+	function updateProviderTrustNotice(form, provider) {
+		const notice = form.querySelector(
+			'[data-ran-booster-provider-trust-notice]'
+		);
+
+		if (!notice) {
+			return;
+		}
+
+		const text =
+			provider && typeof provider.trust_notice === 'string'
+				? provider.trust_notice
+				: '';
+		const target = notice.querySelector(
+			'[data-ran-booster-provider-trust-notice-text]'
+		);
+
+		if (target) {
+			target.textContent = text;
+		}
+
+		notice.hidden = !text;
+	}
+
 	function repositoryResultStatus(count, partialMessage) {
 		const countMessage = sprintf(
 			/* translators: %d is the number of repositories. */
@@ -1764,6 +1788,8 @@
 			updateRepositoryPickerAvailability(form, provider);
 
 			updateDeploymentPolicyAvailability(form, provider);
+
+			updateProviderTrustNotice(form, provider);
 
 			if (repositoryLink && provider) {
 				const repositoryInput = findFormControl(

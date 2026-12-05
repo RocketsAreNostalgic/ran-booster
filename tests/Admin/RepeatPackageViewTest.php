@@ -442,17 +442,53 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringContainsString( '>Repository configuration</h3>', $html );
 		self::assertStringContainsString( 'ran-booster-settings-fields', $html );
 		self::assertStringNotContainsString( 'class="form-table"', $html );
-		$trust_guidance = 'Only install Git provider integrations you trust: an active Git provider can read its saved credentials. Booster does not authenticate a third-party publisher.';
-		self::assertSame( 1, substr_count( $html, $trust_guidance ), 'The trust guidance renders once.' );
-		self::assertStringContainsString( '<div class="notice notice-info inline ran-booster-settings-fields__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>' . $trust_guidance . '</p></div>', $html );
-		$credential_position = strpos( $html, 'id="ran-booster-credential-id"' );
-		$trust_position      = strpos( $html, $trust_guidance );
-		$locator_position    = strpos( $html, 'name="ran_booster[repository]"' );
+		self::assertStringNotContainsString( 'data-ran-booster-provider-trust-notice', $html, 'Bundled GitHub renders no provider trust notice.' );
+		self::assertStringNotContainsString( 'does not authenticate a third-party publisher', $html );
+		$trust_guidance                              = 'The Bitbucket Cloud plugin provides Bitbucket Cloud and can read its saved credentials. Only use Git provider plugins you trust.';
+		$addon_provider_settings                     = $this->provider_settings( true );
+		$addon_provider_settings['default_provider'] = 'bb';
+		$addon_provider_settings['providers'][]      = array(
+			'code'                  => 'bb',
+			'label'                 => 'Bitbucket Cloud',
+			'owner_label'           => 'Workspace',
+			'repository_url_base'   => 'https://bitbucket.org/',
+			'credentials_url'       => 'admin.php?page=ran-booster&tab=bb&view=credentials',
+			'available'             => true,
+			'browse'                => true,
+			'deploy'                => true,
+			'webhooks'              => true,
+			'default_credential_id' => '',
+			'trust_notice'          => $trust_guidance,
+			'credential_profiles'   => array(),
+		);
+		// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The included production view reads these parameters as local template variables.
+		$addon_html = ( static function ( PackagePagePresenter $package_view, array $package_provider_settings, bool $explicit_provider, bool $open_repository_picker ): string {
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+
+			return (string) ob_get_clean();
+		} )( $package_view, $addon_provider_settings, $explicit_provider, $open_repository_picker );
+		self::assertSame( 1, substr_count( $addon_html, $trust_guidance ), 'The trust guidance renders once for an add-on provider.' );
+		self::assertStringContainsString( '<div class="notice notice-info inline ran-booster-settings-fields__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-provider-trust-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-provider-trust-notice-text>' . $trust_guidance . '</p></div>', $addon_html );
+		$credential_position = strpos( $addon_html, 'id="ran-booster-credential-id"' );
+		$trust_position      = strpos( $addon_html, $trust_guidance );
+		$locator_position    = strpos( $addon_html, 'name="ran_booster[repository]"' );
 		self::assertIsInt( $credential_position );
 		self::assertIsInt( $trust_position );
 		self::assertIsInt( $locator_position );
 		self::assertTrue( $credential_position < $trust_position, 'The trust Notice follows the access field.' );
 		self::assertTrue( $trust_position < $locator_position, 'The trust Notice precedes the repository locator.' );
+		$mixed_provider_settings                     = $addon_provider_settings;
+		$mixed_provider_settings['default_provider'] = 'gh';
+		// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The included production view reads these parameters as local template variables.
+		$mixed_html = ( static function ( PackagePagePresenter $package_view, array $package_provider_settings, bool $explicit_provider, bool $open_repository_picker ): string {
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+
+			return (string) ob_get_clean();
+		} )( $package_view, $mixed_provider_settings, $explicit_provider, $open_repository_picker );
+		self::assertStringContainsString( 'data-ran-booster-provider-trust-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info" hidden>', $mixed_html, 'When bundled GitHub is selected alongside an add-on provider, the trust notice host stays hidden until switched.' );
+		self::assertStringNotContainsString( $trust_guidance, $mixed_html );
 		$repository_position = strpos( $html, 'id="ran-booster-package-configuration-heading"' );
 		$advanced_position   = strpos( $html, '<details id="ran-booster-advanced-source-settings-disclosure" class="ran-booster-settings-disclosure ran-booster-advanced-source-settings ran-booster-disclosure"' );
 		$operation_position  = strpos( $html, 'id="ran-booster-package-operation-heading"' );
@@ -1210,7 +1246,8 @@ final class RepeatPackageViewTest extends TestCase {
 			$fieldset = $this->fieldset_html( $edit_form );
 			self::assertGreaterThan( (int) strpos( $fieldset, 'id="ran-booster-repository-name"' ), (int) strpos( $fieldset, 'id="ran-booster-repository-fixed-description"' ), 'The Notice follows the repository field.' );
 			self::assertMatchesRegularExpression( '~' . preg_quote( $notice, '~' ) . '.*</div>\s*</div>\s*$~s', $fieldset, 'The Notice ends the fieldset.' );
-			self::assertStringNotContainsString( 'Only install Git provider integrations you trust', $html );
+			self::assertStringNotContainsString( 'data-ran-booster-provider-trust-notice', $html );
+			self::assertStringNotContainsString( 'Only use Git provider plugins you trust', $html );
 			self::assertStringNotContainsString( 'class="description">The Git provider', $html );
 
 			self::assertMatchesRegularExpression( '/name="ran_booster\[credential_id\]"(?![^>]*disabled)[^>]*>/', $edit_form );
@@ -1230,7 +1267,7 @@ final class RepeatPackageViewTest extends TestCase {
 
 			$create_form = $this->form_by_id( $create, 'ran-booster-package-create-form' );
 			self::assertMatchesRegularExpression( '/<select id="ran-booster-provider" name="ran_booster\[provider\]" class="ran-booster-provider-input" >/', $create_form );
-			self::assertStringContainsString( 'Only install Git provider integrations you trust', $create_form );
+			self::assertStringNotContainsString( 'data-ran-booster-provider-trust-notice', $create_form );
 			self::assertMatchesRegularExpression( '/<select id="ran-booster-provider"(?![^>]*disabled)[^>]*>/', $create_form );
 			self::assertMatchesRegularExpression( '/ran-booster-open-repository-picker"(?![^>]*disabled)[^>]*>/', $create_form );
 			self::assertStringNotContainsString( ' readonly', $create_form );

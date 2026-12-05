@@ -54,7 +54,7 @@ use Throwable;
  *   credentials_url: string, available: bool, browse: bool, credentialed_public_browse: bool,
  *   provider_default_public_lookup_profile: bool, deploy: bool, webhooks: bool,
  *   default_credential_id: string, credential_kind_labels?: array<string, string>,
- *   unavailable_message?: string,
+ *   unavailable_message?: string, trust_notice?: ?string,
  *   credential_profiles: list<PackageCredential>,
  *   public_lookup: array{supports_default: bool, configured_id: string, configured_label: string, stale: bool}|null
  * }
@@ -123,6 +123,7 @@ final readonly class ProviderSettingsPresenter {
 					'code'             => 'gh',
 					'label'            => 'GitHub',
 					'owner_label'      => 'Owner',
+					'trust_notice'     => null,
 					'credential_kinds' => array(),
 					'webhook_scopes'   => array(),
 					'webhook_setup'    => null,
@@ -203,7 +204,9 @@ final readonly class ProviderSettingsPresenter {
 			'selected_provider'            => $selected_provider,
 
 			'providers'                    => $this->tabs( $available, $selected_provider ),
-			'provider'                     => $this->provider( $selected, $metadata, $admin ),
+			'provider'                     => $this->provider( $selected, $metadata, $admin ) + array(
+				'trust_notice' => $this->provider_trust_notice( $selected_provider, $metadata->label ),
+			),
 			'credential_profiles'          => $credentials,
 			'webhook_profiles'             => $webhooks,
 			'managed_webhook_repositories' => $managed_repositories,
@@ -231,7 +234,7 @@ final readonly class ProviderSettingsPresenter {
 				'source_name' => null,
 			);
 		}
-		foreach ( \RAN\Booster::extension_declarations() as $extension ) {
+		foreach ( \RAN\Booster::extension_declarations( false ) as $extension ) {
 			$code           = $extension['provider_code'] ?? null;
 			$file           = $extension['plugin'] ?? null;
 			$implementation = $extension['provider_implementation'] ?? null;
@@ -251,6 +254,36 @@ final readonly class ProviderSettingsPresenter {
 			);
 		}
 		return $facts;
+	}
+
+	/**
+	 * The trust notice for a provider not bundled with Booster, or null for the bundled provider.
+	 *
+	 * @param array{admitted:bool,message:?string,source_kind:?string,source_name:?string}|null $fact
+	 */
+	public function provider_trust_notice( string $provider_code, ?string $provider_label = null, ?array $fact = null ): ?string {
+		$fact ??= $this->overview_provider_facts()[ $provider_code ] ?? null;
+		if ( null === $fact || ! $fact['admitted'] || 'bundled' === $fact['source_kind'] ) {
+			return null;
+		}
+		$provider_label = is_string( $provider_label ) && '' !== $provider_label
+			? $provider_label
+			: $this->provider_label( $provider_code );
+		$source_name    = is_string( $fact['source_name'] ) ? trim( $fact['source_name'] ) : '';
+		if ( '' !== $source_name ) {
+			return sprintf(
+				/* translators: 1: supplying plugin name, 2: Git provider label. */
+				__( 'The %1$s plugin provides %2$s and can read its saved credentials. Only use Git provider plugins you trust.', 'ran-booster' ),
+				$source_name,
+				$provider_label
+			);
+		}
+
+		return sprintf(
+			/* translators: %s: Git provider label. */
+			__( 'A separate plugin provides %s and can read its saved credentials. Only use Git provider plugins you trust.', 'ran-booster' ),
+			$provider_label
+		);
 	}
 
 	/**
@@ -934,12 +967,14 @@ final readonly class ProviderSettingsPresenter {
 	 *   credentials_url: string, available: bool, browse: bool, credentialed_public_browse: bool,
 	 *   provider_default_public_lookup_profile: bool, deploy: bool, webhooks: bool,
 	 *   default_credential_id: string, credential_kind_labels: array<string, string>,
+	 *   trust_notice: ?string,
 	 *   credential_profiles: list<array{id: string, label: string, kind: string, kind_label: string, detail: string, source: string, configured: bool}>,
 	 *   public_lookup: array{supports_default: bool, configured_id: string, configured_label: string, stale: bool}|null
 	 * }>
 	 */
 	private function package_providers(): array {
 		$providers = array();
+		$facts     = $this->overview_provider_facts();
 
 		foreach ( $this->providers->administration_metadata() as $metadata ) {
 			$code        = $metadata->code->value;
@@ -999,6 +1034,7 @@ final readonly class ProviderSettingsPresenter {
 				'default_credential_id'                  => $this->default_credential_id( $credentials ),
 
 				'credential_kind_labels'                 => null === $admin ? array() : array_column( array_map( $this->credential_kind( ... ), $admin->credential_kinds ), 'short_label', 'code' ),
+				'trust_notice'                           => $this->provider_trust_notice( $code, $metadata->label, $facts[ $code ] ?? null ),
 				'credential_profiles'                    => $credentials,
 				'public_lookup'                          => $this->package_public_lookup( $provider, $code, $credentials ),
 			);
@@ -1786,7 +1822,6 @@ final readonly class ProviderSettingsPresenter {
 			'has_credential_settings'           => $has_credentials,
 			'provider_has_webhook_settings'     => $provider_has_webhooks,
 			'has_webhook_settings'              => ! $storage_unavailable && $provider_has_webhooks,
-			'providerTrustDescription'          => sprintf( /* translators: 1: repository provider name, 2: repository provider code. */ __( 'The active %1$s provider can read every credential saved under Git provider code %2$s. Install and activate only Git providers you trust; Booster does not authenticate a third-party publisher.', 'ran-booster' ), $provider_label, $provider_code ),
 			'package_type_labels'               => array(
 				'plugin' => __( 'Plugin', 'ran-booster' ),
 				'theme'  => __( 'Theme', 'ran-booster' ),

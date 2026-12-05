@@ -11,7 +11,7 @@
  *     unavailable_message?: string,
  *     credentials_url: string, available: bool, browse: bool, credentialed_public_browse: bool,
  *     provider_default_public_lookup_profile: bool, deploy: bool, webhooks: bool,
- *     default_credential_id: string, credential_kind_labels?: array<string, string>,
+ *     default_credential_id: string, credential_kind_labels?: array<string, string>, trust_notice?: ?string,
  *     public_lookup: array{supports_default: bool, configured_id: string, configured_label: string, stale: bool}|null,
  *     credential_profiles: list<array{id: string, label: string, kind: string, kind_label: string, detail: string, source: string, configured: bool}>
  *   }>

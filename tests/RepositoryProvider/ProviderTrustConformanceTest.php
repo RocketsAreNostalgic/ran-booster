@@ -44,24 +44,60 @@ final class ProviderTrustConformanceTest extends TestCase {
 
 	public function test_credential_surfaces_disclose_the_provider_trust_decision(): void {
 		$root = dirname( __DIR__, 2 );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local source inspection is the contract under test.
+		$presenter = file_get_contents( $root . '/RAN/Admin/ProviderSettingsPresenter.php' );
+		self::assertIsString( $presenter );
+		self::assertStringContainsString(
+			'The %1$s plugin provides %2$s and can read its saved credentials. Only use Git provider plugins you trust.',
+			$presenter
+		);
+		self::assertStringNotContainsString( 'providerTrustDescription', $presenter );
+		self::assertStringNotContainsString( 'does not authenticate a third-party publisher', $presenter );
+
 		foreach (
 			array(
+				'views/packages/repository-configuration.php',
 				'views/provider.php',
 				'views/provider/modals.php',
 				'views/portability-review.php',
-				'views/troubleshooting.php',
 			) as $relative_path
 		) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local source inspection is the contract under test.
 			$source = file_get_contents( $root . '/' . $relative_path );
 			self::assertIsString( $source );
-			if ( 'views/provider.php' === $relative_path ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local source inspection is the contract under test.
-				$source = file_get_contents( $root . '/RAN/Admin/ProviderSettingsPresenter.php' );
-				self::assertIsString( $source );
-			}
 			self::assertStringContainsString(
+				'data-ran-booster-provider-trust-notice',
+				$source,
+				$relative_path
+			);
+			self::assertStringNotContainsString(
 				'does not authenticate a third-party publisher',
+				$source,
+				$relative_path
+			);
+		}
+
+		foreach (
+			array(
+				'views/troubleshooting.php',
+				'views/overview-dashboard.php',
+			) as $relative_path
+		) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local source inspection is the contract under test.
+			$source = file_get_contents( $root . '/' . $relative_path );
+			self::assertIsString( $source );
+			self::assertStringNotContainsString(
+				'data-ran-booster-provider-trust-notice',
+				$source,
+				$relative_path
+			);
+			self::assertStringNotContainsString(
+				'does not authenticate a third-party publisher',
+				$source,
+				$relative_path
+			);
+			self::assertStringNotContainsString(
+				'Only use Git provider plugins you trust',
 				$source,
 				$relative_path
 			);

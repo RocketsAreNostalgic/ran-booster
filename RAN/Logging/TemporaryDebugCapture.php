@@ -26,6 +26,7 @@ final class TemporaryDebugCapture {
 	private const MAX_ENTRIES       = 400;
 	private const MAX_ENTRY_BYTES   = 4096;
 	private const MAX_FILE_BYTES    = 262144;
+	private const MAX_LOCK_RETRIES  = 8;
 
 	private readonly ?string $path;
 	private readonly Closure $clock;
@@ -74,7 +75,10 @@ final class TemporaryDebugCapture {
 				}
 
 				return $this->snapshot_from_document( $document, 'active' );
-			}
+			},
+			false,
+			null,
+			self::MAX_LOCK_RETRIES
 		);
 	}
 
@@ -90,27 +94,42 @@ final class TemporaryDebugCapture {
 
 		$this->assert_writable_location();
 
-		return $this->with_locked_file(
-			'r+b',
-			LOCK_EX,
-			function ( $handle ): array {
-				$document = $this->parse_document( $this->read_handle_bytes( $handle ) );
-				if ( $this->expired( $document ) ) {
-					$this->delete_owned_file();
+		for ( $attempt = 0; $attempt < 3; ++$attempt ) {
+			$result = $this->with_locked_file(
+				'r+b',
+				LOCK_EX,
+				function ( $handle ) use ( $attempt ): ?array {
+					$bytes = $this->read_handle_bytes( $handle );
+					if ( '' === $bytes && $attempt < 2 ) {
+						return null;
+					}
 
-					return $this->empty_snapshot( 'inactive' );
-				}
+					$document = $this->parse_document( $bytes );
+					if ( $this->expired( $document ) ) {
+						$this->delete_owned_file();
 
-				if ( 'active' === $this->state( $document ) ) {
-					$now                      = $this->now();
-					$document['active_until'] = $this->timestamp( $now );
-					$document['expires_at']   = $this->timestamp( $now + self::RETENTION_SECONDS );
-					$this->write_handle( $handle, $document );
-				}
+						return $this->empty_snapshot( 'inactive' );
+					}
 
-				return $this->snapshot_from_document( $document, 'retained' );
+					if ( 'active' === $this->state( $document ) ) {
+						$now                      = $this->now();
+						$document['active_until'] = $this->timestamp( $now );
+						$document['expires_at']   = $this->timestamp( $now + self::RETENTION_SECONDS );
+						$this->write_handle( $handle, $document );
+					}
+
+					return $this->snapshot_from_document( $document, 'retained' );
+				},
+				true,
+				fn(): array => $this->empty_snapshot( 'inactive' )
+			);
+			if ( null !== $result ) {
+				return $result;
 			}
-		);
+			usleep( 1000 );
+		}
+
+		throw new RuntimeException( 'The Booster debug capture guard is invalid.' );
 	}
 
 	/**
@@ -216,11 +235,32 @@ final class TemporaryDebugCapture {
 		}
 
 		try {
-			$document = $this->with_locked_file(
-				'rb',
-				LOCK_SH,
-				fn ( $handle ): array => $this->parse_document( $this->read_handle_bytes( $handle ) )
-			);
+			$bytes = null;
+			for ( $attempt = 0; $attempt < 3; ++$attempt ) {
+				$bytes = $this->with_locked_file(
+					'rb',
+					LOCK_SH,
+					fn ( $handle ): string => $this->read_handle_bytes( $handle ),
+					true,
+					static fn(): ?string => null,
+					self::MAX_LOCK_RETRIES
+				);
+				if ( null === $bytes ) {
+					if ( ! $this->capture_exists() ) {
+						return $this->empty_snapshot( 'inactive' );
+					}
+					usleep( 1000 );
+					continue;
+				}
+				if ( '' !== $bytes ) {
+					break;
+				}
+				usleep( 1000 );
+			}
+			if ( null === $bytes ) {
+				return $this->empty_snapshot( 'inactive' );
+			}
+			$document = $this->parse_document( $bytes );
 		} catch ( RuntimeException ) {
 			return $this->capture_exists()
 				? $this->empty_snapshot( 'malformed' )
@@ -230,7 +270,7 @@ final class TemporaryDebugCapture {
 		if ( $this->expired( $document ) ) {
 			try {
 				$deleted = $this->with_locked_file(
-					'r+b',
+					'rb',
 					LOCK_EX,
 					function ( $handle ): bool {
 						$current = $this->parse_document( $this->read_handle_bytes( $handle ) );
@@ -240,7 +280,9 @@ final class TemporaryDebugCapture {
 						$this->delete_owned_file();
 
 						return true;
-					}
+					},
+					true,
+					static fn(): bool => true
 				);
 				if ( $deleted ) {
 					return $this->empty_snapshot( 'inactive' );
@@ -309,79 +351,116 @@ final class TemporaryDebugCapture {
 	 * returning false cleanly if a concurrent deletion already removed it.
 	 */
 	private function delete_verified_capture(): bool {
-		try {
-			return $this->with_locked_file(
-				'r+b',
-				LOCK_EX,
-				function ( $handle ): bool {
-					$this->assert_owned_or_recoverable( $this->read_handle_bytes( $handle ) );
-					$this->delete_owned_file();
+		return $this->with_locked_file(
+			'rb',
+			LOCK_EX,
+			function ( $handle ): bool {
+				$this->assert_owned_or_recoverable( $this->read_handle_bytes( $handle ) );
+				$this->delete_owned_file();
 
-					return true;
-				},
-				true
-			);
-		} catch ( RuntimeException $failure ) {
-			if ( ! $this->capture_exists() ) {
-				return false;
-			}
-
-			throw $failure;
-		}
+				return true;
+			},
+			true,
+			static fn(): bool => false
+		);
 	}
 
 	/**
 	 * @template TResult
 	 * @param int<0, 7>                   $lock_type
 	 * @param callable(resource): TResult $operation
+	 * @param ?callable(): TResult        $on_vanished
 	 * @return TResult
 	 */
-	private function with_locked_file( string $mode, int $lock_type, callable $operation, bool $silence_open = false ): mixed {
+	private function with_locked_file(
+		string $mode,
+		int $lock_type,
+		callable $operation,
+		bool $silence_open = false,
+		?callable $on_vanished = null,
+		int $vanished_retries = 0
+	): mixed {
 		$path = $this->path;
-		if ( null === $path || is_link( $path ) ) {
+		if ( null === $path ) {
 			throw new RuntimeException( 'Refusing to access an invalid Booster debug capture.' );
 		}
 
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open the capture file directly for flock serialization; delete() silences ENOENT races.
-		$handle = $silence_open ? @fopen( $path, $mode ) : fopen( $path, $mode );
-		if ( false === $handle ) {
-			throw new RuntimeException( 'Could not open the Booster debug capture.' );
+		for ( $attempt = 0; $attempt <= $vanished_retries; ++$attempt ) {
+			clearstatcache( true, $path );
+			if ( is_link( $path ) ) {
+				throw new RuntimeException( 'Refusing to access an invalid Booster debug capture.' );
+			}
+
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open the capture file directly for flock serialization; race-tolerant callers silence ENOENT.
+			$handle = $silence_open ? @fopen( $path, $mode ) : fopen( $path, $mode );
+			if ( false === $handle ) {
+				if ( null !== $on_vanished && ! $this->capture_exists() ) {
+					return $on_vanished();
+				}
+				if ( $silence_open && $attempt < $vanished_retries && $this->capture_exists() ) {
+					continue;
+				}
+
+				throw new RuntimeException( 'Could not open the Booster debug capture.' );
+			}
+
+			$locked = false;
+			try {
+				if ( ! flock( $handle, $lock_type ) ) {
+					throw new RuntimeException( 'Could not lock the Booster debug capture.' );
+				}
+				$locked = true;
+				if ( $this->verify_locked_handle( $path, $handle ) ) {
+					return $operation( $handle );
+				}
+			} finally {
+				if ( $locked ) {
+					flock( $handle, LOCK_UN );
+				}
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release the locked capture handle.
+				fclose( $handle );
+			}
+
+			if ( $attempt === $vanished_retries && null !== $on_vanished ) {
+				return $on_vanished();
+			}
 		}
 
-		$locked = false;
-		try {
-			if ( ! flock( $handle, $lock_type ) ) {
-				throw new RuntimeException( 'Could not lock the Booster debug capture.' );
-			}
-			$locked = true;
-			$this->assert_same_regular_file( $path, $handle );
-
-			return $operation( $handle );
-		} finally {
-			if ( $locked ) {
-				flock( $handle, LOCK_UN );
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release the locked capture handle.
-			fclose( $handle );
-		}
+		throw new RuntimeException( 'Refusing to access an invalid Booster debug capture.' );
 	}
 
-	/** @param resource $handle */
-	private function assert_same_regular_file( string $path, $handle ): void {
+	/**
+	 * Verify the locked handle still matches the regular file at $path.
+	 *
+	 * Returns false only when the opened regular-file inode was unlinked
+	 * concurrently and $path is absent or replaced by another regular file.
+	 * Symlinks and non-regular files always fail closed.
+	 *
+	 * @param resource $handle
+	 */
+	private function verify_locked_handle( string $path, $handle ): bool {
 		$handle_stat = fstat( $handle );
 		clearstatcache( true, $path );
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently replaced capture fails closed.
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing path is distinguished from symlink/non-regular replacement below.
 		$path_stat = @lstat( $path );
-		if ( false === $handle_stat
-			|| false === $path_stat
-			|| 0100000 !== ( $handle_stat['mode'] & 0170000 )
-			|| 0100000 !== ( $path_stat['mode'] & 0170000 )
-			|| $handle_stat['nlink'] < 1
+
+		if ( false === $handle_stat || 0100000 !== ( $handle_stat['mode'] & 0170000 ) ) {
+			throw new RuntimeException( 'Refusing to access an invalid Booster debug capture.' );
+		}
+		if ( false !== $path_stat && 0100000 !== ( $path_stat['mode'] & 0170000 ) ) {
+			throw new RuntimeException( 'Refusing to access an invalid Booster debug capture.' );
+		}
+		if ( 0 === $handle_stat['nlink'] ) {
+			return false;
+		}
+		if ( false === $path_stat
 			|| $handle_stat['dev'] !== $path_stat['dev']
 			|| $handle_stat['ino'] !== $path_stat['ino']
 		) {
 			throw new RuntimeException( 'Refusing to access an invalid Booster debug capture.' );
 		}
+
+		return true;
 	}
 
 	private function assert_writable_location(): void {
@@ -546,7 +625,9 @@ final class TemporaryDebugCapture {
 		if ( null === $path || ! $this->location_available() ) {
 			throw new RuntimeException( 'The Booster debug capture location is not available.' );
 		}
-		$this->assert_same_regular_file( $path, $handle );
+		if ( ! $this->verify_locked_handle( $path, $handle ) ) {
+			throw new RuntimeException( 'Refusing to access an invalid Booster debug capture.' );
+		}
 
 		$contents = $this->encode_document( $document );
 		$size     = strlen( $contents );

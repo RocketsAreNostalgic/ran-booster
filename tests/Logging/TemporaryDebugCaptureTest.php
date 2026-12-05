@@ -238,6 +238,222 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		self::assertFileDoesNotExist( $this->capture_path . '.lock' );
 	}
 
+	public function test_vanished_inode_replaced_by_new_capture_or_symlink_behaves_safely(): void {
+		$autoload = dirname( __DIR__, 2 ) . '/vendor/autoload.php';
+		$capture  = $this->capture();
+
+		// 1. delete() waiting on unlinked inode X returns false without deleting recreated inode Y.
+		$capture->start();
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Hold LOCK_EX on inode X to reproduce the unlink+recreate lock-wait race deterministically.
+		$holder = fopen( $this->capture_path, 'r+b' );
+		self::assertIsResource( $holder );
+		self::assertTrue( flock( $holder, LOCK_EX ) );
+		$delete_waiter = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Logging/LoggingWordPressFunctions.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2]); fwrite(STDOUT, "ready\n"); fflush(STDOUT); exit($capture->delete() ? 0 : 1);';
+		$pipes         = array();
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Independent worker exercises vanished-inode delete() race.
+		$waiter = proc_open(
+			array( PHP_BINARY, '-r', $delete_waiter, $autoload, $this->secrets_path ),
+			array(
+				1 => array( 'pipe', 'w' ),
+				2 => array( 'pipe', 'w' ),
+			),
+			$pipes
+		);
+		self::assertIsResource( $waiter );
+		self::assertSame( "ready\n", fgets( $pipes[1] ) );
+		usleep( 50000 );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Unlink inode X while holding LOCK_EX, then recreate inode Y before releasing lock.
+		self::assertTrue( unlink( $this->capture_path ) );
+		$capture->start();
+		self::assertTrue( $capture->append( '[ran-booster] survivor' ) );
+		flock( $holder, LOCK_UN );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release held inode X handle.
+		fclose( $holder );
+		$stderr = stream_get_contents( $pipes[2] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close worker pipes.
+		fclose( $pipes[1] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close worker pipes.
+		fclose( $pipes[2] );
+		self::assertSame( 1, proc_close( $waiter ) );
+		self::assertSame( '', $stderr );
+		$survivor = $capture->snapshot();
+		self::assertSame( 'active', $survivor['state'] );
+		self::assertCount( 1, $survivor['entries'] );
+		self::assertSame( '[ran-booster] survivor', $survivor['entries'][0]['line'] );
+
+		// 2. stop() waiting on unlinked inode X returns inactive without stopping recreated inode Y.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Hold LOCK_EX on inode X to exercise stop() across unlink+recreate.
+		$holder = fopen( $this->capture_path, 'r+b' );
+		self::assertIsResource( $holder );
+		self::assertTrue( flock( $holder, LOCK_EX ) );
+		$stop_waiter = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Logging/LoggingWordPressFunctions.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); fwrite(STDOUT, "ready\n"); fflush(STDOUT); $s = $capture->stop(); fwrite(STDOUT, $s["state"] . "\n");';
+		$pipes       = array();
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Independent worker exercises vanished-inode stop() race.
+		$waiter = proc_open(
+			array( PHP_BINARY, '-r', $stop_waiter, $autoload, $this->secrets_path, (string) $this->now ),
+			array(
+				1 => array( 'pipe', 'w' ),
+				2 => array( 'pipe', 'w' ),
+			),
+			$pipes
+		);
+		self::assertIsResource( $waiter );
+		self::assertSame( "ready\n", fgets( $pipes[1] ) );
+		usleep( 50000 );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Unlink inode X while holding LOCK_EX, then recreate inode Y.
+		self::assertTrue( unlink( $this->capture_path ) );
+		$capture->start();
+		flock( $holder, LOCK_UN );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release held inode X handle.
+		fclose( $holder );
+		$state_line = trim( (string) stream_get_contents( $pipes[1] ) );
+		$stderr     = stream_get_contents( $pipes[2] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close worker pipes.
+		fclose( $pipes[1] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close worker pipes.
+		fclose( $pipes[2] );
+		self::assertSame( 0, proc_close( $waiter ) );
+		self::assertSame( '', $stderr );
+		self::assertSame( 'inactive', $state_line );
+		self::assertSame( 'active', $capture->snapshot()['state'] );
+
+		// 3. start() waiting on unlinked inode X retries cleanly onto recreated inode Y.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Hold LOCK_EX on inode X to exercise start() retry across unlink+recreate.
+		$holder = fopen( $this->capture_path, 'r+b' );
+		self::assertIsResource( $holder );
+		self::assertTrue( flock( $holder, LOCK_EX ) );
+		$start_waiter = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Logging/LoggingWordPressFunctions.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); fwrite(STDOUT, "ready\n"); fflush(STDOUT); $s = $capture->start(); fwrite(STDOUT, $s["state"] . "\n");';
+		$pipes        = array();
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Independent worker exercises vanished-inode start() retry.
+		$waiter = proc_open(
+			array( PHP_BINARY, '-r', $start_waiter, $autoload, $this->secrets_path, (string) $this->now ),
+			array(
+				1 => array( 'pipe', 'w' ),
+				2 => array( 'pipe', 'w' ),
+			),
+			$pipes
+		);
+		self::assertIsResource( $waiter );
+		self::assertSame( "ready\n", fgets( $pipes[1] ) );
+		usleep( 50000 );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Unlink inode X while holding LOCK_EX, then recreate inode Y.
+		self::assertTrue( unlink( $this->capture_path ) );
+		$capture->start();
+		flock( $holder, LOCK_UN );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release held inode X handle.
+		fclose( $holder );
+		$state_line = trim( (string) stream_get_contents( $pipes[1] ) );
+		$stderr     = stream_get_contents( $pipes[2] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close worker pipes.
+		fclose( $pipes[1] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close worker pipes.
+		fclose( $pipes[2] );
+		self::assertSame( 0, proc_close( $waiter ) );
+		self::assertSame( '', $stderr );
+		self::assertSame( 'active', $state_line );
+
+		// 4. Symlink replacement while waiting on unlinked inode X is still refused by both delete() and start().
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed symlink target outside capture path.
+		file_put_contents( $this->directory . '/link-target', 'foreign' );
+		foreach ( array( 'delete', 'start' ) as $method ) {
+			if ( is_link( $this->capture_path ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Reset fixture before next symlink race case.
+				unlink( $this->capture_path );
+			}
+			$capture->start();
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Hold LOCK_EX on inode X before replacing path with symlink.
+			$holder = fopen( $this->capture_path, 'r+b' );
+			self::assertIsResource( $holder );
+			self::assertTrue( flock( $holder, LOCK_EX ) );
+			$symlink_waiter = sprintf(
+				'require $argv[1]; require dirname($argv[1], 2) . "/tests/Logging/LoggingWordPressFunctions.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); fwrite(STDOUT, "ready\n"); fflush(STDOUT); try { $capture->%s(); exit(0); } catch (\RuntimeException $e) { fwrite(STDOUT, $e->getMessage()); exit(2); }',
+				$method
+			);
+			$pipes          = array();
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Independent worker proves symlink replacement is still rejected even when nlink === 0.
+			$waiter = proc_open(
+				array( PHP_BINARY, '-r', $symlink_waiter, $autoload, $this->secrets_path, (string) $this->now ),
+				array(
+					1 => array( 'pipe', 'w' ),
+					2 => array( 'pipe', 'w' ),
+				),
+				$pipes
+			);
+			self::assertIsResource( $waiter );
+			self::assertSame( "ready\n", fgets( $pipes[1] ) );
+			usleep( 50000 );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Replace unlinked capture with a symlink before unlocking.
+			self::assertTrue( unlink( $this->capture_path ) );
+			self::assertTrue( symlink( $this->directory . '/link-target', $this->capture_path ) );
+			flock( $holder, LOCK_UN );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release held inode X handle.
+			fclose( $holder );
+			$message = trim( (string) stream_get_contents( $pipes[1] ) );
+			$stderr  = stream_get_contents( $pipes[2] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close worker pipes.
+			fclose( $pipes[1] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close worker pipes.
+			fclose( $pipes[2] );
+			self::assertSame( 2, proc_close( $waiter ), $method );
+			self::assertSame( '', $stderr, $method );
+			self::assertStringContainsString( 'invalid Booster debug capture', $message, $method );
+			self::assertTrue( is_link( $this->capture_path ), $method );
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove symlink fixture after assertions.
+		unlink( $this->capture_path );
+	}
+
+	public function test_concurrent_start_delete_and_append_stress_never_throws(): void {
+		$autoload = dirname( __DIR__, 2 ) . '/vendor/autoload.php';
+		$capture  = $this->capture();
+		$capture->start();
+
+		$stress_code = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Logging/LoggingWordPressFunctions.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); $id = (int) $argv[4]; for ($i = 0; $i < 20; ++$i) { $op = ($id + $i) % 5; if (0 === $op) { $capture->start(); } elseif (1 === $op) { $capture->delete(); } elseif (2 === $op) { $capture->append("stress-" . $id . "-" . $i); } elseif (3 === $op) { $capture->stop(); } else { $s = $capture->snapshot(); if (!in_array($s["state"], array("active", "retained", "inactive"), true)) { fwrite(STDERR, "unexpected-state:" . $s["state"] . "\n"); exit(3); } } } exit(0);';
+		$workers     = array();
+		foreach ( range( 1, 8 ) as $worker_id ) {
+			$pipes = array();
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- 8-process mixed start/delete/append/stop/snapshot stress test.
+			$process = proc_open(
+				array( PHP_BINARY, '-r', $stress_code, $autoload, $this->secrets_path, (string) $this->now, (string) $worker_id ),
+				array(
+					1 => array( 'pipe', 'w' ),
+					2 => array( 'pipe', 'w' ),
+				),
+				$pipes
+			);
+			self::assertIsResource( $process );
+			$workers[] = array( $process, $pipes );
+		}
+		foreach ( $workers as [ $process, $pipes ] ) {
+			$stderr = stream_get_contents( $pipes[2] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close worker pipes before proc_close.
+			fclose( $pipes[1] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close worker pipes before proc_close.
+			fclose( $pipes[2] );
+			self::assertSame( 0, proc_close( $process ), (string) $stderr );
+			self::assertSame( '', $stderr );
+		}
+		self::assertContains( $capture->snapshot()['state'], array( 'active', 'retained', 'inactive' ) );
+		self::assertFileDoesNotExist( $this->capture_path . '.lock' );
+	}
+
+	public function test_read_only_0400_capture_can_be_verified_and_deleted(): void {
+		$capture = $this->capture();
+		$capture->start();
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Verify preflight and uninstall/delete agree on read-only owned capture files.
+		self::assertTrue( chmod( $this->capture_path, 0400 ) );
+
+		$capture->assert_managed_storage_deletable();
+		$capture->delete_managed_storage();
+		self::assertFileDoesNotExist( $this->capture_path );
+
+		$capture->start();
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Verify explicit delete() also removes read-only owned capture files.
+		self::assertTrue( chmod( $this->capture_path, 0400 ) );
+		self::assertTrue( $capture->delete() );
+		self::assertFileDoesNotExist( $this->capture_path );
+	}
+
 	public function test_crash_truncated_and_empty_capture_can_be_deleted_restarted_and_uninstalled(): void {
 		$cases = array(
 			'empty 0-byte file'     => '',

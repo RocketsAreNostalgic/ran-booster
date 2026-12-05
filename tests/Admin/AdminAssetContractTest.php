@@ -2363,11 +2363,11 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringNotContainsString( 'Last successful revision', $view );
 		self::assertStringContainsString( 'rowspan="2"', $view );
 		self::assertStringContainsString(
-			'class="ran-booster-package-row ran-booster-package-row--primary<?php echo $word_press_plugin_active ? \' ran-booster-package-row--wordpress-active\' : \'\'; ?>"',
+			'class="ran-booster-package-row ran-booster-package-row--primary<?php echo $word_press_package_active ? \' ran-booster-package-row--wordpress-active\' : \'\'; ?>"',
 			$view
 		);
 		self::assertStringContainsString(
-			'class="ran-booster-package-row ran-booster-package-row--details<?php echo $word_press_plugin_active ? \' ran-booster-package-row--wordpress-active\' : \'\'; ?>"',
+			'class="ran-booster-package-row ran-booster-package-row--details<?php echo $word_press_package_active ? \' ran-booster-package-row--wordpress-active\' : \'\'; ?>"',
 			$view
 		);
 		self::assertStringContainsString( '<td colspan="3" class="ran-booster-package-row__details">', $view );

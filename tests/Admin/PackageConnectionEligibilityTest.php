@@ -226,6 +226,52 @@ final class PackageConnectionEligibilityTest extends TestCase {
 		}
 	}
 
+	public function test_theme_stylesheet_validation_and_update_themes_rules_share_the_same_eligibility(): void {
+		$folder_191 = str_repeat( 't', 191 );
+		$folder_192 = str_repeat( 't', 192 );
+
+		foreach ( array( 'my-theme', 'My_Theme.2', $folder_191 ) as $stylesheet ) {
+			self::assertTrue( PackageConnectionEligibility::is_supported_theme_stylesheet( $stylesheet ), $stylesheet );
+			self::assertTrue( PackageConnectionEligibility::is_supported_identifier( 'theme', $stylesheet ), $stylesheet );
+		}
+		foreach ( array( '', 'nested/subtheme', '../theme', '.hidden', 'theme.', 'con', 'theme name', "theme\n", '<b>theme</b>', $folder_192 ) as $stylesheet ) {
+			self::assertFalse( PackageConnectionEligibility::is_supported_theme_stylesheet( $stylesheet ), $stylesheet );
+			self::assertFalse( PackageConnectionEligibility::is_supported_identifier( 'theme', $stylesheet ), $stylesheet );
+		}
+		self::assertTrue( PackageConnectionEligibility::is_supported_identifier( 'plugin', 'my-plugin/my-plugin.php' ) );
+		self::assertFalse( PackageConnectionEligibility::is_supported_identifier( 'plugin', 'my-theme' ) );
+		self::assertFalse( PackageConnectionEligibility::is_supported_identifier( 'other', 'my-theme' ) );
+
+		$eligibility = new PackageConnectionEligibility(
+			array( self::github(), self::bitbucket() ),
+			self::record(
+				array( 'vendor-theme' => (object) array( 'new_version' => '2.0' ) ),
+				array( 'twentytwentyfive' => (object) array( 'new_version' => '1.1' ) ),
+				array(
+					'custom-theme'     => '1.0.0',
+					'no-version-theme' => '',
+					'vendor-theme'     => '1.0',
+					'twentytwentyfive' => '1.1',
+				)
+			)
+		);
+
+		self::assertSame( self::match( 'gh', 'Owner/my-theme' ), $eligibility->connection( 'my-theme', 'https://github.com/Owner/my-theme', '1.0.0' ) );
+		self::assertSame( self::match( 'bb', 'workspace/bb-theme' ), $eligibility->connection( 'bb-theme', 'https://bitbucket.org/workspace/bb-theme', '1.0.0' ) );
+		self::assertSame( self::NONE, $eligibility->connection( 'private-theme', 'false', '1.0.0' ) );
+		self::assertSame( self::NONE, $eligibility->connection( 'custom-theme', '', '1.0.0' ) );
+		self::assertSame( self::NONE, $eligibility->connection( 'no-version-theme', '', '' ) );
+		self::assertNull( $eligibility->connection( 'custom-theme', '', '2.0.0' ) );
+		self::assertNull( $eligibility->connection( 'unchecked-theme', '', '1.0.0' ) );
+		self::assertNull( $eligibility->connection( 'twentytwentyfive', '', '1.1' ) );
+		self::assertNull( $eligibility->connection( 'twentytwentyfive', 'false', '1.1' ) );
+		self::assertNull( $eligibility->connection( 'twentytwentyfive', 'https://github.com/owner/twentytwentyfive', '1.1' ) );
+		self::assertNull( $eligibility->connection( 'vendor-theme', '', '1.0' ) );
+		self::assertNull( $eligibility->connection( 'vendor-theme', 'false', '1.0' ) );
+		self::assertNull( $eligibility->connection( 'wporg-theme', 'https://wordpress.org/themes/twentytwentyfive/', '1.0' ) );
+		self::assertNull( $eligibility->connection( 'third-party', 'https://vendor.example/theme-updates', '1.0' ) );
+	}
+
 	/** @return array{provider: string, repository: string} */
 	private static function match( string $provider, string $repository ): array {
 		return array(

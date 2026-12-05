@@ -743,8 +743,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 
 		self::assertStringNotContainsString( 'value="activate-plugins"', $html );
 		self::assertStringNotContainsString( 'value="deactivate-plugins"', $html );
-		self::assertStringNotContainsString( 'ran-booster-package-row__wordpress-state', $html );
-		self::assertStringNotContainsString( '>WordPress</span>', $html );
+		self::assertMatchesRegularExpression( '/ran-booster-package-row__wordpress-state">\\s*<span class="ran-booster-package-row__state-label">WordPress<\\/span>\\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">Inactive<\\/span>/', $html );
 		self::assertMatchesRegularExpression( '/ran-booster-package-row__update-state">\\s*<span class="ran-booster-package-row__state-label">Updates<\\/span>\\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-stable-intent" data-ran-booster-badge data-ran-booster-badge-intent="stable">Automatic<\\/span>/', $html );
 		self::assertStringContainsString( '>Updates</span>', $html );
 		self::assertStringContainsString( '>Automatic</span>', $html );

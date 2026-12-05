@@ -495,7 +495,7 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_cached_older_nonce_is_discarded_before_completion_comparison(): void {
 		require_once __DIR__ . '/BranchEvidenceCacheWordPressFunctions.php';
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$store                                   = new class(new \RAN\Activity\ActivityStore( new \RAN\Tests\Support\BranchActivityConnection(), 'test_activity' )) extends RepositoryBranchCheckEvidenceStore {
 			protected function acquire_mutation_lock(): bool {
 				return true; }
@@ -595,7 +595,7 @@ final class InMemoryRepositoryBranchCheckEvidenceStore extends RepositoryBranchC
 
 	/** @param callable(): bool|null $acquire_mutation_lock @param callable(): bool|null $release_mutation_lock */
 	public function __construct( ?callable $acquire_mutation_lock = null, ?callable $release_mutation_lock = null ) {
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$this->database                          = new \RAN\Tests\Support\BranchActivityConnection();
 		parent::__construct( new \RAN\Activity\ActivityStore( $this->database, 'test_activity' ) );
 		$this->acquire_mutation_lock_callback = \Closure::fromCallable( $acquire_mutation_lock ?? static fn (): bool => true );

@@ -73,14 +73,17 @@ final class InMemoryActivityConnection implements DeploymentWriteConnection {
 			}
 			return 0;
 		}
-		if ( 1 === preg_match( "/^UPDATE \\S+ SET status = '(.*?)', reason = '(.*?)', message = '.*?', remediation = '.*?', facts = '(.*?)', effect = '(.*?)', completed_at = '(.*?)' WHERE id = (\\d+) AND status = 'incomplete'$/s", $query, $match ) ) {
+		if ( 1 === preg_match( "/^UPDATE \\S+ SET status = '(.*?)', reason = '(.*?)', message = '.*?', remediation = '.*?', facts = '(.*?)', effect = '(.*?)', completed_at = '(.*?)', deployment_attempt_id = (NULL|\\d+), deployment_state = (NULL|'[^']*'), deployment_resolved_at = (NULL|'[^']*') WHERE id = (\\d+) AND status = 'incomplete'$/s", $query, $match ) ) {
 			foreach ( $this->rows as $index => $row ) {
-				if ( $row['id'] === (int) $match[6] && 'incomplete' === $row['status'] ) {
-					$this->rows[ $index ]['status']       = $match[1];
-					$this->rows[ $index ]['reason']       = $match[2];
-					$this->rows[ $index ]['facts']        = stripslashes( $match[3] );
-					$this->rows[ $index ]['effect']       = $match[4];
-					$this->rows[ $index ]['completed_at'] = $match[5];
+				if ( $row['id'] === (int) $match[9] && 'incomplete' === $row['status'] ) {
+					$this->rows[ $index ]['status']                 = $match[1];
+					$this->rows[ $index ]['reason']                 = $match[2];
+					$this->rows[ $index ]['facts']                  = stripslashes( $match[3] );
+					$this->rows[ $index ]['effect']                 = $match[4];
+					$this->rows[ $index ]['completed_at']           = $match[5];
+					$this->rows[ $index ]['deployment_attempt_id']  = 'NULL' === $match[6] ? null : (int) $match[6];
+					$this->rows[ $index ]['deployment_state']       = 'NULL' === $match[7] ? null : trim( $match[7], "'" );
+					$this->rows[ $index ]['deployment_resolved_at'] = 'NULL' === $match[8] ? null : trim( $match[8], "'" );
 					return 1;
 				}
 			}

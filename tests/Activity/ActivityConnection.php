@@ -5,9 +5,10 @@ declare(strict_types=1);
 namespace RAN\Tests\Activity;
 
 use RAN\Storage\DeploymentWriteConnection;
+use RAN\Storage\SchemaConnection;
 
 /** Scripted connection makes failed reads and conditional-write races explicit. */
-final class ActivityConnection implements DeploymentWriteConnection {
+final class ActivityConnection extends SchemaConnection implements DeploymentWriteConnection {
 	/** A scripted row's completion time that stands for the one the store's own write took from the clock. */
 	public const WRITTEN = '(written)';
 	/** @var list<array{sql:string,args:list<mixed>}> */
@@ -18,47 +19,158 @@ final class ActivityConnection implements DeploymentWriteConnection {
 	public array $inserted = array();
 	/** @var list<mixed> */
 	public array $read_results = array();
-	/** @var list<int|false> */
+	/** @var list<int|bool> */
 	public array $query_results = array();
 	/** @var list<string> */
-	public array $insert_tables      = array();
-	public ?\Throwable $read_failure = null;
-	public bool $fail_insert         = false;
-	public string|null $engine       = 'InnoDB';
-	/** @var list<array{index_name:string,non_unique:int,columns:string,prefixes:int}>|null */
-	public ?array $indexes = array(
-		array(
-			'index_name' => 'PRIMARY',
-			'non_unique' => 0,
-			'columns'    => 'id',
-			'prefixes'   => 0,
-		),
-		array(
-			'index_name' => 'correlation',
-			'non_unique' => 0,
-			'columns'    => 'correlation',
-			'prefixes'   => 0,
-		),
-		array(
-			'index_name' => 'history',
-			'non_unique' => 1,
-			'columns'    => 'sort_at,id',
-			'prefixes'   => 0,
-		),
-		array(
-			'index_name' => 'summary',
-			'non_unique' => 1,
-			'columns'    => 'context_key,purpose,id',
-			'prefixes'   => 0,
-		),
-	);
+	public array $insert_tables        = array();
+	public ?\Throwable $read_failure   = null;
+	public bool $fail_insert           = false;
+	public string|null $engine         = 'InnoDB';
+	public string $charset_collate     = 'DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci';
+	public int $lower_case_table_names = 0;
+	public ?string $stored_table_name  = null;
+	/** @var list<array{Field:string,Type:string,Null:string,Default:?string,Extra:string}>|null */
+	public ?array $columns = null;
+	/** @var list<array{Key_name:string,Non_unique:int,Seq_in_index:int,Column_name:string,Sub_part:?int}>|null */
+	public ?array $indexes = null;
+
+	public function __construct() {
+		$this->columns = self::default_columns();
+		$this->indexes = self::default_indexes();
+	}
+
+	/** @return list<array{Field:string,Type:string,Null:string,Default:?string,Extra:string}> */
+	public static function default_columns( bool $include_projections = true ): array {
+		$columns = array(
+			self::column_row( 'id', 'bigint(20) unsigned', 'NO', null, 'auto_increment' ),
+			self::column_row( 'correlation', 'char(32)' ),
+			self::column_row( 'sort_at', 'datetime' ),
+			self::column_row( 'started_at', 'datetime' ),
+			self::column_row( 'completed_at', 'datetime', 'YES' ),
+			self::column_row( 'provider', 'varchar(32)' ),
+			self::column_row( 'subject_type', 'varchar(16)' ),
+			self::column_row( 'subject_identity', 'varbinary(255)' ),
+			self::column_row( 'adoption_token', 'varbinary(643)', 'YES' ),
+			self::column_row( 'context', 'varbinary(2048)' ),
+			self::column_row( 'context_key', 'char(64)' ),
+			self::column_row( 'operation', 'varchar(96)' ),
+			self::column_row( 'purpose', 'varchar(32)', 'YES' ),
+			self::column_row( 'provenance', 'varchar(16)' ),
+			self::column_row( 'actor', 'bigint(20) unsigned' ),
+			self::column_row( 'status', 'varchar(16)' ),
+			self::column_row( 'stage', 'varchar(96)', 'NO', '' ),
+			self::column_row( 'reason', 'varchar(96)', 'NO', '' ),
+			self::column_row( 'message', 'text' ),
+			self::column_row( 'remediation', 'text' ),
+			self::column_row( 'facts', 'text' ),
+			self::column_row( 'effect', 'varchar(16)', 'NO', 'none' ),
+		);
+		if ( $include_projections ) {
+			$columns[] = self::column_row( 'deployment_attempt_id', 'bigint(20) unsigned', 'YES' );
+			$columns[] = self::column_row( 'deployment_state', 'varchar(20)', 'YES' );
+			$columns[] = self::column_row( 'deployment_resolved_at', 'datetime', 'YES' );
+		}
+		return $columns;
+	}
+
+	/** @return list<array{Key_name:string,Non_unique:int,Seq_in_index:int,Column_name:string,Sub_part:?int}> */
+	public static function default_indexes( bool $include_projections = true ): array {
+		$indexes = array(
+			self::index_row( 'PRIMARY', 0, 1, 'id' ),
+			self::index_row( 'correlation', 0, 1, 'correlation' ),
+			self::index_row( 'history', 1, 1, 'sort_at' ),
+			self::index_row( 'history', 1, 2, 'id' ),
+			self::index_row( 'summary', 1, 1, 'context_key' ),
+			self::index_row( 'summary', 1, 2, 'purpose' ),
+			self::index_row( 'summary', 1, 3, 'id' ),
+		);
+		if ( $include_projections ) {
+			$indexes[] = self::index_row( 'deployment_state', 1, 1, 'deployment_state' );
+			$indexes[] = self::index_row( 'deployment_state', 1, 2, 'deployment_resolved_at' );
+			$indexes[] = self::index_row( 'deployment_state', 1, 3, 'deployment_attempt_id' );
+			$indexes[] = self::index_row( 'deployment_state', 1, 4, 'id' );
+			$indexes[] = self::index_row( 'deployment_decisive', 1, 1, 'deployment_attempt_id' );
+			$indexes[] = self::index_row( 'deployment_decisive', 1, 2, 'context_key' );
+			$indexes[] = self::index_row( 'deployment_decisive', 1, 3, 'completed_at' );
+			$indexes[] = self::index_row( 'deployment_decisive', 1, 4, 'id' );
+		}
+		return $indexes;
+	}
+
+	/** @return array{Field:string,Type:string,Null:string,Default:?string,Extra:string} */
+	public static function column_row( string $field, string $type, string $nullable = 'NO', ?string $default_value = null, string $extra = '' ): array {
+		return array(
+			'Field'   => $field,
+			'Type'    => $type,
+			'Null'    => $nullable,
+			'Default' => $default_value,
+			'Extra'   => $extra,
+		);
+	}
+
+	/** @return array{Key_name:string,Non_unique:int,Seq_in_index:int,Column_name:string,Sub_part:?int} */
+	public static function index_row( string $key_name, int $non_unique, int $seq, string $column, ?int $sub_part = null ): array {
+		return array(
+			'Key_name'     => $key_name,
+			'Non_unique'   => $non_unique,
+			'Seq_in_index' => $seq,
+			'Column_name'  => $column,
+			'Sub_part'     => $sub_part,
+		);
+	}
+
+	public function get_charset_collate(): string {
+		return $this->charset_collate;
+	}
+
+	public function esc_like( string $value ): string {
+		return addcslashes( $value, '_%\\' );
+	}
 
 	public function prepare( string $query, mixed ...$arguments ): mixed {
 		$this->prepared[] = array(
 			'sql'  => $query,
 			'args' => array_values( $arguments ),
 		);
+		if ( str_starts_with( $query, 'SHOW TABLE STATUS ' ) ) {
+			$name = is_string( $arguments[ count( $arguments ) - 1 ] ?? null ) ? $arguments[ count( $arguments ) - 1 ] : '';
+			return str_replace( '%s', "'" . $name . "'", $query );
+		}
+		if ( str_starts_with( $query, 'SHOW COLUMNS ' ) || str_starts_with( $query, 'SHOW INDEX ' ) ) {
+			$name = is_string( $arguments[ count( $arguments ) - 1 ] ?? null ) ? $arguments[ count( $arguments ) - 1 ] : '';
+			return str_replace( '%i', '`' . $name . '`', $query );
+		}
 		return $query;
+	}
+
+	public function get_var( string $query ): mixed {
+		$this->queries[] = $query;
+		if ( 'SELECT @@lower_case_table_names' === $query ) {
+			return (string) $this->lower_case_table_names;
+		}
+		return null;
+	}
+
+	public function get_row( string $query ): mixed {
+		$this->queries[] = $query;
+		if ( null !== $this->read_failure ) {
+			throw $this->read_failure;
+		}
+		if ( 1 === preg_match( "/^SHOW TABLE STATUS WHERE (LOWER\\(Name\\)|Name) = '([^']+)'$/", $query, $match ) ) {
+			$queried = $match[2];
+			$actual  = $this->stored_table_name ?? ( 1 === $this->lower_case_table_names ? strtolower( $queried ) : $queried );
+			$matches = 'LOWER(Name)' === $match[1]
+				? strtolower( $actual ) === $queried
+				: $actual === $queried;
+			if ( ! $matches ) {
+				return null;
+			}
+			return (object) array(
+				'Name'   => $actual,
+				'Engine' => $this->engine,
+			);
+		}
+		return null;
 	}
 
 	public function get_results( string $query ): mixed {
@@ -66,10 +178,10 @@ final class ActivityConnection implements DeploymentWriteConnection {
 		if ( null !== $this->read_failure ) {
 			throw $this->read_failure;
 		}
-		if ( str_contains( $query, 'information_schema.TABLES' ) ) {
-			return array( (object) array( 'engine' => $this->engine ) );
+		if ( str_starts_with( $query, 'SHOW COLUMNS ' ) ) {
+			return null === $this->columns ? false : array_map( static fn ( array $row ): object => (object) $row, $this->columns );
 		}
-		if ( str_contains( $query, 'information_schema.STATISTICS' ) ) {
+		if ( str_starts_with( $query, 'SHOW INDEX ' ) ) {
 			return null === $this->indexes ? false : array_map( static fn ( array $row ): object => (object) $row, $this->indexes );
 		}
 		if ( str_starts_with( $query, 'SELECT id FROM ' ) && str_contains( $query, 'correlation =' ) ) {
@@ -103,7 +215,7 @@ final class ActivityConnection implements DeploymentWriteConnection {
 		return null;
 	}
 
-	public function query( string $query ): mixed {
+	public function query( string $query ): int|bool {
 		$this->queries[] = $query;
 		return array_shift( $this->query_results ) ?? 1;
 	}

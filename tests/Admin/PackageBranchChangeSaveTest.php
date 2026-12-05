@@ -371,7 +371,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 
 	public function test_working_copy_refusal_reports_working_copy_copy_and_restores_stored_branch(): void {
 		$correlation                             = str_repeat( 'c', 32 );
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$activity_db                             = new ActivityConnection();
 		$activity_db->read_results               = array(
 			array(

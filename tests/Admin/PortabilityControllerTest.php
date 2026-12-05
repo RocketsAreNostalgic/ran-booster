@@ -1707,7 +1707,7 @@ final class PortabilityControllerTest extends TestCase {
 	}
 
 	public function test_a_failed_activity_write_after_the_download_prints_nothing_and_still_logs_the_export(): void {
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$database                                = new class() implements \RAN\Storage\DeploymentWriteConnection {
 			public function prepare( string $query, mixed ...$arguments ): mixed {
 				unset( $arguments );
@@ -1763,7 +1763,7 @@ final class PortabilityControllerTest extends TestCase {
 
 	/** A controller whose export stores its Activity row and reads it back for the announcement. */
 	private function recording_export_controller(): PortabilityController {
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$database                                = new \RAN\Tests\Activity\ActivityConnection();
 		$database->read_results                  = array(
 			array(
@@ -1867,7 +1867,7 @@ namespace {
 			throw new \ErrorException( $message, 0, $level );
 		}
 	);
-	$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+	$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 	$database = new \RAN\Tests\Activity\ActivityConnection();
 	// The stored export row the announcement reads back.
 	$database->read_results = array(
@@ -2047,7 +2047,7 @@ PHP;
 	}
 
 	public function test_a_throwing_activity_listener_runs_after_the_apply_result_and_never_becomes_a_failed_install(): void {
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$plugins                                 = $this->createStub( PluginRepository::class );
 		$themes                                  = $this->createStub( ThemeRepository::class );
 		$provider                                = $this->createStub( \RAN\RepositoryProvider\RepositoryProvider::class );
@@ -2173,7 +2173,7 @@ PHP;
 
 	/** @return list<string> */
 	private function record_export( PackageBlueprint $blueprint, \RAN\Tests\Activity\ActivityConnection $database ): array {
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$controller                              = new PortabilityController(
 			( new ReflectionClass( ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
 			new BlueprintArchive(),
@@ -4498,7 +4498,7 @@ PHP;
 		$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'example/example.php' => $package ) );
 		$themes->method( 'all_deployment_themes' )->willReturn( array() );
 
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$this->export_activity                   = new \RAN\Tests\Activity\ActivityConnection();
 
 		return new PortabilityController(

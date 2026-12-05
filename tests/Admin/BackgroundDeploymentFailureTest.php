@@ -330,7 +330,7 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 	public function test_background_notice_uses_exact_retained_fact_but_email_and_filter_do_not(): void {
 		$row                                     = $this->row( 1, 'working-copy', 'example', 'webhook', DeploymentOutcome::CODE_POLICY_BLOCKED );
 		$this->database->rows                    = array( $row );
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$db                                      = new \RAN\Tests\Activity\ActivityConnection();
 		$facts                                   = array(
 			'branch_refusal'                 => 'target_is_working_copy',

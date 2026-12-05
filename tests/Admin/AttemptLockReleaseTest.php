@@ -45,7 +45,7 @@ final class AttemptLockReleaseTest extends TestCase {
 		$this->database->rows    = array( self::attempt_row() );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The updater lock and attempt journal read through this isolated fake.
 		$GLOBALS['wpdb']                               = $this->database;
-		$GLOBALS['ran_booster_activity_options']       = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options']       = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$GLOBALS['ran_booster_test_capabilities']      = array();
 		$GLOBALS['ran_booster_test_nonce_valid']       = true;
 		$GLOBALS['ran_booster_test_nonce_checks']      = array();

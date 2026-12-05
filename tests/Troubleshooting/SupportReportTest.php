@@ -155,7 +155,7 @@ final class SupportReportTest extends TestCase {
 				),
 			),
 		);
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$plugins                                 = new class() extends PluginRepository {
 			public function support_snapshot( int $limit = 100 ): array {
 				return array(
@@ -372,7 +372,7 @@ final class SupportReportTest extends TestCase {
 				),
 			),
 		);
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$facts                                   = new InstallationFacts( new ProviderRegistry() );
 		$text                                    = ( new SupportReport( $facts, activity: new ActivityStore( $connection ) ) )->generate( array() )['text'];
 		$data                                    = json_decode( $text, true, 512, JSON_THROW_ON_ERROR );
@@ -572,7 +572,7 @@ final class SupportReportTest extends TestCase {
 				array( 'plugin', 'theme', 'repository', 'provider', 'unrecognized' )
 			),
 		);
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$text                                    = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), activity: new ActivityStore( $connection ) ) )->generate( array() )['text'];
 		$records                                 = json_decode( $text, true, 512, JSON_THROW_ON_ERROR )['sections']['activity']['data']['records'];
 		self::assertSame( array( 'Package 1', 'Package 1', 'Repository 1', 'Provider 1', 'Subject 1' ), array_column( $records, 'subject' ) );
@@ -628,7 +628,7 @@ final class SupportReportTest extends TestCase {
 				),
 			),
 		);
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$text                                    = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), activity: new ActivityStore( $connection ) ) )->generate( array() )['text'];
 		$record                                  = json_decode( $text, true, 512, JSON_THROW_ON_ERROR )['sections']['activity']['data']['records'][0];
 		self::assertSame( array( 'Site', 'None', 'blueprint.export', 'succeeded', 'blueprint.exported' ), array( $record['subject'], $record['provider'], $record['operation'], $record['status'], $record['reason'] ) );

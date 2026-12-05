@@ -1027,7 +1027,7 @@ final class RemovalThemeRepository extends ThemeRepository {
 final class RemovalBranchCheckEvidenceStore extends RepositoryBranchCheckEvidenceStore {
 	public function __construct() {
 		require_once __DIR__ . '/Activity/ActivityWordPressFunctions.php';
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		parent::__construct( new \RAN\Activity\ActivityStore( new \RAN\Tests\Support\BranchActivityConnection(), 'test_activity' ) );
 	}
 

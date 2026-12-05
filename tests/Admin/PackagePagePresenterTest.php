@@ -23,7 +23,7 @@ final class PackagePagePresenterTest extends TestCase {
 	public function test_status_filter_keeps_failed_and_review_updates_from_one_read(): void {
 		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
 		require_once __DIR__ . '/../Activity/ActivityConnection.php';
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$token                                   = 'gh:repository-1:11111111-1111-4111-8111-111111111111';
 		$packages                                = array();
 		foreach ( array( 'failed', 'review', 'clear', 'untracked' ) as $slug ) {

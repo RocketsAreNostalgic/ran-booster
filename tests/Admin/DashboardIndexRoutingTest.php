@@ -4922,8 +4922,8 @@ final class DashboardIndexRoutingTest extends TestCase {
 	private function release_check_activity( array $reads, \RAN\Deployment\DeploymentPolicy $policy = \RAN\Deployment\DeploymentPolicy::DISABLED ): array {
 		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
 		require_once __DIR__ . '/../Activity/ActivityConnection.php';
-		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ]     = '1';
-		$GLOBALS['ran_booster_storage_test_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = '1';
+		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ]     = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
+		$GLOBALS['ran_booster_storage_test_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
 		$connection               = new \RAN\Tests\Activity\ActivityConnection();
 		$connection->read_results = $reads;
 		$package                  = $this->managed_package( 'example/example.php', 'Example Plugin', 'repository-1', \RAN\PackageSource::RELEASE_ASSET, policy: $policy );
@@ -4965,8 +4965,8 @@ final class DashboardIndexRoutingTest extends TestCase {
 	public function test_a_real_settings_revision_bump_keeps_the_established_release_observation(): void {
 		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
 		require_once __DIR__ . '/../Activity/ActivityConnection.php';
-		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ]     = '1';
-		$GLOBALS['ran_booster_storage_test_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = '1';
+		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ]     = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
+		$GLOBALS['ran_booster_storage_test_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
 		$package = \RAN\Plugin::from_wp_array(
 			'example/example.php',
 			array(
@@ -5282,8 +5282,8 @@ final class DashboardIndexRoutingTest extends TestCase {
 
 	public function test_shared_activity_page_uses_the_activity_store_and_bounds_the_page(): void {
 		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
-		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ]     = '1';
-		$GLOBALS['ran_booster_storage_test_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = '1';
+		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ]     = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
+		$GLOBALS['ran_booster_storage_test_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
 		$database       = new DashboardActivityWpdb();
 		$database->rows = array( DashboardActivityWpdb::attempt( 1, 'succeeded' ), DashboardActivityWpdb::attempt( 2, 'failed' ) );
 		$time           = (string) $database->rows[0]['created_at'];
@@ -5361,7 +5361,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 
 	public function test_activity_history_filters_the_exact_installed_plugin_identifier(): void {
 		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
-		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = '1';
+		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
 		$database = new DashboardActivityWpdb();
 		foreach ( array( 'example/first.php', 'example/second.php', 'example/Second.php' ) as $index => $identifier ) {
 			$database->activity_rows[] = array(
@@ -5391,7 +5391,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 
 	public function test_site_rows_offer_non_package_events_and_show_only_without_a_provider_filter(): void {
 		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
-		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = '1';
+		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
 		$database                  = new DashboardActivityWpdb();
 		$database->activity_rows[] = array(
 			'id'               => 1,
@@ -5431,7 +5431,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 
 	public function test_activity_filter_choices_are_exact_retained_tuples_and_reset_stale_controls(): void {
 		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
-		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = '1';
+		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
 		$database = new DashboardActivityWpdb();
 		foreach ( array(
 			array( 'gh', 'plugin', 'same/package.php' ),
@@ -5528,7 +5528,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 
 	public function test_non_package_subject_keeps_a_matching_cursor_and_resets_when_changed(): void {
 		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
-		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = '1';
+		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
 		$database = new DashboardActivityWpdb();
 		foreach ( range( 26, 1 ) as $id ) {
 			$database->activity_rows[] = array(
@@ -5808,7 +5808,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 
 	private function empty_activity_store(): \RAN\Activity\ActivityStore {
 		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
-		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = '1';
+		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
 		return new \RAN\Activity\ActivityStore( new DashboardActivityWpdb(), 'wp_ran_booster_activity' );
 	}
 
@@ -6389,7 +6389,7 @@ final class DashboardBranchCheckEvidenceStore extends RepositoryBranchCheckEvide
 
 	public function __construct() {
 		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$this->database                          = new \RAN\Tests\Support\BranchActivityConnection();
 		parent::__construct( new \RAN\Activity\ActivityStore( $this->database, 'test_activity' ) );
 	}

@@ -85,7 +85,7 @@ $secret_label = match ( $secret_coverage ) {
 // The webhook screens' primary site reason; an unknown cause has no destination yet.
 $receiver_reason = \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::primary_site_reason( $site_reasons );
 $receiver_label  = match ( true ) {
-	$receiver_ready           => esc_html__( 'The site exposes a structurally valid HTTPS webhook endpoint.', 'ran-booster' ),
+	$receiver_ready           => esc_html( \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::receiver_ready_message() ),
 	null !== $receiver_reason => (string) \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::site_reason_message( $receiver_reason, true ),
 	default                   => esc_html__( 'Webhook setup is unavailable until Booster can confirm this managed repository.', 'ran-booster' ),
 };

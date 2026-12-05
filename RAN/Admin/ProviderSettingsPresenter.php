@@ -1368,8 +1368,10 @@ final readonly class ProviderSettingsPresenter {
 			'type'              => $type,
 			'identifier'        => $identifier,
 			'display_name'      => $package->get_display_name(),
-			'settings_url'      => ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) )
-				. '?page=' . $page . '&package=' . rawurlencode( $identifier ),
+			'settings_url'      => $this->can_open_package( $type )
+				? ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) )
+					. '?page=' . $page . '&package=' . rawurlencode( $identifier )
+				: '',
 			'source'            => $source->value,
 			'source_revision'   => $package->get_source_revision(),
 			'branch'            => (string) $package->get_branch(),
@@ -1616,10 +1618,15 @@ final readonly class ProviderSettingsPresenter {
 		$page = 'plugin' === $package['type'] ? 'ran-booster-plugins' : 'ran-booster-themes';
 
 		return $package + array(
-			'edit_url' => $package['installed']
+			'edit_url' => $package['installed'] && $this->can_open_package( $package['type'] )
 				? 'admin.php?page=' . rawurlencode( $page ) . '&package=' . rawurlencode( $package['identifier'] )
 				: null,
 		);
+	}
+
+	private function can_open_package( string $type ): bool {
+		return current_user_can( 'manage_options' )
+			&& current_user_can( 'theme' === $type ? 'update_themes' : 'update_plugins' );
 	}
 
 	/**
@@ -1790,9 +1797,8 @@ final readonly class ProviderSettingsPresenter {
 		$provider_has_webhooks = ! empty( $provider['capabilities']['webhooks'] ) && ( ! empty( $provider['webhook_scopes'] ) || array() !== $webhook_rows );
 		$summaries             = $this->profile_summaries(
 			$storage_unavailable,
-			$this->needs_attention( $credential_projection['rows'] ),
+			$credential_projection['rows'],
 			$this->needs_attention( $webhook_rows ),
-			count( $credential_projection['rows'] ),
 			count( $webhook_rows ),
 			(int) ( $data['automaticPackageCount'] ?? 0 ),
 			$stored_webhooks > $webhook_limit ? $webhook_limit : 0
@@ -1844,6 +1850,7 @@ final readonly class ProviderSettingsPresenter {
 			'webhook_row_count'                 => count( $webhook_rows ),
 			'webhook_secret_limit'              => $webhook_limit,
 			'webhook_at_capacity'               => $stored_webhooks >= $webhook_limit,
+			'webhook_over_limit'                => $stored_webhooks > $webhook_limit,
 			'webhook_owner_scope'               => isset( $scope_labels['owner'] ),
 			'ready_webhook_profile_count'       => count( array_filter( $webhook_rows, static fn ( array $row ): bool => 'ready' === ( $row['status_key'] ?? null ) ) ),
 			'credential_summary'                => $summaries['credential'],
@@ -2148,20 +2155,25 @@ final readonly class ProviderSettingsPresenter {
 	}
 
 	/**
+	 * @param list<array<string,mixed>> $credential_rows
 	 * @param int $exceeded_limit The signing-secret limit when saved secrets exceed it, so intake refuses every delivery; 0 otherwise.
-	 * @return array{credential:array{tone:string,status:string,heading:string,description:string},webhook:array{tone:string,status:string,heading:string,description:string}}
+	 * @return array{
+	 *   credential: array{
+	 *     tone: string,
+	 *     status: string,
+	 *     heading: string,
+	 *     description: string,
+	 *     affected_packages: list<array{type: string, identifier: string, installed: bool, edit_url: ?string}>,
+	 *     affected_packages_omitted: int
+	 *   },
+	 *   webhook: array{tone: string, status: string, heading: string, description: string}
+	 * }
 	 */
-	private function profile_summaries( bool $storage_unavailable, bool $credential_attention, bool $webhook_attention, int $credential_count, int $webhook_count, int $automatic_count, int $exceeded_limit = 0 ): array {
-		$credential_problem = $storage_unavailable || $credential_attention;
-		$webhook_problem    = $storage_unavailable || 0 < $exceeded_limit || $webhook_attention || ( 0 === $webhook_count && 0 < $automatic_count );
+	private function profile_summaries( bool $storage_unavailable, array $credential_rows, bool $webhook_attention, int $webhook_count, int $automatic_count, int $exceeded_limit = 0 ): array {
+		$webhook_problem = $storage_unavailable || 0 < $exceeded_limit || $webhook_attention || ( 0 === $webhook_count && 0 < $automatic_count );
 
 		return array(
-			'credential' => array(
-				'tone'        => $credential_problem ? 'attention' : ( 0 < $credential_count ? 'ready' : 'pending' ),
-				'status'      => $credential_problem ? __( 'Needs attention', 'ran-booster' ) : ( 0 < $credential_count ? __( 'Ready', 'ran-booster' ) : __( 'Not set up', 'ran-booster' ) ),
-				'heading'     => $credential_problem ? __( 'Repository access needs attention', 'ran-booster' ) : ( 0 === $credential_count ? __( 'No credential saved', 'ran-booster' ) : sprintf( /* translators: %d is the number of saved credentials. */ _n( '%d credential saved', '%d credentials saved', $credential_count, 'ran-booster' ), $credential_count ) ),
-				'description' => $storage_unavailable ? __( 'Restore encrypted credential storage before reviewing or changing saved repository access.', 'ran-booster' ) : ( $credential_attention ? __( 'Review saved credentials that are incomplete, expired, or approaching expiry.', 'ran-booster' ) : ( 0 === $credential_count ? __( 'Add a credential when repository access requires one.', 'ran-booster' ) : '' ) ),
-			),
+			'credential' => $this->credential_expiry_summary( $storage_unavailable, $credential_rows ),
 			'webhook'    => array(
 				'tone'        => $webhook_problem ? 'attention' : ( 0 < $webhook_count ? 'ready' : 'pending' ),
 				'status'      => $webhook_problem ? __( 'Needs attention', 'ran-booster' ) : ( 0 === $webhook_count ? __( 'No secret saved', 'ran-booster' ) : __( 'Ready locally', 'ran-booster' ) ),
@@ -2169,6 +2181,148 @@ final readonly class ProviderSettingsPresenter {
 				'description' => $storage_unavailable ? __( 'Restore encrypted credential storage before Push-to-Deploy can verify signed deliveries.', 'ran-booster' ) : ( 0 < $exceeded_limit ? sprintf( /* translators: %d: the Git provider's signing-secret limit. */ __( 'Signed deliveries are refused while more than %d secrets are saved. Remove secrets or raise RAN_BOOSTER_MAX_WEBHOOK_SECRETS.', 'ran-booster' ), $exceeded_limit ) : ( $webhook_attention ? __( 'Review saved signing material whose configuration or managed-package usage could not be confirmed.', 'ran-booster' ) : ( 0 === $webhook_count ? ( 0 < $automatic_count ? __( 'Automatic branch deployments require local signing material before Git provider webhooks can be used safely.', 'ran-booster' ) : __( 'Add local signing material before configuring a Git provider webhook.', 'ran-booster' ) ) : sprintf( /* translators: %d is the number of local secrets that can verify signed deliveries. */ _n( '%d local secret can verify signed deliveries. It does not prove a remote webhook exists.', '%d local secrets can verify signed deliveries. They do not prove a remote webhook exists.', $webhook_count, 'ran-booster' ), $webhook_count ) ) ) ),
 			),
 		);
+	}
+
+	/**
+	 * Build the Repository access summary from existing expiry observations and
+	 * package usage records, replacing the generic "Ready" roll-up (#960).
+	 *
+	 * @param list<array<string,mixed>> $credential_rows
+	 * @return array{
+	 *   tone: string,
+	 *   status: string,
+	 *   heading: string,
+	 *   description: string,
+	 *   affected_packages: list<array{type: string, identifier: string, installed: bool, edit_url: ?string}>,
+	 *   affected_packages_omitted: int
+	 * }
+	 */
+	private function credential_expiry_summary( bool $storage_unavailable, array $credential_rows ): array {
+		$empty_affected = array(
+			'affected_packages'         => array(),
+			'affected_packages_omitted' => 0,
+		);
+		if ( $storage_unavailable ) {
+			return array(
+				'tone'        => 'attention',
+				'status'      => __( 'Needs attention', 'ran-booster' ),
+				'heading'     => __( 'Repository access needs attention', 'ran-booster' ),
+				'description' => __( 'Restore encrypted credential storage before reviewing or changing saved repository access.', 'ran-booster' ),
+			) + $empty_affected;
+		}
+
+		$credential_count = count( $credential_rows );
+		if ( 0 === $credential_count ) {
+			return array(
+				'tone'        => 'pending',
+				'status'      => __( 'Not set up', 'ran-booster' ),
+				'heading'     => __( 'No credential saved', 'ran-booster' ),
+				'description' => __( 'Add a credential when repository access requires one.', 'ran-booster' ),
+			) + $empty_affected;
+		}
+
+		$expired      = array();
+		$expiring     = array();
+		$unconfigured = array();
+		foreach ( $credential_rows as $row ) {
+			$stage = is_array( $row['expiry_status'] ?? null ) && is_string( $row['expiry_status']['stage'] ?? null )
+				? $row['expiry_status']['stage']
+				: '';
+			if ( 'expired' === $stage ) {
+				$expired[] = $row;
+			} elseif ( in_array( $stage, array( 'urgent', 'warning' ), true ) ) {
+				$expiring[] = $row;
+			} elseif ( empty( $row['configured'] ) ) {
+				$unconfigured[] = $row;
+			}
+		}
+
+		$affected_rows = array_merge( $expired, $expiring );
+		if ( array() !== $affected_rows ) {
+			$packages          = array();
+			$usage_unavailable = false;
+			$extra_unlisted    = 0;
+			foreach ( $affected_rows as $row ) {
+				$usage = is_array( $row['usage'] ?? null ) ? $row['usage'] : array();
+				if ( empty( $usage['available'] ) ) {
+					$usage_unavailable = true;
+					continue;
+				}
+				$row_packages    = is_array( $usage['packages'] ?? null ) ? $usage['packages'] : array();
+				$extra_unlisted += max( 0, (int) ( $usage['total'] ?? 0 ) - count( $row_packages ) );
+				foreach ( $row_packages as $package ) {
+					if ( ! is_array( $package ) || ! is_string( $package['type'] ?? null ) || ! is_string( $package['identifier'] ?? null ) ) {
+						continue;
+					}
+					$key              = $package['type'] . ':' . $package['identifier'];
+					$packages[ $key ] = array(
+						'type'       => $package['type'],
+						'identifier' => $package['identifier'],
+						'installed'  => ! empty( $package['installed'] ),
+						'edit_url'   => is_string( $package['edit_url'] ?? null ) ? $package['edit_url'] : null,
+					);
+				}
+			}
+			ksort( $packages, SORT_STRING );
+			$all_packages   = array_values( $packages );
+			$shown_packages = array_slice( $all_packages, 0, 3 );
+			$omitted        = max( 0, count( $all_packages ) - count( $shown_packages ) ) + $extra_unlisted;
+			$affected_total = count( $all_packages ) + $extra_unlisted;
+			$expired_count  = count( $expired );
+			$expiring_count = count( $expiring );
+			$heading        = match ( true ) {
+				0 < $expired_count && 0 < $expiring_count => sprintf(
+					/* translators: 1: number of expired credentials, 2: number of credentials expiring within 30 days. */
+					__( '%1$d expired, %2$d expiring within 30 days', 'ran-booster' ),
+					$expired_count,
+					$expiring_count
+				),
+				0 < $expired_count => sprintf(
+					/* translators: %d is the number of expired credentials. */
+					_n( '%d credential expired', '%d credentials expired', $expired_count, 'ran-booster' ),
+					$expired_count
+				),
+				default => sprintf(
+					/* translators: %d is the number of credentials expiring within 30 days. */
+					_n( '%d credential expiring within 30 days', '%d credentials expiring within 30 days', $expiring_count, 'ran-booster' ),
+					$expiring_count
+				),
+			};
+			$description = 0 < $affected_total
+				? sprintf(
+					/* translators: %d is the number of managed packages using expired or expiring credentials. */
+					_n( '%d managed package affected.', '%d managed packages affected.', $affected_total, 'ran-booster' ),
+					$affected_total
+				)
+				: ( $usage_unavailable
+					? __( 'Affected packages could not be verified.', 'ran-booster' )
+					: __( 'No managed packages currently use these credentials.', 'ran-booster' ) );
+
+			return array(
+				'tone'                      => 'attention',
+				'status'                    => 0 < $expired_count ? __( 'Expired', 'ran-booster' ) : __( 'Expiring soon', 'ran-booster' ),
+				'heading'                   => $heading,
+				'description'               => $description,
+				'affected_packages'         => $shown_packages,
+				'affected_packages_omitted' => $omitted,
+			);
+		}
+
+		if ( array() !== $unconfigured ) {
+			return array(
+				'tone'        => 'attention',
+				'status'      => __( 'Needs attention', 'ran-booster' ),
+				'heading'     => __( 'Repository access needs attention', 'ran-booster' ),
+				'description' => __( 'Review saved credentials that are not configured.', 'ran-booster' ),
+			) + $empty_affected;
+		}
+
+		return array(
+			'tone'        => 'neutral',
+			'status'      => __( 'No expiry alerts', 'ran-booster' ),
+			'heading'     => sprintf( /* translators: %d is the number of saved credentials. */ _n( '%d credential saved', '%d credentials saved', $credential_count, 'ran-booster' ), $credential_count ),
+			'description' => __( 'No saved credentials are expired or expiring within 30 days.', 'ran-booster' ),
+		) + $empty_affected;
 	}
 
 

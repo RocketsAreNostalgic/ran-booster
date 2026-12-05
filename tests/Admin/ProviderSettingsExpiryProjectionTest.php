@@ -132,13 +132,18 @@ final class ProviderSettingsExpiryProjectionTest extends TestCase {
 	}
 
 	public function test_profile_summaries_use_the_approved_copy(): void {
-		$presenter = $this->presenter( $this->createStub( SecretsFile::class ), new InMemoryCredentialExpiryObservationStore(), new CredentialUsageDatabase() );
-		$method    = new \ReflectionMethod( $presenter, 'profile_summaries' );
-		$one       = $method->invoke( $presenter, false, false, false, 1, 1, 0 );
-		$many      = $method->invoke( $presenter, false, false, false, 2, 2, 0 );
+		$presenter   = $this->presenter( $this->createStub( SecretsFile::class ), new InMemoryCredentialExpiryObservationStore(), new CredentialUsageDatabase() );
+		$method      = new \ReflectionMethod( $presenter, 'profile_summaries' );
+		$healthy_row = array(
+			'configured'    => true,
+			'expiry_status' => array( 'stage' => 'future' ),
+		);
+		$one         = $method->invoke( $presenter, false, array( $healthy_row ), false, 1, 1, 0 );
+		$many        = $method->invoke( $presenter, false, array( $healthy_row ), false, 2, 2, 0 );
 		self::assertIsArray( $one );
 		self::assertIsArray( $many );
-		self::assertSame( '', $one['credential']['description'] ?? null );
+		self::assertSame( 'No expiry alerts', $one['credential']['status'] ?? null );
+		self::assertSame( 'No saved credentials are expired or expiring within 30 days.', $one['credential']['description'] ?? null );
 		self::assertSame( '1 local secret can verify signed deliveries. It does not prove a remote webhook exists.', $one['webhook']['description'] ?? null );
 		self::assertSame( '2 local secrets can verify signed deliveries. They do not prove a remote webhook exists.', $many['webhook']['description'] ?? null );
 	}

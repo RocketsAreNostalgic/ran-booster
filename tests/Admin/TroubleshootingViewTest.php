@@ -3399,10 +3399,10 @@ final class TroubleshootingViewTest extends TestCase {
 			self::fail( 'The Status panel does not end after its summary rows.' );
 		}
 		self::assertStringNotContainsString( 'ran-wp-ui-button', $after_rows[0] );
-		// View Activity is one plain text link after the summary rows.
-		self::assertMatchesRegularExpression( '~</dl>\s*<p class="ran-booster-standalone-link-row"><a href="[^"]*">View Activity</a></p>~', $html );
-		// The receiver sentence lives only inside the notice, with its one link; the separate URL link is gone.
-		self::assertSame( 1, substr_count( $html, 'public HTTPS URL' ) );
+		// View Activity is one plain text link after the Push-to-Deploy disclosure summary rows.
+		self::assertMatchesRegularExpression( '~</dl>\s*</div>\s*</details>\s*</div>\s*<p class="ran-booster-standalone-link-row"><a href="[^"]*">View Activity</a></p>~', $html );
+		// The receiver sentence appears once in the top notice and once in the Push-to-Deploy Webhook receiver row.
+		self::assertSame( 2, substr_count( $html, 'public HTTPS URL' ) );
 		if ( 1 !== preg_match( '~data-ran-booster-assistance-site-notice.*?</svg>\s*</div>~s', $html, $notice ) ) {
 			self::fail( 'The notice is missing.' );
 		}
@@ -3421,7 +3421,7 @@ final class TroubleshootingViewTest extends TestCase {
 		)['status'];
 		self::assertStringNotContainsString( 'public HTTPS URL', $ready_html );
 		self::assertStringNotContainsString( 'data-ran-booster-assistance-site-notice', $ready_html );
-		self::assertMatchesRegularExpression( '~</dl>\s*<p class="ran-booster-standalone-link-row"><a href="[^"]*">View Activity</a></p>~', $ready_html );
+		self::assertMatchesRegularExpression( '~</dl>\s*</div>\s*</details>\s*</div>\s*<p class="ran-booster-standalone-link-row"><a href="[^"]*">View Activity</a></p>~', $ready_html );
 	}
 
 	public function test_provider_settings_explains_blocked_local_assisted_hook_setup(): void {
@@ -4100,7 +4100,7 @@ final class TroubleshootingViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/provider.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( '>2 packages</td>', $html );
+		self::assertStringContainsString( '<span class="ran-booster-credential-usage__count">2 packages</span>', $html );
 		self::assertStringNotContainsString( 'Back to Fixture overview', $html );
 		$this->assert_flat_profile_layout( $html );
 		self::assertStringContainsString( 'id="ran-booster-provider-profile-region"', $html );

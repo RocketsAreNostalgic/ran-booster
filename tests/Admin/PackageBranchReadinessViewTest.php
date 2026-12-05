@@ -288,7 +288,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringContainsString( 'Pushes are ignored while Releases is active.', $html );
 		self::assertSame( 1, substr_count( $html, '<h4 id="ran-booster-branch-readiness-heading">Branch readiness</h4>' ) );
 		self::assertStringContainsString( 'A repository-specific signing secret is saved.', $html );
-		self::assertStringContainsString( 'The site exposes a structurally valid HTTPS webhook endpoint.', $html );
+		self::assertStringContainsString( 'Webhook receiver: this site has a public HTTPS address.', $html );
 		self::assertStringNotContainsString( '>Needs attention</span>', $html );
 		self::assertStringNotContainsString( '>Check branch</button>', $html, 'A release-managed package gets no check values, so no Check branch.' );
 	}

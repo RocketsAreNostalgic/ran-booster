@@ -85,6 +85,7 @@ final class ProviderRepositoryRowsNormalizer {
 			$verified_pushes
 		);
 		$repository_summary           = $this->repository_summary( $model['rows'] );
+		$branch_summary               = $this->branch_readiness_counts( $model['rows'], $this->readiness_indexes( $readiness['repositories'] ?? null, $provider_code ) );
 		$repository_view              = in_array( $data['repository_view'] ?? null, array( 'status', 'branch', 'releases' ), true ) ? $data['repository_view'] : 'status';
 		$repository_view_urls         = array();
 		$repository_view_request_urls = array();
@@ -127,7 +128,13 @@ final class ProviderRepositoryRowsNormalizer {
 			'repository_integration_available'    => ! $repositories['available'] || array() !== $model['rows'] || ( ! empty( $provider['capabilities']['webhooks'] ) && ! empty( $provider['webhook_scopes'] ) ),
 			'repository_integration_summary'      => $repository_summary,
 			'webhook_site_reasons'                => $this->site_reasons( $reason_codes ),
+			'webhook_site_reason_codes'           => array_values( array_filter( $reason_codes, 'is_string' ) ),
 			'webhook_has_hard_failure'            => array() !== array_intersect( $reason_codes, array( 'database_unavailable', 'secrets_storage_unavailable', 'managed_packages_unavailable' ) ),
+			'branch_repository_count'             => $branch_summary['total'],
+			'verified_branch_repository_count'    => $branch_summary['verified'],
+			'automatic_branch_packages'           => $branch_summary['automatic_packages'],
+			'automatic_branch_packages_omitted'   => $branch_summary['automatic_packages_omitted'],
+			'repository_enrichment_warnings'      => $this->enrichment_warnings( $model['fallback_steps'] ),
 			'task_urls'                           => $task_urls,
 			'task_request_urls'                   => $task_requests,
 			'webhook_operations_url'              => admin_url( 'admin.php?page=ran-booster&tab=documentation#ran-booster-push-to-deploy' ),
@@ -245,7 +252,7 @@ final class ProviderRepositoryRowsNormalizer {
 	 * @param array{by_id:array<array-key,array<string,mixed>>,by_repository:array<string,array<string,mixed>>} $readiness
 	 * @param callable(array<string,mixed>):string $provider_url
 	 * @param array<string, string>|null $verified_pushes Verified signed push timestamps keyed by repository ID, or null when unavailable.
-	 * @return array{requested_id:string,list_url:string,return_url:string,webhook_rows:array<array-key,array<string,mixed>>,rows:array<array-key,array<string,mixed>>,selected:array<string,mixed>|null}
+	 * @return array{requested_id:string,list_url:string,return_url:string,webhook_rows:array<array-key,array<string,mixed>>,rows:array<array-key,array<string,mixed>>,selected:array<string,mixed>|null,fallback_steps:list<string>}
 	 */
 	public function project(
 		array $repositories,
@@ -341,12 +348,15 @@ final class ProviderRepositoryRowsNormalizer {
 					'tone'  => 'neutral',
 				),
 			);
+			$has_automatic_branch      = ! $inventory_incomplete && ( true === ( $repository['has_automatic_branch_consumer'] ?? false ) || ( 'branch' === $source && 0 < $automatic ) );
+			$all_branch_automatic      = ! $is_release && ! $inventory_incomplete && 'branch' === $source && 0 < $automatic && 0 === $manual && 0 === $disabled;
+			$automatic_unavailable     = ! $site_ready && $all_branch_automatic;
 			if ( 1 === count( $references ) ) {
 				$policy_badges = array(
 					match ( true ) {
 					1 === $automatic => array(
-						'label' => __( 'Automatic', 'ran-booster' ),
-						'tone'  => 'ok',
+						'label' => $automatic_unavailable ? __( 'Automatic — unavailable', 'ran-booster' ) : __( 'Automatic', 'ran-booster' ),
+						'tone'  => $automatic_unavailable ? 'neutral' : 'ok',
 					),
 									1 === $manual => array(
 										'label' => __( 'Manual', 'ran-booster' ),
@@ -389,12 +399,6 @@ final class ProviderRepositoryRowsNormalizer {
 				'repository' => __( 'Repository secret', 'ran-booster' ), 'shared' => $shared_secret_label, 'none' => __( 'No secret', 'ran-booster' ), default => __( 'Secret coverage unavailable', 'ran-booster' ) },
 				'tone'  => in_array( $coverage, array( 'repository', 'shared' ), true ) ? 'ok' : 'warning',
 			);
-			if ( ! $site_ready ) {
-				$statuses[] = array(
-					'label' => __( 'Push-to-Deploy disabled', 'ran-booster' ),
-					'tone'  => 'error',
-					'id'    => $reason_id . '-site',
-				); }
 			if ( $is_release ) {
 				$statuses = array(); }
 			$non_zero         = array_filter(
@@ -406,7 +410,13 @@ final class ProviderRepositoryRowsNormalizer {
 				static fn ( int $count ): bool => 0 < $count
 			);
 			$management_label = 1 === count( $non_zero ) ? match ( (string) array_key_first( $non_zero ) ) {
-				'automatic' => __( 'Automatic', 'ran-booster' ), 'manual' => __( 'Manual', 'ran-booster' ), default => __( 'Disabled', 'ran-booster' ) } : __( 'Mixed policies', 'ran-booster' );
+				'automatic' => $automatic_unavailable ? __( 'Automatic — unavailable', 'ran-booster' ) : __( 'Automatic', 'ran-booster' ),
+				'manual'    => __( 'Manual', 'ran-booster' ),
+				default     => __( 'Disabled', 'ran-booster' ),
+			} : __( 'Mixed policies', 'ran-booster' );
+			$policy_detail     = ! $site_ready && $has_branch && ! $inventory_incomplete && 1 < count( $non_zero ) && $has_automatic_branch
+				? __( 'Automatic unavailable on this site', 'ran-booster' )
+				: '';
 			$management_detail = match ( $coverage ) {
 				'repository' => __( 'Repository secret', 'ran-booster' ), 'shared' => $shared_secret_label, 'none' => __( 'No secret', 'ran-booster' ), 'not_applicable' => '', default => __( 'Secret coverage unavailable', 'ran-booster' ) };
 			$management_tone = in_array( $coverage, array( 'repository', 'shared' ), true ) ? 'ok' : 'warning';
@@ -427,7 +437,7 @@ final class ProviderRepositoryRowsNormalizer {
 				$consequence = '' !== $identity_reason ? $identity_reason : sprintf( /* translators: %d is the number of omitted package summaries. */ __( '%d package summary is not shown. Refresh the repository inventory before relying on aggregate deployment state or workflow controls.', 'ran-booster' ), $package_summaries_omitted );
 			}
 			$release_reason_id = ( $is_release || $source_conflict ) && '' !== $consequence ? $reason_id . '-release-source' : '';
-			$described_by      = array_filter( array( $release_reason_id, ( '' !== ( $issues[0] ?? '' ) ) ? $reason_id : '', ! $site_ready && ! $is_release ? $reason_id . '-site' : '' ) );
+			$described_by      = array_filter( array( $release_reason_id, ( '' !== ( $issues[0] ?? '' ) ) ? $reason_id : '' ) );
 			$actions           = ! $inventory_incomplete && null !== $webhook_management && $webhook_management->supports_provider( $provider_code ) && $has_branch && ! $historical
 				? $this->webhook_management_action( $locator, $described_by )
 				: array();
@@ -494,8 +504,11 @@ final class ProviderRepositoryRowsNormalizer {
 					default => __( 'Branch', 'ran-booster' ),
 				},
 				'management_label'              => $management_label,
+				'management_label_tone'         => $automatic_unavailable ? 'neutral' : '',
+				'policy_detail'                 => $policy_detail,
 				'management_detail'             => $management_detail,
 				'management_tone'               => $management_tone,
+				'local_secret_coverage'         => $coverage,
 				'consequence'                   => $consequence,
 				'consequence_id'                => $release_reason_id,
 				'types'                         => array_values( $types ),
@@ -532,21 +545,32 @@ final class ProviderRepositoryRowsNormalizer {
 				);
 			}
 		}
-		$webhook_rows = $this->contained_pass(
+		$fallback_steps = array();
+		$webhook_failed = false;
+		$webhook_rows   = $this->contained_pass(
 			$rows,
 			static fn (): mixed => null !== $webhook_management ? $webhook_management->enrich_repository_rows( $rows, $provider_code, $projections, $return_url ) : $rows,
 			$provider_code,
 			'webhook_repository_row_enrichment',
-			true
+			true,
+			$webhook_failed
 		);
-		$rows         = $this->contained_pass(
+		if ( $webhook_failed ) {
+			$fallback_steps[] = 'webhook_repository_row_enrichment';
+		}
+		$extension_failed = false;
+		$rows             = $this->contained_pass(
 			$webhook_rows,
 			static fn (): mixed => apply_filters( 'ran_booster_provider_repository_rows', $webhook_rows, $provider_code, $projections, $return_url ),
 			$provider_code,
 			'provider_repository_row_enrichment',
-			false
+			false,
+			$extension_failed
 		);
-		$selected     = null;
+		if ( $extension_failed ) {
+			$fallback_steps[] = 'provider_repository_row_enrichment';
+		}
+		$selected = null;
 		foreach ( $rows as $row ) {
 			if ( '' !== $requested_id && false === ( $row['historical'] ?? false ) && ( $row['repository_id'] ?? null ) === $requested_id ) {
 				$selected = $row;
@@ -554,12 +578,13 @@ final class ProviderRepositoryRowsNormalizer {
 		}
 
 		return array(
-			'requested_id' => $requested_id,
-			'list_url'     => $list_url,
-			'return_url'   => $return_url,
-			'webhook_rows' => $webhook_rows,
-			'rows'         => $rows,
-			'selected'     => $selected,
+			'requested_id'   => $requested_id,
+			'list_url'       => $list_url,
+			'return_url'     => $return_url,
+			'webhook_rows'   => $webhook_rows,
+			'rows'           => $rows,
+			'selected'       => $selected,
+			'fallback_steps' => $fallback_steps,
 		);
 	}
 
@@ -570,10 +595,11 @@ final class ProviderRepositoryRowsNormalizer {
 	 * @param callable(): mixed                      $enrich
 	 * @return array<array-key, array<string, mixed>>
 	 */
-	private function contained_pass( array $before, callable $enrich, string $provider_code, string $step, bool $core_pass ): array {
+	private function contained_pass( array $before, callable $enrich, string $provider_code, string $step, bool $core_pass, bool &$fell_back = false ): array {
 		try {
 			return $this->normalize( $before, $enrich(), $provider_code, $core_pass );
 		} catch ( Throwable $failure ) {
+			$fell_back = true;
 			BoosterLogger::log_exception(
 				'provider repository row enrichment unavailable',
 				$failure,
@@ -586,6 +612,118 @@ final class ProviderRepositoryRowsNormalizer {
 
 			return $before;
 		}
+	}
+
+	/**
+	 * Build bounded user-facing warnings for any contained row enrichment pass
+	 * that fell back, each with one link to Troubleshooting -> Logging.
+	 *
+	 * @param list<string> $fallback_steps
+	 * @return list<array{step: string, message_html: string}>
+	 */
+	private function enrichment_warnings( array $fallback_steps ): array {
+		if ( array() === $fallback_steps ) {
+			return array();
+		}
+
+		$logging_url = current_user_can( 'manage_options' )
+			? \RAN\Admin\WebhookManagement\WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=troubleshooting&panel=logging' )
+			: null;
+		$warnings    = array();
+		foreach ( $fallback_steps as $step ) {
+			$sentence = match ( $step ) {
+				/* translators: 1: opening link tag to Troubleshooting -> Logging; 2: closing link tag. */
+				'webhook_repository_row_enrichment' => __( 'Push-to-Deploy details couldn\'t be loaded, so no repository on this page shows its webhook status. Reload to try again, or turn on %1$slogging in Troubleshooting%2$s to record why.', 'ran-booster' ),
+				/* translators: 1: opening link tag to Troubleshooting -> Logging; 2: closing link tag. */
+				'provider_repository_row_enrichment' => __( 'An extension\'s repository details couldn\'t be added, so rows show Booster\'s own details only. Turn on %1$slogging in Troubleshooting%2$s to record why.', 'ran-booster' ),
+				default => null,
+			};
+			if ( null !== $sentence ) {
+				$warnings[] = array(
+					'step'         => $step,
+					'message_html' => WebhookDisplayModel::link_sentence( $sentence, $logging_url, true ),
+				);
+			}
+		}
+
+		return $warnings;
+	}
+
+	/**
+	 * Count Branch repositories, Option-B verified repositories (readable secret +
+	 * recorded `last_verified_at`), and Branch packages set to Automatic.
+	 *
+	 * @param array<array-key, array<string, mixed>>                                                                $rows
+	 * @param array{by_id:array<array-key,array<string,mixed>>,by_repository:array<string,array<string,mixed>>} $readiness
+	 * @return array{total: int, verified: int, automatic_packages: list<array{type:string,display_name:string,settings_url:string}>, automatic_packages_omitted: int}
+	 */
+	private function branch_readiness_counts( array $rows, array $readiness ): array {
+		$total              = 0;
+		$verified           = 0;
+		$automatic_packages = array();
+		$omitted            = 0;
+
+		foreach ( $rows as $row ) {
+			$source = is_string( $row['source_key'] ?? null ) ? $row['source_key'] : '';
+			if ( ! in_array( $source, array( 'branch', 'mixed' ), true ) ) {
+				continue;
+			}
+			++$total;
+
+			$repository_id = is_string( $row['repository_id'] ?? null ) ? $row['repository_id'] : '';
+			$locator       = is_string( $row['repository'] ?? null ) ? $row['repository'] : '';
+			$readiness_row = '' !== $repository_id && isset( $readiness['by_id'][ $repository_id ] )
+				? $readiness['by_id'][ $repository_id ]
+				: ( $readiness['by_repository'][ WebhookReadiness::repository_key( $locator ) ] ?? null );
+			$coverage      = is_string( $readiness_row['local_secret_coverage'] ?? null )
+				? $readiness_row['local_secret_coverage']
+				: ( is_string( $row['local_secret_coverage'] ?? null ) ? $row['local_secret_coverage'] : WebhookReadiness::SECRET_UNKNOWN );
+
+			$verified_at = is_string( $readiness_row['last_verified_at'] ?? null ) && '' !== trim( $readiness_row['last_verified_at'] )
+				? $readiness_row['last_verified_at']
+				: null;
+			if ( null === $verified_at ) {
+				foreach ( is_array( $row['details'] ?? null ) ? $row['details'] : array() as $detail ) {
+					if ( is_array( $detail ) && 'core:webhook-last-verified' === ( $detail['key'] ?? null ) && is_string( $detail['datetime'] ?? null ) && '' !== trim( $detail['datetime'] ) ) {
+						$verified_at = $detail['datetime'];
+						break;
+					}
+				}
+			}
+
+			$is_verified = WebhookReadiness::is_repository_verified( $coverage, $verified_at )
+				|| ( true === ( $readiness_row['verified'] ?? null ) && in_array( $coverage, array( WebhookReadiness::SECRET_REPOSITORY, WebhookReadiness::SECRET_SHARED ), true ) );
+			if ( $is_verified ) {
+				++$verified;
+			}
+
+			foreach ( is_array( $row['package_summaries'] ?? null ) ? $row['package_summaries'] : array() as $summary ) {
+				if ( ! is_array( $summary ) || 'branch' !== ( $summary['source'] ?? null ) || 'automatic' !== ( $summary['deployment_policy'] ?? null ) ) {
+					continue;
+				}
+				if ( 20 > count( $automatic_packages ) ) {
+					$automatic_packages[] = array(
+						'type'         => is_string( $summary['type'] ?? null ) ? $summary['type'] : 'plugin',
+						'display_name' => is_string( $summary['display_name'] ?? null ) ? $summary['display_name'] : '',
+						'settings_url' => is_string( $summary['settings_url'] ?? null ) ? $summary['settings_url'] : '',
+					);
+				} else {
+					++$omitted;
+				}
+			}
+			if ( 0 < (int) ( $row['package_summaries_omitted'] ?? 0 ) && ! empty( $row['has_automatic_branch_consumer'] ) ) {
+				$omitted += (int) $row['package_summaries_omitted'];
+			}
+		}
+
+		usort( $automatic_packages, static fn ( array $a, array $b ): int => strnatcasecmp( $a['display_name'], $b['display_name'] ) );
+
+		return array(
+			'total'                      => $total,
+			'verified'                   => $verified,
+			'automatic_packages'         => $automatic_packages,
+			'automatic_packages_omitted' => $omitted,
+		);
 	}
 
 	/**

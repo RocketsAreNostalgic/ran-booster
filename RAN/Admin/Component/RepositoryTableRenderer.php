@@ -31,11 +31,13 @@ final class RepositoryTableRenderer {
 							<?php $this->render_repository( $row ); ?>
 							<span class="ran-booster-repository-record__meta"><?php echo esc_html( $this->identity_meta( $row ) ); ?></span>
 						</div>
+						<?php $this->render_packages_column( $row ); ?>
 						<div class="ran-booster-repository-record__overview">
 							<strong>
-								<?php echo esc_html( $this->management_label( $row ) ); ?>
+								<?php $this->render_management_label( $row ); ?>
 								<?php $this->render_management_detail( $row ); ?>
 							</strong>
+							<?php $this->render_policy_detail( $row ); ?>
 							<?php $this->render_consequence( $row ); ?>
 							<?php $this->render_identity_packages( $row ); ?>
 						</div>
@@ -235,6 +237,60 @@ final class RepositoryTableRenderer {
 	}
 
 	/** @param array<string, mixed> $row */
+	private function render_management_label( array $row ): void {
+		$label = $this->management_label( $row );
+		$tone  = is_string( $row['management_label_tone'] ?? null ) ? $row['management_label_tone'] : '';
+		if ( 'neutral' === $tone && '' !== $label ) {
+			StatusBadge::print_intent( $label, 'none' );
+			return;
+		}
+		echo esc_html( $label );
+	}
+
+	/** @param array<string, mixed> $row */
+	private function render_policy_detail( array $row ): void {
+		$detail = is_string( $row['policy_detail'] ?? null ) ? $row['policy_detail'] : '';
+		if ( '' !== $detail ) {
+			echo '<p class="ran-booster-repository-record__policy-detail">' . esc_html( $detail ) . '</p>';
+		}
+	}
+
+	/** @param array<string, mixed> $row */
+	private function render_packages_column( array $row ): void {
+		if ( array() !== $this->items( $row, 'identity_packages' ) ) {
+			return;
+		}
+		$packages = $this->items( $row, 'package_summaries' );
+		$omitted  = max( 0, (int) ( $row['package_summaries_omitted'] ?? 0 ) );
+		if ( array() === $packages ) {
+			return;
+		}
+		$shown     = array_slice( $packages, 0, 3 );
+		$remaining = max( 0, count( $packages ) - count( $shown ) ) + $omitted;
+		$detail    = is_string( $row['detail_url'] ?? null ) ? $row['detail_url'] : '';
+		?>
+		<div class="ran-booster-repository-record__packages-column">
+			<ul class="ran-booster-repository-record__packages">
+				<?php foreach ( $shown as $package ) { ?>
+					<?php
+					$name = is_string( $package['display_name'] ?? null ) && '' !== $package['display_name']
+						? $package['display_name']
+						: ( is_string( $package['identifier'] ?? null ) ? $package['identifier'] : '' );
+					$url  = is_string( $package['settings_url'] ?? null ) ? $package['settings_url'] : '';
+					?>
+					<li><?php echo '' === $url ? esc_html( $name ) : '<a href="' . esc_url( $url ) . '">' . esc_html( $name ) . '</a>'; ?></li>
+				<?php } ?>
+				<?php if ( 0 < $remaining ) { ?>
+					<?php /* translators: %d is the number of additional packages not listed. */ ?>
+					<?php $more_label = sprintf( _n( '%d more package', '%d more packages', $remaining, 'ran-booster' ), $remaining ); ?>
+					<li><?php echo '' !== $detail ? '<a href="' . esc_url( $detail ) . '">' . esc_html( $more_label ) . '</a>' : esc_html( $more_label ); ?></li>
+				<?php } ?>
+			</ul>
+		</div>
+		<?php
+	}
+
+	/** @param array<string, mixed> $row */
 	private function render_identity_packages( array $row ): void {
 		$packages = $this->items( $row, 'identity_packages' );
 		$omitted  = max( 0, (int) ( $row['identity_packages_omitted'] ?? 0 ) );
@@ -248,7 +304,7 @@ final class RepositoryTableRenderer {
 			echo '<li>' . ( '' === $url ? esc_html( $name ) : '<a href="' . esc_url( $url ) . '">' . esc_html( $name ) . '</a>' ) . '</li>';
 		}
 		if ( 0 < $omitted ) {
-			/* translators: %d is the number of affected packages not listed. */
+			/* translators: %d is the number of additional packages not listed. */
 			echo '<li>' . esc_html( sprintf( _n( '%d more package', '%d more packages', $omitted, 'ran-booster' ), $omitted ) ) . '</li>';
 		}
 		echo '</ul>';

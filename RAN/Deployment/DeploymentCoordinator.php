@@ -43,6 +43,8 @@ class DeploymentCoordinator {
 
 	private RepositorySourceGuard $source_guard;
 
+	private bool $last_manual_attempt_admitted = false;
+
 	public function __construct(
 		private DeploymentAttemptRepository $attempts,
 		private PluginRepository $plugins,
@@ -65,6 +67,22 @@ class DeploymentCoordinator {
 
 	/** @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string} */
 	public function execute_manual( PackageOperation $command ): array {
+		$admitted                           = false;
+		$this->last_manual_attempt_admitted = false;
+		try {
+			return $this->run_manual( $command, $admitted );
+		} finally {
+			$this->last_manual_attempt_admitted = $admitted;
+		}
+	}
+
+	/** Whether the most recent execute_manual() call durably admitted an attempt before returning or throwing. */
+	public function last_manual_attempt_admitted(): bool {
+		return $this->last_manual_attempt_admitted;
+	}
+
+	/** @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string} */
+	private function run_manual( PackageOperation $command, bool &$admitted ): array {
 		PackageMutationGuard::assert_filesystem_mutation_allowed();
 		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
 
@@ -134,7 +152,9 @@ class DeploymentCoordinator {
 			throw new RuntimeException( 'The package request is not a deployment.' );
 		}
 
-		$outcome = $this->execute_running( $attempt, 'manual' );
+		$admitted                           = true;
+		$this->last_manual_attempt_admitted = true;
+		$outcome                            = $this->execute_running( $attempt, 'manual' );
 
 		return array(
 			'status'         => DeploymentState::SUCCEEDED === $outcome->get_state() ? 'succeeded' : 'failed',

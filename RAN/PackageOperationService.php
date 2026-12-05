@@ -395,8 +395,10 @@ final readonly class PackageOperationService {
 		try {
 			$deployed = $this->deploy( $update, $deploy_succeeded );
 		} catch ( \Throwable $failure ) {
-			// Roll back only for allowlisted pre-mutation throws; any other throw from deploy() may follow file replacement.
-			if ( ! $deploy_succeeded && $this->is_pre_mutation_deploy_throw( $failure ) ) {
+			// Roll back only for allowlisted pre-mutation throws before attempt admission; any other throw may follow file replacement.
+			if ( ! $deploy_succeeded
+				&& ! $this->deployments->last_manual_attempt_admitted()
+				&& $this->is_pre_mutation_deploy_throw( $failure ) ) {
 				$correlation_id = $failure instanceof DeploymentStorageFailure ? $failure->get_active_correlation_id() : null;
 				$this->restore_branch_change( $operation, (string) $saved->get_slug(), $restore_input, $correlation_id );
 			} else {

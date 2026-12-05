@@ -165,11 +165,87 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		self::assertFileDoesNotExist( $this->capture_path . '.lock' );
 	}
 
-	public function test_crash_truncated_capture_starting_with_exit_guard_can_be_deleted_restarted_and_uninstalled(): void {
+	public function test_concurrent_deletes_are_idempotent_without_throwing(): void {
+		$capture = $this->capture();
+		$capture->start();
+		$capture->append( '[ran-booster] delete race' );
+
+		// 1. Deterministic lock-wait race: parent holds LOCK_EX, child enters delete(), parent unlinks and unlocks.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Hold an exclusive lock on the isolated capture fixture to exercise the concurrent-unlink lock race.
+		$holder = fopen( $this->capture_path, 'r+b' );
+		self::assertIsResource( $holder );
+		self::assertTrue( flock( $holder, LOCK_EX ) );
+		$waiter_code = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Logging/LoggingWordPressFunctions.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2]); fwrite(STDOUT, "ready\n"); fflush(STDOUT); exit($capture->delete() ? 0 : 1);';
+		$pipes       = array();
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Independent PHP worker exercises concurrent delete() against a held lock.
+		$waiter = proc_open(
+			array( PHP_BINARY, '-r', $waiter_code, dirname( __DIR__, 2 ) . '/vendor/autoload.php', $this->secrets_path ),
+			array(
+				1 => array( 'pipe', 'w' ),
+				2 => array( 'pipe', 'w' ),
+			),
+			$pipes
+		);
+		self::assertIsResource( $waiter );
+		self::assertSame( "ready\n", fgets( $pipes[1] ) );
+		usleep( 50000 );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Unlink the locked capture before releasing LOCK_EX to simulate the winning concurrent delete().
+		self::assertTrue( unlink( $this->capture_path ) );
+		flock( $holder, LOCK_UN );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the lock-holder fixture handle.
+		fclose( $holder );
+		$waiter_stderr = stream_get_contents( $pipes[2] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close subprocess pipes before proc_close.
+		fclose( $pipes[1] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close subprocess pipes before proc_close.
+		fclose( $pipes[2] );
+		self::assertSame( 1, proc_close( $waiter ) );
+		self::assertSame( '', $waiter_stderr );
+		self::assertFileDoesNotExist( $this->capture_path );
+
+		// 2. Multi-process racing deletes: exactly one returns true, losers return false with no warnings or exceptions.
+		$capture->start();
+		$delete_code = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Logging/LoggingWordPressFunctions.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2]); exit($capture->delete() ? 0 : 1);';
+		$workers     = array();
+		foreach ( range( 1, 5 ) as $unused ) {
+			$worker_pipes = array();
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Independent PHP workers prove racing deletes are idempotent and warning-free.
+			$process = proc_open(
+				array( PHP_BINARY, '-r', $delete_code, dirname( __DIR__, 2 ) . '/vendor/autoload.php', $this->secrets_path ),
+				array(
+					1 => array( 'pipe', 'w' ),
+					2 => array( 'pipe', 'w' ),
+				),
+				$worker_pipes
+			);
+			self::assertIsResource( $process );
+			$workers[] = array( $process, $worker_pipes );
+		}
+		$deleted_count = 0;
+		foreach ( $workers as [ $process, $worker_pipes ] ) {
+			$stderr = stream_get_contents( $worker_pipes[2] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close subprocess pipes before proc_close.
+			fclose( $worker_pipes[1] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close subprocess pipes before proc_close.
+			fclose( $worker_pipes[2] );
+			$exit = proc_close( $process );
+			self::assertSame( '', $stderr );
+			self::assertContains( $exit, array( 0, 1 ) );
+			$deleted_count += 0 === $exit ? 1 : 0;
+		}
+		self::assertSame( 1, $deleted_count );
+		self::assertFileDoesNotExist( $this->capture_path );
+		self::assertFileDoesNotExist( $this->capture_path . '.lock' );
+	}
+
+	public function test_crash_truncated_and_empty_capture_can_be_deleted_restarted_and_uninstalled(): void {
 		$cases = array(
-			'header only'        => "<?php exit; ?>\n",
-			'truncated metadata' => "<?php exit; ?>\n{\"owner\":\"ran-boost",
-			'truncated entry'    => "<?php exit; ?>\n{\"owner\":\"ran-booster\",\"format\":1,\"active_until\":\"2026-07-23T13:00:00Z\",\"expires_at\":\"2026-07-24T13:00:00Z\"}\n{\"at\":\"2026-07-23T12:00:00Z\",\"line\":\"trunc",
+			'empty 0-byte file'     => '',
+			'partial exit guard'    => '<?php ex',
+			'guard without newline' => '<?php exit; ?>',
+			'header only'           => "<?php exit; ?>\n",
+			'truncated metadata'    => "<?php exit; ?>\n{\"owner\":\"ran-boost",
+			'truncated entry'       => "<?php exit; ?>\n{\"owner\":\"ran-booster\",\"format\":1,\"active_until\":\"2026-07-23T13:00:00Z\",\"expires_at\":\"2026-07-24T13:00:00Z\"}\n{\"at\":\"2026-07-23T12:00:00Z\",\"line\":\"trunc",
 		);
 		foreach ( $cases as $label => $corrupt_bytes ) {
 			$capture = $this->capture();
@@ -428,32 +504,34 @@ final class TemporaryDebugCaptureTest extends TestCase {
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
 		unlink( $this->capture_path );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
-		file_put_contents( $this->capture_path, "not-a-capture\n" );
-		self::assertSame( 'malformed', $capture->snapshot()['state'] );
-		self::assertFalse( $capture->append( 'sample refused', 5 ) );
-		$this->assert_mutation_refused( static fn(): array => $capture->start() );
-		$this->assert_mutation_refused( static fn(): bool => $capture->delete() );
-		$this->assert_mutation_refused(
-			static function () use ( $capture ): void {
-				$capture->assert_managed_storage_deletable();
-			}
-		);
-		$this->assert_mutation_refused(
-			static function () use ( $capture ): void {
-				$capture->delete_managed_storage();
-			}
-		);
-		self::assertFileExists( $this->capture_path );
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
-		unlink( $this->capture_path );
+		foreach ( array( '<?php echo 1;', 'hello', "not-a-capture\n" ) as $foreign_bytes ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
+			file_put_contents( $this->capture_path, $foreign_bytes );
+			self::assertSame( 'malformed', $capture->snapshot()['state'], $foreign_bytes );
+			self::assertFalse( $capture->append( 'sample refused', 5 ), $foreign_bytes );
+			$this->assert_mutation_refused( static fn(): array => $capture->start() );
+			$this->assert_mutation_refused( static fn(): bool => $capture->delete() );
+			$this->assert_mutation_refused(
+				static function () use ( $capture ): void {
+					$capture->assert_managed_storage_deletable();
+				}
+			);
+			$this->assert_mutation_refused(
+				static function () use ( $capture ): void {
+					$capture->delete_managed_storage();
+				}
+			);
+			self::assertFileExists( $this->capture_path, $foreign_bytes );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
+			unlink( $this->capture_path );
+		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
 		file_put_contents( $this->directory . '/link-target', 'foreign' );
 		symlink( $this->directory . '/link-target', $this->capture_path );
 		self::assertSame( 'malformed', $capture->snapshot()['state'] );
 		self::assertFalse( $capture->append( 'sample refused', 5 ) );
 		$this->assert_mutation_refused( static fn(): array => $capture->start() );
+		$this->assert_mutation_refused( static fn(): bool => $capture->delete() );
 		self::assertTrue( is_link( $this->capture_path ) );
 	}
 

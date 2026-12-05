@@ -432,7 +432,7 @@ final class WebhookProcessorTest extends TestCase {
 		};
 		$capture_file    = $capture_directory . '/ran-booster-debug.php';
 		if ( ! $temporary_file_failure ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make the capture file read-only so file_put_contents emits a real PHP warning during append.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make the capture file read-only so fopen emits a real PHP warning during append.
 			self::assertTrue( chmod( $capture_file, 0400 ) );
 		}
 		$settings = array();

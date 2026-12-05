@@ -51,16 +51,12 @@ final class TemporaryDebugCapture {
 	 */
 	public function start(): array {
 		$this->assert_writable_location();
-		$existed = $this->capture_exists();
 
 		return $this->with_locked_file(
-			$existed ? 'r+b' : 'c+b',
+			'c+b',
 			LOCK_EX,
-			function ( $handle ) use ( $existed ): array {
-				$bytes = $this->read_handle_bytes( $handle );
-				if ( $existed || '' !== $bytes ) {
-					$this->assert_owned_or_recoverable( $bytes );
-				}
+			function ( $handle ): array {
+				$this->assert_owned_or_recoverable( $this->read_handle_bytes( $handle ) );
 
 				$now      = $this->now();
 				$document = array(
@@ -127,16 +123,7 @@ final class TemporaryDebugCapture {
 
 		$this->assert_writable_location();
 
-		return $this->with_locked_file(
-			'r+b',
-			LOCK_EX,
-			function ( $handle ): bool {
-				$this->assert_owned_or_recoverable( $this->read_handle_bytes( $handle ) );
-				$this->delete_owned_file();
-
-				return true;
-			}
-		);
+		return $this->delete_verified_capture();
 	}
 
 	/**
@@ -204,14 +191,7 @@ final class TemporaryDebugCapture {
 			throw new RuntimeException( 'Refusing to delete an invalid Booster debug capture lock.' );
 		}
 		if ( $has_file ) {
-			$this->with_locked_file(
-				'r+b',
-				LOCK_EX,
-				function ( $handle ): void {
-					$this->assert_owned_or_recoverable( $this->read_handle_bytes( $handle ) );
-					$this->delete_owned_file();
-				}
-			);
+			$this->delete_verified_capture();
 		}
 		if ( $has_lock ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up any leftover legacy lock file after checking it is not a symbolic link.
@@ -325,19 +305,45 @@ final class TemporaryDebugCapture {
 	}
 
 	/**
+	 * Delete an existing owned or recoverable capture under an exclusive lock,
+	 * returning false cleanly if a concurrent deletion already removed it.
+	 */
+	private function delete_verified_capture(): bool {
+		try {
+			return $this->with_locked_file(
+				'r+b',
+				LOCK_EX,
+				function ( $handle ): bool {
+					$this->assert_owned_or_recoverable( $this->read_handle_bytes( $handle ) );
+					$this->delete_owned_file();
+
+					return true;
+				},
+				true
+			);
+		} catch ( RuntimeException $failure ) {
+			if ( ! $this->capture_exists() ) {
+				return false;
+			}
+
+			throw $failure;
+		}
+	}
+
+	/**
 	 * @template TResult
 	 * @param int<0, 7>                   $lock_type
 	 * @param callable(resource): TResult $operation
 	 * @return TResult
 	 */
-	private function with_locked_file( string $mode, int $lock_type, callable $operation ): mixed {
+	private function with_locked_file( string $mode, int $lock_type, callable $operation, bool $silence_open = false ): mixed {
 		$path = $this->path;
 		if ( null === $path || is_link( $path ) ) {
 			throw new RuntimeException( 'Refusing to access an invalid Booster debug capture.' );
 		}
 
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open the capture file directly for flock serialization and regular-file verification.
-		$handle = fopen( $path, $mode );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open the capture file directly for flock serialization; delete() silences ENOENT races.
+		$handle = $silence_open ? @fopen( $path, $mode ) : fopen( $path, $mode );
 		if ( false === $handle ) {
 			throw new RuntimeException( 'Could not open the Booster debug capture.' );
 		}
@@ -397,7 +403,13 @@ final class TemporaryDebugCapture {
 
 	/** @phpstan-impure */
 	private function capture_exists(): bool {
-		return null !== $this->path && ( is_link( $this->path ) || file_exists( $this->path ) );
+		if ( null === $this->path ) {
+			return false;
+		}
+
+		clearstatcache( true, $this->path );
+
+		return is_link( $this->path ) || file_exists( $this->path );
 	}
 
 	/** @param resource $handle */
@@ -478,18 +490,16 @@ final class TemporaryDebugCapture {
 		}
 	}
 
-	/** Allow replacing or deleting a crash-truncated/corrupted capture that starts with Booster's PHP exit guard. */
+	/** Allow replacing or deleting a crash-truncated/corrupted capture or partial/empty PHP exit guard. */
 	private function is_recoverable_capture( string $contents ): bool {
+		if ( str_starts_with( self::HEADER, $contents ) ) {
+			return true;
+		}
 		if ( strlen( $contents ) > self::MAX_FILE_BYTES || ! str_starts_with( $contents, self::HEADER ) ) {
 			return false;
 		}
 
-		$body = substr( $contents, strlen( self::HEADER ) );
-		if ( '' === $body ) {
-			return true;
-		}
-
-		$lines = explode( "\n", $body );
+		$lines = explode( "\n", substr( $contents, strlen( self::HEADER ) ) );
 		if ( '' === end( $lines ) ) {
 			array_pop( $lines );
 		}
@@ -630,6 +640,7 @@ final class TemporaryDebugCapture {
 		if ( is_link( $path ) || ! unlink( $path ) ) {
 			throw new RuntimeException( 'Could not delete the Booster debug capture.' );
 		}
+		clearstatcache( true, $path );
 	}
 
 	/**

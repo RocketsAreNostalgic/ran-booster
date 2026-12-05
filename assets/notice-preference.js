@@ -12,6 +12,7 @@
 		if (notice.contains(notice.ownerDocument.activeElement)) {
 			const heading =
 				document.getElementById('ran-booster-onboarding-heading') ||
+				document.getElementById('ran-booster-package-create-heading') ||
 				document.querySelector('#wpbody-content h1');
 			if (heading) {
 				heading.setAttribute('tabindex', '-1');

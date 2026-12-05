@@ -127,17 +127,26 @@ final class DashboardIndexRoutingTest extends TestCase {
 
 	public function test_development_safety_notice_dismissal_is_scoped_to_the_current_administrator(): void {
 		$GLOBALS['ran_booster_dashboard_test_environment_type'] = 'local';
-		$GLOBALS['ran_booster_repository_admin_user_meta'][7][ DevelopmentSafetyNoticeController::USER_META_KEY ] = DevelopmentSafetyNoticeController::NOTICE_STATE;
-		$predicate = new ReflectionMethod( Dashboard::class, 'should_show_development_safety_notice' );
+		$GLOBALS['ran_booster_repository_admin_user_meta'][7][ DevelopmentSafetyNoticeController::USER_META_KEY ] = array(
+			'events' => array(
+				DevelopmentSafetyNoticeController::SURFACE_ONBOARDING => array(
+					'event' => DevelopmentSafetyNoticeController::ONBOARDING_NOTICE_STATE,
+					'mode'  => \RAN\Admin\NoticePreference::MODE_DISMISS,
+				),
+			),
+		);
+		$predicate = new ReflectionMethod( Dashboard::class, 'should_show_local_development_notice' );
 		$dashboard = $this->dashboard( $this->throwing_secrets() );
 
-		self::assertFalse( $predicate->invoke( $dashboard, true ) );
-		self::assertFalse( $predicate->invoke( $dashboard, false ) );
+		self::assertFalse( $predicate->invoke( $dashboard, true, DevelopmentSafetyNoticeController::SURFACE_ONBOARDING ) );
+		self::assertFalse( $predicate->invoke( $dashboard, false, DevelopmentSafetyNoticeController::SURFACE_ONBOARDING ) );
+		self::assertTrue( $predicate->invoke( $dashboard, true, DevelopmentSafetyNoticeController::SURFACE_INSTALL ) );
 
 		$GLOBALS['ran_booster_dashboard_test_user_id'] = 8;
 
-		self::assertTrue( $predicate->invoke( $dashboard, true ) );
-		self::assertFalse( $predicate->invoke( $dashboard, false ) );
+		self::assertTrue( $predicate->invoke( $dashboard, true, DevelopmentSafetyNoticeController::SURFACE_ONBOARDING ) );
+		self::assertTrue( $predicate->invoke( $dashboard, true, DevelopmentSafetyNoticeController::SURFACE_INSTALL ) );
+		self::assertFalse( $predicate->invoke( $dashboard, false, DevelopmentSafetyNoticeController::SURFACE_ONBOARDING ) );
 	}
 
 	public function test_connect_preselection_accepts_only_a_foldered_plugin_and_an_owner_repository(): void {
@@ -1273,30 +1282,45 @@ final class DashboardIndexRoutingTest extends TestCase {
 	}
 
 	public function test_local_guidance_requires_the_canonical_overview_projection(): void {
-		$predicate = new ReflectionMethod( Dashboard::class, 'is_local_development_overview' );
-		$dashboard = $this->dashboard( $this->throwing_secrets() );
-		$overview  = array(
+		$onboarding_predicate = new ReflectionMethod( Dashboard::class, 'is_local_development_onboarding' );
+		$install_predicate    = new ReflectionMethod( Dashboard::class, 'is_local_development_install' );
+		$dashboard            = $this->dashboard( $this->throwing_secrets() );
+		$onboarding           = array(
 			'tab'        => 'overview',
-			'onboarding' => array(),
+			'onboarding' => array( 'view' => 'onboarding' ),
+		);
+		$overview_dashboard   = array(
+			'tab'        => 'overview',
+			'onboarding' => array( 'view' => 'dashboard' ),
 		);
 		try {
 			$GLOBALS['ran_booster_test_home_url'] = 'https://site.test';
-			self::assertTrue( $predicate->invoke( $dashboard, 'index', $overview ) );
-			self::assertFalse( $predicate->invoke( $dashboard, 'index', array( 'tab' => 'documentation' ) ) );
-			self::assertFalse( $predicate->invoke( $dashboard, 'index', array( 'tab' => 'overview' ) ) );
-			self::assertFalse( $predicate->invoke( $dashboard, 'packages/index', $overview ) );
+			self::assertTrue( $onboarding_predicate->invoke( $dashboard, 'index', $onboarding ) );
+			self::assertFalse( $onboarding_predicate->invoke( $dashboard, 'index', $overview_dashboard ) );
+			self::assertFalse( $onboarding_predicate->invoke( $dashboard, 'index', array( 'tab' => 'documentation' ) ) );
+			self::assertFalse( $onboarding_predicate->invoke( $dashboard, 'index', array( 'tab' => 'overview' ) ) );
+			self::assertFalse( $onboarding_predicate->invoke( $dashboard, 'packages/index', $onboarding ) );
+			self::assertTrue( $install_predicate->invoke( $dashboard, 'packages/create' ) );
+			self::assertFalse( $install_predicate->invoke( $dashboard, 'packages/index' ) );
+			self::assertFalse( $install_predicate->invoke( $dashboard, 'packages/edit' ) );
 			$GLOBALS['ran_booster_test_environment_type'] = 'production';
-			self::assertFalse( $predicate->invoke( $dashboard, 'index', $overview ), 'An explicit environment type decides alone, as for the source gate.' );
+			self::assertFalse( $onboarding_predicate->invoke( $dashboard, 'index', $onboarding ), 'An explicit environment type decides alone, as for the source gate.' );
+			self::assertFalse( $install_predicate->invoke( $dashboard, 'packages/create' ), 'Install reminder follows PackageSourceGate::is_development_site().' );
 		} finally {
 			unset( $GLOBALS['ran_booster_test_home_url'], $GLOBALS['ran_booster_test_environment_type'] );
 		}
 	}
 
 	public function test_old_acknowledgement_does_not_suppress_new_notice(): void {
-		$GLOBALS['ran_booster_repository_admin_user_meta'][7][ DevelopmentSafetyNoticeController::USER_META_KEY ] = '1';
-		$predicate = new ReflectionMethod( Dashboard::class, 'should_show_development_safety_notice' );
-		self::assertTrue( $predicate->invoke( $this->dashboard( $this->throwing_secrets() ), true ) );
-		self::assertFalse( $predicate->invoke( $this->dashboard( $this->throwing_secrets() ), false ) );
+		$predicate = new ReflectionMethod( Dashboard::class, 'should_show_local_development_notice' );
+		$dashboard = $this->dashboard( $this->throwing_secrets() );
+		foreach ( array( '1', 'local-development-v2' ) as $legacy ) {
+			$GLOBALS['ran_booster_repository_admin_user_meta'][7][ DevelopmentSafetyNoticeController::USER_META_KEY ] = $legacy;
+			self::assertTrue( $predicate->invoke( $dashboard, true, DevelopmentSafetyNoticeController::SURFACE_ONBOARDING ) );
+			self::assertTrue( $predicate->invoke( $dashboard, true, DevelopmentSafetyNoticeController::SURFACE_INSTALL ) );
+			self::assertFalse( $predicate->invoke( $dashboard, false, DevelopmentSafetyNoticeController::SURFACE_ONBOARDING ) );
+			self::assertFalse( $predicate->invoke( $dashboard, false, DevelopmentSafetyNoticeController::SURFACE_INSTALL ) );
+		}
 	}
 
 	public function test_overview_uses_only_the_same_notice_request_snapshot(): void {

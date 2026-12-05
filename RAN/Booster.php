@@ -1201,7 +1201,15 @@ class Booster {
 			}
 		}
 
-		if ( 'toplevel_page_ran-booster' === $hook ) {
+		if ( in_array(
+			$hook,
+			array(
+				'toplevel_page_ran-booster',
+				'ran-booster_page_ran-booster-plugins-create',
+				'ran-booster_page_ran-booster-themes-create',
+			),
+			true
+		) ) {
 			$this->load_notice_preference_script(
 				'ranBoosterDevelopmentSafetyNotice',
 				\RAN\Admin\DevelopmentSafetyNoticeController::AJAX_ACTION,

@@ -200,8 +200,8 @@ final class AdminIndexViewTest extends TestCase {
 			CoreSelfUpdatePolicy::detect( dirname( __DIR__, 2 ) . '/ran-booster.php', '0.1.0-alpha.23' ),
 			'toplevel_page_ran-booster'
 		);
-		$local_development_overview          = true;
-		$development_safety_notice           = true;
+		$local_development_onboarding        = true;
+		$onboarding_local_development_notice = true;
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/base.php';
 		$overview = (string) ob_get_clean();
@@ -210,13 +210,23 @@ final class AdminIndexViewTest extends TestCase {
 		self::assertSame( 1, substr_count( $overview, '<template id="ran-booster-notice-icons">' ) );
 		self::assertStringContainsString( 'class="notice notice-info inline is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-development-safety', $overview );
 		self::assertStringContainsString( 'data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>', $overview );
-		self::assertStringContainsString( 'data-ran-booster-notice-state="local-development-v2"', $overview );
+		self::assertStringContainsString( 'data-ran-booster-notice-state="local-development-onboarding-v1"', $overview );
+		self::assertStringContainsString( 'Nice, looks like you’re building the next big thing.', $overview );
+		// The onboarding slot sits below the Onboarding heading and above step 1.
+		$heading_position = strpos( $overview, 'id="ran-booster-onboarding-heading"' );
+		$slot_position    = strpos( $overview, 'data-ran-booster-development-safety' );
+		$step_position    = strpos( $overview, '1. Secure credential storage' );
+		self::assertIsInt( $heading_position );
+		self::assertIsInt( $slot_position );
+		self::assertIsInt( $step_position );
+		self::assertLessThan( $slot_position, $heading_position );
+		self::assertLessThan( $step_position, $slot_position );
 		// The dismiss button is the notice's own grid item, after the description and before the icon.
 		self::assertMatchesRegularExpression( '~</p>\s*</div>\s*<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text">[^<]+</span></button>\s*<svg class="ran-wp-ui-notice__icon"~', $overview );
 		self::assertStringContainsString( 'Core updates are disabled to protect this source checkout.', $overview );
 		self::assertStringNotContainsString( 'data-ran-booster-core-development-notice>', $overview );
 		self::assertStringContainsString( 'tab=documentation#ran-booster-file-protection', $overview );
-		$development_safety_notice = false;
+		$onboarding_local_development_notice = false;
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/base.php';
 		$acknowledged = (string) ob_get_clean();

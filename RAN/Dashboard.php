@@ -2348,8 +2348,15 @@ class Dashboard {
 
 		$data['development_environment_detected'] = $development_environment_detected;
 
-		$data['local_development_overview'] = $this->is_local_development_overview( $view, $data );
-		$data['development_safety_notice']  = $this->should_show_development_safety_notice( $data['local_development_overview'] );
+		$data['local_development_onboarding']        = $this->is_local_development_onboarding( $view, $data );
+		$data['onboarding_local_development_notice'] = $this->should_show_local_development_notice(
+			$data['local_development_onboarding'],
+			DevelopmentSafetyNoticeController::SURFACE_ONBOARDING
+		);
+		$data['install_local_development_notice']    = $this->should_show_local_development_notice(
+			$this->is_local_development_install( $view ),
+			DevelopmentSafetyNoticeController::SURFACE_INSTALL
+		);
 		if ( isset( $data['package_view'] ) && $data['package_view'] instanceof PackagePagePresenter ) {
 			$type                        = $data['package_view']->get_type();
 			$data['package_return_list'] = 'packages/index' === $view ? $this->package_list_query_arguments() : $this->package_return_context( $type );
@@ -2378,17 +2385,20 @@ class Dashboard {
 	}
 
 	/** @param array<string, mixed> $data Canonical view projection. */
-	private function is_local_development_overview( string $view, array $data ): bool {
-		return 'index' === $view && 'overview' === ( $data['tab'] ?? null )
-			&& isset( $data['onboarding'] ) && \RAN\Deployment\PackageSourceGate::is_development_site();
+	private function is_local_development_onboarding( string $view, array $data ): bool {
+		return 'index' === $view
+			&& 'overview' === ( $data['tab'] ?? null )
+			&& isset( $data['onboarding'] )
+			&& is_array( $data['onboarding'] )
+			&& 'dashboard' !== ( $data['onboarding']['view'] ?? 'onboarding' )
+			&& \RAN\Deployment\PackageSourceGate::is_development_site();
 	}
 
-	private function should_show_development_safety_notice( bool $local_development_overview ): bool {
-		$user_id = get_current_user_id();
-		return $local_development_overview && ( $user_id < 1 || ! ( new \RAN\Admin\NoticePreference() )->is_suppressed(
-			$user_id,
-			DevelopmentSafetyNoticeController::USER_META_KEY,
-			DevelopmentSafetyNoticeController::NOTICE_STATE
-		) );
+	private function is_local_development_install( string $view ): bool {
+		return 'packages/create' === $view && \RAN\Deployment\PackageSourceGate::is_development_site();
+	}
+
+	private function should_show_local_development_notice( bool $eligible, string $surface ): bool {
+		return $eligible && ! DevelopmentSafetyNoticeController::is_surface_dismissed( get_current_user_id(), $surface );
 	}
 }

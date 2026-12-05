@@ -1734,3 +1734,10 @@ label + .ran-booster-secret-field {
 .ran-booster-admin .ran-booster-portability__upload > p {
 	color: var(--ran-booster-text-muted);
 }
+
+.ran-booster-admin
+	.ran-booster-onboarding
+	> [data-ran-booster-development-safety] {
+	margin-block: 0 var(--ran-booster-card-gap);
+	margin-inline: 0;
+}

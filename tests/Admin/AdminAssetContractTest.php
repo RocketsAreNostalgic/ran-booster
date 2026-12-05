@@ -347,8 +347,8 @@ final class AdminAssetContractTest extends TestCase {
 		// Rows that hold only a link carry the row class; links inside sentences do not.
 		foreach (
 			array(
-				'views/base.php',
 				'views/onboarding.php',
+				'views/packages/create.php',
 				'views/provider.php',
 				'views/troubleshooting-installation.php',
 				'RAN/Admin/Component/RepositoryDetailRenderer.php',

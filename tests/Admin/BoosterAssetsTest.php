@@ -580,10 +580,12 @@ final class BoosterAssetsTest extends TestCase {
 		$this->booster()->load_scripts( $hook );
 
 		self::assertSame( array( 'ran-booster-menu', 'ran-booster-admin-shell', 'ran-booster-styles', 'wp-components' ), $GLOBALS['ran_booster_asset_test_enqueued_styles'] );
+		$is_create = str_ends_with( $hook, '-create' );
 		self::assertSame(
 			array_merge(
 				array( 'ran-booster-htmx', 'wp-element', 'react-jsx-runtime', 'wp-i18n', 'wp-a11y' ),
 				array( 'ran-booster-cards' ),
+				$is_create ? array( 'ran-booster-notice-preference' ) : array(),
 				array(
 					'ran-booster-js',
 					'ran-booster-secure-inputs',
@@ -724,7 +726,11 @@ final class BoosterAssetsTest extends TestCase {
 			'ranBoosterRepoPicker',
 			$GLOBALS['ran_booster_asset_test_localized_scripts']['ran-booster-packages'] ?? array()
 		);
-		self::assertArrayNotHasKey( 'ranBoosterDevelopmentSafetyNotice', $GLOBALS['ran_booster_asset_test_localized_scripts']['ran-booster-notice-preference'] ?? array() );
+		if ( $is_create ) {
+			self::assertArrayHasKey( 'ranBoosterDevelopmentSafetyNotice', $GLOBALS['ran_booster_asset_test_localized_scripts']['ran-booster-notice-preference'] ?? array() );
+		} else {
+			self::assertArrayNotHasKey( 'ranBoosterDevelopmentSafetyNotice', $GLOBALS['ran_booster_asset_test_localized_scripts']['ran-booster-notice-preference'] ?? array() );
+		}
 
 		self::assertSame(
 			'gh',

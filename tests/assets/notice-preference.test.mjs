@@ -260,7 +260,10 @@ for (const [name, fetch] of [
 	});
 }
 
-function developmentLifecycle(fetch, onboarding = true) {
+function developmentLifecycle(
+	fetch,
+	headingId = 'ran-booster-onboarding-heading'
+) {
 	const handlers = {};
 	let current;
 	const heading = {
@@ -280,8 +283,8 @@ function developmentLifecycle(fetch, onboarding = true) {
 		querySelectorAll() {
 			return current && !current.removed ? [current] : [];
 		},
-		getElementById() {
-			return onboarding ? heading : null;
+		getElementById(id) {
+			return headingId && id === headingId ? heading : null;
 		},
 		querySelector(selector) {
 			assert.equal(selector, '#wpbody-content h1');
@@ -434,7 +437,7 @@ test('source-checkout dismissal posts its own state, removes the notice and move
 	const state = developmentLifecycle(async (url, options) => {
 		bodies.push(new URLSearchParams(options.body));
 		return { ok: true, json: async () => ({ success: true }) };
-	}, false);
+	}, null);
 	const first = state.mount('source-checkout-v1', 'core-development-notice');
 	state.init();
 	assert.equal(first.button.hidden, false);
@@ -451,6 +454,27 @@ test('source-checkout dismissal posts its own state, removes the notice and move
 	);
 	state.fire('htmx:historyRestore');
 	assert.equal(restored.notice.removed, true);
+});
+
+test('install reminder dismissal restores focus to the package create heading without hiding onboarding', async () => {
+	const bodies = [];
+	const state = developmentLifecycle(async (url, options) => {
+		bodies.push(new URLSearchParams(options.body));
+		return { ok: true, json: async () => ({ success: true }) };
+	}, 'ran-booster-package-create-heading');
+	const install = state.mount('local-development-install-v1');
+	state.init();
+	state.document.activeElement = install.button;
+	state.click(install.button);
+	await flush();
+	assert.equal(bodies[0].get('state'), 'local-development-install-v1');
+	assert.equal(install.notice.removed, true);
+	assert.equal(state.document.activeElement, state.heading);
+	assert.equal(state.heading.attributes.tabindex, '-1');
+	const onboarding = state.mount('local-development-onboarding-v1');
+	state.fire('htmx:load');
+	assert.equal(onboarding.notice.removed, false);
+	assert.equal(onboarding.button.hidden, false);
 });
 
 test('delayed success affects its original event and does not steal focus', async () => {

@@ -463,14 +463,14 @@ namespace RAN\Tests\Storage {
 					)
 				);
 			}
-			if ( 1 === preg_match( "/^DELETE FROM (?:`[^`]+`\.)?`[^`]+` WHERE id = '([0-9]+)' AND package_type = ([12]) AND CAST\\(package AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\) AND CAST\\(adoption_token AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\)$/", $query, $matches ) ) {
+			if ( 1 === preg_match( "/^DELETE FROM (?:`[^`]+`\.)?`[^`]+` WHERE id = '([0-9]+)' AND package_type = ([12]) AND package = '([^']+)' AND CAST\\(package AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\) AND CAST\\(adoption_token AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\)$/", $query, $matches ) && $matches[3] === $matches[4] ) {
 				return $this->delete(
 					'wp_ran_booster_packages',
 					array(
 						'id'             => $matches[1],
 						'package_type'   => $matches[2],
 						'package'        => stripslashes( $matches[3] ),
-						'adoption_token' => stripslashes( $matches[4] ),
+						'adoption_token' => stripslashes( $matches[5] ),
 					)
 				);
 			}
@@ -833,8 +833,8 @@ namespace RAN\Tests\Storage {
 						return false;
 					}
 
-					if ( preg_match( "/CAST\\(package AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\)/", $query, $package_matches ) === 1
-						&& (string) ( $row['package'] ?? '' ) !== stripslashes( $package_matches[1] )
+					if ( preg_match( "/package = '([^']+)' AND CAST\\(package AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\)/", $query, $package_matches ) === 1
+						&& ( $package_matches[1] !== $package_matches[2] || (string) ( $row['package'] ?? '' ) !== stripslashes( $package_matches[2] ) )
 					) {
 						return false;
 					}

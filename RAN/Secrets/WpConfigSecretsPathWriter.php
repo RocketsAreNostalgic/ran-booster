@@ -532,14 +532,7 @@ class WpConfigSecretsPathWriter {
 		}
 
 		$definitions = 0;
-		foreach ( $tokens as $index => $token ) {
-			if ( is_array( $token ) && T_CONST === $token[0] ) {
-				$name = $this->literal_const_name( $tokens, $index );
-			} elseif ( $this->is_define_token( $token ) ) {
-				$name = $this->literal_define_name( $tokens, $index );
-			} else {
-				continue;
-			}
+		foreach ( $this->literal_constant_definitions( $tokens ) as $name ) {
 			if ( self::DIRECTORY_CONSTANT_NAME === $name ) {
 				++$definitions;
 			}
@@ -723,21 +716,8 @@ class WpConfigSecretsPathWriter {
 	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
 	 */
 	private function contains_literal_constant_definition( array $tokens ): bool {
-		foreach ( $tokens as $index => $token ) {
-			if ( is_array( $token ) && T_CONST === $token[0] ) {
-				$name = $this->literal_const_name( $tokens, $index );
-				if ( in_array( $name, array( self::DIRECTORY_CONSTANT_NAME, self::UNSUPPORTED_FILE_CONSTANT_NAME ), true ) ) {
-					return true;
-				}
-			}
-			if ( ! $this->is_define_token( $token ) ) {
-				continue;
-			}
-			if ( in_array(
-				$this->literal_define_name( $tokens, $index ),
-				array( self::DIRECTORY_CONSTANT_NAME, self::UNSUPPORTED_FILE_CONSTANT_NAME ),
-				true
-			) ) {
+		foreach ( $this->literal_constant_definitions( $tokens ) as $name ) {
+			if ( in_array( $name, array( self::DIRECTORY_CONSTANT_NAME, self::UNSUPPORTED_FILE_CONSTANT_NAME ), true ) ) {
 				return true;
 			}
 		}
@@ -746,23 +726,118 @@ class WpConfigSecretsPathWriter {
 	}
 
 	/**
-	 * @param array{0: int, 1: string, 2: int}|string $token
+	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
+	 * @return list<string>
 	 */
-	private function is_define_token( array|string $token ): bool {
-		return is_array( $token )
-			&& ( ( T_STRING === $token[0] && 0 === strcasecmp( $token[1], 'define' ) )
-				|| ( T_NAME_FULLY_QUALIFIED === $token[0] && 0 === strcasecmp( $token[1], '\define' ) ) );
+	private function literal_constant_definitions( array $tokens ): array {
+		$names = array();
+		foreach ( $tokens as $index => $token ) {
+			if ( is_array( $token ) && T_CONST === $token[0] && ! $this->has_member_or_function_prefix( $tokens, $index ) ) {
+				foreach ( $this->literal_const_names( $tokens, $index ) as $name ) {
+					$names[] = $name;
+				}
+				continue;
+			}
+			if ( $this->is_define_token( $tokens, $index ) ) {
+				$name = $this->literal_define_name( $tokens, $index );
+				if ( null !== $name ) {
+					$names[] = $name;
+				}
+			}
+		}
+
+		return $names;
 	}
 
 	/**
 	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
 	 */
-	private function literal_const_name( array $tokens, int $const_at ): ?string {
-		$index = $const_at + 1;
-		$this->skip_trivia( $tokens, $index );
-		$name = $tokens[ $index ] ?? null;
+	private function is_define_token( array $tokens, int $index ): bool {
+		$token = $tokens[ $index ] ?? null;
+		if ( ! is_array( $token ) ) {
+			return false;
+		}
+		$matches_name = ( T_STRING === $token[0] && 0 === strcasecmp( $token[1], 'define' ) )
+			|| ( T_NAME_FULLY_QUALIFIED === $token[0] && 0 === strcasecmp( $token[1], '\define' ) )
+			|| ( T_NAME_RELATIVE === $token[0] && 0 === strcasecmp( $token[1], 'namespace\define' ) );
 
-		return is_array( $name ) && T_STRING === $name[0] ? $name[1] : null;
+		return $matches_name && ! $this->has_member_or_function_prefix( $tokens, $index );
+	}
+
+	/**
+	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
+	 */
+	private function has_member_or_function_prefix( array $tokens, int $index ): bool {
+		for ( $previous = $index - 1; $previous >= 0; --$previous ) {
+			$candidate = $tokens[ $previous ];
+			if ( is_array( $candidate )
+				&& in_array( $candidate[0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true )
+			) {
+				continue;
+			}
+
+			return is_array( $candidate )
+				&& in_array( $candidate[0], array( T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON, T_FUNCTION ), true );
+		}
+
+		return false;
+	}
+
+	/**
+	 * Collect every constant identifier declared by a `const` statement, including comma-separated lists.
+	 *
+	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
+	 * @return list<string>
+	 */
+	private function literal_const_names( array $tokens, int $const_at ): array {
+		$names          = array();
+		$depth          = 0;
+		$expecting_name = true;
+		$last_name      = null;
+
+		for ( $index = $const_at + 1; isset( $tokens[ $index ] ); ++$index ) {
+			$token = $tokens[ $index ];
+			if ( is_array( $token )
+				&& in_array( $token[0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true )
+			) {
+				continue;
+			}
+			if ( 0 === $depth && ';' === $token ) {
+				break;
+			}
+			if ( in_array( $token, array( '(', '[', '{' ), true )
+				|| ( is_array( $token ) && in_array( $token[0], array( T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES ), true ) )
+			) {
+				++$depth;
+				continue;
+			}
+			if ( in_array( $token, array( ')', ']', '}' ), true ) ) {
+				$depth = max( 0, $depth - 1 );
+				continue;
+			}
+			if ( 0 !== $depth ) {
+				continue;
+			}
+			if ( ',' === $token ) {
+				$expecting_name = true;
+				$last_name      = null;
+				continue;
+			}
+			if ( ! $expecting_name ) {
+				continue;
+			}
+			if ( is_array( $token ) && T_STRING === $token[0] ) {
+				$last_name = $token[1];
+			} elseif ( '=' === $token ) {
+				if ( null !== $last_name ) {
+					$names[] = $last_name;
+				}
+				$expecting_name = false;
+				$last_name      = null;
+			}
+		}
+
+		return $names;
 	}
 
 	/**

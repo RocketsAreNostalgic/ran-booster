@@ -24,7 +24,7 @@ $ran_booster_digest      = hash( 'sha256', 'authenticated-body-' . $ran_booster_
 $ran_booster_slug        = 'fixture-' . $ran_booster_run_id;
 global $wpdb;
 $ran_booster_identifier = $ran_booster_slug . '/fixture.php';
-$ran_booster_token      = $wpdb->get_var( $wpdb->prepare( 'SELECT adoption_token FROM %i WHERE package_type = 1 AND CAST(package AS BINARY) = CAST(%s AS BINARY)', ran_booster_table_name(), $ran_booster_identifier ) );
+$ran_booster_token      = $wpdb->get_var( $wpdb->prepare( 'SELECT adoption_token FROM %i WHERE package_type = 1 AND package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY)', ran_booster_table_name(), $ran_booster_identifier, $ran_booster_identifier ) );
 $ran_booster_request    = new DeploymentRequest(
 	'group/subgroup/package-' . $ran_booster_run_id,
 	'race-credential',
@@ -96,7 +96,7 @@ try {
 		/** @return array<array-key, mixed>|null */
 		public function get_results( string $query ): ?array {
 			// Both workers pause before acquiring the management-row lock, then genuinely contend on that lock.
-			if ( ! $this->barrier_reached && $query === $this->prepare( 'SELECT * FROM %i WHERE package_type = %d AND CAST(package AS BINARY) = CAST(%s AS BINARY) LIMIT 2 FOR UPDATE', ran_booster_table_name(), 1, $this->identifier ) ) {
+			if ( ! $this->barrier_reached && $query === $this->prepare( 'SELECT * FROM %i WHERE package_type = %d AND package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY) LIMIT 2 FOR UPDATE', ran_booster_table_name(), 1, $this->identifier, $this->identifier ) ) {
 				$this->barrier_reached = true;
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Disposable fixture owns exact native files, streams and cleanup paths; WordPress filesystem abstraction would change the proof.
 				$ready = fopen( $this->ready_marker, 'x' );

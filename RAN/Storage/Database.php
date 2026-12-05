@@ -405,17 +405,21 @@ class Database {
 
 	/** Add only the covering credential-usage index to an exact schema-15.0 package table. */
 	private function upgrade_from_schema_fifteen( string $package_table, string $attempt_table ): void {
-		$wpdb = $this->schema_connection();
-		foreach ( array( $package_table, $attempt_table ) as $table ) {
-			$actual_name = $this->read_table_name( $table );
-			if ( null === $actual_name ) {
-				throw new DatabaseLifecycleFailure( 'incompatible_schema' );
-			}
-			if ( ! $this->table_name_matches( $table, $actual_name ) ) {
+		$wpdb         = $this->schema_connection();
+		$package_name = $this->read_table_name( $package_table );
+		if ( null === $package_name ) {
+			return;
+		}
+		if ( ! $this->table_name_matches( $package_table, $package_name ) ) {
+			throw new DatabaseLifecycleFailure( 'schema_identity_failed' );
+		}
+		$attempt_name = $this->read_table_name( $attempt_table );
+		if ( null !== $attempt_name ) {
+			if ( ! $this->table_name_matches( $attempt_table, $attempt_name ) ) {
 				throw new DatabaseLifecycleFailure( 'schema_identity_failed' );
 			}
+			$this->verify_table( $attempt_table, $this->attempt_columns(), $this->attempt_indexes() );
 		}
-		$this->verify_table( $attempt_table, $this->attempt_columns(), $this->attempt_indexes() );
 		$actual              = $this->inspect_table( $package_table );
 		$predecessor_indexes = $this->package_indexes();
 		unset( $predecessor_indexes['provider_credential'] );

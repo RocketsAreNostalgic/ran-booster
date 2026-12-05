@@ -742,7 +742,11 @@ final class ManagedReleaseStoreTest extends TestCase {
 		);
 
 		self::assertNotEmpty( $database->prepared_queries );
-		self::assertStringContainsString( 'CAST(package AS BINARY) = CAST(%s AS BINARY)', $database->prepared_queries[0] );
+		self::assertStringContainsString( 'package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY)', $database->prepared_queries[0] );
+		self::assertSame(
+			array( ran_booster_table_name(), 1, 'Installed/Example.php', 'Installed/Example.php' ),
+			$database->prepared_arguments[0]
+		);
 		$token_queries = array_values(
 			array_filter(
 				$database->prepared_queries,
@@ -751,7 +755,7 @@ final class ManagedReleaseStoreTest extends TestCase {
 		);
 		self::assertNotEmpty( $token_queries );
 		foreach ( $token_queries as $sql ) {
-			self::assertStringContainsString( 'CAST(package AS BINARY) = CAST(%s AS BINARY)', $sql );
+			self::assertStringContainsString( 'package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY)', $sql );
 			self::assertStringContainsString( 'CAST(adoption_token AS BINARY) = CAST(%s AS BINARY)', $sql );
 		}
 		foreach ( $database->prepared_queries as $sql ) {

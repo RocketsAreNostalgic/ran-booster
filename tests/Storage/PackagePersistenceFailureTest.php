@@ -593,10 +593,17 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		$package_reads = array_values(
 			array_filter(
 				$wpdb->read_queries,
-				static fn ( string $sql ): bool => str_contains( $sql, "CAST('example/example.php' AS BINARY)" )
+				static fn ( string $sql ): bool => str_contains( $sql, "package = 'example/example.php' AND CAST(package AS BINARY) = CAST('example/example.php' AS BINARY)" )
 			)
 		);
 		self::assertNotEmpty( $package_reads );
+		$locked_reads = array_values(
+			array_filter(
+				$package_reads,
+				static fn ( string $sql ): bool => str_ends_with( $sql, ' FOR UPDATE' )
+			)
+		);
+		self::assertNotEmpty( $locked_reads );
 		$delete_queries = array_values(
 			array_filter(
 				$wpdb->queries,
@@ -604,7 +611,7 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 			)
 		);
 		self::assertCount( 1, $delete_queries );
-		self::assertStringContainsString( "CAST(package AS BINARY) = CAST('example/example.php' AS BINARY)", $delete_queries[0] );
+		self::assertStringContainsString( "package = 'example/example.php' AND CAST(package AS BINARY) = CAST('example/example.php' AS BINARY)", $delete_queries[0] );
 		self::assertStringContainsString( "CAST(adoption_token AS BINARY) = CAST('" . $snapshot['adoption_token'] . "' AS BINARY)", $delete_queries[0] );
 		foreach ( array_merge( $wpdb->read_queries, $wpdb->queries ) as $sql ) {
 			self::assertStringNotContainsString( ' BINARY ', $sql );

@@ -316,6 +316,19 @@ try {
 	if ( null !== ( $ran_booster_fetch_row( $ran_booster_package_table, 'package', $ran_booster_schema_seven_package['package'] )['adoption_token'] ?? null ) ) {
 		throw new RuntimeException( 'Completed migration silently regenerated corrupt identity.' );
 	}
+	// Exercise the live 15.0 -> 16.0 additive covering-index upgrade on the actual database server.
+	$ran_booster_pre_upgrade_row = $ran_booster_fetch_row( $ran_booster_package_table, 'package', $ran_booster_schema_seven_package['package'] );
+	if ( false === $wpdb->query( $wpdb->prepare( 'ALTER TABLE %i DROP INDEX provider_credential', $ran_booster_package_table ) ) ) {
+		throw new RuntimeException( 'The schema-15.0 fixture could not drop the provider_credential index.' );
+	}
+	$ran_booster_set_schema_version( '15.0' );
+	( new Database() )->maybe_upgrade();
+	$ran_booster_upgraded_indexes = ( new Database() )->inspect_table_storage( $ran_booster_package_table )['indexes'];
+	if ( '16.0' !== get_option( Database::VERSION_OPTION )
+		|| array( false, array( 'provider', 'credential_id' ) ) !== ( $ran_booster_upgraded_indexes['provider_credential'] ?? null )
+		|| $ran_booster_pre_upgrade_row !== $ran_booster_fetch_row( $ran_booster_package_table, 'package', $ran_booster_schema_seven_package['package'] ) ) {
+		throw new RuntimeException( 'The live schema 15.0 to 16.0 upgrade did not restore provider_credential without altering rows.' );
+	}
 	$ran_booster_assert_rejected_version( '6.0', 'unsupported_old_schema' );
 	$ran_booster_assert_rejected_version( '7.0', 'unsupported_old_schema' );
 	$ran_booster_assert_rejected_version( '8.0', 'unsupported_old_schema' );

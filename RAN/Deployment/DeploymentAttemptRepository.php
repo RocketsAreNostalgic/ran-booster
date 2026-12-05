@@ -1250,9 +1250,10 @@ final class DeploymentAttemptRepository {
 		}
 		$rows     = $this->read_rows(
 			$this->prepare(
-				'SELECT * FROM %i WHERE package_type = %d AND CAST(package AS BINARY) = CAST(%s AS BINARY) LIMIT 2 FOR UPDATE',
+				'SELECT * FROM %i WHERE package_type = %d AND package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY) LIMIT 2 FOR UPDATE',
 				ran_booster_table_name(),
 				'plugin' === $type ? 1 : 2,
+				$request->installed_identifier,
 				$request->installed_identifier
 			)
 		);

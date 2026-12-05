@@ -494,7 +494,7 @@ namespace RAN\Tests\Deployment {
 			if ( preg_match( '/^SELECT \* FROM `[^`]+` WHERE package_type = [12] FOR UPDATE$/', $query ) === 1 ) {
 				return array_map( static fn ( string $package, array $row ): object => (object) array_merge( $row, array( 'package' => $package ) ), array_keys( $this->management_rows ), array_values( $this->management_rows ) );
 			}
-			if ( ( str_starts_with( $query, 'SELECT package, adoption_token' ) || str_starts_with( $query, 'SELECT *' ) ) && preg_match( "/CAST\\(package AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\)/", $query, $match ) === 1 ) {
+			if ( ( str_starts_with( $query, 'SELECT package, adoption_token' ) || str_starts_with( $query, 'SELECT *' ) ) && preg_match( "/package = '([^']+)' AND CAST\\(package AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\)/", $query, $match ) === 1 && $match[1] === $match[2] ) {
 				$identifier = stripslashes( $match[1] );
 				if ( $this->deadlock_next_management_lock && str_ends_with( $query, ' FOR UPDATE' ) ) {
 					$this->deadlock_next_management_lock = false;

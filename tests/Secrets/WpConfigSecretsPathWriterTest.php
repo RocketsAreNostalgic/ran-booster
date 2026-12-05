@@ -426,6 +426,18 @@ final class WpConfigSecretsPathWriterTest extends TestCase {
 			"<?php\nconst /** doc */ RAN_BOOSTER_ENCRYPTED_SECRETS_FILE = '/old/path';\n/* That's all, stop editing! Happy publishing. */\n",
 			'constant_exists',
 		);
+		yield 'existing multi-constant declaration' => array(
+			"<?php\nconst RAN_BOOSTER_OTHER = 1, RAN_BOOSTER_ENCRYPTED_SECRETS_DIR = '/old/path';\n/* That's all, stop editing! Happy publishing. */\n",
+			'constant_exists',
+		);
+		yield 'existing multi-constant declaration with nested array and comment' => array(
+			"<?php\nconst RAN_BOOSTER_OTHER = array( 1, 2 ), /* note */ RAN_BOOSTER_ENCRYPTED_SECRETS_FILE = '/old/path';\n/* That's all, stop editing! Happy publishing. */\n",
+			'constant_exists',
+		);
+		yield 'existing namespace-relative define' => array(
+			"<?php\nnamespace\\define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/old/path' );\n/* That's all, stop editing! Happy publishing. */\n",
+			'constant_exists',
+		);
 		yield 'mixed line endings' => array(
 			"<?php\r\ndefine( 'DB_NAME', 'example' );\n/* That's all, stop editing! Happy publishing. */\r\n",
 			'line_endings_unsupported',
@@ -756,6 +768,27 @@ final class WpConfigSecretsPathWriterTest extends TestCase {
 		self::assertSame( 2, $writer->temporary_creations );
 		self::assertSame( 2, $writer->replace_calls );
 		self::assertSame( array(), $this->temporary_files() );
+	}
+
+	public function test_member_and_function_named_define_are_not_treated_as_existing_constants(): void {
+		$config = "<?php\n\n"
+			. "if ( false ) {\n"
+			. "\t\$helper->define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/ignored' );\n"
+			. "\t\$helper?->define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE', '/ignored' );\n"
+			. "\tHelper::define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/ignored' );\n"
+			. "\tclass RanBoosterFixtureDefineHolder { public function define( string \$name ): void {} }\n"
+			. "}\n\n"
+			. "/* That's all, stop editing! Happy publishing. */\n";
+		$this->write_config( $config );
+
+		( new WpConfigSecretsPathWriter() )->write( $this->config_path, $this->sidecar_path );
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local fixture bytes to verify non-constant define() calls were ignored.
+		$written = (string) file_get_contents( $this->config_path );
+		self::assertStringContainsString(
+			"define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '" . dirname( $this->sidecar_path ) . "' );",
+			$written
+		);
 	}
 
 	public function test_partial_temporary_writes_complete_and_preserve_metadata(): void {

@@ -2011,6 +2011,28 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		self::assertSame( array(), $wpdb->queries );
 	}
 
+	public function test_schema_fifteen_recreates_missing_packages_table_without_alter_or_deleting_history(): void {
+		global $ran_booster_storage_test_options, $wpdb;
+
+		$this->install_current_schema();
+		$attempt_schema = $wpdb->schema_tables['wp_ran_booster_deployment_attempts'];
+		unset( $wpdb->schema_tables['wp_ran_booster_packages'] );
+		$ran_booster_storage_test_options[ Database::VERSION_OPTION ] = '15.0';
+		$wpdb->schemas = array();
+		$wpdb->queries = array();
+
+		( new Database() )->maybe_upgrade();
+
+		self::assertSame( '16.0', $ran_booster_storage_test_options[ Database::VERSION_OPTION ] );
+		self::assertCount( 1, $wpdb->schemas );
+		self::assertSame( array(), $wpdb->queries );
+		self::assertSame( $attempt_schema, $wpdb->schema_tables['wp_ran_booster_deployment_attempts'] );
+		self::assertSame(
+			array( 'provider', 'credential_id' ),
+			$wpdb->schema_tables['wp_ran_booster_packages']['indexes']['provider_credential']['columns'] ?? null
+		);
+	}
+
 	public function test_inspect_table_storage_handles_lower_case_table_names_one_without_poisoning_core_readiness(): void {
 		global $wpdb;
 

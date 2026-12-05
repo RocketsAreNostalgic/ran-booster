@@ -242,7 +242,7 @@ abstract class AbstractPackageRepository {
 			if ( ! $this->recovery_context_matches( $storage, $read ) || false === $execute( 'RELEASE SAVEPOINT ran_booster_recovery_guard' ) ) {
 				return $this->delete_conflict_result();
 			}
-			$query = $wpdb->prepare( 'DELETE FROM %i.%i WHERE id = %s AND package_type = %d AND CAST(package AS BINARY) = CAST(%s AS BINARY) AND CAST(adoption_token AS BINARY) = CAST(%s AS BINARY)', $database, $table, $snapshot['id'], $this->package_type(), $identifier, $expected_token );
+			$query = $wpdb->prepare( 'DELETE FROM %i.%i WHERE id = %s AND package_type = %d AND package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY) AND CAST(adoption_token AS BINARY) = CAST(%s AS BINARY)', $database, $table, $snapshot['id'], $this->package_type(), $identifier, $identifier, $expected_token );
 			if ( 1 !== $execute( $query ) ) {
 				return $this->delete_failure_result();
 			}
@@ -1150,9 +1150,10 @@ abstract class AbstractPackageRepository {
 		$table = ran_booster_table_name();
 		if ( null !== $identifier ) {
 			$query = $wpdb->prepare(
-				'SELECT p.*, p.package_type AS type FROM %i p WHERE package_type = %d AND CAST(package AS BINARY) = CAST(%s AS BINARY)',
+				'SELECT p.*, p.package_type AS type FROM %i p WHERE package_type = %d AND package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY)',
 				$table,
 				$this->package_type(),
+				$identifier,
 				$identifier
 			);
 		} elseif ( null !== $source ) {
@@ -1179,9 +1180,10 @@ abstract class AbstractPackageRepository {
 		$this->require_storage_support( PackageStorageOperation::QUERY );
 		$wpdb  = $GLOBALS['wpdb'];
 		$query = $wpdb->prepare(
-			'SELECT p.*, p.package_type AS type FROM %i p WHERE package_type = %d AND CAST(package AS BINARY) = CAST(%s AS BINARY) FOR UPDATE',
+			'SELECT p.*, p.package_type AS type FROM %i p WHERE package_type = %d AND package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY) FOR UPDATE',
 			ran_booster_table_name(),
 			$this->package_type(),
+			$identifier,
 			$identifier
 		);
 		return $this->package_query_rows( $wpdb, $query );
@@ -1231,10 +1233,11 @@ abstract class AbstractPackageRepository {
 	 */
 	private function recovery_package_rows( string $identifier, \wpdb|SchemaConnection $wpdb, string $database, string $table, ?callable $read = null, bool $lock = false ): array {
 		$query  = $wpdb->prepare(
-			'SELECT p.*, p.package_type AS type FROM %i.%i p WHERE package_type = %d AND CAST(package AS BINARY) = CAST(%s AS BINARY)',
+			'SELECT p.*, p.package_type AS type FROM %i.%i p WHERE package_type = %d AND package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY)',
 			$database,
 			$table,
 			$this->package_type(),
+			$identifier,
 			$identifier
 		);
 		$query .= $lock ? ' FOR UPDATE' : '';

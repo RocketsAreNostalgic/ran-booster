@@ -114,7 +114,7 @@ if ( 'assert' === $mode ) {
 		throw new RuntimeException( 'The race did not persist exactly one immutable queued target.' );
 	}
 
-	$ran_booster_request     = new DeploymentRequest( 'group/subgroup/package-' . $ran_booster_run_id, 'race-credential', true, 'main', 'fixture-' . $ran_booster_run_id, null, DeploymentPolicy::AUTOMATIC, null, installed_identifier: $ran_booster_identifier, adoption_token: (string) $wpdb->get_var( $wpdb->prepare( 'SELECT adoption_token FROM %i WHERE package_type = 1 AND CAST(package AS BINARY) = CAST(%s AS BINARY)', ran_booster_table_name(), $ran_booster_identifier ) ) );
+	$ran_booster_request     = new DeploymentRequest( 'group/subgroup/package-' . $ran_booster_run_id, 'race-credential', true, 'main', 'fixture-' . $ran_booster_run_id, null, DeploymentPolicy::AUTOMATIC, null, installed_identifier: $ran_booster_identifier, adoption_token: (string) $wpdb->get_var( $wpdb->prepare( 'SELECT adoption_token FROM %i WHERE package_type = 1 AND package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY)', ran_booster_table_name(), $ran_booster_identifier, $ran_booster_identifier ) ) );
 	$ran_booster_target      = array(
 		'operation'               => 'update',
 		'package_type'            => 'plugin',
@@ -124,7 +124,7 @@ if ( 'assert' === $mode ) {
 		'package_source_revision' => 1,
 		'request'                 => $ran_booster_request,
 	);
-	$ran_booster_new_request = new DeploymentRequest( 'group/subgroup/new-' . $ran_booster_run_id, 'race-credential', true, 'main', 'new-' . $ran_booster_run_id, null, DeploymentPolicy::AUTOMATIC, null, installed_identifier: $ran_booster_new_identifier, adoption_token: (string) $wpdb->get_var( $wpdb->prepare( 'SELECT adoption_token FROM %i WHERE package_type = 1 AND CAST(package AS BINARY) = CAST(%s AS BINARY)', ran_booster_table_name(), $ran_booster_new_identifier ) ) );
+	$ran_booster_new_request = new DeploymentRequest( 'group/subgroup/new-' . $ran_booster_run_id, 'race-credential', true, 'main', 'new-' . $ran_booster_run_id, null, DeploymentPolicy::AUTOMATIC, null, installed_identifier: $ran_booster_new_identifier, adoption_token: (string) $wpdb->get_var( $wpdb->prepare( 'SELECT adoption_token FROM %i WHERE package_type = 1 AND package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY)', ran_booster_table_name(), $ran_booster_new_identifier, $ran_booster_new_identifier ) ) );
 	$ran_booster_new_target  = array(
 		'operation'               => 'update',
 		'package_type'            => 'plugin',

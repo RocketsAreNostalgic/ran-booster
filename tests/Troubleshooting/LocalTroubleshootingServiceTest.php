@@ -517,13 +517,10 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 	}
 
 	public function test_zero_inode_file_identity_comparisons_are_rejected(): void {
-		$service    = $this->service();
 		$reflection = new \ReflectionClass( LocalTroubleshootingService::class );
-		$same_file  = $reflection->getMethod( 'same_file' );
 
 		self::assertFalse(
-			$same_file->invoke(
-				$service,
+			\RAN\Secrets\PosixLockedFile::same_inode(
 				array(
 					'dev' => 42,
 					'ino' => 0,
@@ -535,8 +532,7 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 			)
 		);
 		self::assertTrue(
-			$same_file->invoke(
-				$service,
+			\RAN\Secrets\PosixLockedFile::same_inode(
 				array(
 					'dev' => 42,
 					'ino' => 12345,

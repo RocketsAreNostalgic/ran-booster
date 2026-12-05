@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\Troubleshooting;
 
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
+use RAN\Secrets\PosixLockedFile;
 use RAN\Secrets\SecretsFile;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\WordPressWorkerWakeup;
@@ -464,43 +465,12 @@ class LocalTroubleshootingService {
 		$canonical = @realpath( $directory );
 		if ( false === $canonical
 			|| ! is_dir( $canonical )
-			|| $this->has_symlink_component( $canonical )
+			|| PosixLockedFile::has_symlink_component( $canonical, $this->path_stat( ... ) )
 		) {
 			return null;
 		}
 
 		return $canonical;
-	}
-
-	private function normalize_path( string $path ): string {
-		$path = str_replace( '\\', '/', $path );
-
-		return '/' === $path ? $path : rtrim( $path, '/' );
-	}
-
-	private function has_symlink_component( string $path ): bool {
-		$path = $this->normalize_path( $path );
-		if ( 1 === preg_match( '/\A[A-Za-z]:\//', $path ) ) {
-			$current = substr( $path, 0, 3 );
-			$parts   = explode( '/', substr( $path, 3 ) );
-		} else {
-			$current = str_starts_with( $path, '/' ) ? '/' : '';
-			$parts   = explode( '/', ltrim( $path, '/' ) );
-		}
-
-		foreach ( $parts as $part ) {
-			if ( '' === $part ) {
-				continue;
-			}
-
-			$current = rtrim( $current, '/' ) . '/' . $part;
-			$stat    = $this->path_stat( $current );
-			if ( ! is_array( $stat ) || 0120000 === ( $stat['mode'] & 0170000 ) ) {
-				return true;
-			}
-		}
-
-		return false;
 	}
 
 	/** @param resource $handle */
@@ -517,8 +487,8 @@ class LocalTroubleshootingService {
 			&& 2 === $handle_stat['nlink']
 			&& 2 === $source_stat['nlink']
 			&& 2 === $destination_stat['nlink']
-			&& $this->same_file( $source_stat, $handle_stat )
-			&& $this->same_file( $destination_stat, $handle_stat );
+			&& PosixLockedFile::same_inode( $source_stat, $handle_stat )
+			&& PosixLockedFile::same_inode( $destination_stat, $handle_stat );
 	}
 
 	/** @param array<string|int, int> $handle_stat */
@@ -526,9 +496,8 @@ class LocalTroubleshootingService {
 		$path_stat = $this->path_stat( $path );
 
 		return is_array( $path_stat )
-			&& 0100000 === ( $path_stat['mode'] & 0170000 )
-			&& 1 === $path_stat['nlink']
-			&& $this->same_file( $path_stat, $handle_stat );
+			&& PosixLockedFile::is_regular_single_link( $path_stat )
+			&& PosixLockedFile::same_inode( $path_stat, $handle_stat );
 	}
 
 	/** @param array<string|int, int> $handle_stat */
@@ -542,22 +511,11 @@ class LocalTroubleshootingService {
 			return true;
 		}
 
-		if ( ! $this->same_file( $path_stat, $handle_stat ) ) {
+		if ( ! PosixLockedFile::same_inode( $path_stat, $handle_stat ) ) {
 			return false;
 		}
 
 		return $this->remove_marker( $path ) && false === $this->path_stat( $path );
-	}
-
-	/**
-	 * @param array<string|int, int> $left
-	 * @param array<string|int, int> $right
-	 */
-	private function same_file( array $left, array $right ): bool {
-		return 0 !== $left['ino']
-			&& 0 !== $right['ino']
-			&& $left['dev'] === $right['dev']
-			&& $left['ino'] === $right['ino'];
 	}
 
 	/**
@@ -571,7 +529,7 @@ class LocalTroubleshootingService {
 
 		return is_array( $current )
 			&& 0040000 === ( $current['mode'] & 0170000 )
-			&& $this->same_file( $current, $expected );
+			&& PosixLockedFile::same_inode( $current, $expected );
 	}
 
 	protected function is_multisite(): bool {

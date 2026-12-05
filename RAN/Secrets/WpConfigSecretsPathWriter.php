@@ -360,8 +360,8 @@ class WpConfigSecretsPathWriter {
 				$this->fail( 'config_file_invalid', 'The WordPress configuration changed while it was opened.' );
 			}
 
-			$contents = stream_get_contents( $handle, self::MAX_BYTES + 1 );
-			if ( false === $contents || strlen( $contents ) !== $handle_stat['size'] ) {
+			$contents = PosixLockedFile::read_bounded_handle( $handle, self::MAX_BYTES, $handle_stat['size'] );
+			if ( null === $contents ) {
 				$this->fail( 'config_read_failed', 'Could not read the complete WordPress configuration.' );
 			}
 		} finally {
@@ -537,48 +537,10 @@ class WpConfigSecretsPathWriter {
 	 */
 	private function replace_config( string $path, string $candidate, array $original, bool &$replacement_attempted ): void {
 		$temporary = '';
-		$handle    = null;
 		$replaced  = null;
 
 		try {
-			list( $temporary, $handle ) = $this->create_temporary( dirname( $path ) );
-			$this->assert_temporary_handle( $handle, $temporary );
-			if ( ! $this->change_permissions( $temporary, 0600 ) ) {
-				$this->fail( 'temporary_permissions_failed', 'Could not secure the temporary WordPress configuration.' );
-			}
-			if ( ! $this->preserve_ownership( $temporary, $original['uid'], $original['gid'] ) ) {
-				$this->fail( 'temporary_ownership_failed', 'Could not preserve WordPress configuration ownership.' );
-			}
-			$this->assert_temporary_handle( $handle, $temporary );
-
-			$this->write_all( $handle, $candidate );
-			if ( ! $this->flush_handle( $handle ) ) {
-				$this->fail( 'temporary_flush_failed', 'Could not flush the edited WordPress configuration.' );
-			}
-			if ( ! $this->sync_handle( $handle ) ) {
-				$this->fail( 'temporary_sync_failed', 'Could not synchronize the edited WordPress configuration.' );
-			}
-
-			if ( $candidate !== $this->read_back( $temporary ) ) {
-				$this->fail( 'temporary_readback_failed', 'The edited WordPress configuration failed its read-back check.' );
-			}
-			if ( ! $this->change_permissions( $temporary, $original['mode'] & 0777 ) || ! $this->sync_handle( $handle ) ) {
-				$this->fail( 'temporary_permissions_failed', 'Could not preserve WordPress configuration permissions.' );
-			}
-
-			$temporary_stat = fstat( $handle );
-			if ( false === $temporary_stat
-				|| 0100000 !== ( $temporary_stat['mode'] & 0170000 )
-				|| 1 !== $temporary_stat['nlink']
-				|| ( $original['mode'] & 0777 ) !== ( $temporary_stat['mode'] & 0777 )
-				|| $original['uid'] !== $temporary_stat['uid']
-				|| $original['gid'] !== $temporary_stat['gid']
-			) {
-				$this->fail( 'temporary_metadata_invalid', 'The edited WordPress configuration metadata could not be verified.' );
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the native handle acquired for bounded reads, exclusive locking or atomic local replacement.
-			fclose( $handle );
-			$handle = null;
+			list( $temporary, $temporary_stat ) = $this->stage_temporary_config( dirname( $path ), $candidate, $original );
 
 			$this->before_final_config_check( $path );
 			$current = $this->inspect_config_path( $path );
@@ -623,10 +585,6 @@ class WpConfigSecretsPathWriter {
 				$exception
 			);
 		} finally {
-			if ( is_resource( $handle ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the native handle acquired for bounded reads, exclusive locking or atomic local replacement.
-				fclose( $handle );
-			}
 			if ( '' !== $temporary && ( is_file( $temporary ) || is_link( $temporary ) ) ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up only the same-directory temporary entry owned by this failed native replacement transaction.
 				unlink( $temporary );
@@ -635,53 +593,90 @@ class WpConfigSecretsPathWriter {
 	}
 
 	/**
+	 * Write, verify, preserve permissions/ownership and close a staged temporary wp-config file.
+	 *
+	 * @param array{contents: string, dev: int, ino: int, mode: int, uid: int, gid: int, nlink: int, size: int, mtime: int, ctime: int} $original
+	 * @return array{0: string, 1: array{dev: int, ino: int, mode: int, uid: int, gid: int, nlink: int}}
+	 */
+	private function stage_temporary_config( string $directory, string $contents, array $original ): array {
+		list( $temporary, $handle ) = $this->create_temporary( $directory );
+		try {
+			$this->assert_temporary_handle( $handle, $temporary );
+			if ( ! $this->change_permissions( $temporary, 0600 ) ) {
+				$this->fail( 'temporary_permissions_failed', 'Could not secure the temporary WordPress configuration.' );
+			}
+			if ( ! $this->preserve_ownership( $temporary, $original['uid'], $original['gid'] ) ) {
+				$this->fail( 'temporary_ownership_failed', 'Could not preserve WordPress configuration ownership.' );
+			}
+			$this->assert_temporary_handle( $handle, $temporary );
+
+			if ( ! PosixLockedFile::write_all( $handle, $contents, $this->write_handle( ... ) ) ) {
+				$this->fail( 'temporary_write_failed', 'Could not write the complete edited WordPress configuration.' );
+			}
+			if ( ! $this->flush_handle( $handle ) ) {
+				$this->fail( 'temporary_flush_failed', 'Could not flush the edited WordPress configuration.' );
+			}
+			if ( ! $this->sync_handle( $handle ) ) {
+				$this->fail( 'temporary_sync_failed', 'Could not synchronize the edited WordPress configuration.' );
+			}
+			if ( $contents !== $this->read_back( $temporary ) ) {
+				$this->fail( 'temporary_readback_failed', 'The edited WordPress configuration failed its read-back check.' );
+			}
+			if ( ! $this->change_permissions( $temporary, $original['mode'] & 0777 ) || ! $this->sync_handle( $handle ) ) {
+				$this->fail( 'temporary_permissions_failed', 'Could not preserve WordPress configuration permissions.' );
+			}
+
+			$temporary_stat = fstat( $handle );
+			if ( false === $temporary_stat
+				|| ! PosixLockedFile::is_regular_single_link( $temporary_stat )
+				|| ( $original['mode'] & 0777 ) !== ( $temporary_stat['mode'] & 0777 )
+				|| $original['uid'] !== $temporary_stat['uid']
+				|| $original['gid'] !== $temporary_stat['gid']
+			) {
+				$this->fail( 'temporary_metadata_invalid', 'The edited WordPress configuration metadata could not be verified.' );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the staged native handle before atomic rename.
+			fclose( $handle );
+			$handle = null;
+
+			return array( $temporary, $temporary_stat );
+		} catch ( Throwable $failure ) {
+			if ( is_resource( $handle ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the staged handle on failure before cleaning up its temporary file.
+				fclose( $handle );
+			}
+			if ( is_file( $temporary ) || is_link( $temporary ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up only the same-directory temporary entry owned by this failed staging step.
+				unlink( $temporary );
+			}
+			throw $failure;
+		}
+	}
+
+	/**
 	 * @param array{contents: string, dev: int, ino: int, mode: int, uid: int, gid: int, nlink: int, size: int, mtime: int, ctime: int} $original
 	 * @param array{dev: int, ino: int} $replaced
 	 */
 	private function attempt_rollback( string $path, array $original, array $replaced ): void {
+		$temporary = '';
 		try {
 			$current = lstat( $path );
 			if ( false === $current || ! $this->same_identity( $replaced, $current ) || 1 !== $current['nlink'] ) {
 				return;
 			}
 
-			list( $temporary, $handle ) = $this->create_temporary( dirname( $path ) );
-			try {
-				$this->assert_temporary_handle( $handle, $temporary );
-				if ( ! $this->change_permissions( $temporary, 0600 )
-					|| ! $this->preserve_ownership( $temporary, $original['uid'], $original['gid'] )
-				) {
-					return;
-				}
-				$this->write_all( $handle, $original['contents'] );
-				if ( ! $this->flush_handle( $handle ) || ! $this->sync_handle( $handle ) ) {
-					return;
-				}
-				if ( $original['contents'] !== $this->read_back( $temporary ) ) {
-					return;
-				}
-				if ( ! $this->change_permissions( $temporary, $original['mode'] & 0777 ) || ! $this->sync_handle( $handle ) ) {
-					return;
-				}
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the native handle acquired for bounded reads, exclusive locking or atomic local replacement.
-				fclose( $handle );
-				$handle = null;
-				if ( $this->replace_path( $temporary, $path ) ) {
-					$temporary = '';
-				}
-			} finally {
-				if ( is_resource( $handle ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the native handle acquired for bounded reads, exclusive locking or atomic local replacement.
-					fclose( $handle );
-				}
-				if ( '' !== $temporary && ( is_file( $temporary ) || is_link( $temporary ) ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up only the same-directory temporary entry owned by this failed native replacement transaction.
-					unlink( $temporary );
-				}
+			list( $temporary ) = $this->stage_temporary_config( dirname( $path ), $original['contents'], $original );
+			if ( $this->replace_path( $temporary, $path ) ) {
+				$temporary = '';
 			}
 		} catch ( Throwable ) {
 			// The original bytes remain in memory only; rollback is deliberately best-effort.
 			return;
+		} finally {
+			if ( '' !== $temporary && ( is_file( $temporary ) || is_link( $temporary ) ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up only the same-directory temporary entry owned by this failed rollback transaction.
+				unlink( $temporary );
+			}
 		}
 	}
 
@@ -805,14 +800,7 @@ class WpConfigSecretsPathWriter {
 	}
 
 	private function assert_absolute_safe_path( string $path, string $reason ): void {
-		if ( '' === $path
-			|| '/' !== $path[0]
-			|| str_contains( $path, "\0" )
-			|| preg_match( '/[\\x00-\\x1F\\x7F]/', $path )
-			|| str_contains( $path, '//' )
-			|| str_ends_with( $path, '/' )
-			|| preg_match( '#(?:^|/)\.{1,2}(?:/|$)#', $path )
-		) {
+		if ( ! PosixLockedFile::is_absolute_canonical_path( $path ) ) {
 			$this->fail( $reason, 'The supplied path is not an absolute safe POSIX file path.' );
 		}
 	}
@@ -826,15 +814,12 @@ class WpConfigSecretsPathWriter {
 	}
 
 	/**
-	 * @param array{dev:int,ino:int} $first
+	 * @param array{dev:int,ino:int}                     $first
 	 * @param array{dev:int,ino:int,mode:int,nlink:int} $second
 	 */
 	private function same_identity( array $first, array $second ): bool {
-		return 0 !== $first['ino']
-			&& $first['dev'] === $second['dev']
-			&& $first['ino'] === $second['ino']
-			&& 0100000 === ( $second['mode'] & 0170000 )
-			&& 1 === $second['nlink'];
+		return PosixLockedFile::same_inode( $first, $second )
+			&& PosixLockedFile::is_regular_single_link( $second );
 	}
 
 	/**
@@ -842,13 +827,7 @@ class WpConfigSecretsPathWriter {
 	 * @param array<int|string, int> $second
 	 */
 	private function same_metadata( array $first, array $second ): bool {
-		foreach ( array( 'dev', 'ino', 'mode', 'uid', 'gid', 'nlink', 'size', 'mtime', 'ctime' ) as $key ) {
-			if ( $first[ $key ] !== $second[ $key ] ) {
-				return false;
-			}
-		}
-
-		return true;
+		return PosixLockedFile::same_metadata( $first, $second );
 	}
 
 	/**
@@ -916,17 +895,7 @@ class WpConfigSecretsPathWriter {
 	 * @param resource $lock
 	 */
 	private function lock_handle_matches_path( mixed $lock, string $path ): bool {
-		clearstatcache( true, $path );
-		if ( ! is_file( $path ) && ! is_link( $path ) ) {
-			return false;
-		}
-		$path_stat = lstat( $path );
-		$lock_stat = fstat( $lock );
-
-		return false !== $path_stat
-			&& false !== $lock_stat
-			&& $this->same_identity( $path_stat, $lock_stat )
-			&& ( ! function_exists( 'posix_geteuid' ) || posix_geteuid() === $path_stat['uid'] );
+		return PosixLockedFile::handle_matches_path( $lock, $path, true, true );
 	}
 
 	/**
@@ -941,25 +910,8 @@ class WpConfigSecretsPathWriter {
 	/**
 	 * @param resource $handle
 	 */
-	private function write_all( mixed $handle, string $contents ): void {
-		$offset = 0;
-		$length = strlen( $contents );
-		while ( $offset < $length ) {
-			$written = $this->write_handle( $handle, substr( $contents, $offset ) );
-			if ( false === $written || 0 === $written ) {
-				$this->fail( 'temporary_write_failed', 'Could not write the complete edited WordPress configuration.' );
-			}
-			$offset += $written;
-		}
-	}
-
-	/**
-	 * @param resource $handle
-	 */
 	private function assert_temporary_handle( mixed $handle, string $path ): void {
-		$path_stat   = lstat( $path );
-		$handle_stat = fstat( $handle );
-		if ( false === $path_stat || false === $handle_stat || ! $this->same_identity( $path_stat, $handle_stat ) ) {
+		if ( ! PosixLockedFile::handle_matches_path( $handle, $path ) ) {
 			$this->fail( 'temporary_file_invalid', 'The temporary WordPress configuration is not safe.' );
 		}
 	}
@@ -1038,16 +990,12 @@ class WpConfigSecretsPathWriter {
 	 * @return array{0: string, 1: resource}
 	 */
 	protected function create_temporary( string $directory ): array {
-		for ( $attempt = 0; $attempt < 8; ++$attempt ) {
-			$path = $directory . '/' . self::TEMP_PREFIX . bin2hex( random_bytes( 12 ) ) . '.php';
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Exclusive native creation must fail on an existing path and return the handle used for inode/lock checks.
-			$handle = fopen( $path, 'x+b' );
-			if ( false !== $handle ) {
-				return array( $path, $handle );
-			}
+		$created = PosixLockedFile::create_exclusive_temporary( $directory, self::TEMP_PREFIX, '.php' );
+		if ( null === $created ) {
+			$this->fail( 'temporary_create_failed', 'Could not create a private temporary WordPress configuration.' );
 		}
 
-		$this->fail( 'temporary_create_failed', 'Could not create a private temporary WordPress configuration.' );
+		return $created;
 	}
 
 	protected function change_permissions( string $path, int $mode ): bool {

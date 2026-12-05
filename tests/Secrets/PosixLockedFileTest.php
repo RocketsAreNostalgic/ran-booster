@@ -1,0 +1,167 @@
+<?php
+
+declare(strict_types=1);
+
+namespace RAN\Tests\Secrets;
+
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use RAN\Secrets\EncryptedSecretsEnvelopeCodec;
+use RAN\Secrets\PosixFilesystemProbe;
+use RAN\Secrets\PosixLockedFile;
+use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageUnavailable;
+use RAN\Secrets\SiteKeyStore;
+
+#[CoversClass( PosixLockedFile::class )]
+#[CoversClass( SecretsStorageUnavailable::class )]
+final class PosixLockedFileTest extends TestCase {
+
+	private string $root;
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
+	protected function setUp(): void {
+		$this->root = sys_get_temp_dir() . '/ran-booster-posix-locked-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable native directory for POSIX helper tests.
+		self::assertTrue( mkdir( $this->root, 0700 ) );
+		$real = realpath( $this->root );
+		self::assertIsString( $real );
+		$this->root = $real;
+	}
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
+	protected function tearDown(): void {
+		InMemorySiteKeyStore::reset( $this->root );
+		$this->remove_tree( $this->root );
+	}
+
+	/** @return array<string, array{string}> */
+	public static function invalid_canonical_paths(): array {
+		return array(
+			'empty'            => array( '' ),
+			'relative'         => array( 'private/ran-booster-store.json' ),
+			'trailing slash'   => array( '/private/ran-booster-store.json/' ),
+			'nul byte'         => array( "/private/ran-booster-store.json\0" ),
+			'carriage return'  => array( "/private/a\rb/.ran-booster/0123456789abcdef/ran-booster-store.json" ),
+			'line feed'        => array( "/private/a\nb/.ran-booster/0123456789abcdef/ran-booster-store.json" ),
+			'double slash'     => array( '/private//.ran-booster/0123456789abcdef/ran-booster-store.json' ),
+			'middle dotdot'    => array( '/private/../.ran-booster/0123456789abcdef/ran-booster-store.json' ),
+			'trailing dotdot'  => array( '/private/.ran-booster/0123456789abcdef/..' ),
+			'trailing dot'     => array( '/private/.ran-booster/0123456789abcdef/.' ),
+			'middle dot'       => array( '/private/./.ran-booster/0123456789abcdef/ran-booster-store.json' ),
+			'control char tab' => array( "/private/a\tb/ran-booster-store.json" ),
+		);
+	}
+
+	#[DataProvider( 'invalid_canonical_paths' )]
+	public function test_unified_path_validator_rejects_malformed_paths_across_probe_and_secrets_file( string $path ): void {
+		self::assertFalse( PosixLockedFile::is_absolute_canonical_path( $path ) );
+		self::assertFalse( ( new PosixFilesystemProbe() )->probe( $path ) );
+
+		$secrets = new SecretsFile( $path, array(), null, new InMemorySiteKeyStore( $this->root ) );
+		try {
+			$secrets->assert_managed_storage_ready();
+			self::fail( 'SecretsFile must reject every non-canonical path.' );
+		} catch ( SecretsStorageUnavailable $failure ) {
+			self::assertSame( SecretsStorageUnavailable::DIAGNOSTIC_ID, $failure->get_diagnostic_id() );
+		}
+	}
+
+	public function test_unified_path_validator_accepts_hidden_managed_directory_paths(): void {
+		self::assertTrue( PosixLockedFile::is_absolute_canonical_path( '/home/site/.ran-booster/0123456789abcdef/ran-booster-store.json' ) );
+	}
+
+	public function test_real_secrets_file_emits_typed_reasons_for_authentication_document_and_key_failures(): void {
+		$path      = $this->root . '/ran-booster-store.json';
+		$key_store = new InMemorySiteKeyStore( $this->root );
+		$codec     = new EncryptedSecretsEnvelopeCodec();
+		$secrets   = new SecretsFile( $path, array(), null, $key_store, $codec );
+
+		// Seed a valid store, then tamper with ciphertext to trigger authentication failure.
+		$secrets->save_credential(
+			'alpha',
+			'cred_one',
+			array(
+				'label'         => 'Alpha',
+				'kind'          => 'token',
+				'configuration' => array(),
+			),
+			'synthetic-token-value'
+		);
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Overwrite disposable fixture ciphertext to exercise typed authentication reason.
+		self::assertNotFalse( file_put_contents( $path, 'corrupted-ciphertext' ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Keep required 0600 mode so authentication fails rather than permission checks.
+		self::assertTrue( chmod( $path, 0600 ) );
+		try {
+			$secrets->has_healthy_managed_storage();
+			self::fail( 'Corrupted ciphertext must fail authentication.' );
+		} catch ( SecretsStorageUnavailable $failure ) {
+			self::assertSame( SecretsStorageUnavailable::REASON_AUTHENTICATION_FAILED, $failure->reason() );
+		}
+
+		// Validly encrypt non-canonical JSON to trigger typed document invalid reason.
+		$key = $key_store->load( false );
+		self::assertIsString( $key );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write validly encrypted non-canonical JSON to exercise typed document reason.
+		self::assertNotFalse( file_put_contents( $path, $codec->encrypt( '{"schema_version":2,"credentials":{},"webhooks":{}}', $key ) ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Keep required 0600 mode.
+		self::assertTrue( chmod( $path, 0600 ) );
+		try {
+			$secrets->has_healthy_managed_storage();
+			self::fail( 'Non-canonical payload must fail with typed document reason.' );
+		} catch ( SecretsStorageUnavailable $failure ) {
+			self::assertSame( SecretsStorageUnavailable::REASON_DOCUMENT_INVALID, $failure->reason() );
+		}
+
+		// Throwing key store must emit typed key unavailable reason.
+		$failing_keys       = new class() extends SiteKeyStore {
+			public function load( bool $repair_autoload = true ): ?string {
+				unset( $repair_autoload );
+				throw new \RuntimeException( 'Key option corrupted.' );
+			}
+		};
+		$broken_key_secrets = new SecretsFile( $path, array(), null, $failing_keys, $codec );
+		try {
+			$broken_key_secrets->has_healthy_managed_storage();
+			self::fail( 'Failing key store must emit typed key unavailable reason.' );
+		} catch ( SecretsStorageUnavailable $failure ) {
+			self::assertSame( SecretsStorageUnavailable::REASON_KEY_UNAVAILABLE, $failure->reason() );
+		}
+	}
+
+	public function test_resolve_loaded_wp_config_path_accepts_canonical_in_root_and_rejects_symlinks(): void {
+		$wp_root = $this->root . '/wp';
+		$config  = $wp_root . '/wp-config.php';
+		$link    = $this->root . '/wp-config-link.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable WordPress root fixture.
+		self::assertTrue( mkdir( $wp_root, 0700 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create disposable wp-config fixture.
+		self::assertNotFalse( file_put_contents( $config, "<?php\n" ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.symlink_symlink -- Verify symlinked wp-config.php entries are refused.
+		self::assertTrue( symlink( $config, $link ) );
+
+		self::assertSame( $config, PosixLockedFile::resolve_loaded_wp_config_path( $wp_root, array( $config ) ) );
+		self::assertNull( PosixLockedFile::resolve_loaded_wp_config_path( $wp_root, array( $link ) ) );
+		self::assertNull( PosixLockedFile::resolve_loaded_wp_config_path( $wp_root, array() ) );
+	}
+
+	private function remove_tree( string $path ): void {
+		if ( is_link( $path ) || is_file( $path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native entries owned by this test.
+			unlink( $path );
+			return;
+		}
+		if ( ! is_dir( $path ) ) {
+			return;
+		}
+		$entries = scandir( $path );
+		foreach ( false === $entries ? array() : $entries as $entry ) {
+			if ( '.' !== $entry && '..' !== $entry ) {
+				$this->remove_tree( $path . '/' . $entry );
+			}
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native directories owned by this test.
+		rmdir( $path );
+	}
+}

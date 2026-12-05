@@ -224,26 +224,18 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		$provisioner->health_failure = true;
 		$generic                     = \RAN\Secrets\SecretsStorageUnavailable::REASON_GENERIC;
 		$cases                       = array(
-			array( 'storage_key_missing', 'Fixture storage failure.', 'storage_key_missing' ),
-			array( 'storage_file_missing', 'Fixture storage failure.', 'storage_file_missing' ),
-			array( 'storage_orphan_lock', 'Fixture storage failure.', 'storage_orphan_lock' ),
-			array( 'storage_lock_missing', 'Fixture storage failure.', 'storage_lock_missing' ),
+			array( \RAN\Secrets\SecretsStorageUnavailable::REASON_KEY_MISSING, 'Fixture storage failure.', 'storage_key_missing' ),
+			array( \RAN\Secrets\SecretsStorageUnavailable::REASON_FILE_MISSING, 'Fixture storage failure.', 'storage_file_missing' ),
+			array( \RAN\Secrets\SecretsStorageUnavailable::REASON_ORPHAN_LOCK, 'Fixture storage failure.', 'storage_orphan_lock' ),
+			array( \RAN\Secrets\SecretsStorageUnavailable::REASON_LOCK_MISSING, 'Fixture storage failure.', 'storage_lock_missing' ),
 			array( 'unexpected_reason', 'Fixture storage failure.', 'unexpected_reason' ),
-			array( $generic, 'The encrypted Booster secrets store is incomplete.', 'storage_incomplete' ),
-			array( $generic, 'The encrypted Booster secrets store is incomplete because its lock is missing.', 'storage_incomplete' ),
-			array( $generic, 'The encrypted Booster secrets store is missing its lock.', 'storage_incomplete' ),
-			array( $generic, 'The encrypted Booster secrets document could not be authenticated.', 'storage_authentication_failed' ),
-			array( $generic, 'The encrypted Booster secrets payload is invalid.', 'storage_document_invalid' ),
-			array( $generic, 'The encrypted Booster secrets payload is not canonical.', 'storage_document_invalid' ),
-			array( $generic, 'The Booster site key is unavailable.', 'storage_key_unavailable' ),
-			array( $generic, 'The encrypted Booster secrets file is not readable.', 'storage_file_unusable' ),
-			array( $generic, 'The encrypted Booster secrets file is not a secure bounded file.', 'storage_file_unusable' ),
-			array( $generic, 'The encrypted Booster secrets file could not be read safely.', 'storage_file_unusable' ),
-			array( $generic, 'Refusing to use an invalid encrypted Booster secrets lock.', 'storage_lock_unusable' ),
-			array( $generic, 'Could not open the encrypted Booster secrets lock.', 'storage_lock_unusable' ),
-			array( $generic, 'Could not inspect the encrypted Booster secrets lock.', 'storage_lock_unusable' ),
-			array( $generic, 'Could not secure the encrypted Booster secrets lock.', 'storage_lock_unusable' ),
-			array( $generic, 'Could not lock the encrypted Booster secrets store.', 'storage_lock_unusable' ),
+			array( \RAN\Secrets\SecretsStorageUnavailable::REASON_INCOMPLETE, 'Fixture storage failure.', 'storage_incomplete' ),
+			array( \RAN\Secrets\SecretsStorageUnavailable::REASON_AUTHENTICATION_FAILED, 'Fixture storage failure.', 'storage_authentication_failed' ),
+			array( \RAN\Secrets\SecretsStorageUnavailable::REASON_DOCUMENT_INVALID, 'Fixture storage failure.', 'storage_document_invalid' ),
+			array( \RAN\Secrets\SecretsStorageUnavailable::REASON_KEY_UNAVAILABLE, 'Fixture storage failure.', 'storage_key_unavailable' ),
+			array( \RAN\Secrets\SecretsStorageUnavailable::REASON_FILE_UNUSABLE, 'Fixture storage failure.', 'storage_file_unusable' ),
+			array( \RAN\Secrets\SecretsStorageUnavailable::REASON_LOCK_UNUSABLE, 'Fixture storage failure.', 'storage_lock_unusable' ),
+			array( $generic, 'The encrypted Booster secrets document could not be authenticated.', 'storage_unavailable' ),
 			array( $generic, 'An unclassified fixture failure.', 'storage_unavailable' ),
 		);
 
@@ -584,17 +576,18 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		$provisioner->configured     = $directory . '/ran-booster-store.json';
 		$provisioner->health_failure = true;
 
-		$provisioner->health_failure_message = 'The encrypted Booster secrets store is incomplete.';
+		$provisioner->health_failure_reason  = \RAN\Secrets\SecretsStorageUnavailable::REASON_INCOMPLETE;
+		$provisioner->health_failure_message = 'Unmatched fixture text.';
 		self::assertSame( 'storage_incomplete', $provisioner->status()->code() );
 
-		$provisioner->health_failure_reason = 'storage_key_missing';
+		$provisioner->health_failure_reason = \RAN\Secrets\SecretsStorageUnavailable::REASON_KEY_MISSING;
 		$result                             = $provisioner->status();
 		self::assertSame( 'storage_key_missing', $result->code() );
 		self::assertStringContainsString( 'database encryption key is missing', $result->message() );
 		self::assertStringContainsString( 'will not delete unauthenticated ciphertext', $result->message() );
 
-		$provisioner->health_failure_reason  = \RAN\Secrets\SecretsStorageUnavailable::REASON_GENERIC;
-		$provisioner->health_failure_message = 'The encrypted Booster secrets document could not be authenticated.';
+		$provisioner->health_failure_reason  = \RAN\Secrets\SecretsStorageUnavailable::REASON_AUTHENTICATION_FAILED;
+		$provisioner->health_failure_message = 'Unmatched fixture text.';
 		$result                              = $provisioner->status();
 		self::assertSame( 'storage_authentication_failed', $result->code() );
 		self::assertStringContainsString( 'same backup', $result->message() );

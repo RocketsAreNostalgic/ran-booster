@@ -1,0 +1,107 @@
+<?php
+
+declare(strict_types=1);
+
+namespace RAN\Portability;
+
+use JsonException;
+use RAN\Secrets\SecretsDocumentCodec;
+use RuntimeException;
+
+/**
+ * Projects verified blueprint credentials into deterministic target storage records.
+ *
+ * @internal Portability projection helper used by SecretsFile::import_credentials_if_absent().
+ * @phpstan-import-type StoredCredential from SecretsDocumentCodec
+ */
+final class PortableCredentialProjector {
+
+	public function __construct(
+		private readonly SecretsDocumentCodec $documents
+	) {
+	}
+
+	/**
+	 * @param array<array-key, BlueprintCredential> $credentials
+	 * @return list<array{provider:string,id:string,record:StoredCredential}>
+	 */
+	public function project(
+		#[\SensitiveParameter] PackageBlueprint $blueprint,
+		#[\SensitiveParameter] array $credentials
+	): array {
+		$artifact_identity = $blueprint->artifact_identity();
+		$records           = array();
+
+		foreach ( $credentials as $credential ) {
+			if ( ! $this->blueprint_contains_credential( $blueprint, $credential ) ) {
+				throw new RuntimeException( 'The portability credential is not part of this blueprint.' );
+			}
+
+			$provider  = $this->documents->provider_value( $credential->provider );
+			$record    = $this->documents->validate_credential(
+				$provider,
+				array(
+					'label'         => $credential->label,
+					'kind'          => $credential->kind,
+					'configuration' => $credential->configuration,
+				),
+				$credential->reveal_secret(),
+				true
+			);
+			$records[] = array(
+				'provider' => $provider,
+				'id'       => $this->portable_credential_id( $artifact_identity, $provider, $record ),
+				'record'   => $record,
+			);
+		}
+
+		return $records;
+	}
+
+	private function blueprint_contains_credential(
+		#[\SensitiveParameter] PackageBlueprint $blueprint,
+		#[\SensitiveParameter] BlueprintCredential $needle
+	): bool {
+		$expected = $needle->to_array();
+		$values   = self::comparable_value( array_diff_key( $expected, array( 'secret' => true ) ) );
+		foreach ( $blueprint->credentials as $credential ) {
+			$candidate = $credential->to_array();
+			if ( hash_equals( $expected['secret'], $candidate['secret'] )
+				&& self::comparable_value( array_diff_key( $candidate, array( 'secret' => true ) ) ) === $values ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Replace objects with tagged arrays so `===` compares values, not identity.
+	 *
+	 * `to_array()` returns an empty configuration as a new object on every call.
+	 * The NUL tag cannot collide with a canonical key, which is control-free text.
+	 */
+	private static function comparable_value( #[\SensitiveParameter] mixed $value ): mixed {
+		if ( $value instanceof \stdClass ) {
+			$value = array( "\0object" => get_object_vars( $value ) );
+		}
+
+		return is_array( $value ) ? array_map( self::comparable_value( ... ), $value ) : $value;
+	}
+
+	/** @param array<string, mixed> $record */
+	private function portable_credential_id(
+		string $artifact_identity,
+		string $provider,
+		#[\SensitiveParameter] array $record
+	): string {
+		try {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Hash input only; exceptions fail closed before mutation.
+			$target_key = hash( 'sha256', json_encode( array( $provider, $record ), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) );
+		} catch ( JsonException ) {
+			throw new RuntimeException( 'The portability credential could not be identified safely.' );
+		}
+
+		return 'portable_' . substr( hash( 'sha256', $artifact_identity . "\0" . $target_key ), 0, 55 );
+	}
+}

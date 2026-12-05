@@ -7,9 +7,9 @@ namespace RAN\Tests\Secrets;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
-use RAN\Secrets\SecretsFile;
+use RAN\Secrets\EncryptedSecretsStore;
+use RAN\Secrets\PosixLockedFile;
 use RAN\Secrets\SecretsStorageUnavailable;
-use ReflectionClass;
 
 final class SecretsFileStatFailureTest extends TestCase {
 	#[RunInSeparateProcess]
@@ -21,9 +21,6 @@ final class SecretsFileStatFailureTest extends TestCase {
 		self::assertIsString( $path );
 		self::assertFileExists( $path );
 
-		$reflection = new ReflectionClass( SecretsFile::class );
-		$secrets    = $reflection->newInstanceWithoutConstructor();
-		$reflection->getProperty( 'path' )->setValue( $secrets, $path );
 		$warnings = array();
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Regression captures native warnings to ensure failed stat is handled cleanly.
 		set_error_handler(
@@ -34,7 +31,7 @@ final class SecretsFileStatFailureTest extends TestCase {
 		);
 		try {
 			try {
-				$reflection->getMethod( 'has_file' )->invoke( $secrets );
+				EncryptedSecretsStore::has_file_at( $path );
 				self::fail( 'An unverified secrets file must be rejected.' );
 			} catch ( SecretsStorageUnavailable $failure ) {
 				self::assertSame( 'Refusing to use an invalid encrypted Booster secrets file.', $failure->getMessage() );
@@ -52,13 +49,18 @@ final class SecretsFileStatFailureTest extends TestCase {
 		$before = glob( sys_get_temp_dir() . '/.ran-booster-*' );
 		$before = is_array( $before ) ? $before : array();
 
-		$reflection = new ReflectionClass( SecretsFile::class );
-		$secrets    = $reflection->newInstanceWithoutConstructor();
-		$missing    = sys_get_temp_dir() . '/ran-booster-missing-' . bin2hex( random_bytes( 8 ) ) . '/secrets.json';
+		$missing = sys_get_temp_dir() . '/ran-booster-missing-' . bin2hex( random_bytes( 8 ) ) . '/secrets.json';
 
 		try {
-			$reflection->getMethod( 'replace_ciphertext' )->invoke( $secrets, $missing, 'ciphertext' );
-			self::fail( 'replace_ciphertext() must fail when the private directory does not exist.' );
+			EncryptedSecretsStore::replace_ciphertext_at(
+				$missing,
+				'ciphertext',
+				static fn (): bool => false,
+				static fn (): false => false,
+				static fn (): bool => false,
+				static fn (): ?int => null
+			);
+			self::fail( 'replace_ciphertext_at() must fail when the private directory does not exist.' );
 		} catch ( SecretsStorageUnavailable $failure ) {
 			self::assertSame( 'Could not create a temporary encrypted Booster secrets file.', $failure->getMessage() );
 		}
@@ -81,32 +83,25 @@ final class SecretsFileStatFailureTest extends TestCase {
 		$handle = fopen( $path, 'r+b' );
 		self::assertIsResource( $handle );
 
-		$reflection = new ReflectionClass( SecretsFile::class );
-		$secrets    = $reflection->newInstanceWithoutConstructor();
-		$stat       = \lstat( $path );
+		$stat = \lstat( $path );
 		self::assertIsArray( $stat );
 
 		try {
 			try {
-				$reflection->getMethod( 'assert_handle_matches_path' )->invoke( $secrets, $handle, $path, 'secrets lock' );
+				EncryptedSecretsStore::assert_handle_matches_path( $handle, $path, 'secrets lock' );
 				self::fail( 'assert_handle_matches_path() must reject zero-inode file stats.' );
 			} catch ( SecretsStorageUnavailable $failure ) {
 				self::assertSame( 'Refusing to use an invalid encrypted Booster secrets lock.', $failure->getMessage() );
 			}
 
-			try {
-				$expected = array(
-					'dev'   => (int) $stat['dev'],
-					'ino'   => 0,
-					'mode'  => (int) $stat['mode'],
-					'uid'   => (int) $stat['uid'],
-					'nlink' => (int) $stat['nlink'],
-				);
-				$reflection->getMethod( 'delete_exact_file' )->invoke( $secrets, $path, $expected, 'Could not remove secrets file.' );
-				self::fail( 'delete_exact_file() must reject zero-inode file stats.' );
-			} catch ( SecretsStorageUnavailable $failure ) {
-				self::assertSame( 'Could not remove secrets file.', $failure->getMessage() );
-			}
+			$expected = array(
+				'dev'   => (int) $stat['dev'],
+				'ino'   => 0,
+				'mode'  => (int) $stat['mode'],
+				'uid'   => (int) $stat['uid'],
+				'nlink' => (int) $stat['nlink'],
+			);
+			self::assertFalse( PosixLockedFile::unlink_exact( $path, $expected ) );
 			self::assertFileExists( $path );
 		} finally {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close disposable handle opened by test.

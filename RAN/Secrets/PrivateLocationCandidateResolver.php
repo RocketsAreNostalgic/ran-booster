@@ -97,7 +97,7 @@ final class PrivateLocationCandidateResolver {
 	 * @return array{code:string,message:string,component:string|null}|null
 	 */
 	private function configured_path_failure( string $candidate, array $boundaries, ?string $private_base ): ?array {
-		if ( ! $this->valid_absolute_file_path( $candidate ) || 'ran-booster-store.json' !== basename( $candidate ) ) {
+		if ( ! PosixLockedFile::is_absolute_canonical_path( $candidate ) || 'ran-booster-store.json' !== basename( $candidate ) ) {
 			return $this->failure( 'invalid_candidate_path', 'The candidate is not a valid absolute ran-booster-store.json path.' );
 		}
 		if ( $this->is_temporary_directory( $candidate ) ) {
@@ -218,7 +218,7 @@ final class PrivateLocationCandidateResolver {
 	}
 
 	private function configured_private_anchor( string $candidate ): ?string {
-		if ( ! $this->valid_absolute_file_path( $candidate ) || ! function_exists( 'posix_geteuid' ) ) {
+		if ( ! PosixLockedFile::is_absolute_canonical_path( $candidate ) || ! function_exists( 'posix_geteuid' ) ) {
 			return null;
 		}
 
@@ -319,16 +319,6 @@ final class PrivateLocationCandidateResolver {
 
 	private function contains( string $directory, string $path ): bool {
 		return $directory === $path || str_starts_with( $path, rtrim( $directory, '/' ) . '/' );
-	}
-
-	private function valid_absolute_file_path( string $path ): bool {
-		return str_starts_with( $path, '/' )
-			&& ! str_ends_with( $path, '/' )
-			&& ! str_contains( $path, "\0" )
-			&& ! str_contains( $path, "\r" )
-			&& ! str_contains( $path, "\n" )
-			&& ! str_contains( $path, '//' )
-			&& 0 === preg_match( '#(?:^|/)\.{1,2}(?:/|$)#', $path );
 	}
 
 	private function is_temporary_directory( string $path ): bool {

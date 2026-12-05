@@ -17,10 +17,8 @@ use Throwable;
  */
 class SecretsStorageProvisioner {
 
-	private const DIRECTORY_CONSTANT_NAME        = 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR';
-	private const UNSUPPORTED_FILE_CONSTANT_NAME = 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE';
-	private const RECOVERY_MAX_ENTRIES           = 64;
-	public const RESET_CONFIRMATION              = 'RESET STORAGE';
+	private const RECOVERY_MAX_ENTRIES = 64;
+	public const RESET_CONFIRMATION    = 'RESET STORAGE';
 
 	public function __construct(
 		private readonly PrivateLocationCandidateResolver $resolver = new PrivateLocationCandidateResolver(),
@@ -482,11 +480,7 @@ class SecretsStorageProvisioner {
 	}
 
 	protected function recovery_credentials_fit( string $candidate ): bool {
-		if ( null === $this->secrets ) {
-			throw new SecretsStorageUnavailable( 'Encrypted storage is unavailable.' );
-		}
-
-		return $this->secrets->recovery_credentials_fit_at( $candidate );
+		return $this->require_secrets()->recovery_credentials_fit_at( $candidate );
 	}
 
 	protected function orphaned_key_reset_available( string $current ): bool {
@@ -494,11 +488,7 @@ class SecretsStorageProvisioner {
 	}
 
 	protected function reset_orphaned_key( string $current ): void {
-		if ( null === $this->secrets ) {
-			throw new SecretsStorageUnavailable( 'Encrypted storage is unavailable.' );
-		}
-
-		$this->secrets->reset_orphaned_key_at( $current );
+		$this->require_secrets()->reset_orphaned_key_at( $current );
 	}
 
 	protected function orphaned_ciphertext_reset_available( string $current ): bool {
@@ -506,11 +496,15 @@ class SecretsStorageProvisioner {
 	}
 
 	protected function reset_orphaned_ciphertext( string $current ): void {
+		$this->require_secrets()->reset_orphaned_ciphertext_at( $current );
+	}
+
+	private function require_secrets(): SecretsFile {
 		if ( null === $this->secrets ) {
 			throw new SecretsStorageUnavailable( 'Encrypted storage is unavailable.' );
 		}
 
-		$this->secrets->reset_orphaned_ciphertext_at( $current );
+		return $this->secrets;
 	}
 
 	protected function wordpress_root(): string {
@@ -542,21 +536,7 @@ class SecretsStorageProvisioner {
 
 	/** @return string|false|null False means defined with an invalid value. */
 	protected function configured_path(): string|false|null {
-		if ( defined( self::UNSUPPORTED_FILE_CONSTANT_NAME ) ) {
-			return false;
-		}
-		if ( defined( self::DIRECTORY_CONSTANT_NAME ) ) {
-			$value = constant( self::DIRECTORY_CONSTANT_NAME );
-			if ( ! is_string( $value ) || '' === trim( $value ) ) {
-				return false;
-			}
-
-			$directory = '/' === $value ? '/' : rtrim( $value, '/' );
-			$path      = $directory . ( '/' === $directory ? '' : '/' ) . 'ran-booster-store.json';
-
-			return $this->absolute_canonical_path( $path ) ? $path : false;
-		}
-		return null;
+		return PosixLockedFile::configured_secrets_file_path();
 	}
 
 	protected function is_multisite_installation(): bool {
@@ -811,28 +791,16 @@ class SecretsStorageProvisioner {
 		if ( ! file_exists( $candidate ) && ! is_link( $candidate ) ) {
 			return null;
 		}
-		if ( is_link( $candidate ) || ! is_file( $candidate ) ) {
-			return $this->path_failure(
-				'storage_file_invalid',
-				__( 'The configured secrets file must be a regular file, not a symbolic link.', 'ran-booster' )
-			);
-		}
-		$file = lstat( $candidate );
-		if ( false === $file || 0100000 !== ( $file['mode'] & 0170000 ) ) {
-			return $this->path_failure(
-				'storage_file_inspection_failed',
-				__( 'Booster could not verify the configured secrets file.', 'ran-booster' )
-			);
-		}
-		$issues = $this->access_issues( $candidate, $file, 0600, 'file' );
-		if ( 1 !== $file['nlink'] ) {
-			$issues[] = __( 'The configured secrets file has additional hard links.', 'ran-booster' );
-		}
-		if ( array() !== $issues ) {
-			return $this->path_failure(
-				'storage_file_unusable',
-				implode( ' ', $issues )
-			);
+		$file_failure = $this->inspect_ready_file(
+			$candidate,
+			'storage_file',
+			'file',
+			__( 'The configured secrets file must be a regular file, not a symbolic link.', 'ran-booster' ),
+			__( 'Booster could not verify the configured secrets file.', 'ran-booster' ),
+			__( 'The configured secrets file has additional hard links.', 'ran-booster' )
+		);
+		if ( null !== $file_failure ) {
+			return $file_failure;
 		}
 
 		$lock = $candidate . '.lock';
@@ -842,31 +810,39 @@ class SecretsStorageProvisioner {
 				__( 'The secrets file exists, but its matching lock file is missing. Restore the matching storage set from one backup.', 'ran-booster' )
 			);
 		}
-		if ( is_link( $lock ) || ! is_file( $lock ) ) {
-			return $this->path_failure(
-				'storage_lock_invalid',
-				__( 'The configured secrets lock must be a regular file, not a symbolic link.', 'ran-booster' )
-			);
+
+		return $this->inspect_ready_file(
+			$lock,
+			'storage_lock',
+			'lock file',
+			__( 'The configured secrets lock must be a regular file, not a symbolic link.', 'ran-booster' ),
+			__( 'Booster could not verify the configured secrets lock file.', 'ran-booster' ),
+			__( 'The configured secrets lock file has additional hard links.', 'ran-booster' )
+		);
+	}
+
+	/** @return array{code: string, message: string}|null */
+	private function inspect_ready_file(
+		string $path,
+		string $code_prefix,
+		string $label,
+		string $invalid_message,
+		string $inspection_message,
+		string $hard_link_message
+	): ?array {
+		if ( is_link( $path ) || ! is_file( $path ) ) {
+			return $this->path_failure( $code_prefix . '_invalid', $invalid_message );
 		}
-		$lock_stat = lstat( $lock );
-		if ( false === $lock_stat || 0100000 !== ( $lock_stat['mode'] & 0170000 ) ) {
-			return $this->path_failure(
-				'storage_lock_inspection_failed',
-				__( 'Booster could not verify the configured secrets lock file.', 'ran-booster' )
-			);
+		$stat = lstat( $path );
+		if ( false === $stat || 0100000 !== ( $stat['mode'] & 0170000 ) ) {
+			return $this->path_failure( $code_prefix . '_inspection_failed', $inspection_message );
 		}
-		$issues = $this->access_issues( $lock, $lock_stat, 0600, 'lock file' );
-		if ( 1 !== $lock_stat['nlink'] ) {
-			$issues[] = __( 'The configured secrets lock file has additional hard links.', 'ran-booster' );
-		}
-		if ( array() !== $issues ) {
-			return $this->path_failure(
-				'storage_lock_unusable',
-				implode( ' ', $issues )
-			);
+		$issues = $this->access_issues( $path, $stat, 0600, $label );
+		if ( 1 !== $stat['nlink'] ) {
+			$issues[] = $hard_link_message;
 		}
 
-		return null;
+		return array() !== $issues ? $this->path_failure( $code_prefix . '_unusable', implode( ' ', $issues ) ) : null;
 	}
 
 	/**
@@ -925,119 +901,64 @@ class SecretsStorageProvisioner {
 
 	/** @return array{code: string, message: string} */
 	private function managed_storage_diagnostic( SecretsStorageUnavailable $failure ): array {
-		if ( SecretsStorageUnavailable::REASON_GENERIC !== $failure->reason() ) {
-			return match ( $failure->reason() ) {
-				'storage_key_missing' => $this->path_failure(
-					'storage_key_missing',
-					__( 'ran-booster-store.json and ran-booster-store.json.lock exist, but the matching database encryption key is missing. Restore the file and database key from the same backup; Booster will not delete unauthenticated ciphertext.', 'ran-booster' )
-				),
-				'storage_file_missing' => $this->path_failure(
-					'storage_file_missing',
-					__( 'The database encryption key exists, but ran-booster-store.json is missing. Restore the matching encrypted file from the same backup before using or uninstalling Booster.', 'ran-booster' )
-				),
-				'storage_orphan_lock' => $this->path_failure(
-					'storage_orphan_lock',
-					__( 'Only ran-booster-store.json.lock remains; no secrets file or database encryption key was found.', 'ran-booster' )
-				),
-				'storage_lock_missing' => $this->path_failure(
-					'storage_lock_missing',
-					__( 'Managed secrets material exists, but ran-booster-store.json.lock is missing. Restore the matching storage set from one backup.', 'ran-booster' )
-				),
-				default => $this->path_failure(
-					$failure->reason(),
-					__( 'Booster could not safely use the encrypted secrets store.', 'ran-booster' )
-				),
-			};
-		}
-
-		return match ( $failure->getMessage() ) {
-			'The encrypted Booster secrets store is incomplete.',
-			'The encrypted Booster secrets store is incomplete because its lock is missing.',
-			'The encrypted Booster secrets store is missing its lock.' => $this->path_failure(
+		return match ( $failure->reason() ) {
+			SecretsStorageUnavailable::REASON_KEY_MISSING => $this->path_failure(
+				'storage_key_missing',
+				__( 'ran-booster-store.json and ran-booster-store.json.lock exist, but the matching database encryption key is missing. Restore the file and database key from the same backup; Booster will not delete unauthenticated ciphertext.', 'ran-booster' )
+			),
+			SecretsStorageUnavailable::REASON_FILE_MISSING => $this->path_failure(
+				'storage_file_missing',
+				__( 'The database encryption key exists, but ran-booster-store.json is missing. Restore the matching encrypted file from the same backup before using or uninstalling Booster.', 'ran-booster' )
+			),
+			SecretsStorageUnavailable::REASON_ORPHAN_LOCK => $this->path_failure(
+				'storage_orphan_lock',
+				__( 'Only ran-booster-store.json.lock remains; no secrets file or database encryption key was found.', 'ran-booster' )
+			),
+			SecretsStorageUnavailable::REASON_LOCK_MISSING => $this->path_failure(
+				'storage_lock_missing',
+				__( 'Managed secrets material exists, but ran-booster-store.json.lock is missing. Restore the matching storage set from one backup.', 'ran-booster' )
+			),
+			SecretsStorageUnavailable::REASON_INCOMPLETE => $this->path_failure(
 				'storage_incomplete',
 				__( 'The secrets file, lock file and database key are incomplete. Restore the matching set from one backup or reset empty storage.', 'ran-booster' )
 			),
-			'The encrypted Booster secrets document could not be authenticated.' => $this->path_failure(
+			SecretsStorageUnavailable::REASON_AUTHENTICATION_FAILED => $this->path_failure(
 				'storage_authentication_failed',
 				__( 'The secrets file could not be authenticated with this site\'s database key. Restore both from the same backup.', 'ran-booster' )
 			),
-			'The encrypted Booster secrets payload is invalid.',
-			'The encrypted Booster secrets payload is not canonical.' => $this->path_failure(
+			SecretsStorageUnavailable::REASON_DOCUMENT_INVALID => $this->path_failure(
 				'storage_document_invalid',
 				__( 'The secrets file authenticated but its encrypted document is invalid.', 'ran-booster' )
 			),
-			'The Booster site key is unavailable.' => $this->path_failure(
+			SecretsStorageUnavailable::REASON_KEY_UNAVAILABLE => $this->path_failure(
 				'storage_key_unavailable',
 				__( 'Booster could not read the database-held encryption key. Restore the database and encrypted files from the same backup.', 'ran-booster' )
 			),
-			'The encrypted Booster secrets file is not readable.',
-			'The encrypted Booster secrets file is not a secure bounded file.',
-			'The encrypted Booster secrets file could not be read safely.' => $this->path_failure(
+			SecretsStorageUnavailable::REASON_FILE_UNUSABLE => $this->path_failure(
 				'storage_file_unusable',
 				__( 'The secrets file could not be read safely. Verify its ownership, mode 0600 and that it is a non-empty Booster-managed file.', 'ran-booster' )
 			),
-			'Refusing to use an invalid encrypted Booster secrets lock.',
-			'Could not open the encrypted Booster secrets lock.',
-			'Could not inspect the encrypted Booster secrets lock.',
-			'Could not secure the encrypted Booster secrets lock.',
-			'Could not lock the encrypted Booster secrets store.' => $this->path_failure(
+			SecretsStorageUnavailable::REASON_LOCK_UNUSABLE => $this->path_failure(
 				'storage_lock_unusable',
 				__( 'The secrets lock file could not be used safely. Verify its ownership and mode 0600.', 'ran-booster' )
 			),
-			default => $this->path_failure(
+			SecretsStorageUnavailable::REASON_GENERIC => $this->path_failure(
 				'storage_unavailable',
 				__( 'Booster could not classify the storage failure. Verify PHP owns the directories, ran-booster-store.json and ran-booster-store.json.lock; directories require mode 0700 and both files require mode 0600.', 'ran-booster' )
+			),
+			default => $this->path_failure(
+				$failure->reason(),
+				__( 'Booster could not safely use the encrypted secrets store.', 'ran-booster' )
 			),
 		};
 	}
 
 	private function loaded_wp_config_path( bool $read_only = false ): ?string {
-		$root = $this->canonical_directory( $this->wordpress_root() );
-		if ( null === $root ) {
-			return null;
-		}
-
-		if ( $read_only && defined( 'WP_CLI' ) && true === WP_CLI ) {
-			// WP-CLI evaluates the config from its cached locator, so it need not appear in the include list.
-			$path = function_exists( 'WP_CLI\\Utils\\locate_wp_config' )
-				? \WP_CLI\Utils\locate_wp_config()
-				: null;
-
-			return is_string( $path ) && $this->absolute_canonical_path( $path )
-				? $this->canonical_regular_file( $path )
-				: null;
-		}
-
-		$supported = array();
-		$in_root   = $this->canonical_regular_file( $root . '/wp-config.php' );
-		if ( null !== $in_root ) {
-			$supported[] = $in_root;
-		}
-
-		$parent = dirname( $root );
-		if ( ! is_file( $parent . '/wp-settings.php' ) ) {
-			$above_root = $this->canonical_regular_file( $parent . '/wp-config.php' );
-			if ( null !== $above_root ) {
-				$supported[] = $above_root;
-			}
-		}
-		$supported = array_values( array_unique( $supported ) );
-
-		$loaded = array();
-		foreach ( $this->included_files() as $included ) {
-			if ( ! is_string( $included ) || 'wp-config.php' !== basename( $included ) ) {
-				continue;
-			}
-			$canonical = $this->canonical_regular_file( $included );
-			if ( null === $canonical ) {
-				return null;
-			}
-			$loaded[] = $canonical;
-		}
-		$loaded = array_values( array_unique( $loaded ) );
-		return 1 === count( $loaded ) && in_array( $loaded[0], $supported, true )
-			? $loaded[0]
-			: null;
+		return PosixLockedFile::resolve_loaded_wp_config_path(
+			$this->wordpress_root(),
+			$this->included_files(),
+			$read_only
+		);
 	}
 
 	private function wp_config_is_writable( string $config ): bool {
@@ -1045,27 +966,6 @@ class SecretsStorageProvisioner {
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Check actual PHP-process writability before offering automatic wp-config.php writes.
 		return is_writable( $config ) && is_dir( $directory ) && ! is_link( $directory ) && is_writable( $directory );
-	}
-
-	private function canonical_directory( string $path ): ?string {
-		if ( '' === trim( $path ) || ! stream_is_local( $path ) ) {
-			return null;
-		}
-		$real = realpath( $path );
-
-		return false !== $real && is_dir( $real ) ? rtrim( $real, '/' ) : null;
-	}
-
-	private function canonical_regular_file( string $path ): ?string {
-		if ( is_link( $path ) || ! is_file( $path ) || ! stream_is_local( $path ) ) {
-			return null;
-		}
-		$real = realpath( $path );
-		if ( false === $real || $this->normalize_path( $path ) !== $this->normalize_path( $real ) ) {
-			return null;
-		}
-
-		return $real;
 	}
 
 	private function same_filesystem_device( string $candidate_directory, string $config ): bool {
@@ -1079,20 +979,6 @@ class SecretsStorageProvisioner {
 			&& false !== $config_stat
 			&& isset( $directory_stat['dev'], $config_stat['dev'] )
 			&& $directory_stat['dev'] === $config_stat['dev'];
-	}
-
-	private function absolute_canonical_path( string $path ): bool {
-		return str_starts_with( $path, '/' )
-			&& ! str_ends_with( $path, '/' )
-			&& ! str_contains( $path, "\0" )
-			&& ! str_contains( $path, "\r" )
-			&& ! str_contains( $path, "\n" )
-			&& 1 !== preg_match( '#/(?:\.{1,2})(?:/|$)#', $path )
-			&& ! str_contains( $path, '//' );
-	}
-
-	private function normalize_path( string $path ): string {
-		return rtrim( str_replace( '\\', '/', $path ), '/' );
 	}
 
 	private function stable_code( mixed $code, string $fallback ): string {

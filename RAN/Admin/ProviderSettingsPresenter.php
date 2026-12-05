@@ -271,24 +271,19 @@ final readonly class ProviderSettingsPresenter {
 			: $this->provider_label( $provider_code );
 		$source_name    = is_string( $fact['source_name'] ) ? trim( $fact['source_name'] ) : '';
 		if ( '' !== $source_name ) {
-			if ( function_exists( '__' ) ) {
+			return sprintf(
 				/* translators: 1: supplying plugin name, 2: Git provider label. */
-				$template = __( 'The %1$s plugin provides %2$s and can read its saved credentials. Only use Git provider plugins you trust.', 'ran-booster' );
-			} else {
-				$template = 'The %1$s plugin provides %2$s and can read its saved credentials. Only use Git provider plugins you trust.';
-			}
-
-			return sprintf( $template, $source_name, $provider_label );
+				__( 'The %1$s plugin provides %2$s and can read its saved credentials. Only use Git provider plugins you trust.', 'ran-booster' ),
+				$source_name,
+				$provider_label
+			);
 		}
 
-		if ( function_exists( '__' ) ) {
+		return sprintf(
 			/* translators: %s: Git provider label. */
-			$template = __( 'A separate plugin provides %s and can read its saved credentials. Only use Git provider plugins you trust.', 'ran-booster' );
-		} else {
-			$template = 'A separate plugin provides %s and can read its saved credentials. Only use Git provider plugins you trust.';
-		}
-
-		return sprintf( $template, $provider_label );
+			__( 'A separate plugin provides %s and can read its saved credentials. Only use Git provider plugins you trust.', 'ran-booster' ),
+			$provider_label
+		);
 	}
 
 	/**

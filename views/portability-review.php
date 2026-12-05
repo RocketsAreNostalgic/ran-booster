@@ -91,15 +91,17 @@ $has_credential_decisions         = array() !== array_filter(
 	static fn( array $credential ): bool => (bool) ( $credential['decision_required'] ?? true )
 );
 $portability_trust_notices        = array();
-foreach ( $portability_credential_rows as $credential ) {
-	$trust_notice = is_string( $credential['provider_trust_notice'] ?? null ) ? $credential['provider_trust_notice'] : '';
-	if ( '' !== $trust_notice && (bool) ( $credential['decision_required'] ?? true ) ) {
-		$portability_trust_notices[ $trust_notice ] = $trust_notice;
+if ( is_array( $non_bundled_provider_trust_notices ?? null ) ) {
+	foreach ( $non_bundled_provider_trust_notices as $trust_notice ) {
+		if ( is_string( $trust_notice ) && '' !== $trust_notice ) {
+			$portability_trust_notices[ $trust_notice ] = $trust_notice;
+		}
 	}
 }
-$portability_trust_clause    = implode( ' ', array_values( $portability_trust_notices ) );
-$portability_lookup_rows     = array_filter( $portability_credential_rows, static fn( array $credential ): bool => 'lookup' === ( $credential['role'] ?? null ) );
-$portability_credential_rows = array_diff_key( $portability_credential_rows, $portability_lookup_rows );
+$portability_trust_clause         = implode( ' ', array_values( $portability_trust_notices ) );
+$portability_lookup_rows          = array_filter( $portability_credential_rows, static fn( array $credential ): bool => 'lookup' === ( $credential['role'] ?? null ) );
+$portability_credential_rows      = array_diff_key( $portability_credential_rows, $portability_lookup_rows );
+$portability_trust_in_credentials = ( array() !== $portability_credential_rows || array() !== $portability_lookup_rows ) && $has_credential_decisions;
 // A narrow credential refresh also swaps the lookup cards, so their current setting and saved choices stay live.
 $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): string => '#ran-booster-portability-credentials-lookup-' . max( 0, (int) ( $lookup['ordinal'] ?? 0 ) ), $portability_lookup_rows ) );
 
@@ -334,6 +336,9 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 	<?php endforeach; ?>
 	</div>
 </section>
+<?php endif; ?>
+<?php if ( '' !== $portability_trust_clause && ! $portability_trust_in_credentials ) : ?>
+	<p class="description" data-ran-booster-provider-trust-notice><?php echo esc_html( $portability_trust_clause ); ?></p>
 <?php endif; ?>
 <div id="ran-booster-portability-package-review" class="ran-booster-collection">
 	<div class="ran-booster-collection__toolbar ran-booster-portability__toolbar">

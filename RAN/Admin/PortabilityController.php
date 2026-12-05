@@ -749,7 +749,12 @@ final readonly class PortabilityController {
 			$rows[] = $row;
 		}
 
-		return $this->render_review( $rows, array() === $blueprint->credentials ? array() : $this->credential_rows( $blueprint, $credential_decisions, $items, $provider_list ), $local_report['requirements']['summary'] );
+		return $this->render_review(
+			$rows,
+			array() === $blueprint->credentials ? array() : $this->credential_rows( $blueprint, $credential_decisions, $items, $provider_list ),
+			$local_report['requirements']['summary'],
+			$this->provider_trust_notices( $blueprint )
+		);
 	}
 
 	/** @return list<int>|null */
@@ -1269,17 +1274,43 @@ final readonly class PortabilityController {
 	 * @param list<array<string, mixed>> $rows
 	 * @param list<array<string, mixed>> $credentials
 	 * @param array<string,array{minimum:?string,declared:int,not_declared:int,missing:int}> $requirements_summary
+	 * @param list<string> $provider_trust_notices
 	 */
-	private function render_review( array $rows, array $credentials = array(), array $requirements_summary = array() ): string {
+	private function render_review( array $rows, array $credentials = array(), array $requirements_summary = array(), array $provider_trust_notices = array() ): string {
 
-		$portability_review_rows          = $rows;
-		$portability_requirements_summary = $requirements_summary;
-
-		$portability_credential_rows = $credentials;
+		$portability_review_rows            = $rows;
+		$portability_requirements_summary   = $requirements_summary;
+		$portability_credential_rows        = $credentials;
+		$non_bundled_provider_trust_notices = $provider_trust_notices;
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/portability-review.php';
 
 		return (string) ob_get_clean();
+	}
+
+	/** @return list<string> */
+	private function provider_trust_notices( PackageBlueprint $blueprint ): array {
+		$codes = array();
+		foreach ( $blueprint->credentials as $credential ) {
+			$codes[ $credential->provider ] = true;
+		}
+		foreach ( $blueprint->packages as $package ) {
+			$codes[ $package->provider ] = true;
+		}
+
+		$notices = array();
+		foreach ( array_keys( $codes ) as $provider_code ) {
+			try {
+				$notice = $this->provider_settings->provider_trust_notice( $provider_code );
+			} catch ( Throwable ) {
+				$notice = null;
+			}
+			if ( is_string( $notice ) && '' !== $notice ) {
+				$notices[ $notice ] = $notice;
+			}
+		}
+
+		return array_values( $notices );
 	}
 
 	/**
@@ -1306,14 +1337,13 @@ final readonly class PortabilityController {
 			$provider    = $providers[ $credential->provider ] ?? array();
 			$kind_labels = is_array( $provider['credential_kind_labels'] ?? null ) ? $provider['credential_kind_labels'] : array();
 			$identity    = array(
-				'ordinal'               => $ordinal,
-				'provider'              => $credential->provider,
-				'provider_label'        => is_string( $provider['label'] ?? null ) ? $provider['label'] : $credential->provider,
-				'provider_trust_notice' => is_string( $provider['trust_notice'] ?? null ) ? $provider['trust_notice'] : null,
-				'label'                 => $credential->label,
-				'kind'                  => $credential->kind,
-				'kind_label'            => is_string( $kind_labels[ $credential->kind ] ?? null ) ? $kind_labels[ $credential->kind ] : $credential->kind,
-				'settings_url'          => ProviderTabLinks::link( $this->links, admin_url( 'admin.php' ), $credential->provider, '&view=credentials' ),
+				'ordinal'        => $ordinal,
+				'provider'       => $credential->provider,
+				'provider_label' => is_string( $provider['label'] ?? null ) ? $provider['label'] : $credential->provider,
+				'label'          => $credential->label,
+				'kind'           => $credential->kind,
+				'kind_label'     => is_string( $kind_labels[ $credential->kind ] ?? null ) ? $kind_labels[ $credential->kind ] : $credential->kind,
+				'settings_url'   => ProviderTabLinks::link( $this->links, admin_url( 'admin.php' ), $credential->provider, '&view=credentials' ),
 			);
 			if ( $credential->public_lookup ) {
 				// A dual-use credential also gets this card; its decision is separate from the package decision.

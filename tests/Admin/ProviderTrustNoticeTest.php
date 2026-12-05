@@ -192,50 +192,61 @@ final class ProviderTrustNoticeTest extends TestCase {
 		$reflection->getProperty( 'provider_settings' )->setValue( $controller, $settings );
 		$reflection->getProperty( 'links' )->setValue( $controller, null );
 
-		$blueprint = new PackageBlueprint(
+		$gh_package    = new BlueprintPackage( 'plugin', 'gh/example.php', 'GH Example', 'gh', 'gh-repo-id', 'owner/gh', 'main', null );
+		$bb_package    = new BlueprintPackage( 'plugin', 'bb/example.php', 'BB Example', 'bb', 'bb-repo-id', 'owner/bb', 'main', null );
+		$gh_credential = new BlueprintCredential(
+			'gh',
+			'GitHub Token',
+			'api-key',
+			array(),
+			'secret-gh',
 			array(
-				new BlueprintPackage( 'plugin', 'gh/example.php', 'GH Example', 'gh', 'gh-repo-id', 'owner/gh', 'main', null ),
-				new BlueprintPackage( 'plugin', 'bb/example.php', 'BB Example', 'bb', 'bb-repo-id', 'owner/bb', 'main', null ),
-			),
-			array(
-				new BlueprintCredential(
-					'gh',
-					'GitHub Token',
-					'api-key',
-					array(),
-					'secret-gh',
-					array(
-						array(
-							'type'       => 'plugin',
-							'identifier' => 'gh/example.php',
-						),
-					)
-				),
-				new BlueprintCredential(
-					'bb',
-					'Bitbucket Token',
-					'api-key',
-					array(),
-					'secret-bb',
-					array(
-						array(
-							'type'       => 'plugin',
-							'identifier' => 'bb/example.php',
-						),
-					)
+				array(
+					'type'       => 'plugin',
+					'identifier' => 'gh/example.php',
 				),
 			)
 		);
-
-		$method = new \ReflectionMethod( PortabilityController::class, 'credential_rows' );
-		$rows   = $method->invoke( $controller, $blueprint, array(), array(), $settings->build_package_list() );
-		self::assertIsArray( $rows );
-		self::assertCount( 2, $rows );
-		self::assertNull( $rows[0]['provider_trust_notice'] );
-		self::assertSame(
-			'A separate plugin provides Fixture provider and can read its saved credentials. Only use Git provider plugins you trust.',
-			$rows[1]['provider_trust_notice']
+		$bb_credential = new BlueprintCredential(
+			'bb',
+			'Bitbucket Token',
+			'api-key',
+			array(),
+			'secret-bb',
+			array(
+				array(
+					'type'       => 'plugin',
+					'identifier' => 'bb/example.php',
+				),
+			)
 		);
+		$expected_bb   = 'A separate plugin provides Fixture provider and can read its saved credentials. Only use Git provider plugins you trust.';
+
+		$collect = new \ReflectionMethod( PortabilityController::class, 'provider_trust_notices' );
+		self::assertSame( array(), $collect->invoke( $controller, new PackageBlueprint( array( $gh_package ), array( $gh_credential ) ) ) );
+		self::assertSame( array( $expected_bb ), $collect->invoke( $controller, new PackageBlueprint( array( $gh_package, $bb_package ), array( $gh_credential ) ) ) );
+		self::assertSame( array( $expected_bb ), $collect->invoke( $controller, new PackageBlueprint( array( $bb_package ), array() ) ) );
+		self::assertSame( array( $expected_bb ), $collect->invoke( $controller, new PackageBlueprint( array( $gh_package, $bb_package ), array( $gh_credential, $bb_credential ) ) ) );
+
+		$render = new \ReflectionMethod( PortabilityController::class, 'render_review' );
+		$html   = $render->invoke(
+			$controller,
+			array(
+				array(
+					'name'       => 'BB Example',
+					'identifier' => 'bb/example.php',
+					'type'       => 'Plugin',
+					'action'     => 'blocked',
+					'reason'     => 'Credential required',
+					'provider'   => 'bb',
+				),
+			),
+			array(),
+			array(),
+			array( $expected_bb )
+		);
+		self::assertIsString( $html );
+		self::assertStringContainsString( '<p class="description" data-ran-booster-provider-trust-notice>' . $expected_bb . '</p>', $html );
 	}
 
 	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- The included production view reads these parameters as local template variables.

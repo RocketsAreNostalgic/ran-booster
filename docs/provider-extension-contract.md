@@ -793,6 +793,28 @@ perform credential use, remote acquisition and download only after Core's
 earliest `upgrader_pre_download` authority fence; the bundled GitHub updater
 runs its acquisition filter at `PHP_INT_MAX`.
 
+`RepositoryReleaseNativeTargetStatus::from_broker_status( mixed $outer, ?callable $candidate_code_mapper = null )`
+is Core's shared validator and factory for projecting a neutral release-updater
+broker status array onto `RepositoryReleaseNativeTargetStatus`. It validates the
+five-key outer envelope (`state`, `declaration_accepted`, `hooks_registered`,
+`code`, `native`), maps non-active states to `active: false` (prefixing valid
+`inactive` codes with `github_updater_` truncated to 48 characters after the
+prefix), and for active targets validates the exact eleven-key `native` payload
+(including `last_native_outcome` as `null` or `array`, which is never exposed on
+the returned value), field bounds, offer identity pairing, and candidate tuple
+rules. Omitting `$candidate_code_mapper` validates candidate fields without
+projecting them; supplying a mapper projects mapped candidate fields only when
+`candidate_validation_code`, `candidate_tag`, and `candidate_version` are all
+present, clearing candidate fields for tagless validation codes (such as
+`release_list_failed`) and metadata-only advisory offers. Malformed payloads and
+invalid or throwing mappers fail closed to `active: false` with
+`failure_code: 'github_updater_status_unavailable'`. This helper is an additive
+source contract under Provider API 15: API 15 alone does not establish it, so
+external providers must feature-detect it with
+`method_exists( \RAN\RepositoryProvider\RepositoryReleaseNativeTargetStatus::class, 'from_broker_status' )`
+before calling it and fall back to constructing
+`RepositoryReleaseNativeTargetStatus` directly on older API 15 hosts.
+
 `RepositoryWebhookSettingsLink` is an independent display capability. It maps
 one provider-owned repository locator to that repository's stable HTTPS webhook
 settings screen. Core treats locators as opaque, validates the returned URL, and

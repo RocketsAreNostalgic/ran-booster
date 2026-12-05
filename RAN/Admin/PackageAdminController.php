@@ -157,7 +157,7 @@ final class PackageAdminController {
 					array(
 						'page'                      => 'ran-booster-' . $type . 's',
 						'ran_booster_result'        => $result,
-						'ran_booster_package'       => $fields['identifier'],
+						'ran_booster_package'       => rawurlencode( $fields['identifier'] ),
 						'_ran_booster_notice_nonce' => wp_create_nonce( 'ran-booster-package-success|' . $type . '|' . $result . '|' . $fields['identifier'] ),
 					),
 					is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' )
@@ -167,9 +167,9 @@ final class PackageAdminController {
 			return add_query_arg(
 				array(
 					'page'                      => 'ran-booster-' . $type . 's-create',
-					'relink'                    => $fields['identifier'],
+					'relink'                    => rawurlencode( $fields['identifier'] ),
 					'ran_booster_result'        => 'unlink',
-					'ran_booster_package'       => $fields['identifier'],
+					'ran_booster_package'       => rawurlencode( $fields['identifier'] ),
 					'_ran_booster_notice_nonce' => wp_create_nonce( 'ran-booster-package-success|' . $type . '|unlink|' . $fields['identifier'] ),
 				),
 				is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' )

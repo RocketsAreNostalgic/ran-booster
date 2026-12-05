@@ -864,7 +864,7 @@ abstract class AbstractPackageRepository {
 				return $this->repository_source_result( $assessment, PackageStorageOperation::INSERT );
 			}
 			try {
-				if ( array() !== $this->locked_package_rows( $model->package ) ) {
+				if ( $this->has_colliding_managed_row( (string) $model->package, $this->locked_type_package_rows() ) ) {
 					$wpdb->query( 'ROLLBACK' );
 					return $this->adoption_conflict();
 				}
@@ -889,7 +889,7 @@ abstract class AbstractPackageRepository {
 			if ( false === $result || 0 === $result ) {
 				$wpdb->query( 'ROLLBACK' );
 				try {
-					if ( array() !== $this->package_rows( $model->package ) ) {
+					if ( $this->has_colliding_managed_row( (string) $model->package, $this->package_rows() ) ) {
 						return $this->adoption_conflict();
 					}
 				} catch ( PackageStorageFailure ) {
@@ -972,7 +972,7 @@ abstract class AbstractPackageRepository {
 				return $this->repository_source_result( $assessment, PackageStorageOperation::INSERT );
 			}
 			try {
-				if ( array() !== $this->locked_package_rows( $model->package ) ) {
+				if ( $this->has_colliding_managed_row( (string) $model->package, $this->locked_type_package_rows() ) ) {
 					$wpdb->query( 'ROLLBACK' );
 					return $this->adoption_conflict();
 				}
@@ -1001,7 +1001,7 @@ abstract class AbstractPackageRepository {
 			if ( false === $result || 0 === $result ) {
 				$wpdb->query( 'ROLLBACK' );
 				try {
-					if ( array() !== $this->package_rows( $model->package ) ) {
+					if ( $this->has_colliding_managed_row( (string) $model->package, $this->package_rows() ) ) {
 						return $this->adoption_conflict();
 					}
 				} catch ( PackageStorageFailure ) {
@@ -1185,6 +1185,44 @@ abstract class AbstractPackageRepository {
 			$identifier
 		);
 		return $this->package_query_rows( $wpdb, $query );
+	}
+
+	/**
+	 * Lock every managed row for this package type so folder-level collisions
+	 * cannot race past adoption.
+	 *
+	 * @return list<object>
+	 */
+	private function locked_type_package_rows(): array {
+		$this->require_storage_support( PackageStorageOperation::QUERY );
+		$wpdb  = $GLOBALS['wpdb'];
+		$query = $wpdb->prepare(
+			'SELECT p.*, p.package_type AS type FROM %i p WHERE package_type = %d FOR UPDATE',
+			ran_booster_table_name(),
+			$this->package_type()
+		);
+		return $this->package_query_rows( $wpdb, $query );
+	}
+
+	/**
+	 * @param list<object> $rows
+	 */
+	private function has_colliding_managed_row( string $identifier, array $rows ): bool {
+		$folder = $this->package_folder( $identifier );
+		foreach ( $rows as $row ) {
+			if ( ! is_string( $row->package ?? null ) || '' === $row->package ) {
+				return true;
+			}
+			if ( PackageDirectory::names_collide( $this->package_folder( $row->package ), $folder ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private function package_folder( string $identifier ): string {
+		return 1 === $this->package_type() ? explode( '/', $identifier )[0] : $identifier;
 	}
 
 	/**

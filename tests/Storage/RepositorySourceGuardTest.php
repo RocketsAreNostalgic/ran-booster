@@ -184,13 +184,104 @@ final class RepositorySourceGuardTest extends TestCase {
 	}
 
 	public function test_assessment_queries_opaque_repository_ids_with_binary_comparison(): void {
-		$database = new RepositorySourceGuardDatabase();
+		$database = new class() {
+			public string $last_error = '';
+			public int $reads         = 0;
+			/** @var list<string> */
+			public array $prepared_queries = array();
+			/** @var list<list<mixed>> */
+			public array $prepared_arguments = array();
+
+			/** @return list<mixed> */
+			public function prepare( string $query, mixed ...$arguments ): array {
+				$this->prepared_queries[]   = $query;
+				$this->prepared_arguments[] = array_values( $arguments );
+				return array_values( $arguments );
+			}
+
+			/**
+			 * @param list<mixed> $arguments
+			 * @return list<object>
+			 */
+			public function get_results( array $arguments ): array {
+				unset( $arguments );
+				++$this->reads;
+				return array();
+			}
+		};
 		$guard    = new RepositorySourceGuard( $database, $this->createStub( Database::class ) );
 
 		$guard->assess( 'gh', 'Repository_ID', 1, 'self/self.php', PackageSource::BRANCH );
+		$guard->assess( 'gh', 'Repository_ID', 1, 'self/self.php', PackageSource::BRANCH, true );
 
-		self::assertStringContainsString( 'CAST(provider_repository_id AS BINARY) = CAST(%s AS BINARY)', $database->prepared_query );
-		self::assertSame( 1, $database->reads );
+		self::assertSame(
+			array(
+				'SELECT package_type AS type, package, source, provider, provider_repository_id FROM %i WHERE provider = %s AND provider_repository_id = %s AND CAST(provider_repository_id AS BINARY) = CAST(%s AS BINARY)',
+				'SELECT package_type AS type, package, source, provider, provider_repository_id FROM %i WHERE provider = %s AND provider_repository_id = %s AND CAST(provider_repository_id AS BINARY) = CAST(%s AS BINARY) FOR UPDATE',
+			),
+			$database->prepared_queries
+		);
+		self::assertSame(
+			array(
+				array( ran_booster_table_name(), 'gh', 'Repository_ID', 'Repository_ID' ),
+				array( ran_booster_table_name(), 'gh', 'Repository_ID', 'Repository_ID' ),
+			),
+			$database->prepared_arguments
+		);
+		self::assertSame( 2, $database->reads );
+	}
+
+	public function test_assessment_enforces_case_sensitive_repository_id_matching(): void {
+		$database       = new RepositorySourceGuardDatabase();
+		$database->rows = array(
+			(object) array(
+				'type'                   => 2,
+				'package'                => 'other-theme',
+				'source'                 => 'release_asset',
+				'provider'               => 'gh',
+				'provider_repository_id' => 'repository_id',
+			),
+		);
+		$guard          = new RepositorySourceGuard( $database, $this->createStub( Database::class ) );
+
+		$result = $guard->assess( 'gh', 'Repository_ID', 1, 'self/self.php', PackageSource::RELEASE_ASSET );
+
+		self::assertTrue( $result['allowed'] );
+		self::assertSame( 'allowed', $result['code'] );
+		self::assertSame( 0, $result['relationship_count'] );
+
+		$case_insensitive_database = new class() {
+			public string $last_error = '';
+
+			/** @return list<mixed> */
+			public function prepare( string $query, mixed ...$arguments ): array {
+				unset( $query );
+				return array_values( $arguments );
+			}
+
+			/**
+			 * @param list<mixed> $arguments
+			 * @return list<object>
+			 */
+			public function get_results( array $arguments ): array {
+				unset( $arguments );
+				return array(
+					(object) array(
+						'type'                   => 2,
+						'package'                => 'other-theme',
+						'source'                 => 'release_asset',
+						'provider'               => 'gh',
+						'provider_repository_id' => 'repository_id',
+					),
+				);
+			}
+		};
+		$strict_guard              = new RepositorySourceGuard( $case_insensitive_database, $this->createStub( Database::class ) );
+
+		$mismatch = $strict_guard->assess( 'gh', 'Repository_ID', 1, 'self/self.php', PackageSource::BRANCH );
+
+		self::assertFalse( $mismatch['allowed'] );
+		self::assertSame( 'repository_source_unavailable', $mismatch['code'] );
 	}
 
 	public function test_conflict_projection_lists_other_packages_only_and_is_bounded(): void {

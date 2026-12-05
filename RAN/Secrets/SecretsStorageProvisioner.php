@@ -329,7 +329,9 @@ class SecretsStorageProvisioner {
 		if ( null === $config || ! $this->wp_config_is_writable( $config ) ) {
 			return array(
 				'state'          => 'manual_required',
-				'message'        => __( 'Booster authenticated one prior storage set whose credentials pass their current Git provider policies, but wp-config.php is not writable by PHP. Update wp-config.php manually to adopt this verified storage path.', 'ran-booster' ),
+				'message'        => null === $config
+					? __( 'Booster authenticated one prior storage set whose credentials pass their current Git provider policies, but Booster could not safely identify the wp-config.php loaded by WordPress. Update wp-config.php manually to adopt this verified storage path.', 'ran-booster' )
+					: __( 'Booster authenticated one prior storage set whose credentials pass their current Git provider policies, but wp-config.php is not writable by PHP. Update wp-config.php manually to adopt this verified storage path.', 'ran-booster' ),
 				'candidate_path' => $candidate['candidate_path'],
 				'token'          => null,
 				'confirmation'   => null,

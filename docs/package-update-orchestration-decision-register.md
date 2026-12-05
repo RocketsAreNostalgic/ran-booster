@@ -682,10 +682,15 @@ following updates while preserving the earlier rationale above:
   owners, sharing only bounded primitives (`PreparedArtifact`,
   `WordPressUpdaterLock`, `WordPressCorePackageExecutor`, `ran/updater-support`
   helpers, and bounded WordPress facts).
-- **PU-010 reopened:** Shared ZIP safety, path/type/policy validation, header
-  reading, and temporary-archive primitives belong in `ran/updater-support`
-  under the shared hostile fixture corpus, while release and branch callers keep
-  their distinct package-root, source-identity, and trust policies.
+- **PU-010 reopened:** The earlier deferred decision ("Retain separate
+  validators and compare them with the same hostile fixture corpus", to be
+  reconsidered only when "Differential fixtures prove a small identical
+  path/type iteration primitive that reduces security-sensitive duplication")
+  reached its reconsideration trigger. Shared ZIP safety, path/type/policy
+  validation, header reading, and temporary-archive primitives belong in
+  `ran/updater-support` under the shared hostile fixture corpus, while release
+  and branch callers keep their distinct package-root, source-identity, and
+  trust policies.
 - **PU-004 enforced:** The single-lock boundary (`auto_updater.lock`) applies
   across the release updater as well, retiring the per-target database lease in
   `ran/wp-release-updater` (`RocketsAreNostalgic/ran-wp-release-updater#213`).

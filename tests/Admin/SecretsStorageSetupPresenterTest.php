@@ -422,5 +422,41 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 			),
 			$payload['recovery']['config_alternatives']
 		);
+
+		// Paths containing single quotes and backslashes are escaped for PHP single-quoted literals.
+		$tricky_dir   = "/srv/o'reilly\\vault/.ran-booster/abcdef0123456789";
+		$tricky_setup = ( new SecretsStorageSetupPresenter() )->build(
+			SecretsStorageProvisioningResult::manual_required(
+				'wp_config_not_writable',
+				'wp-config.php is not writable.',
+				$tricky_dir . '/ran-booster-store.json'
+			),
+			'/admin',
+			$root
+		);
+		self::assertSame(
+			"define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/srv/o\\'reilly\\\\vault/.ran-booster/abcdef0123456789' );",
+			$tricky_setup['config_alternatives']['define'] ?? null
+		);
+
+		$tricky_adopt = ( new SecretsStorageSetupPresenter() )->build(
+			SecretsStorageProvisioningResult::storage_needs_attention(
+				'/private/site/.ran-booster/0123456789abcdef/ran-booster-store.json',
+				SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC
+			),
+			'/admin',
+			$root,
+			true,
+			array(
+				'state'          => 'manual_required',
+				'message'        => 'wp-config.php is not writable.',
+				'candidate_path' => $tricky_dir . '/ran-booster-store.json',
+				'token'          => null,
+			)
+		);
+		self::assertSame(
+			"define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/srv/o\\'reilly\\\\vault/.ran-booster/abcdef0123456789' );",
+			$tricky_adopt['recovery']['config_alternatives']['define'] ?? null
+		);
 	}
 }

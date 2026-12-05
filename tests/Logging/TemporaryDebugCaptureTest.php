@@ -122,6 +122,85 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		self::assertTrue( $capture->append( 'five seconds after newest', 5 ) );
 	}
 
+	public function test_self_file_lock_serializes_concurrent_appends_and_enforces_sampling(): void {
+		$capture = $this->capture();
+		$capture->start();
+
+		// 1. Concurrent sampled appends: exactly one winner, valid JSON, no .lock sidecar.
+		$sample_code = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Logging/LoggingWordPressFunctions.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); exit($capture->append("concurrent sample", 5) ? 0 : 1);';
+		$processes   = array();
+		foreach ( range( 1, 4 ) as $unused ) {
+			$pipes = array();
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Independent PHP workers prove cross-process flock serialization on the capture file itself.
+			$process = proc_open( array( PHP_BINARY, '-r', $sample_code, dirname( __DIR__, 2 ) . '/vendor/autoload.php', $this->secrets_path, (string) $this->now ), array(), $pipes );
+			self::assertIsResource( $process );
+			$processes[] = $process;
+		}
+		$winners = 0;
+		foreach ( $processes as $process ) {
+			$exit = proc_close( $process );
+			self::assertContains( $exit, array( 0, 1 ) );
+			$winners += 0 === $exit ? 1 : 0;
+		}
+		self::assertSame( 1, $winners );
+		self::assertCount( 1, $capture->snapshot()['entries'] );
+		self::assertFileDoesNotExist( $this->capture_path . '.lock' );
+
+		// 2. Concurrent ordinary appends: all writers succeed without corrupting the JSON document.
+		$append_code = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Logging/LoggingWordPressFunctions.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); exit($capture->append("worker-" . $argv[4]) ? 0 : 1);';
+		$workers     = array();
+		foreach ( range( 1, 6 ) as $worker_id ) {
+			$pipes = array();
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Independent PHP workers prove concurrent writes never corrupt the capture file.
+			$process = proc_open( array( PHP_BINARY, '-r', $append_code, dirname( __DIR__, 2 ) . '/vendor/autoload.php', $this->secrets_path, (string) $this->now, (string) $worker_id ), array(), $pipes );
+			self::assertIsResource( $process );
+			$workers[] = $process;
+		}
+		foreach ( $workers as $process ) {
+			self::assertSame( 0, proc_close( $process ) );
+		}
+		$snapshot = $capture->snapshot();
+		self::assertSame( 'active', $snapshot['state'] );
+		self::assertCount( 7, $snapshot['entries'] );
+		self::assertFileDoesNotExist( $this->capture_path . '.lock' );
+	}
+
+	public function test_crash_truncated_capture_starting_with_exit_guard_can_be_deleted_restarted_and_uninstalled(): void {
+		$cases = array(
+			'header only'        => "<?php exit; ?>\n",
+			'truncated metadata' => "<?php exit; ?>\n{\"owner\":\"ran-boost",
+			'truncated entry'    => "<?php exit; ?>\n{\"owner\":\"ran-booster\",\"format\":1,\"active_until\":\"2026-07-23T13:00:00Z\",\"expires_at\":\"2026-07-24T13:00:00Z\"}\n{\"at\":\"2026-07-23T12:00:00Z\",\"line\":\"trunc",
+		);
+		foreach ( $cases as $label => $corrupt_bytes ) {
+			$capture = $this->capture();
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed a crash-truncated capture fixture.
+			file_put_contents( $this->capture_path, $corrupt_bytes );
+
+			self::assertSame( 'malformed', $capture->snapshot()['state'], $label );
+			self::assertFalse( $capture->append( '[ran-booster] ignored' ), $label );
+			$this->assert_mutation_refused( static fn(): array => $capture->stop() );
+
+			// Uninstall preflight and deletion must succeed cleanly.
+			$capture->assert_managed_storage_deletable();
+			$capture->delete_managed_storage();
+			self::assertFileDoesNotExist( $this->capture_path, $label );
+
+			// Explicit delete() must also remove the crash-truncated file.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Re-seed the crash-truncated capture fixture.
+			file_put_contents( $this->capture_path, $corrupt_bytes );
+			self::assertTrue( $capture->delete(), $label );
+			self::assertFileDoesNotExist( $this->capture_path, $label );
+
+			// Restarting via start() must cleanly replace the crash-truncated file.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Re-seed the crash-truncated capture fixture.
+			file_put_contents( $this->capture_path, $corrupt_bytes );
+			$restarted = $capture->start();
+			self::assertSame( 'active', $restarted['state'], $label );
+			self::assertSame( array(), $restarted['entries'], $label );
+			self::assertTrue( $capture->delete(), $label );
+		}
+	}
+
 	public function test_capture_uses_fixed_sibling_without_lock_file_and_supports_complete_lifecycle(): void {
 		$capture = $this->capture();
 
@@ -353,6 +432,19 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		file_put_contents( $this->capture_path, "not-a-capture\n" );
 		self::assertSame( 'malformed', $capture->snapshot()['state'] );
 		self::assertFalse( $capture->append( 'sample refused', 5 ) );
+		$this->assert_mutation_refused( static fn(): array => $capture->start() );
+		$this->assert_mutation_refused( static fn(): bool => $capture->delete() );
+		$this->assert_mutation_refused(
+			static function () use ( $capture ): void {
+				$capture->assert_managed_storage_deletable();
+			}
+		);
+		$this->assert_mutation_refused(
+			static function () use ( $capture ): void {
+				$capture->delete_managed_storage();
+			}
+		);
+		self::assertFileExists( $this->capture_path );
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
 		unlink( $this->capture_path );

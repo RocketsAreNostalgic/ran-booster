@@ -500,7 +500,7 @@ final class WebhookProcessorTest extends TestCase {
 			} else {
 				self::assertSame( array( E_WARNING ), $diagnostics );
 				self::assertIsString( $ordinary_output );
-				self::assertStringContainsString( 'file_put_contents(', $ordinary_output );
+				self::assertStringContainsString( 'fopen(', $ordinary_output );
 			}
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect direct PHP logging after the ordinary control call.
 			$ordinary_log = file_get_contents( $directory . '/php.log' );

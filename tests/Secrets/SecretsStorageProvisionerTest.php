@@ -1392,6 +1392,36 @@ final class SecretsStorageProvisionerTest extends TestCase {
 			self::assertSame( $old, $recovery['candidate_path'] );
 			self::assertNull( $recovery['token'] );
 			self::assertStringContainsString( 'not writable', $recovery['message'] );
+
+			// Unsafe or unfit recovery candidates remain blocked with a null path even when wp-config.php is read-only.
+			$unsafe               = $this->provisioner();
+			$unsafe->configured   = $this->candidate;
+			$unsafe->force_unsafe = true;
+			$unsafe_recovery      = $unsafe->recovery_state( $unsafe->status() );
+			self::assertIsArray( $unsafe_recovery );
+			self::assertSame( 'blocked', $unsafe_recovery['state'] );
+			self::assertNull( $unsafe_recovery['candidate_path'] );
+
+			$unfit                           = $this->provisioner();
+			$unfit->configured               = $this->candidate;
+			$unfit->recovery_credentials_fit = false;
+			$unfit_recovery                  = $unfit->recovery_state( $unfit->status() );
+			self::assertIsArray( $unfit_recovery );
+			self::assertSame( 'blocked', $unfit_recovery['state'] );
+			self::assertNull( $unfit_recovery['candidate_path'] );
+
+			// When wp-config.php cannot be identified at all, the message reflects that instead of claiming it is not writable.
+			$unidentified                        = $this->provisioner();
+			$unidentified->included              = array();
+			$unidentified->configured            = $this->candidate;
+			$unidentified->health_failure        = true;
+			$unidentified->health_failure_reason = 'storage_file_missing';
+			$unidentified_recovery               = $unidentified->recovery_state( $unidentified->status() );
+			self::assertIsArray( $unidentified_recovery );
+			self::assertSame( 'manual_required', $unidentified_recovery['state'] );
+			self::assertSame( $old, $unidentified_recovery['candidate_path'] );
+			self::assertStringContainsString( 'could not safely identify the wp-config.php', $unidentified_recovery['message'] );
+			self::assertStringNotContainsString( 'not writable', $unidentified_recovery['message'] );
 		} finally {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore fixture permissions before tearDown.
 			self::assertTrue( chmod( $this->config_path, 0600 ) );

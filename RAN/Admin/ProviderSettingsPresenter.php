@@ -2240,21 +2240,30 @@ final readonly class ProviderSettingsPresenter {
 		$affected_rows = array_merge( $expired, $expiring );
 		if ( array() !== $affected_rows ) {
 			$packages          = array();
+			$seen_credentials  = array();
 			$usage_unavailable = false;
 			$extra_unlisted    = 0;
 			foreach ( $affected_rows as $row ) {
+				$credential_id = is_string( $row['id'] ?? null ) ? $row['id'] : '';
+				if ( '' !== $credential_id && isset( $seen_credentials[ $credential_id ] ) ) {
+					continue;
+				}
+				if ( '' !== $credential_id ) {
+					$seen_credentials[ $credential_id ] = true;
+				}
 				$usage = is_array( $row['usage'] ?? null ) ? $row['usage'] : array();
 				if ( empty( $usage['available'] ) ) {
 					$usage_unavailable = true;
 					continue;
 				}
-				$row_packages    = is_array( $usage['packages'] ?? null ) ? $usage['packages'] : array();
-				$extra_unlisted += max( 0, (int) ( $usage['total'] ?? 0 ) - count( $row_packages ) );
+				$row_packages = is_array( $usage['packages'] ?? null ) ? $usage['packages'] : array();
+				$row_keys     = array();
 				foreach ( $row_packages as $package ) {
 					if ( ! is_array( $package ) || ! is_string( $package['type'] ?? null ) || ! is_string( $package['identifier'] ?? null ) ) {
 						continue;
 					}
 					$key              = $package['type'] . ':' . $package['identifier'];
+					$row_keys[ $key ] = true;
 					$packages[ $key ] = array(
 						'type'       => $package['type'],
 						'identifier' => $package['identifier'],
@@ -2262,6 +2271,8 @@ final readonly class ProviderSettingsPresenter {
 						'edit_url'   => is_string( $package['edit_url'] ?? null ) ? $package['edit_url'] : null,
 					);
 				}
+				// Each managed package row holds one credential_id, so distinct credentials partition overflow beyond the per-credential display limit.
+				$extra_unlisted += max( 0, (int) ( $usage['total'] ?? 0 ) - count( $row_keys ) );
 			}
 			ksort( $packages, SORT_STRING );
 			$all_packages   = array_values( $packages );

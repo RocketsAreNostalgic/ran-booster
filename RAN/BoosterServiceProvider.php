@@ -164,11 +164,6 @@ final class BoosterServiceProvider {
 				state: $container->make( WebhookStateStore::class )
 			)
 		);
-		\RAN\Admin\OnboardingPresenter::use_webhook_readiness(
-			static fn ( PluginRepository $plugins, ThemeRepository $themes ): ?WebhookReadiness => $plugins === $container->make( PluginRepository::class ) && $themes === $container->make( ThemeRepository::class )
-				? $container->make( WebhookReadiness::class )
-				: null
-		);
 		$expiry_observations = new CredentialExpiryObservationStore();
 		$container->bind( SecretsFile::class, $secrets );
 		$container->bind( SecretsRuntimeAvailability::class, $secrets_runtime );

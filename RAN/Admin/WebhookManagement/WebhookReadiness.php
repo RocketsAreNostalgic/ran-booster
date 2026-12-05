@@ -586,7 +586,8 @@ final class WebhookReadiness {
 		string $provider_label,
 		string $provider_url,
 		string $settings_storage_url,
-		bool &$storage_attention_added = false
+		bool &$storage_attention_added = false,
+		bool &$receiver_attention_added = false
 	): array {
 		$automatic = array();
 		foreach ( $readiness['repositories'] as $repository ) {
@@ -620,7 +621,10 @@ final class WebhookReadiness {
 				if ( array() !== array_intersect( $reasons, array( 'repository_identity_unavailable', 'repository_identity_conflict' ) ) ) {
 					continue;
 				}
-				$coverage      = is_string( $repository['local_secret_coverage'] ?? null ) ? $repository['local_secret_coverage'] : self::SECRET_UNKNOWN;
+				$coverage = is_string( $repository['local_secret_coverage'] ?? null ) ? $repository['local_secret_coverage'] : self::SECRET_UNKNOWN;
+				if ( self::SECRET_NONE !== $coverage ) {
+					continue;
+				}
 				$repository_id = is_string( $repository['repository_id'] ?? null ) ? $repository['repository_id'] : '';
 				$name          = is_string( $repository['repository'] ?? null ) ? $repository['repository'] : '';
 				$target_url    = '' !== $repository_id
@@ -634,33 +638,20 @@ final class WebhookReadiness {
 					)
 					: add_query_arg( 'view', 'signing-secrets', $provider_url );
 
-				if ( self::SECRET_UNKNOWN === $coverage ) {
-					$items[] = array(
-						'label'    => $provider_label . ': ' . $name,
-						'url'      => $target_url,
-						'badge'    => __( 'Signing secret unavailable', 'ran-booster' ),
-						'critical' => true,
-						'type'     => 'repository',
-					);
-				} elseif ( self::SECRET_NONE === $coverage ) {
-					$items[] = array(
-						'label'    => $provider_label . ': ' . $name,
-						'url'      => $target_url,
-						'badge'    => __( 'No signing secret', 'ran-booster' ),
-						'critical' => true,
-						'type'     => 'repository',
-					);
-				}
+				$items[] = array(
+					'label'    => $provider_label . ': ' . $name,
+					'url'      => $target_url,
+					'badge'    => __( 'No signing secret', 'ran-booster' ),
+					'critical' => true,
+					'type'     => 'repository',
+				);
 			}
 		}
 
-		if ( in_array( 'callback_requires_public_https', $site_reasons, true ) ) {
-			$items[] = array(
-				'label'    => sprintf(
-					/* translators: %s: Git provider name. */
-					__( '%s: Webhook receiver needs a public HTTPS address', 'ran-booster' ),
-					$provider_label
-				),
+		if ( ! $receiver_attention_added && in_array( 'callback_requires_public_https', $site_reasons, true ) ) {
+			$receiver_attention_added = true;
+			$items[]                  = array(
+				'label'    => Display\WebhookDisplayModel::receiver_unavailable_message(),
 				'url'      => add_query_arg( 'panel', 'status', $provider_url ),
 				'badge'    => __( 'Not ready', 'ran-booster' ),
 				'critical' => false,

@@ -166,15 +166,17 @@
 	padding: var(--ran-booster-space-16);
 }
 
-.ran-booster-admin
-	.ran-booster-repository-record__summary:has(
-		.ran-booster-repository-record__packages-column
-	) {
-	grid-template-columns:
-		minmax(180px, 1fr)
-		minmax(160px, 0.9fr)
-		minmax(210px, 1.1fr)
-		auto;
+@media screen and (min-width: 1101px) {
+	.ran-booster-admin
+		.ran-booster-repository-record__summary:has(
+			.ran-booster-repository-record__packages-column
+		) {
+		grid-template-columns:
+			minmax(180px, 1fr)
+			minmax(160px, 0.9fr)
+			minmax(210px, 1.1fr)
+			auto;
+	}
 }
 
 .ran-booster-admin .ran-booster-repository-record__identity,

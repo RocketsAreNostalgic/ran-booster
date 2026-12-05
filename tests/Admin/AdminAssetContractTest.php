@@ -891,6 +891,18 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertDoesNotMatchRegularExpression( '/\.ran-booster-repository-detail__header p \{[^}]*space-6/', $this->asset( $cards ) );
 	}
 
+	public function test_repository_packages_column_grid_does_not_override_responsive_stacking(): void {
+		$tables     = $this->asset( 'ran-booster/40-tables-and-pills.css' );
+		$responsive = $this->asset( 'ran-booster/80-responsive.css' );
+
+		self::assertMatchesRegularExpression(
+			'/@media screen and \(min-width: 1101px\)\s*\{\s*\.ran-booster-admin\s+\.ran-booster-repository-record__summary:has\(\s*\.ran-booster-repository-record__packages-column\s*\)\s*\{[^}]*grid-template-columns:/s',
+			$tables
+		);
+		self::assertStringContainsString( 'grid-template-columns: repeat(2, minmax(0, 1fr));', $responsive );
+		self::assertStringContainsString( 'grid-template-columns: minmax(0, 1fr);', $responsive );
+	}
+
 	public function test_framed_fact_grids_share_one_summary_grid_profile(): void {
 		$css = $this->asset( 'ran-booster/25-admin-primitives.css' );
 		foreach ( array(

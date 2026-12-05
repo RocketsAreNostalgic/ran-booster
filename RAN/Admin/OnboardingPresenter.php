@@ -19,22 +19,13 @@ use Throwable;
 /**
  * Builds Overview links from the allowlisted admin navigation.
  */
-final class OnboardingPresenter {
+final readonly class OnboardingPresenter {
 
 	public const PRESENTATION_OPTION = 'ran_booster_overview_presentation';
 
-	/** @var (\Closure(PluginRepository, ThemeRepository): ?WebhookReadiness)|null */
-	private static ?\Closure $webhook_readiness_resolver = null;
-
-	/**
-	 * Bind the request-scoped stateless webhook readiness evaluator for Overview
-	 * without altering the Dashboard call signature.
-	 *
-	 * @internal Core bootstrap composition only.
-	 * @param (callable(PluginRepository, ThemeRepository): ?WebhookReadiness)|null $resolver
-	 */
-	public static function use_webhook_readiness( ?callable $resolver ): void {
-		self::$webhook_readiness_resolver = null === $resolver ? null : \Closure::fromCallable( $resolver );
+	public function __construct(
+		private ?WebhookReadiness $webhook_readiness = null
+	) {
 	}
 
 	/**
@@ -181,7 +172,7 @@ final class OnboardingPresenter {
 			'items'  => array(),
 		);
 		$overview['paused']            = $this->paused_lines( $paused_counts );
-		$readiness_evaluator           = $webhook_readiness ?? ( null !== self::$webhook_readiness_resolver ? ( self::$webhook_readiness_resolver )( $plugins, $themes ) : null );
+		$readiness_evaluator           = $webhook_readiness ?? $this->webhook_readiness;
 		$overview['attention']         = $this->attention( $managed, $activity, $overview['credential_expiry'], $overview['activity_url'], $overview['paused'], $overview['provider_summaries'], $readiness_evaluator );
 		return $overview;
 	}
@@ -284,9 +275,10 @@ final class OnboardingPresenter {
 			return array();
 		}
 
-		$items                   = array();
-		$storage_attention_added = false;
-		$settings_storage_url    = admin_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' );
+		$items                    = array();
+		$storage_attention_added  = false;
+		$receiver_attention_added = false;
+		$settings_storage_url     = admin_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' );
 		foreach ( $providers as $provider ) {
 			if ( false === ( $provider['admitted'] ?? null ) || '' === $provider['code'] ) {
 				continue;
@@ -303,7 +295,8 @@ final class OnboardingPresenter {
 					$provider['label'],
 					$provider['url'],
 					$settings_storage_url,
-					$storage_attention_added
+					$storage_attention_added,
+					$receiver_attention_added
 				)
 			);
 		}
@@ -392,14 +385,31 @@ final class OnboardingPresenter {
 		}
 		usort( $items, static fn ( array $a, array $b ): int => $b['critical'] <=> $a['critical'] );
 		$hidden       = array_column( array_reverse( array_slice( $items, 5 ) ), 'url', 'type' );
-		$repositories = isset( $hidden['repository'] ) ? explode( '#', $hidden['repository'], 2 )[0] : ( $hidden['webhook'] ?? $activity_url );
+		$repositories = isset( $hidden['repository'] ) ? self::repository_list_url( $hidden['repository'] ) : ( $hidden['webhook'] ?? $activity_url );
 		return array(
 			'updates_available' => $read['available'],
 			'items'             => array_slice( $items, 0, 5 ),
 			'total'             => count( $items ),
 			'hidden_critical'   => count( array_filter( array_slice( $items, 5 ), static fn ( array $item ): bool => $item['critical'] ) ),
-			// One list can be opened: plugins, then themes, then a hidden repository row's Repositories panel; hidden credential rows alone keep Activity.
+			// One list can be opened: plugins, then themes, then a hidden repository row's Repositories panel, then a hidden webhook overview; hidden credential rows alone keep Activity.
 			'more_url'          => isset( $hidden['plugin'] ) ? admin_url( 'admin.php?page=ran-booster-plugins&attention=failed' ) : ( isset( $hidden['theme'] ) ? admin_url( 'admin.php?page=ran-booster-themes&attention=failed' ) : $repositories ),
 		);
+	}
+
+	/**
+	 * Convert a single-repository attention link (anchor or detail query args)
+	 * back to its Connections Repositories list destination for "N more".
+	 */
+	private static function repository_list_url( string $url ): string {
+		$without_fragment = explode( '#', $url, 2 )[0];
+		if ( ! str_contains( $without_fragment, '?' ) ) {
+			return $without_fragment;
+		}
+		[ $base, $query ] = explode( '?', $without_fragment, 2 );
+		parse_str( $query, $params );
+		unset( $params['repository'], $params['repository_view'] );
+		$rebuilt = http_build_query( $params );
+
+		return '' === $rebuilt ? $base : $base . '?' . $rebuilt;
 	}
 }

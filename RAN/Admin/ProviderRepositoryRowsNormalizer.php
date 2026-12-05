@@ -675,25 +675,8 @@ final class ProviderRepositoryRowsNormalizer {
 			$readiness_row = '' !== $repository_id && isset( $readiness['by_id'][ $repository_id ] )
 				? $readiness['by_id'][ $repository_id ]
 				: ( $readiness['by_repository'][ WebhookReadiness::repository_key( $locator ) ] ?? null );
-			$coverage      = is_string( $readiness_row['local_secret_coverage'] ?? null )
-				? $readiness_row['local_secret_coverage']
-				: ( is_string( $row['local_secret_coverage'] ?? null ) ? $row['local_secret_coverage'] : WebhookReadiness::SECRET_UNKNOWN );
 
-			$verified_at = is_string( $readiness_row['last_verified_at'] ?? null ) && '' !== trim( $readiness_row['last_verified_at'] )
-				? $readiness_row['last_verified_at']
-				: null;
-			if ( null === $verified_at ) {
-				foreach ( is_array( $row['details'] ?? null ) ? $row['details'] : array() as $detail ) {
-					if ( is_array( $detail ) && 'core:webhook-last-verified' === ( $detail['key'] ?? null ) && is_string( $detail['datetime'] ?? null ) && '' !== trim( $detail['datetime'] ) ) {
-						$verified_at = $detail['datetime'];
-						break;
-					}
-				}
-			}
-
-			$is_verified = WebhookReadiness::is_repository_verified( $coverage, $verified_at )
-				|| ( true === ( $readiness_row['verified'] ?? null ) && in_array( $coverage, array( WebhookReadiness::SECRET_REPOSITORY, WebhookReadiness::SECRET_SHARED ), true ) );
-			if ( $is_verified ) {
+			if ( true === ( $readiness_row['verified'] ?? null ) ) {
 				++$verified;
 			}
 

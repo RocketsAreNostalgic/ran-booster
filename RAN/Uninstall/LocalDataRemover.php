@@ -129,8 +129,9 @@ class LocalDataRemover {
 			throw new RuntimeException( 'Booster could not verify recorded work before cleanup.' );
 		}
 		$options = $database->prepare(
-			'SELECT option_name FROM %i WHERE CAST(option_name AS BINARY) = CAST(%s AS BINARY)',
+			'SELECT option_name FROM %i WHERE option_name = %s AND CAST(option_name AS BINARY) = CAST(%s AS BINARY)',
 			$database->options,
+			Database::VERSION_OPTION,
 			Database::VERSION_OPTION
 		);
 		$rows    = $this->custody_rows( $database, $options );
@@ -266,7 +267,12 @@ class LocalDataRemover {
 			return false;
 		}
 		try {
-			$query = $database->prepare( 'SELECT option_name FROM %i WHERE CAST(option_name AS BINARY) = CAST(%s AS BINARY) LIMIT 1', $database->options, $option );
+			$query = $database->prepare(
+				'SELECT option_name FROM %i WHERE option_name = %s AND CAST(option_name AS BINARY) = CAST(%s AS BINARY) LIMIT 1',
+				$database->options,
+				$option,
+				$option
+			);
 			return array() === $this->custody_rows( $database, $query );
 		} catch ( \Throwable ) {
 			return false;

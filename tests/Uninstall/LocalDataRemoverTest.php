@@ -1983,6 +1983,41 @@ final class LocalDataRemoverTest extends TestCase {
 		}
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_option_lookups_pair_sargable_and_binary_predicates_with_case_sensitivity(): void {
+		$this->setUp();
+		$uppercase_version = strtoupper( Database::VERSION_OPTION );
+		$uppercase_notice  = strtoupper( \RAN\Admin\GitHubSupplierNotice::OPTION );
+		$GLOBALS['ran_booster_uninstall_options'][ $uppercase_version ] = 'unrelated-version-case';
+		$GLOBALS['ran_booster_uninstall_options'][ $uppercase_notice ]  = 'unrelated-notice-case';
+
+		$remover = $this->remover( $this->secrets( null ), $this->createStub( WpConfigSecretsPathWriter::class ) );
+		$remover->remove();
+
+		self::assertContains(
+			"SELECT option_name FROM `wp_options` WHERE option_name = '" . Database::VERSION_OPTION . "' AND CAST(option_name AS BINARY) = CAST('" . Database::VERSION_OPTION . "' AS BINARY)",
+			$this->database->reads
+		);
+		self::assertContains(
+			"SELECT option_name FROM `wp_options` WHERE option_name = '" . Database::VERSION_OPTION . "' AND CAST(option_name AS BINARY) = CAST('" . Database::VERSION_OPTION . "' AS BINARY) LIMIT 1",
+			$this->database->reads
+		);
+		self::assertContains(
+			"SELECT option_name FROM `wp_options` WHERE option_name = '" . $this->updater_authority_option() . "' AND CAST(option_name AS BINARY) = CAST('" . $this->updater_authority_option() . "' AS BINARY) LIMIT 1",
+			$this->database->reads
+		);
+		self::assertArrayNotHasKey( Database::VERSION_OPTION, $GLOBALS['ran_booster_uninstall_options'] );
+		self::assertArrayNotHasKey( \RAN\Admin\GitHubSupplierNotice::OPTION, $GLOBALS['ran_booster_uninstall_options'] );
+		self::assertSame( 'unrelated-version-case', $GLOBALS['ran_booster_uninstall_options'][ $uppercase_version ] );
+		self::assertSame( 'unrelated-notice-case', $GLOBALS['ran_booster_uninstall_options'][ $uppercase_notice ] );
+
+		// Repeat cleanup with journal table already dropped: uppercase variant must not match Database::VERSION_OPTION.
+		$remover->remove();
+		self::assertSame( 'unrelated-version-case', $GLOBALS['ran_booster_uninstall_options'][ $uppercase_version ] );
+		self::assertSame( 'unrelated-notice-case', $GLOBALS['ran_booster_uninstall_options'][ $uppercase_notice ] );
+	}
+
 	/** @return SecretsFile&\PHPUnit\Framework\MockObject\Stub */
 	private function secrets( ?string $path ): SecretsFile {
 		$secrets = $this->createStub( SecretsFile::class );

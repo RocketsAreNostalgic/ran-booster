@@ -113,7 +113,10 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 			);
 		}
 		$options = $GLOBALS['ran_booster_uninstall_options'];
-		if ( preg_match( '/^SELECT option_name FROM `([^`]+)` WHERE CAST\(option_name AS BINARY\) = CAST\(\'([^\']+)\' AS BINARY\) LIMIT 1$/', $query, $matches ) === 1 && $matches[1] === $this->options ) {
+		if ( preg_match( '/^SELECT option_name FROM `([^`]+)` WHERE option_name = \'([^\']+)\' AND CAST\(option_name AS BINARY\) = CAST\(\'([^\']+)\' AS BINARY\) LIMIT 1$/', $query, $matches ) === 1
+			&& $matches[1] === $this->options
+			&& $matches[2] === $matches[3]
+		) {
 			$name = stripslashes( $matches[2] );
 			return array_key_exists( $name, $options ) ? array( (object) array( 'option_name' => $name ) ) : array();
 		}
@@ -155,8 +158,12 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 
 			return $this->duplicate_sitemeta_transient ? array( $row, clone $row ) : array( $row );
 		}
-		if ( str_starts_with( $query, 'SELECT option_name FROM ' ) ) {
-			return array_key_exists( \RAN\Storage\Database::VERSION_OPTION, $options ) ? array( (object) array( 'option_name' => \RAN\Storage\Database::VERSION_OPTION ) ) : array();
+		if ( preg_match( '/^SELECT option_name FROM `([^`]+)` WHERE option_name = \'([^\']+)\' AND CAST\(option_name AS BINARY\) = CAST\(\'([^\']+)\' AS BINARY\)$/', $query, $matches ) === 1
+			&& $matches[1] === $this->options
+			&& $matches[2] === $matches[3]
+		) {
+			$name = stripslashes( $matches[2] );
+			return array_key_exists( $name, $options ) ? array( (object) array( 'option_name' => $name ) ) : array();
 		}
 		if ( preg_match( '/^SELECT umeta_id FROM `([^`]+)` WHERE meta_key = \'([^\']+)\' AND CAST\(meta_key AS BINARY\) = CAST\(\'([^\']+)\' AS BINARY\) LIMIT 1$/', $query, $matches ) === 1
 			&& $matches[1] === $this->usermeta

@@ -918,10 +918,6 @@ class SecretsStorageProvisioner {
 				'storage_lock_missing',
 				__( 'Managed secrets material exists, but ran-booster-store.json.lock is missing. Restore the matching storage set from one backup.', 'ran-booster' )
 			),
-			SecretsStorageUnavailable::REASON_INCOMPLETE => $this->path_failure(
-				'storage_incomplete',
-				__( 'The secrets file, lock file and database key are incomplete. Restore the matching set from one backup or reset empty storage.', 'ran-booster' )
-			),
 			SecretsStorageUnavailable::REASON_AUTHENTICATION_FAILED => $this->path_failure(
 				'storage_authentication_failed',
 				__( 'The secrets file could not be authenticated with this site\'s database key. Restore both from the same backup.', 'ran-booster' )

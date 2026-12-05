@@ -56,9 +56,11 @@ final class SecretsDocumentCodec {
 		try {
 			$document = json_decode( $plaintext, true, 16, JSON_THROW_ON_ERROR );
 		} catch ( JsonException ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw new SecretsStorageUnavailable( 'The encrypted Booster secrets payload is invalid.', SecretsStorageUnavailable::REASON_DOCUMENT_INVALID );
 		}
 		if ( ! is_array( $document ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw new SecretsStorageUnavailable( 'The encrypted Booster secrets payload is invalid.', SecretsStorageUnavailable::REASON_DOCUMENT_INVALID );
 		}
 
@@ -70,6 +72,7 @@ final class SecretsDocumentCodec {
 		} catch ( SecretsStorageUnavailable $failure ) {
 			throw $failure;
 		} catch ( \Throwable ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw new SecretsStorageUnavailable( 'The encrypted Booster secrets payload is invalid.', SecretsStorageUnavailable::REASON_DOCUMENT_INVALID );
 		}
 

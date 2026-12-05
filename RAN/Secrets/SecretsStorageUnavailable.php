@@ -17,7 +17,6 @@ final class SecretsStorageUnavailable extends RuntimeException {
 	public const REASON_FILE_MISSING          = 'storage_file_missing';
 	public const REASON_ORPHAN_LOCK           = 'storage_orphan_lock';
 	public const REASON_LOCK_MISSING          = 'storage_lock_missing';
-	public const REASON_INCOMPLETE            = 'storage_incomplete';
 	public const REASON_AUTHENTICATION_FAILED = 'storage_authentication_failed';
 	public const REASON_DOCUMENT_INVALID      = 'storage_document_invalid';
 	public const REASON_KEY_UNAVAILABLE       = 'storage_key_unavailable';

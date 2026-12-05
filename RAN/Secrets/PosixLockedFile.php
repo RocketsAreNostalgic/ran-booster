@@ -330,6 +330,9 @@ final class PosixLockedFile {
 	 * @param resource $handle
 	 */
 	public static function read_bounded_handle( mixed $handle, int $max_bytes, int $expected_size ): ?string {
+		if ( $expected_size < 0 || $expected_size > $max_bytes ) {
+			return null;
+		}
 		$contents = stream_get_contents( $handle, $max_bytes + 1 );
 
 		return false !== $contents && strlen( $contents ) === $expected_size

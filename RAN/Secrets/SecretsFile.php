@@ -598,27 +598,34 @@ class SecretsFile {
 
 		return $this->mutate(
 			function ( #[\SensitiveParameter] array $document ) use ( $collection, $provider_code, $id, $guard ): array {
-				if ( self::CREDENTIALS === $collection ) {
-					$record = $document[ self::CREDENTIALS ][ $provider_code ][ $id ] ?? null;
-					if ( ! is_array( $record ) || ( null !== $guard && ! $guard( $record ) ) ) {
-						return array( $document, false, false );
-					}
-					unset( $document[ self::CREDENTIALS ][ $provider_code ][ $id ] );
-					$this->remove_empty_provider( $document[ self::CREDENTIALS ], $provider_code );
+				$removed = self::CREDENTIALS === $collection
+					? $this->remove_provider_entry( $document[ self::CREDENTIALS ], $provider_code, $id, $guard )
+					: $this->remove_provider_entry( $document[ self::WEBHOOKS ], $provider_code, $id, $guard );
 
-					return array( $document, true );
-				}
-
-				$record = $document[ self::WEBHOOKS ][ $provider_code ][ $id ] ?? null;
-				if ( ! is_array( $record ) || ( null !== $guard && ! $guard( $record ) ) ) {
-					return array( $document, false, false );
-				}
-				unset( $document[ self::WEBHOOKS ][ $provider_code ][ $id ] );
-				$this->remove_empty_provider( $document[ self::WEBHOOKS ], $provider_code );
-
-				return array( $document, true );
+				return array( $document, $removed, $removed );
 			}
 		);
+	}
+
+	/**
+	 * @template TRecord of array<string, mixed>
+	 * @param array<string, array<string, TRecord>>       $providers
+	 * @param (callable(array<string, mixed>): bool)|null $guard
+	 */
+	private function remove_provider_entry(
+		#[\SensitiveParameter] array &$providers,
+		string $provider,
+		string $id,
+		?callable $guard = null
+	): bool {
+		$record = $providers[ $provider ][ $id ] ?? null;
+		if ( ! is_array( $record ) || ( null !== $guard && ! $guard( $record ) ) ) {
+			return false;
+		}
+		unset( $providers[ $provider ][ $id ] );
+		$this->remove_empty_provider( $providers, $provider );
+
+		return true;
 	}
 
 	/**

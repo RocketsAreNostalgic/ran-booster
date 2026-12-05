@@ -1847,6 +1847,80 @@ final class LocalDataRemoverTest extends TestCase {
 		}
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_single_site_uninstall_deletes_real_secrets_store_on_disk_while_preserving_deploy_owned_manual_config(): void {
+		$this->setUp();
+		require_once dirname( __DIR__ ) . '/Secrets/fixtures/shared-host-functions.php';
+
+		$root        = (string) realpath( sys_get_temp_dir() ) . '/ran-booster-uninstall-deploy-real-' . bin2hex( random_bytes( 6 ) );
+		$operator    = $root . '/operator-storage';
+		$sidecar     = $operator . '/ran-booster-store.json';
+		$lock        = $sidecar . '.lock';
+		$operator_fx = $operator . '/operator-note.txt';
+		$config      = $root . '/wp-config.php';
+		$writer      = new WpConfigSecretsPathWriter();
+		$key_store   = new \RAN\Tests\Secrets\InMemorySiteKeyStore( $root );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create only this test's disposable topology.
+		self::assertTrue( mkdir( $operator, 0700, true ) );
+		$contents = sprintf( "<?php\ndefine( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '%s' );\n/* That's all, stop editing! Happy publishing. */\n", addcslashes( $operator, "\\'" ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create the fixture config and unrelated operator file.
+		self::assertNotFalse( file_put_contents( $config, $contents ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create an unrelated operator file that uninstall must preserve.
+		self::assertNotFalse( file_put_contents( $operator_fx, 'keep' ) );
+
+		$secrets = new SecretsFile( $sidecar, array(), null, $key_store );
+		$secrets->save_credential(
+			'alpha',
+			'cred_one',
+			array(
+				'label'         => 'Alpha',
+				'kind'          => 'token',
+				'configuration' => array(),
+			),
+			'synthetic-token-value'
+		);
+		self::assertFileExists( $sidecar );
+		self::assertFileExists( $lock );
+		self::assertNotNull( $key_store->load( false ) );
+
+		$GLOBALS['ran_booster_shared_host_stat'] = array(
+			'path'     => $config,
+			'uid'      => posix_geteuid() + 10000,
+			'gid'      => posix_getegid(),
+			'writable' => false,
+		);
+
+		try {
+			$this->remover( $secrets, $writer, $config )->remove();
+
+			self::assertFileDoesNotExist( $sidecar );
+			self::assertFileDoesNotExist( $lock );
+			self::assertNull( $key_store->load( false ) );
+			self::assertFileExists( $operator_fx );
+			self::assertDirectoryExists( $operator );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify the deploy-owned manual wp-config.php survived untouched.
+			self::assertSame( $contents, file_get_contents( $config ) );
+			self::assertNotContains( 'wp_ran_booster_packages', $this->database->tables );
+			self::assertSame( 'preserved', $GLOBALS['ran_booster_uninstall_options']['unrelated_option'] );
+		} finally {
+			\RAN\Tests\Secrets\InMemorySiteKeyStore::reset( $root );
+			unset( $GLOBALS['ran_booster_shared_host_stat'] );
+			foreach ( array( $sidecar, $lock, $config, $operator_fx ) as $file ) {
+				if ( is_file( $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable fixture files.
+					unlink( $file );
+				}
+			}
+			foreach ( array( $operator, $root ) as $dir ) {
+				if ( is_dir( $dir ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable fixture directories.
+					rmdir( $dir );
+				}
+			}
+		}
+	}
+
 	/** @return array<string, array{string}> */
 	public static function deploy_owned_refused_config_cases(): array {
 		return array(

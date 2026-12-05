@@ -229,7 +229,6 @@ final class SecretsStorageProvisionerTest extends TestCase {
 			array( \RAN\Secrets\SecretsStorageUnavailable::REASON_ORPHAN_LOCK, 'Fixture storage failure.', 'storage_orphan_lock' ),
 			array( \RAN\Secrets\SecretsStorageUnavailable::REASON_LOCK_MISSING, 'Fixture storage failure.', 'storage_lock_missing' ),
 			array( 'unexpected_reason', 'Fixture storage failure.', 'unexpected_reason' ),
-			array( \RAN\Secrets\SecretsStorageUnavailable::REASON_INCOMPLETE, 'Fixture storage failure.', 'storage_incomplete' ),
 			array( \RAN\Secrets\SecretsStorageUnavailable::REASON_AUTHENTICATION_FAILED, 'Fixture storage failure.', 'storage_authentication_failed' ),
 			array( \RAN\Secrets\SecretsStorageUnavailable::REASON_DOCUMENT_INVALID, 'Fixture storage failure.', 'storage_document_invalid' ),
 			array( \RAN\Secrets\SecretsStorageUnavailable::REASON_KEY_UNAVAILABLE, 'Fixture storage failure.', 'storage_key_unavailable' ),
@@ -576,9 +575,9 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		$provisioner->configured     = $directory . '/ran-booster-store.json';
 		$provisioner->health_failure = true;
 
-		$provisioner->health_failure_reason  = \RAN\Secrets\SecretsStorageUnavailable::REASON_INCOMPLETE;
+		$provisioner->health_failure_reason  = \RAN\Secrets\SecretsStorageUnavailable::REASON_FILE_MISSING;
 		$provisioner->health_failure_message = 'Unmatched fixture text.';
-		self::assertSame( 'storage_incomplete', $provisioner->status()->code() );
+		self::assertSame( 'storage_file_missing', $provisioner->status()->code() );
 
 		$provisioner->health_failure_reason = \RAN\Secrets\SecretsStorageUnavailable::REASON_KEY_MISSING;
 		$result                             = $provisioner->status();
@@ -1428,7 +1427,6 @@ final class SecretsStorageProvisionerTest extends TestCase {
 			'storage_orphan_lock'           => 'Only ran-booster-store.json.lock remains; no secrets file or database encryption key was found.',
 			'storage_lock_missing'          => 'Managed secrets material exists, but ran-booster-store.json.lock is missing. Restore the matching storage set from one backup.',
 			'unexpected_reason'             => 'Booster could not safely use the encrypted secrets store.',
-			'storage_incomplete'            => 'The secrets file, lock file and database key are incomplete. Restore the matching set from one backup or reset empty storage.',
 			'storage_authentication_failed' => 'The secrets file could not be authenticated with this site\'s database key. Restore both from the same backup.',
 			'storage_document_invalid'      => 'The secrets file authenticated but its encrypted document is invalid.',
 			'storage_key_unavailable'       => 'Booster could not read the database-held encryption key. Restore the database and encrypted files from the same backup.',

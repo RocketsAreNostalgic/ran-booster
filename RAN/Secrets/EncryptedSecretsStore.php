@@ -160,10 +160,8 @@ final class EncryptedSecretsStore {
 			return;
 		}
 		if ( ! $has_lock ) {
-			throw $this->unavailable(
-				'The encrypted Booster secrets store is incomplete because its lock is missing.',
-				SecretsStorageUnavailable::REASON_LOCK_MISSING
-			);
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
+			throw $this->unavailable( 'The encrypted Booster secrets store is incomplete because its lock is missing.', SecretsStorageUnavailable::REASON_LOCK_MISSING );
 		}
 
 		$this->with_lock(
@@ -215,6 +213,7 @@ final class EncryptedSecretsStore {
 				$lock_path = $this->lock_path();
 				self::assert_handle_matches_path( $lock, $lock_path, 'secrets lock' );
 				if ( ! ( $this->remove_file )( $lock_path ) ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 					throw $this->unavailable( 'Could not remove the encrypted Booster secrets lock safely.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
 				}
 				clearstatcache( true, $lock_path );
@@ -293,6 +292,7 @@ final class EncryptedSecretsStore {
 		}
 		$stat = lstat( $path );
 		if ( false === $stat || 0100000 !== ( $stat['mode'] & 0170000 ) || 1 !== $stat['nlink'] ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw new SecretsStorageUnavailable( 'Refusing to use an invalid encrypted Booster secrets file.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE );
 		}
 
@@ -473,6 +473,7 @@ final class EncryptedSecretsStore {
 		$lock      = $this->lock_path();
 		$lock_stat = file_exists( $lock ) || is_link( $lock ) ? lstat( $lock ) : false;
 		if ( false !== $lock_stat && ( 0100000 !== ( $lock_stat['mode'] & 0170000 ) || 1 !== $lock_stat['nlink'] ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw $this->unavailable( 'Refusing to use an invalid encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
 		}
 		if ( false !== $lock_stat ) {
@@ -484,6 +485,7 @@ final class EncryptedSecretsStore {
 			if ( false !== $lock_stat && 0100000 === ( $lock_stat['mode'] & 0170000 ) && 1 === $lock_stat['nlink'] ) {
 				return true;
 			}
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw $this->unavailable( 'The encrypted Booster secrets store is missing its lock.', SecretsStorageUnavailable::REASON_LOCK_MISSING );
 		}
 
@@ -509,6 +511,7 @@ final class EncryptedSecretsStore {
 		try {
 			$plaintext = $this->codec->decrypt( $envelope, $key );
 		} catch ( \Throwable ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw $this->unavailable( 'The encrypted Booster secrets document could not be authenticated.', SecretsStorageUnavailable::REASON_AUTHENTICATION_FAILED );
 		}
 
@@ -523,6 +526,7 @@ final class EncryptedSecretsStore {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Native read handles permit bounded reads and handle/path inode validation before trusting local bytes.
 		$handle = fopen( $this->path, 'rb' );
 		if ( false === $handle ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw $this->unavailable( 'The encrypted Booster secrets file is not readable.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE );
 		}
 
@@ -560,12 +564,14 @@ final class EncryptedSecretsStore {
 		$this->assert_configured_location();
 		$lock_path = $this->lock_path();
 		if ( is_link( $lock_path ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw $this->unavailable( 'Refusing to use an invalid encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
 		}
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- The lock requires a native handle for flock and fstat without truncating existing bytes.
 		$lock = fopen( $lock_path, $create ? 'c+b' : 'r+b' );
 		if ( false === $lock ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw $this->unavailable( 'Could not open the encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
 		}
 
@@ -649,6 +655,7 @@ final class EncryptedSecretsStore {
 			return false;
 		}
 		if ( is_link( $this->path ) || ! is_file( $this->path ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw $this->unavailable( 'Refusing to secure an invalid encrypted Booster secrets file.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE );
 		}
 
@@ -657,10 +664,12 @@ final class EncryptedSecretsStore {
 			return false;
 		}
 		if ( ! ( $this->change_permissions )( $this->path, 0600 ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw $this->unavailable( 'Could not secure the encrypted Booster secrets file.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE );
 		}
 		clearstatcache( true, $this->path );
 		if ( 0600 !== ( fileperms( $this->path ) & 0777 ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw $this->unavailable( 'Could not secure the encrypted Booster secrets file.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE );
 		}
 
@@ -768,6 +777,7 @@ final class EncryptedSecretsStore {
 		try {
 			return $this->key_store->load( $repair_autoload );
 		} catch ( \Throwable ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw $this->unavailable( 'The Booster site key is unavailable.', SecretsStorageUnavailable::REASON_KEY_UNAVAILABLE );
 		}
 	}
@@ -777,6 +787,7 @@ final class EncryptedSecretsStore {
 		try {
 			return $this->key_store->load_or_create();
 		} catch ( \Throwable ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw $this->unavailable( 'The Booster site key could not be initialized.', SecretsStorageUnavailable::REASON_KEY_UNAVAILABLE );
 		}
 	}

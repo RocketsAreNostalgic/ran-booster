@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedNamespaceFound -- Core owns the established three-character RAN namespace; WPCS requires four characters.
 
+use RAN\Deployment\CredentialShapedRef;
 use RAN\Deployment\DeploymentCheckFailure;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentPolicy;
@@ -380,18 +381,37 @@ final readonly class PackageOperationService {
 				'package' => $prepared['package'],
 			);
 		}
-		$saved            = $prepared['package'];
-		$restore_input    = $prepared['branch_change_restore'];
-		$deploy_succeeded = false;
+		$saved         = $prepared['package'];
+		$restore_input = $prepared['branch_change_restore'];
 
 		try {
-			$update   = PackageOperation::update_from_saved_package( $operation, $saved );
+			$update = PackageOperation::update_from_saved_package( $operation, $saved );
+		} catch ( \Throwable $failure ) {
+			$this->restore_branch_change( $operation, (string) $saved->get_slug(), $restore_input, null );
+			throw $failure;
+		}
+
+		$deploy_succeeded = false;
+		try {
 			$deployed = $this->deploy( $update, $deploy_succeeded );
 		} catch ( \Throwable $failure ) {
-			// Roll back only pre-mutation failures; never revert when deploy already succeeded or left an attempt running.
-			if ( ! $deploy_succeeded && ! ( $failure instanceof DeploymentStorageFailure && $failure->is_left_running() ) ) {
+			// Roll back only for allowlisted pre-mutation throws; any other throw from deploy() may follow file replacement.
+			if ( ! $deploy_succeeded && $this->is_pre_mutation_deploy_throw( $failure ) ) {
 				$correlation_id = $failure instanceof DeploymentStorageFailure ? $failure->get_active_correlation_id() : null;
 				$this->restore_branch_change( $operation, (string) $saved->get_slug(), $restore_input, $correlation_id );
+			} else {
+				$log_context    = array(
+					'event'        => 'branch_change_rollback_skipped_uncertain',
+					'operation'    => 'edit-' . $operation->package_type,
+					'outcome_code' => 'rollback_skipped_uncertain',
+					'package_slug' => (string) $saved->get_slug(),
+					'step'         => 'branch_change_restore',
+				);
+				$correlation_id = $failure instanceof DeploymentStorageFailure ? $failure->get_active_correlation_id() : null;
+				if ( null !== $correlation_id ) {
+					$log_context['correlation_id'] = $correlation_id;
+				}
+				BoosterLogger::log_exception( 'branch change rollback skipped after uncertain deployment throw', $failure, $log_context );
 			}
 			throw $failure;
 		}
@@ -410,6 +430,22 @@ final readonly class PackageOperationService {
 		}
 
 		return $deployed;
+	}
+
+	/**
+	 * Explicit allowlist of exceptions thrown by deploy() that are guaranteed to occur before any file mutation.
+	 */
+	private function is_pre_mutation_deploy_throw( \Throwable $failure ): bool {
+		if ( $failure instanceof DeploymentCheckFailure || $failure instanceof CredentialShapedRef ) {
+			return true;
+		}
+		if ( ! $failure instanceof DeploymentStorageFailure ) {
+			return false;
+		}
+
+		return ( null !== $failure->get_active_correlation_id() && ! $failure->is_left_running() )
+			|| $failure->is_capacity_exhausted()
+			|| $failure->is_database_unsupported();
 	}
 
 	/**

@@ -26,6 +26,7 @@ use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Booster;
 use RAN\Dashboard;
 use RAN\Deployment\DeploymentAttemptRepository;
+use RAN\Deployment\DeploymentCheckFailure;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
@@ -744,14 +745,85 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		);
 		$dashboard            = $this->dashboard( $coordinator, $plugin, plugins: $plugins );
 
-		$result = $dashboard->post_package_operation(
-			'edit-plugin',
-			$this->edit_input( 'plugin', array( 'branch' => 'develop' ) )
-		);
+		$this->start_log_capture();
+		try {
+			$result = $dashboard->post_package_operation(
+				'edit-plugin',
+				$this->edit_input( 'plugin', array( 'branch' => 'develop' ) )
+			);
+			$lines  = $this->captured_log_lines();
+		} finally {
+			$this->stop_log_capture();
+		}
 
 		self::assertFalse( $result );
 		self::assertSame( 1, $plugins->edit_calls, 'left_running failure must not roll back stored branch.' );
 		self::assertSame( 'develop', $plugin->get_branch() );
+		$skipped = array_values( array_filter( $lines, static fn ( string $line ): bool => str_contains( $line, 'branch_change_rollback_skipped_uncertain' ) ) );
+		self::assertCount( 1, $skipped );
+		self::assertStringContainsString( str_repeat( '8', 32 ), $skipped[0] );
+	}
+
+	public function test_uncertain_exception_thrown_from_deploy_preserves_branch_and_logs_skipped_event(): void {
+		$cases = array(
+			'activity listener runtime exception' => new \RuntimeException( 'Activity listener failed after install.' ),
+			'storage inconsistent after deploy'   => DeploymentStorageFailure::inconsistent(),
+		);
+		foreach ( $cases as $label => $thrown ) {
+			$plugin               = $this->plugin( branch: 'main' );
+			$plugins              = new BranchChangeSavePluginRepository( $plugin );
+			$coordinator          = new BranchChangeSaveCoordinator();
+			$coordinator->failure = $thrown;
+			$dashboard            = $this->dashboard( $coordinator, $plugin, plugins: $plugins );
+
+			$this->start_log_capture();
+			try {
+				$result = $dashboard->post_package_operation(
+					'edit-plugin',
+					$this->edit_input( 'plugin', array( 'branch' => 'develop' ) )
+				);
+				$lines  = $this->captured_log_lines();
+			} finally {
+				$this->stop_log_capture();
+			}
+
+			self::assertFalse( $result, $label );
+			self::assertSame( 1, $plugins->edit_calls, $label . ': uncertain throw from execute_manual must not roll back.' );
+			self::assertSame( 'develop', $plugin->get_branch(), $label . ': stored branch must stay on attempted branch.' );
+			$skipped = array_values( array_filter( $lines, static fn ( string $line ): bool => str_contains( $line, 'branch_change_rollback_skipped_uncertain' ) ) );
+			self::assertCount( 1, $skipped, $label . ': must log branch_change_rollback_skipped_uncertain.' );
+		}
+	}
+
+	public function test_allowlisted_pre_mutation_check_failure_from_deploy_still_rolls_back(): void {
+		$plugin               = $this->plugin( branch: 'main' );
+		$plugins              = new BranchChangeSavePluginRepository( $plugin );
+		$coordinator          = new BranchChangeSaveCoordinator();
+		$coordinator->failure = new DeploymentCheckFailure(
+			DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED,
+			'The managed package changed after this form was opened.'
+		);
+		$dashboard            = $this->dashboard( $coordinator, $plugin, plugins: $plugins );
+
+		$this->start_log_capture();
+		try {
+			$result = $dashboard->post_package_operation(
+				'edit-plugin',
+				$this->edit_input( 'plugin', array( 'branch' => 'develop' ) )
+			);
+			$lines  = $this->captured_log_lines();
+		} finally {
+			$this->stop_log_capture();
+		}
+
+		self::assertFalse( $result );
+		self::assertSame( 2, $plugins->edit_calls, 'Pre-mutation DeploymentCheckFailure must roll back.' );
+		self::assertSame( 'main', $plugin->get_branch() );
+		self::assertSame( 'ran_booster_refused_deployment_snapshot_changed', $dashboard->messages[0]['code'] );
+		self::assertTrue(
+			array() !== array_filter( $lines, static fn ( string $line ): bool => str_contains( $line, 'branch_change_rollback_restored' ) ),
+			'Successful rollback after DeploymentCheckFailure must be logged.'
+		);
 	}
 
 	public function test_lock_release_failure_after_committed_edit_restores_stored_branch(): void {

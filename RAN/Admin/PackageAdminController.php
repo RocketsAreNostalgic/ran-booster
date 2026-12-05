@@ -73,6 +73,9 @@ final class PackageAdminController {
 		}
 
 		check_admin_referer( $action );
+		if ( in_array( $action, array( 'install-plugin', 'install-theme' ), true ) ) {
+			PackagePagePresenter::record_install_subdirectory_error( 'install-plugin' === $action ? 'plugin' : 'theme', null );
+		}
 		// Only a skipped provider re-check set below may carry this marker; never the browser.
 		unset( $request['repository_check_skipped'], $request['repository_check_rate_limit'] );
 		$reinstall = in_array( $action, array( 'edit-plugin', 'edit-theme' ), true )
@@ -261,6 +264,9 @@ final class PackageAdminController {
 		array $list_arguments,
 		\Closure $add_context_message
 	): bool|string {
+		if ( in_array( $action, array( 'install-plugin', 'install-theme' ), true ) ) {
+			PackagePagePresenter::record_install_subdirectory_error( 'install-plugin' === $action ? 'plugin' : 'theme', null );
+		}
 		try {
 			if ( null === $this->operations ) {
 				throw new LogicException( 'Package operations are not configured.' );
@@ -394,7 +400,7 @@ final class PackageAdminController {
 		if ( 'failed' === $status && array_key_exists( 'correlation_id', $result ) ) {
 			$deployment_action = 'edit' === $operation->operation ? 'update-' . $operation->package_type : $action;
 
-			return $this->terminal_deployment_failure( $dashboard, $add_context_message, $result, $deployment_action );
+			return $this->terminal_deployment_failure( $dashboard, $add_context_message, $result, $deployment_action, $operation );
 		}
 		if ( 'failed' === $status && is_string( $result['outcome_code'] ?? null ) ) {
 			if ( 'install' === $operation->operation ) {
@@ -1238,7 +1244,34 @@ final class PackageAdminController {
 	}
 
 	/** @param array<string, mixed> $result */
-	private function terminal_deployment_failure( Dashboard $dashboard, \Closure $add_context_message, array $result, string $action ): bool {
+	private function terminal_deployment_failure( Dashboard $dashboard, \Closure $add_context_message, array $result, string $action, PackageOperation $operation ): bool {
+		$outcome_code       = is_string( $result['outcome_code'] ?? null ) ? $result['outcome_code'] : null;
+		$subdirectory_error = 'install' === $operation->operation && null !== $outcome_code
+			? DeploymentOutcomeMessage::for_install_subdirectory(
+				$outcome_code,
+				$operation->package_type,
+				$operation->subdirectory,
+				$operation->branch
+			)
+			: null;
+		if ( null !== $subdirectory_error ) {
+			status_header( 400 );
+			PackagePagePresenter::record_install_subdirectory_error( $operation->package_type, $subdirectory_error );
+			$context = array(
+				'diagnostic_id' => 'ran_booster_deployment_failed',
+				'event'         => 'admin_notice',
+				'operation'     => $action,
+				'outcome_code'  => $outcome_code,
+				'source'        => 'admin',
+				'step'          => 'manual_package_operation',
+			);
+			if ( is_string( $result['correlation_id'] ?? null ) && 1 === preg_match( '/^[a-f0-9]{32}$/D', $result['correlation_id'] ) ) {
+				$context['correlation_id'] = $result['correlation_id'];
+			}
+			\RAN\Logging\BoosterLogger::log( 'admin error notice emitted', $context );
+
+			return false;
+		}
 		$notice = $this->deployments?->deployment_failure( $result['outcome_code'] ?? null, $result['correlation_id'], $action );
 		if ( null === $notice ) {
 			return $this->manual_failure( $dashboard, $add_context_message, null, $action );

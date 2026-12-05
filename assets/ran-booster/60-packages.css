@@ -791,3 +791,11 @@
 	> .ran-wp-ui-button.is-outline:not(:hover, :active, :focus, :disabled) {
 	background-color: var(--ran-booster-surface);
 }
+
+.ran-booster-admin
+	.ran-booster-package-settings--create
+	.ran-booster-package-settings__main
+	> [data-ran-booster-development-safety] {
+	margin-block: 0 var(--ran-booster-card-gap);
+	margin-inline: 0;
+}

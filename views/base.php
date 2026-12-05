@@ -154,25 +154,11 @@ require __DIR__ . '/generated/ran-admin-shell.php';
 	?>
 	<div id="ran-booster-core-development-notice-slot">
 		<?php
-		if ( empty( $local_development_overview ) && isset( $core_self_update_development_notice ) ) {
+		if ( empty( $onboarding_local_development_notice ) && isset( $core_self_update_development_notice ) ) {
 			$core_self_update_development_notice->render_shell_inline();
 		}
 		?>
 	</div>
-	<?php if ( ! empty( $development_safety_notice ) ) { ?>
-		<div class="notice notice-info inline is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-development-safety data-ran-booster-notice-state="<?php echo esc_attr( \RAN\Admin\DevelopmentSafetyNoticeController::NOTICE_STATE ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-			<p><strong><?php esc_html_e( 'Local development detected', 'ran-booster' ); ?></strong></p>
-			<p><?php esc_html_e( 'Booster can still download and replace managed plugins and themes on this site. Disable updates for packages you’re editing.', 'ran-booster' ); ?></p>
-			<?php
-			if ( isset( $core_self_update_development_notice ) ) {
-				$core_self_update_development_notice->render_local_fact(); }
-			?>
-			<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $admin_url . '?page=ran-booster&tab=documentation#ran-booster-file-protection' ); ?>"><?php esc_html_e( 'Learn about local development', 'ran-booster' ); ?></a></p>
-		</div>
-		<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text"><?php esc_html_e( 'Dismiss this notice.', 'ran-booster' ); ?></span></button>
-		<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?>
-		</div>
-	<?php } ?>
 	<?php if ( 'packages/edit' === $view ) { ?>
 	<div id="ran-booster-package-edit-region">
 	<?php } ?>

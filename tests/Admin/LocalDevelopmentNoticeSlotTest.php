@@ -66,8 +66,8 @@ final class LocalDevelopmentNoticeSlotTest extends TestCase {
 		$onboarding_html = $this->render_onboarding( 'onboarding', true );
 		self::assertSame( 1, substr_count( $onboarding_html, 'data-ran-booster-development-safety' ) );
 		self::assertStringContainsString( 'data-ran-booster-notice-state="local-development-onboarding-v1"', $onboarding_html );
-		self::assertStringContainsString( 'Nice, looks like you’re building the next big thing. This is a local site, so Push-to-Deploy from your Git provider can’t reach it. Manual installs and release updates still work. Be sure to turn updates off for anything you’re editing, so Booster doesn’t overwrite your changes.', $onboarding_html );
-		self::assertStringContainsString( 'page=ran-booster&amp;tab=documentation#ran-booster-file-protection">Learn about local development</a>', $onboarding_html );
+		self::assertStringNotContainsString( 'Local development detected', $onboarding_html );
+		self::assertStringContainsString( '<p><strong>Nice, looks like you’re building the next big thing.</strong> This is a local site, so Push-to-Deploy from your Git provider can’t reach it. Manual installs and release updates still work. Be sure to turn updates off for anything you’re editing, so Booster doesn’t overwrite your changes. <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=documentation#ran-booster-file-protection">Learn about local development</a></p>', $onboarding_html );
 		self::assertStringContainsString( 'class="notice-dismiss" hidden style="display:none"', $onboarding_html );
 
 		$heading = strpos( $onboarding_html, 'id="ran-booster-onboarding-heading"' );
@@ -140,6 +140,45 @@ final class LocalDevelopmentNoticeSlotTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertStringNotContainsString( 'data-ran-booster-development-safety', $html );
+	}
+
+	public function test_dismissed_onboarding_card_does_not_suppress_source_checkout_notice_in_shell(): void {
+		$policy                              = CoreSelfUpdatePolicy::detect( dirname( __DIR__, 2 ) . '/ran-booster.php', '0.1.0-alpha.23' );
+		$view                                = 'index';
+		$tab                                 = 'overview';
+		$tab_view                            = 'onboarding.php';
+		$tabs                                = array();
+		$messages                            = array();
+		$onboarding                          = array(
+			'view'                => 'onboarding',
+			'provider_links'      => array(),
+			'install_plugin_url'  => '/plugins',
+			'install_theme_url'   => '/themes',
+			'portability_url'     => '/portability',
+			'documentation_url'   => '/documentation',
+			'troubleshooting_url' => '/troubleshooting',
+		);
+		$onboarding_local_development_notice = true;
+		$core_self_update_development_notice = new CoreSelfUpdateDevelopmentNotice( $policy, 'toplevel_page_ran-booster' );
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/base.php';
+		$visible_card_html = (string) ob_get_clean();
+
+		self::assertSame( 1, substr_count( $visible_card_html, 'data-ran-booster-development-safety' ) );
+		self::assertStringNotContainsString( 'data-ran-booster-core-development-notice', $visible_card_html );
+		self::assertStringContainsString( 'Core updates are disabled to protect this source checkout.', $visible_card_html );
+
+		$onboarding_local_development_notice = false;
+		$core_self_update_development_notice = new CoreSelfUpdateDevelopmentNotice( $policy, 'toplevel_page_ran-booster' );
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/base.php';
+		$dismissed_card_html = (string) ob_get_clean();
+
+		self::assertStringNotContainsString( 'data-ran-booster-development-safety', $dismissed_card_html );
+		self::assertSame( 1, substr_count( $dismissed_card_html, 'data-ran-booster-core-development-notice' ) );
+		self::assertStringContainsString( 'Core updates are disabled to protect this source checkout.', $dismissed_card_html );
 	}
 
 	public function test_onboarding_install_and_core_self_update_dismissals_are_independent_and_uninstall_removes_all(): void {

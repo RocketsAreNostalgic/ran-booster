@@ -154,7 +154,7 @@ require __DIR__ . '/generated/ran-admin-shell.php';
 	?>
 	<div id="ran-booster-core-development-notice-slot">
 		<?php
-		if ( empty( $local_development_onboarding ) && isset( $core_self_update_development_notice ) ) {
+		if ( empty( $onboarding_local_development_notice ) && isset( $core_self_update_development_notice ) ) {
 			$core_self_update_development_notice->render_shell_inline();
 		}
 		?>

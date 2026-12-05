@@ -2348,9 +2348,8 @@ class Dashboard {
 
 		$data['development_environment_detected'] = $development_environment_detected;
 
-		$data['local_development_onboarding']        = $this->is_local_development_onboarding( $view, $data );
 		$data['onboarding_local_development_notice'] = $this->should_show_local_development_notice(
-			$data['local_development_onboarding'],
+			$this->is_local_development_onboarding( $view, $data ),
 			DevelopmentSafetyNoticeController::SURFACE_ONBOARDING
 		);
 		$data['install_local_development_notice']    = $this->should_show_local_development_notice(

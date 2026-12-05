@@ -13,7 +13,7 @@ final class WpPusherCoexistencePolicy {
 
 	public static function assert_package_mutation_allowed(): void {
 		if ( self::conflict_active() ) {
-			throw new RuntimeException( 'RAN Booster package mutations are unavailable while WP Pusher is active. Deactivate WP Pusher before continuing.' );
+			throw new RuntimeException( 'Booster package mutations are unavailable while WP Pusher is active. Deactivate WP Pusher before continuing.' );
 		}
 	}
 
@@ -21,7 +21,7 @@ final class WpPusherCoexistencePolicy {
 		if ( self::WP_PUSHER_PLUGIN === $plugin ) {
 			wp_die(
 				esc_html__(
-					'WP Pusher cannot be activated while RAN Booster is active. Keep WP Pusher inactive and use the migration guidance in Booster.',
+					'WP Pusher cannot be activated while Booster is active. Keep WP Pusher inactive and use the migration guidance in Booster.',
 					'ran-booster'
 				)
 			);

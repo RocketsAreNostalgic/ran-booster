@@ -541,7 +541,7 @@ final class WebhookReadiness {
 			$summary = $storage_unavailable
 				? __( 'Secure credential storage is unavailable', 'ran-booster' )
 				: ( $secrets_over_limit
-					? __( 'Signing secrets exceed the limit', 'ran-booster' )
+					? __( 'Webhook secrets exceed the limit', 'ran-booster' )
 					: __( 'No webhook secret yet', 'ran-booster' ) );
 
 			return array(
@@ -611,9 +611,9 @@ final class WebhookReadiness {
 			if ( ! $storage_attention_added ) {
 				$storage_attention_added = true;
 				$items[]                 = array(
-					'label'    => __( 'Webhook signing secrets are unavailable', 'ran-booster' ),
+					'label'    => __( 'Webhook secrets are unavailable', 'ran-booster' ),
 					'url'      => $settings_storage_url,
-					'badge'    => __( 'Signing secret unavailable', 'ran-booster' ),
+					'badge'    => __( 'Webhook secret unavailable', 'ran-booster' ),
 					'critical' => true,
 					'type'     => 'webhook',
 				);
@@ -644,7 +644,7 @@ final class WebhookReadiness {
 				$items[] = array(
 					'label'    => $provider_label . ': ' . $name,
 					'url'      => $target_url,
-					'badge'    => __( 'No signing secret', 'ran-booster' ),
+					'badge'    => __( 'No webhook secret', 'ran-booster' ),
 					'critical' => true,
 					'type'     => 'repository',
 				);

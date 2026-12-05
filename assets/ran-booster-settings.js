@@ -108,8 +108,8 @@
 		let message;
 		if (state.toggle) {
 			message = state.confirmed
-				? __('Enabled', 'ran-booster')
-				: __('Disabled', 'ran-booster');
+				? __('On', 'ran-booster')
+				: __('Off', 'ran-booster');
 			window.ranBoosterBadge?.update(
 				status,
 				message,

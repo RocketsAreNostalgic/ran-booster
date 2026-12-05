@@ -73,7 +73,7 @@ final class DocumentationViewTest extends TestCase {
 		self::assertMatchesRegularExpression( '/<summary>\s*GitHub credentials and access\s*<\/summary>/', $html );
 		self::assertMatchesRegularExpression( '/<summary>\s*Bitbucket credentials and access\s*<\/summary>/', $html );
 		self::assertStringContainsString( '<summary>Installing and managing packages</summary>', $html );
-		self::assertStringContainsString( '<summary>Push-to-deploy</summary>', $html );
+		self::assertStringContainsString( '<summary>Push-to-Deploy</summary>', $html );
 		self::assertStringContainsString( 'id="ran-booster-push-to-deploy"', $html );
 		self::assertStringContainsString( 'configured separately on every target site', $html );
 		self::assertStringContainsString( 'HMAC verification authorizes deployment after WordPress accepts the request; it is not DDoS protection', $html );
@@ -86,12 +86,12 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringContainsString( 'Host, Origin, Referer, forwarded headers, reverse DNS, hidden paths and in-WordPress IP checks do not prove webhook identity', $html );
 		self::assertStringContainsString( '<h4 id="ran-booster-webhook-cleanup">Retained webhook setup and cleanup</h4>', $html );
 		self::assertStringContainsString( '<h4 id="ran-booster-deployment-recovery">When a deployment stops part-way</h4>', $html );
-		self::assertStringContainsString( 'Switching a package to Published releases does not remove any existing remote webhook or local signing-secret setup', $html );
+		self::assertStringContainsString( 'Switching a package to Published releases does not remove any existing remote webhook or local webhook-secret setup', $html );
 		self::assertStringContainsString( 'any branch-managed package using the same repository can continue to need the webhook', $html );
-		self::assertStringContainsString( 'Remove the remote Git provider webhook first, then remove only a local signing secret that is no longer used', $html );
+		self::assertStringContainsString( 'Remove the remote Git provider webhook first, then remove only a local webhook secret that is no longer used', $html );
 		self::assertStringContainsString( 'Never remove an owner-shared secret merely because one package changed source', $html );
 		self::assertStringNotContainsString( 'the verified Remove action can remove the remote hook', $html );
-		self::assertStringContainsString( 'then use Manage signing secrets to remove an unused local secret', $html );
+		self::assertStringContainsString( 'then use Manage webhook secrets to remove an unused local secret', $html );
 		self::assertStringContainsString( 'GitHub webhook settings', $html );
 		self::assertStringContainsString( 'Bitbucket webhook settings', $html );
 		self::assertStringContainsString( '<summary>Move packages between sites</summary>', $html );
@@ -109,7 +109,7 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringContainsString( 'move or restore ran-booster-store.json, ran-booster-store.json.lock and the matching database key together', $html );
 		self::assertStringContainsString( 'Prerelease restart required: before installing this version on an installation using secrets.json', $html );
 		self::assertStringContainsString( 'Old files are never discovered, renamed or deleted automatically.', $html );
-		self::assertStringContainsString( '<summary>About RAN Booster</summary>', $html );
+		self::assertStringContainsString( '<summary>About Booster</summary>', $html );
 		self::assertLessThan( strpos( $html, 'GitHub credentials and access' ), strpos( $html, 'Move packages between sites' ) );
 	}
 
@@ -152,7 +152,7 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringContainsString( 'GitHub fixture guide', $html );
 		self::assertStringNotContainsString( '<script>', $html );
 		self::assertStringContainsString( 'Project X guide', $html );
-		self::assertLessThan( strpos( $html, 'About RAN Booster' ), strpos( $html, 'Project X guide' ) );
+		self::assertLessThan( strpos( $html, 'About Booster' ), strpos( $html, 'Project X guide' ) );
 		self::assertLessThan( strpos( $html, 'Bitbucket credentials and access' ), strpos( $html, 'GitHub fixture guide' ) );
 		self::assertSame( $expected_metadata, $received_metadata );
 	}
@@ -788,7 +788,7 @@ final class DocumentationViewTest extends TestCase {
 	public function test_documents_project_lineage_without_overstating_the_fork(): void {
 		$html = $this->render_view( $this->provider_documentation() );
 
-		self::assertStringContainsString( '<summary>About RAN Booster</summary>', $html );
+		self::assertStringContainsString( '<summary>About Booster</summary>', $html );
 		self::assertStringContainsString( '<h4>Where this came from</h4>', $html );
 		self::assertStringContainsString( 'modified derivative of WP Pusher 3.0.13', $html );
 		self::assertStringContainsString( 'WP Pusher was created by Peter Suhm', $html );
@@ -963,7 +963,7 @@ final class DocumentationViewTest extends TestCase {
 	public function test_documents_the_bounded_signing_secret_limit_and_shared_owner_guidance(): void {
 		$html = $this->render_view( $this->provider_documentation() );
 
-		self::assertStringContainsString( 'Each Git provider can store 16 signing secrets by default; this site allows 16.', $html );
+		self::assertStringContainsString( 'Each Git provider can store 16 webhook secrets by default; this site allows 16.', $html );
 		self::assertStringContainsString( 'plus any secret defined as a constant, before it parses the payload: at most 17 checks by default and 65 at the ceiling. The limit bounds the work an unsigned request can cause.', $html );
 		self::assertStringContainsString( 'One shared owner secret verifies every repository under that owner', $html );
 		self::assertStringContainsString( "define( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS', 32 );", $html );
@@ -982,7 +982,7 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringContainsString( 'whether Booster set it up or you created it yourself — without storing remote hook IDs', $html );
 		self::assertStringContainsString( 'Set up, Validate and Remove', $html );
 		self::assertStringNotContainsString( 'shown as Repair', $html );
-		self::assertStringContainsString( 'clears Booster’s local verification timestamp, and removes any unchanged signing secret Booster created for it', $html );
+		self::assertStringContainsString( 'clears Booster’s local verification timestamp, and removes any unchanged webhook secret Booster created for it', $html );
 		self::assertStringContainsString( 'removing a webhook clears its verification timestamp on the repository row while earlier deliveries remain in Activity history', $html );
 		self::assertStringNotContainsString( 'cannot be validated by Booster', $html );
 		self::assertStringNotContainsString( 'local recovery record', $html );
@@ -998,7 +998,7 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringContainsString( "__( '%s credentials and access', 'ran-booster' )", $source );
 		self::assertStringContainsString( "esc_html_e( 'Move packages between sites', 'ran-booster' )", $source );
 		self::assertStringContainsString( "__( 'Migrate from WP Pusher', 'ran-booster' )", $source );
-		self::assertStringContainsString( "esc_html_e( 'About RAN Booster', 'ran-booster' )", $source );
+		self::assertStringContainsString( "esc_html_e( 'About Booster', 'ran-booster' )", $source );
 		self::assertStringContainsString( 'ran_booster_documentation_sections_after_provider_', $source );
 		self::assertStringContainsString( 'ran_booster_documentation_sections_before_about', $source );
 	}

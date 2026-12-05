@@ -216,7 +216,7 @@ final class RepositoryDetailRenderer {
 		?>
 		<section class="ran-booster-settings-section ran-booster-repository-release-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-release-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 			<header class="ran-booster-settings-section__header">
-				<h3 id="ran-booster-repository-release-heading"><?php esc_html_e( 'Release publishing', 'ran-booster' ); ?></h3>
+				<h3 id="ran-booster-repository-release-heading"><?php esc_html_e( 'Releases', 'ran-booster' ); ?></h3>
 			</header>
 			<div class="ran-booster-settings-section__body">
 				<p><?php esc_html_e( 'Release workflow status is unavailable in this view. Package release settings remain available.', 'ran-booster' ); ?></p>
@@ -252,7 +252,7 @@ final class RepositoryDetailRenderer {
 			?>
 			<section class="ran-booster-settings-section ran-booster-repository-webhook-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-webhook-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 				<header class="ran-booster-settings-section__header">
-					<h3 id="ran-booster-repository-webhook-heading"><?php esc_html_e( 'Push-to-deploy', 'ran-booster' ); ?></h3>
+					<h3 id="ran-booster-repository-webhook-heading"><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></h3>
 				</header>
 				<div class="ran-booster-settings-section__body">
 					<p><?php echo wp_kses_post( $message ); ?></p>
@@ -267,7 +267,7 @@ final class RepositoryDetailRenderer {
 			?>
 			<section class="ran-booster-settings-section ran-booster-repository-webhook-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-webhook-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 				<header class="ran-booster-settings-section__header">
-					<h3 id="ran-booster-repository-webhook-heading"><?php esc_html_e( 'Push-to-deploy', 'ran-booster' ); ?></h3>
+					<h3 id="ran-booster-repository-webhook-heading"><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></h3>
 				</header>
 				<div class="ran-booster-settings-section__body">
 					<p><?php esc_html_e( 'Booster can\'t manage this webhook here; manual updates still work.', 'ran-booster' ); ?></p>
@@ -283,7 +283,7 @@ final class RepositoryDetailRenderer {
 		?>
 		<section class="ran-booster-settings-section ran-booster-repository-webhook-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-webhook-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 			<header class="ran-booster-settings-section__header">
-				<h3 id="ran-booster-repository-webhook-heading"><?php esc_html_e( 'Push-to-deploy', 'ran-booster' ); ?></h3>
+				<h3 id="ran-booster-repository-webhook-heading"><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></h3>
 				<p class="description"><?php esc_html_e( 'Local readiness and the last recorded remote state.', 'ran-booster' ); ?></p>
 			</header>
 			<div class="ran-booster-settings-section__body">

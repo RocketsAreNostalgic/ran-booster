@@ -33,7 +33,7 @@ final class DeploymentAdminController {
 		$user_id     = $this->current_user_id();
 		$fingerprint = $this->monitor?->fingerprint();
 		if ( $user_id < 1 || null === $fingerprint ) {
-			return wp_send_json_error( array( 'message' => __( 'RAN Booster could not identify an active deployment failure.', 'ran-booster' ) ), 409 );
+			return wp_send_json_error( array( 'message' => __( 'Booster could not identify an active deployment failure.', 'ran-booster' ) ), 409 );
 		}
 		$state = isset( $_POST['state'] ) && is_string( $_POST['state'] ) ? wp_unslash( $_POST['state'] ) : '';
 		if ( ! wp_verify_nonce( $state, self::NONCE_ACTION . ':' . $fingerprint ) ) {
@@ -44,7 +44,7 @@ final class DeploymentAdminController {
 			: NoticePreference::MODE_ACKNOWLEDGE;
 		if ( NoticePreference::MODE_ACKNOWLEDGE !== $mode
 			|| ! $this->preferences->save( $user_id, DeploymentAdminPresenter::USER_META_KEY, $fingerprint, $mode ) ) {
-			return wp_send_json_error( array( 'message' => __( 'RAN Booster could not remember the notice dismissal.', 'ran-booster' ) ), 500 );
+			return wp_send_json_error( array( 'message' => __( 'Booster could not remember the notice dismissal.', 'ran-booster' ) ), 500 );
 		}
 
 		return wp_send_json_success( array( 'dismissed' => true ) );

@@ -130,7 +130,7 @@ const renderListingObservations = (
 			'ran-booster'
 		),
 		prerelease_not_allowed: __(
-			'Prereleases are excluded from the selected channel.',
+			'Prereleases are excluded from the selected track.',
 			'ran-booster'
 		),
 	};
@@ -2202,7 +2202,7 @@ function initializeCreateReleaseWorkflow() {
 		}
 		if (releaseSelected) {
 			advancedSummary.textContent = wp.i18n.sprintf(
-				/* translators: %s: selected release channel. */
+				/* translators: %s: selected release track. */
 				wp.i18n.__('Releases · %s', 'ran-booster'),
 				includesPrereleases()
 					? wp.i18n.__('Preview', 'ran-booster')
@@ -2304,7 +2304,7 @@ function initializeCreateReleaseWorkflow() {
 		selectedRelease = null;
 		setChoiceState('available');
 		setStatus(
-			wp.i18n.__('Release candidates appear here', 'ran-booster'),
+			wp.i18n.__('Published releases', 'ran-booster'),
 			includesPrereleases()
 				? wp.i18n.__(
 						'Select Releases to load stable and preview candidates.',
@@ -2327,7 +2327,7 @@ function initializeCreateReleaseWorkflow() {
 		selectedRelease = null;
 		setChoiceState('waiting');
 		setStatus(
-			wp.i18n.__('Release candidates appear here', 'ran-booster'),
+			wp.i18n.__('Published releases', 'ran-booster'),
 			wp.i18n.__(
 				'Choose a repository above to load eligible published releases.',
 				'ran-booster'
@@ -2570,7 +2570,7 @@ function initializeCreateReleaseWorkflow() {
 				? wp.i18n.__('Preview', 'ran-booster')
 				: wp.i18n.__('Stable', 'ran-booster');
 			text.textContent = wp.i18n.sprintf(
-				/* translators: 1: release version, 2: release tag, 3: release channel label. */
+				/* translators: 1: release version, 2: release tag, 3: release track label. */
 				wp.i18n.__('%1$s (%2$s) · %3$s', 'ran-booster'),
 				candidate.version,
 				candidate.tag,

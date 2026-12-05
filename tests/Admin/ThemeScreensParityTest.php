@@ -482,7 +482,7 @@ final class ThemeScreensParityTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertStringContainsString( 'data-ran-booster-background-theme-failure-notice', $html );
-		self::assertStringContainsString( 'RAN Booster automatic deployment failed:', $html );
+		self::assertStringContainsString( 'Booster automatic deployment failed:', $html );
 		self::assertStringContainsString( 'Failing Theme', $html );
 		self::assertStringContainsString( 'Git provider rejected', $html );
 		self::assertStringContainsString( 'Review deployment', $html );
@@ -653,7 +653,7 @@ final class ThemeScreensParityTest extends TestCase {
 		self::assertMatchesRegularExpression( '/WordPress state<\/p>\s*<p class="ran-booster-package-summary__value">Active<\/p>/', $solo_html );
 		self::assertStringNotContainsString( 'Parent of active', $solo_html );
 
-		// Plugins keep their Enabled / Disabled WordPress state on Edit Plugin.
+		// Plugins use Active / Inactive WordPress state on Edit Plugin (#779 A).
 		$plugin = Plugin::from_wp_array(
 			'example/example.php',
 			array(
@@ -676,11 +676,11 @@ final class ThemeScreensParityTest extends TestCase {
 
 		$GLOBALS['ran_booster_bulk_active_plugins'] = array( 'example/example.php' );
 		$enabled_plugin_html                        = $render_edit( PackagePagePresenter::plugin(), $plugin );
-		self::assertMatchesRegularExpression( '/WordPress state<\/p>\s*<p class="ran-booster-package-summary__value">Enabled<\/p>/', $enabled_plugin_html );
+		self::assertMatchesRegularExpression( '/WordPress state<\/p>\s*<p class="ran-booster-package-summary__value">Active<\/p>/', $enabled_plugin_html );
 
 		$GLOBALS['ran_booster_bulk_active_plugins'] = array();
 		$disabled_plugin_html                       = $render_edit( PackagePagePresenter::plugin(), $plugin );
-		self::assertMatchesRegularExpression( '/WordPress state<\/p>\s*<p class="ran-booster-package-summary__value">Disabled<\/p>/', $disabled_plugin_html );
+		self::assertMatchesRegularExpression( '/WordPress state<\/p>\s*<p class="ran-booster-package-summary__value">Inactive<\/p>/', $disabled_plugin_html );
 	}
 
 	public function test_theme_forms_and_documentation_use_theme_appropriate_copy_and_placeholders(): void {

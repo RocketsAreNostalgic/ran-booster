@@ -60,7 +60,7 @@ final class GitHubSupplierNotice {
 		$intent = in_array( $supplier, array( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT ), true ) ? 'warning' : 'info';
 		?>
 		<div class="notice notice-<?php echo esc_attr( $intent ); ?><?php echo BoosterNoticeScope::is_booster_screen() ? ' inline' : ''; ?> ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $intent ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $intent ); ?>" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-			<p><?php echo esc_html( $this->sentence() ?? __( 'GitHub is provided by RAN Booster again.', 'ran-booster' ) ); ?></p>
+			<p><?php echo esc_html( $this->sentence() ?? __( 'GitHub is provided by Booster again.', 'ran-booster' ) ); ?></p>
 		</div><?php NoticeIcon::print_intent( $intent ); ?></div>
 		<?php
 		if ( ProviderRegistry::GITHUB_BUNDLED === $supplier ) {

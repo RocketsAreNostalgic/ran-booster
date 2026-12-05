@@ -56,7 +56,7 @@ final class CredentialExpiryNoticeController {
 		$events  = $this->reminders->events( $visible );
 		if ( $user_id < 1 || array() === $events || ! wp_verify_nonce( $state, $this->reminders->state_action( $visible, $scope ) ) ) {
 			return wp_send_json_error(
-				array( 'message' => __( 'RAN Booster could not identify an active credential reminder.', 'ran-booster' ) ),
+				array( 'message' => __( 'Booster could not identify an active credential reminder.', 'ran-booster' ) ),
 				409
 			);
 		}
@@ -72,7 +72,7 @@ final class CredentialExpiryNoticeController {
 
 		if ( ! $this->preferences->save_events( $user_id, CredentialExpiryNotice::USER_META_KEY, $events, $mode, $this->reminders->events( $affected ), $this->reminders->now() ) ) {
 			return wp_send_json_error(
-				array( 'message' => __( 'RAN Booster could not remember the notice dismissal.', 'ran-booster' ) ),
+				array( 'message' => __( 'Booster could not remember the notice dismissal.', 'ran-booster' ) ),
 				500
 			);
 		}

@@ -218,7 +218,7 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			self::assertStringContainsString( 'Preview also includes alpha, beta and release-candidate builds. Drafts remain excluded.', $html, $type );
 			self::assertStringContainsString( 'Choose a repository, then select Releases.', $html, $type );
 			self::assertStringContainsString( 'Checked. Nothing is installed yet.', $html, $type );
-			self::assertStringContainsString( 'Release candidates appear here', $html, $type );
+			self::assertStringContainsString( 'Published releases', $html, $type );
 			self::assertStringNotContainsString( 'as well as stable releases', $html, $type );
 			self::assertStringNotContainsString( 'Choose one exact release, inspect it', $html, $type );
 			self::assertStringNotContainsString( 'Choose a repository above, then select Releases', $html, $type );

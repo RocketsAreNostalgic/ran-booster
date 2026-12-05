@@ -43,7 +43,7 @@ final class PackageMutationGuard {
 					'event' => 'self_update_blocked',
 				)
 			);
-			throw new RuntimeException( 'RAN Booster cannot manage its own plugin files.' );
+			throw new RuntimeException( 'Booster cannot manage its own plugin files.' );
 		}
 	}
 

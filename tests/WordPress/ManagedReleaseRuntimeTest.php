@@ -1301,7 +1301,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			$registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
 			self::fail( 'Revoked mutation permission admitted.' );
 		} catch ( \RuntimeException $exception ) {
-			self::assertSame( 'RAN Booster package mutations are unavailable while WP Pusher is active. Deactivate WP Pusher before continuing.', $exception->getMessage() );
+			self::assertSame( 'Booster package mutations are unavailable while WP Pusher is active. Deactivate WP Pusher before continuing.', $exception->getMessage() );
 			self::assertSame( array(), $lock->releases );
 		}
 	}

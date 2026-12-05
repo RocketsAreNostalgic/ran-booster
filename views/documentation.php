@@ -121,7 +121,7 @@ foreach ( $provider_documentation as $provider_guide ) {
 }
 
 $add_documentation_item( 'ran-booster-installing-and-managing-packages', __( 'Installing and managing packages', 'ran-booster' ) );
-$add_documentation_item( 'ran-booster-push-to-deploy', __( 'Push-to-deploy', 'ran-booster' ) );
+$add_documentation_item( 'ran-booster-push-to-deploy', __( 'Push-to-Deploy', 'ran-booster' ) );
 $prepared_global_sections = $documentation_hooks->prepare_sections( 'ran_booster_documentation_sections_before_about', $documentation_url, $documentation_scope );
 $prepared_global_sections = array_values(
 	array_filter(
@@ -137,12 +137,12 @@ if ( $add_documentation_item( 'ran-booster-wp-pusher-migration', $migration_summ
 	$prepared_global_sections[] = array(
 		'id'      => 'ran-booster-wp-pusher-migration',
 		'summary' => $migration_summary,
-		'content' => '<p>' . esc_html__( 'The detailed migration guide is supplied by a compatible RAN Booster WP Pusher Migrator. If it is unavailable here, check the extension and consult its installation and compatibility guidance.', 'ran-booster' ) . '</p><p><a href="' . esc_url( 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator#readme' ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Read the Migrator guidance', 'ran-booster' ) . ' ' . \RAN\Admin\Component\ExternalLinkMarker::markup() . '</a> ' . esc_html__( 'Repository access may be required.', 'ran-booster' ) . '</p>',
+		'content' => '<p>' . esc_html__( 'The detailed migration guide is supplied by a compatible Booster WP Pusher Migrator. If it is unavailable here, check the extension and consult its installation and compatibility guidance.', 'ran-booster' ) . '</p><p><a href="' . esc_url( 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator#readme' ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Read the Migrator guidance', 'ran-booster' ) . ' ' . \RAN\Admin\Component\ExternalLinkMarker::markup() . '</a> ' . esc_html__( 'Repository access may be required.', 'ran-booster' ) . '</p>',
 		'open'    => false,
 		'chapter' => null,
 	);
 }
-$add_documentation_item( 'ran-booster-about', __( 'About RAN Booster', 'ran-booster' ) );
+$add_documentation_item( 'ran-booster-about', __( 'About Booster', 'ran-booster' ) );
 
 // Collect first so duplicate article precedence does not depend on display order.
 /** @var array<string, array{title: string, items: list<array{id: string, summary: string}>, sections: list<array{id: string, summary: string, content: string, open: bool, chapter: ?string}>, heading_id?: string}> $chapters */
@@ -199,7 +199,7 @@ foreach ( $prepared_global_sections as $section ) {
 }
 $chapters['reference']['items'][] = array(
 	'id'      => 'ran-booster-about',
-	'summary' => __( 'About RAN Booster', 'ran-booster' ),
+	'summary' => __( 'About Booster', 'ran-booster' ),
 );
 $chapters                         = array_filter( $chapters, static fn ( array $chapter ): bool => array() !== $chapter['items'] );
 $heading_ids                      = $reserved_documentation_ids + $documentation_ids;
@@ -473,11 +473,11 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 
 		<div class="ran-booster-card" data-ran-booster-card="documentation"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 		<details id="ran-booster-push-to-deploy" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation">
-			<summary><?php esc_html_e( 'Push-to-deploy', 'ran-booster' ); ?></summary>
+			<summary><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></summary>
 			<div class="ran-booster-documentation__content ran-booster-disclosure__body">
 				<p><?php esc_html_e( 'Push-to-Deploy is optional and configured separately on every target site. Use the matching Git provider tab as the source of truth for the secret scope, payload URL, content type and event. Follow that Git provider’s webhook instructions, test delivery, and only then deliberately set the installed package to Automatic. The Webhook receiver tab shows one shared receiver: Automated setup opens a repository’s webhook controls, and Manual setup lists the payload URL, content type, event and detailed instructions.', 'ran-booster' ); ?></p>
-				<p><?php esc_html_e( 'The Git provider screen reports site readiness, stable repository identity and whether a local signing secret applies. Local secret coverage means Booster can authenticate a matching delivery; it does not prove that a remote Git provider webhook exists. Configure and verify every remote webhook separately.', 'ran-booster' ); ?></p>
-				<p><?php esc_html_e( 'When a Git provider supports automated webhook management, Booster matches the repository’s remote webhook by this site’s exact callback URL — whether Booster set it up or you created it yourself — without storing remote hook IDs. The controls offer three buttons: Set up, Validate and Remove. A button that is unavailable stays visible but disabled, with a reason. While an operation runs its button shows a busy state, and the result appears directly under the buttons. Set up creates or updates the matching hook and requests a ping. Validate checks the remote settings without changing anything and, only if they match, requests a ping; the result shows Settings and Ping lines. An accepted ping request is not proof of signed delivery; only a verified signed delivery is. Remove asks for confirmation, deletes the matching hook at the Git provider, clears Booster’s local verification timestamp, and removes any unchanged signing secret Booster created for it.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'The Git provider screen reports site readiness, stable repository identity and whether a local webhook secret applies. Local secret coverage means Booster can authenticate a matching delivery; it does not prove that a remote Git provider webhook exists. Configure and verify every remote webhook separately.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'When a Git provider supports automated webhook management, Booster matches the repository’s remote webhook by this site’s exact callback URL — whether Booster set it up or you created it yourself — without storing remote hook IDs. The controls offer three buttons: Set up, Validate and Remove. A button that is unavailable stays visible but disabled, with a reason. While an operation runs its button shows a busy state, and the result appears directly under the buttons. Set up creates or updates the matching hook and requests a ping. Validate checks the remote settings without changing anything and, only if they match, requests a ping; the result shows Settings and Ping lines. An accepted ping request is not proof of signed delivery; only a verified signed delivery is. Remove asks for confirmation, deletes the matching hook at the Git provider, clears Booster’s local verification timestamp, and removes any unchanged webhook secret Booster created for it.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'When Booster has received a verified signed delivery for a repository, the Git provider screen shows Signed delivery received with its timestamp. That is delivery evidence, not proof that a remote webhook still exists: removing a webhook clears its verification timestamp on the repository row while earlier deliveries remain in Activity history.', 'ran-booster' ); ?></p>
 				<h4><?php esc_html_e( 'Security, delivery history and hosting', 'ran-booster' ); ?></h4>
 				<p><?php esc_html_e( 'HMAC verification authorizes deployment after WordPress accepts the request; it is not DDoS protection for the network, web server, PHP workers or WordPress bootstrap. Use public HTTPS with certificate verification enabled, a unique generated secret for each repository, the Git provider’s JSON delivery option and only the required push event. Rotate or disable a suspected secret.', 'ran-booster' ); ?></p>
@@ -485,22 +485,22 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 					<?php
 					echo esc_html(
 						sprintf(
-							/* translators: %d: this site's signing-secret limit per Git provider. */
-							__( 'Each Git provider can store 16 signing secrets by default; this site allows %d. Booster checks a delivery’s signature against every saved secret, plus any secret defined as a constant, before it parses the payload: at most 17 checks by default and 65 at the ceiling. The limit bounds the work an unsigned request can cause. One shared owner secret verifies every repository under that owner, so prefer it when you manage many repositories. If you still need more, raise the limit in wp-config.php, up to 64:', 'ran-booster' ),
+							/* translators: %d: this site's webhook-secret limit per Git provider. */
+							__( 'Each Git provider can store 16 webhook secrets by default; this site allows %d. Booster checks a delivery’s signature against every saved secret, plus any secret defined as a constant, before it parses the payload: at most 17 checks by default and 65 at the ceiling. The limit bounds the work an unsigned request can cause. One shared owner secret verifies every repository under that owner, so prefer it when you manage many repositories. If you still need more, raise the limit in wp-config.php, up to 64:', 'ran-booster' ),
 							\RAN\Secrets\SecretsFile::webhook_profile_limit()
 						)
 					);
 					?>
 				</p>
-				<pre tabindex="0" role="region" aria-label="<?php esc_attr_e( 'Code example: signing-secret limit constant', 'ran-booster' ); ?>"><code>define( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS', 32 );</code></pre>
+				<pre tabindex="0" role="region" aria-label="<?php esc_attr_e( 'Code example: webhook-secret limit constant', 'ran-booster' ); ?>"><code>define( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS', 32 );</code></pre>
 				<p><?php esc_html_e( 'Any other value uses 16. If the limit falls below the number already saved, Booster refuses that Git provider’s deliveries until you remove secrets. Saved secrets stay editable, except one whose scope the Git provider no longer offers, which can only be removed.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'Do not cache, challenge, redirect or transform either accepted callback form: the pretty /wp-json/ route or the equivalent ?rest_route= query route. Proxies must preserve the raw body and signature headers. WordPress may already have buffered the body before Booster runs, so Core enforces its measured 256 KiB limit but does not trust or parse Content-Length as transport protection.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'A Git provider can time out after Booster has durably admitted work. Git provider delivery history remains authoritative for request duration, response status and redelivery. Compare the Git provider identifier with the Git provider request ID shown on a webhook attempt in Booster Activity. Probes, ignored events and zero-target deliveries may create no attempt, so absence from Activity is inconclusive.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'At a trusted edge or host, you may bound body and header size, read time and connections for both callback forms. IP ranges published by the Git provider are optional defence in depth only where the real peer address is trustworthy; keep them current and retain HMAC. Host, Origin, Referer, forwarded headers, reverse DNS, hidden paths and in-WordPress IP checks do not prove webhook identity.', 'ran-booster' ); ?></p>
 				<h4 id="ran-booster-webhook-cleanup"><?php esc_html_e( 'Retained webhook setup and cleanup', 'ran-booster' ); ?></h4>
-				<p><?php esc_html_e( 'Switching a package to Published releases does not remove any existing remote webhook or local signing-secret setup. That package ignores pushes while it remains release-managed, while any branch-managed package using the same repository can continue to need the webhook. Keeping the setup is useful for a temporary switch back and forth.', 'ran-booster' ); ?></p>
-				<p><?php esc_html_e( 'For a long-term move to Published releases, a retired site or repository, or a changed callback or credential, review the retained setup. Confirm that no branch-managed package still needs the repository hook or its shared owner secret. Remove the remote Git provider webhook first, then remove only a local signing secret that is no longer used. Never remove an owner-shared secret merely because one package changed source.', 'ran-booster' ); ?></p>
-				<p><?php esc_html_e( 'Open the repository webhook settings from the Git provider screen, remove the hook at the Git provider, then use Manage signing secrets to remove an unused local secret. If ownership or remaining use is uncertain, leave the setup in place.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'Switching a package to Published releases does not remove any existing remote webhook or local webhook-secret setup. That package ignores pushes while it remains release-managed, while any branch-managed package using the same repository can continue to need the webhook. Keeping the setup is useful for a temporary switch back and forth.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'For a long-term move to Published releases, a retired site or repository, or a changed callback or credential, review the retained setup. Confirm that no branch-managed package still needs the repository hook or its shared owner secret. Remove the remote Git provider webhook first, then remove only a local webhook secret that is no longer used. Never remove an owner-shared secret merely because one package changed source.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'Open the repository webhook settings from the Git provider screen, remove the hook at the Git provider, then use Manage webhook secrets to remove an unused local secret. If ownership or remaining use is uncertain, leave the setup in place.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'The Git provider must be able to reach this WordPress site over public HTTPS. Localhost sites need a development tunnel. Test delivery from the Git provider, then review Deployment activity in Troubleshooting for Booster-managed results.', 'ran-booster' ); ?> <a href="<?php echo esc_url( $troubleshooting_url ); ?>"><?php esc_html_e( 'Open Troubleshooting', 'ran-booster' ); ?></a>.</p>
 				<?php foreach ( $provider_documentation as $provider_guide ) { ?>
 					<?php if ( ! empty( $provider_guide['setup_available'] ) && isset( $provider_guide['code'], $provider_guide['label'], $provider_guide['webhook'] ) && is_array( $provider_guide['webhook'] ) ) { ?>
@@ -611,7 +611,7 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 
 			<div class="ran-booster-card" data-ran-booster-card="documentation"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 			<details id="ran-booster-about" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation">
-			<summary><?php esc_html_e( 'About RAN Booster', 'ran-booster' ); ?></summary>
+			<summary><?php esc_html_e( 'About Booster', 'ran-booster' ); ?></summary>
 			<div class="ran-booster-documentation__content ran-booster-disclosure__body">
 				<h4><?php esc_html_e( 'Where this came from', 'ran-booster' ); ?></h4>
 				<p><?php esc_html_e( 'Booster is a developer-focused repository deployment plugin for WordPress. It began as a modified derivative of WP Pusher 3.0.13. WP Pusher was created by Peter Suhm, and the inherited source was distributed under GPLv2. We are grateful for Peter’s original work and its central idea: use WordPress’s updater to deploy plugins and themes from version-controlled repositories.', 'ran-booster' ); ?></p>

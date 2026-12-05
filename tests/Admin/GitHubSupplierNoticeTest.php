@@ -38,7 +38,7 @@ final class GitHubSupplierNoticeTest extends TestCase {
 
 	public function test_the_return_to_the_bundled_module_is_announced_and_clears_the_record(): void {
 		$GLOBALS['ran_booster_supplier_options'][ GitHubSupplierNotice::OPTION ] = 'alpha';
-		self::assertStringContainsString( '<p>GitHub is provided by RAN Booster again.</p>', $this->render( ProviderRegistry::GITHUB_BUNDLED ) );
+		self::assertStringContainsString( '<p>GitHub is provided by Booster again.</p>', $this->render( ProviderRegistry::GITHUB_BUNDLED ) );
 		self::assertArrayNotHasKey( GitHubSupplierNotice::OPTION, $GLOBALS['ran_booster_supplier_options'] );
 	}
 

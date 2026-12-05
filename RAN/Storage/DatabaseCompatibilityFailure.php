@@ -11,7 +11,7 @@ use RuntimeException;
  */
 final class DatabaseCompatibilityFailure extends RuntimeException {
 
-	public const REQUIREMENT = 'RAN Booster requires MySQL 8.0 or newer or MariaDB 10.11 or newer with InnoDB. SQLite, PostgreSQL, and unverified database translation drop-ins are not supported.';
+	public const REQUIREMENT = 'Booster requires MySQL 8.0 or newer or MariaDB 10.11 or newer with InnoDB. SQLite, PostgreSQL, and unverified database translation drop-ins are not supported.';
 
 	public function __construct( private readonly string $reason ) {
 		parent::__construct( self::REQUIREMENT );

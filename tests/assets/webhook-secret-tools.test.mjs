@@ -854,7 +854,7 @@ test('add and edit modal population clear stale generated secret state', () => {
 		assert.equal(state.secret.placeholder, 'Long random secret');
 		assert.equal(state.copy.disabled, true);
 		assert.equal(state.visibility.hidden, true);
-		assert.equal(title.textContent, 'Add Push-to-Deploy secret');
+		assert.equal(title.textContent, 'Add webhook secret');
 
 		state.secret.value = 'stale-secret-value';
 		state.visibility.listeners.get('click')();
@@ -875,7 +875,7 @@ test('add and edit modal population clear stale generated secret state', () => {
 		assert.equal(state.secret.placeholder, '••••••••••');
 		assert.equal(state.copy.disabled, true);
 		assert.equal(state.visibility.hidden, true);
-		assert.equal(title.textContent, 'Edit Push-to-Deploy secret');
+		assert.equal(title.textContent, 'Edit webhook secret');
 		assert.equal(webhookFieldUpdates, 2);
 	} finally {
 		cleanup();

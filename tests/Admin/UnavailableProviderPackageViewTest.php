@@ -362,13 +362,13 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertStringContainsString( 'name="ran_booster[identifiers][]"', $html );
 		self::assertStringContainsString( 'value="exact/exact.php"', $html );
 		self::assertStringContainsString( 'form="ran-booster-plugin-bulk-form"', $html );
-		self::assertStringContainsString( 'value="activate-plugins">Enable in WordPress</option>', $html );
-		self::assertStringContainsString( 'value="deactivate-plugins">Disable in WordPress</option>', $html );
+		self::assertStringContainsString( 'value="activate-plugins">Activate in WordPress</option>', $html );
+		self::assertStringContainsString( 'value="deactivate-plugins">Deactivate in WordPress</option>', $html );
 		self::assertStringContainsString( 'ran-booster-package-row__wordpress-state', $html );
 		self::assertSame( 2, substr_count( $html, 'ran-booster-package-row--wordpress-active' ) );
-		self::assertMatchesRegularExpression( '/ran-booster-package-row__wordpress-state">\\s*<span class="ran-booster-package-row__state-label">WordPress<\\/span>\\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-stable-intent" data-ran-booster-badge data-ran-booster-badge-intent="stable">Enabled<\\/span>/', $html );
+		self::assertMatchesRegularExpression( '/ran-booster-package-row__wordpress-state">\\s*<span class="ran-booster-package-row__state-label">WordPress<\\/span>\\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-stable-intent" data-ran-booster-badge data-ran-booster-badge-intent="stable">Active<\\/span>/', $html );
 		self::assertStringContainsString( '>WordPress</span>', $html );
-		self::assertStringContainsString( '>Enabled</span>', $html );
+		self::assertStringContainsString( '>Active</span>', $html );
 		self::assertMatchesRegularExpression( '/ran-booster-package-row__update-state">\\s*<span class="ran-booster-package-row__state-label">Updates<\\/span>\\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-stable-intent" data-ran-booster-badge data-ran-booster-badge-intent="stable">Automatic<\\/span>/', $html );
 		self::assertStringContainsString( '>Automatic</span>', $html );
 		self::assertStringContainsString( 'Branch · release', $html );
@@ -432,9 +432,9 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertStringContainsString( 'button-update-package"  disabled="disabled"', $html );
 		self::assertStringContainsString( 'title="Restore the repository credential before reinstalling."', $html );
 		self::assertStringContainsString( 'role="tooltip" hidden>Restore the repository credential before reinstalling.</span>', $html );
-		self::assertMatchesRegularExpression( '/ran-booster-package-row__wordpress-state">\\s*<span class="ran-booster-package-row__state-label">WordPress<\\/span>\\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">Disabled<\\/span>/', $html );
+		self::assertMatchesRegularExpression( '/ran-booster-package-row__wordpress-state">\\s*<span class="ran-booster-package-row__state-label">WordPress<\\/span>\\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">Inactive<\\/span>/', $html );
 		self::assertStringContainsString( '>WordPress</span>', $html );
-		self::assertStringContainsString( '>Disabled</span>', $html );
+		self::assertStringContainsString( '>Inactive</span>', $html );
 	}
 
 	public function test_disabled_automation_suppresses_historical_deployment_status(): void {
@@ -551,7 +551,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertStringNotContainsString( 'ran-booster-package-row--wordpress-active', $html );
-		self::assertMatchesRegularExpression( '/ran-booster-package-row__wordpress-state">\\s*<span class="ran-booster-package-row__state-label">WordPress<\\/span>\\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">Disabled<\\/span>/', $html );
+		self::assertMatchesRegularExpression( '/ran-booster-package-row__wordpress-state">\\s*<span class="ran-booster-package-row__state-label">WordPress<\\/span>\\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">Inactive<\\/span>/', $html );
 		self::assertMatchesRegularExpression( '/ran-booster-package-row__update-state">\\s*<span class="ran-booster-package-row__state-label">Updates<\\/span>\\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-informational-intent" data-ran-booster-badge data-ran-booster-badge-intent="informational">Manual<\\/span>/', $html );
 		self::assertStringContainsString( '>Manual</span>', $html );
 		self::assertStringContainsString( 'Branch · release', $html );
@@ -1018,10 +1018,10 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 			}
 			self::assertMatchesRegularExpression( '/<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning" data-ran-booster-local-development-warning' . ( $hidden ? ' hidden' : '' ) . '>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>.*?Manual and Automatic can overwrite local changes when an update or reinstall runs\..*?<\/p>\s*<\/div>\s*<svg class="ran-wp-ui-notice__icon"[^>]*>.*?<\/svg>\s*<\/div>/s', $html );
 			if ( $links ) {
-				self::assertStringContainsString( 'Push-to-Deploy setting</a> | <a', $html );
+				self::assertStringContainsString( 'Set up Push-to-Deploy</a> | <a', $html );
 				self::assertStringContainsString( '>Docs</a>', $html );
 			} else {
-				self::assertStringNotContainsString( 'Push-to-Deploy setting</a>', $html );
+				self::assertStringNotContainsString( 'Set up Push-to-Deploy</a>', $html );
 			}
 		}
 	}
@@ -1089,7 +1089,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertStringContainsString( 'class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning"', $html );
 		self::assertStringContainsString( 'data-ran-booster-local-development-warning', $html );
 		self::assertStringContainsString( 'Making local edits? Choose Disabled.', $html );
-		self::assertStringContainsString( 'Push-to-Deploy setting', $html );
+		self::assertStringContainsString( 'Set up Push-to-Deploy', $html );
 		self::assertStringContainsString( 'Manual and Automatic can overwrite local changes when an update or reinstall runs.', $html );
 		self::assertStringContainsString( 'tab=gh#ran-booster-webhook-secrets-heading', $html );
 	}
@@ -1184,14 +1184,14 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 			)
 		);
 		// With the notice present its links live in the notice, not the description.
-		self::assertSame( 1, substr_count( $html, 'Push-to-Deploy setting' ) );
+		self::assertSame( 1, substr_count( $html, 'Set up Push-to-Deploy' ) );
 	}
 
 	public function test_operation_layout_branch_description_keeps_push_to_deploy_links_without_the_notice(): void {
 		$html = $this->render_operation_policy( true, false, 'branch' );
 
 		self::assertStringNotContainsString( 'data-ran-booster-local-development-warning', $html );
-		self::assertMatchesRegularExpression( '/Automatic deploys on push\.\s*<br\/><a [^>]*>Push-to-Deploy setting<\/a> \| <a [^>]*>Docs<\/a>\s*<\/p>/', $html );
+		self::assertMatchesRegularExpression( '/Automatic deploys on push\.\s*<br\/><a [^>]*>Set up Push-to-Deploy<\/a> \| <a [^>]*>Docs<\/a>\s*<\/p>/', $html );
 	}
 
 	public function test_operation_layout_hides_the_notice_when_disabled_and_keeps_the_description_first(): void {
@@ -1251,7 +1251,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertStringNotContainsString( 'Automatic deploys on push.', $html );
-		self::assertStringContainsString( 'Push-to-Deploy setting', $html );
+		self::assertStringContainsString( 'Set up Push-to-Deploy', $html );
 	}
 
 	public function test_deployment_policy_offers_automatic_word_press_updates_for_published_releases(): void {
@@ -1267,11 +1267,11 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 
 		self::assertMatchesRegularExpression( '/value="automatic"[^>]*selected="selected"/', $html );
 		self::assertDoesNotMatchRegularExpression( '/value="automatic"[^>]*disabled="disabled"/', $html );
-		self::assertStringContainsString( 'Automatic — install validated releases through WordPress Updates', $html );
+		self::assertStringContainsString( 'Automatic — install published releases', $html );
 		self::assertStringContainsString( 'Manual waits for an administrator. Automatic installs validated releases.', $html );
 		self::assertStringNotContainsString( 'Automatic lets WordPress install validated published updates', $html );
 		self::assertStringNotContainsString( 'NOTICE:', $html );
-		self::assertStringNotContainsString( 'Push-to-Deploy setting', $html );
+		self::assertStringNotContainsString( 'Set up Push-to-Deploy', $html );
 	}
 
 	public function test_credential_field_escapes_display_values_and_preserves_provider_selection(): void {

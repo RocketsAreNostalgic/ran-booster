@@ -205,7 +205,7 @@ $open_scope = static function ( string $scope ) use ( $general_tokens, $general_
 						<div class="ran-booster-settings__switch-row"><span data-ran-booster-ui-switch="general-preference"><label class="ran-booster-settings__switch" data-ran-booster-ui-switch-fallback for="ran-booster-hide-github"><input id="ran-booster-hide-github" type="checkbox" role="switch" aria-labelledby="ran-booster-hide-github-label" aria-describedby="ran-booster-hide-github-help<?php echo null === $field_error( 'hide_github' ) ? '' : ' ran-booster-hide-github-error'; ?>" name="ran_booster[preferences][hide_github]" value="1"<?php checked( true, $hide_display_value ); ?><?php disabled( $hide_locked ); ?><?php echo null === $field_error( 'hide_github' ) ? '' : ' aria-invalid="true"'; ?>><span class="ran-booster-settings__switch-control" aria-hidden="true"></span></label><span data-ran-booster-ui-switch-mount></span></span>
 						<?php
 						\RAN\Admin\Component\StatusBadge::print_intent(
-							$hide_confirmed ? __( 'Enabled', 'ran-booster' ) : __( 'Disabled', 'ran-booster' ),
+							$hide_confirmed ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' ),
 							$hide_confirmed ? 'stable' : 'none',
 							array(
 								'data-ran-booster-toggle-status' => '',
@@ -254,7 +254,7 @@ $open_scope = static function ( string $scope ) use ( $general_tokens, $general_
 					<div class="ran-booster-settings__switch-row"><span data-ran-booster-ui-switch="general-preference"><label class="ran-booster-settings__switch" data-ran-booster-ui-switch-fallback for="ran-booster-self-update-discovery"><input id="ran-booster-self-update-discovery" type="checkbox" role="switch" aria-labelledby="ran-booster-self-update-discovery-label" aria-describedby="ran-booster-self-update-discovery-help<?php echo null === $field_error( 'self_update_discovery' ) ? '' : ' ran-booster-self-update-discovery-error'; ?>" name="ran_booster[preferences][self_update_discovery]" value="1"<?php checked( '1', $general_attempted['self_update_discovery'] ?? ( $discovery['value'] ? '1' : '0' ) ); ?><?php disabled( $discovery['locked'] ); ?><?php echo null === $field_error( 'self_update_discovery' ) ? '' : ' aria-invalid="true"'; ?>><span class="ran-booster-settings__switch-control" aria-hidden="true"></span></label><span data-ran-booster-ui-switch-mount></span></span>
 					<?php
 					\RAN\Admin\Component\StatusBadge::print_intent(
-						$discovery['value'] ? __( 'Enabled', 'ran-booster' ) : __( 'Disabled', 'ran-booster' ),
+						$discovery['value'] ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' ),
 						$discovery['value'] ? 'stable' : 'none',
 						array(
 							'data-ran-booster-toggle-status' => '',
@@ -331,7 +331,7 @@ foreach ( $source_scopes as $source_scope => list( $source_label, $source_develo
 		<div class="ran-booster-settings__switch-row"><span data-ran-booster-ui-switch="general-preference"><label class="ran-booster-settings__switch" data-ran-booster-ui-switch-fallback for="<?php echo esc_attr( $source_id ); ?>"><input id="<?php echo esc_attr( $source_id ); ?>" type="checkbox" role="switch" aria-labelledby="<?php echo esc_attr( $source_id ); ?>-label"<?php echo '' === $source_described ? '' : ' aria-describedby="' . esc_attr( $source_described ) . '"'; ?> name="ran_booster[preferences][<?php echo esc_attr( $source_scope ); ?>]" value="1"<?php checked( '1', $general_attempted[ $source_scope ] ?? ( $source['value'] ? '1' : '0' ) ); ?><?php disabled( $source['locked'] ); ?><?php echo null === $field_error( $source_scope ) ? '' : ' aria-invalid="true"'; ?>><span class="ran-booster-settings__switch-control" aria-hidden="true"></span></label><span data-ran-booster-ui-switch-mount></span></span>
 		<?php
 		\RAN\Admin\Component\StatusBadge::print_intent(
-			$source['value'] ? __( 'Enabled', 'ran-booster' ) : __( 'Disabled', 'ran-booster' ),
+			$source['value'] ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' ),
 			$source['value'] ? 'stable' : 'none',
 			array(
 				'data-ran-booster-toggle-status' => '',

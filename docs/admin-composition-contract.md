@@ -459,7 +459,7 @@ headers and `data-label` cells that stack at 782px and below. Nothing in it
 can scroll, so its wrapper is not a focusable region. The Activity heading sits
 8px (`--ran-booster-card-heading-gap`) above its description.
 
-The provider Credentials and Signing secrets tables, drawn for every provider
+The provider Credentials and Webhook secrets tables, drawn for every provider
 by `ProviderManagementTableRenderer`, use the same collection frame:
 `.ran-booster-data-table-wrap` around a `.ran-booster-data-table`, without the
 `--rows` modifier or the core `widefat striped` classes. Like Activity, each
@@ -468,7 +468,7 @@ validated, a `__result` row whose single `colspan` cell holds the validation
 result Notice at full width. The result row is `hidden` until a result exists;
 the Validate response swaps the result host inside it and replaces the Health
 cell's short label out of band, and the enhanced-mutation script shows the row
-while its Notice is visible. Signing secrets print no result row. Headers are
+while its Notice is visible. Webhook secrets print no result row. Headers are
 13px/600 on the Card surface, record groups alternate the subtle surface with
 one divider between groups, so a hidden result row never shifts the stripe,
 and the wrapper takes the inset radius. The frame uses `overflow: clip`, so a
@@ -791,7 +791,7 @@ WordPress core's `.button`. Markup takes its classes from
   `secondary()` is brand outline, for every other action. A control that sits
   with native form controls uses `for( 'neutral', 'outline' )`. This includes
   provider table pagination and page-size Apply, bulk-action Apply, and the
-  collection toolbar Search and Filter buttons on Credentials, Signing secrets,
+  collection toolbar Search and Filter buttons on Credentials, Webhook secrets,
   Plugins, Themes and Activity.
   `for( $tone, $variant )` takes `brand`, `neutral` or `danger` and `solid`,
   `outline` or `minimal`.
@@ -1300,7 +1300,7 @@ This does not remove the public tab capability for other add-ons.
 
 ## Fixed Extensions page
 
-Core owns the **RAN Booster > Extensions** submenu at
+Core owns the **Booster > Extensions** submenu at
 `ran-booster-extensions`. The `manage_options`-gated page renders the remaining
 release-bundled cards for RAN-maintained extensions in deterministic order. Its catalogue, local
 placeholder images, installed-plugin reads, compatibility labels and failure

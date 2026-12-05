@@ -1513,7 +1513,7 @@ final class RepeatPackageViewTest extends TestCase {
 		if ( 'create' === $mode ) {
 			self::assertStringContainsString( 'Deploy the saved branch, manually or on Push-to-Deploy.', $html );
 			if ( ! $fallback ) {
-				self::assertStringContainsString( 'Deploy published releases.', $html );
+				self::assertStringContainsString( 'Install published releases.', $html );
 			}
 		}
 		self::assertStringNotContainsString( 'data-ran-booster-source-meta', $html );

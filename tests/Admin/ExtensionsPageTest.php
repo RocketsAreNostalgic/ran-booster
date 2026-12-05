@@ -77,7 +77,7 @@ final class ExtensionsPageTest extends TestCase {
 		self::assertSame(
 			array(
 				'parent_slug' => 'ran-booster',
-				'page_title'  => 'RAN Booster',
+				'page_title'  => 'Booster',
 				'menu_title'  => 'Overview',
 				'capability'  => 'manage_options',
 				'menu_slug'   => 'ran-booster',
@@ -140,14 +140,14 @@ final class ExtensionsPageTest extends TestCase {
 		$booster = $this->booster();
 		$booster->admin_menu();
 
-		self::assertSame( 'RAN Booster', $GLOBALS['ran_booster_extensions_page_menus'][0]['page_title'] );
-		self::assertSame( 'RAN Booster', $GLOBALS['ran_booster_extensions_page_menus'][0]['menu_title'] );
+		self::assertSame( 'Booster', $GLOBALS['ran_booster_extensions_page_menus'][0]['page_title'] );
+		self::assertSame( 'Booster', $GLOBALS['ran_booster_extensions_page_menus'][0]['menu_title'] );
 		self::assertSame( 'manage_options', $GLOBALS['ran_booster_extensions_page_menus'][0]['capability'] );
 		self::assertSame( 'ran-booster', $GLOBALS['ran_booster_extensions_page_menus'][0]['menu_slug'] );
 
 		self::assertSame(
 			array(
-				array( 'ran-booster', 'RAN Booster', 'Vue d’ensemble', 'manage_options', 'ran-booster', 'get_index' ),
+				array( 'ran-booster', 'Booster', 'Vue d’ensemble', 'manage_options', 'ran-booster', 'get_index' ),
 				array( 'ran-booster', 'Installer une extension', 'Installer une extension', 'manage_options', 'ran-booster-plugins-create', 'get_plugins_create' ),
 				array( 'ran-booster', 'Extensions gérées', 'Extensions', 'manage_options', 'ran-booster-plugins', 'get_plugins' ),
 				array( 'ran-booster', 'Installer une apparence', 'Installer une apparence', 'manage_options', 'ran-booster-themes-create', 'get_themes_create' ),

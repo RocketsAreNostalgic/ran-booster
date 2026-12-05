@@ -194,7 +194,7 @@ final class PackageIndexFilterControlsTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-data-table-wrap', $html );
 		$this->assert_empty_state_is_inside_card( $html, $type );
 		self::assertStringContainsString( '<h3>Add your first ' . $type . '</h3>', $html );
-		self::assertStringContainsString( 'No ' . $plural . ' are managed by RAN Booster yet.', $html );
+		self::assertStringContainsString( 'No ' . $plural . ' are managed by Booster yet.', $html );
 		self::assertStringContainsString(
 			'class="ran-wp-ui-reset-a ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid" href="https://example.test/wp-admin/admin.php?page=' . $page_slug . '-create">Add your first ' . $type . '</a>',
 			$html

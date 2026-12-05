@@ -41,7 +41,7 @@ final class PackageMutationGuardTest extends TestCase {
 				self::fail( 'Expected multisite package operations to be rejected.' );
 			} catch ( RuntimeException $exception ) {
 				self::assertSame(
-					'RAN Booster managed operations are unavailable on WordPress Multisite.',
+					'Booster managed operations are unavailable on WordPress Multisite.',
 					$exception->getMessage()
 				);
 			}

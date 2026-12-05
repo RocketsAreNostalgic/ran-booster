@@ -17,7 +17,7 @@ final class ModalLocalisationTest extends TestCase {
 		$GLOBALS['ran_booster_admin_test_translations'] = array(
 			'ran-booster' => array(
 				'Add repository credential'     => 'Ajouter un identifiant de depot',
-				'Add Push-to-Deploy secret'     => 'Ajouter un secret Push-to-Deploy',
+				'Add webhook secret'            => 'Ajouter un secret webhook',
 				'Close'                         => 'Fermer',
 				'Label'                         => 'Etiquette',
 				'Credential type'               => 'Type d’identifiant',
@@ -50,7 +50,7 @@ final class ModalLocalisationTest extends TestCase {
 		$html = $this->render_modals();
 
 		self::assertStringContainsString( 'id="ran-booster-access-modal-title" class="ran-booster-dialog__title">Ajouter un identifiant de depot</h2>', $html );
-		self::assertStringContainsString( 'id="ran-booster-webhook-modal-title" class="ran-booster-dialog__title">Ajouter un secret Push-to-Deploy</h2>', $html );
+		self::assertStringContainsString( 'id="ran-booster-webhook-modal-title" class="ran-booster-dialog__title">Ajouter un secret webhook</h2>', $html );
 		self::assertSame( 2, substr_count( $html, 'aria-label="Fermer"' ) );
 		self::assertStringContainsString( '>Etiquette <input type="text" name="ran_booster[label]"', $html );
 		self::assertStringContainsString( 'placeholder="p. ex. acces de deploiement"', $html );

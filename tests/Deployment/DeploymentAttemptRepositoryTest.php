@@ -1306,7 +1306,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			$this->repository->admit_webhook_batch( 'gh', 'delivery-1', str_repeat( 'd', 64 ), array( $this->target( 'example' ) ) );
 			self::fail( 'Commit failure must fail closed.' );
 		} catch ( DeploymentStorageFailure $failure ) {
-			self::assertSame( 'RAN Booster could not commit deployment state.', $failure->getMessage() );
+			self::assertSame( 'Booster could not commit deployment state.', $failure->getMessage() );
 			self::assertCount( 0, $this->database->rows );
 		}
 	}

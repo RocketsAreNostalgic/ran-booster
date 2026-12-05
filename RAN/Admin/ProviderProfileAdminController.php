@@ -509,16 +509,16 @@ class ProviderProfileAdminController {
 		$scope_metadata = $admin->get_webhook_scope( $scope );
 		if ( null === $scope_metadata ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Choose a supported Push-to-Deploy scope.', 'ran-booster' ) );
+			throw new CredentialRequestException( __( 'Choose a supported webhook secret scope.', 'ran-booster' ) );
 		}
 
 		if ( $scope_metadata->requires_target && '' === trim( $target ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Enter the target for this Push-to-Deploy scope.', 'ran-booster' ) );
+			throw new CredentialRequestException( __( 'Enter the target for this webhook secret scope.', 'ran-booster' ) );
 		}
 		if ( null === $id && '' === $secret ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Enter the Push-to-Deploy secret.', 'ran-booster' ) );
+			throw new CredentialRequestException( __( 'Enter the webhook secret.', 'ran-booster' ) );
 		}
 		$authority_id = '';
 		if ( 'repository' === $scope ) {
@@ -551,8 +551,8 @@ class ProviderProfileAdminController {
 			$advice = null === $admin->get_webhook_scope( 'owner' )
 				? __( 'Remove a secret before adding another.', 'ran-booster' )
 				: __( 'Use one shared owner secret for several repositories, or remove a secret before adding another.', 'ran-booster' );
-			/* translators: %d: the Git provider's signing-secret limit. */
-			$message = sprintf( __( 'This Git provider already has its limit of %d signing secrets.', 'ran-booster' ), $failure->limit ?? \RAN\Secrets\SecretsFile::webhook_profile_limit() ) . ' ' . $advice;
+			/* translators: %d: the Git provider's webhook-secret limit. */
+			$message = sprintf( __( 'This Git provider already has its limit of %d webhook secrets.', 'ran-booster' ), $failure->limit ?? \RAN\Secrets\SecretsFile::webhook_profile_limit() ) . ' ' . $advice;
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 			throw new CredentialRequestException( $message, 0, $failure );
 		}
@@ -565,10 +565,10 @@ class ProviderProfileAdminController {
 			|| 'manual' !== ( $saved_profile['origin'] ?? null )
 			|| empty( $saved_profile['configured'] ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Booster could not verify that the Push-to-Deploy secret was saved.', 'ran-booster' ) );
+			throw new CredentialRequestException( __( 'Booster could not verify that the webhook secret was saved.', 'ran-booster' ) );
 		}
 		$rotated_webhook = $value_changed ? $saved_id : null;
-		return __( 'Push-to-Deploy secret saved.', 'ran-booster' );
+		return __( 'Webhook secret saved.', 'ran-booster' );
 	}
 
 	/**
@@ -660,18 +660,18 @@ class ProviderProfileAdminController {
 	private function delete_webhook_profile( ProviderCode $provider, ?string $id ): string {
 		if ( null === $id ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Choose a Push-to-Deploy secret to remove.', 'ran-booster' ) );
+			throw new CredentialRequestException( __( 'Choose a webhook secret to remove.', 'ran-booster' ) );
 		}
 		$profile = $this->secrets->webhook_profiles( $provider )[ $id ] ?? null;
 		if ( ! is_array( $profile ) || ! empty( $profile['immutable'] ) || 'file' !== ( $profile['source'] ?? null ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Choose a saved Push-to-Deploy secret to remove.', 'ran-booster' ) );
+			throw new CredentialRequestException( __( 'Choose a saved webhook secret to remove.', 'ran-booster' ) );
 		}
 		if ( ! $this->secrets->delete_webhook( $provider, $id ) || isset( $this->secrets->webhook_profiles( $provider )[ $id ] ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Booster could not verify that the Push-to-Deploy secret was removed.', 'ran-booster' ) );
+			throw new CredentialRequestException( __( 'Booster could not verify that the webhook secret was removed.', 'ran-booster' ) );
 		}
-		return __( 'Push-to-Deploy secret removed.', 'ran-booster' );
+		return __( 'Webhook secret removed.', 'ran-booster' );
 	}
 	/** Using, validating or changing a credential needs the same secret authority as the storage actions. */
 	private function authorize( string $nonce ): void {

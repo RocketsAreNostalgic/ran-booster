@@ -245,7 +245,7 @@ $repository_placeholder = array() === $locator_examples
 			<div class="ran-booster-collection">
 			<div class="ran-booster-data-table-wrap">
 				<table class="ran-booster-data-table ran-booster-data-table--rows ran-booster-troubleshooting__table">
-					<caption class="screen-reader-text"><?php esc_html_e( 'RAN Booster diagnostic results', 'ran-booster' ); ?></caption>
+					<caption class="screen-reader-text"><?php esc_html_e( 'Booster diagnostic results', 'ran-booster' ); ?></caption>
 					<thead><tr>
 						<th scope="col"><?php esc_html_e( 'Status', 'ran-booster' ); ?></th>
 						<th scope="col"><?php esc_html_e( 'Check', 'ran-booster' ); ?></th>

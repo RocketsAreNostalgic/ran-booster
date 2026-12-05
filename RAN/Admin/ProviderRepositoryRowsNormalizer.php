@@ -427,7 +427,7 @@ final class ProviderRepositoryRowsNormalizer {
 			};
 			if ( $is_release ) {
 				$management_label  = __( 'Releases', 'ran-booster' );
-				$management_detail = __( 'Push-to-Deploy unavailable', 'ran-booster' );
+				$management_detail = __( 'Ignores pushes', 'ran-booster' );
 				$management_tone   = 'info'; }
 			if ( $inventory_incomplete ) {
 				$management_label  = __( 'Package inventory incomplete', 'ran-booster' );

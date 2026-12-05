@@ -26,7 +26,7 @@ $repository_label                   = sprintf( /* translators: %1$s: Package typ
 <?php } ?>
 		<?php // An installed package keeps its repository: the input is read-only (still focusable and copyable) and the picker is disabled. ?>
 		<div class="ran-booster-repository-field">
-			<input id="ran-booster-repository-name" name="ran_booster[repository]" type="text" class="regular-text ran-booster-repository-input" placeholder="<?php esc_attr_e( 'repo-name/package-name', 'ran-booster' ); ?>" value="<?php echo esc_attr( $repository_value ); ?>" maxlength="512"<?php echo $repository_read_only ? ' readonly aria-describedby="ran-booster-repository-fixed-description"' : ' required'; ?>>
+			<input id="ran-booster-repository-name" name="ran_booster[repository]" type="text" class="regular-text ran-booster-repository-input" placeholder="<?php esc_attr_e( 'owner/repo', 'ran-booster' ); ?>" value="<?php echo esc_attr( $repository_value ); ?>" maxlength="512"<?php echo $repository_read_only ? ' readonly aria-describedby="ran-booster-repository-fixed-description"' : ' required'; ?>>
 			<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' ran-booster-open-repository-picker' ); ?>" data-package-type="<?php echo esc_attr( $package_view->get_type() ); ?>"<?php echo $repository_read_only ? ' data-ran-booster-repository-locked' : ''; ?><?php echo esc_attr( $repository_picker_hidden_attribute ); ?> <?php disabled( $repository_read_only || ! $provider_browse_available ); ?>><?php echo esc_html( sprintf( /* translators: %1$s: Package type label, such as Plugin or Theme. */ __( 'Pick %1$s repository', 'ran-booster' ), $package_view->get_singular_label() ) ); ?></button>
 		</div>
 <?php if ( $package_field_grid ) { ?>

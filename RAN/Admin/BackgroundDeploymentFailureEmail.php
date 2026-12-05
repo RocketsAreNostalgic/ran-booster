@@ -55,7 +55,7 @@ class BackgroundDeploymentFailureEmail implements DeploymentFailureNotifier {
 		);
 		$subject      = sprintf(
 			/* translators: %s is the WordPress site name. */
-			__( '[%s] A RAN Booster automatic deployment failed', 'ran-booster' ),
+			__( '[%s] A Booster automatic deployment failed', 'ran-booster' ),
 			$site_name
 		);
 		$message = implode(
@@ -63,7 +63,7 @@ class BackgroundDeploymentFailureEmail implements DeploymentFailureNotifier {
 			array(
 				sprintf(
 					/* translators: 1: package slug, 2: package type, 3: provider code. */
-					__( 'RAN Booster could not automatically deploy %1$s (%2$s) from %3$s.', 'ran-booster' ),
+					__( 'Booster could not automatically deploy %1$s (%2$s) from %3$s.', 'ran-booster' ),
 					(string) $data['package_slug'],
 					(string) $data['package_type'],
 					strtoupper( (string) $data['provider'] )

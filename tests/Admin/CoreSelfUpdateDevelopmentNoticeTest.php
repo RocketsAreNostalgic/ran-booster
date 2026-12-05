@@ -45,7 +45,7 @@ final class CoreSelfUpdateDevelopmentNoticeTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-core-development-notice' ) );
-		self::assertStringContainsString( 'RAN Booster development detected:', $html );
+		self::assertStringContainsString( 'Booster development detected:', $html );
 		self::assertStringContainsString( 'Core updates are disabled to protect this source checkout.', $html );
 		self::assertStringContainsString( 'notice notice-info', $html );
 		self::assertStringNotContainsString( 'github_updater_', $html );

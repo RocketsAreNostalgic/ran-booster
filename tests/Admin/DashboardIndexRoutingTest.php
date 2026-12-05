@@ -4864,7 +4864,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 
 		self::assertCount( 1, $dashboard->messages );
 		self::assertSame( 'warning', $dashboard->messages[0]['type'] );
-		self::assertStringContainsString( 'Changed 1 plugins to Disabled in WordPress', $dashboard->messages[0]['message'] );
+		self::assertStringContainsString( 'Changed 1 plugins to Inactive in WordPress', $dashboard->messages[0]['message'] );
 		self::assertStringContainsString( 'Already in that state: 1', $dashboard->messages[0]['message'] );
 		self::assertStringContainsString( 'deactivation failed: 1', $dashboard->messages[0]['message'] );
 		self::assertStringContainsString( 'Booster cannot disable itself: 1', $dashboard->messages[0]['message'] );

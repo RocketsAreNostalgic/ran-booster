@@ -362,7 +362,7 @@ final class WebhookDisplayModel {
 			'unavailable_reason'          => null,
 			'file_mods_disabled'          => $file_mods_disabled,
 			'webhook_profile_disabled'    => false,
-			'webhook_profile_placeholder' => __( 'Choose a signing secret', 'ran-booster' ),
+			'webhook_profile_placeholder' => __( 'Choose a webhook secret', 'ran-booster' ),
 			'webhook_profile_id'          => $preselected_profile,
 			'credentials_url'             => $this->provider_settings_url( $provider_code, 'credentials' ),
 			'secrets_url'                 => $this->provider_settings_url( $provider_code, 'signing-secrets' ),
@@ -412,7 +412,7 @@ final class WebhookDisplayModel {
 		/* translators: %s: repository provider name. */
 		$remove_description = sprintf( __( 'Delete the webhook from %s and clear its local verification state.', 'ran-booster' ), $provider_label );
 		/* translators: %s: repository provider name. */
-		$remove_confirm = sprintf( __( 'Remove this webhook from the repository? Booster will delete the webhook on %s and remove any signing secret Booster created for it.', 'ran-booster' ), $provider_label );
+		$remove_confirm = sprintf( __( 'Remove this webhook from the repository? Booster will delete the webhook on %s and remove any webhook secret Booster created for it.', 'ran-booster' ), $provider_label );
 		/* translators: %s: repository provider name. */
 		$validate_busy = sprintf( __( 'Comparing the webhook with this site\'s settings, then asking %s to send a ping. This can take a few seconds.', 'ran-booster' ), $provider_label );
 
@@ -487,7 +487,7 @@ final class WebhookDisplayModel {
 			'unavailable_reason'          => $reason,
 			'file_mods_disabled'          => PackageMutationGuard::file_mods_disabled(),
 			'webhook_profile_disabled'    => true,
-			'webhook_profile_placeholder' => __( 'Choose a signing secret', 'ran-booster' ),
+			'webhook_profile_placeholder' => __( 'Choose a webhook secret', 'ran-booster' ),
 			'webhook_profile_id'          => null,
 			'management_credential_id'    => null,
 			'credentials_url'             => $this->provider_settings_url( $provider_code, 'credentials' ),
@@ -696,8 +696,8 @@ final class WebhookDisplayModel {
 			'hook_inventory_unavailable', 'hook_inventory_invalid', 'hook_inventory_incomplete' => __( 'Couldn\'t list this repository\'s webhooks on the Git provider. Nothing was changed. Try again.', 'ran-booster' ),
 			'hook_readback_invalid', 'configuration_readback_invalid', 'configuration_readback_mismatch' => __( 'The remote webhook readback did not match expected settings. Inspect the webhook or run Set up before relying on it.', 'ran-booster' ),
 			'hook_ownership_mismatch' => __( 'The remote webhook does not match this site. Run Set up before sending a ping.', 'ran-booster' ),
-			'local_profile_release_failed' => __( 'The remote webhook was removed, but Booster could not delete the signing secret it created. Remove it in Signing secrets if unused.', 'ran-booster' ),
-			'profile_cleanup_failed' => __( 'Webhook setup failed and Booster could not delete the signing secret it created. Inspect Signing secrets before retrying.', 'ran-booster' ),
+			'local_profile_release_failed' => __( 'The remote webhook was removed, but Booster could not delete the webhook secret it created. Remove it in Webhook secrets if unused.', 'ran-booster' ),
+			'profile_cleanup_failed' => __( 'Webhook setup failed and Booster could not delete the webhook secret it created. Inspect Webhook secrets before retrying.', 'ran-booster' ),
 			'record_update_failed' => __( 'The remote webhook operation completed, but Booster could not save its local state. Validate to confirm current state.', 'ran-booster' ),
 			'operation_lock_release_failed' => __( 'The webhook operation completed, but Core could not release its coordination lock. Wait for the current request to end, then Validate before retrying.', 'ran-booster' ),
 			default => null !== $remediation && strlen( $remediation ) <= 255

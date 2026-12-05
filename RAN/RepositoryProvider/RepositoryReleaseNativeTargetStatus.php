@@ -73,19 +73,12 @@ final readonly class RepositoryReleaseNativeTargetStatus {
 	 */
 	public static function from_broker_status(
 		mixed $outer,
-		?callable $candidate_code_mapper = null,
-		string $unavailable_failure_code = 'updater_status_unavailable',
-		string $inactive_failure_prefix = 'updater_'
+		?callable $candidate_code_mapper = null
 	): self {
-		if ( '' === $unavailable_failure_code
-			|| ! self::valid_code( $unavailable_failure_code )
-			|| ( '' !== $inactive_failure_prefix && ( 64 <= strlen( $inactive_failure_prefix ) || ! self::valid_code( $inactive_failure_prefix ) ) ) ) {
-			throw new InvalidArgumentException( 'The repository release native target status is invalid.' );
-		}
 		if ( ! is_array( $outer )
 			|| count( self::OUTER_STATUS_KEYS ) !== count( $outer )
 			|| array() !== array_diff_key( $outer, array_flip( self::OUTER_STATUS_KEYS ) ) ) {
-			return new self( false, failure_code: $unavailable_failure_code );
+			return new self( false, failure_code: 'github_updater_status_unavailable' );
 		}
 		if ( 'active' !== $outer['state']
 			|| true !== $outer['declaration_accepted']
@@ -96,9 +89,7 @@ final readonly class RepositoryReleaseNativeTargetStatus {
 
 				return new self(
 					false,
-					failure_code: '' === $code
-						? $unavailable_failure_code
-						: $inactive_failure_prefix . substr( $code, 0, 64 - strlen( $inactive_failure_prefix ) )
+					failure_code: '' === $code ? 'github_updater_status_unavailable' : 'github_updater_' . substr( $code, 0, 48 )
 				);
 			}
 
@@ -109,11 +100,14 @@ final readonly class RepositoryReleaseNativeTargetStatus {
 			|| count( self::NATIVE_STATUS_KEYS ) !== count( $status )
 			|| array() !== array_diff_key( $status, array_flip( self::NATIVE_STATUS_KEYS ) )
 			|| ! self::valid_updater_status( $status ) ) {
-			return new self( false, failure_code: $unavailable_failure_code );
+			return new self( false, failure_code: 'github_updater_status_unavailable' );
 		}
 
 		try {
-			$candidate = null !== $candidate_code_mapper && is_string( $status['candidate_validation_code'] )
+			$candidate = null !== $candidate_code_mapper
+				&& is_string( $status['candidate_validation_code'] )
+				&& is_string( $status['candidate_tag'] )
+				&& is_string( $status['candidate_version'] )
 				? array(
 					$candidate_code_mapper( $status['candidate_validation_code'] ),
 					self::broker_text( $status['candidate_tag'], 100 ),
@@ -133,7 +127,7 @@ final readonly class RepositoryReleaseNativeTargetStatus {
 				...$candidate
 			);
 		} catch ( Throwable ) {
-			return new self( false, failure_code: $unavailable_failure_code );
+			return new self( false, failure_code: 'github_updater_status_unavailable' );
 		}
 	}
 
@@ -163,7 +157,8 @@ final readonly class RepositoryReleaseNativeTargetStatus {
 		$header  = $status['candidate_header_version'];
 		$offered = $status['offered_version'];
 		if ( null === $tag || null === $version ) {
-			return null === $tag && null === $version && null === $code && null === $header && null === $offered;
+			return null === $tag && null === $version && null === $header
+				&& ( null === $code || ( 'archive_identity_verified' !== $code && null === $offered ) );
 		}
 		if ( null === $code ) {
 			// Acquisition clears the offer while the completed metadata check remains observable.

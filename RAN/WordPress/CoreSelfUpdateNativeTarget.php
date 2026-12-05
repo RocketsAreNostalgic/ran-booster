@@ -35,11 +35,7 @@ final class CoreSelfUpdateNativeTarget implements RepositoryReleaseNativeTarget 
 		}
 
 		try {
-			return RepositoryReleaseNativeTargetStatus::from_broker_status(
-				$this->updater->status(),
-				unavailable_failure_code: 'github_updater_status_unavailable',
-				inactive_failure_prefix: 'github_updater_'
-			);
+			return RepositoryReleaseNativeTargetStatus::from_broker_status( $this->updater->status() );
 		} catch ( Throwable ) {
 			return new RepositoryReleaseNativeTargetStatus( false, failure_code: 'github_updater_status_unavailable' );
 		}

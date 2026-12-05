@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\RepositoryProvider;
 
-use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -41,7 +40,7 @@ final class RepositoryReleaseNativeTargetStatusTest extends TestCase {
 			'archive_identity_verified' => 'release_identity_verified',
 			'archive_version_mismatch'  => 'release_version_mismatch',
 			'digest_missing'            => 'digest_missing',
-			default                     => 'updater_release_incompatible',
+			default                     => 'github_updater_release_incompatible',
 		};
 		$status   = RepositoryReleaseNativeTargetStatus::from_broker_status( $advisory, $mapper );
 		self::assertTrue( $status->active );
@@ -83,6 +82,30 @@ final class RepositoryReleaseNativeTargetStatusTest extends TestCase {
 		self::assertSame( '1.2.0', $with_mapper->candidate_package_header_version );
 		self::assertSame( 'provider-release-42', $with_mapper->candidate_provider_release_id );
 
+		$verified_without_offer = self::outer_status(
+			array(
+				'candidate_header_version'  => '1.2.0',
+				'candidate_tag'             => 'v1.2.0',
+				'candidate_validation_code' => 'archive_identity_verified',
+				'candidate_version'         => '1.2.0',
+				'installed_version'         => '1.0.0',
+				'last_check'                => 1_700_000_000,
+				'relationship'              => 'newer',
+			)
+		);
+		$verified_no_offer_core = RepositoryReleaseNativeTargetStatus::from_broker_status( $verified_without_offer );
+		self::assertTrue( $verified_no_offer_core->active );
+		self::assertSame( '', $verified_no_offer_core->offered_version );
+		self::assertSame( '', $verified_no_offer_core->candidate_code );
+		$verified_no_offer_mapped = RepositoryReleaseNativeTargetStatus::from_broker_status( $verified_without_offer, $mapper );
+		self::assertTrue( $verified_no_offer_mapped->active );
+		self::assertSame( '', $verified_no_offer_mapped->offered_version );
+		self::assertSame( 'release_identity_verified', $verified_no_offer_mapped->candidate_code );
+		self::assertSame( 'v1.2.0', $verified_no_offer_mapped->candidate_release_tag );
+		self::assertSame( '1.2.0', $verified_no_offer_mapped->candidate_release_version );
+		self::assertSame( '1.2.0', $verified_no_offer_mapped->candidate_package_header_version );
+		self::assertSame( '', $verified_no_offer_mapped->candidate_provider_release_id );
+
 		$rejected = RepositoryReleaseNativeTargetStatus::from_broker_status(
 			self::outer_status(
 				array(
@@ -121,6 +144,108 @@ final class RepositoryReleaseNativeTargetStatusTest extends TestCase {
 		self::assertSame( '', $consumed->offered_version );
 		self::assertSame( 'download_digest_mismatch', $consumed->failure_code );
 		self::assertSame( 'newer', $consumed->version_relationship );
+
+		$offer_without_candidate = self::outer_status(
+			array(
+				'installed_version'        => '1.0.0',
+				'last_check'               => 1_700_000_000,
+				'offered_release_identity' => 'release:42',
+				'offered_version'          => '1.1.0',
+				'relationship'             => 'newer',
+			)
+		);
+		foreach ( array( null, $mapper ) as $candidate_mapper ) {
+			$projected = RepositoryReleaseNativeTargetStatus::from_broker_status( $offer_without_candidate, $candidate_mapper );
+			self::assertTrue( $projected->active );
+			self::assertSame( '1.1.0', $projected->offered_version );
+			self::assertSame( 'newer', $projected->version_relationship );
+			self::assertSame( '', $projected->candidate_code );
+			self::assertSame( '', $projected->candidate_provider_release_id );
+		}
+	}
+
+	/** @return array<string, array{string}> */
+	public static function tagless_broker_validation_codes(): array {
+		return array(
+			'release_list_failed'          => array( 'release_list_failed' ),
+			'candidate_list_invalid'       => array( 'candidate_list_invalid' ),
+			'candidate_invalid'            => array( 'candidate_invalid' ),
+			'candidate_not_newer'          => array( 'candidate_not_newer' ),
+			'candidate_admission_rejected' => array( 'candidate_admission_rejected' ),
+		);
+	}
+
+	#[DataProvider( 'tagless_broker_validation_codes' )]
+	public function test_accepts_tagless_broker_validation_codes_and_clears_candidate_fields( string $validation_code ): void {
+		$outer  = self::outer_status(
+			array(
+				'candidate_validation_code' => $validation_code,
+				'installed_version'         => '1.0.0',
+				'last_check'                => 1_700_000_000,
+			)
+		);
+		$mapper = static fn (): string => 'github_updater_release_incompatible';
+
+		foreach ( array( null, $mapper ) as $candidate_mapper ) {
+			$status = RepositoryReleaseNativeTargetStatus::from_broker_status( $outer, $candidate_mapper );
+			self::assertTrue( $status->active );
+			self::assertSame( '', $status->offered_version );
+			self::assertSame( '', $status->version_relationship );
+			self::assertSame( 1_700_000_000, $status->last_check );
+			self::assertSame( '', $status->failure_code );
+			self::assertSame( '', $status->candidate_code );
+			self::assertSame( '', $status->candidate_release_tag );
+			self::assertSame( '', $status->candidate_release_version );
+			self::assertSame( '', $status->candidate_package_header_version );
+			self::assertSame( '', $status->candidate_provider_release_id );
+		}
+	}
+
+	/** @return array<string, array{string, string, string}> */
+	public static function tagged_broker_rejection_codes(): array {
+		return array(
+			'not newer same'               => array( 'candidate_not_newer', 'same', 'github_updater_release_incompatible' ),
+			'not newer older'              => array( 'candidate_not_newer', 'older', 'github_updater_release_incompatible' ),
+			'invalid candidate'            => array( 'candidate_invalid', 'invalid', 'github_updater_release_incompatible' ),
+			'inspection failed'            => array( 'candidate_inspection_failed', 'newer', 'github_updater_release_incompatible' ),
+			'admission rejected'           => array( 'candidate_admission_rejected', 'newer', 'github_updater_release_incompatible' ),
+			'descriptor mismatch'          => array( 'candidate_descriptor_mismatch', 'newer', 'github_updater_release_incompatible' ),
+			'digest missing mapped direct' => array( 'digest_missing', 'newer', 'digest_missing' ),
+		);
+	}
+
+	#[DataProvider( 'tagged_broker_rejection_codes' )]
+	public function test_projects_tagged_broker_rejection_codes_with_and_without_mapper(
+		string $validation_code,
+		string $relationship,
+		string $expected_mapped_code
+	): void {
+		$outer  = self::outer_status(
+			array(
+				'candidate_tag'             => 'v1.0.0',
+				'candidate_validation_code' => $validation_code,
+				'candidate_version'         => '1.0.0',
+				'installed_version'         => '1.0.0',
+				'last_check'                => 1_700_000_000,
+				'relationship'              => $relationship,
+			)
+		);
+		$mapper = static fn ( string $code ): string => 'digest_missing' === $code ? 'digest_missing' : 'github_updater_release_incompatible';
+
+		$without_mapper = RepositoryReleaseNativeTargetStatus::from_broker_status( $outer );
+		self::assertTrue( $without_mapper->active );
+		self::assertSame( $relationship, $without_mapper->version_relationship );
+		self::assertSame( '', $without_mapper->candidate_code );
+		self::assertSame( '', $without_mapper->candidate_release_tag );
+
+		$with_mapper = RepositoryReleaseNativeTargetStatus::from_broker_status( $outer, $mapper );
+		self::assertTrue( $with_mapper->active );
+		self::assertSame( $relationship, $with_mapper->version_relationship );
+		self::assertSame( $expected_mapped_code, $with_mapper->candidate_code );
+		self::assertSame( 'v1.0.0', $with_mapper->candidate_release_tag );
+		self::assertSame( '1.0.0', $with_mapper->candidate_release_version );
+		self::assertSame( '', $with_mapper->candidate_package_header_version );
+		self::assertSame( '', $with_mapper->candidate_provider_release_id );
 	}
 
 	public function test_accepts_reordered_keys_and_exact_maximum_lengths(): void {
@@ -188,14 +313,14 @@ final class RepositoryReleaseNativeTargetStatusTest extends TestCase {
 				self::outer_status( array( 'last_native_outcome' => $invalid_outcome ) )
 			);
 			self::assertFalse( $status->active );
-			self::assertSame( 'updater_status_unavailable', $status->failure_code );
+			self::assertSame( 'github_updater_status_unavailable', $status->failure_code );
 		}
 
 		$legacy_ten_keys = self::outer_status();
 		unset( $legacy_ten_keys['native']['last_native_outcome'] );
 		$rejected = RepositoryReleaseNativeTargetStatus::from_broker_status( $legacy_ten_keys );
 		self::assertFalse( $rejected->active );
-		self::assertSame( 'updater_status_unavailable', $rejected->failure_code );
+		self::assertSame( 'github_updater_status_unavailable', $rejected->failure_code );
 	}
 
 	public function test_projects_non_active_and_malformed_outer_envelopes(): void {
@@ -232,9 +357,7 @@ final class RepositoryReleaseNativeTargetStatusTest extends TestCase {
 				'hooks_registered'     => false,
 				'code'                 => 'runtime_environment_invalid',
 				'native'               => null,
-			),
-			unavailable_failure_code: 'github_updater_status_unavailable',
-			inactive_failure_prefix: 'github_updater_'
+			)
 		);
 		self::assertFalse( $inactive->active );
 		self::assertSame( 'github_updater_runtime_environment_invalid', $inactive->failure_code );
@@ -246,26 +369,11 @@ final class RepositoryReleaseNativeTargetStatusTest extends TestCase {
 				'hooks_registered'     => false,
 				'code'                 => str_repeat( 'a', 64 ),
 				'native'               => null,
-			),
-			unavailable_failure_code: 'github_updater_status_unavailable',
-			inactive_failure_prefix: 'github_updater_'
+			)
 		);
 		self::assertFalse( $truncated->active );
-		self::assertSame( 'github_updater_' . str_repeat( 'a', 49 ), $truncated->failure_code );
-		self::assertSame( 64, strlen( $truncated->failure_code ) );
-
-		$unprefixed = RepositoryReleaseNativeTargetStatus::from_broker_status(
-			array(
-				'state'                => 'inactive',
-				'declaration_accepted' => false,
-				'hooks_registered'     => false,
-				'code'                 => 'runtime_environment_invalid',
-				'native'               => null,
-			),
-			inactive_failure_prefix: ''
-		);
-		self::assertFalse( $unprefixed->active );
-		self::assertSame( 'runtime_environment_invalid', $unprefixed->failure_code );
+		self::assertSame( 'github_updater_' . str_repeat( 'a', 48 ), $truncated->failure_code );
+		self::assertSame( 63, strlen( $truncated->failure_code ) );
 
 		$invalid_inactive_code = RepositoryReleaseNativeTargetStatus::from_broker_status(
 			array(
@@ -274,11 +382,10 @@ final class RepositoryReleaseNativeTargetStatusTest extends TestCase {
 				'hooks_registered'     => false,
 				'code'                 => 'INVALID CODE',
 				'native'               => null,
-			),
-			unavailable_failure_code: 'custom_unavailable'
+			)
 		);
 		self::assertFalse( $invalid_inactive_code->active );
-		self::assertSame( 'custom_unavailable', $invalid_inactive_code->failure_code );
+		self::assertSame( 'github_updater_status_unavailable', $invalid_inactive_code->failure_code );
 
 		foreach ( array(
 			null,
@@ -306,7 +413,7 @@ final class RepositoryReleaseNativeTargetStatusTest extends TestCase {
 		) as $malformed ) {
 			$status = RepositoryReleaseNativeTargetStatus::from_broker_status( $malformed );
 			self::assertFalse( $status->active );
-			self::assertSame( 'updater_status_unavailable', $status->failure_code );
+			self::assertSame( 'github_updater_status_unavailable', $status->failure_code );
 		}
 	}
 
@@ -327,7 +434,7 @@ final class RepositoryReleaseNativeTargetStatusTest extends TestCase {
 
 		$status = RepositoryReleaseNativeTargetStatus::from_broker_status( $outer );
 		self::assertFalse( $status->active );
-		self::assertSame( 'updater_status_unavailable', $status->failure_code );
+		self::assertSame( 'github_updater_status_unavailable', $status->failure_code );
 	}
 
 	/** @return array<string, array{0: array<int|string, mixed>, 1?: ?string, 2?: mixed}> */
@@ -350,13 +457,6 @@ final class RepositoryReleaseNativeTargetStatusTest extends TestCase {
 					'offered_release_identity' => 'release:42',
 				),
 			),
-			'offer without candidate tuple'      => array(
-				array(
-					'offered_release_identity' => 'release:42',
-					'offered_version'          => '1.2.0',
-					'relationship'             => 'newer',
-				),
-			),
 			'candidate tag without version'      => array(
 				array(
 					'candidate_tag' => 'v1.2.0',
@@ -367,9 +467,17 @@ final class RepositoryReleaseNativeTargetStatusTest extends TestCase {
 					'candidate_version' => '1.2.0',
 				),
 			),
-			'validation code without candidate'  => array(
+			'verified code without candidate'    => array(
 				array(
-					'candidate_validation_code' => 'archive_version_mismatch',
+					'candidate_validation_code' => 'archive_identity_verified',
+				),
+			),
+			'tagless rejection code with offer'  => array(
+				array(
+					'candidate_validation_code' => 'release_list_failed',
+					'offered_release_identity'  => 'release:42',
+					'offered_version'           => '1.2.0',
+					'relationship'              => 'newer',
 				),
 			),
 			'header version without candidate'   => array(
@@ -520,7 +628,7 @@ final class RepositoryReleaseNativeTargetStatusTest extends TestCase {
 			}
 		);
 		self::assertFalse( $throwing->active );
-		self::assertSame( 'updater_status_unavailable', $throwing->failure_code );
+		self::assertSame( 'github_updater_status_unavailable', $throwing->failure_code );
 
 		foreach ( array( '', 'INVALID', 'release_version_mismatch' ) as $bad_code ) {
 			$status = RepositoryReleaseNativeTargetStatus::from_broker_status(
@@ -528,28 +636,8 @@ final class RepositoryReleaseNativeTargetStatusTest extends TestCase {
 				static fn (): string => $bad_code
 			);
 			self::assertFalse( $status->active );
-			self::assertSame( 'updater_status_unavailable', $status->failure_code );
+			self::assertSame( 'github_updater_status_unavailable', $status->failure_code );
 		}
-	}
-
-	#[DataProvider( 'invalid_factory_configuration' )]
-	public function test_rejects_invalid_failure_code_configuration( string $unavailable_code, string $inactive_prefix ): void {
-		$this->expectException( InvalidArgumentException::class );
-		RepositoryReleaseNativeTargetStatus::from_broker_status(
-			self::outer_status(),
-			unavailable_failure_code: $unavailable_code,
-			inactive_failure_prefix: $inactive_prefix
-		);
-	}
-
-	/** @return array<string, array{string, string}> */
-	public static function invalid_factory_configuration(): array {
-		return array(
-			'empty unavailable code'   => array( '', 'updater_' ),
-			'invalid unavailable code' => array( 'INVALID', 'updater_' ),
-			'invalid inactive prefix'  => array( 'updater_status_unavailable', 'BAD_' ),
-			'64-char inactive prefix'  => array( 'updater_status_unavailable', 'a' . str_repeat( 'b', 63 ) ),
-		);
 	}
 
 	/**

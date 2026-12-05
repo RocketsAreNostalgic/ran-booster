@@ -390,4 +390,73 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 		self::assertFalse( $reset['recovery']['can_adopt'] );
 		self::assertFalse( $reset['recovery']['can_reset'] );
 	}
+
+	public function test_builds_copy_paste_define_alternatives_for_manual_adoption_when_wp_config_is_not_writable(): void {
+		$recovery_path = '/private/site/.ran-booster/abcdef0123456789/ran-booster-store.json';
+		$root          = (string) realpath( dirname( __DIR__, 2 ) );
+		$payload       = ( new SecretsStorageSetupPresenter() )->build(
+			SecretsStorageProvisioningResult::storage_needs_attention(
+				'/private/site/.ran-booster/0123456789abcdef/ran-booster-store.json',
+				SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC
+			),
+			'/admin',
+			$root,
+			true,
+			array(
+				'state'          => 'manual_required',
+				'message'        => 'wp-config.php is not writable.',
+				'candidate_path' => $recovery_path,
+				'token'          => null,
+			)
+		);
+
+		self::assertNotNull( $payload['recovery'] );
+		self::assertSame( 'manual_required', $payload['recovery']['state'] );
+		self::assertFalse( $payload['recovery']['can_adopt'] );
+		self::assertSame( '/private/site/.ran-booster/abcdef0123456789', $payload['recovery']['candidate_directory'] );
+		self::assertSame(
+			array(
+				'define' => "define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/private/site/.ran-booster/abcdef0123456789' );",
+				'wp_cli' => 'wp --path=' . escapeshellarg( $root )
+					. " config set RAN_BOOSTER_ENCRYPTED_SECRETS_DIR '/private/site/.ran-booster/abcdef0123456789' --type=constant",
+			),
+			$payload['recovery']['config_alternatives']
+		);
+
+		// Paths containing single quotes and backslashes are escaped for PHP single-quoted literals.
+		$tricky_dir   = "/srv/o'reilly\\vault/.ran-booster/abcdef0123456789";
+		$tricky_setup = ( new SecretsStorageSetupPresenter() )->build(
+			SecretsStorageProvisioningResult::manual_required(
+				'wp_config_not_writable',
+				'wp-config.php is not writable.',
+				$tricky_dir . '/ran-booster-store.json'
+			),
+			'/admin',
+			$root
+		);
+		self::assertSame(
+			"define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/srv/o\\'reilly\\\\vault/.ran-booster/abcdef0123456789' );",
+			$tricky_setup['config_alternatives']['define'] ?? null
+		);
+
+		$tricky_adopt = ( new SecretsStorageSetupPresenter() )->build(
+			SecretsStorageProvisioningResult::storage_needs_attention(
+				'/private/site/.ran-booster/0123456789abcdef/ran-booster-store.json',
+				SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC
+			),
+			'/admin',
+			$root,
+			true,
+			array(
+				'state'          => 'manual_required',
+				'message'        => 'wp-config.php is not writable.',
+				'candidate_path' => $tricky_dir . '/ran-booster-store.json',
+				'token'          => null,
+			)
+		);
+		self::assertSame(
+			"define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/srv/o\\'reilly\\\\vault/.ran-booster/abcdef0123456789' );",
+			$tricky_adopt['recovery']['config_alternatives']['define'] ?? null
+		);
+	}
 }

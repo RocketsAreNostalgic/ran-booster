@@ -610,8 +610,8 @@ final class BoosterLoggerTest extends TestCase {
 		self::assertFalse( BoosterLogger::log( 'after stop', array( 'step' => 'ignored' ) ) );
 		self::assertSame( array(), $this->capture->snapshot()['entries'] );
 
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
-		chmod( $this->directory . '/ran-booster-debug.php', 0644 );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write malformed capture bytes to exercise fail-open logging.
+		file_put_contents( $this->directory . '/ran-booster-debug.php', 'corrupt' );
 		self::assertFalse( BoosterLogger::log( 'unsafe file', array( 'step' => 'ignored' ) ) );
 		self::assertSame( 'malformed', $this->capture->snapshot()['state'] );
 	}

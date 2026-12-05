@@ -510,6 +510,46 @@ final class OnboardingViewTest extends TestCase {
 		self::assertStringContainsString( 'Manual setup instructions', $html );
 	}
 
+	public function test_manual_adoption_renders_copy_paste_define_snippet_for_verified_path(): void {
+		$html = $this->render_view(
+			null,
+			array(
+				'status'              => 'storage_needs_attention',
+				'reason_code'         => 'storage_file_missing',
+				'message'             => 'Storage file missing.',
+				'candidate_path'      => '/private/current/ran-booster-store.json',
+				'candidate_directory' => '/private/current',
+				'path_source'         => 'automatic',
+				'can_provision'       => false,
+				'action_url'          => '/admin',
+				'manual_preflight'    => null,
+				'directory_commands'  => array(),
+				'config_alternatives' => null,
+				'recovery'            => array(
+					'state'               => 'manual_required',
+					'message'             => 'wp-config.php is not writable by PHP.',
+					'candidate_path'      => '/private/verified/ran-booster-store.json',
+					'candidate_directory' => '/private/verified',
+					'token'               => null,
+					'can_adopt'           => false,
+					'can_reset'           => false,
+					'reset_confirmation'  => null,
+					'config_alternatives' => array(
+						'define' => "define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/private/verified' );",
+						'wp_cli' => "wp --path='/srv/wp' config set RAN_BOOSTER_ENCRYPTED_SECRETS_DIR '/private/verified' --type=constant",
+					),
+				),
+			)
+		);
+
+		self::assertStringContainsString( 'Existing Booster storage found', $html );
+		self::assertStringContainsString( '<code>/private/verified</code>', $html );
+		self::assertStringContainsString( 'define( &#039;RAN_BOOSTER_ENCRYPTED_SECRETS_DIR&#039;, &#039;/private/verified&#039; );', $html );
+		self::assertStringContainsString( 'aria-label="Copy adoption wp-config.php line"', $html );
+		self::assertStringContainsString( 'aria-label="Copy adoption WP-CLI command"', $html );
+		self::assertStringNotContainsString( 'value="adopt-secure-storage"', $html );
+	}
+
 	public function test_location_unavailable_lists_escaped_discarded_candidates_and_reasons(): void {
 		$html = $this->render_view(
 			null,

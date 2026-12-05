@@ -492,6 +492,205 @@
 		return controls.repository;
 	}
 
+	const branchSaveButtonDefaults = new WeakMap();
+
+	function branchChangeBlockedReason(preview, form, doc) {
+		const policySelector =
+			'.ran-booster-deployment-policy-input, select[name="ran_booster[deployment_policy]"]';
+		const policyInput =
+			findFormControl(form, policySelector) ||
+			doc?.querySelector?.(policySelector);
+		const policyDisabled = policyInput
+			? policyInput.value === 'disabled'
+			: preview.getAttribute(
+					'data-ran-booster-branch-policy-disabled'
+				) === '1';
+		if (policyDisabled) {
+			return 'disabled';
+		}
+		if (preview.getAttribute('data-ran-booster-branch-paused') === '1') {
+			return 'paused';
+		}
+		if (
+			preview.getAttribute('data-ran-booster-branch-working-copy') === '1'
+		) {
+			return 'working_copy';
+		}
+		return null;
+	}
+
+	function branchChangePreviewSummary(
+		targetBranch,
+		savedBranch,
+		deployedCommit,
+		blockedReason
+	) {
+		if (blockedReason === 'disabled') {
+			return __(
+				'Updates are set to Disabled, so changing the branch cannot be saved or installed. Change Updates to Manual or Automatic to install another branch.',
+				'ran-booster'
+			);
+		}
+		if (blockedReason === 'paused') {
+			return __(
+				'Branch updates are paused by a site setting, so changing the branch cannot be saved or installed right now.',
+				'ran-booster'
+			);
+		}
+		if (blockedReason === 'working_copy') {
+			return __(
+				'This package is a version-controlled working copy, so Booster cannot install another branch on save. Update it through its version-control workflow.',
+				'ran-booster'
+			);
+		}
+		if (!targetBranch) {
+			return deployedCommit
+				? sprintf(
+						/* translators: 1: currently stored branch name, 2: short deployed commit hash. */
+						__(
+							"Saving installs the repository's default branch now, replacing %1$s @ %2$s.",
+							'ran-booster'
+						),
+						savedBranch,
+						deployedCommit
+					)
+				: sprintf(
+						/* translators: %s: currently stored branch name. */
+						__(
+							"Saving installs the repository's default branch now, replacing %s.",
+							'ran-booster'
+						),
+						savedBranch
+					);
+		}
+
+		return deployedCommit
+			? sprintf(
+					/* translators: 1: target branch name, 2: currently stored branch name, 3: short deployed commit hash. */
+					__(
+						'Saving installs the %1$s branch now, replacing %2$s @ %3$s.',
+						'ran-booster'
+					),
+					targetBranch,
+					savedBranch,
+					deployedCommit
+				)
+			: sprintf(
+					/* translators: 1: target branch name, 2: currently stored branch name. */
+					__(
+						'Saving installs the %1$s branch now, replacing %2$s.',
+						'ran-booster'
+					),
+					targetBranch,
+					savedBranch
+				);
+	}
+
+	function syncBranchChangeSaveButton(button, willInstall) {
+		if (!button) {
+			return;
+		}
+		if (!branchSaveButtonDefaults.has(button)) {
+			branchSaveButtonDefaults.set(button, {
+				hxRequest: button.getAttribute?.('hx-request') ?? null,
+				busyLabel:
+					button.getAttribute?.('data-ran-booster-busy-label') ??
+					null,
+				busyMessage:
+					button.getAttribute?.('data-ran-booster-busy-message') ??
+					null,
+			});
+		}
+		if (willInstall) {
+			button.removeAttribute?.('hx-request');
+			button.setAttribute?.(
+				'data-ran-booster-busy-label',
+				__('Saving and installing…', 'ran-booster')
+			);
+			button.setAttribute?.(
+				'data-ran-booster-busy-message',
+				__(
+					'Saving package settings and installing the new branch. This can take a few seconds.',
+					'ran-booster'
+				)
+			);
+			return;
+		}
+		const defaults = branchSaveButtonDefaults.get(button);
+		if (defaults.hxRequest !== null) {
+			button.setAttribute?.('hx-request', defaults.hxRequest);
+		}
+		if (defaults.busyLabel !== null) {
+			button.setAttribute?.(
+				'data-ran-booster-busy-label',
+				defaults.busyLabel
+			);
+		}
+		if (defaults.busyMessage !== null) {
+			button.setAttribute?.(
+				'data-ran-booster-busy-message',
+				defaults.busyMessage
+			);
+		}
+	}
+
+	function syncBranchChangePreview(input) {
+		const container =
+			input.closest?.('.ran-booster-settings-field, td') ||
+			input.parentElement;
+		const preview = container?.querySelector?.(
+			'[data-ran-booster-branch-change-preview]'
+		);
+		if (!preview) {
+			return;
+		}
+		const form = input.form || null;
+		const doc = input.ownerDocument || document;
+		const saveButton =
+			findFormControl(form, '[data-ran-booster-package-settings-save]') ||
+			doc?.querySelector?.('[data-ran-booster-package-settings-save]') ||
+			null;
+		const savedBranch = (
+			preview.getAttribute('data-ran-booster-saved-branch') || ''
+		).trim();
+		const summary = preview.querySelector(
+			'[data-ran-booster-branch-change-summary]'
+		);
+		const nextBranch = (input.value || '').trim();
+		if (!savedBranch || nextBranch === savedBranch) {
+			preview.hidden = true;
+			if (summary) {
+				summary.textContent = '';
+			}
+			syncBranchChangeSaveButton(saveButton, false);
+			return;
+		}
+		const warnings = preview.querySelectorAll
+			? Array.from(
+					preview.querySelectorAll(
+						'[data-ran-booster-branch-change-warning]'
+					)
+				)
+			: [];
+		const blockedReason = branchChangeBlockedReason(preview, form, doc);
+		const deployedCommit = (
+			preview.getAttribute('data-ran-booster-deployed-commit') || ''
+		).trim();
+		if (summary) {
+			summary.textContent = branchChangePreviewSummary(
+				nextBranch,
+				savedBranch,
+				deployedCommit,
+				blockedReason
+			);
+		}
+		warnings.forEach(function (warning) {
+			warning.hidden = blockedReason !== null;
+		});
+		syncBranchChangeSaveButton(saveButton, blockedReason === null);
+		preview.hidden = false;
+	}
+
 	function initRepositoryPicker() {
 		cleanupPicker();
 		const listeners = new AbortController();
@@ -581,9 +780,25 @@
 				'.ran-booster-credential-input, .ran-booster-branch-input'
 			)
 			.forEach(function (input) {
+				const isBranch = input.classList.contains(
+					'ran-booster-branch-input'
+				);
+				if (isBranch) {
+					syncBranchChangePreview(input);
+					input.addEventListener(
+						'input',
+						function () {
+							syncBranchChangePreview(input);
+						},
+						{ signal: listeners.signal }
+					);
+				}
 				input.addEventListener(
 					'change',
 					function () {
+						if (isBranch) {
+							syncBranchChangePreview(input);
+						}
 						dispatchRepositoryContextChanged(
 							input.form,
 							input.classList.contains(
@@ -592,6 +807,28 @@
 								? 'credential'
 								: 'branch'
 						);
+					},
+					{ signal: listeners.signal }
+				);
+			});
+
+		document
+			.querySelectorAll(
+				'.ran-booster-deployment-policy-input, select[name="ran_booster[deployment_policy]"]'
+			)
+			.forEach(function (policyInput) {
+				policyInput.addEventListener(
+					'change',
+					function () {
+						const branchInput =
+							findFormControl(
+								policyInput.form,
+								'.ran-booster-branch-input'
+							) ||
+							document.querySelector('.ran-booster-branch-input');
+						if (branchInput) {
+							syncBranchChangePreview(branchInput);
+						}
 					},
 					{ signal: listeners.signal }
 				);

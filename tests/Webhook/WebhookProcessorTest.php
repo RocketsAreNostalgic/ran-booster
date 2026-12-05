@@ -430,12 +430,10 @@ final class WebhookProcessorTest extends TestCase {
 				self::assertTrue( rename( $capture_directory . '.moved', $capture_directory ) );
 			}
 		};
-		$lock            = $capture_directory . '/ran-booster-debug.php.lock';
+		$capture_file    = $capture_directory . '/ran-booster-debug.php';
 		if ( ! $temporary_file_failure ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Replace only the fixture lock with a real warning-producing storage failure.
-			self::assertTrue( unlink( $lock ) );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- fopen cannot open a directory for writing.
-			self::assertTrue( mkdir( $lock, 0700 ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make the capture file read-only so fopen emits a real PHP warning during append.
+			self::assertTrue( chmod( $capture_file, 0400 ) );
 		}
 		$settings = array();
 		foreach ( array(
@@ -523,12 +521,9 @@ final class WebhookProcessorTest extends TestCase {
 					ini_set( $key, $value );
 				}
 			}
-			if ( is_dir( $lock ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only the owned failing lock directory.
-				rmdir( $lock );
-			} else {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the owned original lock file.
-				unlink( $lock );
+			if ( is_file( $capture_file ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore write permission before cleanup.
+				chmod( $capture_file, 0600 );
 			}
 			foreach ( array( '/capture/ran-booster-debug.php', '/php.log' ) as $file ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this subprocess's capture and direct log fixtures.

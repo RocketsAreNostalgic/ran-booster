@@ -142,14 +142,14 @@ final class PackageOperationServiceTest extends TestCase {
 			$this->input(
 				'edit-plugin',
 				array(
-					'branch'                   => 'develop',
+					'deployment_policy'        => DeploymentPolicy::AUTOMATIC->value,
 					'repository_check_skipped' => '1',
 				)
 			)
 		);
 
 		self::assertIsString( $redirect );
-		self::assertSame( 'develop', $package->get_branch() );
+		self::assertSame( DeploymentPolicy::AUTOMATIC, $package->get_deployment_policy() );
 		$query = $this->redirect_query( $redirect );
 		self::assertSame( 'edit-unverified', $query['ran_booster_result'] );
 		self::assertSame( 'example/example.php', $query['package'] );
@@ -323,7 +323,13 @@ final class PackageOperationServiceTest extends TestCase {
 	public function test_an_ordinary_edit_save_redirects_with_the_plain_edit_marker(): void {
 		$dashboard = $this->dashboard( new OperationCoordinator(), $this->plugin() );
 
-		$redirect = $dashboard->post_package_operation( 'edit-plugin', $this->input( 'edit-plugin', array( 'branch' => 'develop' ) ) );
+		$redirect = $dashboard->post_package_operation(
+			'edit-plugin',
+			$this->input(
+				'edit-plugin',
+				array( 'deployment_policy' => DeploymentPolicy::AUTOMATIC->value )
+			)
+		);
 
 		self::assertIsString( $redirect );
 		self::assertSame( 'edit', $this->redirect_query( $redirect )['ran_booster_result'] );
@@ -334,20 +340,20 @@ final class PackageOperationServiceTest extends TestCase {
 		$dashboard = $this->dashboard( new OperationCoordinator(), $package );
 		$checks    = array();
 
-		foreach ( array( 'feature/verified-after-save', 'feature/saved-again' ) as $branch ) {
+		foreach ( array( DeploymentPolicy::AUTOMATIC, DeploymentPolicy::MANUAL ) as $policy ) {
 			$redirect = $dashboard->post_package_operation(
 				'edit-plugin',
 				$this->input(
 					'edit-plugin',
 					array(
-						'branch'          => $branch,
-						'expected_branch' => (string) $package->get_branch(),
+						'deployment_policy'          => $policy->value,
+						'expected_deployment_policy' => $package->get_deployment_policy()->value,
 					)
 				)
 			);
 
 			self::assertIsString( $redirect );
-			self::assertSame( $branch, $package->get_branch() );
+			self::assertSame( $policy, $package->get_deployment_policy() );
 			$query = $this->redirect_query( $redirect );
 			self::assertSame( 'ran-booster-plugins', $query['page'] );
 			self::assertSame( 'example/example.php', $query['package'] );

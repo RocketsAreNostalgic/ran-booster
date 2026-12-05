@@ -1035,7 +1035,7 @@ final class ReleaseManagementDisplay {
 			? __( 'Preview also includes alpha, beta and release-candidate builds. Switching affects future eligibility only and resets Automatic updates to Manual.', 'ran-booster' )
 			: ( 'branch' === $mode
 				? __( 'Stable follows final published releases. Preview also includes eligible alpha, beta and release-candidate builds. Drafts remain excluded.', 'ran-booster' )
-					: __( 'Stable follows final published releases. Preview also includes prereleases.', 'ran-booster' ) ) );
+					: __( 'Stable follows final published releases. Preview also includes pre-releases.', 'ran-booster' ) ) );
 		?>
 		<fieldset class="ran-booster-release-track-control<?php echo $disabled ? ' is-disabled' : ''; ?>"<?php disabled( $disabled ); ?><?php echo 'branch' === $mode ? ' data-ran-booster-release-channel-control' : ''; ?>>
 			<legend class="screen-reader-text"><?php esc_html_e( 'Release track', 'ran-booster' ); ?></legend>

@@ -249,7 +249,7 @@ if ( ! $word_press_enabled && 'plugin' === $package_view->get_type() && current_
 		),
 		is_multisite() ? network_admin_url( 'themes.php' ) : admin_url( 'themes.php' )
 	);
-	$word_press_action_label = __( 'Activate theme', 'ran-booster' );
+	$word_press_action_label = is_multisite() ? __( 'Enable theme', 'ran-booster' ) : __( 'Activate theme', 'ran-booster' );
 }
 $show_package_operation_actions = $show_branch_operations || ( is_string( $word_press_action_url ) && is_string( $word_press_action_label ) );
 $package_settings_save_label    = 'plugin' === $package_view->get_type()

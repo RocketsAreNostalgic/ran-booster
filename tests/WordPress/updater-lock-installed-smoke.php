@@ -123,7 +123,7 @@ final class RAN_Booster_UpdaterLockInstalledSmoke {
 			$operation();
 			throw new RuntimeException( 'A native query failure must be translated.' );
 		} catch ( DeploymentStorageFailure $caught ) {
-			$this->check( $injected && 'RAN Booster could not safely store deployment state.' === $caught->getMessage(), 'Native read/write failures must retain the safe Core storage classification.' );
+			$this->check( $injected && 'Booster could not safely store deployment state.' === $caught->getMessage(), 'Native read/write failures must retain the safe Core storage classification.' );
 		} finally {
 			remove_filter( 'query', $filter );
 			$this->database->suppress_errors( $previous );

@@ -106,7 +106,7 @@ switch ( $ran_booster_phase ) {
 		$ran_booster_assert( ( $ran_booster_superseded ? false : $ran_booster_extension ) === get_option( GitHubSupplierNotice::OPTION ), 'the shown supplier differs from the current one' );
 		$ran_booster_output = $ran_booster_render();
 		$ran_booster_assert(
-			str_contains( $ran_booster_output, $ran_booster_superseded ? 'GitHub is provided by RAN Booster GitHub Provider Extension Fixture.' : 'GitHub is provided by RAN Booster again.' ),
+			str_contains( $ran_booster_output, $ran_booster_superseded ? 'GitHub is provided by RAN Booster GitHub Provider Extension Fixture.' : 'GitHub is provided by Booster again.' ),
 			'the administrator sees the supplier notice'
 		);
 		wp_cache_delete( GitHubSupplierNotice::OPTION, 'options' );

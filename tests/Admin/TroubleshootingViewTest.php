@@ -2802,7 +2802,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'id="ran-booster-repository-integrations-heading" class="ran-booster-section__title">Repository integrations</h3>', $html );
 		self::assertStringNotContainsString( 'Review managed repositories and available integrations.', $html );
 		self::assertSame( 2, substr_count( $html, 'ran-booster-status-summary--pending' ) );
-		self::assertStringContainsString( '<strong>Webhook signing</strong> <span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">No secret saved</span>', $html );
+		self::assertStringContainsString( '<strong>Webhook secrets</strong> <span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">No secret saved</span>', $html );
 		self::assertStringContainsString( '<strong>No credential saved</strong> <span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">Not set up</span>', $html );
 		self::assertStringNotContainsString( 'ran-booster-status-dot', $html );
 		self::assertStringNotContainsString( 'ran-booster-status-summary--attention', $html );
@@ -4362,7 +4362,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'Repository push', $setup_html );
 		self::assertStringContainsString( 'Open Bitbucket instructions', $setup_html );
 		self::assertStringContainsString( 'Detailed manual setup and troubleshooting', $setup_html );
-		self::assertStringNotContainsString( 'Choose a signing secret', $setup_html );
+		self::assertStringNotContainsString( 'Choose a webhook secret', $setup_html );
 		self::assertStringNotContainsString( 'Manage webhook automatically', $setup_html );
 		self::assertStringNotContainsString( 'enable Automatic from package settings', $setup_html );
 		self::assertStringNotContainsString( 'GitHub', $setup_html );
@@ -4716,7 +4716,7 @@ final class TroubleshootingViewTest extends TestCase {
 		$this->assert_flat_profile_layout( $html );
 		self::assertStringContainsString( 'id="ran-booster-provider-profile-region"', $html );
 		self::assertStringContainsString( '<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1">Webhook secrets</h2>', $html );
-		self::assertStringContainsString( 'Manage local signing material used to verify Bitbucket webhook deliveries.', $html );
+		self::assertStringContainsString( 'Manage the webhook secrets that verify Bitbucket webhook deliveries.', $html );
 		self::assertStringContainsString( '>Add webhook secret</button>', $html );
 		self::assertStringContainsString( 'ran-booster-provider-management-table--webhook', $html );
 		self::assertStringContainsString( '<strong>Workspace hook</strong>', $html );

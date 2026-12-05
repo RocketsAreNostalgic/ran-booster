@@ -130,7 +130,7 @@ const renderListingObservations = (
 			'ran-booster'
 		),
 		prerelease_not_allowed: __(
-			'Prereleases are excluded from the selected track.',
+			'Pre-releases are excluded from the selected track.',
 			'ran-booster'
 		),
 	};
@@ -230,7 +230,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				selected.candidate.version
 			);
 		}
-		setStatus(__('Release candidates loaded', 'ran-booster'), '');
+		setStatus(__('Releases loaded', 'ran-booster'), '');
 	};
 	const canInspect = (relationship) =>
 		relationship === 'newer' ||
@@ -890,7 +890,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				showPlaceholder(false);
 			}
 			if (branch) {
-				setStatus(__('Release candidates loaded', 'ran-booster'), '');
+				setStatus(__('Releases loaded', 'ran-booster'), '');
 			} else if (selected) {
 				if (review) {
 					review.hidden = false;
@@ -2472,7 +2472,7 @@ function initializeCreateReleaseWorkflow() {
 		);
 		if (noRelease && includesPrereleases()) {
 			statusHeading = wp.i18n.__(
-				'No eligible stable release or prerelease found',
+				'No eligible stable release or pre-release found',
 				'ran-booster'
 			);
 			statusMessage = wp.i18n.__(
@@ -2600,7 +2600,7 @@ function initializeCreateReleaseWorkflow() {
 		}
 		setChoiceState('available');
 		setStatus(
-			wp.i18n.__('Release candidates loaded', 'ran-booster'),
+			wp.i18n.__('Releases loaded', 'ran-booster'),
 			wp.i18n.sprintf(
 				/* translators: %d: number of eligible releases. */
 				wp.i18n._n(

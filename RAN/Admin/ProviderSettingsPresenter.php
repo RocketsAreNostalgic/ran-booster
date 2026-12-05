@@ -2217,8 +2217,8 @@ final readonly class ProviderSettingsPresenter {
 			'webhook'    => array(
 				'tone'        => $webhook_problem ? 'attention' : ( 0 < $webhook_count ? 'ready' : 'pending' ),
 				'status'      => $webhook_problem ? __( 'Needs attention', 'ran-booster' ) : ( 0 === $webhook_count ? __( 'No secret saved', 'ran-booster' ) : __( 'Ready locally', 'ran-booster' ) ),
-				'heading'     => __( 'Webhook signing', 'ran-booster' ),
-				'description' => $storage_unavailable ? __( 'Restore encrypted credential storage before Push-to-Deploy can verify signed deliveries.', 'ran-booster' ) : ( 0 < $exceeded_limit ? sprintf( /* translators: %d: the Git provider's signing-secret limit. */ __( 'Signed deliveries are refused while more than %d secrets are saved. Remove secrets or raise RAN_BOOSTER_MAX_WEBHOOK_SECRETS.', 'ran-booster' ), $exceeded_limit ) : ( $webhook_attention ? __( 'Review saved signing material whose configuration or managed-package usage could not be confirmed.', 'ran-booster' ) : ( 0 === $webhook_count ? ( 0 < $automatic_count ? __( 'Automatic branch deployments require local signing material before Git provider webhooks can be used safely.', 'ran-booster' ) : __( 'Add local signing material before configuring a Git provider webhook.', 'ran-booster' ) ) : sprintf( /* translators: %d is the number of local secrets that can verify signed deliveries. */ _n( '%d local secret can verify signed deliveries. It does not prove a remote webhook exists.', '%d local secrets can verify signed deliveries. They do not prove a remote webhook exists.', $webhook_count, 'ran-booster' ), $webhook_count ) ) ) ),
+				'heading'     => __( 'Webhook secrets', 'ran-booster' ),
+				'description' => $storage_unavailable ? __( 'Restore encrypted credential storage before Push-to-Deploy can verify signed deliveries.', 'ran-booster' ) : ( 0 < $exceeded_limit ? sprintf( /* translators: %d: the Git provider's webhook-secret limit. */ __( 'Signed deliveries are refused while more than %d secrets are saved. Remove secrets or raise RAN_BOOSTER_MAX_WEBHOOK_SECRETS.', 'ran-booster' ), $exceeded_limit ) : ( $webhook_attention ? __( 'Review saved webhook secrets whose configuration or managed-package usage could not be confirmed.', 'ran-booster' ) : ( 0 === $webhook_count ? ( 0 < $automatic_count ? __( 'Automatic branch deployments require a webhook secret before Git provider webhooks can be used safely.', 'ran-booster' ) : __( 'Add a webhook secret before configuring a Git provider webhook.', 'ran-booster' ) ) : sprintf( /* translators: %d is the number of local secrets that can verify signed deliveries. */ _n( '%d local secret can verify signed deliveries. It does not prove a remote webhook exists.', '%d local secrets can verify signed deliveries. They do not prove a remote webhook exists.', $webhook_count, 'ran-booster' ), $webhook_count ) ) ) ),
 			),
 		);
 	}
@@ -2463,7 +2463,7 @@ final readonly class ProviderSettingsPresenter {
 	private function profile_copy( string $label ): array {
 		return array(
 			'credential_management_description' => sprintf( /* translators: %s is the repository provider name. */ __( 'Manage saved credentials used for %s repository access.', 'ran-booster' ), $label ),
-			'secret_management_description'     => sprintf( /* translators: %s is the repository provider name. */ __( 'Manage local signing material used to verify %s webhook deliveries.', 'ran-booster' ), $label ),
+			'secret_management_description'     => sprintf( /* translators: %s is the repository provider name. */ __( 'Manage the webhook secrets that verify %s webhook deliveries.', 'ran-booster' ), $label ),
 		);
 	}
 }

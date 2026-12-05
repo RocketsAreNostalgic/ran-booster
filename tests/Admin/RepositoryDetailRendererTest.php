@@ -727,7 +727,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 		);
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( '<h3 id="ran-booster-repository-release-heading">Releases</h3>', $html );
+		self::assertStringContainsString( '<h3 id="ran-booster-repository-release-heading">Release publishing</h3>', $html );
 		self::assertStringContainsString( 'Release workflow status is unavailable in this view.', $html );
 		self::assertStringContainsString( 'Open Theme settings', $html );
 		self::assertStringNotContainsString( 'Assess release setup', $html );

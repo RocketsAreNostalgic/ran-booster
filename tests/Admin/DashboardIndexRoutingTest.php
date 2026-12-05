@@ -1888,7 +1888,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertSame( 'repo-route', $data['requested_repository_id'] );
 		self::assertSame( 'repo-route', $data['selected_repository_row']['repository_id'] );
 		self::assertSame( 'attention', $data['webhook_summary']['tone'] );
-		self::assertStringContainsString( 'Automatic branch deployments require local signing material', $data['webhook_summary']['description'] );
+		self::assertStringContainsString( 'Automatic branch deployments require a webhook secret', $data['webhook_summary']['description'] );
 		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed route model is rendered through the production view.
 		extract( $data );
 		ob_start();

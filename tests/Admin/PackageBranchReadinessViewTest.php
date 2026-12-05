@@ -117,11 +117,11 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringContainsString( 'panel=repositories&amp;repository=repo-42&amp;repository_view=branch', $html );
 		self::assertStringNotContainsString( '#ran-booster-managed-webhook-repositories-heading', $html );
 		self::assertStringNotContainsString( 'Remote webhook', $html );
-		self::assertStringNotContainsString( 'Signing secret', $html );
-		self::assertStringNotContainsString( 'Local receiver', $html );
-		self::assertStringNotContainsString( 'A repository-specific signing secret is saved.', $html );
+		self::assertStringNotContainsString( 'Webhook secret', $html );
+		self::assertStringNotContainsString( 'Webhook receiver', $html );
+		self::assertStringNotContainsString( 'A repository-specific webhook secret is saved.', $html );
 		self::assertStringNotContainsString( 'href="https://github.com/owner/example/settings/hooks"', $html );
-		self::assertStringNotContainsString( 'Manage signing secrets', $html );
+		self::assertStringNotContainsString( 'Webhook secrets', $html );
 		self::assertStringNotContainsString( 'Setup instructions', $html );
 		self::assertStringNotContainsString( 'Booster Activity', $html );
 		self::assertStringNotContainsString( 'ran-booster-readiness-actions__links', $html );
@@ -373,7 +373,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringContainsString( 'Local <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42&amp;repository_view=branch">webhook requirements</a> need attention.', $html );
 		self::assertStringContainsString( 'Manage webhooks', $html );
 		self::assertStringNotContainsString( 'Review WordPress URLs', $html );
-		self::assertStringNotContainsString( 'Manage signing secrets', $html );
+		self::assertStringNotContainsString( 'Webhook secrets', $html );
 		self::assertStringNotContainsString( 'The local webhook endpoint needs attention.', $html );
 		self::assertStringNotContainsString( 'GitHub', $html );
 	}

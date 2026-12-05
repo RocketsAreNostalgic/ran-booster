@@ -520,7 +520,7 @@ final class WebhookDisplayModel {
 		/* translators: %s: repository provider name. */
 		$lifecycle = sprintf( __( 'Webhook management never enables Automatic deployment. Blueprint import, plugin deactivation and plugin deletion do not contact %s or remove remote hooks.', 'ran-booster' ), $provider_label );
 		/* translators: %s: repository provider name. */
-		$cleanup = sprintf( __( 'Switching a package to Published releases does not remove the remote hook or Core signing material. Remove the webhook on %s first, then remove any unused local signing material in Core.', 'ran-booster' ), $provider_label );
+		$cleanup = sprintf( __( 'Switching a package to Published releases does not remove the remote hook or webhook secret. Remove the webhook on %s first, then remove any unused webhook secrets in Booster.', 'ran-booster' ), $provider_label );
 
 		return array(
 			array(

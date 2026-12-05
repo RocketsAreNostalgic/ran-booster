@@ -16,8 +16,15 @@ function __( string $message, string $domain = 'default' ): string {
 	return $message; }
 function wp_die( string $message ): never {
 	throw new \RuntimeException( 'denied:' . $message ); }
-function wp_unslash( mixed $value ): mixed {
-	return $value; }
+if ( ! function_exists( __NAMESPACE__ . '\\wp_unslash' ) ) {
+	function wp_unslash( mixed $value ): mixed {
+		if ( is_array( $value ) ) {
+			return array_map( __NAMESPACE__ . '\\wp_unslash', $value );
+		}
+
+		return is_string( $value ) ? stripslashes( $value ) : $value;
+	}
+}
 function sanitize_key( string $value ): string {
 	return strtolower( preg_replace( '/[^a-z0-9_\-]/', '', strtolower( $value ) ) ?? '' ); }
 function check_admin_referer( string $action, string $query_arg = '_wpnonce' ): bool {

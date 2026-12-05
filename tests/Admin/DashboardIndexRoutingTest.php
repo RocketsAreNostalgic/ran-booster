@@ -5406,9 +5406,9 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertFalse( $page['unavailable'] );
 		self::assertCount( 1, $page['items'] );
 		self::assertSame( 'example/second.php', $page['items'][0]['subject_identity'] );
-		self::assertStringContainsString( "BINARY subject_identity = 'example/second.php'", implode( "\n", $database->reads ) );
-		self::assertStringContainsString( 'SELECT DISTINCT BINARY provider AS provider', implode( "\n", $database->reads ) );
-		self::assertStringContainsString( 'SELECT DISTINCT BINARY provider AS provider, BINARY subject_type AS subject_type, BINARY subject_identity AS subject_identity', implode( "\n", $database->reads ) );
+		self::assertStringContainsString( "CAST(subject_identity AS BINARY) = CAST('example/second.php' AS BINARY)", implode( "\n", $database->reads ) );
+		self::assertStringContainsString( 'SELECT DISTINCT CAST(provider AS BINARY) AS provider', implode( "\n", $database->reads ) );
+		self::assertStringContainsString( 'SELECT DISTINCT CAST(provider AS BINARY) AS provider, CAST(subject_type AS BINARY) AS subject_type, CAST(subject_identity AS BINARY) AS subject_identity', implode( "\n", $database->reads ) );
 		self::assertStringNotContainsString( 'SELECT * FROM wp_ran_booster_activity WHERE', implode( "\n", array_slice( $database->reads, 0, 2 ) ) );
 		self::assertStringNotContainsString( 'package_type IN', implode( "\n", $database->reads ) );
 	}
@@ -5490,7 +5490,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertSame( 'GitHub · Plugin: same/package.php', $page['filter_options']['packages'][1]['label'] );
 		self::assertSame( array( 'same/package.php', 'same/Package.php', 'same/package.php', 'org/example', 'bb', 'bb' ), array_column( $page['items'], 'subject_identity' ) );
 		self::assertSame( array( 'credential.validate', 'diagnostics.run' ), array_slice( array_column( $page['items'], 'operation' ), 4 ) );
-		self::assertStringContainsString( 'SELECT BINARY provider AS provider, MAX(CASE WHEN BINARY subject_type IN', $database->reads[0] );
+		self::assertStringContainsString( 'SELECT CAST(provider AS BINARY) AS provider, MAX(CASE WHEN CAST(subject_type AS BINARY) IN', $database->reads[0] );
 		self::assertStringNotContainsString( 'SELECT *', $database->reads[0] );
 		$_GET = array( 'activity_package' => wp_json_encode( array( 'gh', 'plugin', 'same/Package.php' ) ) );
 		$page = $presenter->activity();
@@ -6068,19 +6068,19 @@ final class DashboardActivityWpdb implements \RAN\Storage\DeploymentWriteConnect
 		$this->reads[] = $query;
 		if ( str_contains( $query, 'FROM wp_ran_booster_activity ' ) ) {
 			$rows = $this->activity_rows;
-			if ( str_contains( $query, "NOT (BINARY subject_type IN ('plugin','theme') AND BINARY subject_identity <> '')" ) ) {
+			if ( str_contains( $query, "NOT (CAST(subject_type AS BINARY) IN (CAST('plugin' AS BINARY),CAST('theme' AS BINARY)) AND CAST(subject_identity AS BINARY) <> CAST('' AS BINARY))" ) ) {
 				$rows = array_values( array_filter( $rows, static fn ( array $row ): bool => ! in_array( $row['subject_type'], array( 'plugin', 'theme' ), true ) || '' === $row['subject_identity'] ) );
 			}
-			if ( preg_match( "/BINARY provider = '([^']+)'/", $query, $filter ) ) {
+			if ( preg_match( "/CAST\\(provider AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\)/", $query, $filter ) ) {
 				$rows = array_values( array_filter( $rows, static fn ( array $row ): bool => ( $row['provider'] ?? null ) === $filter[1] ) );
 			}
-			if ( preg_match( "/BINARY subject_type = '([^']+)'/", $query, $filter ) ) {
+			if ( preg_match( "/CAST\\(subject_type AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\)/", $query, $filter ) ) {
 				$rows = array_values( array_filter( $rows, static fn ( array $row ): bool => $row['subject_type'] === $filter[1] ) );
 			}
-			if ( preg_match( "/BINARY subject_identity = '([^']+)'/", $query, $filter ) ) {
+			if ( preg_match( "/CAST\\(subject_identity AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\)/", $query, $filter ) ) {
 				$rows = array_values( array_filter( $rows, static fn ( array $row ): bool => $row['subject_identity'] === $filter[1] ) );
 			}
-			if ( str_contains( $query, 'SELECT DISTINCT BINARY provider AS provider, BINARY subject_type AS subject_type, BINARY subject_identity AS subject_identity' ) ) {
+			if ( str_contains( $query, 'SELECT DISTINCT CAST(provider AS BINARY) AS provider, CAST(subject_type AS BINARY) AS subject_type, CAST(subject_identity AS BINARY) AS subject_identity' ) ) {
 				$packages = array();
 				foreach ( $rows as $row ) {
 					if ( ! in_array( $row['subject_type'], array( 'plugin', 'theme' ), true ) || '' === $row['subject_identity'] ) {
@@ -6090,7 +6090,7 @@ final class DashboardActivityWpdb implements \RAN\Storage\DeploymentWriteConnect
 				}
 				return array_map( static fn ( array $row ): object => (object) $row, array_values( $packages ) );
 			}
-			if ( str_contains( $query, 'SELECT BINARY provider AS provider, MAX(CASE WHEN BINARY subject_type IN' ) ) {
+			if ( str_contains( $query, 'SELECT CAST(provider AS BINARY) AS provider, MAX(CASE WHEN CAST(subject_type AS BINARY) IN' ) ) {
 				$providers = array();
 				foreach ( $rows as $row ) {
 					$key                 = (string) ( $row['provider'] ?? '' );

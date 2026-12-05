@@ -129,7 +129,7 @@ class LocalDataRemover {
 			throw new RuntimeException( 'Booster could not verify recorded work before cleanup.' );
 		}
 		$options = $database->prepare(
-			'SELECT option_name FROM %i WHERE BINARY option_name = BINARY %s',
+			'SELECT option_name FROM %i WHERE CAST(option_name AS BINARY) = CAST(%s AS BINARY)',
 			$database->options,
 			Database::VERSION_OPTION
 		);
@@ -175,7 +175,7 @@ class LocalDataRemover {
 		if ( 1 !== count( $found ) || ! $this->table_name_matches_mode( $table, $found[0]->table_name ?? null, $mode ) ) {
 			throw new RuntimeException( 'Booster could not verify recorded work before cleanup.' );
 		}
-		$query = $database->prepare( "SELECT id FROM %i WHERE state IS NULL OR BINARY state NOT IN (BINARY 'succeeded', BINARY 'failed', BINARY 'needs_attention') OR (BINARY state = BINARY 'needs_attention' AND (resolved_at IS NULL OR resolved_by IS NULL)) LIMIT 1", $table );
+		$query = $database->prepare( "SELECT id FROM %i WHERE state IS NULL OR CAST(state AS BINARY) NOT IN (CAST('succeeded' AS BINARY), CAST('failed' AS BINARY), CAST('needs_attention' AS BINARY)) OR (CAST(state AS BINARY) = CAST('needs_attention' AS BINARY) AND (resolved_at IS NULL OR resolved_by IS NULL)) LIMIT 1", $table );
 		if ( array() !== $this->custody_rows( $database, $query ) ) {
 			throw new RuntimeException( 'Booster has unfinished work that must be resolved before cleanup.' );
 		}
@@ -266,7 +266,7 @@ class LocalDataRemover {
 			return false;
 		}
 		try {
-			$query = $database->prepare( 'SELECT option_name FROM %i WHERE BINARY option_name = BINARY %s LIMIT 1', $database->options, $option );
+			$query = $database->prepare( 'SELECT option_name FROM %i WHERE CAST(option_name AS BINARY) = CAST(%s AS BINARY) LIMIT 1', $database->options, $option );
 			return array() === $this->custody_rows( $database, $query );
 		} catch ( \Throwable ) {
 			return false;

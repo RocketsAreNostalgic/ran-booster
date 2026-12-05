@@ -281,10 +281,10 @@ class ManagedReleaseStore {
 		$this->assert_identity( $type, $identifier );
 		$database  = $this->read_connection();
 		$arguments = null === $token
-			? array( ran_booster_table_name(), self::type_id( $type ), $identifier )
-			: array( ran_booster_table_name(), self::type_id( $type ), $identifier, $token );
+			? array( ran_booster_table_name(), self::type_id( $type ), $identifier, $identifier )
+			: array( ran_booster_table_name(), self::type_id( $type ), $identifier, $identifier, $token );
 		$query     = $database->prepare(
-			'SELECT p.*, p.package_type AS type FROM %i p WHERE package_type = %d AND package = %s' . ( null !== $token ? ' AND BINARY adoption_token = BINARY %s' : '' ) . ' LIMIT 2' . ( $lock ? ' FOR UPDATE' : '' ),
+			'SELECT p.*, p.package_type AS type FROM %i p WHERE package_type = %d AND package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY)' . ( null !== $token ? ' AND CAST(adoption_token AS BINARY) = CAST(%s AS BINARY)' : '' ) . ' LIMIT 2' . ( $lock ? ' FOR UPDATE' : '' ),
 			...$arguments
 		);
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery -- Prepared immediately above.

@@ -124,7 +124,7 @@ class CredentialExpiryObservationStore {
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Compare the exact option snapshot so concurrent entry updates cannot overwrite one another.
 			$updated = $wpdb->query(
 				$wpdb->prepare(
-					"UPDATE {$wpdb->options} SET option_value = %s, autoload = 'off' WHERE option_name = %s AND BINARY option_value = BINARY %s",
+					"UPDATE {$wpdb->options} SET option_value = %s, autoload = 'off' WHERE option_name = %s AND CAST(option_value AS BINARY) = CAST(%s AS BINARY)",
 					maybe_serialize( $replacement ),
 					self::OPTION_NAME,
 					maybe_serialize( $expected )

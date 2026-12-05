@@ -494,7 +494,7 @@ namespace RAN\Tests\Deployment {
 			if ( preg_match( '/^SELECT \* FROM `[^`]+` WHERE package_type = [12] FOR UPDATE$/', $query ) === 1 ) {
 				return array_map( static fn ( string $package, array $row ): object => (object) array_merge( $row, array( 'package' => $package ) ), array_keys( $this->management_rows ), array_values( $this->management_rows ) );
 			}
-			if ( ( str_starts_with( $query, 'SELECT package, adoption_token' ) || str_starts_with( $query, 'SELECT *' ) ) && preg_match( "/BINARY package = BINARY '([^']+)'/", $query, $match ) === 1 ) {
+			if ( ( str_starts_with( $query, 'SELECT package, adoption_token' ) || str_starts_with( $query, 'SELECT *' ) ) && preg_match( "/package = '([^']+)' AND CAST\\(package AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\)/", $query, $match ) === 1 && $match[1] === $match[2] ) {
 				$identifier = stripslashes( $match[1] );
 				if ( $this->deadlock_next_management_lock && str_ends_with( $query, ' FOR UPDATE' ) ) {
 					$this->deadlock_next_management_lock = false;
@@ -568,7 +568,7 @@ namespace RAN\Tests\Deployment {
 							&& stripslashes( $matches[2] ) === $row['package_slug']
 					)
 				);
-				if ( preg_match( "/LOCATE\\(BINARY '((?:\\\\.|[^'])*)', BINARY latest\\.request_json\\)/", $query, $fragment_match ) === 1 ) {
+				if ( preg_match( "/LOCATE\\(CAST\\('((?:\\\\.|[^'])*)' AS BINARY\\), CAST\\(latest\\.request_json AS BINARY\\)\\)/", $query, $fragment_match ) === 1 ) {
 					$fragment = stripslashes( $fragment_match[1] );
 					$rows     = array_values( array_filter( $rows, static fn ( array $row ): bool => str_contains( (string) $row['request_json'], $fragment ) ) );
 				}
@@ -597,7 +597,7 @@ namespace RAN\Tests\Deployment {
 							&& null !== ( $row['finished_at'] ?? null )
 					)
 				);
-				if ( preg_match( "/LOCATE\\(BINARY '((?:\\\\.|[^'])*)', BINARY attempts\\.request_json\\)/", $query, $fragment_match ) === 1 ) {
+				if ( preg_match( "/LOCATE\\(CAST\\('((?:\\\\.|[^'])*)' AS BINARY\\), CAST\\(attempts\\.request_json AS BINARY\\)\\)/", $query, $fragment_match ) === 1 ) {
 					$fragment = stripslashes( $fragment_match[1] );
 					$rows     = array_values( array_filter( $rows, static fn ( array $row ): bool => str_contains( (string) $row['request_json'], $fragment ) ) );
 				}

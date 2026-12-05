@@ -133,7 +133,18 @@ class PackageModel {
 				continue;
 			}
 
-			$this->$key = sanitize_text_field( $value );
+			if ( 'branch' === $key ) {
+				if ( ! is_string( $value )
+					|| '' === $value
+					|| trim( $value ) !== $value
+					|| strlen( $value ) > 255
+					|| 1 !== preg_match( '//u', $value )
+					|| preg_match( '/[\x00-\x1F\x7F]/', $value ) ) {
+					throw new \InvalidArgumentException( 'The managed package branch is invalid.' );
+				}
+				$this->branch = $value;
+				continue;
+			}
 		}
 	}
 
@@ -141,8 +152,8 @@ class PackageModel {
 	 * @param string $name PHP magic-property name.
 	 * @return mixed Existing subclass getters may expose their own value types.
 	 */
-	public function __get( $name ) {
-		$method = 'get' . ucfirst( $name );
+	public function __get( string $name ): mixed {
+		$method = 'get_' . $name;
 
 		if ( method_exists( $this, $method ) ) {
 			return $this->$method();
@@ -151,5 +162,7 @@ class PackageModel {
 		if ( isset( $this->$name ) ) {
 			return $this->$name;
 		}
+
+		return null;
 	}
 }

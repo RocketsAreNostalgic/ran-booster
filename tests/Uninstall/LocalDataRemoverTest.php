@@ -422,7 +422,7 @@ final class LocalDataRemoverTest extends TestCase {
 	public function test_authoritative_option_read_error_stops_cleanup_and_allows_retry( string $target ): void {
 		$this->setUp();
 		$option                                = 'option' === $target ? \RAN\Admin\GitHubSupplierNotice::OPTION : $this->updater_authority_option();
-		$this->database->read_failure_contains = "BINARY '" . $option . "' LIMIT 1";
+		$this->database->read_failure_contains = "CAST('" . $option . "' AS BINARY) LIMIT 1";
 		$remover                               = $this->remover( $this->secrets( null ), $this->createStub( WpConfigSecretsPathWriter::class ) );
 		$caught                                = null;
 		try {

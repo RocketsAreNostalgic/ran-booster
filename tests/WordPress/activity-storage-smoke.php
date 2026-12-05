@@ -957,7 +957,7 @@ return static function ( wpdb $database ): void {
 				static function () use ( $database, $journal_table, $capture, $expect ): void {
 					for ( $package = 0; $package < 10; ++$package ) {
 						$fragment = '"adoption_token":"' . $capture['adoption_token'] . '"';
-						$sql      = $database->prepare( "SELECT * FROM %i AS attempts WHERE attempts.id = (SELECT MAX(latest.id) FROM %i AS latest WHERE latest.package_type = 'plugin' AND latest.package_slug = %s AND LOCATE(BINARY %s, BINARY latest.request_json) > 0) OR attempts.id = (SELECT MAX(success.id) FROM %i AS success WHERE success.package_type = 'plugin' AND success.package_slug = %s AND success.state = 'succeeded' AND LOCATE(BINARY %s, BINARY success.request_json) > 0) ORDER BY attempts.id DESC LIMIT 2", $journal_table, $journal_table, 'proof-' . $package, $fragment, $journal_table, 'proof-' . $package, $fragment );
+						$sql      = $database->prepare( "SELECT * FROM %i AS attempts WHERE attempts.id = (SELECT MAX(latest.id) FROM %i AS latest WHERE latest.package_type = 'plugin' AND latest.package_slug = %s AND LOCATE(CAST(%s AS BINARY), CAST(latest.request_json AS BINARY)) > 0) OR attempts.id = (SELECT MAX(success.id) FROM %i AS success WHERE success.package_type = 'plugin' AND success.package_slug = %s AND success.state = 'succeeded' AND LOCATE(CAST(%s AS BINARY), CAST(success.request_json AS BINARY)) > 0) ORDER BY attempts.id DESC LIMIT 2", $journal_table, $journal_table, 'proof-' . $package, $fragment, $journal_table, 'proof-' . $package, $fragment );
 						$rows     = $database->get_results( $sql );
 						$expect( is_array( $rows ) && count( $rows ) > 0 && '' === $database->last_error, 'measurement journal summary SQL' );
 					}

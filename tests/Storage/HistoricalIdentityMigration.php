@@ -70,7 +70,7 @@ final class HistoricalIdentityMigration {
 				if ( ( ! is_int( $row_id ) && ! is_string( $row_id ) ) || 1 !== preg_match( '/\A[1-9][0-9]*\z/', (string) $row_id ) ) {
 					throw new DatabaseLifecycleFailure( 'identity_read_failed' );
 				}
-				$query = $wpdb->prepare( 'UPDATE %i SET adoption_token = %s WHERE id = %s AND adoption_token IS NULL AND BINARY provider = BINARY %s AND BINARY provider_repository_id = BINARY %s', $package_table, $token, (string) $row_id, $provider, $id );
+				$query = $wpdb->prepare( 'UPDATE %i SET adoption_token = %s WHERE id = %s AND adoption_token IS NULL AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(provider_repository_id AS BINARY) = CAST(%s AS BINARY)', $package_table, $token, (string) $row_id, $provider, $id );
 				// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- All values are prepared immediately above; the row remains locked.
 				if ( 1 !== $wpdb->query( $query ) ) {
 					throw new DatabaseLifecycleFailure( 'identity_write_failed' );

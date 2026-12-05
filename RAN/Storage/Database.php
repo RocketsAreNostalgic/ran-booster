@@ -8,7 +8,7 @@ use RAN\Runtime\RuntimeSupport;
 
 class Database {
 
-	public static string $booster_db_version = '15.0';
+	public static string $booster_db_version = '16.0';
 
 	public const VERSION_OPTION = 'ran_booster_db_version';
 
@@ -296,6 +296,10 @@ class Database {
 			),
 		);
 
+		if ( '15.0' === $installed_version ) {
+			$this->upgrade_from_schema_fifteen( $package_table, $attempt_table );
+		}
+
 		$missing_tables = array();
 		foreach ( $tables as $table => $contract ) {
 			$missing_tables[ $table ] = $this->needs_current_table_creation(
@@ -394,8 +398,41 @@ class Database {
             release_configuration text DEFAULT NULL,
             PRIMARY KEY  (id),
             UNIQUE KEY package_type (package_type, package),
-            KEY provider_identity (provider, provider_repository_id)
+            KEY provider_identity (provider, provider_repository_id),
+            KEY provider_credential (provider, credential_id)
         ) ENGINE=InnoDB $charset_collate;";
+	}
+
+	/** Add only the covering credential-usage index to an exact schema-15.0 package table. */
+	private function upgrade_from_schema_fifteen( string $package_table, string $attempt_table ): void {
+		$wpdb         = $this->schema_connection();
+		$package_name = $this->read_table_name( $package_table );
+		if ( null === $package_name ) {
+			return;
+		}
+		if ( ! $this->table_name_matches( $package_table, $package_name ) ) {
+			throw new DatabaseLifecycleFailure( 'schema_identity_failed' );
+		}
+		$attempt_name = $this->read_table_name( $attempt_table );
+		if ( null !== $attempt_name ) {
+			if ( ! $this->table_name_matches( $attempt_table, $attempt_name ) ) {
+				throw new DatabaseLifecycleFailure( 'schema_identity_failed' );
+			}
+			$this->verify_table( $attempt_table, $this->attempt_columns(), $this->attempt_indexes() );
+		}
+		$actual              = $this->inspect_table( $package_table );
+		$predecessor_indexes = $this->package_indexes();
+		unset( $predecessor_indexes['provider_credential'] );
+		if ( $actual['columns'] === $this->package_columns() && $actual['indexes'] === $predecessor_indexes ) {
+			$query            = $wpdb->prepare( 'ALTER TABLE %i ADD KEY provider_credential (provider, credential_id)', $package_table );
+			$wpdb->last_error = '';
+			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- The exact schema-15.0 table was verified above and its identifier is prepared.
+			if ( false === $wpdb->query( $query ) || '' !== trim( (string) $wpdb->last_error ) ) {
+				throw new DatabaseLifecycleFailure( 'schema_operation_failed' );
+			}
+		} elseif ( $actual['columns'] !== $this->package_columns() || $actual['indexes'] !== $this->package_indexes() ) {
+			throw new DatabaseLifecycleFailure( 'incompatible_schema' );
+		}
 	}
 
 	private function attempt_schema( string $table_name, string $charset_collate ): string {
@@ -685,9 +722,10 @@ class Database {
 	 */
 	private function package_indexes(): array {
 		return array(
-			'PRIMARY'           => array( true, array( 'id' ) ),
-			'package_type'      => array( true, array( 'package_type', 'package' ) ),
-			'provider_identity' => array( false, array( 'provider', 'provider_repository_id' ) ),
+			'PRIMARY'             => array( true, array( 'id' ) ),
+			'package_type'        => array( true, array( 'package_type', 'package' ) ),
+			'provider_credential' => array( false, array( 'provider', 'credential_id' ) ),
+			'provider_identity'   => array( false, array( 'provider', 'provider_repository_id' ) ),
 		);
 	}
 
@@ -770,7 +808,7 @@ class Database {
 		if ( version_compare( $value, self::$booster_db_version, '>' ) ) {
 			throw new DatabaseLifecycleFailure( 'newer_schema' );
 		}
-		if ( self::$booster_db_version !== $value ) {
+		if ( ! in_array( $value, array( '15.0', self::$booster_db_version ), true ) ) {
 			throw new DatabaseLifecycleFailure( 'unknown_schema_version' );
 		}
 

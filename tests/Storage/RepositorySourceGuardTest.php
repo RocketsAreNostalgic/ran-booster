@@ -189,7 +189,7 @@ final class RepositorySourceGuardTest extends TestCase {
 
 		$guard->assess( 'gh', 'Repository_ID', 1, 'self/self.php', PackageSource::BRANCH );
 
-		self::assertStringContainsString( 'BINARY provider_repository_id = BINARY %s', $database->prepared_query );
+		self::assertStringContainsString( 'CAST(provider_repository_id AS BINARY) = CAST(%s AS BINARY)', $database->prepared_query );
 		self::assertSame( 1, $database->reads );
 	}
 

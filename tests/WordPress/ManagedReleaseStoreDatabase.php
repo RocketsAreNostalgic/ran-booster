@@ -13,6 +13,12 @@ final class ManagedReleaseStoreDatabase implements \RAN\Storage\ManagedReleaseWr
 	/** @var list<string> */
 	public array $queries = array();
 
+	/** @var list<string> */
+	public array $prepared_queries = array();
+
+	/** @var list<array<array-key, mixed>> */
+	public array $prepared_arguments = array();
+
 	public int $reads = 0;
 
 	public bool $replace_after_update = false;
@@ -39,7 +45,8 @@ final class ManagedReleaseStoreDatabase implements \RAN\Storage\ManagedReleaseWr
 	public array $row;
 
 	public function prepare( string $query, mixed ...$arguments ): string {
-		unset( $arguments );
+		$this->prepared_queries[]   = $query;
+		$this->prepared_arguments[] = $arguments;
 
 		return $query;
 	}

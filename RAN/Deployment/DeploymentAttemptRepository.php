@@ -667,9 +667,9 @@ final class DeploymentAttemptRepository {
 		$query    = $this->prepare(
 			'SELECT * FROM %i AS attempts
 			WHERE attempts.id = (
-				SELECT MAX(latest.id) FROM %i AS latest WHERE latest.package_type = %s AND latest.package_slug = %s AND LOCATE(BINARY %s, BINARY latest.request_json) > 0
+				SELECT MAX(latest.id) FROM %i AS latest WHERE latest.package_type = %s AND latest.package_slug = %s AND LOCATE(CAST(%s AS BINARY), CAST(latest.request_json AS BINARY)) > 0
 			) OR attempts.id = (
-				SELECT MAX(success.id) FROM %i AS success WHERE success.package_type = %s AND success.package_slug = %s AND success.state = %s AND LOCATE(BINARY %s, BINARY success.request_json) > 0
+				SELECT MAX(success.id) FROM %i AS success WHERE success.package_type = %s AND success.package_slug = %s AND success.state = %s AND LOCATE(CAST(%s AS BINARY), CAST(success.request_json AS BINARY)) > 0
 			)
 			ORDER BY attempts.id DESC LIMIT 2',
 			$this->table_name,
@@ -730,7 +730,7 @@ final class DeploymentAttemptRepository {
 				AND attempts.package_slug = %s
 				AND attempts.state IN (%s, %s, %s)
 				AND attempts.finished_at IS NOT NULL
-				AND LOCATE(BINARY %s, BINARY attempts.request_json) > 0',
+				AND LOCATE(CAST(%s AS BINARY), CAST(attempts.request_json AS BINARY)) > 0',
 			$this->table_name,
 			$package_type,
 			$package_slug,
@@ -1250,9 +1250,10 @@ final class DeploymentAttemptRepository {
 		}
 		$rows     = $this->read_rows(
 			$this->prepare(
-				'SELECT * FROM %i WHERE package_type = %d AND BINARY package = BINARY %s LIMIT 2 FOR UPDATE',
+				'SELECT * FROM %i WHERE package_type = %d AND package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY) LIMIT 2 FOR UPDATE',
 				ran_booster_table_name(),
 				'plugin' === $type ? 1 : 2,
+				$request->installed_identifier,
 				$request->installed_identifier
 			)
 		);

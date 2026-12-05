@@ -573,6 +573,51 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		}
 	}
 
+	public function test_package_lookups_and_recovery_delete_use_cast_as_binary(): void {
+		global $wpdb;
+		$this->install_fixture();
+		$storage    = $this->storage();
+		$wpdb->rows = array( $this->stored_row() );
+
+		self::assertTrue( $storage->has_management_record_for_test( 'example/example.php' ) );
+		self::assertFalse( $storage->has_management_record_for_test( 'Example/Example.php' ) );
+
+		$snapshot = $storage->recovery_record( 'example/example.php' );
+		$storage->recover_unlink(
+			'example/example.php',
+			$snapshot['adoption_token'],
+			$snapshot['digest'],
+			static function (): void {}
+		)->require_success();
+
+		$package_reads = array_values(
+			array_filter(
+				$wpdb->read_queries,
+				static fn ( string $sql ): bool => str_contains( $sql, "package = 'example/example.php' AND CAST(package AS BINARY) = CAST('example/example.php' AS BINARY)" )
+			)
+		);
+		self::assertNotEmpty( $package_reads );
+		$locked_reads = array_values(
+			array_filter(
+				$package_reads,
+				static fn ( string $sql ): bool => str_ends_with( $sql, ' FOR UPDATE' )
+			)
+		);
+		self::assertNotEmpty( $locked_reads );
+		$delete_queries = array_values(
+			array_filter(
+				$wpdb->queries,
+				static fn ( string $sql ): bool => str_starts_with( $sql, 'DELETE FROM ' )
+			)
+		);
+		self::assertCount( 1, $delete_queries );
+		self::assertStringContainsString( "package = 'example/example.php' AND CAST(package AS BINARY) = CAST('example/example.php' AS BINARY)", $delete_queries[0] );
+		self::assertStringContainsString( "CAST(adoption_token AS BINARY) = CAST('" . $snapshot['adoption_token'] . "' AS BINARY)", $delete_queries[0] );
+		foreach ( array_merge( $wpdb->read_queries, $wpdb->queries ) as $sql ) {
+			self::assertStringNotContainsString( ' BINARY ', $sql );
+		}
+	}
+
 	public function test_post_write_verification_failures_require_recovery_for_every_mutation(): void {
 		global $wpdb;
 

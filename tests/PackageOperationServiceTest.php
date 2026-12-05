@@ -2725,6 +2725,123 @@ final class PackageOperationServiceTest extends TestCase {
 		self::assertSame( $admin_package->get_source(), $transporter_package->get_source() );
 	}
 
+	public function test_admin_and_transporter_adoption_preserve_resolved_opaque_provider_repository_ids_with_backslashes(): void {
+		foreach ( array( "opaque\\id'42", "opaque\\\\id'42", '565105478', '{123e4567-e89b-12d3-a456-426614174000}' ) as $repository_id ) {
+			$admin_plugin       = Plugin::from_wp_array(
+				'example/example.php',
+				array(
+					'Name'        => 'Example',
+					'PluginURI'   => '',
+					'Version'     => '1.0.0',
+					'Description' => '',
+					'Author'      => '',
+					'AuthorURI'   => '',
+					'TextDomain'  => '',
+					'DomainPath'  => '',
+					'Network'     => false,
+					'Title'       => 'Example',
+					'AuthorName'  => '',
+				)
+			);
+			$transporter_plugin = clone $admin_plugin;
+
+			$admin_service       = $this->service(
+				new OperationPluginRepository( $admin_plugin ),
+				new OperationThemeRepository( new OperationTheme( 'example' ) ),
+				new OperationCoordinator()
+			);
+			$transporter_service = $this->service(
+				new OperationPluginRepository( $transporter_plugin ),
+				new OperationThemeRepository( new OperationTheme( 'example' ) ),
+				new OperationCoordinator()
+			);
+
+			$admin_operation       = PackageOperation::from_input(
+				'install-plugin',
+				array(
+					'provider'                            => 'gh',
+					'repository'                          => 'owner/example',
+					'branch'                              => 'main',
+					'provider_repository_id'              => $repository_id,
+					'provider_repository_identity_source' => 'resolved',
+					'credential_id'                       => 'deploy-profile',
+					'private'                             => '1',
+					'deployment_policy'                   => DeploymentPolicy::DISABLED->value,
+					'package_slug'                        => 'example',
+					'subdirectory'                        => 'packages/example',
+					'dry-run'                             => '1',
+					'exact_identifier'                    => '1',
+					'file'                                => 'example/example.php',
+				)
+			);
+			$transporter_operation = PackageOperation::for_package_install(
+				'plugin',
+				'gh',
+				'owner/example',
+				'main',
+				$repository_id,
+				'resolved',
+				'deploy-profile',
+				true,
+				DeploymentPolicy::DISABLED,
+				'example',
+				'packages/example',
+				true,
+				'example/example.php'
+			);
+
+			self::assertSame( $repository_id, $admin_operation->provider_repository_id, $repository_id );
+			self::assertSame( $repository_id, $transporter_operation->provider_repository_id, $repository_id );
+
+			$admin_result       = $admin_service->execute( $admin_operation );
+			$transporter_result = $transporter_service->execute( $transporter_operation );
+
+			$admin_package       = $admin_result['package'] ?? null;
+			$transporter_package = $transporter_result['package'] ?? null;
+			self::assertSame( 'linked', $admin_result['status'], $repository_id );
+			self::assertSame( 'linked', $transporter_result['status'], $repository_id );
+			self::assertInstanceOf( Plugin::class, $admin_package );
+			self::assertInstanceOf( Plugin::class, $transporter_package );
+			self::assertSame( $repository_id, $admin_package->get_provider_repository_id(), $repository_id );
+			self::assertSame( $repository_id, $transporter_package->get_provider_repository_id(), $repository_id );
+
+			$edit_operation = PackageOperation::from_input(
+				'edit-plugin',
+				$this->input(
+					'edit-plugin',
+					array(
+						'provider_repository_id'          => $repository_id,
+						'expected_provider_repository_id' => $repository_id,
+						'expected_adoption_token'         => 'gh:' . $repository_id . ':11111111-1111-4111-8111-111111111111',
+					)
+				)
+			);
+			self::assertSame( $repository_id, $edit_operation->provider_repository_id, $repository_id );
+		}
+
+		$stripped_control_chars = PackageOperation::from_input(
+			'edit-plugin',
+			$this->input(
+				'edit-plugin',
+				array(
+					'provider_repository_id' => "opaque\\id\x00\n'42",
+				)
+			)
+		);
+		self::assertSame( "opaque\\id'42", $stripped_control_chars->provider_repository_id );
+
+		$empty_after_stripping = PackageOperation::from_input(
+			'edit-plugin',
+			$this->input(
+				'edit-plugin',
+				array(
+					'provider_repository_id' => "\x00\x1F",
+				)
+			)
+		);
+		self::assertNull( $empty_after_stripping->provider_repository_id );
+	}
+
 	private function plugin( string $file = 'example/example.php', string $repository_id = 'R_example' ): Plugin {
 		$plugin     = Plugin::from_wp_array(
 			$file,

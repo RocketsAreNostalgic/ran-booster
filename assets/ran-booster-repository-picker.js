@@ -492,6 +492,91 @@
 		return controls.repository;
 	}
 
+	function branchChangePreviewSummary(
+		targetBranch,
+		savedBranch,
+		deployedCommit
+	) {
+		if (!targetBranch) {
+			return deployedCommit
+				? sprintf(
+						/* translators: 1: currently stored branch name, 2: short deployed commit hash. */
+						__(
+							"Saving installs the repository's default branch now, replacing %1$s @ %2$s.",
+							'ran-booster'
+						),
+						savedBranch,
+						deployedCommit
+					)
+				: sprintf(
+						/* translators: %s: currently stored branch name. */
+						__(
+							"Saving installs the repository's default branch now, replacing %s.",
+							'ran-booster'
+						),
+						savedBranch
+					);
+		}
+
+		return deployedCommit
+			? sprintf(
+					/* translators: 1: target branch name, 2: currently stored branch name, 3: short deployed commit hash. */
+					__(
+						'Saving installs the %1$s branch now, replacing %2$s @ %3$s.',
+						'ran-booster'
+					),
+					targetBranch,
+					savedBranch,
+					deployedCommit
+				)
+			: sprintf(
+					/* translators: 1: target branch name, 2: currently stored branch name. */
+					__(
+						'Saving installs the %1$s branch now, replacing %2$s.',
+						'ran-booster'
+					),
+					targetBranch,
+					savedBranch
+				);
+	}
+
+	function syncBranchChangePreview(input) {
+		const container =
+			input.closest?.('.ran-booster-settings-field, td') ||
+			input.parentElement;
+		const preview = container?.querySelector?.(
+			'[data-ran-booster-branch-change-preview]'
+		);
+		if (!preview) {
+			return;
+		}
+		const savedBranch = (
+			preview.getAttribute('data-ran-booster-saved-branch') || ''
+		).trim();
+		const summary = preview.querySelector(
+			'[data-ran-booster-branch-change-summary]'
+		);
+		const nextBranch = (input.value || '').trim();
+		if (!savedBranch || nextBranch === savedBranch) {
+			preview.hidden = true;
+			if (summary) {
+				summary.textContent = '';
+			}
+			return;
+		}
+		const deployedCommit = (
+			preview.getAttribute('data-ran-booster-deployed-commit') || ''
+		).trim();
+		if (summary) {
+			summary.textContent = branchChangePreviewSummary(
+				nextBranch,
+				savedBranch,
+				deployedCommit
+			);
+		}
+		preview.hidden = false;
+	}
+
 	function initRepositoryPicker() {
 		cleanupPicker();
 		const listeners = new AbortController();
@@ -581,9 +666,25 @@
 				'.ran-booster-credential-input, .ran-booster-branch-input'
 			)
 			.forEach(function (input) {
+				const isBranch = input.classList.contains(
+					'ran-booster-branch-input'
+				);
+				if (isBranch) {
+					syncBranchChangePreview(input);
+					input.addEventListener(
+						'input',
+						function () {
+							syncBranchChangePreview(input);
+						},
+						{ signal: listeners.signal }
+					);
+				}
 				input.addEventListener(
 					'change',
 					function () {
+						if (isBranch) {
+							syncBranchChangePreview(input);
+						}
 						dispatchRepositoryContextChanged(
 							input.form,
 							input.classList.contains(

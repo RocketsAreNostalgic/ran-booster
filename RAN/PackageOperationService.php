@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedNamespaceFound -- Core owns the established three-character RAN namespace; WPCS requires four characters.
 
+use RAN\Deployment\DeploymentCheckFailure;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentStorageFailure;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\PackageMutationGuard;
+use RAN\Deployment\PackageSourceGate;
+use RAN\Logging\BoosterLogger;
 use RAN\PackageRemoval\PackageRemovalService;
 use RAN\Storage\PackageMutationResult;
 use RAN\Storage\PluginNotFound;
@@ -59,9 +62,7 @@ final readonly class PackageOperationService {
 				fn (): array => $this->link_installed( $operation )
 			),
 
-			'edit'                            => $this->run_with_updater_lock(
-				fn (): array => $this->edit( $operation )
-			),
+			'edit'                            => $this->execute_edit( $operation ),
 			'unlink', 'unlink-and-delete'     => $this->remove( $operation ),
 			default                           => throw new RuntimeException( 'The package operation is unsupported.' ),
 		};
@@ -354,7 +355,35 @@ final readonly class PackageOperationService {
 			: null;
 	}
 
-	/** @return array{status: 'edited'|'conflict', package: Package} */
+	/** @return array{status: string, package?: Package, correlation_id?: string, outcome_code?: string} */
+	private function execute_edit( PackageOperation $operation ): array {
+		$prepared = $this->run_with_updater_lock(
+			fn (): array => $this->edit( $operation )
+		);
+		if ( ! isset( $prepared['branch_change_restore'] ) ) {
+			return array(
+				'status'  => $prepared['status'],
+				'package' => $prepared['package'],
+			);
+		}
+		$saved         = $prepared['package'];
+		$restore_input = $prepared['branch_change_restore'];
+
+		try {
+			$update   = PackageOperation::update_from_saved_package( $operation, $saved );
+			$deployed = $this->deploy( $update );
+		} catch ( \Throwable $failure ) {
+			$this->restore_branch_change( $operation, $saved, $restore_input );
+			throw $failure;
+		}
+		if ( 'succeeded' !== $deployed['status'] ) {
+			$this->restore_branch_change( $operation, $saved, $restore_input );
+		}
+
+		return $deployed;
+	}
+
+	/** @return array{status: 'edited'|'conflict', package: Package, branch_change_restore?: array<string, mixed>} */
 	private function edit( PackageOperation $operation ): array {
 		$identifier = $operation->identifier ?? throw new RuntimeException( 'The package identity is unavailable.' );
 		$existing   = $this->find( $operation->package_type, $identifier );
@@ -382,7 +411,39 @@ final readonly class PackageOperationService {
 			|| $repository->reference->provider_repository_id !== $existing->get_provider_repository_id() ) {
 			throw new PackageRepositoryChangeRejected( 'Stop managing this package before adopting a different repository.' );
 		}
+		$branch_changed = ! $release_managed && (string) $existing->get_branch() !== $repository->branch;
+		if ( $branch_changed ) {
+			PackageMutationGuard::assert_filesystem_mutation_allowed();
+			if ( ! $operation->deployment_policy->allows_manual_mutation() ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
+				throw new DeploymentCheckFailure( DeploymentOutcome::CODE_POLICY_BLOCKED, 'The package is disabled for Booster deployments.' );
+			}
+			PackageSourceGate::assert_allowed( PackageSource::BRANCH );
+		}
 		$this->source_guard->assert_allowed( $repository->provider->value, $repository->reference->provider_repository_id, 'plugin' === $operation->package_type ? 1 : 2, $identifier, $existing->get_source() );
+		$restore_input = null;
+		if ( $branch_changed ) {
+			$prior_repository = new ManagedRepository(
+				$repository->provider->value,
+				(string) $existing->get_repository(),
+				(string) $existing->get_provider_repository_id(),
+				(string) $existing->get_branch(),
+				(bool) $existing->get_private(),
+				'' === $existing->get_credential_id() ? null : $existing->get_credential_id()
+			);
+			$restore_input    = array(
+				'repository'              => $prior_repository,
+				'branch'                  => $prior_repository->branch,
+				'deployment_policy'       => $existing->get_deployment_policy()->value,
+				'subdirectory'            => $existing->get_subdirectory(),
+				'private'                 => $prior_repository->reference->private,
+				'credential_id'           => $prior_repository->reference->credential_id ?? '',
+				'provider'                => $prior_repository->provider->value,
+				'provider_repository_id'  => $prior_repository->reference->provider_repository_id,
+				'expected_source'         => PackageSource::BRANCH->value,
+				'expected_adoption_token' => AdoptionIdentity::of( $existing ),
+			);
+		}
 		$resetting = ReleaseRecheck::would_reset( $existing->get_source(), $existing->get_deployment_policy(), $operation->deployment_policy );
 		$result    = 'plugin' === $operation->package_type
 			? $this->plugins->edit_plugin( $identifier, $this->edit_input( $operation, $repository, $existing, $release_managed ) )
@@ -396,10 +457,61 @@ final readonly class PackageOperationService {
 			}
 		}
 
+		$saved = $this->find( $operation->package_type, $identifier );
+		if ( null !== $restore_input ) {
+			$restore_input['expected_source_revision'] = $saved->get_source_revision();
+			return array(
+				'status'                => 'edited',
+				'package'               => $saved,
+				'branch_change_restore' => $restore_input,
+			);
+		}
+
 		return array(
 			'status'  => 'edited',
-			'package' => $this->find( $operation->package_type, $identifier ),
+			'package' => $saved,
 		);
+	}
+
+	/** @param array<string, mixed> $restore_input */
+	private function restore_branch_change( PackageOperation $operation, Package $saved, array $restore_input ): void {
+		$identifier        = $operation->identifier ?? throw new RuntimeException( 'The package identity is unavailable.' );
+		$expected_revision = is_int( $restore_input['expected_source_revision'] ?? null ) ? $restore_input['expected_source_revision'] : null;
+		$expected_token    = is_string( $restore_input['expected_adoption_token'] ?? null ) ? $restore_input['expected_adoption_token'] : null;
+		$restore           = function () use ( $operation, $identifier, $expected_revision, $expected_token, $restore_input ): array {
+			$current = $this->find( $operation->package_type, $identifier );
+			if ( PackageSource::BRANCH !== $current->get_source()
+				|| null === $expected_revision
+				|| $current->get_source_revision() !== $expected_revision
+				|| null === $expected_token
+				|| AdoptionIdentity::of( $current ) !== $expected_token ) {
+				return array();
+			}
+			$result = 'plugin' === $operation->package_type
+				? $this->plugins->edit_plugin( $identifier, $restore_input )
+				: $this->themes->edit_theme( $identifier, $restore_input );
+			$result->require_success();
+			return array();
+		};
+		try {
+			$this->run_with_updater_lock( $restore );
+		} catch ( \Throwable $failure ) {
+			try {
+				// If the updater lock is still occupied (for example after lock_unavailable), CAS on source_revision + adoption_token still prevents clobbering concurrent edits.
+				$restore();
+			} catch ( \Throwable $retry_failure ) {
+				BoosterLogger::log_exception(
+					'branch change rollback failed',
+					$retry_failure,
+					array(
+						'operation'    => 'edit-' . $operation->package_type,
+						'package_slug' => (string) $saved->get_slug(),
+						'step'         => 'branch_change_restore',
+					)
+				);
+				throw $failure;
+			}
+		}
 	}
 
 	/** @return array{status: string, outcome_code?: string} */

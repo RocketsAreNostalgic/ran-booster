@@ -11,6 +11,7 @@ use RAN\Admin\Component\AdminPackageSourceChoiceNormalizer;
 use RAN\Admin\Component\StatusBadge;
 use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentAttempt;
+use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentState;
 use RAN\Deployment\PackageSourceGate;
@@ -286,18 +287,59 @@ final class PackagePagePresenter {
 		array $package_provider_settings,
 		?array $package_branch_readiness,
 		string $requested_source_view,
-		bool $open_advanced = false
+		bool $open_advanced = false,
+		?DeploymentAttemptRepository $attempts = null
 	): array {
+		$package_source                    = $this->source_composition( 'edit', $requested_source_view, $package, $open_advanced );
+		$package_source['deployed_commit'] = $this->deployed_commit( $package, $attempts );
+
 		return array(
 			'package_provider_settings' => $package_provider_settings,
 			'package_branch_readiness'  => $package_branch_readiness,
 			'package'                   => $package,
 			'package_view'              => $this,
 			'package_extension_panels'  => $this->extension_panels( $package ),
-			'package_source'            => $this->source_composition( 'edit', $requested_source_view, $package, $open_advanced ),
+			'package_source'            => $package_source,
 			'package_paused'            => PackageSourceGate::pauses_package( $package, $this->type ),
 			'package_working_copy'      => $this->is_working_copy( $package ),
 		);
+	}
+
+	/**
+	 * Preview sentence shown before saving a Branch package with a changed branch.
+	 */
+	public static function branch_change_preview_summary( string $target_branch, string $saved_branch, ?string $deployed_commit = null ): string {
+		$target = trim( $target_branch );
+		$commit = is_string( $deployed_commit ) && '' !== trim( $deployed_commit ) ? trim( $deployed_commit ) : null;
+		if ( '' === $target ) {
+			return null !== $commit
+				? sprintf(
+					/* translators: 1: currently stored branch name, 2: short deployed commit hash. */
+					__( "Saving installs the repository's default branch now, replacing %1\$s @ %2\$s.", 'ran-booster' ),
+					$saved_branch,
+					$commit
+				)
+				: sprintf(
+					/* translators: %s: currently stored branch name. */
+					__( "Saving installs the repository's default branch now, replacing %s.", 'ran-booster' ),
+					$saved_branch
+				);
+		}
+
+		return null !== $commit
+			? sprintf(
+				/* translators: 1: target branch name, 2: currently stored branch name, 3: short deployed commit hash. */
+				__( 'Saving installs the %1$s branch now, replacing %2$s @ %3$s.', 'ran-booster' ),
+				$target,
+				$saved_branch,
+				$commit
+			)
+			: sprintf(
+				/* translators: 1: target branch name, 2: currently stored branch name. */
+				__( 'Saving installs the %1$s branch now, replacing %2$s.', 'ran-booster' ),
+				$target,
+				$saved_branch
+			);
 	}
 
 	/**
@@ -875,6 +917,40 @@ final class PackagePagePresenter {
 			$subdirectory,
 			(string) $package->get_branch()
 		);
+	}
+
+	private function deployed_commit( Package $package, ?DeploymentAttemptRepository $attempts = null ): ?string {
+		if ( PackageSource::BRANCH !== $package->get_source() ) {
+			return null;
+		}
+		$adoption_token = AdoptionIdentity::of( $package );
+		if ( null === $adoption_token ) {
+			return null;
+		}
+		try {
+			$slug = (string) $package->get_slug();
+			if ( '' === $slug ) {
+				return null;
+			}
+			$repository = $attempts ?? new DeploymentAttemptRepository();
+			$summary    = $repository->package_activity_summary( $this->type, $slug, $adoption_token );
+		} catch ( Throwable ) {
+			return null;
+		}
+		$last_successful = $summary['last_successful'];
+		if ( ! $last_successful instanceof DeploymentAttempt ) {
+			return null;
+		}
+		$data = $last_successful->safe_data();
+		if ( PackageSource::BRANCH->value !== ( $data['package_source'] ?? null )
+			|| ! hash_equals( (string) $package->get_branch(), $last_successful->get_request()->configured_branch ) ) {
+			return null;
+		}
+		$resolved_ref = $data['resolved_ref'] ?? null;
+
+		return is_string( $resolved_ref ) && 1 === preg_match( '/\A[0-9a-f]{7,64}\z/i', $resolved_ref )
+			? substr( $resolved_ref, 0, 7 )
+			: null;
 	}
 
 	private function is_working_copy( Package $package ): bool {

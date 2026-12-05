@@ -320,14 +320,15 @@ final class PackageAdminController {
 		$install_another    = 'install' === $operation->operation && $this->enabled( $request, 'install_another' );
 		$return_to_settings = $reinstall || ( 'update' === $operation->operation && $this->enabled( $request, 'return_to_settings' ) );
 		$status             = $result['status'] ?? null;
-		if ( 'edited' === $status && ( $result['package'] ?? null ) instanceof Package ) {
+		$branch_installed   = 'edit' === $operation->operation && 'succeeded' === $status;
+		if ( ( 'edited' === $status || $branch_installed ) && ( $result['package'] ?? null ) instanceof Package ) {
 			$package = $result['package'];
 			\RAN\Logging\BoosterLogger::log(
 				'package settings saved',
 				array(
 					'event'        => 'package_settings_saved',
 					'operation'    => $action,
-					'outcome_code' => 'edited',
+					'outcome_code' => $branch_installed ? 'branch_installed' : 'edited',
 					'package_slug' => (string) $package->get_slug(),
 					'provider'     => (string) $package->get_provider_code(),
 					'source'       => $package->get_source()->value,
@@ -365,7 +366,11 @@ final class PackageAdminController {
 				)
 				: null;
 
-			return $this->success_redirect( $operation, $result['package'], $list_arguments, $install_another, $return_to_settings || 'edited' === $status, $check_skipped, $check_branch, $rate_limit, $check_release );
+			$result_operation = $branch_installed
+				? ( $reinstall ? 'update' : 'edit-installed' )
+				: $check_skipped;
+
+			return $this->success_redirect( $operation, $result['package'], $list_arguments, $install_another, $return_to_settings || 'edited' === $status, $result_operation, $check_branch, $rate_limit, $check_release );
 		}
 		if ( in_array( $status, array( 'unlinked', 'deleted' ), true ) ) {
 
@@ -386,8 +391,9 @@ final class PackageAdminController {
 			return false;
 		}
 		if ( 'failed' === $status && array_key_exists( 'correlation_id', $result ) ) {
+			$deployment_action = 'edit' === $operation->operation ? 'update-' . $operation->package_type : $action;
 
-			return $this->terminal_deployment_failure( $dashboard, $add_context_message, $result, $action );
+			return $this->terminal_deployment_failure( $dashboard, $add_context_message, $result, $deployment_action );
 		}
 		if ( 'failed' === $status && is_string( $result['outcome_code'] ?? null ) ) {
 			if ( 'install' === $operation->operation ) {
@@ -413,7 +419,7 @@ final class PackageAdminController {
 		$nonce      = wp_unslash( (string) $_GET['_ran_booster_notice_nonce'] );
 		// The provider code and retry time are signed with the result, so a changed or added value fails verification.
 		$retry = self::requested_retry();
-		if ( ! in_array( $operation, array( 'install', 'update', 'edit', 'edit-unverified', 'edit-rate-limited', 'unlink', 'unlink-absent', 'unlink-on-disk', 'unlink-and-delete', 'already-managed' ), true )
+		if ( ! in_array( $operation, array( 'install', 'update', 'edit', 'edit-installed', 'edit-unverified', 'edit-rate-limited', 'unlink', 'unlink-absent', 'unlink-on-disk', 'unlink-and-delete', 'already-managed' ), true )
 			|| false === wp_verify_nonce( $nonce, self::success_nonce_action( $type, $operation, $identifier, $retry ) ) ) {
 			return null;
 		}
@@ -490,6 +496,7 @@ final class PackageAdminController {
 			'install' => __( 'installed', 'ran-booster' ),
 			'update' => __( 'updated', 'ran-booster' ),
 			'edit' => __( 'saved', 'ran-booster' ),
+			'edit-installed' => __( 'saved and updated', 'ran-booster' ),
 			'unlink' => __( 'unlinked', 'ran-booster' ),
 			default => __( 'unlinked and deleted', 'ran-booster' ),
 		};
@@ -502,7 +509,7 @@ final class PackageAdminController {
 				$completed
 			),
 		);
-		if ( 'edit' === $operation ) {
+		if ( in_array( $operation, array( 'edit', 'edit-installed' ), true ) ) {
 			$message['saved_package'] = $identifier;
 			$message['saved_type']    = $type;
 		} else {
@@ -510,7 +517,10 @@ final class PackageAdminController {
 		}
 		$dashboard->add_message( $message );
 
-		return compact( 'operation', 'identifier' );
+		return array(
+			'operation'  => 'edit-installed' === $operation ? 'edit' : $operation,
+			'identifier' => $identifier,
+		);
 	}
 
 	/** @param array<string, string> $list_arguments */

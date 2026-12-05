@@ -307,8 +307,19 @@ final class PackagePagePresenter {
 
 	/**
 	 * Preview sentence shown before saving a Branch package with a changed branch.
+	 *
+	 * @param 'disabled'|'paused'|'working_copy'|null $blocked_reason
 	 */
-	public static function branch_change_preview_summary( string $target_branch, string $saved_branch, ?string $deployed_commit = null ): string {
+	public static function branch_change_preview_summary( string $target_branch, string $saved_branch, ?string $deployed_commit = null, ?string $blocked_reason = null ): string {
+		if ( 'disabled' === $blocked_reason ) {
+			return __( 'Updates are set to Disabled, so changing the branch cannot be saved or installed. Change Updates to Manual or Automatic to install another branch.', 'ran-booster' );
+		}
+		if ( 'paused' === $blocked_reason ) {
+			return __( 'Branch updates are paused by a site setting, so changing the branch cannot be saved or installed right now.', 'ran-booster' );
+		}
+		if ( 'working_copy' === $blocked_reason ) {
+			return __( 'This package is a version-controlled working copy, so Booster cannot install another branch on save. Update it through its version-control workflow.', 'ran-booster' );
+		}
 		$target = trim( $target_branch );
 		$commit = is_string( $deployed_commit ) && '' !== trim( $deployed_commit ) ? trim( $deployed_commit ) : null;
 		if ( '' === $target ) {

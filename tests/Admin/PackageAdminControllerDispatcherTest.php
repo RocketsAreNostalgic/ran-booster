@@ -186,7 +186,6 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	/** @return array<string, array{array<string, string>}> */
 	public static function saves_that_still_check(): array {
 		return array(
-			'Disabled, changed branch'          => array( array( 'branch' => 'renamed' ) ),
 			'Disabled, changed repository'      => array( array( 'repository' => 'owner/other' ) ),
 			'Disabled, changed credential'      => array( array( 'credential_id' => 'other-profile' ) ),
 			'Disabled, changed subfolder'       => array( array( 'subdirectory' => 'packages/fixture' ) ),
@@ -200,6 +199,42 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			),
 			'Manual, unchanged'                 => array( array( 'deployment_policy' => 'manual' ) ),
 		);
+	}
+
+	public function test_a_changed_branch_on_a_disabled_save_refuses_before_asking_the_provider(): void {
+		$package   = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh', true, 'deployment-profile' );
+		$provider  = new FailingLookupProvider( 401 );
+		$providers = new ProviderRegistry( array( $provider ) );
+		$captured  = null;
+		$dashboard = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::once() )
+			->method( 'add_message' )
+			->with(
+				self::callback(
+					static function ( mixed $message ) use ( &$captured ): bool {
+						$captured = $message;
+						return $message instanceof \WP_Error;
+					}
+				)
+			);
+		$dashboard->expects( self::never() )->method( 'add_failure_message' );
+		$dashboard->expects( self::never() )->method( 'post_package_operation' );
+		$request = array_merge(
+			$this->unchanged_edit_request(),
+			array(
+				'branch'            => 'renamed',
+				'credential_id'     => 'deployment-profile',
+				'deployment_policy' => 'disabled',
+			)
+		);
+
+		$result = ( new PackageAdminController( repositories: new PackageRepositoryRequestResolver( $providers ), plugins: new EditBoundaryPluginRepository( $package ), themes: new EditBoundaryThemeRepository( $package ), providers: $providers ) )->manage( $dashboard, 'edit-plugin', $request, true );
+
+		self::assertFalse( $result );
+		self::assertSame( 0, $provider->lookups, 'An explicit branch change under Disabled refuses before asking the provider.' );
+		self::assertInstanceOf( \WP_Error::class, $captured );
+		self::assertSame( 'ran_booster_branch_change_updates_disabled', $captured->get_error_code() );
+		self::assertStringContainsString( 'Updates are set to Disabled', $captured->get_error_message() );
 	}
 
 	/** @param array<string, string> $change */

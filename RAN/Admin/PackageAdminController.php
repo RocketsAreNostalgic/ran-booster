@@ -349,9 +349,10 @@ final class PackageAdminController {
 			} : null;
 
 			// A saved package runs its non-blocking readiness check on the settings page it returns to,
-			// including when Updates = Disabled skipped the blocking pre-save lookup; only a rate-limited
-			// or unreachable pre-save fallback skips the follow-up check.
-			$check_source  = 'edited' === $status && null === $check_skipped;
+			// including after an automatic branch-change install (Save and check) or when Updates = Disabled
+			// skipped the blocking pre-save lookup; only a rate-limited or unreachable pre-save fallback
+			// (or an explicit Save and reinstall) skips the follow-up check.
+			$check_source  = ( 'edited' === $status || ( $branch_installed && ! $reinstall ) ) && null === $check_skipped;
 			$check_branch  = $check_source && PackageSource::BRANCH === $result['package']->get_source();
 			$check_release = $check_source && PackageSource::RELEASE_ASSET === $result['package']->get_source();
 
@@ -804,13 +805,33 @@ final class PackageAdminController {
 				return $unchecked;
 			}
 		}
+		// Saving a changed branch installs that branch immediately, which Updates = Disabled refuses.
+		// Refuse an explicit changed branch before calling the provider; a blank branch still asks the
+		// provider for the repository default so we know whether it differs from the stored branch.
+		$disabled_branch_edit = $stored_package instanceof Package
+			&& PackageSource::BRANCH === $stored_package->get_source()
+			&& 'disabled' === ( $request['deployment_policy'] ?? null );
+		if ( $disabled_branch_edit ) {
+			$requested_branch = is_string( $request['branch'] ?? null ) ? trim( wp_unslash( $request['branch'] ) ) : '';
+			if ( '' !== $requested_branch && $requested_branch !== (string) $stored_package->get_branch() ) {
+				return $this->refuse_disabled_branch_change( $dashboard, $action );
+			}
+		}
 		try {
 			$lookup_profile = $this->trusted_public_lookup_profile( $request, $stored_package );
 			// Only a branch-managed package or a new install deploys its branch, so only they verify it.
 			$resolved = ! $stored_package instanceof Package || PackageSource::BRANCH === $stored_package->get_source()
 				? $this->repositories?->resolve_branch( $request, $lookup_profile )
 				: $this->repositories?->resolve( $request, $lookup_profile );
-			return $resolved ?? throw new RuntimeException( 'Package repository resolution is unavailable.' );
+			if ( null === $resolved ) {
+				throw new RuntimeException( 'Package repository resolution is unavailable.' );
+			}
+			if ( $disabled_branch_edit
+				&& is_string( $resolved['branch'] ?? null )
+				&& $resolved['branch'] !== (string) $stored_package->get_branch() ) {
+				return $this->refuse_disabled_branch_change( $dashboard, $action );
+			}
+			return $resolved;
 		} catch ( InvalidProviderCode | UnknownProvider $failure ) {
 			$message = __( 'The selected Git provider is not available.', 'ran-booster' );
 		} catch ( UnsupportedProviderCapability $failure ) {
@@ -852,6 +873,18 @@ final class PackageAdminController {
 			$context['provider'] = $request['provider'];
 		}
 		$dashboard->add_failure_message( new WP_Error( 'ran_booster_repository_error', $message, self::failure_feedback( $action ) ), $failure, $context );
+		return null;
+	}
+
+	private function refuse_disabled_branch_change( Dashboard $dashboard, string $action ): null {
+		status_header( 400 );
+		$dashboard->add_message(
+			new WP_Error(
+				'ran_booster_branch_change_updates_disabled',
+				__( 'Updates are set to Disabled, so the new branch was not saved or installed. Change Updates to Manual or Automatic to install another branch.', 'ran-booster' ),
+				self::failure_feedback( $action )
+			)
+		);
 		return null;
 	}
 
@@ -1209,6 +1242,9 @@ final class PackageAdminController {
 		$notice = $this->deployments?->deployment_failure( $result['outcome_code'] ?? null, $result['correlation_id'], $action );
 		if ( null === $notice ) {
 			return $this->manual_failure( $dashboard, $add_context_message, null, $action );
+		}
+		if ( true === ( $result['branch_restore_failed'] ?? false ) && is_string( $notice['message']['message'] ?? null ) ) {
+			$notice['message']['message'] .= ' ' . esc_html__( 'Booster could not restore the previous stored branch automatically. Review the package settings before retrying.', 'ran-booster' );
 		}
 		$add_context_message( self::coded_notice( $notice['message'], $action ), $notice['context'] );
 		return false;

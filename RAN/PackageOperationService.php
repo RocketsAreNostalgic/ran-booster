@@ -7,6 +7,7 @@ namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonP
 use RAN\Deployment\DeploymentCheckFailure;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Deployment\DeploymentState;
 use RAN\Deployment\DeploymentStorageFailure;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\PackageMutationGuard;
@@ -14,6 +15,7 @@ use RAN\Deployment\PackageSourceGate;
 use RAN\Logging\BoosterLogger;
 use RAN\PackageRemoval\PackageRemovalService;
 use RAN\Storage\PackageMutationResult;
+use RAN\Storage\PackageMutationStatus;
 use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
@@ -44,7 +46,7 @@ final readonly class PackageOperationService {
 		$this->source_guard = $source_guard ?? new RepositorySourceGuard();
 	}
 
-	/** @return array{status: string, package?: Package, correlation_id?: string, outcome_code?: string} */
+	/** @return array{status: string, package?: Package, correlation_id?: string, outcome_code?: string, branch_restore_failed?: bool} */
 	public function execute( PackageOperation $operation ): array {
 		PackageMutationGuard::assert_package_mutation_allowed();
 		if ( $operation->is_deployment() ) {
@@ -152,7 +154,7 @@ final readonly class PackageOperationService {
 	}
 
 	/** @return array{status: 'succeeded'|'already-managed'|'failed', package?: Package, correlation_id: string, outcome_code: string} */
-	private function deploy( PackageOperation $operation ): array {
+	private function deploy( PackageOperation $operation, ?bool &$deployment_succeeded = null ): array {
 		$result         = $this->deployments->execute_manual( $operation );
 		$status         = $result['status'] ?? null;
 		$correlation_id = $result['correlation_id'] ?? null;
@@ -178,7 +180,8 @@ final readonly class PackageOperationService {
 			return $safe;
 		}
 
-		$safe['package'] = $this->deployed_package( $operation );
+		$deployment_succeeded = true;
+		$safe['package']      = $this->deployed_package( $operation );
 		if ( 'install' === $operation->operation && DeploymentOutcome::CODE_ALREADY_MANAGED === $outcome_code ) {
 			$safe['status'] = 'already-managed';
 		}
@@ -355,36 +358,65 @@ final readonly class PackageOperationService {
 			: null;
 	}
 
-	/** @return array{status: string, package?: Package, correlation_id?: string, outcome_code?: string} */
+	/** @return array{status: string, package?: Package, correlation_id?: string, outcome_code?: string, branch_restore_failed?: bool} */
 	private function execute_edit( PackageOperation $operation ): array {
-		$prepared = $this->run_with_updater_lock(
-			fn (): array => $this->edit( $operation )
-		);
+		/** @var array{slug: string, restore_input: array<string, mixed>}|null $committed_edit */
+		$committed_edit = null;
+		try {
+			$prepared = $this->run_with_updater_lock(
+				function () use ( $operation, &$committed_edit ): array {
+					return $this->edit( $operation, $committed_edit );
+				}
+			);
+		} catch ( \Throwable $failure ) {
+			if ( null !== $committed_edit ) {
+				$this->restore_branch_change( $operation, $committed_edit['slug'], $committed_edit['restore_input'], null );
+			}
+			throw $failure;
+		}
 		if ( ! isset( $prepared['branch_change_restore'] ) ) {
 			return array(
 				'status'  => $prepared['status'],
 				'package' => $prepared['package'],
 			);
 		}
-		$saved         = $prepared['package'];
-		$restore_input = $prepared['branch_change_restore'];
+		$saved            = $prepared['package'];
+		$restore_input    = $prepared['branch_change_restore'];
+		$deploy_succeeded = false;
 
 		try {
 			$update   = PackageOperation::update_from_saved_package( $operation, $saved );
-			$deployed = $this->deploy( $update );
+			$deployed = $this->deploy( $update, $deploy_succeeded );
 		} catch ( \Throwable $failure ) {
-			$this->restore_branch_change( $operation, $saved, $restore_input );
+			// Roll back only pre-mutation failures; never revert when deploy already succeeded or left an attempt running.
+			if ( ! $deploy_succeeded && ! ( $failure instanceof DeploymentStorageFailure && $failure->is_left_running() ) ) {
+				$correlation_id = $failure instanceof DeploymentStorageFailure ? $failure->get_active_correlation_id() : null;
+				$this->restore_branch_change( $operation, (string) $saved->get_slug(), $restore_input, $correlation_id );
+			}
 			throw $failure;
 		}
-		if ( 'succeeded' !== $deployed['status'] ) {
-			$this->restore_branch_change( $operation, $saved, $restore_input );
+		// Never roll back NEEDS_ATTENTION outcomes: files or WordPress state on disk may have changed.
+		if ( 'failed' === $deployed['status']
+			&& DeploymentState::FAILED === DeploymentOutcome::from_code( $deployed['outcome_code'] )->get_state() ) {
+			$rollback = $this->restore_branch_change(
+				$operation,
+				(string) $saved->get_slug(),
+				$restore_input,
+				$deployed['correlation_id']
+			);
+			if ( 'failed' === $rollback ) {
+				$deployed['branch_restore_failed'] = true;
+			}
 		}
 
 		return $deployed;
 	}
 
-	/** @return array{status: 'edited'|'conflict', package: Package, branch_change_restore?: array<string, mixed>} */
-	private function edit( PackageOperation $operation ): array {
+	/**
+	 * @param array{slug: string, restore_input: array<string, mixed>}|null $committed_edit
+	 * @return array{status: 'edited'|'conflict', package: Package, branch_change_restore?: array<string, mixed>}
+	 */
+	private function edit( PackageOperation $operation, ?array &$committed_edit = null ): array {
 		$identifier = $operation->identifier ?? throw new RuntimeException( 'The package identity is unavailable.' );
 		$existing   = $this->find( $operation->package_type, $identifier );
 		if ( ! $this->matches_expected_package( $operation, $existing ) ) {
@@ -449,6 +481,13 @@ final readonly class PackageOperationService {
 			? $this->plugins->edit_plugin( $identifier, $this->edit_input( $operation, $repository, $existing, $release_managed ) )
 			: $this->themes->edit_theme( $identifier, $this->edit_input( $operation, $repository, $existing, $release_managed ) );
 		$result->require_success();
+		if ( null !== $restore_input ) {
+			$restore_input['expected_source_revision'] = $existing->get_source_revision() + 1;
+			$committed_edit                            = array(
+				'slug'          => (string) $existing->get_slug(),
+				'restore_input' => $restore_input,
+			);
+		}
 		if ( $resetting ) {
 			if ( DeploymentPolicy::DISABLED === $operation->deployment_policy ) {
 				ReleaseRecheck::evict( $operation->package_type, $identifier );
@@ -460,6 +499,10 @@ final readonly class PackageOperationService {
 		$saved = $this->find( $operation->package_type, $identifier );
 		if ( null !== $restore_input ) {
 			$restore_input['expected_source_revision'] = $saved->get_source_revision();
+			$committed_edit                            = array(
+				'slug'          => (string) $saved->get_slug(),
+				'restore_input' => $restore_input,
+			);
 			return array(
 				'status'                => 'edited',
 				'package'               => $saved,
@@ -473,45 +516,113 @@ final readonly class PackageOperationService {
 		);
 	}
 
-	/** @param array<string, mixed> $restore_input */
-	private function restore_branch_change( PackageOperation $operation, Package $saved, array $restore_input ): void {
-		$identifier        = $operation->identifier ?? throw new RuntimeException( 'The package identity is unavailable.' );
+	/**
+	 * Restore the pre-edit stored branch via CAS on source_revision + adoption_token.
+	 * Never throws so the caller preserves the original deployment outcome or failure.
+	 *
+	 * @param array<string, mixed> $restore_input
+	 * @return 'restored'|'skipped_conflict'|'failed'
+	 */
+	private function restore_branch_change( PackageOperation $operation, string $package_slug, array $restore_input, ?string $correlation_id ): string {
+		$log_context = array(
+			'operation'    => 'edit-' . $operation->package_type,
+			'package_slug' => $package_slug,
+			'step'         => 'branch_change_restore',
+		);
+		if ( null !== $correlation_id ) {
+			$log_context['correlation_id'] = $correlation_id;
+		}
+		$identifier = $operation->identifier;
+		if ( ! is_string( $identifier ) || '' === $identifier ) {
+			BoosterLogger::log(
+				'branch change rollback failed',
+				$log_context + array(
+					'event'        => 'branch_change_rollback_failed',
+					'outcome_code' => 'rollback_failed',
+					'reason'       => 'missing_identifier',
+				)
+			);
+			return 'failed';
+		}
 		$expected_revision = is_int( $restore_input['expected_source_revision'] ?? null ) ? $restore_input['expected_source_revision'] : null;
 		$expected_token    = is_string( $restore_input['expected_adoption_token'] ?? null ) ? $restore_input['expected_adoption_token'] : null;
-		$restore           = function () use ( $operation, $identifier, $expected_revision, $expected_token, $restore_input ): array {
-			$current = $this->find( $operation->package_type, $identifier );
+		/** @var 'restored'|'skipped_conflict'|null $restore_outcome */
+		$restore_outcome   = null;
+		$restore_attempted = false;
+		$restore           = function () use ( $operation, $identifier, $expected_revision, $expected_token, $restore_input, &$restore_outcome, &$restore_attempted ): array {
+			$restore_attempted = true;
+			$current           = $this->find( $operation->package_type, $identifier );
 			if ( PackageSource::BRANCH !== $current->get_source()
 				|| null === $expected_revision
 				|| $current->get_source_revision() !== $expected_revision
 				|| null === $expected_token
 				|| AdoptionIdentity::of( $current ) !== $expected_token ) {
+				$restore_outcome = 'skipped_conflict';
 				return array();
 			}
 			$result = 'plugin' === $operation->package_type
 				? $this->plugins->edit_plugin( $identifier, $restore_input )
 				: $this->themes->edit_theme( $identifier, $restore_input );
+			if ( PackageMutationStatus::CONFLICT === $result->get_status() ) {
+				$restore_outcome = 'skipped_conflict';
+				return array();
+			}
 			$result->require_success();
+			$restore_outcome = 'restored';
 			return array();
 		};
 		try {
 			$this->run_with_updater_lock( $restore );
 		} catch ( \Throwable $failure ) {
-			try {
-				// If the updater lock is still occupied (for example after lock_unavailable), CAS on source_revision + adoption_token still prevents clobbering concurrent edits.
-				$restore();
-			} catch ( \Throwable $retry_failure ) {
-				BoosterLogger::log_exception(
-					'branch change rollback failed',
-					$retry_failure,
-					array(
-						'operation'    => 'edit-' . $operation->package_type,
-						'package_slug' => (string) $saved->get_slug(),
-						'step'         => 'branch_change_restore',
-					)
-				);
-				throw $failure;
+			if ( null === $restore_outcome ) {
+				if ( $restore_attempted ) {
+					BoosterLogger::log_exception(
+						'branch change rollback failed',
+						$failure,
+						$log_context + array(
+							'event'        => 'branch_change_rollback_failed',
+							'outcome_code' => 'rollback_failed',
+						)
+					);
+					return 'failed';
+				}
+				try {
+					// If the updater lock is still occupied (for example after lock_unavailable or lock-release failure),
+					// CAS on source_revision + adoption_token still prevents clobbering concurrent edits.
+					$restore();
+				} catch ( \Throwable $retry_failure ) {
+					BoosterLogger::log_exception(
+						'branch change rollback failed',
+						$retry_failure,
+						$log_context + array(
+							'event'        => 'branch_change_rollback_failed',
+							'outcome_code' => 'rollback_failed',
+						)
+					);
+					return 'failed';
+				}
 			}
 		}
+
+		if ( 'skipped_conflict' === $restore_outcome ) {
+			BoosterLogger::log(
+				'branch change rollback skipped due to concurrent edit',
+				$log_context + array(
+					'event'        => 'branch_change_rollback_skipped_conflict',
+					'outcome_code' => 'rollback_skipped_conflict',
+				)
+			);
+			return 'skipped_conflict';
+		}
+
+		BoosterLogger::log(
+			'branch change rollback restored',
+			$log_context + array(
+				'event'        => 'branch_change_rollback_restored',
+				'outcome_code' => 'rollback_restored',
+			)
+		);
+		return 'restored';
 	}
 
 	/** @return array{status: string, outcome_code?: string} */

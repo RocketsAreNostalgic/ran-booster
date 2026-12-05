@@ -51,6 +51,11 @@ final class WebhookDisplayModel {
 	) {
 	}
 
+	/** Shared wording when the site's webhook receiver passes its public HTTPS address check. */
+	public static function receiver_ready_message(): string {
+		return __( 'Webhook receiver: this site has a public HTTPS address.', 'ran-booster' );
+	}
+
 	/** With $linked, escaped HTML whose link leads to the site address setting for a user who can change it. */
 	public static function receiver_unavailable_message( bool $linked = false ): string {
 		$url = null;

@@ -23,6 +23,11 @@ final readonly class OnboardingPresenter {
 
 	public const PRESENTATION_OPTION = 'ran_booster_overview_presentation';
 
+	public function __construct(
+		private ?WebhookReadiness $webhook_readiness = null
+	) {
+	}
+
 	/**
 	 * @param list<array{key: string, label: string, url: string, active: bool, provider: bool}> $tabs Allowlisted admin navigation.
 	 *
@@ -73,9 +78,10 @@ final readonly class OnboardingPresenter {
 	 * @param array<string, array{admitted:bool,message?:?string,source_kind?:?string,source_name?:?string}> $provider_facts Local admission and selection facts.
 	 * @param array{status:string,total:?int,items:list<array{provider_label:string,label:string,badge_label:string,stage:string,url:string}>}|null $credential_expiry This request's captured expiry reminders.
 	 * @param array<string,array{plugin:int,theme:int}> $paused_counts Managed packages each source setting pauses.
+	 * @param WebhookReadiness|null $webhook_readiness Shared stateless webhook readiness evaluator.
 	 * @return array<string, mixed>
 	 */
-	public function build_overview( array $tabs, string $install_plugin_url, string $install_theme_url, PluginRepository $plugins, ThemeRepository $themes, ?ActivityStore $activity, ?array $storage_summary = null, array $provider_facts = array(), ?array $credential_expiry = null, array $paused_counts = array() ): array {
+	public function build_overview( array $tabs, string $install_plugin_url, string $install_theme_url, PluginRepository $plugins, ThemeRepository $themes, ?ActivityStore $activity, ?array $storage_summary = null, array $provider_facts = array(), ?array $credential_expiry = null, array $paused_counts = array(), ?WebhookReadiness $webhook_readiness = null ): array {
 		$overview         = $this->build( $tabs, $install_plugin_url, $install_theme_url );
 		$choice           = get_option( self::PRESENTATION_OPTION );
 		$overview['view'] = 'onboarding' === $choice ? 'onboarding' : 'dashboard';
@@ -166,7 +172,8 @@ final readonly class OnboardingPresenter {
 			'items'  => array(),
 		);
 		$overview['paused']            = $this->paused_lines( $paused_counts );
-		$overview['attention']         = $this->attention( $managed, $activity, $overview['credential_expiry'], $overview['activity_url'], $overview['paused'], $overview['provider_summaries'] );
+		$readiness_evaluator           = $webhook_readiness ?? $this->webhook_readiness;
+		$overview['attention']         = $this->attention( $managed, $activity, $overview['credential_expiry'], $overview['activity_url'], $overview['paused'], $overview['provider_summaries'], $readiness_evaluator );
 		return $overview;
 	}
 
@@ -257,18 +264,60 @@ final readonly class OnboardingPresenter {
 	}
 
 	/**
+	 * Shared stateless webhook attention rows, scoped strictly to repositories
+	 * with a Branch package set to Automatic.
+	 *
+	 * @param list<array{code:string,label:string,url:string,admitted?:?bool}> $providers
+	 * @return list<array{label:string,url:string,badge:string,critical:bool,type:string}>
+	 */
+	private function webhook_items( array $providers, ?WebhookReadiness $webhook_readiness ): array {
+		if ( null === $webhook_readiness ) {
+			return array();
+		}
+
+		$items                    = array();
+		$storage_attention_added  = false;
+		$receiver_attention_added = false;
+		$settings_storage_url     = admin_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' );
+		foreach ( $providers as $provider ) {
+			if ( false === ( $provider['admitted'] ?? null ) || '' === $provider['code'] ) {
+				continue;
+			}
+			try {
+				$readiness = $webhook_readiness->evaluate( $provider['code'] );
+			} catch ( Throwable ) {
+				continue;
+			}
+			array_push(
+				$items,
+				...WebhookReadiness::overview_attention_items(
+					$readiness,
+					$provider['label'],
+					$provider['url'],
+					$settings_storage_url,
+					$storage_attention_added,
+					$receiver_attention_added
+				)
+			);
+		}
+
+		return $items;
+	}
+
+	/**
 	 * Needs attention: each managed package's failed or uncertain Core update for its current adoption, a
 	 * row per source setting whose saved "on" was for another site address, a row per repository without
-	 * one stable ID, then credential reminders.
+	 * one stable ID, stateless webhook readiness items for Automatic Branch repositories, then credential
+	 * reminders.
 	 * Critical rows sort first; five are shown, and the count opens the list that holds the hidden rows.
 	 *
 	 * @param list<array{0:'plugin'|'theme',1:\RAN\Package}> $managed
 	 * @param array{status:string,total:?int,items:list<array{provider_label:string,label:string,badge_label:string,stage:string,url:string}>} $credentials
 	 * @param list<array{setting:string,title:string,url:string,parts:list<array{label:string,url:string}>,lapsed:bool}> $paused
-	 * @param list<array{code:string,label:string,url:string}> $providers
+	 * @param list<array{code:string,label:string,url:string,admitted?:?bool}> $providers
 	 * @return array{updates_available:bool,items:list<array{label:string,url:string,badge:string,critical:bool,type:string}>,total:int,hidden_critical:int,more_url:string}
 	 */
-	private function attention( array $managed, ?ActivityStore $activity, array $credentials, string $activity_url, array $paused, array $providers = array() ): array {
+	private function attention( array $managed, ?ActivityStore $activity, array $credentials, string $activity_url, array $paused, array $providers = array(), ?WebhookReadiness $webhook_readiness = null ): array {
 		$packages = array();
 		$names    = array();
 		$types    = array();
@@ -324,6 +373,7 @@ final readonly class OnboardingPresenter {
 			);
 		}
 		array_push( $items, ...$this->identity_items( $managed, $providers ) );
+		array_push( $items, ...$this->webhook_items( $providers, $webhook_readiness ) );
 		foreach ( 'captured' === $credentials['status'] ? $credentials['items'] : array() as $item ) {
 			$items[] = array(
 				'label'    => $item['provider_label'] . ': ' . $item['label'],
@@ -335,14 +385,31 @@ final readonly class OnboardingPresenter {
 		}
 		usort( $items, static fn ( array $a, array $b ): int => $b['critical'] <=> $a['critical'] );
 		$hidden       = array_column( array_reverse( array_slice( $items, 5 ) ), 'url', 'type' );
-		$repositories = isset( $hidden['repository'] ) ? explode( '#', $hidden['repository'], 2 )[0] : $activity_url;
+		$repositories = isset( $hidden['repository'] ) ? self::repository_list_url( $hidden['repository'] ) : ( $hidden['webhook'] ?? $activity_url );
 		return array(
 			'updates_available' => $read['available'],
 			'items'             => array_slice( $items, 0, 5 ),
 			'total'             => count( $items ),
 			'hidden_critical'   => count( array_filter( array_slice( $items, 5 ), static fn ( array $item ): bool => $item['critical'] ) ),
-			// One list can be opened: plugins, then themes, then a hidden repository row's Repositories panel; hidden credential rows alone keep Activity.
+			// One list can be opened: plugins, then themes, then a hidden repository row's Repositories panel, then a hidden webhook overview; hidden credential rows alone keep Activity.
 			'more_url'          => isset( $hidden['plugin'] ) ? admin_url( 'admin.php?page=ran-booster-plugins&attention=failed' ) : ( isset( $hidden['theme'] ) ? admin_url( 'admin.php?page=ran-booster-themes&attention=failed' ) : $repositories ),
 		);
+	}
+
+	/**
+	 * Convert a single-repository attention link (anchor or detail query args)
+	 * back to its Connections Repositories list destination for "N more".
+	 */
+	private static function repository_list_url( string $url ): string {
+		$without_fragment = explode( '#', $url, 2 )[0];
+		if ( ! str_contains( $without_fragment, '?' ) ) {
+			return $without_fragment;
+		}
+		[ $base, $query ] = explode( '?', $without_fragment, 2 );
+		parse_str( $query, $params );
+		unset( $params['repository'], $params['repository_view'] );
+		$rebuilt = http_build_query( $params );
+
+		return '' === $rebuilt ? $base : $base . '?' . $rebuilt;
 	}
 }

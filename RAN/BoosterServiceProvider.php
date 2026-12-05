@@ -160,7 +160,8 @@ final class BoosterServiceProvider {
 				$container->make( PluginRepository::class ),
 				$container->make( ThemeRepository::class ),
 				$container->make( SecretsFile::class ),
-				$container->make( Database::class )
+				$container->make( Database::class ),
+				state: $container->make( WebhookStateStore::class )
 			)
 		);
 		$expiry_observations = new CredentialExpiryObservationStore();

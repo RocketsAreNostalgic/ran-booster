@@ -159,7 +159,8 @@ class Dashboard {
 		?\RAN\Admin\GitHubVisibility $github_visibility = null,
 		?\RAN\Troubleshooting\CoreSelfUpdateStatus $core_updates = null,
 		private ?\RAN\Admin\CredentialExpiryNotice $credential_expiry_notice = null,
-		?\RAN\RepositoryProvider\ProviderRegistry $providers = null
+		?\RAN\RepositoryProvider\ProviderRegistry $providers = null,
+		private ?\RAN\Admin\WebhookManagement\WebhookReadiness $webhook_readiness = null
 	) {
 		$this->overview_activity   = $activity;
 		$this->general_preferences = $general_preferences;
@@ -271,7 +272,7 @@ class Dashboard {
 		}
 
 		if ( null !== $selected_tab && 'overview' === $selected_tab->get_key() ) {
-			$data['onboarding'] = ( new OnboardingPresenter() )->build_overview(
+			$data['onboarding'] = ( new OnboardingPresenter( $this->webhook_readiness ) )->build_overview(
 				$tabs,
 				$admin_url . '?page=ran-booster-plugins-create',
 				$admin_url . '?page=ran-booster-themes-create',

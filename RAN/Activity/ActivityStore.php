@@ -11,7 +11,10 @@ use RAN\Deployment\CredentialShapedRef;
 use RAN\Logging\BoosterLogger;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
+use RAN\Storage\Database;
+use RAN\Storage\DatabaseLifecycleFailure;
 use RAN\Storage\DeploymentWriteConnection;
+use RAN\Storage\SchemaConnection;
 use RAN\UpdaterSupport\V1\FailureText;
 
 /**
@@ -22,6 +25,7 @@ use RAN\UpdaterSupport\V1\FailureText;
  */
 final class ActivityStore {
 	public const VERSION_OPTION = 'ran_booster_activity_schema';
+	public const SCHEMA_VERSION = '2';
 	public const TABLE_SUFFIX   = 'ran_booster_activity';
 	/** Seconds before a repeated background skip of the same kind is recorded again. */
 	public const SKIPPED_HEARTBEAT = 86400;
@@ -31,10 +35,32 @@ final class ActivityStore {
 	public const TOKEN_SHAPE = '/(?<![a-z0-9])(?:' . BoosterLogger::TOKEN_PREFIXES . ')|AT(?:BB|CTT3|ATT3)|[0-9A-Fa-f]{32,}/';
 	private const PURPOSES   = array( 'branch.check', 'release.check', 'workflow.assessment' );
 	/** Failed deployment reasons that neither show nor clear a failed update. */
-	private const UPDATE_REFUSALS = array( 'lock_unavailable', 'policy_blocked', 'provider_rate_limited', 'provider_selection_changed', 'source_paused', 'stale_event' );
-	private const STATE           = "JSON_UNQUOTE(JSON_EXTRACT(facts, '$.deployment_state'))";
-	private const UNRESOLVED      = "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(facts, '$.deployment_resolved_at')), 'null') = 'null'";
+	private const UPDATE_REFUSALS    = array( 'lock_unavailable', 'policy_blocked', 'provider_rate_limited', 'provider_selection_changed', 'source_paused', 'stale_event' );
+	private const BASE_COLUMNS       = array( 'id', 'correlation', 'sort_at', 'started_at', 'completed_at', 'provider', 'subject_type', 'subject_identity', 'adoption_token', 'context', 'context_key', 'operation', 'purpose', 'provenance', 'actor', 'status', 'stage', 'reason', 'message', 'remediation', 'facts', 'effect' );
+	private const PROJECTION_COLUMNS = array(
+		'deployment_attempt_id'  => 'bigint unsigned NULL DEFAULT NULL',
+		'deployment_state'       => 'varchar(20) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL',
+		'deployment_resolved_at' => 'datetime NULL DEFAULT NULL',
+	);
+	private const PROJECTION_TYPES   = array(
+		'deployment_attempt_id'  => 'bigint unsigned',
+		'deployment_state'       => 'varchar(20)',
+		'deployment_resolved_at' => 'datetime',
+	);
+	private const REQUIRED_INDEXES   = array(
+		'PRIMARY'             => array( true, array( 'id' ) ),
+		'correlation'         => array( true, array( 'correlation' ) ),
+		'history'             => array( false, array( 'sort_at', 'id' ) ),
+		'summary'             => array( false, array( 'context_key', 'purpose', 'id' ) ),
+		'deployment_state'    => array( false, array( 'deployment_state', 'deployment_resolved_at', 'deployment_attempt_id', 'id' ) ),
+		'deployment_decisive' => array( false, array( 'deployment_attempt_id', 'context_key', 'completed_at', 'id' ) ),
+	);
+	private const PROJECTION_INDEXES = array(
+		'deployment_state'    => 'ADD KEY deployment_state (deployment_state,deployment_resolved_at,deployment_attempt_id,id)',
+		'deployment_decisive' => 'ADD KEY deployment_decisive (deployment_attempt_id,context_key,completed_at,id)',
+	);
 	private string $table;
+	private ?Database $schema_inspector = null;
 	/** @var array<int, array{string, string}> Operation and correlation of each row begun here, so a refused write can be logged without SQL. */
 	private array $begun = array();
 	/** @var list<array{string, int|string, array<string, string>}> Correlated outcomes, as announce() takes them, waiting for the caller's commit. */
@@ -69,10 +95,15 @@ final class ActivityStore {
 	/** Called only by explicit activation/upgrade, never from a history reader. */
 	public function install(): bool {
 		$version = get_option( self::VERSION_OPTION );
-		if ( false !== $version && '1' !== $version ) {
+		if ( false !== $version && '1' !== $version && self::SCHEMA_VERSION !== $version ) {
 			return false;
 		}
-		$sql = "CREATE TABLE IF NOT EXISTS {$this->table} (
+		$schema_connection = $this->schema_connection();
+		if ( null === $schema_connection ) {
+			return false;
+		}
+		$table_options = trim( 'ENGINE=InnoDB ' . $schema_connection->get_charset_collate() );
+		$sql           = "CREATE TABLE IF NOT EXISTS {$this->table} (
 			id bigint unsigned NOT NULL AUTO_INCREMENT,
 			correlation char(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
 			sort_at datetime NOT NULL, started_at datetime NOT NULL, completed_at datetime NULL,
@@ -85,23 +116,36 @@ final class ActivityStore {
 			status varchar(16) NOT NULL, stage varchar(96) NOT NULL DEFAULT '',
 			reason varchar(96) NOT NULL DEFAULT '', message text NOT NULL, remediation text NOT NULL,
 			facts text NOT NULL, effect varchar(16) NOT NULL DEFAULT 'none',
+			deployment_attempt_id bigint unsigned NULL DEFAULT NULL,
+			deployment_state varchar(20) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL,
+			deployment_resolved_at datetime NULL DEFAULT NULL,
 			PRIMARY KEY (id), UNIQUE KEY correlation (correlation),
 			KEY history (sort_at,id),
-			KEY summary (context_key,purpose,id)
-		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
+			KEY summary (context_key,purpose,id),
+			KEY deployment_state (deployment_state,deployment_resolved_at,deployment_attempt_id,id),
+			KEY deployment_decisive (deployment_attempt_id,context_key,completed_at,id)
+		) {$table_options}";
 		if ( false === $this->query( $sql ) ) {
 			return false;
 		}
-		$columns = $this->rows( "SELECT id,correlation,sort_at,started_at,completed_at,provider,subject_type,subject_identity,adoption_token,context,context_key,operation,purpose,provenance,actor,status,stage,reason,message,remediation,facts,effect FROM {$this->table} LIMIT 0" );
-		if ( null === $columns || ! $this->transactional_storage() ) {
+		$actual = $this->inspect_table_storage();
+		if ( null === $actual || ! $this->has_base_columns( $actual['columns'] ) ) {
 			return false;
 		}
-		update_option( self::VERSION_OPTION, '1', false );
+		$upgraded = $this->upgrade_schema( $version, $actual );
+		if ( null === $upgraded ) {
+			return false;
+		}
+		$verified = $upgraded ? $this->inspect_table_storage() : $actual;
+		if ( null === $verified || ! $this->has_required_storage( $verified ) ) {
+			return false;
+		}
+		update_option( self::VERSION_OPTION, self::SCHEMA_VERSION, false );
 		return $this->available();
 	}
 
 	public function available(): bool {
-		return '1' === get_option( self::VERSION_OPTION );
+		return self::SCHEMA_VERSION === get_option( self::VERSION_OPTION );
 	}
 
 	/**
@@ -288,13 +332,16 @@ final class ActivityStore {
 		}
 		// A deployment needing attention has finished; record that once, on the clock complete() uses. Only the
 		// write that sets the time changed a row without one, so a repeat, even within that second, is told apart.
-		$now      = gmdate( 'Y-m-d H:i:s' );
-		$set      = "UPDATE {$this->table} SET stage = %s, message = %s, facts = %s";
-		$where    = "WHERE correlation = %s AND status = 'incomplete'";
-		$finished = 'needs_attention' === ( $facts['deployment_state'] ?? null )
-			? $this->query( $this->prepare( "$set, completed_at = %s $where AND completed_at IS NULL", $code, $message, $encoded, $now, $correlation ) )
+		[ $projection_sql, $projection_args ] = $this->projection_assignments( $facts );
+		$now                                  = gmdate( 'Y-m-d H:i:s' );
+		$set                                  = "UPDATE {$this->table} SET stage = %s, message = %s, facts = %s";
+		$where                                = "WHERE correlation = %s AND status = 'incomplete'";
+		$finished                             = 'needs_attention' === ( $facts['deployment_state'] ?? null )
+			? $this->query( $this->prepare( "$set, completed_at = %s, $projection_sql $where AND completed_at IS NULL", ...array_merge( array( $code, $message, $encoded, $now ), $projection_args, array( $correlation ) ) ) )
 			: 0;
-		$result   = 0 === $finished ? $this->query( $this->prepare( "$set $where", $code, $message, $encoded, $correlation ) ) : $finished;
+		$result                               = 0 === $finished
+			? $this->query( $this->prepare( "$set, $projection_sql $where", ...array_merge( array( $code, $message, $encoded ), $projection_args, array( $correlation ) ) ) )
+			: $finished;
 		// This stage is the stored outcome of a deployment, whose row stays incomplete; only its first write announces.
 		if ( 1 === $finished && 'deployment.needs_attention' === $code ) {
 			$this->uncommitted[] = array(
@@ -357,20 +404,26 @@ final class ActivityStore {
 			|| ! in_array( $effect, array( 'none', 'established', 'invalidated' ), true ) ) {
 			return $this->unrecorded( 'complete', 'refused', $id, $correlation );
 		}
-		$where     = null !== $id ? 'id = %d' : 'correlation = %s';
-		$value     = $id ?? $correlation;
-		$completed = gmdate( 'Y-m-d H:i:s' );
-		$result    = $this->query(
+		[ $projection_sql, $projection_args ] = $this->projection_assignments( $facts );
+		$where                                = null !== $id ? 'id = %d' : 'correlation = %s';
+		$value                                = $id ?? $correlation;
+		$completed                            = gmdate( 'Y-m-d H:i:s' );
+		$result                               = $this->query(
 			$this->prepare(
-				"UPDATE {$this->table} SET status = %s, reason = %s, message = %s, remediation = %s, facts = %s, effect = %s, completed_at = %s WHERE $where AND status = 'incomplete'",
-				$status,
-				$reason,
-				$message,
-				$remediation,
-				$encoded,
-				$effect,
-				$completed,
-				$value
+				"UPDATE {$this->table} SET status = %s, reason = %s, message = %s, remediation = %s, facts = %s, effect = %s, completed_at = %s, $projection_sql WHERE $where AND status = 'incomplete'",
+				...array_merge(
+					array(
+						$status,
+						$reason,
+						$message,
+						$remediation,
+						$encoded,
+						$effect,
+						$completed,
+					),
+					$projection_args,
+					array( $value )
+				)
 			)
 		);
 		if ( 1 === $result ) {
@@ -716,7 +769,7 @@ final class ActivityStore {
 				return $unavailable;
 			}
 			$where[] = $outcome_filter
-				? $this->prepare( "(BINARY status = %s OR BINARY JSON_UNQUOTE(JSON_EXTRACT(facts, '$.deployment_state')) = %s)", $value, $value )
+				? $this->prepare( '(CAST(status AS BINARY) = CAST(%s AS BINARY) OR deployment_state = %s)', $value, $value )
 				: $this->prepare( "BINARY $key = %s", $value );
 		}
 		if ( null !== $before ) {
@@ -886,7 +939,7 @@ final class ActivityStore {
 			);
 		}
 		$scope = array() === $keys ? '0 = 1' : $this->prepare( 'context_key IN (' . implode( ',', array_fill( 0, count( $keys ), '%s' ) ) . ')', ...$keys );
-		$rows  = ! $this->available() || null === $scope ? null : $this->rows( "SELECT * FROM {$this->table} WHERE id IN (" . $this->decisive_ids_sql( $scope ) . ") OR ($scope AND purpose IS NULL AND JSON_EXTRACT(facts, '$.deployment_attempt_id') IS NOT NULL AND " . self::STATE . " = 'needs_attention' AND " . self::UNRESOLVED . ') ORDER BY id DESC' );
+		$rows  = ! $this->available() || null === $scope ? null : $this->rows( "SELECT * FROM {$this->table} WHERE id IN (" . $this->decisive_ids_sql( $scope ) . ") OR ($scope AND purpose IS NULL AND deployment_attempt_id IS NOT NULL AND deployment_state = 'needs_attention' AND deployment_resolved_at IS NULL) ORDER BY id DESC" );
 		if ( null === $rows ) {
 			return $unavailable;
 		}
@@ -967,7 +1020,7 @@ final class ActivityStore {
 	}
 
 	private function deployment_safety_sql(): string {
-		return "(JSON_EXTRACT(facts, '$.deployment_attempt_id') IS NOT NULL AND (" . self::STATE . " IN ('queued','running') OR (" . self::STATE . " = 'needs_attention' AND " . self::UNRESOLVED . ')))';
+		return "(deployment_attempt_id IS NOT NULL AND (deployment_state IN ('queued','running') OR (deployment_state = 'needs_attention' AND deployment_resolved_at IS NULL)))";
 	}
 
 	/**
@@ -976,7 +1029,7 @@ final class ActivityStore {
 	 */
 	private function decisive_ids_sql( string $scope ): string {
 		$refusals = "'" . implode( "','", self::UPDATE_REFUSALS ) . "'";
-		return "SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY context_key ORDER BY completed_at DESC, id DESC) AS newest FROM {$this->table} WHERE ($scope) AND purpose IS NULL AND completed_at IS NOT NULL AND JSON_EXTRACT(facts, '$.deployment_attempt_id') IS NOT NULL AND ((status = 'failed' AND reason NOT IN ($refusals)) OR (status = 'succeeded' AND reason = 'deployed') OR (status = 'incomplete' AND " . self::STATE . " = 'needs_attention' AND NOT " . self::UNRESOLVED . '))) AS decisive WHERE newest = 1';
+		return "SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY context_key ORDER BY completed_at DESC, id DESC) AS newest FROM {$this->table} WHERE ($scope) AND purpose IS NULL AND completed_at IS NOT NULL AND deployment_attempt_id IS NOT NULL AND ((status = 'failed' AND reason NOT IN ($refusals)) OR (status = 'succeeded' AND reason = 'deployed') OR (status = 'incomplete' AND deployment_state = 'needs_attention' AND deployment_resolved_at IS NOT NULL))) AS decisive WHERE newest = 1";
 	}
 
 	/** @return list<string|null> */
@@ -986,9 +1039,102 @@ final class ActivityStore {
 		// Keep a package's deciding failure visible, so a link to its filtered history still finds it.
 		$deployment_safety = $this->deployment_safety_sql() . " OR (status <> 'succeeded' AND id IN (" . $this->decisive_ids_sql( '1 = 1' ) . '))';
 		return array(
-			$this->prepare( "(started_at >= %s OR $deployment_safety)", gmdate( 'Y-m-d H:i:s', time() - $retention['maximum_days'] * 86400 ) ),
-			"(id IN (SELECT id FROM (SELECT id FROM {$this->table} ORDER BY id DESC LIMIT $maximum_rows) AS recent_activity) OR $deployment_safety)",
+			$this->prepare(
+				"((started_at >= %s AND id IN (SELECT id FROM (SELECT id FROM {$this->table} ORDER BY id DESC LIMIT $maximum_rows) AS recent_activity)) OR $deployment_safety)",
+				gmdate( 'Y-m-d H:i:s', time() - $retention['maximum_days'] * 86400 )
+			),
 		);
+	}
+
+	/**
+	 * @param array<string, scalar|null> $facts
+	 * @return array{string, list<int|string>}
+	 */
+	private function projection_assignments( array $facts ): array {
+		$clauses = array();
+		$args    = array();
+		if ( isset( $facts['deployment_attempt_id'] ) && is_int( $facts['deployment_attempt_id'] ) ) {
+			$clauses[] = 'deployment_attempt_id = %d';
+			$args[]    = $facts['deployment_attempt_id'];
+		} else {
+			$clauses[] = 'deployment_attempt_id = NULL';
+		}
+		if ( isset( $facts['deployment_state'] ) && is_string( $facts['deployment_state'] ) ) {
+			$clauses[] = 'deployment_state = %s';
+			$args[]    = $facts['deployment_state'];
+		} else {
+			$clauses[] = 'deployment_state = NULL';
+		}
+		if ( isset( $facts['deployment_resolved_at'] ) && is_string( $facts['deployment_resolved_at'] ) ) {
+			$clauses[] = 'deployment_resolved_at = %s';
+			$args[]    = $facts['deployment_resolved_at'];
+		} else {
+			$clauses[] = 'deployment_resolved_at = NULL';
+		}
+		return array( implode( ', ', $clauses ), $args );
+	}
+
+	/**
+	 * Upgrade an existing v1 Activity table in place by adding projection columns, backfilling from facts, and adding indexes.
+	 *
+	 * @param array{
+	 *     columns: array<string, array{type: string, nullable: bool, default: ?string, extra: string}>,
+	 *     indexes: array<string, array{0: bool, 1: list<string>}>
+	 * } $actual
+	 * @return ?bool True when DDL ran, false when already current, null on failure.
+	 */
+	private function upgrade_schema( mixed $version, array $actual ): ?bool {
+		$column_alters = array();
+		foreach ( self::PROJECTION_COLUMNS as $column => $definition ) {
+			if ( ! isset( $actual['columns'][ $column ] ) ) {
+				$column_alters[] = "ADD COLUMN {$column} {$definition}";
+			}
+		}
+		if ( array() !== $column_alters && false === $this->query( "ALTER TABLE {$this->table} " . implode( ', ', $column_alters ) ) ) {
+			return null;
+		}
+		if ( ( '1' === $version || array() !== $column_alters ) && ! $this->backfill_projections() ) {
+			return null;
+		}
+		$index_alters = array();
+		foreach ( self::PROJECTION_INDEXES as $name => $clause ) {
+			if ( ! isset( $actual['indexes'][ $name ] ) ) {
+				$index_alters[] = $clause;
+			}
+		}
+		if ( array() !== $index_alters && false === $this->query( "ALTER TABLE {$this->table} " . implode( ', ', $index_alters ) ) ) {
+			return null;
+		}
+		return array() !== $column_alters || array() !== $index_alters;
+	}
+
+	private function backfill_projections(): bool {
+		$sql = "UPDATE {$this->table}
+			SET deployment_attempt_id = CASE
+					WHEN JSON_UNQUOTE(JSON_EXTRACT(facts, '$.deployment_attempt_id')) REGEXP '^[1-9][0-9]*$'
+					THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(facts, '$.deployment_attempt_id')) AS UNSIGNED)
+					ELSE deployment_attempt_id
+				END,
+				deployment_state = CASE CAST(JSON_UNQUOTE(JSON_EXTRACT(facts, '$.deployment_state')) AS BINARY)
+					WHEN CAST('queued' AS BINARY) THEN 'queued'
+					WHEN CAST('running' AS BINARY) THEN 'running'
+					WHEN CAST('succeeded' AS BINARY) THEN 'succeeded'
+					WHEN CAST('failed' AS BINARY) THEN 'failed'
+					WHEN CAST('needs_attention' AS BINARY) THEN 'needs_attention'
+					ELSE deployment_state
+				END,
+				deployment_resolved_at = CASE
+					WHEN JSON_UNQUOTE(JSON_EXTRACT(facts, '$.deployment_resolved_at')) REGEXP '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$'
+					THEN STR_TO_DATE(JSON_UNQUOTE(JSON_EXTRACT(facts, '$.deployment_resolved_at')), '%Y-%m-%d %H:%i:%s')
+					ELSE deployment_resolved_at
+				END
+			WHERE JSON_VALID(facts)
+				AND (
+					(deployment_attempt_id IS NULL AND JSON_EXTRACT(facts, '$.deployment_attempt_id') IS NOT NULL)
+					OR (deployment_state IS NULL AND JSON_EXTRACT(facts, '$.deployment_state') IS NOT NULL)
+					OR (deployment_resolved_at IS NULL AND JSON_EXTRACT(facts, '$.deployment_resolved_at') IS NOT NULL AND JSON_UNQUOTE(JSON_EXTRACT(facts, '$.deployment_resolved_at')) <> 'null')
+				)";
+		return false !== $this->query( $sql );
 	}
 
 	/** Coupled callers hold a transaction: the first read pins engine and indexes until it ends. */
@@ -996,30 +1142,63 @@ final class ActivityStore {
 		if ( null === $this->rows( "SELECT id FROM {$this->table} WHERE id = 0" ) ) {
 			return false;
 		}
-		$lower = strtolower( $this->table );
-		$match = '( ( 0 = @@lower_case_table_names AND CAST(TABLE_NAME AS BINARY) = CAST(%s AS BINARY) ) OR ( 1 = @@lower_case_table_names AND CAST(TABLE_NAME AS BINARY) = CAST(%s AS BINARY) ) OR ( 2 = @@lower_case_table_names AND CAST(LOWER(TABLE_NAME) AS BINARY) = CAST(%s AS BINARY) ) )';
-		$rows  = $this->rows( $this->prepare( "SELECT ENGINE AS engine FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND {$match}", $this->table, $lower, $lower ) );
-		if ( 1 !== count( $rows ?? array() ) || ! is_string( $rows[0]['engine'] ?? null ) || 0 !== strcasecmp( 'InnoDB', $rows[0]['engine'] ) ) {
-			return false;
+		$inspected = $this->inspect_table_storage();
+		return null !== $inspected && $this->has_required_storage( $inspected );
+	}
+
+	/**
+	 * Reuse Database's InnoDB, lower_case_table_names, column and index inspector without affecting Core readiness.
+	 *
+	 * @return array{
+	 *     columns: array<string, array{type: string, nullable: bool, default: ?string, extra: string}>,
+	 *     indexes: array<string, array{0: bool, 1: list<string>}>
+	 * }|null
+	 */
+	private function inspect_table_storage(): ?array {
+		$schema_connection = $this->schema_connection();
+		if ( null === $schema_connection ) {
+			return null;
 		}
-		$indexes  = $this->rows( $this->prepare( "SELECT INDEX_NAME AS index_name, NON_UNIQUE AS non_unique, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS columns, SUM(SUB_PART IS NOT NULL) AS prefixes FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND {$match} GROUP BY INDEX_NAME, NON_UNIQUE", $this->table, $lower, $lower ) );
-		$required = array(
-			'PRIMARY'     => array( '0', 'id' ),
-			'correlation' => array( '0', 'correlation' ),
-			'history'     => array( '1', 'sort_at,id' ),
-			'summary'     => array( '1', 'context_key,purpose,id' ),
-		);
-		foreach ( $indexes ?? array() as $index ) {
-			$name = $index['index_name'] ?? '';
-			if ( ! isset( $required[ $name ] ) ) {
-				continue;
-			}
-			if ( (string) ( $index['non_unique'] ?? '' ) !== $required[ $name ][0] || ( $index['columns'] ?? null ) !== $required[ $name ][1] || '0' !== (string) ( $index['prefixes'] ?? '' ) ) {
+		try {
+			$this->schema_inspector ??= new Database( $schema_connection );
+			return $this->schema_inspector->inspect_table_storage( $this->table );
+		} catch ( DatabaseLifecycleFailure ) {
+			return null;
+		}
+	}
+
+	/** @param array<string, array{type: string, nullable: bool, default: ?string, extra: string}> $columns */
+	private function has_base_columns( array $columns ): bool {
+		foreach ( self::BASE_COLUMNS as $column ) {
+			if ( ! isset( $columns[ $column ] ) ) {
 				return false;
 			}
-			unset( $required[ $name ] );
 		}
-		return array() === $required;
+		return true;
+	}
+
+	/**
+	 * @param array{
+	 *     columns: array<string, array{type: string, nullable: bool, default: ?string, extra: string}>,
+	 *     indexes: array<string, array{0: bool, 1: list<string>}>
+	 * } $inspected
+	 */
+	private function has_required_storage( array $inspected ): bool {
+		if ( ! $this->has_base_columns( $inspected['columns'] ) ) {
+			return false;
+		}
+		foreach ( self::PROJECTION_TYPES as $column => $type ) {
+			$actual = $inspected['columns'][ $column ] ?? null;
+			if ( null === $actual || $type !== $actual['type'] || ! $actual['nullable'] ) {
+				return false;
+			}
+		}
+		foreach ( self::REQUIRED_INDEXES as $name => $expected ) {
+			if ( ( $inspected['indexes'][ $name ] ?? null ) !== $expected ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/** @param Capture $capture */
@@ -1112,6 +1291,13 @@ final class ActivityStore {
 
 	private function connection(): \wpdb|DeploymentWriteConnection|null {
 		if ( ! $this->database instanceof \wpdb && ! $this->database instanceof DeploymentWriteConnection ) {
+			return null;
+		}
+		return $this->database;
+	}
+
+	private function schema_connection(): \wpdb|SchemaConnection|null {
+		if ( ! $this->database instanceof \wpdb && ! $this->database instanceof SchemaConnection ) {
 			return null;
 		}
 		return $this->database;

@@ -147,7 +147,7 @@ final class DeploymentWorkerTest extends TestCase {
 	public function test_activity_listeners_run_after_the_next_worker_wakeup(): void {
 		$this->admit( 'first' );
 		$this->admit( 'second' );
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$connection                              = new \RAN\Tests\Activity\ActivityConnection();
 		$connection->read_results                = array(
 			array(

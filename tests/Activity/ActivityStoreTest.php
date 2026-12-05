@@ -26,7 +26,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 	protected function prepare_store(): void {
 		$this->connection                        = new ActivityConnection();
 		$this->store                             = new ActivityStore( $this->connection );
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 	}
 
 	/** @return array{subject_type:string,subject_identity:string,adoption_token:string,context:string,purpose:string,provenance:string} */
@@ -535,8 +535,8 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 
 		self::assertSame(
 			array(
-				"UPDATE ran_booster_activity SET stage = %s, message = %s, facts = %s, completed_at = %s WHERE correlation = %s AND status = 'incomplete' AND completed_at IS NULL",
-				"UPDATE ran_booster_activity SET stage = %s, message = %s, facts = %s WHERE correlation = %s AND status = 'incomplete'",
+				"UPDATE ran_booster_activity SET stage = %s, message = %s, facts = %s, completed_at = %s, deployment_attempt_id = NULL, deployment_state = %s, deployment_resolved_at = NULL WHERE correlation = %s AND status = 'incomplete' AND completed_at IS NULL",
+				"UPDATE ran_booster_activity SET stage = %s, message = %s, facts = %s, deployment_attempt_id = NULL, deployment_state = %s, deployment_resolved_at = NULL WHERE correlation = %s AND status = 'incomplete'",
 			),
 			array_slice( array_column( $this->connection->prepared, 'sql' ), -2 )
 		);
@@ -752,26 +752,25 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 	}
 
 	public function test_transactional_storage_handles_lower_case_table_names_for_mixed_case_table(): void {
-		$store       = new ActivityStore( $this->connection, 'WP_ran_booster_activity' );
-		$correlation = str_repeat( 'e', 32 );
+		$this->connection->lower_case_table_names = 1;
+		$this->connection->stored_table_name      = 'wp_ran_booster_activity';
+		$store                                    = new ActivityStore( $this->connection, 'WP_ran_booster_activity' );
+		$correlation                              = str_repeat( 'e', 32 );
 
 		self::assertTrue( $store->install() );
 		self::assertSame( 1, $store->begin( 'gh', self::request(), self::capture(), $correlation ) );
 
-		$metadata_queries = array_values(
+		$status_queries = array_values(
 			array_filter(
 				$this->connection->prepared,
-				static fn ( array $entry ): bool => str_contains( $entry['sql'], 'information_schema.TABLES' )
-					|| str_contains( $entry['sql'], 'information_schema.STATISTICS' )
+				static fn ( array $entry ): bool => str_starts_with( $entry['sql'], 'SHOW TABLE STATUS WHERE ' )
 			)
 		);
-		self::assertGreaterThanOrEqual( 2, count( $metadata_queries ) );
-		foreach ( $metadata_queries as $entry ) {
-			self::assertStringContainsString( '0 = @@lower_case_table_names AND CAST(TABLE_NAME AS BINARY) = CAST(%s AS BINARY)', $entry['sql'] );
-			self::assertStringContainsString( '1 = @@lower_case_table_names AND CAST(TABLE_NAME AS BINARY) = CAST(%s AS BINARY)', $entry['sql'] );
-			self::assertStringContainsString( '2 = @@lower_case_table_names AND CAST(LOWER(TABLE_NAME) AS BINARY) = CAST(%s AS BINARY)', $entry['sql'] );
-			self::assertSame( array( 'WP_ran_booster_activity', 'wp_ran_booster_activity', 'wp_ran_booster_activity' ), $entry['args'] );
-		}
+		self::assertGreaterThanOrEqual( 2, count( $status_queries ) );
+		self::assertSame( array( 'WP_ran_booster_activity' ), $status_queries[0]['args'] );
+		self::assertSame( array( 'wp_ran_booster_activity' ), $status_queries[1]['args'] );
+		self::assertContains( 'SELECT @@lower_case_table_names', $this->connection->queries );
+		self::assertStringNotContainsString( 'information_schema', implode( "\n", $this->connection->queries ) );
 	}
 
 	public function test_install_and_coupled_writes_reject_missing_or_weakened_indexes(): void {
@@ -780,28 +779,13 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertArrayHasKey( 1, $indexes );
 		$invalid    = array( null, array(), array_slice( $indexes, 1 ) );
 		$changed    = $indexes;
-		$changed[1] = array(
-			'index_name' => 'correlation',
-			'non_unique' => 1,
-			'columns'    => 'correlation',
-			'prefixes'   => 0,
-		);
+		$changed[1] = ActivityConnection::index_row( 'correlation', 1, 1, 'correlation' );
 		$invalid[]  = $changed;
 		$changed    = $indexes;
-		$changed[1] = array(
-			'index_name' => 'correlation',
-			'non_unique' => 0,
-			'columns'    => 'correlation,id',
-			'prefixes'   => 0,
-		);
+		$changed[]  = ActivityConnection::index_row( 'correlation', 0, 2, 'id' );
 		$invalid[]  = $changed;
 		$changed    = $indexes;
-		$changed[1] = array(
-			'index_name' => 'correlation',
-			'non_unique' => 0,
-			'columns'    => 'correlation',
-			'prefixes'   => 1,
-		);
+		$changed[1] = ActivityConnection::index_row( 'correlation', 0, 1, 'correlation', 31 );
 		$invalid[]  = $changed;
 		foreach ( $invalid as $index_rows ) {
 			$this->connection->indexes = $index_rows;
@@ -1107,7 +1091,8 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertStringNotContainsString( 'SELECT *', implode( "\n", $this->connection->queries ) );
 		self::assertStringNotContainsString( 'SELECT facts', implode( "\n", $this->connection->queries ) );
 		self::assertStringContainsString( 'LIMIT 2000', $this->connection->queries[0] );
-		self::assertStringContainsString( "JSON_UNQUOTE(JSON_EXTRACT(facts, '$.deployment_state'))", $this->connection->queries[0] );
+		self::assertStringContainsString( "deployment_state IN ('queued','running')", $this->connection->queries[0] );
+		self::assertStringNotContainsString( 'JSON_EXTRACT', implode( "\n", $this->connection->queries ) );
 	}
 
 	public function test_filter_choices_make_each_failed_read_unavailable(): void {
@@ -1205,11 +1190,12 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 
 	public function test_prune_preserves_unresolved_deployment_rows(): void {
 		self::assertSame( 0, $this->store->prune( array() ) );
-		self::assertStringContainsString( "JSON_UNQUOTE(JSON_EXTRACT(facts, '$.deployment_state'))", $this->connection->queries[0] );
+		self::assertStringContainsString( "deployment_state IN ('queued','running')", $this->connection->queries[0] );
 		self::assertStringContainsString( "'needs_attention'", $this->connection->queries[0] );
-		self::assertStringContainsString( "JSON_EXTRACT(facts, '$.deployment_attempt_id') IS NOT NULL", $this->connection->queries[0] );
-		self::assertStringContainsString( "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(facts, '$.deployment_resolved_at')), 'null') = 'null'", $this->connection->queries[0] );
+		self::assertStringContainsString( 'deployment_attempt_id IS NOT NULL', $this->connection->queries[0] );
+		self::assertStringContainsString( 'deployment_resolved_at IS NULL', $this->connection->queries[0] );
 		self::assertStringContainsString( 'AND NOT (', $this->connection->queries[0] );
+		self::assertStringNotContainsString( 'JSON_EXTRACT', $this->connection->queries[0] );
 	}
 
 	public function test_needing_attention_records_its_completion_time_once(): void {
@@ -1218,10 +1204,11 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertStringNotContainsString( 'completed_at', (string) end( $this->connection->queries ) );
 		self::assertTrue( $this->store->progress_by_correlation( $correlation, 'deployment.needs_attention', facts: array( 'deployment_state' => 'needs_attention' ) ) );
 		// The write that finds no completion time sets it; with that row changed, no second write follows.
-		self::assertStringEndsWith( ", completed_at = %s WHERE correlation = %s AND status = 'incomplete' AND completed_at IS NULL", (string) end( $this->connection->queries ) );
+		self::assertStringEndsWith( ", completed_at = %s, deployment_attempt_id = NULL, deployment_state = %s, deployment_resolved_at = NULL WHERE correlation = %s AND status = 'incomplete' AND completed_at IS NULL", (string) end( $this->connection->queries ) );
 		$write = end( $this->connection->prepared );
 		self::assertIsArray( $write );
 		self::assertMatchesRegularExpression( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', (string) $write['args'][3] );
+		self::assertSame( 'needs_attention', $write['args'][4] );
 	}
 
 	public function test_decisive_update_outcomes_classify_review_failure_and_clearing(): void {
@@ -1300,11 +1287,11 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 	}
 
 	public function test_install_refuses_future_schema_and_missing_columns(): void {
-		$GLOBALS['ran_booster_activity_options'][ ActivityStore::VERSION_OPTION ] = '2';
+		$GLOBALS['ran_booster_activity_options'][ ActivityStore::VERSION_OPTION ] = '3';
 		self::assertFalse( $this->store->install() );
 		self::assertSame( array(), $this->connection->queries );
 		$GLOBALS['ran_booster_activity_options'] = array();
-		$this->connection->read_results          = array( false );
+		$this->connection->columns               = null;
 		self::assertFalse( $this->store->install() );
 		self::assertFalse( $this->store->available() );
 	}
@@ -1321,8 +1308,9 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		foreach ( $filters as $key => $value ) {
 			self::assertStringContainsString( 'BINARY ' . $key . ' = %s', $this->connection->queries[0] );
 		}
-		self::assertStringContainsString( "JSON_UNQUOTE(JSON_EXTRACT(facts, '$.deployment_state'))", $this->connection->queries[0] );
-		self::assertStringContainsString( "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(facts, '$.deployment_resolved_at')), 'null') = 'null'", $this->connection->queries[0] );
+		self::assertStringContainsString( "deployment_state IN ('queued','running')", $this->connection->queries[0] );
+		self::assertStringContainsString( 'deployment_resolved_at IS NULL', $this->connection->queries[0] );
+		self::assertStringNotContainsString( 'JSON_EXTRACT', $this->connection->queries[0] );
 		self::assertStringContainsString( 'OR (', $this->connection->queries[0] );
 		self::assertStringEndsWith( 'LIMIT 12', $this->connection->queries[0] );
 		self::assertTrue( $this->store->activity_history( array( 'non_package' => '1' ) )['available'] );
@@ -1402,7 +1390,8 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		$query = $this->connection->queries[0];
 		self::assertStringContainsString( 'LEFT(subject_identity,255) AS subject_identity', $query );
 		self::assertStringContainsString( 'LEFT(reason,96) AS reason', $query );
-		self::assertStringContainsString( "JSON_UNQUOTE(JSON_EXTRACT(facts, '$.deployment_state'))", $query );
+		self::assertStringContainsString( "deployment_state IN ('queued','running')", $query );
+		self::assertStringNotContainsString( 'JSON_EXTRACT', $query );
 		self::assertStringEndsWith( 'ORDER BY activity.sort_at DESC,activity.id DESC LIMIT 101', $query );
 		$selected = explode( ' FROM ', $query )[0];
 		foreach ( array( '*', 'message', 'remediation', 'actor', 'adoption_token', 'facts', 'context' ) as $excluded ) {
@@ -1428,5 +1417,174 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		$queries                                 = $this->connection->queries;
 		self::assertFalse( $this->store->support_snapshot()['available'] );
 		self::assertSame( $queries, $this->connection->queries );
+	}
+
+	public function test_install_uses_database_charset_collate_and_declares_projection_schema(): void {
+		$GLOBALS['ran_booster_activity_options'] = array();
+		$this->connection->charset_collate       = 'DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci';
+
+		self::assertTrue( $this->store->install() );
+		self::assertSame( ActivityStore::SCHEMA_VERSION, $GLOBALS['ran_booster_activity_options'][ ActivityStore::VERSION_OPTION ] );
+		$ddl = $this->connection->queries[0] ?? '';
+		self::assertStringContainsString( 'ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci', $ddl );
+		self::assertStringNotContainsString( 'utf8mb4_unicode_ci', $ddl );
+		self::assertStringContainsString( 'deployment_attempt_id bigint unsigned NULL DEFAULT NULL', $ddl );
+		self::assertStringContainsString( 'deployment_state varchar(20) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL', $ddl );
+		self::assertStringContainsString( 'deployment_resolved_at datetime NULL DEFAULT NULL', $ddl );
+		self::assertStringContainsString( 'KEY deployment_state (deployment_state,deployment_resolved_at,deployment_attempt_id,id)', $ddl );
+		self::assertStringContainsString( 'KEY deployment_decisive (deployment_attempt_id,context_key,completed_at,id)', $ddl );
+	}
+
+	public function test_install_upgrades_v1_table_by_adding_columns_backfilling_and_indexing(): void {
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		self::assertFalse( $this->store->available() );
+
+		$connection = new class() extends \RAN\Storage\SchemaConnection implements \RAN\Storage\DeploymentWriteConnection {
+			/** @var list<string> */
+			public array $queries = array();
+			/** @var list<array{Field:string,Type:string,Null:string,Default:?string,Extra:string}> */
+			public array $columns;
+			/** @var list<array{Key_name:string,Non_unique:int,Seq_in_index:int,Column_name:string,Sub_part:?int}> */
+			public array $indexes;
+
+			public function __construct() {
+				$this->columns = ActivityConnection::default_columns( false );
+				$this->indexes = ActivityConnection::default_indexes( false );
+			}
+
+			public function get_charset_collate(): string {
+				return 'DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci';
+			}
+
+			public function esc_like( string $value ): string {
+				return $value;
+			}
+
+			public function prepare( string $query, mixed ...$arguments ): mixed {
+				$arg = is_string( $arguments[ count( $arguments ) - 1 ] ?? null ) ? $arguments[ count( $arguments ) - 1 ] : '';
+				return str_replace( array( '%s', '%i' ), array( "'" . $arg . "'", '`' . $arg . '`' ), $query );
+			}
+
+			public function get_var( string $query ): mixed {
+				$this->last_error = '';
+				return 'SELECT @@lower_case_table_names' === $query ? '0' : null;
+			}
+
+			public function get_row( string $query ): mixed {
+				if ( 1 === preg_match( "/^SHOW TABLE STATUS WHERE Name = '([^']+)'$/", $query, $match ) ) {
+					return (object) array(
+						'Name'   => $match[1],
+						'Engine' => 'InnoDB',
+					);
+				}
+				return null;
+			}
+
+			public function get_results( string $query ): mixed {
+				if ( str_starts_with( $query, 'SHOW COLUMNS ' ) ) {
+					return array_map( static fn ( array $row ): object => (object) $row, $this->columns );
+				}
+				if ( str_starts_with( $query, 'SHOW INDEX ' ) ) {
+					return array_map( static fn ( array $row ): object => (object) $row, $this->indexes );
+				}
+				return array();
+			}
+
+			public function query( string $query ): int {
+				$this->queries[] = $query;
+				if ( str_contains( $query, 'ADD COLUMN deployment_attempt_id' ) ) {
+					$this->columns = ActivityConnection::default_columns( true );
+				}
+				if ( str_contains( $query, 'ADD KEY deployment_state' ) ) {
+					$this->indexes = ActivityConnection::default_indexes( true );
+				}
+				return 1;
+			}
+
+			public function insert( string $table, array $data ): mixed {
+				unset( $table, $data );
+				return 1;
+			}
+		};
+
+		$store = new ActivityStore( $connection, 'wp_ran_booster_activity' );
+		self::assertTrue( $store->install() );
+		self::assertTrue( $store->available() );
+		self::assertSame( ActivityStore::SCHEMA_VERSION, $GLOBALS['ran_booster_activity_options'][ ActivityStore::VERSION_OPTION ] );
+		self::assertCount( 4, $connection->queries );
+		self::assertStringStartsWith( 'CREATE TABLE IF NOT EXISTS wp_ran_booster_activity', $connection->queries[0] );
+		self::assertStringContainsString( 'ALTER TABLE wp_ran_booster_activity ADD COLUMN deployment_attempt_id', $connection->queries[1] );
+		self::assertStringContainsString( 'ADD COLUMN deployment_state', $connection->queries[1] );
+		self::assertStringContainsString( 'ADD COLUMN deployment_resolved_at', $connection->queries[1] );
+		self::assertStringContainsString( 'UPDATE wp_ran_booster_activity', $connection->queries[2] );
+		self::assertStringContainsString( 'WHERE JSON_VALID(facts)', $connection->queries[2] );
+		self::assertStringNotContainsString( ' BINARY ', $connection->queries[2] );
+		self::assertStringContainsString( 'ALTER TABLE wp_ran_booster_activity ADD KEY deployment_state', $connection->queries[3] );
+		self::assertStringContainsString( 'ADD KEY deployment_decisive', $connection->queries[3] );
+	}
+
+	public function test_shared_database_verifier_enforces_lower_case_table_names_modes_without_poisoning_core(): void {
+		$this->connection->lower_case_table_names = 0;
+		$this->connection->stored_table_name      = 'wp_ran_booster_activity';
+		$strict_store                             = new ActivityStore( $this->connection, 'WP_ran_booster_activity' );
+		self::assertFalse( $strict_store->install() );
+
+		$this->connection->lower_case_table_names = 2;
+		$this->connection->stored_table_name      = 'Wp_Ran_Booster_Activity';
+		$preserved_store                          = new ActivityStore( $this->connection, 'WP_ran_booster_activity' );
+		self::assertTrue( $preserved_store->install() );
+		self::assertTrue( $preserved_store->available() );
+
+		$this->connection->engine                = 'MyISAM';
+		$GLOBALS['ran_booster_activity_options'] = array();
+		$nontransactional                        = new ActivityStore( $this->connection, 'wp_ran_booster_activity' );
+		self::assertFalse( $nontransactional->install() );
+		self::assertFalse( $nontransactional->available() );
+		self::assertFalse( $nontransactional->activity_history()['available'] );
+	}
+
+	public function test_projected_columns_are_written_and_queried_without_json_extract_scans(): void {
+		$correlation = str_repeat( 'c', 32 );
+		$facts       = array(
+			'deployment_attempt_id'  => 42,
+			'deployment_state'       => 'needs_attention',
+			'deployment_resolved_at' => '2026-11-18 10:00:00',
+		);
+		self::assertTrue( $this->store->progress_by_correlation( $correlation, 'deployment.operator_reviewed', facts: $facts ) );
+		$progress = end( $this->connection->prepared );
+		self::assertIsArray( $progress );
+		self::assertStringContainsString( 'deployment_attempt_id = %d, deployment_state = %s, deployment_resolved_at = %s', $progress['sql'] );
+		self::assertContains( 42, $progress['args'] );
+		self::assertContains( 'needs_attention', $progress['args'] );
+		self::assertContains( '2026-11-18 10:00:00', $progress['args'] );
+
+		self::assertTrue( $this->store->complete( 1, 'succeeded', 'no_candidates' ) );
+		$ordinary = end( $this->connection->prepared );
+		self::assertIsArray( $ordinary );
+		self::assertStringContainsString( 'deployment_attempt_id = NULL, deployment_state = NULL, deployment_resolved_at = NULL', $ordinary['sql'] );
+
+		$this->connection->queries = array();
+		self::assertTrue( $this->store->activity_history( array( 'outcome' => 'needs_attention' ) )['available'] );
+		$history_sql = $this->connection->queries[0] ?? '';
+		self::assertStringContainsString( '(CAST(status AS BINARY) = CAST(%s AS BINARY) OR deployment_state = %s)', $history_sql );
+		self::assertStringNotContainsString( 'JSON_EXTRACT', $history_sql );
+		self::assertSame( 1, substr_count( $history_sql, 'ROW_NUMBER() OVER' ) );
+
+		$capture                   = self::capture();
+		$this->connection->queries = array();
+		self::assertTrue(
+			$this->store->decisive_update_outcomes(
+				array(
+					array(
+						'subject_type'     => 'plugin',
+						'subject_identity' => 'example/example.php',
+						'adoption_token'   => $capture['adoption_token'],
+					),
+				)
+			)['available']
+		);
+		$decisive_sql = $this->connection->queries[0] ?? '';
+		self::assertStringContainsString( "deployment_attempt_id IS NOT NULL AND deployment_state = 'needs_attention' AND deployment_resolved_at IS NULL", $decisive_sql );
+		self::assertStringNotContainsString( 'JSON_EXTRACT', $decisive_sql );
 	}
 }

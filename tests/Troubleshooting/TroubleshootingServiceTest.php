@@ -239,7 +239,7 @@ final class TroubleshootingServiceTest extends TestCase {
 	public function test_activity_captures_actor_before_provider_work(): void {
 		require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
 		$connection                                       = new ActivityConnection();
-		$GLOBALS['ran_booster_activity_options']          = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options']          = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$GLOBALS['ran_booster_package_operation_user_id'] = 17;
 		$provider = new TroubleshootingProviderFixture(
 			'gh',
@@ -255,7 +255,7 @@ final class TroubleshootingServiceTest extends TestCase {
 	}
 
 	public function test_activity_uses_registered_metadata_without_calling_provider_again(): void {
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$connection                              = new ActivityConnection();
 		$provider                                = new TroubleshootingProviderFixture( 'gh', static fn (): array => array() );
 		$registry                                = new ProviderRegistry( array( $provider ) );
@@ -271,7 +271,7 @@ final class TroubleshootingServiceTest extends TestCase {
 
 	public function test_activity_records_status_counts_without_locator_credentials_or_exception(): void {
 		$connection                              = new ActivityConnection();
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$provider                                = new TroubleshootingProviderFixture(
 			'gh',
 			static fn (): array => array(
@@ -311,7 +311,7 @@ final class TroubleshootingServiceTest extends TestCase {
 
 	public function test_partial_and_failed_storage_leave_diagnostic_budget_and_payload_unchanged(): void {
 		$connection                              = new ActivityConnection();
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$provider                                = new TroubleshootingProviderFixture(
 			'gh',
 			static function ( ProviderDiagnosticRequest $request ): array {
@@ -340,7 +340,7 @@ final class TroubleshootingServiceTest extends TestCase {
 			'not_configured' => array( 'skipped', 'diagnostics.not_configured' ),
 		) as $result_status => $expected ) {
 			$connection                              = new ActivityConnection();
-			$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+			$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 			$provider                                = new TroubleshootingProviderFixture( 'gh', static fn (): array => array( new ProviderDiagnosticResult( $result_status, 'gh.check', 'The check completed.', 'Review configuration.' ) ) );
 			$service                                 = new TroubleshootingService( new TroubleshootingLocalFixture( $this->local_results() ), new ProviderRegistry( array( $provider ) ), activity: new ActivityStore( $connection ) );
 			$service->diagnose( 'gh', null, null );
@@ -353,7 +353,7 @@ final class TroubleshootingServiceTest extends TestCase {
 
 	public function test_passive_form_and_unexpected_failure_preserve_execution_boundary(): void {
 		$connection                              = new ActivityConnection();
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$exception                               = new \RuntimeException( 'unexpected-private-canary' );
 		$local                                   = new TroubleshootingLocalFixture(
 			$this->local_results(),
@@ -380,7 +380,7 @@ final class TroubleshootingServiceTest extends TestCase {
 
 	public function test_missing_provider_with_activity_still_returns_local_diagnostics(): void {
 		$connection                              = new ActivityConnection();
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$service                                 = new TroubleshootingService( new TroubleshootingLocalFixture( $this->local_results() ), new ProviderRegistry(), activity: new ActivityStore( $connection ) );
 		$payload                                 = $service->diagnose( 'unknown-provider', null, null );
 		self::assertSame( 'provider_unavailable', $payload['partial_reason'] );

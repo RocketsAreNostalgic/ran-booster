@@ -89,7 +89,7 @@ final class ProviderCapabilityContractTest extends TestCase {
 
 	public function test_activity_reporter_is_bound_only_after_registration_and_remains_available_after_sealing(): void {
 		require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$database                                = new \RAN\Tests\Activity\ActivityConnection();
 		$store                                   = new \RAN\Activity\ActivityStore( $database, 'test_activity' );
 		$calls                                   = array();

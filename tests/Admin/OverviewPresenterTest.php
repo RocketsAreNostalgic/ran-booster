@@ -169,7 +169,7 @@ final class OverviewPresenterTest extends TestCase {
 	public function test_activity_projects_only_safe_fields_and_distinguishes_empty_from_unavailable(): void {
 		$connection                              = new ActivityConnection();
 		$activity                                = new ActivityStore( $connection );
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$connection->read_results                = array(
 			array(
 				(object) array(
@@ -216,7 +216,7 @@ final class OverviewPresenterTest extends TestCase {
 
 	public function test_recent_activity_shows_a_run_the_pause_refused_as_skipped(): void {
 		$connection                              = new ActivityConnection();
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$connection->read_results                = array(
 			array(
 				(object) array(
@@ -240,7 +240,7 @@ final class OverviewPresenterTest extends TestCase {
 
 	public function test_attention_lists_failed_and_uncertain_updates_critical_first_within_one_cap(): void {
 		$connection                              = new ActivityConnection();
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$token                                   = 'gh:repository-1:11111111-1111-4111-8111-111111111111';
 		$plugins                                 = array();
 		foreach ( array( 'failed', 'review', 'clear', 'untracked' ) as $slug ) {
@@ -307,7 +307,7 @@ final class OverviewPresenterTest extends TestCase {
 	}
 
 	public function test_the_count_opens_the_filtered_list_of_hidden_updates_plugins_first(): void {
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$token                                   = 'gh:repository-1:11111111-1111-4111-8111-111111111111';
 		$fields                                  = array_fill_keys( array( 'Name', 'PluginURI', 'Version', 'Description', 'Author', 'AuthorURI', 'TextDomain', 'DomainPath', 'Title', 'AuthorName' ), '' ) + array( 'Network' => false );
 		$failed                                  = static function ( string $type, string $identity ) use ( $token ): object {

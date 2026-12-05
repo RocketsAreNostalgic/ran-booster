@@ -872,7 +872,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 	#[DataProvider( 'accepted_checks' )]
 	public function test_saving_a_new_secret_checks_it_once_after_the_save_has_finished( CredentialValidationResult $result, string $check ): void {
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$database                                = new \RAN\Tests\Activity\ActivityConnection();
 		$events                                  = $this->recording_lock();
 		$expiry                                  = new InMemoryCredentialExpiryObservationStore();
@@ -1026,7 +1026,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	/** @param \Closure(): CredentialValidationResult $check */
 	#[DataProvider( 'failed_checks' )]
 	public function test_a_failed_check_keeps_the_saved_secret_and_says_why( \Closure $check, string $message, string $logged ): void {
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$database                                = new \RAN\Tests\Activity\ActivityConnection();
 		$expiry                                  = new InMemoryCredentialExpiryObservationStore();
 		$this->start_log_capture();

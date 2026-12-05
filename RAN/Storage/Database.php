@@ -482,6 +482,19 @@ class Database {
 	}
 
 	/**
+	 * Inspect one table's InnoDB engine, columns and indexes without mutating Core readiness.
+	 *
+	 * @return array{
+	 *     columns: array<string, array{type: string, nullable: bool, default: ?string, extra: string}>,
+	 *     indexes: array<string, array{0: bool, 1: list<string>}>
+	 * }
+	 * @throws DatabaseLifecycleFailure When the table cannot be read, is not InnoDB, or has invalid metadata.
+	 */
+	public function inspect_table_storage( string $table_name, bool $ignore_prefix_indexes = false, ?string $database = null ): array {
+		return $this->inspect_table( $table_name, $ignore_prefix_indexes, $database );
+	}
+
+	/**
 	 * @return array{
 	 *     columns: array<string, array{type: string, nullable: bool, default: ?string, extra: string}>,
 	 *     indexes: array<string, array{0: bool, 1: list<string>}>

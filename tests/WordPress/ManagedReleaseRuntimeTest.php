@@ -4548,7 +4548,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		$connection                                  = new \RAN\Tests\Activity\ActivityConnection();
 		$activity                                    = new \RAN\Activity\ActivityStore( $connection );
 		$GLOBALS['ran_booster_storage_test_options'] = array();
-		$GLOBALS['ran_booster_activity_options']     = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options']     = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		[$registrar, , $target]                      = $this->native_plugin_registrar( $package, activity: $activity );
 		$plugins                                     = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
@@ -5777,7 +5777,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		$connection                                  = new \RAN\Tests\Activity\ActivityConnection();
 		$activity                                    = new \RAN\Activity\ActivityStore( $connection );
 		$GLOBALS['ran_booster_storage_test_options'] = array();
-		$GLOBALS['ran_booster_activity_options']     = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options']     = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		[$registrar]                                 = $this->native_plugin_registrar( $package, activity: $activity );
 		self::assertNotNull( $registrar->target( 'plugin', self::NATIVE_PLUGIN ) );
 		$context = ( new \RAN\Admin\RepositoryBranchCheckEvidenceStore() )->activity_context( 'plugin', $package, 'release.check' );
@@ -5832,7 +5832,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	public function test_unmanaged_and_removed_targets_do_not_create_native_check_history(): void {
 		$package                                 = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
 		$connection                              = new \RAN\Tests\Activity\ActivityConnection();
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$removed                                 = false;
 		$reads                                   = 0;
 		[$registrar]                             = $this->native_plugin_registrar(
@@ -5873,7 +5873,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		$connection                                  = new \RAN\Tests\Activity\ActivityConnection();
 		$activity                                    = new \RAN\Activity\ActivityStore( $connection );
 		$GLOBALS['ran_booster_storage_test_options'] = array();
-		$GLOBALS['ran_booster_activity_options']     = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options']     = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		[$registrar, , $target]                      = $this->native_plugin_registrar( $package, $replacement, $activity );
 		$target->refresh();
 		$registrar->activity_check_started(
@@ -5898,7 +5898,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		$connection                                  = new \RAN\Tests\Activity\InMemoryActivityConnection();
 		$activity                                    = new \RAN\Activity\ActivityStore( $connection );
 		$GLOBALS['ran_booster_storage_test_options'] = array();
-		$GLOBALS['ran_booster_activity_options']     = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options']     = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		[$registrar]                                 = $this->native_plugin_registrar( $package, activity: $activity );
 
 		return array( $registrar, $activity, $connection, $package );
@@ -6524,7 +6524,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	public function test_each_package_context_thins_its_skips_independently(): void {
 		$connection                              = new \RAN\Tests\Activity\InMemoryActivityConnection();
 		$store                                   = new \RAN\Activity\ActivityStore( $connection );
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$kept                                    = array();
 		$tokens                                  = array(
 			'one/one.php' => \RAN\AdoptionIdentity::create( 'gh', '123' ),

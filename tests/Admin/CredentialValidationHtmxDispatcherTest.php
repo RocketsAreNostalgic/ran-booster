@@ -276,7 +276,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 
 	public function test_credential_activity_records_only_the_safe_original_failure_code(): void {
 		foreach ( array( 'abuse_detected', 'secret_orchid' ) as $code ) {
-			$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+			$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 			$database                                = new \RAN\Tests\Activity\ActivityConnection();
 			$activity                                = new \RAN\Activity\ActivityStore( $database, 'test_activity' );
 			$evidence                                = new class() extends \RAN\Admin\RepositoryBranchCheckEvidenceStore {
@@ -381,7 +381,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 			array( CredentialValidationResult::invalid(), 'rejected', 'not_reported', null ),
 			array( CredentialValidationResult::rate_limited(), 'failed', 'not_reported', null ),
 		) as [ $result, $status, $expiry_state, $expires_at ] ) {
-			$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+			$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 			$database                                = new \RAN\Tests\Activity\ActivityConnection();
 			$activity                                = new \RAN\Activity\ActivityStore( $database, 'test_activity' );
 			$evidence                                = new class() extends \RAN\Admin\RepositoryBranchCheckEvidenceStore {
@@ -435,7 +435,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 
 	public function test_optional_history_failure_does_not_change_validation_response(): void {
 		foreach ( array( 'insert', 'complete' ) as $failure ) {
-			$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+			$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 			$database                                = new \RAN\Tests\Activity\ActivityConnection();
 			$database->fail_insert                   = 'insert' === $failure;
 			$database->query_results                 = array( false );
@@ -453,7 +453,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 	}
 
 	public function test_provider_exception_closes_activity_as_failed_without_its_text(): void {
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$database                                = new \RAN\Tests\Activity\ActivityConnection();
 		$evidence                                = new class() extends \RAN\Admin\RepositoryBranchCheckEvidenceStore {
 			protected function read_option(): array {
@@ -482,7 +482,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 	public function test_activity_listeners_run_after_the_expiry_observation_and_before_the_response(): void {
 		$expires_at = '2027-04-30T12:34:56Z';
 		foreach ( array( false, true ) as $htmx ) {
-			$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+			$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 			$database                                = new \RAN\Tests\Activity\ActivityConnection();
 			$database->read_results                  = array(
 				array(
@@ -533,7 +533,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 	}
 
 	public function test_later_expiry_persistence_failure_does_not_rewrite_validation_observation(): void {
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$database                                = new \RAN\Tests\Activity\ActivityConnection();
 		$evidence                                = new class() extends \RAN\Admin\RepositoryBranchCheckEvidenceStore {
 			protected function read_option(): array {

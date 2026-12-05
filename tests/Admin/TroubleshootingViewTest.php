@@ -1246,7 +1246,7 @@ final class TroubleshootingViewTest extends TestCase {
 		$journal                                 = new \RAN\Tests\Deployment\AttemptRepositoryDatabase();
 		$journal->rows                           = array( self::attempt_row( 'worker_stopped' ) );
 		$attempts                                = new \RAN\Deployment\DeploymentAttemptRepository( $journal, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->createStub( \RAN\Storage\Database::class ) );
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$presenter                               = new \RAN\Admin\DeploymentAdminPresenter( attempts: $attempts, activity_store: new \RAN\Activity\ActivityStore( $db ) );
 		$troubleshooting_base                    = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
 		$token                                   = '1700000000.123456789123456789123456789';
@@ -1291,7 +1291,7 @@ final class TroubleshootingViewTest extends TestCase {
 		$row                                     = self::attempt_row( 'source_paused' );
 		$journal->rows                           = array( $row );
 		$attempts                                = new \RAN\Deployment\DeploymentAttemptRepository( $journal, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->createStub( \RAN\Storage\Database::class ) );
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$facts                                   = array(
 			'deployment_attempt_id'          => 17,
 			'deployment_source'              => 'manual',
@@ -1349,7 +1349,7 @@ final class TroubleshootingViewTest extends TestCase {
 		$row                                     = self::attempt_row( 'policy_blocked' );
 		$journal->rows                           = array( $row );
 		$attempts                                = new \RAN\Deployment\DeploymentAttemptRepository( $journal, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->createStub( \RAN\Storage\Database::class ) );
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$facts                                   = array(
 			'branch_refusal'                 => 'target_is_working_copy',
 			'deployment_attempt_id'          => 17,
@@ -1433,7 +1433,7 @@ final class TroubleshootingViewTest extends TestCase {
 		);
 		$journal->rows                           = array( $row );
 		$attempts                                = new \RAN\Deployment\DeploymentAttemptRepository( $journal, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->createStub( \RAN\Storage\Database::class ) );
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$facts                                   = array(
 			'source_code'                    => 'api.abuse_detected',
 			'deployment_attempt_id'          => 17,

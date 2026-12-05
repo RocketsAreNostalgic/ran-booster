@@ -58,7 +58,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 	#[\PHPUnit\Framework\Attributes\DataProvider( 'announced_deployment_outcomes' )]
 	public function test_a_deployment_outcome_is_announced_only_after_its_verified_commit( string $code, ?string $commit_failure, string $status ): void {
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$this->repository                        = new DeploymentAttemptRepository(
 			$this->database,
 			'wp_ran_booster_deployment_attempts',
@@ -99,7 +99,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	}
 
 	public function test_a_rollback_never_runs_a_held_listener_and_its_storage_failure_propagates_intact(): void {
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$this->repository                        = new DeploymentAttemptRepository(
 			$this->database,
 			'wp_ran_booster_deployment_attempts',
@@ -167,7 +167,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	}
 
 	public function test_a_failed_commit_inside_held_work_keeps_its_storage_failure_and_the_earlier_outcome_queued(): void {
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$this->repository                        = new DeploymentAttemptRepository(
 			$this->database,
 			'wp_ran_booster_deployment_attempts',
@@ -234,10 +234,22 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 	/** The shared fixture does not answer the announcement's read; this serves it from the fixture's rows. */
 	private function activity_reading_connection(): \RAN\Storage\DeploymentWriteConnection {
-		return new class( $this->database ) implements \RAN\Storage\DeploymentWriteConnection {
+		return new class( $this->database ) extends \RAN\Storage\SchemaConnection implements \RAN\Storage\DeploymentWriteConnection {
 			public function __construct( private AttemptRepositoryDatabase $database ) {}
+			public function get_charset_collate(): string {
+				return $this->database->get_charset_collate();
+			}
+			public function esc_like( string $value ): string {
+				return $this->database->esc_like( $value );
+			}
 			public function prepare( string $query, mixed ...$arguments ): mixed {
 				return $this->database->prepare( $query, ...$arguments );
+			}
+			public function get_var( string $query ): mixed {
+				return $this->database->get_var( $query );
+			}
+			public function get_row( string $query ): mixed {
+				return $this->database->get_row( $query );
 			}
 			public function get_results( string $query ): mixed {
 				if ( 1 !== preg_match( "/^SELECT correlation,operation,.* WHERE correlation = '([a-f0-9]{32})'$/", $query, $match ) ) {
@@ -254,7 +266,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 					array_values( $rows )
 				);
 			}
-			public function query( string $query ): mixed {
+			public function query( string $query ): int|bool {
 				// The fixture does not evaluate the completing write's completion-time condition.
 				if ( 1 === preg_match( "/^(.+ WHERE correlation = '([a-f0-9]{32})' AND status = 'incomplete') AND completed_at IS NULL$/", $query, $match ) ) {
 					foreach ( $this->database->activity_rows as $row ) {
@@ -273,7 +285,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	}
 
 	public function test_an_unmatched_push_is_recorded_once_per_repository_reason_and_hour(): void {
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$connection                              = new \RAN\Tests\Activity\ActivityConnection();
 		$repository                              = new DeploymentAttemptRepository( $this->database, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->database_lifecycle, activity: new ActivityStore( $connection, 'wp_ran_booster_activity' ) );
 		$keys                                    = array();
@@ -311,7 +323,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	}
 
 	public function test_an_operator_fixable_delivery_refusal_is_recorded_once_per_provider_reason_and_hour(): void {
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$connection                              = new \RAN\Tests\Activity\ActivityConnection();
 		$repository                              = new DeploymentAttemptRepository( $this->database, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->database_lifecycle, activity: new ActivityStore( $connection, 'wp_ran_booster_activity' ) );
 		foreach ( \RAN\Deployment\DeploymentCoordinator::REJECTED_DELIVERY_REASONS as $reason ) {
@@ -1302,7 +1314,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_reconnected_commit_leaves_finish_retryable(): void {
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$this->repository                        = new DeploymentAttemptRepository(
 			$this->database,
 			'wp_ran_booster_deployment_attempts',
@@ -1358,7 +1370,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	public function test_reconnect_during_transaction_setup_aborts_before_writes_and_allows_retry(): void {
 		foreach ( array( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', 'START TRANSACTION' ) as $setup_query ) {
 			$this->database                          = new AttemptRepositoryDatabase();
-			$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+			$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 			$this->repository                        = new DeploymentAttemptRepository(
 				$this->database,
 				'wp_ran_booster_deployment_attempts',
@@ -1571,7 +1583,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 	#[\PHPUnit\Framework\Attributes\DataProvider( 'working_copy_terminal_cases' )]
 	public function test_working_copy_fact_requires_the_same_running_snapshot_and_authority( string $change ): void {
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$this->repository                        = new DeploymentAttemptRepository(
 			$this->database,
 			'wp_ran_booster_deployment_attempts',
@@ -1626,7 +1638,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$had_previous = array_key_exists( 'ran_booster_activity_options', $GLOBALS );
 		$previous     = $GLOBALS['ran_booster_activity_options'] ?? null;
 		try {
-			$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+			$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 			$this->repository                        = new DeploymentAttemptRepository( $this->database, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->database_lifecycle, activity: new ActivityStore( $this->database, 'wp_ran_booster_activity' ) );
 			if ( 'install' === $scenario ) {
 				$running = $this->manual( 'example' );
@@ -1699,7 +1711,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	}
 
 	public function test_settlement_fact_tracks_automatic_reconciliation_and_review_rewrites_it(): void {
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$activity_connection                     = new \RAN\Tests\Activity\ActivityConnection();
 		$this->repository                        = new DeploymentAttemptRepository(
 			$this->database,

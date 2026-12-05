@@ -65,6 +65,12 @@ namespace RAN\Tests\Deployment {
 				$value = $this->get_var( $query );
 				return null === $value ? null : (object) array( 'option_value' => $value );
 			}
+			if ( "SHOW TABLE STATUS WHERE Name = 'wp_ran_booster_activity'" === $query ) {
+				return (object) array(
+					'Name'   => 'wp_ran_booster_activity',
+					'Engine' => 'InnoDB',
+				);
+			}
 			return $this->selection->get_row( $query );
 		}
 		/** @var array<int, array<string, mixed>> */
@@ -107,7 +113,8 @@ namespace RAN\Tests\Deployment {
 		}
 
 		public function prepare( string $query, mixed ...$arguments ): string {
-			if ( in_array( 'active_plugins', $arguments, true ) || str_starts_with( $query, 'SHOW ' ) ) {
+			if ( in_array( 'active_plugins', $arguments, true )
+				|| ( str_starts_with( $query, 'SHOW ' ) && ! in_array( 'wp_ran_booster_activity', $arguments, true ) ) ) {
 				return $this->selection->prepare( $query, ...$arguments );
 			}
 			foreach ( $arguments as $argument ) {
@@ -227,9 +234,11 @@ namespace RAN\Tests\Deployment {
 					if ( $activity['correlation'] !== $matches[2] || 'incomplete' !== $activity['status'] ) {
 						continue;
 					}
-					preg_match_all( "/([a-z_]+) = '((?:\\\\.|[^'])*)'/", $matches[1], $assignments, PREG_SET_ORDER );
+					preg_match_all( "/([a-z_]+) = (?:'((?:\\\\.|[^'])*)'|(NULL)|([0-9]+))/", $matches[1], $assignments, PREG_SET_ORDER );
 					foreach ( $assignments as $assignment ) {
-						$activity[ $assignment[1] ] = stripslashes( $assignment[2] );
+						$activity[ $assignment[1] ] = '' !== ( $assignment[3] ?? '' )
+							? null
+							: ( '' !== ( $assignment[4] ?? '' ) ? (int) $assignment[4] : stripslashes( $assignment[2] ?? '' ) );
 					}
 					unset( $activity );
 					return 1;
@@ -394,37 +403,69 @@ namespace RAN\Tests\Deployment {
 				$this->last_error = $this->selection->last_error;
 				return $result;
 			}
-			if ( str_contains( $query, 'information_schema.TABLES' ) && str_contains( $query, 'wp_ran_booster_activity' ) ) {
-				return array( (object) array( 'engine' => 'InnoDB' ) );
-			}
-			if ( str_contains( $query, 'information_schema.STATISTICS' ) && str_contains( $query, 'wp_ran_booster_activity' ) ) {
+			if ( 'SHOW COLUMNS FROM `wp_ran_booster_activity`' === $query ) {
 				return array_map(
-					static fn ( array $row ): object => (object) $row,
+					static fn ( array $column ): object => (object) array(
+						'Field'   => $column[0],
+						'Type'    => $column[1],
+						'Null'    => $column[2],
+						'Default' => $column[3],
+						'Extra'   => $column[4],
+					),
 					array(
-						array(
-							'index_name' => 'PRIMARY',
-							'non_unique' => 0,
-							'columns'    => 'id',
-							'prefixes'   => 0,
-						),
-						array(
-							'index_name' => 'correlation',
-							'non_unique' => 0,
-							'columns'    => 'correlation',
-							'prefixes'   => 0,
-						),
-						array(
-							'index_name' => 'history',
-							'non_unique' => 1,
-							'columns'    => 'sort_at,id',
-							'prefixes'   => 0,
-						),
-						array(
-							'index_name' => 'summary',
-							'non_unique' => 1,
-							'columns'    => 'context_key,purpose,id',
-							'prefixes'   => 0,
-						),
+						array( 'id', 'bigint(20) unsigned', 'NO', null, 'auto_increment' ),
+						array( 'correlation', 'char(32)', 'NO', null, '' ),
+						array( 'sort_at', 'datetime', 'NO', null, '' ),
+						array( 'started_at', 'datetime', 'NO', null, '' ),
+						array( 'completed_at', 'datetime', 'YES', null, '' ),
+						array( 'provider', 'varchar(32)', 'NO', null, '' ),
+						array( 'subject_type', 'varchar(16)', 'NO', null, '' ),
+						array( 'subject_identity', 'varbinary(255)', 'NO', null, '' ),
+						array( 'adoption_token', 'varbinary(643)', 'YES', null, '' ),
+						array( 'context', 'varbinary(2048)', 'NO', null, '' ),
+						array( 'context_key', 'char(64)', 'NO', null, '' ),
+						array( 'operation', 'varchar(96)', 'NO', null, '' ),
+						array( 'purpose', 'varchar(32)', 'YES', null, '' ),
+						array( 'provenance', 'varchar(16)', 'NO', null, '' ),
+						array( 'actor', 'bigint(20) unsigned', 'NO', null, '' ),
+						array( 'status', 'varchar(16)', 'NO', null, '' ),
+						array( 'stage', 'varchar(96)', 'NO', '', '' ),
+						array( 'reason', 'varchar(96)', 'NO', '', '' ),
+						array( 'message', 'text', 'NO', null, '' ),
+						array( 'remediation', 'text', 'NO', null, '' ),
+						array( 'facts', 'text', 'NO', null, '' ),
+						array( 'effect', 'varchar(16)', 'NO', 'none', '' ),
+						array( 'deployment_attempt_id', 'bigint(20) unsigned', 'YES', null, '' ),
+						array( 'deployment_state', 'varchar(20)', 'YES', null, '' ),
+						array( 'deployment_resolved_at', 'datetime', 'YES', null, '' ),
+					)
+				);
+			}
+			if ( 'SHOW INDEX FROM `wp_ran_booster_activity`' === $query ) {
+				return array_map(
+					static fn ( array $index ): object => (object) array(
+						'Key_name'     => $index[0],
+						'Non_unique'   => $index[1],
+						'Seq_in_index' => $index[2],
+						'Column_name'  => $index[3],
+						'Sub_part'     => null,
+					),
+					array(
+						array( 'PRIMARY', 0, 1, 'id' ),
+						array( 'correlation', 0, 1, 'correlation' ),
+						array( 'history', 1, 1, 'sort_at' ),
+						array( 'history', 1, 2, 'id' ),
+						array( 'summary', 1, 1, 'context_key' ),
+						array( 'summary', 1, 2, 'purpose' ),
+						array( 'summary', 1, 3, 'id' ),
+						array( 'deployment_state', 1, 1, 'deployment_state' ),
+						array( 'deployment_state', 1, 2, 'deployment_resolved_at' ),
+						array( 'deployment_state', 1, 3, 'deployment_attempt_id' ),
+						array( 'deployment_state', 1, 4, 'id' ),
+						array( 'deployment_decisive', 1, 1, 'deployment_attempt_id' ),
+						array( 'deployment_decisive', 1, 2, 'context_key' ),
+						array( 'deployment_decisive', 1, 3, 'completed_at' ),
+						array( 'deployment_decisive', 1, 4, 'id' ),
 					)
 				);
 			}

@@ -58,6 +58,67 @@ return static function ( wpdb $database ): void {
 		}
 	};
 	try {
+		// Prove safe v1 -> v2 upgrade and backfill on the live database engine before testing fresh installation.
+		$charset_collate = $database->get_charset_collate();
+		$query(
+			"CREATE TABLE {$table} (
+				id bigint unsigned NOT NULL AUTO_INCREMENT,
+				correlation char(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+				sort_at datetime NOT NULL, started_at datetime NOT NULL, completed_at datetime NULL,
+				provider varchar(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+				subject_type varchar(16) NOT NULL, subject_identity varbinary(255) NOT NULL,
+				adoption_token varbinary(643) NULL, context varbinary(2048) NOT NULL,
+				context_key char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+				operation varchar(96) NOT NULL, purpose varchar(32) NULL,
+				provenance varchar(16) NOT NULL, actor bigint unsigned NOT NULL,
+				status varchar(16) NOT NULL, stage varchar(96) NOT NULL DEFAULT '',
+				reason varchar(96) NOT NULL DEFAULT '', message text NOT NULL, remediation text NOT NULL,
+				facts text NOT NULL, effect varchar(16) NOT NULL DEFAULT 'none',
+				PRIMARY KEY (id), UNIQUE KEY correlation (correlation),
+				KEY history (sort_at,id),
+				KEY summary (context_key,purpose,id)
+			) ENGINE=InnoDB {$charset_collate}"
+		);
+		$legacy_unresolved = str_repeat( '1', 32 );
+		$legacy_resolved   = str_repeat( '2', 32 );
+		$legacy_ordinary   = str_repeat( '3', 32 );
+		$query(
+			$database->prepare(
+				"INSERT INTO %i (correlation,sort_at,started_at,completed_at,provider,subject_type,subject_identity,context,context_key,operation,provenance,actor,status,stage,reason,message,remediation,facts,effect) VALUES
+				(%s,NOW(),NOW(),NOW(),'gh','plugin','legacy/unresolved.php','',REPEAT('1',64),'update','core',1,'incomplete','deployment.needs_attention','','','',%s,'none'),
+				(%s,NOW(),NOW(),NOW(),'gh','plugin','legacy/resolved.php','',REPEAT('2',64),'update','core',1,'incomplete','deployment.operator_reviewed','','','',%s,'none'),
+				(%s,NOW(),NOW(),NOW(),'gh','plugin','legacy/ordinary.php','',REPEAT('3',64),'release.check','core',1,'succeeded','','no_candidates','','','{}','none')",
+				$table,
+				$legacy_unresolved,
+				'{"deployment_attempt_id":77,"deployment_resolved_at":null,"deployment_state":"needs_attention"}',
+				$legacy_resolved,
+				'{"deployment_attempt_id":78,"deployment_resolved_at":"2026-11-18 10:00:00","deployment_state":"needs_attention"}',
+				$legacy_ordinary
+			)
+		);
+		update_option( ActivityStore::VERSION_OPTION, '1', false );
+		$expect( ! $store->available(), 'v1 schema requires upgrade before reporting available' );
+		$expect( $store->install(), 'v1 table upgrades cleanly to schema v2' );
+		$expect( ActivityStore::SCHEMA_VERSION === get_option( ActivityStore::VERSION_OPTION ), 'schema version advances to v2' );
+		$backfilled = $database->get_results( $database->prepare( 'SELECT correlation, deployment_attempt_id, deployment_state, deployment_resolved_at FROM %i ORDER BY id ASC', $table ), ARRAY_A );
+		$expect(
+			is_array( $backfilled ) && 3 === count( $backfilled )
+			&& '77' === (string) ( $backfilled[0]['deployment_attempt_id'] ?? '' )
+			&& 'needs_attention' === ( $backfilled[0]['deployment_state'] ?? null )
+			&& null === ( $backfilled[0]['deployment_resolved_at'] ?? null )
+			&& '78' === (string) ( $backfilled[1]['deployment_attempt_id'] ?? '' )
+			&& 'needs_attention' === ( $backfilled[1]['deployment_state'] ?? null )
+			&& '2026-11-18 10:00:00' === ( $backfilled[1]['deployment_resolved_at'] ?? null )
+			&& null === ( $backfilled[2]['deployment_attempt_id'] ?? null )
+			&& null === ( $backfilled[2]['deployment_state'] ?? null )
+			&& null === ( $backfilled[2]['deployment_resolved_at'] ?? null ),
+			'v1 -> v2 upgrade backfills deployment projections without altering ordinary rows'
+		);
+		$legacy_outcome = $store->activity_history( array( 'outcome' => 'needs_attention' ) );
+		$expect( $legacy_outcome['available'] && 2 === count( $legacy_outcome['records'] ), 'outcome filter reads backfilled deployment_state projection' );
+		$query( $database->prepare( 'DROP TABLE %i', $table ) );
+		delete_option( ActivityStore::VERSION_OPTION );
+
 		$expect( $store->install(), 'optional schema installation' );
 		$engine = $database->get_row( $database->prepare( 'SHOW TABLE STATUS WHERE Name = %s', $table ) );
 		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- MySQL SHOW TABLE STATUS returns the Engine field.
@@ -251,7 +312,7 @@ return static function ( wpdb $database ): void {
 		// The live table definition must remain stable until a coupled transaction ends.
 		$raced = false;
 		$race  = static function ( string $sql ) use ( $table, $other, &$raced, $expect ): string {
-			if ( $raced || ! str_contains( $sql, 'information_schema.TABLES' ) || ! str_contains( $sql, $table ) ) {
+			if ( $raced || ! str_contains( $sql, 'SHOW TABLE STATUS' ) || ! str_contains( $sql, $table ) ) {
 				return $sql;
 			}
 			$raced  = true;
@@ -656,7 +717,7 @@ return static function ( wpdb $database ): void {
 			'adoption_token'   => $token,
 		);
 		$adopt    = static function () use ( $database, $table, $token, $query ): void {
-			$query( $database->prepare( "UPDATE %i SET adoption_token = %s, context_key = SHA2(CONCAT(subject_type, CHAR(0), subject_identity, CHAR(0), %s, CHAR(0), context), 256) WHERE adoption_token IS NULL AND JSON_EXTRACT(facts, '$.deployment_attempt_id') IS NOT NULL", $table, $token, $token ) );
+			$query( $database->prepare( 'UPDATE %i SET adoption_token = %s, context_key = SHA2(CONCAT(subject_type, CHAR(0), subject_identity, CHAR(0), %s, CHAR(0), context), 256) WHERE adoption_token IS NULL AND deployment_attempt_id IS NOT NULL', $table, $token, $token ) );
 		};
 		$run      = static function ( string $code ) use ( $journal, $deploy, $adopt ): DeploymentAttempt {
 			$attempt = $journal->admit_and_claim_manual( 'install', 'plugin', 'gh', 'activity-proof', $deploy, 'main', 'branch', 1 );

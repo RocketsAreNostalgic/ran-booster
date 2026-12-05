@@ -1938,6 +1938,32 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		self::assertSame( array(), $wpdb->schemas );
 		self::assertSame( '15.0', $ran_booster_storage_test_options[ Database::VERSION_OPTION ] );
 	}
+
+	public function test_inspect_table_storage_handles_lower_case_table_names_one_without_poisoning_core_readiness(): void {
+		global $wpdb;
+
+		$wpdb->prefix                 = 'WP_';
+		$wpdb->base_prefix            = 'WP_';
+		$wpdb->options                = 'WP_options';
+		$wpdb->lower_case_table_names = 1;
+
+		$database = new Database( $wpdb );
+		$database->install();
+		self::assertTrue( $database->is_ready() );
+
+		$inspected = $database->inspect_table_storage( 'WP_ran_booster_packages' );
+		self::assertArrayHasKey( 'id', $inspected['columns'] );
+		self::assertSame( array( true, array( 'id' ) ), $inspected['indexes']['PRIMARY'] ?? null );
+
+		// A failing optional-table inspection must never poison Core readiness.
+		try {
+			$database->inspect_table_storage( 'WP_ran_booster_activity' );
+			self::fail( 'Expected missing optional table inspection to fail.' );
+		} catch ( DatabaseLifecycleFailure $failure ) {
+			self::assertSame( 'schema_read_failed', $failure->reason() );
+		}
+		self::assertTrue( $database->is_ready() );
+	}
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the only tests that exercise it.

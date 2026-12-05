@@ -285,7 +285,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	}
 
 	public function test_manual_working_copy_copy_requires_one_exact_core_activity_record(): void {
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$db                                      = new \RAN\Tests\Activity\ActivityConnection();
 		$correlation                             = str_repeat( 'a', 32 );
 		$facts                                   = wp_json_encode(

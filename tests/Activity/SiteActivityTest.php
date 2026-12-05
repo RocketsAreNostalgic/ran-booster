@@ -21,7 +21,7 @@ final class SiteActivityTest extends RANBoosterTestCase {
 	protected function prepare_store(): void {
 		$this->connection                        = new ActivityConnection();
 		$this->store                             = new ActivityStore( $this->connection );
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 	}
 
 	/** @return array{subject_type:string,subject_identity:string,adoption_token:null,context:string,purpose:null,provenance:string} */

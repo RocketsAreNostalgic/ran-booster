@@ -571,7 +571,7 @@ final class WebhookManagementControllerTest extends TestCase {
 	}
 
 	public function test_an_inline_response_announces_the_stored_outcome_before_it_ends_the_request(): void {
-		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => '1' );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$events                                  = new \ArrayObject();
 		$facade                                  = new class( $events ) implements \RAN\Admin\Interaction\AdminInteractionFacade {
 			/** @param \ArrayObject<int, string> $events */

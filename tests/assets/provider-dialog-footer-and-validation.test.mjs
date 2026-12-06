@@ -1118,6 +1118,56 @@ test('deletable credential opens irreversible AlertDialog with Delete action, de
 	assert.equal(submitted, 0);
 	calls[0].onConfirm();
 	assert.equal(submitted, 1);
+	assert.equal(h.deleteTrigger.getAttribute('aria-busy'), 'true');
+	assert.equal(h.deleteTrigger.getAttribute('aria-disabled'), 'true');
+
+	// Simulate a 422 server failure (e.g., race where a package was assigned the credential)
+	// retargeting #ran-booster-delete-access-profile-error while the host modal is still hidden.
+	assert.equal(h.deleteModal.hidden, true);
+	const initialError = h.deleteForm.querySelector(
+		'#ran-booster-delete-access-profile-error'
+	);
+	const swappedError = h.doc.createElement('div');
+	swappedError.setAttribute('id', 'ran-booster-delete-access-profile-error');
+	swappedError.setAttribute('role', 'alert');
+	swappedError.setAttribute('tabindex', '-1');
+	const errorText = h.doc.createElement('p');
+	errorText.textContent =
+		'This repository credential is used by 1 managed package.';
+	swappedError.appendChild(errorText);
+	if (initialError) {
+		initialError.replaceWith(swappedError);
+	} else {
+		h.deleteForm.appendChild(swappedError);
+	}
+
+	const afterRequest = new Event('htmx:afterRequest', { bubbles: true });
+	afterRequest.detail = { successful: false, xhr: { status: 422 } };
+	h.deleteForm.dispatchEvent(afterRequest);
+
+	assert.equal(h.deleteTrigger.getAttribute('aria-busy'), null);
+	assert.equal(h.deleteTrigger.getAttribute('aria-disabled'), null);
+	assert.equal(
+		h.deleteModal.contains(h.deleteForm),
+		false,
+		'Failed AlertDialog delete moves the form into the visible Dialog out of the hidden host'
+	);
+	assert.equal(
+		h.renderRecord.contentSlot.contains(h.deleteForm),
+		true,
+		'Failed AlertDialog delete renders the form inside Dialog.Content'
+	);
+	assert.equal(
+		h.renderRecord.footerSlot.contains(h.deleteFooter),
+		true,
+		'Failed AlertDialog delete renders Dialog.Footer'
+	);
+	assert.equal(swappedError.hidden, false);
+	assert.equal(
+		h.doc.activeElement,
+		swappedError,
+		'Failed AlertDialog delete focuses the visible error region'
+	);
 });
 
 test('without Dialog runtime, all three dialogs keep Cancel and Action buttons inside <form> and delete credential retains native fallback', () => {
@@ -1152,6 +1202,34 @@ test('without Dialog runtime, all three dialogs keep Cancel and Action buttons i
 	assert.equal(prompts[0].includes('Delete repository credential?'), true);
 	assert.equal(prompts[0].includes('“Deployment key”'), true);
 	assert.equal(submitted, 1);
+
+	// Failed HTMX response on the native confirm fallback unhides the host and focuses the error.
+	assert.equal(h.deleteModal.hidden, true);
+	const existingFallbackError = h.deleteForm.querySelector(
+		'#ran-booster-delete-access-profile-error'
+	);
+	const fallbackError = h.doc.createElement('div');
+	fallbackError.setAttribute('id', 'ran-booster-delete-access-profile-error');
+	fallbackError.setAttribute('role', 'alert');
+	fallbackError.setAttribute('tabindex', '-1');
+	fallbackError.textContent = 'Delete failed.';
+	if (existingFallbackError) {
+		existingFallbackError.replaceWith(fallbackError);
+	} else {
+		h.deleteForm.appendChild(fallbackError);
+	}
+
+	const failedFallback = new Event('htmx:afterRequest', { bubbles: true });
+	failedFallback.detail = { successful: false, xhr: { status: 422 } };
+	h.deleteForm.dispatchEvent(failedFallback);
+
+	assert.equal(h.deleteModal.hidden, false);
+	assert.equal(fallbackError.hidden, false);
+	assert.equal(h.doc.activeElement, fallbackError);
+
+	h.deleteCancel.dispatchEvent(new Event('click', { cancelable: true }));
+	assert.equal(h.deleteModal.hidden, true);
+	assert.equal(h.doc.activeElement, h.deleteTrigger);
 });
 
 test('credential editor validates with ValidityIndicator, preserves aria-describedby, focuses first invalid field, and clears on change', () => {

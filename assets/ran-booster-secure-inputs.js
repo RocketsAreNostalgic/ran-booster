@@ -1365,12 +1365,111 @@
 		const footer = form.querySelector('[data-dialog-footer]');
 		const cancel = footer?.querySelector('[data-delete-credential-cancel]');
 		let dialog = null;
+		let activeTrigger = null;
+		let activeTitle = __('Delete repository credential?', 'ran-booster');
+		let pendingAlertSubmit = false;
+
+		const setTriggerBusy = (busy) => {
+			if (!activeTrigger) {
+				return;
+			}
+			if (busy) {
+				activeTrigger.setAttribute('aria-busy', 'true');
+				activeTrigger.setAttribute('aria-disabled', 'true');
+				activeTrigger.classList.add(
+					'ran-booster-enhanced-mutation__submitter--busy'
+				);
+				return;
+			}
+			activeTrigger.removeAttribute('aria-busy');
+			activeTrigger.removeAttribute('aria-disabled');
+			activeTrigger.classList.remove(
+				'ran-booster-enhanced-mutation__submitter--busy'
+			);
+		};
+
+		const openDeleteDialog = (trigger, title, focusErrorRegion = false) => {
+			const errorTarget = () =>
+				form.querySelector('#ran-booster-delete-access-profile-error');
+			const initialFocus = () =>
+				(focusErrorRegion ? errorTarget() : null) || cancel;
+			if (typeof window.ranBoosterOpenDialog === 'function') {
+				try {
+					dialog = window.ranBoosterOpenDialog(trigger, form, {
+						title,
+						footer,
+						initialFocus,
+						disablePointerDismissal: true,
+						closeLabel: __('Close', 'ran-booster'),
+						onClose: () => {
+							dialog = null;
+							form.reset();
+						},
+					});
+				} catch {
+					dialog = null;
+				}
+			}
+			if (dialog) {
+				if (focusErrorRegion) {
+					const region = errorTarget();
+					if (region) {
+						region.hidden = false;
+						region.focus?.();
+					}
+				}
+				return true;
+			}
+			if (focusErrorRegion) {
+				modal.hidden = false;
+				modal.removeAttribute('hidden');
+				const region = errorTarget();
+				if (region) {
+					region.hidden = false;
+					region.focus?.();
+				}
+				return true;
+			}
+			return false;
+		};
+
+		const handleAlertSubmitOutcome = (event) => {
+			const wasPending = pendingAlertSubmit;
+			pendingAlertSubmit = false;
+			setTriggerBusy(false);
+			if (!wasPending || dialog) {
+				return;
+			}
+			const status = event.detail?.xhr?.status;
+			const failed =
+				event.type === 'htmx:sendError' ||
+				event.type === 'htmx:timeout' ||
+				event.detail?.successful === false ||
+				(typeof status === 'number' && status >= 400);
+			if (failed) {
+				openDeleteDialog(activeTrigger, activeTitle, true);
+			}
+		};
 
 		if (modal.dataset.bound !== 'true') {
 			modal.dataset.bound = 'true';
 			cancel?.addEventListener('click', () => {
-				dialog?.close();
+				if (dialog) {
+					dialog.close();
+					return;
+				}
+				if (!modal.hidden) {
+					modal.hidden = true;
+					form.reset();
+					activeTrigger?.focus?.();
+				}
 			});
+			form.addEventListener(
+				'htmx:afterRequest',
+				handleAlertSubmitOutcome
+			);
+			form.addEventListener('htmx:sendError', handleAlertSubmitOutcome);
+			form.addEventListener('htmx:timeout', handleAlertSubmitOutcome);
 		}
 
 		document
@@ -1390,6 +1489,10 @@
 					) {
 						return;
 					}
+					if (button.getAttribute('aria-disabled') === 'true') {
+						event.preventDefault();
+						return;
+					}
 					clearFormSummaryError(
 						form,
 						'ran-booster-delete-access-profile-error'
@@ -1400,11 +1503,15 @@
 							.querySelector('.ran-booster-dialog__title')
 							?.textContent?.trim() ||
 						__('Delete repository credential?', 'ran-booster');
+					activeTrigger = button;
+					activeTitle = title;
 					const confirmButton = form.querySelector(
 						'[data-delete-credential-confirm]'
 					);
 					const blocked = Boolean(confirmButton?.disabled);
 					const submitDeleteForm = () => {
+						pendingAlertSubmit = true;
+						setTriggerBusy(true);
 						if (typeof form.requestSubmit === 'function') {
 							form.requestSubmit();
 						} else if (typeof form.submit === 'function') {
@@ -1473,24 +1580,7 @@
 						}
 						return;
 					}
-					if (typeof window.ranBoosterOpenDialog === 'function') {
-						try {
-							dialog = window.ranBoosterOpenDialog(button, form, {
-								title,
-								footer,
-								initialFocus: () => cancel,
-								disablePointerDismissal: true,
-								closeLabel: __('Close', 'ran-booster'),
-								onClose: () => {
-									dialog = null;
-									form.reset();
-								},
-							});
-						} catch {
-							dialog = null;
-						}
-					}
-					if (dialog) {
+					if (openDeleteDialog(button, title, false)) {
 						event.preventDefault();
 					}
 				});

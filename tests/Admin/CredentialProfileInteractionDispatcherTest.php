@@ -27,6 +27,8 @@ use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\Dashboard;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Dispatcher;
+use RAN\Logging\BoosterLogger;
+use RAN\Logging\TemporaryDebugCapture;
 use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
@@ -48,6 +50,8 @@ use RAN\RepositoryProvider\ProviderWebhookPolicy;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageProvisioner;
+use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\Database;
@@ -2254,6 +2258,589 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertArrayHasKey( 'webhook_existing', $this->secrets->webhook_profiles( 'fixture' ) );
 	}
 
+	public function test_deleting_in_use_credential_with_replacement_reassigns_packages_before_deletion(): void {
+		$this->secrets->save_credential(
+			'fixture',
+			'credential_backup',
+			array(
+				'label'         => 'Backup credential',
+				'kind'          => 'api-key',
+				'configuration' => array( 'tenant' => 'backup' ),
+			),
+			'fixture-backup-access-secret'
+		);
+		$usage_db                = new CredentialUsageDatabase();
+		$usage_db->count         = '2';
+		$usage_db->rows          = array(
+			(object) array(
+				'type'    => '1',
+				'package' => 'acme/plugin-one.php',
+			),
+			(object) array(
+				'type'    => '2',
+				'package' => 'acme-theme-two',
+			),
+		);
+		$usage_db->update_result = 2;
+		$lookup                  = new InMemoryPublicRepositoryLookupProfileStore();
+		$lookup->set( 'fixture', 'credential_existing' );
+		$interaction = new CapturingProviderProfileInteraction();
+		$dashboard   = $this->createMock( Dashboard::class );
+		$dispatcher  = $this->dispatcher(
+			$dashboard,
+			$this->secrets,
+			$interaction,
+			$lookup,
+			usage_database: $usage_db
+		);
+
+		$_GET['view']         = 'credentials';
+		$_POST['ran_booster'] = array(
+			'action'         => 'delete-access-profile',
+			'provider'       => 'fixture',
+			'id'             => 'credential_existing',
+			'confirmed'      => '1',
+			'replacement_id' => 'credential_backup',
+		);
+		$response             = $interaction->dispatch( $dispatcher );
+
+		self::assertSame( 'success', $response->kind );
+		self::assertSame(
+			'Repository credential removed. 2 connected packages now use Backup credential. Public repository lookup now uses anonymous access.',
+			$response->feedback_message
+		);
+		self::assertArrayNotHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertArrayHasKey( 'credential_backup', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertNull( $lookup->get( 'fixture' ) );
+		self::assertSame( '0', $usage_db->count );
+		self::assertContains( 'COMMIT', $usage_db->queries );
+	}
+
+	public function test_deleting_in_use_credential_validates_replacement_and_preserves_credential_on_failure(): void {
+		$this->secrets->save_credential(
+			'fixture',
+			'credential_backup',
+			array(
+				'label'         => 'Backup credential',
+				'kind'          => 'api-key',
+				'configuration' => array( 'tenant' => 'backup' ),
+			),
+			'fixture-backup-access-secret'
+		);
+		$usage_db        = new CredentialUsageDatabase();
+		$usage_db->count = '2';
+		$usage_db->rows  = array(
+			(object) array(
+				'type'    => '1',
+				'package' => 'acme/plugin-one.php',
+			),
+			(object) array(
+				'type'    => '2',
+				'package' => 'acme-theme-two',
+			),
+		);
+
+		// Native POST without replacement stages pending confirm + field error and leaves everything untouched.
+		$interaction          = new CapturingProviderProfileInteraction();
+		$dashboard            = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+		$dispatcher           = $this->dispatcher( $dashboard, $this->secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore(), usage_database: $usage_db );
+		$_GET['view']         = 'credentials';
+		$_POST['ran_booster'] = array(
+			'action'         => 'delete-access-profile',
+			'provider'       => 'fixture',
+			'id'             => 'credential_existing',
+			'confirmed'      => '1',
+			'replacement_id' => '',
+		);
+		$message              = $this->native_failure( $dashboard, $interaction, $dispatcher );
+		self::assertSame( 'This repository credential is used by 2 managed packages. Choose a replacement before deleting it.', $message );
+		self::assertArrayHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertSame(
+			array(
+				'kind' => 'delete-credential',
+				'id'   => 'credential_existing',
+			),
+			ProviderProfileAdminController::take_pending_confirm( 'fixture' )
+		);
+		self::assertSame(
+			array( 'replacement_id' => 'This repository credential is used by 2 managed packages. Choose a replacement before deleting it.' ),
+			ProviderProfileAdminController::take_field_errors( 'fixture' )
+		);
+
+		// Same or unknown replacement fails via HTMX 422 without mutating DB or deleting credential.
+		foreach (
+			array(
+				'credential_existing' => 'Choose a different saved repository credential as the replacement.',
+				'cred_missing'        => 'The chosen replacement credential is no longer available. Choose another replacement.',
+			) as $bad_id => $expected_error
+		) {
+			$htmx_interaction                 = new CapturingProviderProfileInteraction();
+			$htmx_dashboard                   = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+			$htmx_dispatcher                  = $this->dispatcher( $htmx_dashboard, $this->secrets, $htmx_interaction, new InMemoryPublicRepositoryLookupProfileStore(), usage_database: $usage_db );
+			$_SERVER['HTTP_HX_REQUEST']       = 'true';
+			$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
+			$_POST['ran_booster_interaction'] = array(
+				'operation' => 'core:delete-access-profile',
+				'target'    => ProviderProfileAdminController::TARGET_KEY,
+			);
+			$_POST['ran_booster']             = array(
+				'action'         => 'delete-access-profile',
+				'provider'       => 'fixture',
+				'id'             => 'credential_existing',
+				'confirmed'      => '1',
+				'replacement_id' => $bad_id,
+			);
+			$fiber                            = new \Fiber( static fn () => $htmx_dispatcher->dispatch_post_requests() );
+			ob_start();
+			try {
+				$fiber->start();
+				$html = (string) ob_get_contents();
+			} finally {
+				ob_end_clean();
+			}
+			self::assertTrue( $fiber->isSuspended() );
+			self::assertSame( 422, $htmx_interaction->status );
+			self::assertStringContainsString( $expected_error, $html );
+			self::assertArrayHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+			self::assertSame( array(), $usage_db->queries );
+		}
+
+		// Failed DB reassignment never deletes the credential.
+		unset( $_SERVER['HTTP_HX_REQUEST'], $_SERVER['HTTP_HX_TARGET'], $_POST['ran_booster_interaction'] );
+		$usage_db->fail_query_on = 'UPDATE ';
+		$fail_interaction        = new CapturingProviderProfileInteraction();
+		$fail_dashboard          = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+		$fail_dispatcher         = $this->dispatcher( $fail_dashboard, $this->secrets, $fail_interaction, new InMemoryPublicRepositoryLookupProfileStore(), usage_database: $usage_db );
+		$_POST['ran_booster']    = array(
+			'action'         => 'delete-access-profile',
+			'provider'       => 'fixture',
+			'id'             => 'credential_existing',
+			'confirmed'      => '1',
+			'replacement_id' => 'credential_backup',
+		);
+		$fail_response           = $fail_interaction->dispatch( $fail_dispatcher );
+		self::assertSame( 'unexpected_failure', $fail_response->kind );
+		self::assertArrayHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertSame( 'ROLLBACK', end( $usage_db->queries ) );
+
+		// Unavailable encrypted storage blocks before mutating any database row.
+		$usage_db_unmodified        = new CredentialUsageDatabase();
+		$usage_db_unmodified->count = '2';
+		$usage_db_unmodified->rows  = $usage_db->rows;
+		$broken_secrets             = $this->createMock( SecretsFile::class );
+		$broken_secrets->method( 'credential_profiles' )->willReturn( $this->secrets->credential_profiles( 'fixture' ) );
+		$broken_secrets->expects( self::once() )->method( 'assert_managed_storage_ready' )
+			->willThrowException( new SecretsStorageUnavailable( 'storage unavailable' ) );
+		$broken_secrets->expects( self::never() )->method( 'delete_credential' );
+		$broken_interaction   = new CapturingProviderProfileInteraction();
+		$broken_dashboard     = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+		$broken_dispatcher    = $this->dispatcher( $broken_dashboard, $broken_secrets, $broken_interaction, new InMemoryPublicRepositoryLookupProfileStore(), usage_database: $usage_db_unmodified );
+		$_POST['ran_booster'] = array(
+			'action'         => 'delete-access-profile',
+			'provider'       => 'fixture',
+			'id'             => 'credential_existing',
+			'confirmed'      => '1',
+			'replacement_id' => 'credential_backup',
+		);
+		$broken_response      = $broken_interaction->dispatch( $broken_dispatcher );
+		self::assertSame( 'validation_failure', $broken_response->kind );
+		self::assertSame( 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.', $broken_response->feedback_message );
+		self::assertSame( array(), $usage_db_unmodified->queries );
+	}
+
+	public function test_deleting_sole_in_use_credential_requires_choice_and_supports_default_public_replacement(): void {
+		$usage_db                = new CredentialUsageDatabase();
+		$usage_db->count         = '1';
+		$usage_db->update_result = 1;
+		$usage_db->rows          = array(
+			(object) array(
+				'type'    => '1',
+				'package' => 'acme/only-plugin.php',
+			),
+		);
+		$interaction             = new CapturingProviderProfileInteraction();
+		$dashboard               = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+		$dispatcher              = $this->dispatcher( $dashboard, $this->secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore(), usage_database: $usage_db );
+		$_GET['view']            = 'credentials';
+		$_POST['ran_booster']    = array(
+			'action'         => 'delete-access-profile',
+			'provider'       => 'fixture',
+			'id'             => 'credential_existing',
+			'confirmed'      => '1',
+			'replacement_id' => '',
+		);
+
+		$message = $this->native_failure( $dashboard, $interaction, $dispatcher );
+		self::assertSame( 'This repository credential is used by 1 managed package. Choose a replacement before deleting it.', $message );
+		self::assertArrayHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertSame(
+			array(
+				'kind' => 'delete-credential',
+				'id'   => 'credential_existing',
+			),
+			ProviderProfileAdminController::take_pending_confirm( 'fixture' )
+		);
+		self::assertSame(
+			array( 'replacement_id' => 'This repository credential is used by 1 managed package. Choose a replacement before deleting it.' ),
+			ProviderProfileAdminController::take_field_errors( 'fixture' )
+		);
+		self::assertSame( array(), $usage_db->queries );
+
+		// Selecting Default / public repository clears credential_id, advances source_revision, logs without secrets, and deletes.
+		$capture_dir = sys_get_temp_dir() . '/ran-booster-reassign-log-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary debug capture directory.
+		self::assertTrue( mkdir( $capture_dir, 0700 ) );
+		$capture = new TemporaryDebugCapture(
+			$capture_dir . '/secrets.json',
+			static fn (): int => strtotime( '2026-08-08T12:00:00Z' )
+		);
+		$capture->start();
+		BoosterLogger::configure_capture( $capture );
+		try {
+			$public_interaction   = new CapturingProviderProfileInteraction();
+			$public_dashboard     = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+			$public_dispatcher    = $this->dispatcher( $public_dashboard, $this->secrets, $public_interaction, new InMemoryPublicRepositoryLookupProfileStore(), usage_database: $usage_db );
+			$_POST['ran_booster'] = array(
+				'action'         => 'delete-access-profile',
+				'provider'       => 'fixture',
+				'id'             => 'credential_existing',
+				'confirmed'      => '1',
+				'replacement_id' => ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT,
+			);
+			$public_response      = $public_interaction->dispatch( $public_dispatcher );
+
+			self::assertSame( 'success', $public_response->kind );
+			self::assertSame(
+				'Repository credential removed. 1 connected package now uses default or public access.',
+				$public_response->feedback_message
+			);
+			self::assertArrayNotHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+			self::assertSame( '0', $usage_db->count );
+			self::assertContains(
+				'UPDATE %i SET credential_id = NULL, source_revision = source_revision + 1 WHERE provider = %s AND credential_id = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)',
+				$usage_db->queries
+			);
+			self::assertContains( 'COMMIT', $usage_db->queries );
+
+			$logged_lines = array_column( $capture->snapshot()['entries'], 'line' );
+			self::assertContains(
+				'[ran-booster] Reassigned 1 managed packages before credential removal. {"source":"admin","operation":"credential_profile","step":"credential_reassignment","provider":"fixture","outcome_code":"default_public"}',
+				$logged_lines
+			);
+			foreach ( $logged_lines as $line ) {
+				self::assertStringNotContainsString( 'fixture-existing-access-secret', $line );
+				self::assertStringNotContainsString( 'credential_existing', $line );
+			}
+		} finally {
+			BoosterLogger::configure_capture( null );
+			$capture->stop();
+			foreach ( array( $capture_dir . '/ran-booster-debug.php', $capture_dir . '/ran-booster-debug.php.lock' ) as $file ) {
+				if ( is_file( $file ) || is_link( $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated debug capture files.
+					unlink( $file );
+				}
+			}
+			if ( is_dir( $capture_dir ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated debug capture directory.
+				rmdir( $capture_dir );
+			}
+		}
+	}
+
+	public function test_unconfigured_storage_bootstrap_creates_storage_on_first_save_and_prefixes_toast(): void {
+		$provisioned_dir  = sys_get_temp_dir() . '/ran-booster-provisioned-' . bin2hex( random_bytes( 8 ) );
+		$provisioned_path = $provisioned_dir . '/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary storage fixture.
+		self::assertTrue( mkdir( $provisioned_dir, 0700 ) );
+		try {
+			$policies        = new ProviderSecretPolicyCatalog();
+			$secrets         = new SecretsFile(
+				null,
+				array(),
+				$policies,
+				new InMemorySiteKeyStore( $provisioned_path )
+			);
+			$this->providers = new ProviderRegistry( array( $this->provider() ), $policies );
+
+			$provisioner = $this->createMock( SecretsStorageProvisioner::class );
+			$provisioner->expects( self::once() )->method( 'status' )
+				->willReturn( SecretsStorageProvisioningResult::setup_available( $provisioned_path ) );
+			$provisioner->expects( self::once() )->method( 'provision' )
+				->willReturn( SecretsStorageProvisioningResult::pending_verification( $provisioned_path ) );
+
+			$interaction          = new CapturingProviderProfileInteraction();
+			$dashboard            = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+			$dispatcher           = $this->dispatcher( $dashboard, $secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore(), secrets_storage: $provisioner );
+			$_GET['view']         = 'credentials';
+			$_POST['ran_booster'] = array(
+				'action'        => 'save-access-profile',
+				'provider'      => 'fixture',
+				'label'         => 'First token',
+				'kind'          => 'api-key',
+				'configuration' => array( 'tenant' => 'alpha' ),
+				'secret'        => 'fixture-first-access-secret',
+			);
+
+			$response = $interaction->dispatch( $dispatcher );
+			self::assertSame( 'success', $response->kind );
+			self::assertStringStartsWith( 'Encrypted storage created. Repository credential saved.', $response->feedback_message );
+			self::assertCount( 1, $secrets->credential_profiles( 'fixture' ) );
+
+			// A subsequent save on the now-configured store must NOT claim storage was created again.
+			$second_interaction   = new CapturingProviderProfileInteraction();
+			$second_dispatcher    = $this->dispatcher( $dashboard, $secrets, $second_interaction, new InMemoryPublicRepositoryLookupProfileStore(), secrets_storage: $provisioner );
+			$_POST['ran_booster'] = array(
+				'action'        => 'save-access-profile',
+				'provider'      => 'fixture',
+				'label'         => 'Second token',
+				'kind'          => 'api-key',
+				'configuration' => array( 'tenant' => 'beta' ),
+				'secret'        => 'fixture-second-access-secret',
+			);
+			$second_response      = $second_interaction->dispatch( $second_dispatcher );
+			self::assertSame( 'success', $second_response->kind );
+			self::assertSame( 'Repository credential saved.', $second_response->feedback_message );
+			self::assertStringNotContainsString( 'Encrypted storage created.', $second_response->feedback_message );
+		} finally {
+			InMemorySiteKeyStore::reset( $provisioned_path );
+			foreach ( array( $provisioned_path, $provisioned_path . '.lock' ) as $file ) {
+				if ( is_file( $file ) || is_link( $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated temporary storage fixture.
+					unlink( $file );
+				}
+			}
+			if ( is_dir( $provisioned_dir ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated temporary storage fixture.
+				rmdir( $provisioned_dir );
+			}
+		}
+	}
+
+	/** @return array<string, array{string, bool, string}> */
+	public static function storage_setup_failure_cases(): array {
+		return array(
+			'wp-config not writable native'    => array(
+				'wp_config_not_writable',
+				false,
+				'Nothing was saved. wp-config.php is not writable, so Booster cannot set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.',
+			),
+			'wp-config not writable enhanced'  => array(
+				'wp_config_not_writable',
+				true,
+				'Nothing was saved. wp-config.php is not writable, so Booster cannot set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.',
+			),
+			'wp-config unavailable native'     => array(
+				'wp_config_unavailable',
+				false,
+				'Nothing was saved. Booster could not safely identify wp-config.php, so it cannot set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.',
+			),
+			'file changes disallowed native'   => array(
+				'file_mods_disabled',
+				false,
+				'Nothing was saved. This site does not allow file changes, so Booster cannot set up encrypted storage. Open Secure credential storage in Settings for manual setup instructions.',
+			),
+			'file changes disallowed enhanced' => array(
+				'file_mods_disabled',
+				true,
+				'Nothing was saved. This site does not allow file changes, so Booster cannot set up encrypted storage. Open Secure credential storage in Settings for manual setup instructions.',
+			),
+		);
+	}
+
+	#[DataProvider( 'storage_setup_failure_cases' )]
+	public function test_unconfigured_storage_setup_failures_name_exact_reason_and_save_nothing( string $reason, bool $enhanced, string $expected ): void {
+		$policies        = new ProviderSecretPolicyCatalog();
+		$secrets         = new SecretsFile( null, array(), $policies );
+		$this->providers = new ProviderRegistry( array( $this->provider() ), $policies );
+		$provisioner     = $this->createMock( SecretsStorageProvisioner::class );
+		if ( 'file_mods_disabled' === $reason ) {
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+			$provisioner->expects( self::never() )->method( 'status' );
+			$provisioner->expects( self::never() )->method( 'provision' );
+		} else {
+			$provisioner->expects( self::once() )->method( 'status' )
+				->willReturn( SecretsStorageProvisioningResult::manual_required( $reason, 'Fixture setup failure.' ) );
+			$provisioner->expects( self::never() )->method( 'provision' );
+		}
+
+		$interaction          = new CapturingProviderProfileInteraction();
+		$dashboard            = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+		$dispatcher           = $this->dispatcher( $dashboard, $secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore(), secrets_storage: $provisioner );
+		$_GET['view']         = 'credentials';
+		$_POST['ran_booster'] = array(
+			'action'        => 'save-access-profile',
+			'provider'      => 'fixture',
+			'label'         => 'Blocked token',
+			'kind'          => 'api-key',
+			'configuration' => array( 'tenant' => 'alpha' ),
+			'secret'        => 'fixture-blocked-secret',
+		);
+
+		try {
+			if ( ! $enhanced ) {
+				self::assertSame( $expected, $this->native_failure( $dashboard, $interaction, $dispatcher ) );
+				self::assertSame( array(), $secrets->credential_profiles( 'fixture' ) );
+				return;
+			}
+
+			$_SERVER['HTTP_HX_REQUEST']       = 'true';
+			$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
+			$_POST['ran_booster_interaction'] = array(
+				'operation' => 'core:save-access-profile',
+				'target'    => ProviderProfileAdminController::TARGET_KEY,
+			);
+			$fiber                            = new \Fiber( static fn () => $dispatcher->dispatch_post_requests() );
+			ob_start();
+			try {
+				$fiber->start();
+				$html = (string) ob_get_contents();
+			} finally {
+				ob_end_clean();
+			}
+			self::assertTrue( $fiber->isSuspended() );
+			self::assertSame( 422, $interaction->status );
+			self::assertSame( '#ran-booster-access-profile-error', $interaction->retarget );
+			self::assertStringContainsString( $expected, $html );
+			self::assertStringNotContainsString( 'Encrypted storage created.', $html );
+			self::assertSame( array(), $secrets->credential_profiles( 'fixture' ) );
+		} finally {
+			unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
+		}
+	}
+
+	public function test_unconfigured_storage_webhook_save_and_provision_write_failure_and_invalid_input_guard(): void {
+		$provisioned_dir  = sys_get_temp_dir() . '/ran-booster-provisioned-wh-' . bin2hex( random_bytes( 8 ) );
+		$provisioned_path = $provisioned_dir . '/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary storage fixture.
+		self::assertTrue( mkdir( $provisioned_dir, 0700 ) );
+		try {
+			$policies        = new ProviderSecretPolicyCatalog();
+			$secrets         = new SecretsFile( null, array(), $policies, new InMemorySiteKeyStore( $provisioned_path ) );
+			$this->providers = new ProviderRegistry( array( $this->provider() ), $policies );
+
+			// Invalid credential input never invokes storage provisioning.
+			$never_provisioner = $this->createMock( SecretsStorageProvisioner::class );
+			$never_provisioner->expects( self::never() )->method( 'status' );
+			$never_provisioner->expects( self::never() )->method( 'provision' );
+			$invalid_interaction  = new CapturingProviderProfileInteraction();
+			$invalid_dashboard    = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+			$invalid_dispatcher   = $this->dispatcher( $invalid_dashboard, $secrets, $invalid_interaction, new InMemoryPublicRepositoryLookupProfileStore(), secrets_storage: $never_provisioner );
+			$_GET['view']         = 'credentials';
+			$_POST['ran_booster'] = array(
+				'action'        => 'save-access-profile',
+				'provider'      => 'fixture',
+				'label'         => '',
+				'kind'          => 'api-key',
+				'configuration' => array( 'tenant' => 'alpha' ),
+				'secret'        => 'fixture-first-access-secret',
+			);
+			self::assertSame( 'Enter a label for this credential.', $this->native_failure( $invalid_dashboard, $invalid_interaction, $invalid_dispatcher ) );
+
+			// Provisioning write failure (replace_failed) names wp-config.php not writable and saves nothing.
+			$write_fail_provisioner = $this->createMock( SecretsStorageProvisioner::class );
+			$write_fail_provisioner->expects( self::once() )->method( 'status' )
+				->willReturn( SecretsStorageProvisioningResult::setup_available( $provisioned_path ) );
+			$write_fail_provisioner->expects( self::once() )->method( 'provision' )
+				->willReturn( SecretsStorageProvisioningResult::manual_required( 'replace_failed', 'Could not atomically replace wp-config.php.' ) );
+			$write_fail_interaction = new CapturingProviderProfileInteraction();
+			$write_fail_dashboard   = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+			$write_fail_dispatcher  = $this->dispatcher( $write_fail_dashboard, $secrets, $write_fail_interaction, new InMemoryPublicRepositoryLookupProfileStore(), secrets_storage: $write_fail_provisioner );
+			$_GET['view']           = 'signing-secrets';
+			$_POST['ran_booster']   = array(
+				'action'   => 'save-webhook-profile',
+				'provider' => 'fixture',
+				'label'    => 'Org webhooks',
+				'scope'    => 'owner',
+				'target'   => 'acme',
+				'secret'   => 'fixture-webhook-secret-value-long-enough-1234',
+			);
+			$write_fail_response    = $write_fail_interaction->dispatch( $write_fail_dispatcher );
+			self::assertSame( 'validation_failure', $write_fail_response->kind );
+			self::assertSame(
+				'Nothing was saved. wp-config.php is not writable, so Booster cannot set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.',
+				$write_fail_response->feedback_message
+			);
+			self::assertSame( array(), $secrets->webhook_profiles( 'fixture' ) );
+
+			// Successful webhook secret save bootstraps storage and prefixes toast with "Encrypted storage created.".
+			$ok_provisioner = $this->createMock( SecretsStorageProvisioner::class );
+			$ok_provisioner->expects( self::once() )->method( 'status' )
+				->willReturn( SecretsStorageProvisioningResult::setup_available( $provisioned_path ) );
+			$ok_provisioner->expects( self::once() )->method( 'provision' )
+				->willReturn( SecretsStorageProvisioningResult::pending_verification( $provisioned_path ) );
+			$ok_interaction = new CapturingProviderProfileInteraction();
+			$ok_dashboard   = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+			$ok_dispatcher  = $this->dispatcher( $ok_dashboard, $secrets, $ok_interaction, new InMemoryPublicRepositoryLookupProfileStore(), secrets_storage: $ok_provisioner );
+			$ok_response    = $ok_interaction->dispatch( $ok_dispatcher );
+			self::assertSame( 'success', $ok_response->kind );
+			self::assertSame( 'Encrypted storage created. Webhook secret saved.', $ok_response->feedback_message );
+			self::assertCount( 1, $secrets->webhook_profiles( 'fixture' ) );
+		} finally {
+			InMemorySiteKeyStore::reset( $provisioned_path );
+			foreach ( array( $provisioned_path, $provisioned_path . '.lock' ) as $file ) {
+				if ( is_file( $file ) || is_link( $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated temporary storage fixture.
+					unlink( $file );
+				}
+			}
+			if ( is_dir( $provisioned_dir ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated temporary storage fixture.
+				rmdir( $provisioned_dir );
+			}
+		}
+	}
+
+	public function test_provider_modals_show_storage_setup_line_only_when_automatic_setup_is_available(): void {
+		$provider                = array(
+			'code'             => 'gh',
+			'label'            => 'GitHub',
+			'credential_kinds' => array(
+				array(
+					'code'               => 'token',
+					'label'              => 'Token',
+					'secret_label'       => 'Token',
+					'secret_placeholder' => '',
+					'fields'             => array(),
+				),
+			),
+			'webhook_scopes'   => array(),
+		);
+		$has_credential_settings = true;
+		$has_webhook_settings    = false;
+		$webhook_profiles        = array();
+		$credentials_url         = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials';
+		$credential_form         = array(
+			'open'          => false,
+			'draft'         => false,
+			'id'            => '',
+			'label'         => '',
+			'kind'          => 'token',
+			'configuration' => array(),
+			'expires_on'    => '',
+			'provider_max'  => '',
+			'self_destruct' => false,
+			'field_errors'  => array(),
+		);
+
+		$storage_setup_on_save = true;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
+		$with_note = (string) ob_get_clean();
+		self::assertStringContainsString(
+			'Booster will create encrypted storage for credentials and add one line to wp-config.php.',
+			$with_note
+		);
+
+		$storage_setup_on_save = false;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
+		$without_note = (string) ob_get_clean();
+		self::assertStringNotContainsString(
+			'Booster will create encrypted storage for credentials and add one line to wp-config.php.',
+			$without_note
+		);
+	}
+
 	/** @return array<string, mixed> */
 	private function lock_refused_request( string $action ): array {
 		return 'delete-access-profile' === $action
@@ -2409,12 +2996,14 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null,
 		?PluginRepository $plugins = null,
 		?ThemeRepository $themes = null,
-		?\RAN\Activity\ActivityStore $activity = null
+		?\RAN\Activity\ActivityStore $activity = null,
+		?CredentialUsageDatabase $usage_database = null,
+		?SecretsStorageProvisioner $secrets_storage = null
 	): Dispatcher {
 		$plugins ??= new class() extends PluginRepository { public function __construct() {} };
 		$themes  ??= new class() extends ThemeRepository { public function __construct() {} };
 		$usage     = new CredentialUsageReader(
-			new CredentialUsageDatabase(),
+			$usage_database ?? new CredentialUsageDatabase(),
 			'wp_ran_booster_packages',
 			$this->createStub( Database::class )
 		);
@@ -2429,6 +3018,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			credential_usage: $usage,
 			public_lookup_profiles: $lookup,
 			expiry_observations: $expiry_observations ?? new InMemoryCredentialExpiryObservationStore(),
+			secrets_storage: $secrets_storage,
 			provider_profile_interaction: new ProviderProfileAdminController(
 				$dashboard,
 				$this->providers,
@@ -2440,7 +3030,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				$expiry_observations ?? new InMemoryCredentialExpiryObservationStore(),
 				$interaction->facade(),
 				$branch_check_evidence ?? $this->createStub( RepositoryBranchCheckEvidenceStore::class ),
-				$activity
+				$activity,
+				$secrets_storage
 			)
 		);
 	}

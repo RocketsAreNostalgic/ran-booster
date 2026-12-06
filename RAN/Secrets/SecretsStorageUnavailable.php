@@ -22,6 +22,7 @@ final class SecretsStorageUnavailable extends RuntimeException {
 	public const REASON_KEY_UNAVAILABLE       = 'storage_key_unavailable';
 	public const REASON_FILE_UNUSABLE         = 'storage_file_unusable';
 	public const REASON_LOCK_UNUSABLE         = 'storage_lock_unusable';
+	public const REASON_PATH_NOT_CONFIGURED   = 'storage_path_not_configured';
 
 	public function __construct(
 		string $message,

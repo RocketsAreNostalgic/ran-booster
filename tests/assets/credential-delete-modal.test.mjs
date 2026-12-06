@@ -70,12 +70,35 @@ function loadPopulateDeleteCredentialModal(translations = {}) {
 	)(i18n.__, i18n._n, i18n.sprintf);
 }
 
-function modalFixture() {
+function modalFixture(replacementOptions = []) {
+	const options = [
+		{ value: '', disabled: false, hidden: false },
+		{
+			value: ':default',
+			label: 'Default / public repository',
+			disabled: false,
+			hidden: false,
+		},
+		...replacementOptions.map((option) => ({
+			value: option.id,
+			label: option.label,
+			disabled: false,
+			hidden: false,
+		})),
+	];
+	const replacementSelect = {
+		value: '',
+		disabled: true,
+		required: false,
+		options,
+	};
 	const elements = {
 		inUse: toggleableElement(),
 		unused: toggleableElement(),
 		publicDefault: toggleableElement(),
 		packages: toggleableElement(),
+		replacementField: toggleableElement(),
+		replacementSelect,
 		packageList: {
 			children: [],
 			replaceChildren() {
@@ -92,11 +115,13 @@ function modalFixture() {
 	const form = {
 		elements: {
 			'ran_booster[id]': idInput,
+			'ran_booster[replacement_id]': replacementSelect,
 		},
 		resetCalled: false,
 		reset() {
 			this.resetCalled = true;
 			idInput.value = '';
+			replacementSelect.value = '';
 		},
 	};
 	const selectors = {
@@ -106,6 +131,8 @@ function modalFixture() {
 		'[data-delete-credential-public-default]': elements.publicDefault,
 		'[data-delete-credential-packages]': elements.packages,
 		'[data-delete-credential-package-list]': elements.packageList,
+		'[data-delete-credential-replacement-field]': elements.replacementField,
+		'[data-delete-credential-replacement]': elements.replacementSelect,
 		'[data-delete-credential-confirm]': elements.confirm,
 		'[data-delete-credential-label]': elements.label,
 	};
@@ -180,9 +207,9 @@ test('unused credential can be confirmed and shows public lookup fallback', () =
 	assert.equal(fixture.elements.confirm.disabled, false);
 });
 
-test('credential still in use explains the blocker and disables confirmation', () => {
+test('sole in-use credential is never blocked and offers Default / public repository replacement', () => {
 	const populateDeleteCredentialModal = loadPopulateDeleteCredentialModal();
-	const fixture = modalFixture();
+	const fixture = modalFixture([]);
 	const button = deleteButton({
 		'data-id': 'deployment',
 		'data-label': 'Deployment',
@@ -196,21 +223,73 @@ test('credential still in use explains the blocker and disables confirmation', (
 
 	assert.equal(fixture.elements.unused.hidden, true);
 	assert.equal(fixture.elements.inUse.hidden, false);
-	assert.match(
+	assert.equal(
 		fixture.elements.inUse.textContent,
-		/still used by 2 managed packages/
+		'This credential is used by 2 managed packages.'
 	);
 	assert.equal(fixture.elements.packages.hidden, false);
 	assert.deepEqual(fixture.elements.packageList.children, [
 		{ type: 'package-links' },
 	]);
+	assert.equal(fixture.elements.replacementField.hidden, false);
+	assert.equal(fixture.elements.replacementSelect.disabled, false);
+	assert.equal(fixture.elements.replacementSelect.required, true);
+	assert.equal(
+		fixture.elements.replacementSelect.options[1].value,
+		':default'
+	);
+	assert.equal(fixture.elements.replacementSelect.options[1].disabled, false);
+	assert.equal(fixture.elements.replacementSelect.options[1].hidden, false);
 	assert.equal(fixture.elements.publicDefault.hidden, true);
-	assert.equal(fixture.elements.confirm.disabled, true);
+	assert.equal(fixture.elements.confirm.disabled, false);
 });
 
-test('switching credentials clears package links that no longer apply', () => {
+test('credential still in use offers Default / public repository and other saved credentials', () => {
 	const populateDeleteCredentialModal = loadPopulateDeleteCredentialModal();
-	const fixture = modalFixture();
+	const fixture = modalFixture([
+		{ id: 'deployment', label: 'Deployment' },
+		{ id: 'backup', label: 'Backup' },
+	]);
+	const button = deleteButton({
+		'data-id': 'deployment',
+		'data-label': 'Deployment',
+		'data-usage-total': '1',
+		'data-usage-listed': '1',
+		'data-usage-template': 'usage-deployment',
+		'data-public-lookup-default': '0',
+	});
+
+	populateDeleteCredentialModal(fixture.modal, button);
+
+	assert.equal(fixture.elements.unused.hidden, true);
+	assert.equal(fixture.elements.inUse.hidden, false);
+	assert.equal(
+		fixture.elements.inUse.textContent,
+		'This credential is used by 1 managed package.'
+	);
+	assert.equal(fixture.elements.packages.hidden, false);
+	assert.equal(fixture.elements.replacementField.hidden, false);
+	assert.equal(fixture.elements.replacementSelect.disabled, false);
+	assert.equal(fixture.elements.replacementSelect.required, true);
+	assert.equal(
+		fixture.elements.replacementSelect.options[1].value,
+		':default'
+	);
+	assert.equal(fixture.elements.replacementSelect.options[1].disabled, false);
+	assert.equal(fixture.elements.replacementSelect.options[1].hidden, false);
+	assert.equal(fixture.elements.replacementSelect.options[2].disabled, true);
+	assert.equal(fixture.elements.replacementSelect.options[2].hidden, true);
+	assert.equal(fixture.elements.replacementSelect.options[3].disabled, false);
+	assert.equal(fixture.elements.replacementSelect.options[3].hidden, false);
+	assert.equal(fixture.elements.confirm.disabled, false);
+});
+
+test('switching credentials clears package links and replacement controls that no longer apply', () => {
+	const populateDeleteCredentialModal = loadPopulateDeleteCredentialModal();
+	const fixture = modalFixture([
+		{ id: 'deployment', label: 'Deployment' },
+		{ id: 'unused', label: 'Unused' },
+	]);
 
 	populateDeleteCredentialModal(
 		fixture.modal,
@@ -236,11 +315,16 @@ test('switching credentials clears package links that no longer apply', () => {
 
 	assert.equal(fixture.elements.packages.hidden, true);
 	assert.deepEqual(fixture.elements.packageList.children, []);
+	assert.equal(fixture.elements.replacementField.hidden, true);
+	assert.equal(fixture.elements.replacementSelect.disabled, true);
 });
 
 test('unverifiable usage fails closed', () => {
 	const populateDeleteCredentialModal = loadPopulateDeleteCredentialModal();
-	const fixture = modalFixture();
+	const fixture = modalFixture([
+		{ id: 'unknown', label: 'Unknown' },
+		{ id: 'backup', label: 'Backup' },
+	]);
 	const button = deleteButton({
 		'data-id': 'unknown',
 		'data-label': 'Unknown',
@@ -254,16 +338,18 @@ test('unverifiable usage fails closed', () => {
 	assert.equal(fixture.elements.unused.hidden, true);
 	assert.equal(fixture.elements.inUse.hidden, true);
 	assert.equal(fixture.elements.packages.hidden, true);
+	assert.equal(fixture.elements.replacementField.hidden, true);
+	assert.equal(fixture.elements.replacementSelect.disabled, true);
 	assert.deepEqual(fixture.elements.packageList.children, []);
 	assert.equal(fixture.elements.confirm.disabled, true);
 });
 
-test('translated in-use warning preserves the deletion interlock', () => {
+test('translated in-use notice renders accurately while allowing replacement selection', () => {
 	const populateDeleteCredentialModal = loadPopulateDeleteCredentialModal({
-		'This credential is still used by %d managed packages. Assign another credential, or public access where appropriate, to every package listed under Usage and save those settings before deleting it.':
-			'Cet identifiant est encore utilisé par %d paquets gérés. Attribuez un autre identifiant ou un accès public, le cas échéant, à chaque paquet de la liste Utilisation et enregistrez ces réglages avant de le supprimer.',
+		'This credential is used by %d managed packages.':
+			'Cet identifiant est utilisé par %d paquets gérés.',
 	});
-	const fixture = modalFixture();
+	const fixture = modalFixture([]);
 
 	populateDeleteCredentialModal(
 		fixture.modal,
@@ -278,7 +364,8 @@ test('translated in-use warning preserves the deletion interlock', () => {
 
 	assert.equal(
 		fixture.elements.inUse.textContent,
-		'Cet identifiant est encore utilisé par 2 paquets gérés. Attribuez un autre identifiant ou un accès public, le cas échéant, à chaque paquet de la liste Utilisation et enregistrez ces réglages avant de le supprimer.'
+		'Cet identifiant est utilisé par 2 paquets gérés.'
 	);
-	assert.equal(fixture.elements.confirm.disabled, true);
+	assert.equal(fixture.elements.replacementField.hidden, false);
+	assert.equal(fixture.elements.confirm.disabled, false);
 });

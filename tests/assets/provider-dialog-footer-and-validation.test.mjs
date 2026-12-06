@@ -361,7 +361,11 @@ function matchesSingleSelector(node, selector) {
 	return true;
 }
 
-function createHarness({ withDialogRuntime = true } = {}) {
+function createHarness({
+	withDialogRuntime = true,
+	replacementOptions = [],
+	storageSetupNote = false,
+} = {}) {
 	const doc = new EventTarget();
 	doc.readyState = 'complete';
 	doc.body = new FakeNode('body', doc);
@@ -621,6 +625,21 @@ function createHarness({ withDialogRuntime = true } = {}) {
 		},
 		[accessCancel, accessSubmit]
 	);
+	const accessEditTrigger = el('a', {
+		href: 'https://example.test/wp-admin/admin.php?replace_credential=cred_1',
+		class: 'ran-booster-open-credential-modal',
+		'data-modal': 'access',
+		'data-id': 'cred_1',
+		'data-label': 'Existing key',
+		'data-kind': 'token',
+	});
+	const accessStorageSetupNote = storageSetupNote
+		? el('p', {
+				class: 'description',
+				'data-ran-booster-storage-setup-note': '',
+				text: 'Booster will create encrypted storage for credentials and add one line to wp-config.php.',
+			})
+		: null;
 	const accessForm = el(
 		'form',
 		{ id: 'ran-booster-access-profile-form', novalidate: '' },
@@ -643,6 +662,7 @@ function createHarness({ withDialogRuntime = true } = {}) {
 				'data-add-message': 'Required when adding.',
 				'data-edit-message': 'Saved.',
 			}),
+			...(accessStorageSetupNote ? [accessStorageSetupNote] : []),
 			accessFooter,
 		]
 	);
@@ -701,9 +721,52 @@ function createHarness({ withDialogRuntime = true } = {}) {
 		},
 		[deleteCancel, deleteConfirm]
 	);
+	const deleteReplacementSelect = el(
+		'select',
+		{
+			id: 'ran-booster-delete-access-replacement',
+			name: 'ran_booster[replacement_id]',
+			'data-delete-credential-replacement': '',
+			'data-error-target': 'ran-booster-delete-access-replacement-error',
+			'aria-describedby': 'ran-booster-delete-access-replacement-help',
+			disabled: true,
+		},
+		[
+			el('option', { value: '', text: 'Choose a replacement' }),
+			el('option', {
+				value: ':default',
+				text: 'Default / public repository',
+			}),
+			...replacementOptions.map((option) =>
+				el('option', { value: option.id, text: option.label })
+			),
+		]
+	);
+	const deleteReplacementError = el(
+		'p',
+		{
+			id: 'ran-booster-delete-access-replacement-error',
+			class: 'ran-wp-ui-validity-indicator is-invalid',
+			hidden: true,
+		},
+		[el('span')]
+	);
+	const deleteReplacementField = el(
+		'div',
+		{
+			class: 'ran-booster-credential-modal__field',
+			'data-delete-credential-replacement-field': '',
+			hidden: true,
+		},
+		[
+			deleteReplacementSelect,
+			deleteReplacementError,
+			el('span', { id: 'ran-booster-delete-access-replacement-help' }),
+		]
+	);
 	const deleteForm = el(
 		'form',
-		{ id: 'ran-booster-delete-access-profile-form' },
+		{ id: 'ran-booster-delete-access-profile-form', novalidate: '' },
 		[
 			el('input', { type: 'hidden', name: 'ran_booster[id]', value: '' }),
 			el('p', { id: 'ran-booster-delete-access-modal-description' }, [
@@ -721,6 +784,7 @@ function createHarness({ withDialogRuntime = true } = {}) {
 			el('div', { 'data-delete-credential-packages': '', hidden: true }, [
 				el('div', { 'data-delete-credential-package-list': '' }),
 			]),
+			deleteReplacementField,
 			el('p', {
 				'data-delete-credential-public-default': '',
 				text: 'This credential is the default for public repository lookup.',
@@ -760,6 +824,22 @@ function createHarness({ withDialogRuntime = true } = {}) {
 		class: 'ran-booster-open-credential-modal',
 		'data-modal': 'webhook',
 	});
+	const webhookEditTrigger = el('button', {
+		type: 'button',
+		class: 'ran-booster-open-credential-modal',
+		'data-modal': 'webhook',
+		'data-id': 'wh_1',
+		'data-label': 'Existing webhook',
+		'data-scope': 'owner',
+		'data-target': 'acme',
+	});
+	const webhookStorageSetupNote = storageSetupNote
+		? el('p', {
+				class: 'description',
+				'data-ran-booster-storage-setup-note': '',
+				text: 'Booster will create encrypted storage for credentials and add one line to wp-config.php.',
+			})
+		: null;
 	const webhookError = el(
 		'div',
 		{ id: 'ran-booster-webhook-profile-error', hidden: true },
@@ -893,6 +973,7 @@ function createHarness({ withDialogRuntime = true } = {}) {
 			webhookGenerateButton,
 			webhookSecretError,
 			el('span', { id: 'ran-booster-webhook-secret-guidance' }),
+			...(webhookStorageSetupNote ? [webhookStorageSetupNote] : []),
 			webhookFooter,
 		]
 	);
@@ -915,11 +996,13 @@ function createHarness({ withDialogRuntime = true } = {}) {
 
 	region.append(
 		accessTrigger,
+		accessEditTrigger,
 		accessEditor,
 		deleteTrigger,
 		deleteBlockedTrigger,
 		deleteModal,
 		webhookTrigger,
+		webhookEditTrigger,
 		webhookModal
 	);
 	doc.body.appendChild(region);
@@ -944,6 +1027,8 @@ function createHarness({ withDialogRuntime = true } = {}) {
 		window,
 		renderRecord,
 		accessTrigger,
+		accessEditTrigger,
+		accessStorageSetupNote,
 		accessEditor,
 		accessForm,
 		accessFooter,
@@ -961,10 +1046,15 @@ function createHarness({ withDialogRuntime = true } = {}) {
 		deleteBlockedTrigger,
 		deleteModal,
 		deleteForm,
+		deleteReplacementField,
+		deleteReplacementSelect,
+		deleteReplacementError,
 		deleteFooter,
 		deleteCancel,
 		deleteConfirm,
 		webhookTrigger,
+		webhookEditTrigger,
+		webhookStorageSetupNote,
 		webhookModal,
 		webhookForm,
 		webhookFooter,
@@ -1418,4 +1508,151 @@ test('webhook secret dialog validates with ValidityIndicator, preserves guidance
 	const validSubmit = new Event('submit', { cancelable: true });
 	h.webhookForm.dispatchEvent(validSubmit);
 	assert.equal(validSubmit.defaultPrevented, false);
+});
+
+test('in-use credential delete opens Dialog with replacement select, Cancel focus, and ValidityIndicator validation', () => {
+	const h = createHarness({
+		withDialogRuntime: true,
+		replacementOptions: [
+			{ id: 'cred_2', label: 'In-use key' },
+			{ id: 'cred_3', label: 'Backup key' },
+		],
+	});
+	let alertCalls = 0;
+	h.window.ranBoosterOpenDialog.confirm = () => {
+		alertCalls += 1;
+		return true;
+	};
+
+	const click = new Event('click', { cancelable: true });
+	h.deleteBlockedTrigger.dispatchEvent(click);
+
+	assert.equal(click.defaultPrevented, true);
+	assert.equal(
+		alertCalls,
+		0,
+		'In-use delete with replacement must open Dialog, not AlertDialog'
+	);
+	assert.equal(h.renderRecord.contentSlot.contains(h.deleteForm), true);
+	assert.equal(h.renderRecord.footerSlot.contains(h.deleteFooter), true);
+	assert.equal(
+		h.renderRecord.lastTree.children[0].props.initialFocus(),
+		h.deleteCancel
+	);
+	assert.equal(h.deleteReplacementField.hidden, false);
+	assert.equal(h.deleteReplacementSelect.disabled, false);
+	assert.equal(h.deleteConfirm.disabled, false);
+
+	// Submitting without choosing a replacement shows ValidityIndicator and focuses select.
+	const missingSubmit = new Event('submit', { cancelable: true });
+	h.deleteForm.dispatchEvent(missingSubmit);
+	assert.equal(missingSubmit.defaultPrevented, true);
+	assert.equal(
+		h.deleteReplacementSelect.getAttribute('aria-invalid'),
+		'true'
+	);
+	assert.equal(
+		h.deleteReplacementSelect.getAttribute('aria-describedby'),
+		'ran-booster-delete-access-replacement-error ran-booster-delete-access-replacement-help'
+	);
+	assert.equal(h.deleteReplacementError.hidden, false);
+	assert.equal(h.doc.activeElement, h.deleteReplacementSelect);
+
+	// Choosing the replacement clears the field error and allows submission.
+	h.deleteReplacementSelect.value = 'cred_3';
+	h.deleteReplacementSelect.dispatchEvent(
+		new Event('change', { bubbles: true })
+	);
+	assert.equal(h.deleteReplacementSelect.getAttribute('aria-invalid'), null);
+	assert.equal(h.deleteReplacementError.hidden, true);
+	assert.equal(
+		h.deleteReplacementSelect.getAttribute('aria-describedby'),
+		'ran-booster-delete-access-replacement-help'
+	);
+
+	const validSubmit = new Event('submit', { cancelable: true });
+	h.deleteForm.dispatchEvent(validSubmit);
+	assert.equal(validSubmit.defaultPrevented, false);
+
+	// A 422 server failure on the open in-use Dialog keeps the Dialog open and focuses its visible error region.
+	const existingError = h.deleteForm.querySelector(
+		'#ran-booster-delete-access-profile-error'
+	);
+	const serverError = h.doc.createElement('div');
+	serverError.setAttribute('id', 'ran-booster-delete-access-profile-error');
+	serverError.setAttribute('role', 'alert');
+	serverError.setAttribute('tabindex', '-1');
+	serverError.textContent =
+		'The chosen replacement credential is no longer available. Choose another replacement.';
+	existingError.replaceWith(serverError);
+
+	const failedInUse = new Event('htmx:afterRequest', { bubbles: true });
+	failedInUse.detail = { successful: false, xhr: { status: 422 } };
+	h.deleteForm.dispatchEvent(failedInUse);
+
+	assert.equal(
+		h.renderRecord.contentSlot.contains(h.deleteForm),
+		true,
+		'422 failure keeps the in-use delete form mounted inside Dialog.Content'
+	);
+	assert.equal(serverError.hidden, false);
+	assert.equal(
+		h.doc.activeElement,
+		serverError,
+		'422 failure inside the open in-use Dialog focuses the error region'
+	);
+});
+
+test('sole saved in-use credential allows selecting Default / public repository replacement', () => {
+	const h = createHarness({
+		withDialogRuntime: true,
+		replacementOptions: [],
+	});
+
+	const click = new Event('click', { cancelable: true });
+	h.deleteBlockedTrigger.dispatchEvent(click);
+	assert.equal(click.defaultPrevented, true);
+	assert.equal(h.deleteReplacementField.hidden, false);
+	assert.equal(h.deleteReplacementSelect.disabled, false);
+	assert.equal(h.deleteConfirm.disabled, false);
+
+	const missingSubmit = new Event('submit', { cancelable: true });
+	h.deleteForm.dispatchEvent(missingSubmit);
+	assert.equal(missingSubmit.defaultPrevented, true);
+	assert.equal(h.deleteReplacementError.hidden, false);
+
+	h.deleteReplacementSelect.value = ':default';
+	h.deleteReplacementSelect.dispatchEvent(
+		new Event('change', { bubbles: true })
+	);
+	assert.equal(h.deleteReplacementError.hidden, true);
+	assert.equal(h.deleteReplacementSelect.getAttribute('aria-invalid'), null);
+
+	const validSubmit = new Event('submit', { cancelable: true });
+	h.deleteForm.dispatchEvent(validSubmit);
+	assert.equal(validSubmit.defaultPrevented, false);
+});
+
+test('storage setup note shows on Add and hides on Edit for credential and webhook dialogs', () => {
+	const h = createHarness({
+		withDialogRuntime: true,
+		storageSetupNote: true,
+	});
+
+	h.accessTrigger.dispatchEvent(new Event('click', { cancelable: true }));
+	assert.equal(h.accessStorageSetupNote.hidden, false);
+	h.accessCancel.dispatchEvent(new Event('click', { cancelable: true }));
+
+	h.accessEditTrigger.dispatchEvent(new Event('click', { cancelable: true }));
+	assert.equal(h.accessStorageSetupNote.hidden, true);
+	h.accessCancel.dispatchEvent(new Event('click', { cancelable: true }));
+
+	h.webhookTrigger.dispatchEvent(new Event('click', { cancelable: true }));
+	assert.equal(h.webhookStorageSetupNote.hidden, false);
+	h.webhookCancel.dispatchEvent(new Event('click', { cancelable: true }));
+
+	h.webhookEditTrigger.dispatchEvent(
+		new Event('click', { cancelable: true })
+	);
+	assert.equal(h.webhookStorageSetupNote.hidden, true);
 });

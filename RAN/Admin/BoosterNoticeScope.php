@@ -54,7 +54,7 @@ final class BoosterNoticeScope {
 		}
 
 		return str_starts_with( $screen_id, 'toplevel_page_ran-booster' )
-			|| str_starts_with( $screen_id, 'ran-booster_page_ran-booster' );
+			|| str_starts_with( $screen_id, AdminRoutes::submenu_hook( 'ran-booster-' ) );
 	}
 
 	/** Validate WordPress's mutable current-screen observation before selecting notice scope. */

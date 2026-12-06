@@ -7,6 +7,8 @@ namespace RAN\Tests\Admin;
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
 require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\CoreSelfUpdateDevelopmentNotice;
 use RAN\Admin\DevelopmentSafetyNoticeController;
@@ -187,5 +189,36 @@ final class CoreSelfUpdateDevelopmentNoticeTest extends TestCase {
 
 		$removed = ( new \ReflectionClassConstant( \RAN\Uninstall\LocalDataRemover::class, 'USER_META_KEYS' ) )->getValue();
 		self::assertContains( $written[0], $removed, 'Uninstall removes the key the endpoint wrote.' );
+	}
+
+	public function test_settings_submenu_screen_suppresses_global_notice_and_renders_inline(): void {
+		$policy = CoreSelfUpdatePolicy::detect( dirname( __DIR__, 2 ) . '/ran-booster.php', '0.1.0-alpha.23' );
+		$notice = new CoreSelfUpdateDevelopmentNotice( $policy, 'booster_page_ran-booster-settings' );
+
+		ob_start();
+		$notice->render_global();
+		self::assertSame( '', (string) ob_get_clean() );
+
+		ob_start();
+		$notice->render_shell_inline();
+		self::assertSame( 1, substr_count( (string) ob_get_clean(), 'data-ran-booster-core-development-notice' ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_translated_settings_submenu_screen_suppresses_global_notice_and_renders_inline(): void {
+		require_once dirname( __DIR__ ) . '/Support/PluginPageHooknameWordPressFunctions.php';
+		$GLOBALS['ran_booster_test_plugin_page_hookname'] = static fn ( string $slug, string $parent_page ): string => 'ran-booster' === $parent_page ? 'propulseur_page_' . $slug : 'admin_page_' . $slug;
+
+		$policy = CoreSelfUpdatePolicy::detect( dirname( __DIR__, 2 ) . '/ran-booster.php', '0.1.0-alpha.23' );
+		$notice = new CoreSelfUpdateDevelopmentNotice( $policy, 'propulseur_page_ran-booster-settings' );
+
+		ob_start();
+		$notice->render_global();
+		self::assertSame( '', (string) ob_get_clean() );
+
+		ob_start();
+		$notice->render_shell_inline();
+		self::assertSame( 1, substr_count( (string) ob_get_clean(), 'data-ran-booster-core-development-notice' ) );
 	}
 }

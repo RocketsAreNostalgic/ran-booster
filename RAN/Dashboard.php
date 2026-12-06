@@ -161,7 +161,8 @@ class Dashboard {
 		?\RAN\Troubleshooting\CoreSelfUpdateStatus $core_updates = null,
 		private ?\RAN\Admin\CredentialExpiryNotice $credential_expiry_notice = null,
 		?\RAN\RepositoryProvider\ProviderRegistry $providers = null,
-		private ?\RAN\Admin\WebhookManagement\WebhookReadiness $webhook_readiness = null
+		private ?\RAN\Admin\WebhookManagement\WebhookReadiness $webhook_readiness = null,
+		private ?\RAN\Admin\ReleaseManagement\ReleaseManagementControls $release_management = null
 	) {
 		$this->overview_activity   = $activity;
 		$this->general_preferences = $general_preferences;
@@ -1133,7 +1134,8 @@ class Dashboard {
 						$this->requested_advanced_settings_open() || null !== $save_check_sentences || $release_save_check_warning,
 						submitted_package: $this->requested_package_submission(),
 						repository_branch_check_outcome: $repository_branch_check_outcome,
-						package_return_args: $edit_return_args
+						package_return_args: $edit_return_args,
+						release_management: $this->release_management
 					);
 					$edit_data['repository_branch_check_outcome']     = $repository_branch_check_outcome;
 					$edit_data['repository_branch_check_replayed']    = $this->repository_branch_check_replayed;

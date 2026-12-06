@@ -411,7 +411,8 @@ final class PackagePagePresenter {
 		?DeploymentAttemptRepository $attempts = null,
 		?array $submitted_package = null,
 		?string $repository_branch_check_outcome = null,
-		array $package_return_args = array()
+		array $package_return_args = array(),
+		?\RAN\Admin\ReleaseManagement\ReleaseManagementControls $release_management = null
 	): array {
 		$package_source                    = $this->source_composition( 'edit', $requested_source_view, $package, $open_advanced );
 		$package_source['deployed_commit'] = $this->deployed_commit( $package, $attempts );
@@ -426,7 +427,7 @@ final class PackagePagePresenter {
 			'package_source'            => $package_source,
 			'package_paused'            => $package_paused,
 			'package_working_copy'      => $this->is_working_copy( $package ),
-			'package_confirm_action'    => $this->confirm_action( $package ),
+			'package_confirm_action'    => $this->confirm_action( $package, $release_management ),
 			'package_edit_projection'   => PackageStatusProjection::edit(
 				$package,
 				$this,
@@ -454,52 +455,20 @@ final class PackagePagePresenter {
 	 *   hidden_fields: array<string, string>
 	 * }|null
 	 */
-	private function confirm_action( Package $package ): ?array {
+	private function confirm_action(
+		Package $package,
+		?\RAN\Admin\ReleaseManagement\ReleaseManagementControls $release_management
+	): ?array {
+		if ( null === $release_management ) {
+			return null;
+		}
 		try {
 			$projection = $this->projection( $package );
-			$candidate  = apply_filters(
-				'ran_booster_admin_package_confirm_action',
-				null,
+
+			return $release_management->package_confirm_action(
 				$this->type,
 				$projection,
 				$projection->settings_url()
-			);
-			if ( ! is_array( $candidate ) ) {
-				return null;
-			}
-			foreach ( array( 'kind', 'heading', 'confirm_label', 'cancel_url', 'form_action' ) as $field ) {
-				if ( ! is_string( $candidate[ $field ] ?? null ) || '' === trim( $candidate[ $field ] ) ) {
-					return null;
-				}
-			}
-			if ( ! is_array( $candidate['descriptions'] ?? null ) || ! is_array( $candidate['hidden_fields'] ?? null ) ) {
-				return null;
-			}
-			$descriptions = array();
-			foreach ( $candidate['descriptions'] as $description ) {
-				if ( is_string( $description ) && '' !== trim( $description ) ) {
-					$descriptions[] = $description;
-				}
-			}
-			if ( array() === $descriptions ) {
-				return null;
-			}
-			$hidden_fields = array();
-			foreach ( $candidate['hidden_fields'] as $name => $value ) {
-				if ( ! is_string( $name ) || '' === $name || ! is_string( $value ) ) {
-					return null;
-				}
-				$hidden_fields[ $name ] = $value;
-			}
-
-			return array(
-				'kind'          => $candidate['kind'],
-				'heading'       => $candidate['heading'],
-				'descriptions'  => $descriptions,
-				'confirm_label' => $candidate['confirm_label'],
-				'cancel_url'    => $candidate['cancel_url'],
-				'form_action'   => $candidate['form_action'],
-				'hidden_fields' => $hidden_fields,
 			);
 		} catch ( Throwable $failure ) {
 			$this->log_failure( 'package confirmation projection unavailable', 'package_confirm_action', $failure );

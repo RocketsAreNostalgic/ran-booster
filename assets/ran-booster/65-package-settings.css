@@ -1571,3 +1571,26 @@ body.js:not(.ran-booster-settings-ready)
 	.notice {
 	margin: 0;
 }
+
+.ran-booster-admin
+	.ran-booster-package-settings__heading
+	+ .ran-booster-package-confirm-card {
+	margin-block-start: var(--ran-booster-card-gap);
+}
+
+.ran-booster-admin
+	.ran-booster-package-confirm-card
+	.ran-booster-card__content {
+	padding: var(--ran-booster-card-inset-block-start)
+		var(--ran-booster-header-inset-inline)
+		var(--ran-booster-card-inset-block-end);
+}
+
+.ran-booster-admin .ran-booster-confirm-action__form {
+	margin-block-start: var(--ran-booster-space-14);
+}
+
+.ran-booster-admin .ran-booster-confirm-action__form > p {
+	margin-block: 0 var(--ran-booster-space-18);
+	margin-inline: 0;
+}

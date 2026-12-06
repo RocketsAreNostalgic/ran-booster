@@ -34,6 +34,7 @@ function createChannelDom({
 			this.isConnected = true;
 			this.events = [];
 			this.submissions = 0;
+			this.submitters = [];
 		}
 
 		setAttribute(name, value) {
@@ -138,12 +139,14 @@ function createChannelDom({
 			return [];
 		}
 
-		requestSubmit() {
+		requestSubmit(submitter = null) {
 			this.submissions += 1;
+			this.submitters.push(submitter);
 		}
 
 		submit() {
 			this.submissions += 1;
+			this.submitters.push(null);
 		}
 	}
 
@@ -177,6 +180,7 @@ function createChannelDom({
 
 	const saveButton = new FakeElement('button');
 	saveButton.type = 'submit';
+	saveButton.form = form;
 	saveButton.setAttribute('data-ran-booster-toggle-save', '');
 	form.appendChild(saveButton);
 
@@ -243,8 +247,9 @@ function bootChannelRuntime(domOptions = {}, runtimeOptions = {}) {
 	return { ...dom, win };
 }
 
-test('managed release channel switch hides Save setting on mount and saves immediately when no ask-first condition applies', () => {
+test('managed release channel switch hides Save setting on mount, syncs controlled Switch, and submits with Save setting as submitter', () => {
 	let dialogCalls = 0;
+	const observed = [];
 	const env = bootChannelRuntime(
 		{ current: 'stable', policy: 'manual' },
 		{
@@ -256,6 +261,20 @@ test('managed release channel switch hides Save setting on mount and saves immed
 			},
 		}
 	);
+	let mountedChecked = env.input.checked;
+	const originalDispatch = env.input.dispatchEvent.bind(env.input);
+	env.input.dispatchEvent = (event) => {
+		if (event.type === 'ran-booster:ui-switch-update') {
+			mountedChecked = env.input.checked;
+			observed.push(`update:${mountedChecked}`);
+		}
+		return originalDispatch(event);
+	};
+	const originalRequestSubmit = env.form.requestSubmit.bind(env.form);
+	env.form.requestSubmit = (submitter = null) => {
+		observed.push(`submit:${mountedChecked}`);
+		return originalRequestSubmit(submitter);
+	};
 
 	assert.equal(env.saveButton.hidden, true);
 
@@ -264,6 +283,28 @@ test('managed release channel switch hides Save setting on mount and saves immed
 
 	assert.equal(dialogCalls, 0);
 	assert.equal(env.confirmInput.value, '0');
+	assert.equal(env.form.submissions, 1);
+	assert.equal(
+		env.form.submitters[0],
+		env.saveButton,
+		'requestSubmit must pass the Save setting button as submitter so initSubmitBusy runs.'
+	);
+	assert.deepEqual(
+		observed,
+		['update:true', 'submit:true'],
+		'Controlled Switch must receive ran-booster:ui-switch-update before submit.'
+	);
+
+	// Failed enhanced save reveals Save setting while keeping mounted Switch aligned at checked: true.
+	env.doc.dispatch('htmx:responseError', { detail: { elt: env.form } });
+	assert.equal(env.saveButton.hidden, false);
+	assert.equal(env.input.checked, true);
+	assert.equal(mountedChecked, true);
+
+	// Toggling back to saved Stable before retrying keeps the controlled Switch visually in sync.
+	env.input.checked = false;
+	env.doc.dispatch('change', { target: env.input });
+	assert.equal(mountedChecked, false);
 	assert.equal(env.form.submissions, 1);
 });
 
@@ -300,10 +341,16 @@ test('managed release channel switch asks first when Automatic resets to Manual,
 
 	assert.equal(calls.length, 1);
 	assert.equal(env.form.submissions, 0);
+	assert.equal(
+		env.input.events.some(
+			(evt) => evt.type === 'ran-booster:ui-switch-update'
+		),
+		true
+	);
 	assert.equal(calls[0].title, 'Include preview releases?');
 	assert.equal(
 		calls[0].description,
-		'Changing the release track resets Updates from Automatic to Manual.'
+		'Updates will change from Automatic to Manual.'
 	);
 	assert.deepEqual([...calls[0].options.details], []);
 	assert.equal(
@@ -313,27 +360,31 @@ test('managed release channel switch asks first when Automatic resets to Manual,
 	assert.equal(calls[0].options.cancelButtonText, 'Cancel');
 
 	// Cancel reverts switch cleanly and emits ran-booster:ui-switch-update without submitting.
+	const updatesBeforeCancel = env.input.events.filter(
+		(evt) => evt.type === 'ran-booster:ui-switch-update'
+	).length;
 	calls[0].onCancel();
 	assert.equal(env.input.checked, false);
 	assert.equal(env.confirmInput.value, '0');
 	assert.equal(env.form.submissions, 0);
 	assert.equal(
-		env.input.events.some(
+		env.input.events.filter(
 			(evt) => evt.type === 'ran-booster:ui-switch-update'
-		),
-		true
+		).length,
+		updatesBeforeCancel + 1
 	);
 
-	// Re-toggle and confirm sets confirm_channel_change=1 and submits.
+	// Re-toggle and confirm sets confirm_channel_change=1 and submits with Save setting as submitter.
 	env.input.checked = true;
 	env.doc.dispatch('change', { target: env.input });
 	assert.equal(calls.length, 2);
 	calls[1].onConfirm();
 	assert.equal(env.confirmInput.value, '1');
 	assert.equal(env.form.submissions, 1);
+	assert.equal(env.form.submitters[0], env.saveButton);
 });
 
-test('turning previews off with an installed preview on Automatic includes both consequences and go-back version', () => {
+test('turning previews off with an installed preview on Automatic puts Automatic-to-Manual first and uses the D2 go-back sentence', () => {
 	const calls = [];
 	const env = bootChannelRuntime(
 		{
@@ -372,19 +423,94 @@ test('turning previews off with an installed preview on Automatic includes both 
 	assert.equal(calls[0].title, 'Turn off preview releases?');
 	assert.equal(
 		calls[0].description,
-		'v1.3.0-beta.1 is a preview. It stays installed until a Stable release newer than it is published.'
+		'Updates will change from Automatic to Manual.'
 	);
 	assert.deepEqual(
 		[...calls[0].options.details],
 		[
-			'To go back sooner, choose v1.2.0 below.',
-			'Changing the release track resets Updates from Automatic to Manual.',
+			'v1.3.0-beta.1 is a preview. It stays installed until a Stable release newer than it is published.',
+			'To go back sooner, install v1.2.0 from Releases after saving.',
 		]
 	);
 	assert.equal(
 		calls[0].options.confirmButtonText,
 		'Turn off preview releases'
 	);
+});
+
+test('turning previews off with an installed preview on Manual includes the D2 go-back sentence and Disabled omits it', () => {
+	const manualCalls = [];
+	const manualEnv = bootChannelRuntime(
+		{
+			current: 'prerelease',
+			policy: 'manual',
+			installedPreview: '1.3.0-beta.1',
+			goBackVersion: '1.2.0',
+		},
+		{
+			openDialog: {
+				confirm(
+					trigger,
+					title,
+					description,
+					onConfirm,
+					onCancel,
+					options
+				) {
+					manualCalls.push({ title, description, options });
+					return true;
+				},
+			},
+		}
+	);
+
+	manualEnv.input.checked = false;
+	manualEnv.doc.dispatch('change', { target: manualEnv.input });
+
+	assert.equal(manualCalls.length, 1);
+	assert.equal(
+		manualCalls[0].description,
+		'v1.3.0-beta.1 is a preview. It stays installed until a Stable release newer than it is published.'
+	);
+	assert.deepEqual(
+		[...manualCalls[0].options.details],
+		['To go back sooner, install v1.2.0 from Releases after saving.']
+	);
+
+	const disabledCalls = [];
+	const disabledEnv = bootChannelRuntime(
+		{
+			current: 'prerelease',
+			policy: 'disabled',
+			installedPreview: '1.3.0-beta.1',
+			goBackVersion: '1.2.0',
+		},
+		{
+			openDialog: {
+				confirm(
+					trigger,
+					title,
+					description,
+					onConfirm,
+					onCancel,
+					options
+				) {
+					disabledCalls.push({ title, description, options });
+					return true;
+				},
+			},
+		}
+	);
+
+	disabledEnv.input.checked = false;
+	disabledEnv.doc.dispatch('change', { target: disabledEnv.input });
+
+	assert.equal(disabledCalls.length, 1);
+	assert.equal(
+		disabledCalls[0].description,
+		'v1.3.0-beta.1 is a preview. It stays installed until a Stable release newer than it is published.'
+	);
+	assert.deepEqual([...disabledCalls[0].options.details], []);
 });
 
 test('falls back to window.confirm when AlertDialog runtime is unavailable and reveals Save setting on failed save', () => {

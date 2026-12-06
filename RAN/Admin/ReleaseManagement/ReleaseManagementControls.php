@@ -103,7 +103,6 @@ final class ReleaseManagementControls {
 		add_filter( 'ran_booster_admin_package_advanced_source_summary', array( $this, 'filter_advanced_source_summary' ), 10, 5 );
 		add_filter( 'ran_booster_admin_package_advanced_source_summary_projection', array( $this, 'filter_advanced_source_summary_projection' ), 10, 5 );
 		add_filter( 'ran_booster_admin_package_save_release_check', array( $this, 'filter_post_save_release_check' ), 10, 4 );
-		add_filter( 'ran_booster_admin_package_confirm_action', array( $this, 'filter_package_confirm_action' ), 10, 4 );
 		add_filter( 'ran_booster_documentation_sections_before_about', array( $this, 'filter_documentation_sections' ), 10, 3 );
 		add_action( 'ran_booster_admin_package_advanced_source_sections', array( $this, 'render_advanced_source_section' ), 10, 5 );
 		add_action( 'ran_booster_admin_package_operation_actions', array( $this, 'render_package_operation_actions' ), 10, 5 );
@@ -501,40 +500,53 @@ final class ReleaseManagementControls {
 
 	/**
 	 * Project the server-rendered no-JS confirmation step for an ask-first release track change.
+	 *
+	 * @return array{
+	 *   kind: string,
+	 *   heading: string,
+	 *   descriptions: list<string>,
+	 *   confirm_label: string,
+	 *   cancel_url: string,
+	 *   form_action: string,
+	 *   hidden_fields: array<string, string>
+	 * }|null
 	 */
-	public function filter_package_confirm_action( mixed $confirm, string $type, ?object $package, string $settings_url ): mixed {
-		if ( null !== $confirm || ! in_array( $type, array( 'plugin', 'theme' ), true ) || null === $package || ! $this->can_manage_package( $type ) ) {
-			return $confirm;
+	public function package_confirm_action( string $type, object $package, string $settings_url ): ?array {
+		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || ! $this->can_manage_package( $type ) ) {
+			return null;
 		}
 		$get   = $GLOBALS['_GET'] ?? null;
-		$query = is_array( $get ) ? $get : array(); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified immediately below with _ran_booster_confirm_nonce.
+		$query = is_array( $get ) ? $get : array();
 		if ( 'change-release-channel' !== sanitize_key( $this->string_field( $query, 'ran_booster_confirm' ) ) ) {
-			return $confirm;
+			return null;
 		}
 		$target_channel = sanitize_key( $this->string_field( $query, 'confirm_channel' ) );
 		if ( ! in_array( $target_channel, array( 'stable', 'prerelease' ), true ) ) {
-			return $confirm;
+			return null;
 		}
 		$status = $this->package_status( $package );
 		if ( null === $status || 'release_asset' !== $status->source() || $type !== $status->type() ) {
-			return $confirm;
+			return null;
 		}
 		$confirm_nonce = sanitize_text_field( $this->string_field( $query, '_ran_booster_confirm_nonce' ) );
 		if ( '' === $confirm_nonce
 			|| false === wp_verify_nonce( $confirm_nonce, self::confirm_channel_nonce_action( $type, $status->identifier(), $status->source_revision(), $target_channel ) ) ) {
-			return $confirm;
+			return null;
 		}
 		if ( ! $this->channel_change_requires_confirmation( $status, $target_channel ) ) {
-			return $confirm;
+			return null;
 		}
 		$change_action = $this->package_nonce_action( 'change_channel', $package );
 		if ( null === $change_action ) {
-			return $confirm;
+			return null;
 		}
 
 		$go_back_stable = '';
-		if ( 'stable' === $target_channel && 'prerelease' === $status->channel() && '' !== ReleaseManagementDisplay::preview_version( $status->installed_version() ) ) {
-			$go_back_stable = ReleaseManagementDisplay::go_back_stable_version( $status, array(), true );
+		if ( 'stable' === $target_channel
+			&& 'prerelease' === $status->channel()
+			&& 'disabled' !== $status->deployment_policy()
+			&& '' !== ReleaseManagementDisplay::preview_version( $status->installed_version() ) ) {
+			$go_back_stable = ReleaseManagementDisplay::go_back_stable_version( $status );
 			if ( '' === $go_back_stable && PackageSourceGate::allows( 'downgrades' ) ) {
 				$list_action = $this->package_nonce_action( 'list_candidates', $package, 'stable' );
 				if ( null !== $list_action ) {
@@ -550,7 +562,7 @@ final class ReleaseManagementControls {
 						null
 					);
 					if ( is_array( $listing ) && ! empty( $listing['successful'] ) && is_array( $listing['data']['candidates'] ?? null ) ) {
-						$go_back_stable = ReleaseManagementDisplay::go_back_stable_version( $status, $listing['data']['candidates'], true );
+						$go_back_stable = ReleaseManagementDisplay::go_back_stable_version( $status, $listing['data']['candidates'] );
 					}
 				}
 			}
@@ -558,7 +570,7 @@ final class ReleaseManagementControls {
 
 		$copy = ReleaseManagementDisplay::channel_change_confirmation( $status, $target_channel, $go_back_stable );
 		if ( null === $copy ) {
-			return $confirm;
+			return null;
 		}
 
 		$cancel_url = add_query_arg(
@@ -577,7 +589,7 @@ final class ReleaseManagementControls {
 			'cancel_url'    => $cancel_url,
 			'form_action'   => admin_url( 'admin-post.php' ),
 			'hidden_fields' => array(
-				'action'                   => 'ran_booster_release_change_channel',
+				'action'                   => ReleaseManagementDisplay::ADMIN_POST_ACTIONS['change_channel'],
 				'_wpnonce'                 => wp_create_nonce( $change_action ),
 				'expected_type'            => $status->type(),
 				'expected_identifier'      => $status->identifier(),

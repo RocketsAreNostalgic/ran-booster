@@ -4535,9 +4535,9 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		define( 'RAN_BOOSTER_ALLOW_DOWNGRADES', false );
 		define( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', false );
 
-		$render = static function (): string {
+		$render = static function ( string $channel = 'stable' ): string {
 			$controls = ReleaseManagementFixture::controls(
-				new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', channel: 'stable' ) )
+				new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', channel: $channel ) )
 			);
 			$package  = new PackageProjection( 'release_asset' );
 			ob_start();
@@ -4545,22 +4545,36 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			return (string) ob_get_clean();
 		};
 
-		$html = $render();
+		// Stable package: switch and Save setting are disabled when previews are off site-wide.
+		$html = $render( 'stable' );
 		self::assertStringContainsString( 'ran-booster-release-track-control is-disabled" disabled', $html );
 		self::assertSame( 1, preg_match_all( '/<input id="ran-booster-release-channel" type="checkbox" role="switch"[^>]*disabled/', $html ) );
+		self::assertSame( 1, preg_match_all( '/<button id="ran-booster-save-release-channel"[^>]*disabled/', $html ) );
 		self::assertStringContainsString( 'Preview releases are off by a site setting.', $html );
 		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-prerelease_sources">Allow Preview tracks</a>', $html );
 		self::assertStringNotContainsString( 'Updates are paused', $html );
 
+		// Preview-track package: switch stays enabled so the admin can turn previews off back to Stable, while still showing the site-disabled note + link.
+		$preview_html = $render( 'prerelease' );
+		self::assertStringNotContainsString( 'ran-booster-release-track-control is-disabled', $preview_html );
+		self::assertSame( 0, preg_match_all( '/<input id="ran-booster-release-channel" type="checkbox" role="switch"[^>]*disabled/', $preview_html ) );
+		self::assertSame( 1, preg_match_all( '/<input id="ran-booster-release-channel" type="checkbox" role="switch"[^>]*checked/', $preview_html ) );
+		self::assertSame( 0, preg_match_all( '/<button id="ran-booster-save-release-channel"[^>]*disabled/', $preview_html ) );
+		self::assertStringContainsString( 'Preview releases are off by a site setting.', $preview_html );
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-prerelease_sources">Allow Preview tracks</a>', $preview_html );
+
 		$GLOBALS['ran_booster_release_management_test_multisite'] = true;
-		self::assertStringContainsString( 'https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-general-prerelease_sources', $render() );
+		self::assertStringContainsString( 'https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-general-prerelease_sources', $render( 'stable' ) );
 		$GLOBALS['ran_booster_release_management_test_multisite']           = false;
 		$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array( 'manage_options' );
-		$unauthorised = $render();
+		$unauthorised         = $render( 'stable' );
+		$unauthorised_preview = $render( 'prerelease' );
 		unset( $GLOBALS['ran_booster_release_management_test_denied_capabilities'] );
 
 		self::assertStringContainsString( 'Preview releases are off by a site setting.', $unauthorised );
 		self::assertStringNotContainsString( 'Allow Preview tracks', $unauthorised );
+		self::assertStringContainsString( 'Preview releases are off by a site setting.', $unauthorised_preview );
+		self::assertStringNotContainsString( 'Allow Preview tracks', $unauthorised_preview );
 	}
 
 	public function test_managed_stable_track_shows_waiting_line_and_go_back_version_without_inline_install_link(): void {
@@ -4581,6 +4595,23 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'v1.3.0-beta.1 is a preview. It stays installed until a Stable release newer than it is published.', $html );
 		self::assertStringContainsString( 'To go back sooner, choose v1.1.0 below.', $html );
 		self::assertStringNotContainsString( 'Install v1.1.0 now', $html );
+
+		// When Updates is Disabled, the waiting line stays but the go-back sentence and data attribute are omitted.
+		$disabled_status = ReleaseManagementFixture::status(
+			'release_asset',
+			'plugin',
+			channel: 'stable',
+			deployment_policy: 'disabled',
+			installed_version: '1.3.0-beta.1'
+		);
+		ob_start();
+		$display->render_settings( $package, $disabled_status, $package->settings_url(), 'stable', array( 'change_channel' => 'nonce-channel' ) );
+		$disabled_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'v1.3.0-beta.1 is a preview. It stays installed until a Stable release newer than it is published.', $disabled_html );
+		self::assertStringNotContainsString( 'To go back sooner', $disabled_html );
+		self::assertStringNotContainsString( 'data-ran-booster-go-back-version', $disabled_html );
+		self::assertStringContainsString( '<p data-ran-booster-release-track-go-back hidden></p>', $disabled_html );
 
 		// When the installed preview is older than the known stable (no older stable known) the go-back paragraph starts hidden.
 		$newer_stable_status = ReleaseManagementFixture::status(
@@ -4648,10 +4679,10 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			'confirm_channel'            => $query_string( $auto_query, 'confirm_channel' ),
 			'_ran_booster_confirm_nonce' => $query_string( $auto_query, '_ran_booster_confirm_nonce' ),
 		);
-		$auto_confirm = $auto_controls->filter_package_confirm_action( null, 'plugin', $package, $package->settings_url() );
+		$auto_confirm = $auto_controls->package_confirm_action( 'plugin', $package, $package->settings_url() );
 		self::assertIsArray( $auto_confirm );
 		self::assertSame( 'Include preview releases?', $auto_confirm['heading'] );
-		self::assertSame( array( 'Changing the release track resets Updates from Automatic to Manual.' ), $auto_confirm['descriptions'] );
+		self::assertSame( array( 'Updates will change from Automatic to Manual.' ), $auto_confirm['descriptions'] );
 		self::assertSame( '1', $auto_confirm['hidden_fields']['confirm_channel_change'] );
 		self::assertSame( 'prerelease', $auto_confirm['hidden_fields']['release_channel'] );
 
@@ -4662,7 +4693,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			$auto_tracking->calls
 		);
 
-		// 3. Combined Case A + Case B (Automatic + turning off installed preview): includes waiting line, go-back line, and Automatic->Manual line.
+		// 3. Combined Case A + Case B (Automatic + turning off installed preview): Automatic->Manual appears FIRST, then waiting line, then D2 go-back sentence.
 		$combined_tracking = new ReleaseTrackingFacadeDouble(
 			ReleaseManagementFixture::status( 'release_asset', 'plugin', channel: 'prerelease', deployment_policy: 'automatic', installed_version: '1.3.0-beta.1' )
 		);
@@ -4685,15 +4716,15 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			'confirm_channel'            => $query_string( $combined_query, 'confirm_channel' ),
 			'_ran_booster_confirm_nonce' => $query_string( $combined_query, '_ran_booster_confirm_nonce' ),
 		);
-		$combined_confirm = $combined_controls->filter_package_confirm_action( null, 'plugin', $package, $package->settings_url() );
+		$combined_confirm = $combined_controls->package_confirm_action( 'plugin', $package, $package->settings_url() );
 		self::assertIsArray( $combined_confirm );
 		self::assertSame( 'Turn off preview releases?', $combined_confirm['heading'] );
 		self::assertSame( 'Turn off preview releases', $combined_confirm['confirm_label'] );
 		self::assertSame(
 			array(
+				'Updates will change from Automatic to Manual.',
 				'v1.3.0-beta.1 is a preview. It stays installed until a Stable release newer than it is published.',
-				'To go back sooner, choose v1.1.0 below.',
-				'Changing the release track resets Updates from Automatic to Manual.',
+				'To go back sooner, install v1.1.0 from Releases after saving.',
 			),
 			$combined_confirm['descriptions']
 		);
@@ -4708,22 +4739,61 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			$combined_tracking->calls
 		);
 
+		// 4. Case B on Disabled policy: ask-first explains waiting preview and omits the go-back sentence.
+		$disabled_tracking = new ReleaseTrackingFacadeDouble(
+			ReleaseManagementFixture::status( 'release_asset', 'plugin', channel: 'prerelease', deployment_policy: 'disabled', installed_version: '1.3.0-beta.1' )
+		);
+		$disabled_controls = ReleaseManagementFixture::controls( $disabled_tracking );
+		$disabled_redirect = $disabled_controls->process_admin_post_request(
+			'change_channel',
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'_wpnonce'                 => $nonce,
+				'release_channel_switch'   => '1',
+			)
+		);
+		self::assertSame( array(), $disabled_tracking->calls );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Isolated unit test without wp_parse_url loaded.
+		parse_str( (string) parse_url( $disabled_redirect, PHP_URL_QUERY ), $disabled_query );
+		$_GET             = array(
+			'ran_booster_confirm'        => $query_string( $disabled_query, 'ran_booster_confirm' ),
+			'confirm_channel'            => $query_string( $disabled_query, 'confirm_channel' ),
+			'_ran_booster_confirm_nonce' => $query_string( $disabled_query, '_ran_booster_confirm_nonce' ),
+		);
+		$disabled_confirm = $disabled_controls->package_confirm_action( 'plugin', $package, $package->settings_url() );
+		self::assertIsArray( $disabled_confirm );
+		self::assertSame(
+			array(
+				'v1.3.0-beta.1 is a preview. It stays installed until a Stable release newer than it is published.',
+			),
+			$disabled_confirm['descriptions']
+		);
+
 		// Render views/packages/confirm-action.php directly with the returned view model.
 		$package_confirm_action = $combined_confirm;
 		ob_start();
 		require dirname( __DIR__, 3 ) . '/views/packages/confirm-action.php';
 		$confirm_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'ran-booster-package-confirm-card', $confirm_html );
+		self::assertStringContainsString( 'ran-booster-confirm-action__form', $confirm_html );
+		self::assertStringNotContainsString( 'ran-booster-credential-modal__form', $confirm_html );
 		self::assertStringContainsString( 'data-ran-booster-confirm-action="change-release-channel"', $confirm_html );
 		self::assertStringContainsString( 'Turn off preview releases?', $confirm_html );
+		self::assertStringContainsString( 'Updates will change from Automatic to Manual.', $confirm_html );
 		self::assertStringContainsString( 'v1.3.0-beta.1 is a preview. It stays installed until a Stable release newer than it is published.', $confirm_html );
-		self::assertStringContainsString( 'To go back sooner, choose v1.1.0 below.', $confirm_html );
-		self::assertStringContainsString( 'Changing the release track resets Updates from Automatic to Manual.', $confirm_html );
+		self::assertStringContainsString( 'To go back sooner, install v1.1.0 from Releases after saving.', $confirm_html );
+		self::assertLessThan(
+			strpos( $confirm_html, 'v1.3.0-beta.1 is a preview.' ),
+			strpos( $confirm_html, 'Updates will change from Automatic to Manual.' )
+		);
 		self::assertStringContainsString( 'data-ran-booster-confirm-cancel', $confirm_html );
 		self::assertStringContainsString( 'data-ran-booster-confirm-submit', $confirm_html );
 
 		// Forged nonce fails closed.
 		$_GET['_ran_booster_confirm_nonce'] = 'forged';
-		self::assertNull( $combined_controls->filter_package_confirm_action( null, 'plugin', $package, $package->settings_url() ) );
+		self::assertNull( $combined_controls->package_confirm_action( 'plugin', $package, $package->settings_url() ) );
 		$_GET = array();
 	}
 }

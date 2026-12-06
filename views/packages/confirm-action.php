@@ -20,10 +20,10 @@ if ( ! defined( 'WPINC' ) ) {
 }
 
 ?>
-<div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+<div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface ran-booster-package-confirm-card"><div class="ran-booster-card__content">
 <section class="ran-booster-confirm-action" data-ran-booster-confirm-action="<?php echo esc_attr( $package_confirm_action['kind'] ); ?>" aria-labelledby="ran-booster-package-confirm-action-heading">
 	<h2 id="ran-booster-package-confirm-action-heading" class="ran-booster-dialog__title"><?php echo esc_html( $package_confirm_action['heading'] ); ?></h2>
-	<form method="post" action="<?php echo esc_url( $package_confirm_action['form_action'] ); ?>" class="ran-booster-credential-modal__form">
+	<form method="post" action="<?php echo esc_url( $package_confirm_action['form_action'] ); ?>" class="ran-booster-confirm-action__form">
 		<?php foreach ( $package_confirm_action['hidden_fields'] as $field_name => $field_value ) { ?>
 			<input type="hidden" name="<?php echo esc_attr( $field_name ); ?>" value="<?php echo esc_attr( $field_value ); ?>">
 		<?php } ?>

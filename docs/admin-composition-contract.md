@@ -117,28 +117,42 @@ bytes; zero new mounted component families).
   beside it. Its disclosure summary reads `"Stable track"` or `"Preview track"`
   (or `"Unknown"` when status is unavailable). Its hint reads `"Adds alpha,
   beta and release-candidate builds to the releases below and to update
-  offers."` When a site setting disables previews, the switch is disabled and
-  the hint reads `"Preview releases are off by a site setting."` with a link to
-  `Allow Preview tracks`.
+  offers."` When a site setting disables previews, the hint reads `"Preview
+  releases are off by a site setting."` with a link to `Allow Preview tracks`
+  (when the user has `manage_options`); the switch is disabled on Stable and on
+  non-managed setup forms, while a managed package already on Preview keeps the
+  switch enabled so the administrator can turn previews off back to Stable
+  without toggling the site-wide setting.
 - **Save on change and waiting line:** with JavaScript, toggling the managed
-  switch submits `admin_post_ran_booster_release_change_channel` automatically
-  and hides the native `"Save setting"` button (`[data-ran-booster-toggle-save]`)
-  unless an enhanced save fails. Turning previews off installs nothing; when a
-  preview version is installed on Stable, the waiting line reads `"v%s is a
-  preview. It stays installed until a Stable release newer than it is
-  published."` followed by `"To go back sooner, choose v%s below."` when an
-  older or matching stable release is selectable below.
+  switch dispatches `ran-booster:ui-switch-update` immediately so the
+  controlled `@wordpress/ui` `Switch` stays aligned, submits
+  `admin_post_ran_booster_release_change_channel` automatically with the hidden
+  `"Save setting"` button (`[data-ran-booster-toggle-save]`) as its submitter
+  so `initSubmitBusy` activates busy state and announcements, and reveals
+  `"Save setting"` only if an enhanced save fails. Turning previews off
+  installs nothing; when a preview version is installed on Stable, the waiting
+  line reads `"v%s is a preview. It stays installed until a Stable release newer
+  than it is published."` followed by `"To go back sooner, choose v%s below."`
+  when an older or matching stable release is selectable below (omitted when
+  Updates is Disabled or downgrades are off).
 - **Ask-first confirmation (two cases only):** changing the track asks first
-  only when (1) Updates is Automatic (resets Automatic to Manual) or (2)
-  turning previews off leaves an installed preview waiting. With JavaScript,
-  `assets/ran-booster-release-management.js` opens `AlertDialog` via
-  `ranBoosterOpenDialog.confirm` (Cancel default; `window.confirm` fallback
-  only if the overlay runtime is unavailable) and reverts the switch without
-  posting on Cancel. Without JavaScript, submitting `"Save setting"` when
-  either condition applies saves nothing and redirects to a signed
-  server-rendered confirmation step (`views/packages/confirm-action.php`) on
-  the package edit route with the same ask-first copy, Cancel link, and
-  confirmed POST submit. Otherwise the track change saves directly.
+  only when (1) Updates is Automatic (`"Updates will change from Automatic to
+  Manual."`, placed first whenever both apply) or (2) turning previews off
+  leaves an installed preview waiting (`"v%s is a preview. It stays installed
+  until a Stable release newer than it is published."`, followed by `"To go
+  back sooner, install v%s from Releases after saving."` only when installing
+  from Releases after saving is possible — omitted when Updates is Disabled).
+  With JavaScript, `assets/ran-booster-release-management.js` opens
+  `AlertDialog` via `ranBoosterOpenDialog.confirm` (Cancel default;
+  `window.confirm` fallback only if the overlay runtime is unavailable) and
+  reverts the switch without posting on Cancel. Without JavaScript, submitting
+  `"Save setting"` when either condition applies saves nothing and redirects to
+  a signed server-rendered confirmation step (`views/packages/confirm-action.php`)
+  on the package edit route, resolved internally through Core's
+  `Dashboard` → `PackagePagePresenter` →
+  `ReleaseManagementControls::package_confirm_action()` path (zero new public
+  WordPress hooks), with the same ask-first copy, Cancel link, and confirmed
+  POST submit. Otherwise the track change saves directly.
 
 ### Form validation and field errors
 

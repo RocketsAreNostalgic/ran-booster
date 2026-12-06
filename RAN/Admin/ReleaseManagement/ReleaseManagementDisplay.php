@@ -19,7 +19,7 @@ use Throwable;
 final class ReleaseManagementDisplay {
 	private const ELIGIBILITY_RECHECK_QUERY_KEY = 'ran_booster_release_recheck';
 
-	private const ADMIN_POST_ACTIONS = array(
+	public const ADMIN_POST_ACTIONS = array(
 		'enable'           => 'ran_booster_release_enable',
 		'refresh'          => 'ran_booster_release_refresh',
 		'change_channel'   => 'ran_booster_release_change_channel',
@@ -1091,18 +1091,16 @@ final class ReleaseManagementDisplay {
 	 */
 	public static function go_back_stable_version(
 		?ReleaseTrackingStatus $status,
-		array $candidates = array(),
-		bool $ignore_policy = false
+		array $candidates = array()
 	): string {
-		if ( null === $status ) {
+		if ( null === $status || 'disabled' === $status->deployment_policy() ) {
 			return '';
 		}
 		$installed_preview = self::preview_version( $status->installed_version() );
 		if ( '' === $installed_preview ) {
 			return '';
 		}
-		$allow_older = PackageSourceGate::allows( 'downgrades' )
-			&& ( $ignore_policy || 'disabled' !== $status->deployment_policy() );
+		$allow_older = PackageSourceGate::allows( 'downgrades' );
 		$compare     = static function ( string $left, string $right ): ?int {
 			if ( class_exists( ReleaseVersion::class, false ) ) {
 				return ReleaseVersion::compare( $left, $right );
@@ -1173,23 +1171,23 @@ final class ReleaseManagementDisplay {
 		}
 
 		$descriptions = array();
+		if ( $is_automatic ) {
+			$descriptions[] = __( 'Updates will change from Automatic to Manual.', 'ran-booster' );
+		}
 		if ( $leaving_preview ) {
 			$descriptions[] = sprintf(
 				/* translators: %s: currently installed preview version without leading v. */
 				__( 'v%s is a preview. It stays installed until a Stable release newer than it is published.', 'ran-booster' ),
 				$installed_preview
 			);
-			$stable = ltrim( trim( $go_back_stable ), 'vV' );
+			$stable = 'disabled' === $status->deployment_policy() ? '' : ltrim( trim( $go_back_stable ), 'vV' );
 			if ( '' !== $stable && '' === self::preview_version( $stable ) ) {
 				$descriptions[] = sprintf(
 					/* translators: %s: available stable release version without leading v. */
-					__( 'To go back sooner, choose v%s below.', 'ran-booster' ),
+					__( 'To go back sooner, install v%s from Releases after saving.', 'ran-booster' ),
 					$stable
 				);
 			}
-		}
-		if ( $is_automatic ) {
-			$descriptions[] = __( 'Changing the release track resets Updates from Automatic to Manual.', 'ran-booster' );
 		}
 
 		return array(
@@ -1222,16 +1220,15 @@ final class ReleaseManagementDisplay {
 		?ReleaseTrackingStatus $status = null,
 		array $browse_candidates = array()
 	): void {
-		$has_mutation           = ! $disabled && null !== $nonce_action;
-		$has_preflight          = 'branch' === $mode
+		$has_mutation      = ! $disabled && null !== $nonce_action;
+		$has_preflight     = 'branch' === $mode
 			&& $has_mutation
 			&& null !== $preflight_action
 			&& '' !== $preflight_nonces['stable']
 			&& '' !== $preflight_nonces['prerelease'];
-		$managed                = 'managed' === $mode;
-		$installed_preview      = $managed && null !== $status ? self::preview_version( $status->installed_version() ) : '';
-		$go_back_stable         = $managed ? self::go_back_stable_version( $status, $browse_candidates, 'automatic' === $status?->deployment_policy() ) : '';
-		$waiting_go_back_stable = $managed ? self::go_back_stable_version( $status, $browse_candidates ) : '';
+		$managed           = 'managed' === $mode;
+		$installed_preview = $managed && null !== $status ? self::preview_version( $status->installed_version() ) : '';
+		$go_back_stable    = $managed ? self::go_back_stable_version( $status, $browse_candidates ) : '';
 		?>
 		<form id="<?php echo esc_attr( $form_id ); ?>" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="<?php echo esc_attr( 'branch' === $mode ? 'ran-booster-release-switch-form' : 'ran-booster-release-channel-form' ); ?>"<?php echo 'branch' === $mode ? ' data-ran-booster-source-transition' : ''; ?><?php echo $has_preflight ? ' data-ran-booster-switch-preflight-url="' . esc_url( admin_url( 'admin-ajax.php' ) ) . '" data-ran-booster-switch-preflight-action="' . esc_attr( $preflight_action ) . '" data-ran-booster-switch-preflight-nonces="' . esc_attr( (string) wp_json_encode( $preflight_nonces ) ) . '"' : ''; ?><?php echo $has_mutation ? ' data-ran-booster-package-mutation' : ''; ?><?php echo $managed ? ' data-ran-booster-submit-busy data-ran-booster-release-channel-current="' . esc_attr( (string) ( $selected_channel ?? '' ) ) . '" data-ran-booster-release-channel-policy="' . esc_attr( null !== $status ? $status->deployment_policy() : '' ) . '"' : ''; ?><?php echo '' !== $installed_preview ? ' data-ran-booster-release-channel-installed-preview="' . esc_attr( $installed_preview ) . '"' : ''; ?><?php echo '' !== $go_back_stable ? ' data-ran-booster-go-back-version="' . esc_attr( $go_back_stable ) . '"' : ''; ?>>
 			<?php if ( $has_mutation ) { ?>
@@ -1249,8 +1246,8 @@ final class ReleaseManagementDisplay {
 			?>
 			<div class="ran-booster-release-track-waiting" data-ran-booster-release-track-waiting>
 				<p><?php echo esc_html( sprintf( /* translators: %s: currently installed preview version without leading v. */ __( 'v%s is a preview. It stays installed until a Stable release newer than it is published.', 'ran-booster' ), $installed_preview ) ); ?></p>
-				<?php if ( '' !== $waiting_go_back_stable ) { ?>
-					<p data-ran-booster-release-track-go-back><?php echo esc_html( sprintf( /* translators: %s: available stable release version without leading v. */ __( 'To go back sooner, choose v%s below.', 'ran-booster' ), $waiting_go_back_stable ) ); ?></p>
+				<?php if ( '' !== $go_back_stable ) { ?>
+					<p data-ran-booster-release-track-go-back><?php echo esc_html( sprintf( /* translators: %s: available stable release version without leading v. */ __( 'To go back sooner, choose v%s below.', 'ran-booster' ), $go_back_stable ) ); ?></p>
 				<?php } else { ?>
 					<p data-ran-booster-release-track-go-back hidden></p>
 				<?php } ?>
@@ -1269,7 +1266,7 @@ final class ReleaseManagementDisplay {
 		$managed                = 'managed' === $mode;
 		$preview                = 'prerelease' === $selected_channel;
 		$previews_site_disabled = ! PackageSourceGate::allows( 'prerelease_sources' );
-		$control_disabled       = $disabled || $previews_site_disabled;
+		$control_disabled       = $disabled || ( $previews_site_disabled && ! ( $managed && $preview ) );
 		$label_id               = $input_id . '-label';
 		$description            = $custom_description ?? __( 'Adds alpha, beta and release-candidate builds to the releases below and to update offers.', 'ran-booster' );
 		$allow_previews_url     = $previews_site_disabled && current_user_can( 'manage_options' )

@@ -1248,6 +1248,13 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		if (!event.target?.matches('[data-ran-booster-release-channel]')) {
 			return;
 		}
+		if (typeof CustomEvent === 'function') {
+			event.target.dispatchEvent?.(
+				new CustomEvent('ran-booster:ui-switch-update', {
+					bubbles: true,
+				})
+			);
+		}
 		const disclosure = event.target.closest(
 			'#ran-booster-release-track-settings, [data-ran-booster-ui-disclosure="package-release-track"]'
 		);
@@ -1283,8 +1290,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		if (!currentChannel || targetChannel === currentChannel) {
 			return null;
 		}
-		const isAutomatic =
-			form.dataset?.ranBoosterReleaseChannelPolicy === 'automatic';
+		const policy = form.dataset?.ranBoosterReleaseChannelPolicy || '';
+		const isAutomatic = policy === 'automatic';
+		const isDisabled = policy === 'disabled';
 		const installedPreview =
 			form.dataset?.ranBoosterReleaseChannelInstalledPreview || '';
 		const leavingPreview =
@@ -1296,6 +1304,14 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 		const { __, sprintf } = wp.i18n;
 		const paragraphs = [];
+		if (isAutomatic) {
+			paragraphs.push(
+				__(
+					'Updates will change from Automatic to Manual.',
+					'ran-booster'
+				)
+			);
+		}
 		if (leavingPreview) {
 			paragraphs.push(
 				sprintf(
@@ -1307,27 +1323,21 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					installedPreview
 				)
 			);
-			const goBackVersion = form.dataset?.ranBoosterGoBackVersion || '';
+			const goBackVersion = isDisabled
+				? ''
+				: form.dataset?.ranBoosterGoBackVersion || '';
 			if (goBackVersion) {
 				paragraphs.push(
 					sprintf(
 						/* translators: %s: available stable release version without leading v. */
 						__(
-							'To go back sooner, choose v%s below.',
+							'To go back sooner, install v%s from Releases after saving.',
 							'ran-booster'
 						),
 						goBackVersion
 					)
 				);
 			}
-		}
-		if (isAutomatic) {
-			paragraphs.push(
-				__(
-					'Changing the release track resets Updates from Automatic to Manual.',
-					'ran-booster'
-				)
-			);
 		}
 		return {
 			title:
@@ -1352,8 +1362,15 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			confirmInput.value = confirmed ? '1' : '0';
 		}
 		form.dataset.ranBoosterChannelSubmitting = '1';
+		const saveButton = form.querySelector?.(
+			'[data-ran-booster-toggle-save]'
+		);
 		if (typeof form.requestSubmit === 'function') {
-			form.requestSubmit();
+			if (saveButton && !saveButton.disabled) {
+				form.requestSubmit(saveButton);
+			} else {
+				form.requestSubmit();
+			}
 			return;
 		}
 		form.submit();
@@ -1455,6 +1472,11 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			) {
 				return;
 			}
+			event.target.dispatchEvent?.(
+				new CustomEvent('ran-booster:ui-switch-update', {
+					bubbles: true,
+				})
+			);
 			const targetChannel = event.target.checked
 				? 'prerelease'
 				: 'stable';

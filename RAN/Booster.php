@@ -17,27 +17,26 @@ use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 class Booster {
 	private CoreContainer $container;
 
-	private const ADMIN_PAGE_HOOKS = array(
-		'toplevel_page_ran-booster',
-		'ran-booster_page_ran-booster-transporter',
-		'ran-booster_page_ran-booster-plugins-create',
-		'ran-booster_page_ran-booster-plugins',
-		'ran-booster_page_ran-booster-themes-create',
-		'ran-booster_page_ran-booster-themes',
-		'ran-booster_page_ran-booster-extensions',
-		'ran-booster_page_ran-booster-settings',
+	private const ADMIN_SUBMENU_SLUGS = array(
+		'ran-booster-transporter',
+		'ran-booster-plugins-create',
+		'ran-booster-plugins',
+		'ran-booster-themes-create',
+		'ran-booster-themes',
+		'ran-booster-extensions',
+		'ran-booster-settings',
 	);
 
-	private const PACKAGE_PAGE_HOOKS = array(
-		'ran-booster_page_ran-booster-plugins-create',
-		'ran-booster_page_ran-booster-plugins',
-		'ran-booster_page_ran-booster-themes-create',
-		'ran-booster_page_ran-booster-themes',
+	private const PACKAGE_PAGE_SLUGS = array(
+		'ran-booster-plugins-create',
+		'ran-booster-plugins',
+		'ran-booster-themes-create',
+		'ran-booster-themes',
 	);
 
-	private const PACKAGE_INDEX_PAGE_HOOKS = array(
-		'ran-booster_page_ran-booster-plugins',
-		'ran-booster_page_ran-booster-themes',
+	private const PACKAGE_INDEX_PAGE_SLUGS = array(
+		'ran-booster-plugins',
+		'ran-booster-themes',
 	);
 
 	private const ADMIN_STYLE_COMPONENTS = array(
@@ -994,7 +993,17 @@ class Booster {
 			wp_enqueue_style( 'ran-booster-menu' );
 		}
 
-		if ( ! in_array( $hook, self::ADMIN_PAGE_HOOKS, true ) ) {
+		$page_slug = 'toplevel_page_ran-booster' === $hook ? 'ran-booster' : null;
+		if ( null === $page_slug ) {
+			foreach ( self::ADMIN_SUBMENU_SLUGS as $submenu_slug ) {
+				if ( \RAN\Admin\AdminRoutes::submenu_hook( $submenu_slug ) === $hook ) {
+					$page_slug = $submenu_slug;
+					break;
+				}
+			}
+		}
+
+		if ( null === $page_slug ) {
 			$this->load_global_notice_assets();
 			return;
 		}
@@ -1018,11 +1027,12 @@ class Booster {
 		$repository_picker_script_version = $this->asset_version( $repository_picker_script_path );
 		$script_dependencies              = array();
 		$requested_tab                    = null;
-		$is_transporter_page              = 'ran-booster_page_ran-booster-transporter' === $hook;
+		$is_transporter_page              = 'ran-booster-transporter' === $page_slug;
+		$is_package_page                  = in_array( $page_slug, self::PACKAGE_PAGE_SLUGS, true );
 		$should_enqueue_portability       = false;
-		$should_enqueue_htmx              = $is_transporter_page || 'ran-booster_page_ran-booster-settings' === $hook || in_array( $hook, self::PACKAGE_PAGE_HOOKS, true );
+		$should_enqueue_htmx              = $is_transporter_page || 'ran-booster-settings' === $page_slug || $is_package_page;
 
-		if ( 'toplevel_page_ran-booster' === $hook || $is_transporter_page ) {
+		if ( 'ran-booster' === $page_slug || $is_transporter_page ) {
 			// Read-only allowlisted navigation state; no action is performed from this value.
 			if ( $is_transporter_page ) {
 				$requested_tab = 'portability';
@@ -1088,10 +1098,10 @@ class Booster {
 		);
 		wp_enqueue_style( 'ran-booster-styles' );
 		wp_enqueue_style( 'wp-components' );
-		$provider_dialog = 'toplevel_page_ran-booster' === $hook && $this->is_provider_admin_tab( $requested_tab );
+		$provider_dialog = 'ran-booster' === $page_slug && $this->is_provider_admin_tab( $requested_tab );
 		// Settings, Troubleshooting and Transporter background hints use the shared Popover (#783).
-		$popover_screen = $is_transporter_page || 'ran-booster_page_ran-booster-settings' === $hook || ( 'toplevel_page_ran-booster' === $hook && 'troubleshooting' === $requested_tab );
-		$this->load_ui_assets( $provider_dialog || $popover_screen || in_array( $hook, self::PACKAGE_PAGE_HOOKS, true ) || 'ran-booster_page_ran-booster-extensions' === $hook );
+		$popover_screen = $is_transporter_page || 'ran-booster-settings' === $page_slug || ( 'ran-booster' === $page_slug && 'troubleshooting' === $requested_tab );
+		$this->load_ui_assets( $provider_dialog || $popover_screen || $is_package_page || 'ran-booster-extensions' === $page_slug );
 		if ( $provider_dialog ) {
 			wp_enqueue_script( 'ran-booster-dialog' );
 		}
@@ -1099,12 +1109,12 @@ class Booster {
 			$popover_script_path = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-popover.js';
 			wp_enqueue_script( 'ran-booster-popover', trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster-popover.js', array( 'wp-element' ), $this->asset_version( $popover_script_path ), true );
 		}
-		if ( 'ran-booster_page_ran-booster-settings' === $hook ) {
+		if ( 'ran-booster-settings' === $page_slug ) {
 			wp_enqueue_script( 'ran-booster-settings', trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster-settings.js', array( 'wp-i18n', 'ran-booster-cards', 'ran-booster-announce' ), $this->asset_version( trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-settings.js' ), true );
 			wp_set_script_translations( 'ran-booster-settings', 'ran-booster', trailingslashit( $this->booster_path ?? '' ) . 'languages' );
 		}
 
-		if ( 'ran-booster_page_ran-booster-extensions' === $hook ) {
+		if ( 'ran-booster-extensions' === $page_slug ) {
 			// More Details opens its server-rendered section in the shared Dialog.
 			$extensions_script_path = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-extensions.js';
 			$this->register_announce_script();
@@ -1163,7 +1173,7 @@ class Booster {
 
 		wp_set_script_translations( 'ran-booster-repository-picker', 'ran-booster', trailingslashit( $this->booster_path ?? '' ) . 'languages' );
 
-		if ( 'toplevel_page_ran-booster' === $hook || $is_transporter_page || 'ran-booster_page_ran-booster-settings' === $hook ) {
+		if ( 'ran-booster' === $page_slug || $is_transporter_page || 'ran-booster-settings' === $page_slug ) {
 
 			$onboarding_path    = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-onboarding.css';
 			$onboarding_version = $this->asset_version( $onboarding_path );
@@ -1202,11 +1212,11 @@ class Booster {
 		}
 
 		if ( in_array(
-			$hook,
+			$page_slug,
 			array(
-				'toplevel_page_ran-booster',
-				'ran-booster_page_ran-booster-plugins-create',
-				'ran-booster_page_ran-booster-themes-create',
+				'ran-booster',
+				'ran-booster-plugins-create',
+				'ran-booster-themes-create',
 			),
 			true
 		) ) {
@@ -1217,7 +1227,7 @@ class Booster {
 			);
 		}
 
-		if ( in_array( $hook, self::PACKAGE_PAGE_HOOKS, true ) ) {
+		if ( $is_package_page ) {
 			// The picker offers only choices the current user can save (#1350).
 			$package_settings = \RAN\Admin\CredentialAuthority::package_choices( $this->service( 'RAN\\Admin\\ProviderSettingsPresenter' )->build_package_form() );
 			if ( array() === $package_settings['providers'] ) {
@@ -1243,7 +1253,7 @@ class Booster {
 			);
 		}
 
-		if ( in_array( $hook, self::PACKAGE_INDEX_PAGE_HOOKS, true ) ) {
+		if ( in_array( $page_slug, self::PACKAGE_INDEX_PAGE_SLUGS, true ) ) {
 			wp_localize_script(
 				'ran-booster-packages',
 				'ranBoosterPackageProgress',
@@ -1279,7 +1289,7 @@ class Booster {
 		if ( $should_enqueue_portability ) {
 			wp_enqueue_script( 'ran-booster-portability' );
 		}
-		if ( in_array( $hook, self::PACKAGE_PAGE_HOOKS, true ) ) {
+		if ( $is_package_page ) {
 			wp_enqueue_script( 'ran-booster-packages' );
 			wp_enqueue_script( 'ran-booster-repository-picker' );
 		}
@@ -1459,7 +1469,7 @@ class Booster {
 		// General Settings can introduce the notice out of band when the Core
 		// updates preference is switched on, so a source checkout loads the
 		// support there whatever the current preference.
-		$may_appear = 'ran-booster_page_ran-booster-settings' === $hook
+		$may_appear = \RAN\Admin\AdminRoutes::submenu_hook( 'ran-booster-settings' ) === $hook
 			&& current_user_can( 'manage_options' )
 			&& \RAN\WordPress\CoreSelfUpdatePolicy::has_source_tree_indicator( rtrim( $this->booster_path ?? '', '/' ) );
 		if ( ! $may_appear && ! $this->service( \RAN\Admin\CoreSelfUpdateDevelopmentNotice::class )->should_show() ) {

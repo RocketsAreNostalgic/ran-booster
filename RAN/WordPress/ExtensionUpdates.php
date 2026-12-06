@@ -137,7 +137,7 @@ final class ExtensionUpdates {
 				'admin_notices',
 				static function (): void {
 					$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
-					if ( ! is_object( $screen ) || ! in_array( $screen->id, array( 'plugins', 'ran-booster_page_ran-booster-extensions' ), true ) ) {
+					if ( ! is_object( $screen ) || ! in_array( $screen->id, array( 'plugins', \RAN\Admin\AdminRoutes::submenu_hook( 'ran-booster-extensions' ) ), true ) ) {
 						return;
 					}
 					\RAN\Admin\BoosterNoticeScope::render(

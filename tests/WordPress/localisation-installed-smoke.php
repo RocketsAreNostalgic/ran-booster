@@ -52,10 +52,29 @@ if ( ! is_textdomain_loaded( 'ran-booster' ) || $ran_booster_expected_php_transl
 	throw new RuntimeException( 'The installed plugin init path did not load the expected PHP translation.' );
 }
 
-$_GET = array( 'page' => 'ran-booster-plugins' ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route fixture.
-set_current_screen( 'ran-booster_page_ran-booster-plugins' );
+$ran_booster_doing_it_wrong = array();
+add_action(
+	'doing_it_wrong_run',
+	static function ( string $function_name, string $message ) use ( &$ran_booster_doing_it_wrong ): void {
+		$ran_booster_doing_it_wrong[] = $function_name . ': ' . $message;
+	},
+	10,
+	2
+);
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise the WordPress-owned lifecycle hook consumed by the runtime.
-do_action( 'admin_enqueue_scripts', 'ran-booster_page_ran-booster-plugins' );
+do_action( 'admin_menu' );
+$ran_booster_plugins_hook = get_plugin_page_hookname( 'ran-booster-plugins', 'ran-booster' );
+if ( 'booster_page_ran-booster-plugins' !== $ran_booster_plugins_hook ) {
+	throw new RuntimeException( sprintf( 'The installed localisation smoke resolved an unexpected plugins submenu hook: %s.', esc_html( $ran_booster_plugins_hook ) ) );
+}
+
+$_GET = array( 'page' => 'ran-booster-plugins' ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route fixture.
+set_current_screen( $ran_booster_plugins_hook );
+// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise the WordPress-owned lifecycle hook consumed by the runtime.
+do_action( 'admin_enqueue_scripts', $ran_booster_plugins_hook );
+if ( ! wp_style_is( 'ran-booster-styles', 'enqueued' ) || ! wp_script_is( 'ran-booster-packages', 'enqueued' ) ) {
+	throw new RuntimeException( 'The installed localisation smoke did not enqueue Booster styles and package scripts on the Plugins screen.' );
+}
 $_GET = array( // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route fixture.
 	'page' => 'ran-booster',
 	'tab'  => 'portability',
@@ -64,7 +83,13 @@ set_current_screen( 'toplevel_page_ran-booster' );
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise the WordPress-owned lifecycle hook consumed by the runtime.
 do_action( 'admin_enqueue_scripts', 'toplevel_page_ran-booster' );
 
+$ran_booster_styles  = wp_styles();
 $ran_booster_scripts = wp_scripts();
+$ran_booster_styles->all_deps( $ran_booster_styles->queue );
+$ran_booster_scripts->all_deps( $ran_booster_scripts->queue );
+if ( array() !== $ran_booster_doing_it_wrong ) {
+	throw new RuntimeException( 'The installed localisation smoke observed unexpected _doing_it_wrong calls: ' . esc_html( implode( '; ', $ran_booster_doing_it_wrong ) ) );
+}
 foreach (
 	array(
 		'ran-booster-enhanced-mutations' => array( 'ran-booster-enhanced-mutations.js', 'Nous n’avons pas pu effectuer cette demande. Veuillez réessayer.' ),

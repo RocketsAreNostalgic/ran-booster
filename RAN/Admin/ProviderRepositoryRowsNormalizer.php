@@ -433,36 +433,18 @@ final class ProviderRepositoryRowsNormalizer {
 				? $this->webhook_management_action( $locator, $described_by )
 				: array();
 			$secret_target     = 'shared' === $coverage ? (string) strtok( $locator, '/' ) : $locator;
-			$secret_link       = 'none' === $coverage && ! PackageMutationGuard::file_mods_disabled() ? array(
-				'label'  => __( 'Add repository secret', 'ran-booster' ),
+			$secret_link       = in_array( $coverage, array( 'repository', 'shared' ), true ) ? array(
+				'label'  => 'shared' === $coverage ? __( 'Review shared owner secret', 'ran-booster' ) : __( 'Review repository secret', 'ran-booster' ),
 				'url'    => $provider_url(
-					array_filter(
-						array(
-							'panel'              => 'repositories',
-							'repository'         => $repository_id,
-							'add_webhook_secret' => 1,
-							'webhook_scope'      => 'repository',
-							'webhook_target'     => $locator,
-						),
-						static fn ( mixed $item ): bool => '' !== $item
+					array(
+						'view' => 'signing-secrets',
+						's'    => $secret_target,
 					)
 				),
-				'modal'  => 'webhook',
-				'scope'  => 'repository',
-				'target' => $locator,
-			)
-				: ( in_array( $coverage, array( 'repository', 'shared' ), true ) ? array(
-					'label'  => 'shared' === $coverage ? __( 'Review shared owner secret', 'ran-booster' ) : __( 'Review repository secret', 'ran-booster' ),
-					'url'    => $provider_url(
-						array(
-							'view' => 'signing-secrets',
-							's'    => $secret_target,
-						)
-					),
-					'modal'  => '',
-					'scope'  => '',
-					'target' => '',
-				) : null );
+				'modal'  => '',
+				'scope'  => '',
+				'target' => '',
+			) : null;
 			$detail_url        = '' !== $repository_id && ! $historical
 				? $provider_url(
 					array(

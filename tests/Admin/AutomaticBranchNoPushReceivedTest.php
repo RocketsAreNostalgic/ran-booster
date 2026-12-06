@@ -366,7 +366,7 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 
 		self::assertSame( 1, substr_count( $html, 'No push received yet' ) );
 		self::assertMatchesRegularExpression(
-			'#<td data-label="Updates">\s*<div>Automatic<br><span class="description">\s*<a href="https://example\.test/wp-admin/admin\.php\?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42&amp;repository_view=branch">No push received yet</a>\s*</span></div>\s*</td>#',
+			'#<td data-label="Updates">\s*<div class="ran-booster-repository-detail__updates">.*?Automatic.*?<span class="description">\s*<a href="\#ran-booster-repository-webhook-heading">No push received yet</a>\s*</span>\s*</div>\s*</td>#s',
 			$html
 		);
 		self::assertStringNotContainsString( 'No push received yet</a></span></div></td><td>', $html );
@@ -602,23 +602,14 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 
 	/** @param array<string, mixed> $row */
 	private function render_repository_detail( array $row, bool $receiver_ready, string $branch_url ): string {
-		$urls = array(
-			'status'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=repo-42&repository_view=status',
-			'branch'   => $branch_url,
-			'releases' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=repo-42&repository_view=releases',
-		);
+		unset( $branch_url );
 		ob_start();
 		( new RepositoryDetailRenderer() )->render(
 			$row,
 			'GitHub',
-			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories',
 			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity',
 			$receiver_ready,
 			$receiver_ready ? 'Receiver ready.' : 'Receiver unavailable.',
-			'status',
-			$urls,
-			$urls,
-			null,
 			null
 		);
 

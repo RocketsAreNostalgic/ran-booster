@@ -1184,14 +1184,9 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		( new RepositoryDetailRenderer() )->render(
 			$blocked_rows[0],
 			'Fixture',
-			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories',
 			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=activity',
 			true,
 			'',
-			'status',
-			$view_urls,
-			$view_urls,
-			null,
 			null
 		);
 		$blocked_detail = (string) ob_get_clean();
@@ -1214,8 +1209,9 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories'
 		);
 		$allowed_rows  = array_values( $allowed_model['rows'] );
-		self::assertCount( 1, $allowed_rows[0]['status_links'] );
-		self::assertSame( 'Add repository secret', $allowed_rows[0]['status_links'][0]['label'] );
+		self::assertSame( array(), $allowed_rows[0]['status_links'] );
+		self::assertCount( 1, $allowed_rows[1]['status_links'] );
+		self::assertSame( 'Review repository secret', $allowed_rows[1]['status_links'][0]['label'] );
 	}
 
 	/**

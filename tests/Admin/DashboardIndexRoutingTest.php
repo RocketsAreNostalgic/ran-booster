@@ -1915,13 +1915,15 @@ final class DashboardIndexRoutingTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/provider.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'Integration status', $html );
-		self::assertStringContainsString( 'data-ran-booster-repository-view="branch"', $html );
+		self::assertStringNotContainsString( 'Integration status', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-repository-view=', $html );
 		self::assertStringNotContainsString( 'Back to repositories', $html );
-		self::assertStringContainsString( 'Packages using this repository', $html );
+		self::assertStringContainsString( 'Packages (1)', $html );
+		self::assertStringContainsString( 'Push-to-Deploy', $html );
 		self::assertStringContainsString( 'ran-booster-repository-detail__layout', $html );
 		self::assertStringContainsString( 'ran-booster-repository-detail__sidebar', $html );
-		self::assertStringContainsString( 'Management history', $html );
+		self::assertStringContainsString( 'Repository summary', $html );
+		self::assertStringNotContainsString( 'Management history', $html );
 		self::assertStringContainsString( 'workspace/route', $html );
 		self::assertStringNotContainsString( 'data-ran-booster-provider-repository-filter', $html );
 		self::assertStringNotContainsString( 'Repository access', $html );
@@ -2006,7 +2008,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertSame( 'branch', $data['repository_view'] );
 	}
 
-	public function test_repository_release_callback_uses_the_exact_published_releases_return_url(): void {
+	public function test_repository_detail_does_not_invoke_removed_release_sections_hook(): void {
 		$_GET    = array(
 			'tab'             => 'bb',
 			'panel'           => 'repositories',
@@ -2032,20 +2034,20 @@ final class DashboardIndexRoutingTest extends TestCase {
 			provider_credentials: true
 		)->get_index()['data'];
 
-		$release_return_url = '';
-		$GLOBALS['ran_booster_admin_view_actions']['ran_booster_admin_repository_release_sections'][] = static function ( array $row, string $return_url ) use ( &$release_return_url ): void {
-			unset( $row );
-			$release_return_url = $return_url;
+		$release_hook_called = false;
+		$GLOBALS['ran_booster_admin_view_actions']['ran_booster_admin_repository_release_sections'][] = static function () use ( &$release_hook_called ): void {
+			$release_hook_called = true;
 		};
 		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed route model is rendered through the production view.
 		extract( $data );
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/provider.php';
-		ob_end_clean();
+		$html = (string) ob_get_clean();
 
 		self::assertSame( 'releases', $data['repository_view'] );
-		self::assertStringContainsString( 'repository=repo-route', $release_return_url );
-		self::assertStringContainsString( 'repository_view=releases', $release_return_url );
+		self::assertFalse( $release_hook_called );
+		self::assertStringContainsString( 'Packages (1)', $html );
+		self::assertStringContainsString( 'Push-to-Deploy', $html );
 	}
 
 	public function test_provider_repository_projection_unifies_package_types_and_sources_by_stable_identity(): void {

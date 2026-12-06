@@ -399,6 +399,23 @@
 	min-inline-size: 12rem;
 }
 
+.ran-booster-admin .ran-booster-repository-detail__package,
+.ran-booster-admin .ran-booster-repository-detail__updates {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--ran-booster-space-4);
+}
+
+.ran-booster-admin .ran-booster-repository-detail__updates-link {
+	display: inline-flex;
+	text-decoration: none;
+}
+
+.ran-booster-admin .ran-booster-repository-detail__packages-note {
+	margin-block: var(--ran-booster-space-12) 0;
+}
+
 /* Narrow containers stack each package vertically with labelled values. */
 .ran-booster-admin .ran-booster-repository-detail .ran-booster-data-table-wrap {
 	container-type: inline-size;

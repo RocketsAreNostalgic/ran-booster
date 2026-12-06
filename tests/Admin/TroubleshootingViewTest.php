@@ -2886,9 +2886,9 @@ final class TroubleshootingViewTest extends TestCase {
 		$repository_html = (string) ob_get_clean();
 
 		self::assertStringNotContainsString( 'Back to repositories', $repository_html );
-		self::assertStringContainsString( 'Packages using this repository', $repository_html );
-		self::assertStringContainsString( 'Management history', $repository_html );
-		self::assertStringContainsString( 'This is local history, not live Git provider state.', $repository_html );
+		self::assertStringContainsString( 'Packages (0)', $repository_html );
+		self::assertStringContainsString( 'Repository summary', $repository_html );
+		self::assertStringNotContainsString( 'Management history', $repository_html );
 		self::assertStringNotContainsString( '#ran-booster-branch-readiness', html_entity_decode( $repository_html ) );
 		self::assertStringNotContainsString( 'data-ran-booster-provider-repository-filter', $repository_html );
 		self::assertSame( 0, substr_count( $repository_html, 'data-ran-booster-provider-repository' ) );
@@ -3521,8 +3521,9 @@ final class TroubleshootingViewTest extends TestCase {
 		$repository_html = (string) ob_get_clean();
 
 		self::assertStringContainsString( '>Push-to-Deploy</h3>', $repository_html );
+		self::assertStringContainsString( 'id="ran-booster-repository-webhook-site-notice"', $repository_html );
 		self::assertMatchesRegularExpression( '~<p>This site needs a (?:<a href="[^"]*">)?public HTTPS URL(?:</a>)? to receive webhooks; manual updates still work\.</p>~', $repository_html );
-		self::assertStringContainsString( 'disabled aria-disabled="true">Manage repository webhook</button>', $repository_html );
+		self::assertStringNotContainsString( 'data-ran-booster-manual-setup-inline', $repository_html );
 
 		$webhook_assistance_readiness = null;
 		$provider_view_data           = $this->provider_view_data( get_defined_vars() );

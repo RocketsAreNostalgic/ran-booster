@@ -8,6 +8,7 @@ require_once dirname( __DIR__ ) . '/AdminViewWordPressFunctions.php';
 require_once __DIR__ . '/RepositoryWebhookManagementControlsWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/Support/WebhookManagementCapabilityProviders.php';
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
@@ -23,6 +24,7 @@ use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
@@ -120,25 +122,80 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertMatchesRegularExpression( '/<select id="repository-webhook-management-webhook-profile" name="webhook_profile_id"[^>]*>/', $html );
 		self::assertDoesNotMatchRegularExpression( '/<select id="repository-webhook-management-webhook-profile"[^>]*\brequired\b/', $html );
 		self::assertMatchesRegularExpression( '/<option value="' . $secret_id . '" selected(?:\s*=\s*[\'"]selected[\'"])?>/', $html );
-		// #733: 3 fixed action buttons; no formnovalidate so credential stays required across all 3 actions.
+		// #733 + #1418: 3 start-aligned action buttons plus end-aligned Manual setup; no formnovalidate so credential stays required across all 3 actions.
 		self::assertStringContainsString( 'value="upsert"', $html );
 		self::assertStringContainsString( 'value="validate"', $html );
 		self::assertStringContainsString( 'value="remove"', $html );
+		self::assertStringContainsString( 'data-ran-booster-manual-setup-open', $html );
+		self::assertStringContainsString( '>Manual setup</button>', $html );
 		self::assertStringNotContainsString( 'formnovalidate', $html );
 		self::assertStringNotContainsString( 'validate_ping_nonce', $html );
-		// #1464: lifecycle steps render NoticeIcon SVGs instead of empty ringed-glyph spans.
-		self::assertStringContainsString( \RAN\Admin\Component\NoticeIcon::status_markup( 'success' ), $html );
-		self::assertStringContainsString( \RAN\Admin\Component\NoticeIcon::status_markup( 'warning' ), $html );
-		self::assertStringNotContainsString( '<span aria-hidden="true"></span>', $html );
+		// #1418: Push-to-Deploy card opens with heading + state badge over full-width rule and one delivery state line (never "Working.").
+		self::assertStringContainsString( 'id="ran-booster-repository-webhook-heading">Push-to-Deploy</h3>', $html );
+		self::assertStringContainsString( 'No signed delivery recorded yet. Set up or Validate to test delivery.', $html );
+		self::assertStringNotContainsString( 'Working.', $html );
+		self::assertStringNotContainsString( 'ran-booster-repository-webhook-lifecycle', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-ui-disclosure="repository-webhook-setup"', $html );
 	}
 
-	public function test_inactive_and_unchecked_webhook_lifecycle_steps_render_unified_status_icons(): void {
-		$registry = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
-		$controls = $this->controls( $registry, array(), array(), array(), array() );
+	public function test_push_to_deploy_card_shows_verified_state_line_and_active_badge_and_handles_inactive_or_incomplete_provider(): void {
+		$secret_id = 'wh_' . str_repeat( 'b', 24 );
+		$registry  = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
+		$controls  = $this->controls(
+			$registry,
+			array(
+				'gh:101' => array(
+					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
+					'last_verified_at'        => '2026-09-05T12:00:05Z',
+					'last_verified_secret_id' => $secret_id,
+					'created_secret_id'       => null,
+					'created_secret_revision' => null,
+				),
+			),
+			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_1' ) ),
+			array(
+				'cred_1' => array(
+					'id'    => 'cred_1',
+					'label' => 'Primary token',
+				),
+			),
+			array(
+				$secret_id => array(
+					'label'        => 'Repository secret',
+					'scope'        => 'repository',
+					'target'       => 'owner/repo',
+					'authority_id' => '101',
+					'source'       => 'file',
+					'immutable'    => false,
+					'configured'   => true,
+				),
+			)
+		);
 		$controls->register();
 
 		ob_start();
 		$controls->render_repository_webhook_setup(
+			'gh',
+			'101',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101',
+			true,
+			'owner/repo',
+			array(),
+			'<div data-ran-booster-manual-setup-content>Manual steps</div>'
+		);
+		$active_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( '>Active</span>', $active_html );
+		self::assertStringContainsString( 'Signed delivery received; last verified on 2026-09-05T12:00:05Z.', $active_html );
+		self::assertStringContainsString( 'data-ran-booster-manual-setup-source', $active_html );
+		self::assertStringContainsString( 'hide-if-js', $active_html );
+		self::assertMatchesRegularExpression( '/<button[^>]*data-ran-booster-manual-setup-open[^>]*aria-disabled="false"[^>]*>Manual setup<\/button>/', $active_html );
+
+		// Release-only repository shows Not in use badge and disables Manual setup.
+		$inactive_controls = $this->controls( $registry, array(), array(), array(), array() );
+		$inactive_controls->register();
+		ob_start();
+		$inactive_controls->render_repository_webhook_setup(
 			'gh',
 			'101',
 			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101',
@@ -147,9 +204,10 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		);
 		$inactive_html = (string) ob_get_clean();
 
-		self::assertSame( 4, substr_count( $inactive_html, \RAN\Admin\Component\NoticeIcon::status_markup( 'not_applicable' ) ) );
-		self::assertStringNotContainsString( '<span aria-hidden="true"></span>', $inactive_html );
+		self::assertStringContainsString( '>Not in use</span>', $inactive_html );
+		self::assertStringContainsString( 'Published-release packages ignore pushes; no Branch package currently uses this repository webhook.', $inactive_html );
 
+		// Incomplete provider capability renders a single warning notice.
 		$incomplete_controls = $this->controls(
 			new ProviderRegistry( array( new UnnormalizedWebhookManagementCapabilityProvider( 'gl', 'GitLab' ) ) ),
 			array(),
@@ -158,7 +216,6 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 			array()
 		);
 		$incomplete_controls->register();
-
 		ob_start();
 		$incomplete_controls->render_repository_webhook_setup(
 			'gl',
@@ -169,8 +226,77 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		);
 		$unchecked_html = (string) ob_get_clean();
 
-		self::assertSame( 4, substr_count( $unchecked_html, \RAN\Admin\Component\NoticeIcon::status_markup( 'not_checked' ) ) );
-		self::assertStringNotContainsString( '<span aria-hidden="true"></span>', $unchecked_html );
+		self::assertStringContainsString( '>Not ready</span>', $unchecked_html );
+		self::assertStringContainsString( 'GitLab doesn&#039;t support webhook setup yet.', $unchecked_html );
+	}
+
+	/** @return iterable<string, array{string, bool, bool, bool, string}> */
+	public static function site_unready_reasons(): iterable {
+		yield 'callback requires public HTTPS' => array( 'http://localhost:10443/wp-json/ran-booster/v1/webhooks/gh', true, true, true, 'public HTTPS URL' );
+		yield 'database unavailable' => array( 'https://example.com/wp-json/ran-booster/v1/webhooks/gh', false, true, true, 'database storage' );
+		yield 'secrets storage unavailable' => array( 'https://example.com/wp-json/ran-booster/v1/webhooks/gh', true, false, true, 'secure credential storage' );
+		yield 'managed packages unavailable' => array( 'https://example.com/wp-json/ran-booster/v1/webhooks/gh', true, true, false, 'managed packages' );
+	}
+
+	#[DataProvider( 'site_unready_reasons' )]
+	public function test_site_cannot_receive_webhooks_disables_all_four_buttons_and_links_to_single_site_info_notice(
+		string $callback_url,
+		bool $database_ready,
+		bool $storage_ready,
+		bool $packages_readable,
+		string $expected_reason
+	): void {
+		$registry = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
+		$controls = $this->controls(
+			$registry,
+			array(),
+			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_1' ) ),
+			array(
+				'cred_1' => array(
+					'id'    => 'cred_1',
+					'label' => 'Primary token',
+				),
+			),
+			array(),
+			$callback_url,
+			$database_ready,
+			$storage_ready,
+			$packages_readable
+		);
+		$controls->register();
+
+		ob_start();
+		$controls->render_repository_webhook_setup(
+			'gh',
+			'101',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101',
+			true,
+			'owner/repo',
+			array(),
+			'<div data-ran-booster-manual-setup-content>Manual steps</div>'
+		);
+		$html = (string) ob_get_clean();
+
+		self::assertSame( 1, substr_count( $html, 'id="ran-booster-repository-webhook-site-notice"' ) );
+		self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info"', $html );
+		self::assertStringContainsString( $expected_reason, $html );
+		self::assertStringNotContainsString( 'data-ran-booster-manual-setup-source', $html );
+
+		$document = new \DOMDocument();
+		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $document );
+		foreach ( array( 'Set up', 'Validate', 'Remove', 'Manual setup' ) as $label ) {
+			$buttons = $xpath->query( '//button[normalize-space(.)="' . $label . '"]' );
+			self::assertInstanceOf( \DOMNodeList::class, $buttons );
+			self::assertSame( 1, $buttons->length, 'Expected button: ' . $label );
+			$button = $buttons->item( 0 );
+			self::assertInstanceOf( \DOMElement::class, $button );
+			self::assertTrue( $button->hasAttribute( 'disabled' ), $label . ' must be disabled.' );
+			self::assertSame( 'true', $button->getAttribute( 'aria-disabled' ), $label . ' must set aria-disabled="true".' );
+			$described_raw = preg_split( '/\s+/', trim( $button->getAttribute( 'aria-describedby' ) ) );
+			$described_by  = is_array( $described_raw ) ? $described_raw : array();
+			self::assertContains( 'ran-booster-repository-webhook-site-notice', $described_by, $label . ' must reference the site info notice.' );
+		}
 	}
 
 	public function test_delivery_status_ajax_endpoint_verifies_nonce_and_reports_state(): void {
@@ -238,7 +364,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 
 		// The managed card keeps both heading ids that Used by and the secret-change notice link to.
 		self::assertMatchesRegularExpression( '/<h3[^>]*\bid="ran-booster-repository-webhook-heading"/', $fail_html );
-		self::assertMatchesRegularExpression( '/<h4[^>]*\bid="ran-booster-repository-webhook-automation-heading"/', $fail_html );
+		self::assertMatchesRegularExpression( '/\bid="ran-booster-repository-webhook-automation-heading"/', $fail_html );
 		self::assertStringContainsString( 'role="status"', $fail_html );
 		self::assertStringContainsString( 'aria-live="off"', $fail_html );
 		self::assertStringNotContainsString( 'role="alert"', $fail_html );
@@ -370,26 +496,41 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		array $state_rows = array(),
 		array $plugins = array(),
 		array $credentials = array(),
-		array $webhook_profiles = array()
+		array $webhook_profiles = array(),
+		string $callback_url = 'https://example.com/wp-json/ran-booster/v1/webhooks/gh',
+		bool $database_ready = true,
+		bool $storage_ready = true,
+		bool $packages_readable = true
 	): RepositoryWebhookManagementControls {
 		$plugin_repo = $this->createMock( PluginRepository::class );
-		$plugin_repo->method( 'all_deployment_plugins' )->willReturn( $plugins );
+		if ( $packages_readable ) {
+			$plugin_repo->method( 'all_deployment_plugins' )->willReturn( $plugins );
+		} else {
+			$plugin_repo->method( 'all_deployment_plugins' )->willThrowException( new \RuntimeException( 'Packages unreadable.' ) );
+		}
 		$theme_repo = $this->createMock( ThemeRepository::class );
 		$theme_repo->method( 'all_deployment_themes' )->willReturn( array() );
 		$database = $this->createMock( Database::class );
-		$secrets  = new class( $credentials, $webhook_profiles ) extends SecretsFile {
+		if ( ! $database_ready ) {
+			$database->method( 'require_ready' )->willThrowException( new \RuntimeException( 'Database unavailable.' ) );
+		}
+		$secrets = new class( $credentials, $webhook_profiles, $storage_ready ) extends SecretsFile {
 			/**
 			 * @param array<string, array<string, mixed>> $credentials
 			 * @param array<string, array<string, mixed>> $webhook_profiles
 			 */
 			public function __construct(
 				private readonly array $credentials,
-				private readonly array $webhook_profiles
+				private readonly array $webhook_profiles,
+				private readonly bool $storage_ready
 			) {
 				parent::__construct( '/unused/controls-secrets.php', array() );
 			}
 
 			public function assert_managed_storage_ready(): void {
+				if ( ! $this->storage_ready ) {
+					throw new SecretsStorageUnavailable( 'Storage unavailable.' );
+				}
 			}
 
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Test double returns fixed credential profiles.
@@ -434,7 +575,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 				$secrets,
 				$database,
 				static fn (): bool => true,
-				static fn (): string => 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
+				static fn (): string => $callback_url
 			),
 			$state,
 			$secrets,

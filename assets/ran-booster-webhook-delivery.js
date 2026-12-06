@@ -16,12 +16,12 @@
 	const SECTION = '.ran-booster-repository-webhook-section';
 	const RESULT =
 		SECTION + ' .ran-booster-repository-webhook-management__result';
-	// The badge heading, the steps, the result and the sidebar history.
+	// The badge heading, the state line, the result and the sidebar summary.
 	const PARTS = [
 		SECTION + ' #ran-booster-repository-webhook-automation-heading',
-		SECTION + ' .ran-booster-repository-webhook-lifecycle',
+		SECTION + ' [data-ran-booster-repository-webhook-state]',
 		RESULT,
-		'.ran-booster-repository-detail__history',
+		'[data-ran-booster-repository-summary]',
 	];
 	const LISTEN = 'data-ran-booster-webhook-listen';
 	const SETTLED = 'data-ran-booster-webhook-result';

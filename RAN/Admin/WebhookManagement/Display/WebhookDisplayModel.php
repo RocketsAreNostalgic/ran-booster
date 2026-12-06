@@ -172,6 +172,51 @@ final class WebhookDisplayModel {
 	}
 
 	/**
+	 * Shared Push-to-Deploy state badge model (#931) used by the Push-to-Deploy
+	 * card heading and the Repository summary sidebar.
+	 *
+	 * @return array{label: string, intent: string}
+	 */
+	public static function push_to_deploy_state(
+		bool $has_branch_consumer,
+		bool $receiver_ready,
+		string $secret_coverage,
+		?string $verified_at,
+		bool $has_automatic_branch,
+		bool $pending_created_secret = false
+	): array {
+		if ( ! $has_branch_consumer ) {
+			return array(
+				'label'  => __( 'Not in use', 'ran-booster' ),
+				'intent' => 'none',
+			);
+		}
+		if ( ! $receiver_ready || ! in_array( $secret_coverage, array( 'repository', 'shared' ), true ) || ( null === $verified_at && $pending_created_secret ) ) {
+			return array(
+				'label'  => __( 'Not ready', 'ran-booster' ),
+				'intent' => 'medium',
+			);
+		}
+		if ( null !== $verified_at && $has_automatic_branch ) {
+			return array(
+				'label'  => __( 'Active', 'ran-booster' ),
+				'intent' => 'stable',
+			);
+		}
+		if ( null !== $verified_at ) {
+			return array(
+				'label'  => self::manual_status_label(),
+				'intent' => 'stable',
+			);
+		}
+
+		return array(
+			'label'  => __( 'Ready', 'ran-booster' ),
+			'intent' => 'none',
+		);
+	}
+
+	/**
 	 * @param array<array-key, array<string, mixed>> $rows
 	 * @param array<array-key, array<string, mixed>> $repository_projections
 	 * @return array<array-key, array<string, mixed>>

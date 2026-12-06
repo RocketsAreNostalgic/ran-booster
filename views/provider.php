@@ -39,7 +39,9 @@
  * @var bool $repository_inventory_available
  * @var bool $repository_integration_available
  * @var bool $storage_unavailable
+ * @var bool|null $storage_setup_on_save
  * @var bool|null $file_mods_disabled
+ * @var list<array<string, mixed>>|null $webhook_profiles
  * @var bool $webhook_assistance_provider_capable
  * @var bool $webhook_assistance_site_ready
  * @var bool $webhook_has_hard_failure
@@ -517,27 +519,153 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 	<?php } elseif ( $is_repository_detail ) { ?>
 		<?php if ( is_array( $selected_repository_row ) ) { ?>
 			<?php
-			$has_branch_consumer = ! empty( $selected_repository_row['has_branch_consumer'] );
+			$has_branch_consumer   = ! empty( $selected_repository_row['has_branch_consumer'] );
+			$selected_repo_locator = is_string( $selected_repository_row['repository'] ?? null ) ? $selected_repository_row['repository'] : '';
+			$selected_repo_norm    = strtolower( trim( $selected_repo_locator, " \t\n\r\0\x0B/" ) );
+			$selected_repo_owner   = str_contains( $selected_repo_norm, '/' ) ? strtolower( (string) strtok( $selected_repo_norm, '/' ) ) : '';
+			$selected_repo_id      = is_string( $selected_repository_row['repository_id'] ?? null ) ? $selected_repository_row['repository_id'] : '';
+			$webhook_scope_labels  = array();
+			$has_repository_scope  = false;
+			foreach ( is_array( $provider['webhook_scopes'] ?? null ) ? $provider['webhook_scopes'] : array() as $scope_meta ) {
+				if ( is_array( $scope_meta ) && is_string( $scope_meta['code'] ?? null ) ) {
+					$webhook_scope_labels[ $scope_meta['code'] ] = is_string( $scope_meta['label'] ?? null ) ? $scope_meta['label'] : $scope_meta['code'];
+					if ( 'repository' === $scope_meta['code'] ) {
+						$has_repository_scope = true;
+					}
+				}
+			}
+			$applicable_webhook_profiles = array();
+			$editable_repository_profile = null;
+			$provider_webhook_profiles   = isset( $webhook_profiles ) && is_array( $webhook_profiles ) ? $webhook_profiles : array();
+			foreach ( $provider_webhook_profiles as $candidate_profile ) {
+				if ( ! is_array( $candidate_profile ) || empty( $candidate_profile['configured'] ) || ! empty( $candidate_profile['retired'] ) ) {
+					continue;
+				}
+				$candidate_id     = is_string( $candidate_profile['id'] ?? null ) ? $candidate_profile['id'] : '';
+				$candidate_label  = is_string( $candidate_profile['label'] ?? null ) ? $candidate_profile['label'] : '';
+				$candidate_scope  = is_string( $candidate_profile['scope'] ?? null ) ? $candidate_profile['scope'] : '';
+				$candidate_target = strtolower( trim( is_string( $candidate_profile['target'] ?? null ) ? $candidate_profile['target'] : '', " \t\n\r\0\x0B/" ) );
+				$candidate_auth   = is_string( $candidate_profile['authority_id'] ?? null ) ? $candidate_profile['authority_id'] : '';
+				if ( '' === $candidate_id || '' === $candidate_label ) {
+					continue;
+				}
+				$is_repo_match   = 'repository' === $candidate_scope && (
+					( '' !== $selected_repo_id && '' !== $candidate_auth && hash_equals( $selected_repo_id, $candidate_auth ) )
+					|| ( '' !== $selected_repo_norm && $candidate_target === $selected_repo_norm )
+				);
+				$is_owner_match  = 'owner' === $candidate_scope && '' !== $selected_repo_owner && $candidate_target === $selected_repo_owner;
+				$is_global_match = ! in_array( $candidate_scope, array( 'repository', 'owner' ), true ) && '' === $candidate_target;
+				if ( ! $is_repo_match && ! $is_owner_match && ! $is_global_match ) {
+					continue;
+				}
+				$applicable_webhook_profiles[] = array(
+					'id'            => $candidate_id,
+					'label'         => $candidate_label,
+					'scope'         => $candidate_scope,
+					'scope_label'   => $webhook_scope_labels[ $candidate_scope ] ?? ucfirst( $candidate_scope ),
+					'is_repository' => $is_repo_match,
+					'rank'          => $is_repo_match ? 0 : ( $is_owner_match ? 1 : 2 ),
+				);
+				if ( $is_repo_match && null === $editable_repository_profile && ! empty( $candidate_profile['editable'] ) ) {
+					$editable_repository_profile = array(
+						'id'    => $candidate_id,
+						'label' => $candidate_label,
+					);
+				}
+			}
+			usort(
+				$applicable_webhook_profiles,
+				static fn ( array $left, array $right ): int => $left['rank'] <=> $right['rank']
+			);
+			$manual_profiles     = array_map(
+				static fn ( array $item ): array => array(
+					'id'            => $item['id'],
+					'label'         => $item['label'],
+					'scope'         => $item['scope'],
+					'scope_label'   => $item['scope_label'],
+					'is_repository' => $item['is_repository'],
+				),
+				$applicable_webhook_profiles
+			);
+			$manual_webhooks_url = null;
+			if ( null !== $webhook_management && method_exists( $webhook_management, 'repository_webhooks_url' ) ) {
+				$manual_webhooks_url = $webhook_management->repository_webhooks_url( $provider['code'], $selected_repo_locator );
+			}
+			if ( null === $manual_webhooks_url ) {
+				$provider_webhook_action = is_array( $selected_repository_row['actions']['core:provider-webhooks'] ?? null )
+					? $selected_repository_row['actions']['core:provider-webhooks']
+					: null;
+				if ( is_array( $provider_webhook_action ) && true === ( $provider_webhook_action['external'] ?? false ) && is_string( $provider_webhook_action['url'] ?? null ) && '' !== $provider_webhook_action['url'] ) {
+					$manual_webhooks_url = $provider_webhook_action['url'];
+				}
+			}
+			$manual_save_disabled_reason = '';
+			if ( $credentials_read_only ) {
+				$manual_save_disabled_reason = __( 'This site does not allow file changes, so Booster cannot change saved credentials.', 'ran-booster' );
+			} elseif ( $storage_unavailable ) {
+				$manual_save_disabled_reason = __( 'Saved credentials are unavailable.', 'ran-booster' );
+			} elseif ( null === $editable_repository_profile && $webhook_at_capacity ) {
+				$manual_save_disabled_reason = $webhook_capacity_note;
+			}
+			$can_save_manual_secret = $has_webhook_settings && $has_repository_scope && '' === $manual_save_disabled_reason;
+			$manual_setup_html      = '';
+			if ( ! empty( $provider['capabilities']['webhooks'] ) ) {
+				$manual_interaction_values = wp_json_encode(
+					array(
+						'ran_booster_interaction[operation]' => 'core:save-webhook-profile',
+						'ran_booster_interaction[target]' => \RAN\Admin\ProviderProfileAdminController::TARGET_KEY,
+					)
+				);
+				$manual_setup              = array(
+					'provider_code'         => $provider['code'],
+					'provider_label'        => $provider['label'],
+					'repository'            => $selected_repo_locator,
+					'webhooks_url'          => $manual_webhooks_url,
+					'payload_url'           => $webhook_endpoint,
+					'event'                 => is_array( $webhook_setup ) && is_string( $webhook_setup['event'] ?? null ) ? $webhook_setup['event'] : '',
+					'profiles'              => $manual_profiles,
+					'selected_profile_id'   => isset( $manual_profiles[0] ) ? $manual_profiles[0]['id'] : '',
+					'repository_profile'    => $editable_repository_profile,
+					'can_save_secret'       => $can_save_manual_secret,
+					'save_disabled_reason'  => $manual_save_disabled_reason,
+					'storage_setup_on_save' => isset( $storage_setup_on_save ) && true === $storage_setup_on_save,
+					'interaction_values'    => is_string( $manual_interaction_values ) ? $manual_interaction_values : '{}',
+					'field_prefix'          => 'ran-booster-manual-webhook',
+				);
+				ob_start();
+				require __DIR__ . '/provider/manual-setup.php';
+				$manual_setup_html = (string) ob_get_clean();
+			}
+			$summary_secret_label = $storage_unavailable
+				? __( 'Unavailable', 'ran-booster' )
+				: ( isset( $manual_profiles[0] )
+					? $manual_profiles[0]['label'] . ' (' . $manual_profiles[0]['scope_label'] . ')'
+					: '' );
 			$repository_detail_renderer->render(
 				$selected_repository_row,
 				$provider['label'],
-				$repository_list_url,
 				$activity_url,
 				$webhook_assistance_site_ready,
 				$webhook_assistance_site_ready ? \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::receiver_ready_message() : implode( ' ', $webhook_site_reasons ),
-				$repository_view,
-				$repository_view_urls,
-				$repository_view_request_urls,
 				null !== $webhook_management && $webhook_management->has_management_capability( $provider['code'] )
-					? static function () use ( $webhook_management, $provider, $requested_repository_id, $provider_return_url, $repository_view_urls, $has_branch_consumer, $selected_repository_row ): bool|string {
+					? static function () use ( $webhook_management, $provider, $requested_repository_id, $provider_return_url, $repository_view_urls, $has_branch_consumer, $selected_repository_row, $manual_setup_html ): bool|string {
 						$return_url = is_string( $repository_view_urls['branch'] ?? null ) ? $repository_view_urls['branch'] : $provider_return_url;
-						return $webhook_management->render_repository_webhook_setup( $provider['code'], $requested_repository_id, $return_url, $has_branch_consumer, (string) ( $selected_repository_row['repository'] ?? '' ), $selected_repository_row ) ?? true;
+						return $webhook_management->render_repository_webhook_setup(
+							$provider['code'],
+							$requested_repository_id,
+							$return_url,
+							$has_branch_consumer,
+							(string) ( $selected_repository_row['repository'] ?? '' ),
+							$selected_repository_row,
+							$manual_setup_html
+						) ?? true;
 					}
 					: null,
-				static function () use ( $selected_repository_row, $provider_return_url, $repository_view_urls ): void {
-					$return_url = is_string( $repository_view_urls['releases'] ?? null ) ? $repository_view_urls['releases'] : $provider_return_url;
-					do_action( 'ran_booster_admin_repository_release_sections', $selected_repository_row, $return_url );
-				}
+				array(
+					'webhook_secret_label' => $summary_secret_label,
+					'manual_setup_html'    => $manual_setup_html,
+					'webhooks_url'         => $manual_webhooks_url,
+				)
 			);
 			?>
 		<?php } else { ?>
@@ -1036,5 +1164,9 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 <?php } ?>
 </section>
 
-<?php require __DIR__ . '/provider/modals.php'; ?>
+<?php
+if ( ! $is_repository_detail ) {
+	require __DIR__ . '/provider/modals.php';
+}
+?>
 </div>

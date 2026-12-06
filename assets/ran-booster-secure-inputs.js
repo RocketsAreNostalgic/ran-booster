@@ -4,7 +4,9 @@
 
 	const accessSecretToolResets = new WeakMap();
 	const webhookSecretToolResets = new WeakMap();
+	const manualSetupResets = new WeakMap();
 	const clipboardStates = new WeakMap();
+	let activeManualSetupDialog = null;
 	let credentialRequestHandled = false;
 
 	function onDomReady(callback) {
@@ -23,6 +25,7 @@
 		initWebhookSecretTools();
 		initAccessSecretTools();
 		initCredentialSettings();
+		initManualWebhookSetup();
 	});
 
 	document.addEventListener(
@@ -33,7 +36,9 @@
 				return;
 			}
 
+			initWebhookSecretTools(root);
 			initCredentialSettings();
+			initManualWebhookSetup(root);
 		}
 	);
 
@@ -361,6 +366,7 @@
 		initWebhookSecretTools(region);
 		initAccessSecretTools(region);
 		initCredentialSettings();
+		initManualWebhookSetup(region);
 	}
 
 	function handleProviderProfileSuccess(event) {
@@ -375,6 +381,10 @@
 			].includes(operation)
 		) {
 			return;
+		}
+
+		if (operation === 'core:save-webhook-profile') {
+			activeManualSetupDialog?.close();
 		}
 
 		const focusTarget = document.querySelector(
@@ -495,20 +505,22 @@
 			showStatus('');
 		}
 
-		generate.addEventListener('click', function () {
-			resetClipboard(copy);
-			try {
-				const generated = generateSecureBase64Url(byteLength);
-				input.value = generated;
-				if (onGenerate) {
-					onGenerate(generated);
+		if (generate) {
+			generate.addEventListener('click', function () {
+				resetClipboard(copy);
+				try {
+					const generated = generateSecureBase64Url(byteLength);
+					input.value = generated;
+					if (onGenerate) {
+						onGenerate(generated);
+					}
+					updateCopyState();
+					showStatus(status.dataset.generatedMessage, true);
+				} catch {
+					showStatus(status.dataset.generationFailedMessage);
 				}
-				updateCopyState();
-				showStatus(status.dataset.generatedMessage, true);
-			} catch {
-				showStatus(status.dataset.generationFailedMessage);
-			}
-		});
+			});
+		}
 
 		input.addEventListener('input', function () {
 			resetClipboard(copy);
@@ -769,9 +781,6 @@
 				const visibilityIcon = toolRoot.querySelector(
 					'[data-webhook-secret-visibility-icon]'
 				);
-				const generate = toolRoot.querySelector(
-					'[data-webhook-secret-generate]'
-				);
 				const copy = toolRoot.querySelector('[data-copy-value-button]');
 				const status = toolRoot.querySelector(
 					'[data-copy-value-status]'
@@ -781,12 +790,14 @@
 					!secret ||
 					!visibility ||
 					!visibilityIcon ||
-					!generate ||
 					!copy ||
 					!status
 				) {
 					return;
 				}
+				const generate = toolRoot.querySelector(
+					'[data-webhook-secret-generate]'
+				);
 				if (toolRoot.dataset) {
 					toolRoot.dataset.ranBoosterWebhookSecretBound = 'true';
 				}
@@ -2199,5 +2210,261 @@
 			__('Target', 'ran-booster');
 		field.querySelector('.ran-booster-webhook-target-help').textContent =
 			option.getAttribute('data-description') || '';
+	}
+
+	function initManualSetupContent(content) {
+		if (
+			!content ||
+			content.dataset?.ranBoosterManualSetupBound === 'true'
+		) {
+			return manualSetupResets.get(content) || null;
+		}
+		const form = content.querySelector(
+			'[data-ran-booster-manual-secret-form]'
+		);
+		const select = content.querySelector(
+			'[data-ran-booster-manual-secret-select]'
+		);
+		const toolRoot = content.querySelector('[data-webhook-secret-tools]');
+		const secretInput = toolRoot?.querySelector(
+			'[data-webhook-secret-input]'
+		);
+		const visibility = toolRoot?.querySelector(
+			'[data-webhook-secret-visibility]'
+		);
+		const copy = toolRoot?.querySelector('[data-copy-value-button]');
+		const status = toolRoot?.querySelector('[data-copy-value-status]');
+		if (
+			!form ||
+			!select ||
+			!toolRoot ||
+			!secretInput ||
+			!visibility ||
+			!copy ||
+			!status
+		) {
+			return null;
+		}
+		if (content.dataset) {
+			content.dataset.ranBoosterManualSetupBound = 'true';
+		}
+
+		initWebhookSecretTools(content);
+
+		const idInput = form.querySelector(
+			'[data-ran-booster-manual-secret-id]'
+		);
+		const labelInput = form.querySelector(
+			'[data-ran-booster-manual-secret-label]'
+		);
+		const actions = form.querySelector(
+			'[data-ran-booster-manual-secret-actions]'
+		);
+		const cancelButton = form.querySelector(
+			'[data-ran-booster-manual-secret-cancel]'
+		);
+		const errorRegion = form.querySelector(
+			'[data-ran-booster-admin-mutation-error]'
+		);
+
+		function isNewOrReplace(value) {
+			return value === '__new__' || value === '__replace__';
+		}
+
+		function clearManualErrors() {
+			clearFieldError(secretInput);
+			if (errorRegion) {
+				errorRegion.hidden = true;
+				const primary = errorRegion.querySelector(
+					'[data-ran-booster-ui-notice-primary]'
+				);
+				if (primary) {
+					primary.textContent = '';
+				}
+			}
+		}
+
+		function syncState(generateNow) {
+			clearManualErrors();
+			const selectedValue = select.value || '';
+			if (isNewOrReplace(selectedValue)) {
+				const selectedOption = select.options?.[select.selectedIndex];
+				if (idInput) {
+					idInput.value = selectedOption?.dataset?.profileId || '';
+				}
+				if (labelInput) {
+					labelInput.value =
+						selectedOption?.dataset?.profileLabel ||
+						labelInput.defaultValue ||
+						'';
+				}
+				secretInput.disabled = false;
+				if (actions) {
+					actions.hidden = false;
+				}
+				if (generateNow) {
+					resetClipboard(copy);
+					try {
+						const generated = generateSecureBase64Url(48);
+						secretInput.type = 'password';
+						secretInput.value = generated;
+						visibility.disabled = false;
+						visibility.hidden = false;
+						visibility.setAttribute('aria-pressed', 'false');
+						visibility.setAttribute(
+							'aria-label',
+							visibility.dataset.showLabel
+						);
+						visibility.setAttribute(
+							'title',
+							visibility.dataset.showLabel
+						);
+						copy.disabled = false;
+						status.textContent =
+							status.dataset.generatedMessage || '';
+						status.classList.toggle(
+							'screen-reader-text',
+							Boolean(status.dataset.generatedMessage)
+						);
+					} catch {
+						secretInput.value = '';
+						resetWebhookSecretTools(toolRoot);
+						status.textContent =
+							status.dataset.generationFailedMessage || '';
+						status.classList.remove('screen-reader-text');
+					}
+				}
+				return;
+			}
+
+			secretInput.value = '';
+			secretInput.disabled = true;
+			resetWebhookSecretTools(toolRoot);
+			if (actions) {
+				actions.hidden = true;
+			}
+		}
+
+		function reset() {
+			const initial = select.dataset?.initialValue ?? '';
+			const hasInitial = Array.from(select.options || []).some(
+				(option) => option.value === initial
+			);
+			select.value = hasInitial
+				? initial
+				: select.options?.[0]?.value || '';
+			syncState(false);
+		}
+
+		select.addEventListener('change', function () {
+			syncState(true);
+		});
+
+		if (cancelButton) {
+			cancelButton.addEventListener('click', function () {
+				reset();
+			});
+		}
+
+		form.addEventListener('submit', function (event) {
+			if (!isNewOrReplace(select.value || '')) {
+				event.preventDefault();
+				return;
+			}
+			clearManualErrors();
+			secretInput.value = secretInput.value.trim();
+			const secretValue = secretInput.value;
+			if (!secretValue) {
+				event.preventDefault();
+				event.stopImmediatePropagation?.();
+				setFieldError(
+					secretInput,
+					__('Enter the webhook secret.', 'ran-booster')
+				);
+				secretInput.focus();
+				return;
+			}
+			if (secretValue.length < 32 || secretValue.length > 512) {
+				event.preventDefault();
+				event.stopImmediatePropagation?.();
+				setFieldError(
+					secretInput,
+					__(
+						'Webhook secrets must be between 32 and 512 characters.',
+						'ran-booster'
+					)
+				);
+				secretInput.focus();
+			}
+		});
+
+		manualSetupResets.set(content, reset);
+		reset();
+		return reset;
+	}
+
+	function initManualWebhookSetup(root = document) {
+		root.querySelectorAll?.(
+			'[data-ran-booster-manual-setup-content]'
+		).forEach(function (content) {
+			initManualSetupContent(content);
+		});
+
+		root.querySelectorAll?.('[data-ran-booster-manual-setup-open]').forEach(
+			function (button) {
+				if (button.dataset?.ranBoosterManualSetupOpenBound === 'true') {
+					return;
+				}
+				if (button.dataset) {
+					button.dataset.ranBoosterManualSetupOpenBound = 'true';
+				}
+				button.addEventListener('click', function () {
+					if (
+						button.disabled ||
+						button.getAttribute?.('aria-disabled') === 'true'
+					) {
+						return;
+					}
+					const section =
+						button.closest?.(
+							'.ran-booster-repository-webhook-section'
+						) || document;
+					const source = section.querySelector?.(
+						'[data-ran-booster-manual-setup-source]'
+					);
+					const content = source?.querySelector?.(
+						'[data-ran-booster-manual-setup-content]'
+					);
+					if (!content) {
+						return;
+					}
+					const reset = initManualSetupContent(content);
+					reset?.();
+					if (typeof window.ranBoosterOpenDialog === 'function') {
+						const handle = window.ranBoosterOpenDialog(
+							button,
+							content,
+							{
+								title: __('Manual setup', 'ran-booster'),
+								closeLabel: __('Close', 'ran-booster'),
+								className: 'ran-booster-manual-setup-dialog',
+								disablePointerDismissal: true,
+								onClose() {
+									if (activeManualSetupDialog === handle) {
+										activeManualSetupDialog = null;
+									}
+									reset?.();
+								},
+							}
+						);
+						if (handle) {
+							activeManualSetupDialog = handle;
+							return;
+						}
+					}
+					source.classList.toggle('hide-if-js');
+				});
+			}
+		);
 	}
 })();

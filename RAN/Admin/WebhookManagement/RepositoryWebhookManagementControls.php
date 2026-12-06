@@ -175,9 +175,17 @@ final class RepositoryWebhookManagementControls {
 		);
 	}
 
-	/** @param array<string,mixed> $model */
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The included panel view reads $panel_part as a local template variable.
-	private function render_repository_webhook_panel_model( array $model, string $panel_part ): string {
+	/**
+	 * @param array<string,mixed> $model
+	 */
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The included panel view reads $panel_part, $site_notice_id, $manual_setup_available, and $manual_disabled_reason as local template variables.
+	private function render_repository_webhook_panel_model(
+		array $model,
+		string $panel_part,
+		string $site_notice_id = '',
+		bool $manual_setup_available = false,
+		string $manual_disabled_reason = ''
+	): string {
 		ob_start();
 		if ( null !== ( $model['interaction_request'] ?? null ) ) {
 			$this->admin_interaction->render_form_attributes( $model['interaction_request'] );
@@ -190,40 +198,60 @@ final class RepositoryWebhookManagementControls {
 	}
 
 	/**
-	 * Render the Branch publishing card on its repository-owned page.
+	 * Render the Push-to-Deploy card on its repository-owned page.
 	 *
 	 * @param array<array-key, mixed> $row Repository row; its package summaries decide whether Branch is in use.
 	 */
-	public function render_repository_webhook_setup( string $provider_code, string $repository_id, string $return_url, bool $has_branch_consumer = true, string $repository = '', array $row = array() ): ?string {
+	public function render_repository_webhook_setup(
+		string $provider_code,
+		string $repository_id,
+		string $return_url,
+		bool $has_branch_consumer = true,
+		string $repository = '',
+		array $row = array(),
+		string $manual_setup_html = ''
+	): ?string {
+		$usage       = RepositoryPublishing::usage( $row );
+		$in_use      = is_array( $row['package_summaries'] ?? null ) && array() !== $row['package_summaries'] ? 0 < $usage['branch'] : $has_branch_consumer;
+		$record      = $this->state->find( $provider_code, $repository_id );
+		$verified_at = is_array( $record ) ? $record['last_verified_at'] : null;
+
 		$claimed_metadata = $this->claimed_provider_metadata( $provider_code );
 		if ( ! $this->supports_provider( $provider_code ) && $claimed_metadata instanceof ProviderMetadata ) {
 			$this->render_repository_webhook_section(
-				$this->incomplete_capability_readiness_items( $has_branch_consumer ),
+				StatusBadge::for_intent( __( 'Not ready', 'ran-booster' ), 'medium' ),
+				$this->state_line( $in_use, $verified_at ),
 				'',
-				$has_branch_consumer,
+				'',
+				'',
+				null,
 				array(
 					array(
 						'class'   => 'notice-warning',
 						/* translators: %s: provider name. */
 						'message' => sprintf( __( '%s doesn\'t support webhook setup yet.', 'ran-booster' ), $claimed_metadata->label ),
 					),
-				),
-				false,
-				false,
-				$row
+				)
 			);
 
 			return null;
 		}
-		$readiness_items = $this->repository_webhook_readiness_items( $provider_code, $repository_id, $has_branch_consumer );
+
+		$readiness_state = $this->repository_readiness_state( $provider_code, $repository_id, $in_use, $record );
+		$site_blocked    = $readiness_state['site_blocked'];
+		$site_notice     = $site_blocked ? $readiness_state['site_notice_html'] : null;
+		$site_notice_id  = null !== $site_notice ? 'ran-booster-repository-webhook-site-notice' : '';
 		$metadata        = $this->controller->provider_metadata( $provider_code );
-		$model           = $has_branch_consumer ? $this->repository_webhook_panel_model( $provider_code, $repository_id, $return_url ) : null;
+		$model           = ! $site_blocked && $has_branch_consumer ? $this->repository_webhook_panel_model( $provider_code, $repository_id, $return_url ) : null;
 		$notices         = array();
+
 		if ( ! is_array( $model ) && $metadata instanceof ProviderMetadata ) {
-			list( $reason, $notice ) = ! $has_branch_consumer
-				? array( __( 'Webhook operations are unavailable while no eligible Branch package uses this repository.', 'ran-booster' ), null )
-				: $this->repository_webhook_unavailable_reason( $provider_code );
-			$model                   = $this->display->unavailable_panel(
+			$reason = $site_blocked
+				? $readiness_state['site_reason_text']
+				: ( ! $has_branch_consumer
+					? __( 'Webhook operations are unavailable while no eligible Branch package uses this repository.', 'ran-booster' )
+					: __( 'Webhook setup is unavailable until Booster can confirm this managed repository.', 'ran-booster' ) );
+			$model  = $this->display->unavailable_panel(
 				$provider_code,
 				$metadata->label,
 				$repository_id,
@@ -232,32 +260,41 @@ final class RepositoryWebhookManagementControls {
 				$reason,
 				$this->repository_webhook_settings_url( $provider_code, ( '' !== trim( $repository ) ) ? $repository : null )
 			);
-			if ( null !== $notice && ( 'is-ok' === ( $readiness_items[2]['state'] ?? '' ) || ( $readiness_items[2]['message'] ?? '' ) !== $notice ) ) {
+			if ( ! $site_blocked && $has_branch_consumer ) {
 				$notices[] = array(
-					'class'        => 'notice-warning',
-					'message'      => $reason,
-					'message_html' => $notice,
+					'class'   => 'notice-warning',
+					'message' => $reason,
 				);
 			}
 		}
-		$operation_notice = false;
+
 		if ( is_array( $model ) ) {
 			$model['webhooks_url'] = $this->repository_webhook_settings_url( $provider_code, $model['repository'] );
-			$operation_notice      = is_array( $model['result'] ?? null );
 		}
 
+		$manual_available       = ! $site_blocked && $has_branch_consumer && '' !== trim( $manual_setup_html );
+		$manual_disabled_reason = ! $has_branch_consumer
+			? __( 'Published-release packages ignore pushes; no Branch package currently uses this repository webhook.', 'ran-booster' )
+			: '';
+
 		$this->render_repository_webhook_section(
-			$readiness_items,
-			is_array( $model ) ? $this->render_repository_webhook_panel_model( $model, 'form' ) : '',
-			$has_branch_consumer,
-			$notices,
-			true,
-			$operation_notice,
-			$row,
-			is_array( $model ) ? $this->render_repository_webhook_panel_model( $model, 'actions' ) : ''
+			StatusBadge::for_intent( $readiness_state['badge']['label'], $readiness_state['badge']['intent'] ),
+			$this->state_line( $in_use, $verified_at ),
+			is_array( $model ) ? $this->render_repository_webhook_panel_model( $model, 'form', $site_notice_id, $manual_available, $manual_disabled_reason ) : '',
+			is_array( $model ) ? $this->render_repository_webhook_panel_model( $model, 'actions', $site_notice_id, $manual_available, $manual_disabled_reason ) : '',
+			$manual_available ? $manual_setup_html : '',
+			$site_notice,
+			$notices
 		);
 
 		return $model['webhooks_url'] ?? null;
+	}
+
+	/**
+	 * Public helper for resolving the repository's external webhook settings URL.
+	 */
+	public function repository_webhooks_url( string $provider_code, ?string $repository ): ?string {
+		return $this->repository_webhook_settings_url( $provider_code, $repository );
 	}
 
 	private function repository_webhook_settings_url( string $provider_code, ?string $fallback_repository ): ?string {
@@ -279,52 +316,100 @@ final class RepositoryWebhookManagementControls {
 		}
 	}
 
-	/**
-	 * Explain a failed local readiness projection without probing a provider.
-	 * Repository-level reasons never reach this page: their rows are review-only.
-	 *
-	 * @return array{0:string,1:string} Plain text for button titles, and escaped HTML with its one link for the notice.
-	 */
-	private function repository_webhook_unavailable_reason( string $provider_code ): array {
-		$fallback = __( 'Webhook setup is unavailable until Booster can confirm this managed repository.', 'ran-booster' );
-		try {
-			$site = WebhookDisplayModel::primary_site_reason( $this->readiness->evaluate( $provider_code )['site']['reason_codes'] );
-		} catch ( \Throwable ) {
-			$site = null;
+	private function state_line( bool $has_branch_consumer, ?string $verified_at ): string {
+		if ( null !== $verified_at ) {
+			return sprintf(
+				/* translators: %s: UTC time of the most recent verified signed webhook delivery. */
+				__( 'Signed delivery received; last verified on %s.', 'ran-booster' ),
+				$verified_at
+			);
+		}
+		if ( ! $has_branch_consumer ) {
+			return __( 'Published-release packages ignore pushes; no Branch package currently uses this repository webhook.', 'ran-booster' );
 		}
 
-		return null === $site
-			? array( $fallback, esc_html( $fallback ) )
-			: array( (string) WebhookDisplayModel::site_reason_message( $site ), (string) WebhookDisplayModel::site_reason_message( $site, true ) );
-	}
-
-	private function render_repository_webhook_setup_region( string $panel, string $actions = '' ): void {
-		?>
-		<div class="ran-booster-repository-webhook-setup__content">
-			<?php echo $panel; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured output is rendered and escaped by the fixed Core panel view. ?>
-			<?php echo $actions; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured output is rendered and escaped by the fixed Core panel view. ?>
-		</div>
-		<?php
+		return __( 'No signed delivery recorded yet. Set up or Validate to test delivery.', 'ran-booster' );
 	}
 
 	/**
-	 * @param list<array{label:string,message:string,state:string}> $items
-	 * @param list<array{class:string,message:string,message_html?:string,heading?:string,details?:list<string>}> $notices
-	 * @param array<array-key, mixed> $row
+	 * @param array{schema_version:int,last_verified_at:?string,last_verified_secret_id:?string,created_secret_id:?string,created_secret_revision:?int}|null $record
+	 * @return array{site_blocked:bool,site_reason_text:string,site_notice_html:?string,badge:array{label:string,intent:string}}
 	 */
-	private function render_repository_webhook_section( array $items, string $panel, bool $has_branch_consumer, array $notices, bool $setup_available = true, bool $operation_notice = false, array $row = array(), string $actions = '' ): void {
-		$usage    = RepositoryPublishing::usage( $row );
-		$in_use   = is_array( $row['package_summaries'] ?? null ) && array() !== $row['package_summaries'] ? 0 < $usage['branch'] : $has_branch_consumer;
-		$link     = RepositoryPublishing::settings_link( $row );
-		$inactive = ! $has_branch_consumer || ! $setup_available;
-		$open     = 'is-ok' === ( $items[2]['state'] ?? '' ) || $operation_notice;
+	private function repository_readiness_state( string $provider_code, string $repository_id, bool $in_use, ?array $record ): array {
+		$site       = null;
+		$repository = null;
+		try {
+			$readiness = $this->readiness->evaluate( $provider_code );
+			$site      = $readiness['site'];
+			foreach ( $readiness['repositories'] as $candidate ) {
+				if ( ( $candidate['repository_id'] ?? null ) === $repository_id ) {
+					$repository = $candidate;
+					break;
+				}
+			}
+		} catch ( \Throwable ) {
+			$site       = null;
+			$repository = null;
+		}
+
+		$site_reason_codes = null !== $site ? $site['reason_codes'] : array();
+		$primary_reason    = WebhookDisplayModel::primary_site_reason( $site_reason_codes );
+		$site_blocked      = null === $site || WebhookReadiness::READY !== $site['status'] || null !== $primary_reason;
+		$fallback          = __( 'Webhook setup is unavailable until Booster can confirm this managed repository.', 'ran-booster' );
+		$site_reason_text  = null !== $primary_reason
+			? (string) WebhookDisplayModel::site_reason_message( $primary_reason, false )
+			: $fallback;
+		$site_notice_html  = $site_blocked
+			? ( null !== $primary_reason ? (string) WebhookDisplayModel::site_reason_message( $primary_reason, true ) : esc_html( $fallback ) )
+			: null;
+
+		$policies        = is_array( $repository['deployment_policies'] ?? null ) ? $repository['deployment_policies'] : array();
+		$automatic_count = is_int( $policies['automatic'] ?? null ) ? $policies['automatic'] : 0;
+		$secret_coverage = is_string( $repository['local_secret_coverage'] ?? null ) ? $repository['local_secret_coverage'] : 'unknown';
+		$verified_at     = is_array( $record ) ? $record['last_verified_at'] : null;
+		$pending_created = is_array( $record ) && null !== $record['created_secret_id'];
+
+		return array(
+			'site_blocked'     => $site_blocked,
+			'site_reason_text' => $site_reason_text,
+			'site_notice_html' => $site_notice_html,
+			'badge'            => WebhookDisplayModel::push_to_deploy_state(
+				$in_use,
+				! $site_blocked,
+				$secret_coverage,
+				$verified_at,
+				0 < $automatic_count,
+				$pending_created
+			),
+		);
+	}
+
+	/**
+	 * @param list<array{class:string,message:string,message_html?:string,heading?:string,details?:list<string>}> $notices
+	 */
+	private function render_repository_webhook_section(
+		string $badge_html,
+		string $state_line,
+		string $panel,
+		string $actions,
+		string $manual_setup_html,
+		?string $site_notice_html,
+		array $notices
+	): void {
+		$has_footer = '' !== trim( $actions );
 		?>
 		<section class="ran-booster-settings-section ran-booster-repository-webhook-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-webhook-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-				<?php echo RepositoryPublishing::header( __( 'Branch publishing', 'ran-booster' ), 'ran-booster-repository-webhook-heading', $in_use, $link['url'], $link['label'], $in_use ? __( 'Manual updates work without setting up Push-to-Deploy.', 'ran-booster' ) : '' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Shared header escapes its parts. ?>
-			<div class="ran-booster-settings-section__body">
-				<div class="ran-booster-repository-publishing__tier">
-				<h4 id="ran-booster-repository-webhook-automation-heading" class="ran-booster-repository-publishing__subheading"><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?><?php echo $this->automation_badge( $items, $in_use ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes its label. ?></h4>
-				<p class="ran-booster-section__description ran-booster-repository-publishing__strapline"><?php esc_html_e( 'Automatic updates remain configured separately for each package.', 'ran-booster' ); ?></p>
+			<header class="ran-booster-settings-section__header">
+				<div id="ran-booster-repository-webhook-automation-heading" class="ran-booster-repository-publishing__heading">
+					<h3 id="ran-booster-repository-webhook-heading"><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></h3>
+					<?php echo $badge_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes its label. ?>
+				</div>
+			</header>
+			<div class="ran-booster-settings-section__body<?php echo $has_footer ? ' ran-booster-settings-section__body--footed' : ''; ?>">
+				<p class="ran-booster-repository-webhook-state" data-ran-booster-repository-webhook-state><?php echo esc_html( $state_line ); ?></p>
+				<?php if ( null !== $site_notice_html ) { ?>
+					<div id="ran-booster-repository-webhook-site-notice" class="notice notice-info inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-repository-webhook-site-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo wp_kses_post( $site_notice_html ); ?></p></div><?php NoticeIcon::print_intent( 'info' ); ?></div>
+				<?php } ?>
 				<?php if ( array() !== $notices ) { ?>
 				<div class="ran-booster-repository-webhook-management__notices">
 					<?php foreach ( $notices as $notice ) { ?>
@@ -342,75 +427,21 @@ final class RepositoryWebhookManagementControls {
 					<?php } ?>
 				</div>
 				<?php } ?>
-				<?php $this->render_repository_webhook_lifecycle( $in_use ? $items : $this->neutral_items( $items ), $inactive ); ?>
 				<?php if ( '' !== $panel ) { ?>
-				<div data-ran-booster-ui-disclosure="repository-webhook-setup" data-ran-booster-ui-disclosure-density="compact">
-				<details id="ran-booster-repository-webhook-setup" data-ran-booster-ui-disclosure-fallback class="ran-booster-repository-webhook-setup ran-booster-disclosure<?php echo $inactive ? ' is-inactive' : ''; ?>"<?php echo $open ? ' open' : ''; ?>>
-					<summary><?php esc_html_e( 'Webhook setup', 'ran-booster' ); ?></summary>
-					<div data-ran-booster-ui-disclosure-content class="ran-booster-repository-webhook-setup__body ran-booster-disclosure__body"<?php echo $inactive ? ' aria-disabled="true"' : ''; ?>>
-						<?php $this->render_repository_webhook_setup_region( $panel, $actions ); ?>
-					</div>
-				</details></div>
+					<?php echo $panel; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured output is rendered and escaped by the fixed Core panel view. ?>
 				<?php } ?>
-				</div>
+				<?php if ( '' !== trim( $manual_setup_html ) ) { ?>
+					<div class="ran-booster-manual-setup hide-if-js" data-ran-booster-manual-setup-source>
+						<h4 class="ran-booster-manual-setup__heading"><?php esc_html_e( 'Manual setup', 'ran-booster' ); ?></h4>
+						<?php echo $manual_setup_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured output is rendered and escaped by views/provider/manual-setup.php. ?>
+					</div>
+				<?php } ?>
+				<?php if ( $has_footer ) { ?>
+					<?php echo $actions; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured output is rendered and escaped by the fixed Core panel view. ?>
+				<?php } ?>
 			</div>
 		</div></div></section>
 		<?php
-	}
-
-	/** @param list<array{label:string,message:string,state:string}> $items */
-	private function automation_badge( array $items, bool $in_use ): string {
-		if ( ! $in_use ) {
-			return StatusBadge::for_intent( __( 'Not in use', 'ran-booster' ), 'none' );
-		}
-		$state = static fn ( int $index ): string => $items[ $index ]['state'] ?? 'is-pending';
-		if ( 'is-ok' !== $state( 2 ) || 'is-ok' !== $state( 1 ) || 'is-warning' === $state( 3 ) ) {
-			return StatusBadge::for_intent( __( 'Not ready', 'ran-booster' ), 'medium' );
-		}
-		if ( 'is-ok' === $state( 3 ) && 'is-ok' === $state( 0 ) ) {
-			return StatusBadge::for_intent( __( 'Active', 'ran-booster' ), 'stable' );
-		}
-		if ( 'is-ok' === $state( 3 ) ) {
-			return StatusBadge::for_intent( WebhookDisplayModel::manual_status_label(), StatusBadge::INTENTS['ok'] );
-		}
-
-		return StatusBadge::for_intent( __( 'Ready', 'ran-booster' ), 'none' );
-	}
-
-	/**
-	 * @param list<array{label:string,message:string,state:string}> $items
-	 * @return list<array{label:string,message:string,state:string}>
-	 */
-	private function neutral_items( array $items ): array {
-		return array_map( static fn ( array $item ): array => array_merge( $item, array( 'state' => 'is-neutral' ) ), $items );
-	}
-
-	/** @return list<array{label:string,message:string,state:string}> */
-	private function incomplete_capability_readiness_items( bool $has_branch_consumer ): array {
-		return array(
-			array(
-				'label'   => __( 'Branch demand', 'ran-booster' ),
-				'message' => $has_branch_consumer
-					? __( 'Branch packages can still be updated manually while webhook setup is unavailable.', 'ran-booster' )
-					: __( 'Published-release packages ignore pushes; no Branch package currently uses this repository webhook.', 'ran-booster' ),
-				'state'   => 'is-pending',
-			),
-			array(
-				'label'   => __( 'Webhook secret', 'ran-booster' ),
-				'message' => __( 'Git provider configuration is incomplete, so Booster did not inspect webhook-secret availability.', 'ran-booster' ),
-				'state'   => 'is-pending',
-			),
-			array(
-				'label'   => __( 'Webhook receiver', 'ran-booster' ),
-				'message' => __( 'Git provider configuration is incomplete, so Booster did not inspect receiver readiness.', 'ran-booster' ),
-				'state'   => 'is-pending',
-			),
-			array(
-				'label'   => __( 'Remote hook', 'ran-booster' ),
-				'message' => __( 'Git provider configuration is incomplete, so Booster did not inspect remote webhook state.', 'ran-booster' ),
-				'state'   => 'is-pending',
-			),
-		);
 	}
 
 	private function claimed_provider_metadata( string $provider_code ): ?ProviderMetadata {
@@ -426,117 +457,6 @@ final class RepositoryWebhookManagementControls {
 			&& $provider instanceof RepositoryWebhookLifecycle
 			? $metadata
 			: null;
-	}
-
-	/** @return list<array{label:string,message:string,state:string}> */
-	private function repository_webhook_readiness_items( string $provider_code, string $repository_id, bool $has_branch_consumer ): array {
-		$site       = null;
-		$repository = null;
-		try {
-			$readiness = $this->readiness->evaluate( $provider_code );
-			$site      = $readiness['site'];
-			foreach ( $readiness['repositories'] as $candidate ) {
-				if ( ( $candidate['repository_id'] ?? null ) === $repository_id ) {
-					$repository = $candidate;
-					break;
-				}
-			}
-		} catch ( \Throwable ) {
-			$site       = null;
-			$repository = null;
-		}
-
-		$policies        = is_array( $repository['deployment_policies'] ?? null ) ? $repository['deployment_policies'] : array();
-		$automatic_count = is_int( $policies['automatic'] ?? null ) ? $policies['automatic'] : 0;
-		$record          = $this->state->find( $provider_code, $repository_id );
-		$verified_at     = is_array( $record ) ? $record['last_verified_at'] : null;
-		$secret_coverage = is_string( $repository['local_secret_coverage'] ?? null ) ? $repository['local_secret_coverage'] : 'unknown';
-		$receiver_ready  = null !== $site && WebhookReadiness::READY === $site['status'];
-		$site_reason     = WebhookDisplayModel::primary_site_reason( null !== $site ? $site['reason_codes'] : array() );
-
-		return array(
-			array(
-				'label'   => __( 'Branch demand', 'ran-booster' ),
-				'message' => ! $has_branch_consumer
-					? __( 'Published-release packages ignore pushes; no Branch package currently uses this repository webhook.', 'ran-booster' )
-					: ( 0 < $automatic_count
-						? sprintf(
-							/* translators: %d: number of Automatic Branch packages using the repository webhook. */
-							_n( '%d Automatic Branch package uses this repository webhook.', '%d Automatic Branch packages use this repository webhook.', $automatic_count, 'ran-booster' ),
-							$automatic_count
-						)
-						: __( 'No package uses this webhook yet. You can set it up before turning on Automatic updates.', 'ran-booster' ) ),
-				'state'   => 0 < $automatic_count ? 'is-ok' : 'is-pending',
-			),
-			array(
-				'label'   => __( 'Webhook secret', 'ran-booster' ),
-				'message' => match ( $secret_coverage ) {
-					'repository', 'shared' => __( 'A webhook secret is ready for this repository.', 'ran-booster' ),
-					/* translators: 1: opening link tag to the provider's webhook secrets; 2: closing link tag. */
-					'none' => WebhookDisplayModel::link_sentence( __( 'This repository needs a %1$swebhook secret%2$s.', 'ran-booster' ), $this->display->provider_settings_url( $provider_code, 'signing-secrets' ), true ),
-					/* translators: 1: opening link tag to the provider's webhook secrets; 2: closing link tag. */
-					default => WebhookDisplayModel::link_sentence( __( 'Booster could not confirm the %1$swebhook secret%2$s.', 'ran-booster' ), $this->display->provider_settings_url( $provider_code, 'signing-secrets' ), true ),
-				},
-				'state'   => in_array( $secret_coverage, array( 'repository', 'shared' ), true ) ? 'is-ok' : ( 'none' === $secret_coverage ? 'is-warning' : 'is-pending' ),
-			),
-			array(
-				'label'   => __( 'Webhook receiver', 'ran-booster' ),
-				'message' => $receiver_ready
-					? esc_html( WebhookDisplayModel::receiver_ready_message() )
-					: ( null !== $site_reason ? (string) WebhookDisplayModel::site_reason_message( $site_reason, true ) : esc_html__( 'Webhook setup is unavailable until Booster can confirm this managed repository.', 'ran-booster' ) ),
-				'state'   => $receiver_ready ? 'is-ok' : ( null === $site ? 'is-pending' : 'is-warning' ),
-			),
-			array(
-				'label'   => __( 'Remote hook', 'ran-booster' ),
-				'message' => null !== $verified_at
-					? sprintf(
-						/* translators: %s: UTC time of the most recent verified signed webhook delivery. */
-						__( 'Signed delivery received; last verified on %s.', 'ran-booster' ),
-						esc_html( $verified_at )
-					)
-					: ( null !== $record && null !== $record['created_secret_id']
-						? __( 'Booster hasn\'t received a signed delivery yet. Validate to trigger one.', 'ran-booster' )
-						: __( 'No signed delivery recorded yet. Set up or Validate to test delivery.', 'ran-booster' ) ),
-				'state'   => null !== $verified_at ? 'is-ok' : ( null !== $record && null !== $record['created_secret_id'] ? 'is-warning' : 'is-pending' ),
-			),
-		);
-	}
-
-	/** @param list<array{label:string,message:string,state:string}> $items */
-	private function render_repository_webhook_lifecycle( array $items, bool $inactive = false ): void {
-		$steps = array(
-			array(
-				'label' => __( 'Webhook receiver', 'ran-booster' ),
-				'item'  => $items[2] ?? null,
-			),
-			array(
-				'label' => __( 'Webhook secret', 'ran-booster' ),
-				'item'  => $items[1] ?? null,
-			),
-			array(
-				'label' => __( 'Repository webhook', 'ran-booster' ),
-				'item'  => $items[3] ?? null,
-			),
-			array(
-				'label' => __( 'Automatic packages', 'ran-booster' ),
-				'item'  => $items[0] ?? null,
-			),
-		);
-		?>
-		<ol class="ran-booster-webhook-steps ran-booster-repository-webhook-lifecycle<?php echo $inactive ? ' is-inactive' : ''; ?>" aria-label="<?php esc_attr_e( 'Repository webhook lifecycle', 'ran-booster' ); ?>">
-		<?php
-		foreach ( $steps as $step ) {
-			$item  = $step['item'];
-			$state = is_array( $item ) && is_string( $item['state'] ?? null ) ? $item['state'] : 'is-pending';
-			?>
-				<li class="ran-booster-webhook-step <?php echo esc_attr( $state ); ?>">
-					<?php NoticeIcon::print_state( $state ); ?>
-					<strong><?php echo esc_html( $step['label'] ); ?></strong>
-					<p><?php echo wp_kses_post( is_array( $item ) && is_string( $item['message'] ?? null ) ? $item['message'] : __( 'Booster could not confirm this step.', 'ran-booster' ) ); ?></p>
-				</li>
-		<?php } ?>
-		</ol>
-		<?php
 	}
 
 	/**

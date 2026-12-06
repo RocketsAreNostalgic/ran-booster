@@ -458,70 +458,38 @@
 	border: 0;
 }
 
-.ran-booster-admin .ran-booster-release-track-options {
-	display: inline-flex;
-}
-
-.ran-booster-admin .ran-booster-release-track-option {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	gap: var(--ran-booster-space-8);
-	min-inline-size: 120px;
-	min-block-size: 36px;
-	margin: 0;
-	padding-inline: var(--ran-booster-space-14);
-	text-align: start;
-}
-
-.ran-booster-admin
-	.ran-booster-release-track-option
-	+ .ran-booster-release-track-option {
-	margin-inline-start: -1px;
-}
-
-.ran-booster-admin .ran-booster-release-track-option:focus-within,
-.ran-booster-admin button.ran-booster-release-track-option:focus-visible {
-	position: relative;
-	z-index: 1;
-	outline: 2px solid var(--ran-booster-link-strong);
-	outline-offset: 1px;
-}
-
-.ran-booster-admin .ran-booster-release-track-option:has(input:checked) {
-	position: relative;
-	z-index: 1;
-	border-color: var(--ran-booster-link-strong);
-	background: var(--ran-booster-color-blue-100);
-	color: var(--ran-booster-link-strong);
-}
-
-.ran-booster-admin .ran-booster-release-track-option.is-current {
-	position: relative;
-	z-index: 1;
-}
-
 .ran-booster-admin .ran-booster-release-track-control > .description {
 	max-inline-size: 720px;
-	margin-block: var(--ran-booster-space-12) 0;
+	margin-block: var(--ran-booster-space-8) 0;
+}
+
+.ran-booster-admin .ran-booster-release-track-actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--ran-booster-space-12);
+	margin-block-start: var(--ran-booster-space-12);
 }
 
 .ran-booster-admin
-	.ran-booster-release-track-control.is-disabled
-	.ran-booster-release-track-option {
-	border-color: var(--ran-booster-border);
-	background: var(--ran-booster-surface-subtle);
-	color: var(--ran-booster-text-muted);
-	cursor: not-allowed;
-	pointer-events: none;
+	.ran-booster-release-track-actions:has(
+		[data-ran-booster-toggle-save][hidden]
+	) {
+	display: none;
 }
 
-.ran-booster-admin
-	.ran-booster-release-track-control.is-disabled
-	.ran-booster-release-track-option:has(input:checked) {
-	border-color: var(--ran-booster-strong-divider);
-	background: var(--ran-booster-color-neutral-200);
+.ran-booster-admin .ran-booster-release-track-waiting {
+	max-inline-size: 720px;
+	margin-block-start: var(--ran-booster-space-12);
+}
+
+.ran-booster-admin .ran-booster-release-track-waiting > p {
+	margin: var(--ran-booster-space-4) 0 0;
 	color: var(--ran-booster-text-muted);
+}
+
+.ran-booster-admin .ran-booster-release-track-waiting > p:first-child {
+	margin-block-start: 0;
 }
 
 .ran-booster-admin .ran-booster-settings-field .ran-booster-repository-field {
@@ -632,15 +600,6 @@
 		flex: 0 0 auto;
 		inline-size: 100%;
 	}
-}
-
-.ran-booster-admin
-	.ran-booster-package-settings
-	.button.ran-booster-release-track-option {
-	min-inline-size: 0;
-	max-inline-size: 100%;
-	white-space: normal;
-	overflow-wrap: anywhere;
 }
 
 .ran-booster-admin .ran-booster-package-settings__save-card {
@@ -1255,7 +1214,7 @@
 
 .ran-booster-admin
 	.ran-booster-settings__switch-row
-	> [data-ran-booster-ui-switch="general-preference"] {
+	> [data-ran-booster-ui-switch] {
 	flex: 0 0 var(--ran-booster-switch-gutter);
 	inline-size: var(--ran-booster-switch-gutter);
 }
@@ -1523,26 +1482,24 @@ body.js:not(.ran-booster-settings-ready)
 	display: none;
 }
 
-.ran-booster-admin [data-ran-booster-ui-switch="general-preference"] {
+.ran-booster-admin [data-ran-booster-ui-switch] {
 	display: inline-flex;
 	align-items: center;
 	min-block-size: 32px;
 }
 
-.ran-booster-admin
-	[data-ran-booster-ui-switch="general-preference"]
-	> label[hidden] {
+.ran-booster-admin [data-ran-booster-ui-switch] > label[hidden] {
 	display: none;
 }
 
 .ran-booster-admin
-	[data-ran-booster-ui-switch="general-preference"]
+	[data-ran-booster-ui-switch]
 	> [data-ran-booster-ui-switch-mount] {
 	display: inline-flex;
 }
 
 .ran-booster-admin
-	[data-ran-booster-ui-switch="general-preference"]
+	[data-ran-booster-ui-switch]
 	> [data-ran-booster-ui-switch-mount]
 	button[role="switch"] {
 	/* stylelint-disable-next-line plugin-wpds/no-token-fallback-values -- Static Booster CSS is not processed by the WPDS token compiler; match the public Switch border fallback for its hit target. */
@@ -1551,7 +1508,7 @@ body.js:not(.ran-booster-settings-ready)
 }
 
 .ran-booster-admin
-	[data-ran-booster-ui-switch="general-preference"]
+	[data-ran-booster-ui-switch]
 	> [data-ran-booster-ui-switch-mount]
 	button[role="switch"]::before {
 	position: absolute;
@@ -1561,12 +1518,12 @@ body.js:not(.ran-booster-settings-ready)
 }
 
 @media (pointer: coarse) {
-	.ran-booster-admin [data-ran-booster-ui-switch="general-preference"] {
+	.ran-booster-admin [data-ran-booster-ui-switch] {
 		min-block-size: 44px;
 	}
 
 	.ran-booster-admin
-		[data-ran-booster-ui-switch="general-preference"]
+		[data-ran-booster-ui-switch]
 		> [data-ran-booster-ui-switch-mount]
 		button[role="switch"]::before {
 		inset-block: calc(-14px - var(--ran-booster-switch-border-width));

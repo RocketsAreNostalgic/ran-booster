@@ -30,7 +30,7 @@
 	const noticeSelector = '[data-ran-booster-ui-notice]';
 	const disclosureSelector = '[data-ran-booster-ui-disclosure]';
 	const buttonSelector = '[data-ran-booster-ui-button]';
-	const switchSelector = '[data-ran-booster-ui-switch="general-preference"]';
+	const switchSelector = '[data-ran-booster-ui-switch]';
 	const mounted = 'data-ran-booster-ui-mounted';
 	const roots = new Map();
 	let switchBase, SwitchBoundary;
@@ -286,7 +286,21 @@
 			':scope > [data-ran-booster-ui-switch-mount]'
 		);
 		const input = fallback?.querySelector('input[role="switch"]');
-		const scope = input?.form?.dataset.ranBoosterSettingsScope;
+		const kind = host.getAttribute('data-ran-booster-ui-switch');
+		const scope = input?.form?.dataset?.ranBoosterSettingsScope;
+		const validKind =
+			kind === 'general-preference'
+				? [
+						'hide_github',
+						'self_update_discovery',
+						'branch_sources',
+						'prerelease_sources',
+						'downgrades',
+					].includes(scope) &&
+					input?.name === `ran_booster[preferences][${scope}]`
+				: kind === 'release-channel' &&
+					input?.name === 'release_channel' &&
+					Boolean(input.form);
 		const label = input?.ownerDocument.getElementById(
 			input.getAttribute('aria-labelledby')
 		);
@@ -301,14 +315,7 @@
 			) ||
 			input?.type !== 'checkbox' ||
 			!input.id ||
-			![
-				'hide_github',
-				'self_update_discovery',
-				'branch_sources',
-				'prerelease_sources',
-				'downgrades',
-			].includes(scope) ||
-			input.name !== `ran_booster[preferences][${scope}]` ||
+			!validKind ||
 			label?.tagName !== 'LABEL' ||
 			host.contains(label) ||
 			label.closest('form') !== input.form ||

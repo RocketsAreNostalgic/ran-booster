@@ -389,7 +389,17 @@ final class PackagePagePresenter {
 	 * @return array{
 	 *   package_provider_settings: TProviderSettings, package_branch_readiness: array<string, mixed>|null,
 	 *   package: Package, package_view: self, package_extension_panels: list<string>, package_source: array<string, mixed>,
-	 *   package_paused: bool, package_working_copy: bool, package_edit_projection: array<string, mixed>
+	 *   package_paused: bool, package_working_copy: bool,
+	 *   package_confirm_action: ?array{
+	 *     kind: string,
+	 *     heading: string,
+	 *     descriptions: list<string>,
+	 *     confirm_label: string,
+	 *     cancel_url: string,
+	 *     form_action: string,
+	 *     hidden_fields: array<string, string>
+	 *   },
+	 *   package_edit_projection: array<string, mixed>
 	 * }
 	 */
 	public function edit(
@@ -416,6 +426,7 @@ final class PackagePagePresenter {
 			'package_source'            => $package_source,
 			'package_paused'            => $package_paused,
 			'package_working_copy'      => $this->is_working_copy( $package ),
+			'package_confirm_action'    => $this->confirm_action( $package ),
 			'package_edit_projection'   => PackageStatusProjection::edit(
 				$package,
 				$this,
@@ -428,6 +439,72 @@ final class PackagePagePresenter {
 				$repository_branch_check_outcome
 			),
 		);
+	}
+
+	/**
+	 * Resolve any verified server-rendered no-JS confirmation step for this package edit route.
+	 *
+	 * @return array{
+	 *   kind: string,
+	 *   heading: string,
+	 *   descriptions: list<string>,
+	 *   confirm_label: string,
+	 *   cancel_url: string,
+	 *   form_action: string,
+	 *   hidden_fields: array<string, string>
+	 * }|null
+	 */
+	private function confirm_action( Package $package ): ?array {
+		try {
+			$projection = $this->projection( $package );
+			$candidate  = apply_filters(
+				'ran_booster_admin_package_confirm_action',
+				null,
+				$this->type,
+				$projection,
+				$projection->settings_url()
+			);
+			if ( ! is_array( $candidate ) ) {
+				return null;
+			}
+			foreach ( array( 'kind', 'heading', 'confirm_label', 'cancel_url', 'form_action' ) as $field ) {
+				if ( ! is_string( $candidate[ $field ] ?? null ) || '' === trim( $candidate[ $field ] ) ) {
+					return null;
+				}
+			}
+			if ( ! is_array( $candidate['descriptions'] ?? null ) || ! is_array( $candidate['hidden_fields'] ?? null ) ) {
+				return null;
+			}
+			$descriptions = array();
+			foreach ( $candidate['descriptions'] as $description ) {
+				if ( is_string( $description ) && '' !== trim( $description ) ) {
+					$descriptions[] = $description;
+				}
+			}
+			if ( array() === $descriptions ) {
+				return null;
+			}
+			$hidden_fields = array();
+			foreach ( $candidate['hidden_fields'] as $name => $value ) {
+				if ( ! is_string( $name ) || '' === $name || ! is_string( $value ) ) {
+					return null;
+				}
+				$hidden_fields[ $name ] = $value;
+			}
+
+			return array(
+				'kind'          => $candidate['kind'],
+				'heading'       => $candidate['heading'],
+				'descriptions'  => $descriptions,
+				'confirm_label' => $candidate['confirm_label'],
+				'cancel_url'    => $candidate['cancel_url'],
+				'form_action'   => $candidate['form_action'],
+				'hidden_fields' => $hidden_fields,
+			);
+		} catch ( Throwable $failure ) {
+			$this->log_failure( 'package confirmation projection unavailable', 'package_confirm_action', $failure );
+			return null;
+		}
 	}
 
 	/**

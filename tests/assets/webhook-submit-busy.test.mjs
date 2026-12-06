@@ -275,10 +275,10 @@ const trackView = fs.readFileSync(
 test('the release track form reuses the shared busy helper through data attributes', () => {
 	assert.match(
 		trackView,
-		/data-ran-booster-submit-busy' : ''; \?>>/,
+		/\$managed \? ' data-ran-booster-submit-busy/,
 		'The managed track form opts in.'
 	);
-	assert.ok(trackView.includes("__( 'Switching…', 'ran-booster' )"));
+	assert.ok(trackView.includes("__( 'Saving…', 'ran-booster' )"));
 	assert.match(trackView, /data-ran-booster-busy-label="<\?php/);
 	assert.match(trackView, /data-ran-booster-busy-message="<\?php/);
 	assert.match(trackView, /data-ran-booster-submit-busy-status><\/span>/);

@@ -111,8 +111,10 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			'name="_wpnonce" value="nonce-for-release-tracking-enable-plugin-example/example.php-3"',
 			$html
 		);
-		self::assertStringContainsString( 'name="release_channel" value="stable"', $html );
+		self::assertStringContainsString( 'data-ran-booster-ui-switch="release-channel"', $html );
 		self::assertStringContainsString( 'name="release_channel" value="prerelease"', $html );
+		self::assertStringContainsString( 'Include preview releases', $html );
+		self::assertStringNotContainsString( 'name="release_channel" value="stable"', $html );
 		self::assertStringNotContainsString( 'ran_booster_release_deployments', $html );
 		self::assertStringContainsString( '<strong>Installed identity and Update URI</strong>', $html );
 		self::assertMatchesRegularExpression( '/id="ran-booster-release-readiness-status"[^>]*>\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-medium-intent" data-ran-booster-badge data-ran-booster-badge-intent="medium">1 of 8 ready<\/span>\s*<\/small>/', $html );
@@ -145,7 +147,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( '<h3 class="ran-booster-section__title ran-booster-settings-disclosure__label">Release track</h3>', $html );
 		self::assertStringNotContainsString( 'Release Track', $html );
 		self::assertMatchesRegularExpression(
-			'/<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none" data-ran-booster-release-track-summary>\s*' . $expected_summary . '\s*<\\/span>/',
+			'/<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none"[^>]* data-ran-booster-release-track-summary>\s*' . preg_quote( $expected_summary, '/' ) . '\s*<\\/span>/',
 			$html
 		);
 		self::assertStringContainsString( '<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-disclosure__body ran-booster-disclosure__body">', $html );
@@ -166,10 +168,10 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	/** @return array<string,array{string,string,string,string}> */
 	public static function release_track_disclosure_packages(): array {
 		return array(
-			'plugin stable'   => array( 'branch', 'plugin', 'stable', 'Stable' ),
-			'theme branch'    => array( 'branch', 'theme', 'stable', 'Stable' ),
-			'plugin releases' => array( 'release_asset', 'plugin', 'stable', 'Stable' ),
-			'theme preview'   => array( 'release_asset', 'theme', 'prerelease', 'Preview' ),
+			'plugin stable'   => array( 'branch', 'plugin', 'stable', 'Stable track' ),
+			'theme branch'    => array( 'branch', 'theme', 'stable', 'Stable track' ),
+			'plugin releases' => array( 'release_asset', 'plugin', 'stable', 'Stable track' ),
+			'theme preview'   => array( 'release_asset', 'theme', 'prerelease', 'Preview track' ),
 		);
 	}
 
@@ -184,9 +186,13 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 		self::assertStringNotContainsString( 'Initial release track', $html );
 		self::assertStringNotContainsString( '<select', $html );
-		self::assertSame( 2, preg_match_all( '/<input type="radio"[^>]*name="release_channel"[^>]*form="ran-booster-release-track-form"/', $html ) );
-		self::assertSame( 1, preg_match( '/<input type="radio"[^>]*name="release_channel" value="' . $channel . '"[^>]*checked=/', $html ) );
-		self::assertSame( 1, substr_count( $html, ' checked=' ) );
+		self::assertSame( 1, preg_match_all( '/<input id="ran-booster-release-channel" type="checkbox" role="switch"[^>]*name="release_channel" value="prerelease"[^>]*form="ran-booster-release-track-form"/', $html ) );
+		if ( 'prerelease' === $channel ) {
+			self::assertSame( 1, substr_count( $html, ' checked=' ) );
+		} else {
+			self::assertSame( 0, substr_count( $html, ' checked=' ) );
+		}
+		self::assertStringContainsString( 'data-ran-booster-ui-switch="release-channel"', $html );
 		self::assertStringContainsString( '<fieldset class="ran-booster-release-track-control"', $html );
 		self::assertStringNotContainsString( 'Activate Releases to change the release track.', $html );
 		self::assertStringContainsString( 'form="ran-booster-release-track-form" data-ran-booster-use-releases data-ran-booster-use-releases-ready="true" aria-disabled="false">Use releases', $html );
@@ -816,8 +822,9 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 		self::assertStringContainsString( 'ran-booster-settings-disclosure ran-booster-release-track-section', $html );
 		self::assertStringContainsString( 'ran-booster-release-track-control is-disabled" disabled', $html );
-		self::assertSame( 2, substr_count( $html, 'class="button ran-booster-release-track-option"' ) );
-		self::assertStringContainsString( 'Stable follows final published releases. Preview also includes eligible alpha, beta and release-candidate builds.', $html );
+		self::assertStringContainsString( 'data-ran-booster-ui-switch="release-channel"', $html );
+		self::assertSame( 1, preg_match_all( '/<input id="ran-booster-release-channel" type="checkbox" role="switch"[^>]*disabled/', $html ) );
+		self::assertStringContainsString( 'Adds alpha, beta and release-candidate builds to the releases below and to update offers.', $html );
 		self::assertStringContainsString( 'ran-booster-release-notices', $html );
 		self::assertMatchesRegularExpression( '/id="ran-booster-release-readiness-status"[^>]*>\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-high-intent" data-ran-booster-badge data-ran-booster-badge-intent="high">0 of 8 ready<\/span>\s*<\/small>/', $html );
 		self::assertStringNotContainsString( 'Not ready for releases', $html );
@@ -838,11 +845,14 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'class="button button-primary ran-booster-release-track-option is-current" aria-current="true"', $html );
-		self::assertStringContainsString( 'Current release track', $html );
+		self::assertStringContainsString( 'data-ran-booster-ui-switch="release-channel"', $html );
+		self::assertStringContainsString( 'Include preview releases', $html );
 		self::assertStringContainsString( 'name="release_channel" value="prerelease"', $html );
-		self::assertStringContainsString( 'aria-label="Switch to Preview releases"', $html );
-		self::assertStringContainsString( 'Preview also includes alpha, beta and release-candidate builds. Switching affects future eligibility only and resets Automatic updates to Manual.', $html );
+		self::assertStringContainsString( 'name="release_channel_switch" value="1"', $html );
+		self::assertStringContainsString( 'Adds alpha, beta and release-candidate builds to the releases below and to update offers.', $html );
+		self::assertStringContainsString( 'data-ran-booster-toggle-save', $html );
+		self::assertStringContainsString( '>Save setting</button>', $html );
+		self::assertStringNotContainsString( 'ran-booster-release-track-option', $html );
 		self::assertStringNotContainsString( 'does not install or downgrade', $html );
 		self::assertStringNotContainsString( 'type="hidden" name="release_channel"', $html );
 		self::assertStringNotContainsString( 'Use published releases', $html );
@@ -860,17 +870,12 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertSame( 1, preg_match( '/<form id="ran-booster-release-track-form"[^>]*data-ran-booster-submit-busy/', $html ) );
-		if ( 1 !== preg_match( '/<button type="submit" class="button ran-booster-release-track-option" name="release_channel" value="prerelease"[^>]*>\s*<span>Preview<\/span>\s*<\/button>/', $html, $button ) ) {
-			self::fail( 'The alternative track must render as a submit button wrapping its label in a span.' );
+		if ( 1 !== preg_match( '/<button id="ran-booster-save-release-channel" type="submit"[^>]*data-ran-booster-toggle-save[^>]*>Save setting<\/button>/', $html, $button ) ) {
+			self::fail( 'The managed release track form must render a Save setting submit button for no-JS and error fallback.' );
 		}
-		self::assertStringContainsString( 'data-ran-booster-busy-label="Switching…"', $button[0] );
-		self::assertStringContainsString( 'data-ran-booster-busy-message="Switching the release track. This can take a few seconds."', $button[0] );
-		self::assertStringContainsString( 'aria-label="Switch to Preview releases"', $button[0] );
-		if ( 1 !== preg_match( '/<span class="button button-primary ran-booster-release-track-option is-current"[^>]*>/', $html, $current ) ) {
-			self::fail( 'Expected the current track span.' );
-		}
-		self::assertStringNotContainsString( 'data-ran-booster-busy-label', $current[0], 'The current track is a non-interactive span and carries no busy label.' );
-		self::assertSame( 1, preg_match( '/<\/div>\s*<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status><\/span>\s*<p id="ran-booster-release-track-description"/', $html ) );
+		self::assertStringContainsString( 'data-ran-booster-busy-label="Saving…"', $button[0] );
+		self::assertStringContainsString( 'data-ran-booster-busy-message="Saving the release track. This can take a few seconds."', $button[0] );
+		self::assertStringContainsString( '<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>', $html );
 	}
 
 	public function test_branch_release_track_radios_do_not_opt_into_the_submit_busy_state(): void {
@@ -4507,5 +4512,218 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$unauthorised = (string) ob_get_clean();
 
 		self::assertStringNotContainsString( 'Manage credentials', $unauthorised );
+	}
+
+	public function test_prospective_release_setup_renders_one_switch_without_duplicate_hidden_channel_input(): void {
+		$controls = ReleaseManagementFixture::controls();
+		ob_start();
+		$controls->render_advanced_source_section( 'create', 'plugin', 'release_asset', null, 'https://example.test/wp-admin/admin.php' );
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-ran-booster-ui-switch="release-channel"', $html );
+		self::assertStringContainsString( 'Include preview releases', $html );
+		self::assertSame( 0, substr_count( $html, 'type="hidden" name="release_channel"' ), 'Duplicate hidden release_channel input must be absent.' );
+		self::assertSame( 1, preg_match_all( '/<input[^>]*name="release_channel"[^>]*>/', $html ), 'Only the checkbox switch should carry name="release_channel".' );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_site_disabled_preview_track_disables_switch_and_links_to_settings_only_when_authorised(): void {
+		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
+		require_once __DIR__ . '/../../Support/PackageViewWordPressFunctions.php';
+		$GLOBALS['ran_booster_test_environment_type'] = 'production';
+		define( 'RAN_BOOSTER_ALLOW_DOWNGRADES', false );
+		define( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', false );
+
+		$render = static function (): string {
+			$controls = ReleaseManagementFixture::controls(
+				new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', channel: 'stable' ) )
+			);
+			$package  = new PackageProjection( 'release_asset' );
+			ob_start();
+			$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+			return (string) ob_get_clean();
+		};
+
+		$html = $render();
+		self::assertStringContainsString( 'ran-booster-release-track-control is-disabled" disabled', $html );
+		self::assertSame( 1, preg_match_all( '/<input id="ran-booster-release-channel" type="checkbox" role="switch"[^>]*disabled/', $html ) );
+		self::assertStringContainsString( 'Preview releases are off by a site setting.', $html );
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-prerelease_sources">Allow Preview tracks</a>', $html );
+		self::assertStringNotContainsString( 'Updates are paused', $html );
+
+		$GLOBALS['ran_booster_release_management_test_multisite'] = true;
+		self::assertStringContainsString( 'https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-general-prerelease_sources', $render() );
+		$GLOBALS['ran_booster_release_management_test_multisite']           = false;
+		$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array( 'manage_options' );
+		$unauthorised = $render();
+		unset( $GLOBALS['ran_booster_release_management_test_denied_capabilities'] );
+
+		self::assertStringContainsString( 'Preview releases are off by a site setting.', $unauthorised );
+		self::assertStringNotContainsString( 'Allow Preview tracks', $unauthorised );
+	}
+
+	public function test_managed_stable_track_shows_waiting_line_and_go_back_version_without_inline_install_link(): void {
+		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
+		$package = new PackageProjection( 'release_asset', 'plugin' );
+		$status  = ReleaseManagementFixture::status(
+			'release_asset',
+			'plugin',
+			channel: 'stable',
+			deployment_policy: 'manual',
+			installed_version: '1.3.0-beta.1'
+		);
+
+		ob_start();
+		$display->render_settings( $package, $status, $package->settings_url(), 'stable', array( 'change_channel' => 'nonce-channel' ) );
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'v1.3.0-beta.1 is a preview. It stays installed until a Stable release newer than it is published.', $html );
+		self::assertStringContainsString( 'To go back sooner, choose v1.1.0 below.', $html );
+		self::assertStringNotContainsString( 'Install v1.1.0 now', $html );
+
+		// When the installed preview is older than the known stable (no older stable known) the go-back paragraph starts hidden.
+		$newer_stable_status = ReleaseManagementFixture::status(
+			'release_asset',
+			'plugin',
+			channel: 'stable',
+			deployment_policy: 'manual',
+			installed_version: '0.9.0-beta.1'
+		);
+		ob_start();
+		$display->render_settings( $package, $newer_stable_status, $package->settings_url(), 'stable', array( 'change_channel' => 'nonce-channel' ) );
+		$no_go_back_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'v0.9.0-beta.1 is a preview. It stays installed until a Stable release newer than it is published.', $no_go_back_html );
+		self::assertStringNotContainsString( 'To go back sooner', $no_go_back_html );
+		self::assertStringContainsString( '<p data-ran-booster-release-track-go-back hidden></p>', $no_go_back_html );
+	}
+
+	public function test_managed_channel_change_ask_first_enforces_confirmation_and_renders_no_js_confirm_page(): void {
+		$package = new PackageProjection( 'release_asset', 'plugin' );
+		$nonce   = 'nonce-for-release-tracking-change_channel-plugin-example/example.php-3';
+
+		// 1. Neither condition applies (manual policy, stable installed): unchecked switch saves immediately to stable.
+		$direct_tracking = new ReleaseTrackingFacadeDouble(
+			ReleaseManagementFixture::status( 'release_asset', 'plugin', channel: 'prerelease', deployment_policy: 'manual', installed_version: '1.2.0' )
+		);
+		ReleaseManagementFixture::controls( $direct_tracking )->process_admin_post_request(
+			'change_channel',
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'_wpnonce'                 => $nonce,
+				'release_channel_switch'   => '1',
+			)
+		);
+		self::assertCount( 1, $direct_tracking->calls );
+		self::assertSame( array( 'change_channel', 'plugin', 'example/example.php', 3, 'stable', $nonce ), $direct_tracking->calls[0] );
+
+		// 2. Case A only (Automatic -> Manual): unconfirmed POST saves nothing and redirects to confirm page.
+		$auto_tracking = new ReleaseTrackingFacadeDouble(
+			ReleaseManagementFixture::status( 'release_asset', 'plugin', channel: 'stable', deployment_policy: 'automatic', installed_version: '1.2.0' )
+		);
+		$auto_controls = ReleaseManagementFixture::controls( $auto_tracking );
+		$auto_redirect = $auto_controls->process_admin_post_request(
+			'change_channel',
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'_wpnonce'                 => $nonce,
+				'release_channel_switch'   => '1',
+				'release_channel'          => 'prerelease',
+			)
+		);
+		self::assertSame( array(), $auto_tracking->calls, 'Unconfirmed Automatic -> Manual channel change must not mutate.' );
+		self::assertStringContainsString( 'ran_booster_confirm=change-release-channel', $auto_redirect );
+		self::assertStringContainsString( 'confirm_channel=prerelease', $auto_redirect );
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Isolated unit test without wp_parse_url loaded.
+		parse_str( (string) parse_url( $auto_redirect, PHP_URL_QUERY ), $auto_query );
+		$query_string = static fn ( array $query, string $key ): string => is_string( $query[ $key ] ?? null ) ? $query[ $key ] : '';
+		$_GET         = array(
+			'ran_booster_confirm'        => $query_string( $auto_query, 'ran_booster_confirm' ),
+			'confirm_channel'            => $query_string( $auto_query, 'confirm_channel' ),
+			'_ran_booster_confirm_nonce' => $query_string( $auto_query, '_ran_booster_confirm_nonce' ),
+		);
+		$auto_confirm = $auto_controls->filter_package_confirm_action( null, 'plugin', $package, $package->settings_url() );
+		self::assertIsArray( $auto_confirm );
+		self::assertSame( 'Include preview releases?', $auto_confirm['heading'] );
+		self::assertSame( array( 'Changing the release track resets Updates from Automatic to Manual.' ), $auto_confirm['descriptions'] );
+		self::assertSame( '1', $auto_confirm['hidden_fields']['confirm_channel_change'] );
+		self::assertSame( 'prerelease', $auto_confirm['hidden_fields']['release_channel'] );
+
+		// Confirmed POST executes the channel change.
+		$auto_controls->process_admin_post_request( 'change_channel', $auto_confirm['hidden_fields'] );
+		self::assertSame(
+			array( array( 'change_channel', 'plugin', 'example/example.php', 3, 'prerelease', $nonce ) ),
+			$auto_tracking->calls
+		);
+
+		// 3. Combined Case A + Case B (Automatic + turning off installed preview): includes waiting line, go-back line, and Automatic->Manual line.
+		$combined_tracking = new ReleaseTrackingFacadeDouble(
+			ReleaseManagementFixture::status( 'release_asset', 'plugin', channel: 'prerelease', deployment_policy: 'automatic', installed_version: '1.3.0-beta.1' )
+		);
+		$combined_controls = ReleaseManagementFixture::controls( $combined_tracking );
+		$combined_redirect = $combined_controls->process_admin_post_request(
+			'change_channel',
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'_wpnonce'                 => $nonce,
+				'release_channel_switch'   => '1',
+			)
+		);
+		self::assertSame( array(), $combined_tracking->calls, 'Unconfirmed combined channel change must not mutate.' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Isolated unit test without wp_parse_url loaded.
+		parse_str( (string) parse_url( $combined_redirect, PHP_URL_QUERY ), $combined_query );
+		$_GET             = array(
+			'ran_booster_confirm'        => $query_string( $combined_query, 'ran_booster_confirm' ),
+			'confirm_channel'            => $query_string( $combined_query, 'confirm_channel' ),
+			'_ran_booster_confirm_nonce' => $query_string( $combined_query, '_ran_booster_confirm_nonce' ),
+		);
+		$combined_confirm = $combined_controls->filter_package_confirm_action( null, 'plugin', $package, $package->settings_url() );
+		self::assertIsArray( $combined_confirm );
+		self::assertSame( 'Turn off preview releases?', $combined_confirm['heading'] );
+		self::assertSame( 'Turn off preview releases', $combined_confirm['confirm_label'] );
+		self::assertSame(
+			array(
+				'v1.3.0-beta.1 is a preview. It stays installed until a Stable release newer than it is published.',
+				'To go back sooner, choose v1.1.0 below.',
+				'Changing the release track resets Updates from Automatic to Manual.',
+			),
+			$combined_confirm['descriptions']
+		);
+		self::assertSame( 'stable', $combined_confirm['hidden_fields']['release_channel'] );
+		self::assertSame( '1', $combined_confirm['hidden_fields']['release_channel_switch'] );
+		self::assertSame( '1', $combined_confirm['hidden_fields']['confirm_channel_change'] );
+
+		// Confirmed POST executes the channel change to stable.
+		$combined_controls->process_admin_post_request( 'change_channel', $combined_confirm['hidden_fields'] );
+		self::assertSame(
+			array( array( 'change_channel', 'plugin', 'example/example.php', 3, 'stable', $nonce ) ),
+			$combined_tracking->calls
+		);
+
+		// Render views/packages/confirm-action.php directly with the returned view model.
+		$package_confirm_action = $combined_confirm;
+		ob_start();
+		require dirname( __DIR__, 3 ) . '/views/packages/confirm-action.php';
+		$confirm_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'data-ran-booster-confirm-action="change-release-channel"', $confirm_html );
+		self::assertStringContainsString( 'Turn off preview releases?', $confirm_html );
+		self::assertStringContainsString( 'v1.3.0-beta.1 is a preview. It stays installed until a Stable release newer than it is published.', $confirm_html );
+		self::assertStringContainsString( 'To go back sooner, choose v1.1.0 below.', $confirm_html );
+		self::assertStringContainsString( 'Changing the release track resets Updates from Automatic to Manual.', $confirm_html );
+		self::assertStringContainsString( 'data-ran-booster-confirm-cancel', $confirm_html );
+		self::assertStringContainsString( 'data-ran-booster-confirm-submit', $confirm_html );
+
+		// Forged nonce fails closed.
+		$_GET['_ran_booster_confirm_nonce'] = 'forged';
+		self::assertNull( $combined_controls->filter_package_confirm_action( null, 'plugin', $package, $package->settings_url() ) );
+		$_GET = array();
 	}
 }

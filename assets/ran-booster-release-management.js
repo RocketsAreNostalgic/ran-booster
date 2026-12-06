@@ -2,6 +2,8 @@ const managedReleaseBrowsers = new WeakSet();
 const createReleaseForms = new WeakSet();
 const readinessSessionHosts = new WeakSet();
 const readinessSessionDocuments = new WeakSet();
+const releaseChannelForms = new WeakSet();
+const releaseChannelDocuments = new WeakSet();
 let activeCreateReleaseCleanup = null;
 let managedReleaseFormId = 0;
 
@@ -1000,6 +1002,52 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				candidates.hidden = false;
 				showPlaceholder(false);
 			}
+			if (!branch) {
+				const trackForm =
+					host?.querySelector?.(
+						'form.ran-booster-release-channel-form'
+					) ||
+					document.querySelector?.(
+						'form.ran-booster-release-channel-form'
+					);
+				const goBackCandidate = releases.find(
+					(candidate) =>
+						!candidate.prerelease &&
+						(candidate.version_relationship === 'older' ||
+							candidate.version_relationship === 'same') &&
+						canInspect(candidate.version_relationship)
+				);
+				const goBackVersion = goBackCandidate?.version
+					? String(goBackCandidate.version).replace(/^v/i, '')
+					: '';
+				if (trackForm) {
+					if (goBackVersion) {
+						trackForm.dataset.ranBoosterGoBackVersion =
+							goBackVersion;
+					} else {
+						delete trackForm.dataset.ranBoosterGoBackVersion;
+					}
+					const goBackNode = trackForm.querySelector?.(
+						'[data-ran-booster-release-track-go-back]'
+					);
+					if (goBackNode) {
+						if (goBackVersion) {
+							goBackNode.textContent = sprintf(
+								/* translators: %s: available stable release version without leading v. */
+								__(
+									'To go back sooner, choose v%s below.',
+									'ran-booster'
+								),
+								goBackVersion
+							);
+							goBackNode.hidden = false;
+						} else {
+							goBackNode.textContent = '';
+							goBackNode.hidden = true;
+						}
+					}
+				}
+			}
 			if (branch) {
 				setStatus(__('Releases loaded', 'ran-booster'), '');
 			} else if (selected) {
@@ -1090,7 +1138,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			if (!event.target.matches('[data-ran-booster-release-channel]')) {
 				return;
 			}
-			const channel = event.target.value;
+			let channel = event.target.value;
+			if (event.target.type === 'checkbox') {
+				channel = event.target.checked ? 'prerelease' : 'stable';
+			}
 			managedBrowser.dataset.ranBoosterManagedReleaseChannel = channel;
 			managedBrowser.dataset.ranBoosterManagedReleaseListNonce =
 				channel === 'stable'
@@ -1129,7 +1180,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 (() => {
 	'use strict';
 
-	// The source switch bar message follows the track radios and readiness.
+	// The source switch bar message follows the track switch and readiness.
 	// Readiness is the ready flag on the Use releases button; the not-ready
 	// message and tooltip are server-rendered so each is one translatable string.
 	const syncUseReleasesState = () => {
@@ -1146,9 +1197,12 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const template = summary.dataset.ranBoosterUseReleasesSummary;
 		const unavailable =
 			summary.dataset.ranBoosterUseReleasesSummaryUnavailable;
-		const track = document
-			.querySelector('[data-ran-booster-release-track-summary]')
-			?.textContent?.trim();
+		const summaryBadge = document.querySelector(
+			'[data-ran-booster-release-track-summary]'
+		);
+		const track =
+			summaryBadge?.dataset?.ranBoosterTrackShort ||
+			summaryBadge?.textContent?.trim();
 		if (ready && template && track) {
 			summary.textContent = template.replace('%s', track);
 		} else if (!ready && unavailable) {
@@ -1200,12 +1254,284 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const summary = disclosure?.querySelector(
 			'[data-ran-booster-release-track-summary]'
 		);
-		const label = event.target.closest('label');
-		const labelText = label?.querySelector('span');
-		if (summary && labelText) {
-			summary.textContent = labelText.textContent;
+		if (summary) {
+			const preview =
+				event.target.type === 'checkbox'
+					? Boolean(event.target.checked)
+					: event.target.value === 'prerelease';
+			const i18n = typeof wp !== 'undefined' ? wp?.i18n : null;
+			const translate = i18n?.__ || ((text) => text);
+			summary.textContent = preview
+				? summary.dataset?.ranBoosterTrackPreviewLabel ||
+					translate('Preview track', 'ran-booster')
+				: summary.dataset?.ranBoosterTrackStableLabel ||
+					translate('Stable track', 'ran-booster');
+			if (summary.dataset) {
+				summary.dataset.ranBoosterTrackShort = preview
+					? summary.dataset.ranBoosterTrackPreviewShort ||
+						translate('Preview', 'ran-booster')
+					: summary.dataset.ranBoosterTrackStableShort ||
+						translate('Stable', 'ran-booster');
+			}
 		}
 		syncUseReleasesState();
+	};
+
+	const channelAskFirstSpec = (form, targetChannel) => {
+		const currentChannel =
+			form.dataset?.ranBoosterReleaseChannelCurrent || '';
+		if (!currentChannel || targetChannel === currentChannel) {
+			return null;
+		}
+		const isAutomatic =
+			form.dataset?.ranBoosterReleaseChannelPolicy === 'automatic';
+		const installedPreview =
+			form.dataset?.ranBoosterReleaseChannelInstalledPreview || '';
+		const leavingPreview =
+			targetChannel === 'stable' &&
+			currentChannel === 'prerelease' &&
+			installedPreview !== '';
+		if (!isAutomatic && !leavingPreview) {
+			return null;
+		}
+		const { __, sprintf } = wp.i18n;
+		const paragraphs = [];
+		if (leavingPreview) {
+			paragraphs.push(
+				sprintf(
+					/* translators: %s: currently installed preview version without leading v. */
+					__(
+						'v%s is a preview. It stays installed until a Stable release newer than it is published.',
+						'ran-booster'
+					),
+					installedPreview
+				)
+			);
+			const goBackVersion = form.dataset?.ranBoosterGoBackVersion || '';
+			if (goBackVersion) {
+				paragraphs.push(
+					sprintf(
+						/* translators: %s: available stable release version without leading v. */
+						__(
+							'To go back sooner, choose v%s below.',
+							'ran-booster'
+						),
+						goBackVersion
+					)
+				);
+			}
+		}
+		if (isAutomatic) {
+			paragraphs.push(
+				__(
+					'Changing the release track resets Updates from Automatic to Manual.',
+					'ran-booster'
+				)
+			);
+		}
+		return {
+			title:
+				targetChannel === 'stable'
+					? __('Turn off preview releases?', 'ran-booster')
+					: __('Include preview releases?', 'ran-booster'),
+			confirmButtonText:
+				targetChannel === 'stable'
+					? __('Turn off preview releases', 'ran-booster')
+					: __('Include preview releases', 'ran-booster'),
+			description: paragraphs[0],
+			details: paragraphs.slice(1),
+			paragraphs,
+		};
+	};
+
+	const submitManagedChannelForm = (form, confirmed) => {
+		const confirmInput = form.querySelector?.(
+			'input[name="confirm_channel_change"]'
+		);
+		if (confirmInput) {
+			confirmInput.value = confirmed ? '1' : '0';
+		}
+		form.dataset.ranBoosterChannelSubmitting = '1';
+		if (typeof form.requestSubmit === 'function') {
+			form.requestSubmit();
+			return;
+		}
+		form.submit();
+	};
+
+	const revertManagedChannelSwitch = (form, input) => {
+		input.checked =
+			form.dataset?.ranBoosterReleaseChannelCurrent === 'prerelease';
+		const confirmInput = form.querySelector?.(
+			'input[name="confirm_channel_change"]'
+		);
+		if (confirmInput) {
+			confirmInput.value = '0';
+		}
+		input.dispatchEvent?.(
+			new CustomEvent('ran-booster:ui-switch-update', { bubbles: true })
+		);
+	};
+
+	const confirmAndSubmitManagedChannel = (form, input, targetChannel) => {
+		const prompt = channelAskFirstSpec(form, targetChannel);
+		if (!prompt) {
+			submitManagedChannelForm(form, false);
+			return;
+		}
+		const trigger =
+			form.querySelector?.(
+				'[data-ran-booster-ui-switch="release-channel"] button[role="switch"]'
+			) || input;
+		const { __ } = wp.i18n;
+		const opened =
+			typeof window.ranBoosterOpenDialog?.confirm === 'function' &&
+			window.ranBoosterOpenDialog.confirm(
+				trigger,
+				prompt.title,
+				prompt.description,
+				() => submitManagedChannelForm(form, true),
+				() => revertManagedChannelSwitch(form, input),
+				{
+					confirmButtonText: prompt.confirmButtonText,
+					cancelButtonText: __('Cancel', 'ran-booster'),
+					details: prompt.details,
+				}
+			);
+		if (opened) {
+			return;
+		}
+		const nativeMessage = [prompt.title, ...prompt.paragraphs].join('\n\n');
+		const confirmed =
+			typeof window.confirm === 'function' &&
+			// eslint-disable-next-line no-alert -- Native fallback when AlertDialog runtime is unavailable.
+			window.confirm(nativeMessage);
+		if (confirmed) {
+			submitManagedChannelForm(form, true);
+		} else {
+			revertManagedChannelSwitch(form, input);
+		}
+	};
+
+	const initializeReleaseChannelSwitch = (scope = document) => {
+		if (!scope) {
+			return;
+		}
+		const forms = Array.from(
+			scope.querySelectorAll?.('form.ran-booster-release-channel-form') ||
+				[]
+		);
+		forms.forEach((form) => {
+			if (releaseChannelForms.has(form)) {
+				return;
+			}
+			releaseChannelForms.add(form);
+			const saveButton = form.querySelector?.(
+				'[data-ran-booster-toggle-save]'
+			);
+			if (saveButton && form.dataset?.ranBoosterChannelFailed !== '1') {
+				saveButton.hidden = true;
+			}
+		});
+		if (!document || releaseChannelDocuments.has(document)) {
+			return;
+		}
+		releaseChannelDocuments.add(document);
+		document.addEventListener('change', (event) => {
+			if (
+				!event.target?.matches?.(
+					'[data-ran-booster-managed-release-channel]'
+				)
+			) {
+				return;
+			}
+			const form = event.target.closest?.(
+				'form.ran-booster-release-channel-form'
+			);
+			if (
+				!form ||
+				event.target.disabled ||
+				form.dataset?.ranBoosterChannelSubmitting === '1'
+			) {
+				return;
+			}
+			const targetChannel = event.target.checked
+				? 'prerelease'
+				: 'stable';
+			if (
+				targetChannel === form.dataset?.ranBoosterReleaseChannelCurrent
+			) {
+				return;
+			}
+			confirmAndSubmitManagedChannel(form, event.target, targetChannel);
+		});
+		document.addEventListener(
+			'submit',
+			(event) => {
+				if (event.defaultPrevented) {
+					return;
+				}
+				const form = event.target;
+				if (
+					!form?.matches?.('form.ran-booster-release-channel-form') ||
+					form.dataset?.ranBoosterChannelSubmitting === '1'
+				) {
+					return;
+				}
+				const input = form.querySelector?.(
+					'[data-ran-booster-managed-release-channel]'
+				);
+				if (!input) {
+					return;
+				}
+				const confirmInput = form.querySelector?.(
+					'input[name="confirm_channel_change"]'
+				);
+				if (confirmInput?.value === '1') {
+					return;
+				}
+				const targetChannel = input.checked ? 'prerelease' : 'stable';
+				if (channelAskFirstSpec(form, targetChannel)) {
+					event.preventDefault();
+					confirmAndSubmitManagedChannel(form, input, targetChannel);
+				}
+			},
+			true
+		);
+		const revealChannelSaveOnFailure = (event) => {
+			const elt = event.detail?.elt || event.target;
+			const form = elt?.matches?.('form.ran-booster-release-channel-form')
+				? elt
+				: elt?.closest?.('form.ran-booster-release-channel-form');
+			if (!form) {
+				return;
+			}
+			delete form.dataset.ranBoosterChannelSubmitting;
+			form.dataset.ranBoosterChannelFailed = '1';
+			const saveButton = form.querySelector?.(
+				'[data-ran-booster-toggle-save]'
+			);
+			if (saveButton) {
+				saveButton.hidden = false;
+			}
+		};
+		[
+			'htmx:responseError',
+			'htmx:sendError',
+			'htmx:timeout',
+			'htmx:swapError',
+		].forEach((type) =>
+			document.addEventListener(type, revealChannelSaveOnFailure)
+		);
+		document.addEventListener('htmx:afterRequest', (event) => {
+			const elt = event.detail?.elt || event.target;
+			const form = elt?.matches?.('form.ran-booster-release-channel-form')
+				? elt
+				: elt?.closest?.('form.ran-booster-release-channel-form');
+			if (form && form.isConnected) {
+				delete form.dataset.ranBoosterChannelSubmitting;
+			}
+		});
 	};
 
 	document.addEventListener('change', updateReleaseTrackSummary);
@@ -1220,6 +1546,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			return;
 		}
 		initializeReadinessSessionHold(document);
+		initializeReleaseChannelSwitch(document);
 		const managedBrowser = document.querySelector(
 			'[data-ran-booster-managed-release-browser]'
 		);
@@ -2213,6 +2540,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 
 	registerSwitchDialogHandler();
 	initializeReadinessSessionHold(document);
+	initializeReleaseChannelSwitch(document);
 
 	const managedBrowser = document.querySelector(
 		'[data-ran-booster-managed-release-browser]'
@@ -2925,7 +3253,15 @@ function initializeCreateReleaseWorkflow() {
 			release_channel: selectedRelease.channel,
 		};
 		for (const [name, value] of Object.entries(values)) {
-			form.elements.namedItem(name).value = String(value);
+			const field = form.elements.namedItem(name);
+			if (!field) {
+				continue;
+			}
+			if (field.type === 'checkbox') {
+				field.checked = String(value) === 'prerelease';
+			} else {
+				field.value = String(value);
+			}
 		}
 		const branchAction = form.elements.namedItem('ran_booster[action]');
 		const branchActionWasDisabled = branchAction?.disabled === true;
@@ -2950,10 +3286,12 @@ function initializeCreateReleaseWorkflow() {
 			form.removeEventListener('htmx:afterRequest', restoreForm);
 			form.removeEventListener('htmx:sendAbort', restoreForm);
 			form.removeEventListener('htmx:beforeRequest', restoreOnCancel);
-			ownerDocument?.removeEventListener(
-				'htmx:beforeRequest',
-				restoreOnCancel
-			);
+			if (typeof ownerDocument?.removeEventListener === 'function') {
+				ownerDocument.removeEventListener(
+					'htmx:beforeRequest',
+					restoreOnCancel
+				);
+			}
 		};
 		function restoreOnCancel(requestEvent) {
 			const target = requestEvent.detail?.elt || requestEvent.target;
@@ -2968,7 +3306,12 @@ function initializeCreateReleaseWorkflow() {
 		form.addEventListener('htmx:afterRequest', restoreForm);
 		form.addEventListener('htmx:sendAbort', restoreForm);
 		form.addEventListener('htmx:beforeRequest', restoreOnCancel);
-		ownerDocument?.addEventListener('htmx:beforeRequest', restoreOnCancel);
+		if (typeof ownerDocument?.addEventListener === 'function') {
+			ownerDocument.addEventListener(
+				'htmx:beforeRequest',
+				restoreOnCancel
+			);
+		}
 		try {
 			form.requestSubmit(install);
 		} catch (error) {

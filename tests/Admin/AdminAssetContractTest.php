@@ -2814,7 +2814,6 @@ final class AdminAssetContractTest extends TestCase {
 	private const NATIVE_BUTTON_ALLOWLIST = array(
 		'ran-booster-copy-value__button'      => 'Icon-only copy control for text areas, displayed values and secret fields.',
 		'data-ran-booster-ui-button-fallback' => 'No-JS fallback for the Skip onboarding button, which is still mounted as the public Button.',
-		'ran-booster-release-track-option'    => 'Segmented release track control (current track, switch, radio label); deferred until segmented controls convert.',
 	);
 
 	/**

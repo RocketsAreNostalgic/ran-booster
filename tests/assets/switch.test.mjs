@@ -750,3 +750,81 @@ test('global pointer, keyboard, focusout, and htmx events do not re-render alrea
 	assert.equal(f.counts().renders, mountedRenders + 1);
 	assert.equal(f.tree().props.checked, true);
 });
+
+test('release-channel switch host mounts the public switch and rejects unknown kinds', () => {
+	const f = fixture();
+	const form = f.doc.createElement('form');
+	form.dataset = {};
+	const label = f.doc.createElement('label');
+	label.id = 'ran-booster-release-channel-label';
+	label.htmlFor = 'ran-booster-release-channel';
+	label.textContent = 'Include preview releases';
+	const host = f.doc.createElement('span');
+	host.setAttribute('data-ran-booster-ui-switch', 'release-channel');
+	const fallback = f.doc.createElement('label');
+	fallback.htmlFor = 'ran-booster-release-channel';
+	fallback.setAttribute('data-ran-booster-ui-switch-fallback', '');
+	const input = f.doc.createElement('input');
+	input.type = 'checkbox';
+	input.id = 'ran-booster-release-channel';
+	input.name = 'release_channel';
+	input.value = 'prerelease';
+	input.checked = false;
+	input.form = form;
+	input.events = [];
+	input.setAttribute('role', 'switch');
+	input.setAttribute('aria-labelledby', label.id);
+	const track = f.doc.createElement('span');
+	track.setAttribute('class', 'ran-booster-settings__switch-control');
+	track.setAttribute('aria-hidden', 'true');
+	fallback.appendChild(input);
+	fallback.appendChild(track);
+	const mount = f.doc.createElement('span');
+	mount.setAttribute('data-ran-booster-ui-switch-mount', '');
+	host.appendChild(fallback);
+	host.appendChild(mount);
+	form.appendChild(label);
+	form.appendChild(host);
+
+	const unknown = f.doc.createElement('span');
+	unknown.setAttribute('data-ran-booster-ui-switch', 'unknown-kind');
+	const unknownFallback = f.doc.createElement('label');
+	unknownFallback.htmlFor = 'unknown-release-channel';
+	unknownFallback.setAttribute('data-ran-booster-ui-switch-fallback', '');
+	const unknownInput = f.doc.createElement('input');
+	unknownInput.type = 'checkbox';
+	unknownInput.id = 'unknown-release-channel';
+	unknownInput.name = 'release_channel';
+	unknownInput.form = form;
+	unknownInput.events = [];
+	unknownInput.setAttribute('role', 'switch');
+	unknownInput.setAttribute('aria-labelledby', label.id);
+	const unknownTrack = f.doc.createElement('span');
+	unknownTrack.setAttribute('class', 'ran-booster-settings__switch-control');
+	unknownTrack.setAttribute('aria-hidden', 'true');
+	unknownFallback.appendChild(unknownInput);
+	unknownFallback.appendChild(unknownTrack);
+	const unknownMount = f.doc.createElement('span');
+	unknownMount.setAttribute('data-ran-booster-ui-switch-mount', '');
+	unknown.appendChild(unknownFallback);
+	unknown.appendChild(unknownMount);
+	form.appendChild(unknown);
+	f.doc.body.appendChild(form);
+
+	f.run();
+	f.flush();
+
+	assert.equal(host.hasAttribute('data-ran-booster-ui-mounted'), true);
+	assert.equal(fallback.hidden, true);
+	assert.equal(f.tree().type, 'Switch');
+	assert.equal(f.tree().props.checked, false);
+	assert.equal(f.tree().props['aria-labelledby'], label.id);
+
+	f.tree().props.onCheckedChange(true);
+	assert.equal(input.checked, true);
+	assert.equal(input.events.length, 1);
+	assert.equal(input.events[0].type, 'change');
+
+	assert.equal(unknown.hasAttribute('data-ran-booster-ui-mounted'), false);
+	assert.equal(unknownFallback.hidden, false);
+});

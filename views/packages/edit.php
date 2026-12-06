@@ -19,6 +19,15 @@
  * @var array<string, mixed> $package_source
  * @var \RAN\Admin\PackagePagePresenter $package_view
  * @var bool $package_working_copy
+ * @var array{
+ *   kind: string,
+ *   heading: string,
+ *   descriptions: list<string>,
+ *   confirm_label: string,
+ *   cancel_url: string,
+ *   form_action: string,
+ *   hidden_fields: array<string, string>
+ * }|null $package_confirm_action
  */
 
 // If this file is called directly, abort.
@@ -119,6 +128,11 @@ $package_push_setup_url              = $edit_projection['package_push_setup_url'
 		<?php \RAN\Admin\Component\StatusBadge::print_tone( __( 'Working copy', 'ran-booster' ), 'warning' ); ?>
 	<?php } ?>
 </div>
+
+<?php if ( isset( $package_confirm_action ) && is_array( $package_confirm_action ) ) { ?>
+	<?php require __DIR__ . '/confirm-action.php'; ?>
+	<?php return; ?>
+<?php } ?>
 
 <?php if ( $provider_unavailable ) { ?>
 	<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error">

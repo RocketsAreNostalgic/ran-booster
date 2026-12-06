@@ -288,6 +288,37 @@ final class PackagePagePresenterTest extends TestCase {
 			}
 		}
 	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_edit_exposes_valid_package_confirm_action_from_filter_and_ignores_invalid_values(): void {
+		$plugin = \RAN\Plugin::from_wp_array(
+			'example/example.php',
+			array_fill_keys( array( 'Name', 'PluginURI', 'Version', 'Description', 'Author', 'AuthorURI', 'TextDomain', 'DomainPath', 'Title', 'AuthorName' ), '' ) + array( 'Network' => false )
+		);
+		$plugin->set_repository( new \RAN\ManagedRepository( 'gh', 'owner/repo', 'repository-1', 'main' ) );
+
+		$valid = array(
+			'kind'          => 'release_change_channel',
+			'heading'       => 'Turn off preview releases?',
+			'descriptions'  => array( 'Changing the release track resets Updates from Automatic to Manual.' ),
+			'confirm_label' => 'Turn off preview releases',
+			'cancel_url'    => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
+			'form_action'   => 'https://example.test/wp-admin/admin-post.php',
+			'hidden_fields' => array(
+				'action'                 => 'ran_booster_release_change_channel',
+				'confirm_channel_change' => '1',
+			),
+		);
+
+		$GLOBALS['ran_booster_admin_view_filters']['ran_booster_admin_package_confirm_action'] = array( static fn (): array => $valid );
+		$edit = PackagePagePresenter::plugin()->edit( $plugin, array(), null, 'release_asset' );
+		self::assertSame( $valid, $edit['package_confirm_action'] );
+
+		$GLOBALS['ran_booster_admin_view_filters']['ran_booster_admin_package_confirm_action'] = array( static fn (): array => array( 'kind' => '' ) );
+		$invalid = PackagePagePresenter::plugin()->edit( $plugin, array(), null, 'release_asset' );
+		self::assertNull( $invalid['package_confirm_action'] );
+	}
 }
 
 // phpcs:ignore Universal.Namespaces.OneDeclarationPerFile.MultipleFound -- The presenter's WordPress function double stays with its target-folder tests.

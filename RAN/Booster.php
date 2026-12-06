@@ -2,6 +2,7 @@
 
 namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedNamespaceFound -- Core owns the established three-character RAN namespace; WPCS requires four characters.
 
+use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentWorker;
 use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Internal\CoreContainer;
@@ -630,6 +631,7 @@ class Booster {
 		}
 		$this->plugin_row_state = null;
 		add_filter( is_multisite() ? 'network_admin_plugin_action_links' : 'plugin_action_links', array( $this, 'filter_plugin_action_links' ), 10, 4 );
+		add_filter( 'plugin_auto_update_setting_html', array( $this, 'filter_plugin_auto_update_setting_html' ), 10, 2 );
 	}
 
 	/**
@@ -647,9 +649,11 @@ class Booster {
 		$this->theme_row_state = null;
 		if ( is_multisite() ) {
 			add_filter( 'theme_action_links', array( $this, 'filter_theme_action_links' ), 10, 3 );
+			add_filter( 'theme_auto_update_setting_html', array( $this, 'filter_theme_auto_update_setting_html' ), 10, 2 );
 			return;
 		}
 		add_filter( 'wp_prepare_themes_for_js', array( $this, 'filter_prepared_themes_for_js' ) );
+		add_filter( 'theme_auto_update_setting_template', array( $this, 'filter_theme_auto_update_setting_template' ) );
 	}
 
 	/**
@@ -682,6 +686,30 @@ class Booster {
 	}
 
 	/**
+	 * Replace WordPress's auto-update column for Booster-managed plugins with
+	 * Booster's own updates mode linked to the package settings page (#1507).
+	 *
+	 * @param mixed $html        Auto-update column HTML from WordPress or other plugins.
+	 * @param mixed $plugin_file Plugin basename.
+	 * @return mixed
+	 */
+	public function filter_plugin_auto_update_setting_html( mixed $html, mixed $plugin_file = '' ): mixed {
+		if ( ! is_string( $plugin_file ) || '' === $plugin_file ) {
+			return $html;
+		}
+		$own_file = plugin_basename( ( $this->booster_path ?? '' ) . 'ran-booster.php' );
+		if ( $own_file === $plugin_file || \RAN\Deployment\PackageMutationGuard::is_booster_plugin_file( $plugin_file ) ) {
+			return $html;
+		}
+		$this->plugin_row_state ??= $this->package_row_state( 'plugin' );
+		if ( null === $this->plugin_row_state['managed'] || ! isset( $this->plugin_row_state['managed'][ $plugin_file ] ) ) {
+			return $html;
+		}
+
+		return $this->managed_package_auto_update_link( 'plugin', $plugin_file, $this->plugin_row_state['managed'][ $plugin_file ] );
+	}
+
+	/**
 	 * Add "Manage with Booster" or "Connect to Booster" links inside WordPress's
 	 * single-site Themes screen details payload (#892).
 	 *
@@ -709,7 +737,13 @@ class Booster {
 			}
 			$link = null;
 			if ( isset( $this->theme_row_state['managed'][ $stylesheet ] ) ) {
-				$link = $this->package_action_link( 'theme', $stylesheet, '', null, $this->theme_row_state );
+				$package = $this->theme_row_state['managed'][ $stylesheet ];
+				$link    = $this->package_action_link( 'theme', $stylesheet, '', null, $this->theme_row_state );
+
+				$prepared_themes[ $key ]['ranBoosterAutoUpdate'] = array(
+					'url'   => esc_url_raw( $this->managed_package_settings_url( 'theme', $stylesheet, $package ) ),
+					'label' => $this->managed_package_auto_update_label( $package ),
+				);
 			} elseif ( null !== $this->theme_row_state['eligibility']
 				&& \RAN\Admin\PackageConnectionEligibility::is_supported_theme_stylesheet( $stylesheet ) ) {
 				$installed_themes ??= wp_get_themes();
@@ -730,6 +764,25 @@ class Booster {
 		}
 
 		return $prepared_themes;
+	}
+
+	/**
+	 * Replace WordPress's single-site Theme Details auto-update template for
+	 * Booster-managed themes using HTML-escaped Backbone interpolation (#1507).
+	 *
+	 * @param mixed $template JavaScript template from WordPress.
+	 * @return mixed
+	 */
+	public function filter_theme_auto_update_setting_template( mixed $template ): mixed {
+		if ( ! is_string( $template ) ) {
+			return $template;
+		}
+
+		return '<# if ( data.ranBoosterAutoUpdate ) { #>'
+			. '<div class="theme-autoupdate"><a href="{{ data.ranBoosterAutoUpdate.url }}">{{ data.ranBoosterAutoUpdate.label }}</a></div>'
+			. '<# } else { #>'
+			. $template
+			. '<# } #>';
 	}
 
 	/**
@@ -766,6 +819,26 @@ class Booster {
 	}
 
 	/**
+	 * Replace WordPress's auto-update column for Booster-managed themes on
+	 * Multisite's Network Themes list table (#1507).
+	 *
+	 * @param mixed $html       Auto-update column HTML from WordPress or other plugins.
+	 * @param mixed $stylesheet Theme stylesheet directory name.
+	 * @return mixed
+	 */
+	public function filter_theme_auto_update_setting_html( mixed $html, mixed $stylesheet = '' ): mixed {
+		if ( ! is_string( $stylesheet ) || '' === $stylesheet ) {
+			return $html;
+		}
+		$this->theme_row_state ??= $this->package_row_state( 'theme' );
+		if ( null === $this->theme_row_state['managed'] || ! isset( $this->theme_row_state['managed'][ $stylesheet ] ) ) {
+			return $html;
+		}
+
+		return $this->managed_package_auto_update_link( 'theme', $stylesheet, $this->theme_row_state['managed'][ $stylesheet ] );
+	}
+
+	/**
 	 * Build a single "Manage with Booster" or "Connect to Booster" link shared by
 	 * the native Plugins and Themes screens (#959, #1416, #892).
 	 *
@@ -776,14 +849,11 @@ class Booster {
 		if ( null === $state['managed'] ) {
 			return null;
 		}
-		$base      = is_multisite() ? network_admin_url( 'admin.php' ) : get_admin_url( null, 'admin.php' );
-		$page_slug = 'plugin' === $type ? 'ran-booster-plugins' : 'ran-booster-themes';
 		if ( isset( $state['managed'][ $identifier ] ) ) {
-			$package = $state['managed'][ $identifier ]->get_identifier();
-			$args    = array( 'page' => $page_slug ) + ( $package === $identifier ? array( 'package' => rawurlencode( $identifier ) ) : array() );
-
-			return '<a href="' . esc_url( add_query_arg( $args, $base ) ) . '">' . esc_html__( 'Manage with Booster', 'ran-booster' ) . '</a>';
+			return '<a href="' . esc_url( $this->managed_package_settings_url( $type, $identifier, $state['managed'][ $identifier ] ) ) . '">' . esc_html__( 'Manage with Booster', 'ran-booster' ) . '</a>';
 		}
+		$base        = is_multisite() ? network_admin_url( 'admin.php' ) : get_admin_url( null, 'admin.php' );
+		$page_slug   = 'plugin' === $type ? 'ran-booster-plugins' : 'ran-booster-themes';
 		$eligibility = $state['eligibility'];
 		$connection  = null !== $eligibility && \RAN\Admin\PackageConnectionEligibility::is_supported_identifier( $type, $identifier )
 			? $eligibility->connection( $identifier, $update_uri, $installed_version )
@@ -804,6 +874,39 @@ class Booster {
 		);
 
 		return '<a href="' . esc_url( add_query_arg( $args, $base ) ) . '">' . esc_html__( 'Connect to Booster', 'ran-booster' ) . '</a>';
+	}
+
+	/**
+	 * Build the network-aware Booster settings URL for a managed package,
+	 * falling back to its managed list when its stored identity mismatches.
+	 *
+	 * @param 'plugin'|'theme' $type
+	 */
+	private function managed_package_settings_url( string $type, string $identifier, Package $package ): string {
+		$base      = is_multisite() ? network_admin_url( 'admin.php' ) : get_admin_url( null, 'admin.php' );
+		$page_slug = 'plugin' === $type ? 'ran-booster-plugins' : 'ran-booster-themes';
+		$args      = array( 'page' => $page_slug ) + ( $package->get_identifier() === $identifier ? array( 'package' => rawurlencode( $identifier ) ) : array() );
+
+		return add_query_arg( $args, $base );
+	}
+
+	/**
+	 * Build the Booster auto-update column link for a managed package (#1507).
+	 *
+	 * @param 'plugin'|'theme' $type
+	 */
+	private function managed_package_auto_update_link( string $type, string $identifier, Package $package ): string {
+		return '<a href="' . esc_url( $this->managed_package_settings_url( $type, $identifier, $package ) ) . '">'
+			. esc_html( $this->managed_package_auto_update_label( $package ) )
+			. '</a>';
+	}
+
+	private function managed_package_auto_update_label( Package $package ): string {
+		return match ( $package->get_deployment_policy() ) {
+			DeploymentPolicy::AUTOMATIC => __( 'Automatic in Booster', 'ran-booster' ),
+			DeploymentPolicy::MANUAL    => __( 'Manual in Booster', 'ran-booster' ),
+			DeploymentPolicy::DISABLED  => __( 'Disabled in Booster', 'ran-booster' ),
+		};
 	}
 
 	/**

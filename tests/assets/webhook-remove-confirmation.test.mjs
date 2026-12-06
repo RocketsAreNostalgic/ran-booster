@@ -218,10 +218,53 @@ test('cancelling the native fallback prevents the submission when AlertDialog is
 	assert.deepEqual(asked, ['Remove this webhook?']);
 });
 
-test('accepting the native fallback lets the submission proceed', () => {
+test('accepting the native fallback lets the submission proceed and marks the confirm input', () => {
+	const confirmInput = { value: '0' };
+	const target = button('Remove?');
+	target.form = {
+		querySelector(selector) {
+			return selector === '[data-ran-booster-confirm-input]'
+				? confirmInput
+				: null;
+		},
+	};
 	const handler = loadHandler()({ confirm: () => true });
 
-	assert.equal(click(handler, button('Remove?')).prevented, false);
+	assert.equal(click(handler, target).prevented, false);
+	assert.equal(confirmInput.value, '1');
+});
+
+test('AlertDialog sets the confirm input only on confirm and resets it on cancel', () => {
+	let callbacks;
+	const confirmInput = { value: '0' };
+	const handler = loadHandler()({
+		ranBoosterOpenDialog: {
+			confirm(_trigger, _title, _description, onConfirm, onCancel) {
+				callbacks = { onConfirm, onCancel };
+				return true;
+			},
+		},
+	});
+	const target = button('Remove?', {
+		title: 'Remove webhook',
+		action: 'Remove',
+		intent: 'irreversible',
+	});
+	target.form = {
+		querySelector(selector) {
+			return selector === '[data-ran-booster-confirm-input]'
+				? confirmInput
+				: null;
+		},
+	};
+
+	click(handler, target);
+	assert.equal(confirmInput.value, '0');
+	callbacks.onCancel();
+	assert.equal(confirmInput.value, '0');
+	callbacks.onConfirm();
+	assert.equal(confirmInput.value, '1');
+	assert.equal(target.clicks, 1);
 });
 
 test('a button created by a later DOM swap is still confirmed', () => {

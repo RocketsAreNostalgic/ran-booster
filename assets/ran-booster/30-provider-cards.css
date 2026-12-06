@@ -1029,3 +1029,151 @@
 	min-inline-size: 0;
 	max-inline-size: 100%;
 }
+
+/*
+ * Provider credential, webhook-secret, and delete forms render inside the
+ * shared Dialog portal with JS and inline on the provider page without JS.
+ * Dialog.Popup, Dialog.Content and Dialog.Footer own modal chrome, scrolling
+ * and footer alignment; only form-interior layout lives here.
+ */
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-credential-modal__form
+	> :is(p, .ran-booster-credential-modal__field),
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-credential-modal__field-row
+	> :is(p, .ran-booster-credential-modal__field) {
+	margin-block: 0 var(--ran-booster-space-18);
+	margin-inline: 0;
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-credential-modal__form
+	.ran-booster-credential-modal__field[hidden] {
+	display: none;
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-credential-modal__form
+	label {
+	display: block;
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-credential-modal__form
+	input.regular-text,
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-credential-modal__form
+	select {
+	display: block;
+	inline-size: 100%;
+	max-inline-size: none;
+	margin-block-start: var(--ran-booster-space-6);
+	font-weight: 400;
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-credential-modal__form
+	.description {
+	display: block;
+	margin-block-start: var(--ran-booster-space-5);
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-credential-modal__field-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(180px, 0.7fr);
+	gap: var(--ran-booster-space-18);
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-credential-modal__field-row
+	> * {
+	min-inline-size: 0;
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-delete-credential-packages {
+	margin-block: 0 var(--ran-booster-space-18);
+	margin-inline: 0;
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-delete-credential-packages__title {
+	margin-block-end: var(--ran-booster-space-8);
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-delete-credential-package-list {
+	display: flex;
+	overflow-y: auto;
+	max-block-size: 160px;
+	margin: 0;
+	padding: var(--ran-booster-space-2);
+	flex-wrap: wrap;
+	gap: var(--ran-booster-space-8);
+	list-style: none;
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-delete-credential-package-list__item {
+	max-inline-size: 100%;
+	margin: 0;
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-delete-credential-package-link {
+	box-sizing: border-box;
+	max-inline-size: 100%;
+	overflow-wrap: anywhere;
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-delete-credential-package-link--unavailable {
+	color: var(--ran-booster-text-subtle);
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-webhook-target-field[hidden] {
+	display: none;
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-credential-modal__actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--ran-booster-space-8);
+}
+
+.ran-booster-admin .ran-booster-credential-editor {
+	max-inline-size: 620px;
+	margin-block: var(--ran-booster-space-20);
+}
+
+.ran-booster-admin
+	.ran-booster-credential-editor
+	.ran-booster-credential-modal__actions,
+.ran-booster-admin .ran-booster-confirm-action__actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-start;
+	gap: var(--ran-booster-space-8);
+	margin-block-start: var(--ran-booster-space-20);
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-credential-modal__form
+	[data-credential-native-help][hidden] {
+	display: none;
+}
+
+@media screen and (max-width: 600px) {
+	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+		.ran-booster-credential-modal__field-row {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 0;
+	}
+}

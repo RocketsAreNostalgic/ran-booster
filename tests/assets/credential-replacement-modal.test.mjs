@@ -9,7 +9,7 @@ const source = fs.readFileSync(
 );
 const editorSource = source.slice(
 	source.indexOf('\tfunction initCredentialEditor()'),
-	source.indexOf('\tfunction initCredentialSettings()')
+	source.indexOf('\tfunction initDeleteCredentialDialog()')
 );
 const dialogSource = fs.readFileSync(
 	new URL('../../assets/ran-booster-dialog.js', import.meta.url),
@@ -170,8 +170,13 @@ function fixture(available = true, query = '') {
 			description = null;
 		}
 	};
+	const footer = { dataset: { dialogFooter: '' } };
 	form.querySelector = (selector) =>
-		selector === '#ran-booster-access-profile-error' ? error : cancel;
+		({
+			'#ran-booster-access-profile-error': error,
+			'[data-dialog-footer]': footer,
+			'[data-credential-cancel]': cancel,
+		})[selector] || null;
 	const editor = {
 		isConnected: true,
 		dataset: {},
@@ -198,6 +203,7 @@ function fixture(available = true, query = '') {
 		navigations: [],
 		accept: false,
 		form,
+		footer,
 		error,
 		errorText,
 		editor,
@@ -213,6 +219,7 @@ function fixture(available = true, query = '') {
 		window.ranBoosterOpenDialog = (trigger, content, options) => {
 			assert.equal(trigger, button);
 			assert.equal(content, form);
+			assert.equal(options.footer, footer);
 			state.focusTarget = options.initialFocus();
 			assert.equal(options.disablePointerDismissal, true);
 			state.moved = true;
@@ -261,7 +268,7 @@ test('same native form opens with Label focus and retains draft across close/reo
 	);
 	state.error.hidden = false;
 	state.errorText.textContent = 'Native failure';
-	assert.equal(state.form.noValidate, false);
+	assert.equal(state.form.noValidate, true);
 	state.form.value = 'synthetic unsaved draft';
 	state.form.dispatchEvent(event('input'));
 	state.init();

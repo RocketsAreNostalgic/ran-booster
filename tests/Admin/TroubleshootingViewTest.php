@@ -4117,7 +4117,6 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'data-usage-listed="2"', $html );
 		self::assertStringContainsString( 'data-usage-template="ran-booster-delete-credential-usage-0"', $html );
 		self::assertStringContainsString( 'data-public-lookup-default="1"', $html );
-		self::assertStringContainsString( 'aria-controls="ran-booster-delete-access-modal"', $html );
 		self::assertStringContainsString( 'data-credential-delete-modal', $html );
 		self::assertStringContainsString( 'aria-describedby="ran-booster-delete-access-modal-description"', $html );
 		self::assertStringContainsString( 'name="ran_booster[action]" value="delete-access-profile"', $html );
@@ -4128,7 +4127,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-error-target="#ran-booster-access-profile-error"', $html );
 		self::assertStringContainsString( 'data-ran-booster-error-target="#ran-booster-delete-access-profile-error"', $html );
 		self::assertStringContainsString( 'core:save-access-profile', html_entity_decode( $html, ENT_QUOTES, 'UTF-8' ) );
-		self::assertStringContainsString( 'Yes, delete credential', $html );
+		self::assertStringContainsString( 'data-delete-credential-confirm>Delete</button>', $html );
 		self::assertStringContainsString( 'Deleting it returns Fixture public lookup to Anonymous', $html );
 		self::assertStringContainsString( 'Connected packages', $html );
 		self::assertStringContainsString( 'ran-booster-delete-credential-package-list', $html );

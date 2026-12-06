@@ -52,7 +52,6 @@ class Booster {
 		'55-extensions.css',
 		'60-packages.css',
 		'65-package-settings.css',
-		'70-credential-dialog.css',
 		'80-responsive.css',
 	);
 

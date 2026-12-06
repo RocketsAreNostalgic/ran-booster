@@ -125,6 +125,36 @@ final class WebhookManagementController {
 		} elseif ( '' !== $repository_id && $metadata instanceof ProviderMetadata
 			&& in_array( $operation, array( 'upsert', 'validate', 'remove' ), true )
 			&& ( $this->verify_nonce )( $nonce, $this->nonce_action( $operation, $provider_code, $repository_id ) ) ) {
+			if ( 'remove' === $operation && '1' !== $this->string_value( $request, 'ran_booster_confirmed' ) ) {
+				$return_url          = $this->safe_return_url( $this->string_value( $request, 'return_url' ), $provider_code, $repository_id );
+				$interaction_request = $this->interaction_request( $return_url );
+				if ( null !== $this->admin_interaction
+					&& null !== $interaction_request
+					&& $this->admin_interaction->is_enhanced_request( $interaction_request ) ) {
+					\RAN\Activity\ActivityStore::announce_held();
+					$this->admin_interaction->respond(
+						AdminInteractionOutcome::validation_failure(
+							$interaction_request,
+							__( 'Confirm webhook removal before continuing.', 'ran-booster' )
+						)
+					);
+				}
+
+				$confirm_base         = WebhookManagementAdminUrl::for_path(
+					'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code )
+					. '&panel=repositories&repository=' . rawurlencode( $repository_id )
+					. '&repository_view=branch'
+				);
+				$confirm_nonce_action = self::confirm_remove_nonce_action( $provider_code, $repository_id, $credential_id, $return_url );
+				$confirm_args         = array(
+					'ran_booster_confirm'        => 'remove-webhook',
+					'confirm_credential'         => $credential_id,
+					'confirm_return'             => $return_url,
+					'_ran_booster_confirm_nonce' => ( $this->create_nonce )( $confirm_nonce_action ),
+				);
+
+				return add_query_arg( array_map( 'rawurlencode', $confirm_args ), $confirm_base );
+			}
 			$result = $this->operations->execute(
 				$operation,
 				$provider_code,
@@ -322,6 +352,51 @@ final class WebhookManagementController {
 			'since'            => $signed_since,
 			'remediation'      => $remediation,
 			'ping_remediation' => $ping_remediation,
+		);
+	}
+
+	public static function confirm_remove_nonce_action(
+		string $provider_code,
+		string $repository_id,
+		string $credential_id,
+		string $return_url
+	): string {
+		return self::NONCE_ACTION_PREFIX . 'confirm_remove_' . hash( 'sha256', implode( "\0", array( $provider_code, $repository_id, $credential_id, $return_url ) ) );
+	}
+
+	/**
+	 * Read and verify the signed no-JS remove-webhook confirmation context for the active provider repository view.
+	 *
+	 * @return array{provider_code: string, provider_label: string, repository_id: string, credential_id: string, return_url: string}|null
+	 */
+	public function confirm_remove_context( string $provider_code, string $repository_id ): ?array {
+		if ( '' === $repository_id || ! ( $this->can_manage )() || PackageMutationGuard::file_mods_disabled() ) {
+			return null;
+		}
+		$metadata = $this->provider_metadata( $provider_code );
+		if ( ! $metadata instanceof ProviderMetadata ) {
+			return null;
+		}
+		$get   = $GLOBALS['_GET'] ?? null;
+		$query = is_array( $get ) ? wp_unslash( $get ) : array(); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified immediately below with _ran_booster_confirm_nonce.
+		if ( 'remove-webhook' !== $this->string_value( $query, 'ran_booster_confirm' ) ) {
+			return null;
+		}
+		$credential_id = $this->string_value( $query, 'confirm_credential' );
+		$raw_return    = $this->string_value( $query, 'confirm_return' );
+		$return_url    = $this->safe_return_url( $raw_return, $provider_code, $repository_id );
+		$nonce         = $this->string_value( $query, '_ran_booster_confirm_nonce' );
+		if ( '' === $nonce
+			|| ! ( $this->verify_nonce )( $nonce, self::confirm_remove_nonce_action( $provider_code, $repository_id, $credential_id, $return_url ) ) ) {
+			return null;
+		}
+
+		return array(
+			'provider_code'  => $provider_code,
+			'provider_label' => $metadata->label,
+			'repository_id'  => $repository_id,
+			'credential_id'  => $credential_id,
+			'return_url'     => $return_url,
 		);
 	}
 

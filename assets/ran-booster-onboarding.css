@@ -753,13 +753,18 @@
 	margin-block-start: var(--ran-booster-space-12);
 }
 
-.ran-booster-admin .ran-booster-portability__password-primary > label,
-.ran-booster-admin .ran-booster-portability__password-guidance,
-.ran-booster-admin .ran-booster-portability__password-status {
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-portability__password-primary
+	> label,
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-portability__password-guidance,
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-portability__password-status {
 	display: block;
 }
 
-.ran-booster-admin .ran-booster-portability__password-control {
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-portability__password-control {
 	display: flex;
 	flex-wrap: wrap;
 	gap: var(--ran-booster-space-8);
@@ -832,14 +837,15 @@ label + .ran-booster-secret-field {
 	outline: 2px solid transparent;
 }
 
-.ran-booster-admin .ran-booster-portability__password-actions {
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-portability__password-actions {
 	display: inline-flex;
 	flex: 0 0 auto;
 	flex-wrap: nowrap;
 	gap: var(--ran-booster-space-8);
 }
 
-.ran-booster-admin
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-portability__password-actions
 	.ran-wp-ui-button {
 	flex: 0 0 auto;
@@ -854,12 +860,15 @@ label + .ran-booster-secret-field {
 	line-height: 1;
 }
 
-.ran-booster-admin .ran-booster-portability__password-guidance,
-.ran-booster-admin .ran-booster-portability__password-status {
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-portability__password-guidance,
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-portability__password-status {
 	margin-block-start: var(--ran-booster-space-7);
 }
 
-.ran-booster-admin .ran-booster-portability__password-status:empty {
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-portability__password-status:empty {
 	margin-block-start: 0;
 }
 

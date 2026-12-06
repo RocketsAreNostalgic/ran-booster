@@ -788,15 +788,8 @@ final class DeploymentAttemptRepository {
 
 		return $this->transaction(
 			function () use ( $id, $at, $runner_throw ): DeploymentAttempt {
-				$row    = $this->locked_attempt_row( $id );
-				$stored = DeploymentAttempt::from_database( $row );
-				$safe   = $stored->safe_data();
-				if ( DeploymentState::RUNNING !== $stored->get_state() ) {
-					throw DeploymentStorageFailure::inconsistent();
-				}
-				$outcome = null === $safe['mutation_started_at']
-					? DeploymentOutcome::from_code( DeploymentOutcome::CODE_WORKER_STOPPED )
-					: DeploymentOutcome::from_code( DeploymentOutcome::CODE_INTERRUPTED );
+				$stored  = DeploymentAttempt::from_database( $this->locked_attempt_row( $id ) );
+				$outcome = $stored->outcome_for_confirmed_stop();
 				$data    = array(
 					'state'        => $outcome->get_state()->value,
 					'outcome_code' => $outcome->get_code(),

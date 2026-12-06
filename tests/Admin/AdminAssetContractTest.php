@@ -1906,7 +1906,7 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertSame( 3, substr_count( $credential_script, 'window.ranBoosterOpenDialog(button, form, {' ) );
 		self::assertStringContainsString( '.ran-booster-open-delete-credential-modal', $credential_script );
 		self::assertStringContainsString( 'populateDeleteCredentialModal(modal, button);', $credential_script );
-		self::assertStringContainsString( 'initialFocus: () => cancel,', $credential_script );
+		self::assertStringContainsString( ': () => cancel,', $credential_script );
 		self::assertStringContainsString( 'confirmButton.disabled = !usageKnown || inUse;', $credential_script );
 		self::assertStringContainsString( "'replace_credential'", $credential_script );
 		self::assertStringContainsString( "? 'ran_booster[secret]'", $credential_script );

@@ -1232,6 +1232,98 @@ test('without Dialog runtime, all three dialogs keep Cancel and Action buttons i
 	assert.equal(h.doc.activeElement, h.deleteTrigger);
 });
 
+test('deletable credential surfaces errors for real htmx 2.x two-event sendError and timeout sequences and clears cancelled requests', () => {
+	for (const withDialogRuntime of [true, false]) {
+		for (const transportEvent of ['htmx:sendError', 'htmx:timeout']) {
+			const h = createHarness({ withDialogRuntime });
+			let confirmCallback = null;
+			h.deleteForm.requestSubmit = () => {};
+			if (withDialogRuntime) {
+				h.window.ranBoosterOpenDialog.confirm = (
+					_trigger,
+					_title,
+					_description,
+					onConfirm
+				) => {
+					confirmCallback = onConfirm;
+					return true;
+				};
+			} else {
+				h.window.confirm = () => true;
+			}
+
+			h.deleteTrigger.dispatchEvent(
+				new Event('click', { cancelable: true })
+			);
+			if (withDialogRuntime) {
+				confirmCallback();
+			}
+			assert.equal(h.deleteTrigger.getAttribute('aria-busy'), 'true');
+			assert.equal(h.deleteModal.hidden, true);
+
+			// htmx 2.x fires htmx:afterRequest with status 0 and undefined successful FIRST.
+			const earlyAfter = new Event('htmx:afterRequest', {
+				bubbles: true,
+			});
+			earlyAfter.detail = { xhr: { status: 0 } };
+			h.deleteForm.dispatchEvent(earlyAfter);
+
+			// Transport failure fires right after, when enhanced-mutations populates the notice.
+			const errorRegion = h.deleteForm.querySelector(
+				'#ran-booster-delete-access-profile-error'
+			);
+			assert.ok(errorRegion);
+			const transport = new Event(transportEvent, { bubbles: true });
+			transport.detail = { xhr: { status: 0 } };
+			h.deleteForm.dispatchEvent(transport);
+
+			assert.equal(h.deleteTrigger.getAttribute('aria-busy'), null);
+			assert.equal(h.deleteTrigger.getAttribute('aria-disabled'), null);
+			assert.equal(errorRegion.hidden, false);
+			assert.equal(h.doc.activeElement, errorRegion);
+			if (withDialogRuntime) {
+				assert.equal(
+					h.renderRecord.contentSlot.contains(h.deleteForm),
+					true,
+					`${transportEvent}: Dialog opens to expose the error region`
+				);
+			} else {
+				assert.equal(
+					h.deleteModal.hidden,
+					false,
+					`${transportEvent}: native fallback unhides modal host`
+				);
+			}
+		}
+	}
+
+	// Cancelled htmx:beforeRequest clears busy state so subsequent clicks are not stuck.
+	const h = createHarness({ withDialogRuntime: true });
+	let confirmCallback = null;
+	h.deleteForm.requestSubmit = () => {};
+	h.window.ranBoosterOpenDialog.confirm = (
+		_trigger,
+		_title,
+		_description,
+		onConfirm
+	) => {
+		confirmCallback = onConfirm;
+		return true;
+	};
+	h.deleteTrigger.dispatchEvent(new Event('click', { cancelable: true }));
+	confirmCallback();
+	assert.equal(h.deleteTrigger.getAttribute('aria-busy'), 'true');
+
+	const beforeReq = new Event('htmx:beforeRequest', {
+		bubbles: true,
+		cancelable: true,
+	});
+	beforeReq.preventDefault();
+	h.deleteForm.dispatchEvent(beforeReq);
+	assert.equal(h.deleteTrigger.getAttribute('aria-busy'), null);
+	assert.equal(h.deleteTrigger.getAttribute('aria-disabled'), null);
+});
+
 test('credential editor validates with ValidityIndicator, preserves aria-describedby, focuses first invalid field, and clears on change', () => {
 	const h = createHarness({ withDialogRuntime: true });
 	h.accessTrigger.dispatchEvent(new Event('click', { cancelable: true }));

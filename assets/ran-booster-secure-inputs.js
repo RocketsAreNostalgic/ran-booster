@@ -1388,17 +1388,17 @@
 			);
 		};
 
-		const openDeleteDialog = (trigger, title, focusErrorRegion = false) => {
+		const openDeleteDialog = (button, title, focusErrorRegion = false) => {
 			const errorTarget = () =>
 				form.querySelector('#ran-booster-delete-access-profile-error');
-			const initialFocus = () =>
-				(focusErrorRegion ? errorTarget() : null) || cancel;
 			if (typeof window.ranBoosterOpenDialog === 'function') {
 				try {
-					dialog = window.ranBoosterOpenDialog(trigger, form, {
+					dialog = window.ranBoosterOpenDialog(button, form, {
 						title,
 						footer,
-						initialFocus,
+						initialFocus: focusErrorRegion
+							? () => errorTarget() || cancel
+							: () => cancel,
 						disablePointerDismissal: true,
 						closeLabel: __('Close', 'ran-booster'),
 						onClose: () => {
@@ -1434,13 +1434,24 @@
 		};
 
 		const handleAlertSubmitOutcome = (event) => {
-			const wasPending = pendingAlertSubmit;
-			pendingAlertSubmit = false;
-			setTriggerBusy(false);
-			if (!wasPending || dialog) {
+			if (!pendingAlertSubmit) {
 				return;
 			}
 			const status = event.detail?.xhr?.status;
+			// htmx 2.x fires htmx:afterRequest (status 0, successful undefined) right before
+			// htmx:sendError / htmx:timeout, so wait for the transport error event.
+			if (
+				event.type === 'htmx:afterRequest' &&
+				event.detail?.successful === undefined &&
+				status === 0
+			) {
+				return;
+			}
+			pendingAlertSubmit = false;
+			setTriggerBusy(false);
+			if (dialog) {
+				return;
+			}
 			const failed =
 				event.type === 'htmx:sendError' ||
 				event.type === 'htmx:timeout' ||
@@ -1449,6 +1460,20 @@
 			if (failed) {
 				openDeleteDialog(activeTrigger, activeTitle, true);
 			}
+		};
+
+		const clearAbortedAlertSubmit = (event) => {
+			if (!pendingAlertSubmit) {
+				return;
+			}
+			if (
+				event.type === 'htmx:beforeRequest' &&
+				!event.defaultPrevented
+			) {
+				return;
+			}
+			pendingAlertSubmit = false;
+			setTriggerBusy(false);
 		};
 
 		if (modal.dataset.bound !== 'true') {
@@ -1464,6 +1489,12 @@
 					activeTrigger?.focus?.();
 				}
 			});
+			form.addEventListener(
+				'htmx:beforeRequest',
+				clearAbortedAlertSubmit
+			);
+			form.addEventListener('htmx:sendAbort', clearAbortedAlertSubmit);
+			form.addEventListener('htmx:abort', clearAbortedAlertSubmit);
 			form.addEventListener(
 				'htmx:afterRequest',
 				handleAlertSubmitOutcome

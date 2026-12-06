@@ -565,6 +565,8 @@ final class ThemeScreensParityTest extends TestCase {
 
 		// Active child gets the stable badge and the active accent rows (primary + details = 2).
 		self::assertSame( 2, substr_count( $html, 'ran-booster-package-row--wordpress-active' ) );
+		self::assertSame( 3, substr_count( $html, '<dl class="ran-booster-repository-detail__facts">' ) );
+		self::assertStringNotContainsString( 'ran-booster-package-row__details-grid', $html );
 		self::assertMatchesRegularExpression( '/Child Theme[\s\S]*?ran-booster-package-row__wordpress-state">\s*<span class="ran-booster-package-row__state-label">WordPress<\/span>\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-stable-intent" data-ran-booster-badge data-ran-booster-badge-intent="stable">Active<\/span>/', $html );
 		self::assertMatchesRegularExpression( '/Parent Theme[\s\S]*?ran-booster-package-row__wordpress-state">\s*<span class="ran-booster-package-row__state-label">WordPress<\/span>\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-informational-intent" data-ran-booster-badge data-ran-booster-badge-intent="informational">Parent of active<\/span>/', $html );
 		self::assertMatchesRegularExpression( '/Idle Theme[\s\S]*?ran-booster-package-row__wordpress-state">\s*<span class="ran-booster-package-row__state-label">WordPress<\/span>\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">Inactive<\/span>/', $html );

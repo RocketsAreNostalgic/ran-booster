@@ -2123,7 +2123,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			return (string) ob_get_clean();
 		};
 		$row    = static function ( string $html ): string {
-			if ( 1 !== preg_match( '/<li class="ran-booster-readiness-item ([^"]*)">\s*<span class="ran-booster-readiness-icon" aria-hidden="true"><\/span>\s*<strong>Release status<\/strong>/', $html, $m ) ) {
+			if ( 1 !== preg_match( '/<li class="ran-booster-readiness-item ([^"]*)">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Release status<\/strong>/s', $html, $m ) ) {
 				self::fail( 'Expected the Release status readiness row.' );
 			}
 			return $m[1];
@@ -2230,7 +2230,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	}
 
 	private function release_status_row_class( string $html ): string {
-		if ( 1 !== preg_match( '/<li class="ran-booster-readiness-item ([^"]*)">\s*<span class="ran-booster-readiness-icon" aria-hidden="true"><\/span>\s*<strong>Release status<\/strong>/', $html, $m ) ) {
+		if ( 1 !== preg_match( '/<li class="ran-booster-readiness-item ([^"]*)">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Release status<\/strong>/s', $html, $m ) ) {
 			self::fail( 'Expected the Release status readiness row.' );
 		}
 		return $m[1];

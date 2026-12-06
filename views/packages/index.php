@@ -699,7 +699,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 				<details data-ran-booster-ui-disclosure-fallback class="ran-booster-disclosure">
 					<summary><?php echo esc_html( $details_label ); ?></summary>
 					<div data-ran-booster-ui-disclosure-content class="ran-booster-disclosure__body">
-					<dl class="ran-booster-package-row__details-grid<?php echo $release_managed ? '' : ' ran-booster-package-row__details-grid--branch'; ?>">
+					<dl class="ran-booster-repository-detail__facts">
 						<div>
 							<dt><?php esc_html_e( 'Git provider', 'ran-booster' ); ?></dt>
 							<dd><?php echo esc_html( $provider_label ); ?></dd>

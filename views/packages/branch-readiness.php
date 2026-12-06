@@ -375,7 +375,7 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 			</div>
 			<ul class="ran-booster-readiness-list">
 				<li class="ran-booster-readiness-item <?php echo esc_attr( $repository_state_class ); ?>">
-					<span class="ran-booster-readiness-icon" aria-hidden="true"></span>
+					<?php \RAN\Admin\Component\NoticeIcon::print_state( $repository_state_class ); ?>
 					<strong><?php esc_html_e( 'Saved repository', 'ran-booster' ); ?></strong>
 					<span>
 						<?php echo wp_kses_post( $saved_repository_message ); ?>
@@ -385,20 +385,20 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 					</span>
 				</li>
 				<li class="ran-booster-readiness-item <?php echo esc_attr( $subdirectory_state_class ); ?>">
-					<span class="ran-booster-readiness-icon" aria-hidden="true"></span>
+					<?php \RAN\Admin\Component\NoticeIcon::print_state( $subdirectory_state_class ); ?>
 					<strong><?php esc_html_e( 'Repository subdirectory', 'ran-booster' ); ?></strong>
 					<span><?php echo wp_kses_post( $saved_subdirectory_message ); ?></span>
 				</li>
 				<?php if ( $retained_readiness ) { ?>
 				<li class="ran-booster-readiness-item <?php echo $secret_ready ? 'is-ok' : 'is-warning'; ?>">
-					<span class="ran-booster-readiness-icon" aria-hidden="true"></span>
+					<?php \RAN\Admin\Component\NoticeIcon::print_status( $secret_ready ? 'success' : 'warning' ); ?>
 					<strong><?php esc_html_e( 'Webhook secret', 'ran-booster' ); ?></strong>
 					<span>
 						<?php echo wp_kses_post( $secret_label ); ?>
 					</span>
 				</li>
 				<li class="ran-booster-readiness-item <?php echo $receiver_ready ? 'is-ok' : 'is-warning'; ?>">
-					<span class="ran-booster-readiness-icon" aria-hidden="true"></span>
+					<?php \RAN\Admin\Component\NoticeIcon::print_status( $receiver_ready ? 'success' : 'warning' ); ?>
 					<strong><?php esc_html_e( 'Webhook receiver', 'ran-booster' ); ?></strong>
 					<span>
 						<?php echo wp_kses_post( $receiver_label ); ?>
@@ -406,7 +406,7 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 				</li>
 				<?php } ?>
 				<li class="ran-booster-readiness-item <?php echo esc_attr( $webhook_state_class ); ?>">
-					<span class="ran-booster-readiness-icon" aria-hidden="true"></span>
+					<?php \RAN\Admin\Component\NoticeIcon::print_state( $webhook_state_class ); ?>
 					<strong><?php esc_html_e( 'Webhook health', 'ran-booster' ); ?></strong>
 					<span>
 						<?php echo wp_kses_post( $webhook_message ); ?>

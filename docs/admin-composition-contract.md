@@ -648,6 +648,43 @@ Validators, presenters and renderers derive from it; none keeps its own list.
   `ran-booster-package-row__state-value`, `ran-booster-tile` and
   `ran-booster-pill` classes.
 
+### Status icons
+
+Readiness rows, webhook lifecycle steps and Extensions compatibility rows share
+one SVG icon set rendered by `RAN\Admin\Component\NoticeIcon`, replacing the
+retired CSS ringed glyphs (`.ran-booster-readiness-icon` in
+`assets/ran-booster/65-package-settings.css`, the duplicate step-marker copy in
+`assets/ran-booster-repository-webhook-management.css`, and the
+`--ran-booster-status-marker-*` tokens in `00-foundations.css`) and typed `✓` /
+`×` marks in `views/extensions.php` (#1464).
+
+- `NoticeIcon::PATHS` holds the four Notice intent glyphs from `@wordpress/icons`
+  (`info`, `warning`, `success`, `error`) plus two Booster-drawn icons in the
+  same `24x24` `viewBox` and `1.5px` stroke weight: `not_applicable` ("doesn't
+  apply", circle with centered horizontal bar) and `not_checked` ("not checked
+  yet", segmented dashed circle).
+- `NoticeIcon::markup()`, `NoticeIcon::print_intent()` and
+  `NoticeIcon::print_template()` remain scoped to the four Notice intents
+  (`NoticeIcon::NOTICE_INTENTS`), so `ran-booster-notice.js` keeps its exact
+  four-icon template.
+- Status rows and markers call `NoticeIcon::status_markup()`,
+  `NoticeIcon::print_status()`, `NoticeIcon::status_for_state()` or
+  `NoticeIcon::print_state()`, emitting a decorative 20px SVG
+  (`aria-hidden="true" focusable="false"`) with `ran-booster-status-icon` and
+  its `is-<status>` modifier. Adjacent text carries the meaning; icon colour
+  comes solely from existing Booster status tokens in `25-admin-primitives.css`.
+
+### Fact lists
+
+Package details in `views/packages/index.php` (covering both Plugins and Themes
+lists together) use the repository detail page's fact-list form
+(`.ran-booster-repository-detail__facts` in `30-provider-cards.css` and
+`80-responsive.css`): bold label on the left, value on the right, stacking to a
+single column at `782px`. The superseded multi-column
+`.ran-booster-package-row__details-grid` and
+`.ran-booster-package-row__details-grid--branch` classes and CSS rules are
+retired (#1464).
+
 ### Type scale
 
 Booster uses the WordPress design-system type scale, the same one Jetpack Boost

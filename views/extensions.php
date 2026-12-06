@@ -236,8 +236,8 @@ else :
 							<dd><?php echo esc_html( $state_label ); ?></dd>
 							<dt><?php esc_html_e( 'Compatibility', 'ran-booster' ); ?></dt>
 							<dd class="ran-booster-extension-details__compatibility<?php echo $extension['compatible'] ? '' : ' ran-booster-extension-details__compatibility--incompatible'; ?>">
-								<span aria-hidden="true"><?php echo $extension['compatible'] ? '✓' : '×'; ?></span>
-								<?php echo esc_html( $compatibility_label ); ?>
+								<?php \RAN\Admin\Component\NoticeIcon::print_status( $extension['compatible'] ? 'success' : 'error' ); ?>
+								<span><?php echo esc_html( $compatibility_label ); ?></span>
 							</dd>
 						<?php if ( '' !== $repository && '' !== $repository_url ) : ?>
 							<dt><?php esc_html_e( 'Source', 'ran-booster' ); ?></dt>

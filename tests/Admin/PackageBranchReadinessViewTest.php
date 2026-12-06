@@ -325,7 +325,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
 		$html = (string) ob_get_clean();
 
-		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item ' . $css_class . '">\s*<span[^>]*><\/span>\s*<strong>Repository subdirectory<\/strong>/s', $html );
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item ' . $css_class . '">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Repository subdirectory<\/strong>/s', $html );
 		self::assertStringContainsString( $message, $html );
 	}
 
@@ -405,7 +405,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 
 		self::assertStringContainsString( 'Saved repository', $html );
 		self::assertStringContainsString( 'This package tracks the branch <code>test</code>. Booster hasn&#039;t checked it yet.', $html );
-		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-pending">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $html );
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-pending">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Saved repository<\/strong>/s', $html );
 		self::assertStringNotContainsString( 'test is ready', $html );
 		self::assertStringNotContainsString( 'ready for manual deployments', strtolower( $html ) );
 	}
@@ -428,7 +428,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
 		$html = (string) ob_get_clean();
 
-		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-pending">\s*<span[^>]*><\\/span>\s*<strong>Saved repository<\\/strong>/s', $html );
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-pending">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\\/path>)+<\\/svg>\s*<strong>Saved repository<\\/strong>/s', $html );
 		self::assertStringContainsString( 'This package tracks the branch <code>main</code>. Booster hasn&#039;t checked it yet.', $html );
 		self::assertStringContainsString( 'panel=repositories&amp;repository=repo-42&amp;repository_view=branch', $html );
 		self::assertStringContainsString( 'Pushes are ignored while Releases is active.', $html );
@@ -705,7 +705,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
 		$html = (string) ob_get_clean();
 
-		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item ' . $css_class . '">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $html );
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item ' . $css_class . '">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Saved repository<\/strong>/s', $html );
 		self::assertStringContainsString( $message, $html );
 	}
 
@@ -735,7 +735,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
 		$html = (string) ob_get_clean();
 
-		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item ' . $css_class . '">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $html );
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item ' . $css_class . '">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Saved repository<\/strong>/s', $html );
 		self::assertStringContainsString( 'This package tracks the branch <code>main</code>. ' . $sentence, $html );
 		self::assertSame( $shows_date, str_contains( $html, 'Last checked: 2026-11-21T10:00:00Z.' ) );
 	}
@@ -872,7 +872,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
 		$html = (string) ob_get_clean();
 
-		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item ' . $css_class . '">\s*<span[^>]*><\/span>\s*<strong>Repository subdirectory<\/strong>/s', $html );
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item ' . $css_class . '">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Repository subdirectory<\/strong>/s', $html );
 		self::assertStringContainsString( $sentence, $html );
 		self::assertSame( $shows_warning, str_contains( $html, 'data-ran-booster-repository-branch-check' ) );
 	}
@@ -957,7 +957,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 			require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
 			$html = (string) ob_get_clean();
 
-			self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item ' . $css_class . '">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $html, $outcome );
+			self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item ' . $css_class . '">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Saved repository<\/strong>/s', $html, $outcome );
 		}
 	}
 
@@ -1274,7 +1274,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertSame( 0, substr_count( $html, 'data-ran-booster-repository-branch-check' ) );
 		self::assertStringContainsString( 'This package tracks the branch <code>main</code>. Booster can reach it.', $html );
 		self::assertStringContainsString( 'Repository root (no subdirectory).', $html );
-		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<span[^>]*><\/span>\s*<strong>Repository subdirectory<\/strong>/s', $html );
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Repository subdirectory<\/strong>/s', $html );
 		self::assertStringNotContainsString( 'is saved.', $html );
 		self::assertStringNotContainsString( 'Local evidence refreshed.', $html );
 		self::assertStringContainsString( '<input type="hidden" name="source_view" value="branch">', $html );
@@ -1406,7 +1406,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
 		$html = (string) ob_get_clean();
 
-		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item ' . $css_class . '">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $html );
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item ' . $css_class . '">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Saved repository<\/strong>/s', $html );
 		self::assertStringContainsString( 'This package tracks the branch <code>main</code>. ' . $expected_sentence, $html );
 		self::assertStringContainsString( $expected_date_line, $html );
 		self::assertSame( $names_credential, str_contains( $html, 'Deploy &lt;PAT&gt;' ) );
@@ -1606,7 +1606,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
 		$html = (string) ob_get_clean();
 
-		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-warning">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $html );
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-warning">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Saved repository<\/strong>/s', $html );
 		self::assertStringContainsString( 'The Git provider rejected the credential &quot;Deploy PAT&quot;. Replace or update it.', $html );
 		self::assertStringContainsString( 'Last update attempt: 2026-11-21T10:05:00Z.', $html );
 		self::assertStringNotContainsString( 'Booster can reach it.', $html );
@@ -1626,7 +1626,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
 		$recovered = (string) ob_get_clean();
 
-		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $recovered );
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Saved repository<\/strong>/s', $recovered );
 		self::assertStringContainsString( 'Booster reached it during the last update.', $recovered );
 		self::assertStringContainsString( 'Last update: 2026-11-21T10:05:00Z.', $recovered );
 		self::assertStringNotContainsString( 'data-ran-booster-repository-branch-check', $recovered );
@@ -1663,7 +1663,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
 		$html = (string) ob_get_clean();
 
-		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $html );
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Saved repository<\/strong>/s', $html );
 		self::assertStringContainsString( 'Booster reached it at the last check.', $html );
 		self::assertStringContainsString( 'Last checked: 2026-10-25T00:45:00Z.', $html );
 
@@ -1673,7 +1673,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
 		$older_check = (string) ob_get_clean();
 
-		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-warning">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $older_check );
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-warning">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Saved repository<\/strong>/s', $older_check );
 		self::assertStringContainsString( 'Last update attempt: 2026-10-25 01:15:00.', $older_check );
 	}
 
@@ -1742,7 +1742,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
 		$html = (string) ob_get_clean();
 
-		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $html );
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Saved repository<\/strong>/s', $html );
 		self::assertStringContainsString( 'Booster reached it at the last check.', $html );
 		self::assertStringContainsString( 'Last checked: 2026-11-21T10:10:00Z.', $html );
 		self::assertStringNotContainsString( 'rejected the credential', $html );
@@ -1755,7 +1755,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
 		$legacy = (string) ob_get_clean();
 
-		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<span[^>]*><\/span>\s*<strong>Saved repository<\/strong>/s', $legacy );
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Saved repository<\/strong>/s', $legacy );
 		self::assertStringContainsString( 'Booster reached it at the last check.', $legacy );
 		self::assertStringContainsString( 'Last checked: 2026-11-21T10:10:00Z.', $legacy );
 		self::assertStringNotContainsString( 'rejected the credential', $legacy );

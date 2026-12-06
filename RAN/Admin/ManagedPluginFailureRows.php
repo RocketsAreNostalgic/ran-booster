@@ -104,7 +104,7 @@ final readonly class ManagedPluginFailureRows {
 			<?php foreach ( $affected as $item ) { ?>
 				<?php $failure = $item['failure']; ?>
 				<p>
-					<strong><?php esc_html_e( 'RAN Booster automatic deployment failed:', 'ran-booster' ); ?></strong>
+					<strong><?php esc_html_e( 'Booster automatic deployment failed:', 'ran-booster' ); ?></strong>
 					<?php echo esc_html( $item['name'] ); ?> —
 					<?php echo wp_kses_post( DeploymentOutcomeMessage::for_code_html( (string) $failure['outcome_code'] ) ); ?>
 					<a href="<?php echo esc_url( $this->activity_url( $failure ) ); ?>"><?php esc_html_e( 'Review deployment', 'ran-booster' ); ?></a>
@@ -131,7 +131,7 @@ final readonly class ManagedPluginFailureRows {
 				<div class="update-message notice inline notice-error notice-alt" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global">
 					<div data-ran-booster-ui-notice-content>
 						<p>
-							<strong><?php esc_html_e( 'RAN Booster automatic deployment failed.', 'ran-booster' ); ?></strong>
+							<strong><?php esc_html_e( 'Booster automatic deployment failed.', 'ran-booster' ); ?></strong>
 							<?php echo wp_kses_post( DeploymentOutcomeMessage::for_code_html( (string) $failure['outcome_code'] ) ); ?>
 							<a href="<?php echo esc_url( $this->activity_url( $failure ) ); ?>"><?php esc_html_e( 'Review deployment', 'ran-booster' ); ?></a>
 							<?php if ( is_string( $failure['credential_id'] ) && '' !== $failure['credential_id'] && ! PackageMutationGuard::file_mods_disabled() ) { ?>

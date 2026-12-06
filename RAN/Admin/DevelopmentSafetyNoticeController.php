@@ -58,7 +58,7 @@ final class DevelopmentSafetyNoticeController {
 		$user_id = get_current_user_id();
 		if ( $user_id < 1 ) {
 			return wp_send_json_error(
-				array( 'message' => __( 'RAN Booster could not identify the current administrator.', 'ran-booster' ) ),
+				array( 'message' => __( 'Booster could not identify the current administrator.', 'ran-booster' ) ),
 				403
 			);
 		}
@@ -71,7 +71,7 @@ final class DevelopmentSafetyNoticeController {
 			if ( NoticePreference::MODE_ACKNOWLEDGE !== $mode
 				|| ! $this->preferences->save( $user_id, CoreSelfUpdateDevelopmentNotice::USER_META_KEY, $state, $mode ) ) {
 				return wp_send_json_error(
-					array( 'message' => __( 'RAN Booster could not remember the notice dismissal.', 'ran-booster' ) ),
+					array( 'message' => __( 'Booster could not remember the notice dismissal.', 'ran-booster' ) ),
 					500
 				);
 			}
@@ -95,7 +95,7 @@ final class DevelopmentSafetyNoticeController {
 				self::LOCAL_DEVELOPMENT_SURFACES
 			) ) {
 			return wp_send_json_error(
-				array( 'message' => __( 'RAN Booster could not remember the notice dismissal.', 'ran-booster' ) ),
+				array( 'message' => __( 'Booster could not remember the notice dismissal.', 'ran-booster' ) ),
 				500
 			);
 		}

@@ -138,7 +138,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 
 		self::assertSame( 1, substr_count( $populated_html, self::PROVIDER_REASON ) );
 		self::assertSame( 1.0, $populated_xpath->evaluate( 'count(//a[normalize-space(.)="Manage credentials"])' ) );
-		self::assertSame( 1.0, $populated_xpath->evaluate( 'count(//a[normalize-space(.)="Manage signing secrets"])' ) );
+		self::assertSame( 1.0, $populated_xpath->evaluate( 'count(//a[normalize-space(.)="Manage webhook secrets"])' ) );
 		self::assertSame( 1.0, $populated_xpath->evaluate( 'count(//form[input[@name="ran_booster[action]" and @value="save-public-lookup-profile"]]//button[@type="submit" and not(@disabled)])' ) );
 		self::assertStringNotContainsString( 'ran-booster-open-credential-modal', $populated_html );
 	}
@@ -919,7 +919,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 
 		self::assertStringContainsString( '<span>16 of 16 secrets</span>', $html );
 		self::assertStringNotContainsString( 'ran-booster-secret-page-size', $html );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-webhook-capacity-note" and contains(., "Limit of 16 signing secrets reached.") and contains(., "shared owner secret")])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-webhook-capacity-note" and contains(., "Limit of 16 webhook secrets reached.") and contains(., "shared owner secret")])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-webhook-capacity-note" and normalize-space(.)="Add webhook secret"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[not(@disabled) and normalize-space(.)="Add webhook secret"])' ) );
 		self::assertSame( 16.0, $xpath->evaluate( 'count(//button[not(@disabled) and normalize-space(.)="Edit"])' ), 'Saved secrets stay editable at the limit.' );
@@ -960,7 +960,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$html  = $this->render_provider( 'overview', array(), $webhooks );
 		$xpath = $this->xpath( $html );
 
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//a[normalize-space(.)="Manage signing secrets"])' ), 'Retired-scope secrets count as rows, so the overview leads to them.' );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//a[normalize-space(.)="Manage webhook secrets"])' ), 'Retired-scope secrets count as rows, so the overview leads to them.' );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[normalize-space(.)="Add webhook secret"])' ) );
 		self::assertStringNotContainsString( 'data-modal="webhook"', $html );
 	}
@@ -971,7 +971,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 
 		$secrets = $this->xpath( $this->render_provider( 'signing-secrets', array(), $this->many_webhooks( 16 ) ) );
 
-		self::assertSame( 1.0, $secrets->evaluate( 'count(//p[@id="ran-booster-webhook-capacity-note" and contains(., "Limit of 16 signing secrets reached.")])' ) );
+		self::assertSame( 1.0, $secrets->evaluate( 'count(//p[@id="ran-booster-webhook-capacity-note" and contains(., "Limit of 16 webhook secrets reached.")])' ) );
 		self::assertSame( 1.0, $secrets->evaluate( 'count(//*[@id="ran-booster-provider-file-mods-notice"])' ) );
 		self::assertSame( 1.0, $secrets->evaluate( 'count(//button[@disabled and @aria-describedby="' . $both . '" and normalize-space(.)="Add webhook secret"])' ) );
 	}
@@ -988,7 +988,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			self::assertSame( 0.0, $xpath->evaluate( 'count(//button[normalize-space(.)="Edit"])' ), 'Owner scope is no longer offered, so no secret can be edited into it.' );
 			self::assertStringContainsString( 'Owner (no longer offered) · owner1', $html );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@disabled and @aria-describedby="ran-booster-webhook-capacity-note" and normalize-space(.)="Add webhook secret"])' ) );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-webhook-capacity-note" and normalize-space(.)="Limit of 16 signing secrets reached. Remove a secret before adding another."])' ), 'No shared owner advice when owner scope is not offered.' );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-webhook-capacity-note" and normalize-space(.)="Limit of 16 webhook secrets reached. Remove a secret before adding another."])' ), 'No shared owner advice when owner scope is not offered.' );
 		}
 	}
 
@@ -997,7 +997,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$webhooks = $this->many_webhooks( 17 );
 
 		$overview = $this->xpath( $this->render_provider( 'overview', array(), $webhooks, array(), array() ) );
-		self::assertSame( 1.0, $overview->evaluate( 'count(//a[normalize-space(.)="Manage signing secrets"])' ) );
+		self::assertSame( 1.0, $overview->evaluate( 'count(//a[normalize-space(.)="Manage webhook secrets"])' ) );
 		self::assertSame( 0.0, $overview->evaluate( 'count(//button[normalize-space(.)="Add webhook secret"])' ) );
 
 		$html    = $this->render_provider( 'signing-secrets', array(), $webhooks, array(), array() );

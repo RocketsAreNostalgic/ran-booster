@@ -75,12 +75,12 @@ $retained_readiness          = true === ( $package_branch_readiness['retained'] 
 // Labels are escaped HTML; only the signing-secret label carries a link, to the repository's webhook setup.
 $secret_url   = true === ( $provider_webhook_available ?? false ) ? $provider_settings_url : null;
 $secret_label = match ( $secret_coverage ) {
-	'repository' => esc_html__( 'A repository-specific signing secret is saved.', 'ran-booster' ),
-	'shared' => esc_html__( 'A shared owner signing secret covers this repository.', 'ran-booster' ),
+	'repository' => esc_html__( 'A repository-specific webhook secret is saved.', 'ran-booster' ),
+	'shared' => esc_html__( 'A shared owner webhook secret covers this repository.', 'ran-booster' ),
 	/* translators: 1: opening link tag to the repository's webhook setup; 2: closing link tag. */
-	'none' => \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( __( 'No matching local %1$ssigning secret%2$s is saved.', 'ran-booster' ), $secret_url, true ),
+	'none' => \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( __( 'No matching local %1$swebhook secret%2$s is saved.', 'ran-booster' ), $secret_url, true ),
 	/* translators: 1: opening link tag to the repository's webhook setup; 2: closing link tag. */
-	default => \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( __( 'Local %1$ssigning-secret%2$s status is unavailable.', 'ran-booster' ), $secret_url, true ),
+	default => \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::link_sentence( __( 'Local %1$swebhook-secret%2$s status is unavailable.', 'ran-booster' ), $secret_url, true ),
 };
 // The webhook screens' primary site reason; an unknown cause has no destination yet.
 $receiver_reason = \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::primary_site_reason( $site_reasons );
@@ -392,14 +392,14 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 				<?php if ( $retained_readiness ) { ?>
 				<li class="ran-booster-readiness-item <?php echo $secret_ready ? 'is-ok' : 'is-warning'; ?>">
 					<span class="ran-booster-readiness-icon" aria-hidden="true"></span>
-					<strong><?php esc_html_e( 'Signing secret', 'ran-booster' ); ?></strong>
+					<strong><?php esc_html_e( 'Webhook secret', 'ran-booster' ); ?></strong>
 					<span>
 						<?php echo wp_kses_post( $secret_label ); ?>
 					</span>
 				</li>
 				<li class="ran-booster-readiness-item <?php echo $receiver_ready ? 'is-ok' : 'is-warning'; ?>">
 					<span class="ran-booster-readiness-icon" aria-hidden="true"></span>
-					<strong><?php esc_html_e( 'Local receiver', 'ran-booster' ); ?></strong>
+					<strong><?php esc_html_e( 'Webhook receiver', 'ran-booster' ); ?></strong>
 					<span>
 						<?php echo wp_kses_post( $receiver_label ); ?>
 					</span>

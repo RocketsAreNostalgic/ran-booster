@@ -266,10 +266,10 @@ final class RepositoryWebhookManagementControls {
 		$open     = 'is-ok' === ( $items[2]['state'] ?? '' ) || $operation_notice;
 		?>
 		<section class="ran-booster-settings-section ran-booster-repository-webhook-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-webhook-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-				<?php echo RepositoryPublishing::header( __( 'Branch publishing', 'ran-booster' ), 'ran-booster-repository-webhook-heading', $in_use, $link['url'], $link['label'], $in_use ? __( 'Manual updates work without setting up Push-to-deploy.', 'ran-booster' ) : '' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Shared header escapes its parts. ?>
+				<?php echo RepositoryPublishing::header( __( 'Branch publishing', 'ran-booster' ), 'ran-booster-repository-webhook-heading', $in_use, $link['url'], $link['label'], $in_use ? __( 'Manual updates work without setting up Push-to-Deploy.', 'ran-booster' ) : '' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Shared header escapes its parts. ?>
 			<div class="ran-booster-settings-section__body">
 				<div class="ran-booster-repository-publishing__tier">
-				<h4 id="ran-booster-repository-webhook-automation-heading" class="ran-booster-repository-publishing__subheading"><?php esc_html_e( 'Push-to-deploy', 'ran-booster' ); ?><?php echo $this->automation_badge( $items, $in_use ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes its label. ?></h4>
+				<h4 id="ran-booster-repository-webhook-automation-heading" class="ran-booster-repository-publishing__subheading"><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?><?php echo $this->automation_badge( $items, $in_use ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes its label. ?></h4>
 				<p class="ran-booster-section__description ran-booster-repository-publishing__strapline"><?php esc_html_e( 'Automatic updates remain configured separately for each package.', 'ran-booster' ); ?></p>
 				<?php if ( array() !== $notices ) { ?>
 				<div class="ran-booster-repository-webhook-management__notices">
@@ -342,12 +342,12 @@ final class RepositoryWebhookManagementControls {
 				'state'   => 'is-pending',
 			),
 			array(
-				'label'   => __( 'Signing profile', 'ran-booster' ),
-				'message' => __( 'Git provider configuration is incomplete, so Booster did not inspect signing-secret availability.', 'ran-booster' ),
+				'label'   => __( 'Webhook secret', 'ran-booster' ),
+				'message' => __( 'Git provider configuration is incomplete, so Booster did not inspect webhook-secret availability.', 'ran-booster' ),
 				'state'   => 'is-pending',
 			),
 			array(
-				'label'   => __( 'Git provider receiver', 'ran-booster' ),
+				'label'   => __( 'Webhook receiver', 'ran-booster' ),
 				'message' => __( 'Git provider configuration is incomplete, so Booster did not inspect receiver readiness.', 'ran-booster' ),
 				'state'   => 'is-pending',
 			),
@@ -415,18 +415,18 @@ final class RepositoryWebhookManagementControls {
 				'state'   => 0 < $automatic_count ? 'is-ok' : 'is-pending',
 			),
 			array(
-				'label'   => __( 'Signing profile', 'ran-booster' ),
+				'label'   => __( 'Webhook secret', 'ran-booster' ),
 				'message' => match ( $secret_coverage ) {
-					'repository', 'shared' => __( 'A signing secret is ready for this repository.', 'ran-booster' ),
-					/* translators: 1: opening link tag to the provider's signing secrets; 2: closing link tag. */
-					'none' => WebhookDisplayModel::link_sentence( __( 'This repository needs a %1$ssigning secret%2$s.', 'ran-booster' ), $this->display->provider_settings_url( $provider_code, 'signing-secrets' ), true ),
-					/* translators: 1: opening link tag to the provider's signing secrets; 2: closing link tag. */
-					default => WebhookDisplayModel::link_sentence( __( 'Booster could not confirm the %1$ssigning secret%2$s.', 'ran-booster' ), $this->display->provider_settings_url( $provider_code, 'signing-secrets' ), true ),
+					'repository', 'shared' => __( 'A webhook secret is ready for this repository.', 'ran-booster' ),
+					/* translators: 1: opening link tag to the provider's webhook secrets; 2: closing link tag. */
+					'none' => WebhookDisplayModel::link_sentence( __( 'This repository needs a %1$swebhook secret%2$s.', 'ran-booster' ), $this->display->provider_settings_url( $provider_code, 'signing-secrets' ), true ),
+					/* translators: 1: opening link tag to the provider's webhook secrets; 2: closing link tag. */
+					default => WebhookDisplayModel::link_sentence( __( 'Booster could not confirm the %1$swebhook secret%2$s.', 'ran-booster' ), $this->display->provider_settings_url( $provider_code, 'signing-secrets' ), true ),
 				},
 				'state'   => in_array( $secret_coverage, array( 'repository', 'shared' ), true ) ? 'is-ok' : ( 'none' === $secret_coverage ? 'is-warning' : 'is-pending' ),
 			),
 			array(
-				'label'   => __( 'Git provider receiver', 'ran-booster' ),
+				'label'   => __( 'Webhook receiver', 'ran-booster' ),
 				'message' => $receiver_ready
 					? esc_html( WebhookDisplayModel::receiver_ready_message() )
 					: ( null !== $site_reason ? (string) WebhookDisplayModel::site_reason_message( $site_reason, true ) : esc_html__( 'Webhook setup is unavailable until Booster can confirm this managed repository.', 'ran-booster' ) ),
@@ -452,11 +452,11 @@ final class RepositoryWebhookManagementControls {
 	private function render_repository_webhook_lifecycle( array $items, bool $inactive = false ): void {
 		$steps = array(
 			array(
-				'label' => __( 'Site receiver', 'ran-booster' ),
+				'label' => __( 'Webhook receiver', 'ran-booster' ),
 				'item'  => $items[2] ?? null,
 			),
 			array(
-				'label' => __( 'Signing secret', 'ran-booster' ),
+				'label' => __( 'Webhook secret', 'ran-booster' ),
 				'item'  => $items[1] ?? null,
 			),
 			array(

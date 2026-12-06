@@ -262,7 +262,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 					'target'   => 'workspace',
 					'secret'   => 'secret-canary-webhook-secret-value',
 				),
-				'Push-to-Deploy secret saved.',
+				'Webhook secret saved.',
 			),
 			'delete webhook' => array(
 				array(
@@ -270,7 +270,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 					'provider' => 'fixture',
 					'id'       => 'webhook_existing',
 				),
-				'Push-to-Deploy secret removed.',
+				'Webhook secret removed.',
 			),
 		);
 	}
@@ -483,7 +483,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 					'provider' => 'fixture',
 					'id'       => '',
 				),
-				'Choose a Push-to-Deploy secret to remove.',
+				'Choose a webhook secret to remove.',
 			),
 		);
 	}
@@ -560,7 +560,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			self::assertSame( $enhanced, $this->last_interaction?->enhanced_redirect );
 			self::assertSame( 'success', $response->kind );
 			// The signed result text stays the short acknowledgement; the page notice carries the list.
-			self::assertSame( 'Push-to-Deploy secret saved.', $response->feedback_message );
+			self::assertSame( 'Webhook secret saved.', $response->feedback_message );
 			self::assertSame( 'webhook_owner', $query[ ProviderProfileAdminController::ROTATED_SECRET ] ?? null );
 			self::assertSame( ProviderProfileAdminController::rotation_args( 'fixture', 'webhook_owner' ), ProviderProfileAdminController::verified_rotation( 'fixture', $query ) );
 			self::assertSame( array(), ProviderProfileAdminController::verified_rotation( 'other', $query ), 'The marker is bound to its provider.' );
@@ -579,7 +579,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			$this->tearDown();
 			$this->setUp();
 			$response = $this->save_changed_webhook( $case[0], $case[1], $case[2], $case[3] );
-			self::assertSame( 'Push-to-Deploy secret saved.', $response->feedback_message, $name );
+			self::assertSame( 'Webhook secret saved.', $response->feedback_message, $name );
 			self::assertSame( '', $this->rotated_secret( $response ), $name );
 		}
 	}
@@ -1802,7 +1802,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertThat( $response, self::logicalNot( self::isNull() ) );
 		self::assertSame( 'validation_failure', $response->kind );
 		self::assertSame(
-			'A Push-to-Deploy secret already exists for this owner or repository. Edit the existing secret instead.',
+			'A webhook secret already exists for this owner or repository. Edit the existing secret instead.',
 			$response->feedback_message
 		);
 		self::assertStringNotContainsString( 'secret-canary', $response->feedback_message );
@@ -1839,7 +1839,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertThat( $response, self::logicalNot( self::isNull() ) );
 		self::assertSame( 'validation_failure', $response->kind );
 		self::assertSame(
-			'This Git provider already has its limit of ' . $limit . ' signing secrets. Use one shared owner secret for several repositories, or remove a secret before adding another.',
+			'This Git provider already has its limit of ' . $limit . ' webhook secrets. Use one shared owner secret for several repositories, or remove a secret before adding another.',
 			$response->feedback_message
 		);
 	}
@@ -1847,8 +1847,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	/** @return array<string, array{list<WebhookScopeMetadata>, string}> */
 	public static function providers_without_owner_scope(): array {
 		return array(
-			'repository only' => array( array( new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository' ) ), 'This Git provider already has its limit of 16 signing secrets. Remove a secret before adding another.' ),
-			'no scopes'       => array( array(), 'Choose a supported Push-to-Deploy scope.' ),
+			'repository only' => array( array( new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository' ) ), 'This Git provider already has its limit of 16 webhook secrets. Remove a secret before adding another.' ),
+			'no scopes'       => array( array(), 'Choose a supported webhook secret scope.' ),
 		);
 	}
 

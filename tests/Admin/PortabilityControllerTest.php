@@ -230,7 +230,7 @@ final class PortabilityControllerTest extends TestCase {
 		self::assertStringContainsString( 'Settings differ from the Blueprint.', $html );
 		self::assertStringContainsString( 'old&lt;branch&gt;', $html );
 		self::assertStringContainsString( 'Release asset', $html );
-		self::assertStringContainsString( 'Release channel', $html );
+		self::assertStringContainsString( 'Release track', $html );
 		self::assertStringContainsString( 'Cannot apply', $html );
 	}
 
@@ -268,7 +268,7 @@ final class PortabilityControllerTest extends TestCase {
 		self::assertStringContainsString( 'Requested configuration', $html );
 		self::assertStringContainsString( '&lt;script&gt;current&lt;/script&gt;', $html );
 		self::assertStringContainsString( '&lt;img src=x&gt;', $html );
-		self::assertStringContainsString( 'Release channel', $html );
+		self::assertStringContainsString( 'Release track', $html );
 		self::assertStringNotContainsString( '<script>', $html );
 		self::assertStringNotContainsString( '<img src=x>', $html );
 	}
@@ -363,9 +363,9 @@ final class PortabilityControllerTest extends TestCase {
 			),
 			1 => array(
 				'action'  => 'install',
-				'summary' => 'GitHub: owner/rel · Releases (Prerelease)',
+				'summary' => 'GitHub: owner/rel · Releases (Preview)',
 				'reason'  => 'Ready to migrate; all checks passed.',
-				'details' => array( 'Git provider: GitHub', 'Repository: owner/rel', 'Source: Release asset', 'Release channel: prerelease' ),
+				'details' => array( 'Git provider: GitHub', 'Repository: owner/rel', 'Source: Release asset', 'Release track: prerelease' ),
 			),
 			2 => array(
 				'action'  => 'adopt',
@@ -377,7 +377,7 @@ final class PortabilityControllerTest extends TestCase {
 				'action'  => 'adopt',
 				'summary' => 'GitHub: owner/adopted-release · Releases (Stable)',
 				'reason'  => 'Repository owner/repository verified. Release readiness will be checked when applying; files and activation will be preserved.',
-				'details' => array( 'Git provider: GitHub', 'Repository: owner/adopted-release', 'Source: Release asset', 'Release channel: stable' ),
+				'details' => array( 'Git provider: GitHub', 'Repository: owner/adopted-release', 'Source: Release asset', 'Release track: stable' ),
 			),
 			4 => array(
 				'action'  => 'adopt',

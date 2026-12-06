@@ -92,7 +92,7 @@ $ran_admin_shell = array(
 		'width'  => 32,
 		'height' => 32,
 	),
-	'navigation_label' => __( 'RAN Booster sections', 'ran-booster' ),
+	'navigation_label' => __( 'Booster sections', 'ran-booster' ),
 	'navigation'       => $ran_admin_shell_navigation,
 );
 
@@ -126,7 +126,7 @@ if ( in_array( $view, array( 'packages/create', 'packages/edit', 'packages/recov
 			'label' => $provider['label'],
 			'url'   => $overview_url,
 		),
-		array( 'label' => 'credentials' === $provider_view ? __( 'Manage Credentials', 'ran-booster' ) : __( 'Manage Signing Secrets', 'ran-booster' ) ),
+		array( 'label' => 'credentials' === $provider_view ? __( 'Credentials', 'ran-booster' ) : __( 'Webhook secrets', 'ran-booster' ) ),
 	);
 } elseif ( 'index' === $view && 'provider.php' === ( $tab_view ?? '' ) && 'overview' === ( $provider_view ?? '' ) && '' !== ( $requested_repository_id ?? '' ) && isset( $provider, $overview_url, $repository_list_url ) ) {
 	$repository_crumb                     = is_array( $selected_repository_row ?? null ) && is_string( $selected_repository_row['repository'] ?? null ) ? trim( $selected_repository_row['repository'] ) : '';

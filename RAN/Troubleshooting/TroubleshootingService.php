@@ -268,7 +268,7 @@ final class TroubleshootingService {
 		$sections[ __( 'Core updates', 'ran-booster' ) ][ __( 'Last operator check code', 'ran-booster' ) ]    = is_string( $code ) && strlen( $code ) <= 64 && preg_match( '/\A[a-z]+(?:_[a-z]+)*\z/', $code ) === 1 ? $code : __( 'Unavailable', 'ran-booster' );
 		$payload['installation_details'] = $sections;
 		$payload['github_supplier']      = $github['message'] ?? null;
-		$lines                           = array( 'RAN Booster installation context', __( 'Local declarations only; these claims do not verify publisher identity or remote access.', 'ran-booster' ) );
+		$lines                           = array( 'Booster installation context', __( 'Local declarations only; these claims do not verify publisher identity or remote access.', 'ran-booster' ) );
 		foreach ( $sections as $heading => $rows ) {
 			$lines[] = '';
 			$lines[] = $heading;
@@ -710,7 +710,7 @@ final class TroubleshootingService {
 	 */
 	private function report( array $results, bool $partial, ?string $partial_reason ): string {
 		$lines = array(
-			'RAN Booster troubleshooting report',
+			'Booster troubleshooting report',
 			'Partial: ' . ( $partial ? 'yes' : 'no' ),
 			'Partial reason: ' . ( $partial_reason ?? 'none' ),
 		);

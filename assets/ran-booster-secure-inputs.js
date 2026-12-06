@@ -1224,7 +1224,7 @@
 						__('%s repository credential', 'ran-booster'),
 						providerLabel
 					)
-				: __('Push-to-Deploy secret', 'ran-booster');
+				: __('webhook secret', 'ran-booster');
 		modal.querySelector('.ran-booster-dialog__title').textContent = isEdit
 			? sprintf(
 					/* translators: %s is the item being edited. */

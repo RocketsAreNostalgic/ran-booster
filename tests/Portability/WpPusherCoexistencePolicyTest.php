@@ -81,7 +81,7 @@ final class WpPusherCoexistencePolicyTest extends TestCase {
 		$this->addToAssertionCount( 1 );
 
 		$this->expectException( RuntimeException::class );
-		$this->expectExceptionMessage( 'cannot be activated while RAN Booster is active' );
+		$this->expectExceptionMessage( 'cannot be activated while Booster is active' );
 		WpPusherCoexistencePolicy::block_wp_pusher_activation( WpPusherCoexistencePolicy::WP_PUSHER_PLUGIN );
 	}
 }

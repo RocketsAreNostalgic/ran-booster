@@ -791,7 +791,7 @@ test('malformed Notice host, content or primary vetoes every scoped response', (
 				assertQuietStatus(h, form.status);
 			} else {
 				assert.equal(form.toggle.checked, true);
-				assert.equal(form.status.textContent, 'Disabled');
+				assert.equal(form.status.textContent, 'Off');
 			}
 		}
 	}
@@ -804,7 +804,7 @@ test('legacy cached error without Notice children can report uncertainty', () =>
 	legacy.toggle.checked = true;
 	const xhr = start(h, legacy);
 	h.doc('htmx:afterRequest', { detail: { xhr } });
-	assert.equal(legacy.status.textContent, 'Disabled');
+	assert.equal(legacy.status.textContent, 'Off');
 	assert.match(legacy.error.textContent, /unconfirmed/i);
 	assertSpokenError(h, legacy.error);
 	assert.equal(legacy.token, 'original');
@@ -857,13 +857,13 @@ test('the script releases the first-paint hold and leaves Save visible without H
 
 test('badge remains confirmed during pending work and adopts the successful projection', () => {
 	const h = harness();
-	assert.equal(h.toggle.status.textContent, 'Disabled');
+	assert.equal(h.toggle.status.textContent, 'Off');
 	h.toggle.toggle.checked = true;
 	h.doc('change', { target: h.toggle.toggle });
 	const xhr = start(h, h.toggle);
-	assert.equal(h.toggle.status.textContent, 'Disabled');
-	assert.ok(h.toggle.status.writes.every((item) => item === 'Disabled'));
-	assert.equal(h.toggle.status.events.at(-1).label, 'Disabled');
+	assert.equal(h.toggle.status.textContent, 'Off');
+	assert.ok(h.toggle.status.writes.every((item) => item === 'Off'));
+	assert.equal(h.toggle.status.events.at(-1).label, 'Off');
 	assert.equal(h.toggle.status.events.at(-1).intent, 'none');
 	h.doc('htmx:beforeOnLoad', { detail: { xhr } });
 	const next = h.replace(
@@ -871,7 +871,7 @@ test('badge remains confirmed during pending work and adopts the successful proj
 	);
 	h.doc('htmx:afterSwap', { detail: { xhr } });
 	h.doc('htmx:afterRequest', { detail: { xhr } });
-	assert.equal(next.status.textContent, 'Enabled');
+	assert.equal(next.status.textContent, 'On');
 	assert.equal(next.status.events.at(-1).intent, 'stable');
 	assert.equal(
 		next.status.getAttribute('data-ran-booster-badge-intent'),
@@ -903,10 +903,7 @@ test('failure preserves newer opposite and B to A to B intent independently of c
 		h.doc('htmx:afterRequest', { detail: { xhr } });
 		h.flush();
 		assert.equal(next.toggle.checked, sequence.at(-1));
-		assert.equal(
-			next.status.textContent,
-			confirmed ? 'Enabled' : 'Disabled'
-		);
+		assert.equal(next.status.textContent, confirmed ? 'On' : 'Off');
 		assert.equal(next.error.hidden, false);
 		assert.equal(next.submissions.length, 0);
 		assert.equal(next.token, 'current');
@@ -932,7 +929,7 @@ test('lost explicit retry replaces a previous rejection with an unconfirmed aler
 	assert.equal(next.error.primary.textContent, 'Settings were not saved.');
 	assert.equal(next.error.hidden, false);
 	assert.equal(next.toggle.checked, false);
-	assert.equal(next.status.textContent, 'Disabled');
+	assert.equal(next.status.textContent, 'Off');
 
 	next.toggle.checked = true;
 	h.doc('change', { target: next.toggle });
@@ -944,7 +941,7 @@ test('lost explicit retry replaces a previous rejection with an unconfirmed aler
 	assert.match(next.error.textContent, /save unconfirmed/i);
 	assert.equal(next.error.hidden, false);
 	assertSpokenError(h, next.error);
-	assert.equal(next.status.textContent, 'Disabled');
+	assert.equal(next.status.textContent, 'Off');
 	assert.equal(next.toggle.checked, true);
 	assert.equal(next.token, 'current');
 	assert.equal(next.retry.hidden, false);
@@ -967,7 +964,7 @@ test('postcommit cleanup failure shows confirmed new badge without a success', (
 	);
 	h.doc('htmx:afterSwap', { detail: { xhr } });
 	h.doc('htmx:afterRequest', { detail: { xhr } });
-	assert.equal(next.status.textContent, 'Enabled');
+	assert.equal(next.status.textContent, 'On');
 	assert.equal(next.toggle.checked, true);
 	assert.equal(next.retry.hidden, false);
 	assert.equal(next.error.hidden, false);
@@ -985,7 +982,7 @@ test('response lacking both a success marker and error stays unconfirmed with or
 	);
 	h.doc('htmx:afterSwap', { detail: { xhr } });
 	h.doc('htmx:afterRequest', { detail: { xhr } });
-	assert.equal(next.status.textContent, 'Disabled');
+	assert.equal(next.status.textContent, 'Off');
 	assert.equal(next.toggle.checked, true);
 	assert.equal(next.token, 'original');
 	assert.equal(next.retry.hidden, false);
@@ -1011,7 +1008,7 @@ test('malformed toggle responses retain badge, original token and retryable aler
 			true
 		);
 		h.doc('htmx:afterRequest', { detail: { xhr } });
-		assert.equal(h.toggle.status.textContent, 'Disabled');
+		assert.equal(h.toggle.status.textContent, 'Off');
 		assert.equal(h.toggle.toggle.checked, true);
 		assert.equal(h.toggle.token, 'original');
 		assert.equal(h.toggle.error.hidden, false);
@@ -1038,7 +1035,7 @@ test('stopped queue retains waiting toggle intent and numeric draft', () => {
 	h.doc('htmx:afterRequest', { detail: { xhr } });
 	h.flush();
 	assert.equal(other.toggle.checked, true);
-	assert.equal(other.status.textContent, 'Disabled');
+	assert.equal(other.status.textContent, 'Off');
 	assertSpokenError(h, other.error);
 	assert.equal(other.retry.hidden, false);
 	assert.equal(other.submissions.length, 0);
@@ -1106,7 +1103,7 @@ test('unknown outcome retains original token and requires explicit retry', () =>
 	h.doc('htmx:afterRequest', { detail: { xhr } });
 	assert.equal(pending(t), true);
 	assert.equal(t.retry.hidden, false);
-	assert.equal(t.status.textContent, 'Disabled');
+	assert.equal(t.status.textContent, 'Off');
 	assert.match(t.error.textContent, /unconfirmed/i);
 	assertSpokenError(h, t.error);
 	t.toggle.checked = false;
@@ -1374,7 +1371,7 @@ test('HTMX-focused current native replacement sends failed switch response to No
 	h.doc('htmx:afterSwap', { detail: { xhr } });
 	assert.equal(h.document.activeElement, next.error);
 	assert.equal(next.toggle.checked, true);
-	assert.equal(next.status.textContent, 'Disabled');
+	assert.equal(next.status.textContent, 'Off');
 	assert.equal(h.toggle.submissions.length, 1);
 });
 
@@ -1475,7 +1472,7 @@ test('failed server response restores confirmed value and requires explicit retr
 	});
 	assert.equal(next.toggle.checked, false);
 	assert.equal(pending(next), false);
-	assert.equal(next.status.textContent, 'Disabled');
+	assert.equal(next.status.textContent, 'Off');
 	assert.equal(next.error.hidden, false);
 	assert.equal(next.retry.hidden, false);
 	next.toggle.checked = true;
@@ -1584,7 +1581,7 @@ test('saved marker without a valid success header remains unconfirmed', () => {
 		h.doc('htmx:afterRequest', { detail: { xhr } });
 		assert.equal(pending(next), true);
 		assert.equal(next.retry.hidden, false);
-		assert.equal(next.status.textContent, 'Disabled');
+		assert.equal(next.status.textContent, 'Off');
 		assert.match(next.error.textContent, /unconfirmed/i);
 		assertSpokenError(h, next.error);
 	}
@@ -1610,7 +1607,7 @@ test('a later conflicting toggle snapshot does not replay the captured intent', 
 	assert.equal(next.submissions.length, 0);
 	assert.equal(next.retry.hidden, false);
 	assert.equal(pending(next), false);
-	assert.equal(next.status.textContent, 'Disabled');
+	assert.equal(next.status.textContent, 'Off');
 	assert.match(next.error.textContent, /current saved values/i);
 	assert.equal(next.token, 'newer');
 	assert.equal(
@@ -1659,7 +1656,7 @@ test('toggle change during flight is not replayed if the saved snapshot conflict
 	h.flush();
 	assert.equal(next.submissions.length, 0);
 	assert.equal(next.retry.hidden, false);
-	assert.equal(next.status.textContent, 'Disabled');
+	assert.equal(next.status.textContent, 'Off');
 	assert.match(next.error.textContent, /current saved values/i);
 });
 
@@ -1687,7 +1684,7 @@ test('out-of-band and duplicate swaps do not process the General response', () =
 	const xhr = start(h, h.toggle);
 	h.doc('htmx:beforeOnLoad', { detail: { xhr } });
 	h.doc('htmx:afterSwap', { target: { id: 'notices' }, detail: { xhr } });
-	assert.equal(h.toggle.status.textContent, 'Disabled');
+	assert.equal(h.toggle.status.textContent, 'Off');
 	const next = h.replace(
 		h.make('hide', { checked: true, confirmed: true, saved: true })
 	);
@@ -1755,7 +1752,7 @@ test('non-string success message does not confirm a saved marker', () => {
 		h.doc('htmx:afterRequest', { detail: { xhr } });
 		assert.equal(pending(next), true);
 		assert.equal(next.token, 'original');
-		assert.equal(next.status.textContent, 'Disabled');
+		assert.equal(next.status.textContent, 'Off');
 		assert.match(next.error.textContent, /unconfirmed/i);
 	}
 });
@@ -1906,7 +1903,7 @@ test('a switch save that times out ends unconfirmed with retry and no success', 
 	assert.equal(t.error.hidden, false);
 	assertSpokenError(h, t.error);
 	assert.equal(t.retry.hidden, false);
-	assert.equal(t.status.textContent, 'Disabled');
+	assert.equal(t.status.textContent, 'Off');
 	assert.equal(t.status.events.at(-1).intent, 'none');
 	assert.equal(
 		h.window.announcements.filter(({ message }) => /saved/i.test(message))
@@ -1954,7 +1951,7 @@ test('a late response after a timeout cannot turn the unconfirmed save into succ
 	assert.equal(late.defaultPrevented, true);
 	assert.match(t.error.textContent, /save unconfirmed/i);
 	assert.equal(t.error.hidden, false);
-	assert.equal(t.status.textContent, 'Disabled');
+	assert.equal(t.status.textContent, 'Off');
 	assert.equal(t.retry.hidden, false);
 	assert.equal(h.window.announcements.length, 0);
 });

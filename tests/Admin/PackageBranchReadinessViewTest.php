@@ -117,11 +117,11 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringContainsString( 'panel=repositories&amp;repository=repo-42&amp;repository_view=branch', $html );
 		self::assertStringNotContainsString( '#ran-booster-managed-webhook-repositories-heading', $html );
 		self::assertStringNotContainsString( 'Remote webhook', $html );
-		self::assertStringNotContainsString( 'Signing secret', $html );
-		self::assertStringNotContainsString( 'Local receiver', $html );
-		self::assertStringNotContainsString( 'A repository-specific signing secret is saved.', $html );
+		self::assertStringNotContainsString( 'Webhook secret', $html );
+		self::assertStringNotContainsString( 'Webhook receiver', $html );
+		self::assertStringNotContainsString( 'A repository-specific webhook secret is saved.', $html );
 		self::assertStringNotContainsString( 'href="https://github.com/owner/example/settings/hooks"', $html );
-		self::assertStringNotContainsString( 'Manage signing secrets', $html );
+		self::assertStringNotContainsString( 'Webhook secrets', $html );
 		self::assertStringNotContainsString( 'Setup instructions', $html );
 		self::assertStringNotContainsString( 'Booster Activity', $html );
 		self::assertStringNotContainsString( 'ran-booster-readiness-actions__links', $html );
@@ -287,7 +287,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringContainsString( 'id="ran-booster-branch-readiness"', $html );
 		self::assertStringContainsString( 'Pushes are ignored while Releases is active.', $html );
 		self::assertSame( 1, substr_count( $html, '<h4 id="ran-booster-branch-readiness-heading">Branch readiness</h4>' ) );
-		self::assertStringContainsString( 'A repository-specific signing secret is saved.', $html );
+		self::assertStringContainsString( 'A repository-specific webhook secret is saved.', $html );
 		self::assertStringContainsString( 'Webhook receiver: this site has a public HTTPS address.', $html );
 		self::assertStringNotContainsString( '>Needs attention</span>', $html );
 		self::assertStringNotContainsString( '>Check branch</button>', $html, 'A release-managed package gets no check values, so no Check branch.' );
@@ -373,7 +373,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringContainsString( 'Local <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42&amp;repository_view=branch">webhook requirements</a> need attention.', $html );
 		self::assertStringContainsString( 'Manage webhooks', $html );
 		self::assertStringNotContainsString( 'Review WordPress URLs', $html );
-		self::assertStringNotContainsString( 'Manage signing secrets', $html );
+		self::assertStringNotContainsString( 'Webhook secrets', $html );
 		self::assertStringNotContainsString( 'The local webhook endpoint needs attention.', $html );
 		self::assertStringNotContainsString( 'GitHub', $html );
 	}
@@ -1063,8 +1063,8 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Review Booster diagnostics', $html );
 		// The signing-secret link sits inside its sentence and leads to the repository's webhook setup, network-aware.
 		$base = $multisite ? 'https://example.test/wp-admin/network/' : 'https://example.test/wp-admin/';
-		self::assertStringContainsString( 'No matching local <a href="' . $base . 'admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42&amp;repository_view=branch">signing secret</a> is saved.', $html );
-		self::assertStringNotContainsString( 'Manage signing secrets', $html );
+		self::assertStringContainsString( 'No matching local <a href="' . $base . 'admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42&amp;repository_view=branch">webhook secret</a> is saved.', $html );
+		self::assertStringNotContainsString( 'Manage webhook secrets', $html );
 	}
 
 	/** @return array<string, array{0:string|list<string>,1:string,2?:array<string,bool>,3?:bool}> */
@@ -1077,8 +1077,8 @@ final class PackageBranchReadinessViewTest extends TestCase {
 			'database, multisite'                 => array( 'database_unavailable', '~<a href="https://example\.test/wp-admin/network/admin\.php\?page=ran-booster&amp;tab=troubleshooting">database storage</a>~', array(), true ),
 			'secure storage'                      => array( 'secrets_storage_unavailable', '~Webhook setup is paused while <a href="https://example\.test/wp-admin/admin\.php\?page=ran-booster-settings#ran-booster-storage">secure credential storage</a> is unavailable; public repositories still update manually\.~' ),
 			'package inventory, no manual claim'  => array( 'managed_packages_unavailable', '~Webhook setup is paused because Booster couldn&#039;t read its <a href="https://example\.test/wp-admin/admin\.php\?page=ran-booster-plugins">managed packages</a>\.\s*</span>~' ),
-			'address and database, database wins' => array( array( 'callback_requires_public_https', 'database_unavailable' ), '~<strong>Local receiver</strong>\\s*<span>\\s*Webhook setup is paused while Booster&#039;s <a href="[^"]*">database storage</a> needs attention\\.\\s*</span>~' ),
-			'unconfirmed, unlinked'               => array( 'unrecognized_reason', '~<strong>Local receiver</strong>\s*<span>\s*Webhook setup is unavailable until Booster can confirm this managed repository\.\s*</span>~' ),
+			'address and database, database wins' => array( array( 'callback_requires_public_https', 'database_unavailable' ), '~<strong>Webhook receiver</strong>\\s*<span>\\s*Webhook setup is paused while Booster&#039;s <a href="[^"]*">database storage</a> needs attention\\.\\s*</span>~' ),
+			'unconfirmed, unlinked'               => array( 'unrecognized_reason', '~<strong>Webhook receiver</strong>\s*<span>\s*Webhook setup is unavailable until Booster can confirm this managed repository\.\s*</span>~' ),
 		);
 	}
 

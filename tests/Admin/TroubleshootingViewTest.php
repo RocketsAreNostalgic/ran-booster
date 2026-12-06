@@ -2794,15 +2794,15 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( '>Add credential</a>', $html );
 		self::assertStringContainsString( 'data-credential-modal="access"', $html );
 		self::assertStringNotContainsString( 'ran-booster-provider-management-table--access', $html );
-		self::assertStringContainsString( 'id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title">Signing secrets</h3>', $html );
-		self::assertStringContainsString( 'Signing secrets verify repository webhook deliveries.', $html );
+		self::assertStringContainsString( 'id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title">Webhook secrets</h3>', $html );
+		self::assertStringContainsString( 'Webhook secrets verify repository webhook deliveries.', $html );
 		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</button>', $html );
 		self::assertLessThan( strpos( $html, 'id="ran-booster-repository-integrations-heading"' ), strpos( $html, 'id="ran-booster-webhook-secrets-heading"' ) );
-		self::assertSame( 0, substr_count( $html, 'Manage signing secrets' ) );
+		self::assertSame( 0, substr_count( $html, 'Manage webhook secrets' ) );
 		self::assertStringContainsString( 'id="ran-booster-repository-integrations-heading" class="ran-booster-section__title">Repository integrations</h3>', $html );
 		self::assertStringNotContainsString( 'Review managed repositories and available integrations.', $html );
 		self::assertSame( 2, substr_count( $html, 'ran-booster-status-summary--pending' ) );
-		self::assertStringContainsString( '<strong>Webhook signing</strong> <span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">No secret saved</span>', $html );
+		self::assertStringContainsString( '<strong>Webhook secrets</strong> <span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">No secret saved</span>', $html );
 		self::assertStringContainsString( '<strong>No credential saved</strong> <span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">Not set up</span>', $html );
 		self::assertStringNotContainsString( 'ran-booster-status-dot', $html );
 		self::assertStringNotContainsString( 'ran-booster-status-summary--attention', $html );
@@ -2847,7 +2847,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Plugin settings', $html );
 		self::assertStringNotContainsString( 'class="ran-booster-repository-record__details"', $html );
 		self::assertStringNotContainsString( '>Set up in GitHub</a>', $html );
-		self::assertStringContainsString( 'Add Push-to-Deploy secret', $html );
+		self::assertStringContainsString( 'Add webhook secret', $html );
 		self::assertStringContainsString( 'data-credential-modal="webhook"', $html );
 		self::assertStringNotContainsString( 'ran-booster-provider-management-table--webhook', $html );
 		self::assertStringContainsString( 'data-webhook-secret-tools', $html );
@@ -2901,7 +2901,7 @@ final class TroubleshootingViewTest extends TestCase {
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/provider.php';
 		$repository_branch_html = (string) ob_get_clean();
-		self::assertStringContainsString( '>Push-to-deploy</h3>', $repository_branch_html );
+		self::assertStringContainsString( '>Push-to-Deploy</h3>', $repository_branch_html );
 
 		$requested_repository_id = 'stale-repository';
 		$provider_view_data      = $this->provider_view_data( get_defined_vars() );
@@ -2997,7 +2997,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'ran-booster-repository-record--release', $html );
 		self::assertStringContainsString( 'Theme · Releases · 1 package', $html );
 		self::assertStringContainsString( 'Releases', $html );
-		self::assertStringContainsString( 'ran-booster-repository-record__management-detail--info">Push-to-Deploy unavailable</span>', $html );
+		self::assertStringContainsString( 'ran-booster-repository-record__management-detail--info">Ignores pushes</span>', $html );
 		self::assertStringNotContainsString( 'Local signing setup is retained for an easier return to Branch.', $html );
 		self::assertStringNotContainsString( 'Pushes are ignored.', $html );
 		self::assertSame( 0, substr_count( $html, 'disabled aria-disabled="true"' ) );
@@ -3023,7 +3023,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Pushes are ignored.', $without_evidence );
 		self::assertStringNotContainsString( 'release-source', $without_evidence );
 		self::assertStringContainsString( 'Theme · Releases · 1 package', $without_evidence );
-		self::assertStringContainsString( 'Push-to-Deploy unavailable', $without_evidence );
+		self::assertStringContainsString( 'Ignores pushes', $without_evidence );
 		self::assertStringNotContainsString( 'Fixture webhooks', $without_evidence );
 		self::assertStringContainsString( 'Manage repository', $without_evidence );
 	}
@@ -3065,7 +3065,7 @@ final class TroubleshootingViewTest extends TestCase {
 				ob_start();
 				require dirname( __DIR__, 2 ) . '/views/provider.php';
 				$html = (string) ob_get_clean();
-				self::assertMatchesRegularExpression( '~<div class="notice notice-' . $intent . ' inline ran-booster-push-deploy__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-' . $intent . '" data-ran-booster-assistance-site-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="' . $intent . '">\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p><strong>Webhook delivery is not ready\.</strong> ' . $reason . '</p>\s*</div>\s*<svg class="ran-wp-ui-notice__icon"[^>]*>(?:<path [^>]*></path>)+</svg>\s*</div>~', $html );
+				self::assertMatchesRegularExpression( '~<div class="notice notice-' . $intent . ' inline ran-booster-push-deploy__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-' . $intent . '" data-ran-booster-assistance-site-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="' . $intent . '">\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p><strong>Push-to-Deploy is not ready\.</strong> ' . $reason . '</p>\s*</div>\s*<svg class="ran-wp-ui-notice__icon"[^>]*>(?:<path [^>]*></path>)+</svg>\s*</div>~', $html );
 				self::assertStringNotContainsString( 'unknown-canary', $html );
 			}
 		}
@@ -3088,7 +3088,7 @@ final class TroubleshootingViewTest extends TestCase {
 			$html = (string) ob_get_clean();
 			if ( 'repositories' === $delivery_task ) {
 				self::assertStringNotContainsString( 'data-ran-booster-assistance-site-notice', $html );
-				self::assertStringNotContainsString( 'Webhook delivery is not ready', $html );
+				self::assertStringNotContainsString( 'Push-to-Deploy is not ready', $html );
 				continue;
 			}
 			self::assertSame( 1, substr_count( $html, 'data-ran-booster-assistance-site-notice' ), $delivery_task );
@@ -3314,7 +3314,7 @@ final class TroubleshootingViewTest extends TestCase {
 				self::assertStringNotContainsString( 'do not cache, challenge or transform', $notice_html );
 			}
 		}
-		self::assertStringContainsString( 'This Git provider uses one shared receiver on this site. Configure and check each repository from Repositories.', $html );
+		self::assertStringContainsString( 'This Git provider uses one shared receiver on this site. Set up and validate each repository from Repositories.', $html );
 
 		$empty       = $this->render_provider_panels( $ready, array() )['webhook-receiver'];
 		$unsupported = $this->render_provider_panels(
@@ -3489,7 +3489,7 @@ final class TroubleshootingViewTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertStringNotContainsString( 'data-ran-booster-assistance-site-notice', $html );
-		self::assertStringNotContainsString( 'Webhook delivery is not ready', $html );
+		self::assertStringNotContainsString( 'Push-to-Deploy is not ready', $html );
 		self::assertStringContainsString( 'Owner secret', $html );
 		self::assertStringContainsString( 'These packages disagree about this repository&#039;s name or ID.', $html );
 		self::assertStringNotContainsString( 'Review record', $html );
@@ -3520,7 +3520,7 @@ final class TroubleshootingViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/provider.php';
 		$repository_html = (string) ob_get_clean();
 
-		self::assertStringContainsString( '>Push-to-deploy</h3>', $repository_html );
+		self::assertStringContainsString( '>Push-to-Deploy</h3>', $repository_html );
 		self::assertMatchesRegularExpression( '~<p>This site needs a (?:<a href="[^"]*">)?public HTTPS URL(?:</a>)? to receive webhooks; manual updates still work\.</p>~', $repository_html );
 		self::assertStringContainsString( 'disabled aria-disabled="true">Manage repository webhook</button>', $repository_html );
 
@@ -4354,7 +4354,7 @@ final class TroubleshootingViewTest extends TestCase {
 			$setup_html
 		);
 		self::assertStringContainsString( '<h4 id="ran-booster-webhook-instructions-heading" class="ran-booster-section__title">Webhook receiver</h4>', $setup_html );
-		self::assertStringContainsString( 'This Git provider uses one shared receiver on this site. Configure and check each repository from Repositories.', $setup_html );
+		self::assertStringContainsString( 'This Git provider uses one shared receiver on this site. Set up and validate each repository from Repositories.', $setup_html );
 		self::assertStringNotContainsString( 'Manage repositories', $setup_html );
 		self::assertStringContainsString( 'panel=repositories', $setup_html );
 		self::assertStringContainsString( 'Payload URL', $setup_html );
@@ -4362,7 +4362,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'Repository push', $setup_html );
 		self::assertStringContainsString( 'Open Bitbucket instructions', $setup_html );
 		self::assertStringContainsString( 'Detailed manual setup and troubleshooting', $setup_html );
-		self::assertStringNotContainsString( 'Choose a signing secret', $setup_html );
+		self::assertStringNotContainsString( 'Choose a webhook secret', $setup_html );
 		self::assertStringNotContainsString( 'Manage webhook automatically', $setup_html );
 		self::assertStringNotContainsString( 'enable Automatic from package settings', $setup_html );
 		self::assertStringNotContainsString( 'GitHub', $setup_html );
@@ -4715,8 +4715,8 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Back to Bitbucket overview', $html );
 		$this->assert_flat_profile_layout( $html );
 		self::assertStringContainsString( 'id="ran-booster-provider-profile-region"', $html );
-		self::assertStringContainsString( '<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1">Signing secrets</h2>', $html );
-		self::assertStringContainsString( 'Manage local signing material used to verify Bitbucket webhook deliveries.', $html );
+		self::assertStringContainsString( '<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1">Webhook secrets</h2>', $html );
+		self::assertStringContainsString( 'Manage the webhook secrets that verify Bitbucket webhook deliveries.', $html );
 		self::assertStringContainsString( '>Add webhook secret</button>', $html );
 		self::assertStringContainsString( 'ran-booster-provider-management-table--webhook', $html );
 		self::assertStringContainsString( '<strong>Workspace hook</strong>', $html );

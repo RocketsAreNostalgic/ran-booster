@@ -11,7 +11,7 @@ use RuntimeException;
  */
 final class DatabaseLifecycleFailure extends RuntimeException {
 
-	public const SUMMARY     = 'RAN Booster database storage needs attention.';
+	public const SUMMARY     = 'Booster database storage needs attention.';
 	public const REQUIREMENT = self::SUMMARY . ' Review Troubleshooting before trying again.';
 
 	public function __construct( private string $failure_reason ) {

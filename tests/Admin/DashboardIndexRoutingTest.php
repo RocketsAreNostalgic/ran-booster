@@ -1888,7 +1888,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertSame( 'repo-route', $data['requested_repository_id'] );
 		self::assertSame( 'repo-route', $data['selected_repository_row']['repository_id'] );
 		self::assertSame( 'attention', $data['webhook_summary']['tone'] );
-		self::assertStringContainsString( 'Automatic branch deployments require local signing material', $data['webhook_summary']['description'] );
+		self::assertStringContainsString( 'Automatic branch deployments require a webhook secret', $data['webhook_summary']['description'] );
 		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed route model is rendered through the production view.
 		extract( $data );
 		ob_start();
@@ -4864,7 +4864,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 
 		self::assertCount( 1, $dashboard->messages );
 		self::assertSame( 'warning', $dashboard->messages[0]['type'] );
-		self::assertStringContainsString( 'Changed 1 plugins to Disabled in WordPress', $dashboard->messages[0]['message'] );
+		self::assertStringContainsString( 'Changed 1 plugins to Inactive in WordPress', $dashboard->messages[0]['message'] );
 		self::assertStringContainsString( 'Already in that state: 1', $dashboard->messages[0]['message'] );
 		self::assertStringContainsString( 'deactivation failed: 1', $dashboard->messages[0]['message'] );
 		self::assertStringContainsString( 'Booster cannot disable itself: 1', $dashboard->messages[0]['message'] );

@@ -48,12 +48,12 @@ try {
 		esc_html(
 			sprintf(
 				/* translators: 1: stable uninstall diagnostic code, 2: recovery guidance. */
-				__( 'RAN Booster could not safely remove all of its local data. WordPress kept the plugin files. Diagnostic code: %1$s. Some local data may already have been removed. Resolve the reported problem before retrying Delete. Reactivating Booster does not restore removed data. %2$s', 'ran-booster' ),
+				__( 'Booster could not safely remove all of its local data. WordPress kept the plugin files. Diagnostic code: %1$s. Some local data may already have been removed. Resolve the reported problem before retrying Delete. Reactivating Booster does not restore removed data. %2$s', 'ran-booster' ),
 				$ran_booster_diagnostic,
 				$ran_booster_guidance
 			)
 		),
-		esc_html__( 'RAN Booster uninstall stopped', 'ran-booster' ),
+		esc_html__( 'Booster uninstall stopped', 'ran-booster' ),
 		array( 'response' => 500 )
 	);
 }

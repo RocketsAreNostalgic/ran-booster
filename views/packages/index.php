@@ -306,8 +306,8 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 				<option value="policy-disabled"><?php esc_html_e( 'Set updates: Disabled', 'ran-booster' ); ?></option>
 				<option value="policy-automatic"><?php esc_html_e( 'Set updates: Automatic', 'ran-booster' ); ?></option>
 				<?php if ( $is_plugin_list ) { ?>
-					<option value="activate-plugins"><?php esc_html_e( 'Enable in WordPress', 'ran-booster' ); ?></option>
-					<option value="deactivate-plugins"><?php esc_html_e( 'Disable in WordPress', 'ran-booster' ); ?></option>
+					<option value="activate-plugins"><?php esc_html_e( 'Activate in WordPress', 'ran-booster' ); ?></option>
+					<option value="deactivate-plugins"><?php esc_html_e( 'Deactivate in WordPress', 'ran-booster' ); ?></option>
 				<?php } ?>
 			</select>
 			<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', true ) . ' action' ); ?>" data-ran-booster-bulk-apply data-ran-booster-busy-label="<?php echo esc_attr( __( 'Applying…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Applying the bulk action. This can take a few seconds.', 'ran-booster' ) ); ?>" disabled><?php esc_html_e( 'Apply', 'ran-booster' ); ?></button>
@@ -326,7 +326,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 <?php if ( $package_show_empty_state ) { ?>
 	<div class="ran-booster-package-empty-state">
 		<h3><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Add your first %s', 'ran-booster' ), $package_view->get_type() ) ); ?></h3>
-		<p><?php echo esc_html( sprintf( /* translators: %s is plugins or themes. */ __( 'No %s are managed by RAN Booster yet.', 'ran-booster' ), strtolower( $package_view->get_plural_label() ) ) ); ?></p>
+		<p><?php echo esc_html( sprintf( /* translators: %s is plugins or themes. */ __( 'No %s are managed by Booster yet.', 'ran-booster' ), strtolower( $package_view->get_plural_label() ) ) ); ?></p>
 		<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ); ?>" href="<?php echo esc_url( $install_another_url ); ?>"><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Add your first %s', 'ran-booster' ), $package_view->get_type() ) ); ?></a>
 	</div>
 <?php } else { ?>

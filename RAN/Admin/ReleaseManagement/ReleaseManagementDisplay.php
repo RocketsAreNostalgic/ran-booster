@@ -381,7 +381,7 @@ final class ReleaseManagementDisplay {
 							<?php foreach ( $browse_candidates as $candidate ) { ?>
 								<label class="ran-booster-release-candidate">
 									<input type="radio" name="ran_booster_browse_candidate" disabled>
-									<span><?php echo esc_html( sprintf( /* translators: 1: release version, 2: release tag, 3: release channel label. */ __( '%1$s (%2$s) · %3$s', 'ran-booster' ), $candidate['version'], $candidate['tag'], $this->release_track_label( $candidate['prerelease'] ? 'prerelease' : 'stable' ) ) ); ?></span>
+									<span><?php echo esc_html( sprintf( /* translators: 1: release version, 2: release tag, 3: release track label. */ __( '%1$s (%2$s) · %3$s', 'ran-booster' ), $candidate['version'], $candidate['tag'], $this->release_track_label( $candidate['prerelease'] ? 'prerelease' : 'stable' ) ) ); ?></span>
 								</label>
 							<?php } ?>
 						</fieldset>
@@ -619,7 +619,7 @@ final class ReleaseManagementDisplay {
 				<div hidden data-ran-booster-managed-release-chosen></div>
 			<?php } ?>
 			<div class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-managed-release-status>
-				<h4 data-ran-booster-managed-release-heading><?php esc_html_e( 'Release candidates appear here', 'ran-booster' ); ?></h4>
+				<h4 data-ran-booster-managed-release-heading><?php esc_html_e( 'Published releases', 'ran-booster' ); ?></h4>
 				<p data-ran-booster-managed-release-message></p>
 			</div>
 			<div class="description" data-ran-booster-release-observations role="status" aria-live="polite" hidden></div>
@@ -1035,7 +1035,7 @@ final class ReleaseManagementDisplay {
 			? __( 'Preview also includes alpha, beta and release-candidate builds. Switching affects future eligibility only and resets Automatic updates to Manual.', 'ran-booster' )
 			: ( 'branch' === $mode
 				? __( 'Stable follows final published releases. Preview also includes eligible alpha, beta and release-candidate builds. Drafts remain excluded.', 'ran-booster' )
-					: __( 'Stable follows final published releases. Preview also includes prereleases.', 'ran-booster' ) ) );
+					: __( 'Stable follows final published releases. Preview also includes pre-releases.', 'ran-booster' ) ) );
 		?>
 		<fieldset class="ran-booster-release-track-control<?php echo $disabled ? ' is-disabled' : ''; ?>"<?php disabled( $disabled ); ?><?php echo 'branch' === $mode ? ' data-ran-booster-release-channel-control' : ''; ?>>
 			<legend class="screen-reader-text"><?php esc_html_e( 'Release track', 'ran-booster' ); ?></legend>
@@ -1116,7 +1116,7 @@ final class ReleaseManagementDisplay {
 			</fieldset>
 			<div class="ran-booster-release-status" role="status" aria-live="polite" aria-atomic="true" data-ran-booster-release-status>
 				<div>
-					<h4 data-ran-booster-release-status-heading><?php esc_html_e( 'Release candidates appear here', 'ran-booster' ); ?></h4>
+					<h4 data-ran-booster-release-status-heading><?php esc_html_e( 'Published releases', 'ran-booster' ); ?></h4>
 					<p>
 						<span data-ran-booster-release-status-message><?php esc_html_e( 'Choose a repository, then select Releases.', 'ran-booster' ); ?></span>
 						<button type="button" class="button-link" data-ran-booster-release-switch-branch hidden><?php esc_html_e( 'Use branch', 'ran-booster' ); ?></button>
@@ -1525,8 +1525,8 @@ final class ReleaseManagementDisplay {
 			'wordpress_uncertain',
 			'operation_mismatch' => __( 'WordPress did not install the selected published release, and Booster did not adopt it.', 'ran-booster' ),
 			'install_failed' => __( 'The install request could not be completed. Review installed packages before retrying because the final state was not reported.', 'ran-booster' ),
-			'no_releases' => __( 'No eligible published release is available for the selected channel. No package was installed.', 'ran-booster' ),
-			'release_invalid' => __( 'The selected release does not satisfy the selected channel requirements. No package was installed.', 'ran-booster' ),
+			'no_releases' => __( 'No eligible published release is available for the selected track. No package was installed.', 'ran-booster' ),
+			'release_invalid' => __( 'The selected release does not satisfy the selected track requirements. No package was installed.', 'ran-booster' ),
 			'release_changed' => __( 'The release changed after it was inspected. No package was installed. Use Check releases and try again.', 'ran-booster' ),
 			'rate_limited' => __( 'The Git provider rate-limited this lookup. Try again later.', 'ran-booster' ),
 			'version_comparison_unavailable' => __( 'Booster could not compare the installed version with the published release version. No package was installed.', 'ran-booster' ),

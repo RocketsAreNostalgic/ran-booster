@@ -441,7 +441,7 @@ final class BoosterAssetsTest extends TestCase {
 				'ajaxUrl'      => 'https://example.test/wp-admin/admin-ajax.php',
 				'action'       => CredentialExpiryNoticeController::AJAX_ACTION,
 				'nonce'        => 'nonce-for-' . hash( 'sha256', CredentialExpiryNoticeController::NONCE_ACTION ),
-				'errorMessage' => 'RAN Booster could not save this notice preference. Please try again.',
+				'errorMessage' => 'Booster could not save this notice preference. Please try again.',
 			),
 			$GLOBALS['ran_booster_asset_test_localized_scripts']['ran-booster-notice-preference']['ranBoosterCredentialExpiryNotice']
 		);
@@ -475,7 +475,7 @@ final class BoosterAssetsTest extends TestCase {
 				'ajaxUrl'      => 'https://example.test/wp-admin/admin-ajax.php',
 				'action'       => DeploymentAdminController::AJAX_ACTION,
 				'nonce'        => 'nonce-for-' . hash( 'sha256', DeploymentAdminController::NONCE_ACTION ),
-				'errorMessage' => 'RAN Booster could not save this notice preference. Please try again.',
+				'errorMessage' => 'Booster could not save this notice preference. Please try again.',
 			),
 			$GLOBALS['ran_booster_asset_test_localized_scripts']['ran-booster-notice-preference']['ranBoosterBackgroundFailureNotice']
 		);

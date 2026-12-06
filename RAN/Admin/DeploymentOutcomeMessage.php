@@ -30,9 +30,9 @@ final class DeploymentOutcomeMessage {
 			'webhook.unmatched.branch_mismatch' => __( 'Push received; the package follows another branch.', 'ran-booster' ),
 			'webhook.unmatched.repository_id_mismatch' => __( 'Push received; the repository ID does not match the package\'s.', 'ran-booster' ),
 			'webhook.unmatched.paused' => __( 'Push received; updates are paused by a site setting.', 'ran-booster' ),
-			'webhook.rejected.secret_store_unavailable' => __( 'Delivery refused; Booster could not read its signing secrets.', 'ran-booster' ),
-			'webhook.rejected.profile_invalid', 'webhook.rejected.secret_invalid' => __( 'Delivery refused; a saved signing secret is not valid. Save it again.', 'ran-booster' ),
-			'webhook.rejected.profiles_over_limit' => __( 'Delivery refused; this Git provider has more signing secrets than its limit. Remove secrets or raise RAN_BOOSTER_MAX_WEBHOOK_SECRETS.', 'ran-booster' ),
+			'webhook.rejected.secret_store_unavailable' => __( 'Delivery refused; Booster could not read its webhook secrets.', 'ran-booster' ),
+			'webhook.rejected.profile_invalid', 'webhook.rejected.secret_invalid' => __( 'Delivery refused; a saved webhook secret is not valid. Save it again.', 'ran-booster' ),
+			'webhook.rejected.profiles_over_limit' => __( 'Delivery refused; this Git provider has more webhook secrets than its limit. Remove secrets or raise RAN_BOOSTER_MAX_WEBHOOK_SECRETS.', 'ran-booster' ),
 			default => null,
 		};
 		if ( null !== $unmatched ) {
@@ -65,7 +65,7 @@ final class DeploymentOutcomeMessage {
 			'verified' => __( 'Repository branch and archive verified.', 'ran-booster' ),
 			'update_available' => __( 'A newer release is available.', 'ran-booster' ),
 			'newer_release_observed' => __( 'A newer release was found. It was not offered.', 'ran-booster' ),
-			'no_candidates' => __( 'No release candidates were found.', 'ran-booster' ),
+			'no_candidates' => __( 'No published releases were found.', 'ran-booster' ),
 			'no_newer_candidate' => __( 'No newer release was found.', 'ran-booster' ),
 			'candidate_rejected', 'candidate_not_eligible' => __( 'The release candidate is not eligible for installation.', 'ran-booster' ),
 			'policy_disabled', 'policy_forced_off' => __( 'Release checks are disabled by update policy.', 'ran-booster' ),

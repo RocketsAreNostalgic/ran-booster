@@ -178,7 +178,7 @@ final class ReleaseManagementControls {
 			$choices['release_asset'],
 			array(
 				'heading'           => __( 'Releases', 'ran-booster' ),
-				'description'       => __( 'Deploy published releases.', 'ran-booster' ),
+				'description'       => __( 'Install published releases.', 'ran-booster' ),
 				'url'               => 'edit' === $mode ? add_query_arg( 'source_view', 'release_asset', $page_url ) : '',
 				'disabled'          => 'create' === $mode,
 				'hydrated'          => true,

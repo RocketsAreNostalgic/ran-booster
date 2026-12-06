@@ -39,7 +39,7 @@ final class OverviewWebhookAttentionTest extends TestCase {
 
 		self::assertSame( 1, $result['total'] );
 		self::assertSame( 'GitHub: owner/auto-repo', $result['items'][0]['label'] );
-		self::assertSame( 'No signing secret', $result['items'][0]['badge'] );
+		self::assertSame( 'No webhook secret', $result['items'][0]['badge'] );
 		self::assertTrue( $result['items'][0]['critical'] );
 		self::assertStringContainsString( 'panel=repositories', $result['items'][0]['url'] );
 		self::assertStringContainsString( 'repository=101', $result['items'][0]['url'] );
@@ -55,8 +55,8 @@ final class OverviewWebhookAttentionTest extends TestCase {
 		);
 
 		self::assertSame( 1, $result['total'] );
-		self::assertSame( 'Webhook signing secrets are unavailable', $result['items'][0]['label'] );
-		self::assertSame( 'Signing secret unavailable', $result['items'][0]['badge'] );
+		self::assertSame( 'Webhook secrets are unavailable', $result['items'][0]['label'] );
+		self::assertSame( 'Webhook secret unavailable', $result['items'][0]['badge'] );
 		self::assertTrue( $result['items'][0]['critical'] );
 		self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-storage', $result['items'][0]['url'] );
 	}
@@ -216,7 +216,7 @@ final class OverviewWebhookAttentionTest extends TestCase {
 			$dashboard->get_index();
 			$html = (string) ob_get_clean();
 			self::assertStringContainsString( 'GitHub: owner/bootstrap-auto', $html );
-			self::assertStringContainsString( 'No signing secret', $html );
+			self::assertStringContainsString( 'No webhook secret', $html );
 			self::assertStringContainsString( 'panel=repositories', $html );
 			self::assertStringContainsString( 'repository=501', $html );
 			self::assertStringContainsString( 'repository_view=branch', $html );
@@ -372,7 +372,7 @@ final class OverviewWebhookAttentionTest extends TestCase {
 		self::assertFalse( $secret_missing_projection['repositories'][0]['verified'] );
 		$missing_attention = WebhookReadiness::overview_attention_items( $secret_missing_projection, 'GitHub', '/gh', '/settings#ran-booster-storage' );
 		self::assertCount( 1, $missing_attention );
-		self::assertSame( 'No signing secret', $missing_attention[0]['badge'] );
+		self::assertSame( 'No webhook secret', $missing_attention[0]['badge'] );
 	}
 
 	/**

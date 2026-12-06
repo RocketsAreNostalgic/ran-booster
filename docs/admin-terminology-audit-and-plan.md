@@ -26,12 +26,15 @@ Source, update policy, and repository automation are different choices:
 | Branch | Install from the saved repository branch. |
 | Releases | Install eligible published versions. |
 | Manual | Install only when an administrator requests it. |
-| Automatic, with Branch | Deploy matching signed repository pushes. |
-| Automatic, with Releases | Allow WordPress to install eligible releases. |
-| Push-to-deploy | The automatic Branch capability, implemented with webhooks. |
+| Automatic, with Branch | Deploy matching signed repository pushes (`Automatic — deploy on push`). |
+| Automatic, with Releases | Allow WordPress to install eligible releases (`Automatic — install published releases`). |
+| Push-to-Deploy | The automatic Branch feature, implemented with webhooks. Capitalised `Push-to-Deploy` everywhere and never used for Releases. |
+| Webhook receiver | The shared endpoint on this site that receives webhook deliveries. |
+| Webhook secret | The sole user-facing name for the secret that verifies webhook deliveries (replaces "Signing secret" and "Push-to-Deploy secret"). |
+| Release track | Stable or Preview (`Pre-release` for the release type). |
 | Release workflow | Optional repository automation that produces releases. |
 
-Branch does not require push-to-deploy. Published releases do not prove that a
+Branch does not require Push-to-Deploy. Published releases do not prove that a
 workflow exists or has run. Neither mode is a synonym for GitOps or CI/CD.
 
 ## Naming contract
@@ -44,15 +47,21 @@ workflow exists or has run. Neither mode is a synonym for GitOps or CI/CD.
 | Source summaries and compact inventory labels | Branch deployments / Published releases | Branch / Releases |
 | Source-switch actions | Use branch deployments / Use published releases | Use branch / Use releases |
 | Package readiness | Branch readiness plus Saved branch setup / Published release readiness | One Branch readiness heading / Release readiness |
-| Repository Branch section | Repository webhook | Push-to-deploy |
-| Repository Releases section | Published releases | Release publishing |
+| Repository Branch section | Repository webhook | Branch publishing (tier subheading: Push-to-Deploy; rebuilt with the repository page in #1418) |
+| Repository Releases section | Published releases | Release publishing (rebuilt with the repository page in #1418) |
 | Optional producer setup and its history group | Release automation | Release workflow |
-| Provider navigation | Status / Repositories / Webhook receiver | Unchanged |
-| Mechanism-specific controls | Webhook readiness / Webhook setup | Unchanged |
+| Provider navigation | Status / Repositories / Webhook receiver | Unchanged (provider tabs updated in #1514) |
+| Mechanism-specific controls | Webhook readiness / Webhook setup / Webhook secrets | Unchanged |
 
 Keep "published releases" in explanatory text when publication state matters.
 Do not replace every occurrence of "automation," "branch," or "release."
 "Publish releases" is an action, not a navigation label.
+
+Additional `#779` wording items owned by later `1.0.0-beta.53` pull requests remain
+tracked on their issues rather than claimed complete here:
+- `"Set up Push-to-Deploy"` link label and repository/provider target (`#1418`, `#1514`);
+- `"Remove webhook"` and `"Delete webhook secret"` dialog titles (`#782`);
+- `"Automatic — unavailable"` conditional Updates option (`#890`).
 
 ## Route slugs
 
@@ -66,10 +75,10 @@ slug.
 | --- | --- | --- |
 | Troubleshooting panel | Installation, Diagnostics, Activity, Logging, Diagnostic report | `installation`, `diagnostics`, `activity`, `logging`, `support-report` |
 | Provider panel | Status, Repositories, Webhook receiver | `status`, `repositories`, `webhook-receiver` |
-| Provider view | Credentials, Signing secrets (the provider overview has no label) | `credentials`, `signing-secrets` (`overview`) |
+| Provider view | Credentials, Webhook secrets (the provider overview has no label) | `credentials`, `signing-secrets` (`overview`) |
 | Repository view | Status, Branch, Releases | `status`, `branch`, `releases` |
 
-The Diagnostic report panel keeps its original slug `support-report`: renaming the label did not rename the URL, so it is the one panel whose slug is not its label.
+The Diagnostic report panel keeps its original slug `support-report`, and the Webhook secrets view keeps its original slug `signing-secrets`: renaming the label did not rename either URL.
 
 An absent `tab`, panel or view selects its default (Overview for `tab`). A
 present value outside the list is a closed not-found result: a "Page not
@@ -107,7 +116,7 @@ Paths below identify the implementation, not additional sources of policy.
 - **Repository settings:** shared webhook setup, release requirements,
   optional release workflow and recorded history. Do not duplicate package
   installation controls here.
-- **Provider settings:** credentials, signing secrets, the shared receiver
+- **Provider settings:** credentials, webhook secrets, the shared receiver
   and repository inventory.
 
 Package settings control installation. Repository settings control

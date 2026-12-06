@@ -202,7 +202,7 @@ manual-ZIP instructions in a global banner.
 On Booster and Plugins screens, a qualified administrator viewing a detected
 source checkout instead sees one informational notice:
 
-> **RAN Booster development detected:** Core updates are disabled to protect
+> **Booster development detected:** Core updates are disabled to protect
 > this source checkout.
 
 An administrator can dismiss the notice with its dismiss control. The notice
@@ -230,7 +230,7 @@ without being mislabeled as a development checkout.
 The passive state is available to qualified administrators at:
 
 ```text
-RAN Booster → Troubleshooting → Installation → Core updates
+Booster → Troubleshooting → Installation → Core updates
 ```
 
 The ordinary message explains whether Core updates are available or safely off.

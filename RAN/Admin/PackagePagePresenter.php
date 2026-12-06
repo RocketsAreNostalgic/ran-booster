@@ -157,7 +157,7 @@ final class PackagePagePresenter {
 
 			return array(
 				'active' => $active,
-				'label'  => $active ? __( 'Enabled', 'ran-booster' ) : __( 'Disabled', 'ran-booster' ),
+				'label'  => $active ? __( 'Active', 'ran-booster' ) : __( 'Inactive', 'ran-booster' ),
 				'intent' => $active ? 'stable' : 'none',
 			);
 		}
@@ -626,7 +626,7 @@ final class PackagePagePresenter {
 				'heading'           => __( 'Releases', 'ran-booster' ),
 				'description'       => $fallback
 					? __( 'Install verified packages from a supported Git provider\'s published releases.', 'ran-booster' )
-					: __( 'Deploy published releases.', 'ran-booster' ),
+					: __( 'Install published releases.', 'ran-booster' ),
 				'url'               => '',
 				'disabled'          => true,
 				'hydrated'          => false,

@@ -585,7 +585,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 		// The callback failed for an unknown reason, so the sentence makes no claim about manual updates.
 		self::assertStringContainsString( '<p>Repository webhook management is temporarily unavailable for this repository.</p>', $html );
 		self::assertStringNotContainsString( 'manual updates still work', $html );
-		self::assertStringContainsString( '<h3 id="ran-booster-repository-webhook-heading">Push-to-deploy</h3>', $html );
+		self::assertStringContainsString( '<h3 id="ran-booster-repository-webhook-heading">Push-to-Deploy</h3>', $html );
 		self::assertStringContainsString( '<button type="button" class="ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-outline" disabled aria-disabled="true">Manage repository webhook</button>', $html );
 	}
 
@@ -809,7 +809,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 		);
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( '<h3 id="ran-booster-repository-webhook-heading">Push-to-deploy</h3>', $html );
+		self::assertStringContainsString( '<h3 id="ran-booster-repository-webhook-heading">Push-to-Deploy</h3>', $html );
 		self::assertStringContainsString( 'Booster can&#039;t manage this webhook here; manual updates still work.', $html );
 		self::assertStringNotContainsString( 'no Branch package currently uses this repository webhook', $html );
 		self::assertStringNotContainsString( 'Manage repository webhook', $html );

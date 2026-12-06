@@ -93,7 +93,7 @@ $credentials_read_only          = isset( $file_mods_disabled ) && true === $file
 $file_mods_notice_id            = 'ran-booster-provider-file-mods-notice';
 $provider_trust_notice          = is_string( $provider['trust_notice'] ?? null ) ? $provider['trust_notice'] : '';
 $webhook_can_add                = $has_webhook_settings && array() !== $provider['webhook_scopes'];
-$webhook_capacity_note          = sprintf( /* translators: %d: the Git provider's signing-secret limit. */ __( 'Limit of %d signing secrets reached.', 'ran-booster' ), $webhook_secret_limit ) . ' '
+$webhook_capacity_note          = sprintf( /* translators: %d: the Git provider's webhook-secret limit. */ __( 'Limit of %d webhook secrets reached.', 'ran-booster' ), $webhook_secret_limit ) . ' '
 	. ( $webhook_owner_scope ? __( 'One shared owner secret can verify several repositories.', 'ran-booster' ) : __( 'Remove a secret before adding another.', 'ran-booster' ) );
 $credential_validation_feedback = isset( $credential_validation_feedback ) && is_array( $credential_validation_feedback ) ? $credential_validation_feedback : null;
 $credential_feedback_for        = static function ( array $profile ) use ( $provider, $credential_validation_feedback ): array {
@@ -384,7 +384,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 	?>
 	<div class="notice notice-<?php echo esc_attr( $intent ); ?> inline ran-booster-push-deploy__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $intent ); ?>" data-ran-booster-assistance-site-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $intent ); ?>">
 		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-			<p><strong><?php esc_html_e( 'Webhook delivery is not ready.', 'ran-booster' ); ?></strong> <?php echo wp_kses_post( implode( ' ', $webhook_site_reasons ) ); ?></p>
+			<p><strong><?php esc_html_e( 'Push-to-Deploy is not ready.', 'ran-booster' ); ?></strong> <?php echo wp_kses_post( implode( ' ', $webhook_site_reasons ) ); ?></p>
 		</div>
 		<?php \RAN\Admin\Component\NoticeIcon::print_intent( $intent ); ?>
 	</div>
@@ -411,7 +411,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 <?php if ( 'overview' !== $provider_view ) { ?>
 	<header class="ran-booster-action-row ran-booster-provider-management__header">
 		<div>
-			<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1"><?php echo esc_html( 'credentials' === $provider_view ? __( 'Credentials', 'ran-booster' ) : __( 'Signing secrets', 'ran-booster' ) ); ?></h2>
+			<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1"><?php echo esc_html( 'credentials' === $provider_view ? __( 'Credentials', 'ran-booster' ) : __( 'Webhook secrets', 'ran-booster' ) ); ?></h2>
 			<p class="ran-booster-page-heading__description">
 				<?php
 				echo esc_html(
@@ -571,8 +571,8 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 		<?php if ( $has_webhook_settings ) { ?>
 			<section class="ran-booster-provider-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-webhook-secrets-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 				<header class="ran-booster-provider-section__header">
-					<h3 id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title"><?php esc_html_e( 'Signing secrets', 'ran-booster' ); ?></h3>
-					<p class="ran-booster-section__description"><?php esc_html_e( 'Signing secrets verify repository webhook deliveries.', 'ran-booster' ); ?></p>
+					<h3 id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title"><?php esc_html_e( 'Webhook secrets', 'ran-booster' ); ?></h3>
+					<p class="ran-booster-section__description"><?php esc_html_e( 'Webhook secrets verify repository webhook deliveries.', 'ran-booster' ); ?></p>
 				</header>
 				<div class="ran-booster-provider-section__body">
 					<?php
@@ -593,7 +593,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 								}
 							} elseif ( ! $storage_unavailable ) {
 								?>
-								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $secrets_url ); ?>"><?php esc_html_e( 'Manage signing secrets', 'ran-booster' ); ?></a>
+								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $secrets_url ); ?>"><?php esc_html_e( 'Manage webhook secrets', 'ran-booster' ); ?></a>
 									<?php
 							}
 						},
@@ -761,7 +761,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 							<div class="ran-booster-provider-task-panel__heading">
 								<div>
 									<h4 id="ran-booster-webhook-instructions-heading" class="ran-booster-section__title"><?php esc_html_e( 'Webhook receiver', 'ran-booster' ); ?></h4>
-									<p class="ran-booster-section__description"><?php esc_html_e( 'This Git provider uses one shared receiver on this site. Configure and check each repository from Repositories.', 'ran-booster' ); ?></p>
+									<p class="ran-booster-section__description"><?php esc_html_e( 'This Git provider uses one shared receiver on this site. Set up and validate each repository from Repositories.', 'ran-booster' ); ?></p>
 								</div>
 							</div>
 								<?php $render_webhook_delivery_notice(); ?>
@@ -857,7 +857,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 									<summary><?php esc_html_e( 'Detailed manual setup and troubleshooting', 'ran-booster' ); ?></summary>
 									<div data-ran-booster-ui-disclosure-content class="ran-booster-provider-disclosure__body ran-booster-disclosure__body">
 										<p><?php echo esc_html( $manual_setup_description ); ?></p>
-										<ol><li><?php esc_html_e( 'Paste the payload URL and a matching signing secret.', 'ran-booster' ); ?></li><li><?php esc_html_e( 'Keep SSL verification enabled and select the push event.', 'ran-booster' ); ?></li><li><?php esc_html_e( 'Trigger a delivery and confirm the Git provider records a successful response.', 'ran-booster' ); ?></li></ol>
+										<ol><li><?php esc_html_e( 'Paste the payload URL and a matching webhook secret.', 'ran-booster' ); ?></li><li><?php esc_html_e( 'Keep SSL verification enabled and select the push event.', 'ran-booster' ); ?></li><li><?php esc_html_e( 'Trigger a delivery and confirm the Git provider records a successful response.', 'ran-booster' ); ?></li></ol>
 										<p><?php esc_html_e( 'Keep the webhook receiver URL reachable: do not cache, challenge or transform its requests on this route.', 'ran-booster' ); ?></p>
 										<p><?php esc_html_e( 'For timeouts and failed responses, compare Git provider delivery history with the Git provider request ID in Booster Activity.', 'ran-booster' ); ?></p>
 										<p><a href="<?php echo esc_url( $webhook_operations_url ); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'Read the webhook operations guide', 'ran-booster' ); ?> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></a></p>

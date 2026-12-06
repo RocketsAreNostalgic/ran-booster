@@ -362,13 +362,13 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertStringContainsString( 'name="ran_booster[identifiers][]"', $html );
 		self::assertStringContainsString( 'value="exact/exact.php"', $html );
 		self::assertStringContainsString( 'form="ran-booster-plugin-bulk-form"', $html );
-		self::assertStringContainsString( 'value="activate-plugins">Enable in WordPress</option>', $html );
-		self::assertStringContainsString( 'value="deactivate-plugins">Disable in WordPress</option>', $html );
+		self::assertStringContainsString( 'value="activate-plugins">Activate in WordPress</option>', $html );
+		self::assertStringContainsString( 'value="deactivate-plugins">Deactivate in WordPress</option>', $html );
 		self::assertStringContainsString( 'ran-booster-package-row__wordpress-state', $html );
 		self::assertSame( 2, substr_count( $html, 'ran-booster-package-row--wordpress-active' ) );
-		self::assertMatchesRegularExpression( '/ran-booster-package-row__wordpress-state">\\s*<span class="ran-booster-package-row__state-label">WordPress<\\/span>\\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-stable-intent" data-ran-booster-badge data-ran-booster-badge-intent="stable">Enabled<\\/span>/', $html );
+		self::assertMatchesRegularExpression( '/ran-booster-package-row__wordpress-state">\\s*<span class="ran-booster-package-row__state-label">WordPress<\\/span>\\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-stable-intent" data-ran-booster-badge data-ran-booster-badge-intent="stable">Active<\\/span>/', $html );
 		self::assertStringContainsString( '>WordPress</span>', $html );
-		self::assertStringContainsString( '>Enabled</span>', $html );
+		self::assertStringContainsString( '>Active</span>', $html );
 		self::assertMatchesRegularExpression( '/ran-booster-package-row__update-state">\\s*<span class="ran-booster-package-row__state-label">Updates<\\/span>\\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-stable-intent" data-ran-booster-badge data-ran-booster-badge-intent="stable">Automatic<\\/span>/', $html );
 		self::assertStringContainsString( '>Automatic</span>', $html );
 		self::assertStringContainsString( 'Branch · release', $html );
@@ -432,9 +432,9 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertStringContainsString( 'button-update-package"  disabled="disabled"', $html );
 		self::assertStringContainsString( 'title="Restore the repository credential before reinstalling."', $html );
 		self::assertStringContainsString( 'role="tooltip" hidden>Restore the repository credential before reinstalling.</span>', $html );
-		self::assertMatchesRegularExpression( '/ran-booster-package-row__wordpress-state">\\s*<span class="ran-booster-package-row__state-label">WordPress<\\/span>\\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">Disabled<\\/span>/', $html );
+		self::assertMatchesRegularExpression( '/ran-booster-package-row__wordpress-state">\\s*<span class="ran-booster-package-row__state-label">WordPress<\\/span>\\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">Inactive<\\/span>/', $html );
 		self::assertStringContainsString( '>WordPress</span>', $html );
-		self::assertStringContainsString( '>Disabled</span>', $html );
+		self::assertStringContainsString( '>Inactive</span>', $html );
 	}
 
 	public function test_disabled_automation_suppresses_historical_deployment_status(): void {
@@ -551,7 +551,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertStringNotContainsString( 'ran-booster-package-row--wordpress-active', $html );
-		self::assertMatchesRegularExpression( '/ran-booster-package-row__wordpress-state">\\s*<span class="ran-booster-package-row__state-label">WordPress<\\/span>\\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">Disabled<\\/span>/', $html );
+		self::assertMatchesRegularExpression( '/ran-booster-package-row__wordpress-state">\\s*<span class="ran-booster-package-row__state-label">WordPress<\\/span>\\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">Inactive<\\/span>/', $html );
 		self::assertMatchesRegularExpression( '/ran-booster-package-row__update-state">\\s*<span class="ran-booster-package-row__state-label">Updates<\\/span>\\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-informational-intent" data-ran-booster-badge data-ran-booster-badge-intent="informational">Manual<\\/span>/', $html );
 		self::assertStringContainsString( '>Manual</span>', $html );
 		self::assertStringContainsString( 'Branch · release', $html );
@@ -1267,7 +1267,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 
 		self::assertMatchesRegularExpression( '/value="automatic"[^>]*selected="selected"/', $html );
 		self::assertDoesNotMatchRegularExpression( '/value="automatic"[^>]*disabled="disabled"/', $html );
-		self::assertStringContainsString( 'Automatic — install validated releases through WordPress Updates', $html );
+		self::assertStringContainsString( 'Automatic — install published releases', $html );
 		self::assertStringContainsString( 'Manual waits for an administrator. Automatic installs validated releases.', $html );
 		self::assertStringNotContainsString( 'Automatic lets WordPress install validated published updates', $html );
 		self::assertStringNotContainsString( 'NOTICE:', $html );

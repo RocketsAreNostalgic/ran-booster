@@ -145,7 +145,7 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-background-failure-notice' ) );
-		self::assertStringContainsString( 'RAN Booster automatic deployment failed', $html );
+		self::assertStringContainsString( 'Booster automatic deployment failed', $html );
 		self::assertStringContainsString( 'tab=troubleshooting&amp;panel=activity', $html );
 		self::assertStringContainsString( 'tab=gh&amp;view=credentials&amp;replace_credential=profile_123', $html );
 		self::assertStringNotContainsString( 'secret-canary', $html );

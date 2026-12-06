@@ -588,8 +588,8 @@ final class SettingsPageTest extends TestCase {
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="' . $switch_id . '"]/parent::label/following-sibling::span[@data-ran-booster-ui-switch-mount and not(node())])' ) );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="' . $switch_id . '"]/ancestor::form[1]//input[@type="checkbox" and @name])' ) );
 		}
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="hide_github"]//span[@data-ran-booster-toggle-status and @data-ran-booster-badge-intent="stable" and contains(@class, "is-stable-intent") and text()="Enabled"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="self_update_discovery"]//span[@data-ran-booster-toggle-status and @data-ran-booster-badge-intent="none" and contains(@class, "is-none-intent") and text()="Disabled"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="hide_github"]//span[@data-ran-booster-toggle-status and @data-ran-booster-badge-intent="stable" and contains(@class, "is-stable-intent") and text()="On"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="self_update_discovery"]//span[@data-ran-booster-toggle-status and @data-ran-booster-badge-intent="none" and contains(@class, "is-none-intent") and text()="Off"])' ) );
 		$general_attempted = array(
 			'hide_github'           => '0',
 			'self_update_discovery' => '1',
@@ -604,9 +604,9 @@ final class SettingsPageTest extends TestCase {
 		libxml_use_internal_errors( $previous_errors );
 		$attempted_xpath = new \DOMXPath( $attempted_dom );
 		self::assertSame( 1.0, $attempted_xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="hide_github"]//input[@id="ran-booster-hide-github" and not(@checked)])' ) );
-		self::assertSame( 1.0, $attempted_xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="hide_github"]//span[@data-ran-booster-toggle-status and @data-ran-booster-badge and text()="Enabled"])' ) );
+		self::assertSame( 1.0, $attempted_xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="hide_github"]//span[@data-ran-booster-toggle-status and @data-ran-booster-badge and text()="On"])' ) );
 		self::assertSame( 1.0, $attempted_xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="self_update_discovery"]//input[@id="ran-booster-self-update-discovery" and @checked])' ) );
-		self::assertSame( 1.0, $attempted_xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="self_update_discovery"]//span[@data-ran-booster-toggle-status and @data-ran-booster-badge and text()="Disabled"])' ) );
+		self::assertSame( 1.0, $attempted_xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="self_update_discovery"]//span[@data-ran-booster-toggle-status and @data-ran-booster-badge and text()="Off"])' ) );
 		$github_visibility['eligible'] = false;
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/settings-general.php';
@@ -616,7 +616,7 @@ final class SettingsPageTest extends TestCase {
 		libxml_clear_errors();
 		libxml_use_internal_errors( $previous_errors );
 		$attempted_xpath = new \DOMXPath( $attempted_dom );
-		self::assertSame( 1.0, $attempted_xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="hide_github" and @data-ran-booster-confirmed="0"]//span[@data-ran-booster-toggle-status and @data-ran-booster-badge-intent="none" and contains(@class, "is-none-intent") and text()="Disabled"])' ) );
+		self::assertSame( 1.0, $attempted_xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="hide_github" and @data-ran-booster-confirmed="0"]//span[@data-ran-booster-toggle-status and @data-ran-booster-badge-intent="none" and contains(@class, "is-none-intent") and text()="Off"])' ) );
 		$github_visibility['eligible'] = true;
 		$general_attempted             = array();
 
@@ -769,10 +769,10 @@ final class SettingsPageTest extends TestCase {
 		}
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-branch-sources" and @checked])' ) );
 		self::assertSame( 'On for example.com:8443/wp', $help( $xpath, 'ran-booster-branch-sources' ) );
-		self::assertSame( 'Enabled', trim( (string) $xpath->evaluate( 'string(' . $form( 'branch_sources' ) . '//span[@data-ran-booster-toggle-status])' ) ) );
+		self::assertSame( 'On', trim( (string) $xpath->evaluate( 'string(' . $form( 'branch_sources' ) . '//span[@data-ran-booster-toggle-status])' ) ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-prerelease-sources" and not(@checked)])' ) );
 		self::assertSame( 'Turned off: the site address changed.', $help( $xpath, 'ran-booster-prerelease-sources' ), 'A copied database explains itself instead of raising an error.' );
-		self::assertSame( 'Disabled', trim( (string) $xpath->evaluate( 'string(' . $form( 'prerelease_sources' ) . '//span[@data-ran-booster-toggle-status])' ) ) );
+		self::assertSame( 'Off', trim( (string) $xpath->evaluate( 'string(' . $form( 'prerelease_sources' ) . '//span[@data-ran-booster-toggle-status])' ) ) );
 		self::assertSame( 'Allow preview release tracks.', trim( (string) $xpath->evaluate( 'string(' . $form( 'prerelease_sources' ) . '/fieldset/p[@class="description"])' ) ) );
 		self::assertSame( 'Allow installation of older releases.', trim( (string) $xpath->evaluate( 'string(' . $form( 'downgrades' ) . '/fieldset/p[@class="description"])' ) ), 'Downgrades pause nothing, so the row has no paused count.' );
 		self::assertSame( 'On for example.com:8443/wp', $help( $xpath, 'ran-booster-downgrades' ) );
@@ -805,7 +805,7 @@ final class SettingsPageTest extends TestCase {
 		) as $scope => [ $id, $line ] ) {
 			self::assertSame( $line, $help( $xpath, $id ) );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="' . $id . '" and @checked and @disabled])' ), $scope . ' is forced on and cannot be changed.' );
-			self::assertSame( 'Enabled', trim( (string) $xpath->evaluate( 'string(' . $form( $scope ) . '//span[@data-ran-booster-toggle-status])' ) ) );
+			self::assertSame( 'On', trim( (string) $xpath->evaluate( 'string(' . $form( $scope ) . '//span[@data-ran-booster-toggle-status])' ) ) );
 			self::assertSame( 0.0, $xpath->evaluate( 'count(//input[@type="hidden" and @name="ran_booster[preferences][' . $scope . ']"])' ) );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@id="ran-booster-save-' . $scope . '" and @disabled])' ) );
 		}

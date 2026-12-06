@@ -677,10 +677,10 @@ final class PackageAdminController {
 		if ( in_array( $result->operation, BulkPackageAction::plugin_activation_operations(), true ) ) {
 			$enabled = BulkPackageAction::ACTIVATE_PLUGINS === $result->operation;
 			$message = sprintf(
-				/* translators: 1: changed count, 2: enabled or disabled label, 3: unchanged count, 4: skipped count. */
+				/* translators: 1: changed count, 2: active or inactive label, 3: unchanged count, 4: skipped count. */
 				__( 'Changed %1$d plugins to %2$s in WordPress. Already in that state: %3$d. Skipped: %4$d.', 'ran-booster' ),
 				$result->changed,
-				$enabled ? __( 'Enabled', 'ran-booster' ) : __( 'Disabled', 'ran-booster' ),
+				$enabled ? __( 'Active', 'ran-booster' ) : __( 'Inactive', 'ran-booster' ),
 				$result->unchanged,
 				$result->skipped()
 			);
@@ -1314,7 +1314,7 @@ final class PackageAdminController {
 			);
 			return false;
 		}
-		$message = new WP_Error( 'ran_booster_manual_action_failed', __( 'RAN Booster could not complete this action. Reference: ran_booster_manual_action_failed.', 'ran-booster' ), self::failure_feedback( $action ) );
+		$message = new WP_Error( 'ran_booster_manual_action_failed', __( 'Booster could not complete this action. Reference: ran_booster_manual_action_failed.', 'ran-booster' ), self::failure_feedback( $action ) );
 		$context = array(
 			'operation' => $action,
 			'step'      => 'manual_package_operation',

@@ -31,7 +31,7 @@ $portability_configuration_labels = array(
 	'kind'                   => __( 'Source', 'ran-booster' ),
 	'branch'                 => __( 'Branch', 'ran-booster' ),
 	'subdirectory'           => __( 'Subdirectory', 'ran-booster' ),
-	'channel'                => __( 'Release channel', 'ran-booster' ),
+	'channel'                => __( 'Release track', 'ran-booster' ),
 	'package_root'           => __( 'Package folder', 'ran-booster' ),
 	'metadata_file'          => __( 'Metadata file', 'ran-booster' ),
 );
@@ -392,11 +392,11 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 						$source_channel = is_string( $row['source']['channel'] ?? null ) ? $row['source']['channel'] : '';
 						$channel_label  = match ( $source_channel ) {
 							'stable' => __( 'Stable', 'ran-booster' ),
-							'prerelease' => __( 'Prerelease', 'ran-booster' ),
+							'prerelease' => __( 'Preview', 'ran-booster' ),
 							default => $source_channel,
 						};
 						if ( '' !== $channel_label ) {
-							/* translators: %s: release channel label (Stable or Prerelease). */
+							/* translators: %s: release track label (Stable or Preview). */
 							$source_parts[] = sprintf( __( 'Releases (%s)', 'ran-booster' ), $channel_label );
 						}
 					} else {

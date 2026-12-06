@@ -177,7 +177,7 @@ class Booster {
 		if ( ! $this->sodium_available() ) {
 			return wp_die(
 				esc_html__(
-					'RAN Booster requires the PHP Sodium extension for encrypted credential storage. Ask your hosting provider to enable Sodium, then activate the plugin again.',
+					'Booster requires the PHP Sodium extension for encrypted credential storage. Ask your hosting provider to enable Sodium, then activate the plugin again.',
 					'ran-booster'
 				)
 			);
@@ -185,7 +185,7 @@ class Booster {
 		if ( $this->is_multisite_installation() ) {
 			return wp_die(
 				esc_html__(
-					'RAN Booster encrypted credential storage is not available on multisite in this Beta release. Use a single-site WordPress installation.',
+					'Booster encrypted credential storage is not available on multisite in this Beta release. Use a single-site WordPress installation.',
 					'ran-booster'
 				)
 			);
@@ -205,7 +205,7 @@ class Booster {
 			BoosterLogger::log_exception( 'plugin activation failed', $exception, array( 'step' => 'plugin_activation' ) );
 			return wp_die(
 				esc_html__(
-					'RAN Booster could not complete its database setup, so WordPress left the plugin inactive. Confirm that WordPress can create and update plugin tables, then try again or contact your hosting provider.',
+					'Booster could not complete its database setup, so WordPress left the plugin inactive. Confirm that WordPress can create and update plugin tables, then try again or contact your hosting provider.',
 					'ran-booster'
 				)
 			);
@@ -308,7 +308,7 @@ class Booster {
 			);
 			?>
 			<div class="wrap ran-booster-admin">
-				<h1><?php esc_html_e( 'RAN Booster Extensions', 'ran-booster' ); ?></h1>
+				<h1><?php esc_html_e( 'Booster Extensions', 'ran-booster' ); ?></h1>
 				<div class="notice notice-error ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'Extensions are temporarily unavailable. Reload the page or check the Booster installation.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 			</div>
 			<?php
@@ -593,7 +593,7 @@ class Booster {
 
 	/** @return string */
 	public function get_name() {
-		return 'RAN Booster';
+		return 'Booster';
 	}
 
 	/**
@@ -1524,7 +1524,7 @@ class Booster {
 				'ajaxUrl'      => admin_url( 'admin-ajax.php' ),
 				'action'       => $action,
 				'nonce'        => wp_create_nonce( $nonce_action ),
-				'errorMessage' => __( 'RAN Booster could not save this notice preference. Please try again.', 'ran-booster' ),
+				'errorMessage' => __( 'Booster could not save this notice preference. Please try again.', 'ran-booster' ),
 			)
 		);
 		wp_enqueue_script( 'ran-booster-notice-preference' );

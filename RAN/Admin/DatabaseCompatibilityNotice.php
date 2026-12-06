@@ -36,7 +36,7 @@ final class DatabaseCompatibilityNotice {
 		?>
 		<div class="notice notice-error<?php echo BoosterNoticeScope::is_booster_screen() ? ' inline' : ''; ?> ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-database-compatibility-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
 			<p>
-				<strong><?php esc_html_e( 'RAN Booster database operations are paused:', 'ran-booster' ); ?></strong>
+				<strong><?php esc_html_e( 'Booster database operations are paused:', 'ran-booster' ); ?></strong>
 				<?php echo esc_html( $this->message() ?? '' ); ?>
 				<?php
 				echo wp_kses_post(

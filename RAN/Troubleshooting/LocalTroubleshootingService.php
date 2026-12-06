@@ -49,7 +49,7 @@ class LocalTroubleshootingService {
 					new ProviderDiagnosticResult(
 						ProviderDiagnosticResult::FAILED,
 						'local.database.unsupported',
-						'The database does not meet RAN Booster storage requirements.',
+						'The database does not meet Booster storage requirements.',
 						DatabaseCompatibilityFailure::REQUIREMENT
 					),
 				),
@@ -63,7 +63,7 @@ class LocalTroubleshootingService {
 					new ProviderDiagnosticResult(
 						ProviderDiagnosticResult::FAILED,
 						'local.database.schema_unavailable',
-						'RAN Booster database storage is not ready.',
+						'Booster database storage is not ready.',
 						DatabaseLifecycleFailure::REQUIREMENT
 					),
 				),
@@ -103,13 +103,13 @@ class LocalTroubleshootingService {
 		}
 		if ( null !== $this->database && ! $this->database->is_supported() ) {
 			return array(
-				'results' => array( $runtime, new ProviderDiagnosticResult( ProviderDiagnosticResult::FAILED, 'local.database.unsupported', 'The database does not meet RAN Booster storage requirements.', DatabaseCompatibilityFailure::REQUIREMENT ) ),
+				'results' => array( $runtime, new ProviderDiagnosticResult( ProviderDiagnosticResult::FAILED, 'local.database.unsupported', 'The database does not meet Booster storage requirements.', DatabaseCompatibilityFailure::REQUIREMENT ) ),
 				'partial' => true,
 			);
 		}
 		if ( null !== $this->database && ! $this->database->is_ready() ) {
 			return array(
-				'results' => array( $runtime, new ProviderDiagnosticResult( ProviderDiagnosticResult::FAILED, 'local.database.schema_unavailable', 'RAN Booster database storage is not ready.', DatabaseLifecycleFailure::REQUIREMENT ) ),
+				'results' => array( $runtime, new ProviderDiagnosticResult( ProviderDiagnosticResult::FAILED, 'local.database.schema_unavailable', 'Booster database storage is not ready.', DatabaseLifecycleFailure::REQUIREMENT ) ),
 				'partial' => true,
 			);
 		}
@@ -124,8 +124,8 @@ class LocalTroubleshootingService {
 			return new ProviderDiagnosticResult(
 				ProviderDiagnosticResult::FAILED,
 				'local.runtime.multisite_unsupported',
-				'RAN Booster beta supports single-site WordPress installations only.',
-				'Use RAN Booster on a single-site installation before running provider diagnostics.'
+				'Booster beta supports single-site WordPress installations only.',
+				'Use Booster on a single-site installation before running provider diagnostics.'
 			);
 		}
 
@@ -155,7 +155,7 @@ class LocalTroubleshootingService {
 					ProviderDiagnosticResult::FAILED,
 					'local.filesystem.modifications_disabled',
 					'WordPress file modifications are disabled for this site.',
-					'Allow file modifications for RAN Booster deployments, then run diagnostics again.'
+					'Allow file modifications for Booster deployments, then run diagnostics again.'
 				);
 			}
 

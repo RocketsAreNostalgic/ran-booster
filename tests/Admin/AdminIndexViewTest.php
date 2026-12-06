@@ -103,7 +103,7 @@ final class AdminIndexViewTest extends TestCase {
 		self::assertStringContainsString( 'assets/booster-nozzle-10364e-cream-transparent.svg" width="32" height="32" alt="" aria-hidden="true"', $html );
 		self::assertStringContainsString( '<header class="ran-admin-shell ran-admin-shell--inverse">', $html );
 		self::assertSame( 1, substr_count( $html, '<hr class="wp-header-end">' ) );
-		self::assertStringContainsString( '<nav class="ran-admin-shell__navigation ran-section-navigation ran-section-navigation--thick" aria-label="RAN Booster sections">', $html );
+		self::assertStringContainsString( '<nav class="ran-admin-shell__navigation ran-section-navigation ran-section-navigation--thick" aria-label="Booster sections">', $html );
 		self::assertStringNotContainsString( 'nav-tab-wrapper', $html );
 		self::assertStringNotContainsString( 'class="nav-tab', $html );
 		self::assertStringContainsString( 'href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins">Plugins</a>', $html );
@@ -278,9 +278,9 @@ final class AdminIndexViewTest extends TestCase {
 				@$dom->loadHTML( $html ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- The HTML5 view contains elements unsupported by the legacy DOM parser.
 				$xpath = new \DOMXPath( $dom );
 				self::assertSame( 0.0, $xpath->evaluate( 'count(//ol[@class="ran-admin-shell__breadcrumbs"])' ) );
-				self::assertSame( 1.0, $xpath->evaluate( 'count(//header/nav[@aria-label="RAN Booster sections"])' ) );
-				self::assertSame( 5.0, $xpath->evaluate( 'count(//header/nav[@aria-label="RAN Booster sections"]/a)' ) );
-				self::assertSame( 0.0, $xpath->evaluate( 'count(//header/nav[@aria-label="RAN Booster sections"]/a[@aria-current])' ) );
+				self::assertSame( 1.0, $xpath->evaluate( 'count(//header/nav[@aria-label="Booster sections"])' ) );
+				self::assertSame( 5.0, $xpath->evaluate( 'count(//header/nav[@aria-label="Booster sections"]/a)' ) );
+				self::assertSame( 0.0, $xpath->evaluate( 'count(//header/nav[@aria-label="Booster sections"]/a[@aria-current])' ) );
 				foreach ( array(
 					'Overview'      => '?page=ran-booster&tab=overview',
 					'GitHub'        => '?page=ran-booster&tab=gh',
@@ -288,7 +288,7 @@ final class AdminIndexViewTest extends TestCase {
 					'Themes'        => '?page=ran-booster-themes',
 					'Documentation' => '?page=ran-booster&tab=documentation',
 				) as $label => $query ) {
-					self::assertSame( $admin_base . $query, $xpath->evaluate( 'string(//header/nav[@aria-label="RAN Booster sections"]/a[text()="' . $label . '"]/@href)' ) );
+					self::assertSame( $admin_base . $query, $xpath->evaluate( 'string(//header/nav[@aria-label="Booster sections"]/a[text()="' . $label . '"]/@href)' ) );
 				}
 				self::assertSame( 5.0, $xpath->evaluate( 'count(//nav[@aria-label="Troubleshooting views"]/ul/li/a)' ) );
 				self::assertSame( 1.0, $xpath->evaluate( 'count(//nav[@aria-label="Troubleshooting views"]/ul/li/a[@aria-current="page"])' ) );
@@ -323,8 +323,8 @@ final class AdminIndexViewTest extends TestCase {
 				),
 			);
 			foreach ( array(
-				'credentials'     => 'Manage Credentials',
-				'signing-secrets' => 'Manage Signing Secrets',
+				'credentials'     => 'Credentials',
+				'signing-secrets' => 'Webhook secrets',
 			) as $provider_view => $current_label ) {
 				$data = array(
 					'provider'            => $provider,
@@ -354,7 +354,7 @@ final class AdminIndexViewTest extends TestCase {
 				self::assertSame( $current_label, $xpath->evaluate( 'string(//ol[@class="ran-admin-shell__breadcrumbs"]//span[@aria-current="page"])' ) );
 				self::assertSame( 1.0, $xpath->evaluate( 'count(//ol[@class="ran-admin-shell__breadcrumbs"]//a)' ) );
 				self::assertSame( 0.0, $xpath->evaluate( 'count(//ol[@class="ran-admin-shell__breadcrumbs"]//a[@aria-current])' ) );
-				self::assertSame( 'credentials' === $provider_view ? 'Credentials' : 'Signing secrets', $xpath->evaluate( 'string(//*[@id="ran-booster-provider-heading"])' ) );
+				self::assertSame( 'credentials' === $provider_view ? 'Credentials' : 'Webhook secrets', $xpath->evaluate( 'string(//*[@id="ran-booster-provider-heading"])' ) );
 			}
 			$tab_view = 'documentation.php';
 			ob_start();

@@ -22,11 +22,11 @@ final class DeploymentStorageFailure extends RuntimeException {
 	private ?array $active_attempt = null;
 
 	public static function unavailable(): self {
-		return new self( 'RAN Booster could not safely store deployment state.' );
+		return new self( 'Booster could not safely store deployment state.' );
 	}
 
 	public static function inconsistent(): self {
-		return new self( 'RAN Booster could not verify persisted deployment state.' );
+		return new self( 'Booster could not verify persisted deployment state.' );
 	}
 
 	/** Admission refused an install because Booster already manages the folder; the message is the generic one. */
@@ -48,7 +48,7 @@ final class DeploymentStorageFailure extends RuntimeException {
 		) {
 			return self::inconsistent();
 		}
-		$failure                 = new self( 'Another RAN Booster deployment is already running.' );
+		$failure                 = new self( 'Another Booster deployment is already running.' );
 		$failure->active_attempt = array_intersect_key(
 			$active_attempt,
 			array_flip( array( 'id', 'correlation_id', 'state', 'package_type', 'package_slug' ) )
@@ -63,14 +63,14 @@ final class DeploymentStorageFailure extends RuntimeException {
 		if ( null === $active ) {
 			return self::inconsistent();
 		}
-		$failure                 = new self( 'RAN Booster left a deployment attempt running.', self::LEFT_RUNNING_CODE );
+		$failure                 = new self( 'Booster left a deployment attempt running.', self::LEFT_RUNNING_CODE );
 		$failure->active_attempt = $active;
 
 		return $failure;
 	}
 
 	public static function invalid_record(): self {
-		return new self( 'RAN Booster found an invalid deployment record.' );
+		return new self( 'Booster found an invalid deployment record.' );
 	}
 
 	public static function not_found(): self {
@@ -82,16 +82,16 @@ final class DeploymentStorageFailure extends RuntimeException {
 	}
 
 	public static function transaction_commit_failed(): self {
-		return new self( 'RAN Booster could not commit deployment state.', self::COMMIT_FAILURE_CODE );
+		return new self( 'Booster could not commit deployment state.', self::COMMIT_FAILURE_CODE );
 	}
 
 	public static function unsupported_database(): self {
-		return new self( 'RAN Booster deployment storage is unavailable because the database is unsupported.', self::DATABASE_UNSUPPORTED_CODE );
+		return new self( 'Booster deployment storage is unavailable because the database is unsupported.', self::DATABASE_UNSUPPORTED_CODE );
 	}
 
 	public static function capacity_exhausted(): self {
 		return new self(
-			'RAN Booster deployment history is full. Resolve queued, running, or needs-attention deployments before retrying.',
+			'Booster deployment history is full. Resolve queued, running, or needs-attention deployments before retrying.',
 			self::CAPACITY_EXHAUSTED_CODE
 		);
 	}

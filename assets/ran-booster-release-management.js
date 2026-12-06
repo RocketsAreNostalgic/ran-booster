@@ -1343,7 +1343,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			}
 			const button = document.createElement('button');
 			button.type = 'button';
-			button.className = `${OUTLINE_BUTTON_CLASS} ran-wp-ui-notice__action-button`;
+			button.className = `${OUTLINE_BUTTON_CLASS} is-compact ran-wp-ui-notice__action-button`;
 			button.setAttribute('data-ran-booster-switch-retry', '');
 			button.textContent = __('Try again', 'ran-booster');
 			button.addEventListener('click', function () {

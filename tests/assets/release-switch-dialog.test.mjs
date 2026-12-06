@@ -1050,6 +1050,7 @@ test('metadata failure offers a fresh retry without changing the selected track'
 	);
 	assert.equal(actions.hidden, false);
 	assert.equal(buttons[0].textContent, 'Try again');
+	assert.match(buttons[0].className, /\bis-compact\b/);
 	assert.match(buttons[0].className, /\bran-wp-ui-notice__action-button\b/);
 	assert.match(primary.textContent, /<unsafe>/);
 	assert.equal(notice.findAll((el) => el.tagName === 'A').length, 0);
@@ -1108,6 +1109,52 @@ test('hiding a preflight error empties and hides the shared notice actions part'
 	assert.equal(notice.hidden, true);
 	assert.equal(actions.hidden, true);
 	assert.equal(actions.children.length, 0);
+});
+
+test('fallback preflight error notice places compact Try again inside the actions part', async () => {
+	const env = bootSwitchRuntime({
+		hasSharedErrorHost: false,
+		async fetchImpl() {
+			return {
+				ok: true,
+				async json() {
+					return {
+						successful: false,
+						data: { message: 'Provider rejected access.' },
+					};
+				},
+			};
+		},
+		openDialogImpl() {},
+	});
+	env.form.requestSubmit = () => {};
+	await env.triggerSubmit();
+	const created = env.doc.body.findAll((el) =>
+		el.hasAttribute('data-ran-booster-switch-preflight-error')
+	);
+	assert.equal(created.length, 1);
+	const actions = created[0].querySelector(
+		'[data-ran-booster-ui-notice-actions]'
+	);
+	assert.ok(actions, 'fallback notice creates actions container');
+	assert.equal(actions.hidden, false);
+	const retry = actions.findAll((el) =>
+		el.hasAttribute('data-ran-booster-switch-retry')
+	);
+	assert.equal(retry.length, 1);
+	assert.match(retry[0].className, /\bis-compact\b/);
+	assert.match(retry[0].className, /\bran-wp-ui-notice__action-button\b/);
+	assert.equal(
+		created[0]
+			.findAll((el) => el.tagName === 'P')
+			.some(
+				(p) =>
+					p.findAll((el) =>
+						el.hasAttribute('data-ran-booster-switch-retry')
+					).length > 0
+			),
+		false
+	);
 });
 
 test('the release check releases an earlier Save failure pointer whenever it hides or rewrites the shared error', async () => {

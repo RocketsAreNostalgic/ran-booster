@@ -62,12 +62,12 @@ final class WebhookManagementControllerTest extends TestCase {
 		$controller               = $this->harness( $provider, repository_id: $repository_id )['controller'];
 		$request                  = $this->post_request( 'upsert', 'cred_1', self::SECRET_ID );
 		$request['repository_id'] = $repository_id;
-		$request['return_url']    = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=' . rawurlencode( $repository_id ) . '&repository_view=branch';
+		$request['return_url']    = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=' . rawurlencode( $repository_id );
 		$query                    = $this->query_of( $controller->handle_admin_post( $request, 'nonce:ran_booster_repository_webhook_upsert_gh_' . $repository_id ) );
 
 		self::assertSame( array( 'upsert', 'ping' ), $provider->calls );
 		self::assertSame( $repository_id, $query['repository'] ?? null );
-		self::assertSame( 'branch', $query['repository_view'] ?? null );
+		self::assertArrayNotHasKey( 'repository_view', $query );
 		$_GET = $query;
 		self::assertSame( 'configured_pending_delivery', $controller->panel_context( 'gh', $repository_id )['result'] );
 
@@ -778,7 +778,7 @@ final class WebhookManagementControllerTest extends TestCase {
 		self::assertSame( 'gh', $query['tab'] ?? null );
 		self::assertSame( 'repositories', $query['panel'] ?? null );
 		self::assertSame( '101', $query['repository'] ?? null );
-		self::assertSame( 'branch', $query['repository_view'] ?? null );
+		self::assertArrayNotHasKey( 'repository_view', $query );
 		self::assertSame( 'remove-webhook', $query['ran_booster_confirm'] ?? null );
 		self::assertSame( 'cred_1', $query['confirm_credential'] ?? null );
 		self::assertNotEmpty( $query['_ran_booster_confirm_nonce'] ?? '' );

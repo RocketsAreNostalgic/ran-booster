@@ -66,10 +66,10 @@ final class ProviderRepositoryRowsNormalizer {
 		foreach ( $managed['repositories'] as $repository ) {
 			$automatic_count += (int) ( $repository['automatic_count'] ?? 0 );
 		}
-		$shared_label                 = sprintf( /* translators: %s is the repository owner label. */ __( '%s secret', 'ran-booster' ), $owner_label );
-		$webhook_label                = sprintf( /* translators: %s is the repository provider name. */ __( '%s webhooks', 'ran-booster' ), $provider_label );
-		$verified_pushes              = is_array( $data['verified_repository_pushes'] ?? null ) ? $data['verified_repository_pushes'] : null;
-		$model                        = $this->project(
+		$shared_label       = sprintf( /* translators: %s is the repository owner label. */ __( '%s secret', 'ran-booster' ), $owner_label );
+		$webhook_label      = sprintf( /* translators: %s is the repository provider name. */ __( '%s webhooks', 'ran-booster' ), $provider_label );
+		$verified_pushes    = is_array( $data['verified_repository_pushes'] ?? null ) ? $data['verified_repository_pushes'] : null;
+		$model              = $this->project(
 			$repositories['repositories'],
 			$provider_code,
 			$provider_label,
@@ -84,39 +84,8 @@ final class ProviderRepositoryRowsNormalizer {
 			$task_urls['repositories'],
 			$verified_pushes
 		);
-		$repository_summary           = $this->repository_summary( $model['rows'] );
-		$branch_summary               = $this->branch_readiness_counts( $model['rows'], $this->readiness_indexes( $readiness['repositories'] ?? null, $provider_code ) );
-		$repository_view              = in_array( $data['repository_view'] ?? null, array( 'status', 'branch', 'releases' ), true ) ? $data['repository_view'] : 'status';
-		$repository_view_urls         = array();
-		$repository_view_request_urls = array();
-		foreach ( array( 'status', 'branch', 'releases' ) as $view ) {
-			$args         = array(
-				'panel'           => 'repositories',
-				'repository_view' => $view,
-			);
-			$request_args = array(
-				'page'            => 'ran-booster',
-				'tab'             => $provider_code,
-				'panel'           => 'repositories',
-				'repository_view' => $view,
-			);
-			if ( '' !== $model['requested_id'] ) {
-				$args         = array(
-					'panel'           => 'repositories',
-					'repository'      => $model['requested_id'],
-					'repository_view' => $view,
-				);
-				$request_args = array(
-					'page'            => 'ran-booster',
-					'tab'             => $provider_code,
-					'panel'           => 'repositories',
-					'repository'      => rawurlencode( $model['requested_id'] ),
-					'repository_view' => $view,
-				);
-			}
-			$repository_view_urls[ $view ]         = $provider_url( $args );
-			$repository_view_request_urls[ $view ] = add_query_arg( $request_args, 'admin.php' );
-		}
+		$repository_summary = $this->repository_summary( $model['rows'] );
+		$branch_summary     = $this->branch_readiness_counts( $model['rows'], $this->readiness_indexes( $readiness['repositories'] ?? null, $provider_code ) );
 
 		return array(
 			'provider_task'                       => in_array( $data['provider_task'] ?? null, \RAN\Admin\AdminRoutes::PROVIDER_TASKS, true ) ? $data['provider_task'] : 'status',
@@ -142,9 +111,6 @@ final class ProviderRepositoryRowsNormalizer {
 			'install_theme_url'                   => admin_url( 'admin.php?page=ran-booster-themes-create&provider=' . rawurlencode( $provider_code ) ),
 			'automaticPackageCount'               => $automatic_count,
 			'requested_repository_id'             => $model['requested_id'],
-			'repository_view'                     => $repository_view,
-			'repository_view_urls'                => $repository_view_urls,
-			'repository_view_request_urls'        => $repository_view_request_urls,
 			'repository_list_url'                 => $model['list_url'],
 			'provider_return_url'                 => $model['return_url'],
 			'repository_table_rows'               => array_values( $model['rows'] ),
@@ -432,19 +398,6 @@ final class ProviderRepositoryRowsNormalizer {
 			$actions           = ! $inventory_incomplete && null !== $webhook_management && $webhook_management->supports_provider( $provider_code ) && $has_branch && ! $historical
 				? $this->webhook_management_action( $locator, $described_by )
 				: array();
-			$secret_target     = 'shared' === $coverage ? (string) strtok( $locator, '/' ) : $locator;
-			$secret_link       = in_array( $coverage, array( 'repository', 'shared' ), true ) ? array(
-				'label'  => 'shared' === $coverage ? __( 'Review shared owner secret', 'ran-booster' ) : __( 'Review repository secret', 'ran-booster' ),
-				'url'    => $provider_url(
-					array(
-						'view' => 'signing-secrets',
-						's'    => $secret_target,
-					)
-				),
-				'modal'  => '',
-				'scope'  => '',
-				'target' => '',
-			) : null;
 			$detail_url        = '' !== $repository_id && ! $historical
 				? $provider_url(
 					array(
@@ -492,7 +445,6 @@ final class ProviderRepositoryRowsNormalizer {
 				'identity_packages'             => $identity_packages,
 				'identity_packages_omitted'     => max( 0, (int) ( $repository['identity_packages_omitted'] ?? 0 ) ),
 				'statuses'                      => $statuses,
-				'status_links'                  => null === $secret_link ? array() : array( $secret_link ),
 				'actions'                       => $actions,
 			);
 			if ( $has_branch && ! $historical ) {
@@ -705,7 +657,7 @@ final class ProviderRepositoryRowsNormalizer {
 	 */
 	private function append_repository_actions( array &$actions, array $repository, array $references, bool $is_release, string $coverage, string $provider_label, string $reason_id, string $locator, string $detail_url ): void {
 		if ( $is_release ) {
-			$url             = '' === $detail_url ? '' : add_query_arg( 'repository_view', 'branch', $detail_url ) . '#ran-booster-repository-webhook-setup-heading';
+			$url             = '' === $detail_url ? '' : $detail_url . '#ran-booster-repository-webhook-heading';
 			$key             = in_array( $coverage, array( 'repository', 'shared' ), true ) ? 'core:webhook-cleanup-review' : 'core:provider-webhooks';
 			$actions[ $key ] = array(
 				'key'           => $key,
@@ -909,7 +861,6 @@ final class ProviderRepositoryRowsNormalizer {
 			'package_references' => $this->strings( $row['package_references'] ?? array(), 20, 255 ),
 			'policies'           => $this->badges( $row['policies'] ?? array() ),
 			'statuses'           => $this->badges( $row['statuses'] ?? array(), true ),
-			'status_links'       => $this->links( $row['status_links'] ?? array() ),
 			'status_message'     => $this->bounded_string( $row['status_message'] ?? '', 255, true ),
 			'action_message'     => $this->bounded_string( $row['action_message'] ?? '', 255, true ),
 			'actions'            => $row['actions'],
@@ -943,31 +894,6 @@ final class ProviderRepositoryRowsNormalizer {
 				$item['described_by'] = $this->relationship( $badge['described_by'] ?? '', true );
 			}
 			$normalized[] = $item;
-		}
-
-		return $normalized;
-	}
-
-	/**
-	 * @return list<array<string, string>>
-	 */
-	private function links( mixed $links ): array {
-		if ( ! is_array( $links ) || count( $links ) > 10 ) {
-			throw new LogicException( 'Repository status links must be bounded.' );
-		}
-
-		$normalized = array();
-		foreach ( $links as $link ) {
-			if ( ! is_array( $link ) ) {
-				throw new LogicException( 'Repository status links must be display maps.' );
-			}
-			$normalized[] = array(
-				'label'  => $this->bounded_string( $link['label'] ?? null, 96, false ),
-				'url'    => $this->safe_url( $link['url'] ?? null, false ),
-				'modal'  => $this->bounded_string( $link['modal'] ?? '', 64, true ),
-				'scope'  => $this->bounded_string( $link['scope'] ?? '', 64, true ),
-				'target' => $this->bounded_string( $link['target'] ?? '', 255, true ),
-			);
 		}
 
 		return $normalized;

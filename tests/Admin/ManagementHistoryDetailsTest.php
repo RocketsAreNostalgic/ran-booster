@@ -99,15 +99,14 @@ final class ManagementHistoryDetailsTest extends TestCase {
 	public function test_the_history_css_is_scoped_to_the_record_cards(): void {
 		$css = file_get_contents( dirname( __DIR__, 2 ) . '/assets/ran-booster/30-provider-cards.css' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads a stylesheet in a test.
 		self::assertIsString( $css );
+		self::assertStringNotContainsString( 'repository-detail__history', $css );
 		$rows = array(
-			'\.ran-booster-repository-detail__group-heading \{' => array( 'font-size: var(--ran-booster-font-size-lg);', 'font-weight: var(--ran-booster-font-weight-semibold);', 'margin-block: 0 var(--ran-booster-card-heading-gap);' ),
 			'\.ran-booster-repository-detail__fact-label \{' => array( 'color: var(--ran-booster-text-muted);', 'font-size: var(--ran-booster-font-size-md);', 'font-weight: 400;' ),
-			'\.ran-booster-repository-detail__facts \{'    => array( 'gap: var(--ran-booster-space-16);' ),
-			'> div \{'                                     => array( 'gap: var(--ran-booster-space-4);' ),
-			'\+ \.ran-booster-repository-detail__group \{' => array( 'margin-block-start: var(--ran-booster-space-24);', 'padding-block-start: var(--ran-booster-space-24);' ),
+			'\.ran-booster-repository-detail__facts \{' => array( 'gap: var(--ran-booster-space-16);' ),
+			'> div \{'                                  => array( 'gap: var(--ran-booster-space-4);' ),
 		);
 		foreach ( $rows as $selector => $declarations ) {
-			if ( 1 !== preg_match( '/\.ran-booster-admin\n\t\.ran-booster-repository-detail__(?:history|record)\n(?:\t[^\n{]*\n)*?\t?' . $selector . '([^}]*)\}/', $css, $m ) ) {
+			if ( 1 !== preg_match( '/\.ran-booster-admin\n\t\.ran-booster-repository-detail__record\n(?:\t[^\n{]*\n)*?\t?' . $selector . '([^}]*)\}/', $css, $m ) ) {
 				self::fail( 'Scoped rule ' . stripslashes( $selector ) . ' is missing.' );
 			}
 			foreach ( $declarations as $declaration ) {

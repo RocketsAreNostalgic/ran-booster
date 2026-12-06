@@ -26,7 +26,6 @@
  * @var string $provider_view
  * @var string $repository_list_url
  * @var string $repository_row_count_label
- * @var string $repository_view
  * @var string $repository_webhook_description
  * @var string $requested_repository_id
  * @var string $secret_management_description
@@ -62,8 +61,6 @@
  * @var array<string, string> $credential_sort_urls
  * @var array<string, string> $package_type_labels
  * @var array<string, string> $provider_mutation_fields
- * @var array<string, string> $repository_view_request_urls
- * @var array<string, string> $repository_view_urls
  * @var array<string, string> $task_request_urls
  * @var array<string, string> $task_urls
  * @var array<string, string> $webhook_sort_urls
@@ -505,8 +502,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 		$confirm_repository_label = is_array( $selected_repository_row ) && is_string( $selected_repository_row['repository'] ?? null )
 			? $selected_repository_row['repository']
 			: '';
-		$confirm_fallback_url     = is_string( $repository_view_urls['branch'] ?? null ) ? $repository_view_urls['branch'] : $provider_return_url;
-		$active_confirm_action    = $webhook_management->confirm_remove_action( $provider['code'], $requested_repository_id, $confirm_repository_label, $confirm_fallback_url );
+		$active_confirm_action    = $webhook_management->confirm_remove_action( $provider['code'], $requested_repository_id, $confirm_repository_label, $provider_return_url );
 	} elseif ( isset( $provider_confirm_action ) && is_array( $provider_confirm_action ) ) {
 		$active_confirm_action = $provider_confirm_action;
 	}
@@ -521,8 +517,6 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			<?php
 			$has_branch_consumer   = ! empty( $selected_repository_row['has_branch_consumer'] );
 			$selected_repo_locator = is_string( $selected_repository_row['repository'] ?? null ) ? $selected_repository_row['repository'] : '';
-			$selected_repo_norm    = strtolower( trim( $selected_repo_locator, " \t\n\r\0\x0B/" ) );
-			$selected_repo_owner   = str_contains( $selected_repo_norm, '/' ) ? strtolower( (string) strtok( $selected_repo_norm, '/' ) ) : '';
 			$selected_repo_id      = is_string( $selected_repository_row['repository_id'] ?? null ) ? $selected_repository_row['repository_id'] : '';
 			$webhook_scope_labels  = array();
 			$has_repository_scope  = false;
@@ -534,60 +528,15 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 					}
 				}
 			}
-			$applicable_webhook_profiles = array();
-			$editable_repository_profile = null;
-			$provider_webhook_profiles   = isset( $webhook_profiles ) && is_array( $webhook_profiles ) ? $webhook_profiles : array();
-			foreach ( $provider_webhook_profiles as $candidate_profile ) {
-				if ( ! is_array( $candidate_profile ) || empty( $candidate_profile['configured'] ) || ! empty( $candidate_profile['retired'] ) ) {
-					continue;
-				}
-				$candidate_id     = is_string( $candidate_profile['id'] ?? null ) ? $candidate_profile['id'] : '';
-				$candidate_label  = is_string( $candidate_profile['label'] ?? null ) ? $candidate_profile['label'] : '';
-				$candidate_scope  = is_string( $candidate_profile['scope'] ?? null ) ? $candidate_profile['scope'] : '';
-				$candidate_target = strtolower( trim( is_string( $candidate_profile['target'] ?? null ) ? $candidate_profile['target'] : '', " \t\n\r\0\x0B/" ) );
-				$candidate_auth   = is_string( $candidate_profile['authority_id'] ?? null ) ? $candidate_profile['authority_id'] : '';
-				if ( '' === $candidate_id || '' === $candidate_label ) {
-					continue;
-				}
-				$is_repo_match   = 'repository' === $candidate_scope && (
-					( '' !== $selected_repo_id && '' !== $candidate_auth && hash_equals( $selected_repo_id, $candidate_auth ) )
-					|| ( '' !== $selected_repo_norm && $candidate_target === $selected_repo_norm )
-				);
-				$is_owner_match  = 'owner' === $candidate_scope && '' !== $selected_repo_owner && $candidate_target === $selected_repo_owner;
-				$is_global_match = ! in_array( $candidate_scope, array( 'repository', 'owner' ), true ) && '' === $candidate_target;
-				if ( ! $is_repo_match && ! $is_owner_match && ! $is_global_match ) {
-					continue;
-				}
-				$applicable_webhook_profiles[] = array(
-					'id'            => $candidate_id,
-					'label'         => $candidate_label,
-					'scope'         => $candidate_scope,
-					'scope_label'   => $webhook_scope_labels[ $candidate_scope ] ?? ucfirst( $candidate_scope ),
-					'is_repository' => $is_repo_match,
-					'rank'          => $is_repo_match ? 0 : ( $is_owner_match ? 1 : 2 ),
-				);
-				if ( $is_repo_match && null === $editable_repository_profile && ! empty( $candidate_profile['editable'] ) ) {
-					$editable_repository_profile = array(
-						'id'    => $candidate_id,
-						'label' => $candidate_label,
-					);
-				}
-			}
-			usort(
-				$applicable_webhook_profiles,
-				static fn ( array $left, array $right ): int => $left['rank'] <=> $right['rank']
+			$matched_webhook_profiles    = \RAN\Admin\WebhookManagement\WebhookReadiness::applicable_webhook_profiles(
+				$selected_repo_id,
+				$selected_repo_locator,
+				isset( $webhook_profiles ) && is_array( $webhook_profiles ) ? $webhook_profiles : array(),
+				$webhook_scope_labels
 			);
-			$manual_profiles     = array_map(
-				static fn ( array $item ): array => array(
-					'id'            => $item['id'],
-					'label'         => $item['label'],
-					'scope'         => $item['scope'],
-					'scope_label'   => $item['scope_label'],
-					'is_repository' => $item['is_repository'],
-				),
-				$applicable_webhook_profiles
-			);
-			$manual_webhooks_url = null;
+			$manual_profiles             = $matched_webhook_profiles['profiles'];
+			$editable_repository_profile = $matched_webhook_profiles['replaceable_repository_profile'];
+			$manual_webhooks_url         = null;
 			if ( null !== $webhook_management && method_exists( $webhook_management, 'repository_webhooks_url' ) ) {
 				$manual_webhooks_url = $webhook_management->repository_webhooks_url( $provider['code'], $selected_repo_locator );
 			}
@@ -648,12 +597,11 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				$webhook_assistance_site_ready,
 				$webhook_assistance_site_ready ? \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::receiver_ready_message() : implode( ' ', $webhook_site_reasons ),
 				null !== $webhook_management && $webhook_management->has_management_capability( $provider['code'] )
-					? static function () use ( $webhook_management, $provider, $requested_repository_id, $provider_return_url, $repository_view_urls, $has_branch_consumer, $selected_repository_row, $manual_setup_html ): bool|string {
-						$return_url = is_string( $repository_view_urls['branch'] ?? null ) ? $repository_view_urls['branch'] : $provider_return_url;
+					? static function () use ( $webhook_management, $provider, $requested_repository_id, $provider_return_url, $has_branch_consumer, $selected_repository_row, $manual_setup_html ): bool|string {
 						return $webhook_management->render_repository_webhook_setup(
 							$provider['code'],
 							$requested_repository_id,
-							$return_url,
+							$provider_return_url,
 							$has_branch_consumer,
 							(string) ( $selected_repository_row['repository'] ?? '' ),
 							$selected_repository_row,
@@ -937,7 +885,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 								$receiver_tabs = array() !== $receiver_rows && null !== $webhook_management && $webhook_management->supports_provider( $provider['code'] );
 								$receiver_form = array();
 								parse_str( substr( (string) strstr( $overview_url, '?' ), 1 ), $receiver_form );
-								unset( $receiver_form['repository'], $receiver_form['repository_view'], $receiver_form['panel'] );
+								unset( $receiver_form['repository'], $receiver_form['panel'] );
 								?>
 							<section class="ran-booster-settings-section ran-booster-card ran-booster-provider-receiver" data-ran-booster-card="provider" data-ran-booster-receiver-setup><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 								<?php if ( $receiver_tabs ) { ?>
@@ -951,7 +899,6 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 											<?php } ?>
 										<?php } ?>
 										<input type="hidden" name="panel" value="repositories">
-										<input type="hidden" name="repository_view" value="branch">
 										<div class="ran-booster-provider-receiver__field">
 											<label for="ran-booster-receiver-repository"><?php esc_html_e( 'Repository', 'ran-booster' ); ?></label>
 											<select id="ran-booster-receiver-repository" name="repository" required data-ran-booster-receiver-repository>

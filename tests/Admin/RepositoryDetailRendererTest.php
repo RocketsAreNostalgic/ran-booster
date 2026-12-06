@@ -86,6 +86,12 @@ final class RepositoryDetailRendererTest extends TestCase {
 					'tone'  => 'ok',
 				),
 				array(
+					'key'      => 'core:webhook-last-verified',
+					'label'    => 'Last verified',
+					'value'    => '2026-08-20T01:02:03Z',
+					'datetime' => '2026-08-20T01:02:03Z',
+				),
+				array(
 					'key'   => 'provider:custom-detail',
 					'label' => 'Default branch',
 					'value' => 'main',
@@ -116,10 +122,18 @@ final class RepositoryDetailRendererTest extends TestCase {
 		// Conflicting sources warning notice preserved.
 		self::assertStringContainsString( 'Conflicting sources.', $html );
 
-		// Card 1: Packages (n) read-only table, Updates StatusBadge linked to #ran-booster-deployment-policy, Parent of active preserved, no Save updates or selects.
+		// Card 1: Packages (n) read-only description sits in the header above the table, Package cell drops code identifier, Updates StatusBadge linked to #ran-booster-deployment-policy, Parent of active preserved, no Save updates or selects.
 		self::assertStringContainsString( '<h3 id="ran-booster-repository-packages-heading">Packages (2)</h3>', $html );
 		self::assertStringContainsString( '<th scope="col">Package</th><th scope="col">Update source</th><th scope="col">Updates</th><th scope="col">WordPress state</th>', $html );
-		self::assertStringContainsString( 'Repository relationships are read-only here. Change package-owned settings from the linked plugin or theme.', $html );
+		$note_pos  = strpos( $html, '<p class="ran-booster-section__description">Repository relationships are read-only here. Change package-owned settings from the linked plugin or theme.</p>' );
+		$table_pos = strpos( $html, '<table class="ran-booster-data-table ran-booster-data-table--rows ran-booster-repository-detail__packages">' );
+		self::assertIsInt( $note_pos );
+		self::assertIsInt( $table_pos );
+		self::assertLessThan( $table_pos, $note_pos );
+		self::assertStringContainsString( '<span class="description">Plugin</span>', $html );
+		self::assertStringContainsString( '<span class="description">Theme</span>', $html );
+		self::assertStringNotContainsString( '<code>owner/plugin.php</code>', $html );
+		self::assertStringNotContainsString( '<code>owner-parent-theme</code>', $html );
 		self::assertStringContainsString( 'href="https://example.test/plugins?package=owner%2Fplugin.php#ran-booster-deployment-policy"', $html );
 		self::assertStringContainsString( 'href="https://example.test/themes?package=owner-parent-theme#ran-booster-deployment-policy"', $html );
 		self::assertStringContainsString( '>Automatic</span>', $html );
@@ -140,10 +154,9 @@ final class RepositoryDetailRendererTest extends TestCase {
 		self::assertStringNotContainsString( 'Recorded hook status', $html );
 		self::assertStringNotContainsString( 'Recorded hook profile', $html );
 
-		// Repository summary sidebar matches Package summary markup and required facts.
+		// Repository summary sidebar matches Package summary markup and required facts (counting Branch packages only).
 		self::assertStringContainsString( '<aside class="ran-booster-package-summary ran-booster-summary-grid ran-booster-summary-grid--standalone ran-booster-repository-detail__sidebar" aria-label="Repository summary" data-ran-booster-repository-summary>', $html );
-		self::assertStringContainsString( '2 packages', $html );
-		self::assertStringContainsString( '1 of 2 set to Automatic', $html );
+		self::assertStringContainsString( '2 packages · 1 of 1 set to Automatic', $html );
 		self::assertStringNotContainsString( 'update on push', $html );
 		self::assertStringContainsString( '<time datetime="2026-08-20T01:02:03Z">2026-08-20T01:02:03Z</time>', $html );
 		self::assertStringContainsString( 'Repo hook (Repository)', $html );
@@ -232,6 +245,8 @@ final class RepositoryDetailRendererTest extends TestCase {
 		self::assertStringContainsString( 'id="ran-booster-repository-webhook-site-notice"', $blocked_html );
 		self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info"', $blocked_html );
 		self::assertStringContainsString( 'https://example.test/wp-admin/options-general.php', $blocked_html );
+		self::assertStringNotContainsString( 'data-ran-booster-repository-webhook-state', $blocked_html );
+		self::assertStringNotContainsString( 'No signed delivery recorded yet.', $blocked_html );
 		self::assertStringNotContainsString( 'data-ran-booster-manual-setup-inline', $blocked_html );
 	}
 
@@ -372,6 +387,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 				self::assertStringNotContainsString( 'private callback failure', $html );
 				self::assertStringContainsString( 'Repository webhook management is temporarily unavailable', $html );
 				self::assertStringContainsString( 'data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-webhook-heading"', $html );
+				self::assertStringNotContainsString( 'Manage repository webhook', $html );
 			} finally {
 				while ( ob_get_level() > $level ) {
 					ob_end_clean();
@@ -407,8 +423,9 @@ final class RepositoryDetailRendererTest extends TestCase {
 			),
 			'selected_profile_id'   => 'wh_repo_1',
 			'repository_profile'    => array(
-				'id'    => 'wh_repo_1',
-				'label' => 'Repo hook',
+				'id'     => 'wh_repo_1',
+				'label'  => 'Repo hook',
+				'target' => 'Owner/Repo',
 			),
 			'can_save_secret'       => true,
 			'save_disabled_reason'  => '',
@@ -442,6 +459,8 @@ final class RepositoryDetailRendererTest extends TestCase {
 		self::assertStringContainsString( 'class="ran-booster-copy-value" data-copy-value-tools', $html );
 		self::assertStringContainsString( '<code>application/json</code>', $html );
 		self::assertStringContainsString( 'Replace &quot;Repo hook&quot; with a new value', $html );
+		self::assertStringContainsString( 'name="ran_booster[target]" value="Owner/Repo" data-ran-booster-manual-secret-target', $html );
+		self::assertStringContainsString( 'data-profile-target="Owner/Repo"', $html );
 		self::assertStringContainsString( 'id="ran-booster-manual-webhook-secret" type="password"', $html );
 		self::assertStringContainsString( 'data-webhook-secret-visibility', $html );
 		self::assertStringContainsString( 'hidden disabled><span class="dashicons dashicons-visibility" data-webhook-secret-visibility-icon', $html );
@@ -449,11 +468,195 @@ final class RepositoryDetailRendererTest extends TestCase {
 		self::assertStringContainsString( '>Save webhook secret</button>', $html );
 		self::assertStringContainsString( 'Just the push event', $html );
 
-		// When the repository has no repository-scoped secret yet, shows "New repository secret".
+		// When the repository has no replaceable manual repository secret yet, shows "New repository secret" and leaves hidden id empty.
 		$manual_setup['repository_profile'] = null;
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/provider/manual-setup.php';
 		$new_html = (string) ob_get_clean();
 		self::assertStringContainsString( '>New repository secret</option>', $new_html );
+		self::assertStringContainsString( 'name="ran_booster[id]" value="" data-ran-booster-manual-secret-id', $new_html );
+		self::assertStringContainsString( 'name="ran_booster[target]" value="owner/repo" data-ran-booster-manual-secret-target', $new_html );
+
+		// When saving is disabled without a disabled reason (e.g. provider has no repository scope), omit "Copy the secret before saving.".
+		$manual_setup['can_save_secret']      = false;
+		$manual_setup['save_disabled_reason'] = '';
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider/manual-setup.php';
+		$no_scope_html = (string) ob_get_clean();
+		self::assertStringNotContainsString( 'Copy the secret before saving.', $no_scope_html );
+		self::assertStringNotContainsString( 'Save webhook secret', $no_scope_html );
+	}
+
+	public function test_sidebar_counts_branch_packages_only_and_hides_automatic_count_and_last_verified_on_releases_only_repos(): void {
+		$package = static fn ( string $name, string $source, string $policy ): array => array(
+			'type'              => 'plugin',
+			'identifier'        => 'acme/' . $name . '.php',
+			'display_name'      => ucfirst( $name ),
+			'settings_url'      => 'https://example.test/plugins?package=acme%2F' . $name . '.php',
+			'source'            => $source,
+			'source_revision'   => 1,
+			'branch'            => 'branch' === $source ? 'main' : '',
+			'subdirectory'      => '',
+			'deployment_policy' => $policy,
+			'wordpress_state'   => array(
+				'active' => true,
+				'label'  => 'Active',
+				'intent' => 'stable',
+			),
+		);
+
+		// (a) Branch-only repo.
+		ob_start();
+		( new RepositoryDetailRenderer() )->render(
+			array(
+				'repository'            => 'acme/branch-only',
+				'source_key'            => 'branch',
+				'local_secret_coverage' => 'repository',
+				'package_summaries'     => array( $package( 'alpha', 'branch', 'manual' ) ),
+				'details'               => array(),
+				'actions'               => array(),
+			),
+			'GitHub',
+			'https://example.test/activity',
+			true,
+			'',
+			null
+		);
+		$branch_only = (string) ob_get_clean();
+		self::assertStringContainsString( '1 package · 0 of 1 set to Automatic', $branch_only );
+		self::assertStringContainsString( 'Last verified', $branch_only );
+
+		// (b) Mixed Branch + Releases repo where Releases package is Automatic: only Branch packages are counted.
+		ob_start();
+		( new RepositoryDetailRenderer() )->render(
+			array(
+				'repository'            => 'acme/mixed',
+				'source_key'            => 'mixed',
+				'local_secret_coverage' => 'repository',
+				'package_summaries'     => array(
+					$package( 'alpha', 'branch', 'manual' ),
+					$package( 'beta', 'release_asset', 'automatic' ),
+				),
+				'details'               => array(),
+				'actions'               => array(),
+			),
+			'GitHub',
+			'https://example.test/activity',
+			true,
+			'',
+			null
+		);
+		$mixed = (string) ob_get_clean();
+		self::assertStringContainsString( '2 packages · 0 of 1 set to Automatic', $mixed );
+		self::assertStringContainsString( 'Last verified', $mixed );
+
+		// (c) Releases-only repo: no Automatic count, no Last verified row, and no Review webhook cleanup button.
+		ob_start();
+		( new RepositoryDetailRenderer() )->render(
+			array(
+				'repository'            => 'acme/releases-only',
+				'source_key'            => 'release_asset',
+				'has_branch_consumer'   => false,
+				'local_secret_coverage' => 'repository',
+				'package_summaries'     => array( $package( 'gamma', 'release_asset', 'automatic' ) ),
+				'details'               => array(),
+				'actions'               => array(
+					'core:webhook-cleanup-review' => array(
+						'key'          => 'core:webhook-cleanup-review',
+						'label'        => 'Review webhook cleanup',
+						'type'         => 'link',
+						'url'          => 'https://example.test/repo#ran-booster-repository-webhook-heading',
+						'hidden'       => array(),
+						'disabled'     => false,
+						'external'     => false,
+						'described_by' => '',
+					),
+				),
+			),
+			'GitHub',
+			'https://example.test/activity',
+			true,
+			'',
+			null
+		);
+		$releases_only = (string) ob_get_clean();
+		self::assertStringContainsString( '<p class="ran-booster-package-summary__value">1 package</p>', $releases_only );
+		self::assertStringNotContainsString( 'set to Automatic', $releases_only );
+		self::assertStringNotContainsString( 'Last verified', $releases_only );
+		self::assertStringNotContainsString( 'Review webhook cleanup', $releases_only );
+	}
+
+	public function test_sidebar_derives_verification_from_last_verified_at_not_historical_verified_push_at(): void {
+		$stored   = array();
+		$exists   = false;
+		$store    = new \RAN\Admin\WebhookManagement\WebhookStateStore(
+			static function ( string $option, mixed $expected, mixed $replacement, bool $already_exists ) use ( &$stored, &$exists ): bool {
+				unset( $option, $expected, $already_exists );
+				$stored = is_array( $replacement ) ? $replacement : array();
+				$exists = true;
+				return true;
+			},
+			static function () use ( &$stored, &$exists ): array {
+				return array(
+					'exists' => $exists,
+					'value'  => $stored,
+				);
+			}
+		);
+		$secret_1 = 'wh_' . str_repeat( 'a', 24 );
+		$secret_2 = 'wh_' . str_repeat( 'b', 24 );
+		// Initial verified delivery followed by upsert that clears last_verified_at.
+		self::assertSame( \RAN\Admin\WebhookManagement\WebhookStateStore::WRITE_APPLIED, $store->record_verified( 'gh', '101', '2026-08-20T01:02:03Z', $secret_1 ) );
+		self::assertSame( \RAN\Admin\WebhookManagement\WebhookStateStore::WRITE_APPLIED, $store->record_upsert( 'gh', '101', $secret_2, 1 ) );
+		$record = $store->find( 'gh', '101' );
+		self::assertIsArray( $record );
+		self::assertNull( $record['last_verified_at'] );
+
+		$model_ref = ( new \ReflectionClass( \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::class ) )->newInstanceWithoutConstructor();
+		$base_row  = array(
+			'repository'              => 'owner/auto',
+			'source_key'              => 'branch',
+			'local_secret_coverage'   => 'repository',
+			'verified_push_available' => true,
+			'verified_push_at'        => '2026-08-20T01:02:03Z',
+			'package_summaries'       => array(
+				array(
+					'type'              => 'plugin',
+					'identifier'        => 'owner/auto.php',
+					'display_name'      => 'Auto Plugin',
+					'settings_url'      => 'https://example.test/plugins?package=owner%2Fauto.php',
+					'source'            => 'branch',
+					'source_revision'   => 1,
+					'branch'            => 'main',
+					'subdirectory'      => '',
+					'deployment_policy' => 'automatic',
+				),
+			),
+			'actions'                 => array(),
+		);
+
+		$row_after_upsert            = $base_row;
+		$row_after_upsert['details'] = $model_ref->history_details( $record['last_verified_at'] );
+		ob_start();
+		( new RepositoryDetailRenderer() )->render( $row_after_upsert, 'GitHub', 'https://example.test/activity', true, '', null );
+		$after_upsert_html = (string) ob_get_clean();
+
+		self::assertMatchesRegularExpression( '/<p class="ran-booster-package-summary__value">\s*Never\s*<\/p>/', $after_upsert_html );
+		self::assertStringNotContainsString( '<time datetime="2026-08-20T01:02:03Z">', $after_upsert_html );
+		self::assertStringNotContainsString( 'data-ran-booster-badge-intent="stable">Active</span>', $after_upsert_html );
+
+		// Subsequent Validate ping records a newer last_verified_at; sidebar advances to it.
+		self::assertSame( \RAN\Admin\WebhookManagement\WebhookStateStore::WRITE_APPLIED, $store->record_verified( 'gh', '101', '2026-09-01T09:10:11Z', $secret_2 ) );
+		$reverified_record = $store->find( 'gh', '101' );
+		self::assertIsArray( $reverified_record );
+		$row_after_ping            = $base_row;
+		$row_after_ping['details'] = $model_ref->history_details( $reverified_record['last_verified_at'] );
+		ob_start();
+		( new RepositoryDetailRenderer() )->render( $row_after_ping, 'GitHub', 'https://example.test/activity', true, '', null );
+		$after_ping_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( '<time datetime="2026-09-01T09:10:11Z">2026-09-01T09:10:11Z</time>', $after_ping_html );
+		self::assertStringContainsString( 'data-ran-booster-badge-intent="stable">Active</span>', $after_ping_html );
+		self::assertStringNotContainsString( '<time datetime="2026-08-20T01:02:03Z">', $after_ping_html );
 	}
 }

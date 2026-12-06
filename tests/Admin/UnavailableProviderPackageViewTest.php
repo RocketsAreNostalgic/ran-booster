@@ -812,7 +812,8 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'panel=repositories&amp;repository=stable-provider-id&amp;repository_view=branch', $html );
+		self::assertStringContainsString( 'panel=repositories&amp;repository=stable-provider-id"', $html );
+		self::assertStringNotContainsString( 'repository_view', $html );
 		self::assertStringContainsString( '>Manage webhooks</a>', $html );
 
 		$package_source['selected'] = PackageSource::RELEASE_ASSET->value;
@@ -1054,7 +1055,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		$query = array();
 		wp_parse_str( $parts['query'] ?? '', $query );
 		self::assertSame( $saved_id, $query['repository'] ?? null );
-		self::assertSame( 'branch', $query['repository_view'] ?? null );
+		self::assertArrayNotHasKey( 'repository_view', $query );
 	}
 
 	public function test_deployment_policy_disables_automatic_without_webhook_support(): void {

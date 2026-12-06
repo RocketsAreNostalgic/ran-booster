@@ -2320,7 +2320,7 @@ final readonly class ProviderSettingsPresenter {
 
 					return array(
 						'repository' => $covered['repository'],
-						'url'        => null === $match ? null : add_query_arg( 'repository_view', 'branch', $match['detail_url'] ) . '#' . $card,
+						'url'        => null === $match ? null : $match['detail_url'] . '#' . $card,
 					);
 				},
 				WebhookReadiness::covered_repositories( $readiness, $row )

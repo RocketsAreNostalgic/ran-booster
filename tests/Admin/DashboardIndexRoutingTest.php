@@ -1572,7 +1572,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 
 		self::assertSame( 'signing-secrets', $data['provider_view'] );
 		self::assertSame( 'webhook-receiver', $data['provider_task'] );
-		self::assertSame( 'releases', $data['repository_view'] );
+		self::assertArrayNotHasKey( 'repository_view', $data );
 		self::assertSame(
 			array(
 				'search'   => 'workspace',
@@ -1594,7 +1594,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 
 		self::assertSame( 'overview', $fallback['provider_view'] );
 		self::assertSame( 'status', $fallback['provider_task'] );
-		self::assertSame( 'status', $fallback['repository_view'] );
+		self::assertArrayNotHasKey( 'repository_view', $fallback );
 		self::assertSame( 'name', $fallback['provider_list_state']['orderby'] );
 	}
 
@@ -1610,13 +1610,6 @@ final class DashboardIndexRoutingTest extends TestCase {
 			'invalid provider panel'        => array( 'bb', array( 'panel' => 'secrets' ) ),
 			'old signing secrets slug'      => array( 'bb', array( 'view' => 'secrets' ) ),
 			'unknown provider view'         => array( 'bb', array( 'view' => 'unknown' ) ),
-			'unknown repository view'       => array(
-				'bb',
-				array(
-					'panel'           => 'repositories',
-					'repository_view' => 'unknown',
-				),
-			),
 			'markup in the slug'            => array( 'bb', array( 'panel' => '<script>alert(1)</script>' ) ),
 		);
 	}
@@ -1970,7 +1963,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertSame( $repository_id, $detail['selected_repository_row']['repository_id'] ?? null );
 		self::assertSame( 'workspace/route', $detail['selected_repository_row']['repository'] ?? null );
 
-		foreach ( array( $detail['provider_return_url'], $detail['repository_view_urls']['releases'], $detail['repository_view_request_urls']['releases'] ) as $url ) {
+		foreach ( array( $detail['provider_return_url'] ) as $url ) {
 			$parts = wp_parse_url( $url );
 			self::assertIsArray( $parts );
 			$query = array();
@@ -2005,7 +1998,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 		$data = $this->dashboard( $this->createStub( SecretsFile::class ), plugins: $plugins, provider_credentials: true )->get_index()['data'];
 		self::assertSame( $repository_id, $data['selected_repository_row']['repository_id'] ?? null );
 		self::assertSame( 'workspace/exact', $data['selected_repository_row']['repository'] ?? null );
-		self::assertSame( 'branch', $data['repository_view'] );
+		self::assertArrayNotHasKey( 'route_not_found', $data );
 	}
 
 	public function test_repository_detail_does_not_invoke_removed_release_sections_hook(): void {
@@ -2044,7 +2037,8 @@ final class DashboardIndexRoutingTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/provider.php';
 		$html = (string) ob_get_clean();
 
-		self::assertSame( 'releases', $data['repository_view'] );
+		self::assertArrayNotHasKey( 'route_not_found', $data );
+		self::assertArrayNotHasKey( 'repository_view', $data );
 		self::assertFalse( $release_hook_called );
 		self::assertStringContainsString( 'Packages (1)', $html );
 		self::assertStringContainsString( 'Push-to-Deploy', $html );
@@ -2466,7 +2460,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 		$expected = array(
 			array(
 				'repository' => 'owner/repo',
-				'url'        => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=bb&panel=repositories&repository=101&repository_view=branch#ran-booster-repository-webhook-heading',
+				'url'        => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=bb&panel=repositories&repository=101#ran-booster-repository-webhook-heading',
 			),
 		);
 

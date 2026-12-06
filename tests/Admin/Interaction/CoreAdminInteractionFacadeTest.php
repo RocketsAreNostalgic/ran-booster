@@ -862,9 +862,8 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 	public function test_signed_profile_return_preserves_the_exact_repository_detail( string $repository_id ): void {
 		$facade  = $this->facade();
 		$_GET    = array(
-			'panel'           => 'repositories',
-			'repository'      => $repository_id,
-			'repository_view' => 'branch',
+			'panel'      => 'repositories',
+			'repository' => $repository_id,
 		);
 		$request = $facade->provider_profile_request( 'save-webhook-profile', 'fixture' );
 		$this->capture_termination(
@@ -874,7 +873,7 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		self::assertCount( 1, $this->redirects );
 		$query = $this->load_query_from_url( $this->redirects[0] );
 		self::assertSame( $repository_id, $query['repository'] ?? null );
-		self::assertSame( 'branch', $query['repository_view'] ?? null );
+		self::assertArrayNotHasKey( 'repository_view', $query );
 		$facade->prepare_pending_feedback();
 		self::assertCount( 1, $GLOBALS['ran_booster_interaction_test_actions']['admin_notices'] ?? array() );
 	}

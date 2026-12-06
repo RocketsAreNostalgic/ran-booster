@@ -38,9 +38,8 @@ $repository_id                   = '' !== $readiness_repository_id
 $provider_settings_url           = add_query_arg(
 	array_filter(
 		array(
-			'panel'           => 'repositories',
-			'repository'      => rawurlencode( $repository_id ),
-			'repository_view' => 'branch',
+			'panel'      => 'repositories',
+			'repository' => rawurlencode( $repository_id ),
 		),
 		static fn ( string $value ): bool => '' !== $value
 	),

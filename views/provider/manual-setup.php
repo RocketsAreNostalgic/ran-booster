@@ -12,7 +12,7 @@
  *   event: string,
  *   profiles: list<array{id: string, label: string, scope: string, scope_label: string, is_repository: bool}>,
  *   selected_profile_id: string,
- *   repository_profile: ?array{id: string, label: string},
+ *   repository_profile: ?array{id: string, label: string, target?: string},
  *   can_save_secret: bool,
  *   save_disabled_reason: string,
  *   storage_setup_on_save: bool,
@@ -49,6 +49,10 @@ $manual_form_id            = $manual_prefix . '-secret-form';
 $manual_initial_select     = '' !== $manual_selected_id ? 'saved:' . $manual_selected_id : '';
 $manual_default_id         = is_array( $manual_repo_profile ) ? $manual_repo_profile['id'] : '';
 $manual_default_label      = is_array( $manual_repo_profile ) ? $manual_repo_profile['label'] : $manual_repository;
+$manual_default_target     = is_array( $manual_repo_profile ) && is_string( $manual_repo_profile['target'] ?? null ) && '' !== $manual_repo_profile['target']
+	? $manual_repo_profile['target']
+	: $manual_repository;
+$manual_show_guidance      = $manual_can_save_secret || '' !== $manual_disabled_reason;
 $manual_provider_markup    = null !== $manual_webhooks_url
 	? '<a href="' . esc_url( $manual_webhooks_url ) . '" target="_blank" rel="noopener noreferrer">' . esc_html( $manual_provider_label ) . ' ' . \RAN\Admin\Component\ExternalLinkMarker::markup() . '</a>'
 	: esc_html( $manual_provider_label );
@@ -91,7 +95,7 @@ $manual_provider_markup    = null !== $manual_webhooks_url
 					<input type="hidden" name="ran_booster[id]" value="<?php echo esc_attr( $manual_default_id ); ?>" data-ran-booster-manual-secret-id>
 					<input type="hidden" name="ran_booster[label]" value="<?php echo esc_attr( $manual_default_label ); ?>" data-ran-booster-manual-secret-label>
 					<input type="hidden" name="ran_booster[scope]" value="repository">
-					<input type="hidden" name="ran_booster[target]" value="<?php echo esc_attr( $manual_repository ); ?>">
+					<input type="hidden" name="ran_booster[target]" value="<?php echo esc_attr( $manual_default_target ); ?>" data-ran-booster-manual-secret-target>
 					<select id="<?php echo esc_attr( $manual_select_id ); ?>" class="ran-booster-manual-setup__secret-select" data-ran-booster-manual-secret-select data-initial-value="<?php echo esc_attr( $manual_initial_select ); ?>">
 						<?php if ( array() === $manual_profiles ) { ?>
 							<option value="" selected><?php esc_html_e( 'Choose a webhook secret', 'ran-booster' ); ?></option>
@@ -100,9 +104,9 @@ $manual_provider_markup    = null !== $manual_webhooks_url
 							<option value="<?php echo esc_attr( 'saved:' . $manual_profile['id'] ); ?>"<?php selected( $manual_selected_id, $manual_profile['id'] ); ?>><?php echo esc_html( $manual_profile['label'] . ' (' . $manual_profile['scope_label'] . ')' ); ?></option>
 						<?php } ?>
 						<?php if ( is_array( $manual_repo_profile ) ) { ?>
-							<option value="__replace__" data-profile-id="<?php echo esc_attr( $manual_repo_profile['id'] ); ?>" data-profile-label="<?php echo esc_attr( $manual_repo_profile['label'] ); ?>"<?php disabled( ! $manual_can_save_secret ); ?>><?php echo esc_html( sprintf( /* translators: %s: saved webhook secret label. */ __( 'Replace "%s" with a new value', 'ran-booster' ), $manual_repo_profile['label'] ) ); ?></option>
+							<option value="__replace__" data-profile-id="<?php echo esc_attr( $manual_repo_profile['id'] ); ?>" data-profile-label="<?php echo esc_attr( $manual_repo_profile['label'] ); ?>" data-profile-target="<?php echo esc_attr( $manual_default_target ); ?>"<?php disabled( ! $manual_can_save_secret ); ?>><?php echo esc_html( sprintf( /* translators: %s: saved webhook secret label. */ __( 'Replace "%s" with a new value', 'ran-booster' ), $manual_repo_profile['label'] ) ); ?></option>
 						<?php } else { ?>
-							<option value="__new__" data-profile-id="" data-profile-label="<?php echo esc_attr( $manual_repository ); ?>"<?php disabled( ! $manual_can_save_secret ); ?>><?php esc_html_e( 'New repository secret', 'ran-booster' ); ?></option>
+							<option value="__new__" data-profile-id="" data-profile-label="<?php echo esc_attr( $manual_repository ); ?>" data-profile-target="<?php echo esc_attr( $manual_repository ); ?>"<?php disabled( ! $manual_can_save_secret ); ?>><?php esc_html_e( 'New repository secret', 'ran-booster' ); ?></option>
 						<?php } ?>
 					</select>
 					<div class="ran-booster-manual-setup__secret-field ran-booster-portability__password-primary" data-webhook-secret-tools data-copy-value-tools>
@@ -111,7 +115,7 @@ $manual_provider_markup    = null !== $manual_webhooks_url
 						$secret_field_id              = $manual_secret_id;
 						$secret_field_name            = 'ran_booster[secret]';
 						$secret_field_error_target    = $manual_secret_error_id;
-						$secret_field_describedby     = $manual_secret_guidance_id;
+						$secret_field_describedby     = $manual_show_guidance ? $manual_secret_guidance_id : '';
 						$secret_field_placeholder     = __( 'Long random secret', 'ran-booster' );
 						$secret_field_add_placeholder = $secret_field_placeholder;
 						$secret_field_show_generate   = false;
@@ -119,13 +123,15 @@ $manual_provider_markup    = null !== $manual_webhooks_url
 						require __DIR__ . '/secret-field.php';
 						?>
 						<p id="<?php echo esc_attr( $manual_secret_error_id ); ?>" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="secret" hidden><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span></span></p>
-						<span id="<?php echo esc_attr( $manual_secret_guidance_id ); ?>" class="description ran-booster-secret-help ran-booster-portability__password-guidance">
-							<?php if ( ! $manual_can_save_secret && '' !== $manual_disabled_reason ) { ?>
-								<?php echo esc_html( $manual_disabled_reason ); ?>
-							<?php } else { ?>
-								<strong><?php esc_html_e( 'Copy the secret before saving.', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Booster will not reveal a saved secret again.', 'ran-booster' ); ?>
-							<?php } ?>
-						</span>
+						<?php if ( $manual_show_guidance ) { ?>
+							<span id="<?php echo esc_attr( $manual_secret_guidance_id ); ?>" class="description ran-booster-secret-help ran-booster-portability__password-guidance">
+								<?php if ( ! $manual_can_save_secret ) { ?>
+									<?php echo esc_html( $manual_disabled_reason ); ?>
+								<?php } else { ?>
+									<strong><?php esc_html_e( 'Copy the secret before saving.', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Booster will not reveal a saved secret again.', 'ran-booster' ); ?>
+								<?php } ?>
+							</span>
+						<?php } ?>
 						<span class="ran-booster-portability__password-status" data-copy-value-status data-generated-message="<?php esc_attr_e( 'A secure 64-character webhook secret was generated.', 'ran-booster' ); ?>" data-copied-message="<?php esc_attr_e( 'Webhook secret copied to the clipboard.', 'ran-booster' ); ?>" data-generation-failed-message="<?php esc_attr_e( 'Booster could not generate a webhook secret securely in this browser. Enter one manually.', 'ran-booster' ); ?>" data-copy-failed-message="<?php esc_attr_e( 'Clipboard access failed. The webhook secret is selected; use your browser’s copy command.', 'ran-booster' ); ?>" data-copy-masked-failed-message="<?php esc_attr_e( 'Clipboard access failed. Choose Show secret, then use your browser’s copy command.', 'ran-booster' ); ?>" role="status" aria-live="polite" aria-atomic="true"></span>
 						<?php if ( $manual_storage_setup && $manual_can_save_secret ) { ?>
 							<p class="description" data-ran-booster-storage-setup-note><?php esc_html_e( 'Booster will create encrypted storage for credentials and add one line to wp-config.php.', 'ran-booster' ); ?></p>

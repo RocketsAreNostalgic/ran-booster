@@ -358,8 +358,16 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		$settings = $row['actions'][ 'core:package-' . substr( hash( 'sha256', 'example/example.php' ), 0, 16 ) ];
 		self::assertStringContainsString( 'panel=repositories', $action['url'] );
 		self::assertStringContainsString( 'repository=101', $action['url'] );
-		self::assertStringContainsString( 'repository_view=branch', $action['url'] );
-		self::assertStringEndsWith( '#ran-booster-repository-webhook-setup-heading', $action['url'] );
+		self::assertStringNotContainsString( 'repository_view', $action['url'] );
+		self::assertStringEndsWith( '#ran-booster-repository-webhook-heading', $action['url'] );
+		$url_parts = wp_parse_url( $action['url'] );
+		$fragment  = is_array( $url_parts ) && is_string( $url_parts['fragment'] ?? null ) ? $url_parts['fragment'] : '';
+		self::assertSame( 'ran-booster-repository-webhook-heading', $fragment );
+		ob_start();
+		( new \RAN\Admin\Component\RepositoryDetailRenderer() )->render( $row, 'GitHub', 'https://example.test/activity', true, '', null );
+		$detail_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'id="' . $fragment . '"', $detail_html );
+		self::assertStringNotContainsString( 'Review webhook cleanup', $detail_html );
 		self::assertSame( $row['consequence_id'], $action['described_by'] );
 		self::assertSame( '', $row['consequence'] );
 		self::assertStringStartsWith( 'https://example.test/wp-admin/network/admin.php?', $settings['url'] );
@@ -783,9 +791,11 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 			)
 		);
 
-		self::assertSame( 'releases', $result['repository_view'] );
-		self::assertStringContainsString( 'panel=repositories&repository=101&repository_view=status', html_entity_decode( $result['repository_view_urls']['status'] ) );
-		self::assertSame( 'admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101&repository_view=branch', $result['repository_view_request_urls']['branch'] );
+		self::assertArrayNotHasKey( 'repository_view', $result );
+		self::assertArrayNotHasKey( 'repository_view_urls', $result );
+		self::assertArrayNotHasKey( 'repository_view_request_urls', $result );
+		self::assertStringContainsString( 'panel=repositories&repository=101', html_entity_decode( $result['provider_return_url'] ) );
+		self::assertStringNotContainsString( 'repository_view', $result['provider_return_url'] );
 		self::assertSame( 3, $result['repository_integration_summary']['release_packages'] );
 		self::assertSame( 2, $result['repository_integration_summary']['release_repositories'] );
 		self::assertFalse( $result['repository_integration_summary']['release_totals_incomplete'] );
@@ -795,7 +805,7 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_repository_subtabs_use_network_admin_hrefs_but_keep_relative_htmx_requests_on_multisite(): void {
+	public function test_repository_task_urls_use_network_admin_hrefs_but_keep_relative_htmx_requests_on_multisite(): void {
 		$GLOBALS['ran_booster_package_view_multisite'] = true;
 		$result                                        = ( new ProviderRepositoryRowsNormalizer() )->project_page(
 			array(
@@ -806,7 +816,6 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 					'webhook_scopes' => array(),
 				),
 				'provider_task'           => 'repositories',
-				'repository_view'         => 'branch',
 				'requested_repository_id' => '101',
 				'provider_repositories'   => array(
 					'repositories' => array(
@@ -821,8 +830,8 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 			)
 		);
 
-		self::assertStringStartsWith( 'https://example.test/wp-admin/network/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101&repository_view=status', html_entity_decode( $result['repository_view_urls']['status'] ) );
-		self::assertSame( 'admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101&repository_view=branch', $result['repository_view_request_urls']['branch'] );
+		self::assertStringStartsWith( 'https://example.test/wp-admin/network/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101', html_entity_decode( $result['provider_return_url'] ) );
+		self::assertSame( 'admin.php?page=ran-booster&tab=gh&panel=repositories', $result['task_request_urls']['repositories'] );
 	}
 
 	public function test_repository_summary_uses_automatic_branch_aggregate_beyond_package_summary_cap(): void {

@@ -79,7 +79,7 @@ final class RepositoryDetailRenderer {
 					<?php $this->render_provider_details( $row ); ?>
 				</div>
 
-				<?php $this->render_summary_sidebar( $row, $packages, $omitted, $activity_url, $push_state, $verified_at, $summary_context ); ?>
+				<?php $this->render_summary_sidebar( $row, $packages, $omitted, $has_branch_consumer, $activity_url, $push_state, $verified_at, $summary_context ); ?>
 			</div>
 		</div>
 		<?php
@@ -100,6 +100,7 @@ final class RepositoryDetailRenderer {
 		<section class="ran-booster-settings-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-packages-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 			<header class="ran-booster-settings-section__header">
 				<h3 id="ran-booster-repository-packages-heading"><?php echo esc_html( $packages_heading ); ?></h3>
+				<p class="ran-booster-section__description"><?php esc_html_e( 'Repository relationships are read-only here. Change package-owned settings from the linked plugin or theme.', 'ran-booster' ); ?></p>
 			</header>
 			<div class="ran-booster-settings-section__body">
 				<div class="ran-booster-data-table-wrap">
@@ -113,7 +114,6 @@ final class RepositoryDetailRenderer {
 					</tbody>
 				</table>
 				</div>
-				<p class="description ran-booster-repository-detail__packages-note"><?php esc_html_e( 'Repository relationships are read-only here. Change package-owned settings from the linked plugin or theme.', 'ran-booster' ); ?></p>
 			</div>
 		</div></div></section>
 		<?php
@@ -157,14 +157,11 @@ final class RepositoryDetailRenderer {
 				</header>
 				<div class="ran-booster-settings-section__body">
 					<p><?php echo wp_kses_post( $message ); ?></p>
-					<p><button type="button" class="<?php echo esc_attr( ButtonClasses::secondary() ); ?>" disabled aria-disabled="true"><?php esc_html_e( 'Manage repository webhook', 'ran-booster' ); ?></button></p>
 				</div>
 			</div></div></section>
 			<?php
 			return;
 		}
-
-		$state_line = $this->state_line( $has_branch_consumer, $verified_at );
 		?>
 		<section class="ran-booster-settings-section ran-booster-repository-webhook-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-webhook-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 			<header class="ran-booster-settings-section__header">
@@ -174,7 +171,6 @@ final class RepositoryDetailRenderer {
 				</div>
 			</header>
 			<div class="ran-booster-settings-section__body">
-				<p class="ran-booster-repository-webhook-state" data-ran-booster-repository-webhook-state><?php echo esc_html( $state_line ); ?></p>
 				<?php if ( ! $receiver_ready ) { ?>
 					<?php
 					$site_notice = '' !== trim( $receiver_message )
@@ -182,12 +178,15 @@ final class RepositoryDetailRenderer {
 						: esc_html__( 'Booster can\'t manage this webhook here.', 'ran-booster' );
 					?>
 					<div id="ran-booster-repository-webhook-site-notice" class="notice notice-info inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-repository-webhook-site-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo wp_kses_post( $site_notice ); ?></p></div><?php NoticeIcon::print_intent( 'info' ); ?></div>
-				<?php } elseif ( $has_branch_consumer && '' !== trim( $manual_setup_html ) ) { ?>
-					<div class="ran-booster-manual-setup ran-booster-manual-setup--inline" data-ran-booster-manual-setup-inline>
-						<?php echo $manual_setup_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured output is rendered and escaped by views/provider/manual-setup.php. ?>
-					</div>
-				<?php } elseif ( $has_branch_consumer ) { ?>
-					<p><?php esc_html_e( 'Booster can\'t manage this webhook here; manual updates still work.', 'ran-booster' ); ?></p>
+				<?php } else { ?>
+					<p class="ran-booster-repository-webhook-state" data-ran-booster-repository-webhook-state><?php echo esc_html( WebhookDisplayModel::state_line( $has_branch_consumer, $verified_at ) ); ?></p>
+					<?php if ( $has_branch_consumer && '' !== trim( $manual_setup_html ) ) { ?>
+						<div class="ran-booster-manual-setup ran-booster-manual-setup--inline" data-ran-booster-manual-setup-inline>
+							<?php echo $manual_setup_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured output is rendered and escaped by views/provider/manual-setup.php. ?>
+						</div>
+					<?php } elseif ( $has_branch_consumer ) { ?>
+						<p><?php esc_html_e( 'Booster can\'t manage this webhook here; manual updates still work.', 'ran-booster' ); ?></p>
+					<?php } ?>
 				<?php } ?>
 			</div>
 		</div></div></section>
@@ -240,7 +239,7 @@ final class RepositoryDetailRenderer {
 					<?php } else { ?>
 						<strong class="ran-booster-repository-detail__package-name"><?php echo esc_html( $display_name ); ?></strong>
 					<?php } ?>
-					<span class="description"><?php echo esc_html( $type_label ); ?> · <code><?php echo esc_html( $identifier ); ?></code></span>
+					<span class="description"><?php echo esc_html( $type_label ); ?></span>
 				</div>
 			</td>
 			<td data-label="<?php esc_attr_e( 'Update source', 'ran-booster' ); ?>"><div><?php echo esc_html( $source ); ?>
@@ -285,27 +284,51 @@ final class RepositoryDetailRenderer {
 		array $row,
 		array $packages,
 		int $omitted,
+		bool $has_branch_consumer,
 		string $activity_url,
 		array $push_state,
 		?string $verified_at,
 		array $summary_context
 	): void {
-		$repository      = is_string( $row['repository'] ?? null ) ? $row['repository'] : '';
-		$repository_url  = is_string( $row['repository_url'] ?? null ) ? $row['repository_url'] : '';
-		$package_total   = count( $packages ) + $omitted;
-		$automatic_count = count(
+		$repository          = is_string( $row['repository'] ?? null ) ? $row['repository'] : '';
+		$repository_url      = is_string( $row['repository_url'] ?? null ) ? $row['repository_url'] : '';
+		$package_total       = count( $packages ) + $omitted;
+		$branch_packages     = array_values(
 			array_filter(
 				$packages,
+				static fn ( array $package ): bool => 'branch' === ( $package['source'] ?? null )
+			)
+		);
+		$branch_count        = count( $branch_packages );
+		$automatic_count     = count(
+			array_filter(
+				$branch_packages,
 				static fn ( array $package ): bool => 'automatic' === ( $package['deployment_policy'] ?? null )
 			)
 		);
-		$secret_label    = $this->webhook_secret_label( $row, $summary_context );
+		$show_branch_state   = 0 < $branch_count || ( array() === $packages && $has_branch_consumer );
+		$package_count_label = sprintf(
+			/* translators: %d: number of packages connected to this repository. */
+			_nx( '%d package', '%d packages', $package_total, 'Repository summary package count', 'ran-booster' ),
+			$package_total
+		);
+		$package_value_label = ( 0 === $omitted && 0 < $branch_count )
+			? sprintf(
+				/* translators: 1: package count label (e.g. "1 package"), 2: Branch packages set to Automatic, 3: total Branch packages. */
+				__( '%1$s · %2$d of %3$d set to Automatic', 'ran-booster' ),
+				$package_count_label,
+				$automatic_count,
+				$branch_count
+			)
+			: $package_count_label;
+		$secret_label = $this->webhook_secret_label( $row, $summary_context );
 		?>
 		<aside class="ran-booster-package-summary ran-booster-summary-grid ran-booster-summary-grid--standalone ran-booster-repository-detail__sidebar" aria-label="<?php esc_attr_e( 'Repository summary', 'ran-booster' ); ?>" data-ran-booster-repository-summary>
 			<div>
 				<p class="ran-booster-summary-grid__label"><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></p>
 				<p class="ran-booster-package-summary__value"><?php StatusBadge::print_intent( $push_state['label'], $push_state['intent'] ); ?></p>
 			</div>
+			<?php if ( $show_branch_state ) { ?>
 			<div>
 				<p class="ran-booster-summary-grid__label"><?php esc_html_e( 'Last verified', 'ran-booster' ); ?></p>
 				<p class="ran-booster-package-summary__value">
@@ -319,12 +342,13 @@ final class RepositoryDetailRenderer {
 					<p class="ran-booster-package-summary__meta"><a href="<?php echo esc_url( $activity_url ); ?>"><?php esc_html_e( 'View activity', 'ran-booster' ); ?></a></p>
 				<?php } ?>
 			</div>
+			<?php } ?>
 			<div>
 				<p class="ran-booster-summary-grid__label"><?php esc_html_e( 'Packages', 'ran-booster' ); ?></p>
-				<p class="ran-booster-package-summary__value"><?php echo esc_html( sprintf( /* translators: %d: number of packages connected to this repository. */ _nx( '%d package', '%d packages', $package_total, 'Repository summary package count', 'ran-booster' ), $package_total ) ); ?></p>
-				<p class="ran-booster-package-summary__meta">
-					<?php
-					if ( 0 < $omitted ) {
+				<p class="ran-booster-package-summary__value"><?php echo esc_html( $package_value_label ); ?></p>
+				<?php if ( 0 < $omitted ) { ?>
+					<p class="ran-booster-package-summary__meta">
+						<?php
 						echo esc_html(
 							sprintf(
 								/* translators: 1: shown package count, 2: omitted package count. */
@@ -333,18 +357,9 @@ final class RepositoryDetailRenderer {
 								$omitted
 							)
 						);
-					} else {
-						echo esc_html(
-							sprintf(
-								/* translators: 1: number of packages set to Automatic, 2: total number of packages. */
-								__( '%1$d of %2$d set to Automatic', 'ran-booster' ),
-								$automatic_count,
-								count( $packages )
-							)
-						);
-					}
-					?>
-				</p>
+						?>
+					</p>
+				<?php } ?>
 				<?php if ( '' !== $repository_url ) { ?>
 					<p class="ran-booster-package-summary__meta"><a href="<?php echo esc_url( $repository_url ); ?>" class="ran-booster-repository-link" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'Open repository', 'ran-booster' ); ?><span class="screen-reader-text"> <?php echo esc_html( $repository ); ?></span> <?php ExternalLinkMarker::print(); ?></a></p>
 				<?php } ?>
@@ -405,9 +420,6 @@ final class RepositoryDetailRenderer {
 
 	/** @param array<string, mixed> $row */
 	private function verified_at( array $row ): ?string {
-		if ( is_string( $row['verified_push_at'] ?? null ) && '' !== trim( $row['verified_push_at'] ) ) {
-			return $row['verified_push_at'];
-		}
 		foreach ( is_array( $row['details'] ?? null ) ? $row['details'] : array() as $detail ) {
 			if ( is_array( $detail ) && 'core:webhook-last-verified' === ( $detail['key'] ?? null ) && is_string( $detail['datetime'] ?? null ) && '' !== trim( $detail['datetime'] ) ) {
 				return $detail['datetime'];
@@ -498,21 +510,6 @@ final class RepositoryDetailRenderer {
 		}
 
 		return PackagePagePresenter::wordpress_state( $type, $identifier, $active_theme );
-	}
-
-	private function state_line( bool $has_branch_consumer, ?string $verified_at ): string {
-		if ( null !== $verified_at ) {
-			return sprintf(
-				/* translators: %s: UTC time of the most recent verified signed webhook delivery. */
-				__( 'Signed delivery received; last verified on %s.', 'ran-booster' ),
-				$verified_at
-			);
-		}
-		if ( ! $has_branch_consumer ) {
-			return __( 'Published-release packages ignore pushes; no Branch package currently uses this repository webhook.', 'ran-booster' );
-		}
-
-		return __( 'No signed delivery recorded yet. Set up or Validate to test delivery.', 'ran-booster' );
 	}
 
 	/** @param callable():(bool|string)|null $render_webhook_panel */
@@ -608,6 +605,6 @@ final class RepositoryDetailRenderer {
 	}
 
 	private function is_package_or_management_action( mixed $key ): bool {
-		return is_string( $key ) && ( 'core:webhook-management' === $key || str_starts_with( $key, 'core:package-' ) );
+		return is_string( $key ) && ( 'core:webhook-management' === $key || 'core:webhook-cleanup-review' === $key || str_starts_with( $key, 'core:package-' ) );
 	}
 }

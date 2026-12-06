@@ -171,6 +171,22 @@ final class WebhookDisplayModel {
 		return __( 'Signed delivery received', 'ran-booster' );
 	}
 
+	/** Shared delivery-state line for the Push-to-Deploy card. */
+	public static function state_line( bool $has_branch_consumer, ?string $verified_at ): string {
+		if ( null !== $verified_at ) {
+			return sprintf(
+				/* translators: %s: UTC time of the most recent verified signed webhook delivery. */
+				__( 'Signed delivery received; last verified on %s.', 'ran-booster' ),
+				$verified_at
+			);
+		}
+		if ( ! $has_branch_consumer ) {
+			return __( 'Published-release packages ignore pushes; no Branch package currently uses this repository webhook.', 'ran-booster' );
+		}
+
+		return __( 'No signed delivery recorded yet. Set up or Validate to test delivery.', 'ran-booster' );
+	}
+
 	/**
 	 * Shared Push-to-Deploy state badge model (#931) used by the Push-to-Deploy
 	 * card heading and the Repository summary sidebar.

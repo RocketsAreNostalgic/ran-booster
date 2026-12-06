@@ -114,7 +114,8 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringContainsString( 'Webhook health', $html );
 		self::assertStringContainsString( 'Local webhook requirements are ready.', $html );
 		self::assertStringContainsString( 'Manage webhooks', $html );
-		self::assertStringContainsString( 'panel=repositories&amp;repository=repo-42&amp;repository_view=branch', $html );
+		self::assertStringContainsString( 'panel=repositories&amp;repository=repo-42"', $html );
+		self::assertStringNotContainsString( 'repository_view', $html );
 		self::assertStringNotContainsString( '#ran-booster-managed-webhook-repositories-heading', $html );
 		self::assertStringNotContainsString( 'Remote webhook', $html );
 		self::assertStringNotContainsString( 'Webhook secret', $html );
@@ -126,7 +127,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Booster Activity', $html );
 		self::assertStringNotContainsString( 'ran-booster-readiness-actions__links', $html );
 		self::assertStringContainsString( '>Manage webhooks</a>', $html );
-		self::assertStringContainsString( 'href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42&amp;repository_view=branch"', $html );
+		self::assertStringContainsString( 'href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42"', $html );
 		self::assertStringNotContainsString( 'repository=repo-42#', $html );
 		$check_position  = strpos( $html, '>Check branch</button>' );
 		$manage_position = strrpos( $html, '>Manage webhooks</a>' );
@@ -370,7 +371,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringContainsString( '<strong>Saved repository</strong>', $html );
 		self::assertStringContainsString( 'This package tracks the branch <code>main</code>. Booster hasn&#039;t checked it yet.', $html );
 		self::assertStringContainsString( '<strong>Webhook health</strong>', $html );
-		self::assertStringContainsString( 'Local <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42&amp;repository_view=branch">webhook requirements</a> need attention.', $html );
+		self::assertStringContainsString( 'Local <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42">webhook requirements</a> need attention.', $html );
 		self::assertStringContainsString( 'Manage webhooks', $html );
 		self::assertStringNotContainsString( 'Review WordPress URLs', $html );
 		self::assertStringNotContainsString( 'Webhook secrets', $html );
@@ -430,7 +431,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 
 		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-pending">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\\/path>)+<\\/svg>\s*<strong>Saved repository<\\/strong>/s', $html );
 		self::assertStringContainsString( 'This package tracks the branch <code>main</code>. Booster hasn&#039;t checked it yet.', $html );
-		self::assertStringContainsString( 'panel=repositories&amp;repository=repo-42&amp;repository_view=branch', $html );
+		self::assertStringContainsString( 'panel=repositories&amp;repository=repo-42"', $html );
 		self::assertStringContainsString( 'Pushes are ignored while Releases is active.', $html );
 		self::assertStringContainsString( '>Manage webhooks</a>', $html );
 		self::assertStringNotContainsString( 'Manage webhooks</button>', $html );
@@ -462,7 +463,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'panel=repositories&amp;repository=1315521150&amp;repository_view=branch', $html );
+		self::assertStringContainsString( 'panel=repositories&amp;repository=1315521150"', $html );
 		self::assertStringContainsString( '>Manage webhooks</a>', $html );
 	}
 
@@ -1063,7 +1064,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Review Booster diagnostics', $html );
 		// The signing-secret link sits inside its sentence and leads to the repository's webhook setup, network-aware.
 		$base = $multisite ? 'https://example.test/wp-admin/network/' : 'https://example.test/wp-admin/';
-		self::assertStringContainsString( 'No matching local <a href="' . $base . 'admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42&amp;repository_view=branch">webhook secret</a> is saved.', $html );
+		self::assertStringContainsString( 'No matching local <a href="' . $base . 'admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42">webhook secret</a> is saved.', $html );
 		self::assertStringNotContainsString( 'Manage webhook secrets', $html );
 	}
 

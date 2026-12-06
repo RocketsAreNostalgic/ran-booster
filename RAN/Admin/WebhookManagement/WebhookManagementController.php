@@ -143,7 +143,6 @@ final class WebhookManagementController {
 				$confirm_base         = WebhookManagementAdminUrl::for_path(
 					'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code )
 					. '&panel=repositories&repository=' . rawurlencode( $repository_id )
-					. '&repository_view=branch'
 				);
 				$confirm_nonce_action = self::confirm_remove_nonce_action( $provider_code, $repository_id, $credential_id, $return_url );
 				$confirm_args         = array(
@@ -462,13 +461,12 @@ final class WebhookManagementController {
 		$tab     = is_string( $query['tab'] ?? null ) ? $query['tab'] : '';
 		$panel   = is_string( $query['panel'] ?? null ) ? $query['panel'] : '';
 		$target  = AdminRoutes::repository_id( $query['repository'] ?? null );
-		$view    = is_string( $query['repository_view'] ?? null ) ? $query['repository_view'] : '';
 		if ( 'ran-booster' === $page
 			&& hash_equals( $provider_code, $tab )
 			&& 'repositories' === $panel
 			&& '' !== $repository_id
 			&& hash_equals( $repository_id, $target ) ) {
-			return WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '&panel=repositories&repository=' . rawurlencode( $repository_id ) . ( in_array( $view, array( 'status', 'branch', 'releases' ), true ) ? '&repository_view=' . rawurlencode( $view ) : '' ) );
+			return WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '&panel=repositories&repository=' . rawurlencode( $repository_id ) );
 		}
 		if ( ! in_array( $page, array( 'ran-booster-plugins', 'ran-booster-themes' ), true )
 			|| '' === $package || strlen( $package ) > 191 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $package )

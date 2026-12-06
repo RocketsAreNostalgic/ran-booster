@@ -110,7 +110,7 @@ if ( 'actions' === $panel_part ) {
 		<?php $render_operation_buttons(); ?>
 	</div>
 	<div class="ran-booster-repository-webhook-management__actions-end">
-		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-manual-setup-open<?php echo '' !== $manual_described ? ' aria-describedby="' . esc_attr( $manual_described ) . '"' : ''; ?><?php disabled( $manual_disabled ); ?> aria-disabled="<?php echo $manual_disabled ? 'true' : 'false'; ?>"><?php esc_html_e( 'Manual setup', 'ran-booster' ); ?></button>
+		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' hide-if-no-js' ); ?>" data-ran-booster-manual-setup-open<?php echo '' !== $manual_described ? ' aria-describedby="' . esc_attr( $manual_described ) . '"' : ''; ?><?php disabled( $manual_disabled ); ?> aria-disabled="<?php echo $manual_disabled ? 'true' : 'false'; ?>"><?php esc_html_e( 'Manual setup', 'ran-booster' ); ?></button>
 		<?php if ( ! $site_blocked && $manual_disabled && '' !== $manual_disabled_reason ) : ?>
 			<span class="screen-reader-text" id="<?php echo esc_attr( $manual_reason_id ); ?>"><?php echo esc_html( $manual_disabled_reason ); ?></span>
 		<?php endif; ?>

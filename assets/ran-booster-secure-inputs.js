@@ -7,7 +7,6 @@
 	const manualSetupResets = new WeakMap();
 	const clipboardStates = new WeakMap();
 	let activeManualSetupDialog = null;
-	let credentialRequestHandled = false;
 
 	function onDomReady(callback) {
 		if (document.readyState === 'loading') {
@@ -1783,44 +1782,12 @@
 				}
 			});
 		});
-
-		if (!credentialRequestHandled) {
-			credentialRequestHandled = true;
-			openRequestedWebhookSecretModal(openButtons);
-		}
 	}
 
 	function initCredentialSettings() {
 		initCredentialEditor();
 		initDeleteCredentialDialog();
 		initWebhookSecretDialog();
-	}
-
-	function openRequestedWebhookSecretModal(openButtons) {
-		const parameters = new URLSearchParams(window.location.search);
-		if (parameters.get('add_webhook_secret') !== '1') {
-			return;
-		}
-
-		const addButton = Array.from(openButtons).find(function (button) {
-			return (
-				button.getAttribute('data-modal') === 'webhook' &&
-				!button.getAttribute('data-id')
-			);
-		});
-
-		const requestedScope = parameters.get('webhook_scope');
-		const requestedTarget = parameters.get('webhook_target');
-		if (
-			addButton &&
-			['owner', 'repository'].includes(requestedScope) &&
-			requestedTarget
-		) {
-			addButton.setAttribute('data-scope', requestedScope);
-			addButton.setAttribute('data-target', requestedTarget);
-		}
-
-		addButton?.click();
 	}
 
 	function populateDeleteCredentialModal(modal, button) {
@@ -2257,6 +2224,9 @@
 		const labelInput = form.querySelector(
 			'[data-ran-booster-manual-secret-label]'
 		);
+		const targetInput = form.querySelector(
+			'[data-ran-booster-manual-secret-target]'
+		);
 		const actions = form.querySelector(
 			'[data-ran-booster-manual-secret-actions]'
 		);
@@ -2296,6 +2266,12 @@
 					labelInput.value =
 						selectedOption?.dataset?.profileLabel ||
 						labelInput.defaultValue ||
+						'';
+				}
+				if (targetInput) {
+					targetInput.value =
+						selectedOption?.dataset?.profileTarget ||
+						targetInput.defaultValue ||
 						'';
 				}
 				secretInput.disabled = false;

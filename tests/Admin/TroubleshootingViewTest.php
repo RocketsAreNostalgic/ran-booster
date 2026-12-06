@@ -3273,7 +3273,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'name="page" value="ran-booster"', $form[1] );
 		self::assertStringContainsString( 'name="tab" value="gh"', $form[1] );
 		self::assertStringContainsString( 'name="panel" value="repositories"', $form[1] );
-		self::assertStringContainsString( 'name="repository_view" value="branch"', $form[1] );
+		self::assertStringNotContainsString( 'name="repository_view"', $form[1] );
 		self::assertStringContainsString( '<option value="">Choose a repository</option>', $form[1] );
 		self::assertMatchesRegularExpression( '~<option value="branch-1" data-ran-booster-webhook-set="false">\s*owner/branch-repo\s*</option>~', $form[1] );
 		// Owner decision (2026-11-16): releases-only repositories are listed but not selectable.
@@ -3567,7 +3567,9 @@ final class TroubleshootingViewTest extends TestCase {
 			public function render_repository_webhook_setup( string $provider_code, string $repository_id, string $return_url, bool $has_branch_consumer, string $repository ): void {
 				TestCase::assertSame( 'fixture', $provider_code );
 				TestCase::assertSame( 'repo-42', $repository_id );
-				TestCase::assertStringContainsString( 'repository_view=branch', $return_url );
+				TestCase::assertStringContainsString( 'panel=repositories', $return_url );
+				TestCase::assertStringContainsString( 'repository=repo-42', $return_url );
+				TestCase::assertStringNotContainsString( 'repository_view', $return_url );
 				TestCase::assertTrue( $has_branch_consumer );
 				TestCase::assertSame( 'owner/example', $repository );
 				echo '<div data-test-webhook-controls>Webhook controls</div>';
@@ -3675,7 +3677,9 @@ final class TroubleshootingViewTest extends TestCase {
 					public function render_repository_webhook_setup( string $provider_code, string $repository_id, string $return_url, bool $has_branch_consumer, string $repository ): ?string {
 						TestCase::assertSame( $this->provider_code, $provider_code );
 						TestCase::assertSame( 'repo-42', $repository_id );
-						TestCase::assertStringContainsString( 'repository_view=branch', $return_url );
+						TestCase::assertStringContainsString( 'panel=repositories', $return_url );
+						TestCase::assertStringContainsString( 'repository=repo-42', $return_url );
+						TestCase::assertStringNotContainsString( 'repository_view', $return_url );
 						TestCase::assertTrue( $has_branch_consumer );
 						TestCase::assertSame( 'owner/example', $repository );
 						if ( 'throws' === $this->mode ) {

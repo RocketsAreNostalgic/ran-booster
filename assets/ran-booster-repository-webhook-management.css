@@ -93,12 +93,6 @@
 	margin-block: 0 var(--ran-booster-space-16);
 }
 
-/*
- * Steps reflow by the Card body's own width: one column when narrow, then the
- * whole process in as few rows as it divides into evenly, so a laptop-width
- * body never wraps to a lone orphan step.
- */
-
 .ran-booster-admin
 	:is(
 		.ran-booster-repository-webhook-section,
@@ -107,36 +101,6 @@
 	> .ran-wp-ui-card
 	.ran-booster-settings-section__body {
 	container-type: inline-size;
-}
-
-.ran-booster-admin .ran-booster-webhook-steps {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr);
-	gap: var(--ran-booster-space-12);
-	margin: 0 0 var(--ran-booster-card-gap);
-	padding: 0;
-	list-style: none;
-}
-
-@container (min-width: 440px) {
-	.ran-booster-admin .ran-booster-webhook-steps {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-	}
-
-	.ran-booster-admin .ran-booster-repository-release-lifecycle {
-		grid-auto-flow: column;
-		grid-template-columns: none;
-		grid-auto-columns: minmax(0, 1fr);
-	}
-}
-
-@container (min-width: 868px) {
-	.ran-booster-admin
-		.ran-booster-webhook-steps:not(
-			.ran-booster-repository-release-lifecycle
-		) {
-		grid-template-columns: repeat(4, minmax(0, 1fr));
-	}
 }
 
 /* The header row carries the title, the delivery badge and the settings link; an optional strapline sits under it. */
@@ -331,26 +295,6 @@
 .ran-booster-admin .ran-booster-webhook-step p {
 	margin: var(--ran-booster-space-4) 0 0;
 	color: var(--ran-booster-text-muted);
-}
-
-/*
- * An inactive lifecycle is de-emphasised with subtler text colours, not
- * whole-element opacity, which dropped step text below 4.5:1. Only the
- * decorative step markers are dimmed.
- */
-
-.ran-booster-admin
-	.ran-booster-repository-webhook-lifecycle.is-inactive
-	.ran-booster-webhook-step
-	:is(strong, p) {
-	color: var(--ran-booster-text-subtle);
-}
-
-.ran-booster-admin
-	.ran-booster-repository-webhook-lifecycle.is-inactive
-	.ran-booster-webhook-step
-	> .ran-booster-status-icon {
-	opacity: 0.62;
 }
 
 .ran-booster-admin .ran-booster-repository-release-readiness__body {

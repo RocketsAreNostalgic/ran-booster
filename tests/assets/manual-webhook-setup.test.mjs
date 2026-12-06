@@ -102,7 +102,11 @@ function setupManualSetupFixture({
 		{ value: 'saved:wh_1', dataset: {} },
 		{
 			value: '__replace__',
-			dataset: { profileId: 'wh_1', profileLabel: 'Repo hook' },
+			dataset: {
+				profileId: 'wh_1',
+				profileLabel: 'Repo hook',
+				profileTarget: 'Owner/Repo',
+			},
 		},
 	],
 } = {}) {
@@ -118,6 +122,9 @@ function setupManualSetupFixture({
 	const labelInput = createElement('input');
 	labelInput.value = 'Repo hook';
 	labelInput.defaultValue = 'Repo hook';
+	const targetInput = createElement('input');
+	targetInput.value = 'owner/repo';
+	targetInput.defaultValue = 'owner/repo';
 
 	const optionNodes = options.map((opt) => ({
 		value: opt.value,
@@ -209,6 +216,7 @@ function setupManualSetupFixture({
 		const map = {
 			'[data-ran-booster-manual-secret-id]': idInput,
 			'[data-ran-booster-manual-secret-label]': labelInput,
+			'[data-ran-booster-manual-secret-target]': targetInput,
 			'[data-ran-booster-manual-secret-actions]': actions,
 			'[data-ran-booster-manual-secret-cancel]': cancelButton,
 			'[data-ran-booster-admin-mutation-error]': errorRegion,
@@ -331,6 +339,7 @@ function setupManualSetupFixture({
 		select,
 		idInput,
 		labelInput,
+		targetInput,
 		secretInput,
 		visibility,
 		copyButton,
@@ -383,6 +392,7 @@ test('Choosing New/Replace generates a 64-char masked secret immediately; Cancel
 	assert.equal(fixture.actions.hidden, false);
 	assert.equal(fixture.idInput.value, 'wh_1');
 	assert.equal(fixture.labelInput.value, 'Repo hook');
+	assert.equal(fixture.targetInput.value, 'Owner/Repo');
 
 	// Eye toggles reveal/hide.
 	fixture.visibility.dispatchEvent({ type: 'click' });

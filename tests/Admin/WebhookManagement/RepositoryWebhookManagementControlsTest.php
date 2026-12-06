@@ -189,7 +189,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertStringContainsString( 'Signed delivery received; last verified on 2026-09-05T12:00:05Z.', $active_html );
 		self::assertStringContainsString( 'data-ran-booster-manual-setup-source', $active_html );
 		self::assertStringContainsString( 'hide-if-js', $active_html );
-		self::assertMatchesRegularExpression( '/<button[^>]*data-ran-booster-manual-setup-open[^>]*aria-disabled="false"[^>]*>Manual setup<\/button>/', $active_html );
+		self::assertMatchesRegularExpression( '/<button[^>]*class="[^"]*hide-if-no-js[^"]*"[^>]*data-ran-booster-manual-setup-open[^>]*aria-disabled="false"[^>]*>Manual setup<\/button>/', $active_html );
 
 		// Release-only repository shows Not in use badge and disables Manual setup.
 		$inactive_controls = $this->controls( $registry, array(), array(), array(), array() );
@@ -280,6 +280,8 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertSame( 1, substr_count( $html, 'id="ran-booster-repository-webhook-site-notice"' ) );
 		self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info"', $html );
 		self::assertStringContainsString( $expected_reason, $html );
+		self::assertStringNotContainsString( 'data-ran-booster-repository-webhook-state', $html );
+		self::assertStringNotContainsString( 'No signed delivery recorded yet.', $html );
 		self::assertStringNotContainsString( 'data-ran-booster-manual-setup-source', $html );
 
 		$document = new \DOMDocument();

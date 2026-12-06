@@ -633,9 +633,8 @@ final class WebhookReadiness {
 				$target_url    = '' !== $repository_id
 					? add_query_arg(
 						array(
-							'panel'           => 'repositories',
-							'repository'      => rawurlencode( $repository_id ),
-							'repository_view' => 'branch',
+							'panel'      => 'repositories',
+							'repository' => rawurlencode( $repository_id ),
 						),
 						$provider_url
 					)
@@ -787,14 +786,89 @@ final class WebhookReadiness {
 		return $conflicts;
 	}
 
+	/**
+	 * Select and rank saved webhook profiles that apply to one managed repository,
+	 * reusing applies_to() for exact authority_id/owner matching and identifying
+	 * the first replaceable manual repository-scoped secret (never Booster-created).
+	 *
+	 * @param array<array-key, mixed> $profiles
+	 * @param array<string, string>   $scope_labels
+	 * @return array{
+	 *   profiles: list<array{id: string, label: string, scope: string, scope_label: string, is_repository: bool}>,
+	 *   replaceable_repository_profile: ?array{id: string, label: string, target: string}
+	 * }
+	 */
+	public static function applicable_webhook_profiles(
+		string $repository_id,
+		string $repository,
+		array $profiles,
+		array $scope_labels = array()
+	): array {
+		$applicable  = array();
+		$replaceable = null;
+		foreach ( $profiles as $candidate ) {
+			if ( ! is_array( $candidate ) || empty( $candidate['configured'] ) || ! empty( $candidate['retired'] ) ) {
+				continue;
+			}
+			$id    = is_string( $candidate['id'] ?? null ) ? $candidate['id'] : '';
+			$label = is_string( $candidate['label'] ?? null ) ? $candidate['label'] : '';
+			$scope = is_string( $candidate['scope'] ?? null ) ? $candidate['scope'] : '';
+			if ( '' === $id || '' === $label || ! self::applies_to( $repository_id, $repository, $candidate ) ) {
+				continue;
+			}
+			$is_repository = 'repository' === $scope;
+			$applicable[]  = array(
+				'id'            => $id,
+				'label'         => $label,
+				'scope'         => $scope,
+				'scope_label'   => $scope_labels[ $scope ] ?? ucfirst( $scope ),
+				'is_repository' => $is_repository,
+				'rank'          => $is_repository ? 0 : 1,
+			);
+			$origin        = is_string( $candidate['origin'] ?? null ) ? $candidate['origin'] : 'manual';
+			$source        = is_string( $candidate['source'] ?? null ) ? $candidate['source'] : 'file';
+			$is_editable   = ! empty( $candidate['editable'] ) && empty( $candidate['immutable'] ) && 'constant' !== $source;
+			if ( $is_repository && null === $replaceable && $is_editable && 'manual' === $origin ) {
+				$stored_target = is_string( $candidate['target'] ?? null ) ? trim( $candidate['target'] ) : '';
+				$replaceable   = array(
+					'id'     => $id,
+					'label'  => $label,
+					'target' => '' !== $stored_target ? $stored_target : $repository,
+				);
+			}
+		}
+
+		usort(
+			$applicable,
+			static fn ( array $left, array $right ): int => $left['rank'] <=> $right['rank']
+		);
+
+		return array(
+			'profiles'                       => array_map(
+				static fn ( array $item ): array => array(
+					'id'            => $item['id'],
+					'label'         => $item['label'],
+					'scope'         => $item['scope'],
+					'scope_label'   => $item['scope_label'],
+					'is_repository' => $item['is_repository'],
+				),
+				$applicable
+			),
+			'replaceable_repository_profile' => $replaceable,
+		);
+	}
+
 	/** @param array<string, mixed> $profile */
-	private static function applies_to( string $repository_id, string $repository, array $profile ): bool {
+	public static function applies_to( string $repository_id, string $repository, array $profile ): bool {
 		$key = self::repository_key( $repository );
 		if ( '' === $key || false === ( $profile['configured'] ?? true ) ) {
 			return false;
 		}
 		if ( 'repository' === ( $profile['scope'] ?? null ) ) {
-			return is_string( $profile['authority_id'] ?? null ) && hash_equals( $repository_id, $profile['authority_id'] );
+			return '' !== $repository_id
+				&& is_string( $profile['authority_id'] ?? null )
+				&& '' !== $profile['authority_id']
+				&& hash_equals( $repository_id, $profile['authority_id'] );
 		}
 
 		$owner = explode( '/', $key, 2 )[0];

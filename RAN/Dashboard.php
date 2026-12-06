@@ -287,21 +287,19 @@ class Dashboard {
 			);
 		}
 
-		$provider_view   = null;
-		$provider_task   = null;
-		$repository_view = null;
-		$panel           = null;
+		$provider_view = null;
+		$provider_task = null;
+		$panel         = null;
 		if ( null !== $selected_tab && $selected_tab->is_provider() ) {
-			$provider_route  = self::requested_provider_route();
-			$provider_view   = $provider_route['view'] ?? null;
-			$provider_task   = $provider_route['task'] ?? null;
-			$repository_view = $provider_route['repository_view'] ?? null;
+			$provider_route = self::requested_provider_route();
+			$provider_view  = $provider_route['view'] ?? null;
+			$provider_task  = $provider_route['task'] ?? null;
 		} elseif ( null !== $selected_tab && 'troubleshooting' === $selected_tab->get_key() ) {
 			$panel = null !== $this->support_report_payload
 				? 'support-report'
 				: ( null !== $this->troubleshooting_payload ? 'diagnostics' : self::requested_route_slug( 'panel', AdminRoutes::TROUBLESHOOTING_PANELS, 'installation' ) );
 		}
-		if ( ( null === $selected_add_on && null === $selected_tab ) || ( null !== $selected_tab && ( ( $selected_tab->is_provider() && ( null === $provider_view || null === $provider_task || null === $repository_view ) ) || ( 'troubleshooting' === $selected_tab->get_key() && null === $panel ) ) ) ) {
+		if ( ( null === $selected_add_on && null === $selected_tab ) || ( null !== $selected_tab && ( ( $selected_tab->is_provider() && ( null === $provider_view || null === $provider_task ) ) || ( 'troubleshooting' === $selected_tab->get_key() && null === $panel ) ) ) ) {
 			// Closed result: an unknown tab, panel or view never renders another page.
 			unset( $data['tab_view'] );
 			$data['route_not_found']     = true;
@@ -318,7 +316,6 @@ class Dashboard {
 			$data['credential_validation_feedback'] = $this->credential_validation_feedback;
 			$data['provider_view']                  = $provider_view;
 			$data['provider_task']                  = $provider_task;
-			$data['repository_view']                = $repository_view;
 			$data['provider_list_state']            = $this->requested_provider_list_state();
 			$data['replace_credential']             = $this->requested_provider_repository_id( 'replace_credential' );
 			$data['credential_form_request']        = $this->requested_credential_form( $data['provider'] );
@@ -2120,19 +2117,17 @@ class Dashboard {
 		return is_string( $requested_tab ) ? strtolower( trim( $requested_tab ) ) : '';
 	}
 
-	/** @return array{view: string, task: string, repository_view: string}|null */
+	/** @return array{view: string, task: string}|null */
 	public static function requested_provider_route(): ?array {
-		$provider_view   = self::requested_route_slug( 'view', AdminRoutes::PROVIDER_VIEWS, 'overview' );
-		$provider_task   = self::requested_route_slug( 'panel', AdminRoutes::PROVIDER_TASKS, 'status' );
-		$repository_view = self::requested_route_slug( 'repository_view', AdminRoutes::REPOSITORY_VIEWS, 'status' );
-		if ( null === $provider_view || null === $provider_task || null === $repository_view ) {
+		$provider_view = self::requested_route_slug( 'view', AdminRoutes::PROVIDER_VIEWS, 'overview' );
+		$provider_task = self::requested_route_slug( 'panel', AdminRoutes::PROVIDER_TASKS, 'status' );
+		if ( null === $provider_view || null === $provider_task ) {
 			return null;
 		}
 
 		return array(
-			'view'            => $provider_view,
-			'task'            => $provider_task,
-			'repository_view' => $repository_view,
+			'view' => $provider_view,
+			'task' => $provider_task,
 		);
 	}
 

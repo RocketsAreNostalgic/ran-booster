@@ -368,6 +368,123 @@ final class WebhookReadinessTest extends TestCase {
 		}
 	}
 
+	public function test_applicable_webhook_profiles_enforces_authority_id_manual_only_replace_and_scope_ranking(): void {
+		$owner_profile         = array(
+			'id'           => 'wh_owner_1',
+			'label'        => 'Workspace secret',
+			'scope'        => 'owner',
+			'target'       => 'Owner',
+			'authority_id' => '',
+			'origin'       => 'manual',
+			'source'       => 'file',
+			'immutable'    => false,
+			'configured'   => true,
+			'editable'     => true,
+			'retired'      => false,
+		);
+		$global_profile        = array(
+			'id'           => 'wh_global_1',
+			'label'        => 'Invented global secret',
+			'scope'        => 'global',
+			'target'       => '',
+			'authority_id' => '',
+			'origin'       => 'manual',
+			'source'       => 'file',
+			'immutable'    => false,
+			'configured'   => true,
+			'editable'     => true,
+			'retired'      => false,
+		);
+		$stale_repo_profile    = array(
+			'id'           => 'wh_stale_repo',
+			'label'        => 'Recreated repo old secret',
+			'scope'        => 'repository',
+			'target'       => 'owner/repo',
+			'authority_id' => '999',
+			'origin'       => 'manual',
+			'source'       => 'file',
+			'immutable'    => false,
+			'configured'   => true,
+			'editable'     => true,
+			'retired'      => false,
+		);
+		$assisted_repo_profile = array(
+			'id'           => 'wh_assisted_1',
+			'label'        => 'Booster secret',
+			'scope'        => 'repository',
+			'target'       => 'owner/repo',
+			'authority_id' => '101',
+			'origin'       => 'assisted',
+			'source'       => 'file',
+			'immutable'    => false,
+			'configured'   => true,
+			'editable'     => true,
+			'retired'      => false,
+		);
+		$manual_repo_profile   = array(
+			'id'           => 'wh_manual_1',
+			'label'        => 'Manual repo secret',
+			'scope'        => 'repository',
+			'target'       => 'Owner/Repo',
+			'authority_id' => '101',
+			'origin'       => 'manual',
+			'source'       => 'file',
+			'immutable'    => false,
+			'configured'   => true,
+			'editable'     => true,
+			'retired'      => false,
+		);
+
+		$scope_labels = array(
+			'repository' => 'Repository',
+			'owner'      => 'Workspace',
+		);
+
+		// 1. Conflicting authority_id at the same locator and non-canonical "global" scope are rejected.
+		$rejected = WebhookReadiness::applicable_webhook_profiles(
+			'101',
+			'owner/repo',
+			array( $stale_repo_profile, $global_profile ),
+			$scope_labels
+		);
+		self::assertSame( array(), $rejected['profiles'] );
+		self::assertNull( $rejected['replaceable_repository_profile'] );
+
+		// 2. Booster-created (assisted) repository secret is listed & ranked ahead of owner secret, but never replaceable.
+		$assisted_only = WebhookReadiness::applicable_webhook_profiles(
+			'101',
+			'owner/repo',
+			array( $owner_profile, $assisted_repo_profile, $stale_repo_profile, $global_profile ),
+			$scope_labels
+		);
+		self::assertSame(
+			array( 'wh_assisted_1', 'wh_owner_1' ),
+			array_column( $assisted_only['profiles'], 'id' )
+		);
+		self::assertSame( array( 'Repository', 'Workspace' ), array_column( $assisted_only['profiles'], 'scope_label' ) );
+		self::assertNull( $assisted_only['replaceable_repository_profile'] );
+
+		// 3. Manual repository secret is replaceable and preserves its stored target casing verbatim.
+		$with_manual = WebhookReadiness::applicable_webhook_profiles(
+			'101',
+			'owner/repo',
+			array( $owner_profile, $assisted_repo_profile, $manual_repo_profile ),
+			$scope_labels
+		);
+		self::assertSame(
+			array( 'wh_assisted_1', 'wh_manual_1', 'wh_owner_1' ),
+			array_column( $with_manual['profiles'], 'id' )
+		);
+		self::assertSame(
+			array(
+				'id'     => 'wh_manual_1',
+				'label'  => 'Manual repo secret',
+				'target' => 'Owner/Repo',
+			),
+			$with_manual['replaceable_repository_profile']
+		);
+	}
+
 	public function test_webhook_profile_choices_filters_to_mutable_file_profiles_applicable_to_repository(): void {
 		$matching_repo_id  = 'wh_' . str_repeat( 'a', 24 );
 		$matching_owner_id = 'wh_' . str_repeat( 'b', 24 );

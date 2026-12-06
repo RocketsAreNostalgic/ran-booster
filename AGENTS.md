@@ -282,11 +282,15 @@ them.
   Release Please reads, so classify it truthfully. The `Pull request title`
   workflow checks the format and length; it is advisory, not a required check.
 - Body: follow `.github/pull_request_template.md` (Summary, Why, Verification,
-  Checklist) and state the intended merge method. For a squash merge, put
-  `Closes #NNN` in the PR body: this repository's squash commit carries only the
-  title, so the commits' messages and the body are not kept, but GitHub still
-  closes the issue from the PR body when the PR merges. A merge commit keeps
-  each commit's own `Closes` lines.
+  Checklist) and state the intended merge method. Before using `Closes #NNN`,
+  verify that every acceptance criterion on `#NNN` is met by the PR (or already
+  merged on `main`). Partial work uses `Refs #NNN`, lists the remaining criteria
+  in the PR body and on `#NNN`, and keeps the tracking Dex task open until the
+  issue is actually complete. For a squash merge that resolves an issue in full,
+  put `Closes #NNN` in the PR body: this repository's squash commit carries only
+  the title, so the commits' messages and the body are not kept, but GitHub
+  still closes the issue from the PR body when the PR merges. A merge commit
+  keeps each commit's own `Closes` lines.
 - Merging is the owner's decision, as set out above. Present the PR, its SHAs
   and checks, and merge only on the owner's explicit authorisation.
 - Merge checks. The `main` ruleset does not require a branch to be up to date
@@ -329,10 +333,20 @@ them.
 
 - Never put Dex task IDs in source, documentation, commit messages, pull
   requests, issues or release notes.
+- Dex (`ran-booster-workbench/.dex`) is the agents' private, non-public working
+  ledger and todo list for tracking accepted objectives and issue acceptance
+  criteria across sessions. Keep it current as work progresses: run
+  `pnpm exec dex start <id>` before starting an authorised task, update task
+  notes or remaining criteria when a PR delivers a partial slice, complete
+  finished tasks promptly after verification/merge with `--no-commit` (recording
+  each source repository, PR number and verified SHA), and commit ledger-only
+  updates separately in the Workbench (`chore(dex): ...`) per
+  `ran-booster-workbench/AGENTS.md` so the queue does not go stale.
 - Issues marked tracking-only or "no implementation dispatched" need explicit
   owner authorisation before implementation. A clearly identified
   presentation-only CSS or spacing defect may proceed once its scope is
-  confirmed. Never close issues, clear holds, run `dex sync` or mass-complete
+  confirmed. Never close issues prematurely or without verifying all acceptance
+  criteria, and never clear holds, run `dex sync`, or mass-complete unrelated
   work without owner direction.
 
 ## Agent skills and single-source policy

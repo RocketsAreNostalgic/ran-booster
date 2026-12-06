@@ -28,11 +28,14 @@ use RAN\AdoptionIdentity;
 use RAN\Admin\BulkPackageAction;
 use RAN\Admin\BulkPackageActionFailure;
 use RAN\Admin\BulkPackageActionService;
+use RAN\Admin\DeploymentAdminPresenter;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageStatusProjection;
 use RAN\Admin\ProviderRepositoryRowsNormalizer;
 use RAN\Admin\ReleaseManagement\ManagedReleaseBrowser;
 use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
+use RAN\Admin\ReleaseManagement\ReleaseManagementDisplay;
+use stdClass;
 use RAN\Deployment\DeploymentAttempt;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentPolicy;
@@ -430,7 +433,7 @@ final class PackageStatusProjectionTest extends TestCase {
 			array(
 				$sub_id  => array(
 					'outcome'    => 'credential_rejected',
-					'checked_at' => '2026-07-20 12:30:00 UTC',
+					'checked_at' => '2026-07-20T12:30:00Z',
 				),
 				$root_id => null,
 			)
@@ -458,7 +461,10 @@ final class PackageStatusProjectionTest extends TestCase {
 
 		// 4. Branch row Package details renders Last recorded check from RepositoryBranchCheckEvidenceStore (#1474 reason) or "No check recorded", and Last activity shows deployment date.
 		self::assertStringContainsString( '<dt>Last recorded check</dt>', $html );
-		self::assertStringContainsString( '2026-07-20 12:30:00 UTC — The Git provider rejected the credential &quot;Deploy Token&quot;. Replace or update it.', $html );
+		self::assertStringContainsString( '<time datetime="2026-07-20T12:30:00Z">2026-07-20 12:30:00</time> — The Git provider rejected the credential &quot;Deploy Token&quot;. Replace or update it.', $html );
+		$visible_text = (string) preg_replace( '/<[^>]+>/', '', $html );
+		self::assertStringContainsString( '2026-07-20 12:30:00', $visible_text );
+		self::assertDoesNotMatchRegularExpression( '/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/', $visible_text );
 		self::assertStringContainsString( 'No check recorded', $html );
 		self::assertStringContainsString( '<span>2026-07-19 00:00:05</span>', $html );
 
@@ -501,7 +507,7 @@ final class PackageStatusProjectionTest extends TestCase {
 			false,
 			array(
 				'outcome'    => 'credential_rejected',
-				'checked_at' => '2026-07-20 12:30:00 UTC',
+				'checked_at' => '2026-07-20T12:30:00Z',
 			),
 			null,
 			array(),
@@ -677,6 +683,190 @@ final class PackageStatusProjectionTest extends TestCase {
 		self::assertSame( 2, substr_count( $html, 'Release status unavailable' ) );
 		self::assertSame( 2, substr_count( $html, 'Published release status is temporarily unavailable. Try again.' ) );
 		self::assertStringNotContainsString( 'Installed package is current', $html );
+	}
+
+	public function test_missing_release_management_status_never_renders_installed_package_is_current(): void {
+		$presenter = PackagePagePresenter::plugin();
+		$provider  = $this->provider_row( available: true, deploy: true, webhooks: true, profiles: array() );
+		$manual    = $this->make_package( 'plugin', 'manual-rel/manual-rel.php', 'Manual Release', source: PackageSource::RELEASE_ASSET );
+		$automatic = $this->make_package( 'plugin', 'auto-rel/auto-rel.php', 'Auto Release', source: PackageSource::RELEASE_ASSET );
+		$automatic->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
+
+		foreach ( array( $manual, $automatic ) as $package ) {
+			$row = PackageStatusProjection::list_row(
+				$package,
+				$presenter,
+				$provider,
+				array(),
+				array(),
+				array(),
+				array(),
+				false,
+				false,
+				false,
+				null,
+				null,
+				array(),
+				true
+			);
+
+			self::assertSame( 'Published release status is temporarily unavailable. Try again.', $row['status_line'] );
+			self::assertSame(
+				array(
+					'label' => 'Release status unavailable',
+					'tone'  => 'warning',
+				),
+				$row['prominent_status']
+			);
+			self::assertStringNotContainsString( 'Installed package is current', (string) $row['status_line'] );
+		}
+
+		// An invalid `channel` returned by `ran_booster_admin_package_management_rows` is rejected by normalize_extension_rows(),
+		// and affected release rows degrade to unavailable rather than claiming to be current.
+		$invalid_channel_filter = static function ( array $rows ): array {
+			foreach ( $rows as $identifier => $row ) {
+				$rows[ $identifier ] = array(
+					'badges'  => array(),
+					'status'  => 'Version 1.0.0 is installed. No newer eligible release was found.',
+					'channel' => 'nightly',
+				);
+			}
+
+			return $rows;
+		};
+		$previous_filters       = $GLOBALS['ran_booster_admin_view_filters']['ran_booster_admin_package_management_rows'] ?? null;
+
+		$GLOBALS['ran_booster_admin_view_filters']['ran_booster_admin_package_management_rows'] = array( $invalid_channel_filter );
+		try {
+			$index_data = $presenter->index(
+				array( $manual ),
+				array( $provider ),
+				array(
+					'search'    => '',
+					'provider'  => '',
+					'source'    => '',
+					'policy'    => '',
+					'attention' => '',
+				),
+				new DeploymentAdminPresenter()
+			);
+		} finally {
+			if ( null === $previous_filters ) {
+				unset( $GLOBALS['ran_booster_admin_view_filters']['ran_booster_admin_package_management_rows'] );
+			} else {
+				$GLOBALS['ran_booster_admin_view_filters']['ran_booster_admin_package_management_rows'] = $previous_filters;
+			}
+		}
+
+		self::assertSame( array(), $index_data['package_extension_rows'] );
+		$manual_row = $index_data['package_rows']['manual-rel/manual-rel.php'] ?? null;
+		self::assertIsArray( $manual_row );
+		self::assertSame( 'Published release status is temporarily unavailable. Try again.', $manual_row['status_line'] );
+		self::assertSame( 'Release status unavailable', $manual_row['prominent_status']['label'] ?? null );
+	}
+
+	public function test_present_management_isolates_a_throwing_row_from_healthy_rows(): void {
+		$display = new ReleaseManagementDisplay();
+		$healthy = new AdminPackageProjection(
+			'plugin',
+			'healthy/healthy.php',
+			'Healthy Plugin',
+			'gh',
+			'release_asset',
+			1,
+			'manual',
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=healthy%2Fhealthy.php'
+		);
+		$broken  = new AdminPackageProjection(
+			'plugin',
+			'broken/broken.php',
+			'Broken Plugin',
+			'gh',
+			'release_asset',
+			1,
+			'manual',
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=broken%2Fbroken.php'
+		);
+		$rows    = array(
+			'healthy/healthy.php' => array(
+				'badges' => array(),
+				'status' => '',
+			),
+			'broken/broken.php'   => array(
+				'badges' => array(),
+				'status' => new stdClass(),
+			),
+		);
+
+		$presented = $display->present_management(
+			$rows,
+			'plugin',
+			array( $healthy, $broken ),
+			array(
+				'healthy/healthy.php' => $this->release_status( 'plugin', 'healthy/healthy.php', channel: 'stable', revision: 1 ),
+				'broken/broken.php'   => $this->release_status( 'plugin', 'broken/broken.php', channel: 'stable', revision: 1 ),
+			)
+		);
+
+		self::assertSame( 'stable', $presented['healthy/healthy.php']['channel'] ?? null );
+		self::assertSame( 'Version 1.0.0 is installed. No newer eligible release was found.', $presented['healthy/healthy.php']['status'] ?? null );
+		self::assertSame( 'Published release status is temporarily unavailable. Try again.', $presented['broken/broken.php']['status'] ?? null );
+		self::assertSame( 'Release status unavailable', $presented['broken/broken.php']['badges'][0]['label'] ?? null );
+	}
+
+	public function test_index_loads_branch_check_evidence_only_for_filtered_branch_packages(): void {
+		$presenter = PackagePagePresenter::plugin();
+		$provider  = $this->provider_row( available: true, deploy: true, webhooks: true, profiles: array() );
+		$branch_a  = $this->make_package( 'plugin', 'alpha/alpha.php', 'Alpha Branch', source: PackageSource::BRANCH );
+		$branch_b  = $this->make_package( 'plugin', 'beta/beta.php', 'Beta Branch', source: PackageSource::BRANCH );
+		$release_c = $this->make_package( 'plugin', 'gamma/gamma.php', 'Gamma Release', source: PackageSource::RELEASE_ASSET );
+		$packages  = array( $branch_a, $branch_b, $release_c );
+
+		$queried = array();
+		$loader  = static function ( Package $package ) use ( &$queried ): array {
+			$queried[] = (string) $package->get_identifier();
+
+			return array(
+				'outcome'    => 'verified',
+				'checked_at' => '2026-11-29T16:12:03Z',
+			);
+		};
+
+		// Filtering to Releases invokes the branch evidence loader zero times.
+		$presenter->index(
+			$packages,
+			array( $provider ),
+			array(
+				'search'    => '',
+				'provider'  => '',
+				'source'    => 'release_asset',
+				'policy'    => '',
+				'attention' => '',
+			),
+			new DeploymentAdminPresenter(),
+			array(),
+			$loader
+		);
+		self::assertSame( array(), $queried );
+
+		// Filtering by search to Alpha loads branch evidence only for Alpha.
+		$result = $presenter->index(
+			$packages,
+			array( $provider ),
+			array(
+				'search'    => 'Alpha',
+				'provider'  => '',
+				'source'    => '',
+				'policy'    => '',
+				'attention' => '',
+			),
+			new DeploymentAdminPresenter(),
+			array(),
+			$loader
+		);
+		self::assertSame( array( 'alpha/alpha.php' ), $queried );
+		self::assertSame( '2026-11-29 16:12:03', $result['package_rows']['alpha/alpha.php']['branch_check']['checked_at'] ?? null );
+		self::assertSame( '2026-11-29T16:12:03Z', $result['package_rows']['alpha/alpha.php']['branch_check']['checked_at_datetime'] ?? null );
 	}
 
 	/**

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use DateTimeImmutable;
+use DateTimeZone;
 use RAN\Admin\Component\StatusBadge;
 use RAN\Deployment\DeploymentAttempt;
 use RAN\Deployment\DeploymentPolicy;
@@ -717,6 +719,12 @@ final class PackageStatusProjection {
 		$extension_has_error = in_array( 'error', array_column( array_filter( $extension_badges, 'is_array' ), 'tone' ), true );
 		$status_line_html    = false;
 		$extension_status    = is_string( $package_extension_row['status'] ?? null ) ? $package_extension_row['status'] : '';
+		if ( $release_managed && '' === $extension_status && null === $prominent_status && ! $policy_disabled && ! $package_is_paused ) {
+			$prominent_status = array(
+				'label' => __( 'Release status unavailable', 'ran-booster' ),
+				'tone'  => 'warning',
+			);
+		}
 
 		if ( $provider_unavailable ) {
 			[ $link_open, $link_close ] = $status_link_tags(
@@ -767,9 +775,8 @@ final class PackageStatusProjection {
 		} elseif ( $policy_disabled ) {
 			$status_line = __( 'Booster will not overwrite this package or respond to repository pushes.', 'ran-booster' );
 		} elseif ( $release_managed ) {
-			$status_line = DeploymentPolicy::AUTOMATIC === $deployment_policy
-				? __( 'WordPress controls when validated published releases are installed.', 'ran-booster' )
-				: __( 'Installed package is current. Release checks run only when requested.', 'ran-booster' );
+			// When release management could not populate status, never claim the package is current (#1203).
+			$status_line = __( 'Published release status is temporarily unavailable. Try again.', 'ran-booster' );
 		} elseif ( $update_needs_attention ) {
 			[ $link_open, $link_close ] = $status_link_tags(
 				$latest_activity_id > 0 && '' !== $latest_activity_ref
@@ -813,9 +820,11 @@ final class PackageStatusProjection {
 				$cred_context['update_uses_credential']
 			);
 			if ( null !== $resolved['list_message'] ) {
+				$formatted    = self::format_list_timestamp( $resolved['checked_at'] );
 				$branch_check = array(
-					'checked_at' => $resolved['checked_at'] ?? '',
-					'message'    => $resolved['list_message'],
+					'checked_at'          => $formatted['display'],
+					'checked_at_datetime' => $formatted['datetime'],
+					'message'             => $resolved['list_message'],
 				);
 			}
 		} elseif ( null !== $check_summary && $policy_disabled ) {
@@ -1283,5 +1292,39 @@ final class PackageStatusProjection {
 		}
 
 		return __( 'Credential missing', 'ran-booster' );
+	}
+
+	/**
+	 * Format a stored UTC branch-check timestamp for list display so it matches
+	 * Activity times (`Y-m-d H:i:s`, UTC) while keeping ISO-8601 in `<time datetime>`.
+	 *
+	 * @return array{display: string, datetime: string}
+	 */
+	private static function format_list_timestamp( ?string $value ): array {
+		if ( null === $value || '' === trim( $value ) ) {
+			return array(
+				'display'  => '',
+				'datetime' => '',
+			);
+		}
+		$trimmed   = trim( $value );
+		$timestamp = RepositoryBranchCheckEvidenceStore::utc_timestamp( $trimmed );
+		if ( null === $timestamp ) {
+			$parsed = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $trimmed, new DateTimeZone( 'UTC' ) );
+			if ( $parsed instanceof DateTimeImmutable && $parsed->format( 'Y-m-d H:i:s' ) === $trimmed ) {
+				$timestamp = $parsed->getTimestamp();
+			}
+		}
+		if ( null === $timestamp ) {
+			return array(
+				'display'  => '',
+				'datetime' => '',
+			);
+		}
+
+		return array(
+			'display'  => gmdate( 'Y-m-d H:i:s', $timestamp ),
+			'datetime' => gmdate( 'Y-m-d\TH:i:s\Z', $timestamp ),
+		);
 	}
 }

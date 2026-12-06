@@ -8,6 +8,7 @@ use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\PackageDisplayProjection;
 use RAN\Admin\PackageStatusProjection;
+use Throwable;
 
 /**
  * @internal Contributes release-specific state and actions to Core-owned package pages.
@@ -1189,51 +1190,64 @@ final class ReleaseManagementDisplay {
 
 		foreach ( $projected as $package ) {
 			$identifier = $package->identifier();
-			$status     = $statuses[ $identifier ] ?? null;
-			if ( null === $status || ! $this->status_matches( $status, $package ) ) {
+			try {
+				$status = $statuses[ $identifier ] ?? null;
+				if ( null === $status || ! $this->status_matches( $status, $package ) ) {
+					$rows[ $identifier ] = $this->mark_management_status_unavailable( $rows[ $identifier ] );
+					continue;
+				}
+				$rows[ $identifier ]['channel'] = 'prerelease' === $status->channel() ? 'prerelease' : 'stable';
 				if ( '' === (string) ( $rows[ $identifier ]['status'] ?? '' ) ) {
-					$rows[ $identifier ]['status'] = __( 'Published release status is temporarily unavailable. Try again.', 'ran-booster' );
+					if ( '' !== $status->failure_code() ) {
+						$rows[ $identifier ]['status'] = $this->eligibility_explains_failure( $status )
+							? $this->eligibility_message( $status->eligibility(), $status->source() )
+							: $this->diagnostic_message( $status->failure_code(), null === $status->preflight() ? '' : $status->preflight()->reason_code() );
+					} else {
+						$rows[ $identifier ]['status'] = $this->release_status_message( $status, $status->update_available() ? $status->latest_version() : '' );
+					}
 				}
-				$rows[ $identifier ] = $this->append_exceptional_badge(
-					$rows[ $identifier ],
-					array(
-						'label' => __( 'Release status unavailable', 'ran-booster' ),
-						'tone'  => 'warning',
-					)
-				);
-				continue;
-			}
-			$rows[ $identifier ]['channel'] = 'prerelease' === $status->channel() ? 'prerelease' : 'stable';
-			if ( '' === (string) ( $rows[ $identifier ]['status'] ?? '' ) ) {
-				if ( '' !== $status->failure_code() ) {
-					$rows[ $identifier ]['status'] = $this->eligibility_explains_failure( $status )
-						? $this->eligibility_message( $status->eligibility(), $status->source() )
-						: $this->diagnostic_message( $status->failure_code(), null === $status->preflight() ? '' : $status->preflight()->reason_code() );
-				} else {
-					$rows[ $identifier ]['status'] = $this->release_status_message( $status, $status->update_available() ? $status->latest_version() : '' );
-				}
-			}
 
-			if ( 'release_asset' === $status->source() && '' !== $status->failure_code() ) {
-				$rows[ $identifier ] = $this->append_exceptional_badge(
-					$rows[ $identifier ],
-					array(
-						'label' => __( 'Needs attention', 'ran-booster' ),
-						'tone'  => 'error',
-					)
-				);
-			} elseif ( 'release_asset' === $status->source() && $status->update_available() ) {
-				$rows[ $identifier ] = $this->append_exceptional_badge(
-					$rows[ $identifier ],
-					array(
-						'label' => __( 'Update available', 'ran-booster' ),
-						'tone'  => 'pending',
-					)
-				);
+				if ( 'release_asset' === $status->source() && '' !== $status->failure_code() ) {
+					$rows[ $identifier ] = $this->append_exceptional_badge(
+						$rows[ $identifier ],
+						array(
+							'label' => __( 'Needs attention', 'ran-booster' ),
+							'tone'  => 'error',
+						)
+					);
+				} elseif ( 'release_asset' === $status->source() && $status->update_available() ) {
+					$rows[ $identifier ] = $this->append_exceptional_badge(
+						$rows[ $identifier ],
+						array(
+							'label' => __( 'Update available', 'ran-booster' ),
+							'tone'  => 'pending',
+						)
+					);
+				}
+			} catch ( Throwable ) {
+				$rows[ $identifier ] = $this->mark_management_status_unavailable( $rows[ $identifier ] );
 			}
 		}
 
 		return $rows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @return array<string, mixed>
+	 */
+	private function mark_management_status_unavailable( array $row ): array {
+		if ( ! is_string( $row['status'] ?? null ) || '' === $row['status'] ) {
+			$row['status'] = __( 'Published release status is temporarily unavailable. Try again.', 'ran-booster' );
+		}
+
+		return $this->append_exceptional_badge(
+			$row,
+			array(
+				'label' => __( 'Release status unavailable', 'ran-booster' ),
+				'tone'  => 'warning',
+			)
+		);
 	}
 
 	/**

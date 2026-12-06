@@ -1502,7 +1502,6 @@ class Dashboard {
 		$providers             = $this->provider_settings->build_package_list();
 		$registered            = array_column( $providers, 'code' );
 		$provider_restore_args = array();
-		$branch_check_evidence = array();
 		$type                  = $package_view->get_type();
 		foreach ( $packages as $package ) {
 			if ( ! $package instanceof Package ) {
@@ -1511,13 +1510,6 @@ class Dashboard {
 			$code = (string) $package->get_provider_code();
 			if ( ! in_array( $code, $registered, true ) && ! isset( $provider_restore_args[ $code ] ) ) {
 				$provider_restore_args[ $code ] = $this->provider_settings->provider_restore_args( $code );
-			}
-			if ( PackageSource::BRANCH === $package->get_source() ) {
-				try {
-					$branch_check_evidence[ (string) $package->get_identifier() ] = $this->provider_settings->package_repository_branch_evidence( $type, $package );
-				} catch ( Throwable ) {
-					$branch_check_evidence[ (string) $package->get_identifier() ] = null;
-				}
 			}
 		}
 		$return_args = array( 'return_type' => $type );
@@ -1530,7 +1522,7 @@ class Dashboard {
 			$this->requested_package_list_state(),
 			$this->deployment_admin,
 			$this->package_push_delivery_evidence( $packages, $providers ),
-			$branch_check_evidence,
+			fn ( Package $package ): ?array => $this->provider_settings->package_repository_branch_evidence( $type, $package ),
 			$provider_restore_args,
 			$return_args
 		);

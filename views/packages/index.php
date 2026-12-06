@@ -536,7 +536,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 								<dd>
 									<?php if ( null !== $branch_check ) { ?>
 										<?php if ( '' !== (string) $branch_check['checked_at'] ) { ?>
-											<?php echo esc_html( (string) $branch_check['checked_at'] ); ?> — <?php echo esc_html( (string) $branch_check['message'] ); ?>
+											<time datetime="<?php echo esc_attr( (string) ( $branch_check['checked_at_datetime'] ?? '' ) ); ?>"><?php echo esc_html( (string) $branch_check['checked_at'] ); ?></time> — <?php echo esc_html( (string) $branch_check['message'] ); ?>
 										<?php } else { ?>
 											<?php echo esc_html( (string) $branch_check['message'] ); ?>
 										<?php } ?>

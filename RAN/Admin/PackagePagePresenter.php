@@ -264,7 +264,7 @@ final class PackagePagePresenter {
 	 * @param list<array<string, mixed>> $package_providers
 	 * @param array{search: string, provider: string, source: string, policy: string, attention: string} $package_list_state
 	 * @param array<string, array{receiver_ready: bool, available: bool, deliveries: array<string, string>}> $push_delivery_evidence
-	 * @param array<string, array<string, mixed>|null> $branch_check_evidence
+	 * @param array<string, array<string, mixed>|null>|callable(Package): (array<string, mixed>|null) $branch_check_evidence
 	 * @param array<string, array<string, string>> $provider_restore_args
 	 * @param array<string, string> $package_return_args
 	 * @return array<string, mixed>
@@ -275,7 +275,7 @@ final class PackagePagePresenter {
 		array $package_list_state,
 		DeploymentAdminPresenter $deployments,
 		array $push_delivery_evidence = array(),
-		array $branch_check_evidence = array(),
+		array|callable $branch_check_evidence = array(),
 		array $provider_restore_args = array(),
 		array $package_return_args = array()
 	): array {
@@ -315,15 +315,31 @@ final class PackagePagePresenter {
 			}
 		}
 
-		$working_copies            = array_values( array_map( static fn ( Package $package ): mixed => $package->get_identifier(), array_filter( $filtered_packages, fn ( Package $package ): bool => $this->is_working_copy( $package ) ) ) );
-		$package_activity          = $deployments->package_activity( $filtered_packages, $this->type );
-		$package_extension_rows    = $this->extension_rows( $filtered_packages );
-		$package_extension_actions = $this->extension_actions( $filtered_packages );
-		$providers_by_code         = array_column( $package_providers, null, 'code' );
-		$active_theme_state        = 'plugin' === $this->type ? null : self::active_theme_state();
-		$settings_linked           = current_user_can( 'manage_options' );
-		$activity_items            = is_array( $package_activity['items'] ?? null ) ? $package_activity['items'] : array();
-		$package_rows              = array();
+		$working_copies                 = array_values( array_map( static fn ( Package $package ): mixed => $package->get_identifier(), array_filter( $filtered_packages, fn ( Package $package ): bool => $this->is_working_copy( $package ) ) ) );
+		$package_activity               = $deployments->package_activity( $filtered_packages, $this->type );
+		$package_extension_rows         = $this->extension_rows( $filtered_packages );
+		$package_extension_actions      = $this->extension_actions( $filtered_packages );
+		$resolved_branch_check_evidence = array();
+		if ( is_callable( $branch_check_evidence ) ) {
+			foreach ( $filtered_packages as $package ) {
+				if ( PackageSource::BRANCH !== $package->get_source() ) {
+					continue;
+				}
+				$identifier = (string) $package->get_identifier();
+				try {
+					$resolved_branch_check_evidence[ $identifier ] = $branch_check_evidence( $package );
+				} catch ( Throwable ) {
+					$resolved_branch_check_evidence[ $identifier ] = null;
+				}
+			}
+		} else {
+			$resolved_branch_check_evidence = $branch_check_evidence;
+		}
+		$providers_by_code  = array_column( $package_providers, null, 'code' );
+		$active_theme_state = 'plugin' === $this->type ? null : self::active_theme_state();
+		$settings_linked    = current_user_can( 'manage_options' );
+		$activity_items     = is_array( $package_activity['items'] ?? null ) ? $package_activity['items'] : array();
+		$package_rows       = array();
 		foreach ( $filtered_packages as $package ) {
 			$identifier                  = (string) $package->get_identifier();
 			$provider_code               = (string) ( $package->get_provider_code() ?? '' );
@@ -338,7 +354,7 @@ final class PackagePagePresenter {
 				in_array( $package->get_identifier(), $paused, true ),
 				in_array( $identifier, $awaiting_first_push, true ),
 				in_array( $package->get_identifier(), $working_copies, true ),
-				is_array( $branch_check_evidence[ $identifier ] ?? null ) ? $branch_check_evidence[ $identifier ] : null,
+				is_array( $resolved_branch_check_evidence[ $identifier ] ?? null ) ? $resolved_branch_check_evidence[ $identifier ] : null,
 				$active_theme_state,
 				$package_return_args,
 				$settings_linked
@@ -357,7 +373,7 @@ final class PackagePagePresenter {
 			'package_view'                  => $this,
 			'package_providers'             => $package_providers,
 			'package_activity'              => $package_activity,
-			'package_branch_check_evidence' => $branch_check_evidence,
+			'package_branch_check_evidence' => $resolved_branch_check_evidence,
 			'package_extension_rows'        => $package_extension_rows,
 			'package_extension_actions'     => $package_extension_actions,
 			'package_rows'                  => $package_rows,

@@ -52,15 +52,7 @@ test('authoritative provider profile swaps rebind the live post-swap region inst
 	const handleProviderProfileSwap = loadFunction(
 		'handleProviderProfileSwap',
 		{
-			activeCredentialButton: { id: 'detached-trigger' },
 			document: {
-				body: {
-					classList: {
-						remove(className) {
-							calls.push(['body-class-remove', className]);
-						},
-					},
-				},
 				getElementById(id) {
 					return id === 'ran-booster-provider-profile-region'
 						? liveRegion
@@ -88,7 +80,6 @@ test('authoritative provider profile swaps rebind the live post-swap region inst
 		detail: { target: detachedTarget },
 	});
 	assert.deepEqual(calls, [
-		['body-class-remove', 'ran-booster-repository-picker-open'],
 		['secret-tools', 'ran-booster-provider-profile-region', 'live'],
 		['access-tools', 'ran-booster-provider-profile-region', 'live'],
 		['credentials'],
@@ -285,6 +276,6 @@ test('the lifecycle handlers are registered on the post-swap and safe success ev
 	assert.match(source, /secretHelp\.dataset\.editMessage/);
 	assert.match(
 		source,
-		/resetCredentialModal\(modal\);\s+modal\.setAttribute/
+		/onClose:\s*\(\)\s*=>\s*\{[\s\S]+?resetCredentialModal\(modal\);/
 	);
 });

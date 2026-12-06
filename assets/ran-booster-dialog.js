@@ -624,6 +624,7 @@
 				if (active === handle) {
 					active = null;
 				}
+				options.onClose?.();
 			},
 		};
 

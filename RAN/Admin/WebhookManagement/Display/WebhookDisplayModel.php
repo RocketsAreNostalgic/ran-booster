@@ -412,7 +412,7 @@ final class WebhookDisplayModel {
 		/* translators: %s: repository provider name. */
 		$remove_description = sprintf( __( 'Delete the webhook from %s and clear its local verification state.', 'ran-booster' ), $provider_label );
 		/* translators: %s: repository provider name. */
-		$remove_confirm = sprintf( __( 'Remove this webhook from the repository? Booster will delete the webhook on %s and remove any webhook secret Booster created for it.', 'ran-booster' ), $provider_label );
+		$remove_confirm = self::remove_confirmation_message( $provider_label );
 		/* translators: %s: repository provider name. */
 		$validate_busy = sprintf( __( 'Comparing the webhook with this site\'s settings, then asking %s to send a ping. This can take a few seconds.', 'ran-booster' ), $provider_label );
 
@@ -1002,6 +1002,15 @@ final class WebhookDisplayModel {
 		return 1 === preg_match( '/[?&]repository=/', $return_url )
 			? $return_url
 			: $return_url . ( str_contains( $return_url, '?' ) ? '&' : '?' ) . 'repository=' . rawurlencode( $repository_id );
+	}
+
+	public static function remove_confirmation_message( string $provider_label ): string {
+		/* translators: %s: repository provider name. */
+		return sprintf( __( 'Remove this webhook from the repository? Booster will delete the webhook on %s and remove any webhook secret Booster created for it.', 'ran-booster' ), $provider_label );
+	}
+
+	public function remove_operation_url( string $provider_code, string $repository_id ): string {
+		return $this->operation_url( 'remove', $provider_code, $repository_id );
 	}
 
 	private function operation_url( string $operation, string $provider_code, string $repository_id ): string {

@@ -85,12 +85,19 @@ removal checkbox).
 - **Confirmations, fallback and no-JS:** every `AlertDialog` confirmation keeps
   Cancel as the default, returns focus to the opener on Cancel or Escape, and
   falls back to `window.confirm` when the shared confirmation runtime is
-  unavailable. Branch Reinstall confirmations (package page, list row and bulk)
-  follow the Review release structure — title, installed branch/commit context
-  line where applicable (`Installed: <branch> @ <commit>`, or
-  `<branch> · not deployed by Booster yet` without a deployed commit; bulk has
-  no installed line), overwrite description, and `[Cancel] [Reinstall]` — and
-  retain their direct native submit without JavaScript.
+  unavailable. Without JavaScript, destructive delete actions on the provider
+  surface (credential delete, webhook secret delete, and Remove webhook) refuse
+  unconfirmed execution and render the shared server-rendered confirmation step
+  (`views/provider/confirm-action.php`) on the existing provider screen route
+  with a `"Delete %s?"` / `"Remove webhook for %s?"` heading, irreversibility
+  and in-use details, a right-aligned `[Cancel]` return link, and a nonce- and
+  capability-checked `[Delete]` / `[Remove]` submit. Branch Reinstall
+  confirmations (package page, list row and bulk) follow the Review release
+  structure — title, installed branch/commit context line where applicable
+  (`Installed: <branch> @ <commit>`, or `<branch> · not deployed by Booster yet`
+  without a deployed commit; bulk has no installed line), overwrite description,
+  and `[Cancel] [Reinstall]` — and retain their direct native submit without
+  JavaScript.
 - **Native leave exception:** `"Leave Settings with unsaved or unconfirmed
   changes?"` remains a native `window.confirm` prompt because it stands in for
   the browser's own leave warning during in-page navigation.
@@ -152,26 +159,41 @@ separately on `#1445`.
 
 ### Credential editor Dialog
 
-Repository credential add/edit uses the public `Dialog` export from
-`@wordpress/ui` 0.26.0 through the existing `ranBoosterOpenDialog` bridge.
-The overlay moves the protected native form and preserves its submit event,
-fields and draft across close/reopen. Initial focus is Label for Add/Edit, or
-Secret only when the clicked credential ID exactly matches the current
-`replace_credential` URL value. Native add/replacement URL selections stay inline
-with JavaScript too. Actual HTMX origin cleanup tears it down;
-a refused swap leaves it intact. Delete and webhook dialogs remain separate.
+All three provider management dialogs in `views/provider/modals.php` — add/edit
+repository credential, delete repository credential, and add/edit Push-to-Deploy
+webhook secret — use the public `Dialog` export from `@wordpress/ui` 0.26.0
+through the existing `ranBoosterOpenDialog` bridge with `Dialog.Footer`. The
+overlay moves each protected native form into `Dialog.Content` and moves its
+`[data-dialog-footer]` action row (`[Cancel] [Action]`, right-aligned, no
+background band) into `Dialog.Footer` while tying submit buttons to their form
+via `form="<form-id>"`, preserving native submit, Enter key, nonces, and HTMX
+busy states. Without JavaScript, the action row stays inline inside `<form>`.
+The bespoke `assets/ran-booster/70-credential-dialog.css` modal stylesheet is
+retired; only minimal shared form-interior layout rules remain in
+`30-provider-cards.css` and `25-admin-primitives.css`.
 
-Native add/edit links select the same inline form without JavaScript. All
-configuration fields remain usable in that fallback; the existing handler
-validates only the selected kind. Failed native saves restore allowlisted
-non-secret fields by continuing the authorized POST render instead of redirecting.
-Portal styling uses the same credential rules as the inline fallback. Secrets
-and submitted nonces are never restored. Blank-secret edits retain the stored
-credential. An unsaved draft is not protected against navigation, inline Cancel,
-an expired session or another page update. Drafts are excluded from HTMX history;
-no URL, flash or persistent draft store is added.
-Installed WordPress, assistive-technology and native-zoom acceptance are separate
-from synthetic browser fixtures and source gates.
+Initial focus is Label for credential and webhook-secret Add/Edit (or Secret
+only when the clicked credential ID exactly matches the current
+`replace_credential` URL value), and Cancel for Delete repository credential.
+Credential and webhook-secret forms apply `#1445` `ValidityIndicator` field
+errors directly under invalid fields and above help text (`aria-invalid="true"`,
+`aria-describedby` preserving existing help IDs, focus moved to the first
+invalid field, cleared on change), keeping fieldless errors in the form's error
+notice. Native add/edit links select the same inline credential form without
+JavaScript, while Delete credential navigates to the shared server-rendered
+confirmation step on the provider route. Actual HTMX origin cleanup tears each
+dialog down; a refused swap leaves it intact.
+
+All configuration fields remain usable in the no-JS fallback; the existing
+handler validates only the selected kind. Failed native saves restore
+allowlisted non-secret fields and field errors by continuing the authorized POST
+render instead of redirecting. Portal styling uses the same credential rules as
+the inline fallback. Secrets and submitted nonces are never restored.
+Blank-secret edits retain the stored credential. An unsaved draft is not
+protected against navigation, inline Cancel, an expired session or another page
+update. Drafts are excluded from HTMX history; no URL, flash or persistent draft
+store is added. Installed WordPress, assistive-technology and native-zoom
+acceptance are separate from synthetic browser fixtures and source gates.
 
 ### Shared Popover for background hints
 

@@ -5,7 +5,6 @@
 	const accessSecretToolResets = new WeakMap();
 	const webhookSecretToolResets = new WeakMap();
 	const clipboardStates = new WeakMap();
-	let activeCredentialButton = null;
 	let credentialRequestHandled = false;
 
 	function onDomReady(callback) {
@@ -91,6 +90,12 @@
 		if (!message) {
 			return;
 		}
+		const confirmInput =
+			button.form?.querySelector?.('[data-ran-booster-confirm-input]') ||
+			null;
+		if (confirmInput) {
+			confirmInput.value = '0';
+		}
 		const title = button.getAttribute('data-confirm-title') || '';
 		const confirmButtonText =
 			button.getAttribute('data-confirm-action') || '';
@@ -113,10 +118,17 @@
 						) {
 							return;
 						}
+						if (confirmInput) {
+							confirmInput.value = '1';
+						}
 						bypassed.add(button);
 						button.click();
 					},
-					() => {},
+					() => {
+						if (confirmInput) {
+							confirmInput.value = '0';
+						}
+					},
 					{
 						confirmButtonText,
 						intent,
@@ -131,8 +143,15 @@
 
 		// eslint-disable-next-line no-alert -- Native fallback when the shared confirmation is unavailable.
 		if (!window.confirm(message)) {
+			if (confirmInput) {
+				confirmInput.value = '0';
+			}
 			event.preventDefault();
 			event.stopPropagation?.();
+			return;
+		}
+		if (confirmInput) {
+			confirmInput.value = '1';
 		}
 	}
 
@@ -339,8 +358,6 @@
 		const region =
 			document.getElementById?.('ran-booster-provider-profile-region') ||
 			target;
-		document.body.classList.remove('ran-booster-repository-picker-open');
-		activeCredentialButton = null;
 		initWebhookSecretTools(region);
 		initAccessSecretTools(region);
 		initCredentialSettings();
@@ -645,9 +662,13 @@
 	}
 
 	function resetCredentialModal(modal) {
-		modal.querySelector('form')?.reset();
+		const form = modal.querySelector('form');
+		form?.reset();
 		if (modal.dataset) {
 			delete modal.dataset.webhookProfileId;
+		}
+		if (form?.dataset) {
+			delete form.dataset.webhookProfileId;
 		}
 		modal
 			.querySelectorAll?.('.ran-booster-webhook-scope option')
@@ -801,6 +822,332 @@
 		);
 	}
 
+	function fieldErrorIndicator(control) {
+		const id = control?.getAttribute?.('data-error-target');
+		if (!id) {
+			return null;
+		}
+		const doc = control.ownerDocument || document;
+		return doc.getElementById?.(id) || null;
+	}
+
+	function setFieldError(control, message) {
+		const indicator = fieldErrorIndicator(control);
+		if (!control || !indicator) {
+			return;
+		}
+		const id = indicator.id;
+		const text = indicator.querySelector?.('span');
+		if (text) {
+			text.textContent = message;
+		} else {
+			indicator.textContent = message;
+		}
+		indicator.hidden = false;
+		control.setAttribute('aria-invalid', 'true');
+		const existing = (control.getAttribute('aria-describedby') || '')
+			.split(/\s+/)
+			.filter(Boolean);
+		if (id && !existing.includes(id)) {
+			control.setAttribute(
+				'aria-describedby',
+				[id, ...existing].join(' ')
+			);
+		}
+	}
+
+	function clearFieldError(control) {
+		if (!control) {
+			return;
+		}
+		control.removeAttribute?.('aria-invalid');
+		const indicator = fieldErrorIndicator(control);
+		if (indicator) {
+			const id = indicator.id;
+			const remaining = (control.getAttribute('aria-describedby') || '')
+				.split(/\s+/)
+				.filter((token) => token && token !== id);
+			if (remaining.length) {
+				control.setAttribute('aria-describedby', remaining.join(' '));
+			} else {
+				control.removeAttribute?.('aria-describedby');
+			}
+			const text = indicator.querySelector?.('span');
+			if (text) {
+				text.textContent = '';
+			}
+			indicator.hidden = true;
+		}
+	}
+
+	function clearAllFieldErrors(form) {
+		form?.querySelectorAll?.('[data-error-target]')?.forEach(
+			clearFieldError
+		);
+	}
+
+	function clearFormSummaryError(form, errorId) {
+		const notice = form?.querySelector?.('#' + errorId);
+		if (notice) {
+			notice.hidden = true;
+			const primary = notice.querySelector?.(
+				'[data-ran-booster-ui-notice-primary]'
+			);
+			if (primary) {
+				primary.textContent = '';
+			}
+			notice
+				.querySelectorAll?.('[data-ran-booster-field-error-summary]')
+				.forEach((node) => node.remove());
+		}
+		if (form?.getAttribute?.('aria-describedby') === errorId) {
+			form.removeAttribute('aria-describedby');
+		}
+	}
+
+	function showValidationSummary(form, errorId, errors) {
+		const notice = form?.querySelector?.('#' + errorId);
+		if (!notice) {
+			return;
+		}
+		clearFormSummaryError(form, errorId);
+		if (errors.length <= 1) {
+			return;
+		}
+		const doc = form.ownerDocument || document;
+		const content = notice.querySelector?.(
+			'[data-ran-booster-ui-notice-content]'
+		);
+		const primary = notice.querySelector?.(
+			'[data-ran-booster-ui-notice-primary]'
+		);
+		if (primary) {
+			primary.textContent = __(
+				'Review the highlighted fields before saving.',
+				'ran-booster'
+			);
+		}
+		if (content && typeof doc.createElement === 'function') {
+			const list = doc.createElement('ul');
+			list.setAttribute('data-ran-booster-field-error-summary', '');
+			errors.forEach(({ control, message }) => {
+				const item = doc.createElement('li');
+				if (control.id) {
+					const link = doc.createElement('a');
+					link.href = '#' + control.id;
+					link.textContent = message;
+					link.addEventListener('click', (event) => {
+						event.preventDefault();
+						control.focus?.();
+					});
+					item.appendChild(link);
+				} else {
+					item.textContent = message;
+				}
+				list.appendChild(item);
+			});
+			content.appendChild(list);
+		}
+		notice.hidden = false;
+		form.setAttribute('aria-describedby', errorId);
+	}
+
+	function validateCredentialForm(form) {
+		const errors = [];
+		const label = form.elements['ran_booster[label]'];
+		if (label && label.value.trim() === '') {
+			errors.push({
+				control: label,
+				message: __(
+					'Enter a label for this credential.',
+					'ran-booster'
+				),
+			});
+		}
+		const kind = form.elements['ran_booster[kind]'];
+		if (kind && !kind.value) {
+			errors.push({
+				control: kind,
+				message: __(
+					'Choose a supported credential type.',
+					'ran-booster'
+				),
+			});
+		}
+		const expiry = form.elements['ran_booster[expires_on]'];
+		const selfDestruct = form.elements['ran_booster[self_destruct]'];
+		if (expiry) {
+			const expiryValue = expiry.value.trim();
+			if (selfDestruct?.checked && expiryValue === '') {
+				errors.push({
+					control: expiry,
+					message: __(
+						'Enter an expiry / removal date before enabling automatic removal.',
+						'ran-booster'
+					),
+				});
+			} else if (expiryValue !== '') {
+				if (!/^\d{4}-\d{2}-\d{2}$/.test(expiryValue)) {
+					errors.push({
+						control: expiry,
+						message: __(
+							'Enter a valid expiry / removal date.',
+							'ran-booster'
+						),
+					});
+				} else if (expiry.max && expiryValue > expiry.max) {
+					errors.push({
+						control: expiry,
+						message: __(
+							'The expiry / removal date cannot be later than the expiry reported by the Git provider.',
+							'ran-booster'
+						),
+					});
+				}
+			}
+		}
+		form.querySelectorAll?.(
+			'.ran-booster-credential-config-field input'
+		)?.forEach((input) => {
+			if (input.disabled) {
+				return;
+			}
+			const trimmed = input.value.trim();
+			if (input.required && trimmed === '') {
+				errors.push({
+					control: input,
+					message: __(
+						'Complete every required credential field.',
+						'ran-booster'
+					),
+				});
+			} else if (
+				input.type === 'email' &&
+				trimmed !== '' &&
+				(input.validity?.typeMismatch ||
+					!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed))
+			) {
+				errors.push({
+					control: input,
+					message: __(
+						'Enter a valid account email address.',
+						'ran-booster'
+					),
+				});
+			}
+		});
+		const secret = form.elements['ran_booster[secret]'];
+		if (secret && secret.required && secret.value.trim() === '') {
+			errors.push({
+				control: secret,
+				message: __('Enter the credential secret.', 'ran-booster'),
+			});
+		}
+		return errors;
+	}
+
+	function validateWebhookForm(form) {
+		const errors = [];
+		const label = form.elements['ran_booster[label]'];
+		if (label && label.value.trim() === '') {
+			errors.push({
+				control: label,
+				message: __(
+					'Enter a label for this credential.',
+					'ran-booster'
+				),
+			});
+		}
+		const scope = form.elements['ran_booster[scope]'];
+		if (scope && !scope.value) {
+			errors.push({
+				control: scope,
+				message: __(
+					'Choose a supported webhook secret scope.',
+					'ran-booster'
+				),
+			});
+		}
+		const target = form.elements['ran_booster[target]'];
+		if (
+			target &&
+			!target.disabled &&
+			target.required &&
+			target.value.trim() === ''
+		) {
+			errors.push({
+				control: target,
+				message: __(
+					'Enter the target for this webhook secret scope.',
+					'ran-booster'
+				),
+			});
+		}
+		const secret = form.elements['ran_booster[secret]'];
+		if (secret) {
+			const trimmed = secret.value.trim();
+			if (secret.required && trimmed === '') {
+				errors.push({
+					control: secret,
+					message: __('Enter the webhook secret.', 'ran-booster'),
+				});
+			} else if (trimmed !== '' && trimmed.length < 32) {
+				errors.push({
+					control: secret,
+					message: __(
+						'Enter a webhook secret of at least 32 characters.',
+						'ran-booster'
+					),
+				});
+			} else if (trimmed.length > 512) {
+				errors.push({
+					control: secret,
+					message: __(
+						'Enter a webhook secret of at most 512 characters.',
+						'ran-booster'
+					),
+				});
+			}
+		}
+		return errors;
+	}
+
+	function bindFieldErrorValidation(form, errorId, validate) {
+		if (!form || form.dataset?.ranBoosterValidationBound === 'true') {
+			return;
+		}
+		if (form.dataset) {
+			form.dataset.ranBoosterValidationBound = 'true';
+		}
+		form.noValidate = true;
+		const clearTarget = (event) => {
+			if (event.target?.getAttribute?.('data-error-target')) {
+				clearFieldError(event.target);
+			}
+		};
+		form.addEventListener('input', clearTarget);
+		form.addEventListener('change', clearTarget);
+		form.addEventListener(
+			'submit',
+			(event) => {
+				clearAllFieldErrors(form);
+				const errors = validate(form);
+				if (errors.length === 0) {
+					clearFormSummaryError(form, errorId);
+					return;
+				}
+				event.preventDefault();
+				event.stopImmediatePropagation?.();
+				errors.forEach(({ control, message }) => {
+					setFieldError(control, message);
+				});
+				showValidationSummary(form, errorId, errors);
+				errors[0].control.focus?.();
+			},
+			true
+		);
+	}
+
 	function initCredentialEditor() {
 		const editor = document.querySelector('#ran-booster-credential-editor');
 		if (!editor || editor.dataset.bound === 'true') {
@@ -808,10 +1155,18 @@
 		}
 		editor.dataset.bound = 'true';
 		const form = editor.querySelector('form');
+		const footer = form.querySelector('[data-dialog-footer]');
 		const cancel = form.querySelector('[data-credential-cancel]');
 		let dialog = null;
 		let dirty = editor.dataset.credentialDraft === 'true';
 		let confirmationPending = false;
+		if (typeof bindFieldErrorValidation === 'function') {
+			bindFieldErrorValidation(
+				form,
+				'ran-booster-access-profile-error',
+				validateCredentialForm
+			);
+		}
 		form.addEventListener('input', () => {
 			dirty = true;
 		});
@@ -826,19 +1181,28 @@
 		});
 		editor
 			.querySelector('.ran-booster-credential-kind')
-			.addEventListener('change', () => updateCredentialFields(form));
+			.addEventListener('change', () => {
+				updateCredentialFields(form);
+				if (typeof clearFieldError === 'function') {
+					form.querySelectorAll?.(
+						'.ran-booster-credential-config-field input:disabled'
+					)?.forEach(clearFieldError);
+				}
+			});
 		editor
 			.querySelector('.ran-booster-credential-self-destruct')
-			.addEventListener('change', () =>
-				updateCredentialSelfDestructFields(form)
-			);
+			.addEventListener('change', () => {
+				updateCredentialSelfDestructFields(form);
+				if (typeof clearFieldError === 'function') {
+					clearFieldError(form.elements['ran_booster[expires_on]']);
+				}
+			});
 		const expiry = form.elements['ran_booster[expires_on]'];
 		expiry.dataset.originalValue = expiry.value;
 		expiry.max = expiry.dataset.providerMax || '';
 		updateCredentialFields(editor);
 		updateCredentialSelfDestructFields(editor);
-		// Native fallback validates the chosen kind on the server; enhanced fields are now scoped.
-		form.noValidate = false;
+		form.noValidate = true;
 		editor.querySelector('[data-credential-native-help]').hidden = true;
 		document
 			.querySelectorAll(
@@ -881,12 +1245,20 @@
 									error.querySelector(
 										'[data-ran-booster-ui-notice-primary]'
 									).textContent = '';
+									error
+										.querySelectorAll?.(
+											'[data-ran-booster-field-error-summary]'
+										)
+										.forEach((node) => node.remove());
 								}
 								if (
 									form.getAttribute('aria-describedby') ===
 									'ran-booster-access-profile-error'
 								) {
 									form.removeAttribute('aria-describedby');
+								}
+								if (typeof clearAllFieldErrors === 'function') {
+									clearAllFieldErrors(form);
 								}
 							}
 							populateCredentialModal(editor, button);
@@ -908,6 +1280,7 @@
 								title: editor.querySelector(
 									'.ran-booster-dialog__title'
 								).textContent,
+								footer,
 								initialFocus: () =>
 									form.elements[
 										replacing
@@ -915,6 +1288,7 @@
 											: 'ran_booster[label]'
 									],
 								disablePointerDismissal: true,
+								closeLabel: __('Close', 'ran-booster'),
 							});
 						} catch {
 							dialog = null;
@@ -979,48 +1353,181 @@
 			});
 	}
 
-	function initCredentialSettings() {
-		initCredentialEditor();
-		const openButtons = document.querySelectorAll(
-			'.ran-booster-open-credential-modal'
-		);
-		const deleteButtons = document.querySelectorAll(
-			'.ran-booster-open-delete-credential-modal'
-		);
-
-		if (!openButtons.length && !deleteButtons.length) {
+	function initDeleteCredentialDialog() {
+		const modal = document.querySelector('[data-credential-delete-modal]');
+		if (!modal) {
 			return;
 		}
+		const form = modal.querySelector('form');
+		if (!form) {
+			return;
+		}
+		const footer = form.querySelector('[data-dialog-footer]');
+		const cancel = footer?.querySelector('[data-delete-credential-cancel]');
+		let dialog = null;
 
-		openButtons.forEach(function (button) {
-			if (button.getAttribute('data-modal') === 'access') {
-				return;
-			}
+		if (modal.dataset.bound !== 'true') {
+			modal.dataset.bound = 'true';
+			cancel?.addEventListener('click', () => {
+				dialog?.close();
+			});
+		}
+
+		document
+			.querySelectorAll('.ran-booster-open-delete-credential-modal')
+			.forEach((button) => {
+				if (button.dataset.ranBoosterCredentialDeleteBound === 'true') {
+					return;
+				}
+				button.dataset.ranBoosterCredentialDeleteBound = 'true';
+				button.addEventListener('click', (event) => {
+					if (
+						event.ctrlKey ||
+						event.metaKey ||
+						event.shiftKey ||
+						event.altKey ||
+						event.button > 0
+					) {
+						return;
+					}
+					clearFormSummaryError(
+						form,
+						'ran-booster-delete-access-profile-error'
+					);
+					populateDeleteCredentialModal(modal, button);
+					if (typeof window.ranBoosterOpenDialog === 'function') {
+						try {
+							dialog = window.ranBoosterOpenDialog(button, form, {
+								title:
+									modal.querySelector(
+										'.ran-booster-dialog__title'
+									)?.textContent ||
+									__(
+										'Delete repository credential?',
+										'ran-booster'
+									),
+								footer,
+								initialFocus: () => cancel,
+								disablePointerDismissal: true,
+								closeLabel: __('Close', 'ran-booster'),
+								onClose: () => {
+									dialog = null;
+									form.reset();
+								},
+							});
+						} catch {
+							dialog = null;
+						}
+					}
+					if (dialog) {
+						event.preventDefault();
+					}
+				});
+			});
+	}
+
+	function initWebhookSecretDialog() {
+		const modal = document.querySelector(
+			'[data-credential-modal="webhook"]'
+		);
+		if (!modal) {
+			return;
+		}
+		const form = modal.querySelector('form');
+		if (!form) {
+			return;
+		}
+		const footer = form.querySelector('[data-dialog-footer]');
+		const cancel = footer?.querySelector('[data-webhook-cancel]');
+		let dialog = null;
+		let inlineTrigger = null;
+
+		if (modal.dataset.bound !== 'true') {
+			modal.dataset.bound = 'true';
+			bindFieldErrorValidation(
+				form,
+				'ran-booster-webhook-profile-error',
+				validateWebhookForm
+			);
+			const webhookScope = form.querySelector(
+				'.ran-booster-webhook-scope'
+			);
+			webhookScope?.addEventListener('change', () => {
+				updateWebhookFields(form);
+				clearFieldError(form.elements['ran_booster[target]']);
+			});
+			form.querySelector(
+				'[data-webhook-secret-generate]'
+			)?.addEventListener('click', () => {
+				clearFieldError(form.elements['ran_booster[secret]']);
+			});
+			cancel?.addEventListener('click', () => {
+				if (dialog) {
+					dialog.close();
+					return;
+				}
+				if (!modal.hidden) {
+					resetCredentialModal(modal);
+					clearAllFieldErrors(form);
+					clearFormSummaryError(
+						form,
+						'ran-booster-webhook-profile-error'
+					);
+					modal.hidden = true;
+					inlineTrigger?.focus?.();
+					inlineTrigger = null;
+				}
+			});
+		}
+
+		const openButtons = document.querySelectorAll(
+			'.ran-booster-open-credential-modal[data-modal="webhook"]'
+		);
+		openButtons.forEach((button) => {
 			if (button.dataset.ranBoosterCredentialOpenBound === 'true') {
 				return;
 			}
 			button.dataset.ranBoosterCredentialOpenBound = 'true';
-
-			button.addEventListener('click', function (event) {
+			button.addEventListener('click', (event) => {
 				event.preventDefault();
-				const kind = button.getAttribute('data-modal');
-				const modal = document.querySelector(
-					'[data-credential-modal="' + kind + '"]'
+				clearAllFieldErrors(form);
+				clearFormSummaryError(
+					form,
+					'ran-booster-webhook-profile-error'
 				);
-
-				if (!modal) {
-					return;
-				}
-
-				activeCredentialButton = button;
 				populateCredentialModal(modal, button);
-				modal.removeAttribute('hidden');
-				document.body.classList.add(
-					'ran-booster-repository-picker-open'
-				);
-				modal
-					.querySelector('input:not([type="hidden"]), select')
-					.focus();
+				if (typeof window.ranBoosterOpenDialog === 'function') {
+					try {
+						dialog = window.ranBoosterOpenDialog(button, form, {
+							title:
+								modal.querySelector(
+									'.ran-booster-dialog__title'
+								)?.textContent ||
+								__('Add webhook secret', 'ran-booster'),
+							footer,
+							initialFocus: () =>
+								form.elements['ran_booster[label]'],
+							disablePointerDismissal: true,
+							closeLabel: __('Close', 'ran-booster'),
+							onClose: () => {
+								dialog = null;
+								resetCredentialModal(modal);
+								clearAllFieldErrors(form);
+								clearFormSummaryError(
+									form,
+									'ran-booster-webhook-profile-error'
+								);
+							},
+						});
+					} catch {
+						dialog = null;
+					}
+				}
+				if (!dialog) {
+					inlineTrigger = button;
+					modal.hidden = false;
+					form.elements['ran_booster[label]']?.focus?.();
+				}
 			});
 		});
 
@@ -1028,110 +1535,12 @@
 			credentialRequestHandled = true;
 			openRequestedWebhookSecretModal(openButtons);
 		}
+	}
 
-		deleteButtons.forEach(function (button) {
-			if (button.dataset.ranBoosterCredentialDeleteBound === 'true') {
-				return;
-			}
-			button.dataset.ranBoosterCredentialDeleteBound = 'true';
-
-			button.addEventListener('click', function () {
-				const modal = document.querySelector(
-					'[data-credential-delete-modal]'
-				);
-
-				if (!modal) {
-					return;
-				}
-
-				activeCredentialButton = button;
-				populateDeleteCredentialModal(modal, button);
-				modal.removeAttribute('hidden');
-				document.body.classList.add(
-					'ran-booster-repository-picker-open'
-				);
-				modal.querySelector('[data-delete-credential-cancel]').focus();
-			});
-		});
-
-		document
-			.querySelectorAll('.ran-booster-credential-modal')
-			.forEach(function (modal) {
-				if (modal.dataset.ranBoosterCredentialModalBound === 'true') {
-					return;
-				}
-				modal.dataset.ranBoosterCredentialModalBound = 'true';
-
-				modal.addEventListener('click', function (event) {
-					if (
-						event.target === modal ||
-						event.target.closest(
-							'.ran-booster-close-credential-modal'
-						)
-					) {
-						closeCredentialModal(modal);
-					}
-				});
-
-				modal.addEventListener('keydown', function (event) {
-					if (event.key === 'Escape') {
-						event.preventDefault();
-						closeCredentialModal(modal);
-						return;
-					}
-
-					trapFocus(
-						event,
-						modal.querySelector(
-							'.ran-booster-credential-modal__dialog'
-						)
-					);
-				});
-
-				const credentialKind = modal.querySelector(
-					'.ran-booster-credential-kind'
-				);
-				const webhookScope = modal.querySelector(
-					'.ran-booster-webhook-scope'
-				);
-				const selfDestruct = modal.querySelector(
-					'.ran-booster-credential-self-destruct'
-				);
-
-				if (credentialKind) {
-					credentialKind.addEventListener('change', function () {
-						updateCredentialFields(modal);
-					});
-				}
-
-				if (webhookScope) {
-					webhookScope.addEventListener('change', function () {
-						updateWebhookFields(modal);
-					});
-				}
-
-				if (selfDestruct) {
-					selfDestruct.addEventListener('change', function () {
-						updateCredentialSelfDestructFields(modal);
-					});
-				}
-			});
-
-		function closeCredentialModal(modal) {
-			if (modal.hasAttribute('hidden')) {
-				return;
-			}
-
-			resetCredentialModal(modal);
-			modal.setAttribute('hidden', 'hidden');
-			document.body.classList.remove(
-				'ran-booster-repository-picker-open'
-			);
-
-			if (activeCredentialButton) {
-				activeCredentialButton.focus();
-			}
-		}
+	function initCredentialSettings() {
+		initCredentialEditor();
+		initDeleteCredentialDialog();
+		initWebhookSecretDialog();
 	}
 
 	function openRequestedWebhookSecretModal(openButtons) {
@@ -1353,6 +1762,9 @@
 					: 'owner');
 			const target = button.getAttribute('data-target') || '';
 			modal.dataset.webhookProfileId = profileId;
+			if (form.dataset) {
+				form.dataset.webhookProfileId = profileId;
+			}
 			scopeSelect.value = scope;
 			ensureWebhookTargetOption(modal, scope, target, profileId);
 			form.elements['ran_booster[target]'].value = target;
@@ -1501,65 +1913,5 @@
 			__('Target', 'ran-booster');
 		field.querySelector('.ran-booster-webhook-target-help').textContent =
 			option.getAttribute('data-description') || '';
-	}
-
-	function trapFocus(event, container) {
-		if (event.key !== 'Tab') {
-			return;
-		}
-
-		const focusable = Array.from(
-			container.querySelectorAll(
-				'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"]):not([disabled])'
-			)
-		).filter(function (element) {
-			if (
-				('disabled' in element && element.disabled) ||
-				element.tabIndex < 0 ||
-				(element.tagName === 'INPUT' && element.type === 'hidden') ||
-				!element.getClientRects().length
-			) {
-				return false;
-			}
-
-			let current = element;
-			while (current) {
-				if (
-					current.hidden ||
-					current.getAttribute('aria-hidden') === 'true'
-				) {
-					return false;
-				}
-
-				const style =
-					current.ownerDocument.defaultView.getComputedStyle(current);
-				if (
-					style.display === 'none' ||
-					style.visibility === 'hidden' ||
-					style.visibility === 'collapse'
-				) {
-					return false;
-				}
-
-				current = current.parentElement;
-			}
-
-			return true;
-		});
-		const first = focusable[0];
-		const last = focusable[focusable.length - 1];
-		const activeElement = container.ownerDocument.activeElement;
-
-		if (!first || !last) {
-			return;
-		}
-
-		if (event.shiftKey && activeElement === first) {
-			event.preventDefault();
-			last.focus();
-		} else if (!event.shiftKey && activeElement === last) {
-			event.preventDefault();
-			first.focus();
-		}
 	}
 })();

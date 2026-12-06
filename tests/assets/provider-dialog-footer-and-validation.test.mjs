@@ -1,0 +1,1152 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const dialogSource = fs.readFileSync(
+	new URL('../../assets/ran-booster-dialog.js', import.meta.url),
+	'utf8'
+);
+const secureInputsSource = fs.readFileSync(
+	new URL('../../assets/ran-booster-secure-inputs.js', import.meta.url),
+	'utf8'
+);
+
+class FakeNode extends EventTarget {
+	constructor(tag, doc, nodeType = 1) {
+		super();
+		this.tagName = tag.toUpperCase();
+		this.nodeType = nodeType;
+		this.ownerDocument = doc;
+		this.parentNode = null;
+		this.childNodes = [];
+		this.attributes = new Map();
+		this.dataset = {};
+		this.className = '';
+		this.hidden = false;
+		this.disabled = false;
+		this.required = false;
+		this.checked = false;
+		this.value = '';
+		this.type = '';
+		this.name = '';
+		this.id = '';
+		this.href = '';
+		this.max = '';
+		this.placeholder = '';
+		this.noValidate = false;
+		this.textContent = '';
+		this.selectedIndex = 0;
+		this.focused = 0;
+		this.classList = {
+			add: (...names) => {
+				const set = new Set(
+					this.className.split(/\s+/).filter(Boolean)
+				);
+				names.forEach((name) => set.add(name));
+				this.className = Array.from(set).join(' ');
+			},
+			remove: (...names) => {
+				const set = new Set(
+					this.className.split(/\s+/).filter(Boolean)
+				);
+				names.forEach((name) => set.delete(name));
+				this.className = Array.from(set).join(' ');
+			},
+			toggle: (name, force) => {
+				const set = new Set(
+					this.className.split(/\s+/).filter(Boolean)
+				);
+				const has = set.has(name);
+				if (force === undefined ? !has : force) {
+					set.add(name);
+				} else {
+					set.delete(name);
+				}
+				this.className = Array.from(set).join(' ');
+			},
+			contains: (name) =>
+				this.className.split(/\s+/).filter(Boolean).includes(name),
+		};
+	}
+
+	get parentElement() {
+		return this.parentNode;
+	}
+
+	get children() {
+		return this.childNodes.filter((child) => child.nodeType === 1);
+	}
+
+	get isConnected() {
+		return (
+			this === this.ownerDocument.body || !!this.parentNode?.isConnected
+		);
+	}
+
+	get options() {
+		if (this.tagName !== 'SELECT') {
+			return [];
+		}
+		return this.querySelectorAll('option');
+	}
+
+	get elements() {
+		if (this.tagName !== 'FORM') {
+			return {};
+		}
+		const map = {};
+		this.querySelectorAll('input, select, textarea, button').forEach(
+			(control) => {
+				if (control.name) {
+					map[control.name] = control;
+				}
+			}
+		);
+		return map;
+	}
+
+	contains(node) {
+		return (
+			this === node ||
+			this.childNodes.some((child) => child.contains(node))
+		);
+	}
+
+	insertBefore(node, before) {
+		node.remove();
+		const index = this.childNodes.indexOf(before);
+		this.childNodes.splice(
+			index < 0 ? this.childNodes.length : index,
+			0,
+			node
+		);
+		node.parentNode = this;
+		return node;
+	}
+
+	appendChild(node) {
+		return this.insertBefore(node, null);
+	}
+
+	append(...nodes) {
+		nodes.forEach((node) => this.appendChild(node));
+	}
+
+	replaceChildren(...nodes) {
+		this.childNodes.slice().forEach((child) => child.remove());
+		this.append(...nodes);
+	}
+
+	remove() {
+		if (this.parentNode) {
+			const siblings = this.parentNode.childNodes;
+			siblings.splice(siblings.indexOf(this), 1);
+			this.parentNode = null;
+		}
+	}
+
+	replaceWith(node) {
+		const parent = this.parentNode;
+		parent.insertBefore(node, this);
+		this.remove();
+	}
+
+	setAttribute(name, value) {
+		const stringValue = String(value);
+		this.attributes.set(name, stringValue);
+		if (name === 'id') {
+			this.id = stringValue;
+		} else if (name === 'class') {
+			this.className = stringValue;
+		} else if (name === 'name') {
+			this.name = stringValue;
+		} else if (name === 'type') {
+			this.type = stringValue;
+		} else if (name === 'value') {
+			this.value = stringValue;
+		} else if (name === 'href') {
+			this.href = stringValue;
+		} else if (name === 'hidden') {
+			this.hidden = true;
+		} else if (name.startsWith('data-')) {
+			const key = name
+				.slice(5)
+				.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+			this.dataset[key] = stringValue;
+		}
+	}
+
+	getAttribute(name) {
+		if (name === 'id' && this.id) {
+			return this.id;
+		}
+		if (name === 'class' && this.className) {
+			return this.className;
+		}
+		if (name === 'name' && this.name) {
+			return this.name;
+		}
+		if (name === 'type' && this.type) {
+			return this.type;
+		}
+		if (name === 'href' && this.href) {
+			return this.href;
+		}
+		return this.attributes.has(name) ? this.attributes.get(name) : null;
+	}
+
+	hasAttribute(name) {
+		if (name === 'hidden') {
+			return this.hidden;
+		}
+		return this.attributes.has(name);
+	}
+
+	removeAttribute(name) {
+		this.attributes.delete(name);
+		if (name === 'hidden') {
+			this.hidden = false;
+		}
+	}
+
+	toggleAttribute(name, force) {
+		const enable = force === undefined ? !this.hasAttribute(name) : force;
+		if (enable) {
+			this.setAttribute(name, '');
+		} else {
+			this.removeAttribute(name);
+		}
+	}
+
+	focus() {
+		this.focused += 1;
+		this.ownerDocument.activeElement = this;
+	}
+
+	reset() {
+		this.resetCount = (this.resetCount || 0) + 1;
+	}
+
+	dispatchEvent(event) {
+		if (!event.target) {
+			Object.defineProperty(event, 'target', {
+				value: this,
+				configurable: true,
+			});
+		}
+		if (event.bubbles && this.parentNode && !event.cancelBubble) {
+			super.dispatchEvent(event);
+			return this.parentNode.dispatchEvent(event);
+		}
+		return super.dispatchEvent(event);
+	}
+
+	matches(selector) {
+		return selector
+			.split(',')
+			.map((part) => part.trim())
+			.some((part) => matchesSingleSelector(this, part));
+	}
+
+	closest(selector) {
+		let current = this;
+		while (current && current.nodeType === 1) {
+			if (current.matches(selector)) {
+				return current;
+			}
+			current = current.parentNode;
+		}
+		return null;
+	}
+
+	querySelectorAll(selector) {
+		const results = [];
+		const parts = selector.split(',').map((part) => part.trim());
+		const walk = (node) => {
+			for (const child of node.childNodes) {
+				if (child.nodeType !== 1) {
+					continue;
+				}
+				if (
+					parts.some((part) => matchesDescendant(child, this, part))
+				) {
+					results.push(child);
+				}
+				walk(child);
+			}
+		};
+		walk(this);
+		return results;
+	}
+
+	querySelector(selector) {
+		return this.querySelectorAll(selector)[0] || null;
+	}
+}
+
+function matchesDescendant(node, root, selector) {
+	const tokens = selector.split(/\s+/).filter(Boolean);
+	if (!matchesSingleSelector(node, tokens[tokens.length - 1])) {
+		return false;
+	}
+	if (tokens.length === 1) {
+		return true;
+	}
+	let index = tokens.length - 2;
+	let current = node.parentNode;
+	while (current && current !== root && index >= 0) {
+		if (matchesSingleSelector(current, tokens[index])) {
+			index -= 1;
+		}
+		current = current.parentNode;
+	}
+	return index < 0;
+}
+
+function matchesSingleSelector(node, selector) {
+	if (node.nodeType !== 1) {
+		return false;
+	}
+	let remaining = selector;
+	if (remaining.endsWith(':disabled')) {
+		if (!node.disabled) {
+			return false;
+		}
+		remaining = remaining.slice(0, -':disabled'.length);
+	}
+	const attrRegex = /\[([^\]=]+)(?:="([^"]*)")?\]/g;
+	let match;
+	while ((match = attrRegex.exec(remaining)) !== null) {
+		const [, attr, expected] = match;
+		if (expected === undefined) {
+			if (!node.hasAttribute(attr)) {
+				return false;
+			}
+		} else if (node.getAttribute(attr) !== expected) {
+			return false;
+		}
+	}
+	remaining = remaining.replace(attrRegex, '');
+	const idMatch = remaining.match(/#([A-Za-z0-9_-]+)/);
+	if (idMatch) {
+		if (node.id !== idMatch[1]) {
+			return false;
+		}
+		remaining = remaining.replace(idMatch[0], '');
+	}
+	const classes = [];
+	remaining = remaining.replace(/\.([A-Za-z0-9_-]+)/g, (_, cls) => {
+		classes.push(cls);
+		return '';
+	});
+	if (classes.some((cls) => !node.classList.contains(cls))) {
+		return false;
+	}
+	if (remaining && node.tagName !== remaining.toUpperCase()) {
+		return false;
+	}
+	return true;
+}
+
+function createHarness({ withDialogRuntime = true } = {}) {
+	const doc = new EventTarget();
+	doc.readyState = 'complete';
+	doc.body = new FakeNode('body', doc);
+	doc.activeElement = doc.body;
+	doc.createElement = (tag) => new FakeNode(tag, doc);
+	doc.createComment = (text) => new FakeNode('#comment:' + text, doc, 8);
+	doc.getElementById = (id) => doc.body.querySelector('#' + id);
+	doc.querySelector = (selector) => doc.body.querySelector(selector);
+	doc.querySelectorAll = (selector) => doc.body.querySelectorAll(selector);
+
+	const el = (tag, attrs = {}, children = []) => {
+		const node = doc.createElement(tag);
+		for (const [key, value] of Object.entries(attrs)) {
+			if (key === 'text') {
+				node.textContent = value;
+			} else if (key === 'hidden') {
+				node.hidden = Boolean(value);
+			} else if (key === 'required') {
+				node.required = Boolean(value);
+			} else if (key === 'disabled') {
+				node.disabled = Boolean(value);
+			} else if (key === 'checked') {
+				node.checked = Boolean(value);
+			} else if (key === 'value') {
+				node.value = value;
+			} else {
+				node.setAttribute(key, value);
+			}
+		}
+		children.forEach((child) => node.appendChild(child));
+		return node;
+	};
+
+	const renderRecord = {
+		mountedRoots: [],
+		lastTree: null,
+		footerSlot: null,
+		contentSlot: null,
+	};
+
+	const renderVNode = (vnode, container) => {
+		if (
+			vnode === null ||
+			vnode === undefined ||
+			typeof vnode === 'boolean'
+		) {
+			return;
+		}
+		if (Array.isArray(vnode)) {
+			vnode.forEach((item) => renderVNode(item, container));
+			return;
+		}
+		if (typeof vnode === 'string' || typeof vnode === 'number') {
+			container.textContent += String(vnode);
+			return;
+		}
+		const node = doc.createElement(
+			typeof vnode.type === 'string' ? vnode.type : 'div'
+		);
+		if (vnode.props?.className) {
+			node.className = vnode.props.className;
+		}
+		if (vnode.type === 'Dialog.Footer') {
+			node.setAttribute('data-wp-ui-dialog-footer', 'true');
+			renderRecord.footerSlot = node;
+		}
+		if (vnode.type === 'Dialog.Content') {
+			node.setAttribute('data-wp-ui-dialog-content', 'true');
+			renderRecord.contentSlot = node;
+		}
+		if (vnode.type === 'Dialog.CloseIconButton') {
+			node.setAttribute('data-wp-ui-dialog-close-icon', 'true');
+		}
+		container.appendChild(node);
+		vnode.children.forEach((child) => renderVNode(child, node));
+		if (typeof vnode.props?.ref === 'function') {
+			vnode.props.ref(node);
+		}
+	};
+
+	const window = new EventTarget();
+	window.location = {
+		href: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials',
+		search: '',
+		assign() {},
+	};
+	window.setTimeout = () => 1;
+	window.clearTimeout = () => {};
+	window.confirm = () => false;
+	window.wp = {
+		i18n: {
+			__: (text) => text,
+			_n: (single, plural, count) => (count === 1 ? single : plural),
+			sprintf: (template, ...values) => {
+				let i = 0;
+				return template.replace(/%(?:\d+\$)?[ds]/g, () =>
+					String(values[i++])
+				);
+			},
+		},
+		element: {
+			createElement: (type, props, ...children) => ({
+				type,
+				props: props || {},
+				children: children.flat(),
+			}),
+			createRoot: (host) => {
+				const rootObj = {
+					host,
+					lastRootProps: null,
+					render(tree) {
+						renderRecord.lastTree = tree;
+						rootObj.lastRootProps = tree?.props || null;
+						const portal =
+							tree?.children?.[0]?.props?.portal?.props
+								?.container || host;
+						portal.replaceChildren();
+						if (tree?.props?.open) {
+							renderVNode(tree, portal);
+						} else {
+							tree?.props?.onOpenChangeComplete?.(false);
+						}
+					},
+					unmount() {
+						host.replaceChildren();
+					},
+				};
+				renderRecord.mountedRoots.push(rootObj);
+				return rootObj;
+			},
+			flushSync: (callback) => callback(),
+		},
+	};
+
+	if (withDialogRuntime) {
+		window.ranBoosterUI = {
+			version: '0.26.0',
+			Dialog: {
+				Root: 'Dialog.Root',
+				Popup: 'Dialog.Popup',
+				Header: 'Dialog.Header',
+				Title: 'Dialog.Title',
+				Description: 'Dialog.Description',
+				Content: 'Dialog.Content',
+				Footer: 'Dialog.Footer',
+				CloseIconButton: 'Dialog.CloseIconButton',
+				Portal: 'Dialog.Portal',
+			},
+		};
+	}
+
+	// Build all 3 provider dialogs matching views/provider/modals.php.
+	const region = el('div', { id: 'ran-booster-provider-profile-region' });
+
+	const accessTrigger = el('a', {
+		href: 'https://example.test/wp-admin/admin.php?add_credential=1',
+		class: 'ran-booster-open-credential-modal',
+		'data-modal': 'access',
+		'data-id': '',
+	});
+	const accessError = el(
+		'div',
+		{ id: 'ran-booster-access-profile-error', hidden: true },
+		[
+			el('div', { 'data-ran-booster-ui-notice-content': '' }, [
+				el('p', { 'data-ran-booster-ui-notice-primary': '' }),
+			]),
+		]
+	);
+	const accessLabelError = el(
+		'p',
+		{
+			id: 'ran-booster-access-label-error',
+			class: 'ran-wp-ui-validity-indicator is-invalid',
+			hidden: true,
+		},
+		[el('span')]
+	);
+	const accessSecretError = el(
+		'p',
+		{
+			id: 'ran-booster-access-secret-error',
+			class: 'ran-wp-ui-validity-indicator is-invalid',
+			hidden: true,
+		},
+		[el('span')]
+	);
+	const accessExpiryError = el(
+		'p',
+		{
+			id: 'ran-booster-access-expires-on-error',
+			class: 'ran-wp-ui-validity-indicator is-invalid',
+			hidden: true,
+		},
+		[el('span')]
+	);
+	const accessLabelInput = el('input', {
+		id: 'ran-booster-access-label',
+		name: 'ran_booster[label]',
+		required: true,
+		'data-error-target': 'ran-booster-access-label-error',
+	});
+	const accessKindSelect = el(
+		'select',
+		{
+			id: 'ran-booster-access-kind',
+			name: 'ran_booster[kind]',
+			class: 'ran-booster-credential-kind',
+		},
+		[
+			el('option', {
+				value: 'token',
+				'data-secret-label': 'Token',
+				'data-secret-placeholder': 'ghp_...',
+			}),
+		]
+	);
+	accessKindSelect.value = 'token';
+	const accessExpiryInput = el('input', {
+		id: 'ran-booster-access-expires-on',
+		type: 'date',
+		name: 'ran_booster[expires_on]',
+		'data-provider-max': '2027-06-01',
+		'data-error-target': 'ran-booster-access-expires-on-error',
+		'aria-describedby': 'ran-booster-expiry-removal-help',
+	});
+	const accessSelfDestruct = el('input', {
+		type: 'checkbox',
+		name: 'ran_booster[self_destruct]',
+		class: 'ran-booster-credential-self-destruct',
+	});
+	const accessSecretInput = el('input', {
+		id: 'ran-booster-access-secret',
+		type: 'password',
+		name: 'ran_booster[secret]',
+		class: 'ran-booster-secret-input',
+		required: true,
+		'data-saved': 'false',
+		'data-error-target': 'ran-booster-access-secret-error',
+		'aria-describedby': 'ran-booster-access-secret-help',
+	});
+	const accessCancel = el('a', {
+		href: 'https://example.test/credentials',
+		'data-credential-cancel': '',
+		text: 'Cancel',
+	});
+	const accessSubmit = el('button', {
+		type: 'submit',
+		form: 'ran-booster-access-profile-form',
+		text: 'Save credential',
+	});
+	const accessFooter = el(
+		'div',
+		{
+			class: 'ran-booster-credential-modal__actions',
+			'data-dialog-footer': '',
+		},
+		[accessCancel, accessSubmit]
+	);
+	const accessForm = el(
+		'form',
+		{ id: 'ran-booster-access-profile-form', novalidate: '' },
+		[
+			accessError,
+			el('input', { type: 'hidden', name: 'ran_booster[id]', value: '' }),
+			accessLabelInput,
+			accessLabelError,
+			el('p', { 'data-credential-native-help': '' }),
+			accessKindSelect,
+			accessExpiryInput,
+			accessExpiryError,
+			accessSelfDestruct,
+			el('span', { class: 'ran-booster-secret-label' }),
+			accessSecretInput,
+			accessSecretError,
+			el('span', {
+				id: 'ran-booster-access-secret-help',
+				'data-access-secret-help': '',
+				'data-add-message': 'Required when adding.',
+				'data-edit-message': 'Saved.',
+			}),
+			accessFooter,
+		]
+	);
+	const accessEditor = el(
+		'div',
+		{
+			id: 'ran-booster-credential-editor',
+			'data-credential-modal': 'access',
+			'data-provider-label': 'GitHub',
+			hidden: true,
+		},
+		[
+			el('h2', {
+				class: 'ran-booster-dialog__title',
+				text: 'Add repository credential',
+			}),
+			accessForm,
+		]
+	);
+
+	// Delete credential dialog
+	const deleteTrigger = el('a', {
+		href: 'https://example.test/confirm-delete',
+		class: 'ran-booster-open-delete-credential-modal',
+		'data-id': 'cred_1',
+		'data-label': 'Deployment key',
+		'data-usage-total': '0',
+		'data-usage-listed': '0',
+		'data-public-lookup-default': '0',
+	});
+	const deleteCancel = el('button', {
+		type: 'button',
+		'data-delete-credential-cancel': '',
+		text: 'Cancel',
+	});
+	const deleteConfirm = el('button', {
+		type: 'submit',
+		form: 'ran-booster-delete-access-profile-form',
+		'data-delete-credential-confirm': '',
+		text: 'Yes, delete credential',
+	});
+	const deleteFooter = el(
+		'div',
+		{
+			class: 'ran-booster-credential-modal__actions',
+			'data-dialog-footer': '',
+		},
+		[deleteCancel, deleteConfirm]
+	);
+	const deleteForm = el(
+		'form',
+		{ id: 'ran-booster-delete-access-profile-form' },
+		[
+			el('input', { type: 'hidden', name: 'ran_booster[id]', value: '' }),
+			el('strong', { 'data-delete-credential-label': '' }),
+			el('p', { 'data-delete-credential-unused': '' }),
+			el('p', { 'data-delete-credential-in-use': '', hidden: true }),
+			el('div', { 'data-delete-credential-packages': '', hidden: true }, [
+				el('div', { 'data-delete-credential-package-list': '' }),
+			]),
+			el('p', {
+				'data-delete-credential-public-default': '',
+				hidden: true,
+			}),
+			el(
+				'div',
+				{ id: 'ran-booster-delete-access-profile-error', hidden: true },
+				[
+					el('div', { 'data-ran-booster-ui-notice-content': '' }, [
+						el('p', { 'data-ran-booster-ui-notice-primary': '' }),
+					]),
+				]
+			),
+			deleteFooter,
+		]
+	);
+	const deleteModal = el(
+		'div',
+		{
+			id: 'ran-booster-delete-access-modal',
+			'data-credential-delete-modal': '',
+			hidden: true,
+		},
+		[
+			el('h2', {
+				class: 'ran-booster-dialog__title',
+				text: 'Delete repository credential?',
+			}),
+			deleteForm,
+		]
+	);
+
+	// Webhook secret dialog
+	const webhookTrigger = el('button', {
+		type: 'button',
+		class: 'ran-booster-open-credential-modal',
+		'data-modal': 'webhook',
+	});
+	const webhookError = el(
+		'div',
+		{ id: 'ran-booster-webhook-profile-error', hidden: true },
+		[
+			el('div', { 'data-ran-booster-ui-notice-content': '' }, [
+				el('p', { 'data-ran-booster-ui-notice-primary': '' }),
+			]),
+		]
+	);
+	const webhookLabelError = el(
+		'p',
+		{
+			id: 'ran-booster-webhook-label-error',
+			class: 'ran-wp-ui-validity-indicator is-invalid',
+			hidden: true,
+		},
+		[el('span')]
+	);
+	const webhookTargetError = el(
+		'p',
+		{
+			id: 'ran-booster-webhook-target-error',
+			class: 'ran-wp-ui-validity-indicator is-invalid',
+			hidden: true,
+		},
+		[el('span')]
+	);
+	const webhookSecretError = el(
+		'p',
+		{
+			id: 'ran-booster-webhook-secret-error',
+			class: 'ran-wp-ui-validity-indicator is-invalid',
+			hidden: true,
+		},
+		[el('span')]
+	);
+	const webhookLabelInput = el('input', {
+		id: 'ran-booster-webhook-label',
+		name: 'ran_booster[label]',
+		required: true,
+		'data-error-target': 'ran-booster-webhook-label-error',
+	});
+	const ownerOpt = el('option', {
+		value: 'owner',
+		'data-requires-target': '1',
+		'data-target-label': 'Owner',
+		'data-description': 'Choose an owner.',
+	});
+	const webhookScopeSelect = el(
+		'select',
+		{
+			id: 'ran-booster-webhook-scope',
+			name: 'ran_booster[scope]',
+			class: 'ran-booster-webhook-scope',
+		},
+		[ownerOpt]
+	);
+	webhookScopeSelect.value = 'owner';
+	const webhookTargetPlaceholder = el('option', {
+		value: '',
+		disabled: true,
+	});
+	const webhookTargetChoice = el('option', { value: 'acme' });
+	const webhookTargetGroup = el(
+		'optgroup',
+		{ 'data-webhook-target-options': 'owner' },
+		[webhookTargetPlaceholder, webhookTargetChoice]
+	);
+	const webhookTargetSelect = el(
+		'select',
+		{
+			id: 'ran-booster-webhook-target',
+			name: 'ran_booster[target]',
+			'data-webhook-target': '',
+			'data-error-target': 'ran-booster-webhook-target-error',
+			'aria-describedby': 'ran-booster-webhook-target-help',
+		},
+		[webhookTargetGroup]
+	);
+	const webhookSecretInput = el('input', {
+		id: 'ran-booster-webhook-secret',
+		type: 'password',
+		name: 'ran_booster[secret]',
+		class: 'ran-booster-secret-input',
+		'data-webhook-secret-input': '',
+		'data-add-placeholder': 'Long random secret',
+		'data-error-target': 'ran-booster-webhook-secret-error',
+		'aria-describedby': 'ran-booster-webhook-secret-guidance',
+	});
+	const webhookGenerateButton = el('button', {
+		type: 'button',
+		'data-webhook-secret-generate': '',
+	});
+	const webhookCancel = el('button', {
+		type: 'button',
+		'data-webhook-cancel': '',
+		text: 'Cancel',
+	});
+	const webhookSubmit = el('button', {
+		type: 'submit',
+		form: 'ran-booster-webhook-profile-form',
+		text: 'Save webhook secret',
+	});
+	const webhookFooter = el(
+		'div',
+		{
+			class: 'ran-booster-credential-modal__actions',
+			'data-dialog-footer': '',
+		},
+		[webhookCancel, webhookSubmit]
+	);
+	const webhookForm = el(
+		'form',
+		{ id: 'ran-booster-webhook-profile-form', novalidate: '' },
+		[
+			webhookError,
+			el('input', { type: 'hidden', name: 'ran_booster[id]', value: '' }),
+			webhookLabelInput,
+			webhookLabelError,
+			webhookScopeSelect,
+			el('div', { class: 'ran-booster-webhook-target-field' }, [
+				el('span', { class: 'ran-booster-webhook-target-label' }),
+				webhookTargetSelect,
+				webhookTargetError,
+				el('span', {
+					id: 'ran-booster-webhook-target-help',
+					class: 'ran-booster-webhook-target-help',
+				}),
+			]),
+			webhookSecretInput,
+			webhookGenerateButton,
+			webhookSecretError,
+			el('span', { id: 'ran-booster-webhook-secret-guidance' }),
+			webhookFooter,
+		]
+	);
+	const webhookModal = el(
+		'div',
+		{
+			id: 'ran-booster-webhook-editor',
+			'data-credential-modal': 'webhook',
+			'data-provider-label': 'GitHub',
+			hidden: true,
+		},
+		[
+			el('h2', {
+				class: 'ran-booster-dialog__title',
+				text: 'Add webhook secret',
+			}),
+			webhookForm,
+		]
+	);
+
+	region.append(
+		accessTrigger,
+		accessEditor,
+		deleteTrigger,
+		deleteModal,
+		webhookTrigger,
+		webhookModal
+	);
+	doc.body.appendChild(region);
+
+	const context = {
+		window,
+		document: doc,
+		wp: window.wp,
+		URL,
+		URLSearchParams,
+		AbortController,
+		Event,
+		queueMicrotask,
+	};
+	if (withDialogRuntime) {
+		vm.runInNewContext(dialogSource, context);
+	}
+	vm.runInNewContext(secureInputsSource, context);
+
+	return {
+		doc,
+		window,
+		renderRecord,
+		accessTrigger,
+		accessEditor,
+		accessForm,
+		accessFooter,
+		accessCancel,
+		accessSubmit,
+		accessError,
+		accessLabelInput,
+		accessLabelError,
+		accessExpiryInput,
+		accessExpiryError,
+		accessSelfDestruct,
+		accessSecretInput,
+		accessSecretError,
+		deleteTrigger,
+		deleteModal,
+		deleteForm,
+		deleteFooter,
+		deleteCancel,
+		deleteConfirm,
+		webhookTrigger,
+		webhookModal,
+		webhookForm,
+		webhookFooter,
+		webhookCancel,
+		webhookSubmit,
+		webhookError,
+		webhookLabelInput,
+		webhookLabelError,
+		webhookTargetSelect,
+		webhookTargetError,
+		webhookSecretInput,
+		webhookSecretError,
+		webhookGenerateButton,
+	};
+}
+
+test('all three provider dialogs place [Cancel] [Action] in Dialog.Footer with JS and restore them inside <form> on close', () => {
+	const h = createHarness({ withDialogRuntime: true });
+
+	const cases = [
+		{
+			name: 'credential editor',
+			trigger: h.accessTrigger,
+			host: h.accessEditor,
+			form: h.accessForm,
+			footer: h.accessFooter,
+			cancel: h.accessCancel,
+			action: h.accessSubmit,
+			expectedFormId: 'ran-booster-access-profile-form',
+		},
+		{
+			name: 'delete credential',
+			trigger: h.deleteTrigger,
+			host: h.deleteModal,
+			form: h.deleteForm,
+			footer: h.deleteFooter,
+			cancel: h.deleteCancel,
+			action: h.deleteConfirm,
+			expectedFormId: 'ran-booster-delete-access-profile-form',
+		},
+		{
+			name: 'webhook secret',
+			trigger: h.webhookTrigger,
+			host: h.webhookModal,
+			form: h.webhookForm,
+			footer: h.webhookFooter,
+			cancel: h.webhookCancel,
+			action: h.webhookSubmit,
+			expectedFormId: 'ran-booster-webhook-profile-form',
+		},
+	];
+
+	for (const entry of cases) {
+		assert.equal(
+			entry.form.contains(entry.footer),
+			true,
+			`${entry.name}: footer starts inside <form> before opening`
+		);
+
+		const openClick = new Event('click', { cancelable: true });
+		entry.trigger.dispatchEvent(openClick);
+		assert.equal(
+			openClick.defaultPrevented,
+			true,
+			`${entry.name}: JS dialog intercepts trigger click`
+		);
+
+		assert.equal(
+			h.renderRecord.contentSlot.contains(entry.form),
+			true,
+			`${entry.name}: <form> renders inside Dialog.Content`
+		);
+		assert.equal(
+			h.renderRecord.footerSlot.contains(entry.footer),
+			true,
+			`${entry.name}: [data-dialog-footer] renders inside Dialog.Footer`
+		);
+		assert.equal(
+			entry.form.contains(entry.footer),
+			false,
+			`${entry.name}: footer is moved out of <form> into Dialog.Footer while open`
+		);
+		assert.deepEqual(
+			entry.footer.children,
+			[entry.cancel, entry.action],
+			`${entry.name}: footer renders [Cancel] [Action] order`
+		);
+		assert.equal(
+			entry.action.getAttribute('form'),
+			entry.expectedFormId,
+			`${entry.name}: submit action stays bound to its form via form="<id>"`
+		);
+
+		entry.cancel.dispatchEvent(new Event('click', { cancelable: true }));
+		assert.equal(
+			entry.host.contains(entry.form),
+			true,
+			`${entry.name}: closing returns <form> to its host`
+		);
+		assert.equal(
+			entry.form.contains(entry.footer),
+			true,
+			`${entry.name}: closing restores footer inside <form>`
+		);
+	}
+});
+
+test('without Dialog runtime, all three dialogs keep Cancel and Action buttons inside <form> and delete credential retains native link', () => {
+	const h = createHarness({ withDialogRuntime: false });
+
+	assert.equal(h.accessForm.contains(h.accessFooter), true);
+	assert.equal(h.deleteForm.contains(h.deleteFooter), true);
+	assert.equal(h.webhookForm.contains(h.webhookFooter), true);
+
+	const deleteClick = new Event('click', { cancelable: true });
+	h.deleteTrigger.dispatchEvent(deleteClick);
+	assert.equal(
+		deleteClick.defaultPrevented,
+		false,
+		'Delete credential link navigates to the server-rendered no-JS confirm step when Dialog is unavailable'
+	);
+});
+
+test('credential editor validates with ValidityIndicator, preserves aria-describedby, focuses first invalid field, and clears on change', () => {
+	const h = createHarness({ withDialogRuntime: true });
+	h.accessTrigger.dispatchEvent(new Event('click', { cancelable: true }));
+
+	// Multiple invalid fields: Label + Secret empty.
+	const multiSubmit = new Event('submit', { cancelable: true });
+	h.accessForm.dispatchEvent(multiSubmit);
+	assert.equal(multiSubmit.defaultPrevented, true);
+	assert.equal(h.accessLabelInput.getAttribute('aria-invalid'), 'true');
+	assert.equal(h.accessLabelError.hidden, false);
+	assert.equal(h.accessSecretInput.getAttribute('aria-invalid'), 'true');
+	assert.equal(
+		h.accessSecretInput.getAttribute('aria-describedby'),
+		'ran-booster-access-secret-error ran-booster-access-secret-help'
+	);
+	assert.equal(h.accessSecretError.hidden, false);
+	assert.equal(h.doc.activeElement, h.accessLabelInput);
+	assert.equal(
+		h.accessError.hidden,
+		false,
+		'More than one invalid field shows the summary error notice'
+	);
+	assert.equal(
+		h.accessError.querySelectorAll(
+			'[data-ran-booster-field-error-summary] a'
+		).length,
+		2
+	);
+
+	// Typing into Label clears its field error without disturbing Secret.
+	h.accessLabelInput.value = 'Deployment token';
+	h.accessLabelInput.dispatchEvent(new Event('input', { bubbles: true }));
+	assert.equal(h.accessLabelInput.getAttribute('aria-invalid'), null);
+	assert.equal(h.accessLabelError.hidden, true);
+
+	// Re-submitting with only Secret invalid shows only ValidityIndicator (no summary notice) and focuses Secret.
+	const singleSubmit = new Event('submit', { cancelable: true });
+	h.accessForm.dispatchEvent(singleSubmit);
+	assert.equal(singleSubmit.defaultPrevented, true);
+	assert.equal(h.accessError.hidden, true);
+	assert.equal(h.accessSecretError.hidden, false);
+	assert.equal(h.doc.activeElement, h.accessSecretInput);
+
+	// Fixing Secret clears its error while preserving its help description ID.
+	h.accessSecretInput.value = 'ghp_exampletokenvalue';
+	h.accessSecretInput.dispatchEvent(new Event('input', { bubbles: true }));
+	assert.equal(h.accessSecretInput.getAttribute('aria-invalid'), null);
+	assert.equal(
+		h.accessSecretInput.getAttribute('aria-describedby'),
+		'ran-booster-access-secret-help'
+	);
+	assert.equal(h.accessSecretError.hidden, true);
+
+	// Valid submission proceeds cleanly.
+	const validSubmit = new Event('submit', { cancelable: true });
+	h.accessForm.dispatchEvent(validSubmit);
+	assert.equal(validSubmit.defaultPrevented, false);
+});
+
+test('webhook secret dialog validates with ValidityIndicator, preserves guidance aria-describedby, and clears on Generate or input', () => {
+	const h = createHarness({ withDialogRuntime: true });
+	h.webhookTrigger.dispatchEvent(new Event('click', { cancelable: true }));
+
+	// Label filled, target filled, secret too short -> single ValidityIndicator under Secret.
+	h.webhookLabelInput.value = 'Org secret';
+	h.webhookTargetSelect.value = 'acme';
+	h.webhookSecretInput.value = 'short';
+
+	const shortSubmit = new Event('submit', { cancelable: true });
+	h.webhookForm.dispatchEvent(shortSubmit);
+	assert.equal(shortSubmit.defaultPrevented, true);
+	assert.equal(h.webhookError.hidden, true);
+	assert.equal(h.webhookSecretInput.getAttribute('aria-invalid'), 'true');
+	assert.equal(
+		h.webhookSecretInput.getAttribute('aria-describedby'),
+		'ran-booster-webhook-secret-error ran-booster-webhook-secret-guidance'
+	);
+	assert.equal(h.webhookSecretError.hidden, false);
+	assert.equal(h.doc.activeElement, h.webhookSecretInput);
+
+	// Clicking Generate secret clears the secret field error while preserving guidance aria-describedby.
+	h.webhookGenerateButton.dispatchEvent(new Event('click'));
+	assert.equal(h.webhookSecretInput.getAttribute('aria-invalid'), null);
+	assert.equal(
+		h.webhookSecretInput.getAttribute('aria-describedby'),
+		'ran-booster-webhook-secret-guidance'
+	);
+	assert.equal(h.webhookSecretError.hidden, true);
+
+	// Valid 32+ char secret submits cleanly.
+	h.webhookSecretInput.value = 'a'.repeat(48);
+	const validSubmit = new Event('submit', { cancelable: true });
+	h.webhookForm.dispatchEvent(validSubmit);
+	assert.equal(validSubmit.defaultPrevented, false);
+});

@@ -247,9 +247,10 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			),
 			'delete access'  => array(
 				array(
-					'action'   => 'delete-access-profile',
-					'provider' => 'fixture',
-					'id'       => 'credential_existing',
+					'action'    => 'delete-access-profile',
+					'provider'  => 'fixture',
+					'id'        => 'credential_existing',
+					'confirmed' => '1',
 				),
 				'Repository credential removed. Public repository lookup now uses anonymous access.',
 			),
@@ -266,9 +267,10 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			),
 			'delete webhook' => array(
 				array(
-					'action'   => 'delete-webhook-profile',
-					'provider' => 'fixture',
-					'id'       => 'webhook_existing',
+					'action'    => 'delete-webhook-profile',
+					'provider'  => 'fixture',
+					'id'        => 'webhook_existing',
+					'confirmed' => '1',
 				),
 				'Webhook secret removed.',
 			),
@@ -1301,9 +1303,10 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 		$_GET['view']         = 'credentials';
 		$_POST['ran_booster'] = array(
-			'action'   => 'delete-access-profile',
-			'provider' => 'fixture',
-			'id'       => 'credential_existing',
+			'action'    => 'delete-access-profile',
+			'provider'  => 'fixture',
+			'id'        => 'credential_existing',
+			'confirmed' => '1',
 		);
 
 		$response = $interaction->dispatch(
@@ -1330,9 +1333,10 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$lookup->profiles     = array( 'fixture' => 'credential_existing' );
 		$_GET['view']         = 'credentials';
 		$_POST['ran_booster'] = array(
-			'action'   => 'delete-access-profile',
-			'provider' => 'fixture',
-			'id'       => 'credential_existing',
+			'action'    => 'delete-access-profile',
+			'provider'  => 'fixture',
+			'id'        => 'credential_existing',
+			'confirmed' => '1',
 		);
 
 		$response = $interaction->dispatch(
@@ -1366,9 +1370,10 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$this->updater_lock   = $lock;
 		$_GET['view']         = 'credentials';
 		$_POST['ran_booster'] = array(
-			'action'   => 'delete-access-profile',
-			'provider' => 'fixture',
-			'id'       => 'credential_existing',
+			'action'    => 'delete-access-profile',
+			'provider'  => 'fixture',
+			'id'        => 'credential_existing',
+			'confirmed' => '1',
 		);
 
 		$response = $interaction->dispatch( $this->dispatcher( $dashboard, $this->secrets, $interaction, $lookup ) );
@@ -1907,9 +1912,10 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 		$deleted = $dispatch(
 			array(
-				'action'   => 'delete-webhook-profile',
-				'provider' => 'fixture',
-				'id'       => (string) array_key_first( $secrets->webhook_profiles( 'fixture' ) ),
+				'action'    => 'delete-webhook-profile',
+				'provider'  => 'fixture',
+				'id'        => (string) array_key_first( $secrets->webhook_profiles( 'fixture' ) ),
+				'confirmed' => '1',
 			)
 		);
 		self::assertSame( 'success', $deleted->kind );
@@ -2136,9 +2142,10 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$this->updater_lock        = $this->createStub( WordPressUpdaterLock::class );
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		$_POST['ran_booster']      = array(
-			'action'   => 'delete-access-profile',
-			'provider' => 'fixture',
-			'id'       => 'missing_profile',
+			'action'    => 'delete-access-profile',
+			'provider'  => 'fixture',
+			'id'        => 'missing_profile',
+			'confirmed' => '1',
 		);
 		$_GET                      = array( 'view' => 'credentials' );
 		$interaction->dispatch( $this->dispatcher( $this->createMock( Dashboard::class ), $this->secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore() ) );
@@ -2185,13 +2192,76 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		return $database;
 	}
 
+	public function test_unconfirmed_deletes_refuse_execution_and_stage_nojs_confirm_step(): void {
+		$dashboard   = $this->createMock( Dashboard::class );
+		$interaction = new CapturingProviderProfileInteraction();
+		$dispatcher  = $this->dispatcher( $dashboard, $this->secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore() );
+
+		// Native unconfirmed delete-access-profile refuses deletion and stages pending confirm.
+		$_GET['view']         = 'credentials';
+		$_POST['ran_booster'] = array(
+			'action'    => 'delete-access-profile',
+			'provider'  => 'fixture',
+			'id'        => 'credential_existing',
+			'confirmed' => '0',
+		);
+		$dispatcher->dispatch_post_requests();
+		self::assertArrayHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertSame(
+			array(
+				'kind' => 'delete-credential',
+				'id'   => 'credential_existing',
+			),
+			ProviderProfileAdminController::take_pending_confirm( 'fixture' )
+		);
+
+		// Native unconfirmed delete-webhook-profile refuses deletion and stages pending confirm.
+		$_GET['view']         = 'signing-secrets';
+		$_POST['ran_booster'] = array(
+			'action'    => 'delete-webhook-profile',
+			'provider'  => 'fixture',
+			'id'        => 'webhook_existing',
+			'confirmed' => '0',
+		);
+		$dispatcher->dispatch_post_requests();
+		self::assertArrayHasKey( 'webhook_existing', $this->secrets->webhook_profiles( 'fixture' ) );
+		self::assertSame(
+			array(
+				'kind' => 'delete-webhook-secret',
+				'id'   => 'webhook_existing',
+			),
+			ProviderProfileAdminController::take_pending_confirm( 'fixture' )
+		);
+
+		// HTMX unconfirmed delete refuses deletion with a 422 validation error.
+		$_SERVER['HTTP_HX_REQUEST']       = 'true';
+		$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
+		$_POST['ran_booster_interaction'] = array(
+			'operation' => 'core:delete-webhook-profile',
+			'target'    => ProviderProfileAdminController::TARGET_KEY,
+		);
+		$fiber                            = new \Fiber( static fn () => $dispatcher->dispatch_post_requests() );
+		ob_start();
+		try {
+			$fiber->start();
+			$html = (string) ob_get_contents();
+		} finally {
+			ob_end_clean();
+		}
+		self::assertTrue( $fiber->isSuspended() );
+		self::assertSame( 422, $interaction->status );
+		self::assertStringContainsString( 'Confirm this deletion before continuing.', $html );
+		self::assertArrayHasKey( 'webhook_existing', $this->secrets->webhook_profiles( 'fixture' ) );
+	}
+
 	/** @return array<string, mixed> */
 	private function lock_refused_request( string $action ): array {
 		return 'delete-access-profile' === $action
 			? array(
-				'action'   => 'delete-access-profile',
-				'provider' => 'fixture',
-				'id'       => 'credential_existing',
+				'action'    => 'delete-access-profile',
+				'provider'  => 'fixture',
+				'id'        => 'credential_existing',
+				'confirmed' => '1',
 			)
 			: array(
 				'action'        => 'save-access-profile',

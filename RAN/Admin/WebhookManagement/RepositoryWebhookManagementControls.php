@@ -82,6 +82,59 @@ final class RepositoryWebhookManagementControls {
 	}
 
 	/**
+	 * Shared server-rendered no-JS confirmation projection for removing a repository webhook.
+	 *
+	 * @return array{
+	 *     kind: string,
+	 *     heading: string,
+	 *     descriptions: list<string>,
+	 *     packages: list<array{type: string, identifier: string, installed: bool, edit_url: ?string}>,
+	 *     can_confirm: bool,
+	 *     confirm_label: string,
+	 *     cancel_url: string,
+	 *     form_action: string,
+	 *     nonce_action: ?string,
+	 *     hidden_fields: array<string, string>
+	 * }|null
+	 */
+	public function confirm_remove_action( string $provider_code, string $repository_id, string $repository_label = '', string $fallback_return_url = '' ): ?array {
+		if ( ! $this->supports_provider( $provider_code ) ) {
+			return null;
+		}
+		$context = $this->controller->confirm_remove_context( $provider_code, $repository_id );
+		if ( null === $context ) {
+			return null;
+		}
+		$return_url = '' !== $context['return_url'] ? $context['return_url'] : $fallback_return_url;
+		$label      = trim( $repository_label );
+		$heading    = '' !== $label
+			/* translators: %s: repository full name. */
+			? sprintf( __( 'Remove webhook for %s?', 'ran-booster' ), $label )
+			: __( 'Remove webhook?', 'ran-booster' );
+
+		return array(
+			'kind'          => 'remove-webhook',
+			'heading'       => $heading,
+			'descriptions'  => array( WebhookDisplayModel::remove_confirmation_message( $context['provider_label'] ) ),
+			'packages'      => array(),
+			'can_confirm'   => true,
+			'confirm_label' => __( 'Remove', 'ran-booster' ),
+			'cancel_url'    => $return_url,
+			'form_action'   => $this->display->remove_operation_url( $provider_code, $repository_id ),
+			'nonce_action'  => null,
+			'hidden_fields' => array(
+				'action'                                  => WebhookManagementController::ADMIN_POST_ACTION,
+				'provider_code'                           => $provider_code,
+				'repository_id'                           => $repository_id,
+				'booster_credential_id'                   => $context['credential_id'],
+				'return_url'                              => $return_url,
+				'repository_webhook_management_operation' => 'remove',
+				'ran_booster_confirmed'                   => '1',
+			),
+		);
+	}
+
+	/**
 	 * @param array<array-key, array<string, mixed>> $rows
 	 * @param array<array-key, array<string, mixed>> $repository_projections
 	 * @return array<array-key, array<string, mixed>>

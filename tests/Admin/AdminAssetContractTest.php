@@ -16,7 +16,7 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( '#screen-meta-links', $css );
 		self::assertStringNotContainsString( '.ran-booster-admin .ran-booster-masthead', $css );
 		self::assertStringNotContainsString( '.ran-booster-admin .ran-booster-brand', $css );
-		self::assertStringContainsString( '.ran-booster-admin .ran-booster-credential-modal', $css );
+		self::assertMatchesRegularExpression( '/:is\(\.ran-booster-admin, \.ran-booster-ui-dialog-portal\)\s+\.ran-booster-credential-modal__form/', $css );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-troubleshooting__tabs', $css );
 		self::assertStringNotContainsString( 'ran-booster-secondary-nav', $css );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-activity__details', $css );
@@ -109,7 +109,6 @@ final class AdminAssetContractTest extends TestCase {
 				'55-extensions.css',
 				'60-packages.css',
 				'65-package-settings.css',
-				'70-credential-dialog.css',
 				'80-responsive.css',
 			),
 			$this->style_components()
@@ -1022,9 +1021,10 @@ final class AdminAssetContractTest extends TestCase {
 			'ran-booster/20-repository-picker.css' => '/\.ran-booster-repository-picker__public-search > label,[^{]*\{([^}]*)\}/',
 			'ran-booster/30-provider-cards.css'    => '/\.ran-booster-provider-receiver__field > label \{([^}]*)\}/',
 			'ran-booster/50-troubleshooting-and-activity.css' => '/\.ran-booster-troubleshooting__fields label \{([^}]*)\}/',
-			'ran-booster/70-credential-dialog.css' => '/\.ran-booster-credential-modal__form\s+label \{([^}]*)\}/',
+			'ran-booster/30-provider-cards.css#credential-form' => '/\.ran-booster-credential-modal__form\s+label \{([^}]*)\}/',
 		) as $file => $pattern ) {
-			if ( 1 !== preg_match( $pattern, $this->asset( $file ), $rule ) ) {
+			$asset_file = explode( '#', $file, 2 )[0];
+			if ( 1 !== preg_match( $pattern, $this->asset( $asset_file ), $rule ) ) {
 				self::fail( 'Missing label layout rule in ' . $file );
 			}
 			self::assertStringNotContainsString( 'font-weight', $rule[1], $file );
@@ -1663,16 +1663,16 @@ final class AdminAssetContractTest extends TestCase {
 	}
 
 	public function test_admin_primitives_own_shared_headings_and_credential_dialog_chrome(): void {
-		$primitives        = $this->asset( 'ran-booster/25-admin-primitives.css' );
-		$onboarding        = $this->view( 'onboarding.php' );
-		$provider          = $this->view( 'provider.php' );
-		$portability       = $this->view( 'portability.php' );
-		$documentation     = $this->view( 'documentation.php' );
-		$troubleshooting   = $this->view( 'troubleshooting.php' );
-		$modals            = $this->view( 'provider/modals.php' );
-		$credential_styles = $this->asset( 'ran-booster/70-credential-dialog.css' );
-		$picker_script     = $this->asset( 'ran-booster-repository-picker.js' );
-		$picker_styles     = $this->asset( 'ran-booster/20-repository-picker.css' );
+		$primitives      = $this->asset( 'ran-booster/25-admin-primitives.css' );
+		$onboarding      = $this->view( 'onboarding.php' );
+		$provider        = $this->view( 'provider.php' );
+		$portability     = $this->view( 'portability.php' );
+		$documentation   = $this->view( 'documentation.php' );
+		$troubleshooting = $this->view( 'troubleshooting.php' );
+		$modals          = $this->view( 'provider/modals.php' );
+		$provider_styles = $this->asset( 'ran-booster/30-provider-cards.css' );
+		$picker_script   = $this->asset( 'ran-booster-repository-picker.js' );
+		$picker_styles   = $this->asset( 'ran-booster/20-repository-picker.css' );
 
 		self::assertStringContainsString( '.ran-booster-admin h2.ran-booster-page-heading__title {', $primitives );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-page-shell {', $primitives );
@@ -1691,11 +1691,13 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( 'ran-booster-page-shell__body', $documentation );
 		self::assertStringContainsString( 'ran-booster-page-shell__body', $troubleshooting );
 		self::assertStringContainsString( 'ran-booster-section__title', $provider );
-		self::assertStringContainsString( 'ran-booster-credential-modal ran-booster-dialog', $modals );
-		self::assertStringContainsString( 'ran-booster-credential-modal__dialog ran-booster-dialog__surface', $modals );
-		self::assertStringContainsString( 'ran-booster-dialog__header', $modals );
-		self::assertStringNotContainsString( '.ran-booster-credential-modal {', $credential_styles );
-		self::assertStringNotContainsString( 'box-shadow: var(--ran-booster-shadow-modal);', $credential_styles );
+		self::assertStringNotContainsString( 'ran-booster-credential-modal ran-booster-dialog', $modals );
+		self::assertStringNotContainsString( 'ran-booster-credential-modal__dialog ran-booster-dialog__surface', $modals );
+		self::assertStringNotContainsString( 'role="dialog"', $modals );
+		self::assertSame( 3, substr_count( $modals, 'data-dialog-footer' ) );
+		self::assertFileDoesNotExist( dirname( __DIR__, 2 ) . '/assets/ran-booster/70-credential-dialog.css' );
+		self::assertStringNotContainsString( '.ran-booster-credential-modal {', $provider_styles );
+		self::assertStringNotContainsString( 'box-shadow: var(--ran-booster-shadow-modal);', $provider_styles );
 		self::assertStringContainsString( "'ran-booster-repository-picker-modal'", $picker_script );
 		self::assertStringContainsString( "'ran-booster-repository-picker-portal'", $picker_script );
 		self::assertStringContainsString( 'dialog.Popup', $picker_script );
@@ -1899,14 +1901,13 @@ final class AdminAssetContractTest extends TestCase {
 			"/document\\.body\\.classList\\.add\\(\\s*'ran-booster-repository-picker-open'\\s*\\);/",
 			$picker_script
 		);
-		self::assertStringContainsString( 'activeCredentialButton.focus();', $credential_script );
-		self::assertGreaterThanOrEqual( 1, substr_count( $credential_script, 'trapFocus(' ) );
-		self::assertGreaterThanOrEqual( 2, substr_count( $credential_script, "'ran-booster-repository-picker-open'" ) );
+		self::assertStringNotContainsString( 'trapFocus(', $credential_script );
+		self::assertStringNotContainsString( "'ran-booster-repository-picker-open'", $credential_script );
+		self::assertSame( 3, substr_count( $credential_script, 'window.ranBoosterOpenDialog(button, form, {' ) );
 		self::assertStringContainsString( '.ran-booster-open-delete-credential-modal', $credential_script );
 		self::assertStringContainsString( 'populateDeleteCredentialModal(modal, button);', $credential_script );
-		self::assertStringContainsString( "modal.querySelector('[data-delete-credential-cancel]').focus();", $credential_script );
+		self::assertStringContainsString( 'initialFocus: () => cancel,', $credential_script );
 		self::assertStringContainsString( 'confirmButton.disabled = !usageKnown || inUse;', $credential_script );
-		self::assertStringContainsString( 'window.ranBoosterOpenDialog(button, form, {', $credential_script );
 		self::assertStringContainsString( "'replace_credential'", $credential_script );
 		self::assertStringContainsString( "? 'ran_booster[secret]'", $credential_script );
 		self::assertStringContainsString( ": 'ran_booster[label]'", $credential_script );
@@ -1923,7 +1924,7 @@ final class AdminAssetContractTest extends TestCase {
 		$modals = $this->view( 'provider/modals.php' );
 		$script = $this->asset( 'ran-booster-secure-inputs.js' );
 		$styles = $this->asset( 'ran-booster-onboarding.css' );
-		$dialog = $this->asset( 'ran-booster/70-credential-dialog.css' );
+		$dialog = $this->asset( 'ran-booster/30-provider-cards.css' );
 
 		self::assertStringContainsString( 'class="ran-booster-credential-modal__form" autocomplete="off"', $modals );
 		self::assertStringContainsString( 'id="ran-booster-access-secret" type="password"', $modals );
@@ -1932,7 +1933,7 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( "data-show-label=\"<?php esc_attr_e( 'Show credential secret'", $modals );
 		self::assertStringContainsString( "data-hide-label=\"<?php esc_attr_e( 'Hide credential secret'", $modals );
 		self::assertStringContainsString( 'data-access-secret-visibility', $modals );
-		self::assertStringContainsString( 'aria-describedby="ran-booster-access-secret-help"', $modals );
+		self::assertStringContainsString( 'aria-describedby="<?php echo esc_attr( $access_secret_describedby ); ?>"', $modals );
 		self::assertStringContainsString( 'class="screen-reader-text ran-booster-secret-help"', $modals );
 		self::assertStringContainsString( 'hidden disabled><span class="dashicons dashicons-visibility" data-access-secret-visibility-icon', $modals );
 		self::assertStringNotContainsString( 'value="••••', $modals );
@@ -2039,7 +2040,7 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( 'data-confirm-action="<?php echo esc_attr( (string) ( $profile[\'delete_confirmation_action\'] ?? __( \'Delete\', \'ran-booster\' ) ) ); ?>"', $view );
 		self::assertStringContainsString( 'data-confirm-intent="irreversible"', $view );
 		self::assertStringNotContainsString( 'Before deleting a credential', $modals );
-		self::assertStringContainsString( '.ran-booster-admin .ran-booster-delete-credential-package-list {', $css );
+		self::assertMatchesRegularExpression( '/:is\(\.ran-booster-admin, \.ran-booster-ui-dialog-portal\)\s+\.ran-booster-delete-credential-package-list \{/', $css );
 		self::assertStringContainsString( 'max-block-size: 160px;', $css );
 		self::assertStringContainsString( 'overflow-y: auto;', $css );
 		// Retired provider-page classes with no rendered consumer keep no rules.

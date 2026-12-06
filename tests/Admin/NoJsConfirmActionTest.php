@@ -1,0 +1,269 @@
+<?php
+
+declare(strict_types=1);
+
+namespace RAN\Tests\Admin;
+
+use DOMDocument;
+use DOMXPath;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\TestCase;
+use RAN\Admin\ProviderSettingsPresenter;
+use ReflectionClass;
+use ReflectionMethod;
+
+require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
+
+final class NoJsConfirmActionTest extends TestCase {
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
+	protected function tearDown(): void {
+		$_GET = array();
+		unset( $GLOBALS['ran_booster_test_capabilities'] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_unused_credential_confirm_step_renders_heading_cancel_link_and_confirmed_post_form(): void {
+		$_GET = array(
+			'ran_booster_confirm' => 'delete-credential',
+			'confirm_id'          => 'cred_unused',
+		);
+
+		$confirm = $this->project_confirm_action(
+			'credentials',
+			array(
+				array(
+					'id'                    => 'cred_unused',
+					'label'                 => 'Deployment token',
+					'editable'              => true,
+					'public_lookup_default' => true,
+					'usage'                 => array(
+						'available' => true,
+						'total'     => 0,
+						'packages'  => array(),
+					),
+				),
+			)
+		);
+
+		self::assertNotNull( $confirm );
+		self::assertSame( 'delete-credential', $confirm['kind'] );
+		self::assertSame( 'Delete Deployment token?', $confirm['heading'] );
+		self::assertTrue( $confirm['can_confirm'] );
+
+		$xpath = $this->xpath( $this->render_confirm( $confirm, false, true ) );
+		self::assertSame( 'Delete Deployment token?', trim( (string) $xpath->evaluate( 'string(//h2)' ) ) );
+		self::assertSame( '1', $xpath->evaluate( 'string(//input[@name="ran_booster[confirmed]"]/@value)' ) );
+		self::assertSame( 'delete-access-profile', $xpath->evaluate( 'string(//input[@name="ran_booster[action]"]/@value)' ) );
+		self::assertSame( 'ran-booster-save-secrets', $xpath->evaluate( 'string(//input[@name="_wpnonce"]/@value)' ) );
+		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials', $xpath->evaluate( 'string(//a[@data-ran-booster-confirm-cancel]/@href)' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[@data-ran-booster-confirm-submit][@disabled])' ) );
+		self::assertSame( 'Delete', trim( (string) $xpath->evaluate( 'string(//button[@data-ran-booster-confirm-submit])' ) ) );
+		self::assertStringContainsString( 'public repository lookup', $xpath->evaluate( 'string(//section)' ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_in_use_and_unverifiable_credentials_keep_deletion_interlock_disabled(): void {
+		$_GET = array(
+			'ran_booster_confirm' => 'delete-credential',
+			'confirm_id'          => 'cred_in_use',
+		);
+
+		$in_use = $this->project_confirm_action(
+			'credentials',
+			array(
+				array(
+					'id'                    => 'cred_in_use',
+					'label'                 => 'Active key',
+					'editable'              => true,
+					'public_lookup_default' => false,
+					'usage'                 => array(
+						'available' => true,
+						'total'     => 1,
+						'packages'  => array(
+							array(
+								'type'       => 'plugin',
+								'identifier' => 'acme/plugin.php',
+								'installed'  => true,
+								'edit_url'   => 'admin.php?page=ran-booster-plugins&package=acme%2Fplugin.php',
+							),
+						),
+					),
+				),
+			)
+		);
+
+		self::assertNotNull( $in_use );
+		self::assertFalse( $in_use['can_confirm'] );
+		$xpath = $this->xpath( $this->render_confirm( $in_use, false, true ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@data-ran-booster-confirm-submit][@disabled])' ) );
+		self::assertSame( 'Plugin: acme/plugin.php', trim( (string) $xpath->evaluate( 'string(//a[contains(@class, "ran-booster-delete-credential-package-link")])' ) ) );
+
+		$unverifiable = $this->project_confirm_action(
+			'credentials',
+			array(
+				array(
+					'id'                    => 'cred_in_use',
+					'label'                 => 'Active key',
+					'editable'              => true,
+					'public_lookup_default' => false,
+					'usage'                 => array(
+						'available' => false,
+						'total'     => null,
+						'packages'  => array(),
+					),
+				),
+			)
+		);
+
+		self::assertNotNull( $unverifiable );
+		self::assertFalse( $unverifiable['can_confirm'] );
+		$unverifiable_xpath = $this->xpath( $this->render_confirm( $unverifiable, false, true ) );
+		self::assertSame( 1.0, $unverifiable_xpath->evaluate( 'count(//button[@data-ran-booster-confirm-submit][@disabled])' ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_webhook_secret_confirm_step_renders_and_unauthorized_or_read_only_requests_are_ignored(): void {
+		$_GET = array(
+			'ran_booster_confirm' => 'delete-webhook-secret',
+			'confirm_id'          => 'wh_secret_1',
+		);
+
+		$rows    = array(
+			array(
+				'id'                  => 'wh_secret_1',
+				'label'               => 'Org hook secret',
+				'editable'            => true,
+				'delete_confirmation' => 'Remove this local secret? 2 managed packages may be affected. Remote Git provider webhooks will not be removed.',
+			),
+		);
+		$confirm = $this->project_confirm_action( 'signing-secrets', array(), $rows );
+		self::assertNotNull( $confirm );
+		self::assertSame( 'Delete Org hook secret?', $confirm['heading'] );
+		self::assertTrue( $confirm['can_confirm'] );
+
+		$xpath = $this->xpath( $this->render_confirm( $confirm, false, true ) );
+		self::assertSame( 'delete-webhook-profile', $xpath->evaluate( 'string(//input[@name="ran_booster[action]"]/@value)' ) );
+		self::assertSame( '1', $xpath->evaluate( 'string(//input[@name="ran_booster[confirmed]"]/@value)' ) );
+		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=signing-secrets', $xpath->evaluate( 'string(//a[@data-ran-booster-confirm-cancel]/@href)' ) );
+
+		// File-mods-disabled or missing capability never projects a confirm view.
+		self::assertNull( $this->project_confirm_action( 'signing-secrets', array(), $rows, false, true ) );
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+		self::assertNull( $this->project_confirm_action( 'signing-secrets', array(), $rows ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_native_credential_field_error_renders_validity_indicator_above_help_with_aria_attributes(): void {
+		$provider                = array(
+			'code'             => 'gh',
+			'label'            => 'GitHub',
+			'credential_kinds' => array(
+				array(
+					'code'               => 'token',
+					'label'              => 'Token',
+					'secret_label'       => 'Token',
+					'secret_placeholder' => '',
+					'fields'             => array(),
+				),
+			),
+			'webhook_scopes'   => array(),
+		);
+		$has_credential_settings = true;
+		$has_webhook_settings    = false;
+		$webhook_profiles        = array();
+		$credentials_url         = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials';
+		$credential_form         = array(
+			'open'          => true,
+			'draft'         => true,
+			'id'            => '',
+			'label'         => 'Deploy',
+			'kind'          => 'token',
+			'configuration' => array(),
+			'expires_on'    => '',
+			'provider_max'  => '',
+			'self_destruct' => false,
+			'field_errors'  => array(
+				'secret' => 'Enter the credential secret.',
+			),
+		);
+		$credential_form_error   = 'Enter the credential secret.';
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
+		$html = (string) ob_get_clean();
+
+		$xpath = $this->xpath( $html );
+		self::assertSame( 'true', $xpath->evaluate( 'string(//input[@id="ran-booster-access-secret"]/@aria-invalid)' ) );
+		self::assertSame( 'ran-booster-access-secret-error ran-booster-access-secret-help', $xpath->evaluate( 'string(//input[@id="ran-booster-access-secret"]/@aria-describedby)' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-access-secret"][@autofocus])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//p[@id="ran-booster-access-secret-error"][@hidden])' ) );
+		self::assertSame( 'Enter the credential secret.', trim( (string) $xpath->evaluate( 'string(//p[@id="ran-booster-access-secret-error"])' ) ) );
+		// Single field error hides the duplicate top error notice.
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-access-profile-error"][@hidden])' ) );
+		// ValidityIndicator precedes the help text inside the field wrapper.
+		self::assertLessThan(
+			strpos( $html, 'id="ran-booster-access-secret-help"' ),
+			strpos( $html, 'id="ran-booster-access-secret-error"' )
+		);
+	}
+
+	/**
+	 * @param list<array<string, mixed>> $credential_rows
+	 * @param list<array<string, mixed>> $webhook_rows
+	 * @return array<string, mixed>|null
+	 */
+	private function project_confirm_action(
+		string $view,
+		array $credential_rows = array(),
+		array $webhook_rows = array(),
+		bool $storage_unavailable = false,
+		bool $file_mods_disabled = false
+	): ?array {
+		$presenter = ( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor();
+		$method    = new ReflectionMethod( ProviderSettingsPresenter::class, 'confirm_action' );
+		$result    = $method->invoke(
+			$presenter,
+			'gh',
+			'GitHub',
+			$view,
+			$credential_rows,
+			$webhook_rows,
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=signing-secrets',
+			$storage_unavailable,
+			$file_mods_disabled
+		);
+
+		return is_array( $result ) ? $result : null;
+	}
+
+	/** @param array<string, mixed> $confirm_action */
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- Included view reads local variables.
+	private function render_confirm( array $confirm_action, bool $is_repository_detail, bool $provider_is_card ): string {
+		$package_type_labels = array(
+			'plugin' => 'Plugin',
+			'theme'  => 'Theme',
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider/confirm-action.php';
+
+		return (string) ob_get_clean();
+	}
+
+	private function xpath( string $html ): DOMXPath {
+		$document = new DOMDocument();
+		$previous = libxml_use_internal_errors( true );
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html );
+		libxml_clear_errors();
+		libxml_use_internal_errors( $previous );
+
+		return new DOMXPath( $document );
+	}
+}

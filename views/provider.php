@@ -12,7 +12,7 @@
  * @var array<string, mixed> $credential_form
  * @var string $credentials_url
  * @var string|null $credential_return_url
- * @var array{kind: string, heading: string, descriptions: list<string>, packages: list<array{type: string, identifier: string, installed: bool, edit_url: ?string}>, can_confirm: bool, confirm_label: string, cancel_url: string, form_action: string, nonce_action: ?string, hidden_fields: array<string, string>}|null $provider_confirm_action
+ * @var array{kind: string, heading: string, descriptions: list<string>, packages: list<array{type: string, identifier: string, installed: bool, edit_url: ?string}>, replacement_options?: list<array{id: string, label: string}>, replacement_error?: string, can_confirm: bool, confirm_label: string, cancel_url: string, form_action: string, nonce_action: ?string, hidden_fields: array<string, string>}|null $provider_confirm_action
  * @var string $delete_webhook_interaction_values
  * @var string $empty_repository_description
  * @var string $install_plugin_url

@@ -128,6 +128,84 @@ final class NoJsConfirmActionTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
+	public function test_in_use_credential_confirm_step_offers_one_replacement_when_another_credential_exists(): void {
+		$_GET = array(
+			'ran_booster_confirm' => 'delete-credential',
+			'confirm_id'          => 'cred_in_use',
+		);
+
+		$confirm = $this->project_confirm_action(
+			'credentials',
+			array(
+				array(
+					'id'                    => 'cred_in_use',
+					'label'                 => 'Active key',
+					'editable'              => true,
+					'configured'            => true,
+					'public_lookup_default' => false,
+					'usage'                 => array(
+						'available' => true,
+						'total'     => 2,
+						'packages'  => array(
+							array(
+								'type'       => 'plugin',
+								'identifier' => 'acme/plugin.php',
+								'installed'  => true,
+								'edit_url'   => 'admin.php?page=ran-booster-plugins&package=acme%2Fplugin.php',
+							),
+							array(
+								'type'       => 'theme',
+								'identifier' => 'acme-theme',
+								'installed'  => true,
+								'edit_url'   => 'admin.php?page=ran-booster-themes&package=acme-theme',
+							),
+						),
+					),
+				),
+				array(
+					'id'         => 'cred_backup',
+					'label'      => 'Backup key',
+					'editable'   => true,
+					'configured' => true,
+					'usage'      => array(
+						'available' => true,
+						'total'     => 0,
+						'packages'  => array(),
+					),
+				),
+			)
+		);
+
+		self::assertNotNull( $confirm );
+		self::assertTrue( $confirm['can_confirm'] );
+		self::assertSame(
+			array(
+				array(
+					'id'    => 'cred_backup',
+					'label' => 'Backup key',
+				),
+			),
+			$confirm['replacement_options'] ?? array()
+		);
+
+		$confirm['replacement_error'] = 'Choose a replacement credential before deleting.';
+		$html                         = $this->render_confirm( $confirm, false, true );
+		$xpath                        = $this->xpath( $html );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[@data-ran-booster-confirm-submit][@disabled])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="cred_backup"])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="cred_in_use"])' ) );
+		self::assertSame( 'true', $xpath->evaluate( 'string(//select[@id="ran-booster-confirm-action-replacement"]/@aria-invalid)' ) );
+		self::assertSame( 'ran-booster-confirm-action-replacement-error ran-booster-confirm-action-replacement-help', $xpath->evaluate( 'string(//select[@id="ran-booster-confirm-action-replacement"]/@aria-describedby)' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//select[@id="ran-booster-confirm-action-replacement"][@autofocus])' ) );
+		self::assertSame( 'Choose a replacement credential before deleting.', trim( (string) $xpath->evaluate( 'string(//p[@id="ran-booster-confirm-action-replacement-error"])' ) ) );
+		self::assertLessThan(
+			strpos( $html, 'id="ran-booster-confirm-action-replacement-help"' ),
+			strpos( $html, 'id="ran-booster-confirm-action-replacement-error"' )
+		);
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_webhook_secret_confirm_step_renders_and_unauthorized_or_read_only_requests_are_ignored(): void {
 		$_GET = array(
 			'ran_booster_confirm' => 'delete-webhook-secret',

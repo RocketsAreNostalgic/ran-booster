@@ -9,12 +9,17 @@ final class CredentialUsageDatabase implements \RAN\Storage\CredentialUsageConne
 	public mixed $count           = '0';
 	public string $server_info    = '8.4.6';
 	public string $innodb_support = 'DEFAULT';
+	public mixed $update_result   = 0;
+	public ?string $fail_query_on = null;
 
 	/** @var list<object> */
 	public array $rows = array();
 
 	/** @var list<array{query: string, arguments: array<array-key, mixed>}> */
 	public array $prepared = array();
+
+	/** @var list<string> */
+	public array $queries = array();
 
 	public function prepare( string $query, mixed ...$arguments ): string {
 		$this->prepared[] = array(
@@ -33,6 +38,23 @@ final class CredentialUsageDatabase implements \RAN\Storage\CredentialUsageConne
 		unset( $query );
 
 		return $this->count;
+	}
+
+	public function query( string $query ): mixed {
+		$this->queries[] = $query;
+		if ( null !== $this->fail_query_on && str_starts_with( $query, $this->fail_query_on ) ) {
+			return false;
+		}
+		if ( str_starts_with( $query, 'UPDATE ' ) ) {
+			if ( is_int( $this->update_result ) && $this->update_result >= 0 ) {
+				$this->count = '0';
+				$this->rows  = array();
+			}
+
+			return $this->update_result;
+		}
+
+		return true;
 	}
 
 	/** @return list<object> */

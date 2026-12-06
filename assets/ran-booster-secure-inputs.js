@@ -1112,6 +1112,25 @@
 		return errors;
 	}
 
+	function validateDeleteCredentialForm(form) {
+		const errors = [];
+		const replacement = form.elements['ran_booster[replacement_id]'];
+		if (
+			replacement &&
+			!replacement.disabled &&
+			replacement.value.trim() === ''
+		) {
+			errors.push({
+				control: replacement,
+				message: __(
+					'Choose a replacement credential before deleting.',
+					'ran-booster'
+				),
+			});
+		}
+		return errors;
+	}
+
 	function bindFieldErrorValidation(form, errorId, validate) {
 		if (!form || form.dataset?.ranBoosterValidationBound === 'true') {
 			return;
@@ -1404,6 +1423,11 @@
 						onClose: () => {
 							dialog = null;
 							form.reset();
+							clearAllFieldErrors(form);
+							clearFormSummaryError(
+								form,
+								'ran-booster-delete-access-profile-error'
+							);
 						},
 					});
 				} catch {
@@ -1478,6 +1502,11 @@
 
 		if (modal.dataset.bound !== 'true') {
 			modal.dataset.bound = 'true';
+			bindFieldErrorValidation(
+				form,
+				'ran-booster-delete-access-profile-error',
+				validateDeleteCredentialForm
+			);
 			cancel?.addEventListener('click', () => {
 				if (dialog) {
 					dialog.close();
@@ -1486,6 +1515,11 @@
 				if (!modal.hidden) {
 					modal.hidden = true;
 					form.reset();
+					clearAllFieldErrors(form);
+					clearFormSummaryError(
+						form,
+						'ran-booster-delete-access-profile-error'
+					);
 					activeTrigger?.focus?.();
 				}
 			});
@@ -1524,6 +1558,7 @@
 						event.preventDefault();
 						return;
 					}
+					clearAllFieldErrors(form);
 					clearFormSummaryError(
 						form,
 						'ran-booster-delete-access-profile-error'
@@ -1539,7 +1574,12 @@
 					const confirmButton = form.querySelector(
 						'[data-delete-credential-confirm]'
 					);
-					const blocked = Boolean(confirmButton?.disabled);
+					const replacementField = form.querySelector(
+						'[data-delete-credential-replacement-field]'
+					);
+					const useFormDialog =
+						Boolean(confirmButton?.disabled) ||
+						Boolean(replacementField && !replacementField.hidden);
 					const submitDeleteForm = () => {
 						pendingAlertSubmit = true;
 						setTriggerBusy(true);
@@ -1549,7 +1589,7 @@
 							form.submit();
 						}
 					};
-					if (!blocked) {
+					if (!useFormDialog) {
 						const primaryDescription =
 							form
 								.querySelector(
@@ -1791,6 +1831,13 @@
 		const confirmButton = modal.querySelector(
 			'[data-delete-credential-confirm]'
 		);
+		const replacementField = modal.querySelector(
+			'[data-delete-credential-replacement-field]'
+		);
+		const replacementSelect = modal.querySelector(
+			'[data-delete-credential-replacement]'
+		);
+		const deletedId = button.getAttribute('data-id') || '';
 		const listedPackageCount = Number.parseInt(
 			button.getAttribute('data-usage-listed') || '',
 			10
@@ -1807,8 +1854,7 @@
 			Boolean(usageTemplate);
 
 		form.reset();
-		form.elements['ran_booster[id]'].value =
-			button.getAttribute('data-id') || '';
+		form.elements['ran_booster[id]'].value = deletedId;
 		modal.querySelector('[data-delete-credential-label]').textContent =
 			sprintf(
 				/* translators: %s: credential label. */
@@ -1816,20 +1862,62 @@
 				label
 			);
 
+		let availableReplacements = 0;
+		if (replacementSelect) {
+			Array.from(replacementSelect.options || []).forEach(
+				function (option) {
+					if (option.value === '') {
+						option.disabled = false;
+						option.hidden = false;
+						return;
+					}
+					const isDeleted =
+						deletedId !== '' && option.value === deletedId;
+					option.disabled = isDeleted;
+					option.hidden = isDeleted;
+					if (!isDeleted) {
+						availableReplacements += 1;
+					}
+				}
+			);
+			replacementSelect.value = '';
+		}
+		const showReplacement = inUse && availableReplacements > 0;
+		if (replacementField) {
+			replacementField.toggleAttribute('hidden', !showReplacement);
+		}
+		if (replacementSelect) {
+			replacementSelect.disabled = !showReplacement;
+			replacementSelect.required = showReplacement;
+		}
+
 		unusedMessage.toggleAttribute('hidden', !usageKnown || inUse);
 		inUseMessage.toggleAttribute('hidden', !inUse);
-		inUseMessage.textContent = inUse
-			? sprintf(
-					/* translators: %d: number of managed packages using this credential. */
-					_n(
-						'This credential is still used by %d managed package. Assign another credential, or public access where appropriate, to every package listed under Usage and save those settings before deleting it.',
-						'This credential is still used by %d managed packages. Assign another credential, or public access where appropriate, to every package listed under Usage and save those settings before deleting it.',
-						usageTotal,
-						'ran-booster'
-					),
-					usageTotal
-				)
-			: '';
+		if (!inUse) {
+			inUseMessage.textContent = '';
+		} else if (showReplacement) {
+			inUseMessage.textContent = sprintf(
+				/* translators: %d: number of managed packages using this credential. */
+				_n(
+					'This credential is used by %d managed package. Choose a replacement credential for it before deleting.',
+					'This credential is used by %d managed packages. Choose a replacement credential for all of them before deleting.',
+					usageTotal,
+					'ran-booster'
+				),
+				usageTotal
+			);
+		} else {
+			inUseMessage.textContent = sprintf(
+				/* translators: %d: number of managed packages using this credential. */
+				_n(
+					'This credential is still used by %d managed package, and no other saved credential is available for this Git provider. Add another credential first, or switch the package to public access where appropriate, before deleting it.',
+					'This credential is still used by %d managed packages, and no other saved credential is available for this Git provider. Add another credential first, or switch those packages to public access where appropriate, before deleting it.',
+					usageTotal,
+					'ran-booster'
+				),
+				usageTotal
+			);
+		}
 		packageList.replaceChildren();
 		if (showPackages) {
 			packageList.appendChild(usageTemplate.content.cloneNode(true));
@@ -1840,6 +1928,9 @@
 			button.getAttribute('data-public-lookup-default') !== '1'
 		);
 		confirmButton.disabled = !usageKnown || inUse;
+		if (showReplacement) {
+			confirmButton.disabled = false;
+		}
 	}
 
 	function populateCredentialModal(modal, button) {
@@ -1850,6 +1941,12 @@
 		const labelInput = form.elements['ran_booster[label]'];
 
 		resetCredentialModal(modal);
+		const storageSetupNote = modal.querySelector(
+			'[data-ran-booster-storage-setup-note]'
+		);
+		if (storageSetupNote) {
+			storageSetupNote.toggleAttribute('hidden', isEdit);
+		}
 		form.elements['ran_booster[id]'].value =
 			button.getAttribute('data-id') || '';
 		labelInput.value = button.getAttribute('data-label') || '';

@@ -67,6 +67,11 @@ final class CredentialUsageReaderTest extends TestCase {
 				return 1;
 			}
 
+			public function query( string $query ): bool {
+				unset( $query );
+				return true;
+			}
+
 			/** @return list<object> */
 			public function get_results( string $query ): array {
 				unset( $query );
@@ -170,6 +175,12 @@ final class CredentialUsageReaderTest extends TestCase {
 				$this->queries[] = $query;
 
 				return count( $this->matching_rows( $query ) );
+			}
+
+			public function query( string $query ): bool {
+				$this->queries[] = $query;
+
+				return true;
 			}
 
 			/** @return list<object> */
@@ -357,5 +368,53 @@ final class CredentialUsageReaderTest extends TestCase {
 				rmdir( $base . $directory );
 			}
 		}
+	}
+
+	public function test_reassign_updates_all_matching_rows_atomically_and_verifies_zero_remaining(): void {
+		$database                = new CredentialUsageDatabase();
+		$database->count         = '3';
+		$database->update_result = 3;
+		$reader                  = new CredentialUsageReader( $database, 'wp_ran_booster_packages' );
+
+		$updated = $reader->reassign( 'gh', 'cred_old', 'cred_new' );
+
+		self::assertSame( 3, $updated );
+		self::assertSame( '0', $database->count );
+		self::assertSame(
+			array(
+				'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE',
+				'START TRANSACTION',
+				'UPDATE %i SET credential_id = %s WHERE provider = %s AND credential_id = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)',
+				'COMMIT',
+			),
+			$database->queries
+		);
+		self::assertSame(
+			array( 'wp_ran_booster_packages', 'cred_new', 'gh', 'cred_old', 'gh', 'cred_old' ),
+			$database->prepared[0]['arguments']
+		);
+	}
+
+	public function test_reassign_rejects_same_or_invalid_credential_ids_and_rolls_back_on_failure(): void {
+		$database = new CredentialUsageDatabase();
+		$reader   = new CredentialUsageReader( $database, 'wp_ran_booster_packages' );
+
+		try {
+			$reader->reassign( 'gh', 'cred_same', 'cred_same' );
+			self::fail( 'Reassigning to the same credential must fail.' );
+		} catch ( RuntimeException $exception ) {
+			self::assertSame( 'The replacement repository credential identity is invalid.', $exception->getMessage() );
+		}
+		self::assertSame( array(), $database->queries );
+
+		$database->count         = '2';
+		$database->fail_query_on = 'UPDATE ';
+		try {
+			$reader->reassign( 'gh', 'cred_old', 'cred_new' );
+			self::fail( 'A failed UPDATE must roll back.' );
+		} catch ( RuntimeException $exception ) {
+			self::assertSame( 'Booster could not reassign connected packages to the replacement credential.', $exception->getMessage() );
+		}
+		self::assertSame( 'ROLLBACK', end( $database->queries ) );
 	}
 }

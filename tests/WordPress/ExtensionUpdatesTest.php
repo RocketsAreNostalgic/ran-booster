@@ -219,7 +219,7 @@ final class ExtensionUpdatesTest extends TestCase {
 		require_once dirname( __DIR__ ) . '/Support/BoosterNoticeScopeWordPressFunctions.php';
 		require_once __DIR__ . '/ExtensionUpdatesWordPressFunctions.php';
 
-		foreach ( array( 'ran-booster_page_ran-booster-extensions', 'plugins', 'dashboard' ) as $screen_id ) {
+		foreach ( array( 'booster_page_ran-booster-extensions', 'plugins', 'dashboard', 'ran-booster_page_ran-booster-extensions' ) as $screen_id ) {
 			$GLOBALS['ran_booster_notice_scope_screen']      = (object) array( 'id' => $screen_id );
 			$GLOBALS['ran_booster_extension_update_actions'] = array();
 			$this->unavailable_updates()->register();
@@ -230,7 +230,7 @@ final class ExtensionUpdatesTest extends TestCase {
 			ob_start();
 			BoosterNoticeScope::render_shell_notices();
 			$deferred = (string) ob_get_clean();
-			if ( 'ran-booster_page_ran-booster-extensions' === $screen_id ) {
+			if ( 'booster_page_ran-booster-extensions' === $screen_id ) {
 				self::assertSame( '', $output );
 				self::assertStringContainsString( 'notice notice-warning inline', $deferred );
 				self::assertSame( 1, substr_count( $deferred, 'Native extension updates are unavailable' ) );
@@ -251,6 +251,35 @@ final class ExtensionUpdatesTest extends TestCase {
 			ob_start();
 			BoosterNoticeScope::render_shell_notices();
 			self::assertSame( '', (string) ob_get_clean() );
+		}
+	}
+
+	#[RunInSeparateProcess]
+	public function test_dependency_notice_follows_translated_extensions_submenu_hook_prefix(): void {
+		require_once dirname( __DIR__ ) . '/Support/BoosterNoticeScopeWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/PluginPageHooknameWordPressFunctions.php';
+		require_once __DIR__ . '/ExtensionUpdatesWordPressFunctions.php';
+
+		$GLOBALS['ran_booster_test_plugin_page_hookname'] = static fn ( string $slug, string $parent_page ): string => 'ran-booster' === $parent_page ? 'propulseur_page_' . $slug : 'admin_page_' . $slug;
+
+		foreach ( array( 'propulseur_page_ran-booster-extensions', 'booster_page_ran-booster-extensions' ) as $screen_id ) {
+			$GLOBALS['ran_booster_notice_scope_screen']      = (object) array( 'id' => $screen_id );
+			$GLOBALS['ran_booster_extension_update_actions'] = array();
+			$this->unavailable_updates()->register();
+			$notice = $GLOBALS['ran_booster_extension_update_actions']['admin_notices'][0];
+			ob_start();
+			$notice();
+			$output = (string) ob_get_clean();
+			ob_start();
+			BoosterNoticeScope::render_shell_notices();
+			$deferred = (string) ob_get_clean();
+
+			self::assertSame( '', $output );
+			if ( 'propulseur_page_ran-booster-extensions' === $screen_id ) {
+				self::assertStringContainsString( 'notice notice-warning inline ran-wp-ui-notice', $deferred );
+			} else {
+				self::assertSame( '', $deferred );
+			}
 		}
 	}
 

@@ -8,6 +8,8 @@ require_once dirname( __DIR__ ) . '/AdminViewWordPressFunctions.php';
 require_once __DIR__ . '/RepositoryWebhookManagementControlsWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/Support/WebhookManagementCapabilityProviders.php';
 
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
@@ -306,6 +308,55 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-webhook-listen=', $listen_html );
 		self::assertStringNotContainsString( 'data-feedback-key=', $listen_html );
 		self::assertStringContainsString( 'data-feedback-summary="Ping sent. Reload to check that it arrived."', $listen_html );
+	}
+
+	public function test_enqueue_admin_assets_matches_booster_package_submenu_hooks(): void {
+		$registry = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
+		$controls = $this->controls( $registry );
+		$controls->register();
+
+		$_GET = array(
+			'page'    => 'ran-booster-plugins',
+			'package' => 'owner/one.php',
+		);
+		$controls->enqueue_admin_assets( 'ran-booster_page_ran-booster-plugins' );
+		self::assertSame( array(), $GLOBALS['ran_booster_repository_webhook_management_styles'] );
+
+		$controls->enqueue_admin_assets( 'booster_page_ran-booster-plugins' );
+		self::assertCount( 1, $GLOBALS['ran_booster_repository_webhook_management_styles'] );
+		self::assertSame( 'ran-booster-repository-webhook-management', $GLOBALS['ran_booster_repository_webhook_management_styles'][0]['handle'] );
+		self::assertSame( array(), $GLOBALS['ran_booster_repository_webhook_management_scripts'] );
+
+		$GLOBALS['ran_booster_repository_webhook_management_styles'] = array();
+		$_GET = array(
+			'page'    => 'ran-booster-themes',
+			'package' => 'theme-slug',
+		);
+		$controls->enqueue_admin_assets( 'booster_page_ran-booster-themes' );
+		self::assertCount( 1, $GLOBALS['ran_booster_repository_webhook_management_styles'] );
+		self::assertSame( 'ran-booster-repository-webhook-management', $GLOBALS['ran_booster_repository_webhook_management_styles'][0]['handle'] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_enqueue_admin_assets_follows_translated_wordpress_menu_hook_prefix(): void {
+		require_once dirname( __DIR__, 2 ) . '/Support/PluginPageHooknameWordPressFunctions.php';
+		$GLOBALS['ran_booster_test_plugin_page_hookname'] = static fn ( string $slug, string $parent_page ): string => 'ran-booster' === $parent_page ? 'propulseur_page_' . $slug : 'admin_page_' . $slug;
+
+		$registry = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
+		$controls = $this->controls( $registry );
+		$controls->register();
+
+		$_GET = array(
+			'page'    => 'ran-booster-plugins',
+			'package' => 'owner/one.php',
+		);
+		$controls->enqueue_admin_assets( 'booster_page_ran-booster-plugins' );
+		self::assertSame( array(), $GLOBALS['ran_booster_repository_webhook_management_styles'] );
+
+		$controls->enqueue_admin_assets( 'propulseur_page_ran-booster-plugins' );
+		self::assertCount( 1, $GLOBALS['ran_booster_repository_webhook_management_styles'] );
+		self::assertSame( 'ran-booster-repository-webhook-management', $GLOBALS['ran_booster_repository_webhook_management_styles'][0]['handle'] );
 	}
 
 	/**

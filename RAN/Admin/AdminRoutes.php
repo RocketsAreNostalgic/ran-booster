@@ -30,4 +30,16 @@ final class AdminRoutes {
 			? $value
 			: '';
 	}
+
+	/** @internal Resolve a Booster submenu screen hook suffix from WordPress's registered menu title. */
+	public static function submenu_hook( string $slug ): string {
+		if ( function_exists( 'get_plugin_page_hookname' ) ) {
+			$hook = trim( get_plugin_page_hookname( $slug, 'ran-booster' ) );
+			if ( '' !== $hook && 'admin_page_' . $slug !== $hook ) {
+				return $hook;
+			}
+		}
+
+		return 'booster_page_' . $slug;
+	}
 }

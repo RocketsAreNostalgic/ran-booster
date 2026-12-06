@@ -145,6 +145,37 @@ final class SettingsPageTest extends TestCase {
 
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_general_response_source_notice_tracks_translated_settings_hook_prefix(): void {
+		require_once dirname( __DIR__ ) . '/Support/BoosterNoticeScopeWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/SourceNoticePreferenceWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/PluginPageHooknameWordPressFunctions.php';
+
+		$GLOBALS['ran_booster_test_plugin_page_hookname'] = static fn ( string $slug, string $parent_page ): string => 'ran-booster' === $parent_page ? 'propulseur_page_' . $slug : 'admin_page_' . $slug;
+		$GLOBALS['ran_booster_notice_scope_screen']       = null;
+		$GLOBALS['ran_booster_test_capabilities']         = array( 'manage_options' => true );
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled fresh-option boundary.
+		$GLOBALS['wpdb'] = new class() {
+			public string $options    = 'wp_options';
+			public string $last_error = '';
+			public function prepare( string $sql, mixed ...$arguments ): string {
+				unset( $arguments );
+				return $sql;
+			}
+			public function get_var( string $sql ): string {
+				unset( $sql );
+				return serialize( array( 'self_update_discovery' => true ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Controlled option fixture.
+			}
+		};
+
+		$dashboard = $this->settings_dashboard( new SettingsPageStorageProvisioner( null ) );
+		( new ReflectionProperty( Dashboard::class, 'admin_tabs' ) )->setValue( $dashboard, null );
+		$html = $dashboard->render_general_settings_region( true, 'self_update_discovery' );
+		self::assertSame( 1, substr_count( $html, 'id="ran-booster-core-development-notice-slot" hx-swap-oob="true"' ) );
+		self::assertSame( 1, substr_count( $html, 'data-ran-booster-core-development-notice' ) );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_each_general_settings_save_writes_one_log_line_with_its_outcome(): void {
 		$directory = sys_get_temp_dir() . '/ran-booster-settings-log-' . bin2hex( random_bytes( 8 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.

@@ -4,6 +4,7 @@ declare( strict_types = 1 );
 
 namespace RAN\Admin\WebhookManagement;
 
+use RAN\Admin\AdminRoutes;
 use RAN\Admin\Component\NoticeIcon;
 use RAN\Admin\Component\RepositoryPublishing;
 use RAN\Admin\Component\StatusBadge;
@@ -542,7 +543,14 @@ final class RepositoryWebhookManagementControls {
 		$provider_screen = 'toplevel_page_ran-booster' === $hook_suffix
 			&& is_array( $query ) && 'ran-booster' === ( $query['page'] ?? '' )
 			&& null !== $this->controller->provider_metadata( $provider_code );
-		$package_screen  = is_array( $query ) && in_array( $hook_suffix, array( 'ran-booster_page_ran-booster-plugins', 'ran-booster_page_ran-booster-themes' ), true )
+		$package_screen  = is_array( $query ) && in_array(
+			$hook_suffix,
+			array(
+				AdminRoutes::submenu_hook( 'ran-booster-plugins' ),
+				AdminRoutes::submenu_hook( 'ran-booster-themes' ),
+			),
+			true
+		)
 			&& in_array( $query['page'] ?? null, array( 'ran-booster-plugins', 'ran-booster-themes' ), true )
 			&& is_string( $query['package'] ?? null ) && '' !== trim( $query['package'] ) && strlen( $query['package'] ) <= 191;
 		if ( ! $provider_screen && ! $package_screen ) {

@@ -134,10 +134,15 @@ final class ReleaseManagementControls {
 		if ( array() === $coordinates ) {
 			return $rows;
 		}
-		$statuses = $this->request_boundary( fn (): array => $this->tracking->statuses( $surface, $coordinates['identifiers'], $coordinates['revisions'] ), null );
-		if ( ! is_array( $statuses ) ) {
-			return $rows;
-		}
+		$statuses = $this->request_boundary(
+			fn (): array => $this->tracking->statuses(
+				$surface,
+				$coordinates['identifiers'],
+				$coordinates['revisions'],
+				PackageSource::RELEASE_ASSET->value
+			),
+			array()
+		);
 
 		return $this->request_boundary( fn (): array => $this->display->present_management( $rows, $surface, $packages, $statuses ), $rows );
 	}

@@ -26,288 +26,91 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
-// The dispatcher verifies the action nonce before this template repopulates submitted values.
-
-$provider_options      = $package_provider_settings['providers'];
-$default_provider_code = $package_provider_settings['default_provider'];
-// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-$submitted_package = isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_booster'] )
-	// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-	? $_POST['ran_booster']
-	: array();
-$submitted_action            = isset( $submitted_package['action'] ) && is_scalar( $submitted_package['action'] )
-	? sanitize_key( wp_unslash( (string) $submitted_package['action'] ) )
-	: '';
-$selected_credential_id      = isset( $submitted_package['credential_id'] ) && is_scalar( $submitted_package['credential_id'] )
-	? sanitize_text_field( wp_unslash( (string) $submitted_package['credential_id'] ) )
-	: $package->get_credential_id();
-$repository_value            = (string) $package->repository;
-$branch_value                = isset( $submitted_package['branch'] ) && is_scalar( $submitted_package['branch'] )
-	? sanitize_text_field( wp_unslash( (string) $submitted_package['branch'] ) )
-	: (string) $package->get_branch();
-$subdirectory_value          = isset( $submitted_package['subdirectory'] ) && is_scalar( $submitted_package['subdirectory'] )
-	? sanitize_text_field( wp_unslash( (string) $submitted_package['subdirectory'] ) )
-	: (string) $package->get_subdirectory();
-$saved_subdirectory_value    = (string) $package->get_subdirectory();
-$saved_branch_value          = (string) $package->get_branch();
-$package_deployed_commit     = is_string( $package_source['deployed_commit'] ?? null ) && '' !== $package_source['deployed_commit']
-	? $package_source['deployed_commit']
-	: null;
-$submitted_deployment_policy = isset( $submitted_package['deployment_policy'] ) && is_scalar( $submitted_package['deployment_policy'] )
-	? \RAN\Deployment\DeploymentPolicy::tryFrom( sanitize_key( wp_unslash( (string) $submitted_package['deployment_policy'] ) ) )
-	: null;
-$deployment_policy           = ( $submitted_deployment_policy ?? $package->get_deployment_policy() )->value;
-$identifier_value            = (string) $package->get_identifier();
-$stored_provider_code        = (string) ( $package->get_provider_code() ?? '' );
-// The Git provider and repository are fixed once installed, so a failed save never repopulates them.
-$provider_code                       = $stored_provider_code;
-$provider_repository_id              = isset( $submitted_package['provider_repository_id'] ) && is_scalar( $submitted_package['provider_repository_id'] )
-	? wp_strip_all_tags( wp_unslash( (string) $submitted_package['provider_repository_id'] ), true )
-	: (string) ( $package->get_provider_repository_id() ?? '' );
-$provider_repository_identity_source = isset( $submitted_package['provider_repository_identity_source'] ) && is_scalar( $submitted_package['provider_repository_identity_source'] )
-	? sanitize_key( wp_unslash( (string) $submitted_package['provider_repository_identity_source'] ) )
-	: 'stored';
-$public_lookup_profile_id            = isset( $submitted_package['public_lookup_profile_id'] ) && is_scalar( $submitted_package['public_lookup_profile_id'] )
-	? sanitize_text_field( wp_unslash( (string) $submitted_package['public_lookup_profile_id'] ) )
-	: '';
-if ( '' !== $public_lookup_profile_id && 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $public_lookup_profile_id ) ) {
-	$public_lookup_profile_id = '';
-}
-
-if ( ! in_array( $provider_repository_identity_source, array( 'stored', 'picker', 'manual' ), true ) ) {
-	$provider_repository_identity_source = '';
-}
-
-$selected_provider_option = null;
-foreach ( $provider_options as $provider_option ) {
-	if ( $provider_option['code'] === $provider_code ) {
-		$selected_provider_option = $provider_option;
-		break;
-	}
-}
-if ( null === $selected_provider_option ) {
-	$provider_code = $stored_provider_code;
-	foreach ( $provider_options as $provider_option ) {
-		if ( $provider_option['code'] === $provider_code ) {
-			$selected_provider_option = $provider_option;
-			break;
-		}
-	}
-}
-
-if ( null === $selected_provider_option ) {
-	$selected_provider_option = array(
-		'code'                  => $stored_provider_code,
-		'label'                 => $stored_provider_code,
-		'owner_label'           => '',
-		'repository_url_base'   => '',
-		'available'             => false,
-		'browse'                => false,
-		'deploy'                => false,
-		'webhooks'              => false,
-		'default_credential_id' => '',
-		'credential_profiles'   => array(),
-	);
-}
-
-// A lookup profile the user cannot choose is not carried over from a refused save (#1350).
-if ( null === ( $selected_provider_option['public_lookup'] ?? null ) ) {
-	$public_lookup_profile_id = '';
-}
-
-$provider_unavailable       = false === $selected_provider_option['available'];
-$release_managed            = \RAN\PackageSource::RELEASE_ASSET === $package->get_source();
-$package_mutation_available = ! $provider_unavailable && true === $selected_provider_option['deploy'];
-$package_extension_panels   = isset( $package_extension_panels ) && is_array( $package_extension_panels )
+// The controller passes any submitted form repopulation through $package_edit_projection or $submitted_package.
+$package_extension_panels = isset( $package_extension_panels ) && is_array( $package_extension_panels )
 	? $package_extension_panels
 	: array();
-$package_branch_readiness   = isset( $package_branch_readiness ) && is_array( $package_branch_readiness )
+$package_branch_readiness = isset( $package_branch_readiness ) && is_array( $package_branch_readiness )
 	? $package_branch_readiness
 	: null;
-
-$repository_branch_check_outcome = isset( $repository_branch_check_outcome ) && is_string( $repository_branch_check_outcome )
-	&& ( 'subdirectory_deferred' === $repository_branch_check_outcome || in_array( $repository_branch_check_outcome, \RAN\Admin\RepositoryBranchCheckEvidenceStore::OUTCOMES, true ) )
-	? $repository_branch_check_outcome
-	: null;
-// Saved credential labels (already screened by CredentialAuthority) for credential-caused readiness rows only.
-$saved_credential_id                 = $package->get_credential_id();
-$saved_effective_update_credential   = '' !== $saved_credential_id
-	? $saved_credential_id
-	: ( $package->is_private() ? (string) $selected_provider_option['default_credential_id'] : '' );
-$saved_credential_labels             = array_column( $selected_provider_option['credential_profiles'], 'label', 'id' );
-$saved_update_credential_label       = '' !== $saved_effective_update_credential && isset( $saved_credential_labels[ $saved_effective_update_credential ] )
-	? (string) $saved_credential_labels[ $saved_effective_update_credential ]
-	: null;
-$saved_branch_check_credential_label = $saved_update_credential_label;
-if ( null === $saved_branch_check_credential_label
-	&& '' === $saved_credential_id
-	&& ! $package->is_private()
-	&& is_array( $selected_provider_option['public_lookup'] ?? null )
-	&& true === $selected_provider_option['public_lookup']['supports_default']
-	&& false === $selected_provider_option['public_lookup']['stale']
-	&& '' !== $selected_provider_option['public_lookup']['configured_label'] ) {
-	$saved_branch_check_credential_label = (string) $selected_provider_option['public_lookup']['configured_label'];
-}
-$saved_update_uses_credential       = '' !== $saved_credential_id || $package->is_private();
-$saved_branch_check_uses_credential = $saved_update_uses_credential || null !== $saved_branch_check_credential_label;
-$package_source_choices             = is_array( $package_source['choices'] ?? null ) ? $package_source['choices'] : array();
-$package_advanced_sections          = is_array( $package_source['advanced_sections'] ?? null ) ? $package_source['advanced_sections'] : array();
-$package_advanced_summary           = is_string( $package_source['advanced_summary'] ?? null )
-	? $package_source['advanced_summary']
-	: __( 'Branch · repository default', 'ran-booster' );
-$package_source_view                = is_string( $package_source['selected'] ?? null ) ? $package_source['selected'] : $package->get_source()->value;
-$package_current_source             = is_string( $package_source['current'] ?? null ) ? $package_source['current'] : $package->get_source()->value;
-$package_source_unavailable         = array_key_exists( 'unavailable', $package_source ?? array() )
-	? true === $package_source['unavailable']
-	: \RAN\PackageSource::BRANCH !== $package->get_source();
-$package_source_mode                = 'edit';
-$package_repository_ready           = true;
-// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-$package_advanced_open = isset( $_POST['ran_booster'] )
-	|| true === ( $package_source['advanced_open'] ?? false );
-$package_danger_open   = in_array(
-	$submitted_action,
-	array( $package_view->get_action( 'unlink' ), $package_view->get_action( 'unlink-delete' ) ),
-	true
-);
-
-if ( $provider_unavailable ) {
-	$selected_credential_id   = $package->get_credential_id();
-	$repository_value         = (string) $package->repository;
-	$branch_value             = (string) $package->get_branch();
-	$subdirectory_value       = (string) $package->get_subdirectory();
-	$deployment_policy        = $package->get_deployment_policy()->value;
-	$provider_repository_id   = (string) ( $package->get_provider_repository_id() ?? '' );
-	$public_lookup_profile_id = '';
-
-} elseif ( $release_managed ) {
-	$repository_value   = (string) $package->repository;
-	$branch_value       = (string) $package->get_branch();
-	$subdirectory_value = (string) $package->get_subdirectory();
-}
-
-if ( '' === $selected_credential_id && $package->is_private() && ! $provider_unavailable ) {
-	$selected_credential_id = $selected_provider_option['default_credential_id'];
-}
-$provider_browse_available  = $selected_provider_option['browse'];
-$provider_webhook_available = $selected_provider_option['webhooks'];
-$stored_repository_url_base = '';
-foreach ( $provider_options as $provider_option ) {
-	if ( $provider_option['code'] === $stored_provider_code ) {
-		$stored_repository_url_base = (string) $provider_option['repository_url_base'];
-		break;
-	}
-}
-$repository_url             = $stored_repository_url_base . ltrim( (string) $package->repository, '/' );
-$admin_url                  = $package_view->get_admin_url();
-$install_another_url        = add_query_arg(
-	array(
-		'page'        => $package_view->get_create_page_slug(),
-		'provider'    => $stored_provider_code,
-		'open_picker' => '1',
-	) + array_map( 'rawurlencode', $package_return_args ?? array() ),
-	$admin_url
-);
-$settings_url               = add_query_arg(
-	array(
-		'page'    => $package_view->get_page_slug(),
-		'package' => $identifier_value,
-	) + array_map( 'rawurlencode', $package_return_args ?? array() ),
-	$admin_url
-);
-$settings_save_url          = $package_source_view !== $package_current_source ? add_query_arg( 'source_view', $package_source_view, $settings_url ) : $settings_url;
-$show_branch_settings       = 'branch' === $package_source_view;
-$show_branch_operations     = $show_branch_settings && ! $release_managed;
-$repository_read_only       = true;
-$branch_read_only           = $release_managed || $provider_unavailable;
-$package_mutation_available = $package_mutation_available && ! $package_source_unavailable;
-$can_disable_updates_only   = $provider_unavailable
-	&& ! $package_source_unavailable
-	&& \RAN\Deployment\DeploymentPolicy::DISABLED !== $package->get_deployment_policy();
-$can_save_package_settings  = $package_mutation_available || $can_disable_updates_only;
-$word_press_status          = \RAN\Admin\PackagePagePresenter::wordpress_state( $package_view->get_type(), $identifier_value );
-$word_press_enabled         = $word_press_status['active'];
-$word_press_state           = $word_press_status['label'];
-$word_press_action_url      = null;
-$word_press_action_label    = null;
-if ( ! $word_press_enabled && 'plugin' === $package_view->get_type() && current_user_can( 'activate_plugins' ) ) {
-	$word_press_action_url   = add_query_arg(
-		array(
-			'action'   => 'activate',
-			'plugin'   => $identifier_value,
-			'_wpnonce' => wp_create_nonce( 'activate-plugin_' . $identifier_value ),
-		),
-		admin_url( 'plugins.php' )
+$edit_projection          = isset( $package_edit_projection ) && is_array( $package_edit_projection )
+	? $package_edit_projection
+	: \RAN\Admin\PackageStatusProjection::edit(
+		$package,
+		$package_view,
+		$package_provider_settings,
+		$package_branch_readiness,
+		is_array( $package_source ?? null ) ? $package_source : array(),
+		true === ( $package_paused ?? false ),
+		isset( $package_return_args ) && is_array( $package_return_args ) ? $package_return_args : array(),
+		isset( $submitted_package ) && is_array( $submitted_package ) ? $submitted_package : null,
+		isset( $repository_branch_check_outcome ) && is_string( $repository_branch_check_outcome ) ? $repository_branch_check_outcome : null
 	);
-	$word_press_action_label = __( 'Activate plugin', 'ran-booster' );
-} elseif ( ! $word_press_enabled && 'theme' === $package_view->get_type() && current_user_can( is_multisite() ? 'manage_network_themes' : 'switch_themes' ) ) {
-	$word_press_action_url   = add_query_arg(
-		array(
-			'action'     => is_multisite() ? 'enable' : 'activate',
-			'stylesheet' => $identifier_value,
-			'_wpnonce'   => wp_create_nonce( ( is_multisite() ? 'enable-theme_' : 'switch-theme_' ) . $identifier_value ),
-		),
-		is_multisite() ? network_admin_url( 'themes.php' ) : admin_url( 'themes.php' )
-	);
-	$word_press_action_label = is_multisite() ? __( 'Enable theme', 'ran-booster' ) : __( 'Activate theme', 'ran-booster' );
-}
-$show_package_operation_actions = $show_branch_operations || ( is_string( $word_press_action_url ) && is_string( $word_press_action_label ) );
-$package_settings_save_label    = 'plugin' === $package_view->get_type()
-	? __( 'Save plugin settings', 'ran-booster' )
-	: __( 'Save theme settings', 'ran-booster' );
-$source_summary                 = 'branch' === $package_current_source
-	? sprintf(
-		/* translators: %s is the repository branch name. */
-		__( 'Branch · %s', 'ran-booster' ),
-		'' !== (string) $package->get_branch() ? (string) $package->get_branch() : __( 'repository default', 'ran-booster' )
-	)
-	: (string) ( $package_source_choices[ $package_current_source ]['heading'] ?? __( 'Unavailable update source', 'ran-booster' ) );
-$package_paused      = true === ( $package_paused ?? false );
-$package_paused_text = sprintf(
-	/* translators: 1: opening link tag to the setting, or nothing; 2: closing link tag, or nothing. */
-	esc_html__( 'Updates are paused by a %1$ssite setting%2$s.', 'ran-booster' ),
-	current_user_can( 'manage_options' ) ? '<a href="' . esc_url( admin_url( 'admin.php?page=ran-booster-settings#ran-booster-general-' . ( 'branch' === $package_current_source ? 'branch_sources' : 'prerelease_sources' ) ) ) . '">' : '',
-	current_user_can( 'manage_options' ) ? '</a>' : ''
-);
-$automation_summary = match ( $package->get_deployment_policy()->value ) {
-	\RAN\Deployment\DeploymentPolicy::DISABLED->value => __( 'Disabled', 'ran-booster' ),
-	\RAN\Deployment\DeploymentPolicy::AUTOMATIC->value => __( 'Automatic', 'ran-booster' ),
-	default => __( 'Manual', 'ran-booster' ),
-};
-$package_receiver_ready          = ! $provider_unavailable
-	&& $provider_webhook_available
-	&& is_array( $package_branch_readiness )
-	&& is_array( $package_branch_readiness['site'] ?? null )
-	&& 'ready' === ( $package_branch_readiness['site']['status'] ?? null );
-$package_verified_push_available = is_array( $package_branch_readiness )
-	&& true === ( $package_branch_readiness['verified_push_available'] ?? false );
-$package_verified_push_at        = $package_verified_push_available
-	&& is_string( $package_branch_readiness['verified_push_at'] ?? null )
-	? $package_branch_readiness['verified_push_at']
-	: null;
-$stored_deployment_policy        = $package->get_deployment_policy()->value;
-$package_awaiting_first_push     = \RAN\Admin\PackagePagePresenter::awaiting_first_push(
-	$package->get_source()->value,
-	$stored_deployment_policy,
-	$package_receiver_ready,
-	$package_verified_push_available,
-	$package_verified_push_at
-);
-$edit_readiness_repository       = is_array( $package_branch_readiness['repository'] ?? null )
-	? $package_branch_readiness['repository']
-	: null;
-$edit_readiness_reasons          = is_array( $edit_readiness_repository['reason_codes'] ?? null )
-	? $edit_readiness_repository['reason_codes']
-	: array();
-$edit_readiness_repository_id    = \RAN\Admin\AdminRoutes::repository_id( $edit_readiness_repository['repository_id'] ?? null );
-$edit_push_repository_id         = '' !== $edit_readiness_repository_id
-	? $edit_readiness_repository_id
-	: ( ! in_array( 'repository_identity_conflict', $edit_readiness_reasons, true )
-		? (string) ( $package->get_provider_repository_id() ?? '' )
-		: '' );
-$package_push_setup_url          = $package_awaiting_first_push
-	? \RAN\Admin\PackagePagePresenter::push_to_deploy_url( $admin_url, $stored_provider_code, $edit_push_repository_id, ! $provider_unavailable )
-	: null;
+
+$provider_options                    = $edit_projection['provider_options'];
+$default_provider_code               = $edit_projection['default_provider_code'];
+$submitted_action                    = $edit_projection['submitted_action'];
+$selected_credential_id              = $edit_projection['selected_credential_id'];
+$repository_value                    = $edit_projection['repository_value'];
+$branch_value                        = $edit_projection['branch_value'];
+$subdirectory_value                  = $edit_projection['subdirectory_value'];
+$saved_subdirectory_value            = $edit_projection['saved_subdirectory_value'];
+$saved_branch_value                  = $edit_projection['saved_branch_value'];
+$package_deployed_commit             = $edit_projection['package_deployed_commit'];
+$deployment_policy                   = $edit_projection['deployment_policy'];
+$stored_deployment_policy            = $edit_projection['stored_deployment_policy'];
+$identifier_value                    = $edit_projection['identifier_value'];
+$stored_provider_code                = $edit_projection['stored_provider_code'];
+$provider_code                       = $edit_projection['provider_code'];
+$provider_repository_id              = $edit_projection['provider_repository_id'];
+$provider_repository_identity_source = $edit_projection['provider_repository_identity_source'];
+$public_lookup_profile_id            = $edit_projection['public_lookup_profile_id'];
+$selected_provider_option            = $edit_projection['selected_provider_option'];
+$provider_unavailable                = $edit_projection['provider_unavailable'];
+$release_managed                     = $edit_projection['release_managed'];
+$package_mutation_available          = $edit_projection['package_mutation_available'];
+$repository_branch_check_outcome     = $edit_projection['repository_branch_check_outcome'];
+$saved_update_credential_label       = $edit_projection['saved_update_credential_label'];
+$saved_branch_check_credential_label = $edit_projection['saved_branch_check_credential_label'];
+$saved_update_uses_credential        = $edit_projection['saved_update_uses_credential'];
+$saved_branch_check_uses_credential  = $edit_projection['saved_branch_check_uses_credential'];
+$package_source_choices              = $edit_projection['package_source_choices'];
+$package_advanced_sections           = $edit_projection['package_advanced_sections'];
+$package_advanced_summary            = $edit_projection['package_advanced_summary'];
+$package_source_view                 = $edit_projection['package_source_view'];
+$package_current_source              = $edit_projection['package_current_source'];
+$package_source_unavailable          = $edit_projection['package_source_unavailable'];
+$package_source_mode                 = $edit_projection['package_source_mode'];
+$package_repository_ready            = $edit_projection['package_repository_ready'];
+$package_advanced_open               = $edit_projection['package_advanced_open'];
+$package_danger_open                 = $edit_projection['package_danger_open'];
+$provider_browse_available           = $edit_projection['provider_browse_available'];
+$provider_webhook_available          = $edit_projection['provider_webhook_available'];
+$stored_repository_url_base          = $edit_projection['stored_repository_url_base'];
+$repository_url                      = $edit_projection['repository_url'];
+$admin_url                           = $edit_projection['admin_url'];
+$install_another_url                 = $edit_projection['install_another_url'];
+$settings_url                        = $edit_projection['settings_url'];
+$settings_save_url                   = $edit_projection['settings_save_url'];
+$show_branch_settings                = $edit_projection['show_branch_settings'];
+$show_branch_operations              = $edit_projection['show_branch_operations'];
+$repository_read_only                = $edit_projection['repository_read_only'];
+$branch_read_only                    = $edit_projection['branch_read_only'];
+$can_disable_updates_only            = $edit_projection['can_disable_updates_only'];
+$can_save_package_settings           = $edit_projection['can_save_package_settings'];
+$word_press_enabled                  = $edit_projection['word_press_enabled'];
+$word_press_state                    = $edit_projection['word_press_state'];
+$word_press_action_url               = $edit_projection['word_press_action_url'];
+$word_press_action_label             = $edit_projection['word_press_action_label'];
+$word_press_screen_url               = $edit_projection['word_press_screen_url'];
+$show_package_operation_actions      = $edit_projection['show_package_operation_actions'];
+$package_settings_save_label         = $edit_projection['package_settings_save_label'];
+$source_summary                      = $edit_projection['source_summary'];
+$package_paused                      = $edit_projection['package_paused'];
+$package_paused_text                 = $edit_projection['package_paused_text'];
+$automation_summary                  = $edit_projection['automation_summary'];
+$package_awaiting_first_push         = $edit_projection['package_awaiting_first_push'];
+$package_push_setup_url              = $edit_projection['package_push_setup_url'];
 
 ?>
 <div class="ran-booster-package-settings__heading">
@@ -508,12 +311,7 @@ $package_push_setup_url          = $package_awaiting_first_push
 			<p class="ran-booster-summary-grid__label"><?php esc_html_e( 'WordPress state', 'ran-booster' ); ?></p>
 			<p class="ran-booster-package-summary__value"><?php echo esc_html( $word_press_state ); ?></p>
 			<p class="ran-booster-package-summary__meta"><?php esc_html_e( 'Independent of package source', 'ran-booster' ); ?></p>
-			<?php
-			$word_press_screen_url = 'plugin' === $package_view->get_type()
-				? ( current_user_can( is_multisite() ? 'manage_network_plugins' : 'activate_plugins' ) ? ( is_multisite() ? network_admin_url( 'plugins.php' ) : admin_url( 'plugins.php' ) ) : '' )
-				: ( current_user_can( is_multisite() ? 'manage_network_themes' : 'switch_themes' ) ? ( is_multisite() ? network_admin_url( 'themes.php' ) : admin_url( 'themes.php' ) ) : '' );
-			if ( '' !== $word_press_screen_url ) {
-				?>
+			<?php if ( '' !== $word_press_screen_url ) { ?>
 				<p class="ran-booster-package-summary__meta"><a href="<?php echo esc_url( $word_press_screen_url ); ?>"><?php echo esc_html( 'plugin' === $package_view->get_type() ? __( 'Open WordPress Plugins', 'ran-booster' ) : __( 'Open WordPress Themes', 'ran-booster' ) ); ?></a></p>
 			<?php } ?>
 		</div>

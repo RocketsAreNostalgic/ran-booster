@@ -18,6 +18,7 @@ use RAN\Admin\OnboardingPresenter;
 use RAN\Admin\PackageConnectionEligibility;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageAdminController;
+use RAN\Admin\PackageStatusProjection;
 use RAN\Admin\ProviderDocumentationPresenter;
 use RAN\Admin\ProviderRepositoryRowsNormalizer;
 use RAN\Admin\ProviderSettingsPresenter;
@@ -1120,12 +1121,19 @@ class Dashboard {
 							$package_branch_readiness['verified_push_at']        = $verified_push['received_at'];
 						}
 					}
+					$edit_return_args = array( 'return_type' => $type );
+					foreach ( $this->package_return_context( $type ) as $key => $value ) {
+						$edit_return_args[ 'return_' . $key ] = $value;
+					}
 					$edit_data                                        = $package_view->edit(
 						$package,
 						$package_provider_settings,
 						$package_branch_readiness,
 						$this->requested_package_source_view(),
-						$this->requested_advanced_settings_open() || null !== $save_check_sentences || $release_save_check_warning
+						$this->requested_advanced_settings_open() || null !== $save_check_sentences || $release_save_check_warning,
+						submitted_package: $this->requested_package_submission(),
+						repository_branch_check_outcome: $repository_branch_check_outcome,
+						package_return_args: $edit_return_args
 					);
 					$edit_data['repository_branch_check_outcome']     = $repository_branch_check_outcome;
 					$edit_data['repository_branch_check_replayed']    = $this->repository_branch_check_replayed;
@@ -1288,33 +1296,26 @@ class Dashboard {
 				break;
 			}
 		}
-		$saved_credential_id = $package->get_credential_id();
-		$default_id          = null !== $selected_provider_option ? $selected_provider_option['default_credential_id'] : '';
-		$effective_id        = '' !== $saved_credential_id
-			? $saved_credential_id
-			: ( $package->is_private() ? $default_id : '' );
-		$credential_labels   = null !== $selected_provider_option
-			? array_column( $selected_provider_option['credential_profiles'], 'label', 'id' )
-			: array();
-		$label               = '' !== $effective_id && isset( $credential_labels[ $effective_id ] ) && '' !== $credential_labels[ $effective_id ]
-			? (string) $credential_labels[ $effective_id ]
-			: null;
-		$public_lookup       = null !== $selected_provider_option ? $selected_provider_option['public_lookup'] : null;
-		$uses_public_lookup  = '' === $saved_credential_id
-			&& ! $package->is_private()
-			&& is_array( $public_lookup )
-			&& true === $public_lookup['supports_default']
-			&& false === $public_lookup['stale']
-			&& '' !== $public_lookup['configured_id'];
-		if ( null === $label && $uses_public_lookup && '' !== $public_lookup['configured_label'] ) {
-			$label = $public_lookup['configured_label'];
-		}
+		$context = PackageStatusProjection::branch_check_credential_context( $package, $selected_provider_option, false );
 
 		return array(
-			'label'                => $label,
-			'uses_credential'      => '' !== $saved_credential_id || $package->is_private() || $uses_public_lookup,
-			'provider_unavailable' => null === $selected_provider_option || false === $selected_provider_option['available'],
+			'label'                => $context['branch_check_label'],
+			'uses_credential'      => $context['branch_check_uses_credential'],
+			'provider_unavailable' => $context['provider_unavailable'],
 		);
+	}
+
+	/**
+	 * Read-only package form repopulation payload at the controller boundary (#1203).
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	private function requested_package_submission(): ?array {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; action handlers own nonce verification before mutations.
+		return isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_booster'] )
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; action handlers own nonce verification before mutations.
+			? $_POST['ran_booster']
+			: null;
 	}
 
 	/** @return BranchCheckOutcome|null */
@@ -1498,21 +1499,35 @@ class Dashboard {
 	 * @return array<string, mixed>
 	 */
 	private function package_index_data( array $packages, PackagePagePresenter $package_view ): array {
-		$providers = $this->provider_settings->build_package_list();
-		$data      = $package_view->index(
+		$providers             = $this->provider_settings->build_package_list();
+		$registered            = array_column( $providers, 'code' );
+		$provider_restore_args = array();
+		$type                  = $package_view->get_type();
+		foreach ( $packages as $package ) {
+			if ( ! $package instanceof Package ) {
+				continue;
+			}
+			$code = (string) $package->get_provider_code();
+			if ( ! in_array( $code, $registered, true ) && ! isset( $provider_restore_args[ $code ] ) ) {
+				$provider_restore_args[ $code ] = $this->provider_settings->provider_restore_args( $code );
+			}
+		}
+		$return_args = array( 'return_type' => $type );
+		foreach ( $this->package_list_query_arguments() as $key => $value ) {
+			$return_args[ 'return_' . $key ] = $value;
+		}
+		$data = $package_view->index(
 			$packages,
 			$providers,
 			$this->requested_package_list_state(),
 			$this->deployment_admin,
-			$this->package_push_delivery_evidence( $packages, $providers )
+			$this->package_push_delivery_evidence( $packages, $providers ),
+			fn ( Package $package ): ?array => $this->provider_settings->package_repository_branch_evidence( $type, $package ),
+			$provider_restore_args,
+			$return_args
 		);
-		// Only a provider that is not registered has a restore link, so only its page is looked up.
-		$registered = array_column( $providers, 'code' );
-		foreach ( $packages as $package ) {
-			$code = (string) $package->get_provider_code();
-			if ( ! in_array( $code, $registered, true ) && ! isset( $data['provider_restore_args'][ $code ] ) ) {
-				$data['provider_restore_args'][ $code ] = $this->provider_settings->provider_restore_args( $code );
-			}
+		if ( array() !== $provider_restore_args ) {
+			$data['provider_restore_args'] = $provider_restore_args;
 		}
 
 		return $data;

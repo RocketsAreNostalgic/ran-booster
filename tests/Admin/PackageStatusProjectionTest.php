@@ -1,0 +1,1339 @@
+<?php
+
+declare(strict_types=1);
+
+namespace RAN\Tests\Admin;
+
+require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/WPPluginDependencies.php';
+require_once dirname( __DIR__ ) . '/Support/WPError.php';
+require_once dirname( __DIR__ ) . '/WordPress/ReleaseRecheckWordPressFunctions.php';
+require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+
+use InvalidArgumentException;
+use LogicException;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use ReflectionMethod;
+use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
+use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
+use RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult;
+use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
+use RAN\AddOn\ReleaseTracking\ReleaseTrackingFacade;
+use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
+use RAN\AddOn\ReleaseTracking\ReleaseTrackingResult;
+use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
+use RAN\Admin\AdminPackageProjection;
+use RAN\AdoptionIdentity;
+use RAN\Admin\BulkPackageAction;
+use RAN\Admin\BulkPackageActionFailure;
+use RAN\Admin\BulkPackageActionService;
+use RAN\Admin\DeploymentAdminPresenter;
+use RAN\Admin\PackagePagePresenter;
+use RAN\Admin\PackageStatusProjection;
+use RAN\Admin\ProviderRepositoryRowsNormalizer;
+use RAN\Admin\ReleaseManagement\ManagedReleaseBrowser;
+use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
+use RAN\Admin\ReleaseManagement\ReleaseManagementDisplay;
+use stdClass;
+use RAN\Deployment\DeploymentAttempt;
+use RAN\Deployment\DeploymentCoordinator;
+use RAN\Deployment\DeploymentPolicy;
+use RAN\ManagedRepository;
+use RAN\Package;
+use RAN\PackageSource;
+use RAN\Plugin;
+use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
+use RAN\Secrets\EncryptedSecretsEnvelopeCodec;
+use RAN\Secrets\SecretsFile;
+use RAN\Storage\PluginNotFound;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeNotFound;
+use RAN\Storage\ThemeRepository;
+use RAN\Theme;
+use RAN\WordPress\ManagedReleaseStore;
+use RAN\WordPress\ManagedReleaseTargetRegistrar;
+use RAN\WordPress\WordPressUpdaterLock;
+use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
+use RAN\Tests\Secrets\InMemorySiteKeyStore;
+use RuntimeException;
+
+/**
+ * Verifies the unified PackageStatusProjection contract across Managed Plugins
+ * and Managed Themes lists, edit screens, ProviderRepositoryRowsNormalizer,
+ * ReleaseManagementControls/Display, and BulkPackageActionService (#1203).
+ */
+final class PackageStatusProjectionTest extends TestCase {
+
+	private string $temp_dir = '';
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
+	protected function setUp(): void {
+		$this->temp_dir = sys_get_temp_dir() . '/ran-booster-projection-test-' . bin2hex( random_bytes( 6 ) );
+		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
+		$GLOBALS['ran_booster_bulk_active_plugins']              = array();
+		$GLOBALS['ran_booster_repository_admin_capabilities']    = array();
+		$GLOBALS['ran_booster_test_capabilities']                = array(
+			'manage_options' => true,
+			'update_plugins' => true,
+			'update_themes'  => true,
+		);
+		$GLOBALS['ran_booster_recheck_deleted']                  = array();
+		$GLOBALS['ran_booster_recheck_set']                      = array();
+		$GLOBALS['ran_booster_recheck_transients']               = array();
+		$GLOBALS['ran_booster_theme_parity_active_stylesheet']   = '';
+		$GLOBALS['ran_booster_theme_parity_active_template']     = '';
+		$_POST = array();
+	}
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
+	protected function tearDown(): void {
+		unset(
+			$GLOBALS['ran_booster_package_mutation_guard_multisite'],
+			$GLOBALS['ran_booster_bulk_active_plugins'],
+			$GLOBALS['ran_booster_repository_admin_capabilities'],
+			$GLOBALS['ran_booster_test_capabilities'],
+			$GLOBALS['ran_booster_recheck_deleted'],
+			$GLOBALS['ran_booster_recheck_set'],
+			$GLOBALS['ran_booster_recheck_transients'],
+			$GLOBALS['ran_booster_theme_parity_active_stylesheet'],
+			$GLOBALS['ran_booster_theme_parity_active_template']
+		);
+		$_POST = array();
+		if ( '' !== $this->temp_dir && is_dir( $this->temp_dir ) ) {
+			$files = glob( $this->temp_dir . '/*' );
+			if ( is_array( $files ) ) {
+				foreach ( $files as $file ) {
+					if ( is_file( $file ) ) {
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Temporary unit-test directory cleanup.
+						unlink( $file );
+					}
+				}
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Temporary unit-test directory cleanup.
+			rmdir( $this->temp_dir );
+		}
+	}
+
+	/** @return iterable<string, array{string}> */
+	public static function package_types(): iterable {
+		yield 'plugin' => array( 'plugin' );
+		yield 'theme' => array( 'theme' );
+	}
+
+	public function test_credential_and_provider_readiness_matches_across_list_reinstall_and_bulk(): void {
+		$provider = $this->provider_row(
+			available: true,
+			deploy: true,
+			webhooks: true,
+			profiles: array(
+				array(
+					'id'         => 'cred-ok',
+					'label'      => 'Valid credential',
+					'kind'       => 'token',
+					'kind_label' => 'Token',
+					'detail'     => '',
+					'source'     => 'sidecar',
+					'configured' => true,
+				),
+			)
+		);
+
+		$anonymous_public = $this->make_package( 'plugin', 'anon/anon.php', 'Anonymous Public', is_private: false, credential_id: '' );
+		$public_missing   = $this->make_package( 'plugin', 'pub-cred/pub-cred.php', 'Public Missing Cred', is_private: false, credential_id: 'cred-missing' );
+		$private_missing  = $this->make_package( 'plugin', 'priv/priv.php', 'Private Missing Cred', is_private: true, credential_id: '' );
+		$unknown_privacy  = $this->make_package( 'plugin', 'unk/unk.php', 'Unknown Privacy', is_private: null, credential_id: '' );
+		$missing_provider = $this->make_package( 'plugin', 'off/off.php', 'Offline Provider', provider_code: 'missing', is_private: false, credential_id: '' );
+
+		// 1. Anonymous public repository with NO selected credential passes everywhere.
+		self::assertFalse( PackageStatusProjection::requires_credential( $anonymous_public ) );
+		$anon_readiness = PackageStatusProjection::readiness( $anonymous_public, $provider );
+		self::assertTrue( $anon_readiness['credential_available'] );
+		self::assertNull( $anon_readiness['blocking_reason'] );
+		self::assertTrue( PackagePagePresenter::reinstall_eligibility( $anonymous_public, $provider, null )['can_run'] );
+
+		// 2. Public repository with an explicitly selected unavailable credential FAILS consistently
+		// on list, reinstall eligibility, AND BulkPackageActionService (#1192, #1203).
+		self::assertTrue( PackageStatusProjection::requires_credential( $public_missing ) );
+		$pub_readiness = PackageStatusProjection::readiness( $public_missing, $provider );
+		self::assertFalse( $pub_readiness['credential_available'] );
+		self::assertSame( 'credential_unavailable', $pub_readiness['blocking_reason'] );
+		self::assertFalse( PackagePagePresenter::reinstall_eligibility( $public_missing, $provider, null )['can_run'] );
+
+		$pub_row = PackageStatusProjection::list_row(
+			$public_missing,
+			PackagePagePresenter::plugin(),
+			$provider,
+			array(),
+			array(),
+			array(),
+			array(),
+			false,
+			false,
+			false,
+			null,
+			null,
+			array(),
+			true
+		);
+		self::assertSame( 'Credential unavailable', $pub_row['prominent_status']['label'] ?? null );
+		self::assertSame( 'error', $pub_row['prominent_status']['tone'] ?? null );
+		self::assertFalse( $pub_row['reinstall_can_run'] );
+		self::assertStringContainsString( 'this repository cannot be updated.', (string) $pub_row['status_line'] );
+		self::assertSame( 'Public; credential missing', $pub_row['access_label'] );
+
+		// 3. Private and unknown-privacy packages without a valid credential FAIL consistently.
+		foreach ( array( $private_missing, $unknown_privacy ) as $package ) {
+			self::assertTrue( PackageStatusProjection::requires_credential( $package ) );
+			$readiness = PackageStatusProjection::readiness( $package, $provider );
+			self::assertFalse( $readiness['credential_available'] );
+			self::assertSame( 'credential_unavailable', $readiness['blocking_reason'] );
+			self::assertFalse( PackagePagePresenter::reinstall_eligibility( $package, $provider, null )['can_run'] );
+		}
+
+		// 4. BulkPackageActionService enforces the exact same readiness verdict and #1176 Disabled exception.
+		$service = $this->bulk_service(
+			array(
+				$anonymous_public,
+				$public_missing,
+				$private_missing,
+				$unknown_privacy,
+				$missing_provider,
+			),
+			credential_ids: array()
+		);
+
+		// Anonymous public passes policy-manual.
+		$anon_result = $service->execute( $this->bulk_action( 'policy-manual', $anonymous_public ) );
+		self::assertSame( 1, $anon_result->changed );
+
+		// Public with missing credential, private without credential, and unknown privacy without credential all fail bulk.
+		foreach ( array( $public_missing, $private_missing, $unknown_privacy ) as $package ) {
+			$identifier = (string) $package->get_identifier();
+			try {
+				$service->execute( $this->bulk_action( 'policy-manual', $package ) );
+				self::fail( 'Expected BulkPackageActionFailure for ' . $identifier );
+			} catch ( BulkPackageActionFailure $failure ) {
+				self::assertSame( 'credential_unavailable', $failure->reason, $identifier );
+			}
+
+			$queue_result = $service->execute( $this->bulk_action( 'queue-update', $package ) );
+			self::assertSame( 0, $queue_result->queued, $identifier );
+			self::assertSame( array( 'credential_unavailable' => 1 ), $queue_result->skipped_by_reason, $identifier );
+		}
+
+		// #1176: unavailable provider allows ONLY policy-disabled; manual, automatic, and queue-update skip.
+		$disabled_result = $service->execute( $this->bulk_action( 'policy-disabled', $missing_provider ) );
+		self::assertSame( 1, $disabled_result->changed );
+		self::assertSame( array(), $disabled_result->skipped_by_reason );
+
+		// #1176: setting Disabled also succeeds when the credential is unavailable.
+		$disabled_cred_result = $service->execute( $this->bulk_action( 'policy-disabled', $public_missing ) );
+		self::assertSame( 1, $disabled_cred_result->changed );
+
+		foreach ( array( 'policy-manual', 'policy-automatic', 'queue-update' ) as $operation ) {
+			$result = $service->execute( $this->bulk_action( $operation, $missing_provider ) );
+			self::assertSame( 0, $result->changed, $operation );
+			self::assertSame( 0, $result->queued, $operation );
+			self::assertSame( array( 'provider_unavailable' => 1 ), $result->skipped_by_reason, $operation );
+		}
+	}
+
+	public function test_shared_vocabulary_matches_provider_repository_rows_normalizer(): void {
+		$normalizer = new ProviderRepositoryRowsNormalizer();
+		$projected  = $normalizer->project(
+			array(
+				array(
+					'repository_id'       => '101',
+					'target'              => 'owner/example',
+					'url'                 => 'https://github.com/owner/example',
+					'source'              => 'release_asset',
+					'sources'             => array( 'release_asset' ),
+					'deployment_policies' => array(
+						'automatic' => 1,
+						'manual'    => 0,
+						'disabled'  => 0,
+					),
+					'package_references'  => array( 'example/example.php' ),
+				),
+				array(
+					'repository_id'       => '102',
+					'target'              => 'owner/branch-repo',
+					'url'                 => 'https://github.com/owner/branch-repo',
+					'source'              => 'branch',
+					'sources'             => array( 'branch' ),
+					'deployment_policies' => array(
+						'automatic' => 0,
+						'manual'    => 1,
+						'disabled'  => 0,
+					),
+					'package_references'  => array( 'branch/branch.php' ),
+				),
+			),
+			'gh',
+			'GitHub',
+			'GitHub webhooks',
+			'GitHub secret',
+			'https://example.test/wp-json/ran-booster/v1/webhooks/gh',
+			true,
+			array(
+				'by_id'         => array(),
+				'by_repository' => array(),
+			),
+			null,
+			'',
+			static fn (): string => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories',
+			null
+		);
+
+		$rows = array_values( $projected['rows'] );
+		self::assertSame( PackageStatusProjection::source_label( PackageSource::RELEASE_ASSET ), $rows[0]['source_label'] );
+		self::assertSame( PackageStatusProjection::source_label( PackageSource::RELEASE_ASSET ), $rows[0]['management_label'] );
+		self::assertSame( PackageStatusProjection::policy_label( DeploymentPolicy::AUTOMATIC ), $rows[0]['policies'][0]['label'] );
+		self::assertSame( PackageStatusProjection::policy_tone( DeploymentPolicy::AUTOMATIC ), $rows[0]['policies'][0]['tone'] );
+
+		self::assertSame( PackageStatusProjection::source_label( PackageSource::BRANCH ), $rows[1]['source_label'] );
+		self::assertSame( PackageStatusProjection::policy_label( DeploymentPolicy::MANUAL ), $rows[1]['management_label'] );
+		self::assertSame( PackageStatusProjection::policy_label( DeploymentPolicy::MANUAL ), $rows[1]['policies'][0]['label'] );
+		self::assertSame( PackageStatusProjection::policy_tone( DeploymentPolicy::MANUAL ), $rows[1]['policies'][0]['tone'] );
+	}
+
+	#[DataProvider( 'package_types' )]
+	public function test_list_rows_render_subfolder_pill_release_tracks_version_without_commit_and_branch_last_check( string $type ): void {
+		$presenter = 'plugin' === $type ? PackagePagePresenter::plugin() : PackagePagePresenter::theme();
+		$provider  = $this->provider_row(
+			available: true,
+			deploy: true,
+			webhooks: true,
+			profiles: array(
+				array(
+					'id'         => 'cred-1',
+					'label'      => 'Deploy Token',
+					'kind'       => 'token',
+					'kind_label' => 'Token',
+					'detail'     => '',
+					'source'     => 'sidecar',
+					'configured' => true,
+				),
+			)
+		);
+
+		$branch_sub      = $this->make_package(
+			$type,
+			'plugin' === $type ? 'sub/sub.php' : 'sub-theme',
+			'Branch Subfolder',
+			branch: 'main',
+			subdirectory: 'packages/' . $type,
+			version: '2.4.1',
+			credential_id: 'cred-1'
+		);
+		$branch_root     = $this->make_package(
+			$type,
+			'plugin' === $type ? 'root/root.php' : 'root-theme',
+			'Branch Root',
+			branch: 'develop',
+			subdirectory: '',
+			version: '1.3.0',
+			credential_id: ''
+		);
+		$release_stable  = $this->make_package(
+			$type,
+			'plugin' === $type ? 'rel-stable/rel-stable.php' : 'rel-stable-theme',
+			'Release Stable',
+			source: PackageSource::RELEASE_ASSET,
+			version: '3.0.0'
+		);
+		$release_preview = $this->make_package(
+			$type,
+			'plugin' === $type ? 'rel-preview/rel-preview.php' : 'rel-preview-theme',
+			'Release Preview',
+			source: PackageSource::RELEASE_ASSET,
+			version: '3.1.0-beta.1'
+		);
+
+		$succeeded = DeploymentAttempt::from_database(
+			array(
+				'id'                      => 9,
+				'correlation_id'          => str_repeat( 'a', 32 ),
+				'source'                  => 'manual',
+				'operation'               => 'update',
+				'package_type'            => $type,
+				'package_slug'            => 'sub',
+				'package_source'          => 'branch',
+				'package_source_revision' => 1,
+				'release_identity'        => null,
+				'provider'                => 'gh',
+				'provider_repository_id'  => 'repo-1',
+				'requested_ref'           => 'main',
+				'resolved_ref'            => 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
+				'delivery_id'             => null,
+				'delivery_digest'         => null,
+				'state'                   => 'succeeded',
+				'mutation_started_at'     => '2026-07-19 00:00:00',
+				'outcome_code'            => 'deployed',
+				'request_json'            => '{"repository":"owner/example","credential_id":null,"private":false,"configured_branch":"main","package_slug":"sub","subdirectory":"packages/' . $type . '","deployment_policy":"manual","initiating_user_id":1,"maximum_artifact_bytes":52428800}',
+				'created_at'              => '2026-07-19 00:00:00',
+				'finished_at'             => '2026-07-19 00:00:05',
+				'resolved_at'             => null,
+				'resolved_by'             => null,
+			)
+		);
+
+		$sub_id     = (string) $branch_sub->get_identifier();
+		$root_id    = (string) $branch_root->get_identifier();
+		$stable_id  = (string) $release_stable->get_identifier();
+		$preview_id = (string) $release_preview->get_identifier();
+
+		$html = $this->render_index(
+			$presenter,
+			array( $branch_sub, $branch_root, $release_stable, $release_preview ),
+			array( $provider ),
+			array(
+				'items'       => array(
+					$sub_id    => array(
+						'latest'          => $succeeded,
+						'last_successful' => $succeeded,
+						'check'           => null,
+					),
+					$stable_id => array(
+						'latest'          => null,
+						'last_successful' => null,
+						'check'           => array(
+							'available'           => true,
+							'latest'              => array(
+								'id'      => 42,
+								'sort_at' => '2026-07-24 20:00:00',
+								'status'  => 'ok',
+								'reason'  => 'current',
+								'message' => 'Release check passed.',
+							),
+							'observation'         => null,
+							'earlier'             => null,
+							'earlier_observation' => null,
+						),
+					),
+				),
+				'unavailable' => false,
+			),
+			array(
+				$stable_id  => array(
+					'channel' => 'stable',
+					'status'  => 'Version 3.0.0 is installed. No newer eligible release was found.',
+					'badges'  => array(),
+				),
+				$preview_id => array(
+					'channel' => 'prerelease',
+					'status'  => 'Version 3.1.0-beta.1 is installed. No newer eligible release was found.',
+					'badges'  => array(),
+				),
+			),
+			array(
+				$sub_id  => array(
+					'outcome'    => 'credential_rejected',
+					'checked_at' => '2026-07-20T12:30:00Z',
+				),
+				$root_id => null,
+			)
+		);
+
+		// 1. Branch row with subdirectory renders Branch · main + neutral subfolder pill; root row has no extra pill.
+		self::assertMatchesRegularExpression(
+			'/<p class="ran-booster-package-row__management">\s*Branch · main <span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">packages\/' . preg_quote( $type, '/' ) . '<\/span>\s*<\/p>/',
+			$html
+		);
+		self::assertMatchesRegularExpression(
+			'/<p class="ran-booster-package-row__management">\s*Branch · develop\s*<\/p>/',
+			$html
+		);
+
+		// 2. Releases rows render Stable track and Preview track.
+		self::assertMatchesRegularExpression( '/<p class="ran-booster-package-row__management">\s*Releases · Stable track\s*<\/p>/', $html );
+		self::assertMatchesRegularExpression( '/<p class="ran-booster-package-row__management">\s*Releases · Preview track\s*<\/p>/', $html );
+
+		// 3. List rows show installed version only in visible text, never the commit hash, while preserving PR #1546 confirm context.
+		self::assertStringContainsString( '<dd>2.4.1</dd>', $html );
+		self::assertStringContainsString( 'data-reinstall-confirm-context="Installed: main @ a1b2c3d"', $html );
+		$without_confirm_attr = (string) preg_replace( '/data-reinstall-confirm-context="[^"]*"/', '', $html );
+		self::assertStringNotContainsString( 'a1b2c3d', $without_confirm_attr );
+
+		// 4. Branch row Package details renders Last recorded check from RepositoryBranchCheckEvidenceStore (#1474 reason) or "No check recorded", and Last activity shows deployment date.
+		self::assertStringContainsString( '<dt>Last recorded check</dt>', $html );
+		self::assertStringContainsString( '<time datetime="2026-07-20T12:30:00Z">2026-07-20 12:30:00</time> — The Git provider rejected the credential &quot;Deploy Token&quot;. Replace or update it.', $html );
+		$visible_text = (string) preg_replace( '/<[^>]+>/', '', $html );
+		self::assertStringContainsString( '2026-07-20 12:30:00', $visible_text );
+		self::assertDoesNotMatchRegularExpression( '/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/', $visible_text );
+		self::assertStringContainsString( 'No check recorded', $html );
+		self::assertStringContainsString( '<span>2026-07-19 00:00:05</span>', $html );
+
+		// 5. Releases row keeps its Last recorded check with timestamp and result.
+		self::assertStringContainsString( '2026-07-24 20:00:00', $html );
+	}
+
+	public function test_branch_last_check_screens_unowned_credential_label_without_credential_authority(): void {
+		$provider = $this->provider_row(
+			available: true,
+			deploy: true,
+			webhooks: true,
+			profiles: array(
+				array(
+					'id'         => 'default-cred',
+					'label'      => 'Shared Org Secret',
+					'kind'       => 'token',
+					'kind_label' => 'Token',
+					'detail'     => '',
+					'source'     => 'sidecar',
+					'configured' => true,
+				),
+			),
+			default_credential_id: 'default-cred'
+		);
+		// Private package using provider default (not an explicit own saved credential).
+		$package = $this->make_package( 'plugin', 'priv/priv.php', 'Private Default Cred', is_private: true, credential_id: '' );
+
+		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = false;
+		$row = PackageStatusProjection::list_row(
+			$package,
+			PackagePagePresenter::plugin(),
+			$provider,
+			array(),
+			array(),
+			array(),
+			array(),
+			false,
+			false,
+			false,
+			array(
+				'outcome'    => 'credential_rejected',
+				'checked_at' => '2026-07-20T12:30:00Z',
+			),
+			null,
+			array(),
+			false
+		);
+
+		self::assertIsArray( $row['branch_check'] );
+		self::assertStringNotContainsString( 'Shared Org Secret', (string) $row['branch_check']['message'] );
+		self::assertStringContainsString( 'The Git provider rejected the selected credential.', (string) $row['branch_check']['message'] );
+	}
+
+	#[DataProvider( 'package_types' )]
+	public function test_release_status_batches_100_and_101_packages_and_renders_every_row_without_fallback( string $type ): void {
+		$presenter = 'plugin' === $type ? PackagePagePresenter::plugin() : PackagePagePresenter::theme();
+		$provider  = $this->provider_row( available: true, deploy: true, webhooks: true, profiles: array() );
+
+		foreach ( array( 100, 101 ) as $count ) {
+			$packages    = array();
+			$projections = array();
+			$base_rows   = array();
+			$statuses    = array();
+			for ( $i = 1; $i <= $count; $i++ ) {
+				$id               = 'plugin' === $type
+					? sprintf( 'pkg-%03d/pkg-%03d.php', $i, $i )
+					: sprintf( 'theme-%03d', $i );
+				$channel          = 0 === $i % 2 ? 'prerelease' : 'stable';
+				$packages[]       = $this->make_package(
+					$type,
+					$id,
+					sprintf( 'Package %03d', $i ),
+					source: PackageSource::RELEASE_ASSET,
+					source_revision: 3,
+					version: '1.0.0'
+				);
+				$projections[]    = new AdminPackageProjection(
+					$type,
+					$id,
+					sprintf( 'Package %03d', $i ),
+					'gh',
+					'release_asset',
+					3,
+					'manual',
+					'https://example.test/wp-admin/admin.php?page=' . $presenter->get_page_slug() . '&package=' . rawurlencode( $id )
+				);
+				$base_rows[ $id ] = array( 'name' => sprintf( 'Package %03d', $i ) );
+				$statuses[ $id ]  = $this->release_status( $type, $id, channel: $channel, revision: 3 );
+			}
+
+			$facade   = new StrictBatchReleaseTrackingFacade( $statuses );
+			$controls = $this->release_controls( $facade );
+
+			$extension_rows = $controls->filter_management_rows( $base_rows, $type, $projections );
+			self::assertCount( $count, $extension_rows );
+			self::assertSame(
+				100 === $count ? array( 100 ) : array( 100, 1 ),
+				$facade->batch_sizes,
+				sprintf( '%s count %d must stay batched within 100-item facade limit', $type, $count )
+			);
+			self::assertSame( 0, $facade->single_status_reads );
+
+			$html = $this->render_index(
+				$presenter,
+				$packages,
+				array( $provider ),
+				array(
+					'items'       => array(),
+					'unavailable' => false,
+				),
+				$extension_rows,
+				array()
+			);
+
+			self::assertSame(
+				$count,
+				substr_count( $html, 'Version 1.0.0 is installed. No newer eligible release was found.' ),
+				sprintf( 'Every rendered row for %s count %d must show its exact release status', $type, $count )
+			);
+			self::assertStringNotContainsString( 'Installed package is current', $html );
+			self::assertStringNotContainsString( 'Release status unavailable', $html );
+			self::assertStringContainsString( 'Releases · Stable track', $html );
+			self::assertStringContainsString( 'Releases · Preview track', $html );
+		}
+	}
+
+	public function test_native_release_tracking_facade_retains_100_identifier_input_bound(): void {
+		$plugins   = $this->createStub( PluginRepository::class );
+		$themes    = $this->createStub( ThemeRepository::class );
+		$store     = new ManagedReleaseStore();
+		$lock      = $this->createStub( WordPressUpdaterLock::class );
+		$providers = new ProviderRegistry();
+		$registrar = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $providers );
+		$facade    = new NativeReleaseTrackingFacade( $plugins, $themes, $store, $registrar, $lock, $providers );
+
+		$identifiers = array();
+		for ( $i = 1; $i <= 101; $i++ ) {
+			$identifiers[] = sprintf( 'pkg-%03d/pkg-%03d.php', $i, $i );
+		}
+
+		$this->expectException( InvalidArgumentException::class );
+		$this->expectExceptionMessage( 'Too many release tracking statuses were requested.' );
+		$facade->statuses( 'plugin', $identifiers );
+	}
+
+	#[DataProvider( 'package_types' )]
+	public function test_single_failed_or_mismatched_release_projection_isolates_fault_and_never_appears_ready( string $type ): void {
+		$presenter = 'plugin' === $type ? PackagePagePresenter::plugin() : PackagePagePresenter::theme();
+		$provider  = $this->provider_row( available: true, deploy: true, webhooks: true, profiles: array() );
+
+		$healthy_stable_id  = 'plugin' === $type ? 'good-a/good-a.php' : 'good-a';
+		$healthy_preview_id = 'plugin' === $type ? 'good-b/good-b.php' : 'good-b';
+		$throwing_id        = 'plugin' === $type ? 'broken/broken.php' : 'broken-theme';
+		$mismatched_id      = 'plugin' === $type ? 'stale/stale.php' : 'stale-theme';
+
+		$specs = array(
+			$healthy_stable_id  => 'Healthy Stable',
+			$healthy_preview_id => 'Healthy Preview',
+			$throwing_id        => 'Throwing Release',
+			$mismatched_id      => 'Mismatched Source Release',
+		);
+
+		$packages    = array();
+		$projections = array();
+		$base_rows   = array();
+		foreach ( $specs as $id => $name ) {
+			$packages[]       = $this->make_package( $type, $id, $name, source: PackageSource::RELEASE_ASSET, source_revision: 3, version: '1.0.0' );
+			$projections[]    = new AdminPackageProjection(
+				$type,
+				$id,
+				$name,
+				'gh',
+				'release_asset',
+				3,
+				'manual',
+				'https://example.test/wp-admin/admin.php?page=' . $presenter->get_page_slug() . '&package=' . rawurlencode( $id )
+			);
+			$base_rows[ $id ] = array( 'name' => $name );
+		}
+
+		$facade = new StrictBatchReleaseTrackingFacade(
+			array(
+				$healthy_stable_id  => $this->release_status( $type, $healthy_stable_id, channel: 'stable', revision: 3 ),
+				$healthy_preview_id => $this->release_status( $type, $healthy_preview_id, channel: 'prerelease', revision: 3 ),
+				// Mismatched source (`branch` instead of `release_asset`) must be rejected.
+				$mismatched_id      => $this->release_status( $type, $mismatched_id, source: 'branch', channel: 'stable', revision: 3 ),
+			),
+			throwing_identifiers: array( $throwing_id )
+		);
+
+		$controls       = $this->release_controls( $facade );
+		$extension_rows = $controls->filter_management_rows( $base_rows, $type, $projections );
+
+		// Healthy rows preserve exact release status and channel; throwing & mismatched rows are explicitly unavailable.
+		self::assertSame( 'stable', $extension_rows[ $healthy_stable_id ]['channel'] ?? null );
+		self::assertSame( 'prerelease', $extension_rows[ $healthy_preview_id ]['channel'] ?? null );
+		self::assertSame( 'Published release status is temporarily unavailable. Try again.', $extension_rows[ $throwing_id ]['status'] ?? null );
+		self::assertSame( 'Release status unavailable', $extension_rows[ $throwing_id ]['badges'][0]['label'] ?? null );
+		self::assertSame( 'Published release status is temporarily unavailable. Try again.', $extension_rows[ $mismatched_id ]['status'] ?? null );
+		self::assertSame( 'Release status unavailable', $extension_rows[ $mismatched_id ]['badges'][0]['label'] ?? null );
+
+		$html = $this->render_index(
+			$presenter,
+			$packages,
+			array( $provider ),
+			array(
+				'items'       => array(),
+				'unavailable' => false,
+			),
+			$extension_rows,
+			array()
+		);
+
+		self::assertSame( 2, substr_count( $html, 'Version 1.0.0 is installed. No newer eligible release was found.' ) );
+		self::assertSame( 2, substr_count( $html, 'Release status unavailable' ) );
+		self::assertSame( 2, substr_count( $html, 'Published release status is temporarily unavailable. Try again.' ) );
+		self::assertStringNotContainsString( 'Installed package is current', $html );
+	}
+
+	public function test_missing_release_management_status_never_renders_installed_package_is_current(): void {
+		$presenter = PackagePagePresenter::plugin();
+		$provider  = $this->provider_row( available: true, deploy: true, webhooks: true, profiles: array() );
+		$manual    = $this->make_package( 'plugin', 'manual-rel/manual-rel.php', 'Manual Release', source: PackageSource::RELEASE_ASSET );
+		$automatic = $this->make_package( 'plugin', 'auto-rel/auto-rel.php', 'Auto Release', source: PackageSource::RELEASE_ASSET );
+		$automatic->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
+
+		foreach ( array( $manual, $automatic ) as $package ) {
+			$row = PackageStatusProjection::list_row(
+				$package,
+				$presenter,
+				$provider,
+				array(),
+				array(),
+				array(),
+				array(),
+				false,
+				false,
+				false,
+				null,
+				null,
+				array(),
+				true
+			);
+
+			self::assertSame( 'Published release status is temporarily unavailable. Try again.', $row['status_line'] );
+			self::assertSame(
+				array(
+					'label' => 'Release status unavailable',
+					'tone'  => 'warning',
+				),
+				$row['prominent_status']
+			);
+			self::assertStringNotContainsString( 'Installed package is current', (string) $row['status_line'] );
+		}
+
+		// An unknown `channel` in `ran_booster_admin_package_management_rows` is rejected by normalize_extension_rows()
+		// (order-independent direct check), causing extension_rows() to degrade cleanly without claiming the package is current.
+		$projection = new AdminPackageProjection(
+			'plugin',
+			'manual-rel/manual-rel.php',
+			'Manual Release',
+			'gh',
+			'release_asset',
+			1,
+			'manual',
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=manual-rel%2Fmanual-rel.php'
+		);
+		$base_rows  = array(
+			'manual-rel/manual-rel.php' => array(
+				'badges' => array(),
+				'status' => '',
+			),
+		);
+		$normalize  = new ReflectionMethod( $presenter, 'normalize_extension_rows' );
+		$rejected   = null;
+		try {
+			$normalize->invoke(
+				$presenter,
+				array(
+					'manual-rel/manual-rel.php' => array(
+						'badges'  => array(),
+						'status'  => 'Version 1.0.0 is installed. No newer eligible release was found.',
+						'channel' => 'nightly',
+					),
+				),
+				array( 'manual-rel/manual-rel.php' => $projection ),
+				$base_rows
+			);
+		} catch ( LogicException $failure ) {
+			$rejected = $failure;
+		}
+		self::assertInstanceOf( LogicException::class, $rejected );
+		self::assertSame( 'Package management channel must be a known release track.', $rejected->getMessage() );
+
+		$index_data = $presenter->index(
+			array( $manual ),
+			array( $provider ),
+			array(
+				'search'    => '',
+				'provider'  => '',
+				'source'    => '',
+				'policy'    => '',
+				'attention' => '',
+			),
+			new DeploymentAdminPresenter()
+		);
+		$manual_row = $index_data['package_rows']['manual-rel/manual-rel.php'] ?? null;
+		self::assertIsArray( $manual_row );
+		self::assertSame( 'Published release status is temporarily unavailable. Try again.', $manual_row['status_line'] );
+		self::assertSame( 'Release status unavailable', $manual_row['prominent_status']['label'] ?? null );
+	}
+
+	public function test_present_management_isolates_a_throwing_row_from_healthy_rows(): void {
+		$display = new ReleaseManagementDisplay();
+		$healthy = new AdminPackageProjection(
+			'plugin',
+			'healthy/healthy.php',
+			'Healthy Plugin',
+			'gh',
+			'release_asset',
+			1,
+			'manual',
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=healthy%2Fhealthy.php'
+		);
+		$broken  = new AdminPackageProjection(
+			'plugin',
+			'broken/broken.php',
+			'Broken Plugin',
+			'gh',
+			'release_asset',
+			1,
+			'manual',
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=broken%2Fbroken.php'
+		);
+		$rows    = array(
+			'healthy/healthy.php' => array(
+				'badges' => array(),
+				'status' => '',
+			),
+			'broken/broken.php'   => array(
+				'badges' => array(),
+				'status' => new stdClass(),
+			),
+		);
+
+		$presented = $display->present_management(
+			$rows,
+			'plugin',
+			array( $healthy, $broken ),
+			array(
+				'healthy/healthy.php' => $this->release_status( 'plugin', 'healthy/healthy.php', channel: 'stable', revision: 1 ),
+				'broken/broken.php'   => $this->release_status( 'plugin', 'broken/broken.php', channel: 'stable', revision: 1 ),
+			)
+		);
+
+		self::assertSame( 'stable', $presented['healthy/healthy.php']['channel'] ?? null );
+		self::assertSame( 'Version 1.0.0 is installed. No newer eligible release was found.', $presented['healthy/healthy.php']['status'] ?? null );
+		self::assertSame( 'Published release status is temporarily unavailable. Try again.', $presented['broken/broken.php']['status'] ?? null );
+		self::assertSame( 'Release status unavailable', $presented['broken/broken.php']['badges'][0]['label'] ?? null );
+	}
+
+	public function test_index_loads_branch_check_evidence_only_for_filtered_branch_packages(): void {
+		$presenter = PackagePagePresenter::plugin();
+		$provider  = $this->provider_row( available: true, deploy: true, webhooks: true, profiles: array() );
+		$branch_a  = $this->make_package( 'plugin', 'alpha/alpha.php', 'Alpha Branch', source: PackageSource::BRANCH );
+		$branch_b  = $this->make_package( 'plugin', 'beta/beta.php', 'Beta Branch', source: PackageSource::BRANCH );
+		$release_c = $this->make_package( 'plugin', 'gamma/gamma.php', 'Gamma Release', source: PackageSource::RELEASE_ASSET );
+		$packages  = array( $branch_a, $branch_b, $release_c );
+
+		$queried = array();
+		$loader  = static function ( Package $package ) use ( &$queried ): array {
+			$queried[] = (string) $package->get_identifier();
+
+			return array(
+				'outcome'    => 'verified',
+				'checked_at' => '2026-11-29T16:12:03Z',
+			);
+		};
+
+		// Filtering to Releases invokes the branch evidence loader zero times.
+		$presenter->index(
+			$packages,
+			array( $provider ),
+			array(
+				'search'    => '',
+				'provider'  => '',
+				'source'    => 'release_asset',
+				'policy'    => '',
+				'attention' => '',
+			),
+			new DeploymentAdminPresenter(),
+			array(),
+			$loader
+		);
+		self::assertSame( array(), $queried );
+
+		// Filtering by search to Alpha loads branch evidence only for Alpha.
+		$result = $presenter->index(
+			$packages,
+			array( $provider ),
+			array(
+				'search'    => 'Alpha',
+				'provider'  => '',
+				'source'    => '',
+				'policy'    => '',
+				'attention' => '',
+			),
+			new DeploymentAdminPresenter(),
+			array(),
+			$loader
+		);
+		self::assertSame( array( 'alpha/alpha.php' ), $queried );
+		self::assertSame( '2026-11-29 16:12:03', $result['package_rows']['alpha/alpha.php']['branch_check']['checked_at'] ?? null );
+		self::assertSame( '2026-11-29T16:12:03Z', $result['package_rows']['alpha/alpha.php']['branch_check']['checked_at_datetime'] ?? null );
+	}
+
+	/**
+	 * @param list<Package>                    $packages
+	 * @param list<array<string, mixed>>       $package_providers
+	 * @param array<string, mixed>             $package_activity
+	 * @param array<string, array<string, mixed>> $package_extension_rows
+	 * @param array<string, array<string, mixed>|null> $package_branch_check_evidence
+	 */
+	private function render_index(
+		PackagePagePresenter $package_view,
+		array $packages,
+		array $package_providers,
+		array $package_activity,
+		array $package_extension_rows,
+		array $package_branch_check_evidence
+	): string {
+		$messages = array();
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/index.php';
+		$html = (string) ob_get_clean();
+		unset( $package_view, $packages, $package_providers, $package_activity, $package_extension_rows, $package_branch_check_evidence, $messages );
+
+		return $html;
+	}
+
+	/**
+	 * @param list<array<string, mixed>> $profiles
+	 * @return array<string, mixed>
+	 */
+	private function provider_row(
+		bool $available,
+		bool $deploy,
+		bool $webhooks,
+		array $profiles,
+		string $default_credential_id = ''
+	): array {
+		return array(
+			'code'                  => 'gh',
+			'label'                 => 'GitHub',
+			'available'             => $available,
+			'browse'                => true,
+			'deploy'                => $deploy,
+			'webhooks'              => $webhooks,
+			'default_credential_id' => $default_credential_id,
+			'credential_profiles'   => $profiles,
+			'public_lookup'         => null,
+		);
+	}
+
+	private function make_package(
+		string $type,
+		string $identifier,
+		string $name,
+		string $provider_code = 'gh',
+		?bool $is_private = false,
+		string $credential_id = '',
+		string $branch = 'main',
+		string $subdirectory = '',
+		PackageSource $source = PackageSource::BRANCH,
+		int $source_revision = 1,
+		string $version = '1.0.0'
+	): Package {
+		$package = 'plugin' === $type
+			? new ProjectionFixturePlugin( $identifier, $name, $version, null === $is_private )
+			: new ProjectionFixtureTheme( $identifier, $name, $version, null === $is_private );
+		$package->set_deployment_policy( DeploymentPolicy::MANUAL );
+		$package->set_source( $source, $source_revision );
+
+		$repo = new ManagedRepository(
+			$provider_code,
+			'owner/example',
+			'repo-' . $identifier,
+			$branch,
+			true === $is_private,
+			'' === $credential_id ? null : $credential_id
+		);
+		$package->set_repository( $repo );
+		$package->set_subdirectory( $subdirectory );
+		$package->set_adoption_token( AdoptionIdentity::create( $provider_code, 'repo-' . $identifier ) );
+
+		return $package;
+	}
+
+	private function bulk_action( string $operation, Package $package ): BulkPackageAction {
+		$identifier = (string) $package->get_identifier();
+
+		return BulkPackageAction::from_input(
+			'plugin',
+			array(
+				'bulk_action'     => $operation,
+				'identifiers'     => array( $identifier ),
+				'adoption_tokens' => array(
+					hash( 'sha256', $identifier ) => (string) AdoptionIdentity::of( $package ),
+				),
+			)
+		);
+	}
+
+	/**
+	 * @param list<Package> $packages
+	 * @param list<string>  $credential_ids
+	 */
+	private function bulk_service( array $packages, array $credential_ids ): BulkPackageActionService {
+		$by_id = array();
+		foreach ( $packages as $package ) {
+			$by_id[ (string) $package->get_identifier() ] = $package;
+		}
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturnCallback(
+			static function ( string $file ) use ( $by_id ): Plugin {
+				$found = $by_id[ $file ] ?? null;
+				if ( ! $found instanceof Plugin ) {
+					throw new PluginNotFound( $file );
+				}
+				return $found;
+			}
+		);
+		$plugins->method( 'set_plugin_deployment_policies' )->willReturnCallback(
+			static fn ( array $snapshots ): array => array(
+				'selected'  => count( $snapshots ),
+				'changed'   => count( $snapshots ),
+				'unchanged' => 0,
+			)
+		);
+		$themes = $this->createStub( ThemeRepository::class );
+		$themes->method( 'booster_theme_from_stylesheet' )->willReturnCallback(
+			static function ( string $stylesheet ) use ( $by_id ): Theme {
+				$found = $by_id[ $stylesheet ] ?? null;
+				if ( ! $found instanceof Theme ) {
+					throw new ThemeNotFound( $stylesheet );
+				}
+				return $found;
+			}
+		);
+
+		$provider  = new ExternalFixtureProvider( 'gh' );
+		$providers = new ProviderRegistry();
+		$providers->register( $provider );
+
+		$policies = new ProviderSecretPolicyCatalog();
+		$policies->register( ProviderCode::parse( 'gh' ), $provider->get_credential_policy(), null );
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Temporary unit-test directory.
+		mkdir( $this->temp_dir, 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Temporary unit-test directory permissions.
+		chmod( $this->temp_dir, 0700 );
+		$secrets_path = $this->temp_dir . '/secrets.json';
+		$secrets      = new SecretsFile(
+			$secrets_path,
+			array(),
+			$policies,
+			new InMemorySiteKeyStore( random_bytes( SODIUM_CRYPTO_SECRETBOX_KEYBYTES ) ),
+			new EncryptedSecretsEnvelopeCodec()
+		);
+		foreach ( $credential_ids as $credential_id ) {
+			$secrets->save_credential(
+				'gh',
+				$credential_id,
+				array(
+					'label'         => 'Stored credential',
+					'kind'          => 'api-key',
+					'configuration' => array( 'tenant' => 'gh' ),
+				),
+				'token-secret-value'
+			);
+		}
+
+		$coordinator = $this->createStub( DeploymentCoordinator::class );
+		$lock        = $this->createStub( WordPressUpdaterLock::class );
+		$lock->method( 'acquire' )->willReturn( 'bulk-lock' );
+		$lock->method( 'release' )->willReturn( true );
+
+		return new BulkPackageActionService( $plugins, $themes, $providers, $secrets, $coordinator, $lock );
+	}
+
+	private function release_status(
+		string $type,
+		string $identifier,
+		string $source = 'release_asset',
+		string $channel = 'stable',
+		int $revision = 3
+	): ReleaseTrackingStatus {
+		return new ReleaseTrackingStatus(
+			$type,
+			$identifier,
+			$source,
+			$revision,
+			'repo-' . $identifier,
+			'manual',
+			new ReleaseTrackingEligibility(
+				ReleaseTrackingEligibility::ELIGIBLE,
+				'https://github.com/owner/example',
+				'example'
+			),
+			new ReleaseTrackingPreflight(
+				ReleaseTrackingPreflight::READY,
+				'example',
+				'1.0.0',
+				'https://github.com/owner/example/releases/tag/v1.0.0'
+			),
+			'example',
+			'1.0.0',
+			'1.0.0',
+			false,
+			'2026-07-24T20:00:00+00:00',
+			'',
+			'',
+			$channel
+		);
+	}
+
+	private function release_controls( StrictBatchReleaseTrackingFacade $facade ): ReleaseManagementControls {
+		$prospective = new ProjectionProspectiveReleaseDouble();
+		$browser     = $this->createStub( ManagedReleaseBrowser::class );
+
+		return new ReleaseManagementControls(
+			$facade,
+			$prospective,
+			static fn (): ProspectiveReleaseResult => ProspectiveReleaseResult::failure( 'unavailable' ),
+			$browser,
+			null,
+			null,
+			static fn (): bool => false
+		);
+	}
+}
+
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused test fixture beside its tests.
+final class ProjectionFixturePlugin extends Plugin {
+	private bool $unknown_privacy;
+
+	public function __construct( string $file = '', string $name = 'Example Plugin', string $version = '1.0.0', bool $unknown_privacy = false ) {
+		$this->file            = $file;
+		$this->name            = $name;
+		$this->version         = $version;
+		$this->unknown_privacy = $unknown_privacy;
+	}
+
+	public function get_private(): mixed {
+		return $this->unknown_privacy ? null : parent::get_private();
+	}
+}
+
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused test fixture beside its tests.
+final class ProjectionFixtureTheme extends Theme {
+	private bool $unknown_privacy;
+
+	public function __construct( string $stylesheet = '', string $name = 'Example Theme', string $version = '1.0.0', bool $unknown_privacy = false ) {
+		$this->stylesheet      = $stylesheet;
+		$this->name            = $name;
+		$this->version         = $version;
+		$this->unknown_privacy = $unknown_privacy;
+	}
+
+	public function get_private(): mixed {
+		return $this->unknown_privacy ? null : parent::get_private();
+	}
+}
+
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused test fixture beside its tests.
+final class StrictBatchReleaseTrackingFacade implements ReleaseTrackingFacade {
+
+	/** @var list<int> */
+	public array $batch_sizes = array();
+
+	public int $single_status_reads = 0;
+
+	/**
+	 * @param array<string, ReleaseTrackingStatus> $statuses
+	 * @param list<string>                         $throwing_identifiers
+	 */
+	public function __construct(
+		private readonly array $statuses,
+		private readonly array $throwing_identifiers = array()
+	) {
+	}
+
+	public function status( string $type, string $identifier ): ReleaseTrackingStatus {
+		unset( $type );
+		++$this->single_status_reads;
+		if ( in_array( $identifier, $this->throwing_identifiers, true ) ) {
+			throw new RuntimeException( 'Simulated per-row status failure.' );
+		}
+		if ( ! isset( $this->statuses[ $identifier ] ) ) {
+			throw new RuntimeException( 'Missing status fixture for ' . $identifier );
+		}
+
+		return $this->statuses[ $identifier ];
+	}
+
+	/**
+	 * @param list<string> $identifiers
+	 * @return array<string, ReleaseTrackingStatus>
+	 */
+	public function statuses( string $type, array $identifiers ): array {
+		unset( $type );
+		if ( count( $identifiers ) > 100 ) {
+			throw new InvalidArgumentException( 'At most 100 package identifiers may be requested at once.' );
+		}
+		$this->batch_sizes[] = count( $identifiers );
+		$out                 = array();
+		foreach ( $identifiers as $identifier ) {
+			if ( in_array( $identifier, $this->throwing_identifiers, true ) ) {
+				throw new RuntimeException( 'Simulated batch failure caused by ' . $identifier );
+			}
+			if ( isset( $this->statuses[ $identifier ] ) ) {
+				$out[ $identifier ] = $this->statuses[ $identifier ];
+			}
+		}
+
+		return $out;
+	}
+
+	public function nonce_action(
+		string $operation,
+		string $type,
+		string $identifier,
+		int $source_revision,
+		string $channel = ''
+	): string {
+		return implode( '|', array( 'release', $operation, $type, $identifier, (string) $source_revision, $channel ) );
+	}
+
+	public function preflight(
+		string $type,
+		string $identifier,
+		int $expected_source_revision,
+		string $channel,
+		string $nonce
+	): ?ReleaseTrackingPreflight {
+		unset( $type, $identifier, $expected_source_revision, $channel, $nonce );
+
+		return null;
+	}
+
+	public function enable(
+		string $type,
+		string $identifier,
+		int $expected_source_revision,
+		string $channel,
+		string $nonce,
+		string $confirmed_older_release_identity = '',
+		string $confirmed_older_release_tag = ''
+	): ReleaseTrackingResult {
+		unset( $type, $identifier, $expected_source_revision, $channel, $nonce, $confirmed_older_release_identity, $confirmed_older_release_tag );
+
+		return ReleaseTrackingResult::failed( 'not_implemented', 'Not implemented.' );
+	}
+
+	public function change_channel(
+		string $type,
+		string $identifier,
+		int $expected_source_revision,
+		string $channel,
+		string $nonce
+	): ReleaseTrackingResult {
+		unset( $type, $identifier, $expected_source_revision, $channel, $nonce );
+
+		return ReleaseTrackingResult::failed( 'not_implemented', 'Not implemented.' );
+	}
+
+	public function refresh(
+		string $type,
+		string $identifier,
+		int $expected_source_revision,
+		string $nonce
+	): ReleaseTrackingResult {
+		unset( $type, $identifier, $expected_source_revision, $nonce );
+
+		return ReleaseTrackingResult::failed( 'not_implemented', 'Not implemented.' );
+	}
+
+	public function return_to_branch(
+		string $type,
+		string $identifier,
+		int $expected_source_revision,
+		string $nonce
+	): ReleaseTrackingResult {
+		unset( $type, $identifier, $expected_source_revision, $nonce );
+
+		return ReleaseTrackingResult::failed( 'not_implemented', 'Not implemented.' );
+	}
+}
+
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused test fixture beside its tests.
+final class ProjectionProspectiveReleaseDouble implements ProspectiveReleaseFacade {
+	public function nonce_action(
+		string $operation,
+		string $type,
+		?string $expected_identifier = null,
+		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL
+	): string {
+		return 'prospective|' . $operation . '|' . $type . '|' . ( $expected_identifier ?? '' ) . '|' . $initial_policy->value;
+	}
+
+	/** @return list<string> */
+	public function supported_provider_codes( string $type ): array {
+		unset( $type );
+
+		return array( 'gh' );
+	}
+
+	/**
+	 * @param array<string, mixed>  $repository_request
+	 * @param 'stable'|'prerelease' $channel
+	 */
+	public function list_candidates(
+		string $type,
+		array $repository_request,
+		string $channel,
+		string $nonce
+	): ProspectiveReleaseResult {
+		unset( $type, $repository_request, $channel, $nonce );
+
+		return ProspectiveReleaseResult::failure( 'not_implemented' );
+	}
+
+	/**
+	 * @param array<string, mixed>  $repository_request
+	 * @param 'stable'|'prerelease' $channel
+	 */
+	public function inspect(
+		string $type,
+		array $repository_request,
+		string $release_id,
+		string $tag,
+		string $channel,
+		string $nonce
+	): ProspectiveReleaseResult {
+		unset( $type, $repository_request, $release_id, $tag, $channel, $nonce );
+
+		return ProspectiveReleaseResult::failure( 'not_implemented' );
+	}
+
+	/**
+	 * @param array<string, mixed>  $repository_request
+	 * @param 'stable'|'prerelease' $channel
+	 */
+	public function install(
+		string $type,
+		array $repository_request,
+		string $release_id,
+		string $tag,
+		string $expected_fingerprint,
+		string $channel,
+		string $nonce,
+		?string $expected_identifier = null,
+		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL
+	): ProspectiveReleaseResult {
+		unset( $type, $repository_request, $release_id, $tag, $expected_fingerprint, $channel, $nonce, $expected_identifier, $initial_policy );
+
+		return ProspectiveReleaseResult::failure( 'not_implemented' );
+	}
+}

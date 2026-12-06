@@ -20,11 +20,17 @@ $package_activity_unavailable    = true === ( $package_activity_payload['unavail
 $package_activity                = isset( $package_activity_payload['items'] ) && is_array( $package_activity_payload['items'] )
 	? $package_activity_payload['items']
 	: array();
+$package_branch_check_evidence   = isset( $package_branch_check_evidence ) && is_array( $package_branch_check_evidence )
+	? $package_branch_check_evidence
+	: array();
 $package_extension_rows          = isset( $package_extension_rows ) && is_array( $package_extension_rows )
 	? $package_extension_rows
 	: array();
 $package_extension_actions       = isset( $package_extension_actions ) && is_array( $package_extension_actions )
 	? $package_extension_actions
+	: array();
+$projected_package_rows          = isset( $package_rows ) && is_array( $package_rows )
+	? $package_rows
 	: array();
 $package_list_state              = isset( $package_list_state ) && is_array( $package_list_state )
 	? array_merge(
@@ -49,7 +55,6 @@ $package_paused                  = isset( $package_paused ) && is_array( $packag
 $package_awaiting_first_push_ids = isset( $package_awaiting_first_push ) && is_array( $package_awaiting_first_push ) ? $package_awaiting_first_push : array();
 $package_working_copies          = isset( $package_working_copies ) && is_array( $package_working_copies ) ? $package_working_copies : array();
 $package_settings_linked         = current_user_can( 'manage_options' );
-$status_link_tags                = static fn ( string $url ): array => $package_settings_linked ? array( '<a href="' . esc_url( $url ) . '">', '</a>' ) : array( '', '' );
 $package_list_total              = isset( $package_list_total ) && is_int( $package_list_total )
 	? max( count( $packages ), $package_list_total )
 	: count( $packages );
@@ -58,47 +63,21 @@ $package_provider_options        = isset( $package_provider_options ) && is_arra
 	: array();
 $extension_action_renderer       = new \RAN\Admin\Component\AdminActionRenderer();
 $package_admin_url               = $package_view->get_admin_url();
-$activity_detail_base_url        = add_query_arg(
-	array(
-		'page'  => 'ran-booster',
-		'tab'   => 'troubleshooting',
-		'panel' => 'activity',
-	),
-	$package_admin_url
-);
-// Activity filters by package through `activity_package`, a JSON triple of provider, type and identity; the older subject keys are ignored with a notice.
-$package_activity_url     = static fn ( string $provider, string $type, string $identifier ): string => $activity_detail_base_url . '&activity_package=' . rawurlencode( (string) wp_json_encode( array( $provider, $type, $identifier ) ) );
-$activity_state_labels    = array(
-	'queued'          => __( 'Queued', 'ran-booster' ),
-	'running'         => __( 'Running', 'ran-booster' ),
-	'succeeded'       => __( 'Succeeded', 'ran-booster' ),
-	'failed'          => __( 'Failed', 'ran-booster' ),
-	'skipped'         => __( 'Skipped', 'ran-booster' ),
-	'needs_attention' => __( 'Needs attention', 'ran-booster' ),
-);
-$activity_badge_variants  = array(
-	'queued'          => 'pending',
-	'running'         => 'pending',
-	'succeeded'       => 'ok',
-	'failed'          => 'error',
-	'skipped'         => 'neutral',
-	'needs_attention' => 'error',
-);
-$bulk_form_id             = 'ran-booster-' . $package_view->get_type() . '-bulk-form';
-$bulk_action_id           = 'ran-booster-' . $package_view->get_type() . '-bulk-action';
-$bulk_select_all_id       = 'ran-booster-' . $package_view->get_type() . '-select-all';
-$bulk_type_label          = strtolower( $package_view->get_plural_label() );
-$bulk_type_singular       = strtolower( $package_view->get_singular_label() );
-$is_plugin_list           = 'plugin' === $package_view->get_type();
-$active_theme_state       = $is_plugin_list ? null : \RAN\Admin\PackagePagePresenter::active_theme_state();
-$install_another_url      = add_query_arg( array( 'page' => $package_view->get_create_page_slug() ) + array_map( 'rawurlencode', $package_return_args ?? array() ), $package_admin_url );
-$clear_filters_url        = add_query_arg( 'page', $package_view->get_page_slug(), $package_admin_url );
-$has_package_list_filters = array() !== array_filter(
+$bulk_form_id                    = 'ran-booster-' . $package_view->get_type() . '-bulk-form';
+$bulk_action_id                  = 'ran-booster-' . $package_view->get_type() . '-bulk-action';
+$bulk_select_all_id              = 'ran-booster-' . $package_view->get_type() . '-select-all';
+$bulk_type_label                 = strtolower( $package_view->get_plural_label() );
+$bulk_type_singular              = strtolower( $package_view->get_singular_label() );
+$is_plugin_list                  = 'plugin' === $package_view->get_type();
+$active_theme_state              = $is_plugin_list ? null : \RAN\Admin\PackagePagePresenter::active_theme_state();
+$install_another_url             = add_query_arg( array( 'page' => $package_view->get_create_page_slug() ) + array_map( 'rawurlencode', $package_return_args ?? array() ), $package_admin_url );
+$clear_filters_url               = add_query_arg( 'page', $package_view->get_page_slug(), $package_admin_url );
+$has_package_list_filters        = array() !== array_filter(
 	$package_list_state,
 	static fn ( mixed $value ): bool => is_string( $value ) && '' !== $value
 );
-$filtered_package_count   = count( $packages );
-$package_list_count_label = $has_package_list_filters
+$filtered_package_count          = count( $packages );
+$package_list_count_label        = $has_package_list_filters
 	? sprintf(
 		/* translators: 1: filtered item count, 2: total item count. */
 		_n( '%1$d of %2$d item', '%1$d of %2$d items', $package_list_total, 'ran-booster' ),
@@ -110,11 +89,6 @@ $package_list_count_label = $has_package_list_filters
 		_n( '%d item', '%d items', $package_list_total, 'ran-booster' ),
 		$package_list_total
 	);
-$policy_labels = array(
-	\RAN\Deployment\DeploymentPolicy::DISABLED->value  => __( 'Disabled', 'ran-booster' ),
-	\RAN\Deployment\DeploymentPolicy::MANUAL->value    => __( 'Manual', 'ran-booster' ),
-	\RAN\Deployment\DeploymentPolicy::AUTOMATIC->value => __( 'Automatic', 'ran-booster' ),
-);
 
 $package_show_empty_state = count( $packages ) < 1 && $package_list_total < 1 && empty( $package_list_unavailable );
 $unavailable_packages     = isset( $unavailable_packages ) && is_array( $unavailable_packages ) ? $unavailable_packages : array();
@@ -368,252 +342,54 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 		<?php foreach ( $packages as $package ) { ?>
 			<?php
 			++$package_row_number;
-			$provider_code                  = (string) ( $package->get_provider_code() ?? '' );
-			$package_provider               = $package_providers_by_code[ $provider_code ] ?? null;
-			$provider_unavailable           = null === $package_provider;
-			$deployment_policy              = $package->get_deployment_policy();
-			$policy_disabled                = \RAN\Deployment\DeploymentPolicy::DISABLED === $deployment_policy;
-			$package_identifier             = (string) $package->get_identifier();
-			$release_managed                = \RAN\PackageSource::RELEASE_ASSET === $package->get_source();
-			$package_extension_row          = isset( $package_extension_rows[ $package_identifier ] ) && is_array( $package_extension_rows[ $package_identifier ] )
-				? $package_extension_rows[ $package_identifier ]
-				: array();
-			$package_is_paused              = in_array( $package->get_identifier(), $package_paused, true );
-			$package_is_awaiting_first_push = in_array( $package_identifier, $package_awaiting_first_push_ids, true );
-			$package_push_setup_url         = $package_is_awaiting_first_push
-				? \RAN\Admin\PackagePagePresenter::push_to_deploy_url(
-					$package_admin_url,
-					$provider_code,
-					(string) ( $package->get_provider_repository_id() ?? '' ),
-					! $provider_unavailable
-				)
-				: null;
-			$package_actions                = isset( $package_extension_actions[ $package_identifier ] ) && is_array( $package_extension_actions[ $package_identifier ] )
-				? $package_extension_actions[ $package_identifier ]
-				: array();
-			$word_press_state               = \RAN\Admin\PackagePagePresenter::wordpress_state( $package_view->get_type(), $package_identifier, $active_theme_state );
-			$word_press_package_active      = $word_press_state['active'];
-			$word_press_state_label         = $word_press_state['label'];
-			$word_press_state_intent        = $word_press_state['intent'];
-			$package_activity_summary       = isset( $package_activity[ $package_identifier ] ) && is_array( $package_activity[ $package_identifier ] )
-				? $package_activity[ $package_identifier ]
-				: array();
-			$check_summary                  = is_array( $package_activity_summary['check'] ?? null ) ? $package_activity_summary['check'] : null;
-			$latest_check                   = is_array( $check_summary['latest'] ?? null ) ? $check_summary['latest'] : null;
-			$observed_check                 = is_array( $check_summary['observation'] ?? null ) ? $check_summary['observation'] : null;
-			$earlier_check                  = is_array( $check_summary['earlier'] ?? null ) ? $check_summary['earlier'] : null;
-			$latest_attempt                 = $package_activity_summary['latest'] ?? null;
-			$last_successful_attempt        = $package_activity_summary['last_successful'] ?? null;
-			$latest_activity                = $latest_attempt instanceof \RAN\Deployment\DeploymentAttempt ? $latest_attempt->safe_data() : null;
-			$last_successful_activity       = $last_successful_attempt instanceof \RAN\Deployment\DeploymentAttempt ? $last_successful_attempt->safe_data() : null;
-			$latest_activity_state          = is_array( $latest_activity ) && is_string( $latest_activity['state'] ?? null )
-				? \RAN\Admin\DeploymentOutcomeMessage::display_state( $latest_activity['state'], is_string( $latest_activity['outcome_code'] ?? null ) ? $latest_activity['outcome_code'] : null )
-				: '';
-			$latest_activity_id             = is_array( $latest_activity ) && is_int( $latest_activity['id'] ?? null )
-				? $latest_activity['id']
-				: 0;
-			$latest_activity_reference      = is_array( $latest_activity ) && is_string( $latest_activity['correlation_id'] ?? null )
-				? $latest_activity['correlation_id']
-				: '';
-			$last_successful_at             = is_array( $last_successful_activity ) && is_string( $last_successful_activity['finished_at'] ?? null )
-				? $last_successful_activity['finished_at']
-				: '';
-			$installed_version              = $package->get_version();
-			$reinstall_eligibility          = \RAN\Admin\PackagePagePresenter::reinstall_eligibility( $package, $package_provider, $latest_attempt instanceof \RAN\Deployment\DeploymentAttempt ? $latest_attempt : null );
-			$configured_credential          = $reinstall_eligibility['credential'];
-			$provider_can_deploy            = $reinstall_eligibility['provider_can_deploy'];
-			$credential_available           = $reinstall_eligibility['credential_available'];
-			$update_can_run                 = $reinstall_eligibility['can_run'];
-			$update_in_progress             = $reinstall_eligibility['in_progress'];
-			$update_needs_attention         = $reinstall_eligibility['needs_attention'];
-			$idle_update_label              = __( 'Reinstall', 'ran-booster' );
-			$reinstall_reason               = $release_managed ? '' : $reinstall_eligibility['disabled_reason'];
-			$reinstall_disabled             = '' !== $reinstall_reason;
-			$provider_label                 = ! $provider_unavailable ? (string) $package_provider['label'] : $provider_code;
-			$source_label                   = $release_managed
-				? __( 'Releases', 'ran-booster' )
-				: sprintf(
-					/* translators: %s is the repository branch name. */
-					__( 'Branch: %s', 'ran-booster' ),
-					$package->get_branch()
+			$package_identifier        = (string) $package->get_identifier();
+			$provider_code             = (string) ( $package->get_provider_code() ?? '' );
+			$row                       = isset( $projected_package_rows[ $package_identifier ] ) && is_array( $projected_package_rows[ $package_identifier ] )
+				? $projected_package_rows[ $package_identifier ]
+				: \RAN\Admin\PackageStatusProjection::list_row(
+					$package,
+					$package_view,
+					$package_providers_by_code[ $provider_code ] ?? null,
+					$provider_restore_args,
+					isset( $package_activity[ $package_identifier ] ) && is_array( $package_activity[ $package_identifier ] ) ? $package_activity[ $package_identifier ] : array(),
+					isset( $package_extension_rows[ $package_identifier ] ) && is_array( $package_extension_rows[ $package_identifier ] ) ? $package_extension_rows[ $package_identifier ] : array(),
+					isset( $package_extension_actions[ $package_identifier ] ) && is_array( $package_extension_actions[ $package_identifier ] ) ? $package_extension_actions[ $package_identifier ] : array(),
+					in_array( $package->get_identifier(), $package_paused, true ),
+					in_array( $package_identifier, $package_awaiting_first_push_ids, true ),
+					in_array( $package->get_identifier(), $package_working_copies, true ),
+					isset( $package_branch_check_evidence[ $package_identifier ] ) && is_array( $package_branch_check_evidence[ $package_identifier ] ) ? $package_branch_check_evidence[ $package_identifier ] : null,
+					$active_theme_state,
+					isset( $package_return_args ) && is_array( $package_return_args ) ? $package_return_args : array(),
+					$package_settings_linked
 				);
-			$access_label = __( 'Public repository', 'ran-booster' );
-			if ( $package->get_private() ) {
-				if ( $provider_unavailable ) {
-					$access_label = __( 'Private; Git provider unavailable', 'ran-booster' );
-				} elseif ( is_array( $configured_credential ) ) {
-					$access_label = sprintf(
-						/* translators: %s is the saved credential label. */
-						__( 'Private via %s', 'ran-booster' ),
-						(string) $configured_credential['label']
-					);
-				} else {
-					$access_label = __( 'Private; credential missing', 'ran-booster' );
-				}
-			}
-			$prominent_status          = null;
-			$prominent_status_activity = false;
-			if ( $provider_unavailable ) {
-				$prominent_status = array(
-					'label' => __( 'Git provider unavailable', 'ran-booster' ),
-					'tone'  => 'error',
-				);
-			} elseif ( ! $provider_can_deploy ) {
-				$prominent_status = array(
-					'label' => __( 'Integration unavailable', 'ran-booster' ),
-					'tone'  => 'error',
-				);
-			} elseif ( ! $credential_available ) {
-				$prominent_status = array(
-					'label' => __( 'Credential unavailable', 'ran-booster' ),
-					'tone'  => 'error',
-				);
-			} elseif ( ! $release_managed
-				&& ! $policy_disabled
-				&& ( in_array( $latest_activity_state, array( 'queued', 'running', 'failed' ), true ) || $update_needs_attention )
-			) {
-				$prominent_status          = array(
-					'label' => $activity_state_labels[ $latest_activity_state ] ?? $latest_activity_state,
-					'tone'  => $activity_badge_variants[ $latest_activity_state ] ?? 'error',
-				);
-				$prominent_status_activity = true;
-			} else {
-				foreach ( $package_extension_row['badges'] ?? array() as $extension_badge ) {
-					if ( is_array( $extension_badge )
-						&& is_string( $extension_badge['label'] ?? null )
-						&& is_string( $extension_badge['tone'] ?? null )
-					) {
-						$prominent_status = $extension_badge;
-						break;
-					}
-				}
-			}
-			$edit_url               = add_query_arg(
-				array(
-					'page'    => $package_view->get_page_slug(),
-					'package' => $package->get_identifier(),
-				) + array_map( 'rawurlencode', $package_return_args ?? array() ),
-				$package_admin_url
-			);
-			$automation_state_label = match ( $deployment_policy ) {
-				\RAN\Deployment\DeploymentPolicy::AUTOMATIC => __( 'Automatic', 'ran-booster' ),
-				\RAN\Deployment\DeploymentPolicy::DISABLED => __( 'Disabled', 'ran-booster' ),
-				default => __( 'Manual', 'ran-booster' ),
-			};
-			$automation_state_intent = match ( $deployment_policy ) {
-				\RAN\Deployment\DeploymentPolicy::AUTOMATIC => 'stable',
-				\RAN\Deployment\DeploymentPolicy::DISABLED => 'none',
-				default => 'informational',
-			};
-			$management_line = $release_managed
-				? __( 'Releases', 'ran-booster' )
-				: sprintf(
-					/* translators: %s is the repository branch name. */
-					__( 'Branch · %s', 'ran-booster' ),
-					'' !== $package->get_branch() ? $package->get_branch() : __( 'repository default', 'ran-booster' )
-				);
-			$status_line_html = false;
-			// The one paused sentence; the status line uses it, and a polled run the pause refused shows it in place of the status line.
-			$paused_status_line = $package_is_paused
-				? sprintf(
-					/* translators: 1: opening link tag to the setting, or nothing; 2: closing link tag, or nothing. */
-					esc_html__( 'Updates are paused by a %1$ssite setting%2$s.', 'ran-booster' ),
-					$package_settings_linked ? '<a href="' . esc_url( admin_url( 'admin.php?page=ran-booster-settings#ran-booster-general-' . ( $release_managed ? 'prerelease_sources' : 'branch_sources' ) ) ) . '">' : '',
-					$package_settings_linked ? '</a>' : ''
-				)
-				: '';
-			if ( $provider_unavailable ) {
-				// The link goes to where the provider is restored: the GitHub provider page while its selection needs a decision, otherwise Extensions, which lists a first-party provider that is not installed or not active. It uses the presenter's admin base, which is the network admin on multisite.
-				[ $link_open, $link_close ] = $status_link_tags( add_query_arg( $provider_restore_args[ $provider_code ] ?? array( 'page' => 'ran-booster-extensions' ), $package_admin_url ) );
-				$status_line                = sprintf(
-					/* translators: 1: opening link tag to where the provider is restored, or nothing; 2: closing link tag, or nothing. */
-					esc_html__( 'The saved Git provider is unavailable. %1$sRestore it%2$s before deploying this package.', 'ran-booster' ),
-					$link_open,
-					$link_close
-				);
-				$status_line_html = true;
-			} elseif ( ! $credential_available ) {
-				[ $link_open, $link_close ] = $status_link_tags(
-					add_query_arg(
-						array(
-							'page' => 'ran-booster',
-							'tab'  => $provider_code,
-							'view' => 'credentials',
-						),
-						$package_admin_url
-					)
-				);
-				$status_line                = sprintf(
-					/* translators: 1: opening link tag to the provider's credentials, or nothing; 2: closing link tag, or nothing. */
-					esc_html__( 'The saved repository %1$scredential%2$s is unavailable; this private repository cannot be updated.', 'ran-booster' ),
-					$link_open,
-					$link_close
-				);
-				$status_line_html = true;
-			} elseif ( $package_is_paused
-				&& ! ( $prominent_status_activity && ( $update_needs_attention || 'failed' === $latest_activity_state ) )
-				&& ! in_array( 'error', array_column( array_filter( (array) ( $package_extension_row['badges'] ?? array() ), 'is_array' ), 'tone' ), true )
-			) {
-				// A failed or review-needed deployment, or a release failure, keeps its own guidance.
-				$status_line      = $paused_status_line;
-				$status_line_html = true;
-			} elseif ( '' !== ( $package_extension_row['status'] ?? '' ) ) {
-				$status_line = (string) $package_extension_row['status'];
-				// A release failure sentence is linked whole to the package page's open Advanced settings, where its explanation sits; informational status stays plain.
-				if ( in_array( 'error', array_column( array_filter( (array) ( $package_extension_row['badges'] ?? array() ), 'is_array' ), 'tone' ), true ) && $package_settings_linked ) {
-					$status_line      = '<a href="' . esc_url( add_query_arg( 'ran_booster_open_advanced', '1', $edit_url ) . '#ran-booster-advanced-source-settings' ) . '">' . esc_html( $status_line ) . '</a>';
-					$status_line_html = true;
-				}
-			} elseif ( $policy_disabled ) {
-				$status_line = __( 'Booster will not overwrite this package or respond to repository pushes.', 'ran-booster' );
-			} elseif ( $release_managed ) {
-				$status_line = \RAN\Deployment\DeploymentPolicy::AUTOMATIC === $deployment_policy
-					? __( 'WordPress controls when validated published releases are installed.', 'ran-booster' )
-					: __( 'Installed package is current. Release checks run only when requested.', 'ran-booster' );
-			} elseif ( $update_needs_attention ) {
-				[ $link_open, $link_close ] = $status_link_tags(
-					$latest_activity_id > 0 && '' !== $latest_activity_reference
-						? $activity_detail_base_url . '&attempt=' . rawurlencode( (string) $latest_activity_id ) . '&reference=' . rawurlencode( $latest_activity_reference )
-						: $package_activity_url( $provider_code, $package_view->get_type(), $package_identifier )
-				);
-				$status_line                = sprintf(
-					/* translators: 1: opening link tag to the deployment's Activity record, or nothing; 2: closing link tag, or nothing. */
-					esc_html__( 'A prior branch deployment is awaiting operator review. It is not running. Open %1$sdeployment activity%2$s and record the review before retrying.', 'ran-booster' ),
-					$link_open,
-					$link_close
-				);
-				$status_line_html = true;
-			} elseif ( 'failed' === $latest_activity_state ) {
-				[ $link_open, $link_close ] = $status_link_tags( $package_activity_url( $provider_code, $package_view->get_type(), $package_identifier ) );
-				$status_line                = sprintf(
-					/* translators: 1: opening link tag to this package's Activity, or nothing; 2: closing link tag, or nothing. */
-					esc_html__( 'The latest branch deployment failed. Open %1$sdeployment activity%2$s for details before retrying.', 'ran-booster' ),
-					$link_open,
-					$link_close
-				);
-				$status_line_html = true;
-			} elseif ( \RAN\Deployment\DeploymentPolicy::AUTOMATIC === $deployment_policy ) {
-				$status_line = __( 'Signed repository pushes deploy automatically. Review setup if pushes are not arriving.', 'ran-booster' );
-			} else {
-				$status_line = __( 'Ready.', 'ran-booster' );
-			}
-			$details_label = $release_managed
-				? __( 'Release details', 'ran-booster' )
-				: ( $policy_disabled ? __( 'Package details', 'ran-booster' ) : __( 'Deployment activity', 'ran-booster' ) );
+			$word_press_package_active = true === ( $row['wordpress_active'] ?? false );
+			$release_managed           = true === ( $row['release_managed'] ?? false );
+			$prominent_status          = is_array( $row['prominent_status'] ?? null ) ? $row['prominent_status'] : null;
+			$prominent_status_activity = true === ( $row['prominent_status_activity'] ?? false );
+			$check_summary             = is_array( $row['check_summary'] ?? null ) ? $row['check_summary'] : null;
+			$latest_check              = is_array( $check_summary['latest'] ?? null ) ? $check_summary['latest'] : null;
+			$observed_check            = is_array( $check_summary['observation'] ?? null ) ? $check_summary['observation'] : null;
+			$earlier_check             = is_array( $check_summary['earlier'] ?? null ) ? $check_summary['earlier'] : null;
+			$branch_check              = is_array( $row['branch_check'] ?? null ) ? $row['branch_check'] : null;
+			$past_release              = is_array( $row['past_release'] ?? null ) ? $row['past_release'] : null;
+			$automation_state_label    = (string) $row['automation_label'];
+			$automation_state_intent   = (string) $row['automation_intent'];
+			$reinstall_reason_id       = 'ran-booster-reinstall-reason-' . $package_row_number;
+			$idle_update_label         = __( 'Reinstall', 'ran-booster' );
 			?>
 		<tr
 			class="ran-booster-package-row ran-booster-package-row--primary<?php echo $word_press_package_active ? ' ran-booster-package-row--wordpress-active' : ''; ?>"
 			data-package-source="<?php echo esc_attr( $package->get_source()->value ); ?>"
 			<?php if ( ! $release_managed ) { ?>
 				data-ran-booster-package-progress
-				data-attempt-id="<?php echo esc_attr( (string) $latest_activity_id ); ?>"
-				data-attempt-reference="<?php echo esc_attr( $latest_activity_reference ); ?>"
-				data-attempt-state="<?php echo esc_attr( $latest_activity_state ); ?>"
+				data-attempt-id="<?php echo esc_attr( (string) $row['latest_activity_id'] ); ?>"
+				data-attempt-reference="<?php echo esc_attr( (string) $row['latest_activity_reference'] ); ?>"
+				data-attempt-state="<?php echo esc_attr( (string) $row['latest_activity_state'] ); ?>"
 			<?php } ?>
 		>
 			<th scope="row" rowspan="2" class="check-column hide-if-no-js">
 				<?php $package_checkbox_id = 'ran-booster-select-' . $package_view->get_type() . '-' . $package_row_number; ?>
-				<input id="<?php echo esc_attr( $package_checkbox_id ); ?>" type="checkbox" name="ran_booster[identifiers][]" value="<?php echo esc_attr( $package_identifier ); ?>" form="<?php echo esc_attr( $bulk_form_id ); ?>" data-ran-booster-package-checkbox data-ran-booster-branch-reinstall-eligible="<?php echo esc_attr( ( ! $release_managed && ! $update_needs_attention ) ? '1' : '0' ); ?>">
+				<input id="<?php echo esc_attr( $package_checkbox_id ); ?>" type="checkbox" name="ran_booster[identifiers][]" value="<?php echo esc_attr( $package_identifier ); ?>" form="<?php echo esc_attr( $bulk_form_id ); ?>" data-ran-booster-package-checkbox data-ran-booster-branch-reinstall-eligible="<?php echo esc_attr( ( ! $release_managed && ! $row['reinstall_needs_attention'] ) ? '1' : '0' ); ?>">
 				<input type="hidden" name="ran_booster[adoption_tokens][<?php echo esc_attr( hash( 'sha256', $package_identifier ) ); ?>]" value="<?php echo esc_attr( \RAN\AdoptionIdentity::of( $package ) ?? '' ); ?>" form="<?php echo esc_attr( $bulk_form_id ); ?>">
 				<label class="screen-reader-text" for="<?php echo esc_attr( $package_checkbox_id ); ?>"><?php echo esc_html( sprintf( /* translators: %s is a package name. */ __( 'Select %s', 'ran-booster' ), $package->name ) ); ?></label>
 			</th>
@@ -625,22 +401,22 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 				<div class="ran-booster-package-row__states">
 					<p class="ran-booster-package-row__state ran-booster-package-row__wordpress-state">
 						<span class="ran-booster-package-row__state-label"><?php esc_html_e( 'WordPress', 'ran-booster' ); ?></span>
-						<?php \RAN\Admin\Component\StatusBadge::print_intent( $word_press_state_label, $word_press_state_intent ); ?>
+						<?php \RAN\Admin\Component\StatusBadge::print_intent( (string) $row['wordpress_label'], (string) $row['wordpress_intent'] ); ?>
 					</p>
 					<p class="ran-booster-package-row__state ran-booster-package-row__update-state">
 						<span class="ran-booster-package-row__state-label"><?php esc_html_e( 'Updates', 'ran-booster' ); ?></span>
 						<?php \RAN\Admin\Component\StatusBadge::print_intent( $automation_state_label, $automation_state_intent ); ?>
-						<?php if ( $package_is_awaiting_first_push ) { ?>
-							<?php if ( null !== $package_push_setup_url ) { ?>
-								<a class="ran-booster-package-row__push-state" href="<?php echo esc_url( $package_push_setup_url ); ?>"><?php esc_html_e( 'No push received yet', 'ran-booster' ); ?></a>
+						<?php if ( true === $row['awaiting_first_push'] ) { ?>
+							<?php if ( is_string( $row['push_setup_url'] ) ) { ?>
+								<a class="ran-booster-package-row__push-state" href="<?php echo esc_url( $row['push_setup_url'] ); ?>"><?php esc_html_e( 'No push received yet', 'ran-booster' ); ?></a>
 							<?php } else { ?>
 								<span class="ran-booster-package-row__push-state"><?php esc_html_e( 'No push received yet', 'ran-booster' ); ?></span>
 							<?php } ?>
 						<?php } ?>
-						<?php if ( $package_is_paused ) { ?>
+						<?php if ( true === $row['paused'] ) { ?>
 							<?php \RAN\Admin\Component\StatusBadge::print_tone( __( 'Paused', 'ran-booster' ), 'warning' ); ?>
 						<?php } ?>
-						<?php if ( in_array( $package->get_identifier(), $package_working_copies, true ) ) { ?>
+						<?php if ( true === $row['working_copy'] ) { ?>
 							<?php \RAN\Admin\Component\StatusBadge::print_tone( __( 'Working copy', 'ran-booster' ), 'warning' ); ?>
 						<?php } ?>
 					</p>
@@ -661,51 +437,43 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 					);
 					?>
 				<?php } ?>
-				<p class="ran-booster-package-row__management"><?php echo esc_html( $management_line ); ?></p>
-				<p class="ran-booster-package-row__status-line"><?php echo $status_line_html ? wp_kses_post( $status_line ) : esc_html( $status_line ); ?></p>
-				<?php if ( ! $release_managed && '' !== $paused_status_line ) { ?>
-					<p class="ran-booster-package-row__status-line" data-ran-booster-paused-status hidden><?php echo wp_kses_post( $paused_status_line ); ?></p>
+				<p class="ran-booster-package-row__management">
+					<?php
+					echo esc_html( (string) $row['management_line'] );
+					if ( '' !== (string) $row['subdirectory_pill'] ) {
+						echo ' ';
+						\RAN\Admin\Component\StatusBadge::print_intent( (string) $row['subdirectory_pill'], 'none' );
+					}
+					?>
+				</p>
+				<p class="ran-booster-package-row__status-line"><?php echo true === $row['status_line_html'] ? wp_kses_post( (string) $row['status_line'] ) : esc_html( (string) $row['status_line'] ); ?></p>
+				<?php if ( ! $release_managed && '' !== (string) $row['paused_status_line'] ) { ?>
+					<p class="ran-booster-package-row__status-line" data-ran-booster-paused-status hidden><?php echo wp_kses_post( (string) $row['paused_status_line'] ); ?></p>
 				<?php } ?>
 			</td>
 			<td class="ran-booster-package-row__actions">
 				<div class="ran-booster-package-row__action-group">
 					<?php if ( $release_managed ) { ?>
-						<?php $extension_action_renderer->render( $package_actions, true ); ?>
+						<?php $extension_action_renderer->render( is_array( $row['extension_actions'] ) ? $row['extension_actions'] : array(), true ); ?>
 					<?php } else { ?>
 						<form action="" method="POST" class="ran-booster-package-row__update-form" data-ran-booster-package-mutation>
 							<?php \RAN\Admin\Component\NonceField::print( $package_view->get_action( 'update' ) ); ?>
 							<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $package_view->get_action( 'update' ) ); ?>">
 							<input type="hidden" name="ran_booster[repository]" value="<?php echo esc_attr( (string) $package->repository ); ?>">
-							<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo esc_attr( (string) $package->get_identifier() ); ?>">
+							<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo esc_attr( $package_identifier ); ?>">
 							<?php require __DIR__ . '/expected-package.php'; ?>
-							<?php
-							$reinstall_reason_id = 'ran-booster-reinstall-reason-' . $package_row_number;
-							$row_deployed_commit = \RAN\Admin\PackagePagePresenter::deployed_commit_from_attempt(
-								$package,
-								$last_successful_attempt instanceof \RAN\Deployment\DeploymentAttempt ? $last_successful_attempt : null
-							);
-							$row_confirm_title   = sprintf(
-								/* translators: %s: package name. */
-								__( 'Reinstall %s?', 'ran-booster' ),
-								$package->name
-							);
-							$row_confirm_context = \RAN\Admin\PackagePagePresenter::reinstall_confirm_context(
-								(string) $package->get_branch(),
-								$row_deployed_commit
-							);
-							?>
-							<span class="ran-booster-reason-tooltip"<?php echo $reinstall_disabled ? ' data-ran-booster-reason-tooltip' : ''; ?>>
-								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' button-update-package' . ( $update_in_progress ? ' ran-booster-update-is-active' : '' ) ); ?>" <?php disabled( $reinstall_disabled ); ?> aria-disabled="<?php echo $reinstall_disabled ? 'true' : 'false'; ?>"<?php echo $reinstall_disabled ? ' title="' . esc_attr( $reinstall_reason ) . '" aria-describedby="' . esc_attr( $reinstall_reason_id ) . '"' : ''; ?> data-ran-booster-update-button data-idle-label="<?php echo esc_attr( $idle_update_label ); ?>" data-update-can-run="<?php echo esc_attr( $update_can_run ? '1' : '0' ); ?>" data-reinstall-confirm-title="<?php echo esc_attr( $row_confirm_title ); ?>" data-reinstall-confirm-context="<?php echo esc_attr( $row_confirm_context ); ?>" data-reinstall-confirm-action="<?php esc_attr_e( 'Reinstall', 'ran-booster' ); ?>" data-reinstall-confirm-message="<?php esc_attr_e( 'Reinstalling replaces the files with the latest commit and overwrites local changes.', 'ran-booster' ); ?>"<?php echo $update_in_progress ? ' aria-busy="true" data-ran-booster-settled-reason="' . esc_attr( $reinstall_eligibility['settled_reason'] ) . '"' : ''; ?>>
+							<span class="ran-booster-reason-tooltip"<?php echo true === $row['reinstall_disabled'] ? ' data-ran-booster-reason-tooltip' : ''; ?>>
+								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' button-update-package' . ( true === $row['reinstall_in_progress'] ? ' ran-booster-update-is-active' : '' ) ); ?>" <?php disabled( true === $row['reinstall_disabled'] ); ?> aria-disabled="<?php echo true === $row['reinstall_disabled'] ? 'true' : 'false'; ?>"<?php echo true === $row['reinstall_disabled'] ? ' title="' . esc_attr( (string) $row['reinstall_reason'] ) . '" aria-describedby="' . esc_attr( $reinstall_reason_id ) . '"' : ''; ?> data-ran-booster-update-button data-idle-label="<?php echo esc_attr( $idle_update_label ); ?>" data-update-can-run="<?php echo esc_attr( true === $row['reinstall_can_run'] ? '1' : '0' ); ?>" data-reinstall-confirm-title="<?php echo esc_attr( (string) $row['reinstall_confirm_title'] ); ?>" data-reinstall-confirm-context="<?php echo esc_attr( (string) $row['reinstall_confirm_context'] ); ?>" data-reinstall-confirm-action="<?php esc_attr_e( 'Reinstall', 'ran-booster' ); ?>" data-reinstall-confirm-message="<?php esc_attr_e( 'Reinstalling replaces the files with the latest commit and overwrites local changes.', 'ran-booster' ); ?>"<?php echo true === $row['reinstall_in_progress'] ? ' aria-busy="true" data-ran-booster-settled-reason="' . esc_attr( (string) $row['reinstall_settled_reason'] ) . '"' : ''; ?>>
 									<span data-ran-booster-update-label><?php esc_html_e( 'Reinstall', 'ran-booster' ); ?></span>
 								</button>
-								<span id="<?php echo esc_attr( $reinstall_reason_id ); ?>" class="ran-booster-reason-tooltip__bubble" role="tooltip" hidden><?php echo esc_html( $reinstall_reason ); ?></span>
+								<span id="<?php echo esc_attr( $reinstall_reason_id ); ?>" class="ran-booster-reason-tooltip__bubble" role="tooltip" hidden><?php echo esc_html( (string) $row['reinstall_reason'] ); ?></span>
 							</span>
 							<span class="screen-reader-text" aria-live="polite" data-ran-booster-update-message></span>
 						</form>
 					<?php } ?>
-					<a href="<?php echo esc_url( $edit_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>"><?php esc_html_e( 'Edit settings', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $package->name ); ?></span></a>
+					<a href="<?php echo esc_url( (string) $row['edit_url'] ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>"><?php esc_html_e( 'Edit settings', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $package->name ); ?></span></a>
 					<?php if ( ! $release_managed ) { ?>
-						<?php $extension_action_renderer->render( $package_actions ); ?>
+						<?php $extension_action_renderer->render( is_array( $row['extension_actions'] ) ? $row['extension_actions'] : array() ); ?>
 					<?php } ?>
 				</div>
 			</td>
@@ -714,23 +482,23 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 			<td colspan="3" class="ran-booster-package-row__details">
 				<div data-ran-booster-ui-disclosure="package-details" data-ran-booster-ui-disclosure-density="compact">
 				<details data-ran-booster-ui-disclosure-fallback class="ran-booster-disclosure">
-					<summary><?php echo esc_html( $details_label ); ?></summary>
+					<summary><?php echo esc_html( (string) $row['details_label'] ); ?></summary>
 					<div data-ran-booster-ui-disclosure-content class="ran-booster-disclosure__body">
 					<dl class="ran-booster-repository-detail__facts">
 						<div>
 							<dt><?php esc_html_e( 'Git provider', 'ran-booster' ); ?></dt>
-							<dd><?php echo esc_html( $provider_label ); ?></dd>
+							<dd><?php echo esc_html( (string) $row['provider_label'] ); ?></dd>
 						</div>
 						<div>
 							<dt><?php esc_html_e( 'Version', 'ran-booster' ); ?></dt>
-							<dd><?php echo esc_html( '' !== $installed_version ? $installed_version : __( 'Not available', 'ran-booster' ) ); ?></dd>
+							<dd><?php echo esc_html( '' !== (string) $row['installed_version'] ? (string) $row['installed_version'] : __( 'Not available', 'ran-booster' ) ); ?></dd>
 						</div>
 						<div>
 							<dt><?php esc_html_e( 'Access', 'ran-booster' ); ?></dt>
-							<dd><?php echo esc_html( $access_label ); ?></dd>
+							<dd><?php echo esc_html( (string) $row['access_label'] ); ?></dd>
 						</div>
 
-						<?php if ( null !== $check_summary ) { ?>
+						<?php if ( $release_managed && null !== $check_summary ) { ?>
 							<div>
 								<dt><?php esc_html_e( 'Last recorded check', 'ran-booster' ); ?></dt>
 								<dd>
@@ -744,27 +512,19 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 									<?php } else { ?>
 										<?php esc_html_e( 'No check recorded', 'ran-booster' ); ?>
 									<?php } ?>
-									<a href="
-									<?php
-									echo esc_url( $package_activity_url( $provider_code, $package_view->get_type(), $package_identifier ) );
-									?>
-												"><?php esc_html_e( 'View activity', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $package->name ); ?></span></a>
+									<a href="<?php echo esc_url( (string) $row['activity_url'] ); ?>"><?php esc_html_e( 'View activity', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $package->name ); ?></span></a>
 								</dd>
 							</div>
 							<?php if ( null !== $observed_check && ( $observed_check['id'] ?? null ) !== ( $latest_check['id'] ?? null ) ) { ?>
 								<div><dt><?php esc_html_e( 'Last established result', 'ran-booster' ); ?></dt><dd><?php echo esc_html( (string) ( $observed_check['sort_at'] ?? '' ) . ' — ' . \RAN\Admin\DeploymentOutcomeMessage::for_activity( (string) ( $observed_check['status'] ?? '' ), (string) ( $observed_check['reason'] ?? '' ), (string) ( $observed_check['message'] ?? '' ) ) ); ?></dd></div>
 							<?php } ?>
-							<?php
-							$past_source  = $observed_check ?? ( is_array( $check_summary['earlier_observation'] ?? null ) ? $check_summary['earlier_observation'] : null );
-							$past_release = $policy_disabled && $release_managed && null !== $past_source ? \RAN\Admin\PastReleaseObservation::from_record( $past_source, $installed_version ) : null;
-							?>
 							<?php if ( null !== $past_release ) { ?>
 								<div>
 									<dt><?php esc_html_e( 'Last observed newer release', 'ran-booster' ); ?></dt>
 									<dd>
 										<?php
 										/* translators: 1: release version, 2: date and time the release was observed. */
-										echo esc_html( sprintf( __( '%1$s, seen %2$s. Not an available update.', 'ran-booster' ), $past_release['version'], $past_release['at'] ) );
+										echo esc_html( sprintf( __( '%1$s, seen %2$s. Not an available update.', 'ran-booster' ), (string) $past_release['version'], (string) $past_release['at'] ) );
 										?>
 									</dd>
 								</div>
@@ -772,23 +532,47 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 						<?php } ?>
 						<?php if ( ! $release_managed ) { ?>
 							<div>
+								<dt><?php esc_html_e( 'Last recorded check', 'ran-booster' ); ?></dt>
+								<dd>
+									<?php if ( null !== $branch_check ) { ?>
+										<?php if ( '' !== (string) $branch_check['checked_at'] ) { ?>
+											<time datetime="<?php echo esc_attr( (string) ( $branch_check['checked_at_datetime'] ?? '' ) ); ?>"><?php echo esc_html( (string) $branch_check['checked_at'] ); ?></time> — <?php echo esc_html( (string) $branch_check['message'] ); ?>
+										<?php } else { ?>
+											<?php echo esc_html( (string) $branch_check['message'] ); ?>
+										<?php } ?>
+									<?php } elseif ( null !== $check_summary && ! $check_summary['available'] ) { ?>
+										<?php esc_html_e( 'Temporarily unavailable', 'ran-booster' ); ?>
+									<?php } elseif ( null !== $latest_check ) { ?>
+										<?php echo esc_html( (string) ( $latest_check['sort_at'] ?? '' ) ); ?> — <?php echo esc_html( \RAN\Admin\DeploymentOutcomeMessage::for_activity( (string) ( $latest_check['status'] ?? '' ), (string) ( $latest_check['reason'] ?? '' ), (string) ( $latest_check['message'] ?? '' ) ) ); ?>
+									<?php } elseif ( null !== $earlier_check ) { ?>
+										<?php echo esc_html( (string) ( $earlier_check['sort_at'] ?? '' ) ); ?> — <?php echo esc_html( \RAN\Admin\DeploymentOutcomeMessage::for_activity( (string) ( $earlier_check['status'] ?? '' ), (string) ( $earlier_check['reason'] ?? '' ), (string) ( $earlier_check['message'] ?? '' ) ) ); ?>
+										(<?php esc_html_e( 'before the latest settings change', 'ran-booster' ); ?>)
+									<?php } else { ?>
+										<?php esc_html_e( 'No check recorded', 'ran-booster' ); ?>
+									<?php } ?>
+									<a href="<?php echo esc_url( (string) $row['activity_url'] ); ?>"><?php esc_html_e( 'View activity', 'ran-booster' ); ?><span class="screen-reader-text">: <?php echo esc_html( $package->name ); ?></span></a>
+								</dd>
+							</div>
+							<div>
 								<dt><?php esc_html_e( 'Last activity', 'ran-booster' ); ?></dt>
 								<dd class="ran-booster-package-row__activity-summary">
 									<?php if ( $package_activity_unavailable ) { ?>
 										<?php esc_html_e( 'Temporarily unavailable', 'ran-booster' ); ?>
-									<?php } elseif ( is_array( $latest_activity ) ) { ?>
-										<?php $active_detail_url = $activity_detail_base_url . '&attempt=' . rawurlencode( (string) $latest_activity['id'] ) . '&reference=' . rawurlencode( (string) $latest_activity['correlation_id'] ); ?>
+									<?php } elseif ( is_array( $row['latest_activity'] ) ) { ?>
 										<?php
 										\RAN\Admin\Component\StatusBadge::print_intent(
-											(string) ( $activity_state_labels[ $latest_activity_state ] ?? $latest_activity_state ),
-											\RAN\Admin\Component\StatusBadge::intent_for( $activity_badge_variants[ $latest_activity_state ] ?? 'neutral' ),
+											(string) $row['latest_activity_label'],
+											(string) $row['latest_activity_intent'],
 											array(
 												'data-ran-booster-activity-state' => '',
-												'class' => 'ran-booster-deployment-state ran-booster-deployment-state--' . $latest_activity_state,
+												'class' => 'ran-booster-deployment-state ran-booster-deployment-state--' . (string) $row['latest_activity_state'],
 											)
 										);
 										?>
-										<a href="<?php echo esc_url( $active_detail_url ); ?>"><?php esc_html_e( 'View details', 'ran-booster' ); ?></a>
+										<?php if ( '' !== (string) $row['latest_activity_at'] ) { ?>
+											<span><?php echo esc_html( (string) $row['latest_activity_at'] ); ?></span>
+										<?php } ?>
+										<a href="<?php echo esc_url( (string) $row['latest_activity_detail_url'] ); ?>"><?php esc_html_e( 'View details', 'ran-booster' ); ?></a>
 									<?php } else { ?>
 										<?php esc_html_e( 'No activity recorded', 'ran-booster' ); ?>
 									<?php } ?>
@@ -796,7 +580,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 							</div>
 							<div>
 								<dt><?php esc_html_e( 'Last succeeded', 'ran-booster' ); ?></dt>
-								<dd><?php echo esc_html( '' !== $last_successful_at ? $last_successful_at : __( 'Not recorded', 'ran-booster' ) ); ?></dd>
+								<dd><?php echo esc_html( '' !== (string) $row['last_successful_at'] ? (string) $row['last_successful_at'] : __( 'Not recorded', 'ran-booster' ) ); ?></dd>
 							</div>
 						<?php } ?>
 					</dl>

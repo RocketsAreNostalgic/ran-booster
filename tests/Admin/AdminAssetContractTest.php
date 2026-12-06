@@ -2390,7 +2390,10 @@ final class AdminAssetContractTest extends TestCase {
 			$view
 		);
 		self::assertStringContainsString( 'Reinstall', $view );
-		self::assertStringContainsString( 'Deployment activity', $view );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads local Core projection source in contract test.
+		$projection = file_get_contents( dirname( __DIR__, 2 ) . '/RAN/Admin/PackageStatusProjection.php' );
+		self::assertIsString( $projection );
+		self::assertStringContainsString( 'Deployment activity', $projection );
 		self::assertStringContainsString( '.ran-booster-package-table__actions-header', $css );
 		self::assertStringContainsString( '@media screen and (max-width: 1100px)', $css );
 		self::assertStringContainsString( '@media screen and (max-width: 782px)', $css );
@@ -2438,9 +2441,9 @@ final class AdminAssetContractTest extends TestCase {
 			'gap: var(--ran-booster-space-8);',
 			$css
 		);
-		self::assertStringContainsString( "'needs_attention' => 'error'", $view );
-		self::assertStringContainsString( "'running'         => 'pending'", $view );
-		self::assertStringContainsString( "'succeeded'       => 'ok'", $view );
+		self::assertStringContainsString( "'needs_attention' => 'error'", $projection );
+		self::assertStringContainsString( "'running'         => 'pending'", $projection );
+		self::assertStringContainsString( "'succeeded'       => 'ok'", $projection );
 		self::assertStringContainsString( 'data-ran-booster-package-progress', $view );
 		self::assertStringContainsString( 'data-package-source="<?php echo esc_attr( $package->get_source()->value ); ?>"', $view );
 		self::assertStringContainsString(

@@ -1679,7 +1679,18 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 		$tracking->throw_on_status = true;
 		self::assertSame(
-			$rows,
+			array(
+				'example/example.php' => array(
+					'name'   => 'Example',
+					'status' => 'Published release status is temporarily unavailable. Try again.',
+					'badges' => array(
+						array(
+							'label' => 'Release status unavailable',
+							'tone'  => 'warning',
+						),
+					),
+				),
+			),
 			$controls->filter_management_rows( $rows, 'plugin', array( new PackageProjection( 'release_asset' ) ) )
 		);
 		$actions = $controls->filter_management_actions(

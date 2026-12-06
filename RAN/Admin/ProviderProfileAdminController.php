@@ -8,7 +8,7 @@ use RAN\Dashboard;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
 use RAN\RepositoryProvider\{Admin\ProviderAdminMetadata, CredentialedPublicRepositoryBrowser, CredentialValidationResult, CredentialValidator, InvalidCredentialInput, InvalidWebhookInput, ProviderCode, ProviderRegistry, UnsupportedProviderCapability, WebhookNormalizer};
-use RAN\Secrets\{SecretsFile, SecretsStorageUnavailable};
+use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner, SecretsStorageUnavailable};
 use RAN\Storage\CredentialUsageReader;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\Admin\Interaction\{CoreAdminInteractionFacade, SignedAdminInteractionRequest};
@@ -19,6 +19,7 @@ class ProviderProfileAdminController {
 	public const TARGET_SELECTOR               = '#ran-booster-provider-profile-region';
 	public const ROTATED_SECRET                = 'ran_booster_rotated_secret';
 	public const ROTATED_SECRET_NONCE          = 'ran_booster_rotated_secret_nonce';
+	public const DEFAULT_PUBLIC_REPLACEMENT    = ':default';
 	private const STORAGE_UNAVAILABLE_FALLBACK = 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.';
 	private const PROFILE_ERROR_REGIONS        = array(
 		'save-access-profile'    => 'ran-booster-access-profile-error',
@@ -59,7 +60,8 @@ class ProviderProfileAdminController {
 		private CredentialExpiryObservationStore $expiry_observations,
 		private ?CoreAdminInteractionFacade $interaction = null,
 		?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null,
-		private ?\RAN\Activity\ActivityStore $activity = null
+		private ?\RAN\Activity\ActivityStore $activity = null,
+		private ?SecretsStorageProvisioner $secrets_storage = null
 	) {
 
 		$this->branch_check_evidence = $branch_check_evidence ?? new RepositoryBranchCheckEvidenceStore();
@@ -72,6 +74,7 @@ class ProviderProfileAdminController {
 		$interaction_request = null;
 		$rotated_webhook     = null;
 		$provider            = null;
+		$id                  = null;
 		try {
 			$provider = $this->provider_code( $request );
 			if ( null !== $this->interaction ) {
@@ -85,6 +88,13 @@ class ProviderProfileAdminController {
 						'outcome_code' => 'file_mods_disallowed',
 					)
 				);
+				if ( in_array( $action, array( 'save-access-profile', 'save-webhook-profile' ), true ) && null === $this->secrets->path() ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+					throw new CredentialRequestException(
+						/* translators: Keep under 255 bytes (signed interaction notice cap). */
+						__( 'Nothing was saved. This site does not allow file changes, so Booster cannot set up encrypted storage. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' )
+					);
+				}
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 				throw new CredentialRequestException( __( 'This site does not allow file changes, so Booster cannot change saved credentials.', 'ran-booster' ) );
 			}
@@ -95,7 +105,7 @@ class ProviderProfileAdminController {
 					$this->require_delete_confirmation( $provider, 'delete-credential', $id );
 					return;
 				}
-				$message = $this->delete_access_profile( $provider, $id );
+				$message = $this->delete_access_profile( $provider, $id, $this->replacement_profile_id( $request ) );
 			} elseif ( 'delete-webhook-profile' === $action ) {
 				if ( ! $confirmed ) {
 					$this->require_delete_confirmation( $provider, 'delete-webhook-secret', $id );
@@ -120,7 +130,7 @@ class ProviderProfileAdminController {
 			}
 			$this->complete_mutation( $message, $interaction_request );
 		} catch ( \Throwable $exception ) {
-			$this->profile_failure( $action, $interaction_request, $exception, $provider );
+			$this->profile_failure( $action, $interaction_request, $exception, $provider, $id );
 		}
 	}
 
@@ -478,7 +488,7 @@ class ProviderProfileAdminController {
 				if ( $access_changed && null !== $id ) {
 					$this->branch_check_evidence->bump_profile_generation( $provider->value, $id );
 				}
-				$saved_id      = $this->secrets->save_credential(
+				$save_once       = fn (): string => $this->secrets->save_credential(
 					$provider,
 					$id,
 					array(
@@ -491,6 +501,17 @@ class ProviderProfileAdminController {
 					$secret,
 					true
 				);
+				$storage_created = false;
+				try {
+					$saved_id = $save_once();
+				} catch ( SecretsStorageUnavailable $failure ) {
+					if ( SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED !== $failure->reason() ) {
+						throw $failure;
+					}
+					$this->bootstrap_storage_for_save();
+					$saved_id        = $save_once();
+					$storage_created = true;
+				}
 				$saved_profile = $this->secrets->credential_profiles( $provider )[ $saved_id ] ?? null;
 				if ( ! is_array( $saved_profile )
 					|| ( $saved_profile['label'] ?? null ) !== $label
@@ -511,11 +532,14 @@ class ProviderProfileAdminController {
 
 					$this->expiry_observations->set_manual_expiry( $provider->value, $saved_id, $manual_expiry );
 				}
-				return $self_destruct
+				$base_message = $self_destruct
 						? __( 'Repository credential saved with automatic removal enabled.', 'ran-booster' )
 					: ( $is_replacement
 							? __( 'Repository credential replaced.', 'ran-booster' )
 							: __( 'Repository credential saved.', 'ran-booster' ) );
+				return $storage_created
+					? __( 'Encrypted storage created.', 'ran-booster' ) . ' ' . $base_message
+					: $base_message;
 			}
 		);
 		// The check runs after the save has written and released its locks, so a slow provider cannot hold or undo it.
@@ -560,9 +584,10 @@ class ProviderProfileAdminController {
 
 			$target = $this->webhook_authorities->resolve_owner( $provider, $target );
 		}
-		$value_changed = false;
-		try {
-			$saved_id = $this->secrets->save_webhook(
+		$value_changed   = false;
+		$storage_created = false;
+		$save_webhook    = function () use ( $provider, $id, $label, $scope, $target, $authority_id, $secret, &$value_changed ): string {
+			return $this->secrets->save_webhook(
 				$provider,
 				$id,
 				array(
@@ -575,6 +600,18 @@ class ProviderProfileAdminController {
 				$secret,
 				$value_changed
 			);
+		};
+		try {
+			try {
+				$saved_id = $save_webhook();
+			} catch ( SecretsStorageUnavailable $failure ) {
+				if ( SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED !== $failure->reason() ) {
+					throw $failure;
+				}
+				$this->bootstrap_storage_for_save();
+				$saved_id        = $save_webhook();
+				$storage_created = true;
+			}
 		} catch ( InvalidWebhookInput $failure ) {
 			if ( InvalidWebhookInput::CAPACITY !== $failure->reason ) {
 				throw $failure;
@@ -599,7 +636,9 @@ class ProviderProfileAdminController {
 			throw new CredentialRequestException( __( 'Booster could not verify that the webhook secret was saved.', 'ran-booster' ) );
 		}
 		$rotated_webhook = $value_changed ? $saved_id : null;
-		return __( 'Webhook secret saved.', 'ran-booster' );
+		return $storage_created
+			? __( 'Encrypted storage created.', 'ran-booster' ) . ' ' . __( 'Webhook secret saved.', 'ran-booster' )
+			: __( 'Webhook secret saved.', 'ran-booster' );
 	}
 
 	/**
@@ -651,29 +690,73 @@ class ProviderProfileAdminController {
 		);
 	}
 
-	private function delete_access_profile( ProviderCode $provider, ?string $id ): string {
+	private function delete_access_profile( ProviderCode $provider, ?string $id, ?string $replacement_id = null ): string {
 		if ( null === $id ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 			throw new CredentialRequestException( __( 'Choose a repository credential to remove.', 'ran-booster' ) );
 		}
 
 		return $this->updater_lock->run(
-			function () use ( $provider, $id ): string {
-				$profile = $this->secrets->credential_profiles( $provider )[ $id ] ?? null;
+			function () use ( $provider, $id, $replacement_id ): string {
+				$profiles = $this->secrets->credential_profiles( $provider );
+				$profile  = $profiles[ $id ] ?? null;
 				if ( ! is_array( $profile ) || ! empty( $profile['immutable'] ) || 'file' !== ( $profile['source'] ?? null ) ) {
 					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 					throw new CredentialRequestException( __( 'Choose a saved repository credential to remove.', 'ran-booster' ) );
 				}
 
-				$usage_count = $this->credential_usage->read( $provider, $id )['total'];
+				$usage_count       = $this->credential_usage->read( $provider, $id )['total'];
+				$reassigned_count  = 0;
+				$reassigned_public = false;
+				$replacement_label = '';
 				if ( $usage_count > 0 ) {
-					throw new CredentialRequestException(
-						sprintf(
-							/* translators: %d is the number of managed packages using this repository credential. */
-							_n( 'This repository credential is used by %d managed package. Assign another credential before deleting it.', 'This repository credential is used by %d managed packages. Assign another credential before deleting it.', $usage_count, 'ran-booster' ), // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-							$usage_count // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal count is escaped at the response boundary.
-						)
-					);
+					if ( null === $replacement_id ) {
+						throw new CredentialRequestException(
+							sprintf(
+								/* translators: %d is the number of managed packages using this repository credential. */
+								_n( 'This repository credential is used by %d managed package. Choose a replacement before deleting it.', 'This repository credential is used by %d managed packages. Choose a replacement before deleting it.', $usage_count, 'ran-booster' ), // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+								$usage_count // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal count is escaped at the response boundary.
+							),
+							field: 'replacement_id'
+						);
+					}
+					if ( self::DEFAULT_PUBLIC_REPLACEMENT === $replacement_id ) {
+						$this->secrets->assert_managed_storage_ready();
+						$reassigned_count  = $this->credential_usage->reassign( $provider, $id, null );
+						$reassigned_public = true;
+					} else {
+						if ( $replacement_id === $id ) {
+							// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+							throw new CredentialRequestException( __( 'Choose a different saved repository credential as the replacement.', 'ran-booster' ), field: 'replacement_id' );
+						}
+						$other_configured    = array_filter(
+							$profiles,
+							static fn ( array $candidate, string $candidate_id ): bool => $candidate_id !== $id && ! empty( $candidate['configured'] ),
+							ARRAY_FILTER_USE_BOTH
+						);
+						$replacement_profile = $other_configured[ $replacement_id ] ?? null;
+						if ( ! is_array( $replacement_profile ) ) {
+							// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+							throw new CredentialRequestException( __( 'The chosen replacement credential is no longer available. Choose another replacement.', 'ran-booster' ), field: 'replacement_id' );
+						}
+						$this->secrets->assert_managed_storage_ready();
+						$reassigned_count  = $this->credential_usage->reassign( $provider, $id, $replacement_id );
+						$replacement_label = is_string( $replacement_profile['label'] ?? null ) && '' !== trim( $replacement_profile['label'] )
+							? $replacement_profile['label']
+							: $replacement_id;
+					}
+					if ( $reassigned_count > 0 ) {
+						BoosterLogger::log(
+							sprintf( 'Reassigned %d managed packages before credential removal.', $reassigned_count ),
+							array(
+								'source'       => 'admin',
+								'operation'    => 'credential_profile',
+								'step'         => 'credential_reassignment',
+								'provider'     => $provider->value,
+								'outcome_code' => $reassigned_public ? 'default_public' : 'credential',
+							)
+						);
+					}
 				}
 
 				$cleared_default = $id === $this->public_lookup_profiles->get( $provider->value );
@@ -703,6 +786,24 @@ class ProviderProfileAdminController {
 							'provider'  => $provider->value,
 						)
 					);
+				}
+				if ( $reassigned_count > 0 ) {
+					$message = $reassigned_public
+						? sprintf(
+							/* translators: %d is the number of connected packages switched to default or public access. */
+							_n( 'Repository credential removed. %d connected package now uses default or public access.', 'Repository credential removed. %d connected packages now use default or public access.', $reassigned_count, 'ran-booster' ),
+							$reassigned_count
+						)
+						: sprintf(
+							/* translators: 1: number of connected packages reassigned, 2: replacement credential label. */
+							_n( 'Repository credential removed. %1$d connected package now uses %2$s.', 'Repository credential removed. %1$d connected packages now use %2$s.', $reassigned_count, 'ran-booster' ),
+							$reassigned_count,
+							$replacement_label
+						);
+					if ( $cleared_default ) {
+						$message .= ' ' . __( 'Public repository lookup now uses anonymous access.', 'ran-booster' );
+					}
+					return $this->bounded_interaction_error( $message, false );
 				}
 				return $cleared_default
 						? __( 'Repository credential removed. Public repository lookup now uses anonymous access.', 'ran-booster' )
@@ -752,6 +853,122 @@ class ProviderProfileAdminController {
 		}
 		return '' === $id ? null : $id;
 	}
+	/** @param array<string, mixed> $request Untrusted request fields, validated before use. */
+	private function replacement_profile_id( array $request ): ?string {
+		if ( ! array_key_exists( 'replacement_id', $request ) ) {
+			return null;
+		}
+		if ( ! is_string( $request['replacement_id'] ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( __( 'Choose a valid replacement.', 'ran-booster' ), field: 'replacement_id' );
+		}
+		$replacement_id = trim( wp_unslash( $request['replacement_id'] ) );
+		if ( '' === $replacement_id ) {
+			return null;
+		}
+		if ( self::DEFAULT_PUBLIC_REPLACEMENT === $replacement_id ) {
+			return self::DEFAULT_PUBLIC_REPLACEMENT;
+		}
+		if ( 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $replacement_id ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( __( 'Choose a valid replacement.', 'ran-booster' ), field: 'replacement_id' );
+		}
+
+		return $replacement_id;
+	}
+
+	private function bootstrap_storage_for_save(): void {
+		$provisioner = $this->secrets_storage ?? new SecretsStorageProvisioner( secrets: $this->secrets );
+		try {
+			$status = $provisioner->status();
+		} catch ( \Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'secrets storage setup status check failed',
+				$failure,
+				array(
+					'operation'    => 'credential_profile',
+					'outcome_code' => 'storage_status_failed',
+					'step'         => 'storage_setup',
+				)
+			);
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( $this->storage_setup_failure_message( 'storage_status_failed' ), 0, $failure );
+		}
+		if ( ! $status->can_provision_automatically() ) {
+			BoosterLogger::log(
+				'Credential storage setup refused.',
+				array(
+					'operation'    => 'credential_profile',
+					'outcome_code' => $status->code(),
+					'step'         => 'storage_setup',
+				)
+			);
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( $this->storage_setup_failure_message( $status->code() ) );
+		}
+		try {
+			$result = $provisioner->provision();
+		} catch ( \Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'secrets storage setup failed',
+				$failure,
+				array(
+					'operation'    => 'credential_profile',
+					'outcome_code' => 'provisioning_failed',
+					'step'         => 'storage_setup',
+				)
+			);
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( $this->storage_setup_failure_message( 'provisioning_failed' ), 0, $failure );
+		}
+		$candidate = $result->candidate_path();
+		if ( ! $result->requires_next_request_verification() || ! is_string( $candidate ) || '' === $candidate ) {
+			BoosterLogger::log(
+				'Credential storage setup did not complete.',
+				array(
+					'operation'    => 'credential_profile',
+					'outcome_code' => $result->code(),
+					'step'         => 'storage_setup',
+				)
+			);
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( $this->storage_setup_failure_message( $result->code() ) );
+		}
+		$this->secrets->bind_provisioned_path( $candidate );
+	}
+
+	private function storage_setup_failure_message( string $code ): string {
+		$wp_config_write_codes = array(
+			'wp_config_not_writable',
+			'config_directory_invalid',
+			'config_file_invalid',
+			'config_owner_invalid',
+			'config_permissions_unsafe',
+			'lock_open_failed',
+			'lock_permissions_failed',
+			'lock_failed',
+			'temporary_create_failed',
+			'temporary_write_failed',
+			'temporary_permissions_failed',
+			'temporary_ownership_failed',
+			'temporary_flush_failed',
+			'temporary_sync_failed',
+			'replace_failed',
+			'wp_config_write_failed',
+		);
+		if ( in_array( $code, $wp_config_write_codes, true ) ) {
+			/* translators: Keep under 255 bytes (signed interaction notice cap). */
+			return __( 'Nothing was saved. wp-config.php is not writable, so Booster cannot set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' );
+		}
+		if ( 'wp_config_unavailable' === $code ) {
+			/* translators: Keep under 255 bytes (signed interaction notice cap). */
+			return __( 'Nothing was saved. Booster could not safely identify wp-config.php, so it cannot set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' );
+		}
+
+		/* translators: Keep under 255 bytes (signed interaction notice cap). */
+		return __( 'Nothing was saved. Booster could not set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' );
+	}
+
 	private function complete_mutation( string $message, ?SignedAdminInteractionRequest $request ): void {
 		if ( null === $request || null === $this->interaction ) {
 			$this->dashboard->add_message( $message );
@@ -763,7 +980,8 @@ class ProviderProfileAdminController {
 		string $action,
 		?SignedAdminInteractionRequest $request,
 		\Throwable $exception,
-		?ProviderCode $provider = null
+		?ProviderCode $provider = null,
+		?string $id = null
 	): void {
 		$storage_unavailable = $exception instanceof SecretsStorageUnavailable;
 		$actionable_error    = $storage_unavailable
@@ -780,6 +998,20 @@ class ProviderProfileAdminController {
 			if ( $provider instanceof ProviderCode && $exception instanceof CredentialRequestException && null !== $exception->field ) {
 				self::$pending_field_errors[ $provider->value ] = array( $exception->field => $error );
 			}
+			return;
+		}
+		if ( 'delete-access-profile' === $action
+			&& ! $htmx_request
+			&& $provider instanceof ProviderCode
+			&& is_string( $id )
+			&& '' !== $id
+			&& $exception instanceof CredentialRequestException
+			&& 'replacement_id' === $exception->field ) {
+			self::$pending_confirm[ $provider->value ]      = array(
+				'kind' => 'delete-credential',
+				'id'   => $id,
+			);
+			self::$pending_field_errors[ $provider->value ] = array( 'replacement_id' => $error );
 			return;
 		}
 		if ( null === $request || null === $this->interaction ) {

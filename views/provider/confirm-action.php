@@ -8,6 +8,8 @@
  *     heading: string,
  *     descriptions: list<string>,
  *     packages: list<array{type: string, identifier: string, installed: bool, edit_url: ?string}>,
+ *     replacement_options?: list<array{id: string, label: string}>,
+ *     replacement_error?: string,
  *     can_confirm: bool,
  *     confirm_label: string,
  *     cancel_url: string,
@@ -25,14 +27,19 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
-$confirm_heading_id = $is_repository_detail ? 'ran-booster-provider-heading' : 'ran-booster-confirm-action-heading';
+$confirm_heading_id      = $is_repository_detail ? 'ran-booster-provider-heading' : 'ran-booster-confirm-action-heading';
+$replacement_options     = is_array( $confirm_action['replacement_options'] ?? null ) ? $confirm_action['replacement_options'] : array();
+$replacement_error       = is_string( $confirm_action['replacement_error'] ?? null ) ? $confirm_action['replacement_error'] : '';
+$replacement_describedby = '' !== $replacement_error
+	? 'ran-booster-confirm-action-replacement-error ran-booster-confirm-action-replacement-help'
+	: 'ran-booster-confirm-action-replacement-help';
 ?>
 <?php if ( ! $provider_is_card ) { ?>
 	<div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 <?php } ?>
 <section class="ran-booster-confirm-action" data-ran-booster-confirm-action="<?php echo esc_attr( $confirm_action['kind'] ); ?>" aria-labelledby="<?php echo esc_attr( $confirm_heading_id ); ?>">
 	<h2 id="<?php echo esc_attr( $confirm_heading_id ); ?>" class="ran-booster-dialog__title"><?php echo esc_html( $confirm_action['heading'] ); ?></h2>
-	<form method="post" action="<?php echo esc_url( $confirm_action['form_action'] ); ?>" class="ran-booster-credential-modal__form">
+	<form method="post" action="<?php echo esc_url( $confirm_action['form_action'] ); ?>" class="ran-booster-credential-modal__form"<?php echo array() !== $replacement_options ? ' novalidate' : ''; ?>>
 		<?php
 		if ( is_string( $confirm_action['nonce_action'] ) && '' !== $confirm_action['nonce_action'] ) {
 			\RAN\Admin\Component\NonceField::print( $confirm_action['nonce_action'] );
@@ -65,6 +72,22 @@ $confirm_heading_id = $is_repository_detail ? 'ran-booster-provider-heading' : '
 						</li>
 					<?php } ?>
 				</ul>
+			</div>
+			<?php
+		}
+		if ( array() !== $replacement_options ) {
+			?>
+			<div class="ran-booster-credential-modal__field" data-ran-booster-confirm-replacement-field>
+				<label for="ran-booster-confirm-action-replacement"><?php esc_html_e( 'Replacement credential (required)', 'ran-booster' ); ?>
+					<select id="ran-booster-confirm-action-replacement" name="ran_booster[replacement_id]" aria-describedby="<?php echo esc_attr( $replacement_describedby ); ?>"<?php echo '' !== $replacement_error ? ' aria-invalid="true" autofocus' : ''; ?>>
+						<option value=""><?php esc_html_e( 'Choose a replacement', 'ran-booster' ); ?></option>
+						<?php foreach ( $replacement_options as $replacement_option ) { ?>
+							<option value="<?php echo esc_attr( $replacement_option['id'] ); ?>"><?php echo esc_html( $replacement_option['label'] ); ?></option>
+						<?php } ?>
+					</select>
+				</label>
+				<p id="ran-booster-confirm-action-replacement-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="replacement_id"<?php echo '' !== $replacement_error ? '' : ' hidden'; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php echo esc_html( $replacement_error ); ?></span></p>
+				<span id="ran-booster-confirm-action-replacement-help" class="description"><?php esc_html_e( 'All connected packages will switch to this selection before the deleted credential is removed.', 'ran-booster' ); ?></span>
 			</div>
 		<?php } ?>
 		<div class="ran-booster-confirm-action__actions">

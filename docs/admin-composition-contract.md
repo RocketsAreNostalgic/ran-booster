@@ -175,12 +175,20 @@ retired; only minimal shared form-interior layout rules remain in
 Initial focus is Label for credential and webhook-secret Add/Edit (or Secret
 only when the clicked credential ID exactly matches the current
 `replace_credential` URL value), and Cancel for Delete repository credential.
-Deletable repository credentials open through `ranBoosterOpenDialog.confirm`
-(`AlertDialog`, `intent: 'irreversible'`, `[Cancel] [Delete]`, no close ×,
-`window.confirm` fallback); credentials blocked by active package usage or
-unverifiable usage open through `ranBoosterOpenDialog` (`Dialog` with
-`Dialog.Footer`, disabled `Delete`, Cancel focused) so connected package links
-and the refusal interlock stay accessible.
+Deletable unused repository credentials open through
+`ranBoosterOpenDialog.confirm` (`AlertDialog`, `intent: 'irreversible'`,
+`[Cancel] [Delete]`, no close ×, `window.confirm` fallback); in-use repository
+credentials and credentials with unverifiable usage open through
+`ranBoosterOpenDialog` (`Dialog` with `Dialog.Footer`, Cancel focused) so
+connected package links and either the required replacement selector (always
+offering `"Default / public repository"` first, followed by any other saved
+credentials for the provider, validated on submit with `ValidityIndicator` — so
+deleting a credential with verified usage is never blocked) or the refusal
+interlock (disabled `Delete` only when usage cannot be verified) stay
+accessible. When encrypted storage is unconfigured and automatic setup is
+available, the Add credential and Add webhook secret dialogs show a one-line
+storage-setup note (hidden in Edit mode) and automatic storage setup saves the
+credential in the same request after `wp-config.php` is updated.
 Credential and webhook-secret forms apply `#1445` `ValidityIndicator` field
 errors directly under invalid fields and above help text (`aria-invalid="true"`,
 `aria-describedby` preserving existing help IDs, focus moved to the first

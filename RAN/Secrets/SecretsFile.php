@@ -574,6 +574,15 @@ class SecretsFile {
 		return $this->path;
 	}
 
+	/** @internal Bind to a path just provisioned and verified by SecretsStorageProvisioner in this request. */
+	public function bind_provisioned_path( string $path ): void {
+		if ( null !== $this->path || ! PosixLockedFile::is_absolute_canonical_path( $path ) ) {
+			throw new SecretsStorageUnavailable( 'The encrypted Booster secrets path cannot be reassigned.' );
+		}
+		$this->path  = $path;
+		$this->store = $this->store->with_path( $path );
+	}
+
 	public function assert_managed_storage_deletable(): void {
 		$this->store->assert_managed_storage_deletable();
 	}

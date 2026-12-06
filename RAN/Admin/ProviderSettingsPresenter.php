@@ -35,6 +35,7 @@ use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\RepositoryWebhookSettingsLink;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\PluginRepository;
@@ -85,7 +86,8 @@ final readonly class ProviderSettingsPresenter {
 		?WordPressUpdaterLock $branch_check_lock = null,
 		private ?GitHubSupplierNotice $github_supplier = null,
 		private ?CoreAdminInteractionFacade $interaction = null,
-		private ?DeploymentAttemptRepository $deployment_attempts = null
+		private ?DeploymentAttemptRepository $deployment_attempts = null,
+		private ?SecretsStorageProvisioner $secrets_storage = null
 	) {
 
 		$this->public_lookup_profiles = $public_lookup_profiles ?? new PublicRepositoryLookupProfileStore();
@@ -135,6 +137,7 @@ final readonly class ProviderSettingsPresenter {
 				'provider_repositories'        => array(),
 				'public_lookup_profile'        => null,
 				'secrets_storage_unavailable'  => false,
+				'storage_setup_on_save'        => false,
 				'webhook_assistance_readiness' => null,
 				'github_supplier'              => array(
 					'message'   => $this->github_supplier?->sentence() ?? __( 'GitHub could not load.', 'ran-booster' ),
@@ -194,6 +197,15 @@ final readonly class ProviderSettingsPresenter {
 			$public_lookup_profile = null;
 			$storage_unavailable   = true;
 		}
+		$storage_setup_on_save = false;
+		if ( ! $storage_unavailable && null === $this->secrets->path() && ! PackageMutationGuard::file_mods_disabled() ) {
+			try {
+				$provisioner           = $this->secrets_storage ?? new SecretsStorageProvisioner( secrets: $this->secrets );
+				$storage_setup_on_save = $provisioner->status()->can_provision_automatically();
+			} catch ( Throwable ) {
+				$storage_setup_on_save = false;
+			}
+		}
 
 		return array(
 
@@ -213,6 +225,7 @@ final readonly class ProviderSettingsPresenter {
 			'provider_repositories'        => $provider_repositories,
 			'public_lookup_profile'        => $public_lookup_profile,
 			'secrets_storage_unavailable'  => $storage_unavailable,
+			'storage_setup_on_save'        => $storage_setup_on_save,
 			'webhook_assistance_readiness' => $webhook_readiness,
 		);
 	}
@@ -1805,14 +1818,46 @@ final readonly class ProviderSettingsPresenter {
 		$urls['secrets']['pagination']['item_count_label'] = sprintf( /* translators: 1: number of saved signing secrets, 2: the Git provider's signing-secret limit. */ __( '%1$d of %2$d secrets', 'ran-booster' ), $stored_webhooks, $webhook_limit );
 		$urls['secrets']['pagination']['page_size']        = $webhook_limit > 20;
 
-		$interaction_values    = wp_json_encode(
+		$interaction_values              = wp_json_encode(
 			array(
 				'ran_booster_interaction[operation]' => 'core:delete-webhook-profile',
 				'ran_booster_interaction[target]'    => ProviderProfileAdminController::TARGET_KEY,
 			)
 		);
-		$credential_return_url = $this->list_return_url( $provider_url, 'credentials', $state, (int) $credential_list['current'] );
-		$webhook_return_url    = $this->list_return_url( $provider_url, 'signing-secrets', $state, (int) $webhook_list['current'] );
+		$credential_return_url           = $this->list_return_url( $provider_url, 'credentials', $state, (int) $credential_list['current'] );
+		$webhook_return_url              = $this->list_return_url( $provider_url, 'signing-secrets', $state, (int) $webhook_list['current'] );
+		$has_deletable_in_use_credential = false;
+		if ( 'credentials' === $provider_view && ! $file_mods_disabled ) {
+			foreach ( $credential_list['rows'] as $visible_credential_row ) {
+				$visible_usage = is_array( $visible_credential_row['usage'] ?? null ) ? $visible_credential_row['usage'] : array();
+				if (
+					! empty( $visible_credential_row['editable'] )
+					&& ! empty( $visible_usage['available'] )
+					&& 0 < (int) ( $visible_usage['total'] ?? 0 )
+				) {
+					$has_deletable_in_use_credential = true;
+					break;
+				}
+			}
+		}
+		$delete_replacement_credentials = array();
+		if ( $has_deletable_in_use_credential ) {
+			foreach ( $credential_projection['rows'] as $credential_row ) {
+				$candidate_id = is_string( $credential_row['id'] ?? null ) ? $credential_row['id'] : '';
+				if ( '' === $candidate_id || empty( $credential_row['configured'] ) ) {
+					continue;
+				}
+				$delete_replacement_credentials[] = array(
+					'id'    => $candidate_id,
+					'label' => is_string( $credential_row['label'] ?? null ) && '' !== trim( $credential_row['label'] )
+						? $credential_row['label']
+						: $candidate_id,
+				);
+			}
+			if ( count( $delete_replacement_credentials ) < 2 ) {
+				$delete_replacement_credentials = array();
+			}
+		}
 
 		return array(
 			'provider_view'                     => $provider_view,
@@ -1820,10 +1865,12 @@ final readonly class ProviderSettingsPresenter {
 			'public_lookup_profile'             => is_array( $data['public_lookup_profile'] ?? null ) ? $data['public_lookup_profile'] : null,
 			'webhook_setup'                     => is_array( $provider['webhook_setup'] ?? null ) ? $provider['webhook_setup'] : null,
 			'storage_unavailable'               => $storage_unavailable,
+			'storage_setup_on_save'             => ! empty( $data['storage_setup_on_save'] ) && ! $file_mods_disabled,
 			'file_mods_disabled'                => $file_mods_disabled,
 			'has_credential_settings'           => $has_credentials,
 			'provider_has_webhook_settings'     => $provider_has_webhooks,
 			'has_webhook_settings'              => ! $storage_unavailable && $provider_has_webhooks,
+			'delete_replacement_credentials'    => $delete_replacement_credentials,
 			'package_type_labels'               => array(
 				'plugin' => __( 'Plugin', 'ran-booster' ),
 				'theme'  => __( 'Theme', 'ran-booster' ),
@@ -1952,6 +1999,8 @@ final readonly class ProviderSettingsPresenter {
 	 *     heading: string,
 	 *     descriptions: list<string>,
 	 *     packages: list<array{type: string, identifier: string, installed: bool, edit_url: ?string}>,
+	 *     replacement_options?: list<array{id: string, label: string}>,
+	 *     replacement_error?: string,
 	 *     can_confirm: bool,
 	 *     confirm_label: string,
 	 *     cancel_url: string,
@@ -2008,11 +2057,33 @@ final readonly class ProviderSettingsPresenter {
 				__( '“%s”', 'ran-booster' ),
 				$label
 			);
-			$usage           = is_array( $row['usage'] ?? null ) ? $row['usage'] : array();
-			$usage_available = ! empty( $usage['available'] );
-			$usage_total     = $usage_available ? max( 0, (int) ( $usage['total'] ?? 0 ) ) : -1;
-			$in_use          = $usage_available && $usage_total > 0;
-			$descriptions    = array(
+			$usage               = is_array( $row['usage'] ?? null ) ? $row['usage'] : array();
+			$usage_available     = ! empty( $usage['available'] );
+			$usage_total         = $usage_available ? max( 0, (int) ( $usage['total'] ?? 0 ) ) : -1;
+			$in_use              = $usage_available && $usage_total > 0;
+			$replacement_options = array();
+			if ( $in_use ) {
+				$replacement_options[] = array(
+					'id'    => ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT,
+					'label' => __( 'Default / public repository', 'ran-booster' ),
+				);
+				foreach ( $credential_rows as $candidate ) {
+					$candidate_id = is_string( $candidate['id'] ?? null ) ? $candidate['id'] : '';
+					if ( '' === $candidate_id || $candidate_id === $id || empty( $candidate['configured'] ) ) {
+						continue;
+					}
+					$replacement_options[] = array(
+						'id'    => $candidate_id,
+						'label' => is_string( $candidate['label'] ?? null ) && '' !== trim( $candidate['label'] )
+							? $candidate['label']
+							: $candidate_id,
+					);
+				}
+			}
+			$replacement_error = null !== $pending && '' !== $provider_code
+				? ( ProviderProfileAdminController::take_field_errors( $provider_code )['replacement_id'] ?? '' )
+				: '';
+			$descriptions      = array(
 				sprintf(
 					/* translators: 1: credential label. */
 					__( 'You are about to delete %1$s from this site. This removes its saved secret and cannot be undone.', 'ran-booster' ),
@@ -2025,8 +2096,8 @@ final readonly class ProviderSettingsPresenter {
 				$descriptions[] = sprintf(
 					/* translators: %d: number of managed packages using this credential. */
 					_n(
-						'This credential is still used by %d managed package. Assign another credential, or public access where appropriate, to every package listed under Usage and save those settings before deleting it.',
-						'This credential is still used by %d managed packages. Assign another credential, or public access where appropriate, to every package listed under Usage and save those settings before deleting it.',
+						'This credential is used by %d managed package.',
+						'This credential is used by %d managed packages.',
 						$usage_total,
 						'ran-booster'
 					),
@@ -2058,17 +2129,19 @@ final readonly class ProviderSettingsPresenter {
 			}
 
 			return array(
-				'kind'          => 'delete-credential',
+				'kind'                => 'delete-credential',
 				/* translators: %s: item label. */
-				'heading'       => sprintf( __( 'Delete %s?', 'ran-booster' ), $label ),
-				'descriptions'  => $descriptions,
-				'packages'      => $packages,
-				'can_confirm'   => $usage_available && ! $in_use,
-				'confirm_label' => __( 'Delete', 'ran-booster' ),
-				'cancel_url'    => $credential_return_url,
-				'form_action'   => $credential_return_url,
-				'nonce_action'  => 'ran-booster-save-secrets',
-				'hidden_fields' => array(
+				'heading'             => sprintf( __( 'Delete %s?', 'ran-booster' ), $label ),
+				'descriptions'        => $descriptions,
+				'packages'            => $packages,
+				'replacement_options' => $replacement_options,
+				'replacement_error'   => $replacement_error,
+				'can_confirm'         => $usage_available,
+				'confirm_label'       => __( 'Delete', 'ran-booster' ),
+				'cancel_url'          => $credential_return_url,
+				'form_action'         => $credential_return_url,
+				'nonce_action'        => 'ran-booster-save-secrets',
+				'hidden_fields'       => array(
 					'ran_booster[action]'    => 'delete-access-profile',
 					'ran_booster[provider]'  => $provider_code,
 					'ran_booster[id]'        => $id,

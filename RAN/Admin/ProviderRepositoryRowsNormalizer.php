@@ -352,21 +352,14 @@ final class ProviderRepositoryRowsNormalizer {
 			$all_branch_automatic      = ! $is_release && ! $inventory_incomplete && 'branch' === $source && 0 < $automatic && 0 === $manual && 0 === $disabled;
 			$automatic_unavailable     = ! $site_ready && $all_branch_automatic;
 			if ( 1 === count( $references ) ) {
+				$single_policy = 1 === $automatic
+					? 'automatic'
+					: ( 1 === $manual ? 'manual' : 'disabled' );
 				$policy_badges = array(
-					match ( true ) {
-					1 === $automatic => array(
-						'label' => $automatic_unavailable ? __( 'Automatic — unavailable', 'ran-booster' ) : __( 'Automatic', 'ran-booster' ),
-						'tone'  => $automatic_unavailable ? 'neutral' : 'ok',
+					array(
+						'label' => PackageStatusProjection::policy_label( $single_policy, $automatic_unavailable ),
+						'tone'  => PackageStatusProjection::policy_tone( $single_policy, $automatic_unavailable ),
 					),
-									1 === $manual => array(
-										'label' => __( 'Manual', 'ran-booster' ),
-										'tone'  => 'pending',
-									),
-									default => array(
-										'label' => __( 'Disabled', 'ran-booster' ),
-										'tone'  => 'neutral',
-									),
-					},
 				);
 			}
 			$types = array();
@@ -401,7 +394,7 @@ final class ProviderRepositoryRowsNormalizer {
 			);
 			if ( $is_release ) {
 				$statuses = array(); }
-			$non_zero         = array_filter(
+			$non_zero          = array_filter(
 				array(
 					'automatic' => $automatic,
 					'manual'    => $manual,
@@ -409,11 +402,9 @@ final class ProviderRepositoryRowsNormalizer {
 				),
 				static fn ( int $count ): bool => 0 < $count
 			);
-			$management_label = 1 === count( $non_zero ) ? match ( (string) array_key_first( $non_zero ) ) {
-				'automatic' => $automatic_unavailable ? __( 'Automatic — unavailable', 'ran-booster' ) : __( 'Automatic', 'ran-booster' ),
-				'manual'    => __( 'Manual', 'ran-booster' ),
-				default     => __( 'Disabled', 'ran-booster' ),
-			} : __( 'Mixed policies', 'ran-booster' );
+			$management_label  = 1 === count( $non_zero )
+				? PackageStatusProjection::policy_label( (string) array_key_first( $non_zero ), $automatic_unavailable )
+				: __( 'Mixed policies', 'ran-booster' );
 			$policy_detail     = ! $site_ready && $has_branch && ! $inventory_incomplete && 1 < count( $non_zero ) && $has_automatic_branch
 				? __( 'Automatic unavailable on this site', 'ran-booster' )
 				: '';
@@ -498,11 +489,7 @@ final class ProviderRepositoryRowsNormalizer {
 				'detail_url'                    => $detail_url,
 				'package_type_label'            => $type_label,
 				'source_key'                    => $source,
-				'source_label'                  => match ( $source ) {
-					'mixed' => __( 'Conflicting sources', 'ran-booster' ),
-					'release_asset' => __( 'Releases', 'ran-booster' ),
-					default => __( 'Branch', 'ran-booster' ),
-				},
+				'source_label'                  => PackageStatusProjection::source_label( $source ),
 				'management_label'              => $management_label,
 				'management_label_tone'         => $automatic_unavailable ? 'neutral' : '',
 				'policy_detail'                 => $policy_detail,

@@ -390,7 +390,8 @@ final class RepeatPackageViewTest extends TestCase {
 				$package_provider_settings = $this->provider_settings( true );
 				$explicit_provider         = false;
 				$open_repository_picker    = false;
-				$_POST['ran_booster']      = array( 'action' => $package_view->get_action( 'create' === $operation ? 'install' : 'edit' ) );
+				$submitted_package         = array( 'action' => $package_view->get_action( 'create' === $operation ? 'install' : 'edit' ) );
+				$_POST['ran_booster']      = $submitted_package;
 				ob_start();
 				require dirname( __DIR__, 2 ) . '/views/packages/' . $operation . '.php';
 				$html = (string) ob_get_clean();
@@ -416,10 +417,11 @@ final class RepeatPackageViewTest extends TestCase {
 				$package_provider_settings['providers'][0]['public_lookup'] = $public_lookup;
 				$explicit_provider      = false;
 				$open_repository_picker = false;
-				$_POST['ran_booster']   = array(
+				$submitted_package      = array(
 					'action'                   => $package_view->get_action( 'create' === $operation ? 'install' : 'edit' ),
 					'public_lookup_profile_id' => 'lookup_1',
 				);
+				$_POST['ran_booster']   = $submitted_package;
 				ob_start();
 				require dirname( __DIR__, 2 ) . '/views/packages/' . $operation . '.php';
 				$html = (string) ob_get_clean();
@@ -1187,7 +1189,8 @@ final class RepeatPackageViewTest extends TestCase {
 			foreach ( array( 'unlink', 'unlink-delete' ) as $action ) {
 				$package                   = $this->package( $package_view );
 				$package_provider_settings = $this->provider_settings( true );
-				$_POST['ran_booster']      = array( 'action' => $package_view->get_action( $action ) );
+				$submitted_package         = array( 'action' => $package_view->get_action( $action ) );
+				$_POST['ran_booster']      = $submitted_package;
 
 				ob_start();
 				require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
@@ -1200,7 +1203,8 @@ final class RepeatPackageViewTest extends TestCase {
 				);
 			}
 
-			$_POST['ran_booster'] = array( 'action' => $package_view->get_action( 'edit' ) );
+			$submitted_package    = array( 'action' => $package_view->get_action( 'edit' ) );
+			$_POST['ran_booster'] = $submitted_package;
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 			$html = (string) ob_get_clean();
@@ -1257,7 +1261,7 @@ final class RepeatPackageViewTest extends TestCase {
 		foreach ( array( PackagePagePresenter::plugin(), PackagePagePresenter::theme() ) as $package_view ) {
 			$package                   = $this->package( $package_view );
 			$package_provider_settings = $this->provider_settings( true );
-			$_POST['ran_booster']      = array(
+			$submitted_package         = array(
 				'provider'                            => 'gh',
 				'repository'                          => 'owner/attempted',
 				'branch'                              => 'attempted-branch',
@@ -1266,6 +1270,7 @@ final class RepeatPackageViewTest extends TestCase {
 				'provider_repository_id'              => 'attempted-id',
 				'provider_repository_identity_source' => 'manual',
 			);
+			$_POST['ran_booster']      = $submitted_package;
 
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
@@ -2481,23 +2486,34 @@ final class RepeatPackageViewTest extends TestCase {
 		$package_source         = array();
 		$package_working_copy   = false;
 
-		// 1. Both templates must read repopulated fields through $submitted_package with is_scalar() and wp_unslash().
-		foreach ( array( 'create.php', 'edit.php' ) as $template ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads local template source to verify repopulation contracts.
-			$source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/views/packages/' . $template );
-			self::assertDoesNotMatchRegularExpression( '/\$_POST\[\s*\'ran_booster\'\s*\]\[\s*\'(?:credential_id|repository|branch|subdirectory|public_lookup_profile_id|deployment_policy|provider|provider_repository_id|provider_repository_identity_source|action)\'\s*\]/', $source, $template );
-			self::assertStringContainsString( "is_scalar( \$submitted_package['credential_id'] )", $source, $template );
-			self::assertStringContainsString( "wp_unslash( (string) \$submitted_package['credential_id'] )", $source, $template );
-			self::assertStringContainsString( "is_scalar( \$submitted_package['public_lookup_profile_id'] )", $source, $template );
-			self::assertStringContainsString( "wp_unslash( (string) \$submitted_package['public_lookup_profile_id'] )", $source, $template );
-			self::assertStringContainsString( "is_scalar( \$submitted_package['provider_repository_id'] )", $source, $template );
-			self::assertStringContainsString( "wp_unslash( (string) \$submitted_package['provider_repository_id'] )", $source, $template );
-			self::assertStringContainsString( "is_scalar( \$submitted_package['provider_repository_identity_source'] )", $source, $template );
-			self::assertStringContainsString( "wp_unslash( (string) \$submitted_package['provider_repository_identity_source'] )", $source, $template );
+		// 1. create.php reads repopulated fields via $submitted_package with is_scalar() and wp_unslash(),
+		// while edit.php stays strictly presentational (zero $_POST references) and delegates repopulation
+		// to PackageStatusProjection::edit().
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads local template source to verify repopulation contracts.
+		$create_source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/views/packages/create.php' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads local template source to verify repopulation contracts.
+		$edit_source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/views/packages/edit.php' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads local projection source to verify repopulation contracts.
+		$projection_source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/RAN/Admin/PackageStatusProjection.php' );
+
+		self::assertStringNotContainsString( '$_POST', $edit_source, 'edit.php must remain free of raw $_POST parsing' );
+		self::assertDoesNotMatchRegularExpression( '/\$_POST\[\s*\'ran_booster\'\s*\]\[\s*\'(?:credential_id|repository|branch|subdirectory|public_lookup_profile_id|deployment_policy|provider|provider_repository_id|provider_repository_identity_source|action)\'\s*\]/', $create_source, 'create.php' );
+		foreach ( array(
+			'create.php'                  => array( $create_source, '$submitted_package' ),
+			'PackageStatusProjection.php' => array( $projection_source, '$submitted' ),
+		) as $label => [ $source, $var ] ) {
+			self::assertStringContainsString( "is_scalar( {$var}['credential_id'] )", $source, $label );
+			self::assertStringContainsString( "wp_unslash( (string) {$var}['credential_id'] )", $source, $label );
+			self::assertStringContainsString( "is_scalar( {$var}['public_lookup_profile_id'] )", $source, $label );
+			self::assertStringContainsString( "wp_unslash( (string) {$var}['public_lookup_profile_id'] )", $source, $label );
+			self::assertStringContainsString( "is_scalar( {$var}['provider_repository_id'] )", $source, $label );
+			self::assertStringContainsString( "wp_unslash( (string) {$var}['provider_repository_id'] )", $source, $label );
+			self::assertStringContainsString( "is_scalar( {$var}['provider_repository_identity_source'] )", $source, $label );
+			self::assertStringContainsString( "wp_unslash( (string) {$var}['provider_repository_identity_source'] )", $source, $label );
 		}
 
 		// 2. Scalar inputs repopulate both views cleanly.
-		$_POST['ran_booster'] = array(
+		$submitted_package    = array(
 			'action'                              => 'install-plugin',
 			'credential_id'                       => 'cred-1',
 			'repository'                          => 'owner/example',
@@ -2509,6 +2525,7 @@ final class RepeatPackageViewTest extends TestCase {
 			'provider_repository_id'              => 'repo-42',
 			'provider_repository_identity_source' => 'picker',
 		);
+		$_POST['ran_booster'] = $submitted_package;
 
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
@@ -2525,7 +2542,7 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringContainsString( 'value="repo-42"', $edit_scalar );
 
 		// 3. Non-scalar array inputs must fall back safely without warnings or "Array" values.
-		$_POST['ran_booster'] = array(
+		$submitted_package    = array(
 			'action'                              => array( 'install-plugin' ),
 			'credential_id'                       => array( 'cred-1' ),
 			'repository'                          => array( 'owner/repo' ),
@@ -2537,6 +2554,7 @@ final class RepeatPackageViewTest extends TestCase {
 			'provider_repository_id'              => array( '42' ),
 			'provider_repository_identity_source' => array( 'picker' ),
 		);
+		$_POST['ran_booster'] = $submitted_package;
 
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/create.php';

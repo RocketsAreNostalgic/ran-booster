@@ -7,6 +7,7 @@ namespace RAN\Admin\ReleaseManagement;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\PackageDisplayProjection;
+use RAN\Admin\PackageStatusProjection;
 
 /**
  * @internal Contributes release-specific state and actions to Core-owned package pages.
@@ -1190,6 +1191,9 @@ final class ReleaseManagementDisplay {
 			$identifier = $package->identifier();
 			$status     = $statuses[ $identifier ] ?? null;
 			if ( null === $status || ! $this->status_matches( $status, $package ) ) {
+				if ( '' === (string) ( $rows[ $identifier ]['status'] ?? '' ) ) {
+					$rows[ $identifier ]['status'] = __( 'Published release status is temporarily unavailable. Try again.', 'ran-booster' );
+				}
 				$rows[ $identifier ] = $this->append_exceptional_badge(
 					$rows[ $identifier ],
 					array(
@@ -1199,6 +1203,7 @@ final class ReleaseManagementDisplay {
 				);
 				continue;
 			}
+			$rows[ $identifier ]['channel'] = 'prerelease' === $status->channel() ? 'prerelease' : 'stable';
 			if ( '' === (string) ( $rows[ $identifier ]['status'] ?? '' ) ) {
 				if ( '' !== $status->failure_code() ) {
 					$rows[ $identifier ]['status'] = $this->eligibility_explains_failure( $status )
@@ -1308,12 +1313,13 @@ final class ReleaseManagementDisplay {
 	}
 
 	private function release_track_label( mixed $channel ): string {
-		return 'prerelease' === $this->normalize_release_channel( $channel ) ? __( 'Preview', 'ran-booster' ) : __( 'Stable', 'ran-booster' );
+		return PackageStatusProjection::release_track_label( $this->normalize_release_channel( $channel ) );
 	}
 
 	private function status_matches( ReleaseTrackingStatus $status, PackageDisplayProjection $package ): bool {
 		return hash_equals( $package->type(), $status->type() )
 			&& hash_equals( $package->identifier(), $status->identifier() )
+			&& hash_equals( $package->source(), $status->source() )
 			&& $package->source_revision() === $status->source_revision();
 	}
 

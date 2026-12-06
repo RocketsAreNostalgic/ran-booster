@@ -16,6 +16,9 @@ final class ReleaseTrackingOperations {
 	/** Refresh failures that mean a check ran and should have stored its row. */
 	private const CHECKED_CODES = array( 'refresh_newer_while_off', 'refresh_current_while_off', 'refresh_rejected', 'refresh_rate_limited', 'refresh_check_failed' );
 
+	/** Facade batch limit; larger lists are chunked so normal reads stay batched without exceeding the facade bound. */
+	private const MAX_STATUS_BATCH = 100;
+
 	/** @var array<string, ReleaseTrackingStatus|null> */
 	private array $statuses = array();
 
@@ -183,15 +186,35 @@ final class ReleaseTrackingOperations {
 	 * @param array<string, int> $revisions
 	 * @return array<string, ReleaseTrackingStatus|null>
 	 */
-	public function statuses( string $type, array $identifiers, array $revisions ): array {
-		$read = $this->releases->statuses( $type, $identifiers );
-		$out  = array();
-		foreach ( $identifiers as $identifier ) {
-			$revision           = is_int( $revisions[ $identifier ] ?? null ) ? $revisions[ $identifier ] : 0;
-			$status             = $read[ $identifier ] ?? null;
-			$out[ $identifier ] = $status instanceof ReleaseTrackingStatus && $this->matches( $status, $type, $identifier, $revision )
-				? $status : null;
-			$this->statuses[ $type . ':' . $identifier . ':' . $revision ] = $out[ $identifier ];
+	public function statuses( string $type, array $identifiers, array $revisions, ?string $expected_source = null ): array {
+		$unique = array_values( array_unique( $identifiers ) );
+		$out    = array();
+		foreach ( array_chunk( $unique, self::MAX_STATUS_BATCH ) as $chunk ) {
+			try {
+				$read = $this->releases->statuses( $type, $chunk );
+				foreach ( $chunk as $identifier ) {
+					$revision           = is_int( $revisions[ $identifier ] ?? null ) ? $revisions[ $identifier ] : 0;
+					$status             = $read[ $identifier ] ?? null;
+					$out[ $identifier ] = $status instanceof ReleaseTrackingStatus && $this->matches( $status, $type, $identifier, $revision, $expected_source )
+						? $status : null;
+					$this->statuses[ $type . ':' . $identifier . ':' . $revision ] = $out[ $identifier ];
+				}
+			} catch ( \Throwable ) {
+				foreach ( $chunk as $identifier ) {
+					$revision = is_int( $revisions[ $identifier ] ?? null ) ? $revisions[ $identifier ] : 0;
+					$matched  = null;
+					try {
+						$status = $this->releases->status( $type, $identifier );
+						if ( $this->matches( $status, $type, $identifier, $revision, $expected_source ) ) {
+							$matched = $status;
+						}
+					} catch ( \Throwable ) {
+						$matched = null;
+					}
+					$out[ $identifier ] = $matched;
+					$this->statuses[ $type . ':' . $identifier . ':' . $revision ] = $matched;
+				}
+			}
 		}
 
 		return $out;
@@ -302,8 +325,10 @@ final class ReleaseTrackingOperations {
 		return array( 'switch_not_confirmed', false );
 	}
 
-	private function matches( ReleaseTrackingStatus $status, string $type, string $identifier, int $revision ): bool {
-		return $revision === $status->source_revision() && $this->matches_identity( $status, $type, $identifier );
+	private function matches( ReleaseTrackingStatus $status, string $type, string $identifier, int $revision, ?string $expected_source = null ): bool {
+		return $revision === $status->source_revision()
+			&& ( null === $expected_source || hash_equals( $expected_source, $status->source() ) )
+			&& $this->matches_identity( $status, $type, $identifier );
 	}
 
 	private function matches_identity( ReleaseTrackingStatus $status, string $type, string $identifier ): bool {

@@ -890,6 +890,47 @@ test('confirm passes plain-string description directly when no context line is g
 	await Promise.resolve();
 });
 
+test('confirm renders multiple detail paragraphs with multi-ID aria-describedby when options.details is given', async () => {
+	const page = install();
+	const opened = page.open.confirm(
+		page.trigger,
+		'Delete repository credential?',
+		'You are about to delete “LOOKUPS” from this site.',
+		() => {},
+		() => {},
+		{
+			confirmButtonText: 'Delete',
+			intent: 'irreversible',
+			details: [
+				'Booster has verified that no managed package currently uses this credential.',
+				'This credential is the default for public repository lookup.',
+			],
+		}
+	);
+
+	assert.equal(opened, true);
+	const alertRoot = page.all('AlertDialog.Root')[0];
+	const alertPopup = page.all('AlertDialog.Popup')[0];
+	assert.equal(alertPopup.props.title, 'Delete repository credential?');
+	assert.equal(alertPopup.props.description, undefined);
+	assert.equal(alertPopup.props.confirmButtonText, 'Delete');
+	assert.equal(alertPopup.props.intent, 'irreversible');
+	assert.equal(alertPopup.children.length, 3);
+	const ids = alertPopup.children.map((node) => node.props.id);
+	assert.equal(alertPopup.props['aria-describedby'], ids.join(' '));
+	assert.deepEqual(
+		alertPopup.children.map((node) => node.children[0]),
+		[
+			'You are about to delete “LOOKUPS” from this site.',
+			'Booster has verified that no managed package currently uses this credential.',
+			'This credential is the default for public repository lookup.',
+		]
+	);
+
+	alertRoot.props.onOpenChange(false);
+	await Promise.resolve();
+});
+
 test('confirm cleans up portal and inert siblings when AlertDialog render throws', () => {
 	const page = install({ failRender: true });
 	const opened = page.open.confirm(

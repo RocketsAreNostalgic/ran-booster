@@ -90,7 +90,7 @@ removal checkbox).
   unconfirmed execution and render the shared server-rendered confirmation step
   (`views/provider/confirm-action.php`) on the existing provider screen route
   with a `"Delete %s?"` / `"Remove webhook for %s?"` heading, irreversibility
-  and in-use details, a right-aligned `[Cancel]` return link, and a nonce- and
+  and in-use details, an inline `[Cancel]` return link, and a nonce- and
   capability-checked `[Delete]` / `[Remove]` submit. Branch Reinstall
   confirmations (package page, list row and bulk) follow the Review release
   structure — title, installed branch/commit context line where applicable
@@ -175,6 +175,12 @@ retired; only minimal shared form-interior layout rules remain in
 Initial focus is Label for credential and webhook-secret Add/Edit (or Secret
 only when the clicked credential ID exactly matches the current
 `replace_credential` URL value), and Cancel for Delete repository credential.
+Deletable repository credentials open through `ranBoosterOpenDialog.confirm`
+(`AlertDialog`, `intent: 'irreversible'`, `[Cancel] [Delete]`, no close ×,
+`window.confirm` fallback); credentials blocked by active package usage or
+unverifiable usage open through `ranBoosterOpenDialog` (`Dialog` with
+`Dialog.Footer`, disabled `Delete`, Cancel focused) so connected package links
+and the refusal interlock stay accessible.
 Credential and webhook-secret forms apply `#1445` `ValidityIndicator` field
 errors directly under invalid fields and above help text (`aria-invalid="true"`,
 `aria-describedby` preserving existing help IDs, focus moved to the first

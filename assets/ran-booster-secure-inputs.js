@@ -1395,17 +1395,88 @@
 						'ran-booster-delete-access-profile-error'
 					);
 					populateDeleteCredentialModal(modal, button);
+					const title =
+						modal
+							.querySelector('.ran-booster-dialog__title')
+							?.textContent?.trim() ||
+						__('Delete repository credential?', 'ran-booster');
+					const confirmButton = form.querySelector(
+						'[data-delete-credential-confirm]'
+					);
+					const blocked = Boolean(confirmButton?.disabled);
+					const submitDeleteForm = () => {
+						if (typeof form.requestSubmit === 'function') {
+							form.requestSubmit();
+						} else if (typeof form.submit === 'function') {
+							form.submit();
+						}
+					};
+					if (!blocked) {
+						const primaryDescription =
+							form
+								.querySelector(
+									'#ran-booster-delete-access-modal-description'
+								)
+								?.textContent?.trim() || '';
+						const extraDetails = [
+							form.querySelector(
+								'[data-delete-credential-unused]'
+							),
+							form.querySelector(
+								'[data-delete-credential-public-default]'
+							),
+						]
+							.filter((node) => node && !node.hidden)
+							.map((node) => node.textContent?.trim() || '')
+							.filter((text) => text !== '');
+						const openedAlert = Boolean(
+							window.ranBoosterOpenDialog?.confirm?.(
+								button,
+								title,
+								primaryDescription,
+								() => {
+									submitDeleteForm();
+								},
+								() => {
+									form.reset();
+								},
+								{
+									confirmButtonText: __(
+										'Delete',
+										'ran-booster'
+									),
+									intent: 'irreversible',
+									details: extraDetails,
+								}
+							)
+						);
+						if (openedAlert) {
+							event.preventDefault();
+							return;
+						}
+						if (typeof window.confirm === 'function') {
+							event.preventDefault();
+							const fallbackMessage = [
+								title,
+								primaryDescription,
+								...extraDetails,
+							]
+								.filter(Boolean)
+								.join('\n\n');
+							// eslint-disable-next-line no-alert -- Native fallback when the shared confirmation is unavailable.
+							if (window.confirm(fallbackMessage)) {
+								submitDeleteForm();
+							} else {
+								form.reset();
+							}
+							return;
+						}
+						return;
+					}
 					if (typeof window.ranBoosterOpenDialog === 'function') {
 						try {
 							dialog = window.ranBoosterOpenDialog(button, form, {
-								title:
-									modal.querySelector(
-										'.ran-booster-dialog__title'
-									)?.textContent ||
-									__(
-										'Delete repository credential?',
-										'ran-booster'
-									),
+								title,
 								footer,
 								initialFocus: () => cancel,
 								disablePointerDismissal: true,

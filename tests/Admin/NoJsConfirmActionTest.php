@@ -214,6 +214,60 @@ final class NoJsConfirmActionTest extends TestCase {
 		);
 	}
 
+	public function test_remove_webhook_no_js_confirm_page_renders_heading_cancel_and_confirmed_post_fields(): void {
+		$return_url     = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=repo-1&repository_view=branch';
+		$confirm_action = array(
+			'kind'          => 'remove-webhook',
+			'heading'       => 'Remove webhook for RocketsAreNostalgic/example?',
+			'descriptions'  => array(
+				'Remove this webhook from the repository? Booster will delete the webhook on GitHub and remove any signing secret Booster created for it.',
+			),
+			'packages'      => array(),
+			'can_confirm'   => true,
+			'confirm_label' => 'Remove',
+			'cancel_url'    => $return_url,
+			'form_action'   => 'https://example.test/wp-admin/admin-post.php?action=ran_booster_manage_repository_webhook&_wpnonce=fresh-nonce',
+			'nonce_action'  => null,
+			'hidden_fields' => array(
+				'action'                                  => 'ran_booster_manage_repository_webhook',
+				'provider_code'                           => 'gh',
+				'repository_id'                           => 'repo-1',
+				'booster_credential_id'                   => 'cred_1',
+				'return_url'                              => $return_url,
+				'repository_webhook_management_operation' => 'remove',
+				'ran_booster_confirmed'                   => '1',
+			),
+		);
+
+		$html  = $this->render_confirm( $confirm_action, true, false );
+		$xpath = $this->xpath( $html );
+
+		self::assertSame(
+			'Remove webhook for RocketsAreNostalgic/example?',
+			trim( (string) $xpath->evaluate( 'string(//h2)' ) )
+		);
+		self::assertSame(
+			$return_url,
+			$xpath->evaluate( 'string(//a[normalize-space()="Cancel"]/@href)' )
+		);
+		self::assertSame(
+			'Remove',
+			trim( (string) $xpath->evaluate( 'string(//button[@type="submit"])' ) )
+		);
+		self::assertSame(
+			'1',
+			$xpath->evaluate( 'string(//input[@name="ran_booster_confirmed"]/@value)' )
+		);
+		self::assertSame(
+			'remove',
+			$xpath->evaluate( 'string(//input[@name="repository_webhook_management_operation"]/@value)' )
+		);
+		self::assertStringContainsString(
+			'_wpnonce=fresh-nonce',
+			$xpath->evaluate( 'string(//form/@action)' )
+		);
+	}
+
 	/**
 	 * @param list<array<string, mixed>> $credential_rows
 	 * @param list<array<string, mixed>> $webhook_rows

@@ -33,7 +33,7 @@ final class ModalLocalisationTest extends TestCase {
 				'You are about to delete %1$s from this site. This removes its saved secret and cannot be undone.' => 'Cette suppression ne peut pas etre annulee : %1$s sera retire de ce site avec son secret.',
 				'Booster has verified that no managed package currently uses this credential.' => 'Booster a verifie qu’aucun paquet gere n’utilise cet identifiant.',
 				'This credential is the default for public repository lookup. Deleting it returns %1$s public lookup to Anonymous and the Git provider’s public API limits.' => 'Cet identifiant est celui de la recherche publique par defaut. Le supprimer rend la recherche publique de %1$s a Anonymous et aux limites de l’API publique du fournisseur.',
-				'Yes, delete credential'        => 'Oui, supprimer l’identifiant',
+				'Delete'                        => 'Supprimer',
 				'%1$s — already configured'     => '%1$s — deja configure',
 			),
 		);
@@ -60,7 +60,7 @@ final class ModalLocalisationTest extends TestCase {
 		self::assertStringContainsString( 'class="ran-booster-webhook-target-label">Cible</span>', $html );
 		self::assertStringContainsString( '>Enregistrer l’identifiant</button>', $html );
 		self::assertStringContainsString( '>Enregistrer le secret webhook</button>', $html );
-		self::assertStringContainsString( '>Oui, supprimer l’identifiant</button>', $html );
+		self::assertStringContainsString( '>Supprimer</button>', $html );
 		self::assertStringContainsString( 'id="ran-booster-delete-access-modal-description">Cette suppression ne peut pas etre annulee : <strong data-delete-credential-label></strong> sera retire de ce site avec son secret.</p>', $html );
 		self::assertStringContainsString( 'Booster a verifie qu’aucun paquet gere n’utilise cet identifiant.', $html );
 		self::assertStringContainsString( 'recherche publique de Provider &lt;data&gt; a Anonymous', $html );

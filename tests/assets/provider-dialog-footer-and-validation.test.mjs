@@ -35,7 +35,7 @@ class FakeNode extends EventTarget {
 		this.max = '';
 		this.placeholder = '';
 		this.noValidate = false;
-		this.textContent = '';
+		this._textContent = '';
 		this.selectedIndex = 0;
 		this.focused = 0;
 		this.classList = {
@@ -127,6 +127,18 @@ class FakeNode extends EventTarget {
 
 	appendChild(node) {
 		return this.insertBefore(node, null);
+	}
+
+	get textContent() {
+		if (this.childNodes.length > 0) {
+			return this.childNodes.map((child) => child.textContent).join('');
+		}
+		return this._textContent;
+	}
+
+	set textContent(value) {
+		this._textContent = String(value ?? '');
+		this.childNodes = [];
 	}
 
 	append(...nodes) {
@@ -659,6 +671,15 @@ function createHarness({ withDialogRuntime = true } = {}) {
 		'data-label': 'Deployment key',
 		'data-usage-total': '0',
 		'data-usage-listed': '0',
+		'data-public-lookup-default': '1',
+	});
+	const deleteBlockedTrigger = el('a', {
+		href: 'https://example.test/confirm-delete-blocked',
+		class: 'ran-booster-open-delete-credential-modal',
+		'data-id': 'cred_2',
+		'data-label': 'In-use key',
+		'data-usage-total': '2',
+		'data-usage-listed': '0',
 		'data-public-lookup-default': '0',
 	});
 	const deleteCancel = el('button', {
@@ -670,7 +691,7 @@ function createHarness({ withDialogRuntime = true } = {}) {
 		type: 'submit',
 		form: 'ran-booster-delete-access-profile-form',
 		'data-delete-credential-confirm': '',
-		text: 'Yes, delete credential',
+		text: 'Delete',
 	});
 	const deleteFooter = el(
 		'div',
@@ -685,14 +706,24 @@ function createHarness({ withDialogRuntime = true } = {}) {
 		{ id: 'ran-booster-delete-access-profile-form' },
 		[
 			el('input', { type: 'hidden', name: 'ran_booster[id]', value: '' }),
-			el('strong', { 'data-delete-credential-label': '' }),
-			el('p', { 'data-delete-credential-unused': '' }),
+			el('p', { id: 'ran-booster-delete-access-modal-description' }, [
+				el('span', { text: 'You are about to delete ' }),
+				el('strong', { 'data-delete-credential-label': '' }),
+				el('span', {
+					text: ' from this site. This removes its saved secret and cannot be undone.',
+				}),
+			]),
+			el('p', {
+				'data-delete-credential-unused': '',
+				text: 'Booster has verified that no managed package currently uses this credential.',
+			}),
 			el('p', { 'data-delete-credential-in-use': '', hidden: true }),
 			el('div', { 'data-delete-credential-packages': '', hidden: true }, [
 				el('div', { 'data-delete-credential-package-list': '' }),
 			]),
 			el('p', {
 				'data-delete-credential-public-default': '',
+				text: 'This credential is the default for public repository lookup.',
 				hidden: true,
 			}),
 			el(
@@ -886,6 +917,7 @@ function createHarness({ withDialogRuntime = true } = {}) {
 		accessTrigger,
 		accessEditor,
 		deleteTrigger,
+		deleteBlockedTrigger,
 		deleteModal,
 		webhookTrigger,
 		webhookModal
@@ -926,6 +958,7 @@ function createHarness({ withDialogRuntime = true } = {}) {
 		accessSecretInput,
 		accessSecretError,
 		deleteTrigger,
+		deleteBlockedTrigger,
 		deleteModal,
 		deleteForm,
 		deleteFooter,
@@ -963,8 +996,8 @@ test('all three provider dialogs place [Cancel] [Action] in Dialog.Footer with J
 			expectedFormId: 'ran-booster-access-profile-form',
 		},
 		{
-			name: 'delete credential',
-			trigger: h.deleteTrigger,
+			name: 'blocked delete credential',
+			trigger: h.deleteBlockedTrigger,
 			host: h.deleteModal,
 			form: h.deleteForm,
 			footer: h.deleteFooter,
@@ -1039,20 +1072,86 @@ test('all three provider dialogs place [Cancel] [Action] in Dialog.Footer with J
 	}
 });
 
-test('without Dialog runtime, all three dialogs keep Cancel and Action buttons inside <form> and delete credential retains native link', () => {
+test('deletable credential opens irreversible AlertDialog with Delete action, description details, and submits form on confirm', () => {
+	const h = createHarness({ withDialogRuntime: true });
+	const calls = [];
+	let submitted = 0;
+	h.deleteForm.requestSubmit = () => {
+		submitted += 1;
+	};
+	h.window.ranBoosterOpenDialog.confirm = (
+		trigger,
+		title,
+		description,
+		onConfirm,
+		onCancel,
+		options
+	) => {
+		calls.push({
+			trigger,
+			title,
+			description,
+			onConfirm,
+			onCancel,
+			options,
+		});
+		return true;
+	};
+
+	const click = new Event('click', { cancelable: true });
+	h.deleteTrigger.dispatchEvent(click);
+
+	assert.equal(click.defaultPrevented, true);
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0].trigger, h.deleteTrigger);
+	assert.equal(calls[0].title, 'Delete repository credential?');
+	assert.equal(
+		calls[0].description,
+		'You are about to delete “Deployment key” from this site. This removes its saved secret and cannot be undone.'
+	);
+	assert.equal(calls[0].options.confirmButtonText, 'Delete');
+	assert.equal(calls[0].options.intent, 'irreversible');
+	assert.deepEqual(Array.from(calls[0].options.details), [
+		'Booster has verified that no managed package currently uses this credential.',
+		'This credential is the default for public repository lookup.',
+	]);
+	assert.equal(submitted, 0);
+	calls[0].onConfirm();
+	assert.equal(submitted, 1);
+});
+
+test('without Dialog runtime, all three dialogs keep Cancel and Action buttons inside <form> and delete credential retains native fallback', () => {
 	const h = createHarness({ withDialogRuntime: false });
 
 	assert.equal(h.accessForm.contains(h.accessFooter), true);
 	assert.equal(h.deleteForm.contains(h.deleteFooter), true);
 	assert.equal(h.webhookForm.contains(h.webhookFooter), true);
 
+	delete h.window.confirm;
 	const deleteClick = new Event('click', { cancelable: true });
 	h.deleteTrigger.dispatchEvent(deleteClick);
 	assert.equal(
 		deleteClick.defaultPrevented,
 		false,
-		'Delete credential link navigates to the server-rendered no-JS confirm step when Dialog is unavailable'
+		'Delete credential link navigates to the server-rendered no-JS confirm step when neither AlertDialog nor window.confirm is available'
 	);
+
+	const prompts = [];
+	let submitted = 0;
+	h.deleteForm.requestSubmit = () => {
+		submitted += 1;
+	};
+	h.window.confirm = (message) => {
+		prompts.push(message);
+		return true;
+	};
+	const fallbackClick = new Event('click', { cancelable: true });
+	h.deleteTrigger.dispatchEvent(fallbackClick);
+	assert.equal(fallbackClick.defaultPrevented, true);
+	assert.equal(prompts.length, 1);
+	assert.equal(prompts[0].includes('Delete repository credential?'), true);
+	assert.equal(prompts[0].includes('“Deployment key”'), true);
+	assert.equal(submitted, 1);
 });
 
 test('credential editor validates with ValidityIndicator, preserves aria-describedby, focuses first invalid field, and clears on change', () => {

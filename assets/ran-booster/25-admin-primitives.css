@@ -905,6 +905,10 @@
 	margin: 0;
 }
 
+.ran-booster-confirm-dialog__detail + .ran-booster-confirm-dialog__detail {
+	margin-block-start: var(--ran-booster-space-8);
+}
+
 /*
  * Optional regions of ranBoosterOpenDialog. A banner header lets the moved
  * banner fill the header, sets the title on a dark bar over its lower edge

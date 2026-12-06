@@ -2029,7 +2029,7 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( "public const ACCESS  = 'access';", $renderer );
 		self::assertStringContainsString( "public const WEBHOOK = 'webhook';", $renderer );
 		self::assertStringContainsString( 'data-credential-delete-modal', $modals );
-		self::assertStringContainsString( 'Yes, delete credential', $modals );
+		self::assertStringContainsString( "data-delete-credential-confirm><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>", $modals );
 		self::assertStringContainsString( 'data-delete-credential-packages', $modals );
 		self::assertStringContainsString( 'ran-booster-delete-credential-package-link', $view );
 		self::assertStringContainsString( 'ran_booster[expires_on]', $modals );

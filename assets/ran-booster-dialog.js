@@ -127,28 +127,38 @@
 					: '';
 			const detailText =
 				typeof description === 'string' ? description : '';
+			const extraDetails = Array.isArray(options?.details)
+				? options.details.filter(
+						(item) => typeof item === 'string' && item !== ''
+					)
+				: [];
 			const popupProps = {
 				title,
 				'aria-modal': true,
 			};
 			let popupChildren = null;
-			if (contextText) {
+			if (contextText || extraDetails.length > 0) {
 				confirmSequence += 1;
-				const contextId = `ran-booster-confirm-context-${confirmSequence}`;
-				const detailId = `ran-booster-confirm-detail-${confirmSequence}`;
-				const describedBy = [contextId];
-				popupChildren = [
-					element.createElement(
-						'p',
-						{
-							key: 'context',
-							id: contextId,
-							className: 'ran-booster-confirm-dialog__context',
-						},
-						contextText
-					),
-				];
+				const describedBy = [];
+				popupChildren = [];
+				if (contextText) {
+					const contextId = `ran-booster-confirm-context-${confirmSequence}`;
+					popupChildren.push(
+						element.createElement(
+							'p',
+							{
+								key: 'context',
+								id: contextId,
+								className:
+									'ran-booster-confirm-dialog__context',
+							},
+							contextText
+						)
+					);
+					describedBy.push(contextId);
+				}
 				if (detailText) {
+					const detailId = `ran-booster-confirm-detail-${confirmSequence}`;
 					popupChildren.push(
 						element.createElement(
 							'p',
@@ -162,10 +172,24 @@
 					);
 					describedBy.push(detailId);
 				}
+				extraDetails.forEach((paragraph, index) => {
+					const extraId = `ran-booster-confirm-detail-${confirmSequence}-${index + 1}`;
+					popupChildren.push(
+						element.createElement(
+							'p',
+							{
+								key: `detail-${index + 1}`,
+								id: extraId,
+								className: 'ran-booster-confirm-dialog__detail',
+							},
+							paragraph
+						)
+					);
+					describedBy.push(extraId);
+				});
 				// AlertDialog.Description only wires aria-describedby to one
-				// plain string. Render both paragraphs as children and point
-				// aria-describedby at both so assistive tech announces the
-				// installed context and the overwrite warning in visual order.
+				// plain string. Render multiple paragraphs as children and point
+				// aria-describedby at every paragraph in visual order.
 				popupProps['aria-describedby'] = describedBy.join(' ');
 			} else if (detailText) {
 				popupProps.description = detailText;

@@ -1010,12 +1010,20 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					document.querySelector?.(
 						'form.ran-booster-release-channel-form'
 					);
+				const isDisabledPolicy =
+					trackForm?.dataset?.ranBoosterReleaseChannelPolicy ===
+					'disabled';
+				const allowDowngrades =
+					trackForm?.dataset?.ranBoosterAllowDowngrades === 'true' ||
+					canInspect('older');
+				const canGoBack = (relationship) =>
+					!isDisabledPolicy &&
+					(relationship === 'same' ||
+						(relationship === 'older' && allowDowngrades));
 				const goBackCandidate = releases.find(
 					(candidate) =>
 						!candidate.prerelease &&
-						(candidate.version_relationship === 'older' ||
-							candidate.version_relationship === 'same') &&
-						canInspect(candidate.version_relationship)
+						canGoBack(candidate.version_relationship)
 				);
 				const goBackVersion = goBackCandidate?.version
 					? String(goBackCandidate.version).replace(/^v/i, '')

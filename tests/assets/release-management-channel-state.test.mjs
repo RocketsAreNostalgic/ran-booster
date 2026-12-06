@@ -1447,3 +1447,104 @@ test('create-page release workflow re-initializes on wpbody-content HTMX swaps a
 		/requestSequence \+= 1;/
 	);
 });
+
+test('managed release browser populates go-back stable version on Automatic when downgrades are allowed and omits it on Disabled', async () => {
+	const runCase = async (policy, allowDowngrades) => {
+		const trackForm = {
+			dataset: {
+				ranBoosterReleaseChannelPolicy: policy,
+				ranBoosterAllowDowngrades: allowDowngrades,
+			},
+			querySelector: () => null,
+		};
+		const list = Function(
+			'document',
+			'wp',
+			'window',
+			'host',
+			'branch',
+			'canInspect',
+			'candidateList',
+			'candidates',
+			'review',
+			'managedBrowser',
+			'showPlaceholder',
+			'setStatus',
+			'clearChosen',
+			'clearError',
+			'setListBusy',
+			'showError',
+			'promptReview',
+			'mountDisclosure',
+			'renderListingObservations',
+			'observations',
+			'request',
+			'__',
+			'sprintf',
+			`
+			let sequence = 0;
+			let selected = null;
+			const createElement = () => ({
+				className: '',
+				dataset: {},
+				textContent: '',
+				hidden: false,
+				children: [],
+				setAttribute() {},
+				addEventListener() {},
+				append(...nodes) { this.children.push(...nodes); },
+			});
+			document.createElement = createElement;
+			${declaration('list')}
+			return list;
+			`
+		)(
+			{ querySelector: () => trackForm },
+			observationI18n,
+			{},
+			{ querySelector: () => trackForm },
+			false,
+			() => false,
+			{ replaceChildren() {}, append() {} },
+			{ hidden: true },
+			null,
+			{ dataset: { ranBoosterManagedReleaseOlder: 'false' } },
+			() => {},
+			() => {},
+			() => {},
+			() => {},
+			() => {},
+			() => {},
+			() => {},
+			() => {},
+			() => {},
+			observationNode(),
+			async () => ({
+				successful: true,
+				code: 'release_candidates_available',
+				data: {
+					candidates: [
+						{
+							release_id: 1,
+							version: 'v0.3.0',
+							tag: 'v0.3.0',
+							prerelease: false,
+							version_relationship: 'older',
+							latest_eligible: true,
+						},
+					],
+				},
+			}),
+			observationI18n.i18n.__,
+			observationI18n.i18n.sprintf
+		);
+
+		await list();
+
+		return trackForm.dataset.ranBoosterGoBackVersion ?? '';
+	};
+
+	assert.equal(await runCase('automatic', 'true'), '0.3.0');
+	assert.equal(await runCase('automatic', 'false'), '');
+	assert.equal(await runCase('disabled', 'true'), '');
+});

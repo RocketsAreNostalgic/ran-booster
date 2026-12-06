@@ -1400,6 +1400,182 @@ final class PackageStatusProjectionTest extends TestCase {
 			self::assertSame( 'stable', $result['badge_intent'] );
 		}
 	}
+
+	public function test_release_readiness_fails_closed_on_unrecognised_and_installed_header_failure_codes(): void {
+		$checked = array(
+			'id'         => 11,
+			'status'     => 'succeeded',
+			'reason'     => 'no_newer_candidate',
+			'checked_at' => 1795000000,
+		);
+
+		// Installed header invalid / ambiguous map to Gate 2 (installed_identity) as is-error.
+		foreach ( array(
+			'github_updater_installed_header_invalid'   => 'The installed package header is invalid or unreadable.',
+			'github_updater_installed_header_ambiguous' => 'The installed package contains more than one possible WordPress package header.',
+		) as $code => $expected_message ) {
+			$status = new ReleaseTrackingStatus(
+				'plugin',
+				'example/example.php',
+				'release_asset',
+				3,
+				'repo-example/example.php',
+				'manual',
+				new ReleaseTrackingEligibility( ReleaseTrackingEligibility::ELIGIBLE, 'https://github.com/owner/example', 'example' ),
+				null,
+				'example',
+				'1.0.0',
+				'1.0.0',
+				false,
+				'2026-07-24T20:00:00+00:00',
+				'',
+				$code,
+				'stable'
+			);
+			$result = PackageStatusProjection::release_readiness(
+				'package_page',
+				'plugin',
+				$status->eligibility(),
+				$status,
+				$checked,
+				DeploymentPolicy::MANUAL
+			);
+
+			self::assertFalse( $result['is_ready'], $code );
+			self::assertNotSame( 'Ready', $result['badge_label'], $code );
+			self::assertSame( '1 of 8 ready', $result['badge_label'], $code );
+			self::assertSame( 'high', $result['badge_intent'], $code );
+			self::assertSame( 'is-ok', $result['gates'][0]['state'], $code );
+			self::assertSame( 'installed_identity', $result['gates'][1]['key'], $code );
+			self::assertSame( 'is-error', $result['gates'][1]['state'], $code );
+			self::assertSame( $expected_message, $result['gates'][1]['message'], $code );
+			for ( $i = 2; $i < 8; ++$i ) {
+				self::assertSame( 'is-pending', $result['gates'][ $i ]['state'], $code . ' gate ' . $i );
+			}
+		}
+
+		// Real producer codes and unknown future codes must fail closed (never Ready).
+		$fail_closed_cases = array(
+			'github_updater_status_unavailable' => array( 'is-warning', 'medium' ),
+			'target_is_working_copy'            => array( 'is-error', 'high' ),
+			'outcome_uncertain'                 => array( 'is-warning', 'medium' ),
+			'remote_release_changed'            => array( 'is-warning', 'medium' ),
+			'synthetic_future_failure_code'     => array( 'is-warning', 'medium' ),
+		);
+		foreach ( $fail_closed_cases as $code => $expected ) {
+			list( $expected_state, $expected_intent ) = $expected;
+			$status                                   = new ReleaseTrackingStatus(
+				'plugin',
+				'example/example.php',
+				'release_asset',
+				3,
+				'repo-example/example.php',
+				'manual',
+				new ReleaseTrackingEligibility( ReleaseTrackingEligibility::ELIGIBLE, 'https://github.com/owner/example', 'example' ),
+				null,
+				'example',
+				'1.0.0',
+				'1.0.0',
+				false,
+				'2026-07-24T20:00:00+00:00',
+				'',
+				$code,
+				'stable'
+			);
+			$result                                   = PackageStatusProjection::release_readiness(
+				'package_page',
+				'plugin',
+				$status->eligibility(),
+				$status,
+				$checked,
+				DeploymentPolicy::MANUAL
+			);
+
+			self::assertFalse( $result['is_ready'], $code );
+			self::assertNotSame( 'Ready', $result['badge_label'], $code );
+			self::assertSame( '0 of 8 ready', $result['badge_label'], $code );
+			self::assertSame( $expected_intent, $result['badge_intent'], $code );
+			self::assertSame( 'repository_access', $result['gates'][0]['key'], $code );
+			self::assertSame( $expected_state, $result['gates'][0]['state'], $code );
+			self::assertFalse( $result['gates'][0]['passed'], $code );
+			for ( $i = 1; $i < 8; ++$i ) {
+				self::assertSame( 'is-pending', $result['gates'][ $i ]['state'], $code . ' gate ' . $i );
+			}
+		}
+	}
+
+	public function test_release_readiness_resolves_specific_gate_reasons_wrapped_under_generic_failure_codes(): void {
+		$checked = array(
+			'id'         => 12,
+			'status'     => 'rejected',
+			'reason'     => 'candidate_rejected',
+			'checked_at' => 1795000000,
+		);
+
+		$pairings = array(
+			array( 'release_unavailable', 'release_version_mismatch', 6, 'version_header', '6 of 8 ready' ),
+			array( 'release_unavailable', 'package_header_missing', 6, 'version_header', '6 of 8 ready' ),
+			array( 'release_unavailable', 'package_header_invalid', 6, 'version_header', '6 of 8 ready' ),
+			array( 'release_unavailable', 'package_header_ambiguous', 6, 'version_header', '6 of 8 ready' ),
+			array( 'invalid_release_assets', 'package_update_uri_missing', 5, 'update_uri_header', '5 of 8 ready' ),
+			array( 'invalid_release_assets', 'package_update_uri_invalid', 5, 'update_uri_header', '5 of 8 ready' ),
+			array( 'invalid_release_assets', 'release_version_invalid', 6, 'version_header', '6 of 8 ready' ),
+			array( 'invalid_release_assets', 'package_compatibility_invalid', 7, 'site_compatibility', '7 of 8 ready' ),
+		);
+
+		foreach ( $pairings as $pairing ) {
+			list( $failure_code, $reason_code, $expected_index, $expected_gate, $expected_badge ) = $pairing;
+			$preflight = new ReleaseTrackingPreflight(
+				$failure_code,
+				'example',
+				'2.0.0',
+				'https://github.com/owner/example/releases/tag/v2.0.0',
+				'v2.0.0',
+				'1.9.0',
+				'invalid',
+				$reason_code
+			);
+			$status    = new ReleaseTrackingStatus(
+				'plugin',
+				'example/example.php',
+				'release_asset',
+				3,
+				'repo-example/example.php',
+				'manual',
+				new ReleaseTrackingEligibility( ReleaseTrackingEligibility::ELIGIBLE, 'https://github.com/owner/example', 'example' ),
+				$preflight,
+				'example',
+				'1.0.0',
+				'2.0.0',
+				false,
+				'2026-07-24T20:00:00+00:00',
+				'',
+				$failure_code,
+				'stable'
+			);
+			$label     = $failure_code . ' + ' . $reason_code;
+			$result    = PackageStatusProjection::release_readiness(
+				'package_page',
+				'plugin',
+				$status->eligibility(),
+				$status,
+				$checked,
+				DeploymentPolicy::MANUAL
+			);
+
+			self::assertFalse( $result['is_ready'], $label );
+			self::assertSame( $expected_badge, $result['badge_label'], $label );
+			self::assertSame( 'high', $result['badge_intent'], $label );
+			for ( $i = 0; $i < $expected_index; ++$i ) {
+				self::assertSame( 'is-ok', $result['gates'][ $i ]['state'], $label . ' prior gate ' . $i );
+			}
+			self::assertSame( $expected_gate, $result['gates'][ $expected_index ]['key'], $label );
+			self::assertSame( 'is-error', $result['gates'][ $expected_index ]['state'], $label );
+			for ( $i = $expected_index + 1; $i < 8; ++$i ) {
+				self::assertSame( 'is-pending', $result['gates'][ $i ]['state'], $label . ' later gate ' . $i );
+			}
+		}
+	}
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused test fixture beside its tests.

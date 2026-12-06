@@ -4450,6 +4450,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			$display->render_settings( $package, $status, $package->settings_url(), 'stable', array( 'refresh' => 'nonce-refresh' ), last_check: self::stored_check(), release_immutable: true );
 			$ready_html = (string) ob_get_clean();
 
+			self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-release-readiness" data-ran-booster-ui-disclosure-density="compact"', $ready_html );
 			self::assertStringContainsString( 'data-ran-booster-readiness-session-key="release:' . $type . ':' . $identifier . '"', $ready_html );
 			self::assertDoesNotMatchRegularExpression( '/<details id="ran-booster-release-readiness"[^>]* open>/', $ready_html );
 			self::assertStringContainsString( 'data-ran-booster-badge-intent="stable">Ready</span>', $ready_html );

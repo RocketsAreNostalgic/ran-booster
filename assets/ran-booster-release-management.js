@@ -101,17 +101,17 @@ const initializeReadinessSessionHold = (scope = document) => {
 			':scope > details[data-ran-booster-ui-disclosure-fallback]'
 		);
 		if (details) {
-			let syncing = false;
 			if (typeof saved === 'boolean' && details.open !== saved) {
-				syncing = true;
 				details.open = saved;
-				syncing = false;
 			}
+			let knownOpen = Boolean(details.open);
 			details.addEventListener?.('toggle', () => {
-				if (syncing) {
+				const nextOpen = Boolean(details.open);
+				if (nextOpen === knownOpen) {
 					return;
 				}
-				writeReadinessSessionState(key, Boolean(details.open));
+				knownOpen = nextOpen;
+				writeReadinessSessionState(key, nextOpen);
 			});
 			return;
 		}
@@ -322,9 +322,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 	const message = managedBrowser.querySelector(
 		'[data-ran-booster-managed-release-message]'
 	);
-	const retry = managedBrowser.querySelector(
-		'[data-ran-booster-managed-release-retry]'
-	);
 	const review = managedBrowser.querySelector(
 		'[data-ran-booster-managed-release-review]'
 	);
@@ -382,14 +379,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			'aria-disabled',
 			busy || !selected ? 'true' : 'false'
 		);
-		if (retry) {
-			retry.disabled = busy;
-			retry.classList.toggle(
-				'ran-booster-enhanced-mutation__submitter--busy',
-				busy
-			);
-			retry.classList.toggle('ran-booster-update-is-active', busy);
-		}
 	};
 	const request = async (operation, extra = {}) => {
 		const data = new FormData();
@@ -1095,8 +1084,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 	};
 	review?.addEventListener('click', inspect);
-	retry?.addEventListener('click', list);
-	managedBrowser.addEventListener('ran-booster:release-check-now', list);
 	const host = managedBrowser.closest('[data-ran-booster-ui-disclosure]');
 	if (branch) {
 		host?.addEventListener('change', (event) => {

@@ -809,7 +809,8 @@ retired CSS ringed glyphs (`.ran-booster-readiness-icon` in
 ### Readiness panels and rows
 
 Release readiness and Branch readiness on Edit plugin and theme share the
-nested prominent disclosure pattern inside **Advanced settings** (#965):
+nested compact disclosure pattern (`data-ran-booster-ui-disclosure-density="compact"`)
+inside **Advanced settings** (#965):
 
 - **Shared 8-gate Release readiness builder:** `PackageStatusProjection::release_readiness()`
   produces the ordered gates, separate uncounted warnings list, count, badge
@@ -820,28 +821,33 @@ nested prominent disclosure pattern inside **Advanced settings** (#965):
   (4) Latest release has one ZIP, (5) ZIP folder matches this plugin/theme,
   (6) Update URI header, (7) Version header matches tag, and (8) Compatible
   with this site.
-- **Count, warnings and unreached gates:** The badge counts only the gates
-  shown (`n of 8 ready`, or `n of 7 ready` on the install form) and reads
-  `Ready` only when every shown gate passes with zero warnings. Warnings sit in
-  a separate list underneath (`.ran-booster-readiness-warnings`), are never
-  counted, and keep the badge amber (`medium`) so `Ready` never sits above a
-  warning or blocker. Only `Release not immutable` is rendered, only when
-  Updates is `Automatic`, only when explicit `false` immutability facts are
-  supplied, and never in the switch panel. After the first failing gate (or
-  before any check runs), unreached gates use `is-pending` and name the gate
-  they wait on.
-- **Branch readiness rows:** Manual and Disabled Branch packages show no
-  webhook rows. Automatic Branch packages show **Webhook receiver** (passing:
-  `Webhook receiver: this site has a public HTTPS address.`; failing:
-  `This site needs a public HTTPS URL to receive webhooks; manual updates still work.`),
-  and show Push-to-Deploy rows (**Webhook secret** and **Webhook health**) only
-  when the site can receive pushes. Retained webhook cleanup on a Releases
-  package marks **Webhook health** `is-neutral`.
-- **Open-by-default with session hold:** Both Release readiness and Branch
-  readiness disclosures open by default when not fully ready and start closed
-  when `Ready`. Manual toggles are held for the browser session in
-  `sessionStorage`, scoped per package and readiness surface (`data-ran-booster-readiness-session-key`),
-  failing safely when storage is unavailable.
+- **Count, warnings, fail-closed errors and unreached gates:** The badge counts
+  only the gates shown (`n of 8 ready`, or `n of 7 ready` on the install form)
+  and reads `Ready` only when every shown gate passes with zero warnings.
+  Warnings sit in a separate list underneath (`.ran-booster-readiness-warnings`),
+  are never counted, and keep the badge amber (`medium`) so `Ready` never sits
+  above a warning or blocker. Any unrecognised non-empty failure code fails
+  closed on Gate 1 rather than claiming `Ready`. Only `Release not immutable`
+  is rendered, only when Updates is `Automatic`, only when explicit `false`
+  immutability facts are supplied, and never in the switch panel. After the
+  first failing gate (or before any check runs), unreached gates use
+  `is-pending` and name the gate they wait on.
+- **Branch readiness rows and badge:** Branch readiness retains its three
+  titled rows — **Saved repository**, **Repository subdirectory**, and
+  **Webhook health** — across `Disabled`, `Manual`, and `Automatic` update
+  policies, with **Webhook secret** and **Webhook receiver** appearing only in
+  the retained view inside a Releases package's switch panel. Its summary
+  carries only the `Needs attention` badge when Updates is `Automatic` and
+  webhook requirements or repository identity need attention (no `Ready`
+  badge).
+- **Open-by-default with session hold:** Release readiness opens by default
+  when any gate fails, is unreached, or carries a warning, and starts closed
+  when `Ready`. Branch readiness opens by default when `Needs attention` shows
+  or **Saved repository** or **Repository subdirectory** fails, and starts
+  closed otherwise. Manual toggles are held for the browser session in
+  `sessionStorage`, scoped per package and readiness surface
+  (`data-ran-booster-readiness-session-key`), failing safely when storage is
+  unavailable.
 
 ### Fact lists
 

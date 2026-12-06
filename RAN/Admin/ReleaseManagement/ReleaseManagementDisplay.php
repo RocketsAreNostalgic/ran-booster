@@ -267,7 +267,7 @@ final class ReleaseManagementDisplay {
 					<?php echo $pane_header; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured markup rendered by this class. ?>
 				</header>
 			<?php } ?>
-			<div data-ran-booster-ui-disclosure="package-release-readiness" data-ran-booster-ui-disclosure-density="prominent" data-ran-booster-readiness-session-key="<?php echo esc_attr( $readiness_session_key ); ?>">
+			<div data-ran-booster-ui-disclosure="package-release-readiness" data-ran-booster-ui-disclosure-density="compact" data-ran-booster-readiness-session-key="<?php echo esc_attr( $readiness_session_key ); ?>">
 			<details id="ran-booster-release-readiness" class="ran-booster-settings-disclosure ran-booster-readiness-disclosure ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure<?php echo $readiness_open ? ' open' : ''; ?>>
 				<summary>
 					<h3 id="ran-booster-release-management-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Release readiness', 'ran-booster' ); ?></h3>
@@ -1772,7 +1772,7 @@ final class ReleaseManagementDisplay {
 			: FeedbackFlash::release_checked();
 	}
 
-	private function release_status_message( ReleaseTrackingStatus $status, string $offered_version, bool $updates_forced_off = false, bool $newer_found = false ): string {
+	private function release_status_message( ReleaseTrackingStatus $status, string $offered_version ): string {
 		$installed = $this->bounded_string( $status->installed_version(), 64 );
 		$latest    = $this->bounded_string( $offered_version, 64 );
 		if ( '' !== $latest ) {
@@ -1786,9 +1786,9 @@ final class ReleaseManagementDisplay {
 
 		$message = match ( true ) {
 			/* translators: %s is the installed version. */
-			$updates_forced_off, 'disabled' === $status->deployment_policy() => __( 'Version %s is installed. Updates are off for this package.', 'ran-booster' ),
+			'disabled' === $status->deployment_policy() => __( 'Version %s is installed. Updates are off for this package.', 'ran-booster' ),
 			/* translators: %s is the installed version. */
-			$status->update_available() || $newer_found => __( 'Version %s is installed. WordPress has no current update offer.', 'ran-booster' ),
+			$status->update_available() => __( 'Version %s is installed. WordPress has no current update offer.', 'ran-booster' ),
 			/* translators: %s is the installed version. */
 			default => __( 'Version %s is installed. No newer eligible release was found.', 'ran-booster' ),
 		};

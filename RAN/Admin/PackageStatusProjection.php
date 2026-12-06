@@ -1351,9 +1351,7 @@ final class PackageStatusProjection {
 	 *   failure_reason?: string,
 	 *   failure_detail?: string,
 	 *   checked?: ?bool,
-	 *   checked_through?: ?string,
-	 *   provider_available?: ?bool,
-	 *   credential_available?: ?bool
+	 *   checked_through?: ?string
 	 * } $context
 	 * @return array{
 	 *   surface: 'package_page'|'switch_panel'|'install_form',
@@ -1440,6 +1438,8 @@ final class PackageStatusProjection {
 			'invalid_package_identity',
 			'target_already_uses_ran_updater',
 			'github_updater_installed_header_missing',
+			'github_updater_installed_header_invalid',
+			'github_updater_installed_header_ambiguous',
 			'github_updater_installed_update_uri_mismatch',
 		);
 		$remote_checked             = is_bool( $context['checked'] ?? null )
@@ -1475,9 +1475,7 @@ final class PackageStatusProjection {
 			$last_check,
 			$remote_checked,
 			$manage_credentials_url,
-			$provider_access_reason,
-			$context['provider_available'] ?? null,
-			$context['credential_available'] ?? null
+			$provider_access_reason
 		);
 
 		$failure_index = null !== $failure ? array_search( $failure['gate'], $order, true ) : false;
@@ -1740,9 +1738,7 @@ final class PackageStatusProjection {
 		array|false|null $last_check,
 		bool $remote_checked,
 		?string $manage_credentials_url,
-		?string $provider_access_reason,
-		?bool $provider_available,
-		?bool $credential_available
+		?string $provider_access_reason
 	): ?array {
 		$make = static fn ( string $gate, string $state, string $message, ?string $fix_url = null, ?string $fix_label = null ): array => array(
 			'gate'      => $gate,
@@ -1782,8 +1778,7 @@ final class PackageStatusProjection {
 				__( 'The configured repository is invalid.', 'ran-booster' )
 			);
 		}
-		if ( false === $provider_available
-			|| in_array( $failure_code, array( 'provider_unavailable', 'release_runtime_unavailable', 'release_configuration_invalid', 'target_registration_failed' ), true )
+		if ( in_array( $failure_code, array( 'provider_unavailable', 'release_runtime_unavailable', 'release_configuration_invalid', 'target_registration_failed' ), true )
 			|| 'provider_unavailable' === $failure_reason ) {
 			$message = match ( $failure_code ) {
 				'release_runtime_unavailable' => __( 'This server cannot currently run the published-release validator.', 'ran-booster' ),
@@ -1804,8 +1799,7 @@ final class PackageStatusProjection {
 			'credential_unavailable',
 			'not_found_or_no_access',
 		);
-		if ( false === $credential_available
-			|| in_array( $failure_code, $credential_rejection_codes, true )
+		if ( in_array( $failure_code, $credential_rejection_codes, true )
 			|| in_array( $failure_reason, $credential_rejection_codes, true )
 			|| in_array( $check_reason, $credential_rejection_codes, true ) ) {
 			return $make(
@@ -1862,6 +1856,10 @@ final class PackageStatusProjection {
 					=> __( 'This package uses a repository subdirectory. Published releases require the repository root.', 'ran-booster' ),
 				ReleaseTrackingEligibility::MISSING_UPDATE_URI === $eligibility_code || 'github_updater_installed_header_missing' === $failure_code
 					=> __( 'Missing from the installed package header.', 'ran-booster' ),
+				'github_updater_installed_header_invalid' === $failure_code
+					=> __( 'The installed package header is invalid or unreadable.', 'ran-booster' ),
+				'github_updater_installed_header_ambiguous' === $failure_code
+					=> __( 'The installed package contains more than one possible WordPress package header.', 'ran-booster' ),
 				ReleaseTrackingEligibility::MISMATCHED_UPDATE_URI === $eligibility_code || 'github_updater_installed_update_uri_mismatch' === $failure_code
 					=> __( 'Does not match the configured repository.', 'ran-booster' ),
 				ReleaseTrackingEligibility::TARGET_ALREADY_USES_RAN_UPDATER === $eligibility_code
@@ -1886,7 +1884,11 @@ final class PackageStatusProjection {
 			);
 		}
 
-		// Gate 5: ZIP folder matches this plugin / theme (checked before Gate 4's generic invalid_release_assets fallback).
+		// Resolve specific gate failures for Gates 5 through 8 before applying generic Gate 4 fallbacks
+		// (`invalid_release_assets`, `release_unavailable`, `release_archive_unreadable`), because
+		// NativeReleaseTrackingFacade wraps specific candidate validation reasons under those wrapper codes.
+
+		// Gate 5: ZIP folder matches this plugin / theme.
 		if ( 'release_identity_mismatch' === $failure_reason
 			|| in_array( $failure_code, array( 'release_identity_mismatch', 'package_identity_mismatch' ), true ) ) {
 			if ( '' !== $failure_detail ) {
@@ -1901,62 +1903,6 @@ final class PackageStatusProjection {
 					: __( 'The ZIP folder or main file does not match this plugin.', 'ran-booster' );
 			}
 			return $make( 'zip_folder', 'is-error', $message );
-		}
-
-		// Gate 4: Latest release has one ZIP.
-		$zip_reasons = array(
-			'package_asset_missing',
-			'package_asset_ambiguous',
-			'digest_missing',
-			'package_archive_unreadable',
-			'package_zip_extension_unavailable',
-			'package_archive_size_invalid',
-			'package_archive_too_large',
-			'package_archive_path_unsafe',
-			'package_archive_path_duplicate',
-			'package_archive_root_invalid',
-			'package_archive_entry_duplicate',
-			'package_archive_entry_limit',
-			'invalid_release',
-			'release_incompatible',
-		);
-		$zip_codes   = array(
-			'release_archive_unreadable',
-			'invalid_release_assets',
-			'download_digest_mismatch',
-			'download_size_mismatch',
-			'package_zip_extension_unavailable',
-			'package_archive_size_invalid',
-			'package_archive_too_large',
-			'package_archive_path_unsafe',
-			'package_archive_path_duplicate',
-			'package_archive_root_invalid',
-			'package_archive_entry_duplicate',
-			'package_archive_entry_limit',
-		);
-		if ( in_array( $failure_reason, $zip_reasons, true )
-			|| in_array( $failure_code, $zip_codes, true )
-			|| 'release_unavailable' === $failure_code ) {
-			$message = match ( true ) {
-				'package_asset_missing' === $failure_reason && '' !== $failure_detail => sprintf(
-					/* translators: %s: release tag, for example v1.2.0. */
-					__( 'Release %s has no .zip package asset.', 'ran-booster' ),
-					$failure_detail
-				),
-				'package_asset_missing' === $failure_reason => __( 'The latest release has no .zip package asset.', 'ran-booster' ),
-				'package_asset_ambiguous' === $failure_reason && '' !== $failure_detail => sprintf(
-					/* translators: %s: release tag, for example v1.2.0. */
-					__( 'Release %s has more than one .zip package asset.', 'ran-booster' ),
-					$failure_detail
-				),
-				'package_asset_ambiguous' === $failure_reason => __( 'The latest release has more than one .zip package asset.', 'ran-booster' ),
-				'digest_missing' === $failure_reason => __( 'The release ZIP has no published digest.', 'ran-booster' ),
-				'download_digest_mismatch' === $failure_code => __( 'The downloaded ZIP does not match the published digest.', 'ran-booster' ),
-				'download_size_mismatch' === $failure_code => __( 'The downloaded ZIP does not match the published size.', 'ran-booster' ),
-				'release_archive_unreadable' === $failure_code || 'package_archive_unreadable' === $failure_reason => __( 'The published release archive could not be inspected.', 'ran-booster' ),
-				default => __( 'The latest release does not have one valid package ZIP asset.', 'ran-booster' ),
-			};
-			return $make( 'single_zip', 'is-error', $message );
 		}
 
 		// Gate 6: Update URI header.
@@ -2011,6 +1957,62 @@ final class PackageStatusProjection {
 			return $make( 'site_compatibility', 'is-error', $message );
 		}
 
+		// Gate 4: Latest release has one ZIP (specific ZIP reasons/codes and generic wrapper fallbacks).
+		$zip_reasons = array(
+			'package_asset_missing',
+			'package_asset_ambiguous',
+			'digest_missing',
+			'package_archive_unreadable',
+			'package_zip_extension_unavailable',
+			'package_archive_size_invalid',
+			'package_archive_too_large',
+			'package_archive_path_unsafe',
+			'package_archive_path_duplicate',
+			'package_archive_root_invalid',
+			'package_archive_entry_duplicate',
+			'package_archive_entry_limit',
+			'invalid_release',
+			'release_incompatible',
+		);
+		$zip_codes   = array(
+			'release_archive_unreadable',
+			'invalid_release_assets',
+			'release_unavailable',
+			'download_digest_mismatch',
+			'download_size_mismatch',
+			'package_zip_extension_unavailable',
+			'package_archive_size_invalid',
+			'package_archive_too_large',
+			'package_archive_path_unsafe',
+			'package_archive_path_duplicate',
+			'package_archive_root_invalid',
+			'package_archive_entry_duplicate',
+			'package_archive_entry_limit',
+		);
+		if ( in_array( $failure_reason, $zip_reasons, true )
+			|| in_array( $failure_code, $zip_codes, true ) ) {
+			$message = match ( true ) {
+				'package_asset_missing' === $failure_reason && '' !== $failure_detail => sprintf(
+					/* translators: %s: release tag, for example v1.2.0. */
+					__( 'Release %s has no .zip package asset.', 'ran-booster' ),
+					$failure_detail
+				),
+				'package_asset_missing' === $failure_reason => __( 'The latest release has no .zip package asset.', 'ran-booster' ),
+				'package_asset_ambiguous' === $failure_reason && '' !== $failure_detail => sprintf(
+					/* translators: %s: release tag, for example v1.2.0. */
+					__( 'Release %s has more than one .zip package asset.', 'ran-booster' ),
+					$failure_detail
+				),
+				'package_asset_ambiguous' === $failure_reason => __( 'The latest release has more than one .zip package asset.', 'ran-booster' ),
+				'digest_missing' === $failure_reason => __( 'The release ZIP has no published digest.', 'ran-booster' ),
+				'download_digest_mismatch' === $failure_code => __( 'The downloaded ZIP does not match the published digest.', 'ran-booster' ),
+				'download_size_mismatch' === $failure_code => __( 'The downloaded ZIP does not match the published size.', 'ran-booster' ),
+				'release_archive_unreadable' === $failure_code || 'package_archive_unreadable' === $failure_reason => __( 'The published release archive could not be inspected.', 'ran-booster' ),
+				default => __( 'The latest release does not have one valid package ZIP asset.', 'ran-booster' ),
+			};
+			return $make( 'single_zip', 'is-error', $message );
+		}
+
 		// Stored rejected check without a more specific gate code fails at ZIP/metadata validation (Gate 4).
 		if ( 'rejected' === $check_status || 'refresh_rejected' === $check_code ) {
 			return $make(
@@ -2018,6 +2020,20 @@ final class PackageStatusProjection {
 				'is-error',
 				__( 'The newest release did not pass Booster\'s ZIP and metadata checks.', 'ran-booster' )
 			);
+		}
+
+		// Fail closed on any remaining unrecognised failure code or reason so Ready never sits above a warning or failure notice.
+		if ( '' !== $failure_code || '' !== $failure_reason ) {
+			$state   = 'target_is_working_copy' === $failure_code ? 'is-error' : 'is-warning';
+			$message = match ( $failure_code ) {
+				'github_updater_status_unavailable' => __( 'Published release status is temporarily unavailable. Try again.', 'ran-booster' ),
+				'target_is_working_copy'            => __( 'This installed package is a version-control working copy, so Booster will not overwrite it.', 'ran-booster' ),
+				'outcome_uncertain'                 => __( 'Booster could not confirm the previous release operation. Review the installed package before trying again.', 'ran-booster' ),
+				'remote_release_changed'            => __( 'The published release changed during validation. Use Check now and try again.', 'ran-booster' ),
+				default                             => __( 'Published release readiness could not be confirmed. Use Check now and try again.', 'ran-booster' ),
+			};
+
+			return $make( 'repository_access', $state, $message );
 		}
 
 		return null;

@@ -728,11 +728,15 @@
 	color: var(--ran-booster-text-muted);
 }
 
-.ran-booster-admin .ran-booster-readiness-disclosure__body,
 .ran-booster-admin
-	[data-ran-booster-ui-disclosure-density="prominent"]
-	[data-ran-booster-ui-disclosure-density="prominent"]
-	.ran-booster-readiness-disclosure__body[data-ran-booster-ui-disclosure-content].ran-booster-disclosure__body {
+	.ran-booster-readiness-disclosure
+	> summary
+	.ran-booster-section__title {
+	font-size: inherit;
+}
+
+.ran-booster-admin
+	.ran-booster-readiness-disclosure__body.ran-booster-disclosure__body {
 	padding: 0;
 }
 

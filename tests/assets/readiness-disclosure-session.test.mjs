@@ -324,3 +324,53 @@ test('readiness session hold tracks mounted CollapsibleCard triggers and fails s
 		nativeHost.details.dispatch('toggle');
 	});
 });
+
+test('server-rendered open attribute toggle event does not latch as a manual session hold', () => {
+	const store = new Map();
+	const sessionStorage = {
+		getItem: (key) => (store.has(key) ? store.get(key) : null),
+		setItem: (key, value) => store.set(key, String(value)),
+	};
+
+	// First render: server renders <details open> (not ready). Browser fires an async post-parse toggle event.
+	const first = createHarness(sessionStorage);
+	const releasePlugin = makeNativeHost('release:plugin:a/a.php', true);
+	first.root.append(releasePlugin.host);
+	first.run();
+
+	// Simulated browser post-parse / post-swap toggle event with details.open still true.
+	releasePlugin.details.dispatch('toggle');
+	assert.equal(
+		store.has('ran-booster:readiness-open:release:plugin:a/a.php'),
+		false
+	);
+
+	// Next render: package becomes Ready, so server renders <details> closed. It must stay closed.
+	const second = createHarness(sessionStorage);
+	const readyPlugin = makeNativeHost('release:plugin:a/a.php', false);
+	second.root.append(readyPlugin.host);
+	second.run();
+
+	assert.equal(readyPlugin.details.open, false);
+
+	// If the user explicitly opens it, that manual toggle IS held, and programmatic restore does not corrupt it.
+	readyPlugin.details.open = true;
+	readyPlugin.details.dispatch('toggle');
+	assert.equal(
+		store.get('ran-booster:readiness-open:release:plugin:a/a.php'),
+		'1'
+	);
+
+	const third = createHarness(sessionStorage);
+	const restoredPlugin = makeNativeHost('release:plugin:a/a.php', false);
+	third.root.append(restoredPlugin.host);
+	third.run();
+
+	assert.equal(restoredPlugin.details.open, true);
+	// Async toggle fired by the browser after programmatic details.open = true must remain a no-op.
+	restoredPlugin.details.dispatch('toggle');
+	assert.equal(
+		store.get('ran-booster:readiness-open:release:plugin:a/a.php'),
+		'1'
+	);
+});

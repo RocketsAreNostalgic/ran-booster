@@ -59,6 +59,26 @@ if ( ! function_exists( __NAMESPACE__ . '\\esc_url' ) ) {
 	}
 }
 
+if ( ! function_exists( __NAMESPACE__ . '\\esc_url_raw' ) ) {
+	function esc_url_raw( string $url ): string {
+		return $url;
+	}
+}
+
+if ( ! function_exists( __NAMESPACE__ . '\\esc_html' ) ) {
+	function esc_html( string $text ): string {
+		return htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' );
+	}
+}
+
+if ( ! function_exists( __NAMESPACE__ . '\\__' ) ) {
+	function __( string $text, string $domain = 'default' ): string {
+		unset( $domain );
+
+		return $text;
+	}
+}
+
 if ( ! function_exists( __NAMESPACE__ . '\\esc_html__' ) ) {
 	function esc_html__( string $text, string $domain = 'default' ): string {
 		unset( $domain );

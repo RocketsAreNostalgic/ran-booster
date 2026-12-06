@@ -30,7 +30,14 @@
 	let confirming = false;
 
 	// Return false when the public confirmation runtime is unavailable.
-	function confirmAction(trigger, title, description, onConfirm, onCancel) {
+	function confirmAction(
+		trigger,
+		title,
+		description,
+		onConfirm,
+		onCancel,
+		options = {}
+	) {
 		const ui = window.ranBoosterUI;
 		const alert = ui?.AlertDialog;
 		const element = window.wp?.element;
@@ -52,7 +59,9 @@
 		confirming = true;
 		const doc = trigger.ownerDocument;
 		let host;
+		let portal;
 		let root;
+		let inerted = [];
 		let accepted = false;
 		let finished = false;
 		const cleanup = (event) => {
@@ -70,6 +79,8 @@
 			queueMicrotask(() => {
 				root.unmount();
 				host.remove();
+				portal?.remove();
+				inerted.forEach((node) => node.removeAttribute('inert'));
 				confirming = false;
 				if (accepted) {
 					onConfirm();
@@ -83,9 +94,77 @@
 		}
 		try {
 			host = doc.createElement('div');
-			doc.body.append(host);
+			if (alert.Portal) {
+				portal = doc.createElement('div');
+				portal.className = 'ran-booster-ui-dialog-portal';
+				doc.body.append(host, portal);
+			} else {
+				doc.body.append(host);
+			}
+			inerted = Array.from(doc.body.children || []).filter(
+				function (node) {
+					if (
+						node === host ||
+						node === portal ||
+						typeof node.hasAttribute !== 'function' ||
+						node.hasAttribute('inert') ||
+						node.matches?.(
+							'script, style, template, link, [aria-live], .a11y-speak-region, .a11y-speak-intro-text'
+						)
+					) {
+						return false;
+					}
+					node.setAttribute('inert', '');
+					return true;
+				}
+			);
 			root = element.createRoot(host);
 			doc.addEventListener('htmx:beforeCleanupElement', cleanup);
+			const contextText =
+				typeof options?.context === 'string' && options.context !== ''
+					? options.context
+					: '';
+			const descriptionContent = contextText
+				? element.createElement(
+						element.Fragment || 'span',
+						null,
+						element.createElement(
+							'span',
+							{
+								className:
+									'ran-booster-confirm-dialog__context',
+							},
+							contextText
+						),
+						' ',
+						description
+					)
+				: description;
+			const popupProps = {
+				title,
+				description: descriptionContent,
+				'aria-modal': true,
+			};
+			if (portal && alert.Portal) {
+				popupProps.portal = element.createElement(alert.Portal, {
+					container: portal,
+				});
+			}
+			if (
+				typeof options?.confirmButtonText === 'string' &&
+				options.confirmButtonText !== ''
+			) {
+				popupProps.confirmButtonText = options.confirmButtonText;
+			}
+			if (
+				typeof options?.cancelButtonText === 'string' &&
+				options.cancelButtonText !== ''
+			) {
+				popupProps.cancelButtonText = options.cancelButtonText;
+			}
+			if (options?.intent === 'irreversible') {
+				popupProps.intent = 'irreversible';
+			}
 			element.flushSync(() => {
 				root.render(
 					element.createElement(
@@ -101,11 +180,7 @@
 								}
 							},
 						},
-						element.createElement(alert.Popup, {
-							title,
-							description,
-							'aria-modal': true,
-						})
+						element.createElement(alert.Popup, popupProps)
 					)
 				);
 			});
@@ -113,6 +188,8 @@
 			doc.removeEventListener('htmx:beforeCleanupElement', cleanup);
 			root?.unmount();
 			host?.remove();
+			portal?.remove();
+			inerted.forEach((node) => node.removeAttribute('inert'));
 			confirming = false;
 			return false;
 		}

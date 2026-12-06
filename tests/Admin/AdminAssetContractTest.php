@@ -2035,6 +2035,9 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( "profile['expiry_status']['badge_label']", $projection );
 		self::assertStringContainsString( 'ButtonClasses::for( \'danger\', \'solid\' ) . \' ran-booster-open-delete-credential-modal\' ); ?>"', $view );
 		self::assertStringContainsString( 'ButtonClasses::for( \'danger\', \'solid\' ) ); ?>" data-confirm="<?php echo esc_attr( $profile[\'delete_confirmation\'] ); ?>"', $view );
+		self::assertStringContainsString( 'data-confirm-title="<?php echo esc_attr( (string) ( $profile[\'delete_confirmation_title\'] ?? __( \'Delete webhook secret\', \'ran-booster\' ) ) ); ?>"', $view );
+		self::assertStringContainsString( 'data-confirm-action="<?php echo esc_attr( (string) ( $profile[\'delete_confirmation_action\'] ?? __( \'Delete\', \'ran-booster\' ) ) ); ?>"', $view );
+		self::assertStringContainsString( 'data-confirm-intent="irreversible"', $view );
 		self::assertStringNotContainsString( 'Before deleting a credential', $modals );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-delete-credential-package-list {', $css );
 		self::assertStringContainsString( 'max-block-size: 160px;', $css );
@@ -2447,10 +2450,14 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-package-mutation', $view );
 		self::assertStringContainsString( "'hx-target': '#wpbody-content'", $script );
 		self::assertStringContainsString( "'hx-select': '#wpbody-content'", $script );
+		self::assertStringContainsString( 'data-reinstall-confirm-title=', $view );
+		self::assertStringContainsString( 'data-reinstall-confirm-context=', $view );
+		self::assertStringContainsString( 'data-reinstall-confirm-action=', $view );
 		self::assertStringContainsString( 'data-reinstall-confirm-message=', $view );
 		self::assertStringContainsString( 'data-reinstall-confirm-singular=', $view );
 		self::assertStringContainsString( 'data-reinstall-confirm-plural=', $view );
-		self::assertStringContainsString( 'confirmPackageReinstall(this)', $script );
+		self::assertStringContainsString( 'confirmPackageReinstall(button', $script );
+		self::assertStringContainsString( 'handlePackageReinstallClick', $script );
 		self::assertStringNotContainsString( "label.textContent = 'Working…';", $script );
 		self::assertStringContainsString( 'ran-booster-update-is-active', $view );
 		self::assertStringNotContainsString( 'data-ran-booster-update-icon', $view );

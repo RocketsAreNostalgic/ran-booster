@@ -1050,6 +1050,41 @@ final class PackagePagePresenter {
 		);
 	}
 
+	public static function deployed_commit_from_attempt( Package $package, ?DeploymentAttempt $last_successful ): ?string {
+		if ( PackageSource::BRANCH !== $package->get_source() || ! $last_successful instanceof DeploymentAttempt ) {
+			return null;
+		}
+		$data = $last_successful->safe_data();
+		if ( PackageSource::BRANCH->value !== ( $data['package_source'] ?? null )
+			|| ! hash_equals( (string) $package->get_branch(), $last_successful->get_request()->configured_branch ) ) {
+			return null;
+		}
+		$resolved_ref = $data['resolved_ref'] ?? null;
+
+		return is_string( $resolved_ref ) && 1 === preg_match( '/\A[0-9a-f]{7,64}\z/i', $resolved_ref )
+			? substr( $resolved_ref, 0, 7 )
+			: null;
+	}
+
+	public static function reinstall_confirm_context( string $branch, ?string $deployed_commit ): string {
+		$branch_label = '' !== trim( $branch ) ? trim( $branch ) : __( 'repository default', 'ran-booster' );
+		$commit       = is_string( $deployed_commit ) && '' !== trim( $deployed_commit ) ? trim( $deployed_commit ) : null;
+		if ( null !== $commit ) {
+			return sprintf(
+				/* translators: 1: repository branch name, 2: short deployed commit hash. */
+				__( 'Installed: %1$s @ %2$s', 'ran-booster' ),
+				$branch_label,
+				$commit
+			);
+		}
+
+		return sprintf(
+			/* translators: %s: repository branch name. */
+			__( '%s · not deployed by Booster yet', 'ran-booster' ),
+			$branch_label
+		);
+	}
+
 	private function deployed_commit( Package $package, ?DeploymentAttemptRepository $attempts = null ): ?string {
 		if ( PackageSource::BRANCH !== $package->get_source() ) {
 			return null;
@@ -1068,20 +1103,11 @@ final class PackagePagePresenter {
 		} catch ( Throwable ) {
 			return null;
 		}
-		$last_successful = $summary['last_successful'];
-		if ( ! $last_successful instanceof DeploymentAttempt ) {
-			return null;
-		}
-		$data = $last_successful->safe_data();
-		if ( PackageSource::BRANCH->value !== ( $data['package_source'] ?? null )
-			|| ! hash_equals( (string) $package->get_branch(), $last_successful->get_request()->configured_branch ) ) {
-			return null;
-		}
-		$resolved_ref = $data['resolved_ref'] ?? null;
 
-		return is_string( $resolved_ref ) && 1 === preg_match( '/\A[0-9a-f]{7,64}\z/i', $resolved_ref )
-			? substr( $resolved_ref, 0, 7 )
-			: null;
+		return self::deployed_commit_from_attempt(
+			$package,
+			$summary['last_successful'] instanceof DeploymentAttempt ? $summary['last_successful'] : null
+		);
 	}
 
 	private function is_working_copy( Package $package ): bool {

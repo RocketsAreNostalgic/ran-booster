@@ -970,13 +970,80 @@ test('manual update leaves busy ownership to the shared runtime', () => {
 	assert.equal(markSubmitting(button), true);
 });
 
-test('branch reinstall requires explicit overwrite confirmation', () => {
+test('branch reinstall opens AlertDialog with title, installed context, overwrite description and Reinstall action', () => {
 	const button = element({
+		'data-reinstall-confirm-title': 'Reinstall from main?',
+		'data-reinstall-confirm-context': 'Installed: main @ a1b2c3d',
+		'data-reinstall-confirm-action': 'Reinstall',
 		'data-reinstall-confirm-message':
-			'Reinstall from the saved branch and overwrite local changes?',
+			'Reinstalling replaces the files with the latest commit and overwrites local changes.',
+	});
+	const dialogs = [];
+	let confirmed = 0;
+	globalThis.window = {
+		ranBoosterOpenDialog: {
+			confirm(trigger, title, description, onConfirm, onCancel, options) {
+				dialogs.push({
+					trigger,
+					title,
+					description,
+					onConfirm,
+					onCancel,
+					options,
+				});
+				return true;
+			},
+		},
+		confirm() {
+			throw new Error(
+				'window.confirm must not run when AlertDialog opens'
+			);
+		},
+	};
+
+	try {
+		const confirmReinstall = loadFunction('confirmPackageReinstall');
+
+		assert.equal(
+			confirmReinstall(button, () => {
+				confirmed += 1;
+			}),
+			'dialog'
+		);
+		assert.equal(dialogs.length, 1);
+		assert.equal(dialogs[0].trigger, button);
+		assert.equal(dialogs[0].title, 'Reinstall from main?');
+		assert.equal(
+			dialogs[0].description,
+			'Reinstalling replaces the files with the latest commit and overwrites local changes.'
+		);
+		assert.deepEqual(dialogs[0].options, {
+			context: 'Installed: main @ a1b2c3d',
+			confirmButtonText: 'Reinstall',
+		});
+
+		dialogs[0].onCancel();
+		assert.equal(confirmed, 0);
+		dialogs[0].onConfirm();
+		assert.equal(confirmed, 1);
+	} finally {
+		delete globalThis.window;
+	}
+});
+
+test('branch reinstall falls back to window.confirm when AlertDialog is unavailable', () => {
+	const button = element({
+		'data-reinstall-confirm-title': 'Reinstall Example Plugin?',
+		'data-reinstall-confirm-context': 'main · not deployed by Booster yet',
+		'data-reinstall-confirm-action': 'Reinstall',
+		'data-reinstall-confirm-message':
+			'Reinstalling replaces the files with the latest commit and overwrites local changes.',
 	});
 	const messages = [];
 	globalThis.window = {
+		ranBoosterOpenDialog: {
+			confirm: () => false,
+		},
 		confirm(message) {
 			messages.push(message);
 			return false;
@@ -986,9 +1053,9 @@ test('branch reinstall requires explicit overwrite confirmation', () => {
 	try {
 		const confirmReinstall = loadFunction('confirmPackageReinstall');
 
-		assert.equal(confirmReinstall(button), false);
+		assert.equal(confirmReinstall(button), 'cancel');
 		assert.deepEqual(messages, [
-			'Reinstall from the saved branch and overwrite local changes?',
+			'Reinstalling replaces the files with the latest commit and overwrites local changes.',
 		]);
 	} finally {
 		delete globalThis.window;

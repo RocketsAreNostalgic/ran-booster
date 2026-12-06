@@ -279,6 +279,102 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringContainsString( 'role="tooltip" hidden>Restore the Git provider before reinstalling.</span>', $html );
 	}
 
+	public function test_reinstall_confirmation_attributes_carry_branch_title_installed_context_and_action(): void {
+		$settings_url               = 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins';
+		$package_paused             = false;
+		$provider_unavailable       = false;
+		$package_mutation_available = true;
+		$deployment_policy          = 'manual';
+		$saved_branch_value         = 'main';
+		$package_deployed_commit    = 'a1b2c3d';
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/reinstall.php';
+		$with_commit = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-reinstall-confirm-title="Reinstall from main?"', $with_commit );
+		self::assertStringContainsString( 'data-reinstall-confirm-context="Installed: main @ a1b2c3d"', $with_commit );
+		self::assertStringContainsString( 'data-reinstall-confirm-action="Reinstall"', $with_commit );
+		self::assertStringContainsString( 'data-reinstall-confirm-message="Reinstalling replaces the files with the latest commit and overwrites local changes."', $with_commit );
+
+		$package_deployed_commit = null;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/reinstall.php';
+		$without_commit = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-reinstall-confirm-title="Reinstall from main?"', $without_commit );
+		self::assertStringContainsString( 'data-reinstall-confirm-context="main · not deployed by Booster yet"', $without_commit );
+		self::assertSame(
+			'repository default · not deployed by Booster yet',
+			PackagePagePresenter::reinstall_confirm_context( '', null )
+		);
+	}
+
+	public function test_list_row_and_bulk_reinstall_carry_alert_dialog_confirmation_attributes(): void {
+		$package_view   = PackagePagePresenter::plugin();
+		$deployed       = $this->package( $package_view );
+		$deployed->name = 'Deployed plugin';
+		$deployed->set_repository( new ManagedRepository( 'gh', 'owner/deployed', 'provider-deployed', 'main' ) );
+		$unseen       = new RepeatPackageViewPackage( 'unseen/unseen.php' );
+		$unseen->name = 'Unseen plugin';
+		$unseen->set_repository( new ManagedRepository( 'gh', 'owner/unseen', 'provider-unseen', 'develop' ) );
+
+		$attempt = \RAN\Deployment\DeploymentAttempt::from_database(
+			array(
+				'id'                      => 1,
+				'correlation_id'          => str_repeat( '0', 32 ),
+				'source'                  => 'manual',
+				'operation'               => 'update',
+				'package_type'            => 'plugin',
+				'package_slug'            => 'example',
+				'package_source'          => 'branch',
+				'package_source_revision' => 1,
+				'release_identity'        => null,
+				'provider'                => 'gh',
+				'provider_repository_id'  => 'provider-deployed',
+				'requested_ref'           => 'main',
+				'resolved_ref'            => 'a1b2c3d4e5f67890',
+				'delivery_id'             => null,
+				'delivery_digest'         => null,
+				'state'                   => 'succeeded',
+				'mutation_started_at'     => null,
+				'outcome_code'            => 'deployed',
+				'request_json'            => '{"repository":"owner/deployed","credential_id":null,"private":false,"configured_branch":"main","package_slug":"example","subdirectory":null,"deployment_policy":"manual","initiating_user_id":1,"maximum_artifact_bytes":52428800}',
+				'created_at'              => '2026-07-19 00:00:00',
+				'finished_at'             => '2026-07-19 00:00:00',
+				'resolved_at'             => null,
+				'resolved_by'             => null,
+			)
+		);
+
+		$packages            = array( $deployed, $unseen );
+		$package_activity    = array(
+			'items' => array(
+				(string) $deployed->get_identifier() => array(
+					'last_successful' => $attempt,
+				),
+				(string) $unseen->get_identifier()   => array(
+					'last_successful' => null,
+				),
+			),
+		);
+		$package_providers   = array();
+		$package_return_args = array( 'return_type' => 'plugin' );
+		$messages            = array();
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/index.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-reinstall-confirm-title="Reinstall selected branches"', $html );
+		self::assertStringContainsString( 'data-reinstall-confirm-action="Reinstall"', $html );
+		self::assertStringContainsString( 'data-reinstall-confirm-title="Reinstall Deployed plugin?"', $html );
+		self::assertStringContainsString( 'data-reinstall-confirm-context="Installed: main @ a1b2c3d"', $html );
+		self::assertStringContainsString( 'data-reinstall-confirm-title="Reinstall Unseen plugin?"', $html );
+		self::assertStringContainsString( 'data-reinstall-confirm-context="develop · not deployed by Booster yet"', $html );
+		self::assertStringContainsString( 'data-reinstall-confirm-message="Reinstalling replaces the files with the latest commit and overwrites local changes."', $html );
+	}
+
 	public function test_failed_package_submission_marks_form_for_leave_warning(): void {
 		foreach ( array( PackagePagePresenter::plugin(), PackagePagePresenter::theme() ) as $package_view ) {
 			foreach ( array( 'create', 'edit' ) as $operation ) {

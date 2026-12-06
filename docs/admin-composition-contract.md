@@ -56,6 +56,45 @@ unsupported public API or runtime constraint needs an explicit owner exception
 or revised scope. Source, build, installed evidence and owner acceptance remain
 separate, and all merge/publication holds continue.
 
+### Dialogs and confirmations
+
+Administration surfaces use a dialog only for:
+
+1. **Creating or changing something that lives elsewhere, without losing your
+   place** (for example, adding or editing a credential or webhook secret).
+2. **One decision about one thing that has no natural place on the page** (for
+   example, deleting a credential, removing a webhook, deleting a webhook
+   secret, discarding unsaved changes, Review release, or Branch Reinstall).
+3. **Read-only details that would crowd the page** (for example, Extension
+   details, Release setup guide, or Manual setup).
+
+Do not use a dialog for a step in a flow that already lives on the page
+(switching update sources, repository lookup, or package install) or for a
+second confirmation where the page already confirms inline (the danger-zone
+removal checkbox).
+
+- **Component choice (`@wordpress/ui` 0.26.0):** use `AlertDialog` through
+  `ranBoosterOpenDialog.confirm` for destructive or irreversible confirmations
+  (reinstalls, deletes, and unsaved-change discards) and `Dialog` through
+  `ranBoosterOpenDialog` for one focused task or read-only detail view.
+- **Footer layout:** every dialog footer follows `@wordpress/ui` 0.26.0 —
+  right-aligned (`justify-content: flex-end`), `[Cancel] [Action]` with the
+  action last, Cancel as a minimal neutral button, and no background band.
+  Footer bands belong to cards, disclosures and switch panels, never dialogs.
+  Actions stay in `Dialog.Footer` while tall bodies scroll.
+- **Confirmations, fallback and no-JS:** every `AlertDialog` confirmation keeps
+  Cancel as the default, returns focus to the opener on Cancel or Escape, and
+  falls back to `window.confirm` when the shared confirmation runtime is
+  unavailable. Branch Reinstall confirmations (package page, list row and bulk)
+  follow the Review release structure — title, installed branch/commit context
+  line where applicable (`Installed: <branch> @ <commit>`, or
+  `<branch> · not deployed by Booster yet` without a deployed commit; bulk has
+  no installed line), overwrite description, and `[Cancel] [Reinstall]` — and
+  retain their direct native submit without JavaScript.
+- **Native leave exception:** `"Leave Settings with unsaved or unconfirmed
+  changes?"` remains a native `window.confirm` prompt because it stands in for
+  the browser's own leave warning during in-page navigation.
+
 ### Credential editor Dialog
 
 Repository credential add/edit uses the public `Dialog` export from

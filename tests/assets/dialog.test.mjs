@@ -160,6 +160,14 @@ function install({ runtime = true, failRender = false, tabs = true } = {}) {
 		createElement: (name) => new Node(name),
 		createComment: (text) => new Node(`#comment ${text}`, 8),
 		addEventListener: listen(listeners.document),
+		removeEventListener(type, fn) {
+			listeners.document.set(
+				type,
+				(listeners.document.get(type) || []).filter(
+					(entry) => entry !== fn
+				)
+			);
+		},
 	};
 	doc.body = new Node('body');
 	doc.activeElement = doc.body;
@@ -184,6 +192,7 @@ function install({ runtime = true, failRender = false, tabs = true } = {}) {
 		];
 	}
 	const element = {
+		Fragment: 'Fragment',
 		createElement(type, props, ...children) {
 			return { type, props: props || {}, children };
 		},
@@ -194,9 +203,11 @@ function install({ runtime = true, failRender = false, tabs = true } = {}) {
 						throw new Error('render failed');
 					}
 					renders.push(tree);
-					const portal = elementsOf(tree, 'Popup')[0].props.portal
-						.props.container;
-					if (!mounted) {
+					const popup =
+						elementsOf(tree, 'Popup')[0] ||
+						elementsOf(tree, 'AlertDialog.Popup')[0];
+					const portal = popup?.props?.portal?.props?.container;
+					if (!mounted && portal) {
 						const close = new Node('button');
 						close.setAttribute('data-wp-ui-dialog-close-icon', '');
 						portal.append(close);
@@ -235,6 +246,11 @@ function install({ runtime = true, failRender = false, tabs = true } = {}) {
 	if (runtime) {
 		window.ranBoosterUI = {
 			version: '0.26.0',
+			AlertDialog: {
+				Root: 'AlertDialog.Root',
+				Popup: 'AlertDialog.Popup',
+				Portal: 'AlertDialog.Portal',
+			},
 			Dialog: Object.fromEntries(
 				[...parts, 'Footer'].map((part) => [part, part])
 			),
@@ -248,7 +264,7 @@ function install({ runtime = true, failRender = false, tabs = true } = {}) {
 			};
 		}
 	}
-	vm.runInNewContext(source, { window, AbortController });
+	vm.runInNewContext(source, { window, AbortController, queueMicrotask });
 
 	const host = own(new Node('div'));
 	host.setAttribute('hidden', '');
@@ -780,4 +796,61 @@ test('Tab and Shift+Tab wrap inside the dialog and never reach a focus guard or 
 	page.root().props.onOpenChange(false);
 	page.root().props.onOpenChangeComplete(false);
 	assert.equal((page.listeners.document.get('keydown') || []).length, 0);
+});
+
+test('confirm mounts AlertDialog in the modal portal, supports context, action text and intent, and restores inert siblings', async () => {
+	const page = install();
+	let confirmed = 0;
+	let cancelled = 0;
+
+	const opened = page.open.confirm(
+		page.trigger,
+		'Reinstall from main?',
+		'Reinstalling replaces the files with the latest commit and overwrites local changes.',
+		() => {
+			confirmed += 1;
+		},
+		() => {
+			cancelled += 1;
+		},
+		{
+			context: 'Installed: main @ a1b2c3d',
+			confirmButtonText: 'Reinstall',
+			intent: 'irreversible',
+		}
+	);
+
+	assert.equal(opened, true);
+	assert.equal(page.portals().length, 1);
+	assert.equal(page.trigger.hasAttribute('inert'), true);
+	assert.equal(page.portals()[0].hasAttribute('inert'), false);
+
+	const alertRoot = page.all('AlertDialog.Root')[0];
+	const alertPopup = page.all('AlertDialog.Popup')[0];
+	assert.equal(alertPopup.props.title, 'Reinstall from main?');
+	assert.equal(alertPopup.props.confirmButtonText, 'Reinstall');
+	assert.equal(alertPopup.props.intent, 'irreversible');
+	assert.equal(alertPopup.props.portal.type, 'AlertDialog.Portal');
+	assert.equal(alertPopup.props.portal.props.container, page.portals()[0]);
+	assert.equal(alertPopup.props.description.type, 'Fragment');
+	assert.equal(
+		alertPopup.props.description.children[0].props.className,
+		'ran-booster-confirm-dialog__context'
+	);
+	assert.deepEqual(alertPopup.props.description.children[0].children, [
+		'Installed: main @ a1b2c3d',
+	]);
+	assert.equal(
+		alertPopup.props.description.children[2],
+		'Reinstalling replaces the files with the latest commit and overwrites local changes.'
+	);
+
+	alertRoot.props.onOpenChange(false);
+	await Promise.resolve();
+
+	assert.equal(confirmed, 0);
+	assert.equal(cancelled, 1);
+	assert.equal(page.portals().length, 0);
+	assert.equal(page.trigger.hasAttribute('inert'), false);
+	assert.equal(page.doc.activeElement, page.trigger);
 });

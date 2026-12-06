@@ -890,6 +890,12 @@
 	--wp-ui-dialog-z-index: var(--ran-booster-layer-modal);
 }
 
+.ran-booster-confirm-dialog__context {
+	display: block;
+	margin-block-end: var(--ran-booster-space-2);
+	font-weight: var(--ran-booster-font-weight-semibold);
+}
+
 /*
  * Optional regions of ranBoosterOpenDialog. A banner header lets the moved
  * banner fill the header, sets the title on a dark bar over its lower edge

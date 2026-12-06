@@ -37,11 +37,43 @@ function loadHandler() {
 	);
 }
 
-function button(message, { bound = false, disabled = false } = {}) {
+function button(
+	message,
+	{
+		disabled = false,
+		ariaDisabled = false,
+		title = null,
+		action = null,
+		intent = null,
+		connected = true,
+	} = {}
+) {
+	const attrs = new Map([['data-confirm', message]]);
+	if (title !== null) {
+		attrs.set('data-confirm-title', title);
+	}
+	if (action !== null) {
+		attrs.set('data-confirm-action', action);
+	}
+	if (intent !== null) {
+		attrs.set('data-confirm-intent', intent);
+	}
+	let clicks = 0;
 	const node = {
 		disabled,
-		dataset: bound ? { ranBoosterConfirmBound: 'true' } : {},
-		getAttribute: (name) => (name === 'data-confirm' ? message : null),
+		isConnected: connected,
+		get clicks() {
+			return clicks;
+		},
+		getAttribute: (name) => {
+			if (name === 'aria-disabled') {
+				return ariaDisabled ? 'true' : null;
+			}
+			return attrs.has(name) ? attrs.get(name) : null;
+		},
+		click() {
+			clicks += 1;
+		},
 	};
 	node.closest = (selector) =>
 		selector === 'button[type="submit"][data-confirm]' ? node : null;
@@ -52,36 +84,141 @@ function click(handler, target) {
 	const event = {
 		target,
 		prevented: false,
+		stopped: false,
 		preventDefault() {
 			this.prevented = true;
+		},
+		stopPropagation() {
+			this.stopped = true;
 		},
 	};
 	handler(event);
 	return event;
 }
 
-test('the document listener is registered for clicks', () => {
+test('the document listener is registered in capture phase for clicks', () => {
 	assert.match(
 		source,
-		/document\.addEventListener\('click', confirmDelegatedSubmit\)/
+		/document\.addEventListener\('click', confirmDelegatedSubmit, true\)/
 	);
 });
 
-test('cancelling the confirmation prevents the submission', () => {
+test('shared AlertDialog confirms Remove webhook and Delete webhook secret asynchronously', () => {
+	const calls = [];
+	const handler = loadHandler()({
+		ranBoosterOpenDialog: {
+			confirm(trigger, title, description, onConfirm, onCancel, options) {
+				calls.push({
+					trigger,
+					title,
+					description,
+					onConfirm,
+					onCancel,
+					options,
+				});
+				return true;
+			},
+		},
+		confirm() {
+			throw new Error(
+				'window.confirm must not run when AlertDialog opens'
+			);
+		},
+	});
+
+	const removeButton = button(
+		'Remove this webhook from the repository? Booster will delete the webhook on GitHub.',
+		{
+			title: 'Remove webhook',
+			action: 'Remove',
+			intent: 'irreversible',
+		}
+	);
+	removeButton.click = function () {
+		const resumed = click(handler, removeButton);
+		assert.equal(resumed.prevented, false);
+		assert.equal(resumed.stopped, false);
+		removeButton.resumedCount = (removeButton.resumedCount || 0) + 1;
+	};
+
+	const initial = click(handler, removeButton);
+	assert.equal(initial.prevented, true);
+	assert.equal(initial.stopped, true);
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0].title, 'Remove webhook');
+	assert.deepEqual(calls[0].options, {
+		confirmButtonText: 'Remove',
+		intent: 'irreversible',
+	});
+
+	calls[0].onCancel();
+	assert.equal(removeButton.resumedCount || 0, 0);
+
+	calls[0].onConfirm();
+	assert.equal(removeButton.resumedCount, 1);
+	assert.equal(calls.length, 1);
+
+	const deleteButton = button(
+		'Remove this local secret? Remote Git provider webhooks will not be removed.',
+		{
+			title: 'Delete webhook secret',
+			action: 'Delete',
+			intent: 'irreversible',
+		}
+	);
+	const deleteClick = click(handler, deleteButton);
+	assert.equal(deleteClick.prevented, true);
+	assert.equal(calls.length, 2);
+	assert.equal(calls[1].title, 'Delete webhook secret');
+	assert.deepEqual(calls[1].options, {
+		confirmButtonText: 'Delete',
+		intent: 'irreversible',
+	});
+});
+
+test('stale confirmation does not submit a disconnected or disabled button', () => {
+	let confirmCallback;
+	const handler = loadHandler()({
+		ranBoosterOpenDialog: {
+			confirm(_trigger, _title, _description, onConfirm) {
+				confirmCallback = onConfirm;
+				return true;
+			},
+		},
+	});
+	const target = button('Remove?', {
+		title: 'Remove webhook',
+		action: 'Remove',
+		intent: 'irreversible',
+	});
+	click(handler, target);
+	target.isConnected = false;
+	confirmCallback();
+	assert.equal(target.clicks, 0);
+});
+
+test('cancelling the native fallback prevents the submission when AlertDialog is unavailable', () => {
 	const asked = [];
 	const handler = loadHandler()({
+		ranBoosterOpenDialog: {
+			confirm: () => false,
+		},
 		confirm: (message) => {
 			asked.push(message);
 			return false;
 		},
 	});
 
-	const event = click(handler, button('Remove this webhook?'));
+	const event = click(
+		handler,
+		button('Remove this webhook?', { title: 'Remove webhook' })
+	);
 	assert.equal(event.prevented, true);
+	assert.equal(event.stopped, true);
 	assert.deepEqual(asked, ['Remove this webhook?']);
 });
 
-test('accepting the confirmation lets the submission proceed', () => {
+test('accepting the native fallback lets the submission proceed', () => {
 	const handler = loadHandler()({ confirm: () => true });
 
 	assert.equal(click(handler, button('Remove?')).prevented, false);
@@ -96,7 +233,7 @@ test('a button created by a later DOM swap is still confirmed', () => {
 	assert.equal(click(handler, root.children[0]).prevented, true);
 });
 
-test('buttons the initial binding owns or that are disabled or unrelated are skipped', () => {
+test('disabled, aria-disabled, or unrelated buttons are skipped', () => {
 	let asked = 0;
 	const handler = loadHandler()({
 		confirm: () => {
@@ -105,9 +242,12 @@ test('buttons the initial binding owns or that are disabled or unrelated are ski
 		},
 	});
 
-	assert.equal(click(handler, button('x', { bound: true })).prevented, false);
 	assert.equal(
 		click(handler, button('x', { disabled: true })).prevented,
+		false
+	);
+	assert.equal(
+		click(handler, button('x', { ariaDisabled: true })).prevented,
 		false
 	);
 	assert.equal(click(handler, { closest: () => null }).prevented, false);

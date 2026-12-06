@@ -94,6 +94,12 @@ function fixture() {
 			if (name === 'data-package-type-label') {
 				return 'branch packages';
 			}
+			if (name === 'data-reinstall-confirm-title') {
+				return 'Reinstall selected branches';
+			}
+			if (name === 'data-reinstall-confirm-action') {
+				return 'Reinstall';
+			}
 			if (name === 'data-reinstall-confirm-singular') {
 				return 'Reinstall the selected branch and overwrite local changes?';
 			}
@@ -357,5 +363,86 @@ test('selection status and validation use translated plurals without changing fo
 		assert.equal(fixtureState.packages[0].focused, true);
 	} finally {
 		delete globalThis.document;
+	}
+});
+
+test('bulk reinstall uses AlertDialog with title, count description, no context line, and resumes once on confirm', () => {
+	const fixtureState = fixture();
+	const dialogs = [];
+	const submitCalls = [];
+	fixtureState.form.isConnected = true;
+	fixtureState.form.requestSubmit = (submitter) => {
+		submitCalls.push(submitter);
+		const resumedEvent = {
+			defaultPrevented: false,
+			preventDefault() {
+				this.defaultPrevented = true;
+			},
+		};
+		fixtureState.listeners.get('form:submit')(resumedEvent);
+		assert.equal(resumedEvent.defaultPrevented, false);
+	};
+	globalThis.document = fixtureState.document;
+	globalThis.window = {
+		ranBoosterOpenDialog: {
+			confirm(trigger, title, description, onConfirm, onCancel, options) {
+				dialogs.push({
+					trigger,
+					title,
+					description,
+					onConfirm,
+					onCancel,
+					options,
+				});
+				return true;
+			},
+		},
+		confirm() {
+			throw new Error(
+				'window.confirm must not run when AlertDialog opens'
+			);
+		},
+	};
+
+	try {
+		loadBulkControls()();
+		fixtureState.packages.forEach((item) => {
+			item.checked = true;
+		});
+		const event = {
+			defaultPrevented: false,
+			stopped: false,
+			preventDefault() {
+				this.defaultPrevented = true;
+			},
+			stopImmediatePropagation() {
+				this.stopped = true;
+			},
+		};
+		fixtureState.listeners.get('form:submit')(event);
+
+		assert.equal(event.defaultPrevented, true);
+		assert.equal(event.stopped, true);
+		assert.equal(dialogs.length, 1);
+		assert.equal(dialogs[0].trigger, fixtureState.apply);
+		assert.equal(dialogs[0].title, 'Reinstall selected branches');
+		assert.equal(
+			dialogs[0].description,
+			'Reinstall 2 selected branches and overwrite local changes?'
+		);
+		assert.deepEqual(dialogs[0].options, {
+			confirmButtonText: 'Reinstall',
+		});
+
+		dialogs[0].onCancel();
+		assert.equal(fixtureState.status.textContent, 'Reinstall cancelled.');
+		assert.equal(submitCalls.length, 0);
+
+		dialogs[0].onConfirm();
+		assert.deepEqual(submitCalls, [fixtureState.apply]);
+		assert.equal(dialogs.length, 1);
+	} finally {
+		delete globalThis.document;
+		delete globalThis.window;
 	}
 });

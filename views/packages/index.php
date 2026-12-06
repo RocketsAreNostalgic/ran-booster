@@ -293,6 +293,8 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 			data-ran-booster-bulk-form
 			data-package-type-label="<?php echo esc_attr( $bulk_type_label ); ?>"
 			data-package-type-singular="<?php echo esc_attr( $bulk_type_singular ); ?>"
+			data-reinstall-confirm-title="<?php esc_attr_e( 'Reinstall selected branches', 'ran-booster' ); ?>"
+			data-reinstall-confirm-action="<?php esc_attr_e( 'Reinstall', 'ran-booster' ); ?>"
 			data-reinstall-confirm-singular="<?php esc_attr_e( 'Reinstall the selected branch and overwrite local changes?', 'ran-booster' ); ?>"
 			data-reinstall-confirm-plural="<?php esc_attr_e( 'Reinstall {count} selected branches and overwrite local changes?', 'ran-booster' ); ?>"
 		>
@@ -676,9 +678,24 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 							<input type="hidden" name="ran_booster[repository]" value="<?php echo esc_attr( (string) $package->repository ); ?>">
 							<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo esc_attr( (string) $package->get_identifier() ); ?>">
 							<?php require __DIR__ . '/expected-package.php'; ?>
-							<?php $reinstall_reason_id = 'ran-booster-reinstall-reason-' . $package_row_number; ?>
+							<?php
+							$reinstall_reason_id = 'ran-booster-reinstall-reason-' . $package_row_number;
+							$row_deployed_commit = \RAN\Admin\PackagePagePresenter::deployed_commit_from_attempt(
+								$package,
+								$last_successful_attempt instanceof \RAN\Deployment\DeploymentAttempt ? $last_successful_attempt : null
+							);
+							$row_confirm_title   = sprintf(
+								/* translators: %s: package name. */
+								__( 'Reinstall %s?', 'ran-booster' ),
+								$package->name
+							);
+							$row_confirm_context = \RAN\Admin\PackagePagePresenter::reinstall_confirm_context(
+								(string) $package->get_branch(),
+								$row_deployed_commit
+							);
+							?>
 							<span class="ran-booster-reason-tooltip"<?php echo $reinstall_disabled ? ' data-ran-booster-reason-tooltip' : ''; ?>>
-								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' button-update-package' . ( $update_in_progress ? ' ran-booster-update-is-active' : '' ) ); ?>" <?php disabled( $reinstall_disabled ); ?> aria-disabled="<?php echo $reinstall_disabled ? 'true' : 'false'; ?>"<?php echo $reinstall_disabled ? ' title="' . esc_attr( $reinstall_reason ) . '" aria-describedby="' . esc_attr( $reinstall_reason_id ) . '"' : ''; ?> data-ran-booster-update-button data-idle-label="<?php echo esc_attr( $idle_update_label ); ?>" data-update-can-run="<?php echo esc_attr( $update_can_run ? '1' : '0' ); ?>" data-reinstall-confirm-message="<?php esc_attr_e( 'Reinstall from the saved branch and overwrite local changes?', 'ran-booster' ); ?>"<?php echo $update_in_progress ? ' aria-busy="true" data-ran-booster-settled-reason="' . esc_attr( $reinstall_eligibility['settled_reason'] ) . '"' : ''; ?>>
+								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' button-update-package' . ( $update_in_progress ? ' ran-booster-update-is-active' : '' ) ); ?>" <?php disabled( $reinstall_disabled ); ?> aria-disabled="<?php echo $reinstall_disabled ? 'true' : 'false'; ?>"<?php echo $reinstall_disabled ? ' title="' . esc_attr( $reinstall_reason ) . '" aria-describedby="' . esc_attr( $reinstall_reason_id ) . '"' : ''; ?> data-ran-booster-update-button data-idle-label="<?php echo esc_attr( $idle_update_label ); ?>" data-update-can-run="<?php echo esc_attr( $update_can_run ? '1' : '0' ); ?>" data-reinstall-confirm-title="<?php echo esc_attr( $row_confirm_title ); ?>" data-reinstall-confirm-context="<?php echo esc_attr( $row_confirm_context ); ?>" data-reinstall-confirm-action="<?php esc_attr_e( 'Reinstall', 'ran-booster' ); ?>" data-reinstall-confirm-message="<?php esc_attr_e( 'Reinstalling replaces the files with the latest commit and overwrites local changes.', 'ran-booster' ); ?>"<?php echo $update_in_progress ? ' aria-busy="true" data-ran-booster-settled-reason="' . esc_attr( $reinstall_eligibility['settled_reason'] ) . '"' : ''; ?>>
 									<span data-ran-booster-update-label><?php esc_html_e( 'Reinstall', 'ran-booster' ); ?></span>
 								</button>
 								<span id="<?php echo esc_attr( $reinstall_reason_id ); ?>" class="ran-booster-reason-tooltip__bubble" role="tooltip" hidden><?php echo esc_html( $reinstall_reason ); ?></span>

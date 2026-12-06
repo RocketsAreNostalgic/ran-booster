@@ -120,11 +120,12 @@ final class CredentialUsageReader {
 	}
 
 	/**
-	 * Atomically reassign every managed package using one credential on a provider to another credential.
+	 * Atomically reassign every managed package using one credential on a provider to another credential,
+	 * or clear the credential reference for default/public access when $to_credential_id is null.
 	 *
 	 * @return int Number of managed package rows updated.
 	 */
-	public function reassign( ProviderCode|string $provider, string $from_credential_id, string $to_credential_id ): int {
+	public function reassign( ProviderCode|string $provider, string $from_credential_id, ?string $to_credential_id ): int {
 		try {
 			$this->database_lifecycle->require_ready();
 		} catch ( DatabaseCompatibilityFailure | DatabaseLifecycleFailure ) {
@@ -133,8 +134,9 @@ final class CredentialUsageReader {
 
 		$provider_code = $provider instanceof ProviderCode ? $provider : ProviderCode::parse( $provider );
 		if ( 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $from_credential_id )
-			|| 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $to_credential_id )
-			|| $from_credential_id === $to_credential_id ) {
+			|| ( null !== $to_credential_id
+				&& ( 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $to_credential_id )
+					|| $from_credential_id === $to_credential_id ) ) ) {
 			throw new RuntimeException( 'The replacement repository credential identity is invalid.' );
 		}
 
@@ -150,15 +152,24 @@ final class CredentialUsageReader {
 		$table = $this->table_name ?? ran_booster_table_name();
 		$where = ' WHERE provider = %s AND credential_id = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)';
 
-		$update_query = $database->prepare(
-			'UPDATE %i SET credential_id = %s' . $where,
-			$table,
-			$to_credential_id,
-			$provider_code->value,
-			$from_credential_id,
-			$provider_code->value,
-			$from_credential_id
-		);
+		$update_query = null === $to_credential_id
+			? $database->prepare(
+				'UPDATE %i SET credential_id = NULL, source_revision = source_revision + 1' . $where,
+				$table,
+				$provider_code->value,
+				$from_credential_id,
+				$provider_code->value,
+				$from_credential_id
+			)
+			: $database->prepare(
+				'UPDATE %i SET credential_id = %s, source_revision = source_revision + 1' . $where,
+				$table,
+				$to_credential_id,
+				$provider_code->value,
+				$from_credential_id,
+				$provider_code->value,
+				$from_credential_id
+			);
 		$count_query  = $database->prepare(
 			'SELECT COUNT(*) FROM %i' . $where,
 			$table,
@@ -200,6 +211,7 @@ final class CredentialUsageReader {
 			if ( $failure instanceof RuntimeException ) {
 				throw $failure;
 			}
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal failure is not rendered; retain the original failure chain.
 			throw new RuntimeException( 'Booster could not reassign connected packages to the replacement credential.', 0, $failure );
 		}
 	}

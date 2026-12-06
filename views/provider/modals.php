@@ -167,14 +167,15 @@ if ( $has_credential_settings && ! $credentials_read_only ) {
 			<div class="ran-booster-credential-modal__field" data-delete-credential-replacement-field hidden>
 				<label for="ran-booster-delete-access-replacement"><?php esc_html_e( 'Replacement credential (required)', 'ran-booster' ); ?>
 					<select id="ran-booster-delete-access-replacement" name="ran_booster[replacement_id]" data-delete-credential-replacement data-error-target="ran-booster-delete-access-replacement-error" aria-describedby="ran-booster-delete-access-replacement-help" disabled>
-						<option value=""><?php esc_html_e( 'Choose a saved credential', 'ran-booster' ); ?></option>
+						<option value=""><?php esc_html_e( 'Choose a replacement', 'ran-booster' ); ?></option>
+						<option value="<?php echo esc_attr( \RAN\Admin\ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT ); ?>"><?php esc_html_e( 'Default / public repository', 'ran-booster' ); ?></option>
 						<?php foreach ( $delete_replacement_options as $replacement_option ) { ?>
 							<option value="<?php echo esc_attr( $replacement_option['id'] ); ?>"><?php echo esc_html( $replacement_option['label'] ); ?></option>
 						<?php } ?>
 					</select>
 				</label>
 				<?php $render_validity_indicator( 'ran-booster-delete-access-replacement-error', 'replacement_id' ); ?>
-				<span id="ran-booster-delete-access-replacement-help" class="description"><?php esc_html_e( 'All connected packages will switch to this credential before the deleted credential is removed.', 'ran-booster' ); ?></span>
+				<span id="ran-booster-delete-access-replacement-help" class="description"><?php esc_html_e( 'All connected packages will switch to this selection before the deleted credential is removed.', 'ran-booster' ); ?></span>
 			</div>
 			<p data-delete-credential-public-default hidden><?php echo esc_html( sprintf( /* translators: 1: provider label. */ __( 'This credential is the default for public repository lookup. Deleting it returns %1$s public lookup to Anonymous and the Git provider’s public API limits.', 'ran-booster' ), $provider['label'] ) ); ?></p>
 			<div id="ran-booster-delete-access-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error role="alert" tabindex="-1" hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>

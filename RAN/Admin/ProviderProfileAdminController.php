@@ -19,6 +19,7 @@ class ProviderProfileAdminController {
 	public const TARGET_SELECTOR               = '#ran-booster-provider-profile-region';
 	public const ROTATED_SECRET                = 'ran_booster_rotated_secret';
 	public const ROTATED_SECRET_NONCE          = 'ran_booster_rotated_secret_nonce';
+	public const DEFAULT_PUBLIC_REPLACEMENT    = ':default';
 	private const STORAGE_UNAVAILABLE_FALLBACK = 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.';
 	private const PROFILE_ERROR_REGIONS        = array(
 		'save-access-profile'    => 'ran-booster-access-profile-error',
@@ -90,6 +91,7 @@ class ProviderProfileAdminController {
 				if ( in_array( $action, array( 'save-access-profile', 'save-webhook-profile' ), true ) && null === $this->secrets->path() ) {
 					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 					throw new CredentialRequestException(
+						/* translators: Keep under 255 bytes (signed interaction notice cap). */
 						__( 'Nothing was saved. This site does not allow file changes, so Booster cannot set up encrypted storage. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' )
 					);
 				}
@@ -705,46 +707,56 @@ class ProviderProfileAdminController {
 
 				$usage_count       = $this->credential_usage->read( $provider, $id )['total'];
 				$reassigned_count  = 0;
+				$reassigned_public = false;
 				$replacement_label = '';
 				if ( $usage_count > 0 ) {
-					$other_configured = array_filter(
-						$profiles,
-						static fn ( array $candidate, string $candidate_id ): bool => $candidate_id !== $id && ! empty( $candidate['configured'] ),
-						ARRAY_FILTER_USE_BOTH
-					);
 					if ( null === $replacement_id ) {
-						if ( array() !== $other_configured ) {
-							throw new CredentialRequestException(
-								sprintf(
-									/* translators: %d is the number of managed packages using this repository credential. */
-									_n( 'This repository credential is used by %d managed package. Choose a replacement credential before deleting it.', 'This repository credential is used by %d managed packages. Choose a replacement credential before deleting it.', $usage_count, 'ran-booster' ), // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-									$usage_count // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal count is escaped at the response boundary.
-								),
-								field: 'replacement_id'
-							);
-						}
 						throw new CredentialRequestException(
 							sprintf(
 								/* translators: %d is the number of managed packages using this repository credential. */
-								_n( 'This repository credential is used by %d managed package. Assign another credential before deleting it.', 'This repository credential is used by %d managed packages. Assign another credential before deleting it.', $usage_count, 'ran-booster' ), // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+								_n( 'This repository credential is used by %d managed package. Choose a replacement before deleting it.', 'This repository credential is used by %d managed packages. Choose a replacement before deleting it.', $usage_count, 'ran-booster' ), // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 								$usage_count // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal count is escaped at the response boundary.
+							),
+							field: 'replacement_id'
+						);
+					}
+					if ( self::DEFAULT_PUBLIC_REPLACEMENT === $replacement_id ) {
+						$this->secrets->assert_managed_storage_ready();
+						$reassigned_count  = $this->credential_usage->reassign( $provider, $id, null );
+						$reassigned_public = true;
+					} else {
+						if ( $replacement_id === $id ) {
+							// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+							throw new CredentialRequestException( __( 'Choose a different saved repository credential as the replacement.', 'ran-booster' ), field: 'replacement_id' );
+						}
+						$other_configured    = array_filter(
+							$profiles,
+							static fn ( array $candidate, string $candidate_id ): bool => $candidate_id !== $id && ! empty( $candidate['configured'] ),
+							ARRAY_FILTER_USE_BOTH
+						);
+						$replacement_profile = $other_configured[ $replacement_id ] ?? null;
+						if ( ! is_array( $replacement_profile ) ) {
+							// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+							throw new CredentialRequestException( __( 'The chosen replacement credential is no longer available. Choose another replacement.', 'ran-booster' ), field: 'replacement_id' );
+						}
+						$this->secrets->assert_managed_storage_ready();
+						$reassigned_count  = $this->credential_usage->reassign( $provider, $id, $replacement_id );
+						$replacement_label = is_string( $replacement_profile['label'] ?? null ) && '' !== trim( $replacement_profile['label'] )
+							? $replacement_profile['label']
+							: $replacement_id;
+					}
+					if ( $reassigned_count > 0 ) {
+						BoosterLogger::log(
+							sprintf( 'Reassigned %d managed packages before credential removal.', $reassigned_count ),
+							array(
+								'source'       => 'admin',
+								'operation'    => 'credential_profile',
+								'step'         => 'credential_reassignment',
+								'provider'     => $provider->value,
+								'outcome_code' => $reassigned_public ? 'default_public' : 'credential',
 							)
 						);
 					}
-					if ( $replacement_id === $id ) {
-						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-						throw new CredentialRequestException( __( 'Choose a different saved repository credential as the replacement.', 'ran-booster' ), field: 'replacement_id' );
-					}
-					$replacement_profile = $other_configured[ $replacement_id ] ?? null;
-					if ( ! is_array( $replacement_profile ) ) {
-						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-						throw new CredentialRequestException( __( 'The chosen replacement credential is no longer available. Choose another saved repository credential.', 'ran-booster' ), field: 'replacement_id' );
-					}
-					$this->secrets->assert_managed_storage_ready();
-					$reassigned_count  = $this->credential_usage->reassign( $provider, $id, $replacement_id );
-					$replacement_label = is_string( $replacement_profile['label'] ?? null ) && '' !== trim( $replacement_profile['label'] )
-						? $replacement_profile['label']
-						: $replacement_id;
 				}
 
 				$cleared_default = $id === $this->public_lookup_profiles->get( $provider->value );
@@ -776,12 +788,18 @@ class ProviderProfileAdminController {
 					);
 				}
 				if ( $reassigned_count > 0 ) {
-					$message = sprintf(
-						/* translators: 1: number of connected packages reassigned, 2: replacement credential label. */
-						_n( 'Repository credential removed. %1$d connected package now uses %2$s.', 'Repository credential removed. %1$d connected packages now use %2$s.', $reassigned_count, 'ran-booster' ),
-						$reassigned_count,
-						$replacement_label
-					);
+					$message = $reassigned_public
+						? sprintf(
+							/* translators: %d is the number of connected packages switched to default or public access. */
+							_n( 'Repository credential removed. %d connected package now uses default or public access.', 'Repository credential removed. %d connected packages now use default or public access.', $reassigned_count, 'ran-booster' ),
+							$reassigned_count
+						)
+						: sprintf(
+							/* translators: 1: number of connected packages reassigned, 2: replacement credential label. */
+							_n( 'Repository credential removed. %1$d connected package now uses %2$s.', 'Repository credential removed. %1$d connected packages now use %2$s.', $reassigned_count, 'ran-booster' ),
+							$reassigned_count,
+							$replacement_label
+						);
 					if ( $cleared_default ) {
 						$message .= ' ' . __( 'Public repository lookup now uses anonymous access.', 'ran-booster' );
 					}
@@ -842,15 +860,18 @@ class ProviderProfileAdminController {
 		}
 		if ( ! is_string( $request['replacement_id'] ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Choose a valid replacement repository credential.', 'ran-booster' ), field: 'replacement_id' );
+			throw new CredentialRequestException( __( 'Choose a valid replacement.', 'ran-booster' ), field: 'replacement_id' );
 		}
 		$replacement_id = trim( wp_unslash( $request['replacement_id'] ) );
 		if ( '' === $replacement_id ) {
 			return null;
 		}
+		if ( self::DEFAULT_PUBLIC_REPLACEMENT === $replacement_id ) {
+			return self::DEFAULT_PUBLIC_REPLACEMENT;
+		}
 		if ( 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $replacement_id ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Choose a valid replacement repository credential.', 'ran-booster' ), field: 'replacement_id' );
+			throw new CredentialRequestException( __( 'Choose a valid replacement.', 'ran-booster' ), field: 'replacement_id' );
 		}
 
 		return $replacement_id;
@@ -936,12 +957,15 @@ class ProviderProfileAdminController {
 			'wp_config_write_failed',
 		);
 		if ( in_array( $code, $wp_config_write_codes, true ) ) {
+			/* translators: Keep under 255 bytes (signed interaction notice cap). */
 			return __( 'Nothing was saved. wp-config.php is not writable, so Booster cannot set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' );
 		}
 		if ( 'wp_config_unavailable' === $code ) {
+			/* translators: Keep under 255 bytes (signed interaction notice cap). */
 			return __( 'Nothing was saved. Booster could not safely identify wp-config.php, so it cannot set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' );
 		}
 
+		/* translators: Keep under 255 bytes (signed interaction notice cap). */
 		return __( 'Nothing was saved. Booster could not set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' );
 	}
 

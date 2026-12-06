@@ -428,7 +428,7 @@ final class EncryptedSecretsStore {
 			if ( null === $key ) {
 				return null;
 			}
-			throw $this->unavailable( 'The encrypted Booster secrets path is not configured.', SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED );
+			throw $this->path_not_configured();
 		}
 
 		$has_file  = $this->has_file();
@@ -463,7 +463,7 @@ final class EncryptedSecretsStore {
 	private function has_managed_material( bool $repair_autoload = true ): bool {
 		if ( ! is_string( $this->path ) || '' === $this->path ) {
 			if ( null !== $this->load_key( $repair_autoload ) ) {
-				throw $this->unavailable( 'The encrypted Booster secrets path is not configured.', SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED );
+				throw $this->path_not_configured();
 			}
 
 			return false;
@@ -520,7 +520,7 @@ final class EncryptedSecretsStore {
 
 	private function read_bounded_file(): string {
 		if ( ! is_string( $this->path ) || '' === $this->path ) {
-			throw $this->unavailable( 'The encrypted Booster secrets path is not configured.', SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED );
+			throw $this->path_not_configured();
 		}
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Native read handles permit bounded reads and handle/path inode validation before trusting local bytes.
@@ -606,7 +606,7 @@ final class EncryptedSecretsStore {
 	/** @phpstan-assert non-empty-string $this->path */
 	private function assert_configured_location(): void {
 		if ( ! is_string( $this->path ) || '' === $this->path ) {
-			throw $this->unavailable( 'The encrypted Booster secrets path is not configured.', SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED );
+			throw $this->path_not_configured();
 		}
 		if ( ! PosixLockedFile::is_absolute_canonical_path( $this->path ) ) {
 			throw $this->unavailable( 'The encrypted Booster secrets path is invalid.' );
@@ -767,6 +767,10 @@ final class EncryptedSecretsStore {
 		}
 
 		return $this->unavailable( 'The encrypted Booster secrets store is incomplete: only ran-booster-store.json.lock remains.', SecretsStorageUnavailable::REASON_ORPHAN_LOCK );
+	}
+
+	private function path_not_configured(): SecretsStorageUnavailable {
+		return $this->unavailable( 'The encrypted Booster secrets path is not configured.', SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED );
 	}
 
 	private function unavailable( string $message, string $reason = SecretsStorageUnavailable::REASON_GENERIC ): SecretsStorageUnavailable {

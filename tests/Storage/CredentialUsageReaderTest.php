@@ -384,13 +384,38 @@ final class CredentialUsageReaderTest extends TestCase {
 			array(
 				'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE',
 				'START TRANSACTION',
-				'UPDATE %i SET credential_id = %s WHERE provider = %s AND credential_id = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)',
+				'UPDATE %i SET credential_id = %s, source_revision = source_revision + 1 WHERE provider = %s AND credential_id = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)',
 				'COMMIT',
 			),
 			$database->queries
 		);
 		self::assertSame(
 			array( 'wp_ran_booster_packages', 'cred_new', 'gh', 'cred_old', 'gh', 'cred_old' ),
+			$database->prepared[0]['arguments']
+		);
+	}
+
+	public function test_reassign_to_default_public_clears_credential_id_and_advances_source_revision(): void {
+		$database                = new CredentialUsageDatabase();
+		$database->count         = '2';
+		$database->update_result = 2;
+		$reader                  = new CredentialUsageReader( $database, 'wp_ran_booster_packages' );
+
+		$updated = $reader->reassign( 'gh', 'cred_old', null );
+
+		self::assertSame( 2, $updated );
+		self::assertSame( '0', $database->count );
+		self::assertSame(
+			array(
+				'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE',
+				'START TRANSACTION',
+				'UPDATE %i SET credential_id = NULL, source_revision = source_revision + 1 WHERE provider = %s AND credential_id = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)',
+				'COMMIT',
+			),
+			$database->queries
+		);
+		self::assertSame(
+			array( 'wp_ran_booster_packages', 'gh', 'cred_old', 'gh', 'cred_old' ),
 			$database->prepared[0]['arguments']
 		);
 	}
@@ -416,5 +441,33 @@ final class CredentialUsageReaderTest extends TestCase {
 			self::assertSame( 'Booster could not reassign connected packages to the replacement credential.', $exception->getMessage() );
 		}
 		self::assertSame( 'ROLLBACK', end( $database->queries ) );
+
+		// Non-zero remaining count after UPDATE must trigger ROLLBACK.
+		$remaining_db                    = new CredentialUsageDatabase();
+		$remaining_db->count             = '2';
+		$remaining_db->update_result     = 1;
+		$remaining_db->post_update_count = '1';
+		$remaining_reader                = new CredentialUsageReader( $remaining_db, 'wp_ran_booster_packages' );
+		try {
+			$remaining_reader->reassign( 'gh', 'cred_old', 'cred_new' );
+			self::fail( 'Remaining references after UPDATE must roll back.' );
+		} catch ( RuntimeException $exception ) {
+			self::assertSame( 'Booster could not verify that connected packages were reassigned.', $exception->getMessage() );
+		}
+		self::assertSame( 'ROLLBACK', end( $remaining_db->queries ) );
+
+		// Failed COMMIT must trigger ROLLBACK.
+		$commit_fail_db                = new CredentialUsageDatabase();
+		$commit_fail_db->count         = '2';
+		$commit_fail_db->update_result = 2;
+		$commit_fail_db->fail_query_on = 'COMMIT';
+		$commit_fail_reader            = new CredentialUsageReader( $commit_fail_db, 'wp_ran_booster_packages' );
+		try {
+			$commit_fail_reader->reassign( 'gh', 'cred_old', null );
+			self::fail( 'A failed COMMIT must roll back.' );
+		} catch ( RuntimeException $exception ) {
+			self::assertSame( 'Booster could not reassign connected packages to the replacement credential.', $exception->getMessage() );
+		}
+		self::assertSame( 'ROLLBACK', end( $commit_fail_db->queries ) );
 	}
 }

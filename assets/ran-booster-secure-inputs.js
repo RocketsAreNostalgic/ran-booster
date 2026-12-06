@@ -1123,7 +1123,7 @@
 			errors.push({
 				control: replacement,
 				message: __(
-					'Choose a replacement credential before deleting.',
+					'Choose a replacement before deleting.',
 					'ran-booster'
 				),
 			});
@@ -1457,8 +1457,8 @@
 			return false;
 		};
 
-		const handleAlertSubmitOutcome = (event) => {
-			if (!pendingAlertSubmit) {
+		const handleDeleteSubmitOutcome = (event) => {
+			if (!pendingAlertSubmit && !dialog) {
 				return;
 			}
 			const status = event.detail?.xhr?.status;
@@ -1471,19 +1471,29 @@
 			) {
 				return;
 			}
-			pendingAlertSubmit = false;
-			setTriggerBusy(false);
-			if (dialog) {
-				return;
+			if (pendingAlertSubmit) {
+				pendingAlertSubmit = false;
+				setTriggerBusy(false);
 			}
 			const failed =
 				event.type === 'htmx:sendError' ||
 				event.type === 'htmx:timeout' ||
 				event.detail?.successful === false ||
 				(typeof status === 'number' && status >= 400);
-			if (failed) {
-				openDeleteDialog(activeTrigger, activeTitle, true);
+			if (!failed) {
+				return;
 			}
+			if (dialog) {
+				const region = form.querySelector(
+					'#ran-booster-delete-access-profile-error'
+				);
+				if (region) {
+					region.hidden = false;
+					region.focus?.();
+				}
+				return;
+			}
+			openDeleteDialog(activeTrigger, activeTitle, true);
 		};
 
 		const clearAbortedAlertSubmit = (event) => {
@@ -1531,10 +1541,10 @@
 			form.addEventListener('htmx:abort', clearAbortedAlertSubmit);
 			form.addEventListener(
 				'htmx:afterRequest',
-				handleAlertSubmitOutcome
+				handleDeleteSubmitOutcome
 			);
-			form.addEventListener('htmx:sendError', handleAlertSubmitOutcome);
-			form.addEventListener('htmx:timeout', handleAlertSubmitOutcome);
+			form.addEventListener('htmx:sendError', handleDeleteSubmitOutcome);
+			form.addEventListener('htmx:timeout', handleDeleteSubmitOutcome);
 		}
 
 		document
@@ -1893,31 +1903,18 @@
 
 		unusedMessage.toggleAttribute('hidden', !usageKnown || inUse);
 		inUseMessage.toggleAttribute('hidden', !inUse);
-		if (!inUse) {
-			inUseMessage.textContent = '';
-		} else if (showReplacement) {
-			inUseMessage.textContent = sprintf(
-				/* translators: %d: number of managed packages using this credential. */
-				_n(
-					'This credential is used by %d managed package. Choose a replacement credential for it before deleting.',
-					'This credential is used by %d managed packages. Choose a replacement credential for all of them before deleting.',
-					usageTotal,
-					'ran-booster'
-				),
-				usageTotal
-			);
-		} else {
-			inUseMessage.textContent = sprintf(
-				/* translators: %d: number of managed packages using this credential. */
-				_n(
-					'This credential is still used by %d managed package, and no other saved credential is available for this Git provider. Add another credential first, or switch the package to public access where appropriate, before deleting it.',
-					'This credential is still used by %d managed packages, and no other saved credential is available for this Git provider. Add another credential first, or switch those packages to public access where appropriate, before deleting it.',
-					usageTotal,
-					'ran-booster'
-				),
-				usageTotal
-			);
-		}
+		inUseMessage.textContent = inUse
+			? sprintf(
+					/* translators: %d: number of managed packages using this credential. */
+					_n(
+						'This credential is used by %d managed package.',
+						'This credential is used by %d managed packages.',
+						usageTotal,
+						'ran-booster'
+					),
+					usageTotal
+				)
+			: '';
 		packageList.replaceChildren();
 		if (showPackages) {
 			packageList.appendChild(usageTemplate.content.cloneNode(true));
@@ -1941,9 +1938,9 @@
 		const labelInput = form.elements['ran_booster[label]'];
 
 		resetCredentialModal(modal);
-		const storageSetupNote = modal.querySelector(
-			'[data-ran-booster-storage-setup-note]'
-		);
+		const storageSetupNote =
+			form?.querySelector?.('[data-ran-booster-storage-setup-note]') ||
+			modal.querySelector('[data-ran-booster-storage-setup-note]');
 		if (storageSetupNote) {
 			storageSetupNote.toggleAttribute('hidden', isEdit);
 		}

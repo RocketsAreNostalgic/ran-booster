@@ -732,7 +732,11 @@ function createHarness({
 			disabled: true,
 		},
 		[
-			el('option', { value: '', text: 'Choose a saved credential' }),
+			el('option', { value: '', text: 'Choose a replacement' }),
+			el('option', {
+				value: ':default',
+				text: 'Default / public repository',
+			}),
 			...replacementOptions.map((option) =>
 				el('option', { value: option.id, text: option.label })
 			),
@@ -820,6 +824,22 @@ function createHarness({
 		class: 'ran-booster-open-credential-modal',
 		'data-modal': 'webhook',
 	});
+	const webhookEditTrigger = el('button', {
+		type: 'button',
+		class: 'ran-booster-open-credential-modal',
+		'data-modal': 'webhook',
+		'data-id': 'wh_1',
+		'data-label': 'Existing webhook',
+		'data-scope': 'owner',
+		'data-target': 'acme',
+	});
+	const webhookStorageSetupNote = storageSetupNote
+		? el('p', {
+				class: 'description',
+				'data-ran-booster-storage-setup-note': '',
+				text: 'Booster will create encrypted storage for credentials and add one line to wp-config.php.',
+			})
+		: null;
 	const webhookError = el(
 		'div',
 		{ id: 'ran-booster-webhook-profile-error', hidden: true },
@@ -953,6 +973,7 @@ function createHarness({
 			webhookGenerateButton,
 			webhookSecretError,
 			el('span', { id: 'ran-booster-webhook-secret-guidance' }),
+			...(webhookStorageSetupNote ? [webhookStorageSetupNote] : []),
 			webhookFooter,
 		]
 	);
@@ -981,6 +1002,7 @@ function createHarness({
 		deleteBlockedTrigger,
 		deleteModal,
 		webhookTrigger,
+		webhookEditTrigger,
 		webhookModal
 	);
 	doc.body.appendChild(region);
@@ -1031,6 +1053,8 @@ function createHarness({
 		deleteCancel,
 		deleteConfirm,
 		webhookTrigger,
+		webhookEditTrigger,
+		webhookStorageSetupNote,
 		webhookModal,
 		webhookForm,
 		webhookFooter,
@@ -1549,9 +1573,67 @@ test('in-use credential delete opens Dialog with replacement select, Cancel focu
 	const validSubmit = new Event('submit', { cancelable: true });
 	h.deleteForm.dispatchEvent(validSubmit);
 	assert.equal(validSubmit.defaultPrevented, false);
+
+	// A 422 server failure on the open in-use Dialog keeps the Dialog open and focuses its visible error region.
+	const existingError = h.deleteForm.querySelector(
+		'#ran-booster-delete-access-profile-error'
+	);
+	const serverError = h.doc.createElement('div');
+	serverError.setAttribute('id', 'ran-booster-delete-access-profile-error');
+	serverError.setAttribute('role', 'alert');
+	serverError.setAttribute('tabindex', '-1');
+	serverError.textContent =
+		'The chosen replacement credential is no longer available. Choose another replacement.';
+	existingError.replaceWith(serverError);
+
+	const failedInUse = new Event('htmx:afterRequest', { bubbles: true });
+	failedInUse.detail = { successful: false, xhr: { status: 422 } };
+	h.deleteForm.dispatchEvent(failedInUse);
+
+	assert.equal(
+		h.renderRecord.contentSlot.contains(h.deleteForm),
+		true,
+		'422 failure keeps the in-use delete form mounted inside Dialog.Content'
+	);
+	assert.equal(serverError.hidden, false);
+	assert.equal(
+		h.doc.activeElement,
+		serverError,
+		'422 failure inside the open in-use Dialog focuses the error region'
+	);
 });
 
-test('storage setup note shows on Add credential and hides on Edit credential', () => {
+test('sole saved in-use credential allows selecting Default / public repository replacement', () => {
+	const h = createHarness({
+		withDialogRuntime: true,
+		replacementOptions: [],
+	});
+
+	const click = new Event('click', { cancelable: true });
+	h.deleteBlockedTrigger.dispatchEvent(click);
+	assert.equal(click.defaultPrevented, true);
+	assert.equal(h.deleteReplacementField.hidden, false);
+	assert.equal(h.deleteReplacementSelect.disabled, false);
+	assert.equal(h.deleteConfirm.disabled, false);
+
+	const missingSubmit = new Event('submit', { cancelable: true });
+	h.deleteForm.dispatchEvent(missingSubmit);
+	assert.equal(missingSubmit.defaultPrevented, true);
+	assert.equal(h.deleteReplacementError.hidden, false);
+
+	h.deleteReplacementSelect.value = ':default';
+	h.deleteReplacementSelect.dispatchEvent(
+		new Event('change', { bubbles: true })
+	);
+	assert.equal(h.deleteReplacementError.hidden, true);
+	assert.equal(h.deleteReplacementSelect.getAttribute('aria-invalid'), null);
+
+	const validSubmit = new Event('submit', { cancelable: true });
+	h.deleteForm.dispatchEvent(validSubmit);
+	assert.equal(validSubmit.defaultPrevented, false);
+});
+
+test('storage setup note shows on Add and hides on Edit for credential and webhook dialogs', () => {
 	const h = createHarness({
 		withDialogRuntime: true,
 		storageSetupNote: true,
@@ -1563,4 +1645,14 @@ test('storage setup note shows on Add credential and hides on Edit credential', 
 
 	h.accessEditTrigger.dispatchEvent(new Event('click', { cancelable: true }));
 	assert.equal(h.accessStorageSetupNote.hidden, true);
+	h.accessCancel.dispatchEvent(new Event('click', { cancelable: true }));
+
+	h.webhookTrigger.dispatchEvent(new Event('click', { cancelable: true }));
+	assert.equal(h.webhookStorageSetupNote.hidden, false);
+	h.webhookCancel.dispatchEvent(new Event('click', { cancelable: true }));
+
+	h.webhookEditTrigger.dispatchEvent(
+		new Event('click', { cancelable: true })
+	);
+	assert.equal(h.webhookStorageSetupNote.hidden, true);
 });

@@ -9,6 +9,7 @@ use DOMXPath;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\ProviderProfileAdminController;
 use RAN\Admin\ProviderSettingsPresenter;
 use ReflectionClass;
 use ReflectionMethod;
@@ -67,7 +68,7 @@ final class NoJsConfirmActionTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_in_use_and_unverifiable_credentials_keep_deletion_interlock_disabled(): void {
+	public function test_sole_in_use_credential_offers_default_public_replacement_while_unverifiable_stays_blocked(): void {
 		$_GET = array(
 			'ran_booster_confirm' => 'delete-credential',
 			'confirm_id'          => 'cred_in_use',
@@ -98,10 +99,21 @@ final class NoJsConfirmActionTest extends TestCase {
 		);
 
 		self::assertNotNull( $in_use );
-		self::assertFalse( $in_use['can_confirm'] );
+		self::assertTrue( $in_use['can_confirm'] );
+		self::assertContains( 'This credential is used by 1 managed package.', $in_use['descriptions'] );
+		self::assertSame(
+			array(
+				array(
+					'id'    => ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT,
+					'label' => 'Default / public repository',
+				),
+			),
+			$in_use['replacement_options'] ?? array()
+		);
 		$xpath = $this->xpath( $this->render_confirm( $in_use, false, true ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@data-ran-booster-confirm-submit][@disabled])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[@data-ran-booster-confirm-submit][@disabled])' ) );
 		self::assertSame( 'Plugin: acme/plugin.php', trim( (string) $xpath->evaluate( 'string(//a[contains(@class, "ran-booster-delete-credential-package-link")])' ) ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="' . ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT . '"])' ) );
 
 		$unverifiable = $this->project_confirm_action(
 			'credentials',
@@ -178,8 +190,13 @@ final class NoJsConfirmActionTest extends TestCase {
 
 		self::assertNotNull( $confirm );
 		self::assertTrue( $confirm['can_confirm'] );
+		self::assertContains( 'This credential is used by 2 managed packages.', $confirm['descriptions'] );
 		self::assertSame(
 			array(
+				array(
+					'id'    => ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT,
+					'label' => 'Default / public repository',
+				),
 				array(
 					'id'    => 'cred_backup',
 					'label' => 'Backup key',
@@ -188,16 +205,19 @@ final class NoJsConfirmActionTest extends TestCase {
 			$confirm['replacement_options'] ?? array()
 		);
 
-		$confirm['replacement_error'] = 'Choose a replacement credential before deleting.';
+		$confirm['replacement_error'] = 'Choose a replacement before deleting.';
 		$html                         = $this->render_confirm( $confirm, false, true );
 		$xpath                        = $this->xpath( $html );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[@data-ran-booster-confirm-submit][@disabled])' ) );
+		self::assertSame( 'Choose a replacement', trim( (string) $xpath->evaluate( 'string(//select[@name="ran_booster[replacement_id]"]/option[1])' ) ) );
+		self::assertSame( ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT, $xpath->evaluate( 'string(//select[@name="ran_booster[replacement_id]"]/option[2]/@value)' ) );
+		self::assertSame( 'Default / public repository', trim( (string) $xpath->evaluate( 'string(//select[@name="ran_booster[replacement_id]"]/option[2])' ) ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="cred_backup"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="cred_in_use"])' ) );
 		self::assertSame( 'true', $xpath->evaluate( 'string(//select[@id="ran-booster-confirm-action-replacement"]/@aria-invalid)' ) );
 		self::assertSame( 'ran-booster-confirm-action-replacement-error ran-booster-confirm-action-replacement-help', $xpath->evaluate( 'string(//select[@id="ran-booster-confirm-action-replacement"]/@aria-describedby)' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//select[@id="ran-booster-confirm-action-replacement"][@autofocus])' ) );
-		self::assertSame( 'Choose a replacement credential before deleting.', trim( (string) $xpath->evaluate( 'string(//p[@id="ran-booster-confirm-action-replacement-error"])' ) ) );
+		self::assertSame( 'Choose a replacement before deleting.', trim( (string) $xpath->evaluate( 'string(//p[@id="ran-booster-confirm-action-replacement-error"])' ) ) );
 		self::assertLessThan(
 			strpos( $html, 'id="ran-booster-confirm-action-replacement-help"' ),
 			strpos( $html, 'id="ran-booster-confirm-action-replacement-error"' )

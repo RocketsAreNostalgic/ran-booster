@@ -2063,6 +2063,10 @@ final readonly class ProviderSettingsPresenter {
 			$in_use              = $usage_available && $usage_total > 0;
 			$replacement_options = array();
 			if ( $in_use ) {
+				$replacement_options[] = array(
+					'id'    => ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT,
+					'label' => __( 'Default / public repository', 'ran-booster' ),
+				);
 				foreach ( $credential_rows as $candidate ) {
 					$candidate_id = is_string( $candidate['id'] ?? null ) ? $candidate['id'] : '';
 					if ( '' === $candidate_id || $candidate_id === $id || empty( $candidate['configured'] ) ) {
@@ -2088,23 +2092,12 @@ final readonly class ProviderSettingsPresenter {
 			);
 			if ( ! $usage_available ) {
 				$descriptions[] = __( 'Booster could not verify whether any managed package uses this credential. Deleting it is disabled until usage can be verified.', 'ran-booster' );
-			} elseif ( $in_use && array() !== $replacement_options ) {
-				$descriptions[] = sprintf(
-					/* translators: %d: number of managed packages using this credential. */
-					_n(
-						'This credential is used by %d managed package. Choose a replacement credential for it before deleting.',
-						'This credential is used by %d managed packages. Choose a replacement credential for all of them before deleting.',
-						$usage_total,
-						'ran-booster'
-					),
-					$usage_total
-				);
 			} elseif ( $in_use ) {
 				$descriptions[] = sprintf(
 					/* translators: %d: number of managed packages using this credential. */
 					_n(
-						'This credential is still used by %d managed package, and no other saved credential is available for this Git provider. Add another credential first, or switch the package to public access where appropriate, before deleting it.',
-						'This credential is still used by %d managed packages, and no other saved credential is available for this Git provider. Add another credential first, or switch those packages to public access where appropriate, before deleting it.',
+						'This credential is used by %d managed package.',
+						'This credential is used by %d managed packages.',
 						$usage_total,
 						'ran-booster'
 					),
@@ -2143,7 +2136,7 @@ final readonly class ProviderSettingsPresenter {
 				'packages'            => $packages,
 				'replacement_options' => $replacement_options,
 				'replacement_error'   => $replacement_error,
-				'can_confirm'         => $usage_available && ( ! $in_use || array() !== $replacement_options ),
+				'can_confirm'         => $usage_available,
 				'confirm_label'       => __( 'Delete', 'ran-booster' ),
 				'cancel_url'          => $credential_return_url,
 				'form_action'         => $credential_return_url,

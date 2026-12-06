@@ -27,6 +27,8 @@ use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\Dashboard;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Dispatcher;
+use RAN\Logging\BoosterLogger;
+use RAN\Logging\TemporaryDebugCapture;
 use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
@@ -2351,7 +2353,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			'replacement_id' => '',
 		);
 		$message              = $this->native_failure( $dashboard, $interaction, $dispatcher );
-		self::assertSame( 'This repository credential is used by 2 managed packages. Choose a replacement credential before deleting it.', $message );
+		self::assertSame( 'This repository credential is used by 2 managed packages. Choose a replacement before deleting it.', $message );
 		self::assertArrayHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
 		self::assertSame(
 			array(
@@ -2361,7 +2363,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			ProviderProfileAdminController::take_pending_confirm( 'fixture' )
 		);
 		self::assertSame(
-			array( 'replacement_id' => 'This repository credential is used by 2 managed packages. Choose a replacement credential before deleting it.' ),
+			array( 'replacement_id' => 'This repository credential is used by 2 managed packages. Choose a replacement before deleting it.' ),
 			ProviderProfileAdminController::take_field_errors( 'fixture' )
 		);
 
@@ -2369,7 +2371,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		foreach (
 			array(
 				'credential_existing' => 'Choose a different saved repository credential as the replacement.',
-				'cred_missing'        => 'The chosen replacement credential is no longer available. Choose another saved repository credential.',
+				'cred_missing'        => 'The chosen replacement credential is no longer available. Choose another replacement.',
 			) as $bad_id => $expected_error
 		) {
 			$htmx_interaction                 = new CapturingProviderProfileInteraction();
@@ -2446,20 +2448,21 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( array(), $usage_db_unmodified->queries );
 	}
 
-	public function test_deleting_in_use_credential_with_no_other_credential_stays_blocked(): void {
-		$usage_db             = new CredentialUsageDatabase();
-		$usage_db->count      = '1';
-		$usage_db->rows       = array(
+	public function test_deleting_sole_in_use_credential_requires_choice_and_supports_default_public_replacement(): void {
+		$usage_db                = new CredentialUsageDatabase();
+		$usage_db->count         = '1';
+		$usage_db->update_result = 1;
+		$usage_db->rows          = array(
 			(object) array(
 				'type'    => '1',
 				'package' => 'acme/only-plugin.php',
 			),
 		);
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
-		$dispatcher           = $this->dispatcher( $dashboard, $this->secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore(), usage_database: $usage_db );
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = array(
+		$interaction             = new CapturingProviderProfileInteraction();
+		$dashboard               = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+		$dispatcher              = $this->dispatcher( $dashboard, $this->secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore(), usage_database: $usage_db );
+		$_GET['view']            = 'credentials';
+		$_POST['ran_booster']    = array(
 			'action'         => 'delete-access-profile',
 			'provider'       => 'fixture',
 			'id'             => 'credential_existing',
@@ -2467,11 +2470,81 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			'replacement_id' => '',
 		);
 
-		$response = $interaction->dispatch( $dispatcher );
-		self::assertSame( 'validation_failure', $response->kind );
-		self::assertSame( 'This repository credential is used by 1 managed package. Assign another credential before deleting it.', $response->feedback_message );
+		$message = $this->native_failure( $dashboard, $interaction, $dispatcher );
+		self::assertSame( 'This repository credential is used by 1 managed package. Choose a replacement before deleting it.', $message );
 		self::assertArrayHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertSame(
+			array(
+				'kind' => 'delete-credential',
+				'id'   => 'credential_existing',
+			),
+			ProviderProfileAdminController::take_pending_confirm( 'fixture' )
+		);
+		self::assertSame(
+			array( 'replacement_id' => 'This repository credential is used by 1 managed package. Choose a replacement before deleting it.' ),
+			ProviderProfileAdminController::take_field_errors( 'fixture' )
+		);
 		self::assertSame( array(), $usage_db->queries );
+
+		// Selecting Default / public repository clears credential_id, advances source_revision, logs without secrets, and deletes.
+		$capture_dir = sys_get_temp_dir() . '/ran-booster-reassign-log-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary debug capture directory.
+		self::assertTrue( mkdir( $capture_dir, 0700 ) );
+		$capture = new TemporaryDebugCapture(
+			$capture_dir . '/secrets.json',
+			static fn (): int => strtotime( '2026-08-08T12:00:00Z' )
+		);
+		$capture->start();
+		BoosterLogger::configure_capture( $capture );
+		try {
+			$public_interaction   = new CapturingProviderProfileInteraction();
+			$public_dashboard     = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+			$public_dispatcher    = $this->dispatcher( $public_dashboard, $this->secrets, $public_interaction, new InMemoryPublicRepositoryLookupProfileStore(), usage_database: $usage_db );
+			$_POST['ran_booster'] = array(
+				'action'         => 'delete-access-profile',
+				'provider'       => 'fixture',
+				'id'             => 'credential_existing',
+				'confirmed'      => '1',
+				'replacement_id' => ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT,
+			);
+			$public_response      = $public_interaction->dispatch( $public_dispatcher );
+
+			self::assertSame( 'success', $public_response->kind );
+			self::assertSame(
+				'Repository credential removed. 1 connected package now uses default or public access.',
+				$public_response->feedback_message
+			);
+			self::assertArrayNotHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+			self::assertSame( '0', $usage_db->count );
+			self::assertContains(
+				'UPDATE %i SET credential_id = NULL, source_revision = source_revision + 1 WHERE provider = %s AND credential_id = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)',
+				$usage_db->queries
+			);
+			self::assertContains( 'COMMIT', $usage_db->queries );
+
+			$logged_lines = array_column( $capture->snapshot()['entries'], 'line' );
+			self::assertContains(
+				'[ran-booster] Reassigned 1 managed packages before credential removal. {"source":"admin","operation":"credential_profile","step":"credential_reassignment","provider":"fixture","outcome_code":"default_public"}',
+				$logged_lines
+			);
+			foreach ( $logged_lines as $line ) {
+				self::assertStringNotContainsString( 'fixture-existing-access-secret', $line );
+				self::assertStringNotContainsString( 'credential_existing', $line );
+			}
+		} finally {
+			BoosterLogger::configure_capture( null );
+			$capture->stop();
+			foreach ( array( $capture_dir . '/ran-booster-debug.php', $capture_dir . '/ran-booster-debug.php.lock' ) as $file ) {
+				if ( is_file( $file ) || is_link( $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated debug capture files.
+					unlink( $file );
+				}
+			}
+			if ( is_dir( $capture_dir ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated debug capture directory.
+				rmdir( $capture_dir );
+			}
+		}
 	}
 
 	public function test_unconfigured_storage_bootstrap_creates_storage_on_first_save_and_prefixes_toast(): void {

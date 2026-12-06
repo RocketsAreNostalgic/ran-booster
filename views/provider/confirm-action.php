@@ -80,14 +80,14 @@ $replacement_describedby = '' !== $replacement_error
 			<div class="ran-booster-credential-modal__field" data-ran-booster-confirm-replacement-field>
 				<label for="ran-booster-confirm-action-replacement"><?php esc_html_e( 'Replacement credential (required)', 'ran-booster' ); ?>
 					<select id="ran-booster-confirm-action-replacement" name="ran_booster[replacement_id]" aria-describedby="<?php echo esc_attr( $replacement_describedby ); ?>"<?php echo '' !== $replacement_error ? ' aria-invalid="true" autofocus' : ''; ?>>
-						<option value=""><?php esc_html_e( 'Choose a saved credential', 'ran-booster' ); ?></option>
+						<option value=""><?php esc_html_e( 'Choose a replacement', 'ran-booster' ); ?></option>
 						<?php foreach ( $replacement_options as $replacement_option ) { ?>
 							<option value="<?php echo esc_attr( $replacement_option['id'] ); ?>"><?php echo esc_html( $replacement_option['label'] ); ?></option>
 						<?php } ?>
 					</select>
 				</label>
 				<p id="ran-booster-confirm-action-replacement-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="replacement_id"<?php echo '' !== $replacement_error ? '' : ' hidden'; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php echo esc_html( $replacement_error ); ?></span></p>
-				<span id="ran-booster-confirm-action-replacement-help" class="description"><?php esc_html_e( 'All connected packages will switch to this credential before the deleted credential is removed.', 'ran-booster' ); ?></span>
+				<span id="ran-booster-confirm-action-replacement-help" class="description"><?php esc_html_e( 'All connected packages will switch to this selection before the deleted credential is removed.', 'ran-booster' ); ?></span>
 			</div>
 		<?php } ?>
 		<div class="ran-booster-confirm-action__actions">

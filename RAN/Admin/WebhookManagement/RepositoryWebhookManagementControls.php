@@ -477,7 +477,7 @@ final class RepositoryWebhookManagementControls {
 			$state = is_array( $item ) && is_string( $item['state'] ?? null ) ? $item['state'] : 'is-pending';
 			?>
 				<li class="ran-booster-webhook-step <?php echo esc_attr( $state ); ?>">
-					<span aria-hidden="true"></span>
+					<?php NoticeIcon::print_state( $state ); ?>
 					<strong><?php echo esc_html( $step['label'] ); ?></strong>
 					<p><?php echo wp_kses_post( is_array( $item ) && is_string( $item['message'] ?? null ) ? $item['message'] : __( 'Booster could not confirm this step.', 'ran-booster' ) ); ?></p>
 				</li>

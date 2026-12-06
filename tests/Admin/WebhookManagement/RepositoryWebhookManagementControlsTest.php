@@ -126,6 +126,51 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertStringContainsString( 'value="remove"', $html );
 		self::assertStringNotContainsString( 'formnovalidate', $html );
 		self::assertStringNotContainsString( 'validate_ping_nonce', $html );
+		// #1464: lifecycle steps render NoticeIcon SVGs instead of empty ringed-glyph spans.
+		self::assertStringContainsString( \RAN\Admin\Component\NoticeIcon::status_markup( 'success' ), $html );
+		self::assertStringContainsString( \RAN\Admin\Component\NoticeIcon::status_markup( 'warning' ), $html );
+		self::assertStringNotContainsString( '<span aria-hidden="true"></span>', $html );
+	}
+
+	public function test_inactive_and_unchecked_webhook_lifecycle_steps_render_unified_status_icons(): void {
+		$registry = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
+		$controls = $this->controls( $registry, array(), array(), array(), array() );
+		$controls->register();
+
+		ob_start();
+		$controls->render_repository_webhook_setup(
+			'gh',
+			'101',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101',
+			false,
+			'owner/repo'
+		);
+		$inactive_html = (string) ob_get_clean();
+
+		self::assertSame( 4, substr_count( $inactive_html, \RAN\Admin\Component\NoticeIcon::status_markup( 'not_applicable' ) ) );
+		self::assertStringNotContainsString( '<span aria-hidden="true"></span>', $inactive_html );
+
+		$incomplete_controls = $this->controls(
+			new ProviderRegistry( array( new UnnormalizedWebhookManagementCapabilityProvider( 'gl', 'GitLab' ) ) ),
+			array(),
+			array(),
+			array(),
+			array()
+		);
+		$incomplete_controls->register();
+
+		ob_start();
+		$incomplete_controls->render_repository_webhook_setup(
+			'gl',
+			'101',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gl&panel=repositories&repository=101',
+			true,
+			'owner/repo'
+		);
+		$unchecked_html = (string) ob_get_clean();
+
+		self::assertSame( 4, substr_count( $unchecked_html, \RAN\Admin\Component\NoticeIcon::status_markup( 'not_checked' ) ) );
+		self::assertStringNotContainsString( '<span aria-hidden="true"></span>', $unchecked_html );
 	}
 
 	public function test_delivery_status_ajax_endpoint_verifies_nonce_and_reports_state(): void {

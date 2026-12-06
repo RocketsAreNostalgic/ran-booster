@@ -702,8 +702,6 @@ final class AdminAssetContractTest extends TestCase {
 	 */
 	public function test_no_stylesheet_draws_a_custom_pill_or_repaints_the_badge(): void {
 		$allowed     = array(
-			'ran-booster-readiness-icon'           => 'Checklist step marker: a symbol beside a heading and sentence, not a label.',
-			'ran-booster-webhook-step'             => 'Numbered webhook setup step marker beside a heading and sentence.',
 			'ran-booster-source-choice__radio'     => 'Native-looking radio control inside a source choice.',
 			'ran-booster-settings__switch-control' => 'Fallback for the public Switch control.',
 			'ran-booster-provider-task-tab__source-indicator' => 'Decoration on a navigation tab; the link carries screen-reader text.',
@@ -1525,29 +1523,36 @@ final class AdminAssetContractTest extends TestCase {
 
 	public function test_repository_status_markers_keep_the_shared_checklist_footprint(): void {
 		$foundations        = $this->asset( 'ran-booster/00-foundations.css' );
+		$primitives         = $this->asset( 'ran-booster/25-admin-primitives.css' );
 		$package_settings   = $this->asset( 'ran-booster/65-package-settings.css' );
 		$webhook_management = $this->asset( 'ran-booster-repository-webhook-management.css' );
 
-		self::assertStringContainsString( '--ran-booster-status-marker-size: 18px;', $foundations );
-		self::assertStringContainsString( '--ran-booster-status-marker-border-width: 2px;', $foundations );
-		self::assertStringContainsString( '--ran-booster-status-marker-font-size: 12px;', $foundations );
-		self::assertStringContainsString(
-			".ran-booster-admin .ran-booster-readiness-icon {\n\tdisplay: grid;\n\tbox-sizing: content-box;\n\tinline-size: var(--ran-booster-status-marker-size);",
-			$package_settings
-		);
-		self::assertStringContainsString( 'min-inline-size: var(--ran-booster-status-marker-size);', $package_settings );
-		self::assertStringContainsString( 'aspect-ratio: 1;', $package_settings );
-		self::assertStringContainsString( 'font-variant-numeric: tabular-nums;', $package_settings );
-		self::assertSame(
-			2,
-			substr_count( $package_settings, 'var(--ran-booster-status-marker-size) +' )
-		);
+		// Legacy ringed glyph tokens and CSS blocks are retired in favour of NoticeIcon SVGs (#1464).
+		self::assertStringNotContainsString( '--ran-booster-status-marker-size', $foundations );
+		self::assertStringNotContainsString( '--ran-booster-status-marker-border-width', $foundations );
+		self::assertStringNotContainsString( '--ran-booster-status-marker-font-size', $foundations );
+		self::assertStringNotContainsString( '.ran-booster-readiness-icon', $package_settings );
+		self::assertStringNotContainsString( '.ran-booster-readiness-icon', $webhook_management );
+		self::assertStringNotContainsString( '> span::after', $webhook_management );
 		self::assertStringNotContainsString( 'grid-template-columns: 20px', $package_settings );
 		self::assertStringNotContainsString( '.ran-booster-repository-webhook-readiness', $webhook_management );
-		self::assertStringContainsString(
-			".ran-booster-repository-release-readiness\n\t.ran-booster-readiness-icon {\n\tbox-sizing: content-box;",
-			$webhook_management
+
+		// Unified status icon sizing and semantic colour tokens live once in primitives.
+		self::assertMatchesRegularExpression(
+			'/\.ran-booster-status-icon \{\s*display: block;\s*flex: 0 0 auto;\s*inline-size: var\(--ran-booster-space-20\);\s*block-size: var\(--ran-booster-space-20\);\s*\}/',
+			$primitives
 		);
+		self::assertStringContainsString( ".ran-booster-status-icon.is-success {\n\tcolor: var(--ran-booster-status-ok);", $primitives );
+		self::assertStringContainsString( ".ran-booster-status-icon.is-warning,\n.ran-booster-status-icon.is-not-checked {\n\tcolor: var(--ran-booster-status-warning);", $primitives );
+		self::assertStringContainsString( ".ran-booster-status-icon.is-error {\n\tcolor: var(--ran-booster-status-error);", $primitives );
+		self::assertStringContainsString( ".ran-booster-status-icon.is-info {\n\tcolor: var(--ran-booster-status-pending);", $primitives );
+		self::assertStringContainsString( ".ran-booster-status-icon.is-not-applicable {\n\tcolor: var(--ran-booster-text-muted);", $primitives );
+		self::assertSame(
+			2,
+			substr_count( $package_settings, 'grid-template-columns:' . "\n\t\t" . 'var(--ran-booster-space-20)' )
+				+ substr_count( $package_settings, 'grid-template-columns: var(--ran-booster-space-20)' )
+		);
+
 		// Steps reflow by the Card body's width, never by an auto-fit wrap that orphans a step.
 		self::assertStringNotContainsString( 'auto-fit', $webhook_management );
 		self::assertStringNotContainsString( '--ran-booster-step-min-inline-size', $webhook_management );
@@ -1556,16 +1561,6 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertMatchesRegularExpression( '/@container \(min-width: 440px\) \{\s*\.ran-booster-admin \.ran-booster-webhook-steps \{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/', $webhook_management );
 		self::assertMatchesRegularExpression( '/@container \(min-width: 440px\)[^@]*\.ran-booster-repository-release-lifecycle \{\s*grid-auto-flow: column;[^}]*grid-auto-columns: minmax\(0, 1fr\);/', $webhook_management );
 		self::assertMatchesRegularExpression( '/@container \(min-width: 868px\) \{[^@]*:not\(\s*\.ran-booster-repository-release-lifecycle\s*\)\s*\{\s*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\);/', $webhook_management );
-		// Each step's state is a glyph in its marker, drawn like the readiness icons; an optional step never set up is neutral.
-		foreach ( array(
-			'is-ok'      => '✓',
-			'is-warning' => '!',
-			'is-pending' => '?',
-			'is-neutral' => '–',
-		) as $state => $glyph ) {
-			self::assertStringContainsString( ".ran-booster-admin .ran-booster-webhook-step.{$state} > span::after {\n\tcontent: \"{$glyph}\";", $webhook_management, $state );
-		}
-		self::assertStringContainsString( ".ran-booster-webhook-step.is-neutral > span {\n\tcolor: var(--ran-booster-text-muted);", $webhook_management );
 		self::assertDoesNotMatchRegularExpression( '/max-width: 782px\)\s*\{\s*\.ran-booster-admin \.ran-booster-webhook-steps/', $webhook_management );
 		self::assertStringContainsString( "grid-template-rows: auto 1fr;\n\talign-content: start;", $webhook_management );
 		// WordPress gives every li a 6px bottom margin; without a reset all but the last step in a row are shorter.
@@ -1580,32 +1575,24 @@ final class AdminAssetContractTest extends TestCase {
 		// The operation result sits exactly one section gap (16px) under the Webhook group, with no extra margin from the notice itself.
 		self::assertMatchesRegularExpression( '/\.ran-booster-repository-webhook-management__result\s*\{[^}]*margin-block:\s*var\(--ran-booster-space-16\) 0;/', $webhook_management );
 		self::assertMatchesRegularExpression( '/\.ran-booster-repository-webhook-management__result \.notice\s*\{\s*margin:\s*0;/', $webhook_management );
-		self::assertStringContainsString( '.ran-booster-admin .ran-booster-webhook-step.is-ok > span {', $webhook_management );
-		self::assertStringContainsString( '.ran-booster-admin .ran-booster-webhook-step.is-warning > span {', $webhook_management );
 		self::assertStringContainsString(
-			".ran-booster-admin .ran-booster-webhook-step {\n\tdisplay: grid;\n\tgrid-template-columns:",
+			".ran-booster-admin .ran-booster-webhook-step {\n\tdisplay: grid;\n\tgrid-template-columns: var(--ran-booster-space-20) minmax(0, 1fr);",
 			$webhook_management
 		);
 		self::assertStringContainsString(
-			'var(--ran-booster-status-marker-size)',
+			".ran-booster-admin .ran-booster-webhook-step > .ran-booster-status-icon {\n\tgrid-row: span 2;\n}",
 			$webhook_management
 		);
-		self::assertStringContainsString(
-			".ran-booster-admin .ran-booster-webhook-step > span {\n\tdisplay: grid;\n\tgrid-row: span 2;\n\tbox-sizing: content-box;\n\tinline-size: var(--ran-booster-status-marker-size);",
-			$webhook_management
-		);
-		self::assertStringContainsString( 'max-block-size: var(--ran-booster-status-marker-size);', $webhook_management );
-		self::assertStringContainsString( 'line-height: 1;', $webhook_management );
 		// Repository disclosures use the standard disclosure border; no nested-panel reset may strip it.
 		$provider_cards = $this->asset( 'ran-booster/30-provider-cards.css' );
 		foreach ( array( 'repository-webhook-setup', 'repository-release-readiness', 'repository-release-automation' ) as $class ) {
 			self::assertStringNotContainsString( '.ran-booster-' . $class, $provider_cards, $class );
 		}
 		// Disclosures after each other sit one Card gap apart; the step list owns the gap above the first.
-		self::assertMatchesRegularExpression( '/\+ \[data-ran-booster-ui-disclosure\] \{\s*margin-block-start: var\(--ran-booster-card-gap\);/', $this->asset( 'ran-booster/25-admin-primitives.css' ) );
+		self::assertMatchesRegularExpression( '/\+ \[data-ran-booster-ui-disclosure\] \{\s*margin-block-start: var\(--ran-booster-card-gap\);/', $primitives );
 		self::assertMatchesRegularExpression( '/\.ran-booster-webhook-steps \{[^}]*margin: 0 0 var\(--ran-booster-card-gap\);/', $webhook_management );
 		// The release workflow badge keeps the heading gap from its title.
-		self::assertMatchesRegularExpression( '/\[data-ran-booster-ui-disclosure="repository-release-workflow"\]\s*\.ran-booster-ui-disclosure__meta \{\s*margin-inline-start: var\(--ran-booster-space-8\);/', $this->asset( 'ran-booster/25-admin-primitives.css' ) );
+		self::assertMatchesRegularExpression( '/\[data-ran-booster-ui-disclosure="repository-release-workflow"\]\s*\.ran-booster-ui-disclosure__meta \{\s*margin-inline-start: var\(--ran-booster-space-8\);/', $primitives );
 	}
 
 	public function test_repository_webhook_setup_keeps_its_form_full_width(): void {
@@ -2341,7 +2328,9 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( 'ran-booster-package-row__repo', $view );
 		self::assertStringContainsString( 'ran-booster-package-row__management', $view );
 		self::assertStringContainsString( 'ran-booster-package-row__status-line', $view );
-		self::assertStringContainsString( 'ran-booster-package-row__details-grid', $view );
+		self::assertStringContainsString( '<dl class="ran-booster-repository-detail__facts">', $view );
+		self::assertStringNotContainsString( 'ran-booster-package-row__details-grid', $view );
+		self::assertStringNotContainsString( 'ran-booster-package-row__details-grid', $package_css );
 		self::assertStringContainsString( 'wp-heading-inline ran-booster-package-heading', $view );
 		self::assertStringContainsString( 'class="page-title-action"', $view );
 		self::assertStringContainsString( 'class="ran-booster-package-list-filters"', $view );
@@ -2367,9 +2356,8 @@ final class AdminAssetContractTest extends TestCase {
 		);
 		self::assertStringContainsString( 'overflow-wrap: anywhere;', $css );
 		self::assertStringContainsString( "ran-booster-package-row__repo {\n\tdisplay: block;", $css );
-		self::assertStringContainsString( 'ran-booster-package-row__details-grid--branch', $view );
-		self::assertStringContainsString( 'minmax(90px, 0.65fr)', $package_css );
-		self::assertStringContainsString( 'minmax(230px, 1.6fr)', $package_css );
+		self::assertStringNotContainsString( 'ran-booster-package-row__details-grid--branch', $view );
+		self::assertStringContainsString( '.ran-booster-repository-detail__facts', $this->asset( 'ran-booster/30-provider-cards.css' ) );
 		self::assertStringContainsString( 'ran-booster-package-row__activity-summary', $view );
 		self::assertStringContainsString( 'flex-wrap: nowrap;', $package_css );
 		self::assertStringNotContainsString( 'Last successful revision', $view );
@@ -2881,7 +2869,7 @@ final class AdminAssetContractTest extends TestCase {
 		}
 		self::assertStringContainsString( 'color: var(--ran-booster-text-muted);', $text[1] );
 		self::assertDoesNotMatchRegularExpression( '/\.ran-booster-branch-settings\.is-inactive\s*\{[^}]*opacity/', $settings );
-		self::assertMatchesRegularExpression( '/\.ran-booster-branch-settings\.is-inactive\s*\.ran-booster-readiness-icon \{\s*opacity: 0\.58;/', $settings );
+		self::assertMatchesRegularExpression( '/\.ran-booster-branch-settings\.is-inactive\s*\.ran-booster-status-icon \{\s*opacity: 0\.58;/', $settings );
 	}
 
 	public function test_de_emphasised_text_uses_a_colour_token_not_element_opacity(): void {

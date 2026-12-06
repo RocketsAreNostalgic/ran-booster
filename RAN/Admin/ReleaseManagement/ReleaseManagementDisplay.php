@@ -250,13 +250,19 @@ final class ReleaseManagementDisplay {
 					<span id="ran-booster-release-readiness-status"><?php echo \RAN\Admin\Component\StatusBadge::for_intent( $repository_blocked ? $repository_status_heading : ( $readiness_ready ? __( 'Ready', 'ran-booster' ) : __( 'Not ready', 'ran-booster' ) ), $readiness_ready ? 'stable' : 'high' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></span>
 				</div>
 				<ul class="ran-booster-readiness-list">
-					<li class="ran-booster-readiness-item <?php echo $status_available && ! $subdirectory_incompatible && $update_uri_ready ? 'is-ok' : 'is-warning'; ?>">
-						<span class="ran-booster-readiness-icon" aria-hidden="true"></span>
+					<?php
+					$identity_state = $status_available && ! $subdirectory_incompatible && $update_uri_ready ? 'is-ok' : 'is-warning';
+					$release_state  = $status_available && 'release_asset' === $source && '' === $status->failure_code()
+						? ( $check_failed ? 'is-warning' : ( $release_unchecked ? 'is-neutral' : 'is-ok' ) )
+						: ( $status_available && 'branch' === $source && ! $repository_blocked ? 'is-neutral' : 'is-warning' );
+					?>
+					<li class="ran-booster-readiness-item <?php echo esc_attr( $identity_state ); ?>">
+						<?php \RAN\Admin\Component\NoticeIcon::print_state( $identity_state ); ?>
 						<strong><?php esc_html_e( 'Installed identity and Update URI', 'ran-booster' ); ?></strong>
 						<span><?php echo esc_html( ! $status_available ? __( 'Cannot be checked until release status is available.', 'ran-booster' ) : ( $subdirectory_incompatible ? __( 'This package uses a repository subdirectory. Published releases require the repository root.', 'ran-booster' ) : ( $update_uri_ready ? __( 'Package identity and Update URI match the repository.', 'ran-booster' ) : $this->update_uri_readiness_message( $eligibility_code ) ) ) ); ?></span>
 					</li>
-					<li class="ran-booster-readiness-item <?php echo $status_available && 'release_asset' === $source && '' === $status->failure_code() ? ( $check_failed ? 'is-warning' : ( $release_unchecked ? 'is-neutral' : 'is-ok' ) ) : ( $status_available && 'branch' === $source && ! $repository_blocked ? 'is-neutral' : 'is-warning' ); ?>">
-						<span class="ran-booster-readiness-icon" aria-hidden="true"></span>
+					<li class="ran-booster-readiness-item <?php echo esc_attr( $release_state ); ?>">
+						<?php \RAN\Admin\Component\NoticeIcon::print_state( $release_state ); ?>
 						<strong><?php esc_html_e( 'Release status', 'ran-booster' ); ?></strong>
 						<span><?php echo esc_html( ! $status_available ? __( 'Cannot be checked until release status is available.', 'ran-booster' ) : ( 'release_asset' === $source ? $release_status_text : __( 'Branch is active for updates.', 'ran-booster' ) . ' ' . ( '' !== $readiness_message ? $readiness_message : __( 'Use Recheck eligibility to check published versions on Stable and Preview.', 'ran-booster' ) ) ) ) . $checked_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- The check time is escaped where it is built. ?></span>
 					</li>
@@ -1139,12 +1145,12 @@ final class ReleaseManagementDisplay {
 				</div>
 				<ul class="ran-booster-readiness-list">
 					<li class="ran-booster-readiness-item is-ok">
-						<span class="ran-booster-readiness-icon" aria-hidden="true"></span>
+						<?php \RAN\Admin\Component\NoticeIcon::print_status( 'success' ); ?>
 						<strong><?php esc_html_e( 'Release', 'ran-booster' ); ?></strong>
 						<span data-ran-booster-release-version></span>
 					</li>
 					<li class="ran-booster-readiness-item is-ok">
-						<span class="ran-booster-readiness-icon" aria-hidden="true"></span>
+						<?php \RAN\Admin\Component\NoticeIcon::print_status( 'success' ); ?>
 						<strong><?php echo esc_html( 'plugin' === $type ? __( 'Expected plugin identity', 'ran-booster' ) : __( 'Expected theme identity', 'ran-booster' ) ); ?></strong>
 						<span data-ran-booster-release-package></span>
 					</li>

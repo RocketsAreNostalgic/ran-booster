@@ -31,9 +31,55 @@ final class NoticeIconTest extends TestCase {
 	}
 
 	public function test_neutral_and_unknown_intents_have_no_icon(): void {
-		foreach ( array( 'neutral', '', 'high', 'Error', '"><script>' ) as $intent ) {
+		foreach ( array( 'neutral', 'not_applicable', 'not_checked', '', 'high', 'Error', '"><script>' ) as $intent ) {
 			self::assertSame( '', NoticeIcon::markup( $intent ) );
 		}
+	}
+
+	public function test_status_markup_draws_all_six_unified_status_icons(): void {
+		foreach ( array(
+			'info'           => array( 'is-info', 1 ),
+			'warning'        => array( 'is-warning', 1 ),
+			'success'        => array( 'is-success', 2 ),
+			'error'          => array( 'is-error', 1 ),
+			'not_applicable' => array( 'is-not-applicable', 2 ),
+			'not_checked'    => array( 'is-not-checked', 1 ),
+		) as $status => $expected ) {
+			$svg = NoticeIcon::status_markup( $status );
+			self::assertStringStartsWith(
+				'<svg class="ran-booster-status-icon ' . $expected[0] . '" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false">',
+				$svg,
+				$status
+			);
+			self::assertStringEndsWith( '</svg>', $svg, $status );
+			self::assertSame( $expected[1], substr_count( $svg, '<path d="' ), $status );
+			self::assertStringNotContainsString( 'role=', $svg, $status );
+			self::assertStringNotContainsString( '<title', $svg, $status );
+		}
+		self::assertStringContainsString( '<path d="M8.5 12H15.5"></path>', NoticeIcon::status_markup( 'not_applicable' ) );
+		self::assertStringContainsString( 'A7.25 7.25 0 0 1', NoticeIcon::status_markup( 'not_checked' ) );
+		self::assertSame( '', NoticeIcon::status_markup( 'neutral' ) );
+		self::assertSame( '', NoticeIcon::status_markup( '"><script>' ) );
+	}
+
+	public function test_state_mapping_and_printers_emit_matching_status_icons(): void {
+		foreach ( array(
+			'is-ok'      => 'success',
+			'is-warning' => 'warning',
+			'is-error'   => 'error',
+			'is-info'    => 'info',
+			'is-pending' => 'not_checked',
+			'is-neutral' => 'not_applicable',
+		) as $state => $status ) {
+			self::assertSame( $status, NoticeIcon::status_for_state( $state ), $state );
+			ob_start();
+			NoticeIcon::print_state( $state );
+			self::assertSame( NoticeIcon::status_markup( $status ), ob_get_clean(), $state );
+		}
+		self::assertSame( '', NoticeIcon::status_for_state( 'is-unknown' ) );
+		ob_start();
+		NoticeIcon::print_state( 'is-unknown' );
+		self::assertSame( '', ob_get_clean() );
 	}
 
 	public function test_print_intent_prints_the_same_markup(): void {

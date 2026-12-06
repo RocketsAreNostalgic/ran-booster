@@ -1757,3 +1757,37 @@ div:has(> .ran-booster-popover__popup) {
 	border-color: var(--wpds-color-stroke-interactive-error);
 	box-shadow: 0 0 0 1px var(--wpds-color-stroke-interactive-error);
 }
+
+/*
+ * Unified status icons rendered by RAN\Admin\Component\NoticeIcon. Unscoped to
+ * .ran-booster-admin so dialog portals (such as Extension details) share the
+ * same sizing and semantic colours.
+ */
+
+.ran-booster-status-icon {
+	display: block;
+	flex: 0 0 auto;
+	inline-size: var(--ran-booster-space-20);
+	block-size: var(--ran-booster-space-20);
+}
+
+.ran-booster-status-icon.is-success {
+	color: var(--ran-booster-status-ok);
+}
+
+.ran-booster-status-icon.is-warning,
+.ran-booster-status-icon.is-not-checked {
+	color: var(--ran-booster-status-warning);
+}
+
+.ran-booster-status-icon.is-error {
+	color: var(--ran-booster-status-error);
+}
+
+.ran-booster-status-icon.is-info {
+	color: var(--ran-booster-status-pending);
+}
+
+.ran-booster-status-icon.is-not-applicable {
+	color: var(--ran-booster-text-muted);
+}

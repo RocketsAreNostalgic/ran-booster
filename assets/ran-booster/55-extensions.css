@@ -381,13 +381,10 @@
 	margin-block: var(--ran-booster-space-8) 0;
 }
 
-.ran-booster-extension-details__compatibility span {
-	color: var(--ran-booster-status-ok);
-	font-weight: var(--ran-booster-font-weight-semibold);
-}
-
-.ran-booster-extension-details__compatibility--incompatible span {
-	color: var(--ran-booster-status-error);
+.ran-booster-extension-details__compatibility {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--ran-booster-space-4);
 }
 
 /* The card's action keeps its own markup when it moves to the footer. */

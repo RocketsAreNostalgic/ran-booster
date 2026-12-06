@@ -210,12 +210,7 @@
 
 .ran-booster-admin .ran-booster-webhook-step {
 	display: grid;
-	grid-template-columns:
-		calc(
-			var(--ran-booster-status-marker-size) +
-				(2 * var(--ran-booster-status-marker-border-width))
-		)
-		minmax(0, 1fr);
+	grid-template-columns: var(--ran-booster-space-20) minmax(0, 1fr);
 	column-gap: var(--ran-booster-space-10);
 
 	/* Rows pack under the heading; spare height from taller neighbours stays below the text. */
@@ -230,25 +225,8 @@
 	background: var(--ran-booster-surface-subtle);
 }
 
-.ran-booster-admin .ran-booster-webhook-step > span {
-	display: grid;
+.ran-booster-admin .ran-booster-webhook-step > .ran-booster-status-icon {
 	grid-row: span 2;
-	box-sizing: content-box;
-	inline-size: var(--ran-booster-status-marker-size);
-	min-inline-size: var(--ran-booster-status-marker-size);
-	max-inline-size: var(--ran-booster-status-marker-size);
-	block-size: var(--ran-booster-status-marker-size);
-	min-block-size: var(--ran-booster-status-marker-size);
-	max-block-size: var(--ran-booster-status-marker-size);
-	aspect-ratio: 1;
-	place-items: center;
-	border: var(--ran-booster-status-marker-border-width) solid currentcolor;
-	border-radius: var(--ran-booster-radius-circle);
-	font-size: var(--ran-booster-status-marker-font-size);
-	font-weight: 800;
-	font-variant-numeric: tabular-nums;
-	line-height: 1;
-	overflow: hidden;
 }
 
 .ran-booster-admin .ran-booster-webhook-step strong {
@@ -260,39 +238,6 @@
 .ran-booster-admin .ran-booster-webhook-step p {
 	margin: var(--ran-booster-space-4) 0 0;
 	color: var(--ran-booster-text-muted);
-}
-
-.ran-booster-admin .ran-booster-webhook-step.is-ok > span {
-	color: var(--ran-booster-status-ok);
-}
-
-.ran-booster-admin .ran-booster-webhook-step.is-ok > span::after {
-	content: "✓";
-}
-
-.ran-booster-admin .ran-booster-webhook-step.is-warning > span {
-	color: var(--ran-booster-status-warning);
-}
-
-.ran-booster-admin .ran-booster-webhook-step.is-warning > span::after {
-	content: "!";
-}
-
-.ran-booster-admin .ran-booster-webhook-step.is-pending > span {
-	color: var(--ran-booster-status-warning);
-}
-
-.ran-booster-admin .ran-booster-webhook-step.is-pending > span::after {
-	content: "?";
-}
-
-/* An optional step that was never set up is neutral, not a problem. */
-.ran-booster-admin .ran-booster-webhook-step.is-neutral > span {
-	color: var(--ran-booster-text-muted);
-}
-
-.ran-booster-admin .ran-booster-webhook-step.is-neutral > span::after {
-	content: "–";
 }
 
 /*
@@ -311,15 +256,8 @@
 .ran-booster-admin
 	.ran-booster-repository-webhook-lifecycle.is-inactive
 	.ran-booster-webhook-step
-	> span {
+	> .ran-booster-status-icon {
 	opacity: 0.62;
-}
-
-/* Repository detail inherits the provider card reset; preserve the shared marker footprint. */
-.ran-booster-admin
-	.ran-booster-repository-release-readiness
-	.ran-booster-readiness-icon {
-	box-sizing: content-box;
 }
 
 .ran-booster-admin .ran-booster-repository-release-readiness__body {

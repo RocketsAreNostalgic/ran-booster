@@ -325,6 +325,9 @@ final class ExtensionsPageTest extends TestCase {
 		self::assertSame( 0, substr_count( $output, ' disabled aria-disabled="true"' ) );
 		self::assertSame( 2, substr_count( $output, 'Compatible with your version of Booster' ) );
 		self::assertSame( 2, substr_count( $output, 'class="compatibility-compatible"' ) );
+		self::assertSame( 2, substr_count( $output, \RAN\Admin\Component\NoticeIcon::status_markup( 'success' ) ) );
+		self::assertStringNotContainsString( '<span aria-hidden="true">✓</span>', $output );
+		self::assertStringNotContainsString( '<span aria-hidden="true">×</span>', $output );
 		self::assertSame( 4, substr_count( $output, 'with your version of Booster' ) );
 		self::assertSame( 2, substr_count( $output, '>More details</a>' ) );
 		self::assertSame( 2, substr_count( $output, '<ul class="plugin-action-buttons">' ) );
@@ -664,6 +667,10 @@ final class ExtensionsPageTest extends TestCase {
 		$output = $this->render();
 
 		self::assertSame( 1, substr_count( $output, 'class="compatibility-incompatible"' ) );
+		self::assertSame( 1, substr_count( $output, \RAN\Admin\Component\NoticeIcon::status_markup( 'success' ) ) );
+		self::assertSame( 1, substr_count( $output, \RAN\Admin\Component\NoticeIcon::status_markup( 'error' ) ) );
+		self::assertStringNotContainsString( '<span aria-hidden="true">✓</span>', $output );
+		self::assertStringNotContainsString( '<span aria-hidden="true">×</span>', $output );
 		self::assertSame( 2, substr_count( $output, 'The selected version 0.1.0-beta.11 release requires a different version of Booster. Review its documentation before installing or updating.' ) );
 		self::assertSame( 1, substr_count( $output, '>Install</button>' ) );
 		self::assertStringContainsString( 'name="extension_id" value="ran-booster-bitbucket"', $output );

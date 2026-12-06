@@ -5,14 +5,19 @@ declare(strict_types=1);
 namespace RAN\Admin\Component;
 
 /**
- * Renders the intent icon of a static public Notice.
+ * Renders the unified SVG status and notice icon set.
  *
- * Notice.Root draws a 24px @wordpress/icons glyph for each intent (info,
- * caution, published and error; neutral has none) after its children. A
+ * Notice.Root draws a 24px @wordpress/icons glyph for each notice intent
+ * (info, caution, published and error; neutral has none) after its children. A
  * static notice carries the same SVG as markup, decorative and hidden from
  * assistive technology: the notice text carries the meaning. A notice whose
  * intent a script changes in place takes its new icon from the one per-page
  * template print_template() prints, through window.ranBoosterNotice.
+ *
+ * Readiness rows, webhook lifecycle steps and Extensions compatibility rows
+ * share the same SVG icon set, extended with two Booster-drawn icons in the
+ * same 24x24 viewBox and 1.5px stroke weight: not_applicable ("doesn't apply")
+ * and not_checked ("not checked yet").
  */
 final class NoticeIcon {
 
@@ -20,23 +25,51 @@ final class NoticeIcon {
 	public const TEMPLATE_ID = 'ran-booster-notice-icons';
 
 	/**
-	 * Path data per intent, with whether the path joins its strokes round.
+	 * Notice intents emitted by markup(), print_intent() and print_template().
+	 *
+	 * @var list<string>
+	 */
+	public const NOTICE_INTENTS = array( 'info', 'warning', 'success', 'error' );
+
+	/**
+	 * Maps readiness and lifecycle row state classes to status icon keys.
+	 *
+	 * @var array<string,string>
+	 */
+	public const STATE_ICONS = array(
+		'is-ok'      => 'success',
+		'is-warning' => 'warning',
+		'is-error'   => 'error',
+		'is-info'    => 'info',
+		'is-pending' => 'not_checked',
+		'is-neutral' => 'not_applicable',
+	);
+
+	/**
+	 * Path data per icon key, with whether the path joins its strokes round.
 	 *
 	 * @var array<string,list<array{0:string,1:bool}>>
 	 */
 	public const PATHS = array(
-		'info'    => array(
+		'info'           => array(
 			array( 'M12 16V11M12 9.5V8M19.25 12C19.25 16.0041 16.0041 19.25 12 19.25C7.99594 19.25 4.75 16.0041 4.75 12C4.75 7.99594 7.99594 4.75 12 4.75C16.0041 4.75 19.25 7.99594 19.25 12Z', true ),
 		),
-		'warning' => array(
+		'warning'        => array(
 			array( 'M12 8L12 13M12 14.5L12 16M4.75 12C4.75 7.99593 7.99594 4.75 12 4.75C16.0041 4.75 19.25 7.99594 19.25 12C19.25 16.0041 16.0041 19.25 12 19.25C7.99594 19.25 4.75 16.0041 4.75 12Z', true ),
 		),
-		'success' => array(
+		'success'        => array(
 			array( 'M12 19.25C16.0041 19.25 19.25 16.0041 19.25 12C19.25 7.99594 16.0041 4.75 12 4.75C7.99594 4.75 4.75 7.99594 4.75 12C4.75 16.0041 7.99594 19.25 12 19.25Z', true ),
 			array( 'M9 12L11 14L15 10', false ),
 		),
-		'error'   => array(
+		'error'          => array(
 			array( 'M12 9L12 14M12 15.5V17M11.1284 5.04947L3.83827 18.0097C3.46331 18.6763 3.94502 19.5 4.70985 19.5H19.2902C20.055 19.5 20.5367 18.6763 20.1617 18.0097L12.8716 5.04947C12.4893 4.36982 11.5107 4.36982 11.1284 5.04947Z', false ),
+		),
+		'not_applicable' => array(
+			array( 'M12 19.25C16.0041 19.25 19.25 16.0041 19.25 12C19.25 7.99594 16.0041 4.75 12 4.75C7.99594 4.75 4.75 7.99594 4.75 12C4.75 16.0041 7.99594 19.25 12 19.25Z', true ),
+			array( 'M8.5 12H15.5', false ),
+		),
+		'not_checked'    => array(
+			array( 'M10.49 4.91A7.25 7.25 0 0 1 13.51 4.91M15.95 5.92A7.25 7.25 0 0 1 18.08 8.05M19.09 10.49A7.25 7.25 0 0 1 19.09 13.51M18.08 15.95A7.25 7.25 0 0 1 15.95 18.08M13.51 19.09A7.25 7.25 0 0 1 10.49 19.09M8.05 18.08A7.25 7.25 0 0 1 5.92 15.95M4.91 13.51A7.25 7.25 0 0 1 4.91 10.49M5.92 8.05A7.25 7.25 0 0 1 8.05 5.92', false ),
 		),
 	);
 
@@ -45,7 +78,47 @@ final class NoticeIcon {
 	 * neutral and unknown intents.
 	 */
 	public static function markup( string $intent ): string {
+		if ( ! in_array( $intent, self::NOTICE_INTENTS, true ) ) {
+			return '';
+		}
+
 		return self::svg( $intent, '' );
+	}
+
+	/**
+	 * Returns the decorative SVG icon markup for a status row or marker.
+	 */
+	public static function status_markup( string $status, string $class_name = 'ran-booster-status-icon', int $size = 20 ): string {
+		if ( ! isset( self::PATHS[ $status ] ) ) {
+			return '';
+		}
+		$modifier = 'is-' . str_replace( '_', '-', $status );
+		$classes  = '' === trim( $class_name ) ? $modifier : trim( $class_name ) . ' ' . $modifier;
+
+		return self::svg( $status, '', $classes, $size );
+	}
+
+	/**
+	 * Prints the decorative SVG icon markup for a status key.
+	 */
+	public static function print_status( string $status, string $class_name = 'ran-booster-status-icon', int $size = 20 ): void {
+		echo self::status_markup( $status, $class_name, $size ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- status_markup() escapes the class and path data; the rest is constant.
+	}
+
+	/**
+	 * Maps a readiness or lifecycle row state class (for example `is-ok`) to
+	 * its status icon key, or an empty string when unmapped.
+	 */
+	public static function status_for_state( string $state ): string {
+		return self::STATE_ICONS[ $state ] ?? '';
+	}
+
+	/**
+	 * Prints the decorative SVG icon markup for a readiness or lifecycle row
+	 * state class.
+	 */
+	public static function print_state( string $state, string $class_name = 'ran-booster-status-icon', int $size = 20 ): void {
+		self::print_status( self::status_for_state( $state ), $class_name, $size );
 	}
 
 	/**
@@ -70,7 +143,7 @@ final class NoticeIcon {
 	 */
 	public static function print_template(): void {
 		$icons = '';
-		foreach ( array_keys( self::PATHS ) as $intent ) {
+		foreach ( self::NOTICE_INTENTS as $intent ) {
 			$icons .= self::svg( $intent, ' data-ran-booster-notice-icon="' . $intent . '"' );
 		}
 		echo '<template id="' . esc_attr( self::TEMPLATE_ID ) . '">' . $icons . '</template>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- svg() escapes the path data; the intent keys and the rest are constant.

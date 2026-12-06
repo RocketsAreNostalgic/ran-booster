@@ -39,7 +39,7 @@
 	);
 
 	document.addEventListener('htmx:afterSwap', handleProviderProfileSwap);
-	document.addEventListener('click', confirmDelegatedSubmit);
+	document.addEventListener('click', confirmDelegatedSubmit, true);
 	document.addEventListener('input', function (event) {
 		const input = event.target.closest?.('[data-copy-value]');
 		const button = input
@@ -65,9 +65,9 @@
 	);
 
 	/*
-	 * Submit buttons with data-confirm that the initial binding below never saw,
-	 * such as controls inside a panel that an HTMX swap replaced, still confirm.
-	 * Buttons the binding already owns are skipped so they confirm once.
+	 * Submit buttons with data-confirm confirm through the shared AlertDialog
+	 * (with native window.confirm fallback) in capture phase, including buttons
+	 * created by later HTMX swaps.
 	 */
 	function confirmDelegatedSubmit(event) {
 		const button = event.target.closest?.(
@@ -75,15 +75,64 @@
 		);
 		if (
 			!button ||
-			button.dataset.ranBoosterConfirmBound === 'true' ||
-			button.disabled
+			button.disabled ||
+			button.getAttribute?.('aria-disabled') === 'true'
 		) {
 			return;
 		}
-
-		// eslint-disable-next-line no-alert -- Native confirmation is intentional for destructive admin actions.
-		if (!window.confirm(button.getAttribute('data-confirm'))) {
+		const bypassed =
+			confirmDelegatedSubmit.bypassed ||
+			(confirmDelegatedSubmit.bypassed = new WeakSet());
+		if (bypassed.has(button)) {
+			bypassed.delete(button);
+			return;
+		}
+		const message = button.getAttribute('data-confirm') || '';
+		if (!message) {
+			return;
+		}
+		const title = button.getAttribute('data-confirm-title') || '';
+		const confirmButtonText =
+			button.getAttribute('data-confirm-action') || '';
+		const intent =
+			button.getAttribute('data-confirm-intent') === 'irreversible'
+				? 'irreversible'
+				: 'default';
+		const opened =
+			Boolean(title) &&
+			Boolean(
+				window.ranBoosterOpenDialog?.confirm?.(
+					button,
+					title,
+					message,
+					() => {
+						if (
+							button.isConnected === false ||
+							button.disabled ||
+							button.getAttribute?.('aria-disabled') === 'true'
+						) {
+							return;
+						}
+						bypassed.add(button);
+						button.click();
+					},
+					() => {},
+					{
+						confirmButtonText,
+						intent,
+					}
+				)
+			);
+		if (opened) {
 			event.preventDefault();
+			event.stopPropagation?.();
+			return;
+		}
+
+		// eslint-disable-next-line no-alert -- Native fallback when the shared confirmation is unavailable.
+		if (!window.confirm(message)) {
+			event.preventDefault();
+			event.stopPropagation?.();
 		}
 	}
 
@@ -1067,20 +1116,6 @@
 					});
 				}
 			});
-
-		document.querySelectorAll('[data-confirm]').forEach(function (button) {
-			if (button.dataset.ranBoosterConfirmBound === 'true') {
-				return;
-			}
-			button.dataset.ranBoosterConfirmBound = 'true';
-
-			button.addEventListener('click', function (event) {
-				// eslint-disable-next-line no-alert -- Native confirmation is intentional for destructive admin actions.
-				if (!window.confirm(button.getAttribute('data-confirm'))) {
-					event.preventDefault();
-				}
-			});
-		});
 
 		function closeCredentialModal(modal) {
 			if (modal.hasAttribute('hidden')) {

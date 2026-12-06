@@ -28,9 +28,17 @@
 	const tabParts = ['Root', 'List', 'Tab', 'Panel'];
 	let active = null;
 	let confirming = false;
+	let confirmSequence = 0;
 
 	// Return false when the public confirmation runtime is unavailable.
-	function confirmAction(trigger, title, description, onConfirm, onCancel) {
+	function confirmAction(
+		trigger,
+		title,
+		description,
+		onConfirm,
+		onCancel,
+		options = {}
+	) {
 		const ui = window.ranBoosterUI;
 		const alert = ui?.AlertDialog;
 		const element = window.wp?.element;
@@ -52,7 +60,9 @@
 		confirming = true;
 		const doc = trigger.ownerDocument;
 		let host;
+		let portal;
 		let root;
+		let inerted = [];
 		let accepted = false;
 		let finished = false;
 		const cleanup = (event) => {
@@ -70,6 +80,8 @@
 			queueMicrotask(() => {
 				root.unmount();
 				host.remove();
+				portal?.remove();
+				inerted.forEach((node) => node.removeAttribute('inert'));
 				confirming = false;
 				if (accepted) {
 					onConfirm();
@@ -83,9 +95,101 @@
 		}
 		try {
 			host = doc.createElement('div');
-			doc.body.append(host);
+			if (alert.Portal) {
+				portal = doc.createElement('div');
+				portal.className = 'ran-booster-ui-dialog-portal';
+				doc.body.append(host, portal);
+			} else {
+				doc.body.append(host);
+			}
+			inerted = Array.from(doc.body.children || []).filter(
+				function (node) {
+					if (
+						node === host ||
+						node === portal ||
+						typeof node.hasAttribute !== 'function' ||
+						node.hasAttribute('inert') ||
+						node.matches?.(
+							'script, style, template, link, [aria-live], .a11y-speak-region, .a11y-speak-intro-text'
+						)
+					) {
+						return false;
+					}
+					node.setAttribute('inert', '');
+					return true;
+				}
+			);
 			root = element.createRoot(host);
 			doc.addEventListener('htmx:beforeCleanupElement', cleanup);
+			const contextText =
+				typeof options?.context === 'string' && options.context !== ''
+					? options.context
+					: '';
+			const detailText =
+				typeof description === 'string' ? description : '';
+			const popupProps = {
+				title,
+				'aria-modal': true,
+			};
+			let popupChildren = null;
+			if (contextText) {
+				confirmSequence += 1;
+				const contextId = `ran-booster-confirm-context-${confirmSequence}`;
+				const detailId = `ran-booster-confirm-detail-${confirmSequence}`;
+				const describedBy = [contextId];
+				popupChildren = [
+					element.createElement(
+						'p',
+						{
+							key: 'context',
+							id: contextId,
+							className: 'ran-booster-confirm-dialog__context',
+						},
+						contextText
+					),
+				];
+				if (detailText) {
+					popupChildren.push(
+						element.createElement(
+							'p',
+							{
+								key: 'detail',
+								id: detailId,
+								className: 'ran-booster-confirm-dialog__detail',
+							},
+							detailText
+						)
+					);
+					describedBy.push(detailId);
+				}
+				// AlertDialog.Description only wires aria-describedby to one
+				// plain string. Render both paragraphs as children and point
+				// aria-describedby at both so assistive tech announces the
+				// installed context and the overwrite warning in visual order.
+				popupProps['aria-describedby'] = describedBy.join(' ');
+			} else if (detailText) {
+				popupProps.description = detailText;
+			}
+			if (portal && alert.Portal) {
+				popupProps.portal = element.createElement(alert.Portal, {
+					container: portal,
+				});
+			}
+			if (
+				typeof options?.confirmButtonText === 'string' &&
+				options.confirmButtonText !== ''
+			) {
+				popupProps.confirmButtonText = options.confirmButtonText;
+			}
+			if (
+				typeof options?.cancelButtonText === 'string' &&
+				options.cancelButtonText !== ''
+			) {
+				popupProps.cancelButtonText = options.cancelButtonText;
+			}
+			if (options?.intent === 'irreversible') {
+				popupProps.intent = 'irreversible';
+			}
 			element.flushSync(() => {
 				root.render(
 					element.createElement(
@@ -101,11 +205,13 @@
 								}
 							},
 						},
-						element.createElement(alert.Popup, {
-							title,
-							description,
-							'aria-modal': true,
-						})
+						popupChildren
+							? element.createElement(
+									alert.Popup,
+									popupProps,
+									...popupChildren
+								)
+							: element.createElement(alert.Popup, popupProps)
 					)
 				);
 			});
@@ -113,6 +219,8 @@
 			doc.removeEventListener('htmx:beforeCleanupElement', cleanup);
 			root?.unmount();
 			host?.remove();
+			portal?.remove();
+			inerted.forEach((node) => node.removeAttribute('inert'));
 			confirming = false;
 			return false;
 		}

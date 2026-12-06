@@ -318,10 +318,16 @@ final class WebhookDisplayModelTest extends TestCase {
 		self::assertSame( 'Setting up…', $panel['operations'][0]['busy_label'] );
 		self::assertStringNotContainsString( 'Repair', $panel['operations'][0]['description'] );
 		self::assertFalse( $panel['operations'][0]['novalidate'] );
+		self::assertNull( $panel['operations'][0]['confirm_title'] );
+		self::assertNull( $panel['operations'][0]['confirm_action'] );
 		self::assertSame( 'Validate', $panel['operations'][1]['label'] );
 		self::assertFalse( $panel['operations'][1]['novalidate'] );
+		self::assertNull( $panel['operations'][1]['confirm_title'] );
+		self::assertNull( $panel['operations'][1]['confirm_action'] );
 		self::assertSame( 'Remove', $panel['operations'][2]['label'] );
 		self::assertFalse( $panel['operations'][2]['novalidate'] );
+		self::assertSame( 'Remove webhook', $panel['operations'][2]['confirm_title'] );
+		self::assertSame( 'Remove', $panel['operations'][2]['confirm_action'] );
 
 		foreach ( array( 'hook_absent', 'configuration_confirmed', 'configuration_drift', 'repaired_pending_delivery' ) as $code ) {
 			$state_panel = $model->panel( 'gh', 'GitHub', '101', 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories', $code, true, null, null, 'skipped', 'validate', 'succeeded' );

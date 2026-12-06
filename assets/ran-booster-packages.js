@@ -6,6 +6,8 @@
 	let packageSaveAndCheckSync;
 	const submittedPackageFingerprints = new WeakMap();
 
+	document.addEventListener('click', handlePackageReinstallClick, true);
+
 	document.addEventListener('ran-booster:enhanced-mutation-idle', (event) => {
 		packageSaveAndCheckSync?.(event.detail?.target);
 	});
@@ -121,36 +123,14 @@
 	}
 
 	function initPackageAdmin() {
+		initBulkPackageControls();
 		initPackageMutationForms();
 		initPackageOperationControls();
 		initPackageSourceControls();
 		initPackageSourceUnsavedGuard();
 		initPackageLeaveGuard();
 		initPackageSaveAndCheck();
-
-		document
-			.querySelectorAll('.button-update-package')
-			.forEach(function (button) {
-				if (button.dataset?.ranBoosterUpdateBound === 'true') {
-					return;
-				}
-				if (button.dataset) {
-					button.dataset.ranBoosterUpdateBound = 'true';
-				}
-				button.addEventListener('click', function (event) {
-					if (
-						this.getAttribute('aria-disabled') === 'true' ||
-						!confirmPackageReinstall(this) ||
-						!markPackageUpdateSubmitting(this)
-					) {
-						event.preventDefault();
-					}
-					this.blur();
-				});
-			});
-
 		initPackageRowReinstallTooltips();
-		initBulkPackageControls();
 		initConfirmedPackageRemovals();
 		initPackageUpdateProgress();
 	}
@@ -1021,12 +1001,108 @@
 			});
 	}
 
-	function confirmPackageReinstall(button) {
+	function confirmPackageReinstall(button, onConfirm) {
 		const message =
 			button.getAttribute('data-reinstall-confirm-message') || '';
+		if (!message) {
+			return 'proceed';
+		}
+		let title = button.getAttribute('data-reinstall-confirm-title') || '';
+		if (button.hasAttribute?.('data-ran-booster-settings-reinstall')) {
+			const branchInput = button.ownerDocument?.querySelector?.(
+				'#ran-booster-repository-branch'
+			);
+			if (branchInput && typeof branchInput.value === 'string') {
+				const liveBranch = branchInput.value.trim();
+				title =
+					liveBranch !== ''
+						? sprintf(
+								/* translators: %s: repository branch name. */
+								__('Reinstall from %s?', 'ran-booster'),
+								liveBranch
+							)
+						: __(
+								'Reinstall from the default branch?',
+								'ran-booster'
+							);
+			}
+		}
+		const context =
+			button.getAttribute('data-reinstall-confirm-context') || '';
+		const confirmButtonText =
+			button.getAttribute('data-reinstall-confirm-action') || '';
+		const opened =
+			Boolean(title) &&
+			Boolean(
+				window.ranBoosterOpenDialog?.confirm?.(
+					button,
+					title,
+					message,
+					() => {
+						onConfirm?.();
+					},
+					() => {},
+					{
+						context,
+						confirmButtonText,
+					}
+				)
+			);
+		if (opened) {
+			return 'dialog';
+		}
 
-		// eslint-disable-next-line no-alert -- Reinstall intentionally requires the browser's blocking confirmation.
-		return !message || window.confirm(message);
+		const fallbackMessage = [title, context, message]
+			.filter(Boolean)
+			.join('\n\n');
+		// eslint-disable-next-line no-alert -- Native fallback when the shared confirmation is unavailable.
+		return window.confirm(fallbackMessage) ? 'proceed' : 'cancel';
+	}
+
+	function handlePackageReinstallClick(event) {
+		const button = event.target?.closest?.('.button-update-package');
+		if (!button) {
+			return;
+		}
+		const bypassed =
+			handlePackageReinstallClick.bypassed ||
+			(handlePackageReinstallClick.bypassed = new WeakSet());
+		if (bypassed.has(button)) {
+			bypassed.delete(button);
+			if (!markPackageUpdateSubmitting(button)) {
+				event.preventDefault();
+				event.stopPropagation?.();
+			}
+			button.blur?.();
+			return;
+		}
+		if (
+			button.getAttribute('aria-disabled') === 'true' ||
+			!markPackageUpdateSubmitting(button)
+		) {
+			event.preventDefault();
+			event.stopPropagation?.();
+			button.blur?.();
+			return;
+		}
+		const decision = confirmPackageReinstall(button, () => {
+			if (
+				button.isConnected === false ||
+				button.disabled ||
+				button.getAttribute('aria-disabled') === 'true'
+			) {
+				return;
+			}
+			bypassed.add(button);
+			button.click();
+		});
+		if (decision !== 'proceed') {
+			event.preventDefault();
+			event.stopPropagation?.();
+		}
+		if (decision !== 'dialog') {
+			button.blur?.();
+		}
 	}
 
 	function markPackageUpdateSubmitting(button) {
@@ -1110,6 +1186,12 @@
 		const plural =
 			form.getAttribute('data-package-type-label') ||
 			__('packages', 'ran-booster');
+		const reinstallConfirmTitle =
+			form.getAttribute('data-reinstall-confirm-title') ||
+			__('Reinstall selected branches', 'ran-booster');
+		const reinstallConfirmAction =
+			form.getAttribute('data-reinstall-confirm-action') ||
+			__('Reinstall', 'ran-booster');
 		const reinstallConfirmSingular =
 			form.getAttribute('data-reinstall-confirm-singular') || '';
 		const reinstallConfirmPlural =
@@ -1189,11 +1271,18 @@
 		});
 		action.addEventListener('change', updateSelection);
 
+		let bulkConfirmBypass = false;
+
 		form.addEventListener('submit', function (event) {
+			if (bulkConfirmBypass) {
+				bulkConfirmBypass = false;
+				return;
+			}
 			const selection = updateSelection();
 			const selected = selection.selected;
 			if (selected < 1) {
 				event.preventDefault();
+				event.stopImmediatePropagation?.();
 				status.textContent = sprintf(
 					/* translators: %s: package type label. */
 					__('Select at least one %s.', 'ran-booster'),
@@ -1206,6 +1295,7 @@
 			if (action.value === 'queue-update') {
 				if (selection.eligibleForReinstall < 1) {
 					event.preventDefault();
+					event.stopImmediatePropagation?.();
 					status.textContent = __(
 						'Select at least one branch package eligible for Reinstall.',
 						'ran-booster'
@@ -1219,9 +1309,53 @@
 								'{count}',
 								String(selection.eligibleForReinstall)
 							);
-				// eslint-disable-next-line no-alert -- Bulk reinstall intentionally requires one count-aware confirmation.
-				if (message && !window.confirm(message)) {
+				if (!message) {
+					return;
+				}
+				const opened = Boolean(
+					window.ranBoosterOpenDialog?.confirm?.(
+						apply,
+						reinstallConfirmTitle,
+						message,
+						() => {
+							if (
+								form.isConnected === false ||
+								action.value !== 'queue-update' ||
+								updateSelection().eligibleForReinstall < 1
+							) {
+								return;
+							}
+							bulkConfirmBypass = true;
+							try {
+								if (typeof form.requestSubmit === 'function') {
+									form.requestSubmit(apply);
+								} else {
+									form.submit?.();
+								}
+							} finally {
+								bulkConfirmBypass = false;
+							}
+						},
+						() => {
+							status.textContent = __(
+								'Reinstall cancelled.',
+								'ran-booster'
+							);
+						},
+						{
+							confirmButtonText: reinstallConfirmAction,
+						}
+					)
+				);
+				if (opened) {
 					event.preventDefault();
+					event.stopImmediatePropagation?.();
+					return;
+				}
+				// eslint-disable-next-line no-alert -- Native fallback when the shared confirmation is unavailable.
+				if (!window.confirm(message)) {
+					event.preventDefault();
+					event.stopImmediatePropagation?.();
 					status.textContent = __(
 						'Reinstall cancelled.',
 						'ran-booster'

@@ -1994,13 +1994,15 @@ final readonly class ProviderSettingsPresenter {
 				: __( 'Remove this local secret? Remote Git provider webhooks will not be removed.', 'ran-booster' );
 			$rows[]              = $profile + array(
 				/* translators: %s: a Push-to-Deploy scope the Git provider no longer offers. */
-				'scope_label'         => $scope_labels[ $scope ] ?? sprintf( __( '%s (no longer offered)', 'ran-booster' ), ucfirst( $scope ) ),
-				'usage_total'         => $usage_total,
-				'usage_label'         => $usage_label,
-				'health_label'        => $health,
-				'delete_confirmation' => $delete_confirmation,
-				'status_key'          => ! $refused && ! empty( $profile['configured'] ) && ! empty( $usage['available'] ) && empty( $profile['retired'] ) ? 'ready' : 'attention',
-				'search_value'        => strtolower( implode( ' ', array( $label, $scope, $target, $usage_label, $health ) ) ),
+				'scope_label'                => $scope_labels[ $scope ] ?? sprintf( __( '%s (no longer offered)', 'ran-booster' ), ucfirst( $scope ) ),
+				'usage_total'                => $usage_total,
+				'usage_label'                => $usage_label,
+				'health_label'               => $health,
+				'delete_confirmation'        => $delete_confirmation,
+				'delete_confirmation_title'  => __( 'Delete webhook secret', 'ran-booster' ),
+				'delete_confirmation_action' => __( 'Delete', 'ran-booster' ),
+				'status_key'                 => ! $refused && ! empty( $profile['configured'] ) && ! empty( $usage['available'] ) && empty( $profile['retired'] ) ? 'ready' : 'attention',
+				'search_value'               => strtolower( implode( ' ', array( $label, $scope, $target, $usage_label, $health ) ) ),
 			);
 		}
 

@@ -37,7 +37,7 @@ use RAN\Deployment\PackageMutationGuard;
  *   management_credential_id:?string,
  *   credential_choices:list<array{id:string,label:string}>,
  *   webhook_profile_choices:list<array{id:string,label:string,scope:string}>,
- *   operations:list<array{key:string,label:string,description:string,url:string,primary:bool,destructive:bool,confirm:?string,busy_label:string,busy_message:string,disabled:bool,disabled_reason:string,novalidate:bool}>,
+ *   operations:list<array{key:string,label:string,description:string,url:string,primary:bool,destructive:bool,confirm:?string,confirm_title:?string,confirm_action:?string,busy_label:string,busy_message:string,disabled:bool,disabled_reason:string,novalidate:bool}>,
  *   action_help:?string
  * }
  */
@@ -396,7 +396,7 @@ final class WebhookDisplayModel {
 	 *
 	 * @param array<string, true>  $available
 	 * @param array<string, string> $reasons
-	 * @return list<array{key:string,label:string,description:string,url:string,primary:bool,destructive:bool,confirm:?string,busy_label:string,busy_message:string,disabled:bool,disabled_reason:string,novalidate:bool}>
+	 * @return list<array{key:string,label:string,description:string,url:string,primary:bool,destructive:bool,confirm:?string,confirm_title:?string,confirm_action:?string,busy_label:string,busy_message:string,disabled:bool,disabled_reason:string,novalidate:bool}>
 	 */
 	private function operation_models(
 		array $available,
@@ -418,34 +418,40 @@ final class WebhookDisplayModel {
 
 		$slots = array(
 			array(
-				'key'          => 'upsert',
-				'label'        => __( 'Set up', 'ran-booster' ),
-				'description'  => $setup_description,
-				'busy_label'   => __( 'Setting up…', 'ran-booster' ),
-				'busy_message' => __( 'Setting up the webhook, then sending a ping. This can take a few seconds.', 'ran-booster' ),
-				'primary'      => true,
-				'destructive'  => false,
-				'confirm'      => null,
+				'key'            => 'upsert',
+				'label'          => __( 'Set up', 'ran-booster' ),
+				'description'    => $setup_description,
+				'busy_label'     => __( 'Setting up…', 'ran-booster' ),
+				'busy_message'   => __( 'Setting up the webhook, then sending a ping. This can take a few seconds.', 'ran-booster' ),
+				'primary'        => true,
+				'destructive'    => false,
+				'confirm'        => null,
+				'confirm_title'  => null,
+				'confirm_action' => null,
 			),
 			array(
-				'key'          => 'validate',
-				'label'        => __( 'Validate', 'ran-booster' ),
-				'description'  => $validate_description,
-				'busy_label'   => __( 'Validating…', 'ran-booster' ),
-				'busy_message' => $validate_busy,
-				'primary'      => false,
-				'destructive'  => false,
-				'confirm'      => null,
+				'key'            => 'validate',
+				'label'          => __( 'Validate', 'ran-booster' ),
+				'description'    => $validate_description,
+				'busy_label'     => __( 'Validating…', 'ran-booster' ),
+				'busy_message'   => $validate_busy,
+				'primary'        => false,
+				'destructive'    => false,
+				'confirm'        => null,
+				'confirm_title'  => null,
+				'confirm_action' => null,
 			),
 			array(
-				'key'          => 'remove',
-				'label'        => __( 'Remove', 'ran-booster' ),
-				'description'  => $remove_description,
-				'busy_label'   => __( 'Removing…', 'ran-booster' ),
-				'busy_message' => __( 'Deleting the webhook and clearing its local state. This can take a few seconds.', 'ran-booster' ),
-				'primary'      => false,
-				'destructive'  => true,
-				'confirm'      => $remove_confirm,
+				'key'            => 'remove',
+				'label'          => __( 'Remove', 'ran-booster' ),
+				'description'    => $remove_description,
+				'busy_label'     => __( 'Removing…', 'ran-booster' ),
+				'busy_message'   => __( 'Deleting the webhook and clearing its local state. This can take a few seconds.', 'ran-booster' ),
+				'primary'        => false,
+				'destructive'    => true,
+				'confirm'        => $remove_confirm,
+				'confirm_title'  => __( 'Remove webhook', 'ran-booster' ),
+				'confirm_action' => __( 'Remove', 'ran-booster' ),
 			),
 		);
 
@@ -461,6 +467,8 @@ final class WebhookDisplayModel {
 				'primary'         => $slot['primary'],
 				'destructive'     => $slot['destructive'],
 				'confirm'         => $slot['confirm'],
+				'confirm_title'   => $slot['confirm_title'],
+				'confirm_action'  => $slot['confirm_action'],
 				'busy_label'      => $slot['busy_label'],
 				'busy_message'    => $slot['busy_message'],
 				'disabled'        => ! $is_available,

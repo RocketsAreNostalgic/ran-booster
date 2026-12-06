@@ -970,13 +970,80 @@ test('manual update leaves busy ownership to the shared runtime', () => {
 	assert.equal(markSubmitting(button), true);
 });
 
-test('branch reinstall requires explicit overwrite confirmation', () => {
+test('branch reinstall opens AlertDialog with title, installed context, overwrite description and Reinstall action', () => {
 	const button = element({
+		'data-reinstall-confirm-title': 'Reinstall from main?',
+		'data-reinstall-confirm-context': 'Installed: main @ a1b2c3d',
+		'data-reinstall-confirm-action': 'Reinstall',
 		'data-reinstall-confirm-message':
-			'Reinstall from the saved branch and overwrite local changes?',
+			'Reinstalling replaces the files with the latest commit and overwrites local changes.',
+	});
+	const dialogs = [];
+	let confirmed = 0;
+	globalThis.window = {
+		ranBoosterOpenDialog: {
+			confirm(trigger, title, description, onConfirm, onCancel, options) {
+				dialogs.push({
+					trigger,
+					title,
+					description,
+					onConfirm,
+					onCancel,
+					options,
+				});
+				return true;
+			},
+		},
+		confirm() {
+			throw new Error(
+				'window.confirm must not run when AlertDialog opens'
+			);
+		},
+	};
+
+	try {
+		const confirmReinstall = loadFunction('confirmPackageReinstall');
+
+		assert.equal(
+			confirmReinstall(button, () => {
+				confirmed += 1;
+			}),
+			'dialog'
+		);
+		assert.equal(dialogs.length, 1);
+		assert.equal(dialogs[0].trigger, button);
+		assert.equal(dialogs[0].title, 'Reinstall from main?');
+		assert.equal(
+			dialogs[0].description,
+			'Reinstalling replaces the files with the latest commit and overwrites local changes.'
+		);
+		assert.deepEqual(dialogs[0].options, {
+			context: 'Installed: main @ a1b2c3d',
+			confirmButtonText: 'Reinstall',
+		});
+
+		dialogs[0].onCancel();
+		assert.equal(confirmed, 0);
+		dialogs[0].onConfirm();
+		assert.equal(confirmed, 1);
+	} finally {
+		delete globalThis.window;
+	}
+});
+
+test('branch reinstall falls back to window.confirm with title and description when AlertDialog is unavailable', () => {
+	const button = element({
+		'data-reinstall-confirm-title': 'Reinstall Example Plugin?',
+		'data-reinstall-confirm-context': 'main · not deployed by Booster yet',
+		'data-reinstall-confirm-action': 'Reinstall',
+		'data-reinstall-confirm-message':
+			'Reinstalling replaces the files with the latest commit and overwrites local changes.',
 	});
 	const messages = [];
 	globalThis.window = {
+		ranBoosterOpenDialog: {
+			confirm: () => false,
+		},
 		confirm(message) {
 			messages.push(message);
 			return false;
@@ -986,10 +1053,178 @@ test('branch reinstall requires explicit overwrite confirmation', () => {
 	try {
 		const confirmReinstall = loadFunction('confirmPackageReinstall');
 
-		assert.equal(confirmReinstall(button), false);
+		assert.equal(confirmReinstall(button), 'cancel');
 		assert.deepEqual(messages, [
-			'Reinstall from the saved branch and overwrite local changes?',
+			'Reinstall Example Plugin?\n\nmain · not deployed by Booster yet\n\nReinstalling replaces the files with the latest commit and overwrites local changes.',
 		]);
+	} finally {
+		delete globalThis.window;
+	}
+});
+
+test('package-page reinstall reads live edited branch input so dirty branch names are truthful', () => {
+	const branchInput = { value: '  develop  ' };
+	const button = element({
+		'data-ran-booster-settings-reinstall': '',
+		'data-reinstall-confirm-title': 'Reinstall from main?',
+		'data-reinstall-confirm-context': 'Installed: main @ a1b2c3d',
+		'data-reinstall-confirm-action': 'Reinstall',
+		'data-reinstall-confirm-message':
+			'Reinstalling replaces the files with the latest commit and overwrites local changes.',
+	});
+	button.hasAttribute = (name) =>
+		name === 'data-ran-booster-settings-reinstall';
+	button.ownerDocument = {
+		querySelector: (selector) =>
+			selector === '#ran-booster-repository-branch' ? branchInput : null,
+	};
+	const dialogs = [];
+	globalThis.window = {
+		ranBoosterOpenDialog: {
+			confirm(
+				_trigger,
+				title,
+				description,
+				_onConfirm,
+				_onCancel,
+				options
+			) {
+				dialogs.push({ title, description, options });
+				return true;
+			},
+		},
+	};
+
+	try {
+		const confirmReinstall = loadFunction('confirmPackageReinstall');
+
+		assert.equal(confirmReinstall(button), 'dialog');
+		assert.equal(dialogs[0].title, 'Reinstall from develop?');
+		assert.equal(dialogs[0].options.context, 'Installed: main @ a1b2c3d');
+
+		branchInput.value = '   ';
+		assert.equal(confirmReinstall(button), 'dialog');
+		assert.equal(dialogs[1].title, 'Reinstall from the default branch?');
+	} finally {
+		delete globalThis.window;
+	}
+});
+
+test('capture-phase reinstall click handler blocks HTMX on cancel, resumes once on confirm, and skips stale or busy buttons', () => {
+	const dialogs = [];
+	globalThis.window = {
+		ranBoosterOpenDialog: {
+			confirm(trigger, title, description, onConfirm, onCancel, options) {
+				dialogs.push({
+					trigger,
+					title,
+					description,
+					onConfirm,
+					onCancel,
+					options,
+				});
+				return true;
+			},
+		},
+	};
+
+	try {
+		const confirmPackageReinstall = loadFunction('confirmPackageReinstall');
+		const markPackageUpdateSubmitting = loadFunction(
+			'markPackageUpdateSubmitting'
+		);
+		const signature = '\tfunction handlePackageReinstallClick(';
+		const start = source.indexOf(signature);
+		let depth = 0;
+		let end = -1;
+		for (
+			let index = source.indexOf('{', start);
+			index < source.length;
+			index++
+		) {
+			if (source[index] === '{') {
+				depth += 1;
+			} else if (source[index] === '}') {
+				depth -= 1;
+				if (depth === 0) {
+					end = index + 1;
+					break;
+				}
+			}
+		}
+		const handleClick = Function(
+			'confirmPackageReinstall',
+			'markPackageUpdateSubmitting',
+			`"use strict"; return (${source.slice(start, end)});`
+		)(confirmPackageReinstall, markPackageUpdateSubmitting);
+
+		const button = element({
+			'data-reinstall-confirm-title': 'Reinstall from main?',
+			'data-reinstall-confirm-context': 'Installed: main @ a1b2c3d',
+			'data-reinstall-confirm-action': 'Reinstall',
+			'data-reinstall-confirm-message':
+				'Reinstalling replaces the files with the latest commit and overwrites local changes.',
+		});
+		button.isConnected = true;
+		button.disabled = false;
+		button.blur = () => {};
+		button.closest = (selector) =>
+			selector === '.button-update-package' ? button : null;
+
+		let htmxFires = 0;
+		const dispatchClick = () => {
+			const event = {
+				target: button,
+				prevented: false,
+				stopped: false,
+				preventDefault() {
+					this.prevented = true;
+				},
+				stopPropagation() {
+					this.stopped = true;
+				},
+			};
+			handleClick(event);
+			if (!event.stopped) {
+				htmxFires += 1;
+			}
+			return event;
+		};
+		button.click = () => {
+			dispatchClick();
+		};
+
+		const first = dispatchClick();
+		assert.equal(first.prevented, true);
+		assert.equal(first.stopped, true);
+		assert.equal(htmxFires, 0);
+		assert.equal(dialogs.length, 1);
+
+		dialogs[0].onCancel();
+		assert.equal(htmxFires, 0);
+
+		dialogs[0].onConfirm();
+		assert.equal(htmxFires, 1);
+		assert.equal(dialogs.length, 1);
+
+		// A subsequent real click must confirm again.
+		const second = dispatchClick();
+		assert.equal(second.prevented, true);
+		assert.equal(second.stopped, true);
+		assert.equal(dialogs.length, 2);
+
+		// A disconnected button on stale confirm must not fire.
+		button.isConnected = false;
+		dialogs[1].onConfirm();
+		assert.equal(htmxFires, 1);
+
+		// An aria-busy button is blocked without opening a dialog.
+		button.isConnected = true;
+		button.setAttribute('aria-busy', 'true');
+		const busy = dispatchClick();
+		assert.equal(busy.prevented, true);
+		assert.equal(busy.stopped, true);
+		assert.equal(dialogs.length, 2);
 	} finally {
 		delete globalThis.window;
 	}

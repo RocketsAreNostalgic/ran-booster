@@ -20,6 +20,22 @@ $reinstall_reason     = match ( true ) {
 	$package_paused       => wp_strip_all_tags( (string) ( $package_paused_text ?? '' ) ),
 	default               => __( 'Set Updates to Manual or Automatic before reinstalling.', 'ran-booster' ),
 };
+$reinstall_branch          = isset( $saved_branch_value ) && is_string( $saved_branch_value ) && '' !== trim( $saved_branch_value )
+	? trim( $saved_branch_value )
+	: ( isset( $package ) && $package instanceof \RAN\Package && '' !== trim( (string) $package->get_branch() )
+		? trim( (string) $package->get_branch() )
+		: '' );
+$reinstall_deployed_commit = isset( $package_deployed_commit ) && is_string( $package_deployed_commit ) && '' !== trim( $package_deployed_commit )
+	? trim( $package_deployed_commit )
+	: null;
+$reinstall_confirm_title   = '' !== $reinstall_branch
+	? sprintf(
+		/* translators: %s: repository branch name. */
+		__( 'Reinstall from %s?', 'ran-booster' ),
+		$reinstall_branch
+	)
+	: __( 'Reinstall from the default branch?', 'ran-booster' );
+$reinstall_confirm_context = \RAN\Admin\PackagePagePresenter::reinstall_confirm_context( $reinstall_branch, $reinstall_deployed_commit );
 
 ?>
 <span class="ran-booster-reason-tooltip"<?php echo $reinstall_available ? '' : ' data-ran-booster-reason-tooltip'; ?>>
@@ -43,7 +59,10 @@ $reinstall_reason     = match ( true ) {
 	data-ran-booster-package-mutation
 	data-idle-label="<?php esc_attr_e( 'Reinstall', 'ran-booster' ); ?>"
 	data-update-can-run="<?php echo esc_attr( $reinstall_available ? '1' : '0' ); ?>"
-	data-reinstall-confirm-message="<?php esc_attr_e( 'Reinstall from the saved branch and overwrite local changes?', 'ran-booster' ); ?>"
+	data-reinstall-confirm-title="<?php echo esc_attr( $reinstall_confirm_title ); ?>"
+	data-reinstall-confirm-context="<?php echo esc_attr( $reinstall_confirm_context ); ?>"
+	data-reinstall-confirm-action="<?php esc_attr_e( 'Reinstall', 'ran-booster' ); ?>"
+	data-reinstall-confirm-message="<?php esc_attr_e( 'Reinstalling replaces the files with the latest commit and overwrites local changes.', 'ran-booster' ); ?>"
 	hx-post="<?php echo esc_url( wp_make_link_relative( $settings_url ) ); ?>"
 	hx-target="#wpbody-content"
 	hx-select="#wpbody-content"

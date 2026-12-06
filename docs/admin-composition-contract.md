@@ -95,6 +95,61 @@ removal checkbox).
   changes?"` remains a native `window.confirm` prompt because it stands in for
   the browser's own leave warning during in-page navigation.
 
+### Form validation and field errors
+
+Administration forms follow one validation and field-error standard (`#1445`
+Part 1). `#1445` Part 2 (the full-surface form inventory audit) remains tracked
+separately on `#1445`.
+
+- **Marking required fields (owner decision, 2026-12-03):** a field required in
+  every case states so in its label, following WordPress convention with
+  `"(required)"`. A conditional requirement belongs in the field's hint text
+  (for example, `"Required for private repositories."`). Never use a `"Required"`
+  pill or badge — pills show state (`Active`, `Available`, `Paused`), not
+  validation.
+- **When to validate:** validate on submit. The server is the authority, and
+  the same errors appear without JavaScript. Do not validate as the user types,
+  except clearing a shown field error once the field value changes. `Look up`,
+  `Check`, and `Recheck` are actions with results, not form validation.
+- **Form and placement of field errors (owner revision, 2026-12-05 — supersedes
+  boxed-notice draft):**
+  - Use `@wordpress/ui` 0.26.0's public `ValidityIndicator` form: a small
+    error-coloured icon and text directly under the field with no box or
+    background, with the field's border taking the error colour. See
+    [Static field validity indicator](#static-field-validity-indicator) for the
+    extracted static markup, classes, and zero-runtime-bundle contract for
+    non-React PHP forms (first adopted by install-form Subfolder errors in PR
+    #1519).
+  - Place the error directly under the field, **above** its help text.
+  - Say what is wrong and how to fix it.
+  - Link the error to its control with `aria-invalid="true"` and
+    `aria-describedby` (preserving any existing help-text description IDs), and
+    move focus to the first invalid field.
+  - When more than one field is in error, show a summary error notice at the
+    top of the form listing each error with a link to its field.
+  - For the install form's Subfolder error (`package_header_missing`,
+    `package_subdirectory_missing`): nothing installs, Advanced opens, and the
+    reason appears as a field error on Subfolder with `aria-invalid="true"`,
+    `aria-describedby`, and focus moved to Subfolder.
+- **Errors without a field:** failed actions and provider, network, or
+  permission failures use an ordinary error notice in the form's region under
+  the existing notice/result policy (see [Static notices](#static-notices)).
+- **Native `required` vs `novalidate`:** native browser `required` tooltips are
+  allowed only where the browser's own message is acceptable (for example, a
+  confirmation checkbox). Elsewhere, use `novalidate` with Booster's own
+  server-authoritative field errors so wording, placement, and accessibility
+  stay consistent.
+- **Disabled vs refused (`#1146`):** a control whose reason sits beside it is
+  disabled in advance; a button refuses after the click and says why.
+- **Announcements:** results that appear without a page load are announced once
+  through the existing notice or snackbar host, never twice.
+- **Standards alignment:** aligns with **WCAG 2.2 AA** (`1.3.1 Info and
+  Relationships`, `3.3.1 Error Identification`, `3.3.2 Labels or Instructions`,
+  `3.3.3 Error Suggestion`, `4.1.2 Name, Role, Value`, `4.1.3 Status Messages`),
+  **WordPress admin conventions**, and **`@wordpress/ui` 0.26.0**
+  (`ValidityIndicator` export; static markup via `ran-booster-wp-ui-static.css`,
+  no new runtime bundle).
+
 ### Credential editor Dialog
 
 Repository credential add/edit uses the public `Dialog` export from

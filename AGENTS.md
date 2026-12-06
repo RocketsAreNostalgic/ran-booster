@@ -338,16 +338,16 @@ them.
   criteria across sessions. Keep it current as work progresses: run
   `pnpm exec dex start <id>` before starting an authorised task, update task
   notes or remaining criteria when a PR delivers a partial slice, complete
-  finished tasks promptly after verification/merge with `--no-commit` (recording
-  each source repository, PR number and verified SHA), and commit ledger-only
-  updates separately in the Workbench (`chore(dex): ...`) per
-  `ran-booster-workbench/AGENTS.md` so the queue does not go stale.
+  finished source-repository tasks promptly after verification/merge with
+  `--no-commit` (recording each source repository, PR number and verified SHA),
+  and commit ledger-only updates separately in the Workbench (`chore(dex): ...`)
+  per `ran-booster-workbench/AGENTS.md` so the queue does not go stale.
 - Issues marked tracking-only or "no implementation dispatched" need explicit
   owner authorisation before implementation. A clearly identified
   presentation-only CSS or spacing defect may proceed once its scope is
-  confirmed. Never close issues prematurely or without verifying all acceptance
-  criteria, and never clear holds, run `dex sync`, or mass-complete unrelated
-  work without owner direction.
+  confirmed. Never close an issue without verifying every acceptance criterion.
+  Never close issues, clear holds, run `dex sync` or mass-complete work without
+  owner direction.
 
 ## Agent skills and single-source policy
 

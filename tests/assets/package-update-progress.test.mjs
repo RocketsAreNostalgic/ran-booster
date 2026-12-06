@@ -1055,7 +1055,7 @@ test('branch reinstall falls back to window.confirm with title and description w
 
 		assert.equal(confirmReinstall(button), 'cancel');
 		assert.deepEqual(messages, [
-			'Reinstall Example Plugin?\n\nReinstalling replaces the files with the latest commit and overwrites local changes.',
+			'Reinstall Example Plugin?\n\nmain · not deployed by Booster yet\n\nReinstalling replaces the files with the latest commit and overwrites local changes.',
 		]);
 	} finally {
 		delete globalThis.window;

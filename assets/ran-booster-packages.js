@@ -1052,7 +1052,9 @@
 			return 'dialog';
 		}
 
-		const fallbackMessage = title ? `${title}\n\n${message}` : message;
+		const fallbackMessage = [title, context, message]
+			.filter(Boolean)
+			.join('\n\n');
 		// eslint-disable-next-line no-alert -- Native fallback when the shared confirmation is unavailable.
 		return window.confirm(fallbackMessage) ? 'proceed' : 'cancel';
 	}

@@ -828,24 +828,31 @@ test('confirm mounts AlertDialog in the modal portal, supports context, action t
 	const alertRoot = page.all('AlertDialog.Root')[0];
 	const alertPopup = page.all('AlertDialog.Popup')[0];
 	assert.equal(alertPopup.props.title, 'Reinstall from main?');
-	assert.equal(alertPopup.props.description, 'Installed: main @ a1b2c3d');
-	assert.equal(
-		alertPopup.props.className,
-		'ran-booster-confirm-dialog--with-context'
-	);
+	assert.equal(alertPopup.props.description, undefined);
 	assert.equal(alertPopup.props.confirmButtonText, 'Reinstall');
 	assert.equal(alertPopup.props.intent, 'irreversible');
 	assert.equal(alertPopup.props.portal.type, 'AlertDialog.Portal');
 	assert.equal(alertPopup.props.portal.props.container, page.portals()[0]);
-	assert.equal(alertPopup.children.length, 1);
-	assert.equal(alertPopup.children[0].type, 'p');
+	assert.equal(alertPopup.children.length, 2);
+	const [contextNode, detailNode] = alertPopup.children;
+	assert.equal(contextNode.type, 'p');
 	assert.equal(
-		alertPopup.children[0].props.className,
+		contextNode.props.className,
+		'ran-booster-confirm-dialog__context'
+	);
+	assert.deepEqual(contextNode.children, ['Installed: main @ a1b2c3d']);
+	assert.equal(detailNode.type, 'p');
+	assert.equal(
+		detailNode.props.className,
 		'ran-booster-confirm-dialog__detail'
 	);
-	assert.deepEqual(alertPopup.children[0].children, [
+	assert.deepEqual(detailNode.children, [
 		'Reinstalling replaces the files with the latest commit and overwrites local changes.',
 	]);
+	assert.equal(
+		alertPopup.props['aria-describedby'],
+		`${contextNode.props.id} ${detailNode.props.id}`
+	);
 
 	alertRoot.props.onOpenChange(false);
 	await Promise.resolve();
@@ -855,6 +862,32 @@ test('confirm mounts AlertDialog in the modal portal, supports context, action t
 	assert.equal(page.portals().length, 0);
 	assert.equal(page.trigger.hasAttribute('inert'), false);
 	assert.equal(page.doc.activeElement, page.trigger);
+});
+
+test('confirm passes plain-string description directly when no context line is given', async () => {
+	const page = install();
+	const opened = page.open.confirm(
+		page.trigger,
+		'Remove webhook',
+		'Remove this webhook from the repository?',
+		() => {},
+		() => {},
+		{ confirmButtonText: 'Remove', intent: 'irreversible' }
+	);
+
+	assert.equal(opened, true);
+	const alertRoot = page.all('AlertDialog.Root')[0];
+	const alertPopup = page.all('AlertDialog.Popup')[0];
+	assert.equal(alertPopup.props.title, 'Remove webhook');
+	assert.equal(
+		alertPopup.props.description,
+		'Remove this webhook from the repository?'
+	);
+	assert.equal(alertPopup.props['aria-describedby'], undefined);
+	assert.equal(alertPopup.children.length, 0);
+
+	alertRoot.props.onOpenChange(false);
+	await Promise.resolve();
 });
 
 test('confirm cleans up portal and inert siblings when AlertDialog render throws', () => {

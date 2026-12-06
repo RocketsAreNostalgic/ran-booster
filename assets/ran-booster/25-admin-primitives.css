@@ -890,7 +890,13 @@
 	--wp-ui-dialog-z-index: var(--ran-booster-layer-modal);
 }
 
-.ran-booster-confirm-dialog--with-context p:first-of-type {
+.ran-booster-confirm-dialog__context,
+.ran-booster-confirm-dialog__detail {
+	font-size: var(--ran-booster-font-size-md);
+	line-height: var(--ran-booster-line-height-base);
+}
+
+.ran-booster-confirm-dialog__context {
 	margin-block: 0 var(--ran-booster-space-8);
 	font-weight: var(--ran-booster-font-weight-semibold);
 }

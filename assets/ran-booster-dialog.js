@@ -28,6 +28,7 @@
 	const tabParts = ['Root', 'List', 'Tab', 'Panel'];
 	let active = null;
 	let confirming = false;
+	let confirmSequence = 0;
 
 	// Return false when the public confirmation runtime is unavailable.
 	function confirmAction(
@@ -124,14 +125,50 @@
 				typeof options?.context === 'string' && options.context !== ''
 					? options.context
 					: '';
+			const detailText =
+				typeof description === 'string' ? description : '';
 			const popupProps = {
 				title,
-				description: contextText || description,
 				'aria-modal': true,
 			};
+			let popupChildren = null;
 			if (contextText) {
-				popupProps.className =
-					'ran-booster-confirm-dialog--with-context';
+				confirmSequence += 1;
+				const contextId = `ran-booster-confirm-context-${confirmSequence}`;
+				const detailId = `ran-booster-confirm-detail-${confirmSequence}`;
+				const describedBy = [contextId];
+				popupChildren = [
+					element.createElement(
+						'p',
+						{
+							key: 'context',
+							id: contextId,
+							className: 'ran-booster-confirm-dialog__context',
+						},
+						contextText
+					),
+				];
+				if (detailText) {
+					popupChildren.push(
+						element.createElement(
+							'p',
+							{
+								key: 'detail',
+								id: detailId,
+								className: 'ran-booster-confirm-dialog__detail',
+							},
+							detailText
+						)
+					);
+					describedBy.push(detailId);
+				}
+				// AlertDialog.Description only wires aria-describedby to one
+				// plain string. Render both paragraphs as children and point
+				// aria-describedby at both so assistive tech announces the
+				// installed context and the overwrite warning in visual order.
+				popupProps['aria-describedby'] = describedBy.join(' ');
+			} else if (detailText) {
+				popupProps.description = detailText;
 			}
 			if (portal && alert.Portal) {
 				popupProps.portal = element.createElement(alert.Portal, {
@@ -153,13 +190,6 @@
 			if (options?.intent === 'irreversible') {
 				popupProps.intent = 'irreversible';
 			}
-			const popupChildren = contextText
-				? element.createElement(
-						'p',
-						{ className: 'ran-booster-confirm-dialog__detail' },
-						description
-					)
-				: null;
 			element.flushSync(() => {
 				root.render(
 					element.createElement(
@@ -179,7 +209,7 @@
 							? element.createElement(
 									alert.Popup,
 									popupProps,
-									popupChildren
+									...popupChildren
 								)
 							: element.createElement(alert.Popup, popupProps)
 					)

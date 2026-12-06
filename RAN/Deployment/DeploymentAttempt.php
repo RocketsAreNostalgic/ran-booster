@@ -150,6 +150,14 @@ final readonly class DeploymentAttempt {
 		return $this->outcome;
 	}
 
+	public function outcome_for_confirmed_stop(): DeploymentOutcome {
+		if ( DeploymentState::RUNNING !== $this->state ) {
+			throw DeploymentStorageFailure::inconsistent();
+		}
+
+		return DeploymentOutcome::from_code( null === $this->mutation_started_at ? DeploymentOutcome::CODE_WORKER_STOPPED : DeploymentOutcome::CODE_INTERRUPTED );
+	}
+
 	public function requires_operator_resolution(): bool {
 		return $this->state->requires_operator_resolution() && null === $this->resolved_at;
 	}

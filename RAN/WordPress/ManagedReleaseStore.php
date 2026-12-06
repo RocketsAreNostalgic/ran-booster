@@ -234,9 +234,7 @@ class ManagedReleaseStore {
 			);
 
 			$policy      = is_string( $before->deployment_policy ?? null ) ? $before->deployment_policy : '';
-			$next_policy = DeploymentPolicy::AUTOMATIC->value === $policy
-			? DeploymentPolicy::MANUAL->value
-			: $policy;
+			$next_policy = self::next_transition_policy( $policy );
 			$data        = array(
 				'source_revision'       => $expected_revision + 1,
 				'source_changed_at'     => ( $this->clock )(),

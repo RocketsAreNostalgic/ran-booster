@@ -265,11 +265,6 @@
 		overflow-x: visible;
 	}
 
-	.ran-booster-admin .ran-booster-repository-detail__header {
-		align-items: stretch;
-		flex-direction: column;
-	}
-
 	.ran-booster-admin .ran-booster-repository-detail__facts > div {
 		grid-template-columns: minmax(0, 1fr);
 	}

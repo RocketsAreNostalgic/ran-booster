@@ -98,6 +98,8 @@ function createElement(
 
 function setupManualSetupFixture({
 	initialValue = 'saved:wh_1',
+	inline = false,
+	readOnly = false,
 	options = [
 		{ value: 'saved:wh_1', dataset: {} },
 		{
@@ -115,7 +117,11 @@ function setupManualSetupFixture({
 	});
 	const sourceWrap = createElement('div', { classes: ['hide-if-js'] });
 	const content = createElement('div');
-	const form = createElement('form');
+	content.closest = (sel) =>
+		!inline && sel === '[data-ran-booster-manual-setup-source]'
+			? sourceWrap
+			: null;
+	const form = readOnly ? null : createElement('form');
 	const idInput = createElement('input');
 	idInput.value = 'wh_1';
 	idInput.defaultValue = 'wh_1';
@@ -144,7 +150,15 @@ function setupManualSetupFixture({
 	});
 	select.value = initialValue;
 
-	const toolRoot = createElement('div');
+	const savedHint = createElement('p');
+	savedHint.textContent = 'Saved secrets can’t be shown again.';
+	savedHint.hidden = !initialValue.startsWith('saved:');
+
+	const toolRoot = readOnly ? null : createElement('div');
+	if (toolRoot) {
+		toolRoot.hidden =
+			initialValue !== '__new__' && initialValue !== '__replace__';
+	}
 	const secretInput = createElement('input', {
 		attributes: {
 			'data-error-target': 'ran-booster-manual-webhook-secret-error',
@@ -174,8 +188,31 @@ function setupManualSetupFixture({
 			copyMaskedFailedMessage: 'Copy masked failed.',
 		},
 	});
-	const actions = createElement('div');
-	const cancelButton = createElement('button');
+	const inlineActions = createElement('div');
+	const footer = createElement('div');
+	footer.hidden = true;
+	const dialogCancel = readOnly ? null : createElement('button');
+	const dialogSave = readOnly ? null : createElement('button');
+	const dialogClose = createElement('button');
+	if (dialogCancel) {
+		dialogCancel.hidden =
+			initialValue !== '__new__' && initialValue !== '__replace__';
+	}
+	if (dialogSave) {
+		dialogSave.hidden =
+			initialValue !== '__new__' && initialValue !== '__replace__';
+	}
+	dialogClose.hidden =
+		initialValue === '__new__' || initialValue === '__replace__';
+	footer.querySelector = (sel) => {
+		const map = {
+			'[data-ran-booster-manual-secret-cancel]': dialogCancel,
+			'[data-ran-booster-manual-secret-save]': dialogSave,
+			'[data-ran-booster-manual-setup-close]': dialogClose,
+		};
+		return map[sel] || null;
+	};
+
 	const errorIndicator = createElement('p');
 	errorIndicator.id = 'ran-booster-manual-webhook-secret-error';
 	errorIndicator.hidden = true;
@@ -196,44 +233,49 @@ function setupManualSetupFixture({
 	openButton.closest = (sel) =>
 		sel === '.ran-booster-repository-webhook-section' ? section : null;
 
-	toolRoot.querySelector = (sel) => {
-		const map = {
-			'[data-webhook-secret-input]': secretInput,
-			'[data-webhook-secret-visibility]': visibility,
-			'[data-webhook-secret-visibility-icon]': visibilityIcon,
-			'[data-copy-value-button]': copyButton,
-			'[data-copy-value-status]': status,
+	if (toolRoot) {
+		toolRoot.querySelector = (sel) => {
+			const map = {
+				'[data-webhook-secret-input]': secretInput,
+				'[data-webhook-secret-visibility]': visibility,
+				'[data-webhook-secret-visibility-icon]': visibilityIcon,
+				'[data-copy-value-button]': copyButton,
+				'[data-copy-value-status]': status,
+			};
+			return map[sel] || null;
 		};
-		return map[sel] || null;
-	};
-	toolRoot.closest = (sel) => (sel === 'form' ? form : null);
+		toolRoot.closest = (sel) => (sel === 'form' ? form : null);
+	}
 	copyButton.closest = (sel) =>
 		sel === '[data-copy-value-tools]' ? toolRoot : null;
 	secretInput.closest = (sel) =>
 		sel === '[data-copy-value-tools]' ? toolRoot : null;
 
-	form.querySelector = (sel) => {
-		const map = {
-			'[data-ran-booster-manual-secret-id]': idInput,
-			'[data-ran-booster-manual-secret-label]': labelInput,
-			'[data-ran-booster-manual-secret-target]': targetInput,
-			'[data-ran-booster-manual-secret-actions]': actions,
-			'[data-ran-booster-manual-secret-cancel]': cancelButton,
-			'[data-ran-booster-admin-mutation-error]': errorRegion,
+	if (form) {
+		form.querySelector = (sel) => {
+			const map = {
+				'[data-ran-booster-manual-secret-id]': idInput,
+				'[data-ran-booster-manual-secret-label]': labelInput,
+				'[data-ran-booster-manual-secret-target]': targetInput,
+				'[data-ran-booster-manual-secret-actions]': inlineActions,
+				'[data-ran-booster-admin-mutation-error]': errorRegion,
+			};
+			return map[sel] || null;
 		};
-		return map[sel] || null;
-	};
+	}
 
 	content.querySelector = (sel) => {
 		const map = {
 			'[data-ran-booster-manual-secret-form]': form,
 			'[data-ran-booster-manual-secret-select]': select,
+			'[data-ran-booster-manual-saved-hint]': savedHint,
+			'[data-ran-booster-manual-setup-footer]': footer,
 			'[data-webhook-secret-tools]': toolRoot,
 		};
 		return map[sel] || null;
 	};
 	content.querySelectorAll = (sel) =>
-		sel === '[data-webhook-secret-tools]' ? [toolRoot] : [];
+		sel === '[data-webhook-secret-tools]' && toolRoot ? [toolRoot] : [];
 
 	const docListeners = new Map();
 	const document = {
@@ -260,10 +302,10 @@ function setupManualSetupFixture({
 				return [content];
 			}
 			if (sel === '[data-ran-booster-manual-setup-open]') {
-				return [openButton];
+				return inline ? [] : [openButton];
 			}
 			if (sel === '[data-webhook-secret-tools]') {
-				return [toolRoot];
+				return toolRoot ? [toolRoot] : [];
 			}
 			return [];
 		},
@@ -337,6 +379,8 @@ function setupManualSetupFixture({
 		content,
 		form,
 		select,
+		savedHint,
+		toolRoot,
 		idInput,
 		labelInput,
 		targetInput,
@@ -344,8 +388,11 @@ function setupManualSetupFixture({
 		visibility,
 		copyButton,
 		status,
-		actions,
-		cancelButton,
+		inlineActions,
+		footer,
+		dialogCancel,
+		dialogSave,
+		dialogClose,
 		errorIndicator,
 		errorText,
 		dialogCalls,
@@ -353,16 +400,19 @@ function setupManualSetupFixture({
 	};
 }
 
-test('Manual setup opens via ranBoosterOpenDialog with no bottom Close footer button', () => {
+test('Manual setup opens via ranBoosterOpenDialog with footer showing only Close for saved secrets', () => {
 	const fixture = setupManualSetupFixture();
 
-	// Initial state with saved secret selected: input empty & disabled, eye hidden/disabled, copy disabled, Save/Cancel hidden.
+	// Initial state with saved secret selected: secret editor wrapper hidden, saved-secret hint visible, inline actions hidden.
+	assert.equal(fixture.toolRoot.hidden, true);
+	assert.equal(fixture.savedHint.hidden, false);
 	assert.equal(fixture.secretInput.value, '');
 	assert.equal(fixture.secretInput.disabled, true);
 	assert.equal(fixture.visibility.hidden, true);
 	assert.equal(fixture.visibility.disabled, true);
 	assert.equal(fixture.copyButton.disabled, true);
-	assert.equal(fixture.actions.hidden, true);
+	assert.equal(fixture.inlineActions.hidden, true);
+	assert.equal(fixture.footer.hidden, true);
 
 	fixture.openButton.dispatchEvent({ type: 'click' });
 
@@ -372,24 +422,38 @@ test('Manual setup opens via ranBoosterOpenDialog with no bottom Close footer bu
 	assert.equal(call.node, fixture.content);
 	assert.equal(call.opts.title, 'Manual setup');
 	assert.equal(call.opts.closeLabel, 'Close');
-	assert.equal(call.opts.footer, undefined);
+	assert.equal(call.opts.footer, fixture.footer);
+	assert.equal(fixture.footer.hidden, false);
+	assert.equal(fixture.dialogClose.hidden, false);
+	assert.equal(fixture.dialogCancel.hidden, true);
+	assert.equal(fixture.dialogSave.hidden, true);
+
+	// Clicking Close closes the dialog and hides the footer again.
+	fixture.dialogClose.dispatchEvent({ type: 'click' });
+	assert.equal(fixture.getDialogHandle().closed, true);
+	assert.equal(fixture.footer.hidden, true);
 });
 
-test('Choosing New/Replace generates a 64-char masked secret immediately; Cancel and Close discard it', () => {
+test('Dialog switches cleanly between saved secret and Replace/New; Cancel and Close discard unsaved secrets', () => {
 	const fixture = setupManualSetupFixture();
 	fixture.openButton.dispatchEvent({ type: 'click' });
 
-	// Select "Replace ... with a new value" -> generates secret into masked input, reveals eye, enables copy, shows Save/Cancel.
+	// Select "Replace ... with a new value" -> unhides editor wrapper, hides saved hint, generates 64-char masked secret, switches footer to Cancel + Save.
 	fixture.select.value = '__replace__';
 	fixture.select.dispatchEvent({ type: 'change' });
 
+	assert.equal(fixture.toolRoot.hidden, false);
+	assert.equal(fixture.savedHint.hidden, true);
 	assert.equal(fixture.secretInput.disabled, false);
 	assert.equal(fixture.secretInput.type, 'password');
 	assert.equal(fixture.secretInput.value.length, 64);
 	assert.equal(fixture.visibility.hidden, false);
 	assert.equal(fixture.visibility.disabled, false);
 	assert.equal(fixture.copyButton.disabled, false);
-	assert.equal(fixture.actions.hidden, false);
+	assert.equal(fixture.inlineActions.hidden, true);
+	assert.equal(fixture.dialogCancel.hidden, false);
+	assert.equal(fixture.dialogSave.hidden, false);
+	assert.equal(fixture.dialogClose.hidden, true);
 	assert.equal(fixture.idInput.value, 'wh_1');
 	assert.equal(fixture.labelInput.value, 'Repo hook');
 	assert.equal(fixture.targetInput.value, 'Owner/Repo');
@@ -399,35 +463,150 @@ test('Choosing New/Replace generates a 64-char masked secret immediately; Cancel
 	assert.equal(fixture.secretInput.type, 'text');
 	assert.equal(fixture.visibility.getAttribute('aria-pressed'), 'true');
 
-	// Clicking Cancel discards the unsaved secret and resets field, eye, copy, and select.
-	fixture.cancelButton.dispatchEvent({ type: 'click' });
+	// Switching back to the saved secret hides the editor wrapper, shows saved hint, and restores single Close button.
+	fixture.select.value = 'saved:wh_1';
+	fixture.select.dispatchEvent({ type: 'change' });
+	assert.equal(fixture.toolRoot.hidden, true);
+	assert.equal(fixture.savedHint.hidden, false);
+	assert.equal(fixture.secretInput.value, '');
+	assert.equal(fixture.secretInput.disabled, true);
+	assert.equal(fixture.copyButton.disabled, true);
+	assert.equal(fixture.dialogCancel.hidden, true);
+	assert.equal(fixture.dialogSave.hidden, true);
+	assert.equal(fixture.dialogClose.hidden, false);
+
+	// Select Replace again, then click Cancel -> discards unsaved secret and returns to saved secret + Close footer.
+	fixture.select.value = '__replace__';
+	fixture.select.dispatchEvent({ type: 'change' });
+	assert.equal(fixture.secretInput.value.length, 64);
+	fixture.dialogCancel.dispatchEvent({ type: 'click' });
 	assert.equal(fixture.select.value, 'saved:wh_1');
+	assert.equal(fixture.toolRoot.hidden, true);
+	assert.equal(fixture.savedHint.hidden, false);
 	assert.equal(fixture.secretInput.value, '');
 	assert.equal(fixture.secretInput.type, 'password');
 	assert.equal(fixture.secretInput.disabled, true);
 	assert.equal(fixture.visibility.hidden, true);
 	assert.equal(fixture.visibility.disabled, true);
 	assert.equal(fixture.copyButton.disabled, true);
-	assert.equal(fixture.actions.hidden, true);
+	assert.equal(fixture.dialogCancel.hidden, true);
+	assert.equal(fixture.dialogSave.hidden, true);
+	assert.equal(fixture.dialogClose.hidden, false);
 
-	// Generate again, then close the dialog -> onClose also discards the unsaved secret.
+	// Generate again, then close the dialog -> onClose also discards the unsaved secret and hides footer.
 	fixture.select.value = '__replace__';
 	fixture.select.dispatchEvent({ type: 'change' });
 	assert.equal(fixture.secretInput.value.length, 64);
 
 	fixture.getDialogHandle().close();
 	assert.equal(fixture.select.value, 'saved:wh_1');
+	assert.equal(fixture.toolRoot.hidden, true);
+	assert.equal(fixture.savedHint.hidden, false);
 	assert.equal(fixture.secretInput.value, '');
 	assert.equal(fixture.visibility.hidden, true);
 	assert.equal(fixture.copyButton.disabled, true);
-	assert.equal(fixture.actions.hidden, true);
+	assert.equal(fixture.footer.hidden, true);
+});
+
+test('Inline manual setup switches between saved secret and New repository secret without showing dialog footer', () => {
+	const fixture = setupManualSetupFixture({
+		inline: true,
+		initialValue: 'saved:wh_owner',
+		options: [
+			{ value: 'saved:wh_owner', dataset: {} },
+			{
+				value: '__new__',
+				dataset: {
+					profileId: '',
+					profileLabel: 'owner/repo',
+					profileTarget: 'owner/repo',
+				},
+			},
+		],
+	});
+
+	// Saved secret initially selected: no field, no copy, no Save; saved hint visible; dialog footer stays hidden.
+	assert.equal(fixture.toolRoot.hidden, true);
+	assert.equal(fixture.savedHint.hidden, false);
+	assert.equal(fixture.inlineActions.hidden, true);
+	assert.equal(fixture.footer.hidden, true);
+
+	// Switch to "New repository secret": shows editor wrapper, inline Save button, hides saved hint, generates 64-char secret.
+	fixture.select.value = '__new__';
+	fixture.select.dispatchEvent({ type: 'change' });
+	assert.equal(fixture.toolRoot.hidden, false);
+	assert.equal(fixture.savedHint.hidden, true);
+	assert.equal(fixture.inlineActions.hidden, false);
+	assert.equal(fixture.footer.hidden, true);
+	assert.equal(fixture.secretInput.value.length, 64);
+	assert.equal(fixture.copyButton.disabled, false);
+	assert.equal(fixture.idInput.value, '');
+	assert.equal(fixture.labelInput.value, 'owner/repo');
+
+	// Switch back to saved secret: hides editor wrapper and inline Save button again, shows saved hint.
+	fixture.select.value = 'saved:wh_owner';
+	fixture.select.dispatchEvent({ type: 'change' });
+	assert.equal(fixture.toolRoot.hidden, true);
+	assert.equal(fixture.savedHint.hidden, false);
+	assert.equal(fixture.inlineActions.hidden, true);
+	assert.equal(fixture.secretInput.value, '');
+	assert.equal(fixture.copyButton.disabled, true);
+});
+
+test('Dialog with no saved secrets starts on New repository secret and Cancel closes the dialog', () => {
+	const fixture = setupManualSetupFixture({
+		initialValue: '__new__',
+		options: [
+			{
+				value: '__new__',
+				dataset: {
+					profileId: '',
+					profileLabel: 'owner/repo',
+					profileTarget: 'owner/repo',
+				},
+			},
+		],
+	});
+
+	fixture.openButton.dispatchEvent({ type: 'click' });
+	assert.equal(fixture.toolRoot.hidden, false);
+	assert.equal(fixture.savedHint.hidden, true);
+	assert.equal(fixture.secretInput.value.length, 64);
+	assert.equal(fixture.dialogCancel.hidden, false);
+	assert.equal(fixture.dialogSave.hidden, false);
+	assert.equal(fixture.dialogClose.hidden, true);
+	assert.equal(fixture.inlineActions.hidden, true);
+
+	fixture.dialogCancel.dispatchEvent({ type: 'click' });
+	assert.equal(fixture.getDialogHandle().closed, true);
+	assert.equal(fixture.secretInput.value, '');
+	assert.equal(fixture.footer.hidden, true);
+});
+
+test('Read-only manual setup (Booster-created repository secret) opens dialog with Close footer only', () => {
+	const fixture = setupManualSetupFixture({
+		readOnly: true,
+		initialValue: 'saved:wh_assisted',
+		options: [{ value: 'saved:wh_assisted', dataset: {} }],
+	});
+
+	fixture.openButton.dispatchEvent({ type: 'click' });
+	assert.equal(fixture.dialogCalls.length, 1);
+	assert.equal(fixture.dialogCalls[0].opts.footer, fixture.footer);
+	assert.equal(fixture.footer.hidden, false);
+	assert.equal(fixture.savedHint.hidden, false);
+	assert.equal(fixture.dialogClose.hidden, false);
+
+	fixture.dialogClose.dispatchEvent({ type: 'click' });
+	assert.equal(fixture.getDialogHandle().closed, true);
+	assert.equal(fixture.footer.hidden, true);
 });
 
 test('Manual setup rejects short secrets on submit and keeps eye/copy disabled when emptied', () => {
 	const fixture = setupManualSetupFixture({
-		initialValue: '',
+		inline: true,
+		initialValue: '__new__',
 		options: [
-			{ value: '', dataset: {} },
 			{
 				value: '__new__',
 				dataset: { profileId: '', profileLabel: 'owner/repo' },
@@ -435,8 +614,6 @@ test('Manual setup rejects short secrets on submit and keeps eye/copy disabled w
 		],
 	});
 
-	fixture.select.value = '__new__';
-	fixture.select.dispatchEvent({ type: 'change' });
 	assert.equal(fixture.idInput.value, '');
 	assert.equal(fixture.labelInput.value, 'owner/repo');
 	assert.equal(fixture.secretInput.value.length, 64);

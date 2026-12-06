@@ -34,13 +34,26 @@ final class ManagementHistoryDetailsTest extends TestCase {
 	}
 
 	public function test_verified_state_renders_last_verified_as_time_and_active_push_to_deploy_badge(): void {
-		$html = $this->render( $this->details( '2026-08-20T01:02:03Z' ), 1, 0, 0, 'automatic' );
+		$previous_options = $GLOBALS['ran_booster_webhook_display_test_options'] ?? null;
+		try {
+			$GLOBALS['ran_booster_webhook_display_test_options'] = array(
+				'date_format' => 'F j, Y',
+				'time_format' => 'g:i a',
+			);
+			$html = $this->render( $this->details( '2026-12-06T22:00:00Z' ), 1, 0, 0, 'automatic' );
 
-		self::assertStringContainsString( '<time datetime="2026-08-20T01:02:03Z">2026-08-20T01:02:03Z</time>', $html );
-		self::assertStringContainsString( 'Signed delivery received; last verified on 2026-08-20T01:02:03Z.', $html );
-		self::assertStringContainsString( '>Active</span>', $html );
-		self::assertStringContainsString( '1 of 1 set to Automatic', $html );
-		self::assertStringNotContainsString( '>Never<', $html );
+			self::assertStringContainsString( '<time datetime="2026-12-06T22:00:00Z">December 6, 2026 10:00 pm</time>', $html );
+			self::assertStringContainsString( 'Signed delivery received; last verified on December 6, 2026 10:00 pm.', $html );
+			self::assertStringContainsString( '>Active</span>', $html );
+			self::assertStringContainsString( '1 of 1 set to Automatic', $html );
+			self::assertStringNotContainsString( '>Never<', $html );
+		} finally {
+			if ( null === $previous_options ) {
+				unset( $GLOBALS['ran_booster_webhook_display_test_options'] );
+			} else {
+				$GLOBALS['ran_booster_webhook_display_test_options'] = $previous_options;
+			}
+		}
 	}
 
 	public function test_repository_details_card_is_hidden_when_empty_and_renders_provider_supplied_rows(): void {
@@ -96,29 +109,11 @@ final class ManagementHistoryDetailsTest extends TestCase {
 		}
 	}
 
-	public function test_the_history_css_is_scoped_to_the_record_cards(): void {
+	public function test_retired_history_and_record_card_css_remains_absent(): void {
 		$css = file_get_contents( dirname( __DIR__, 2 ) . '/assets/ran-booster/30-provider-cards.css' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads a stylesheet in a test.
 		self::assertIsString( $css );
 		self::assertStringNotContainsString( 'repository-detail__history', $css );
-		$rows = array(
-			'\.ran-booster-repository-detail__fact-label \{' => array( 'color: var(--ran-booster-text-muted);', 'font-size: var(--ran-booster-font-size-md);', 'font-weight: 400;' ),
-			'\.ran-booster-repository-detail__facts \{' => array( 'gap: var(--ran-booster-space-16);' ),
-			'> div \{'                                  => array( 'gap: var(--ran-booster-space-4);' ),
-		);
-		foreach ( $rows as $selector => $declarations ) {
-			if ( 1 !== preg_match( '/\.ran-booster-admin\n\t\.ran-booster-repository-detail__record\n(?:\t[^\n{]*\n)*?\t?' . $selector . '([^}]*)\}/', $css, $m ) ) {
-				self::fail( 'Scoped rule ' . stripslashes( $selector ) . ' is missing.' );
-			}
-			foreach ( $declarations as $declaration ) {
-				self::assertStringContainsString( $declaration, $m[1] );
-			}
-		}
-		self::assertSame( 1, preg_match( '/\.ran-booster-admin \.ran-booster-repository-detail__record \{\n\tcontainer-type: inline-size;\n\}/', $css ), 'The record card must be an inline-size container.' );
-		if ( 1 !== preg_match( '/@container \(min-width: 400px\) \{\n\t\.ran-booster-admin\n\t\t\.ran-booster-repository-detail__record\n\t\t\.ran-booster-repository-detail__facts\n\t\t> div \{([^}]*)\}/', $css, $inline ) ) {
-			self::fail( 'The container rule for record card facts is missing.' );
-		}
-		self::assertStringContainsString( 'grid-template-columns: minmax(140px, 0.4fr) minmax(0, 1fr);', $inline[1] );
-		self::assertStringContainsString( 'align-items: center;', $inline[1] );
+		self::assertStringNotContainsString( 'repository-detail__record', $css );
 		self::assertStringNotContainsString( 'repository-detail__summary', $css );
 		self::assertSame( 0, preg_match( '/\n\.ran-booster-admin \.ran-booster-repository-detail__(group-heading|fact-label)/', $css ) );
 	}

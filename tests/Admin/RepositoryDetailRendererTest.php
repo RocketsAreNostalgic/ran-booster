@@ -456,28 +456,71 @@ final class RepositoryDetailRendererTest extends TestCase {
 		self::assertLessThan( $events_pos, $secret_pos );
 
 		// Reuses copy-displayed-value for Payload URL and secret-field pattern (masked input, hidden/disabled eye, disabled copy).
+		// With a saved secret selected initially, the saved-secret hint is visible, the editable secret wrapper is hidden, and the dialog footer shows only Close.
 		self::assertStringContainsString( 'class="ran-booster-copy-value" data-copy-value-tools', $html );
 		self::assertStringContainsString( '<code>application/json</code>', $html );
 		self::assertStringContainsString( 'Replace &quot;Repo hook&quot; with a new value', $html );
 		self::assertStringContainsString( 'name="ran_booster[target]" value="Owner/Repo" data-ran-booster-manual-secret-target', $html );
 		self::assertStringContainsString( 'data-profile-target="Owner/Repo"', $html );
+		self::assertStringContainsString( 'data-ran-booster-manual-saved-hint>Saved secrets can’t be shown again.</p>', $html );
+		self::assertStringContainsString( 'data-ran-booster-manual-secret-editor data-webhook-secret-tools data-copy-value-tools hidden>', $html );
 		self::assertStringContainsString( 'id="ran-booster-manual-webhook-secret" type="password"', $html );
 		self::assertStringContainsString( 'data-webhook-secret-visibility', $html );
 		self::assertStringContainsString( 'hidden disabled><span class="dashicons dashicons-visibility" data-webhook-secret-visibility-icon', $html );
 		self::assertStringContainsString( 'aria-label="Copy secret" title="Copy secret" disabled', $html );
+		self::assertStringContainsString( '<strong>Copy the secret before saving.</strong> Booster won’t show it again.', $html );
+		self::assertStringNotContainsString( 'Booster will not reveal a saved secret again.', $html );
 		self::assertStringContainsString( '>Save webhook secret</button>', $html );
 		self::assertStringContainsString( 'Just the push event', $html );
+		self::assertStringContainsString( 'data-ran-booster-manual-secret-cancel hidden>Cancel</button>', $html );
+		self::assertStringContainsString( 'data-ran-booster-manual-secret-save hidden>Save webhook secret</button>', $html );
+		self::assertStringContainsString( 'data-ran-booster-manual-setup-close>Close</button>', $html );
+		$closing_pos = strpos( $html, 'Booster verifies the webhook when its first delivery arrives.' );
+		self::assertIsInt( $closing_pos );
+		self::assertGreaterThan( $events_pos, $closing_pos );
 
-		// When the repository has no replaceable manual repository secret yet, shows "New repository secret" and leaves hidden id empty.
-		$manual_setup['repository_profile'] = null;
+		// When a non-replaceable repository secret (e.g. Booster-created) exists, NEITHER New nor Replace nor an editable form is rendered.
+		$assisted_setup                       = $manual_setup;
+		$assisted_setup['repository_profile'] = null;
+		$manual_setup_backup                  = $manual_setup;
+		$manual_setup                         = $assisted_setup;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider/manual-setup.php';
+		$assisted_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'data-ran-booster-manual-saved-hint>Saved secrets can’t be shown again.</p>', $assisted_html );
+		self::assertStringNotContainsString( '>New repository secret</option>', $assisted_html );
+		self::assertStringNotContainsString( 'value="__replace__"', $assisted_html );
+		self::assertStringNotContainsString( 'data-ran-booster-manual-secret-form', $assisted_html );
+		self::assertStringNotContainsString( 'Save webhook secret', $assisted_html );
+		self::assertStringContainsString( 'data-ran-booster-manual-setup-close>Close</button>', $assisted_html );
+
+		// When the repository has only an owner secret (no repository secret yet), shows "New repository secret" and leaves hidden id empty.
+		$manual_setup                        = $manual_setup_backup;
+		$manual_setup['profiles']            = array( $manual_setup_backup['profiles'][1] );
+		$manual_setup['selected_profile_id'] = 'wh_owner_1';
+		$manual_setup['repository_profile']  = null;
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/provider/manual-setup.php';
 		$new_html = (string) ob_get_clean();
 		self::assertStringContainsString( '>New repository secret</option>', $new_html );
 		self::assertStringContainsString( 'name="ran_booster[id]" value="" data-ran-booster-manual-secret-id', $new_html );
 		self::assertStringContainsString( 'name="ran_booster[target]" value="owner/repo" data-ran-booster-manual-secret-target', $new_html );
+		self::assertStringContainsString( 'data-ran-booster-manual-secret-editor data-webhook-secret-tools data-copy-value-tools hidden>', $new_html );
 
-		// When saving is disabled without a disabled reason (e.g. provider has no repository scope), omit "Copy the secret before saving.".
+		// When no saved secrets exist, "New repository secret" is selected and the editable secret field is visible initially.
+		$manual_setup['profiles']            = array();
+		$manual_setup['selected_profile_id'] = '';
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider/manual-setup.php';
+		$empty_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'value="__new__" data-profile-id="" data-profile-label="owner/repo" data-profile-target="owner/repo" selected="selected">New repository secret</option>', $empty_html );
+		self::assertStringContainsString( 'data-ran-booster-manual-saved-hint hidden>Saved secrets can’t be shown again.</p>', $empty_html );
+		self::assertStringContainsString( 'data-ran-booster-manual-secret-editor data-webhook-secret-tools data-copy-value-tools>', $empty_html );
+		self::assertStringContainsString( 'data-ran-booster-manual-secret-cancel>Cancel</button>', $empty_html );
+		self::assertStringContainsString( 'data-ran-booster-manual-secret-save>Save webhook secret</button>', $empty_html );
+		self::assertStringContainsString( 'data-ran-booster-manual-setup-close hidden>Close</button>', $empty_html );
+
+		// When saving is disabled without a disabled reason (e.g. provider has no repository scope), omit "Copy the secret before saving." and Save.
 		$manual_setup['can_save_secret']      = false;
 		$manual_setup['save_disabled_reason'] = '';
 		ob_start();
@@ -485,6 +528,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 		$no_scope_html = (string) ob_get_clean();
 		self::assertStringNotContainsString( 'Copy the secret before saving.', $no_scope_html );
 		self::assertStringNotContainsString( 'Save webhook secret', $no_scope_html );
+		self::assertStringNotContainsString( 'data-ran-booster-manual-secret-form', $no_scope_html );
 	}
 
 	public function test_sidebar_counts_branch_packages_only_and_hides_automatic_count_and_last_verified_on_releases_only_repos(): void {

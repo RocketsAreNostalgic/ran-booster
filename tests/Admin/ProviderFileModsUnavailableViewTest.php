@@ -1253,7 +1253,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		};
 
 		// 1. Booster-created (origin => assisted) repository secret is shown in use & listed as saved,
-		//    but NEVER offered as Replace and NEVER written into the no-JS hidden id input.
+		//    and NEITHER "New repository secret" NOR "Replace" nor an editable save form is rendered.
 		$assisted_html = $this->render_provider(
 			'overview',
 			array(),
@@ -1278,10 +1278,17 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		);
 		self::assertStringContainsString( 'Booster managed hook (Fixture repository)', $assisted_html );
 		self::assertStringContainsString( 'value="saved:wh_000000000000000000000001"', $assisted_html );
-		self::assertStringContainsString( '>New repository secret</option>', $assisted_html );
-		self::assertStringContainsString( 'name="ran_booster[id]" value="" data-ran-booster-manual-secret-id', $assisted_html );
+		self::assertStringContainsString( 'Saved secrets can’t be shown again.', $assisted_html );
+		self::assertStringContainsString( 'Booster verifies the webhook when its first delivery arrives.', $assisted_html );
+		self::assertStringContainsString( 'data-ran-booster-manual-setup-close>Close</button>', $assisted_html );
+		self::assertStringNotContainsString( '>New repository secret</option>', $assisted_html );
+		self::assertStringNotContainsString( 'value="__new__"', $assisted_html );
 		self::assertStringNotContainsString( 'value="__replace__"', $assisted_html );
 		self::assertStringNotContainsString( 'Replace &quot;Booster managed hook&quot;', $assisted_html );
+		self::assertStringNotContainsString( 'data-ran-booster-manual-secret-form', $assisted_html );
+		self::assertStringNotContainsString( 'data-ran-booster-manual-secret-editor', $assisted_html );
+		self::assertStringNotContainsString( 'Copy the secret before saving.', $assisted_html );
+		self::assertStringNotContainsString( 'Save webhook secret', $assisted_html );
 
 		// 2. Conflicting authority_id at the same locator is rejected everywhere (not listed, not in sidebar, not Replace).
 		$conflict_html = $this->render_provider(

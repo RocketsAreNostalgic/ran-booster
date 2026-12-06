@@ -333,7 +333,7 @@ final class RepositoryDetailRenderer {
 				<p class="ran-booster-summary-grid__label"><?php esc_html_e( 'Last verified', 'ran-booster' ); ?></p>
 				<p class="ran-booster-package-summary__value">
 					<?php if ( null !== $verified_at ) { ?>
-						<time datetime="<?php echo esc_attr( $verified_at ); ?>"><?php echo esc_html( $verified_at ); ?></time>
+						<time datetime="<?php echo esc_attr( $verified_at ); ?>"><?php echo esc_html( WebhookDisplayModel::format_verified_at( $verified_at ) ); ?></time>
 					<?php } else { ?>
 						<?php esc_html_e( 'Never', 'ran-booster' ); ?>
 					<?php } ?>

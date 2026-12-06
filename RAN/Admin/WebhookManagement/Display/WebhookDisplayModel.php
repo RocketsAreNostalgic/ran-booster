@@ -171,13 +171,47 @@ final class WebhookDisplayModel {
 		return __( 'Signed delivery received', 'ran-booster' );
 	}
 
+	/**
+	 * Format an ISO-8601 UTC verification timestamp using the site's date and time format.
+	 * Falls back to the raw ISO string when parsing or WordPress formatting is unavailable.
+	 */
+	public static function format_verified_at( string $iso ): string {
+		$trimmed = trim( $iso );
+		if ( '' === $trimmed ) {
+			return $iso;
+		}
+		$has_wp_date    = function_exists( __NAMESPACE__ . '\\wp_date' ) || function_exists( 'wp_date' );
+		$has_get_option = function_exists( __NAMESPACE__ . '\\get_option' ) || function_exists( 'get_option' );
+		if ( ! $has_wp_date || ! $has_get_option ) {
+			return $iso;
+		}
+		try {
+			$timestamp = ( new \DateTimeImmutable( $trimmed, new \DateTimeZone( 'UTC' ) ) )->getTimestamp();
+		} catch ( \Throwable ) {
+			return $iso;
+		}
+		$date_format = get_option( 'date_format' );
+		$time_format = get_option( 'time_format' );
+		$format      = trim(
+			( is_string( $date_format ) ? trim( $date_format ) : '' )
+			. ' '
+			. ( is_string( $time_format ) ? trim( $time_format ) : '' )
+		);
+		if ( '' === $format ) {
+			return $iso;
+		}
+		$formatted = wp_date( $format, $timestamp );
+
+		return is_string( $formatted ) && '' !== $formatted ? $formatted : $iso;
+	}
+
 	/** Shared delivery-state line for the Push-to-Deploy card. */
 	public static function state_line( bool $has_branch_consumer, ?string $verified_at ): string {
 		if ( null !== $verified_at ) {
 			return sprintf(
-				/* translators: %s: UTC time of the most recent verified signed webhook delivery. */
+				/* translators: %s: formatted date and time of the most recent verified signed webhook delivery. */
 				__( 'Signed delivery received; last verified on %s.', 'ran-booster' ),
-				$verified_at
+				self::format_verified_at( $verified_at )
 			);
 		}
 		if ( ! $has_branch_consumer ) {
@@ -804,7 +838,7 @@ final class WebhookDisplayModel {
 			array(
 				'key'      => 'core:webhook-last-verified',
 				'label'    => __( 'Last verified', 'ran-booster' ),
-				'value'    => $verified ? $verified_at : __( 'Never', 'ran-booster' ),
+				'value'    => $verified ? self::format_verified_at( $verified_at ) : __( 'Never', 'ran-booster' ),
 				'tone'     => $verified ? '' : 'neutral',
 				'datetime' => $verified ? $verified_at : '',
 			),

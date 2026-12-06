@@ -325,10 +325,15 @@ if ( ! function_exists( 'wp_json_encode' ) ) {
 
 if ( ! function_exists( 'wp_date' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
-	function wp_date( string $format ): string {
-		unset( $format );
+	function wp_date( string $format, ?int $timestamp = null ): string {
+		if ( null !== $timestamp ) {
+			return gmdate( $format, $timestamp );
+		}
+		if ( 'Y' === $format ) {
+			return (string) ( $GLOBALS['ran_booster_admin_view_year'] ?? '2026' );
+		}
 
-		return (string) ( $GLOBALS['ran_booster_admin_view_year'] ?? '2026' );
+		return gmdate( $format );
 	}
 }
 

@@ -94,21 +94,10 @@
 }
 
 .ran-booster-admin
-	:is(
-		.ran-booster-repository-webhook-section,
-		.ran-booster-repository-release-section
-	)
+	.ran-booster-repository-webhook-section
 	> .ran-wp-ui-card
 	.ran-booster-settings-section__body {
 	container-type: inline-size;
-}
-
-/* The header row carries the title, the delivery badge and the settings link; an optional strapline sits under it. */
-.ran-booster-admin .ran-booster-repository-publishing__row {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--ran-booster-space-12);
 }
 
 .ran-booster-admin .ran-booster-repository-publishing__heading {
@@ -117,22 +106,6 @@
 	flex-wrap: wrap;
 	gap: var(--ran-booster-space-8);
 	min-inline-size: 0;
-}
-
-.ran-booster-admin .ran-booster-repository-publishing__subheading {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: var(--ran-booster-space-8);
-	margin: 0 0 var(--ran-booster-space-8);
-	font-size: var(--ran-booster-font-size-lg);
-}
-
-/* The strapline sits one heading gap under the sub-heading row (which carries that gap itself) and a section gap above the steps. */
-.ran-booster-admin
-	.ran-booster-repository-publishing__tier
-	> .ran-booster-repository-publishing__strapline {
-	margin-block: 0 var(--ran-booster-space-16);
 }
 
 .ran-booster-admin .ran-booster-repository-webhook-management__notices {
@@ -241,6 +214,16 @@
 }
 
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__saved-hint {
+	margin: 0;
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__closing {
+	margin: var(--ran-booster-space-16) 0 0;
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-manual-setup__secret-actions {
 	display: flex;
 	flex-wrap: wrap;
@@ -250,7 +233,25 @@
 }
 
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
-	.ran-booster-manual-setup__secret-actions[hidden] {
+	.ran-booster-manual-setup__footer {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--ran-booster-space-8);
+}
+
+.ran-booster-ui-dialog-portal .ran-booster-manual-setup__secret-actions,
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	:is(
+		.ran-booster-manual-setup__secret-field,
+		.ran-booster-manual-setup__saved-hint,
+		.ran-booster-manual-setup__secret-actions,
+		.ran-booster-manual-setup__footer
+	)[hidden],
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__footer
+	[hidden] {
 	display: none;
 }
 
@@ -263,48 +264,6 @@
 
 .ran-booster-admin .ran-booster-repository-webhook-management__result .notice {
 	margin: 0;
-}
-
-.ran-booster-admin .ran-booster-webhook-step {
-	display: grid;
-	grid-template-columns: var(--ran-booster-space-20) minmax(0, 1fr);
-	column-gap: var(--ran-booster-space-10);
-
-	/* Rows pack under the heading; spare height from taller neighbours stays below the text. */
-	grid-template-rows: auto 1fr;
-	align-content: start;
-	min-inline-size: 0;
-
-	/* WordPress adds a 6px bottom margin to every li, which shortens all but the last step in a row. */
-	margin: 0;
-	padding: var(--ran-booster-space-12);
-	border: 1px solid var(--ran-booster-divider);
-	background: var(--ran-booster-surface-subtle);
-}
-
-.ran-booster-admin .ran-booster-webhook-step > .ran-booster-status-icon {
-	grid-row: span 2;
-}
-
-.ran-booster-admin .ran-booster-webhook-step strong {
-	display: block;
-	overflow-wrap: break-word;
-	color: var(--ran-booster-text);
-}
-
-.ran-booster-admin .ran-booster-webhook-step p {
-	margin: var(--ran-booster-space-4) 0 0;
-	color: var(--ran-booster-text-muted);
-}
-
-.ran-booster-admin .ran-booster-repository-release-readiness__body {
-	padding-block: var(--ran-booster-space-12) 0;
-}
-
-.ran-booster-admin
-	.ran-booster-repository-release-readiness__body
-	.ran-booster-readiness-item {
-	padding-inline: 0;
 }
 
 @media screen and (max-width: 782px) {

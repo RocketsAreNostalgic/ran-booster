@@ -2186,11 +2186,17 @@
 		) {
 			return manualSetupResets.get(content) || null;
 		}
-		const form = content.querySelector(
-			'[data-ran-booster-manual-secret-form]'
-		);
 		const select = content.querySelector(
 			'[data-ran-booster-manual-secret-select]'
+		);
+		const footer = content.querySelector(
+			'[data-ran-booster-manual-setup-footer]'
+		);
+		const closeButton = footer?.querySelector(
+			'[data-ran-booster-manual-setup-close]'
+		);
+		const form = content.querySelector(
+			'[data-ran-booster-manual-secret-form]'
 		);
 		const toolRoot = content.querySelector('[data-webhook-secret-tools]');
 		const secretInput = toolRoot?.querySelector(
@@ -2201,19 +2207,80 @@
 		);
 		const copy = toolRoot?.querySelector('[data-copy-value-button]');
 		const status = toolRoot?.querySelector('[data-copy-value-status]');
-		if (
-			!form ||
-			!select ||
-			!toolRoot ||
-			!secretInput ||
-			!visibility ||
-			!copy ||
-			!status
-		) {
+		const hasEditableForm = Boolean(
+			form &&
+			select &&
+			toolRoot &&
+			secretInput &&
+			visibility &&
+			copy &&
+			status
+		);
+		if (!hasEditableForm && !footer && !select) {
 			return null;
 		}
 		if (content.dataset) {
 			content.dataset.ranBoosterManualSetupBound = 'true';
+		}
+
+		let inDialog = false;
+		const savedHint = content.querySelector(
+			'[data-ran-booster-manual-saved-hint]'
+		);
+		const dialogCancel = footer?.querySelector(
+			'[data-ran-booster-manual-secret-cancel]'
+		);
+		const dialogSave = footer?.querySelector(
+			'[data-ran-booster-manual-secret-save]'
+		);
+
+		if (closeButton) {
+			closeButton.addEventListener('click', function () {
+				activeManualSetupDialog?.close();
+			});
+		}
+
+		if (!hasEditableForm) {
+			function resetReadOnly() {
+				if (select) {
+					const initial = select.dataset?.initialValue ?? '';
+					const hasInitial = Array.from(select.options || []).some(
+						(option) => option.value === initial
+					);
+					select.value = hasInitial
+						? initial
+						: select.options?.[0]?.value || '';
+				}
+				if (savedHint) {
+					savedHint.hidden = !(select?.value || '').startsWith(
+						'saved:'
+					);
+				}
+				if (dialogCancel) {
+					dialogCancel.hidden = true;
+				}
+				if (dialogSave) {
+					dialogSave.hidden = true;
+				}
+				if (closeButton) {
+					closeButton.hidden = false;
+				}
+			}
+
+			const readOnlyState = {
+				footer,
+				reset: resetReadOnly,
+				setDialogMode(next) {
+					inDialog = Boolean(next);
+					if (footer) {
+						footer.hidden = !inDialog;
+					}
+					resetReadOnly();
+				},
+			};
+			manualSetupResets.set(content, readOnlyState);
+			resetReadOnly();
+			return readOnlyState;
 		}
 
 		initWebhookSecretTools(content);
@@ -2227,12 +2294,12 @@
 		const targetInput = form.querySelector(
 			'[data-ran-booster-manual-secret-target]'
 		);
-		const actions = form.querySelector(
+		const inlineActions = form.querySelector(
 			'[data-ran-booster-manual-secret-actions]'
 		);
-		const cancelButton = form.querySelector(
-			'[data-ran-booster-manual-secret-cancel]'
-		);
+		const cancelButton =
+			dialogCancel ||
+			form.querySelector('[data-ran-booster-manual-secret-cancel]');
 		const errorRegion = form.querySelector(
 			'[data-ran-booster-admin-mutation-error]'
 		);
@@ -2274,9 +2341,22 @@
 						targetInput.defaultValue ||
 						'';
 				}
+				toolRoot.hidden = false;
+				if (savedHint) {
+					savedHint.hidden = true;
+				}
 				secretInput.disabled = false;
-				if (actions) {
-					actions.hidden = false;
+				if (inlineActions) {
+					inlineActions.hidden = inDialog;
+				}
+				if (dialogCancel) {
+					dialogCancel.hidden = false;
+				}
+				if (dialogSave) {
+					dialogSave.hidden = false;
+				}
+				if (closeButton) {
+					closeButton.hidden = true;
 				}
 				if (generateNow) {
 					resetClipboard(copy);
@@ -2309,6 +2389,9 @@
 							status.dataset.generationFailedMessage || '';
 						status.classList.remove('screen-reader-text');
 					}
+				} else {
+					secretInput.value = '';
+					resetWebhookSecretTools(toolRoot);
 				}
 				return;
 			}
@@ -2316,12 +2399,25 @@
 			secretInput.value = '';
 			secretInput.disabled = true;
 			resetWebhookSecretTools(toolRoot);
-			if (actions) {
-				actions.hidden = true;
+			toolRoot.hidden = true;
+			if (savedHint) {
+				savedHint.hidden = !selectedValue.startsWith('saved:');
+			}
+			if (inlineActions) {
+				inlineActions.hidden = true;
+			}
+			if (dialogCancel) {
+				dialogCancel.hidden = true;
+			}
+			if (dialogSave) {
+				dialogSave.hidden = true;
+			}
+			if (closeButton) {
+				closeButton.hidden = false;
 			}
 		}
 
-		function reset() {
+		function reset(generateIfEditable = false) {
 			const initial = select.dataset?.initialValue ?? '';
 			const hasInitial = Array.from(select.options || []).some(
 				(option) => option.value === initial
@@ -2329,7 +2425,9 @@
 			select.value = hasInitial
 				? initial
 				: select.options?.[0]?.value || '';
-			syncState(false);
+			syncState(
+				Boolean(generateIfEditable) && isNewOrReplace(select.value)
+			);
 		}
 
 		select.addEventListener('change', function () {
@@ -2338,7 +2436,16 @@
 
 		if (cancelButton) {
 			cancelButton.addEventListener('click', function () {
-				reset();
+				const initial = select.dataset?.initialValue ?? '';
+				if (
+					inDialog &&
+					isNewOrReplace(initial) &&
+					activeManualSetupDialog
+				) {
+					activeManualSetupDialog.close();
+					return;
+				}
+				reset(false);
 			});
 		}
 
@@ -2374,9 +2481,26 @@
 			}
 		});
 
-		manualSetupResets.set(content, reset);
-		reset();
-		return reset;
+		const state = {
+			footer,
+			reset,
+			setDialogMode(next) {
+				inDialog = Boolean(next);
+				if (footer) {
+					footer.hidden = !inDialog;
+				}
+				if (inlineActions) {
+					inlineActions.hidden =
+						inDialog || !isNewOrReplace(select.value || '');
+				}
+			},
+		};
+		manualSetupResets.set(content, state);
+		const isHiddenDialogSource = Boolean(
+			content.closest?.('[data-ran-booster-manual-setup-source]')
+		);
+		reset(!isHiddenDialogSource);
+		return state;
 	}
 
 	function initManualWebhookSetup(root = document) {
@@ -2414,14 +2538,17 @@
 					if (!content) {
 						return;
 					}
-					const reset = initManualSetupContent(content);
-					reset?.();
+					const state = initManualSetupContent(content);
+					const footer = state?.footer || null;
+					state?.setDialogMode(true);
+					state?.reset(true);
 					if (typeof window.ranBoosterOpenDialog === 'function') {
 						const handle = window.ranBoosterOpenDialog(
 							button,
 							content,
 							{
 								title: __('Manual setup', 'ran-booster'),
+								footer,
 								closeLabel: __('Close', 'ran-booster'),
 								className: 'ran-booster-manual-setup-dialog',
 								disablePointerDismissal: true,
@@ -2429,7 +2556,8 @@
 									if (activeManualSetupDialog === handle) {
 										activeManualSetupDialog = null;
 									}
-									reset?.();
+									state?.setDialogMode(false);
+									state?.reset(false);
 								},
 							}
 						);
@@ -2438,6 +2566,8 @@
 							return;
 						}
 					}
+					state?.setDialogMode(false);
+					state?.reset(true);
 					source.classList.toggle('hide-if-js');
 				});
 			}

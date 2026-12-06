@@ -548,15 +548,22 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 					$manual_webhooks_url = $provider_webhook_action['url'];
 				}
 			}
+			$manual_has_repo_profile = false;
+			foreach ( $manual_profiles as $manual_profile_item ) {
+				if ( ! empty( $manual_profile_item['is_repository'] ) ) {
+					$manual_has_repo_profile = true;
+					break;
+				}
+			}
 			$manual_save_disabled_reason = '';
 			if ( $credentials_read_only ) {
 				$manual_save_disabled_reason = __( 'This site does not allow file changes, so Booster cannot change saved credentials.', 'ran-booster' );
 			} elseif ( $storage_unavailable ) {
 				$manual_save_disabled_reason = __( 'Saved credentials are unavailable.', 'ran-booster' );
-			} elseif ( null === $editable_repository_profile && $webhook_at_capacity ) {
+			} elseif ( null === $editable_repository_profile && ! $manual_has_repo_profile && $webhook_at_capacity ) {
 				$manual_save_disabled_reason = $webhook_capacity_note;
 			}
-			$can_save_manual_secret = $has_webhook_settings && $has_repository_scope && '' === $manual_save_disabled_reason;
+			$can_save_manual_secret = $has_webhook_settings && $has_repository_scope && '' === $manual_save_disabled_reason && ( null !== $editable_repository_profile || ! $manual_has_repo_profile );
 			$manual_setup_html      = '';
 			if ( ! empty( $provider['capabilities']['webhooks'] ) ) {
 				$manual_interaction_values = wp_json_encode(

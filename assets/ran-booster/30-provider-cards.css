@@ -289,22 +289,9 @@
 	margin: 0;
 }
 
-.ran-booster-admin .ran-booster-repository-detail__header {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: flex-start;
-	justify-content: space-between;
-	gap: var(--ran-booster-space-12);
-	margin-block-end: var(--ran-booster-card-gap);
-}
-
 .ran-booster-admin .ran-booster-repository-detail__tabs {
 	max-inline-size: 100%;
 	margin-block: 0 var(--ran-booster-card-gap);
-}
-
-.ran-booster-admin .ran-booster-repository-detail__header p {
-	margin-block: var(--ran-booster-card-heading-gap) 0;
 }
 
 .ran-booster-admin .ran-booster-repository-detail__layout {
@@ -316,17 +303,6 @@
 
 .ran-booster-admin .ran-booster-repository-detail__main {
 	min-inline-size: 0;
-}
-
-.ran-booster-admin .ran-booster-repository-release-section,
-.ran-booster-admin
-	.ran-booster-repository-release-section
-	.ran-booster-settings-section__body,
-.ran-booster-admin
-	.ran-booster-repository-release-section
-	.ran-booster-package-disclosure__body {
-	min-inline-size: 0;
-	overflow-wrap: anywhere;
 }
 
 .ran-booster-admin
@@ -558,45 +534,6 @@
 		.ran-booster-repository-detail__facts
 		> div {
 		grid-template-columns: minmax(0, 1fr);
-	}
-}
-
-/* Record cards: muted row labels and one stacked rhythm. */
-.ran-booster-admin
-	.ran-booster-repository-detail__record
-	.ran-booster-repository-detail__facts {
-	gap: var(--ran-booster-space-16);
-}
-
-.ran-booster-admin
-	.ran-booster-repository-detail__record
-	.ran-booster-repository-detail__facts
-	> div {
-	gap: var(--ran-booster-space-4);
-	grid-template-columns: minmax(0, 1fr);
-}
-
-.ran-booster-admin
-	.ran-booster-repository-detail__record
-	.ran-booster-repository-detail__fact-label {
-	color: var(--ran-booster-text-muted);
-	font-size: var(--ran-booster-font-size-md);
-	font-weight: 400;
-}
-
-/* Record cards: a value sits beside its label when the card is wide enough, and wraps beneath it when narrow. */
-.ran-booster-admin .ran-booster-repository-detail__record {
-	container-type: inline-size;
-}
-
-@container (min-width: 400px) {
-	.ran-booster-admin
-		.ran-booster-repository-detail__record
-		.ran-booster-repository-detail__facts
-		> div {
-		align-items: center;
-		gap: var(--ran-booster-space-8);
-		grid-template-columns: minmax(140px, 0.4fr) minmax(0, 1fr);
 	}
 }
 

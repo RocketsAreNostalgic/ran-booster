@@ -28,6 +28,26 @@ class ProviderProfileAdminController {
 	);
 	private RepositoryBranchCheckEvidenceStore $branch_check_evidence;
 	private ?ProviderCode $validation_response_provider = null;
+	/** @var array<string, array<string, string>> */
+	private static array $pending_field_errors = array();
+	/** @var array<string, array{kind: string, id: string}> */
+	private static array $pending_confirm = array();
+
+	/** @return array<string, string> */
+	public static function take_field_errors( string $provider ): array {
+		$errors = self::$pending_field_errors[ $provider ] ?? array();
+		unset( self::$pending_field_errors[ $provider ] );
+
+		return $errors;
+	}
+
+	/** @return array{kind: string, id: string}|null */
+	public static function take_pending_confirm( string $provider ): ?array {
+		$pending = self::$pending_confirm[ $provider ] ?? null;
+		unset( self::$pending_confirm[ $provider ] );
+
+		return $pending;
+	}
 	public function __construct(
 		private Dashboard $dashboard,
 		private ProviderRegistry $providers,
@@ -51,6 +71,7 @@ class ProviderProfileAdminController {
 		$action              = is_string( $request['action'] ?? null ) ? $request['action'] : '';
 		$interaction_request = null;
 		$rotated_webhook     = null;
+		$provider            = null;
 		try {
 			$provider = $this->provider_code( $request );
 			if ( null !== $this->interaction ) {
@@ -67,17 +88,27 @@ class ProviderProfileAdminController {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 				throw new CredentialRequestException( __( 'This site does not allow file changes, so Booster cannot change saved credentials.', 'ran-booster' ) );
 			}
-			$id = $this->profile_id( $request );
+			$id        = $this->profile_id( $request );
+			$confirmed = '1' === ( $request['confirmed'] ?? null );
 			if ( 'delete-access-profile' === $action ) {
+				if ( ! $confirmed ) {
+					$this->require_delete_confirmation( $provider, 'delete-credential', $id );
+					return;
+				}
 				$message = $this->delete_access_profile( $provider, $id );
 			} elseif ( 'delete-webhook-profile' === $action ) {
+				if ( ! $confirmed ) {
+					$this->require_delete_confirmation( $provider, 'delete-webhook-secret', $id );
+					return;
+				}
 				$message = $this->delete_webhook_profile( $provider, $id );
 			} else {
 				$label = is_string( $request['label'] ?? null )
 					? sanitize_text_field( wp_unslash( $request['label'] ) )
 					: '';
 				if ( '' === trim( $label ) ) {
-					throw new CredentialRequestException( __( 'Enter a label for this credential.', 'ran-booster' ) );
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+					throw new CredentialRequestException( __( 'Enter a label for this credential.', 'ran-booster' ), field: 'label' );
 				}
 				$message = 'save-access-profile' === $action
 					? $this->save_access_profile( $request, $provider, $id, $label )
@@ -89,7 +120,7 @@ class ProviderProfileAdminController {
 			}
 			$this->complete_mutation( $message, $interaction_request );
 		} catch ( \Throwable $exception ) {
-			$this->profile_failure( $action, $interaction_request, $exception );
+			$this->profile_failure( $action, $interaction_request, $exception, $provider );
 		}
 	}
 
@@ -367,7 +398,7 @@ class ProviderProfileAdminController {
 		$kind_metadata = $this->provider_admin( $provider )->get_credential_kind( $kind );
 		if ( null === $kind_metadata ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Choose a supported credential type.', 'ran-booster' ) );
+			throw new CredentialRequestException( __( 'Choose a supported credential type.', 'ran-booster' ), field: 'kind' );
 		}
 		$submitted_configuration = is_array( $request['configuration'] ?? null )
 			? wp_unslash( $request['configuration'] )
@@ -378,24 +409,24 @@ class ProviderProfileAdminController {
 			$configuration[ $field->key ] = is_string( $value ) ? sanitize_text_field( $value ) : '';
 			if ( $field->required && '' === trim( $configuration[ $field->key ] ) ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-				throw new CredentialRequestException( __( 'Complete every required credential field.', 'ran-booster' ) );
+				throw new CredentialRequestException( __( 'Complete every required credential field.', 'ran-booster' ), field: 'configuration.' . $field->key );
 			}
 			if ( 'email' === $field->type && false === filter_var( $configuration[ $field->key ], FILTER_VALIDATE_EMAIL ) ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-				throw new CredentialRequestException( __( 'Enter a valid account email address.', 'ran-booster' ) );
+				throw new CredentialRequestException( __( 'Enter a valid account email address.', 'ran-booster' ), field: 'configuration.' . $field->key );
 			}
 		}
 		$secret = is_string( $request['secret'] ?? null ) ? trim( wp_unslash( $request['secret'] ) ) : '';
 		if ( null === $id && '' === $secret ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Enter the credential secret.', 'ran-booster' ) );
+			throw new CredentialRequestException( __( 'Enter the credential secret.', 'ran-booster' ), field: 'secret' );
 		}
 		$manual_expiry_submitted = array_key_exists( 'expires_on', $request );
 		$manual_expiry           = null;
 		if ( $manual_expiry_submitted ) {
 			if ( ! is_string( $request['expires_on'] ) ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-				throw new CredentialRequestException( __( 'Enter a valid credential expiry date.', 'ran-booster' ) );
+				throw new CredentialRequestException( __( 'Enter a valid credential expiry date.', 'ran-booster' ), field: 'expires_on' );
 			}
 			$manual_expiry = trim( wp_unslash( $request['expires_on'] ) );
 			$manual_expiry = '' === $manual_expiry ? null : $manual_expiry;
@@ -403,7 +434,7 @@ class ProviderProfileAdminController {
 				&& ( 1 !== preg_match( '/\A(\d{4})-(\d{2})-(\d{2})\z/D', $manual_expiry, $expiry_parts )
 					|| ! checkdate( (int) $expiry_parts[2], (int) $expiry_parts[3], (int) $expiry_parts[1] ) ) ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-				throw new CredentialRequestException( __( 'Enter a valid expiry / removal date.', 'ran-booster' ) );
+				throw new CredentialRequestException( __( 'Enter a valid expiry / removal date.', 'ran-booster' ), field: 'expires_on' );
 			}
 		}
 		$existing_manual_expiry = null;
@@ -422,12 +453,12 @@ class ProviderProfileAdminController {
 		}
 		if ( '' === $secret && null !== $manual_expiry && null !== $provider_expiry && $manual_expiry > $provider_expiry ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'The expiry / removal date cannot be later than the expiry reported by the Git provider.', 'ran-booster' ) );
+			throw new CredentialRequestException( __( 'The expiry / removal date cannot be later than the expiry reported by the Git provider.', 'ran-booster' ), field: 'expires_on' );
 		}
 		$self_destruct = isset( $request['self_destruct'] ) && '1' === $request['self_destruct'];
 		if ( $self_destruct && null === $manual_expiry ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Enter an expiry / removal date before enabling automatic removal.', 'ran-booster' ) );
+			throw new CredentialRequestException( __( 'Enter an expiry / removal date before enabling automatic removal.', 'ran-booster' ), field: 'expires_on' );
 		}
 		$manual_expiry_is_provider_fallback = '' === $secret
 			&& null === $existing_manual_expiry
@@ -509,16 +540,16 @@ class ProviderProfileAdminController {
 		$scope_metadata = $admin->get_webhook_scope( $scope );
 		if ( null === $scope_metadata ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Choose a supported webhook secret scope.', 'ran-booster' ) );
+			throw new CredentialRequestException( __( 'Choose a supported webhook secret scope.', 'ran-booster' ), field: 'scope' );
 		}
 
 		if ( $scope_metadata->requires_target && '' === trim( $target ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Enter the target for this webhook secret scope.', 'ran-booster' ) );
+			throw new CredentialRequestException( __( 'Enter the target for this webhook secret scope.', 'ran-booster' ), field: 'target' );
 		}
 		if ( null === $id && '' === $secret ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Enter the webhook secret.', 'ran-booster' ) );
+			throw new CredentialRequestException( __( 'Enter the webhook secret.', 'ran-booster' ), field: 'secret' );
 		}
 		$authority_id = '';
 		if ( 'repository' === $scope ) {
@@ -598,6 +629,28 @@ class ProviderProfileAdminController {
 				? self::rotation_args( $provider, $id, $nonce )
 				: array();
 	}
+	private function require_delete_confirmation( ProviderCode $provider, string $kind, ?string $id ): void {
+		$is_webhook = 'delete-webhook-secret' === $kind;
+		if ( null === $id ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( $is_webhook ? __( 'Choose a webhook secret to remove.', 'ran-booster' ) : __( 'Choose a repository credential to remove.', 'ran-booster' ) );
+		}
+		$profiles = $is_webhook ? $this->secrets->webhook_profiles( $provider ) : $this->secrets->credential_profiles( $provider );
+		$profile  = $profiles[ $id ] ?? null;
+		if ( ! is_array( $profile ) || ! empty( $profile['immutable'] ) || 'file' !== ( $profile['source'] ?? null ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( $is_webhook ? __( 'Choose a saved webhook secret to remove.', 'ran-booster' ) : __( 'Choose a saved repository credential to remove.', 'ran-booster' ) );
+		}
+		if ( $this->is_htmx_request() ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( __( 'Confirm this deletion before continuing.', 'ran-booster' ) );
+		}
+		self::$pending_confirm[ $provider->value ] = array(
+			'kind' => $kind,
+			'id'   => $id,
+		);
+	}
+
 	private function delete_access_profile( ProviderCode $provider, ?string $id ): string {
 		if ( null === $id ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
@@ -709,7 +762,8 @@ class ProviderProfileAdminController {
 	private function profile_failure(
 		string $action,
 		?SignedAdminInteractionRequest $request,
-		\Throwable $exception
+		\Throwable $exception,
+		?ProviderCode $provider = null
 	): void {
 		$storage_unavailable = $exception instanceof SecretsStorageUnavailable;
 		$actionable_error    = $storage_unavailable
@@ -723,6 +777,9 @@ class ProviderProfileAdminController {
 		// Render the authorized native credential failure in this POST so its
 		// allowlisted draft never needs a redirect, URL payload or persisted store.
 		if ( 'save-access-profile' === $action && ! $htmx_request ) {
+			if ( $provider instanceof ProviderCode && $exception instanceof CredentialRequestException && null !== $exception->field ) {
+				self::$pending_field_errors[ $provider->value ] = array( $exception->field => $error );
+			}
 			return;
 		}
 		if ( null === $request || null === $this->interaction ) {

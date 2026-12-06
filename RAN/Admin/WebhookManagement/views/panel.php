@@ -104,6 +104,7 @@ $selected_profile = is_string( $model['webhook_profile_id'] ?? null ) ? $model['
 				<input type="hidden" name="provider_code" value="<?php echo esc_attr( $model['provider_code'] ); ?>">
 				<input type="hidden" name="repository_id" value="<?php echo esc_attr( $model['repository_id'] ); ?>">
 				<input type="hidden" name="return_url" value="<?php echo esc_url( $model['return_url'] ); ?>">
+				<input type="hidden" name="ran_booster_confirmed" value="0" data-ran-booster-confirm-input>
 				<div id="repository-webhook-management-error"></div>
 					<div class="ran-booster-repository-webhook-management__field ran-booster-repository-webhook-management__field--wide">
 						<label class="ran-booster-public-lookup-profile__label" for="repository-webhook-management-saved-credential"><?php esc_html_e( 'Management credential', 'ran-booster' ); ?></label>

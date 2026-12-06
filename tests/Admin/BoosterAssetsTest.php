@@ -787,7 +787,6 @@ final class BoosterAssetsTest extends TestCase {
 			'ran-booster-55-extensions'                   => '55-extensions.css',
 			'ran-booster-60-packages'                     => '60-packages.css',
 			'ran-booster-65-package-settings'             => '65-package-settings.css',
-			'ran-booster-70-credential-dialog'            => '70-credential-dialog.css',
 			'ran-booster-styles'                          => '80-responsive.css',
 		);
 		$previous_handle = null;

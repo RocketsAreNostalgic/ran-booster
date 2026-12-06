@@ -33,7 +33,7 @@ final class ModalLocalisationTest extends TestCase {
 				'You are about to delete %1$s from this site. This removes its saved secret and cannot be undone.' => 'Cette suppression ne peut pas etre annulee : %1$s sera retire de ce site avec son secret.',
 				'Booster has verified that no managed package currently uses this credential.' => 'Booster a verifie qu’aucun paquet gere n’utilise cet identifiant.',
 				'This credential is the default for public repository lookup. Deleting it returns %1$s public lookup to Anonymous and the Git provider’s public API limits.' => 'Cet identifiant est celui de la recherche publique par defaut. Le supprimer rend la recherche publique de %1$s a Anonymous et aux limites de l’API publique du fournisseur.',
-				'Yes, delete credential'        => 'Oui, supprimer l’identifiant',
+				'Delete'                        => 'Supprimer',
 				'%1$s — already configured'     => '%1$s — deja configure',
 			),
 		);
@@ -51,15 +51,16 @@ final class ModalLocalisationTest extends TestCase {
 
 		self::assertStringContainsString( 'id="ran-booster-access-modal-title" class="ran-booster-dialog__title">Ajouter un identifiant de depot</h2>', $html );
 		self::assertStringContainsString( 'id="ran-booster-webhook-modal-title" class="ran-booster-dialog__title">Ajouter un secret webhook</h2>', $html );
-		self::assertSame( 2, substr_count( $html, 'aria-label="Fermer"' ) );
-		self::assertStringContainsString( '>Etiquette <input type="text" name="ran_booster[label]"', $html );
+		self::assertSame( 0, substr_count( $html, 'role="dialog"' ) );
+		self::assertSame( 3, substr_count( $html, 'data-dialog-footer' ) );
+		self::assertStringContainsString( '>Etiquette <input id="ran-booster-access-label" type="text" name="ran_booster[label]"', $html );
 		self::assertStringContainsString( 'placeholder="p. ex. acces de deploiement"', $html );
 		self::assertStringContainsString( 'placeholder="p. ex. webhooks d’organisation"', $html );
-		self::assertStringContainsString( '>Portee <select name="ran_booster[scope]"', $html );
+		self::assertStringContainsString( '>Portee <select id="ran-booster-webhook-scope" name="ran_booster[scope]"', $html );
 		self::assertStringContainsString( 'class="ran-booster-webhook-target-label">Cible</span>', $html );
 		self::assertStringContainsString( '>Enregistrer l’identifiant</button>', $html );
 		self::assertStringContainsString( '>Enregistrer le secret webhook</button>', $html );
-		self::assertStringContainsString( '>Oui, supprimer l’identifiant</button>', $html );
+		self::assertStringContainsString( '>Supprimer</button>', $html );
 		self::assertStringContainsString( 'id="ran-booster-delete-access-modal-description">Cette suppression ne peut pas etre annulee : <strong data-delete-credential-label></strong> sera retire de ce site avec son secret.</p>', $html );
 		self::assertStringContainsString( 'Booster a verifie qu’aucun paquet gere n’utilise cet identifiant.', $html );
 		self::assertStringContainsString( 'recherche publique de Provider &lt;data&gt; a Anonymous', $html );
@@ -68,7 +69,7 @@ final class ModalLocalisationTest extends TestCase {
 
 		self::assertStringContainsString( 'data-provider-label="Provider &lt;data&gt;"', $html );
 		self::assertStringContainsString( '>Provider credential kind</option>', $html );
-		self::assertStringContainsString( '>Provider field <input type="text"', $html );
+		self::assertStringContainsString( '>Provider field <input id="ran-booster-access-config-provider-field" type="text"', $html );
 		self::assertStringContainsString( 'placeholder="provider-field-placeholder" value=""', $html );
 		self::assertStringContainsString( '>Provider scope</option>', $html );
 		self::assertStringContainsString( 'data-target-label="Provider target"', $html );

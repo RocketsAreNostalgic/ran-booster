@@ -745,8 +745,63 @@ final class WebhookManagementControllerTest extends TestCase {
 		);
 	}
 
+	public function test_unconfirmed_remove_refuses_execution_and_redirects_to_signed_confirm_step(): void {
+		$provider = new ControllerTestLifecycleProvider();
+		$harness  = $this->harness( $provider );
+		// Even with the AdminInteractionFacade registered (as in production), a plain no-JS POST redirects to confirm.
+		$harness['controller']->use_admin_interaction_facade(
+			new class() implements \RAN\Admin\Interaction\AdminInteractionFacade {
+				public function render_form_attributes( \RAN\Admin\Interaction\AdminInteractionRequest $request ): void {
+					unset( $request );
+				}
+
+				public function is_enhanced_request( \RAN\Admin\Interaction\AdminInteractionRequest $request ): bool {
+					unset( $request );
+
+					return false;
+				}
+
+				public function respond( \RAN\Admin\Interaction\AdminInteractionOutcome $outcome ): never {
+					unset( $outcome );
+					throw new \RuntimeException( 'Non-enhanced unconfirmed remove must redirect instead of responding inline.' );
+				}
+			}
+		);
+		$redirect = $harness['controller']->handle_admin_post(
+			$this->post_request( 'remove', 'cred_1', '', false ),
+			$this->nonce( 'remove' )
+		);
+
+		self::assertSame( array(), $provider->calls, 'Unconfirmed remove must never invoke provider delete.' );
+		$query = $this->query_of( $redirect );
+		self::assertSame( 'ran-booster', $query['page'] ?? null );
+		self::assertSame( 'gh', $query['tab'] ?? null );
+		self::assertSame( 'repositories', $query['panel'] ?? null );
+		self::assertSame( '101', $query['repository'] ?? null );
+		self::assertSame( 'branch', $query['repository_view'] ?? null );
+		self::assertSame( 'remove-webhook', $query['ran_booster_confirm'] ?? null );
+		self::assertSame( 'cred_1', $query['confirm_credential'] ?? null );
+		self::assertNotEmpty( $query['_ran_booster_confirm_nonce'] ?? '' );
+
+		$previous_get = $_GET; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Test saves and restores $_GET around signed confirm verification.
+		$_GET         = $query;
+		try {
+			$context = $harness['controller']->confirm_remove_context( 'gh', '101' );
+			self::assertNotNull( $context );
+			self::assertSame( 'gh', $context['provider_code'] );
+			self::assertSame( '101', $context['repository_id'] );
+			self::assertSame( 'cred_1', $context['credential_id'] );
+			self::assertStringContainsString( 'page=ran-booster&tab=gh&panel=repositories&repository=101', $context['return_url'] );
+
+			$_GET['_ran_booster_confirm_nonce'] = 'tampered';
+			self::assertNull( $harness['controller']->confirm_remove_context( 'gh', '101' ) );
+		} finally {
+			$_GET = $previous_get;
+		}
+	}
+
 	/** @return array<string, string> */
-	private function post_request( string $operation, string $credential_id, string $profile_id ): array {
+	private function post_request( string $operation, string $credential_id, string $profile_id, bool $confirmed = true ): array {
 		return array(
 			'repository_webhook_management_operation' => $operation,
 			'provider_code'                           => 'gh',
@@ -754,6 +809,7 @@ final class WebhookManagementControllerTest extends TestCase {
 			'booster_credential_id'                   => $credential_id,
 			'webhook_profile_id'                      => $profile_id,
 			'return_url'                              => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101',
+			'ran_booster_confirmed'                   => $confirmed ? '1' : '0',
 		);
 	}
 

@@ -905,6 +905,10 @@
 	margin: 0;
 }
 
+.ran-booster-confirm-dialog__detail + .ran-booster-confirm-dialog__detail {
+	margin-block-start: var(--ran-booster-space-8);
+}
+
 /*
  * Optional regions of ranBoosterOpenDialog. A banner header lets the moved
  * banner fill the header, sets the title on a dark bar over its lower edge
@@ -1757,25 +1761,41 @@ div:has(> .ran-booster-popover__popup) {
 
 /*
  * Static ValidityIndicator placement under a field and invalid-input border
- * for the Subfolder field. Indicator typography, icon gap and colour come
+ * for form field errors (issue 1445). Indicator typography, icon gap and colour come
  * verbatim from ran-booster-wp-ui-static.css.
  */
 
-.ran-booster-admin .ran-booster-settings-field p.ran-wp-ui-validity-indicator {
+.ran-wp-ui-validity-indicator[hidden] {
+	display: none;
+}
+
+.ran-booster-admin .ran-booster-settings-field p.ran-wp-ui-validity-indicator,
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-credential-modal__form
+	p.ran-wp-ui-validity-indicator {
 	margin-block: var(--wpds-dimension-gap-sm) 0;
 }
 
-.ran-booster-admin #ran-booster-repository-subdirectory[aria-invalid="true"] {
+.ran-booster-admin #ran-booster-repository-subdirectory[aria-invalid="true"],
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-credential-modal__form
+	:is(input, select, textarea)[aria-invalid="true"] {
 	border-color: var(--wpds-color-stroke-interactive-error);
 }
 
 .ran-booster-admin
-	#ran-booster-repository-subdirectory[aria-invalid="true"]:hover {
+	#ran-booster-repository-subdirectory[aria-invalid="true"]:hover,
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-credential-modal__form
+	:is(input, select, textarea)[aria-invalid="true"]:hover {
 	border-color: var(--wpds-color-stroke-interactive-error-active);
 }
 
 .ran-booster-admin
-	#ran-booster-repository-subdirectory[aria-invalid="true"]:focus {
+	#ran-booster-repository-subdirectory[aria-invalid="true"]:focus,
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-credential-modal__form
+	:is(input, select, textarea)[aria-invalid="true"]:focus {
 	border-color: var(--wpds-color-stroke-interactive-error);
 	box-shadow: 0 0 0 1px var(--wpds-color-stroke-interactive-error);
 }

@@ -1805,12 +1805,14 @@ final readonly class ProviderSettingsPresenter {
 		$urls['secrets']['pagination']['item_count_label'] = sprintf( /* translators: 1: number of saved signing secrets, 2: the Git provider's signing-secret limit. */ __( '%1$d of %2$d secrets', 'ran-booster' ), $stored_webhooks, $webhook_limit );
 		$urls['secrets']['pagination']['page_size']        = $webhook_limit > 20;
 
-		$interaction_values = wp_json_encode(
+		$interaction_values    = wp_json_encode(
 			array(
 				'ran_booster_interaction[operation]' => 'core:delete-webhook-profile',
 				'ran_booster_interaction[target]'    => ProviderProfileAdminController::TARGET_KEY,
 			)
 		);
+		$credential_return_url = $this->list_return_url( $provider_url, 'credentials', $state, (int) $credential_list['current'] );
+		$webhook_return_url    = $this->list_return_url( $provider_url, 'signing-secrets', $state, (int) $webhook_list['current'] );
 
 		return array(
 			'provider_view'                     => $provider_view,
@@ -1828,7 +1830,19 @@ final readonly class ProviderSettingsPresenter {
 			),
 			'overview_url'                      => $provider_url(),
 			'credentials_url'                   => $provider_url( array( 'view' => 'credentials' ) ),
+			'credential_return_url'             => $credential_return_url,
 			'credential_form'                   => $this->credential_form( $provider, $credential_projection['rows'], $data['credential_form_request'] ?? array(), $file_mods_disabled ),
+			'provider_confirm_action'           => $this->confirm_action(
+				$provider_code,
+				$provider_label,
+				$provider_view,
+				$credential_projection['rows'],
+				$webhook_rows,
+				$credential_return_url,
+				$webhook_return_url,
+				$storage_unavailable,
+				$file_mods_disabled
+			),
 			'add_credential_url'                => $provider_url(
 				array(
 					'view'           => 'credentials',
@@ -1876,13 +1890,20 @@ final readonly class ProviderSettingsPresenter {
 			'expires_on'    => '',
 			'provider_max'  => '',
 			'self_destruct' => false,
+			'field_errors'  => array(),
 		);
 		if ( $file_mods_disabled ) {
 			return $form;
 		}
 		$form['open']  = ! empty( $request['open'] );
 		$form['draft'] = ! empty( $request['draft'] );
-		$id            = $request['id'] ?? '';
+		if ( $form['draft'] ) {
+			$provider_code        = is_string( $provider['code'] ?? null ) ? $provider['code'] : '';
+			$form['field_errors'] = is_array( $request['field_errors'] ?? null )
+				? $request['field_errors']
+				: ( '' !== $provider_code ? ProviderProfileAdminController::take_field_errors( $provider_code ) : array() );
+		}
+		$id = $request['id'] ?? '';
 		if ( '' !== $id ) {
 			$matches = array_values( array_filter( $rows, static fn ( array $row ): bool => $row['id'] === $id && ! empty( $row['editable'] ) ) );
 			if ( empty( $matches ) ) {
@@ -1896,6 +1917,195 @@ final readonly class ProviderSettingsPresenter {
 			$form['expires_on']   = ! empty( $row['self_destruct'] ) ? ( $row['destroy_on'] ?? '' ) : ( ! empty( $row['expiry']['manual_expires_on'] ) ? $row['expiry']['manual_expires_on'] : $row['provider_expires_on'] );
 		}
 		return array_replace( $form, array_intersect_key( $request, array_flip( array( 'label', 'kind', 'configuration', 'expires_on', 'self_destruct' ) ) ) );
+	}
+
+	/**
+	 * @param callable(array<string,mixed>):string $provider_url
+	 * @param array<string,mixed>                  $state
+	 */
+	private function list_return_url( callable $provider_url, string $view, array $state, int $current_page ): string {
+		return $provider_url(
+			array_filter(
+				array(
+					'view'     => $view,
+					's'        => $state['search'],
+					'kind'     => 'credentials' === $view ? $state['kind'] : '',
+					'scope'    => $state['scope'],
+					'status'   => 'signing-secrets' === $view ? $state['status'] : '',
+					'orderby'  => $state['orderby'],
+					'order'    => $state['order'],
+					'per_page' => $state['per_page'],
+					'paged'    => $current_page > 1 ? $current_page : '',
+				),
+				static fn ( mixed $value ): bool => '' !== $value
+			)
+		);
+	}
+
+	/**
+	 * Shared server-rendered no-JS confirmation projection for destructive credential and webhook-secret deletes.
+	 *
+	 * @param list<array<string, mixed>> $credential_rows
+	 * @param list<array<string, mixed>> $webhook_rows
+	 * @return array{
+	 *     kind: string,
+	 *     heading: string,
+	 *     descriptions: list<string>,
+	 *     packages: list<array{type: string, identifier: string, installed: bool, edit_url: ?string}>,
+	 *     can_confirm: bool,
+	 *     confirm_label: string,
+	 *     cancel_url: string,
+	 *     form_action: string,
+	 *     nonce_action: ?string,
+	 *     hidden_fields: array<string, string>
+	 * }|null
+	 */
+	private function confirm_action(
+		string $provider_code,
+		string $provider_label,
+		string $provider_view,
+		array $credential_rows,
+		array $webhook_rows,
+		string $credential_return_url,
+		string $webhook_return_url,
+		bool $storage_unavailable,
+		bool $file_mods_disabled
+	): ?array {
+		$pending = '' !== $provider_code ? ProviderProfileAdminController::take_pending_confirm( $provider_code ) : null;
+		if ( $storage_unavailable || $file_mods_disabled || ! CredentialAuthority::held() ) {
+			return null;
+		}
+		$kind = $pending['kind'] ?? '';
+		$id   = $pending['id'] ?? '';
+		if ( '' === $kind || '' === $id ) {
+			$get       = $GLOBALS['_GET'] ?? null;
+			$query     = is_array( $get ) ? wp_unslash( $get ) : array(); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only confirmation prompt; destructive POST requires a nonce.
+			$requested = is_string( $query['ran_booster_confirm'] ?? null ) ? sanitize_key( $query['ran_booster_confirm'] ) : '';
+			$target_id = is_string( $query['confirm_id'] ?? null ) ? trim( $query['confirm_id'] ) : '';
+			if ( 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $target_id ) ) {
+				return null;
+			}
+			if ( 'delete-credential' === $requested && 'credentials' === $provider_view ) {
+				$kind = 'delete-credential';
+				$id   = $target_id;
+			} elseif ( 'delete-webhook-secret' === $requested && 'signing-secrets' === $provider_view ) {
+				$kind = 'delete-webhook-secret';
+				$id   = $target_id;
+			} else {
+				return null;
+			}
+		}
+
+		if ( 'delete-credential' === $kind ) {
+			$matches = array_values( array_filter( $credential_rows, static fn ( array $row ): bool => ( $row['id'] ?? null ) === $id && ! empty( $row['editable'] ) ) );
+			if ( array() === $matches ) {
+				return null;
+			}
+			$row          = $matches[0];
+			$label        = is_string( $row['label'] ?? null ) && '' !== $row['label'] ? $row['label'] : __( 'this credential', 'ran-booster' );
+			$quoted_label = sprintf(
+				/* translators: %s: credential label. */
+				__( '“%s”', 'ran-booster' ),
+				$label
+			);
+			$usage           = is_array( $row['usage'] ?? null ) ? $row['usage'] : array();
+			$usage_available = ! empty( $usage['available'] );
+			$usage_total     = $usage_available ? max( 0, (int) ( $usage['total'] ?? 0 ) ) : -1;
+			$in_use          = $usage_available && $usage_total > 0;
+			$descriptions    = array(
+				sprintf(
+					/* translators: 1: credential label. */
+					__( 'You are about to delete %1$s from this site. This removes its saved secret and cannot be undone.', 'ran-booster' ),
+					$quoted_label
+				),
+			);
+			if ( ! $usage_available ) {
+				$descriptions[] = __( 'Booster could not verify whether any managed package uses this credential. Deleting it is disabled until usage can be verified.', 'ran-booster' );
+			} elseif ( $in_use ) {
+				$descriptions[] = sprintf(
+					/* translators: %d: number of managed packages using this credential. */
+					_n(
+						'This credential is still used by %d managed package. Assign another credential, or public access where appropriate, to every package listed under Usage and save those settings before deleting it.',
+						'This credential is still used by %d managed packages. Assign another credential, or public access where appropriate, to every package listed under Usage and save those settings before deleting it.',
+						$usage_total,
+						'ran-booster'
+					),
+					$usage_total
+				);
+			} else {
+				$descriptions[] = __( 'Booster has verified that no managed package currently uses this credential.', 'ran-booster' );
+			}
+			if ( ! empty( $row['public_lookup_default'] ) ) {
+				$descriptions[] = sprintf(
+					/* translators: 1: provider label. */
+					__( 'This credential is the default for public repository lookup. Deleting it returns %1$s public lookup to Anonymous and the Git provider’s public API limits.', 'ran-booster' ),
+					$provider_label
+				);
+			}
+			$packages = array();
+			if ( $in_use && is_array( $usage['packages'] ?? null ) ) {
+				foreach ( $usage['packages'] as $package ) {
+					if ( ! is_array( $package ) || ! is_string( $package['identifier'] ?? null ) ) {
+						continue;
+					}
+					$packages[] = array(
+						'type'       => is_string( $package['type'] ?? null ) ? $package['type'] : 'plugin',
+						'identifier' => $package['identifier'],
+						'installed'  => ! empty( $package['installed'] ),
+						'edit_url'   => is_string( $package['edit_url'] ?? null ) ? $package['edit_url'] : null,
+					);
+				}
+			}
+
+			return array(
+				'kind'          => 'delete-credential',
+				/* translators: %s: item label. */
+				'heading'       => sprintf( __( 'Delete %s?', 'ran-booster' ), $label ),
+				'descriptions'  => $descriptions,
+				'packages'      => $packages,
+				'can_confirm'   => $usage_available && ! $in_use,
+				'confirm_label' => __( 'Delete', 'ran-booster' ),
+				'cancel_url'    => $credential_return_url,
+				'form_action'   => $credential_return_url,
+				'nonce_action'  => 'ran-booster-save-secrets',
+				'hidden_fields' => array(
+					'ran_booster[action]'    => 'delete-access-profile',
+					'ran_booster[provider]'  => $provider_code,
+					'ran_booster[id]'        => $id,
+					'ran_booster[confirmed]' => '1',
+				),
+			);
+		}
+
+		if ( 'delete-webhook-secret' === $kind ) {
+			$matches = array_values( array_filter( $webhook_rows, static fn ( array $row ): bool => ( $row['id'] ?? null ) === $id && ! empty( $row['editable'] ) ) );
+			if ( array() === $matches ) {
+				return null;
+			}
+			$row   = $matches[0];
+			$label = is_string( $row['label'] ?? null ) && '' !== $row['label'] ? $row['label'] : __( 'this webhook secret', 'ran-booster' );
+
+			return array(
+				'kind'          => 'delete-webhook-secret',
+				/* translators: %s: item label. */
+				'heading'       => sprintf( __( 'Delete %s?', 'ran-booster' ), $label ),
+				'descriptions'  => array( (string) ( $row['delete_confirmation'] ?? __( 'Remove this local secret? Remote Git provider webhooks will not be removed.', 'ran-booster' ) ) ),
+				'packages'      => array(),
+				'can_confirm'   => true,
+				'confirm_label' => __( 'Delete', 'ran-booster' ),
+				'cancel_url'    => $webhook_return_url,
+				'form_action'   => $webhook_return_url,
+				'nonce_action'  => 'ran-booster-save-secrets',
+				'hidden_fields' => array(
+					'ran_booster[action]'    => 'delete-webhook-profile',
+					'ran_booster[provider]'  => $provider_code,
+					'ran_booster[id]'        => $id,
+					'ran_booster[confirmed]' => '1',
+				),
+			);
+		}
+
+		return null;
 	}
 
 	/**

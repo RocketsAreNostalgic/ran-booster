@@ -85,38 +85,121 @@ removal checkbox).
 - **Confirmations, fallback and no-JS:** every `AlertDialog` confirmation keeps
   Cancel as the default, returns focus to the opener on Cancel or Escape, and
   falls back to `window.confirm` when the shared confirmation runtime is
-  unavailable. Branch Reinstall confirmations (package page, list row and bulk)
-  follow the Review release structure — title, installed branch/commit context
-  line where applicable (`Installed: <branch> @ <commit>`, or
-  `<branch> · not deployed by Booster yet` without a deployed commit; bulk has
-  no installed line), overwrite description, and `[Cancel] [Reinstall]` — and
-  retain their direct native submit without JavaScript.
+  unavailable. Without JavaScript, destructive delete actions on the provider
+  surface (credential delete, webhook secret delete, and Remove webhook) refuse
+  unconfirmed execution and render the shared server-rendered confirmation step
+  (`views/provider/confirm-action.php`) on the existing provider screen route
+  with a `"Delete %s?"` / `"Remove webhook for %s?"` heading, irreversibility
+  and in-use details, an inline `[Cancel]` return link, and a nonce- and
+  capability-checked `[Delete]` / `[Remove]` submit. Branch Reinstall
+  confirmations (package page, list row and bulk) follow the Review release
+  structure — title, installed branch/commit context line where applicable
+  (`Installed: <branch> @ <commit>`, or `<branch> · not deployed by Booster yet`
+  without a deployed commit; bulk has no installed line), overwrite description,
+  and `[Cancel] [Reinstall]` — and retain their direct native submit without
+  JavaScript.
 - **Native leave exception:** `"Leave Settings with unsaved or unconfirmed
   changes?"` remains a native `window.confirm` prompt because it stands in for
   the browser's own leave warning during in-page navigation.
 
+### Form validation and field errors
+
+Administration forms follow one validation and field-error standard (`#1445`
+Part 1). `#1445` Part 2 (the full-surface form inventory audit) remains tracked
+separately on `#1445`.
+
+- **Marking required fields (owner decision, 2026-12-03):** a field required in
+  every case states so in its label, following WordPress convention with
+  `"(required)"`. A conditional requirement belongs in the field's hint text
+  (for example, `"Required for private repositories."`). Never use a `"Required"`
+  pill or badge — pills show state (`Active`, `Available`, `Paused`), not
+  validation.
+- **When to validate:** validate on submit. The server is the authority, and
+  the same errors appear without JavaScript. Do not validate as the user types,
+  except clearing a shown field error once the field value changes. `Look up`,
+  `Check`, and `Recheck` are actions with results, not form validation.
+- **Form and placement of field errors (owner revision, 2026-12-05 — supersedes
+  boxed-notice draft):**
+  - Use `@wordpress/ui` 0.26.0's public `ValidityIndicator` form: a small
+    error-coloured icon and text directly under the field with no box or
+    background, with the field's border taking the error colour. See
+    [Static field validity indicator](#static-field-validity-indicator) for the
+    extracted static markup, classes, and zero-runtime-bundle contract for
+    non-React PHP forms (first adopted by install-form Subfolder errors in PR
+    #1519).
+  - Place the error directly under the field, **above** its help text.
+  - Say what is wrong and how to fix it.
+  - Link the error to its control with `aria-invalid="true"` and
+    `aria-describedby` (preserving any existing help-text description IDs), and
+    move focus to the first invalid field.
+  - When more than one field is in error, show a summary error notice at the
+    top of the form listing each error with a link to its field.
+  - For the install form's Subfolder error (`package_header_missing`,
+    `package_subdirectory_missing`): nothing installs, Advanced opens, and the
+    reason appears as a field error on Subfolder with `aria-invalid="true"`,
+    `aria-describedby`, and focus moved to Subfolder.
+- **Errors without a field:** failed actions and provider, network, or
+  permission failures use an ordinary error notice in the form's region under
+  the existing notice/result policy (see [Static notices](#static-notices)).
+- **Native `required` vs `novalidate`:** native browser `required` tooltips are
+  allowed only where the browser's own message is acceptable (for example, a
+  confirmation checkbox). Elsewhere, use `novalidate` with Booster's own
+  server-authoritative field errors so wording, placement, and accessibility
+  stay consistent.
+- **Disabled vs refused (`#1146`):** a control whose reason sits beside it is
+  disabled in advance; a button refuses after the click and says why.
+- **Announcements:** results that appear without a page load are announced once
+  through the existing notice or snackbar host, never twice.
+- **Standards alignment:** aligns with **WCAG 2.2 AA** (`1.3.1 Info and
+  Relationships`, `3.3.1 Error Identification`, `3.3.2 Labels or Instructions`,
+  `3.3.3 Error Suggestion`, `4.1.2 Name, Role, Value`, `4.1.3 Status Messages`),
+  **WordPress admin conventions**, and **`@wordpress/ui` 0.26.0**
+  (`ValidityIndicator` export; static markup via `ran-booster-wp-ui-static.css`,
+  no new runtime bundle).
+
 ### Credential editor Dialog
 
-Repository credential add/edit uses the public `Dialog` export from
-`@wordpress/ui` 0.26.0 through the existing `ranBoosterOpenDialog` bridge.
-The overlay moves the protected native form and preserves its submit event,
-fields and draft across close/reopen. Initial focus is Label for Add/Edit, or
-Secret only when the clicked credential ID exactly matches the current
-`replace_credential` URL value. Native add/replacement URL selections stay inline
-with JavaScript too. Actual HTMX origin cleanup tears it down;
-a refused swap leaves it intact. Delete and webhook dialogs remain separate.
+All three provider management dialogs in `views/provider/modals.php` — add/edit
+repository credential, delete repository credential, and add/edit Push-to-Deploy
+webhook secret — use the public `Dialog` export from `@wordpress/ui` 0.26.0
+through the existing `ranBoosterOpenDialog` bridge with `Dialog.Footer`. The
+overlay moves each protected native form into `Dialog.Content` and moves its
+`[data-dialog-footer]` action row (`[Cancel] [Action]`, right-aligned, no
+background band) into `Dialog.Footer` while tying submit buttons to their form
+via `form="<form-id>"`, preserving native submit, Enter key, nonces, and HTMX
+busy states. Without JavaScript, the action row stays inline inside `<form>`.
+The bespoke `assets/ran-booster/70-credential-dialog.css` modal stylesheet is
+retired; only minimal shared form-interior layout rules remain in
+`30-provider-cards.css` and `25-admin-primitives.css`.
 
-Native add/edit links select the same inline form without JavaScript. All
-configuration fields remain usable in that fallback; the existing handler
-validates only the selected kind. Failed native saves restore allowlisted
-non-secret fields by continuing the authorized POST render instead of redirecting.
-Portal styling uses the same credential rules as the inline fallback. Secrets
-and submitted nonces are never restored. Blank-secret edits retain the stored
-credential. An unsaved draft is not protected against navigation, inline Cancel,
-an expired session or another page update. Drafts are excluded from HTMX history;
-no URL, flash or persistent draft store is added.
-Installed WordPress, assistive-technology and native-zoom acceptance are separate
-from synthetic browser fixtures and source gates.
+Initial focus is Label for credential and webhook-secret Add/Edit (or Secret
+only when the clicked credential ID exactly matches the current
+`replace_credential` URL value), and Cancel for Delete repository credential.
+Deletable repository credentials open through `ranBoosterOpenDialog.confirm`
+(`AlertDialog`, `intent: 'irreversible'`, `[Cancel] [Delete]`, no close ×,
+`window.confirm` fallback); credentials blocked by active package usage or
+unverifiable usage open through `ranBoosterOpenDialog` (`Dialog` with
+`Dialog.Footer`, disabled `Delete`, Cancel focused) so connected package links
+and the refusal interlock stay accessible.
+Credential and webhook-secret forms apply `#1445` `ValidityIndicator` field
+errors directly under invalid fields and above help text (`aria-invalid="true"`,
+`aria-describedby` preserving existing help IDs, focus moved to the first
+invalid field, cleared on change), keeping fieldless errors in the form's error
+notice. Native add/edit links select the same inline credential form without
+JavaScript, while Delete credential navigates to the shared server-rendered
+confirmation step on the provider route. Actual HTMX origin cleanup tears each
+dialog down; a refused swap leaves it intact.
+
+All configuration fields remain usable in the no-JS fallback; the existing
+handler validates only the selected kind. Failed native saves restore
+allowlisted non-secret fields and field errors by continuing the authorized POST
+render instead of redirecting. Portal styling uses the same credential rules as
+the inline fallback. Secrets and submitted nonces are never restored.
+Blank-secret edits retain the stored credential. An unsaved draft is not
+protected against navigation, inline Cancel, an expired session or another page
+update. Drafts are excluded from HTMX history; no URL, flash or persistent draft
+store is added. Installed WordPress, assistive-technology and native-zoom
+acceptance are separate from synthetic browser fixtures and source gates.
 
 ### Shared Popover for background hints
 

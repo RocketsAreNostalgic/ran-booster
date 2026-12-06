@@ -1,7 +1,129 @@
 const managedReleaseBrowsers = new WeakSet();
 const createReleaseForms = new WeakSet();
+const readinessSessionHosts = new WeakSet();
+const readinessSessionDocuments = new WeakSet();
 let activeCreateReleaseCleanup = null;
 let managedReleaseFormId = 0;
+
+const READINESS_SESSION_PREFIX = 'ran-booster:readiness-open:';
+
+const readReadinessSessionState = (key) => {
+	if (!key) {
+		return undefined;
+	}
+	try {
+		const value = window.sessionStorage?.getItem(
+			`${READINESS_SESSION_PREFIX}${key}`
+		);
+		if (value === '1') {
+			return true;
+		}
+		if (value === '0') {
+			return false;
+		}
+	} catch {
+		// sessionStorage may be unavailable or restricted; fall back to server default.
+	}
+	return undefined;
+};
+
+const writeReadinessSessionState = (key, open) => {
+	if (!key) {
+		return;
+	}
+	try {
+		window.sessionStorage?.setItem(
+			`${READINESS_SESSION_PREFIX}${key}`,
+			open ? '1' : '0'
+		);
+	} catch {
+		// sessionStorage may be unavailable or restricted; fail safely.
+	}
+};
+
+const initializeReadinessSessionHold = (scope = document) => {
+	if (!scope) {
+		return;
+	}
+	if (document && !readinessSessionDocuments.has(document)) {
+		readinessSessionDocuments.add(document);
+		const syncMountedTrigger = (event) => {
+			if (
+				event.type === 'keydown' &&
+				event.key !== 'Enter' &&
+				event.key !== ' '
+			) {
+				return;
+			}
+			const trigger = event.target?.closest?.(
+				'[data-ran-booster-readiness-session-key] [role="button"][aria-expanded]'
+			);
+			const host = trigger?.closest?.(
+				'[data-ran-booster-readiness-session-key]'
+			);
+			const key =
+				host?.getAttribute('data-ran-booster-readiness-session-key') ||
+				'';
+			if (!trigger || !key) {
+				return;
+			}
+			const record = () => {
+				const expanded = trigger.getAttribute('aria-expanded');
+				if (expanded === 'true' || expanded === 'false') {
+					writeReadinessSessionState(key, expanded === 'true');
+				}
+			};
+			if (typeof queueMicrotask === 'function') {
+				queueMicrotask(record);
+			} else {
+				Promise.resolve().then(record);
+			}
+		};
+		document.addEventListener('click', syncMountedTrigger);
+		document.addEventListener('keydown', syncMountedTrigger);
+	}
+	const hosts = Array.from(
+		scope.querySelectorAll?.('[data-ran-booster-readiness-session-key]') ||
+			[]
+	);
+	hosts.forEach((host) => {
+		if (readinessSessionHosts.has(host)) {
+			return;
+		}
+		readinessSessionHosts.add(host);
+		const key =
+			host.getAttribute('data-ran-booster-readiness-session-key') || '';
+		if (!key) {
+			return;
+		}
+		const saved = readReadinessSessionState(key);
+		const details = host.querySelector?.(
+			':scope > details[data-ran-booster-ui-disclosure-fallback]'
+		);
+		if (details) {
+			let syncing = false;
+			if (typeof saved === 'boolean' && details.open !== saved) {
+				syncing = true;
+				details.open = saved;
+				syncing = false;
+			}
+			details.addEventListener?.('toggle', () => {
+				if (syncing) {
+					return;
+				}
+				writeReadinessSessionState(key, Boolean(details.open));
+			});
+			return;
+		}
+		const trigger = host.querySelector?.('[role="button"][aria-expanded]');
+		if (trigger && typeof saved === 'boolean') {
+			const expanded = trigger.getAttribute('aria-expanded') === 'true';
+			if (expanded !== saved) {
+				trigger.click?.();
+			}
+		}
+	});
+};
 
 const earlierReleasesDisclosure = (summaryText) => {
 	const host = document.createElement('div');
@@ -607,7 +729,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		} catch {
 			if (isCurrent()) {
 				outcome.textContent = __(
-					'Booster could not check the selected release. Refresh releases and try again.',
+					'Booster could not check the selected release. Use Check now and try again.',
 					'ran-booster'
 				);
 			}
@@ -974,6 +1096,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 	};
 	review?.addEventListener('click', inspect);
 	retry?.addEventListener('click', list);
+	managedBrowser.addEventListener('ran-booster:release-check-now', list);
 	const host = managedBrowser.closest('[data-ran-booster-ui-disclosure]');
 	if (branch) {
 		host?.addEventListener('change', (event) => {
@@ -1109,6 +1232,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		) {
 			return;
 		}
+		initializeReadinessSessionHold(document);
 		const managedBrowser = document.querySelector(
 			'[data-ran-booster-managed-release-browser]'
 		);
@@ -2101,6 +2225,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 	}
 
 	registerSwitchDialogHandler();
+	initializeReadinessSessionHold(document);
 
 	const managedBrowser = document.querySelector(
 		'[data-ran-booster-managed-release-browser]'

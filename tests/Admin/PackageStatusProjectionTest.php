@@ -1108,6 +1108,298 @@ final class PackageStatusProjectionTest extends TestCase {
 			static fn (): bool => false
 		);
 	}
+
+	public function test_release_readiness_returns_exact_eight_gates_on_package_and_switch_and_seven_on_install_form(): void {
+		$expected_plugin   = array(
+			array( 'repository_access', 'Repository access' ),
+			array( 'installed_identity', 'Installed identity and Update URI' ),
+			array( 'published_releases', 'Repository has published releases' ),
+			array( 'single_zip', 'Latest release has one ZIP' ),
+			array( 'zip_folder', 'ZIP folder matches this plugin' ),
+			array( 'update_uri_header', 'Update URI header' ),
+			array( 'version_header', 'Version header matches tag' ),
+			array( 'site_compatibility', 'Compatible with this site' ),
+		);
+		$expected_theme    = $expected_plugin;
+		$expected_theme[4] = array( 'zip_folder', 'ZIP folder matches this theme' );
+		$checked           = array(
+			'id'         => 7,
+			'status'     => 'succeeded',
+			'reason'     => 'no_newer_candidate',
+			'checked_at' => 1795000000,
+		);
+
+		foreach ( array(
+			'plugin' => $expected_plugin,
+			'theme'  => $expected_theme,
+		) as $package_type => $expected ) {
+			$status = $this->release_status( $package_type, 'plugin' === $package_type ? 'example/example.php' : 'example-theme' );
+
+			foreach ( array( 'package_page', 'switch_panel' ) as $surface ) {
+				$result = PackageStatusProjection::release_readiness(
+					$surface,
+					$package_type,
+					$status->eligibility(),
+					$status,
+					$checked,
+					DeploymentPolicy::MANUAL
+				);
+				$actual = array_map(
+					static fn ( array $gate ): array => array( $gate['key'], $gate['label'] ),
+					$result['gates']
+				);
+				self::assertSame( $expected, $actual, $surface . ' ' . $package_type );
+				self::assertSame( 8, $result['total_count'] );
+				self::assertSame( 8, $result['passed_count'] );
+				self::assertTrue( $result['is_ready'] );
+				self::assertSame( 'Ready', $result['badge_label'] );
+				self::assertSame( 'stable', $result['badge_intent'] );
+				self::assertSame( array(), $result['warnings'] );
+				self::assertSame( 1795000000, $result['checked_at'] );
+			}
+
+			$install          = PackageStatusProjection::release_readiness(
+				'install_form',
+				$package_type,
+				null,
+				null,
+				null,
+				DeploymentPolicy::MANUAL,
+				null,
+				array( 'checked' => true )
+			);
+			$expected_install = array_values(
+				array_filter(
+					$expected,
+					static fn ( array $item ): bool => 'installed_identity' !== $item[0]
+				)
+			);
+			$actual_install   = array_map(
+				static fn ( array $gate ): array => array( $gate['key'], $gate['label'] ),
+				$install['gates']
+			);
+			self::assertSame( $expected_install, $actual_install, 'install_form ' . $package_type );
+			self::assertSame( 7, $install['total_count'] );
+			self::assertSame( 7, $install['passed_count'] );
+			self::assertTrue( $install['is_ready'] );
+			self::assertSame( 'Ready', $install['badge_label'] );
+			self::assertSame( 'stable', $install['badge_intent'] );
+		}
+	}
+
+	public function test_release_readiness_stops_at_first_failure_and_marks_later_gates_pending(): void {
+		$status = $this->release_status( 'plugin', 'example/example.php' );
+
+		// Gate 1: credential rejected shows provider reason + Manage credentials link only when authorised.
+		$with_link = PackageStatusProjection::release_readiness(
+			'package_page',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			array(
+				'id'         => 1,
+				'status'     => 'failed',
+				'reason'     => 'credential_rejected',
+				'checked_at' => 1795000000,
+			),
+			DeploymentPolicy::MANUAL,
+			null,
+			array(
+				'provider_access_reason' => 'GitHub returned 401 Bad credentials.',
+				'manage_credentials_url' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials',
+			)
+		);
+		self::assertSame( 0, $with_link['passed_count'] );
+		self::assertSame( '0 of 8 ready', $with_link['badge_label'] );
+		self::assertSame( 'high', $with_link['badge_intent'] );
+		self::assertFalse( $with_link['is_ready'] );
+		self::assertSame( 'is-error', $with_link['gates'][0]['state'] );
+		self::assertSame( 'GitHub returned 401 Bad credentials.', $with_link['gates'][0]['message'] );
+		self::assertSame( 'Manage credentials', $with_link['gates'][0]['fix_label'] );
+		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials', $with_link['gates'][0]['fix_url'] );
+		for ( $i = 1; $i < 8; ++$i ) {
+			self::assertSame( 'is-pending', $with_link['gates'][ $i ]['state'] );
+			self::assertFalse( $with_link['gates'][ $i ]['passed'] );
+			self::assertSame( 'Checked once repository access is confirmed.', $with_link['gates'][ $i ]['message'] );
+		}
+
+		$without_link = PackageStatusProjection::release_readiness(
+			'package_page',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			null,
+			DeploymentPolicy::MANUAL,
+			null,
+			array(
+				'checked'                => true,
+				'failure_reason'         => 'credential_rejected',
+				'provider_access_reason' => 'GitHub returned 401 Bad credentials.',
+				'manage_credentials_url' => null,
+			)
+		);
+		self::assertNull( $without_link['gates'][0]['fix_url'] );
+		self::assertNull( $without_link['gates'][0]['fix_label'] );
+
+		// Gates 2 through 8: each failure passes earlier gates and leaves later gates pending naming the blocker.
+		$cases = array(
+			array( 1, 'installed_identity', array( 'eligibility' => ReleaseTrackingEligibility::MISSING_UPDATE_URI ), 'Checked once installed identity and Update URI pass.', '1 of 8 ready' ),
+			array( 2, 'published_releases', array( 'failure_reason' => 'no_releases' ), 'Checked once the repository has published releases.', '2 of 8 ready' ),
+			array(
+				3,
+				'single_zip',
+				array(
+					'failure_reason' => 'package_asset_ambiguous',
+					'failure_detail' => 'v1.4.0',
+				),
+				'Checked once the release has one ZIP.',
+				'3 of 8 ready',
+			),
+			array(
+				4,
+				'zip_folder',
+				array(
+					'failure_reason' => 'release_identity_mismatch',
+					'failure_detail' => 'wrong-slug/wrong.php',
+				),
+				'Checked once the ZIP folder matches this plugin.',
+				'4 of 8 ready',
+			),
+			array( 5, 'update_uri_header', array( 'failure_reason' => 'package_update_uri_invalid' ), 'Checked once the Update URI header matches.', '5 of 8 ready' ),
+			array( 6, 'version_header', array( 'failure_reason' => 'release_version_mismatch' ), 'Checked once the Version header matches the tag.', '6 of 8 ready' ),
+			array( 7, 'site_compatibility', array( 'failure_reason' => 'archive_php_requirement_incompatible' ), 'Checked once the release is compatible with this site.', '7 of 8 ready' ),
+		);
+
+		foreach ( $cases as $case ) {
+			list( $fail_idx, $fail_key, $opts, $expected_waiting, $expected_badge ) = $case;
+			$eligibility = isset( $opts['eligibility'] )
+				? new ReleaseTrackingEligibility( $opts['eligibility'], 'https://github.com/owner/example', 'example' )
+				: $status->eligibility();
+			$context     = array( 'checked' => true );
+			if ( isset( $opts['failure_reason'] ) ) {
+				$context['failure_reason'] = $opts['failure_reason'];
+			}
+			if ( isset( $opts['failure_detail'] ) ) {
+				$context['failure_detail'] = $opts['failure_detail'];
+			}
+
+			$result = PackageStatusProjection::release_readiness(
+				'package_page',
+				'plugin',
+				$eligibility,
+				$status,
+				null,
+				DeploymentPolicy::MANUAL,
+				null,
+				$context
+			);
+			self::assertSame( $expected_badge, $result['badge_label'], $fail_key );
+			self::assertSame( 'high', $result['badge_intent'], $fail_key );
+			self::assertFalse( $result['is_ready'], $fail_key );
+			for ( $i = 0; $i < $fail_idx; ++$i ) {
+				self::assertSame( 'is-ok', $result['gates'][ $i ]['state'], $fail_key . ' prior gate ' . $i );
+				self::assertTrue( $result['gates'][ $i ]['passed'], $fail_key . ' prior gate ' . $i );
+			}
+			self::assertSame( $fail_key, $result['gates'][ $fail_idx ]['key'] );
+			self::assertSame( 'is-error', $result['gates'][ $fail_idx ]['state'], $fail_key );
+			self::assertFalse( $result['gates'][ $fail_idx ]['passed'], $fail_key );
+			for ( $i = $fail_idx + 1; $i < 8; ++$i ) {
+				self::assertSame( 'is-pending', $result['gates'][ $i ]['state'], $fail_key . ' later gate ' . $i );
+				self::assertFalse( $result['gates'][ $i ]['passed'], $fail_key . ' later gate ' . $i );
+				self::assertSame( $expected_waiting, $result['gates'][ $i ]['message'], $fail_key . ' later gate ' . $i );
+			}
+		}
+
+		// Install form uses 7 gates and counts "n of 7 ready".
+		$install_fail = PackageStatusProjection::release_readiness(
+			'install_form',
+			'theme',
+			null,
+			null,
+			null,
+			DeploymentPolicy::MANUAL,
+			null,
+			array(
+				'checked'        => true,
+				'failure_reason' => 'release_identity_mismatch',
+			)
+		);
+		self::assertSame( 7, $install_fail['total_count'] );
+		self::assertSame( 3, $install_fail['passed_count'] );
+		self::assertSame( '3 of 7 ready', $install_fail['badge_label'] );
+		self::assertSame( 'Checked once the ZIP folder matches this theme.', $install_fail['gates'][4]['message'] );
+	}
+
+	public function test_release_readiness_warnings_are_separate_uncounted_and_keep_badge_amber(): void {
+		$status  = $this->release_status( 'plugin', 'example/example.php' );
+		$checked = array(
+			'id'         => 9,
+			'status'     => 'succeeded',
+			'reason'     => 'no_newer_candidate',
+			'checked_at' => 1795000000,
+		);
+
+		// Automatic + explicit false immutability fact shows Release not immutable warning and keeps badge amber.
+		$warned = PackageStatusProjection::release_readiness(
+			'package_page',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			$checked,
+			DeploymentPolicy::AUTOMATIC,
+			false
+		);
+		self::assertSame( 8, $warned['passed_count'] );
+		self::assertSame( 8, $warned['total_count'] );
+		self::assertFalse( $warned['is_ready'] );
+		self::assertSame( '8 of 8 ready', $warned['badge_label'] );
+		self::assertSame( 'medium', $warned['badge_intent'] );
+		self::assertCount( 1, $warned['warnings'] );
+		self::assertSame( 'release_not_immutable', $warned['warnings'][0]['key'] );
+		self::assertSame( 'Release not immutable', $warned['warnings'][0]['label'] );
+		self::assertSame( 'is-warning', $warned['warnings'][0]['state'] );
+
+		// Same on install_form with Automatic policy keeps badge amber at 7 of 7 ready.
+		$install_warned = PackageStatusProjection::release_readiness(
+			'install_form',
+			'plugin',
+			null,
+			null,
+			null,
+			DeploymentPolicy::AUTOMATIC,
+			false,
+			array( 'checked' => true )
+		);
+		self::assertSame( '7 of 7 ready', $install_warned['badge_label'] );
+		self::assertSame( 'medium', $install_warned['badge_intent'] );
+		self::assertFalse( $install_warned['is_ready'] );
+		self::assertCount( 1, $install_warned['warnings'] );
+
+		// Never shown in switch_panel (switching resets Automatic to Manual), never on Manual/Disabled, never when immutability is null or true.
+		$no_warning_cases = array(
+			array( 'switch_panel', DeploymentPolicy::AUTOMATIC, false ),
+			array( 'package_page', DeploymentPolicy::MANUAL, false ),
+			array( 'package_page', DeploymentPolicy::DISABLED, false ),
+			array( 'package_page', DeploymentPolicy::AUTOMATIC, null ),
+			array( 'package_page', DeploymentPolicy::AUTOMATIC, true ),
+		);
+		foreach ( $no_warning_cases as $case ) {
+			list( $surface, $policy, $immutable ) = $case;
+			$result                               = PackageStatusProjection::release_readiness(
+				$surface,
+				'plugin',
+				$status->eligibility(),
+				$status,
+				$checked,
+				$policy,
+				$immutable
+			);
+			self::assertSame( array(), $result['warnings'] );
+			self::assertTrue( $result['is_ready'] );
+			self::assertSame( 'Ready', $result['badge_label'] );
+			self::assertSame( 'stable', $result['badge_intent'] );
+		}
+	}
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused test fixture beside its tests.

@@ -227,12 +227,32 @@ $branch_awaiting_push    = \RAN\Admin\PackagePagePresenter::awaiting_first_push(
 );
 $push_setup_url          = $repository_detail_available && current_user_can( 'manage_options' ) ? $provider_settings_url : null;
 $automatic_updates_ready = $receiver_ready && $identity_ready && $secret_ready;
+$is_automatic_branch     = ! $published_release_source && \RAN\Deployment\DeploymentPolicy::AUTOMATIC->value === $branch_policy;
+$show_webhook_receiver   = $retained_readiness || $is_automatic_branch;
+$show_webhook_secret     = $retained_readiness || ( $is_automatic_branch && $receiver_ready );
+$show_webhook_health     = $published_release_source || $retained_readiness || ( $is_automatic_branch && $receiver_ready );
 $webhook_state_class     = match ( true ) {
-	$published_release_source => 'is-pending',
+	$published_release_source  => 'is-neutral',
 	! $automatic_updates_ready => 'is-warning',
-	$branch_awaiting_push     => 'is-neutral',
-	default                   => 'is-ok',
+	$branch_awaiting_push      => 'is-pending',
+	default                    => 'is-ok',
 };
+$branch_readiness_ready = ! $needs_attention
+	&& 'is-ok' === $repository_state_class
+	&& 'is-ok' === $subdirectory_state_class
+	&& ( ! $show_webhook_receiver || $receiver_ready )
+	&& ( ! $show_webhook_secret || $secret_ready )
+	&& ( ! $show_webhook_health || in_array( $webhook_state_class, array( 'is-ok', 'is-neutral' ), true ) );
+$branch_readiness_open  = ! $branch_readiness_ready;
+$readiness_package_type = isset( $package_view ) && is_object( $package_view ) && is_callable( array( $package_view, 'get_type' ) )
+	? (string) $package_view->get_type()
+	: '';
+$readiness_package_id   = isset( $identifier_value ) && is_string( $identifier_value )
+	? $identifier_value
+	: '';
+$readiness_session_key  = '' !== $readiness_package_type && '' !== $readiness_package_id
+	? 'branch:' . $readiness_package_type . ':' . $readiness_package_id
+	: '';
 // Escaped HTML; the attention and no-push states link to the repository's webhook setup, which the Manage webhooks button also opens.
 $webhook_message = match ( true ) {
 	$published_release_source => esc_html__( 'Pushes are ignored while Releases is active.', 'ran-booster' ),
@@ -259,17 +279,22 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 
 ?>
 <section id="ran-booster-branch-readiness" class="ran-booster-package-source-readiness" aria-labelledby="ran-booster-branch-readiness-heading">
-	<div>
-		<div class="ran-booster-readiness-panel">
-			<div class="ran-booster-readiness-panel__top">
-				<div>
-					<h4 id="ran-booster-branch-readiness-heading"><?php esc_html_e( 'Branch readiness', 'ran-booster' ); ?></h4>
-				</div>
+	<div data-ran-booster-ui-disclosure="package-branch-readiness" data-ran-booster-ui-disclosure-density="prominent"<?php echo '' !== $readiness_session_key ? ' data-ran-booster-readiness-session-key="' . esc_attr( $readiness_session_key ) . '"' : ''; ?>>
+		<details id="ran-booster-branch-readiness-disclosure" class="ran-booster-settings-disclosure ran-booster-readiness-disclosure ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure<?php echo $branch_readiness_open ? ' open' : ''; ?>>
+			<summary>
+				<h4 id="ran-booster-branch-readiness-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Branch readiness', 'ran-booster' ); ?></h4>
 				<?php if ( $needs_attention ) { ?>
-					<?php $needs_attention_label = __( 'Needs attention', 'ran-booster' ); ?>
-					<?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $needs_attention_label, 'high' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
+					<small class="ran-booster-advanced-source-summary" data-ran-booster-ui-disclosure-meta>
+						<?php $needs_attention_label = __( 'Needs attention', 'ran-booster' ); ?>
+						<?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $needs_attention_label, 'high' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
+					</small>
+				<?php } elseif ( $branch_readiness_ready ) { ?>
+					<small class="ran-booster-advanced-source-summary" data-ran-booster-ui-disclosure-meta>
+						<?php echo \RAN\Admin\Component\StatusBadge::for_intent( __( 'Ready', 'ran-booster' ), 'stable' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
+					</small>
 				<?php } ?>
-			</div>
+			</summary>
+			<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-disclosure__body ran-booster-disclosure__body ran-booster-readiness-disclosure__body">
 			<ul class="ran-booster-readiness-list">
 				<li class="ran-booster-readiness-item <?php echo esc_attr( $repository_state_class ); ?>">
 					<?php \RAN\Admin\Component\NoticeIcon::print_state( $repository_state_class ); ?>
@@ -286,14 +311,7 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 					<strong><?php esc_html_e( 'Repository subdirectory', 'ran-booster' ); ?></strong>
 					<span><?php echo wp_kses_post( $saved_subdirectory_message ); ?></span>
 				</li>
-				<?php if ( $retained_readiness ) { ?>
-				<li class="ran-booster-readiness-item <?php echo $secret_ready ? 'is-ok' : 'is-warning'; ?>">
-					<?php \RAN\Admin\Component\NoticeIcon::print_status( $secret_ready ? 'success' : 'warning' ); ?>
-					<strong><?php esc_html_e( 'Webhook secret', 'ran-booster' ); ?></strong>
-					<span>
-						<?php echo wp_kses_post( $secret_label ); ?>
-					</span>
-				</li>
+				<?php if ( $show_webhook_receiver ) { ?>
 				<li class="ran-booster-readiness-item <?php echo $receiver_ready ? 'is-ok' : 'is-warning'; ?>">
 					<?php \RAN\Admin\Component\NoticeIcon::print_status( $receiver_ready ? 'success' : 'warning' ); ?>
 					<strong><?php esc_html_e( 'Webhook receiver', 'ran-booster' ); ?></strong>
@@ -302,6 +320,16 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 					</span>
 				</li>
 				<?php } ?>
+				<?php if ( $show_webhook_secret ) { ?>
+				<li class="ran-booster-readiness-item <?php echo $secret_ready ? 'is-ok' : 'is-warning'; ?>">
+					<?php \RAN\Admin\Component\NoticeIcon::print_status( $secret_ready ? 'success' : 'warning' ); ?>
+					<strong><?php esc_html_e( 'Webhook secret', 'ran-booster' ); ?></strong>
+					<span>
+						<?php echo wp_kses_post( $secret_label ); ?>
+					</span>
+				</li>
+				<?php } ?>
+				<?php if ( $show_webhook_health ) { ?>
 				<li class="ran-booster-readiness-item <?php echo esc_attr( $webhook_state_class ); ?>">
 					<?php \RAN\Admin\Component\NoticeIcon::print_state( $webhook_state_class ); ?>
 					<strong><?php esc_html_e( 'Webhook health', 'ran-booster' ); ?></strong>
@@ -309,6 +337,7 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 						<?php echo wp_kses_post( $webhook_message ); ?>
 					</span>
 				</li>
+				<?php } ?>
 			</ul>
 			<div class="ran-booster-readiness-actions">
 				<div
@@ -379,6 +408,7 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 					<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true"><?php echo esc_html( $webhook_action_label ); ?></button>
 				<?php } ?>
 			</div>
-		</div>
+			</div>
+		</details>
 	</div>
 </section>

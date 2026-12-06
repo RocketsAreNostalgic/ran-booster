@@ -310,3 +310,10 @@ if ( ! function_exists( 'is_plugin_active' ) ) {
 		return in_array( $plugin, $GLOBALS['ran_booster_bulk_active_plugins'] ?? array(), true );
 	}
 }
+
+if ( ! function_exists( 'wp_json_encode' ) ) {
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
+	function wp_json_encode( mixed $data, int $flags = 0, int $depth = 512 ): string|false {
+		return json_encode( $data, $flags, max( 1, $depth ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Test shim for wp_json_encode().
+	}
+}

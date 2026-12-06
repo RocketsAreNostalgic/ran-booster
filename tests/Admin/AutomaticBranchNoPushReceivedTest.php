@@ -160,7 +160,13 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 		);
 		self::assertStringNotContainsString( 'ExternalLinkMarker', $html );
 		self::assertStringNotContainsString( 'target="_blank"', $html );
-		self::assertStringNotContainsString( 'is-medium-intent', $html );
+		// Every Branch row (including the two "No push received yet" rows) renders neutrally without warning/error badges.
+		preg_match_all( '/<tr\b[^>]*data-package-source="branch"[^>]*>.*?<\/tr>/s', $html, $branch_rows );
+		self::assertCount( 6, $branch_rows[0] );
+		foreach ( $branch_rows[0] as $branch_row_html ) {
+			self::assertStringNotContainsString( 'is-medium-intent', $branch_row_html );
+			self::assertStringNotContainsString( 'is-high-intent', $branch_row_html );
+		}
 		self::assertStringNotContainsString( 'is-high-intent', $html );
 
 		// Without manage_options capability, the hint renders neutrally without a link.

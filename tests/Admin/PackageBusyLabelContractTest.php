@@ -18,8 +18,7 @@ final class PackageBusyLabelContractTest extends TestCase {
 	 * @return iterable<string, array{string, string, string}>
 	 */
 	public static function action_provider(): iterable {
-		yield 'recheck eligibility' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', "'Recheck eligibility'", 'Rechecking…' );
-		yield 'check releases' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', "'Check releases'", 'Checking…' );
+		yield 'check now' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', "'Check now'", 'Checking…' );
 		yield 'use releases' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', 'data-ran-booster-use-releases ', 'Switching…' );
 		yield 'use branch' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', 'data-ran-booster-use-branch ', 'Switching…' );
 		yield 'install published release' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', 'data-ran-booster-release-install ', 'Installing…' );

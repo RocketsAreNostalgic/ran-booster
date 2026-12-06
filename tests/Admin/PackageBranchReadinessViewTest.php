@@ -107,7 +107,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
 		$html = (string) ob_get_clean();
 
-		self::assertSame( 1, substr_count( $html, '<h4 id="ran-booster-branch-readiness-heading">Branch readiness</h4>' ) );
+		self::assertSame( 1, substr_count( $html, '<h4 id="ran-booster-branch-readiness-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label">Branch readiness</h4>' ) );
 		self::assertStringContainsString( 'aria-labelledby="ran-booster-branch-readiness-heading"', $html );
 		self::assertStringContainsString( 'Repository subdirectory', $html );
 		self::assertStringContainsString( 'Repository root (no subdirectory).', $html );
@@ -286,7 +286,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringContainsString( 'Inactive Branch deployment settings', $html );
 		self::assertStringContainsString( 'id="ran-booster-branch-readiness"', $html );
 		self::assertStringContainsString( 'Pushes are ignored while Releases is active.', $html );
-		self::assertSame( 1, substr_count( $html, '<h4 id="ran-booster-branch-readiness-heading">Branch readiness</h4>' ) );
+		self::assertSame( 1, substr_count( $html, '<h4 id="ran-booster-branch-readiness-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label">Branch readiness</h4>' ) );
 		self::assertStringContainsString( 'A repository-specific webhook secret is saved.', $html );
 		self::assertStringContainsString( 'Webhook receiver: this site has a public HTTPS address.', $html );
 		self::assertStringNotContainsString( '>Needs attention</span>', $html );
@@ -1117,7 +1117,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 
 		unset( $GLOBALS['ran_booster_package_view_translations'] );
 		self::assertStringContainsString( '<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-high-intent" data-ran-booster-badge data-ran-booster-badge-intent="high">Attention &amp; &quot;review&quot;</span>', $html );
-		self::assertSame( 1, substr_count( $html, '<h4 id="ran-booster-branch-readiness-heading">Branch readiness</h4>' ) );
+		self::assertSame( 1, substr_count( $html, '<h4 id="ran-booster-branch-readiness-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label">Branch readiness</h4>' ) );
 		self::assertStringContainsString( 'Local webhook requirements need attention.', $html );
 	}
 
@@ -1760,5 +1760,170 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringContainsString( 'Last checked: 2026-11-21T10:10:00Z.', $legacy );
 		self::assertStringNotContainsString( 'rejected the credential', $legacy );
 		self::assertStringNotContainsString( 'data-ran-booster-repository-branch-check', $legacy );
+	}
+
+	public function test_branch_readiness_disclosure_open_rules_density_and_badge_for_plugins_and_themes(): void {
+		foreach ( array(
+			'plugin' => 'example/example.php',
+			'theme'  => 'example-theme',
+		) as $type => $identifier ) {
+			$package_view               = 'theme' === $type
+				? \RAN\Admin\PackagePagePresenter::theme()
+				: \RAN\Admin\PackagePagePresenter::plugin();
+			$identifier_value           = $identifier;
+			$provider_code              = 'gh';
+			$settings_url               = 'https://example.test/wp-admin/admin.php?page=ran-booster-' . $type . 's&package=' . rawurlencode( $identifier );
+			$provider_webhook_available = true;
+			$branch_value               = 'main';
+			$is_package_edit            = true;
+			$ready_branch_readiness     = array(
+				'site'                    => array(
+					'status'       => 'ready',
+					'reason_codes' => array(),
+				),
+				'repository'              => array(
+					'repository_id'         => 'repo-42',
+					'status'                => 'ready',
+					'reason_codes'          => array(),
+					'local_secret_coverage' => 'repository',
+				),
+				'verified_push_available' => true,
+				'verified_push_at'        => null,
+			);
+			$verified_evidence          = array(
+				'outcome'    => 'verified',
+				'checked_at' => '2026-11-21T10:10:00Z',
+			);
+
+			// 1. Needs attention trigger (Automatic with missing secret / blocked site) -> starts open with Needs attention badge.
+			$deployment_policy                = DeploymentPolicy::AUTOMATIC->value;
+			$stored_deployment_policy         = $deployment_policy;
+			$saved_subdirectory_value         = '';
+			$repository_branch_check_outcome  = null;
+			$repository_branch_check_evidence = $verified_evidence;
+			$package_branch_readiness         = $ready_branch_readiness;
+			$package_branch_readiness['repository']['local_secret_coverage'] = 'none';
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+			$needs_attention_html = (string) ob_get_clean();
+
+			self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-branch-readiness" data-ran-booster-ui-disclosure-density="compact"', $needs_attention_html );
+			self::assertStringContainsString( 'data-ran-booster-readiness-session-key="branch:' . $type . ':' . $identifier . '"', $needs_attention_html );
+			self::assertMatchesRegularExpression( '/<details id="ran-booster-branch-readiness-disclosure"[^>]* open>/', $needs_attention_html );
+			self::assertStringContainsString( 'data-ran-booster-badge-intent="high">Needs attention</span>', $needs_attention_html );
+			self::assertStringNotContainsString( 'data-ran-booster-badge-intent="stable">Ready</span>', $needs_attention_html );
+
+			// 2. Failing Saved repository trigger -> starts open without Ready badge.
+			$deployment_policy                = DeploymentPolicy::MANUAL->value;
+			$stored_deployment_policy         = $deployment_policy;
+			$saved_subdirectory_value         = '';
+			$repository_branch_check_outcome  = null;
+			$repository_branch_check_evidence = array(
+				'outcome'    => 'branch_unavailable',
+				'checked_at' => '2026-11-21T10:10:00Z',
+			);
+			$package_branch_readiness         = $ready_branch_readiness;
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+			$failed_repo_html = (string) ob_get_clean();
+
+			self::assertMatchesRegularExpression( '/<details id="ran-booster-branch-readiness-disclosure"[^>]* open>/', $failed_repo_html );
+			self::assertStringNotContainsString( 'data-ran-booster-badge-intent="stable">Ready</span>', $failed_repo_html );
+			self::assertStringNotContainsString( '>Needs attention</span>', $failed_repo_html );
+
+			// 3. Failing Repository subdirectory trigger -> starts open without Ready badge.
+			$deployment_policy                = DeploymentPolicy::MANUAL->value;
+			$stored_deployment_policy         = $deployment_policy;
+			$saved_subdirectory_value         = 'packages/example';
+			$repository_branch_check_outcome  = 'subdirectory_unavailable';
+			$repository_branch_check_evidence = $verified_evidence;
+			$package_branch_readiness         = $ready_branch_readiness;
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+			$failed_subdir_html = (string) ob_get_clean();
+
+			self::assertMatchesRegularExpression( '/<details id="ran-booster-branch-readiness-disclosure"[^>]* open>/', $failed_subdir_html );
+			self::assertStringNotContainsString( 'data-ran-booster-badge-intent="stable">Ready</span>', $failed_subdir_html );
+
+			// 4. All-ready cases (including Disabled and Manual with no push received yet and Automatic awaiting first push) -> start closed without Ready badge.
+			foreach ( array( DeploymentPolicy::DISABLED->value, DeploymentPolicy::MANUAL->value, DeploymentPolicy::AUTOMATIC->value ) as $policy ) {
+				$deployment_policy                = $policy;
+				$stored_deployment_policy         = $policy;
+				$saved_subdirectory_value         = '';
+				$repository_branch_check_outcome  = null;
+				$repository_branch_check_evidence = $verified_evidence;
+				$package_branch_readiness         = $ready_branch_readiness;
+				ob_start();
+				require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+				$closed_html = (string) ob_get_clean();
+
+				self::assertDoesNotMatchRegularExpression( '/<details id="ran-booster-branch-readiness-disclosure"[^>]* open>/', $closed_html, $type . ' ' . $policy );
+				self::assertStringNotContainsString( 'data-ran-booster-badge-intent="stable">Ready</span>', $closed_html, $type . ' ' . $policy );
+				self::assertStringNotContainsString( '>Needs attention</span>', $closed_html, $type . ' ' . $policy );
+			}
+		}
+	}
+
+	public function test_branch_readiness_keeps_mains_three_rows_across_all_policies_and_retained_rows_only_when_retained(): void {
+		$provider_code              = 'gh';
+		$settings_url               = 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php';
+		$provider_webhook_available = true;
+		$branch_value               = 'main';
+		$is_package_edit            = true;
+
+		// Disabled, Manual, and Automatic Branch packages all show the same three titled rows and NO extra webhook rows.
+		foreach ( array( DeploymentPolicy::DISABLED->value, DeploymentPolicy::MANUAL->value, DeploymentPolicy::AUTOMATIC->value ) as $policy ) {
+			$deployment_policy        = $policy;
+			$stored_deployment_policy = $policy;
+			$package_branch_readiness = array(
+				'site'       => array(
+					'status'       => 'ready',
+					'reason_codes' => array(),
+				),
+				'repository' => array(
+					'repository_id'         => 'repo-42',
+					'status'                => 'ready',
+					'reason_codes'          => array(),
+					'local_secret_coverage' => 'repository',
+				),
+			);
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+			$html = (string) ob_get_clean();
+
+			self::assertStringContainsString( '<strong>Saved repository</strong>', $html, $policy );
+			self::assertStringContainsString( '<strong>Repository subdirectory</strong>', $html, $policy );
+			self::assertStringContainsString( '<strong>Webhook health</strong>', $html, $policy );
+			self::assertStringNotContainsString( '<strong>Webhook receiver</strong>', $html, $policy );
+			self::assertStringNotContainsString( '<strong>Webhook secret</strong>', $html, $policy );
+			self::assertStringNotContainsString( 'data-ran-booster-badge-intent="stable">Ready</span>', $html, $policy );
+		}
+
+		// Retained webhook cleanup on a Releases package keeps Webhook secret and Webhook receiver inside the switch panel, with main's Webhook health icon state.
+		$release_managed          = true;
+		$package_current_source   = 'release_asset';
+		$package_source_view      = 'branch';
+		$deployment_policy        = DeploymentPolicy::MANUAL->value;
+		$stored_deployment_policy = $deployment_policy;
+		$package_branch_readiness = array(
+			'retained'   => true,
+			'site'       => array(
+				'status'       => 'ready',
+				'reason_codes' => array(),
+			),
+			'repository' => array(
+				'repository_id'         => 'repo-42',
+				'status'                => 'ready',
+				'reason_codes'          => array(),
+				'local_secret_coverage' => 'repository',
+			),
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$retained = (string) ob_get_clean();
+
+		self::assertStringContainsString( '<strong>Webhook secret</strong>', $retained );
+		self::assertStringContainsString( '<strong>Webhook receiver</strong>', $retained );
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-pending">\s*<svg class="ran-booster-status-icon is-not-checked"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Webhook health<\/strong>/s', $retained );
 	}
 }

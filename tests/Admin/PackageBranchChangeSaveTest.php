@@ -1536,6 +1536,8 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		);
 		$package_working_copy      = $working_copy;
 		$package_paused            = $paused;
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Test helper passes the submitted payload as Dashboard::render_package_page() does.
+		$submitted_package = isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_booster'] ) ? $_POST['ran_booster'] : null;
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 		return (string) ob_get_clean();

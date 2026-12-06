@@ -187,20 +187,19 @@ final readonly class BulkPackageActionService {
 			}
 			$package = $this->find( $action->package_type, $identifier );
 			$this->assert_lifetime( $action, $package );
-			if ( DeploymentPolicy::DISABLED !== $policy ) {
-				try {
-					$this->assert_ready(
-						$package,
-						DeploymentPolicy::AUTOMATIC === $policy
-							&& PackageSource::BRANCH === $package->get_source()
-					);
-				} catch ( BulkPackageActionFailure $failure ) {
-					if ( 'provider_unavailable' !== $failure->reason ) {
-						throw $failure;
-					}
-					$this->increment( $skipped, $failure->reason );
-					continue;
+			try {
+				$this->assert_ready(
+					$package,
+					DeploymentPolicy::AUTOMATIC === $policy
+						&& PackageSource::BRANCH === $package->get_source(),
+					$policy
+				);
+			} catch ( BulkPackageActionFailure $failure ) {
+				if ( 'provider_unavailable' !== $failure->reason ) {
+					throw $failure;
 				}
+				$this->increment( $skipped, $failure->reason );
+				continue;
 			}
 			$snapshots[] = $this->snapshot( $package );
 			if ( ReleaseRecheck::would_reset( $package->get_source(), $package->get_deployment_policy(), $policy ) ) {
@@ -332,31 +331,52 @@ final readonly class BulkPackageActionService {
 		}
 	}
 
-	private function assert_ready( Package $package, bool $webhook_required ): void {
-		$provider_code = $package->get_provider_code();
-		if ( null === $provider_code || null === $package->get_provider_repository_id() ) {
-			throw BulkPackageActionFailure::unavailable_provider();
+	private function assert_ready( Package $package, bool $webhook_required, ?DeploymentPolicy $target_policy = null ): void {
+		// #1176: setting Updates to Disabled is the one bulk action permitted when a provider or credential is unavailable.
+		if ( DeploymentPolicy::DISABLED === $target_policy ) {
+			return;
 		}
 
-		try {
-			$this->providers->get( $provider_code );
-		} catch ( UnknownProvider ) {
-			throw BulkPackageActionFailure::unavailable_provider();
-		}
-
-		if ( $webhook_required ) {
+		$provider_code      = $package->get_provider_code();
+		$provider_available = null !== $provider_code && '' !== $provider_code && null !== $package->get_provider_repository_id();
+		if ( $provider_available ) {
 			try {
-				$this->providers->require_capability( $provider_code, WebhookNormalizer::class );
-			} catch ( UnsupportedProviderCapability ) {
-				throw BulkPackageActionFailure::unavailable_webhook();
+				$this->providers->get( $provider_code );
+			} catch ( UnknownProvider ) {
+				$provider_available = false;
 			}
 		}
 
-		$credential_id = $package->get_credential_id();
-		if ( ( $package->get_private() || '' !== $credential_id )
-			&& ! $this->secrets->has_available_credential( $provider_code, '' === $credential_id ? null : $credential_id ) ) {
-			throw BulkPackageActionFailure::unavailable_credential();
+		$webhooks_available = false;
+		if ( $provider_available && $webhook_required ) {
+			try {
+				$this->providers->require_capability( (string) $provider_code, WebhookNormalizer::class );
+				$webhooks_available = true;
+			} catch ( UnsupportedProviderCapability ) {
+				$webhooks_available = false;
+			}
 		}
+
+		$credential_id        = $package->get_credential_id();
+		$credential_available = $provider_available && PackageStatusProjection::requires_credential( $package )
+			? $this->secrets->has_available_credential( (string) $provider_code, '' === $credential_id ? null : $credential_id )
+			: true;
+
+		$readiness = PackageStatusProjection::readiness(
+			$package,
+			null,
+			$webhook_required,
+			provider_available_override: $provider_available,
+			credential_available_override: $credential_available,
+			webhooks_available_override: $webhooks_available
+		);
+
+		match ( $readiness['blocking_reason'] ) {
+			'provider_unavailable'   => throw BulkPackageActionFailure::unavailable_provider(),
+			'webhook_unavailable'    => throw BulkPackageActionFailure::unavailable_webhook(),
+			'credential_unavailable' => throw BulkPackageActionFailure::unavailable_credential(),
+			default                  => null,
+		};
 	}
 
 	/** @return array<string, mixed> */

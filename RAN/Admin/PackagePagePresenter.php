@@ -13,7 +13,6 @@ use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentAttempt;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentPolicy;
-use RAN\Deployment\DeploymentState;
 use RAN\Deployment\PackageSourceGate;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;
@@ -205,39 +204,7 @@ final class PackagePagePresenter {
 	 * @return array{credential: array<string, mixed>|null, provider_can_deploy: bool, credential_available: bool, can_run: bool, in_progress: bool, needs_attention: bool, disabled_reason: string, settled_reason: string}
 	 */
 	public static function reinstall_eligibility( Package $package, ?array $provider, ?DeploymentAttempt $latest ): array {
-		$profiles             = is_array( $provider['credential_profiles'] ?? null ) ? $provider['credential_profiles'] : array();
-		$credential_id        = '' !== $package->get_credential_id() ? $package->get_credential_id() : (string) ( $provider['default_credential_id'] ?? '' );
-		$credential           = array_column( $profiles, null, 'id' )[ $credential_id ] ?? null;
-		$provider_can_deploy  = null !== $provider && true === $provider['deploy'];
-		$credential_available = ! $package->get_private() || is_array( $credential );
-		$policy_disabled      = DeploymentPolicy::DISABLED === $package->get_deployment_policy();
-		$can_run              = $provider_can_deploy && $credential_available && ! $policy_disabled;
-		$branch_attempt       = PackageSource::BRANCH === $package->get_source() ? $latest : null;
-		$in_progress          = in_array( $branch_attempt?->get_state(), array( DeploymentState::QUEUED, DeploymentState::RUNNING ), true );
-		$needs_attention      = true === $branch_attempt?->requires_operator_resolution();
-		// The reason the button gives if it is disabled with no reinstall in progress.
-		$settled_reason = match ( true ) {
-			null === $provider      => __( 'Restore the Git provider before reinstalling.', 'ran-booster' ),
-			! $provider_can_deploy  => __( 'This Git provider cannot deploy packages.', 'ran-booster' ),
-			! $credential_available => __( 'Restore the repository credential before reinstalling.', 'ran-booster' ),
-			$policy_disabled        => __( 'Set Updates to Manual or Automatic before reinstalling.', 'ran-booster' ),
-			default                 => __( 'Review the prior deployment in Activity before reinstalling.', 'ran-booster' ),
-		};
-
-		return array(
-			'credential'           => is_array( $credential ) ? $credential : null,
-			'provider_can_deploy'  => $provider_can_deploy,
-			'credential_available' => $credential_available,
-			'can_run'              => $can_run,
-			'in_progress'          => $in_progress,
-			'needs_attention'      => $needs_attention,
-			'disabled_reason'      => match ( true ) {
-				$in_progress                  => __( 'A reinstall is already in progress.', 'ran-booster' ),
-				! $can_run || $needs_attention => $settled_reason,
-				default                       => '',
-			},
-			'settled_reason'       => $settled_reason,
-		);
+		return PackageStatusProjection::reinstall_eligibility( $package, $provider, $latest );
 	}
 
 	/**
@@ -297,6 +264,9 @@ final class PackagePagePresenter {
 	 * @param list<array<string, mixed>> $package_providers
 	 * @param array{search: string, provider: string, source: string, policy: string, attention: string} $package_list_state
 	 * @param array<string, array{receiver_ready: bool, available: bool, deliveries: array<string, string>}> $push_delivery_evidence
+	 * @param array<string, array<string, mixed>|null>|callable(Package): (array<string, mixed>|null) $branch_check_evidence
+	 * @param array<string, array<string, string>> $provider_restore_args
+	 * @param array<string, string> $package_return_args
 	 * @return array<string, mixed>
 	 */
 	public function index(
@@ -304,7 +274,10 @@ final class PackagePagePresenter {
 		array $package_providers,
 		array $package_list_state,
 		DeploymentAdminPresenter $deployments,
-		array $push_delivery_evidence = array()
+		array $push_delivery_evidence = array(),
+		array|callable $branch_check_evidence = array(),
+		array $provider_restore_args = array(),
+		array $package_return_args = array()
 	): array {
 		$package_provider_options = $this->provider_filter_options( $packages, $package_providers );
 		if ( '' !== $package_list_state['provider']
@@ -342,20 +315,68 @@ final class PackagePagePresenter {
 			}
 		}
 
+		$working_copies                 = array_values( array_map( static fn ( Package $package ): mixed => $package->get_identifier(), array_filter( $filtered_packages, fn ( Package $package ): bool => $this->is_working_copy( $package ) ) ) );
+		$package_activity               = $deployments->package_activity( $filtered_packages, $this->type );
+		$package_extension_rows         = $this->extension_rows( $filtered_packages );
+		$package_extension_actions      = $this->extension_actions( $filtered_packages );
+		$resolved_branch_check_evidence = array();
+		if ( is_callable( $branch_check_evidence ) ) {
+			foreach ( $filtered_packages as $package ) {
+				if ( PackageSource::BRANCH !== $package->get_source() ) {
+					continue;
+				}
+				$identifier = (string) $package->get_identifier();
+				try {
+					$resolved_branch_check_evidence[ $identifier ] = $branch_check_evidence( $package );
+				} catch ( Throwable ) {
+					$resolved_branch_check_evidence[ $identifier ] = null;
+				}
+			}
+		} else {
+			$resolved_branch_check_evidence = $branch_check_evidence;
+		}
+		$providers_by_code  = array_column( $package_providers, null, 'code' );
+		$active_theme_state = 'plugin' === $this->type ? null : self::active_theme_state();
+		$settings_linked    = current_user_can( 'manage_options' );
+		$activity_items     = is_array( $package_activity['items'] ?? null ) ? $package_activity['items'] : array();
+		$package_rows       = array();
+		foreach ( $filtered_packages as $package ) {
+			$identifier                  = (string) $package->get_identifier();
+			$provider_code               = (string) ( $package->get_provider_code() ?? '' );
+			$package_rows[ $identifier ] = PackageStatusProjection::list_row(
+				$package,
+				$this,
+				$providers_by_code[ $provider_code ] ?? null,
+				$provider_restore_args,
+				is_array( $activity_items[ $identifier ] ?? null ) ? $activity_items[ $identifier ] : array(),
+				is_array( $package_extension_rows[ $identifier ] ?? null ) ? $package_extension_rows[ $identifier ] : array(),
+				is_array( $package_extension_actions[ $identifier ] ?? null ) ? $package_extension_actions[ $identifier ] : array(),
+				in_array( $package->get_identifier(), $paused, true ),
+				in_array( $identifier, $awaiting_first_push, true ),
+				in_array( $package->get_identifier(), $working_copies, true ),
+				is_array( $resolved_branch_check_evidence[ $identifier ] ?? null ) ? $resolved_branch_check_evidence[ $identifier ] : null,
+				$active_theme_state,
+				$package_return_args,
+				$settings_linked
+			);
+		}
+
 		return array(
-			'packages'                    => $filtered_packages,
-			'package_list_total'          => count( $packages ),
-			'package_list_state'          => $package_list_state,
-			'package_attention_enabled'   => null !== $failed,
-			'package_paused'              => $paused,
-			'package_awaiting_first_push' => $awaiting_first_push,
-			'package_working_copies'      => array_values( array_map( static fn ( Package $package ): mixed => $package->get_identifier(), array_filter( $filtered_packages, fn ( Package $package ): bool => $this->is_working_copy( $package ) ) ) ),
-			'package_provider_options'    => $package_provider_options,
-			'package_view'                => $this,
-			'package_providers'           => $package_providers,
-			'package_activity'            => $deployments->package_activity( $filtered_packages, $this->type ),
-			'package_extension_rows'      => $this->extension_rows( $filtered_packages ),
-			'package_extension_actions'   => $this->extension_actions( $filtered_packages ),
+			'packages'                      => $filtered_packages,
+			'package_list_total'            => count( $packages ),
+			'package_list_state'            => $package_list_state,
+			'package_attention_enabled'     => null !== $failed,
+			'package_paused'                => $paused,
+			'package_awaiting_first_push'   => $awaiting_first_push,
+			'package_working_copies'        => $working_copies,
+			'package_provider_options'      => $package_provider_options,
+			'package_view'                  => $this,
+			'package_providers'             => $package_providers,
+			'package_activity'              => $package_activity,
+			'package_branch_check_evidence' => $resolved_branch_check_evidence,
+			'package_extension_rows'        => $package_extension_rows,
+			'package_extension_actions'     => $package_extension_actions,
+			'package_rows'                  => $package_rows,
 		);
 	}
 
@@ -363,10 +384,12 @@ final class PackagePagePresenter {
 	 * @template TProviderSettings of array<string, mixed>
 	 * @param TProviderSettings $package_provider_settings
 	 * @param array<string, mixed>|null $package_branch_readiness
+	 * @param array<string, mixed>|null $submitted_package
+	 * @param array<string, string> $package_return_args
 	 * @return array{
 	 *   package_provider_settings: TProviderSettings, package_branch_readiness: array<string, mixed>|null,
 	 *   package: Package, package_view: self, package_extension_panels: list<string>, package_source: array<string, mixed>,
-	 *   package_paused: bool, package_working_copy: bool
+	 *   package_paused: bool, package_working_copy: bool, package_edit_projection: array<string, mixed>
 	 * }
 	 */
 	public function edit(
@@ -375,10 +398,14 @@ final class PackagePagePresenter {
 		?array $package_branch_readiness,
 		string $requested_source_view,
 		bool $open_advanced = false,
-		?DeploymentAttemptRepository $attempts = null
+		?DeploymentAttemptRepository $attempts = null,
+		?array $submitted_package = null,
+		?string $repository_branch_check_outcome = null,
+		array $package_return_args = array()
 	): array {
 		$package_source                    = $this->source_composition( 'edit', $requested_source_view, $package, $open_advanced );
 		$package_source['deployed_commit'] = $this->deployed_commit( $package, $attempts );
+		$package_paused                    = PackageSourceGate::pauses_package( $package, $this->type );
 
 		return array(
 			'package_provider_settings' => $package_provider_settings,
@@ -387,8 +414,19 @@ final class PackagePagePresenter {
 			'package_view'              => $this,
 			'package_extension_panels'  => $this->extension_panels( $package ),
 			'package_source'            => $package_source,
-			'package_paused'            => PackageSourceGate::pauses_package( $package, $this->type ),
+			'package_paused'            => $package_paused,
 			'package_working_copy'      => $this->is_working_copy( $package ),
+			'package_edit_projection'   => PackageStatusProjection::edit(
+				$package,
+				$this,
+				$package_provider_settings,
+				$package_branch_readiness,
+				$package_source,
+				$package_paused,
+				$package_return_args,
+				$submitted_package,
+				$repository_branch_check_outcome
+			),
 		);
 	}
 
@@ -897,7 +935,7 @@ final class PackagePagePresenter {
 
 	/**
 	 * @param array<string, Package>|list<Package> $packages
-	 * @return array<string, array{badges: list<array{label: string, tone: string}>, status: string}>
+	 * @return array<string, array{badges: list<array{label: string, tone: string}>, status: string, channel?: 'stable'|'prerelease'}>
 	 */
 	private function extension_rows( array $packages ): array {
 		if ( array() === $packages ) {
@@ -969,7 +1007,7 @@ final class PackagePagePresenter {
 	 * @param mixed $presented
 	 * @param array<string, AdminPackageProjection> $projections
 	 * @param array<string, array{badges: array<mixed>, status: string}> $base_rows
-	 * @return array<string, array{badges: list<array{label: string, tone: string}>, status: string}>
+	 * @return array<string, array{badges: list<array{label: string, tone: string}>, status: string, channel?: 'stable'|'prerelease'}>
 	 */
 	private function normalize_extension_rows( mixed $presented, array $projections, array $base_rows ): array {
 		if ( ! is_array( $presented ) ) {
@@ -985,8 +1023,8 @@ final class PackagePagePresenter {
 			if ( ! is_string( $identifier ) || ! isset( $projections[ $identifier ] ) || ! is_array( $row ) ) {
 				throw new LogicException( 'Package management rows may address only projected packages.' );
 			}
-			if ( array_diff( array_keys( $row ), array( 'badges', 'status' ) ) !== array() ) {
-				throw new LogicException( 'Package management rows may contain only badges and status.' );
+			if ( array_diff( array_keys( $row ), array( 'badges', 'status', 'channel' ) ) !== array() ) {
+				throw new LogicException( 'Package management rows may contain only badges, status and channel.' );
 			}
 
 			$badges           = array();
@@ -1017,10 +1055,21 @@ final class PackagePagePresenter {
 			if ( strlen( $status ) > 255 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $status ) ) {
 				throw new LogicException( 'Package management status must be bounded.' );
 			}
-			$normalized[ $identifier ] = array(
+			$channel = null;
+			if ( array_key_exists( 'channel', $row ) && '' !== $row['channel'] && null !== $row['channel'] ) {
+				if ( ! is_string( $row['channel'] ) || ! in_array( $row['channel'], array( 'stable', 'prerelease' ), true ) ) {
+					throw new LogicException( 'Package management channel must be a known release track.' );
+				}
+				$channel = $row['channel'];
+			}
+			$normalized_row = array(
 				'badges' => $badges,
 				'status' => $status,
 			);
+			if ( null !== $channel ) {
+				$normalized_row['channel'] = $channel;
+			}
+			$normalized[ $identifier ] = $normalized_row;
 		}
 
 		return $normalized;

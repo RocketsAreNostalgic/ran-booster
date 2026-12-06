@@ -30,6 +30,13 @@ const primitiveStyles = fs.readFileSync(
 	),
 	'utf8'
 );
+const displaySource = fs.readFileSync(
+	new URL(
+		'../../RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php',
+		import.meta.url
+	),
+	'utf8'
+);
 
 class Node {
 	constructor(tagName) {
@@ -207,7 +214,6 @@ const createHarness = (
 		'review',
 		'heading',
 		'message',
-		'retry',
 		'error',
 		'error-message',
 		'details',
@@ -222,7 +228,6 @@ const createHarness = (
 	nodes.get('native-update').setAttribute('aria-disabled', 'true');
 	nodes.get('native-update').classList.add('disabled');
 	nodes.get('native-update').textContent = 'Update now';
-	nodes.get('retry').textContent = 'Refresh releases';
 	browser.querySelector = (selector) =>
 		'[data-ran-booster-managed-release-native-update]' === selector
 			? null
@@ -399,7 +404,7 @@ test('disabled managed browser does not initialize or fetch', async () => {
 	await flush();
 
 	assert.equal(harness.requests.length, 0);
-	assert.equal(harness.nodes.get('retry').listeners.click?.length || 0, 0);
+	assert.equal(harness.nodes.get('review').listeners.click?.length || 0, 0);
 });
 
 test('branch latest marker follows the server choice while all rows remain inert', async () => {
@@ -572,7 +577,11 @@ test('branch track changes and refresh list metadata without selecting or inspec
 	assert.ok(
 		rows().some((node) => node.textContent?.includes('Latest eligible'))
 	);
-	await harness.nodes.get('retry').dispatch('click');
+	host.dispatchEvent({
+		type: 'change',
+		target: { matches: () => true, value: 'stable' },
+	});
+	await flush();
 	assert.ok(
 		rows().some((node) => node.textContent?.includes('2.0.0-beta.2'))
 	);
@@ -585,7 +594,7 @@ test('branch track changes and refresh list metadata without selecting or inspec
 		[
 			['branch', 'stable', 'list'],
 			['branch', 'prerelease', 'preview-list'],
-			['branch', 'prerelease', 'preview-list'],
+			['branch', 'stable', 'list'],
 		]
 	);
 	assert.ok(
@@ -671,13 +680,8 @@ test('managed browser selects and explicitly reviews the newest current candidat
 		true
 	);
 	assert.equal(harness.nodes.get('native-update').textContent, 'Update now');
-	assert.equal(harness.nodes.get('retry').disabled, false);
-	assert.equal(
-		harness.nodes
-			.get('retry')
-			.classList.contains('ran-booster-update-is-active'),
-		false
-	);
+	assert.equal(harness.browser.getAttribute('aria-busy'), 'false');
+	assert.equal(harness.nodes.get('candidates').disabled, false);
 });
 
 test('managed browser links disabled older releases to Allow downgrades when Settings can help', async () => {
@@ -1049,7 +1053,7 @@ for (const type of ['plugin', 'theme']) {
 			data: { installed_version: installed, candidates: [release] },
 		};
 		const inspection = deferred();
-		const harness = createHarness([listing, listing, inspection.promise]);
+		const harness = createHarness([listing, inspection.promise]);
 		const { dataset } = harness.browser;
 		dataset.ranBoosterManagedReleaseType = type;
 		dataset.ranBoosterManagedReleaseIdentifier =
@@ -1073,30 +1077,22 @@ for (const type of ['plugin', 'theme']) {
 			['ran_booster_managed_release_list_candidates']
 		);
 		assert.equal(checkedRadio(harness)?.dataset.releaseId, 'A');
-
-		await harness.nodes.get('retry').dispatch('click');
-		assert.equal(harness.requests.length, 2);
-		assert.equal(
-			harness.requests[1].get('action'),
-			'ran_booster_managed_release_list_candidates'
-		);
-		assert.equal(checkedRadio(harness)?.dataset.releaseId, 'A');
 		await checkedRadio(harness).dispatch('change');
-		assert.equal(harness.requests.length, 2);
+		assert.equal(harness.requests.length, 1);
 
 		const review = harness.nodes.get('review');
 		assert.equal(review.getAttribute('aria-disabled'), 'false');
 		const reviewed = review.dispatch('click');
 		assert.match(dialogText(harness), /Checking release/);
-		assert.equal(harness.requests.length, 3);
+		assert.equal(harness.requests.length, 2);
 		assert.equal(
-			harness.requests[2].get('action'),
+			harness.requests[1].get('action'),
 			'ran_booster_managed_release_inspect'
 		);
-		assert.equal(harness.requests[2].get('release_id'), 'A');
-		assert.equal(harness.requests[2].get('release_tag'), release.tag);
-		assert.equal(harness.requests[2].get('expected_type'), type);
-		assert.equal(harness.requests[2].get('_wpnonce'), 'inspect');
+		assert.equal(harness.requests[1].get('release_id'), 'A');
+		assert.equal(harness.requests[1].get('release_tag'), release.tag);
+		assert.equal(harness.requests[1].get('expected_type'), type);
+		assert.equal(harness.requests[1].get('_wpnonce'), 'inspect');
 		inspection.resolve(
 			readyResponse(version, 'newer', {
 				installed_version: installed,
@@ -1104,7 +1100,7 @@ for (const type of ['plugin', 'theme']) {
 			})
 		);
 		await reviewed;
-		assert.equal(harness.requests.length, 3);
+		assert.equal(harness.requests.length, 2);
 		assert.equal(review.getAttribute('aria-disabled'), 'false');
 		assert.match(dialogText(harness), /passed inspection/);
 		assert.equal(nativeUpdate.getAttribute('href'), href);
@@ -1397,7 +1393,7 @@ test('managed browser keeps a review busy while radio events are dispatched', as
 	await checkedRadio(harness).dispatch('change');
 	assert.equal(harness.requests.length, 2);
 	assert.match(dialogText(harness), /Checking release/);
-	assert.equal(harness.nodes.get('retry').disabled, false);
+	assert.equal(harness.browser.getAttribute('aria-busy'), 'false');
 
 	inspection.resolve({
 		successful: true,
@@ -1411,7 +1407,7 @@ test('managed browser keeps a review busy while radio events are dispatched', as
 	});
 	await reviewed;
 	assert.equal(harness.nodes.get('candidates').disabled, false);
-	assert.equal(harness.nodes.get('retry').disabled, false);
+	assert.equal(harness.browser.getAttribute('aria-busy'), 'false');
 });
 
 test('managed browser preserves provider candidate order when the installed release is not listed and there is no native update offer', async () => {
@@ -1504,20 +1500,23 @@ test('managed browser supports opaque release IDs without selector interpolation
 
 test('managed browser keeps installed version separate and ignores stale responses', async () => {
 	const newer = candidate('new', '3.0.0', 'newer', '2026-08-03T00:00:00Z');
-	const same = candidate('same', '2.0.0', 'same', '2026-08-04T00:00:00Z');
+	const alternate = candidate(
+		'alt',
+		'2.5.0',
+		'newer',
+		'2026-08-02T00:00:00Z'
+	);
 	const staleInspection = deferred();
 	const harness = createHarness([
 		{
 			successful: true,
 			code: 'release_candidates_available',
-			data: { installed_version: '2.0.0', candidates: [newer] },
+			data: {
+				installed_version: '2.0.0',
+				candidates: [newer, alternate],
+			},
 		},
 		staleInspection.promise,
-		{
-			successful: true,
-			code: 'release_candidates_available',
-			data: { installed_version: '2.0.0', candidates: [same] },
-		},
 	]);
 	harness.initialize(harness.browser);
 	await flush();
@@ -1528,7 +1527,10 @@ test('managed browser keeps installed version separate and ignores stale respons
 		).textContent,
 		'Installed version: 2.0.0'
 	);
-	await harness.nodes.get('retry').dispatch('click');
+	const altRadio = radioFor(harness, 'alt');
+	checkedRadio(harness).checked = false;
+	altRadio.checked = true;
+	await altRadio.dispatch('change');
 	const staleDialog = harness.dialogs[0];
 	assert.equal(staleDialog.closed, true);
 	staleInspection.resolve({
@@ -1542,8 +1544,8 @@ test('managed browser keeps installed version separate and ignores stale respons
 		},
 	});
 	await reviewed;
-	assert.equal(checkedRadio(harness)?.dataset.releaseId, 'same');
-	assert.equal(harness.requests.length, 3);
+	assert.equal(checkedRadio(harness)?.dataset.releaseId, 'alt');
+	assert.equal(harness.requests.length, 2);
 	assert.equal(
 		descendants(staleDialog.body).some((node) => node.tagName === 'form'),
 		false
@@ -2011,7 +2013,7 @@ test('managed inspection reports an unavailable comparison after selection', asy
 		harness.nodes.get('review').getAttribute('aria-disabled'),
 		'true'
 	);
-	assert.equal(harness.nodes.get('retry').disabled, false);
+	assert.equal(harness.browser.getAttribute('aria-busy'), 'false');
 	await radio.dispatch('change');
 	await harness.nodes.get('review').dispatch('click');
 	assert.equal(harness.requests.length, 2);
@@ -2063,7 +2065,7 @@ test('managed browser shows an explicit no-downgrade warning when Preview offers
 	assert.deepEqual(warning.dispatchedEvents, []);
 });
 
-test('managed browser keeps provider failures visible beside Refresh releases', async () => {
+test('managed browser keeps provider failures visible and readiness renders Check now instead of Refresh releases', async () => {
 	const harness = createHarness([
 		{ successful: false, code: 'unable_to_check', data: {} },
 	]);
@@ -2078,14 +2080,16 @@ test('managed browser keeps provider failures visible beside Refresh releases', 
 		harness.nodes.get('error-message').textContent,
 		/could not list releases for this package/i
 	);
-	assert.equal(harness.nodes.get('retry').disabled, false);
-	assert.equal(harness.nodes.get('retry').textContent, 'Refresh releases');
-	assert.equal(
-		harness.nodes
-			.get('retry')
-			.classList.contains('ran-booster-update-is-active'),
-		false
+	assert.equal(harness.browser.getAttribute('aria-busy'), 'false');
+	assert.match(displaySource, /id="ran-booster-release-readiness-check"/);
+	assert.match(displaySource, /Check now/);
+	assert.doesNotMatch(displaySource, /Refresh releases/);
+	assert.doesNotMatch(
+		displaySource,
+		/data-ran-booster-managed-release-retry/
 	);
+	assert.doesNotMatch(source, /data-ran-booster-managed-release-retry/);
+	assert.doesNotMatch(source, /ran-booster:release-check-now/);
 });
 
 test('managed release listing distinguishes an HTTP failure from a missing or unusable response', async () => {
@@ -2107,7 +2111,7 @@ test('managed release listing distinguishes an HTTP failure from a missing or un
 		const message = harness.nodes.get('error-message').textContent;
 		assert.match(message, expected);
 		assert.doesNotMatch(message, /rate.limit|credential/i);
-		assert.equal(harness.nodes.get('retry').disabled, false);
+		assert.equal(harness.browser.getAttribute('aria-busy'), 'false');
 	}
 });
 
@@ -2235,11 +2239,7 @@ test('managed browser keeps empty stable and preview tracks visible', async () =
 
 		assert.equal(harness.nodes.get('candidates').hidden, false);
 		assert.equal(harness.nodes.get('error').hidden, true);
-		assert.equal(harness.nodes.get('retry').disabled, false);
-		assert.equal(
-			harness.nodes.get('retry').textContent,
-			'Refresh releases'
-		);
+		assert.equal(harness.browser.getAttribute('aria-busy'), 'false');
 		assert.equal(
 			harness.nodes.get('candidate-list').children[0].textContent,
 			copy
@@ -2273,7 +2273,6 @@ test('managed browser initializes a swapped panel once without duplicate listene
 	await flush();
 
 	assert.equal(harness.requests.length, 1);
-	assert.equal(harness.nodes.get('retry').listeners.click.length, 1);
 	assert.equal(harness.nodes.get('candidates').hidden, false);
 	assert.equal(harness.nodes.get('review').listeners.click.length, 1);
 	assert.equal(checkedRadio(harness)?.dataset.releaseId, 'A');
@@ -2283,26 +2282,15 @@ test('managed browser initializes a swapped panel once without duplicate listene
 	);
 });
 
-test('managed browser restores visible refresh state after a list read completes', async () => {
+test('managed browser restores busy state after a list read completes', async () => {
 	const pendingResponse = deferred();
 	const harness = createHarness([pendingResponse.promise]);
 	harness.initialize(harness.browser);
 
-	assert.equal(harness.nodes.get('retry').disabled, true);
-	assert.equal(harness.nodes.get('retry').textContent, 'Refresh releases');
+	assert.equal(harness.nodes.get('candidates').disabled, true);
 	assert.equal(
-		harness.nodes
-			.get('retry')
-			.classList.contains('ran-booster-update-is-active'),
-		true
-	);
-	assert.equal(
-		harness.nodes
-			.get('retry')
-			.classList.contains(
-				'ran-booster-enhanced-mutation__submitter--busy'
-			),
-		true
+		harness.nodes.get('review').getAttribute('aria-disabled'),
+		'true'
 	);
 	assert.equal(harness.browser.getAttribute('aria-busy'), 'true');
 
@@ -2314,27 +2302,30 @@ test('managed browser restores visible refresh state after a list read completes
 	await flush();
 	await flush();
 
-	assert.equal(harness.nodes.get('retry').disabled, false);
-	assert.equal(harness.nodes.get('retry').textContent, 'Refresh releases');
-	assert.equal(
-		harness.nodes
-			.get('retry')
-			.classList.contains('ran-booster-update-is-active'),
-		false
-	);
+	assert.equal(harness.nodes.get('candidates').disabled, false);
 	assert.equal(harness.browser.getAttribute('aria-busy'), 'false');
 });
 
-test('managed browser leaves refresh busy for the current request when a stale list read completes', async () => {
+test('managed browser leaves list busy for the current request when a stale list read completes', async () => {
 	const firstResponse = deferred();
 	const secondResponse = deferred();
 	const harness = createHarness([
 		firstResponse.promise,
 		secondResponse.promise,
 	]);
+	const host = new Node('div');
+	harness.browser.closest = () => host;
+	Object.assign(harness.browser.dataset, {
+		ranBoosterBranchStable: 'list',
+		ranBoosterBranchPreview: 'preview-list',
+	});
+	delete harness.browser.dataset.ranBoosterManagedReleaseInspectNonce;
 	harness.initialize(harness.browser);
 	await flush();
-	harness.nodes.get('retry').dispatch('click');
+	host.dispatchEvent({
+		type: 'change',
+		target: { matches: () => true, value: 'prerelease' },
+	});
 	await flush();
 
 	firstResponse.resolve({
@@ -2344,36 +2335,22 @@ test('managed browser leaves refresh busy for the current request when a stale l
 	});
 	await flush();
 
-	assert.equal(harness.nodes.get('retry').disabled, true);
-	assert.equal(harness.nodes.get('retry').textContent, 'Refresh releases');
-	assert.equal(
-		harness.nodes
-			.get('retry')
-			.classList.contains('ran-booster-update-is-active'),
-		true
-	);
+	assert.equal(harness.nodes.get('candidates').disabled, true);
 	assert.equal(harness.browser.getAttribute('aria-busy'), 'true');
 
 	secondResponse.resolve({
 		successful: true,
 		code: 'no_releases',
-		data: { channel: 'stable', candidates: [] },
+		data: { channel: 'prerelease', candidates: [] },
 	});
 	await flush();
 	await flush();
 
-	assert.equal(harness.nodes.get('retry').disabled, false);
-	assert.equal(harness.nodes.get('retry').textContent, 'Refresh releases');
-	assert.equal(
-		harness.nodes
-			.get('retry')
-			.classList.contains('ran-booster-update-is-active'),
-		false
-	);
+	assert.equal(harness.nodes.get('candidates').disabled, false);
 	assert.equal(harness.browser.getAttribute('aria-busy'), 'false');
 });
 
-test('managed browser removes stale candidates while Refresh releases is pending', async () => {
+test('managed browser removes stale candidates while a track list read is pending', async () => {
 	const pendingRefresh = deferred();
 	const harness = createHarness([
 		{
@@ -2393,19 +2370,29 @@ test('managed browser removes stale candidates while Refresh releases is pending
 		},
 		pendingRefresh.promise,
 	]);
+	const host = new Node('div');
+	harness.browser.closest = () => host;
+	Object.assign(harness.browser.dataset, {
+		ranBoosterBranchStable: 'list',
+		ranBoosterBranchPreview: 'preview-list',
+	});
+	delete harness.browser.dataset.ranBoosterManagedReleaseInspectNonce;
 	harness.initialize(harness.browser);
 	await flush();
 	await flush();
 
 	assert.notEqual(harness.nodes.get('candidate-list').children.length, 0);
-	harness.nodes.get('retry').dispatch('click');
+	host.dispatchEvent({
+		type: 'change',
+		target: { matches: () => true, value: 'prerelease' },
+	});
 
 	assert.equal(harness.nodes.get('candidate-list').children.length, 0);
 	assert.equal(harness.nodes.get('candidates').hidden, true);
 	pendingRefresh.resolve({
 		successful: true,
 		code: 'no_releases',
-		data: { channel: 'stable', candidates: [] },
+		data: { channel: 'prerelease', candidates: [] },
 	});
 	await flush();
 });
@@ -2489,7 +2476,7 @@ test('managed browser hides the pending placeholder beside an empty or failed li
 	assert.equal(failed.nodes.get('placeholder').hidden, true);
 });
 
-test('managed browser shows the pending placeholder again while Refresh releases reads', async () => {
+test('managed browser shows the pending placeholder again while a track list read runs', async () => {
 	const harness = createHarness([
 		{
 			successful: true,
@@ -2502,10 +2489,20 @@ test('managed browser shows the pending placeholder again while Refresh releases
 			data: { installed_version: '2.0.0', candidates: [] },
 		},
 	]);
+	const host = new Node('div');
+	harness.browser.closest = () => host;
+	Object.assign(harness.browser.dataset, {
+		ranBoosterBranchStable: 'list',
+		ranBoosterBranchPreview: 'preview-list',
+	});
+	delete harness.browser.dataset.ranBoosterManagedReleaseInspectNonce;
 	harness.initialize(harness.browser);
 	await flush();
 	assert.equal(harness.nodes.get('placeholder').hidden, true);
-	harness.nodes.get('retry').listeners.click[0]();
+	host.dispatchEvent({
+		type: 'change',
+		target: { matches: () => true, value: 'prerelease' },
+	});
 	assert.equal(harness.nodes.get('placeholder').hidden, false);
 	await flush();
 	assert.equal(harness.nodes.get('placeholder').hidden, true);
@@ -2605,14 +2602,6 @@ test('the standalone native update link survives inspection and a candidate refr
 	assert.equal(button.getAttribute('tabindex'), null);
 	assert.equal(button.classList.contains('disabled'), false);
 	assert.match(button.getAttribute('href'), /update-selected/);
-	assert.equal(button.textContent, 'Update to 3.0.0');
-
-	await harness.nodes.get('retry').dispatch('click');
-	await flush();
-	await flush();
-
-	assert.equal(button.getAttribute('aria-disabled'), null);
-	assert.equal(button.getAttribute('href'), href);
 	assert.equal(button.textContent, 'Update to 3.0.0');
 });
 

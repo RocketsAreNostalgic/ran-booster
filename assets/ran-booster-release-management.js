@@ -1275,6 +1275,27 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		window.ranBoosterFeedback?.consume?.();
 	}
 
+	function ensureNoticeActions(notice, content) {
+		let actions = notice.querySelector?.(
+			'[data-ran-booster-ui-notice-actions]'
+		);
+		if (actions) {
+			return actions;
+		}
+		actions = document.createElement('div');
+		actions.className = 'ran-wp-ui-notice__actions';
+		actions.setAttribute('data-ran-booster-ui-notice-actions', '');
+		const after =
+			content ||
+			notice.querySelector?.('[data-ran-booster-ui-notice-content]');
+		if (after && after !== notice && typeof after.after === 'function') {
+			after.after(actions);
+		} else {
+			notice.appendChild(actions);
+		}
+		return actions;
+	}
+
 	function hideSwitchPreflightError() {
 		const sharedNotice = document.getElementById(
 			'ran-booster-package-mutation-error'
@@ -1285,6 +1306,13 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			);
 			if (primary) {
 				primary.replaceChildren();
+			}
+			const actions = sharedNotice.querySelector?.(
+				'[data-ran-booster-ui-notice-actions]'
+			);
+			if (actions) {
+				actions.replaceChildren();
+				actions.hidden = true;
 			}
 			sharedNotice.hidden = true;
 			releaseSharedNotice(sharedNotice);
@@ -1315,7 +1343,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			}
 			const button = document.createElement('button');
 			button.type = 'button';
-			button.className = OUTLINE_BUTTON_CLASS;
+			button.className = `${OUTLINE_BUTTON_CLASS} is-compact ran-wp-ui-notice__action-button`;
 			button.setAttribute('data-ran-booster-switch-retry', '');
 			button.textContent = __('Try again', 'ran-booster');
 			button.addEventListener('click', function () {
@@ -1338,7 +1366,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			if (primary) {
 				primary.replaceChildren();
 				appendPreflightErrorContent(primary, data, fallback);
-				appendRetry(primary);
+				const actions = ensureNoticeActions(sharedNotice);
+				actions.replaceChildren();
+				appendRetry(actions);
+				actions.hidden = actions.children.length === 0;
 				sharedNotice.hidden = false;
 				releaseSharedNotice(sharedNotice);
 				sharedNotice.scrollIntoView?.({ block: 'nearest' });
@@ -1375,7 +1406,11 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const paragraph = document.createElement('p');
 		appendPreflightErrorContent(paragraph, data, fallback);
 		target.appendChild(paragraph);
-		appendRetry(target);
+		if (typeof form.requestSubmit === 'function') {
+			const actions = ensureNoticeActions(notice, target);
+			appendRetry(actions);
+			actions.hidden = actions.children.length === 0;
+		}
 		if (switchBar && switchBar.parentNode === host) {
 			switchBar.after(notice);
 		} else {

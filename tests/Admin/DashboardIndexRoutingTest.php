@@ -1138,8 +1138,26 @@ final class DashboardIndexRoutingTest extends TestCase {
 					self::assertSame( $expected_notice_type, $dashboard->messages[1]['type'] );
 					self::assertSame( 'ran_booster_package_release_check', $dashboard->messages[1]['code'] );
 					self::assertSame( 'package_release_check', $dashboard->messages[1]['feedback'] );
-					self::assertStringContainsString( '#ran-booster-advanced-source-settings', $dashboard->messages[1]['message'] );
-					self::assertStringContainsString( $expected_snippet, $dashboard->messages[1]['message'] );
+					$release_notice_check = \RAN\Admin\Feedback\FeedbackFlash::check_result( $outcome_code );
+					if ( is_array( $release_notice_check ) && '' !== $release_notice_check[2] ) {
+						self::assertIsString( $dashboard->messages[1]['title'] ?? null );
+						self::assertStringContainsString( '#ran-booster-advanced-source-settings', (string) $dashboard->messages[1]['title'] );
+						self::assertStringContainsString( $expected_snippet, (string) $dashboard->messages[1]['title'] . ' ' . (string) $dashboard->messages[1]['message'] );
+						self::assertSame( $release_notice_check[2], $dashboard->messages[1]['message'] );
+
+						ob_start();
+						$messages = array( $dashboard->messages[1] );
+						require dirname( __DIR__, 2 ) . '/views/notices.php';
+						$rendered_notice = (string) ob_get_clean();
+						self::assertMatchesRegularExpression(
+							'/<div[^>]*class="notice notice-' . preg_quote( $expected_notice_type, '/' ) . ' inline ran-wp-ui-notice ran-wp-ui-box-sizing is-' . preg_quote( $expected_notice_type, '/' ) . '"[^>]*>\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><a href="[^"]*#ran-booster-advanced-source-settings">' . preg_quote( $release_notice_check[1], '/' ) . '<\/a><\/div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>' . preg_quote( $release_notice_check[2], '/' ) . '<\/p>\s*<\/div>/',
+							$rendered_notice
+						);
+					} else {
+						self::assertArrayNotHasKey( 'title', $dashboard->messages[1] );
+						self::assertStringContainsString( '#ran-booster-advanced-source-settings', (string) $dashboard->messages[1]['message'] );
+						self::assertStringContainsString( $expected_snippet, (string) $dashboard->messages[1]['message'] );
+					}
 					self::assertTrue( $data['package_source']['advanced_open'] );
 				}
 
@@ -1240,6 +1258,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 				self::assertSame( 'error', $dashboard->messages[1]['type'] );
 				self::assertSame( 'ran_booster_package_release_check', $dashboard->messages[1]['code'] );
 				self::assertSame( 'package_release_check', $dashboard->messages[1]['feedback'] );
+				self::assertArrayNotHasKey( 'title', $dashboard->messages[1] );
 				self::assertStringContainsString( 'The release check could not start.', $dashboard->messages[1]['message'] );
 				self::assertStringContainsString( '#ran-booster-advanced-source-settings', $dashboard->messages[1]['message'] );
 				self::assertTrue( $data['package_source']['advanced_open'] );
@@ -1271,6 +1290,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 				self::assertSame( 'warning', $evicted_dashboard->messages[1]['type'] );
 				self::assertSame( 'ran_booster_package_release_check', $evicted_dashboard->messages[1]['code'] );
 				self::assertSame( 'package_release_check', $evicted_dashboard->messages[1]['feedback'] );
+				self::assertArrayNotHasKey( 'title', $evicted_dashboard->messages[1] );
 				self::assertStringContainsString( 'Releases were not checked.', $evicted_dashboard->messages[1]['message'] );
 				self::assertStringContainsString( '#ran-booster-advanced-source-settings', $evicted_dashboard->messages[1]['message'] );
 				self::assertTrue( $evicted['package_source']['advanced_open'] );

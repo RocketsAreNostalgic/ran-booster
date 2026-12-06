@@ -1369,23 +1369,32 @@ final class ReleaseManagementDisplay {
 		$message_html = $this->linked_switch_result_html( $code, $type, $identifier, $reload_url );
 		$review       = ! $successful && in_array( $code, array( 'installed_but_unmanaged', 'management_state_uncertain', 'installation_cleanup_failed' ), true );
 		$check        = $successful ? null : FeedbackFlash::check_result( $code, $detail );
+		$check_split  = null !== $check && '' !== $check[2] && null === $message_html && ! $review;
+		$title        = $review
+			? ( 'installed_but_unmanaged' === $code ? __( 'Package present, Booster management not established', 'ran-booster' ) : __( 'Installation outcome needs review', 'ran-booster' ) )
+			: ( $check_split ? $message : '' );
 		$tone         = $successful
 			? 'notice-success'
 			: ( null !== $check ? 'notice-' . $check[0] : ( in_array( $code, array( 'installed_but_unmanaged', 'management_state_uncertain', 'installation_cleanup_failed', 'release_repository_conflict', 'repository_release_owner_exists', 'refresh_unchecked', 'refresh_rejected', 'switch_not_confirmed', 'switch_superseded' ), true )
 				? 'notice-warning'
 				: 'notice-error' ) );
 		?>
-		<div<?php echo null === $check ? '' : ' data-feedback-key="' . esc_attr( $code ) . '" role="' . ( 'notice-error' === $tone ? 'alert' : 'status' ) . '"'; ?> class="notice <?php echo esc_attr( $tone ); ?><?php echo \RAN\Admin\BoosterNoticeScope::is_booster_screen() ? ' inline' : ''; ?> ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( substr( $tone, 7 ) ); ?>"<?php echo $successful ? ' data-ran-booster-package-success' : ''; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( substr( $tone, 7 ) ); ?>" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-			<?php if ( $review ) { ?>
-				<p><strong><?php echo esc_html( 'installed_but_unmanaged' === $code ? __( 'Package present, Booster management not established', 'ran-booster' ) : __( 'Installation outcome needs review', 'ran-booster' ) ); ?></strong></p>
-			<?php } ?>
-			<?php if ( null !== $message_html ) { ?>
-				<p><?php echo $message_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Every interpolated URL and text fragment inside is escaped with esc_url() and esc_html*(). ?></p>
-			<?php } else { ?>
-				<p><?php echo esc_html( $message ); ?></p>
-			<?php } ?>
-			<?php if ( null !== $check && '' !== $check[2] ) { ?>
+		<div<?php echo null === $check ? '' : ' data-feedback-key="' . esc_attr( $code ) . '" role="' . ( 'notice-error' === $tone ? 'alert' : 'status' ) . '"'; ?> class="notice <?php echo esc_attr( $tone ); ?><?php echo \RAN\Admin\BoosterNoticeScope::is_booster_screen() ? ' inline' : ''; ?> ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( substr( $tone, 7 ) ); ?>"<?php echo $successful ? ' data-ran-booster-package-success' : ''; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( substr( $tone, 7 ) ); ?>" data-ran-booster-ui-notice-scope="global">
+		<?php if ( '' !== $title ) { ?>
+			<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php echo esc_html( $title ); ?></div>
+		<?php } ?>
+		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+			<?php if ( $check_split ) { ?>
 				<p><?php echo esc_html( $check[2] ); ?></p>
+			<?php } else { ?>
+				<?php if ( null !== $message_html ) { ?>
+					<p><?php echo $message_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Every interpolated URL and text fragment inside is escaped with esc_url() and esc_html*(). ?></p>
+				<?php } else { ?>
+					<p><?php echo esc_html( $message ); ?></p>
+				<?php } ?>
+				<?php if ( null !== $check && '' !== $check[2] ) { ?>
+					<p><?php echo esc_html( $check[2] ); ?></p>
+				<?php } ?>
 			<?php } ?>
 			<?php if ( $review ) { ?>
 				<p><?php echo esc_html( 'installed_but_unmanaged' === $code || null === $status ? __( 'Inspect the installed version, activation state and Booster management before using Link an already installed plugin (or theme) or retrying.', 'ran-booster' ) : __( 'Inspect the installed version, activation state and Booster management before retrying.', 'ran-booster' ) ); ?></p>

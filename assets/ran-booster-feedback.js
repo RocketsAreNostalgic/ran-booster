@@ -429,7 +429,9 @@
 		const text =
 			(notice
 				? node.getAttribute('data-feedback-summary') ||
-					node.querySelector(
+					node.querySelector?.('.ran-wp-ui-notice__title')
+						?.textContent ||
+					node.querySelector?.(
 						'[data-ran-booster-ui-notice-content] > p'
 					)?.textContent
 				: Array.from(node.childNodes)

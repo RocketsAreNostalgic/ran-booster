@@ -527,11 +527,17 @@ markup and is not on that list.
 
 ```html
 <div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error data-ran-booster-ui-notice …>
+	<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">…</div>
 	<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>…</div>
+	<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions hidden></div>
 	<svg class="ran-wp-ui-notice__icon" aria-hidden="true" focusable="false" …>…</svg>
 </div>
 ```
 
+- **Title, description and actions parts (`#1429`):**
+  - When a notice has a heading or summary separate from its detail, render the summary in a direct child `.ran-wp-ui-text.is-heading-md.ran-wp-ui-notice__title` above `.ran-wp-ui-notice__description` rather than using `<p><strong>`, `<strong>…<br>`, or two sibling `<p>` elements inside the description. Notices with a single message omit the title part.
+  - Buttons belong in a direct child `.ran-wp-ui-notice__actions` (`data-ran-booster-ui-notice-actions`, hidden when empty, with `is-compact` and `.ran-wp-ui-notice__action-button` on each button to match `Notice.ActionButton`'s compact 32px size) rather than inside `[data-ran-booster-ui-notice-primary]` or a text paragraph. Scripts writing into `[data-ran-booster-ui-notice-primary]` write text only and clear/hide any sibling `[data-ran-booster-ui-notice-actions]` when replacing the notice.
+  - Because `@layer wp-ui` sets `display: flex` on `.ran-wp-ui-notice__actions`, `25-admin-primitives.css` also restores `display: none` on `.ran-wp-ui-notice__actions[hidden]` (both inside `.ran-booster-admin` and on global notices), and lets a trailing `[data-ran-booster-ui-disclosure]` auto-place below title, description and actions (`grid-column: 1 / -1`) rather than pinning it to `grid-row: 2`.
 - Core's `notice notice-{intent}` classes (and `inline`, `is-dismissible`) stay,
   because core relocates and dismisses notices by them. Core's unlayered `.notice`
   frame outranks the `wp-ui` layer, so `25-admin-primitives.css` hands padding,

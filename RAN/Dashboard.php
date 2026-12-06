@@ -1087,7 +1087,7 @@ class Dashboard {
 							foreach ( $this->package_return_context( $type ) as $key => $value ) {
 								$return_args[ 'return_' . $key ] = $value;
 							}
-							$card_url = add_query_arg(
+							$card_url          = add_query_arg(
 								array_map(
 									'rawurlencode',
 									array(
@@ -1099,15 +1099,17 @@ class Dashboard {
 								),
 								$package_view->get_admin_url()
 							);
-							$this->add_message(
-								array(
-									'type'     => $release_notice_type,
-									'code'     => 'ran_booster_package_release_check',
-									'feedback' => 'package_release_check',
-									'message'  => '<a href="' . esc_url( $card_url . '#ran-booster-advanced-source-settings' ) . '">' . esc_html( $release_notice_lead ) . '</a>'
-										. ( '' === $release_notice_tail ? '' : ' ' . esc_html( $release_notice_tail ) ),
-								)
+							$release_lead_link = '<a href="' . esc_url( $card_url . '#ran-booster-advanced-source-settings' ) . '">' . esc_html( $release_notice_lead ) . '</a>';
+							$release_message   = array(
+								'type'     => $release_notice_type,
+								'code'     => 'ran_booster_package_release_check',
+								'feedback' => 'package_release_check',
+								'message'  => '' === $release_notice_tail ? $release_lead_link : esc_html( $release_notice_tail ),
 							);
+							if ( '' !== $release_notice_tail ) {
+								$release_message['title'] = $release_lead_link;
+							}
+							$this->add_message( $release_message );
 						}
 					}
 					$package_branch_readiness = $this->provider_settings->build_package_branch_readiness( $package );

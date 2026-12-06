@@ -1981,6 +1981,28 @@ test('a coded notice with data-feedback-summary uses the concise summary and off
 	]);
 });
 
+test('a coded notice with a title part uses the title as its pointer summary instead of the description paragraph', () => {
+	const env = build();
+	const notice = env.notice({
+		key: 'refresh_check_failed',
+		intent: 'error',
+		text: 'Booster could not finish the check. Try again; if it repeats, see Activity.',
+	});
+	const title = element({
+		textContent: 'The release check failed.',
+		ownerDocument: env.document,
+	});
+	const baseQuerySelector = notice.querySelector;
+	notice.querySelector = (selector) =>
+		selector === '.ran-wp-ui-notice__title'
+			? title
+			: baseQuerySelector(selector);
+	env.run();
+
+	assert.equal(env.notices.length, 1);
+	assert.equal(env.notices[0].content, 'The release check failed.');
+});
+
 test('save-and-check pairs clear on consumed save landings while the standalone card link keeps its branch check', () => {
 	const cases = [
 		{

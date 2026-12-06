@@ -422,7 +422,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$action = 'Inspect the installed version, activation state and Booster management before using Link an already installed plugin (or theme) or retrying.';
 
 		self::assertStringContainsString( 'notice-warning', $html );
-		self::assertStringContainsString( '<strong>' . $heading . '</strong>', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">' . $heading . '</div>', $html );
+		self::assertStringNotContainsString( '<p><strong>' . $heading . '</strong></p>', $html );
 		self::assertLessThan( strpos( $html, $state ), strpos( $html, $heading ) );
 		self::assertLessThan( strpos( $html, $action ), strpos( $html, $state ) );
 		self::assertSame( 1, substr_count( $html, $action ) );
@@ -430,6 +431,31 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		if ( 'installed_but_unmanaged' !== $code ) {
 			self::assertStringNotContainsString( 'A package is present', $html );
 			self::assertStringNotContainsString( 'was installed', $html );
+		}
+	}
+
+	public function test_release_check_failure_notice_renders_summary_in_title_part_and_detail_in_description(): void {
+		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
+		foreach ( array( 'refresh_check_failed', 'refresh_rejected', 'refresh_skipped_disabled', 'refresh_skipped_forced_off' ) as $code ) {
+			$expected = \RAN\Admin\Feedback\FeedbackFlash::check_result( $code );
+			self::assertIsArray( $expected );
+			self::assertNotSame( '', $expected[2] );
+
+			ob_start();
+			$display->render_operation_notice( $code, false );
+			$html = (string) ob_get_clean();
+
+			self::assertStringContainsString(
+				'<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">' . $expected[1] . '</div>',
+				$html,
+				$code
+			);
+			self::assertMatchesRegularExpression(
+				'/<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>' . preg_quote( esc_html( $expected[2] ), '/' ) . '<\/p>\s*<\/div>/',
+				$html,
+				$code
+			);
+			self::assertStringNotContainsString( '<p>' . $expected[1] . '</p>', $html, $code );
 		}
 	}
 

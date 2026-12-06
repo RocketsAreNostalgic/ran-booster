@@ -1465,9 +1465,9 @@ final class AdminAssetContractTest extends TestCase {
 		if ( 1 !== preg_match( '/\.ran-wp-ui-notice > \[data-ran-booster-ui-disclosure\] \{([^}]*)\}/', $css, $rule ) ) {
 			self::fail( 'The notice disclosure row rule is missing.' );
 		}
-		// Row two, spanning every column of the Notice grid, so the icon column is not left empty beside it.
+		// Spans every column of the Notice grid and auto-places onto its own row below title, description and actions.
 		self::assertStringContainsString( 'grid-column: 1 / -1;', $rule[1] );
-		self::assertStringContainsString( 'grid-row: 2;', $rule[1] );
+		self::assertStringNotContainsString( 'grid-row: 2;', $rule[1] );
 		self::assertStringContainsString( 'min-inline-size: 0;', $rule[1] );
 		// The gap above comes from the shared spacing token, never a literal, and the rule adds no padding, border or colour.
 		self::assertStringContainsString( 'margin-block-start: var(--wpds-dimension-gap-md);', $rule[1] );

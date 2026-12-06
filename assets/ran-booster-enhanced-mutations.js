@@ -1331,6 +1331,13 @@
 							primary.parentElement.append(retained);
 						}
 						primary.textContent = message;
+						const actions = region.querySelector?.(
+							'[data-ran-booster-ui-notice-actions]'
+						);
+						if (actions) {
+							actions.replaceChildren?.();
+							actions.hidden = true;
+						}
 						region
 							.querySelectorAll(
 								'[data-ran-booster-ui-notice-detail]'
@@ -1541,6 +1548,13 @@
 			content
 				?.querySelectorAll?.('[data-ran-booster-ui-notice-detail]')
 				.forEach((detail) => window.htmx.swap(detail, '', swap));
+			const actions = region.querySelector?.(
+				'[data-ran-booster-ui-notice-actions]'
+			);
+			if (actions) {
+				actions.replaceChildren?.();
+				actions.hidden = true;
+			}
 			if (paragraph) {
 				Array.from(paragraph.children).forEach((child) =>
 					window.htmx.swap(child, '', swap)

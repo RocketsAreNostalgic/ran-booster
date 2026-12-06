@@ -254,15 +254,14 @@
 
 /*
  * A disclosure in any notice, whatever its severity, is the notice's own
- * last child instead of part of the message column. The icon and message keep
- * the first row; the disclosure takes a second row across the whole inner
- * width, below the icon column, with the Notice's own action gap above it.
- * Core's notice padding stays the outer inset.
+ * last child instead of part of the message column. The icon and first row
+ * stay at the top; the disclosure auto-places onto its own full-width row
+ * below the title, description and actions, with the Notice's own gap above
+ * it. Core's notice padding stays the outer inset.
  */
 
 .ran-wp-ui-notice > [data-ran-booster-ui-disclosure] {
 	grid-column: 1 / -1;
-	grid-row: 2;
 	min-inline-size: 0;
 	margin-block-start: var(--wpds-dimension-gap-md);
 }
@@ -295,6 +294,12 @@
 	display: none;
 }
 
+.ran-booster-admin .ran-wp-ui-notice__actions[hidden],
+.ran-wp-ui-notice[data-ran-booster-ui-notice-scope="global"]
+	.ran-wp-ui-notice__actions[hidden] {
+	display: none;
+}
+
 /*
  * A dismissible static notice puts core's dismiss button, its own or the one
  * common.js appends, in the Notice's close-icon slot: the third grid column
@@ -311,7 +316,9 @@
 	margin-inline-start: var(--wpds-dimension-gap-xs);
 }
 
-.ran-booster-admin .ran-wp-ui-notice > .ran-wp-ui-notice__title {
+.ran-booster-admin .ran-wp-ui-notice > .ran-wp-ui-notice__title,
+.ran-wp-ui-notice[data-ran-booster-ui-notice-scope="global"]
+	> .ran-wp-ui-notice__title {
 	margin: 0;
 	font-size: revert-layer;
 	font-weight: revert-layer;

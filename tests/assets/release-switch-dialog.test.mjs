@@ -203,6 +203,16 @@ function createFakeDom({ hasSharedErrorHost = true } = {}) {
 					el.hasAttribute('data-ran-booster-ui-notice-primary')
 				);
 			}
+			if (selector === '[data-ran-booster-ui-notice-actions]') {
+				return this.findAll((el) =>
+					el.hasAttribute('data-ran-booster-ui-notice-actions')
+				);
+			}
+			if (selector === '[data-ran-booster-ui-notice-content]') {
+				return this.findAll((el) =>
+					el.hasAttribute('data-ran-booster-ui-notice-content')
+				);
+			}
 			if (selector === '[data-ran-booster-switch-dialog-host]') {
 				return this.findAll((el) =>
 					el.hasAttribute('data-ran-booster-switch-dialog-host')
@@ -295,9 +305,19 @@ function createFakeDom({ hasSharedErrorHost = true } = {}) {
 		const errorHost = new FakeElement('div');
 		errorHost.id = 'ran-booster-package-mutation-error';
 		errorHost.hidden = true;
+		const content = new FakeElement('div');
+		content.className =
+			'ran-wp-ui-text is-body-md ran-wp-ui-notice__description';
+		content.setAttribute('data-ran-booster-ui-notice-content', '');
 		const primary = new FakeElement('p');
 		primary.setAttribute('data-ran-booster-ui-notice-primary', '');
-		errorHost.appendChild(primary);
+		content.appendChild(primary);
+		errorHost.appendChild(content);
+		const actions = new FakeElement('div');
+		actions.className = 'ran-wp-ui-notice__actions';
+		actions.setAttribute('data-ran-booster-ui-notice-actions', '');
+		actions.hidden = true;
+		errorHost.appendChild(actions);
 		doc.body.appendChild(errorHost);
 		doc.sharedErrorHost = errorHost;
 	}
@@ -1012,12 +1032,26 @@ test('metadata failure offers a fresh retry without changing the selected track'
 	};
 	await env.triggerSubmit();
 	const notice = env.doc.getElementById('ran-booster-package-mutation-error');
-	const buttons = notice.findAll((el) =>
+	const primary = notice.querySelector(
+		'[data-ran-booster-ui-notice-primary]'
+	);
+	const actions = notice.querySelector(
+		'[data-ran-booster-ui-notice-actions]'
+	);
+	const buttons = actions.findAll((el) =>
 		el.hasAttribute('data-ran-booster-switch-retry')
 	);
 	assert.equal(buttons.length, 1);
+	assert.equal(
+		primary.findAll((el) =>
+			el.hasAttribute('data-ran-booster-switch-retry')
+		).length,
+		0
+	);
+	assert.equal(actions.hidden, false);
 	assert.equal(buttons[0].textContent, 'Try again');
-	assert.match(notice.textContent, /<unsafe>/);
+	assert.match(buttons[0].className, /\bran-wp-ui-notice__action-button\b/);
+	assert.match(primary.textContent, /<unsafe>/);
 	assert.equal(notice.findAll((el) => el.tagName === 'A').length, 0);
 	buttons[0].dispatchClick();
 	buttons[0].dispatchClick();
@@ -1029,6 +1063,51 @@ test('metadata failure offers a fresh retry without changing the selected track'
 		requests[0].get('release_channel')
 	);
 	assert.equal(requests[1].get('switch_release_choice'), 'latest');
+});
+
+test('hiding a preflight error empties and hides the shared notice actions part', async () => {
+	let succeed = false;
+	const env = bootSwitchRuntime({
+		async fetchImpl() {
+			return {
+				ok: true,
+				async json() {
+					return succeed
+						? {
+								successful: true,
+								data: {
+									channel: 'stable',
+									installed_version: '1.0.0',
+									release_version: '2.0.0',
+									release_identity: 'gh:rel-2',
+									release_tag: 'v2.0.0',
+									confirmed_release_nonce: 'nonce-1',
+									version_relationship: 'newer',
+								},
+							}
+						: {
+								successful: false,
+								data: { message: 'Provider rejected access.' },
+							};
+				},
+			};
+		},
+		openDialogImpl() {},
+	});
+	env.form.requestSubmit = () => {};
+	await env.triggerSubmit();
+	const notice = env.doc.getElementById('ran-booster-package-mutation-error');
+	const actions = notice.querySelector(
+		'[data-ran-booster-ui-notice-actions]'
+	);
+	assert.equal(actions.hidden, false);
+	assert.equal(actions.children.length, 1);
+
+	succeed = true;
+	await env.triggerSubmit();
+	assert.equal(notice.hidden, true);
+	assert.equal(actions.hidden, true);
+	assert.equal(actions.children.length, 0);
 });
 
 test('the release check releases an earlier Save failure pointer whenever it hides or rewrites the shared error', async () => {

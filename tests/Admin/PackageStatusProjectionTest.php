@@ -13,8 +13,10 @@ require_once dirname( __DIR__ ) . '/WordPress/ReleaseRecheckWordPressFunctions.p
 require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 
 use InvalidArgumentException;
+use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use ReflectionMethod;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult;
@@ -721,44 +723,57 @@ final class PackageStatusProjectionTest extends TestCase {
 			self::assertStringNotContainsString( 'Installed package is current', (string) $row['status_line'] );
 		}
 
-		// An invalid `channel` returned by `ran_booster_admin_package_management_rows` is rejected by normalize_extension_rows(),
-		// and affected release rows degrade to unavailable rather than claiming to be current.
-		$invalid_channel_filter = static function ( array $rows ): array {
-			foreach ( $rows as $identifier => $row ) {
-				$rows[ $identifier ] = array(
-					'badges'  => array(),
-					'status'  => 'Version 1.0.0 is installed. No newer eligible release was found.',
-					'channel' => 'nightly',
-				);
-			}
-
-			return $rows;
-		};
-		$previous_filters       = $GLOBALS['ran_booster_admin_view_filters']['ran_booster_admin_package_management_rows'] ?? null;
-
-		$GLOBALS['ran_booster_admin_view_filters']['ran_booster_admin_package_management_rows'] = array( $invalid_channel_filter );
+		// An unknown `channel` in `ran_booster_admin_package_management_rows` is rejected by normalize_extension_rows()
+		// (order-independent direct check), causing extension_rows() to degrade cleanly without claiming the package is current.
+		$projection = new AdminPackageProjection(
+			'plugin',
+			'manual-rel/manual-rel.php',
+			'Manual Release',
+			'gh',
+			'release_asset',
+			1,
+			'manual',
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=manual-rel%2Fmanual-rel.php'
+		);
+		$base_rows  = array(
+			'manual-rel/manual-rel.php' => array(
+				'badges' => array(),
+				'status' => '',
+			),
+		);
+		$normalize  = new ReflectionMethod( $presenter, 'normalize_extension_rows' );
+		$rejected   = null;
 		try {
-			$index_data = $presenter->index(
-				array( $manual ),
-				array( $provider ),
+			$normalize->invoke(
+				$presenter,
 				array(
-					'search'    => '',
-					'provider'  => '',
-					'source'    => '',
-					'policy'    => '',
-					'attention' => '',
+					'manual-rel/manual-rel.php' => array(
+						'badges'  => array(),
+						'status'  => 'Version 1.0.0 is installed. No newer eligible release was found.',
+						'channel' => 'nightly',
+					),
 				),
-				new DeploymentAdminPresenter()
+				array( 'manual-rel/manual-rel.php' => $projection ),
+				$base_rows
 			);
-		} finally {
-			if ( null === $previous_filters ) {
-				unset( $GLOBALS['ran_booster_admin_view_filters']['ran_booster_admin_package_management_rows'] );
-			} else {
-				$GLOBALS['ran_booster_admin_view_filters']['ran_booster_admin_package_management_rows'] = $previous_filters;
-			}
+		} catch ( LogicException $failure ) {
+			$rejected = $failure;
 		}
+		self::assertInstanceOf( LogicException::class, $rejected );
+		self::assertSame( 'Package management channel must be a known release track.', $rejected->getMessage() );
 
-		self::assertSame( array(), $index_data['package_extension_rows'] );
+		$index_data = $presenter->index(
+			array( $manual ),
+			array( $provider ),
+			array(
+				'search'    => '',
+				'provider'  => '',
+				'source'    => '',
+				'policy'    => '',
+				'attention' => '',
+			),
+			new DeploymentAdminPresenter()
+		);
 		$manual_row = $index_data['package_rows']['manual-rel/manual-rel.php'] ?? null;
 		self::assertIsArray( $manual_row );
 		self::assertSame( 'Published release status is temporarily unavailable. Try again.', $manual_row['status_line'] );

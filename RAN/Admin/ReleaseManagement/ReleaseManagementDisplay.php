@@ -1225,6 +1225,7 @@ final class ReleaseManagementDisplay {
 					);
 				}
 			} catch ( Throwable ) {
+				unset( $rows[ $identifier ]['status'] );
 				$rows[ $identifier ] = $this->mark_management_status_unavailable( $rows[ $identifier ] );
 			}
 		}

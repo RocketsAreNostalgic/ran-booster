@@ -890,10 +890,13 @@
 	--wp-ui-dialog-z-index: var(--ran-booster-layer-modal);
 }
 
-.ran-booster-confirm-dialog__context {
-	display: block;
-	margin-block-end: var(--ran-booster-space-2);
+.ran-booster-confirm-dialog--with-context p:first-of-type {
+	margin-block: 0 var(--ran-booster-space-8);
 	font-weight: var(--ran-booster-font-weight-semibold);
+}
+
+.ran-booster-confirm-dialog__detail {
+	margin: 0;
 }
 
 /*

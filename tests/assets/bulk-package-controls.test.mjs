@@ -441,6 +441,35 @@ test('bulk reinstall uses AlertDialog with title, count description, no context 
 		dialogs[0].onConfirm();
 		assert.deepEqual(submitCalls, [fixtureState.apply]);
 		assert.equal(dialogs.length, 1);
+
+		// When form.submit() fallback runs without firing a submit event, the
+		// bypass flag must still reset so the next submit confirms again.
+		delete fixtureState.form.requestSubmit;
+		let nativeSubmits = 0;
+		fixtureState.form.submit = () => {
+			nativeSubmits += 1;
+		};
+		const second = {
+			defaultPrevented: false,
+			preventDefault() {
+				this.defaultPrevented = true;
+			},
+		};
+		fixtureState.listeners.get('form:submit')(second);
+		assert.equal(second.defaultPrevented, true);
+		assert.equal(dialogs.length, 2);
+		dialogs[1].onConfirm();
+		assert.equal(nativeSubmits, 1);
+
+		const third = {
+			defaultPrevented: false,
+			preventDefault() {
+				this.defaultPrevented = true;
+			},
+		};
+		fixtureState.listeners.get('form:submit')(third);
+		assert.equal(third.defaultPrevented, true);
+		assert.equal(dialogs.length, 3);
 	} finally {
 		delete globalThis.document;
 		delete globalThis.window;

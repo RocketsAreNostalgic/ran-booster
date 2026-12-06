@@ -828,22 +828,24 @@ test('confirm mounts AlertDialog in the modal portal, supports context, action t
 	const alertRoot = page.all('AlertDialog.Root')[0];
 	const alertPopup = page.all('AlertDialog.Popup')[0];
 	assert.equal(alertPopup.props.title, 'Reinstall from main?');
+	assert.equal(alertPopup.props.description, 'Installed: main @ a1b2c3d');
+	assert.equal(
+		alertPopup.props.className,
+		'ran-booster-confirm-dialog--with-context'
+	);
 	assert.equal(alertPopup.props.confirmButtonText, 'Reinstall');
 	assert.equal(alertPopup.props.intent, 'irreversible');
 	assert.equal(alertPopup.props.portal.type, 'AlertDialog.Portal');
 	assert.equal(alertPopup.props.portal.props.container, page.portals()[0]);
-	assert.equal(alertPopup.props.description.type, 'Fragment');
+	assert.equal(alertPopup.children.length, 1);
+	assert.equal(alertPopup.children[0].type, 'p');
 	assert.equal(
-		alertPopup.props.description.children[0].props.className,
-		'ran-booster-confirm-dialog__context'
+		alertPopup.children[0].props.className,
+		'ran-booster-confirm-dialog__detail'
 	);
-	assert.deepEqual(alertPopup.props.description.children[0].children, [
-		'Installed: main @ a1b2c3d',
+	assert.deepEqual(alertPopup.children[0].children, [
+		'Reinstalling replaces the files with the latest commit and overwrites local changes.',
 	]);
-	assert.equal(
-		alertPopup.props.description.children[2],
-		'Reinstalling replaces the files with the latest commit and overwrites local changes.'
-	);
 
 	alertRoot.props.onOpenChange(false);
 	await Promise.resolve();
@@ -853,4 +855,23 @@ test('confirm mounts AlertDialog in the modal portal, supports context, action t
 	assert.equal(page.portals().length, 0);
 	assert.equal(page.trigger.hasAttribute('inert'), false);
 	assert.equal(page.doc.activeElement, page.trigger);
+});
+
+test('confirm cleans up portal and inert siblings when AlertDialog render throws', () => {
+	const page = install({ failRender: true });
+	const opened = page.open.confirm(
+		page.trigger,
+		'Remove webhook',
+		'Remove this webhook?',
+		() => {},
+		() => {}
+	);
+
+	assert.equal(opened, false);
+	assert.equal(page.portals().length, 0);
+	assert.equal(page.trigger.hasAttribute('inert'), false);
+	assert.equal(
+		(page.listeners.document.get('htmx:beforeCleanupElement') || []).length,
+		0
+	);
 });

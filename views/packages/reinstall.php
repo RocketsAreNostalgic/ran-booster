@@ -30,11 +30,11 @@ $reinstall_deployed_commit = isset( $package_deployed_commit ) && is_string( $pa
 	: null;
 $reinstall_confirm_title   = '' !== $reinstall_branch
 	? sprintf(
-		/* translators: %s: saved repository branch name. */
+		/* translators: %s: repository branch name. */
 		__( 'Reinstall from %s?', 'ran-booster' ),
 		$reinstall_branch
 	)
-	: __( 'Reinstall from the saved branch?', 'ran-booster' );
+	: __( 'Reinstall from the default branch?', 'ran-booster' );
 $reinstall_confirm_context = \RAN\Admin\PackagePagePresenter::reinstall_confirm_context( $reinstall_branch, $reinstall_deployed_commit );
 
 ?>

@@ -1007,7 +1007,26 @@
 		if (!message) {
 			return 'proceed';
 		}
-		const title = button.getAttribute('data-reinstall-confirm-title') || '';
+		let title = button.getAttribute('data-reinstall-confirm-title') || '';
+		if (button.hasAttribute?.('data-ran-booster-settings-reinstall')) {
+			const branchInput = button.ownerDocument?.querySelector?.(
+				'#ran-booster-repository-branch'
+			);
+			if (branchInput && typeof branchInput.value === 'string') {
+				const liveBranch = branchInput.value.trim();
+				title =
+					liveBranch !== ''
+						? sprintf(
+								/* translators: %s: repository branch name. */
+								__('Reinstall from %s?', 'ran-booster'),
+								liveBranch
+							)
+						: __(
+								'Reinstall from the default branch?',
+								'ran-booster'
+							);
+			}
+		}
 		const context =
 			button.getAttribute('data-reinstall-confirm-context') || '';
 		const confirmButtonText =
@@ -1033,8 +1052,9 @@
 			return 'dialog';
 		}
 
+		const fallbackMessage = title ? `${title}\n\n${message}` : message;
 		// eslint-disable-next-line no-alert -- Native fallback when the shared confirmation is unavailable.
-		return window.confirm(message) ? 'proceed' : 'cancel';
+		return window.confirm(fallbackMessage) ? 'proceed' : 'cancel';
 	}
 
 	function handlePackageReinstallClick(event) {
@@ -1304,10 +1324,14 @@
 								return;
 							}
 							bulkConfirmBypass = true;
-							if (typeof form.requestSubmit === 'function') {
-								form.requestSubmit(apply);
-							} else {
-								form.submit?.();
+							try {
+								if (typeof form.requestSubmit === 'function') {
+									form.requestSubmit(apply);
+								} else {
+									form.submit?.();
+								}
+							} finally {
+								bulkConfirmBypass = false;
 							}
 						},
 						() => {

@@ -304,6 +304,14 @@ final class RepeatPackageViewTest extends TestCase {
 
 		self::assertStringContainsString( 'data-reinstall-confirm-title="Reinstall from main?"', $without_commit );
 		self::assertStringContainsString( 'data-reinstall-confirm-context="main · not deployed by Booster yet"', $without_commit );
+
+		$saved_branch_value = '';
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/reinstall.php';
+		$default_branch = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-reinstall-confirm-title="Reinstall from the default branch?"', $default_branch );
+		self::assertStringContainsString( 'data-reinstall-confirm-context="repository default · not deployed by Booster yet"', $default_branch );
 		self::assertSame(
 			'repository default · not deployed by Booster yet',
 			PackagePagePresenter::reinstall_confirm_context( '', null )

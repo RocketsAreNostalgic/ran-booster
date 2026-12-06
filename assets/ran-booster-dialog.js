@@ -124,27 +124,15 @@
 				typeof options?.context === 'string' && options.context !== ''
 					? options.context
 					: '';
-			const descriptionContent = contextText
-				? element.createElement(
-						element.Fragment || 'span',
-						null,
-						element.createElement(
-							'span',
-							{
-								className:
-									'ran-booster-confirm-dialog__context',
-							},
-							contextText
-						),
-						' ',
-						description
-					)
-				: description;
 			const popupProps = {
 				title,
-				description: descriptionContent,
+				description: contextText || description,
 				'aria-modal': true,
 			};
+			if (contextText) {
+				popupProps.className =
+					'ran-booster-confirm-dialog--with-context';
+			}
 			if (portal && alert.Portal) {
 				popupProps.portal = element.createElement(alert.Portal, {
 					container: portal,
@@ -165,6 +153,13 @@
 			if (options?.intent === 'irreversible') {
 				popupProps.intent = 'irreversible';
 			}
+			const popupChildren = contextText
+				? element.createElement(
+						'p',
+						{ className: 'ran-booster-confirm-dialog__detail' },
+						description
+					)
+				: null;
 			element.flushSync(() => {
 				root.render(
 					element.createElement(
@@ -180,7 +175,13 @@
 								}
 							},
 						},
-						element.createElement(alert.Popup, popupProps)
+						popupChildren
+							? element.createElement(
+									alert.Popup,
+									popupProps,
+									popupChildren
+								)
+							: element.createElement(alert.Popup, popupProps)
 					)
 				);
 			});

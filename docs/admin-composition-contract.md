@@ -801,6 +801,53 @@ retired CSS ringed glyphs (`.ran-booster-readiness-icon` in
   (`aria-hidden="true" focusable="false"`) with `ran-booster-status-icon` and
   its `is-<status>` modifier. Adjacent text carries the meaning; icon colour
   comes solely from existing Booster status tokens in `25-admin-primitives.css`.
+- Readiness row state classes follow meaning, never visual similarity (#965):
+  `is-ok` for passed, `is-pending` for not run yet or unreached, `is-neutral`
+  for rows that cannot apply to the current source or setup, and `is-warning`
+  or `is-error` for warnings and blockers.
+
+### Readiness panels and rows
+
+Release readiness and Branch readiness on Edit plugin and theme share the
+nested compact disclosure pattern (`data-ran-booster-ui-disclosure-density="compact"`)
+inside **Advanced settings** (#965):
+
+- **Shared 8-gate Release readiness builder:** `PackageStatusProjection::release_readiness()`
+  produces the ordered gates, separate uncounted warnings list, count, badge
+  label and intent, and `is_ready` flag for the package page, the switch panel
+  and the install form. The eight gates in check order are: (1) Repository
+  access, (2) Installed identity and Update URI (package page and switch panel
+  only; omitted on the install form), (3) Repository has published releases,
+  (4) Latest release has one ZIP, (5) ZIP folder matches this plugin/theme,
+  (6) Update URI header, (7) Version header matches tag, and (8) Compatible
+  with this site.
+- **Count, warnings, fail-closed errors and unreached gates:** The badge counts
+  only the gates shown (`n of 8 ready`, or `n of 7 ready` on the install form)
+  and reads `Ready` only when every shown gate passes with zero warnings.
+  Warnings sit in a separate list underneath (`.ran-booster-readiness-warnings`),
+  are never counted, and keep the badge amber (`medium`) so `Ready` never sits
+  above a warning or blocker. Any unrecognised non-empty failure code fails
+  closed on Gate 1 rather than claiming `Ready`. Only `Release not immutable`
+  is rendered, only when Updates is `Automatic`, only when explicit `false`
+  immutability facts are supplied, and never in the switch panel. After the
+  first failing gate (or before any check runs), unreached gates use
+  `is-pending` and name the gate they wait on.
+- **Branch readiness rows and badge:** Branch readiness retains its three
+  titled rows — **Saved repository**, **Repository subdirectory**, and
+  **Webhook health** — across `Disabled`, `Manual`, and `Automatic` update
+  policies, with **Webhook secret** and **Webhook receiver** appearing only in
+  the retained view inside a Releases package's switch panel. Its summary
+  carries only the `Needs attention` badge when Updates is `Automatic` and
+  webhook requirements or repository identity need attention (no `Ready`
+  badge).
+- **Open-by-default with session hold:** Release readiness opens by default
+  when any gate fails, is unreached, or carries a warning, and starts closed
+  when `Ready`. Branch readiness opens by default when `Needs attention` shows
+  or **Saved repository** or **Repository subdirectory** fails, and starts
+  closed otherwise. Manual toggles are held for the browser session in
+  `sessionStorage`, scoped per package and readiness surface
+  (`data-ran-booster-readiness-session-key`), failing safely when storage is
+  unavailable.
 
 ### Fact lists
 
@@ -1074,6 +1121,13 @@ they apply to, and keeps Save and Apply in one predictable place.
     outcome) stay in their disclosure body: each button belongs to the
     credential field in its own form, several forms can show at once, and there
     is no single primary action to finish the disclosure.
+11. Readiness footer band (`.ran-booster-readiness-actions`): sits at the
+    bottom of a readiness disclosure with the primary check action (`Check now`)
+    and `Checked <time>` metadata (`.ran-booster-readiness-actions__meta`) at
+    the start, plus a dedicated end-aligned slot
+    (`.ran-booster-readiness-actions__end`, `margin-inline-start: auto`, hidden
+    when empty) for secondary panel-level reference links such as the release
+    setup guide trigger (#965).
 
 | Surface | Screen | Placement |
 | --- | --- | --- |
@@ -1084,6 +1138,7 @@ they apply to, and keeps Save and Apply in one predictable place.
 | Card footer band | Troubleshooting Logging capture actions | Start, Delete capture last |
 | Card footer band | Troubleshooting Diagnostics and Diagnostic report | Start, primary first |
 | Disclosure footer band | Repository Webhook management, inside the Webhook setup disclosure | Start, Remove last |
+| Disclosure footer band | Edit plugin and theme, Release readiness (`Check now`, `Checked <time>`, end slot) | Start, primary first, with end-aligned reference slot |
 | Heading row | Managed Plugins and Themes, Install another | End of the heading row |
 | Heading row | Overview, Return to onboarding | End of the heading row |
 | Dialog | Add credential, Add webhook secret, Delete confirmation | End, the exception |

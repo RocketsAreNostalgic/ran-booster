@@ -317,12 +317,22 @@ final class ReleaseManagementControls {
 		$browse_candidates = array();
 		$browse_message    = '';
 		$readiness_message = '';
+		$recheck_outcome   = null;
 		$recheck_request   = isset( $_GET['ran_booster_release_recheck'] ) && '1' === $_GET['ran_booster_release_recheck'];
 		$list_request      = $_GET['ran_booster_release_list'] ?? '';
 		$list_requests     = $recheck_request ? array( 'stable', 'prerelease' ) : ( is_string( $list_request ) && '' !== $list_request ? array( $list_request ) : array() );
 		foreach ( $list_requests as $requested_track ) {
 			if ( ! $release_pane || null === $status ) {
 				continue;
+			}
+			if ( $recheck_request && null === $recheck_outcome ) {
+				$recheck_outcome = array(
+					'has_releases'  => false,
+					'rate_limited'  => false,
+					'failed'        => false,
+					'access_reason' => null,
+					'checked_at'    => time(),
+				);
 			}
 			$channel     = sanitize_key( wp_unslash( $requested_track ) );
 			$list_nonces = $_GET['_ran_booster_release_list_nonce'] ?? array();
@@ -339,6 +349,9 @@ final class ReleaseManagementControls {
 				if ( null !== $listing && $listing['successful'] && is_array( $listing['data']['candidates'] ?? null ) ) {
 					$candidates = $listing['data']['candidates'];
 					if ( $recheck_request ) {
+						if ( array() !== $candidates ) {
+							$recheck_outcome['has_releases'] = true;
+						}
 						$version    = '';
 						$comparable = class_exists( ReleaseVersion::class, false );
 						foreach ( $candidates as $candidate ) {
@@ -363,9 +376,18 @@ final class ReleaseManagementControls {
 						$message = array() === $candidates ? sprintf( __( '%s track: no published releases found in this lookup.', 'ran-booster' ), $label ) : '';
 					}
 				} elseif ( 'rate_limited' === ( $listing['data']['rejection_reason'] ?? '' ) || isset( $listing['data']['rate_limited_provider'] ) ) {
+					$rate_limit_text = ProviderFailure::rate_limit_message( is_array( $listing['data']['rate_limit'] ?? null ) ? $listing['data']['rate_limit'] : null );
 					/* translators: 1: Track name. 2: Sentence naming the rate-limited Git provider and when to try again. */
-					$message = sprintf( __( '%1$s track: %2$s', 'ran-booster' ), $label, ProviderFailure::rate_limit_message( is_array( $listing['data']['rate_limit'] ?? null ) ? $listing['data']['rate_limit'] : null ) );
+					$message = sprintf( __( '%1$s track: %2$s', 'ran-booster' ), $label, $rate_limit_text );
+					if ( $recheck_request ) {
+						$recheck_outcome['rate_limited']  = true;
+						$recheck_outcome['access_reason'] = $rate_limit_text;
+					}
+				} elseif ( $recheck_request ) {
+					$recheck_outcome['failed'] = true;
 				}
+			} elseif ( $recheck_request ) {
+				$recheck_outcome['failed'] = true;
 			}
 			if ( $recheck_request ) {
 				$readiness_message .= ( '' === $readiness_message ? '' : ' ' ) . $message;
@@ -374,11 +396,17 @@ final class ReleaseManagementControls {
 			}
 		}
 
-		$prospective    = $this->prospective_projection( $type );
-		$browse_channel = 'prerelease' === $list_request ? 'prerelease' : 'stable';
+		$prospective            = $this->prospective_projection( $type );
+		$browse_channel         = 'prerelease' === $list_request ? 'prerelease' : 'stable';
+		$provider_code          = null !== $package && is_callable( array( $package, 'provider_code' ) ) && is_string( $package->provider_code() )
+			? $package->provider_code()
+			: '';
+		$manage_credentials_url = $release_pane && '' !== $provider_code && current_user_can( 'manage_options' )
+			? ProviderTabLinks::link( $this->links, admin_url( 'admin.php' ), $provider_code, '&view=credentials' )
+			: null;
 
 		$last_check = $release_pane && null !== $status ? $this->tracking->last_check( $type, $status->identifier() ) : null;
-		$this->request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation ), null );
+		$this->request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome ), null );
 		if ( $release_pane ) {
 			?>
 			</div>

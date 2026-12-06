@@ -728,10 +728,26 @@
 	color: var(--ran-booster-text-muted);
 }
 
+.ran-booster-admin
+	.ran-booster-readiness-disclosure
+	> summary
+	.ran-booster-section__title {
+	font-size: inherit;
+}
+
+.ran-booster-admin
+	.ran-booster-readiness-disclosure__body.ran-booster-disclosure__body {
+	padding: 0;
+}
+
 .ran-booster-admin .ran-booster-readiness-list {
 	margin: 0;
 	padding: 0;
 	list-style: none;
+}
+
+.ran-booster-admin .ran-booster-readiness-warnings {
+	border-block-start: 1px solid var(--ran-booster-border);
 }
 
 .ran-booster-admin .ran-booster-readiness-item {
@@ -779,6 +795,24 @@
 	margin: 0;
 }
 
+.ran-booster-admin .ran-booster-readiness-actions__meta {
+	margin: 0;
+	color: var(--ran-booster-text-subtle);
+	font-size: var(--ran-booster-font-size-sm);
+}
+
+.ran-booster-admin .ran-booster-readiness-actions__end {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-8);
+	margin-inline-start: auto;
+}
+
+.ran-booster-admin .ran-booster-readiness-actions__end:empty {
+	display: none;
+}
+
 .ran-booster-admin .ran-booster-readiness-actions__links {
 	display: inline-flex;
 	flex-wrap: wrap;
@@ -812,11 +846,17 @@
 }
 
 .ran-booster-admin
+	.ran-booster-readiness-disclosure__body
+	> .ran-booster-release-remediation,
+.ran-booster-admin
 	.ran-booster-readiness-panel
 	> .ran-booster-release-remediation {
 	border-block-start: 1px solid var(--ran-booster-border);
 }
 
+.ran-booster-admin
+	.ran-booster-readiness-disclosure__body
+	.ran-booster-release-remediation,
 .ran-booster-admin
 	.ran-booster-readiness-panel
 	.ran-booster-release-remediation {
@@ -825,12 +865,20 @@
 }
 
 .ran-booster-admin
+	.ran-booster-readiness-disclosure__body
+	.ran-booster-release-remediation
+	> p,
+.ran-booster-admin
 	.ran-booster-readiness-panel
 	.ran-booster-release-remediation
 	> p {
 	margin: 0;
 }
 
+.ran-booster-admin
+	.ran-booster-readiness-disclosure__body
+	.ran-booster-release-remediation
+	> .ran-booster-release-code,
 .ran-booster-admin
 	.ran-booster-readiness-panel
 	.ran-booster-release-remediation

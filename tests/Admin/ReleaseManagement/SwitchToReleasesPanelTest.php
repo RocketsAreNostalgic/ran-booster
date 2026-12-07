@@ -60,25 +60,25 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		self::assertStringContainsString( 'Checked once version header matches.', $html );
 		self::assertStringNotContainsString( 'ran-booster-readiness-warnings', $html, 'Warnings are never shown in Switch to releases.' );
 		self::assertStringContainsString( 'data-ran-booster-use-releases-ready="false" aria-disabled="true"', $html );
-		// AiVZu: static error notice (role="alert") below 8 gates and above Recheck row.
+		// Static error notice (role="alert") sits below Advanced and directly above the Recheck row.
 		self::assertStringContainsString( 'role="alert" data-ran-booster-switch-fail-notice', $html );
 		self::assertStringContainsString( 'Can&#039;t switch yet. Fix the failed item, then Recheck.', $html );
 		self::assertStringNotContainsString( 'Switching resets Automatic to Manual.', $html );
-		// AiVZ0: closed "Advanced: choose a release" disclosure below 8 gates and above Recheck row.
+		// Closed "Advanced: choose a release" disclosure sits between the 8 gates and the fail notice.
 		$gates_pos    = strpos( $html, 'data-ran-booster-switch-readiness-list' );
-		$fail_pos     = strpos( $html, 'data-ran-booster-switch-fail-notice' );
 		$advanced_pos = strpos( $html, 'data-ran-booster-ui-disclosure="package-switch-advanced-release"' );
 		$preview_pos  = strpos( $html, 'Include preview releases' );
+		$fail_pos     = strpos( $html, 'data-ran-booster-switch-fail-notice' );
 		$recheck_pos  = strpos( $html, 'data-ran-booster-switch-check-form' );
 		self::assertIsInt( $gates_pos );
-		self::assertIsInt( $fail_pos );
 		self::assertIsInt( $advanced_pos );
 		self::assertIsInt( $preview_pos );
+		self::assertIsInt( $fail_pos );
 		self::assertIsInt( $recheck_pos );
-		self::assertTrue( $gates_pos < $fail_pos );
-		self::assertTrue( $fail_pos < $advanced_pos );
+		self::assertTrue( $gates_pos < $advanced_pos );
 		self::assertTrue( $advanced_pos < $preview_pos );
-		self::assertTrue( $preview_pos < $recheck_pos );
+		self::assertTrue( $preview_pos < $fail_pos );
+		self::assertTrue( $fail_pos < $recheck_pos );
 		self::assertDoesNotMatchRegularExpression( '/<details\s+id="ran-booster-switch-advanced-release"[^>]*\sopen\b/', $html );
 	}
 

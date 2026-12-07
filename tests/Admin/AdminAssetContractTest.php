@@ -2908,8 +2908,8 @@ final class AdminAssetContractTest extends TestCase {
 	public function test_advanced_settings_summary_stacks_on_narrow_screens(): void {
 		$primitives = $this->asset( 'ran-booster/25-admin-primitives.css' );
 
-		if ( 1 !== preg_match( '/prominent"\]\s*> \*\s*> \.ran-booster-ui-disclosure\s*> \.ran-booster-ui-disclosure__header\s*> \[role="button"\]\s*> :first-child \{([^}]*)\}/', $primitives, $header ) ) {
-			self::fail( 'The prominent Disclosure header content rule is missing.' );
+		if ( 1 !== preg_match( '/disclosure-density(?:="prominent")?\]\s*> \*\s*> \.ran-booster-ui-disclosure\s*> \.ran-booster-ui-disclosure__header\s*> \[role="button"\]\s*> :first-child \{([^}]*)\}/', $primitives, $header ) ) {
+			self::fail( 'The shared Disclosure header content rule is missing.' );
 		}
 		self::assertStringContainsString( 'flex-wrap: wrap;', $header[1] );
 

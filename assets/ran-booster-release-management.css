@@ -253,7 +253,12 @@
 .ran-booster-admin .ran-booster-switch-to-releases,
 .ran-booster-admin .ran-booster-switch-releases-step {
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: var(--ran-booster-space-12);
+}
+
+.ran-booster-admin .ran-booster-switch-releases-step > * {
+	min-inline-size: 0;
 }
 
 .ran-booster-admin .ran-booster-switch-to-releases [hidden],

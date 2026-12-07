@@ -1031,8 +1031,21 @@
 }
 
 .ran-booster-admin .ran-booster-provider-receiver__tablist > [role="tab"] {
+	flex: 0 0 auto;
 	block-size: 36px;
 	font-weight: 600;
+}
+
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure="provider-push-readiness"]
+	:is(
+		.ran-booster-ui-disclosure__meta,
+		[data-ran-booster-ui-disclosure-meta]
+	) {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-8);
 }
 
 .ran-booster-admin

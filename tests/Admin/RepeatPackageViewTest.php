@@ -1001,7 +1001,7 @@ final class RepeatPackageViewTest extends TestCase {
 				$html,
 				'The visible link text is Open repository; the repository name stays in the accessible name.'
 			);
-			$advanced_position = strpos( $html, '<section id="ran-booster-advanced-source-settings" class="ran-booster-settings-section ran-booster-update-source-card ran-booster-card" data-ran-booster-card="package-edit" aria-labelledby="ran-booster-update-source-heading">' );
+			$advanced_position = strpos( $html, '<div id="ran-booster-advanced-source-settings" class="ran-booster-update-source-card" data-ran-booster-ui-disclosure="package-update-source" data-ran-booster-ui-disclosure-density="prominent">' );
 			self::assertIsInt( $advanced_position );
 			$readiness_position = strpos( $html, 'id="ran-booster-branch-readiness"', $advanced_position );
 			self::assertIsInt( $readiness_position );
@@ -1015,7 +1015,7 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertIsInt( $automation_position );
 			$operation_position = strpos( $html, 'class="ran-booster-settings-section ran-booster-package-operation-settings ran-booster-card"' );
 			self::assertIsInt( $operation_position );
-			$advanced_end = strrpos( substr( $html, 0, $operation_position ), '</section>' );
+			$advanced_end = strrpos( substr( $html, 0, $operation_position ), '</details>' );
 			self::assertIsInt( $advanced_end );
 			self::assertStringNotContainsString( '<label for="ran-booster-deployment-policy">', $html );
 			$select_position = strpos( $html, 'name="ran_booster[deployment_policy]"', $operation_position );
@@ -1063,8 +1063,18 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertStringNotContainsString( 'id="ran-booster-advanced-source-settings"', $edit_form );
 			self::assertStringNotContainsString( 'id="ran-booster-package-operation-heading"', $edit_form );
 			self::assertSame(
-				array( 'Repository', 'Update source', 'Updates', 'Danger zone' ),
+				array( 'Repository', 'Updates', 'Danger zone' ),
 				$this->h3_headings( $html ),
+				$package_view->get_type()
+			);
+			self::assertStringContainsString(
+				'data-ran-booster-ui-disclosure-heading="h3"',
+				$html,
+				$package_view->get_type()
+			);
+			self::assertStringContainsString(
+				'id="ran-booster-update-source-heading" class="ran-booster-troubleshooting__entry-title">Update source</span>',
+				$html,
 				$package_view->get_type()
 			);
 		}
@@ -1250,11 +1260,15 @@ final class RepeatPackageViewTest extends TestCase {
 			$html = (string) ob_get_clean();
 
 			self::assertStringContainsString(
-				'<section id="ran-booster-advanced-source-settings" class="ran-booster-settings-section ran-booster-update-source-card ran-booster-card" data-ran-booster-card="package-edit" aria-labelledby="ran-booster-update-source-heading">',
+				'<div id="ran-booster-advanced-source-settings" class="ran-booster-update-source-card" data-ran-booster-ui-disclosure="package-update-source" data-ran-booster-ui-disclosure-density="prominent">',
 				$html,
 				$package_view->get_type()
 			);
-			self::assertStringNotContainsString( 'ran-booster-advanced-source-settings-disclosure', $html, $package_view->get_type() );
+			self::assertStringContainsString(
+				'<details id="ran-booster-advanced-source-settings-disclosure" class="ran-booster-disclosure ran-booster-update-source__disclosure" data-ran-booster-ui-disclosure-fallback open>',
+				$html,
+				$package_view->get_type()
+			);
 		}
 	}
 
@@ -1272,10 +1286,10 @@ final class RepeatPackageViewTest extends TestCase {
 		$edit_document->loadHTML( '<?xml encoding="UTF-8">' . $edit_html, LIBXML_NOERROR | LIBXML_NOWARNING );
 		$edit_xpath = new \DOMXPath( $edit_document );
 
-		// On Edit, the public anchor sits on the always-open Update source card section.
+		// On Edit, the public anchor sits on the collapsible Update source disclosure host (open by default).
 		self::assertSame( 1.0, $edit_xpath->evaluate( 'count(//*[@id="ran-booster-advanced-source-settings"])' ) );
-		self::assertSame( 1.0, $edit_xpath->evaluate( 'count(//section[@id="ran-booster-advanced-source-settings"][@data-ran-booster-card="package-edit"])' ) );
-		self::assertSame( 0.0, $edit_xpath->evaluate( 'count(//*[@id="ran-booster-advanced-source-settings-disclosure"])' ) );
+		self::assertSame( 1.0, $edit_xpath->evaluate( 'count(//div[@id="ran-booster-advanced-source-settings"][@data-ran-booster-ui-disclosure="package-update-source"])' ) );
+		self::assertSame( 1.0, $edit_xpath->evaluate( 'count(//details[@id="ran-booster-advanced-source-settings-disclosure"][@open])' ) );
 
 		// On Create, the disclosure host and fallback remain intact.
 		$explicit_provider      = false;
@@ -2165,7 +2179,7 @@ final class RepeatPackageViewTest extends TestCase {
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 		$branch_commit_only = (string) ob_get_clean();
-		self::assertMatchesRegularExpression( '/<p class="ran-booster-update-source__summary-detail"[^>]*>\s*<code class="ran-booster-update-source__summary-ref">main @ a1b2c3d<\/code>\s*<\/p>/', $branch_commit_only );
+		self::assertMatchesRegularExpression( '/<span class="ran-booster-troubleshooting__entry-description ran-booster-update-source__summary-detail"[^>]*>\s*<code class="ran-booster-update-source__summary-ref">main @ a1b2c3d<\/code>\s*<\/span>/', $branch_commit_only );
 
 		// Branch never deployed by Booster yet.
 		$package_source = array(

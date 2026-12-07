@@ -342,8 +342,9 @@ final class ReleaseManagementDisplay {
 			</details></div>
 			</div>
 		</section>
-		<div data-ran-booster-ui-disclosure="package-release-track" data-ran-booster-ui-disclosure-density="prominent">
-		<details id="ran-booster-release-track-settings" class="ran-booster-settings-disclosure ran-booster-release-track-section ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure open>
+		<?php $release_track_open = ! $readiness_open || '' !== $browse_message || array() !== $browse_candidates; ?>
+		<div data-ran-booster-ui-disclosure="package-release-track" data-ran-booster-ui-disclosure-density="compact">
+		<details id="ran-booster-release-track-settings" class="ran-booster-settings-disclosure ran-booster-release-track-section ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure<?php echo $release_track_open ? ' open' : ''; ?>>
 			<summary>
 				<h3 class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Release track', 'ran-booster' ); ?></h3>
 				<small class="ran-booster-advanced-source-summary" data-ran-booster-ui-disclosure-meta>
@@ -625,12 +626,18 @@ final class ReleaseManagementDisplay {
 								<?php } ?>
 							</ul>
 							<?php if ( $status_available && ! $eligibility->eligible() && $this->requires_update_uri_remediation( $eligibility ) ) { ?>
-								<div class="ran-booster-settings-section__body ran-booster-release-remediation">
-									<p><strong><?php esc_html_e( 'Add this exact header, deploy the corrected package, then check again:', 'ran-booster' ); ?></strong></p>
-									<p class="ran-booster-release-code"><code><?php echo esc_html( 'Update URI: ' . $expected_update_uri ); ?></code></p>
+								<div class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info ran-booster-release-remediation" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info">
+									<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+										<p><strong><?php esc_html_e( 'Add this exact header, deploy the corrected package, then check again:', 'ran-booster' ); ?></strong></p>
+										<?php
+										$copy_value = 'Update URI: ' . $expected_update_uri;
+										$copy_label = __( 'Copy Update URI header', 'ran-booster' );
+										include dirname( __DIR__, 3 ) . '/views/copy-displayed-value.php';
+										?>
+									</div>
+									<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?>
 								</div>
 							<?php } ?>
-							<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" role="alert" data-ran-booster-switch-fail-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"<?php echo '' === $fail_line ? ' hidden' : ''; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-switch-fail-notice-message><?php echo esc_html( $fail_line ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 							<div data-ran-booster-ui-disclosure="package-switch-advanced-release" data-ran-booster-ui-disclosure-density="compact">
 								<details
 									id="ran-booster-switch-advanced-release"
@@ -646,6 +653,7 @@ final class ReleaseManagementDisplay {
 									</div>
 								</details>
 							</div>
+							<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" role="alert" data-ran-booster-switch-fail-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"<?php echo '' === $fail_line ? ' hidden' : ''; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-switch-fail-notice-message><?php echo esc_html( $fail_line ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 							<div class="ran-booster-readiness-actions ran-booster-switch-releases__check-row">
 								<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-switch-check-form" data-ran-booster-switch-check-form>
 									<?php if ( $recheck_enabled ) { ?>

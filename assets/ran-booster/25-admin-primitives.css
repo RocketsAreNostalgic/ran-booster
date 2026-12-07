@@ -1296,7 +1296,7 @@
 }
 
 .ran-booster-admin
-	[data-ran-booster-ui-disclosure-density="prominent"]
+	[data-ran-booster-ui-disclosure-density]
 	> *
 	> .ran-booster-ui-disclosure
 	> .ran-booster-ui-disclosure__header
@@ -1309,10 +1309,10 @@
 }
 
 .ran-booster-admin
-	[data-ran-booster-ui-disclosure-density="prominent"]
+	[data-ran-booster-ui-disclosure-density]
 	.ran-booster-ui-disclosure__meta,
 .ran-booster-admin
-	[data-ran-booster-ui-disclosure-density="prominent"]
+	[data-ran-booster-ui-disclosure-density]
 	> details[data-ran-booster-ui-disclosure-fallback]
 	> summary
 	> [data-ran-booster-ui-disclosure-meta] {

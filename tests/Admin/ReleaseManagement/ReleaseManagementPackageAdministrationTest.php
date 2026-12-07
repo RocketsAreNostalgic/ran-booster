@@ -158,7 +158,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			self::assertStringNotContainsString( 'ran-booster-release-track-control is-disabled', $html );
 		} else {
 			self::assertMatchesRegularExpression(
-				'/<details id="ran-booster-release-track-settings" class="ran-booster-settings-disclosure ran-booster-release-track-section ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure open>/',
+				'/<details id="ran-booster-release-track-settings" class="ran-booster-settings-disclosure ran-booster-release-track-section ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure>/',
 				$html
 			);
 			self::assertStringContainsString( '<h3 class="ran-booster-section__title ran-booster-settings-disclosure__label">Release track</h3>', $html );
@@ -1893,6 +1893,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringNotContainsString( '>Branch currently active.', $html );
 		self::assertStringContainsString( $readiness_message, $html );
 		self::assertStringContainsString( 'Update URI: https://github.com/example/example', $html );
+		self::assertStringContainsString( 'data-copy-value-tools', $html );
+		self::assertStringContainsString( 'Copy Update URI header', $html );
 	}
 
 	/** @return array<string,array{string,string,string}> */
@@ -4639,20 +4641,23 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			$ready_html = (string) ob_get_clean();
 
 			self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-release-readiness" data-ran-booster-ui-disclosure-density="compact"', $ready_html );
+			self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-release-track" data-ran-booster-ui-disclosure-density="compact"', $ready_html );
 			self::assertStringContainsString( 'data-ran-booster-readiness-session-key="release:' . $type . ':' . $identifier . '"', $ready_html );
 			self::assertDoesNotMatchRegularExpression( '/<details id="ran-booster-release-readiness"[^>]* open>/', $ready_html );
+			self::assertMatchesRegularExpression( '/<details id="ran-booster-release-track-settings"[^>]* open>/', $ready_html );
 			self::assertStringContainsString( 'data-ran-booster-badge-intent="stable">Ready</span>', $ready_html );
 			self::assertStringContainsString( 'ZIP folder matches this ' . $type, $ready_html );
 			self::assertStringContainsString( 'data-ran-booster-readiness-actions-end', $ready_html );
 			self::assertStringContainsString( '>Check now</button>', $ready_html );
 			self::assertStringNotContainsString( 'ran-booster-readiness-warnings', $ready_html );
 
-			// Warning (Release not immutable on Automatic): badge stays amber ("8 of 8 ready"), warning renders underneath, disclosure starts open.
+			// Warning (Release not immutable on Automatic): badge stays amber ("8 of 8 ready"), warning renders underneath, disclosure starts open and Release track starts shut.
 			ob_start();
 			$display->render_settings( $package, $status, $package->settings_url(), 'stable', array( 'refresh' => 'nonce-refresh' ), last_check: self::stored_check(), release_immutable: false );
 			$warned_html = (string) ob_get_clean();
 
 			self::assertMatchesRegularExpression( '/<details id="ran-booster-release-readiness"[^>]* open>/', $warned_html );
+			self::assertDoesNotMatchRegularExpression( '/<details id="ran-booster-release-track-settings"[^>]* open>/', $warned_html );
 			self::assertStringContainsString( 'data-ran-booster-badge-intent="medium">8 of 8 ready</span>', $warned_html );
 			self::assertStringContainsString( 'ran-booster-readiness-warnings', $warned_html );
 			self::assertStringContainsString( '<strong>Release not immutable</strong>', $warned_html );

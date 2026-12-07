@@ -196,11 +196,16 @@ if ( $update_source_show_branch_foot ) {
 }
 $update_source_footer_html = trim( (string) ob_get_clean() );
 ?>
-<section id="ran-booster-advanced-source-settings" class="ran-booster-settings-section ran-booster-update-source-card ran-booster-card" data-ran-booster-card="package-edit" aria-labelledby="ran-booster-update-source-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-	<header class="ran-booster-settings-section__header ran-booster-update-source__header">
-		<div class="ran-booster-update-source__header-row">
-			<h3 id="ran-booster-update-source-heading" class="ran-booster-section__title"><?php esc_html_e( 'Update source', 'ran-booster' ); ?></h3>
-			<div class="ran-booster-advanced-source-summary" data-ran-booster-advanced-source-summary>
+<div id="ran-booster-advanced-source-settings" class="ran-booster-update-source-card" data-ran-booster-ui-disclosure="package-update-source" data-ran-booster-ui-disclosure-density="prominent">
+	<details id="ran-booster-advanced-source-settings-disclosure" class="ran-booster-disclosure ran-booster-update-source__disclosure" data-ran-booster-ui-disclosure-fallback open>
+		<summary aria-label="<?php esc_attr_e( 'Update source', 'ran-booster' ); ?>">
+			<span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading="h3">
+				<span id="ran-booster-update-source-heading" class="ran-booster-troubleshooting__entry-title"><?php esc_html_e( 'Update source', 'ran-booster' ); ?></span>
+				<?php if ( '' !== $update_source_summary_detail ) { ?>
+					<span class="ran-booster-troubleshooting__entry-description ran-booster-update-source__summary-detail" data-ran-booster-update-source-summary-detail><?php echo wp_kses_post( $update_source_summary_detail ); ?></span>
+				<?php } ?>
+			</span>
+			<span class="ran-booster-advanced-source-summary" data-ran-booster-advanced-source-summary data-ran-booster-ui-disclosure-meta>
 				<span class="ran-booster-advanced-source-summary__heading"><?php echo esc_html( $update_source_heading_label ); ?></span>
 				<?php foreach ( $update_source_badges as $update_source_badge ) { ?>
 					<?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $update_source_badge['label'], 'none' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
@@ -211,18 +216,15 @@ $update_source_footer_html = trim( (string) ob_get_clean() );
 				<?php if ( $update_source_update_available ) { ?>
 					<?php \RAN\Admin\Component\StatusBadge::print_tone( __( 'Update available', 'ran-booster' ), 'pending' ); ?>
 				<?php } ?>
-			</div>
+			</span>
+		</summary>
+		<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-section__body ran-booster-disclosure__body<?php echo '' !== $update_source_footer_html ? ' ran-booster-settings-section__body--footed' : ''; ?>">
+			<?php echo $package_advanced_body; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core and bounded registered add-ons rendered this body. ?>
+			<?php if ( '' !== $update_source_footer_html ) { ?>
+				<div class="ran-booster-card-footer ran-booster-update-source__footer" role="group" aria-label="<?php esc_attr_e( 'Update source actions', 'ran-booster' ); ?>" data-ran-booster-update-source-footer>
+					<?php echo $update_source_footer_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core and bounded add-on footer actions escaped by their renderers. ?>
+				</div>
+			<?php } ?>
 		</div>
-		<?php if ( '' !== $update_source_summary_detail ) { ?>
-			<p class="ran-booster-update-source__summary-detail" data-ran-booster-update-source-summary-detail><?php echo wp_kses_post( $update_source_summary_detail ); ?></p>
-		<?php } ?>
-	</header>
-	<div class="ran-booster-settings-section__body<?php echo '' !== $update_source_footer_html ? ' ran-booster-settings-section__body--footed' : ''; ?>">
-		<?php echo $package_advanced_body; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core and bounded registered add-ons rendered this body. ?>
-		<?php if ( '' !== $update_source_footer_html ) { ?>
-			<div class="ran-booster-card-footer ran-booster-update-source__footer" role="group" aria-label="<?php esc_attr_e( 'Update source actions', 'ran-booster' ); ?>" data-ran-booster-update-source-footer>
-				<?php echo $update_source_footer_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core and bounded add-on footer actions escaped by their renderers. ?>
-			</div>
-		<?php } ?>
-	</div>
-</div></div></section>
+	</details>
+</div>

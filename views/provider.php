@@ -762,8 +762,13 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 								<div data-ran-booster-ui-disclosure="provider-push-readiness" data-ran-booster-ui-disclosure-density="compact">
 									<details data-ran-booster-ui-disclosure-fallback class="ran-booster-provider-disclosure ran-booster-disclosure ran-booster-push-readiness-disclosure"<?php echo $push_readiness['open'] ? ' open' : ''; ?>>
 										<summary>
-											<span data-ran-booster-ui-disclosure-heading="h5"><?php echo esc_html( $push_readiness['summary'] ); ?></span>
-											<span data-ran-booster-ui-disclosure-meta><?php \RAN\Admin\Component\StatusBadge::print_intent( $push_readiness['badge'], $push_readiness['badge_intent'] ); ?></span>
+											<span data-ran-booster-ui-disclosure-heading="h5"><?php esc_html_e( 'Readiness', 'ran-booster' ); ?></span>
+											<span data-ran-booster-ui-disclosure-meta>
+												<?php if ( 'set_up' !== $push_readiness['state'] ) { ?>
+													<span class="ran-booster-push-readiness-disclosure__summary"><?php echo esc_html( $push_readiness['summary'] ); ?></span>
+												<?php } ?>
+												<?php \RAN\Admin\Component\StatusBadge::print_intent( $push_readiness['badge'], $push_readiness['badge_intent'] ); ?>
+											</span>
 										</summary>
 										<div data-ran-booster-ui-disclosure-content class="ran-booster-provider-disclosure__body ran-booster-disclosure__body">
 											<dl class="ran-booster-repository-integration-status ran-booster-summary-grid">

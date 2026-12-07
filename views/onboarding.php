@@ -129,7 +129,7 @@ $has_overview_attention        = $overview_inventory_incomplete
 			$onboarding_progress_summary = sprintf( __( '%d of 2 set up · secure storage is optional', 'ran-booster' ), $onboarding_completed_steps );
 		}
 		?>
-		<section class="ran-booster-onboarding__welcome" aria-labelledby="ran-booster-onboarding-heading">
+		<section class="ran-booster-onboarding__welcome">
 			<img class="ran-booster-onboarding__welcome-rings" src="<?php echo esc_url( $onboarding_nozzle_url ); ?>" width="512" height="512" alt="" aria-hidden="true" />
 			<?php if ( current_user_can( 'manage_options' ) ) { ?>
 				<form method="post" action="<?php echo esc_url( $overview_url ); ?>" class="ran-booster-onboarding__welcome-skip">
@@ -220,7 +220,7 @@ $has_overview_attention        = $overview_inventory_incomplete
 								<div class="ran-booster-onboarding__step-header">
 									<h4 class="ran-booster-onboarding__step-title"><?php esc_html_e( 'Your first plugin or theme', 'ran-booster' ); ?></h4>
 								</div>
-								<p class="ran-booster-onboarding__step-description"><?php esc_html_e( 'Install a plugin or theme from a Git repository, or link one already installed on this site.', 'ran-booster' ); ?></p>
+								<p class="ran-booster-onboarding__step-description"><?php esc_html_e( 'Install from a Git repository, or connect one already on this site.', 'ran-booster' ); ?></p>
 							</div>
 							<p class="ran-booster-onboarding__actions">
 								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding['install_plugin_url'] ); ?>"><?php esc_html_e( 'Install a plugin', 'ran-booster' ); ?></a>

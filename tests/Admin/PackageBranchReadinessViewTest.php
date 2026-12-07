@@ -284,14 +284,23 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/source-settings.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'Inactive Branch deployment settings', $html );
-		self::assertStringContainsString( 'id="ran-booster-branch-readiness"', $html );
-		self::assertStringContainsString( 'Pushes are ignored while Releases is active.', $html );
-		self::assertSame( 1, substr_count( $html, '<h4 id="ran-booster-branch-readiness-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label">Branch readiness</h4>' ) );
-		self::assertStringContainsString( 'A repository-specific webhook secret is saved.', $html );
-		self::assertStringContainsString( 'Webhook receiver: this site has a public HTTPS address.', $html );
-		self::assertStringNotContainsString( '>Needs attention</span>', $html );
-		self::assertStringNotContainsString( '>Check branch</button>', $html, 'A release-managed package gets no check values, so no Check branch.' );
+		// Inactive Branch deployment settings and readiness stay hidden on Releases packages (#894).
+		self::assertStringNotContainsString( 'Inactive Branch deployment settings', $html );
+		self::assertStringNotContainsString( 'id="ran-booster-branch-readiness"', $html );
+		self::assertStringNotContainsString( '>Check branch</button>', $html );
+
+		// The retained Branch readiness partial itself still renders Webhook secret and Webhook receiver rows for the switch panel.
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$retained_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'id="ran-booster-branch-readiness"', $retained_html );
+		self::assertStringContainsString( 'Pushes are ignored while Releases is active.', $retained_html );
+		self::assertSame( 1, substr_count( $retained_html, '<h4 id="ran-booster-branch-readiness-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label">Branch readiness</h4>' ) );
+		self::assertStringContainsString( 'A repository-specific webhook secret is saved.', $retained_html );
+		self::assertStringContainsString( 'Webhook receiver: this site has a public HTTPS address.', $retained_html );
+		self::assertStringNotContainsString( '>Needs attention</span>', $retained_html );
+		self::assertStringNotContainsString( '>Check branch</button>', $retained_html, 'A release-managed package gets no check values, so no Check branch.' );
 	}
 
 	#[DataProvider( 'subdirectory_checklist_provider' )]

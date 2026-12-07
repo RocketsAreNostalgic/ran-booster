@@ -140,8 +140,9 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$controls->render_advanced_source_section( 'edit', $type, 'release_asset', $package, $package->settings_url() );
 		$html = (string) ob_get_clean();
 
+		$expected_open = 'release_asset' === $source ? ' open' : '';
 		self::assertMatchesRegularExpression(
-			'/<details id="ran-booster-release-track-settings" class="ran-booster-settings-disclosure ran-booster-release-track-section ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure>/',
+			'/<details id="ran-booster-release-track-settings" class="ran-booster-settings-disclosure ran-booster-release-track-section ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure' . $expected_open . '>/',
 			$html
 		);
 		self::assertStringContainsString( '<h3 class="ran-booster-section__title ran-booster-settings-disclosure__label">Release track</h3>', $html );
@@ -982,7 +983,9 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertSame( 2, substr_count( $html, 'class="ran-booster-release-candidate__skeleton"></span>' ) );
 		self::assertStringContainsString( '<p class="ran-booster-release-candidates__note">Published releases appear here once releases are in use.</p>', $html );
 		self::assertStringContainsString( '<fieldset class="ran-booster-release-candidates" data-ran-booster-managed-release-candidates hidden>', $html );
-		self::assertStringContainsString( 'hidden aria-disabled="true" data-ran-booster-managed-release-review>Review selected release</button>', $html );
+		// Release track has no buttons and no footer band; Review lives in the Update source footer (#894).
+		self::assertStringNotContainsString( 'data-ran-booster-managed-release-review', $html );
+		self::assertStringContainsString( '<div hidden data-ran-booster-managed-release-chosen></div>', $html );
 		self::assertStringNotContainsString( 'Downgrades are unavailable because package data migrations may not be reversible.', $html );
 		self::assertStringContainsString( 'data-ran-booster-managed-release-older="true"', $html, 'A development site allows downgrades.' );
 		self::assertStringNotContainsString( 'downgrades-url', $html );
@@ -1367,7 +1370,14 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-managed-release-browser', $html );
 		self::assertStringContainsString( '>Check now</button>', $html );
 		self::assertStringNotContainsString( 'Refresh releases', $html );
-		self::assertStringContainsString( 'aria-disabled="true"', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-managed-release-review', $html );
+
+		ob_start();
+		$controls->render_update_source_actions( 'release_asset', 'release_asset', 'plugin', 'example/example.php', 3 );
+		$footer_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'data-ran-booster-managed-release-review', $footer_html );
+		self::assertStringContainsString( 'aria-disabled="true"', $footer_html );
+		self::assertStringContainsString( 'Open WordPress updates', $footer_html );
 	}
 
 	public function test_managed_browser_links_to_the_wordpress_screen_only_when_accessible(): void {
@@ -1424,7 +1434,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$controls = ReleaseManagementFixture::controls( $tracking );
 		$render   = static function ( int $revision = 3 ) use ( $controls, $type, $identifier ): string {
 			ob_start();
-			$controls->render_package_operation_actions( 'release_asset', 'release_asset', $type, $identifier, $revision );
+			$controls->render_update_source_actions( 'release_asset', 'release_asset', $type, $identifier, $revision );
 			return (string) ob_get_clean();
 		};
 
@@ -1433,6 +1443,12 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( ( 'plugin' === $type ? 'plugins' : 'theme' ) . '=' . $identifier, rawurldecode( $html ) );
 		self::assertStringContainsString( '_wpnonce=nonce-for-' . $nonce_action, $html );
 		self::assertStringContainsString( '>Update to 2.0</a>', $html );
+		self::assertStringContainsString( 'data-ran-booster-managed-release-review', $html );
+		self::assertStringContainsString( 'aria-disabled="true"', $html );
+		$before_review = strstr( $html, 'data-ran-booster-managed-release-review', true );
+		self::assertStringNotContainsString( ' hidden', is_string( $before_review ) ? $before_review : '' );
+		self::assertStringContainsString( 'href="https://example.test/wp-admin/update-core.php">Open WordPress updates</a>', $html );
+		self::assertStringNotContainsString( 'Check now', $html );
 
 		$package         = new PackageProjection( 'release_asset', $type );
 		$display         = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
@@ -1448,10 +1464,10 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 		foreach ( $required_capabilities as $capability ) {
 			$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array( $capability );
-			self::assertStringNotContainsString( 'href=', $render() );
+			self::assertStringNotContainsString( 'data-ran-booster-managed-release-native-update', $render() );
 		}
 		unset( $GLOBALS['ran_booster_release_management_test_denied_capabilities'] );
-		self::assertStringNotContainsString( 'href=', $render( 4 ) );
+		self::assertStringNotContainsString( 'data-ran-booster-managed-release-native-update', $render( 4 ) );
 
 		foreach (
 			array(
@@ -1461,15 +1477,15 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		) {
 			$blocked = ReleaseManagementFixture::controls( $tracking, updates_forced_off: $policy );
 			ob_start();
-			$blocked->render_package_operation_actions( 'release_asset', 'release_asset', $type, $identifier, 3 );
-			self::assertStringNotContainsString( 'href=', (string) ob_get_clean() );
+			$blocked->render_update_source_actions( 'release_asset', 'release_asset', $type, $identifier, 3 );
+			self::assertStringNotContainsString( 'data-ran-booster-managed-release-native-update', (string) ob_get_clean() );
 			ob_start();
 			$blocked->render_advanced_source_section( 'edit', $type, 'release_asset', $package, $package->settings_url() );
 			$pane = (string) ob_get_clean();
 			self::assertStringNotContainsString( 'version 2.0 is available.', $pane );
 		}
 		unset( $GLOBALS['ran_booster_test_site_transients'][ $transient ] );
-		self::assertStringNotContainsString( 'href=', $render() );
+		self::assertStringNotContainsString( 'data-ran-booster-managed-release-native-update', $render() );
 		self::assertStringContainsString( 'data-ran-booster-badge-intent="stable">Ready</span>', $render_settings() );
 	}
 
@@ -1518,10 +1534,12 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringNotContainsString( 'version 2.0 is available.', $pane );
 
 		ob_start();
-		$controls->render_package_operation_actions( 'release_asset', 'release_asset', $type, $identifier, $package->source_revision() );
+		$controls->render_update_source_actions( 'release_asset', 'release_asset', $type, $identifier, $package->source_revision() );
 		$action = (string) ob_get_clean();
-		self::assertStringNotContainsString( 'href=', $action );
-		self::assertStringContainsString( 'aria-disabled="true" tabindex="-1" data-ran-booster-managed-release-native-update>Update now</a>', $action );
+		self::assertStringNotContainsString( 'data-ran-booster-managed-release-native-update', $action );
+		self::assertStringContainsString( 'aria-disabled="true"', $action );
+		self::assertStringContainsString( 'data-ran-booster-review-available="0"', $action );
+		self::assertStringContainsString( 'Resolve the repository notice above before reviewing a release.', $action );
 		self::assertSame( array(), $tracking->calls );
 	}
 
@@ -1529,15 +1547,25 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$controls = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', update_available: true ) ) );
 
 		ob_start();
-		$controls->render_package_operation_actions( 'release_asset', 'release_asset', 'plugin', 'example/example.php', 3 );
+		$controls->render_update_source_actions( 'release_asset', 'release_asset', 'plugin', 'example/example.php', 3 );
 		$html = trim( (string) ob_get_clean() );
 
-		self::assertMatchesRegularExpression( '/^<a class="ran-wp-ui-reset-a ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-outline disabled ran-booster-managed-release-native-update" aria-disabled="true" tabindex="-1" data-ran-booster-managed-release-native-update>Update now<\/a>$/', $html );
-		self::assertStringNotContainsString( 'href=', $html );
+		// No Update now link without an offer; Review stays visible and disabled with its no-JS reason, and Open WordPress updates sits on the right.
+		self::assertStringNotContainsString( 'data-ran-booster-managed-release-native-update', $html );
+		self::assertStringNotContainsString( '>Update now</a>', $html );
+		self::assertStringContainsString( 'class="ran-booster-update-source__footer-start"', $html );
+		self::assertStringContainsString( 'class="ran-booster-update-source__footer-end"', $html );
+		self::assertStringContainsString( 'data-ran-booster-managed-release-review', $html );
+		self::assertStringContainsString( 'data-ran-booster-review-available="1"', $html );
+		self::assertStringContainsString( 'aria-disabled="true"', $html );
+		self::assertStringContainsString( 'aria-describedby="ran-booster-managed-release-review-reason"', $html );
+		self::assertStringContainsString( 'Select a release from the list above to review it. Requires JavaScript.', $html );
+		self::assertStringContainsString( '>Review release</button>', $html );
+		self::assertStringContainsString( 'href="https://example.test/wp-admin/update-core.php">Open WordPress updates</a>', $html );
 
 		foreach ( array( array( 'branch', 'branch' ), array( 'branch', 'release_asset' ), array( 'release_asset', 'branch' ) ) as $sources ) {
 			ob_start();
-			$controls->render_package_operation_actions( $sources[0], $sources[1], 'plugin', 'example/example.php', 3 );
+			$controls->render_update_source_actions( $sources[0], $sources[1], 'plugin', 'example/example.php', 3 );
 			self::assertSame( '', trim( (string) ob_get_clean() ), implode( '/', $sources ) );
 		}
 	}

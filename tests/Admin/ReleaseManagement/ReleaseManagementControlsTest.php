@@ -115,7 +115,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 		self::assertSame(
 			array(
 				'ran_booster_admin_package_advanced_source_sections',
-				'ran_booster_admin_package_operation_actions',
+				'ran_booster_admin_update_source_actions',
 				'admin_notices',
 				'admin_enqueue_scripts',
 				'admin_post_ran_booster_release_enable',
@@ -367,6 +367,35 @@ final class ReleaseManagementControlsTest extends TestCase {
 			),
 			$result
 		);
+	}
+
+	public function test_retired_package_operation_actions_hook_has_zero_remaining_references(): void {
+		$retired_hook = implode( '_', array( 'ran', 'booster', 'admin', 'package', 'operation', 'actions' ) );
+		$root         = dirname( __DIR__, 3 );
+		$directories  = array( 'RAN', 'views', 'assets', 'scripts', 'tests', 'docs' );
+		$matches      = array();
+
+		foreach ( $directories as $directory ) {
+			$path = $root . '/' . $directory;
+			if ( ! is_dir( $path ) ) {
+				continue;
+			}
+			$iterator = new \RecursiveIteratorIterator(
+				new \RecursiveDirectoryIterator( $path, \FilesystemIterator::SKIP_DOTS )
+			);
+			foreach ( $iterator as $file ) {
+				if ( ! $file instanceof \SplFileInfo || ! $file->isFile() ) {
+					continue;
+				}
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Direct local source-conformance read.
+				$contents = file_get_contents( $file->getPathname() );
+				if ( is_string( $contents ) && str_contains( $contents, $retired_hook ) ) {
+					$matches[] = str_replace( $root . '/', '', $file->getPathname() );
+				}
+			}
+		}
+
+		self::assertSame( array(), $matches, 'No reference to the retired package operation actions hook may remain outside CHANGELOG.md.' );
 	}
 
 	public function test_neutral_control_source_contains_no_retired_route_query_asset_or_text_domain(): void {

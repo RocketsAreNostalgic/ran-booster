@@ -183,6 +183,57 @@
 	margin-block-start: var(--ran-booster-space-16);
 }
 
+.ran-booster-admin
+	.ran-booster-branch-settings
+	> .ran-booster-package-source-readiness {
+	margin-block: 0 var(--ran-booster-space-16);
+}
+
+.ran-booster-admin .ran-booster-update-source__header-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--ran-booster-space-8) var(--ran-booster-space-12);
+}
+
+.ran-booster-admin .ran-booster-update-source__summary-detail {
+	margin: var(--ran-booster-space-6) 0 0;
+	color: var(--ran-booster-text-muted);
+	font-size: var(--ran-booster-font-size-sm);
+}
+
+.ran-booster-admin
+	.ran-booster-update-source-card
+	.ran-booster-settings-section__body {
+	--ran-booster-card-inset-inline: var(--ran-booster-header-inset-inline);
+}
+
+.ran-booster-admin
+	.ran-booster-update-source-card
+	.ran-booster-settings-section__body--footed {
+	padding-block-end: 0;
+}
+
+.ran-booster-admin .ran-booster-card-footer.ran-booster-update-source__footer {
+	margin-block-start: var(--ran-booster-space-18);
+}
+
+.ran-booster-admin .ran-booster-update-source__footer-start {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-12);
+}
+
+.ran-booster-admin .ran-booster-update-source__footer-end {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-12);
+	margin-inline-start: auto;
+}
+
 .ran-booster-source-choice:not(.ran-booster-source-choice--navigation) {
 	display: grid;
 	grid-template-columns: 22px minmax(0, 1fr);
@@ -565,43 +616,6 @@
 	text-overflow: ellipsis;
 }
 
-.ran-booster-admin .ran-booster-package-operation-settings__actions {
-	display: flex;
-	flex-wrap: nowrap;
-	align-items: stretch;
-	gap: var(--ran-booster-space-8);
-	min-inline-size: 0;
-}
-
-.ran-booster-admin
-	.ran-booster-package-operation-settings__actions
-	> .ran-booster-reason-tooltip {
-	display: contents;
-}
-
-.ran-booster-admin
-	.ran-booster-package-operation-settings__actions
-	.ran-wp-ui-button {
-	flex: 1 1 0;
-	min-inline-size: 0;
-	min-block-size: 40px;
-	text-align: center;
-	white-space: normal;
-}
-
-@container (max-width: 36rem) {
-	.ran-booster-admin .ran-booster-package-operation-settings__actions {
-		flex-direction: column;
-	}
-
-	.ran-booster-admin
-		.ran-booster-package-operation-settings__actions
-		.ran-wp-ui-button {
-		flex: 0 0 auto;
-		inline-size: 100%;
-	}
-}
-
 .ran-booster-admin .ran-booster-package-settings__save-card {
 	margin-block: 0 var(--ran-booster-card-gap);
 }
@@ -940,10 +954,15 @@
 		:is(
 			.ran-booster-settings-actions,
 			.ran-booster-card-footer.ran-booster-package-install-actions,
+			.ran-booster-card-footer.ran-booster-update-source__footer,
 			.ran-booster-package-settings__save-actions
 		) {
 		align-items: stretch;
 		flex-direction: column;
+	}
+
+	.ran-booster-admin .ran-booster-update-source__footer-end {
+		margin-inline-start: 0;
 	}
 
 	.ran-booster-admin

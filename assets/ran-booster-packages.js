@@ -872,9 +872,19 @@
 				const notice = (operation ?? field).querySelector(
 					'[data-ran-booster-local-development-warning]'
 				);
-				const reinstall = operation?.querySelector(
-					'[data-ran-booster-settings-reinstall]'
-				);
+				const reinstall =
+					operation?.querySelector?.(
+						'[data-ran-booster-settings-reinstall]'
+					) ||
+					field
+						.closest?.('.ran-booster-package-settings__main')
+						?.querySelector?.(
+							'[data-ran-booster-settings-reinstall]'
+						) ||
+					document.querySelector?.(
+						'[data-ran-booster-settings-reinstall]'
+					) ||
+					null;
 				const wrapper = reinstall?.closest(
 					'.ran-booster-reason-tooltip'
 				);

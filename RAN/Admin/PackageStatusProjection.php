@@ -961,6 +961,9 @@ final class PackageStatusProjection {
 		$deployed_commit        = is_string( $package_source['deployed_commit'] ?? null ) && '' !== $package_source['deployed_commit']
 			? $package_source['deployed_commit']
 			: null;
+		$deployed_at            = is_string( $package_source['deployed_at'] ?? null ) && '' !== trim( $package_source['deployed_at'] )
+			? trim( $package_source['deployed_at'] )
+			: null;
 		$submitted_policy       = isset( $submitted['deployment_policy'] ) && is_scalar( $submitted['deployment_policy'] )
 			? DeploymentPolicy::tryFrom( sanitize_key( wp_unslash( (string) $submitted['deployment_policy'] ) ) )
 			: null;
@@ -1125,6 +1128,68 @@ final class PackageStatusProjection {
 			? self::branch_source_summary( (string) $package->get_branch() )
 			: (string) ( $package_source_choices[ $package_current_source ]['heading'] ?? __( 'Unavailable update source', 'ran-booster' ) );
 
+		$release_summary                = is_array( $package_source['release_summary'] ?? null )
+			? $package_source['release_summary']
+			: null;
+		$update_source_update_available = $release_managed
+			&& is_array( $release_summary )
+			&& true === ( $release_summary['update_available'] ?? false );
+		if ( $release_managed ) {
+			$installed_ver = is_string( $release_summary['installed_version'] ?? null ) && '' !== trim( $release_summary['installed_version'] )
+				? trim( $release_summary['installed_version'] )
+				: trim( (string) $package->get_version() );
+			$channel       = is_string( $release_summary['channel'] ?? null )
+				&& in_array( $release_summary['channel'], array( 'stable', 'prerelease' ), true )
+				? $release_summary['channel']
+				: null;
+			if ( null === $channel ) {
+				$projection_badges = is_array( $package_source['advanced_summary_projection']['badges'] ?? null )
+					? $package_source['advanced_summary_projection']['badges']
+					: array();
+				$first_badge_label = is_array( $projection_badges[0] ?? null ) && is_string( $projection_badges[0]['label'] ?? null )
+					? trim( $projection_badges[0]['label'] )
+					: '';
+				$channel           = __( 'Preview', 'ran-booster' ) === $first_badge_label ? 'prerelease' : 'stable';
+			}
+			$track_label                  = self::release_track_label( $channel, true );
+			$bare_version                 = ltrim( $installed_ver, 'vV' );
+			$update_source_summary_detail = '' !== $bare_version
+				? sprintf(
+					/* translators: 1: installed package version without leading v, 2: release track label such as Stable track or Preview track. */
+					__( 'v%1$s · %2$s', 'ran-booster' ),
+					$bare_version,
+					$track_label
+				)
+				: $track_label;
+		} else {
+			$branch_label = '' !== trim( $saved_branch )
+				? trim( $saved_branch )
+				: __( 'repository default', 'ran-booster' );
+			if ( null !== $deployed_commit ) {
+				$deployed_at_formatted        = self::format_list_timestamp( $deployed_at );
+				$update_source_summary_detail = '' !== $deployed_at_formatted['display']
+					? sprintf(
+						/* translators: 1: repository branch name, 2: short deployed commit hash, 3: UTC timestamp of the last deployment. */
+						__( '%1$s @ %2$s · deployed %3$s', 'ran-booster' ),
+						$branch_label,
+						$deployed_commit,
+						$deployed_at_formatted['display']
+					)
+					: sprintf(
+						/* translators: 1: repository branch name, 2: short deployed commit hash. */
+						__( '%1$s @ %2$s', 'ran-booster' ),
+						$branch_label,
+						$deployed_commit
+					);
+			} else {
+				$update_source_summary_detail = sprintf(
+					/* translators: %s: repository branch name. */
+					__( '%s · not deployed by Booster yet', 'ran-booster' ),
+					$branch_label
+				);
+			}
+		}
+
 		$package_receiver_ready          = ! $provider_unavailable
 			&& $provider_webhook_available
 			&& is_array( $package_branch_readiness )
@@ -1175,6 +1240,9 @@ final class PackageStatusProjection {
 			'saved_subdirectory_value'            => $saved_subdirectory,
 			'saved_branch_value'                  => $saved_branch,
 			'package_deployed_commit'             => $deployed_commit,
+			'package_deployed_at'                 => $deployed_at,
+			'update_source_summary_detail'        => $update_source_summary_detail,
+			'update_source_update_available'      => $update_source_update_available,
 			'deployment_policy'                   => $deployment_policy,
 			'stored_deployment_policy'            => $stored_deployment_policy,
 			'identifier_value'                    => $identifier_value,

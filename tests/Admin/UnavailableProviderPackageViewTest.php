@@ -696,9 +696,11 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		$html                             = (string) ob_get_clean();
 		$development_environment_detected = false;
 
-		// The sentence sits once, in Package operation under Updates and above the local edits notice and its buttons; Reinstall is disabled with it as the reason.
+		// The sentence sits once, in Updates under the select and above the local edits notice; Reinstall sits in the Update source footer disabled with it as the reason.
 		self::assertSame( 1, substr_count( $html, 'Updates are paused by a <a' ), 'The paused notice shows once; the button reason is plain.' );
-		self::assertMatchesRegularExpression( '/id="ran-booster-package-operation-heading".*<\/p>\s*<\/div>\s*<div [^>]*data-ran-booster-ui-notice-intent="warning"><div [^>]*><p>Updates are paused by a <a href="[^"]*page=ran-booster-settings#ran-booster-general-branch_sources">site setting<\/a>\. Changes here are saved and apply only when re-enabled\.<\/p>.*Making local edits\? Choose Disabled\..*class="ran-booster-package-operation-settings__actions"/s', $html );
+		self::assertMatchesRegularExpression( '/id="ran-booster-package-operation-heading"[^>]*>Updates<\/h3>.*<\/p>\s*<\/div>\s*<div [^>]*data-ran-booster-ui-notice-intent="warning"><div [^>]*><p>Updates are paused by a <a href="[^"]*page=ran-booster-settings#ran-booster-general-branch_sources">site setting<\/a>\. Changes here are saved and apply only when re-enabled\.<\/p>.*Making local edits\? Choose Disabled\./s', $html );
+		self::assertStringNotContainsString( 'ran-booster-package-operation-settings__actions', $html );
+		self::assertStringContainsString( 'data-ran-booster-update-source-footer', $html );
 		self::assertMatchesRegularExpression( '/title="Updates are paused by a site setting\."[^>]*data-ran-booster-reinstall-capable="0"/s', $html );
 		self::assertStringNotContainsString( 'apply only when re-enabled.</span>', $html, 'The Reinstall reason keeps the one sentence.' );
 		self::assertStringContainsString( 'role="tooltip" hidden>Updates are paused by a site setting.</span>', $html );
@@ -812,16 +814,16 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'panel=repositories&amp;repository=stable-provider-id"', $html );
-		self::assertStringNotContainsString( 'repository_view', $html );
-		self::assertStringContainsString( '>Manage webhooks</a>', $html );
+		// Releases packages hide the inactive Branch deployment settings and Branch readiness (#894).
+		self::assertStringNotContainsString( 'id="ran-booster-branch-readiness"', $html );
+		self::assertStringNotContainsString( '>Manage webhooks</a>', $html );
 
 		$package_source['selected'] = PackageSource::RELEASE_ASSET->value;
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 		$release_view = (string) ob_get_clean();
 		self::assertStringNotContainsString( 'Webhook setup', $release_view );
-		self::assertStringContainsString( '>Manage webhooks</a>', $release_view );
+		self::assertStringNotContainsString( '>Manage webhooks</a>', $release_view );
 	}
 
 	public function test_release_managed_list_uses_the_existing_deployment_position_and_read_only_summary(): void {

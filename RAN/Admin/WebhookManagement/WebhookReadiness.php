@@ -23,7 +23,8 @@ use Throwable;
  * @phpstan-import-type WebhookStateRecord from WebhookStateStore
  * @phpstan-type ReadinessProjection array{
  *   site: array{status: string, reason_codes: list<string>, callback_url: string},
- *   repositories: list<array<string, mixed>>
+ *   repositories: list<array<string, mixed>>,
+ *   conflicting_repository_keys?: list<string>
  * }
  * @phpstan-type WebhookTarget array{
  *   provider_code: string,
@@ -109,22 +110,24 @@ final class WebhookReadiness {
 			$site_reasons[] = 'callback_requires_public_https';
 		}
 
-		$repositories = array();
+		$repositories                = array();
+		$conflicting_repository_keys = array();
 		if ( $database_ready ) {
 			try {
-				$repositories = $this->repository_readiness( $provider_code, $site_reasons, $profiles );
+				$repositories = $this->repository_readiness( $provider_code, $site_reasons, $profiles, $conflicting_repository_keys );
 			} catch ( Throwable ) {
 				$site_reasons[] = 'managed_packages_unavailable';
 			}
 		}
 
 		return array(
-			'site'         => array(
+			'site'                        => array(
 				'status'       => array() === $site_reasons ? self::READY : self::BLOCKED,
 				'reason_codes' => $site_reasons,
 				'callback_url' => $callback_url,
 			),
-			'repositories' => $repositories,
+			'repositories'                => $repositories,
+			'conflicting_repository_keys' => $conflicting_repository_keys,
 		);
 	}
 
@@ -397,9 +400,10 @@ final class WebhookReadiness {
 	/**
 	 * @param list<string>                             $site_reasons
 	 * @param array<string, array<string, mixed>>|null $profiles
+	 * @param list<string>                             $conflicting_repository_keys
 	 * @return list<array<string, mixed>>
 	 */
-	private function repository_readiness( string $provider, array $site_reasons, ?array $profiles ): array {
+	private function repository_readiness( string $provider, array $site_reasons, ?array $profiles, array &$conflicting_repository_keys = array() ): array {
 		$repositories = array();
 		$packages     = array_values(
 			array_filter(
@@ -412,6 +416,7 @@ final class WebhookReadiness {
 		foreach ( array_keys( self::identity_conflicts( $packages ) ) as $index ) {
 			$conflicting_keys[ self::repository_key( (string) $packages[ $index ]->get_repository() ) ] = true;
 		}
+		$conflicting_repository_keys = array_keys( $conflicting_keys );
 		foreach ( $packages as $package ) {
 			$repository    = (string) $package->get_repository();
 			$key           = self::repository_key( $repository );

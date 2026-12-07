@@ -387,6 +387,7 @@ final class PackageStatusProjection {
 	 *   known_message: string,
 	 *   list_message: ?string,
 	 *   checked_at: ?string,
+	 *   branch_checked_ts: ?int,
 	 *   evidence_date_line: ?string,
 	 *   notice_outcome: ?string
 	 * }
@@ -521,26 +522,23 @@ final class PackageStatusProjection {
 			default => $effective_at,
 		};
 
+		$branch_checked_ts = match ( true ) {
+			$branch_check_now && null !== $stored_ts && null !== $stored_at && $result_outcome === $stored_outcome => $stored_ts,
+			! $branch_check_now && null !== $effective_ts && null !== $effective_at => $effective_ts,
+			default => null,
+		};
+
+		$update_display_at  = null !== $update_at ? self::format_site_datetime( $update_at ) : null;
 		$evidence_date_line = match ( true ) {
-			$update_evidence_wins && $verified && null !== $update_at => sprintf(
-				/* translators: %s: UTC timestamp of the last matching package update. */
+			$update_evidence_wins && $verified && null !== $update_display_at => sprintf(
+				/* translators: %s: site-formatted date and time of the last matching package update. */
 				__( 'Last update: %s.', 'ran-booster' ),
-				$update_at
+				$update_display_at
 			),
-			$update_evidence_wins && null !== $update_at => sprintf(
-				/* translators: %s: UTC timestamp of the last failed package update attempt. */
+			$update_evidence_wins && null !== $update_display_at => sprintf(
+				/* translators: %s: site-formatted date and time of the last failed package update attempt. */
 				__( 'Last update attempt: %s.', 'ran-booster' ),
-				$update_at
-			),
-			$branch_check_now && null !== $stored_ts && null !== $stored_at && $result_outcome === $stored_outcome => sprintf(
-				/* translators: %s: UTC timestamp of the last repository branch check. */
-				__( 'Last checked: %s.', 'ran-booster' ),
-				$stored_at
-			),
-			! $branch_check_now && null !== $effective_ts && null !== $effective_at => sprintf(
-				/* translators: %s: UTC timestamp of the last repository branch check. */
-				__( 'Last checked: %s.', 'ran-booster' ),
-				$effective_at
+				$update_display_at
 			),
 			default => null,
 		};
@@ -565,8 +563,91 @@ final class PackageStatusProjection {
 			'known_message'        => $known_message,
 			'list_message'         => $list_message,
 			'checked_at'           => $checked_at,
+			'branch_checked_ts'    => $branch_checked_ts,
 			'evidence_date_line'   => $evidence_date_line,
 			'notice_outcome'       => ( $update_evidence_wins || $replay_superseded ) ? null : $request_outcome,
+		);
+	}
+
+	/**
+	 * Build the escaped HTML notice for a repository identity confirmation result.
+	 * Shared by Branch readiness and Release readiness (#1521).
+	 *
+	 * @param array<string, mixed>|null $result
+	 * @return array{outcome: string, intent: 'success'|'info'|'warning'|'error', html: string}|null
+	 */
+	public static function repository_confirm_notice(
+		?array $result,
+		string $persisted_repository_id,
+		?string $stored_deployment_policy = null
+	): ?array {
+		if ( ! is_array( $result ) || ! is_string( $result['outcome'] ?? null ) ) {
+			return null;
+		}
+		$outcome = $result['outcome'];
+		$intent  = match ( $outcome ) {
+			'current'   => 'success',
+			'renamed'   => 'info',
+			'different' => 'warning',
+			default     => 'error',
+		};
+		$html = match ( $outcome ) {
+			'current'   => \esc_html__( 'The Git provider confirms this package\'s repository ID is current.', 'ran-booster' ),
+			'renamed'   => sprintf(
+				// A Disabled save keeps the stored name without asking the provider, so only a Manual or Automatic save records the new one.
+				DeploymentPolicy::DISABLED->value === $stored_deployment_policy
+					/* translators: %s: the repository's current name on the Git provider. */
+					? \esc_html__( 'The Git provider confirms this package\'s repository ID. The repository is now named %s. To record the new name, set Updates to Manual or Automatic and save the package settings.', 'ran-booster' )
+					/* translators: %s: the repository's current name on the Git provider. */
+					: \esc_html__( 'The Git provider confirms this package\'s repository ID. The repository is now named %s; save the package settings to record the new name.', 'ran-booster' ),
+				'<code>' . \esc_html( is_string( $result['repository'] ?? null ) ? $result['repository'] : '' ) . '</code>'
+			),
+			'different' => sprintf(
+				/* translators: 1: repository name, 2: repository ID the provider reports, 3: repository ID this package records. */
+				\esc_html__( 'The Git provider has a different repository at %1$s (ID %2$s) than the one this package records (ID %3$s). A repository created again under an old name may belong to someone else. To use it, stop managing this package and adopt it again.', 'ran-booster' ),
+				'<code>' . \esc_html( is_string( $result['repository'] ?? null ) ? $result['repository'] : '' ) . '</code>',
+				'<code>' . \esc_html( is_string( $result['repository_id'] ?? null ) ? $result['repository_id'] : '' ) . '</code>',
+				'<code>' . \esc_html( $persisted_repository_id ) . '</code>'
+			),
+			default     => \esc_html__( 'Booster couldn\'t look the repository up on the Git provider. Try again later.', 'ran-booster' ),
+		};
+
+		return array(
+			'outcome' => $outcome,
+			'intent'  => $intent,
+			'html'    => $html,
+		);
+	}
+
+	/**
+	 * Determine whether a package is in the changed/different-repository state
+	 * and which visible element ID disabled actions reference via aria-describedby (#1521).
+	 *
+	 * @param array<string, mixed>|null $confirm_result
+	 * @return array{blocked: bool, notice_id: string, suppress_generic_error: bool}
+	 */
+	public static function repository_changed_state(
+		?array $confirm_result,
+		?string $branch_check_result = null,
+		?string $notice_outcome = null
+	): array {
+		$confirm_outcome        = is_array( $confirm_result ) && is_string( $confirm_result['outcome'] ?? null )
+			? $confirm_result['outcome']
+			: null;
+		$blocked                = 'different' === $confirm_outcome
+			|| ( 'repository_changed' === $branch_check_result && ! in_array( $confirm_outcome, array( 'current', 'renamed' ), true ) );
+		$suppress_generic_error = 'repository_changed' === $notice_outcome && 'different' === $confirm_outcome;
+		$notice_id              = match ( true ) {
+			! $blocked                               => '',
+			'different' === $confirm_outcome         => 'ran-booster-repository-confirm-result',
+			'repository_changed' === $notice_outcome => 'ran-booster-repository-branch-check-error',
+			default                                  => 'ran-booster-branch-saved-repository-status',
+		};
+
+		return array(
+			'blocked'                => $blocked,
+			'notice_id'              => $notice_id,
+			'suppress_generic_error' => $suppress_generic_error,
 		);
 	}
 
@@ -1421,6 +1502,24 @@ final class PackageStatusProjection {
 		$formatted   = \wp_date( $format, $timestamp );
 
 		return is_string( $formatted ) ? trim( $formatted ) : '';
+	}
+
+	/** Format a Unix timestamp or UTC ISO-8601 string in the site's configured date and time format. */
+	public static function format_site_datetime( int|string $value ): string {
+		$timestamp = is_int( $value ) ? $value : RepositoryBranchCheckEvidenceStore::utc_timestamp( $value );
+		if ( null === $timestamp ) {
+			return is_string( $value ) ? $value : '';
+		}
+		$date_format = \get_option( 'date_format' );
+		$time_format = \get_option( 'time_format' );
+		$format      = ( is_string( $date_format ) && '' !== trim( $date_format ) ? trim( $date_format ) : 'F j, Y' )
+			. ' '
+			. ( is_string( $time_format ) && '' !== trim( $time_format ) ? trim( $time_format ) : 'g:i a' );
+		$formatted   = \wp_date( $format, $timestamp );
+
+		return is_string( $formatted ) && '' !== trim( $formatted )
+			? trim( $formatted )
+			: ( is_string( $value ) ? $value : '' );
 	}
 
 	/**

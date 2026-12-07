@@ -658,6 +658,7 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertMatchesRegularExpression( '/<button[^>]*data-ran-booster-source-choice="branch"/', $form );
 		self::assertStringContainsString( 'Choose a repository first.', $html );
 		self::assertStringContainsString( 'Selecting it does not install the package.', $html );
+		self::assertStringNotContainsString( 'Check now', $html );
 		self::assertStringNotContainsString( 'Check branch', $html );
 		self::assertMatchesRegularExpression(
 			'/name="ran_booster\\[install_another\\]" value="1"\\s*>Install and add another<\\/button>/',
@@ -768,6 +769,7 @@ final class RepeatPackageViewTest extends TestCase {
 		}
 
 		self::assertStringContainsString( 'ran-booster-package-settings--create', $html );
+		self::assertStringNotContainsString( 'Check now', $html );
 		self::assertStringNotContainsString( 'Check branch', $html );
 	}
 

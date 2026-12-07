@@ -423,7 +423,8 @@ final readonly class ProviderSettingsPresenter {
 	 *     retained: bool,
 	 *     site: array{status: string, reason_codes: list<string>, callback_url: string},
 	 *     repository: array<string, mixed>|null,
-	 *     webhook_settings_url: string
+	 *     webhook_settings_url: string,
+	 *     identity_conflicts?: list<array{display_name: string, settings_url: string}>
 	 * }|null
 	 */
 	public function build_package_branch_readiness( Package $package ): ?array {
@@ -451,18 +452,22 @@ final readonly class ProviderSettingsPresenter {
 				if ( null === $retention ) {
 					return null;
 				}
+				$repo_key           = WebhookReadiness::repository_key( (string) $package->get_repository() );
+				$has_conflict       = '' !== $repo_key && in_array( $repo_key, $readiness['conflicting_repository_keys'] ?? array(), true );
+				$identity_conflicts = $has_conflict ? $this->identity_conflict_packages( $provider_code, $package ) : array();
 
 				return array(
 					'provider_code'        => $provider_code,
 					'retained'             => true,
 					'site'                 => $readiness['site'],
 					'repository'           => array(
-						'repository_id'         => $retention['repository_id'],
+						'repository_id'         => $has_conflict ? null : $retention['repository_id'],
 						'repository'            => $retention['repository'],
-						'reason_codes'          => array(),
+						'reason_codes'          => $has_conflict ? array( 'repository_identity_conflict' ) : array(),
 						'local_secret_coverage' => $retention['local_secret_coverage'],
 					),
 					'webhook_settings_url' => $retention['provider_webhooks_url'],
+					'identity_conflicts'   => $identity_conflicts,
 				);
 			}
 
@@ -496,6 +501,22 @@ final readonly class ProviderSettingsPresenter {
 			);
 		} catch ( Throwable ) {
 			return null;
+		}
+	}
+
+	/**
+	 * Whether another managed package on the same provider disagrees with this package's saved repository identity.
+	 */
+	public function has_repository_identity_conflict( Package $package ): bool {
+		$provider_code = (string) ( $package->get_provider_code() ?? '' );
+		if ( '' === $provider_code ) {
+			return false;
+		}
+
+		try {
+			return array() !== $this->identity_conflict_packages( $provider_code, $package );
+		} catch ( Throwable ) {
+			return false;
 		}
 	}
 

@@ -592,6 +592,13 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 		const panelOpen =
 			!ignorePanelLock && isSwitchToBranchPanelOpen(document);
+		if (
+			review.getAttribute('data-ran-booster-repository-changed') === '1'
+		) {
+			review.disabled = true;
+			review.setAttribute('aria-disabled', 'true');
+			return;
+		}
 		const lockedByPanel = panelOpen && enabled;
 		const effectiveEnabled = enabled && !panelOpen;
 		review.hidden = false;
@@ -1560,6 +1567,13 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			'[data-ran-booster-use-releases-summary]'
 		);
 		if (!button || !summary) {
+			return;
+		}
+		if (
+			button.getAttribute('data-ran-booster-repository-changed') === '1'
+		) {
+			button.disabled = true;
+			button.setAttribute('aria-disabled', 'true');
 			return;
 		}
 		const ready = button.dataset.ranBoosterUseReleasesReady === 'true';
@@ -3010,6 +3024,21 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		if (!form?.matches?.('.ran-booster-release-return-form')) {
 			return;
 		}
+		const returnHost = form.closest?.(
+			'[data-ran-booster-ui-disclosure="package-switch-to-branch"]'
+		);
+		if (
+			returnHost?.getAttribute?.(
+				'data-ran-booster-disclosure-disabled'
+			) === 'true' ||
+			event.submitter?.getAttribute?.(
+				'data-ran-booster-repository-changed'
+			) === '1'
+		) {
+			event.preventDefault();
+			event.stopPropagation();
+			return;
+		}
 		if (form.dataset?.ranBoosterReturnChecking === '1') {
 			event.preventDefault();
 			event.stopPropagation();
@@ -3152,8 +3181,79 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				'[data-ran-booster-ui-disclosure="package-switch-to-branch"]'
 			);
 			if (host) {
+				const syncDisabledDisclosureTrigger = () => {
+					if (
+						host.getAttribute(
+							'data-ran-booster-disclosure-disabled'
+						) !== 'true'
+					) {
+						return;
+					}
+					const describedBy =
+						host.getAttribute(
+							'data-ran-booster-disclosure-describedby'
+						) || '';
+					const detailsEl = host.querySelector?.('details');
+					if (detailsEl) {
+						detailsEl.open = false;
+						detailsEl.removeAttribute?.('open');
+					}
+					const triggers = [
+						host.querySelector?.('details > summary'),
+						host.querySelector?.('[aria-expanded]'),
+					];
+					triggers.forEach((trigger) => {
+						if (!trigger) {
+							return;
+						}
+						trigger.setAttribute('aria-disabled', 'true');
+						if (describedBy) {
+							trigger.setAttribute(
+								'aria-describedby',
+								describedBy
+							);
+						}
+					});
+				};
+				if (
+					host.getAttribute(
+						'data-ran-booster-disclosure-disabled'
+					) === 'true'
+				) {
+					const blockDisabledDisclosure = (event) => {
+						const trigger = event.target?.closest?.(
+							'summary, [aria-expanded]'
+						);
+						if (!trigger || !host.contains(trigger)) {
+							return;
+						}
+						if (
+							event.type === 'keydown' &&
+							event.key !== 'Enter' &&
+							event.key !== ' ' &&
+							event.key !== 'Spacebar'
+						) {
+							return;
+						}
+						event.preventDefault();
+						event.stopImmediatePropagation?.();
+						syncDisabledDisclosureTrigger();
+					};
+					host.addEventListener(
+						'click',
+						blockDisabledDisclosure,
+						true
+					);
+					host.addEventListener(
+						'keydown',
+						blockDisabledDisclosure,
+						true
+					);
+					syncDisabledDisclosureTrigger();
+				}
 				let wasOpen = isSwitchToBranchPanelOpen(document);
 				const handleDisclosureChange = () => {
+					syncDisabledDisclosureTrigger();
 					const nowOpen = isSwitchToBranchPanelOpen(document);
 					if (wasOpen && !nowOpen) {
 						resetReturnStepToChoose(panel);

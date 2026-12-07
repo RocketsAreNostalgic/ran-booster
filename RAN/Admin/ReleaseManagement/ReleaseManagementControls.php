@@ -54,6 +54,17 @@ final class ReleaseManagementControls {
 	/** @var \Closure(): bool */
 	private \Closure $updates_forced_off;
 
+	/** @var list<string> Refresh outcomes where the provider responded without auth, rate-limit, unreachable, or 404 errors. */
+	private const IDENTITY_CHECKABLE_REFRESH_CODES = array(
+		'release_current',
+		'release_update_available',
+		'refresh_current_while_off',
+		'refresh_newer_while_off',
+	);
+
+	/** @var array{type: string, identifier: string, revision: int, state: array{confirm_result: array{outcome: 'current'|'renamed'|'different'|'unavailable', repository?: string, repository_id?: string}|null, persisted_repository_id: string, stored_deployment_policy: ?string, blocked: bool, notice_id: string}}|null */
+	private ?array $request_repository_state = null;
+
 	/**
 	 * @param (callable(): bool)|null $updates_forced_off
 	 * @param (callable(string,string,int,string,string,string,string,?array{identity:string,tag:string,version:string,installed_version?:string,confirmation?:array{artifact_identity:string,artifact_sha256:string,installed_version:string}}):\RAN\AddOn\ReleaseTracking\ReleaseTrackingResult)|null $confirmed_enable
@@ -98,6 +109,46 @@ final class ReleaseManagementControls {
 
 		$this->source_guard       = $source_guard ?? new RepositorySourceGuard();
 		$this->updates_forced_off = null === $updates_forced_off ? static fn (): bool => PackageMutationGuard::file_mods_disabled() : \Closure::fromCallable( $updates_forced_off );
+	}
+
+	/** Whether a Releases check outcome permits a conditional identity check when a local conflict exists. */
+	public static function is_identity_checkable_refresh_code( string $code ): bool {
+		return in_array( $code, self::IDENTITY_CHECKABLE_REFRESH_CODES, true );
+	}
+
+	/** Action string signing the GET-landing conditional identity check after a Releases Check now. */
+	public static function release_identity_check_nonce_action( string $type, string $identifier, int $revision, string $token ): string {
+		return 'ran_booster_release_identity_' . hash( 'sha256', $type . "\0" . $identifier . "\0" . $revision . "\0" . $token );
+	}
+
+	/**
+	 * Supply the current request's conditional repository confirmation and changed-repository state.
+	 *
+	 * @param array{outcome: 'current'|'renamed'|'different'|'unavailable', repository?: string, repository_id?: string}|null $confirm_result
+	 * @param array{blocked: bool, notice_id: string}|null $changed_state Precomputed state from PackageStatusProjection::repository_changed_state().
+	 */
+	public function set_request_repository_confirm(
+		string $type,
+		string $identifier,
+		int $revision,
+		?array $confirm_result,
+		string $persisted_repository_id = '',
+		?string $stored_deployment_policy = null,
+		?array $changed_state = null
+	): void {
+		$resolved                       = $changed_state ?? \RAN\Admin\PackageStatusProjection::repository_changed_state( $confirm_result );
+		$this->request_repository_state = array(
+			'type'       => $type,
+			'identifier' => $identifier,
+			'revision'   => $revision,
+			'state'      => array(
+				'confirm_result'           => $confirm_result,
+				'persisted_repository_id'  => $persisted_repository_id,
+				'stored_deployment_policy' => $stored_deployment_policy,
+				'blocked'                  => $resolved['blocked'],
+				'notice_id'                => $resolved['notice_id'],
+			),
+		);
 	}
 
 	public function register(): void {
@@ -217,6 +268,9 @@ final class ReleaseManagementControls {
 	public function render_update_source_actions( string $current_source, string $selected_source, string $type = '', string $identifier = '', int $revision = 0 ): void {
 		if ( 'release_asset' === $current_source && 'release_asset' === $selected_source ) {
 			$status             = $revision > 0 ? $this->request_boundary( fn () => $this->tracking->status( $type, $identifier, $revision ), null ) : null;
+			$repository_state   = $this->request_repository_state( $type, $identifier, $revision );
+			$changed_blocked    = (bool) ( $repository_state['blocked'] ?? false );
+			$changed_notice_id  = $changed_blocked ? ( $repository_state['notice_id'] ?? '' ) : '';
 			$updates_forced_off = $this->updates_forced_off_for_display();
 			$nonce_actions      = null === $status ? array() : array(
 				'list_candidates'   => $this->request_boundary(
@@ -228,12 +282,33 @@ final class ReleaseManagementControls {
 					''
 				),
 			);
-			$review_available   = ReleaseManagementDisplay::managed_browser_enabled( $status, $nonce_actions );
+			$review_available   = ! $changed_blocked && ReleaseManagementDisplay::managed_browser_enabled( $status, $nonce_actions );
 			$this->request_boundary(
-				fn () => $this->display->render_update_source_actions( $status, $updates_forced_off, $review_available, '' !== $type ? $type : 'plugin' ),
+				fn () => $this->display->render_update_source_actions(
+					$status,
+					$updates_forced_off,
+					$review_available,
+					'' !== $type ? $type : 'plugin',
+					$changed_blocked,
+					$changed_notice_id
+				),
 				null
 			);
 		}
+	}
+
+	/**
+	 * Return the request-scoped repository confirmation and changed state for this exact package target.
+	 *
+	 * @return array{confirm_result: array{outcome: 'current'|'renamed'|'different'|'unavailable', repository?: string, repository_id?: string}|null, persisted_repository_id: string, stored_deployment_policy: ?string, blocked: bool, notice_id: string}|null
+	 */
+	private function request_repository_state( string $type, string $identifier, int $revision ): ?array {
+		return null !== $this->request_repository_state
+			&& $this->request_repository_state['type'] === $type
+			&& $this->request_repository_state['identifier'] === $identifier
+			&& $this->request_repository_state['revision'] === $revision
+			? $this->request_repository_state['state']
+			: null;
 	}
 
 	/**
@@ -470,8 +545,17 @@ final class ReleaseManagementControls {
 			? ProviderTabLinks::link( $this->links, admin_url( 'admin.php' ), $provider_code, '&view=credentials' )
 			: null;
 
-		$last_check = $release_pane && null !== $status ? $this->tracking->last_check( $type, $status->identifier() ) : null;
-		$this->request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, null, $return_notice_html, $return_lookup, $result['return_branch'] ?? '' ), null );
+		$last_check         = $release_pane && null !== $status ? $this->tracking->last_check( $type, $status->identifier() ) : null;
+		$package_identifier = null !== $package && is_callable( array( $package, 'identifier' ) ) && is_string( $package->identifier() )
+			? $package->identifier()
+			: ( $status?->identifier() ?? '' );
+		$package_revision   = null !== $status
+			? $status->source_revision()
+			: ( null !== $package && is_callable( array( $package, 'source_revision' ) ) && is_int( $package->source_revision() )
+				? $package->source_revision()
+				: 0 );
+		$repository_state   = $this->request_repository_state( $type, $package_identifier, $package_revision );
+		$this->request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, null, $return_notice_html, $return_lookup, $result['return_branch'] ?? '', $repository_state ), null );
 		if ( $release_pane ) {
 			?>
 			</div>
@@ -1122,6 +1206,25 @@ final class ReleaseManagementControls {
 			// A result that is not a success is its inline notice, which the host reads and which stays the record.
 			// The landing page also reads the current source after a switch to Releases.
 			$url = add_query_arg( $this->result_query_arguments( $outcome, $channel ), $url );
+		}
+
+		// Releases Check now on the edit page carries a signed one-time token so the GET landing can run
+		// the conditional read-only repository identity lookup when a local repository_identity_conflict applies.
+		if ( 'refresh' === $operation
+			&& $settings
+			&& '' !== $type
+			&& '' !== $identifier
+			&& $revision > 0
+			&& self::is_identity_checkable_refresh_code( $outcome['code'] ) ) {
+			$identity_token  = bin2hex( random_bytes( 8 ) );
+			$identity_action = self::release_identity_check_nonce_action( $type, $identifier, $revision, $identity_token );
+			$url             = add_query_arg(
+				array(
+					'ran_booster_release_identity_check'  => $identity_token,
+					'_ran_booster_release_identity_nonce' => wp_create_nonce( $identity_action ),
+				),
+				$url
+			);
 		}
 
 		$top_of_page = 'enable' === $operation && $this->is_top_level_switch_outcome( $outcome['code'] );

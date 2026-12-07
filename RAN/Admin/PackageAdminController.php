@@ -1164,24 +1164,11 @@ final class PackageAdminController {
 		};
 	}
 
-	public static function repository_branch_check_action( Package $package, string $type, string $purpose = 'branch-check' ): string {
-		return 'ran-booster-repository-' . $purpose . '|'
+	public static function repository_branch_check_action( Package $package, string $type ): string {
+		return 'ran-booster-repository-branch-check|'
 			. $type . '|' . (string) $package->get_identifier() . '|'
 			. $package->get_source()->value . '|' . $package->get_source_revision() . '|'
 			. ( \RAN\AdoptionIdentity::of( $package ) ?? throw new LogicException( 'The adoption identity is unavailable.' ) );
-	}
-
-	/**
-	 * Query values that look the saved repository up for Confirm repository. The nonce is bound to
-	 * this package's identity and source revision, so a save or a new adoption retires it.
-	 *
-	 * @return array{ran_booster_repository_confirm: string, _ran_booster_repository_confirm_nonce: string}
-	 */
-	public static function repository_confirm_args( Package $package, string $type ): array {
-		return array(
-			'ran_booster_repository_confirm'        => '1',
-			'_ran_booster_repository_confirm_nonce' => wp_create_nonce( self::repository_branch_check_action( $package, $type, 'confirm' ) ),
-		);
 	}
 
 	/**

@@ -1306,12 +1306,28 @@ they apply to, and keeps Save and Apply in one predictable place.
     credential field in its own form, several forms can show at once, and there
     is no single primary action to finish the disclosure.
 11. Readiness footer band (`.ran-booster-readiness-actions`): sits at the
-    bottom of a readiness disclosure with the primary check action (`Check now`)
-    and `Checked <time>` metadata (`.ran-booster-readiness-actions__meta`) at
-    the start, plus a dedicated end-aligned slot
-    (`.ran-booster-readiness-actions__end`, `margin-inline-start: auto`, hidden
-    when empty) for secondary panel-level reference links such as the release
-    setup guide trigger (#965).
+    bottom of both Branch readiness and Release readiness disclosures with the
+    primary check action (`Check now`) and site-formatted `Checked <time>`
+    metadata (`.ran-booster-readiness-actions__meta`) at the start, plus a
+    dedicated end-aligned slot (`.ran-booster-readiness-actions__end`,
+    `margin-inline-start: auto`, hidden when empty) for secondary panel-level
+    controls such as `Manage webhooks` on Branch readiness and the release
+    setup guide trigger on Release readiness (#965, #1521). `Check now`
+    combines readiness checking with conditional read-only repository identity
+    confirmation, skipping auth, rate-limit, unreachable, and 404 failures, and
+    replays from a 1-hour transient without adding persistent options. On Branch
+    packages, `Check now` runs identity confirmation when `repository_changed`
+    or a local `repository_identity_conflict` applies, and persisted
+    `repository_changed` evidence continues to disable `Reinstall` and `Use
+    releases` across reloads with `aria-describedby` pointing at the live
+    confirm notice, live check error, or Saved repository row. On Releases
+    packages, `Check now` runs identity confirmation when a local
+    `repository_identity_conflict` applies after a successful check, and a live
+    `different` confirmation disables `Review release`, `Update to %s`, and
+    `Switch to branch` with `aria-describedby` pointing at that rendered
+    notice; single-package persisted Releases identity mismatch awaits a
+    distinct failure code from `ran/wp-release-updater`. `Check now`, `Save`,
+    and `Stop managing` stay enabled throughout.
 12. Push-to-Deploy card footer band
     (`.ran-booster-card-footer.ran-booster-repository-webhook-management__actions`):
     sits at the bottom of the Repository page's **Push-to-Deploy** card with
@@ -1351,7 +1367,7 @@ they apply to, and keeps Save and Apply in one predictable place.
 | Card footer band | Troubleshooting Logging capture actions | Start, Delete capture last |
 | Card footer band | Troubleshooting Diagnostics and Diagnostic report | Start, primary first |
 | Card footer band | Repository Push-to-Deploy (`Set up`, `Validate`, `Remove`, end-aligned `Manual setup`) | Start (`Remove` last), with end-aligned static secondary `Manual setup` exception |
-| Disclosure footer band | Edit plugin and theme, Release readiness (`Check now`, `Checked <time>`, end slot) | Start, primary first, with end-aligned reference slot |
+| Disclosure footer band | Edit plugin and theme, Branch readiness and Release readiness (`Check now`, `Checked <time>`, end slot) | Start, primary first, with end-aligned secondary control/reference slot |
 | Heading row | Managed Plugins and Themes, Install another | End of the heading row |
 | Heading row | Overview, Return to onboarding | End of the heading row |
 | Dialog | Add credential, Add webhook secret, Delete confirmation | End, the exception |

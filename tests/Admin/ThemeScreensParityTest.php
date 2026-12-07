@@ -625,9 +625,11 @@ final class ThemeScreensParityTest extends TestCase {
 		$GLOBALS['ran_booster_theme_parity_active_stylesheet'] = 'child-theme';
 		$GLOBALS['ran_booster_theme_parity_active_template']   = 'parent-theme';
 		$GLOBALS['ran_booster_test_capabilities']              = array(
-			'manage_options'   => true,
-			'switch_themes'    => true,
-			'activate_plugins' => true,
+			'manage_options'    => true,
+			'switch_themes'     => true,
+			'activate_plugins'  => true,
+			'activate_plugin'   => true,
+			'deactivate_plugin' => true,
 		);
 
 		$active_html = $render_edit( PackagePagePresenter::theme(), $child_theme );
@@ -635,6 +637,8 @@ final class ThemeScreensParityTest extends TestCase {
 		self::assertStringNotContainsString( '>Enabled</p>', $active_html );
 		self::assertStringNotContainsString( '>Disabled</p>', $active_html );
 		self::assertStringNotContainsString( '>Activate theme</a>', $active_html );
+		self::assertStringNotContainsString( '>Deactivate', $active_html );
+		self::assertStringContainsString( 'href="https://example.test/wp-admin/themes.php?search=Child%20Theme">Open WordPress Themes</a>', $active_html );
 
 		$parent_html = $render_edit( PackagePagePresenter::theme(), $parent_theme );
 		self::assertMatchesRegularExpression( '/WordPress state<\/p>\s*<p class="ran-booster-package-summary__value">Parent of active<\/p>/', $parent_html );
@@ -679,10 +683,15 @@ final class ThemeScreensParityTest extends TestCase {
 		$GLOBALS['ran_booster_bulk_active_plugins'] = array( 'example/example.php' );
 		$enabled_plugin_html                        = $render_edit( PackagePagePresenter::plugin(), $plugin );
 		self::assertMatchesRegularExpression( '/WordPress state<\/p>\s*<p class="ran-booster-package-summary__value">Active<\/p>/', $enabled_plugin_html );
+		self::assertStringContainsString( '>Deactivate in WordPress</a>', $enabled_plugin_html );
+		self::assertStringNotContainsString( '>Activate in WordPress</a>', $enabled_plugin_html );
+		self::assertStringContainsString( 'href="https://example.test/wp-admin/plugins.php?s=Example%20Plugin">Open WordPress Plugins</a>', $enabled_plugin_html );
 
 		$GLOBALS['ran_booster_bulk_active_plugins'] = array();
 		$disabled_plugin_html                       = $render_edit( PackagePagePresenter::plugin(), $plugin );
 		self::assertMatchesRegularExpression( '/WordPress state<\/p>\s*<p class="ran-booster-package-summary__value">Inactive<\/p>/', $disabled_plugin_html );
+		self::assertStringContainsString( '>Activate in WordPress</a>', $disabled_plugin_html );
+		self::assertStringNotContainsString( '>Deactivate in WordPress</a>', $disabled_plugin_html );
 	}
 
 	public function test_theme_forms_and_documentation_use_theme_appropriate_copy_and_placeholders(): void {

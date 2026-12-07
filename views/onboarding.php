@@ -154,22 +154,30 @@ $provider_attention         = array_filter(
 				<ul class="ran-booster-overview-attention__list">
 					<?php
 					foreach ( $overview_attention['items'] as $attention_index => $attention_item ) {
-						$attention_is_critical = ! empty( $attention_item['critical'] );
-						$attention_time        = is_string( $attention_item['time'] ?? null ) && '' !== $attention_item['time'] ? $attention_item['time'] : '';
-						$attention_title_id    = 'ran-booster-overview-attention-item-' . (int) $attention_index;
+						$attention_is_critical   = ! empty( $attention_item['critical'] );
+						$attention_time          = is_string( $attention_item['time'] ?? null ) && '' !== $attention_item['time'] ? $attention_item['time'] : '';
+						$attention_time_datetime = is_string( $attention_item['time_datetime'] ?? null ) && '' !== $attention_item['time_datetime'] ? $attention_item['time_datetime'] : '';
+						$attention_title_id      = 'ran-booster-overview-attention-item-' . (int) $attention_index . '-title';
+						$attention_condition     = (string) ( $attention_item['badge'] ?? '' );
+						$attention_condition_id  = 'ran-booster-overview-attention-item-' . (int) $attention_index . '-condition';
+						$attention_describedby   = '' !== $attention_condition ? $attention_title_id . ' ' . $attention_condition_id : $attention_title_id;
 						?>
 						<li class="ran-booster-overview-attention__row" data-ran-booster-attention-severity="<?php echo $attention_is_critical ? 'critical' : 'warning'; ?>">
 							<span class="ran-booster-overview-attention__icon"><?php \RAN\Admin\Component\NoticeIcon::print_status( $attention_is_critical ? 'error' : 'warning' ); ?></span>
 							<div class="ran-booster-overview-attention__text">
 								<strong id="<?php echo esc_attr( $attention_title_id ); ?>" class="ran-booster-overview-attention__title"><?php echo esc_html( (string) $attention_item['label'] ); ?></strong>
-								<?php if ( '' !== (string) ( $attention_item['badge'] ?? '' ) ) { ?>
-									<span class="ran-booster-overview-attention__condition"><?php echo esc_html( (string) $attention_item['badge'] ); ?></span>
+								<?php if ( '' !== $attention_condition ) { ?>
+									<span id="<?php echo esc_attr( $attention_condition_id ); ?>" class="ran-booster-overview-attention__condition"><?php echo esc_html( $attention_condition ); ?></span>
 								<?php } ?>
 							</div>
 							<?php if ( '' !== $attention_time ) { ?>
-								<span class="ran-booster-overview-attention__time"><?php echo esc_html( $attention_time ); ?></span>
+								<?php if ( '' !== $attention_time_datetime ) { ?>
+									<time class="ran-booster-overview-attention__time" datetime="<?php echo esc_attr( $attention_time_datetime ); ?>"><?php echo esc_html( $attention_time ); ?></time>
+								<?php } else { ?>
+									<span class="ran-booster-overview-attention__time"><?php echo esc_html( $attention_time ); ?></span>
+								<?php } ?>
 							<?php } ?>
-							<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?> ran-booster-overview-attention__action" href="<?php echo esc_url( (string) $attention_item['url'] ); ?>" aria-describedby="<?php echo esc_attr( $attention_title_id ); ?>"><?php esc_html_e( 'Review', 'ran-booster' ); ?></a>
+							<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?> ran-booster-overview-attention__action" href="<?php echo esc_url( (string) $attention_item['url'] ); ?>" aria-describedby="<?php echo esc_attr( $attention_describedby ); ?>"><?php esc_html_e( 'Review', 'ran-booster' ); ?></a>
 						</li>
 					<?php } ?>
 				</ul>

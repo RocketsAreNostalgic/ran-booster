@@ -668,7 +668,6 @@ final class OnboardingViewTest extends TestCase {
 				'inventory'    => array(
 					'plugins'  => 0,
 					'themes'   => null,
-					'disabled' => null,
 					'complete' => false,
 				),
 				'activity'     => array(
@@ -681,7 +680,7 @@ final class OnboardingViewTest extends TestCase {
 			)
 		);
 		$document             = new \DOMDocument();
-		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
 		$xpath = new \DOMXPath( $document );
 		$cards = $xpath->query( '//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-overview-grid ")]/*' );
 		self::assertInstanceOf( \DOMNodeList::class, $cards );
@@ -721,7 +720,9 @@ final class OnboardingViewTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-badge-intent="high">Failed</span>', $html );
 		self::assertStringContainsString( 'is-none-intent', $html );
 		self::assertStringContainsString( '&lt;time&gt;', $html );
-		self::assertStringContainsString( '<strong>&lt;operation&gt;</strong><span aria-hidden="true"> · </span><span class="ran-booster-overview-activity__time">&lt;time&gt;</span>', $html );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//li[@class="ran-booster-overview-activity__row" and @data-ran-booster-activity-tone="error"])' ) );
+		self::assertSame( 4.0, $xpath->evaluate( 'count(//li[@class="ran-booster-overview-activity__row" and @data-ran-booster-activity-tone="neutral"])' ) );
+		self::assertSame( '<time> · <operation>', preg_replace( '/\s+/', ' ', trim( (string) $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][1]/div[@class="ran-booster-overview-activity__summary"])' ) ) ) );
 		$document = new \DOMDocument();
 		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
 		$xpath   = new \DOMXPath( $document );
@@ -747,46 +748,41 @@ final class OnboardingViewTest extends TestCase {
 				array(
 					'plugins'  => 0,
 					'themes'   => 0,
-					'disabled' => 0,
 					'complete' => true,
 				),
-				array( '0', '0', '0' ),
+				array( '0', '0' ),
 			),
 			array(
 				array(
 					'plugins'  => 12,
 					'themes'   => 3,
-					'disabled' => 2,
 					'complete' => true,
 				),
-				array( '12', '3', '2' ),
+				array( '12', '3' ),
 			),
 			array(
 				array(
 					'plugins'  => null,
 					'themes'   => null,
-					'disabled' => null,
 					'complete' => false,
 				),
-				array( 'Unknown', 'Unknown', 'Unknown' ),
+				array( 'Unknown', 'Unknown' ),
 			),
 			array(
 				array(
 					'plugins'  => 2,
 					'themes'   => null,
-					'disabled' => null,
 					'complete' => false,
 				),
-				array( '2', 'Unknown', 'Unknown' ),
+				array( '2', 'Unknown' ),
 			),
 			array(
 				array(
 					'plugins'  => null,
 					'themes'   => 3,
-					'disabled' => null,
 					'complete' => false,
 				),
-				array( 'Unknown', '3', 'Unknown' ),
+				array( 'Unknown', '3' ),
 			),
 		);
 		foreach ( $cases as list( $inventory, $expected ) ) {
@@ -1051,7 +1047,6 @@ final class OnboardingViewTest extends TestCase {
 				'inventory'       => array(
 					'plugins'  => null,
 					'themes'   => 0,
-					'disabled' => null,
 					'complete' => false,
 				),
 				'storage_summary' => array(
@@ -1080,11 +1075,12 @@ final class OnboardingViewTest extends TestCase {
 
 	public function test_attention_renders_update_rows_the_bounded_count_and_coverage_lines(): void {
 		$row       = array(
-			'label'    => '<Failed plugin>',
-			'url'      => '/activity&activity_package=x',
-			'badge'    => 'Update failed',
-			'critical' => true,
-			'time'     => '2026-12-05 12:00:00',
+			'label'         => '<Failed plugin>',
+			'url'           => '/activity&activity_package=x',
+			'badge'         => 'Update failed',
+			'critical'      => true,
+			'time'          => 'December 5, 2026 12:00 pm',
+			'time_datetime' => '2026-12-05T12:00:00Z',
 		);
 		$attention = array(
 			'updates_available' => true,
@@ -1105,12 +1101,18 @@ final class OnboardingViewTest extends TestCase {
 		self::assertSame( 1.0, $xpath->evaluate( "count($card" . '[@data-ran-booster-ui-disclosure-tone="danger"])' ) );
 		self::assertSame( '8 items', $xpath->evaluate( "string($card/details/summary/span[@data-ran-booster-ui-disclosure-meta]/span[@data-ran-booster-badge-intent=\"high\"])" ) );
 		self::assertSame( 5.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\" and @data-ran-booster-attention-severity=\"critical\"])" ) );
-		// Tiles carry NoticeIcon, bold title, plain condition text, time, and a secondary Review button; no Badges on tiles.
+		// Tiles carry NoticeIcon, bold title, plain condition text, formatted <time>, and a secondary Review button describing both title and condition; no Badges on tiles.
 		self::assertSame( 0.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\"]//*[@data-ran-booster-badge])" ) );
 		self::assertSame( 5.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\"]//svg[contains(@class,\"ran-booster-status-icon\") and contains(@class,\"is-error\")])" ) );
 		self::assertSame( 5.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\"]//span[@class=\"ran-booster-overview-attention__condition\" and text()=\"Update failed\"])" ) );
-		self::assertSame( 5.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\"]//span[@class=\"ran-booster-overview-attention__time\" and text()=\"2026-12-05 12:00:00\"])" ) );
+		self::assertSame( 5.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\"]//time[@class=\"ran-booster-overview-attention__time\" and @datetime=\"2026-12-05T12:00:00Z\" and text()=\"December 5, 2026 12:00 pm\"])" ) );
 		self::assertSame( 5.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\"]/a[@href=\"/activity&activity_package=x\" and text()=\"Review\"])" ) );
+		self::assertSame(
+			'ran-booster-overview-attention-item-0-title ran-booster-overview-attention-item-0-condition',
+			$xpath->evaluate( "string($card//li[@class=\"ran-booster-overview-attention__row\"][1]/a/@aria-describedby)" )
+		);
+		self::assertSame( 1.0, $xpath->evaluate( "count($card//strong[@id=\"ran-booster-overview-attention-item-0-title\"])" ) );
+		self::assertSame( 1.0, $xpath->evaluate( "count($card//span[@id=\"ran-booster-overview-attention-item-0-condition\"])" ) );
 		self::assertSame( 0.0, $xpath->evaluate( "count($card//*[contains(@class,\"notice-dismiss\") or @data-ran-booster-notice-preference])" ), 'Needs attention is never dismissible.' );
 		self::assertSame( 5, substr_count( $html, 'class="ran-booster-overview-attention__title">&lt;Failed plugin&gt;</strong>' ) );
 		self::assertSame( 'Showing 5 of 8 items.', $xpath->evaluate( "string($card//a[@href=\"/plugins&attention=failed\"])" ) );
@@ -1139,7 +1141,6 @@ final class OnboardingViewTest extends TestCase {
 				'inventory'       => array(
 					'plugins'  => 0,
 					'themes'   => 0,
-					'disabled' => 0,
 					'complete' => true,
 				),
 				'storage_summary' => null,
@@ -1296,28 +1297,31 @@ final class OnboardingViewTest extends TestCase {
 		self::assertSame(
 			array(
 				array(
-					'label'    => 'GitHub: /Owner/Split/',
-					'url'      => '/gh?panel=repositories#' . \RAN\Admin\Component\RepositoryTableRenderer::anchor( '01' ),
-					'badge'    => 'Repository ID conflict',
-					'critical' => true,
-					'type'     => 'repository',
-					'time'     => null,
+					'label'         => 'GitHub: /Owner/Split/',
+					'url'           => '/gh?panel=repositories#' . \RAN\Admin\Component\RepositoryTableRenderer::anchor( '01' ),
+					'badge'         => 'Repository ID conflict',
+					'critical'      => true,
+					'type'          => 'repository',
+					'time'          => null,
+					'time_datetime' => null,
 				),
 				array(
-					'label'    => 'GitHub: owner/old-name',
-					'url'      => '/gh?panel=repositories#' . \RAN\Admin\Component\RepositoryTableRenderer::anchor( '7' ),
-					'badge'    => 'Repository ID conflict',
-					'critical' => false,
-					'type'     => 'repository',
-					'time'     => null,
+					'label'         => 'GitHub: owner/old-name',
+					'url'           => '/gh?panel=repositories#' . \RAN\Admin\Component\RepositoryTableRenderer::anchor( '7' ),
+					'badge'         => 'Repository ID conflict',
+					'critical'      => false,
+					'type'          => 'repository',
+					'time'          => null,
+					'time_datetime' => null,
 				),
 				array(
-					'label'    => 'GitHub: owner/new-name',
-					'url'      => '/gh?panel=repositories#' . \RAN\Admin\Component\RepositoryTableRenderer::anchor( '7' ),
-					'badge'    => 'Repository ID conflict',
-					'critical' => false,
-					'type'     => 'repository',
-					'time'     => null,
+					'label'         => 'GitHub: owner/new-name',
+					'url'           => '/gh?panel=repositories#' . \RAN\Admin\Component\RepositoryTableRenderer::anchor( '7' ),
+					'badge'         => 'Repository ID conflict',
+					'critical'      => false,
+					'type'          => 'repository',
+					'time'          => null,
+					'time_datetime' => null,
 				),
 			),
 			$attention['items']
@@ -1603,8 +1607,12 @@ final class OnboardingViewTest extends TestCase {
 			self::assertSame( 1.0, $xpath->evaluate( "count($card//li//svg[contains(@class,\"ran-booster-status-icon\") and contains(@class,\"is-$icon_status\")])" ) );
 			self::assertSame( 'GitHub: Credential <token>', $xpath->evaluate( "string($card//li//strong[@class=\"ran-booster-overview-attention__title\"])" ) );
 			self::assertSame( $condition, $xpath->evaluate( "string($card//li//span[@class=\"ran-booster-overview-attention__condition\"])" ) );
-			self::assertSame( '2026-11-02', $xpath->evaluate( "string($card//li//span[@class=\"ran-booster-overview-attention__time\"])" ) );
+			self::assertSame( 'November 2, 2026', $xpath->evaluate( "string($card//li//time[@class=\"ran-booster-overview-attention__time\" and @datetime=\"2026-11-02\"])" ) );
 			self::assertSame( 'Review', $xpath->evaluate( "string($card//li/a[@href=\"/credentials\"])" ) );
+			self::assertSame(
+				'ran-booster-overview-attention-item-0-title ran-booster-overview-attention-item-0-condition',
+				$xpath->evaluate( "string($card//li/a[@href=\"/credentials\"]/@aria-describedby)" )
+			);
 			self::assertStringNotContainsString( 'private-source', $html );
 		}
 	}
@@ -1622,7 +1630,6 @@ final class OnboardingViewTest extends TestCase {
 				'inventory'       => array(
 					'plugins'    => 3,
 					'themes'     => 1,
-					'disabled'   => 1,
 					'complete'   => true,
 					'indicators' => array(
 						array(
@@ -1751,9 +1758,111 @@ final class OnboardingViewTest extends TestCase {
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[contains(@class,"ran-booster-settings-section__header") and contains(@class,"ran-booster-onboarding__storage-heading")]/span[@data-ran-booster-storage-status="storage_healthy"])' ) );
 	}
 
+	public function test_recent_activity_renders_formatted_time_linked_package_operation_and_status_stripes(): void {
+		$html  = $this->render_view(
+			null,
+			null,
+			array(
+				'view'            => 'dashboard',
+				'storage_summary' => array( 'status' => 'storage_healthy' ),
+				'activity'        => array(
+					'available' => true,
+					'records'   => array(
+						array(
+							'operation'       => 'update',
+							'operation_label' => 'Update',
+							'package_name'    => 'Booster Demo',
+							'package_url'     => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=booster-demo/booster-demo.php',
+							'status'          => 'succeeded',
+							'sort_at'         => '2026-12-07 00:15:36',
+							'time'            => 'Dec 7, 2026 12:15 am',
+							'time_datetime'   => '2026-12-07T00:15:36Z',
+						),
+						array(
+							'operation'       => 'credential.validate',
+							'operation_label' => 'Validate credential',
+							'package_name'    => null,
+							'package_url'     => null,
+							'status'          => 'failed',
+							'sort_at'         => '2026-12-06 18:00:00',
+							'time'            => 'Dec 6, 2026 6:00 pm',
+							'time_datetime'   => '2026-12-06T18:00:00Z',
+						),
+						array(
+							'operation'       => 'release.check',
+							'operation_label' => 'Check releases',
+							'package_name'    => 'Removed Theme',
+							'package_url'     => null,
+							'status'          => 'incomplete',
+							'sort_at'         => '2026-12-06 12:00:00',
+							'time'            => 'Dec 6, 2026 12:00 pm',
+							'time_datetime'   => '2026-12-06T12:00:00Z',
+						),
+						array(
+							'operation'       => 'deploy',
+							'operation_label' => 'Deploy',
+							'package_name'    => 'Queued Plugin',
+							'package_url'     => null,
+							'status'          => 'queued',
+							'sort_at'         => '2026-12-06 11:00:00',
+							'time'            => 'Dec 6, 2026 11:00 am',
+							'time_datetime'   => '2026-12-06T11:00:00Z',
+						),
+					),
+				),
+				'plugins_url'     => '/plugins',
+				'themes_url'      => '/themes',
+				'activity_url'    => '/activity',
+			)
+		);
+		$xpath = $this->storage_xpath( $html );
+
+		// Row 1: time · linked package · operation · ok stripe & Succeeded badge.
+		self::assertSame( 'ok', $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][1]/@data-ran-booster-activity-tone)' ) );
+		self::assertSame( 'Dec 7, 2026 12:15 am', $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][1]//time[@datetime="2026-12-07T00:15:36Z"])' ) );
+		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=booster-demo/booster-demo.php', $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][1]//a[@class="ran-booster-overview-activity__package"]/@href)' ) );
+		self::assertSame( 'Dec 7, 2026 12:15 am · Booster Demo · Update', preg_replace( '/\s+/', ' ', trim( (string) $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][1]/div[@class="ran-booster-overview-activity__summary"])' ) ) ) );
+
+		// Row 2: non-package record omits package cleanly (no double separator) and uses error stripe.
+		self::assertSame( 'error', $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][2]/@data-ran-booster-activity-tone)' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//li[@class="ran-booster-overview-activity__row"][2]//*[@class="ran-booster-overview-activity__package"])' ) );
+		self::assertSame( 'Dec 6, 2026 6:00 pm · Validate credential', preg_replace( '/\s+/', ' ', trim( (string) $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][2]/div[@class="ran-booster-overview-activity__summary"])' ) ) ) );
+
+		// Row 3: unlinked package uses warning stripe for incomplete.
+		self::assertSame( 'warning', $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][3]/@data-ran-booster-activity-tone)' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//li[@class="ran-booster-overview-activity__row"][3]//span[@class="ran-booster-overview-activity__package" and text()="Removed Theme"])' ) );
+
+		// Row 4: queued uses pending stripe.
+		self::assertSame( 'pending', $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][4]/@data-ran-booster-activity-tone)' ) );
+	}
+
+	public function test_overview_round_two_css_contracts(): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local asset contract inspection.
+		$css = (string) file_get_contents( dirname( __DIR__, 2 ) . '/assets/ran-booster-onboarding.css' );
+
+		// Storage heading badge never wraps or shrinks, and underlined body gets zero extra heading gap.
+		self::assertMatchesRegularExpression( '/\.ran-booster-onboarding__storage-heading\s+> \[data-ran-booster-badge\]:not\(\[hidden\]\)\s*\{\s*flex-shrink: 0;\s*white-space: nowrap;/', $css );
+		self::assertStringContainsString( '+ :not(.ran-booster-settings-section__body)', $css );
+		// Native <details> warning fallback beats 25-admin-primitives.css (0,4,1) border shorthand.
+		self::assertStringContainsString( '> details.ran-booster-disclosure[data-ran-booster-ui-disclosure-fallback]', $css );
+		// <=480px resets --ran-booster-header-inset-inline back to 16px.
+		self::assertMatchesRegularExpression( '/@media screen and \(max-width: 480px\)[\s\S]*?--ran-booster-header-inset-inline: var\(--ran-booster-space-16\);/', $css );
+		// Two-column Overview stack spans full row side by side between 584px and <888px.
+		self::assertStringContainsString( '@container (584px <= inline-size < 888px)', $css );
+		// Managed packages Plugins and Themes stay side by side with narrow container fallback.
+		self::assertStringContainsString( 'grid-template-columns: repeat(2, minmax(0, 1fr));', $css );
+		self::assertStringContainsString( '@container ran-booster-overview-packages (max-inline-size: 219px)', $css );
+		// Recent Activity rows carry colored left-edge status stripes using existing semantic border tokens.
+		self::assertStringContainsString( 'border-inline-start: 3px solid var(--ran-booster-border);', $css );
+		self::assertStringContainsString( 'border-inline-start-color: var(--ran-booster-status-error-border);', $css );
+		self::assertStringContainsString( 'border-inline-start-color: var(--ran-booster-status-ok-border);', $css );
+		self::assertStringContainsString( 'border-inline-start-color: var(--ran-booster-status-warning-border);', $css );
+		self::assertStringContainsString( 'border-inline-start-color: var(--ran-booster-status-pending-border);', $css );
+	}
+
 	private function storage_xpath( string $html ): \DOMXPath {
 		$document = new \DOMDocument();
-		$document->loadHTML( $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );
 		return new \DOMXPath( $document );
 	}
 

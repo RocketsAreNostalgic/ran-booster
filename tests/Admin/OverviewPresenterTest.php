@@ -35,7 +35,6 @@ final class OverviewPresenterTest extends TestCase {
 			array(
 				'plugins'    => 1,
 				'themes'     => 1,
-				'disabled'   => 1,
 				'complete'   => true,
 				'indicators' => array(
 					array(
@@ -104,7 +103,6 @@ final class OverviewPresenterTest extends TestCase {
 			array(
 				'plugins'    => null,
 				'themes'     => 1,
-				'disabled'   => null,
 				'complete'   => false,
 				'indicators' => null,
 			),
@@ -232,9 +230,14 @@ final class OverviewPresenterTest extends TestCase {
 				'available' => true,
 				'records'   => array(
 					array(
-						'operation' => 'release.check',
-						'status'    => 'succeeded',
-						'sort_at'   => '2026-10-30 12:00:00',
+						'operation'       => 'release.check',
+						'operation_label' => 'Check releases',
+						'package_name'    => null,
+						'package_url'     => null,
+						'status'          => 'succeeded',
+						'sort_at'         => '2026-10-30 12:00:00',
+						'time'            => 'October 30, 2026 12:00 pm',
+						'time_datetime'   => '2026-10-30T12:00:00Z',
 					),
 				),
 			),
@@ -257,6 +260,77 @@ final class OverviewPresenterTest extends TestCase {
 			),
 			$this->present( $this->plugins( array() ), $this->themes( array() ), $activity )['activity']
 		);
+	}
+
+	public function test_recent_activity_resolves_package_names_links_operation_labels_and_site_timezone(): void {
+		$connection                              = new ActivityConnection();
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$GLOBALS['ran_booster_storage_test_options']['date_format'] = 'M j, Y';
+		$GLOBALS['ran_booster_storage_test_options']['time_format'] = 'H:i';
+		$GLOBALS['ran_booster_test_timezone']                       = new \DateTimeZone( 'America/New_York' );
+		$GLOBALS['ran_booster_package_view_multisite']              = true;
+		$fields                   = array_fill_keys( array( 'PluginURI', 'Version', 'Description', 'Author', 'AuthorURI', 'TextDomain', 'DomainPath', 'Title', 'AuthorName' ), '' ) + array(
+			'Name'    => 'Booster Demo',
+			'Network' => false,
+		);
+		$plugin                   = Plugin::from_wp_array( 'booster-demo/booster-demo.php', $fields );
+		$connection->read_results = array(
+			array(
+				(object) array(
+					'operation'        => 'update',
+					'subject_type'     => 'plugin',
+					'subject_identity' => 'booster-demo/booster-demo.php',
+					'status'           => 'succeeded',
+					'sort_at'          => '2026-12-07 00:15:36',
+				),
+				(object) array(
+					'operation'        => 'credential.validate',
+					'subject_type'     => 'provider',
+					'subject_identity' => 'gh',
+					'status'           => 'failed',
+					'sort_at'          => '2026-12-06 18:00:00',
+				),
+				(object) array(
+					'operation'        => 'branch.check',
+					'subject_type'     => 'theme',
+					'subject_identity' => 'removed-theme',
+					'status'           => 'succeeded',
+					'sort_at'          => '2026-12-06 15:30:00',
+				),
+			),
+		);
+		try {
+			$records = $this->present( $this->plugins( array( $plugin ) ), $this->themes( array() ), new ActivityStore( $connection ) )['activity']['records'];
+
+			self::assertCount( 3, $records );
+			self::assertSame( 'Update', $records[0]['operation_label'] );
+			self::assertSame( 'Booster Demo', $records[0]['package_name'] );
+			self::assertSame( 'https://example.test/wp-admin/network/admin.php?page=ran-booster-plugins&package=booster-demo/booster-demo.php', $records[0]['package_url'] );
+			self::assertSame( 'Dec 6, 2026 19:15', $records[0]['time'] );
+			self::assertSame( '2026-12-07T00:15:36Z', $records[0]['time_datetime'] );
+
+			self::assertSame( 'Validate credential', $records[1]['operation_label'] );
+			self::assertNull( $records[1]['package_name'] );
+			self::assertNull( $records[1]['package_url'] );
+			self::assertSame( 'Dec 6, 2026 13:00', $records[1]['time'] );
+			self::assertSame( '2026-12-06T18:00:00Z', $records[1]['time_datetime'] );
+
+			self::assertSame( 'Check branch', $records[2]['operation_label'] );
+			self::assertSame( 'removed-theme', $records[2]['package_name'] );
+			self::assertNull( $records[2]['package_url'] );
+
+			self::assertSame( 'Deploy', OnboardingPresenter::operation_label( 'branch.deploy' ) );
+			self::assertSame( 'Deploy', OnboardingPresenter::operation_label( 'webhook.deploy' ) );
+			self::assertSame( 'Update', OnboardingPresenter::operation_label( 'package.update' ) );
+			self::assertSame( 'Custom sync step', OnboardingPresenter::operation_label( 'custom.sync_step' ) );
+		} finally {
+			unset(
+				$GLOBALS['ran_booster_storage_test_options']['date_format'],
+				$GLOBALS['ran_booster_storage_test_options']['time_format'],
+				$GLOBALS['ran_booster_test_timezone'],
+				$GLOBALS['ran_booster_package_view_multisite']
+			);
+		}
 	}
 
 	public function test_recent_activity_shows_a_run_the_pause_refused_as_skipped(): void {
@@ -357,8 +431,12 @@ final class OverviewPresenterTest extends TestCase {
 			array_column( $attention['items'], 'badge' )
 		);
 		self::assertSame(
-			array( '2026-12-05 12:15:00', '2026-12-05 11:30:00', '2026-11-01', '2026-12-08', '2026-11-05' ),
+			array( 'December 5, 2026 12:15 pm', 'December 5, 2026 11:30 am', 'November 1, 2026', 'December 8, 2026', 'November 5, 2026' ),
 			array_column( $attention['items'], 'time' )
+		);
+		self::assertSame(
+			array( '2026-12-05T12:15:00Z', '2026-12-05T11:30:00Z', '2026-11-01', '2026-12-08', '2026-11-05' ),
+			array_column( $attention['items'], 'time_datetime' )
 		);
 		self::assertSame( array( true, true, true, true, true ), array_column( $attention['items'], 'critical' ) );
 		self::assertSame( $result['activity_url'] . '&activity_package=' . rawurlencode( (string) wp_json_encode( array( 'gh', 'plugin', 'failed/failed.php' ) ) ), $attention['items'][0]['url'] );
@@ -421,18 +499,255 @@ final class OverviewPresenterTest extends TestCase {
 				$failed( 'theme', 'theme-b', '2026-12-05 16:00:00' ),
 			),
 		);
-		$attention                = $this->present( $this->plugins( $plugins ), $this->themes( $themes ), new ActivityStore( $connection ) )['attention'];
+		$GLOBALS['ran_booster_storage_test_options']['date_format'] = 'M j, Y';
+		$GLOBALS['ran_booster_storage_test_options']['time_format'] = 'H:i';
+		$GLOBALS['ran_booster_test_timezone']                       = new \DateTimeZone( 'America/New_York' );
+		$GLOBALS['ran_booster_package_view_multisite']              = true;
+		try {
+			$attention = $this->present( $this->plugins( $plugins ), $this->themes( $themes ), new ActivityStore( $connection ) )['attention'];
 
-		self::assertSame( 2, $attention['total'] );
-		self::assertSame( '3 plugins', $attention['items'][0]['label'] );
-		self::assertSame( 'Update failed', $attention['items'][0]['badge'] );
-		self::assertSame( '2026-12-05 14:45:00', $attention['items'][0]['time'] );
-		self::assertStringEndsWith( 'admin.php?page=ran-booster-plugins&attention=failed', $attention['items'][0]['url'] );
+			self::assertSame( 2, $attention['total'] );
+			self::assertSame( '3 plugins', $attention['items'][0]['label'] );
+			self::assertSame( 'Update failed', $attention['items'][0]['badge'] );
+			self::assertSame( 'Dec 5, 2026 09:45', $attention['items'][0]['time'] );
+			self::assertSame( '2026-12-05T14:45:00Z', $attention['items'][0]['time_datetime'] );
+			self::assertSame( 'https://example.test/wp-admin/network/admin.php?page=ran-booster-plugins&attention=failed', $attention['items'][0]['url'] );
 
-		self::assertSame( '2 themes', $attention['items'][1]['label'] );
-		self::assertSame( 'Update failed', $attention['items'][1]['badge'] );
-		self::assertSame( '2026-12-05 16:00:00', $attention['items'][1]['time'] );
-		self::assertStringEndsWith( 'admin.php?page=ran-booster-themes&attention=failed', $attention['items'][1]['url'] );
+			self::assertSame( '2 themes', $attention['items'][1]['label'] );
+			self::assertSame( 'Update failed', $attention['items'][1]['badge'] );
+			self::assertSame( 'Dec 5, 2026 11:00', $attention['items'][1]['time'] );
+			self::assertSame( '2026-12-05T16:00:00Z', $attention['items'][1]['time_datetime'] );
+			self::assertSame( 'https://example.test/wp-admin/network/admin.php?page=ran-booster-themes&attention=failed', $attention['items'][1]['url'] );
+		} finally {
+			unset(
+				$GLOBALS['ran_booster_storage_test_options']['date_format'],
+				$GLOBALS['ran_booster_storage_test_options']['time_format'],
+				$GLOBALS['ran_booster_test_timezone'],
+				$GLOBALS['ran_booster_package_view_multisite']
+			);
+		}
+	}
+
+	public function test_credential_buckets_key_by_provider_code_and_preserve_calendar_date_in_negative_timezone(): void {
+		$GLOBALS['ran_booster_storage_test_options']['date_format'] = 'M j, Y';
+		$GLOBALS['ran_booster_test_timezone']                       = new \DateTimeZone( 'America/New_York' );
+		$credentials = array(
+			'status' => 'captured',
+			'total'  => 2,
+			'items'  => array(
+				array(
+					'provider'             => 'gh',
+					'provider_label'       => 'GitHub',
+					'label'                => 'Primary token',
+					'badge_label'          => 'Expires soon',
+					'stage'                => 'warning',
+					'effective_expires_at' => '2026-12-29T00:00:00Z',
+					'url'                  => '/gh?view=credentials&replace_credential=a',
+				),
+				array(
+					'provider'             => 'gh-enterprise',
+					'provider_label'       => 'GitHub',
+					'label'                => 'Enterprise token',
+					'badge_label'          => 'Expires soon',
+					'stage'                => 'warning',
+					'effective_expires_at' => '2026-12-30',
+					'url'                  => '/ghe?view=credentials&replace_credential=b',
+				),
+			),
+		);
+		try {
+			$attention = $this->present( $this->plugins( array() ), $this->themes( array() ), null, $credentials )['attention'];
+			self::assertSame( 2, $attention['total'], 'Two providers with identical labels but distinct provider codes never merge.' );
+			self::assertSame( array( 'GitHub: Primary token', 'GitHub: Enterprise token' ), array_column( $attention['items'], 'label' ) );
+			self::assertSame( array( 'Dec 29, 2026', 'Dec 30, 2026' ), array_column( $attention['items'], 'time' ) );
+			self::assertSame( array( '2026-12-29', '2026-12-30' ), array_column( $attention['items'], 'time_datetime' ) );
+		} finally {
+			unset(
+				$GLOBALS['ran_booster_storage_test_options']['date_format'],
+				$GLOBALS['ran_booster_test_timezone']
+			);
+		}
+	}
+
+	public function test_more_url_prefers_plugins_over_themes_when_update_tiles_overflow(): void {
+		$resolve = new \ReflectionMethod( OnboardingPresenter::class, 'resolve_more_url' );
+
+		self::assertSame(
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&attention=failed',
+			$resolve->invoke(
+				null,
+				array(
+					'theme'  => '/theme',
+					'plugin' => '/plugin',
+				),
+				'/activity'
+			)
+		);
+		self::assertSame(
+			'https://example.test/wp-admin/admin.php?page=ran-booster-themes&attention=failed',
+			$resolve->invoke(
+				null,
+				array(
+					'repository' => '/gh?panel=repositories&repository=101#repo-101',
+					'theme'      => '/theme',
+				),
+				'/activity'
+			)
+		);
+		self::assertSame(
+			'/gh?panel=repositories',
+			$resolve->invoke(
+				null,
+				array(
+					'webhook'    => '/gh?panel=status',
+					'repository' => '/gh?panel=repositories&repository=101#repo-101',
+				),
+				'/activity'
+			)
+		);
+		self::assertSame(
+			'/activity',
+			$resolve->invoke(
+				null,
+				array( 'credential' => '/gh?view=credentials' ),
+				'/activity'
+			)
+		);
+
+		$GLOBALS['ran_booster_package_view_multisite'] = true;
+		try {
+			self::assertSame(
+				'https://example.test/wp-admin/network/admin.php?page=ran-booster-plugins&attention=failed',
+				$resolve->invoke(
+					null,
+					array(
+						'theme'  => '/theme',
+						'plugin' => '/plugin',
+					),
+					'/activity'
+				)
+			);
+		} finally {
+			unset( $GLOBALS['ran_booster_package_view_multisite'] );
+		}
+	}
+
+	public function test_automatic_unavailable_applies_only_to_branch_automatic_and_fails_closed_on_missing_site_readiness(): void {
+		$release_auto = $this->createStub( Plugin::class );
+		$release_auto->method( 'get_provider_code' )->willReturn( 'gh' );
+		$release_auto->method( 'get_provider_repository_id' )->willReturn( '1' );
+		$release_auto->method( 'get_repository' )->willReturn( new \RAN\ManagedRepository( 'gh', 'owner/rel', '1', 'main', false, null ) );
+		$release_auto->method( 'get_identifier' )->willReturn( 'rel-plugin/rel-plugin.php' );
+		$release_auto->method( 'get_source' )->willReturn( \RAN\PackageSource::RELEASE_ASSET );
+		$release_auto->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::AUTOMATIC );
+		$release_auto->method( 'get_display_name' )->willReturn( 'Release Plugin' );
+
+		$branch_auto = $this->createStub( Plugin::class );
+		$branch_auto->method( 'get_provider_code' )->willReturn( 'gh' );
+		$branch_auto->method( 'get_provider_repository_id' )->willReturn( '2' );
+		$branch_auto->method( 'get_repository' )->willReturn( new \RAN\ManagedRepository( 'gh', 'owner/branch', '2', 'main', false, null ) );
+		$branch_auto->method( 'get_identifier' )->willReturn( 'branch-plugin/branch-plugin.php' );
+		$branch_auto->method( 'get_source' )->willReturn( \RAN\PackageSource::BRANCH );
+		$branch_auto->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::AUTOMATIC );
+		$branch_auto->method( 'get_display_name' )->willReturn( 'Branch Plugin' );
+
+		$tabs = array(
+			array(
+				'key'      => 'gh',
+				'label'    => 'GitHub',
+				'url'      => '/gh',
+				'active'   => false,
+				'provider' => true,
+			),
+		);
+		foreach ( array( 'portability', 'documentation', 'troubleshooting' ) as $key ) {
+			$tabs[] = array(
+				'key'      => $key,
+				'label'    => $key,
+				'url'      => '/' . $key,
+				'active'   => false,
+				'provider' => false,
+			);
+		}
+
+		// Case 1: Provider unadmitted AND readiness null -> Releases + Automatic stays Automatic; Branch + Automatic is Automatic, unavailable.
+		$overview_unadmitted = ( new OnboardingPresenter() )->build_overview(
+			$tabs,
+			'/install-plugin',
+			'/install-theme',
+			$this->plugins( array( $release_auto, $branch_auto ) ),
+			$this->themes( array() ),
+			null,
+			null,
+			array(
+				'gh' => array(
+					'admitted' => false,
+					'message'  => 'Unavailable',
+				),
+			)
+		);
+		$updates_unadmitted  = array_column( $overview_unadmitted['inventory']['indicators'][1]['segments'], 'count', 'key' );
+		self::assertSame(
+			array(
+				'automatic'             => 1,
+				'automatic_unavailable' => 1,
+			),
+			$updates_unadmitted
+		);
+
+		// Case 2: Readiness evaluator throws -> fail-closed marks Branch + Automatic as Automatic, unavailable while Releases + Automatic stays Automatic.
+		$throwing_readiness = new \RAN\Admin\WebhookManagement\WebhookReadiness(
+			$this->plugins( array( $release_auto, $branch_auto ) ),
+			$this->themes( array() ),
+			$this->createStub( \RAN\Secrets\SecretsFile::class ),
+			$this->createStub( \RAN\Storage\Database::class ),
+			static function (): bool {
+				throw new RuntimeException( 'Readiness check exploded' );
+			}
+		);
+		$overview_throwing  = ( new OnboardingPresenter( $throwing_readiness ) )->build_overview(
+			$tabs,
+			'/install-plugin',
+			'/install-theme',
+			$this->plugins( array( $release_auto, $branch_auto ) ),
+			$this->themes( array() ),
+			null
+		);
+		$updates_throwing   = array_column( $overview_throwing['inventory']['indicators'][1]['segments'], 'count', 'key' );
+		self::assertSame(
+			array(
+				'automatic'             => 1,
+				'automatic_unavailable' => 1,
+			),
+			$updates_throwing
+		);
+
+		// Case 3: Admitted provider with ready public HTTPS site -> both Releases + Automatic and Branch + Automatic count as Automatic.
+		$secrets = $this->createStub( \RAN\Secrets\SecretsFile::class );
+		$secrets->method( 'webhook_profiles' )->willReturn( array() );
+		$ready_readiness = new \RAN\Admin\WebhookManagement\WebhookReadiness(
+			$this->plugins( array( $release_auto, $branch_auto ) ),
+			$this->themes( array() ),
+			$secrets,
+			$this->createStub( \RAN\Storage\Database::class ),
+			static fn (): bool => true,
+			static fn (): string => 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
+		);
+		$overview_ready  = ( new OnboardingPresenter( $ready_readiness ) )->build_overview(
+			$tabs,
+			'/install-plugin',
+			'/install-theme',
+			$this->plugins( array( $release_auto, $branch_auto ) ),
+			$this->themes( array() ),
+			null
+		);
+		$updates_ready   = array_column( $overview_ready['inventory']['indicators'][1]['segments'], 'count', 'key' );
+		self::assertSame(
+			array(
+				'automatic' => 2,
+			),
+			$updates_ready
+		);
 	}
 
 	public function test_package_indicators_classify_working_copies_automatic_unavailable_and_wordpress_state(): void {
@@ -709,7 +1024,7 @@ final class OverviewPresenterTest extends TestCase {
 	}
 
 	/**
-	 * @param array{status:string,total:?int,items:list<array{provider_label:string,label:string,badge_label:string,stage:string,url:string}>}|null $credentials
+	 * @param array{status:string,total:?int,items:list<array{provider?:string,provider_label:string,label:string,badge_label:string,stage:string,url:string,effective_expires_at?:?string}>}|null $credentials
 	 * @param array<string,array{plugin:int,theme:int}> $paused_counts
 	 * @return array<string, mixed>
 	 */

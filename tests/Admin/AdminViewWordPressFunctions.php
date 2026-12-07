@@ -325,8 +325,16 @@ if ( ! function_exists( 'wp_json_encode' ) ) {
 
 if ( ! function_exists( 'wp_date' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
-	function wp_date( string $format, ?int $timestamp = null ): string {
+	function wp_date( string $format, ?int $timestamp = null, ?\DateTimeZone $timezone = null ): string {
 		if ( null !== $timestamp ) {
+			if ( null !== $timezone ) {
+				return ( new \DateTimeImmutable( '@' . $timestamp ) )->setTimezone( $timezone )->format( $format );
+			}
+			$site_timezone = $GLOBALS['ran_booster_test_timezone'] ?? null;
+			if ( $site_timezone instanceof \DateTimeZone ) {
+				return ( new \DateTimeImmutable( '@' . $timestamp ) )->setTimezone( $site_timezone )->format( $format );
+			}
+
 			return gmdate( $format, $timestamp );
 		}
 		if ( 'Y' === $format ) {

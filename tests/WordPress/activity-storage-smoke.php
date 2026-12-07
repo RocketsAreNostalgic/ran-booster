@@ -848,16 +848,16 @@ return static function ( wpdb $database ): void {
 			array(
 				'status' => 'captured',
 				'total'  => 5,
-				'items'  => array_fill(
-					0,
-					5,
-					array(
-						'provider_label' => 'GitHub',
+				'items'  => array_map(
+					static fn ( int $index ): array => array(
+						'provider'       => 'provider-' . $index,
+						'provider_label' => 'Provider ' . $index,
 						'label'          => 'credential',
 						'badge_label'    => 'Expires soon',
 						'stage'          => 'warning',
 						'url'            => '/',
-					)
+					),
+					range( 1, 5 )
 				),
 			)
 		);

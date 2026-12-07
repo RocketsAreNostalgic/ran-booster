@@ -24,6 +24,18 @@ if ( 'activity' === $dashboard_section ) {
 		'failed'          => 'error',
 		'needs_attention' => 'error',
 	);
+	$stripe_tones = array(
+		'queued'          => 'pending',
+		'running'         => 'pending',
+		'incomplete'      => 'warning',
+		'partial'         => 'warning',
+		'needs_review'    => 'warning',
+		'warning'         => 'warning',
+		'succeeded'       => 'ok',
+		'updated'         => 'ok',
+		'failed'          => 'error',
+		'needs_attention' => 'error',
+	);
 	$state_labels = array(
 		'queued'          => __( 'Queued', 'ran-booster' ),
 		'running'         => __( 'Running', 'ran-booster' ),
@@ -53,10 +65,46 @@ if ( 'activity' === $dashboard_section ) {
 				<ul class="ran-booster-overview-activity__list">
 					<?php
 					foreach ( array_slice( $activity['records'], 0, 5 ) as $record ) {
-						$state = $record['status'];
+						$state              = is_string( $record['status'] ?? null ) ? $record['status'] : '';
+						$activity_time      = is_string( $record['time'] ?? null ) && '' !== $record['time']
+							? $record['time']
+							: ( is_string( $record['sort_at'] ?? null ) ? $record['sort_at'] : '' );
+						$activity_datetime  = is_string( $record['time_datetime'] ?? null ) && '' !== $record['time_datetime'] ? $record['time_datetime'] : '';
+						$activity_pkg_name  = is_string( $record['package_name'] ?? null ) && '' !== $record['package_name'] ? $record['package_name'] : '';
+						$activity_pkg_url   = is_string( $record['package_url'] ?? null ) && '' !== $record['package_url'] ? $record['package_url'] : '';
+						$activity_operation = is_string( $record['operation_label'] ?? null ) && '' !== $record['operation_label']
+							? $record['operation_label']
+							: \RAN\Admin\OnboardingPresenter::operation_label( is_string( $record['operation'] ?? null ) ? $record['operation'] : '' );
+						$activity_has_prev  = false;
 						?>
-						<li class="ran-booster-overview-activity__row">
-							<div><strong><?php echo esc_html( $record['operation'] ); ?></strong><span aria-hidden="true"> · </span><span class="ran-booster-overview-activity__time"><?php echo esc_html( $record['sort_at'] ); ?></span></div>
+						<li class="ran-booster-overview-activity__row" data-ran-booster-activity-tone="<?php echo esc_attr( $stripe_tones[ $state ] ?? 'neutral' ); ?>">
+							<div class="ran-booster-overview-activity__summary">
+								<?php if ( '' !== $activity_time ) { ?>
+									<?php if ( '' !== $activity_datetime ) { ?>
+										<time class="ran-booster-overview-activity__time" datetime="<?php echo esc_attr( $activity_datetime ); ?>"><?php echo esc_html( $activity_time ); ?></time>
+									<?php } else { ?>
+										<span class="ran-booster-overview-activity__time"><?php echo esc_html( $activity_time ); ?></span>
+									<?php } ?>
+									<?php $activity_has_prev = true; ?>
+								<?php } ?>
+								<?php if ( '' !== $activity_pkg_name ) { ?>
+									<?php if ( $activity_has_prev ) { ?>
+										<span aria-hidden="true"> · </span>
+									<?php } ?>
+									<?php if ( '' !== $activity_pkg_url ) { ?>
+										<a class="ran-booster-overview-activity__package" href="<?php echo esc_url( $activity_pkg_url ); ?>"><?php echo esc_html( $activity_pkg_name ); ?></a>
+									<?php } else { ?>
+										<span class="ran-booster-overview-activity__package"><?php echo esc_html( $activity_pkg_name ); ?></span>
+									<?php } ?>
+									<?php $activity_has_prev = true; ?>
+								<?php } ?>
+								<?php if ( '' !== $activity_operation ) { ?>
+									<?php if ( $activity_has_prev ) { ?>
+										<span aria-hidden="true"> · </span>
+									<?php } ?>
+									<span class="ran-booster-overview-activity__operation"><?php echo esc_html( $activity_operation ); ?></span>
+								<?php } ?>
+							</div>
 							<?php echo \RAN\Admin\Component\StatusBadge::markup( $state_labels[ $state ] ?? __( 'Unknown', 'ran-booster' ), $state_tones[ $state ] ?? 'neutral' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
 						</li>
 					<?php } ?>
@@ -73,7 +121,6 @@ if ( 'packages' === $dashboard_section ) {
 	$inventory             = $onboarding['inventory'] ?? array(
 		'plugins'    => null,
 		'themes'     => null,
-		'disabled'   => null,
 		'complete'   => false,
 		'indicators' => null,
 	);

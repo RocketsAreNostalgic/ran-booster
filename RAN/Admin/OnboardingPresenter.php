@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use DateTimeImmutable;
+use DateTimeZone;
 use LogicException;
 use RAN\Activity\ActivityStore;
 use RAN\Admin\Component\RepositoryTableRenderer;
@@ -79,7 +81,7 @@ final readonly class OnboardingPresenter {
 	 * @param list<array{key: string, label: string, url: string, active: bool, provider: bool}> $tabs Allowlisted admin navigation.
 	 * @param array<string, mixed>|null $storage_summary Previously inspected storage state.
 	 * @param array<string, array{admitted:bool,message?:?string,source_kind?:?string,source_name?:?string}> $provider_facts Local admission and selection facts.
-	 * @param array{status:string,total:?int,items:list<array{provider_label:string,label:string,badge_label:string,stage:string,url:string,effective_expires_at?:?string}>}|null $credential_expiry This request's captured expiry reminders.
+	 * @param array{status:string,total:?int,items:list<array{provider?:string,provider_label:string,label:string,badge_label:string,stage:string,url:string,effective_expires_at?:?string}>}|null $credential_expiry This request's captured expiry reminders.
 	 * @param array<string,array{plugin:int,theme:int}> $paused_counts Managed packages each source setting pauses.
 	 * @param WebhookReadiness|null $webhook_readiness Shared stateless webhook readiness evaluator.
 	 * @return array<string, mixed>
@@ -90,13 +92,11 @@ final readonly class OnboardingPresenter {
 		$overview['view'] = 'onboarding' === $choice ? 'onboarding' : 'dashboard';
 		$plugin_count     = null;
 		$theme_count      = null;
-		$disabled         = 0;
 		$managed          = array();
 		try {
 			$managed_plugins = $plugins->all_booster_plugins();
 			$plugin_count    = count( $managed_plugins );
 			foreach ( $managed_plugins as $package ) {
-				$disabled += DeploymentPolicy::DISABLED === $package->get_deployment_policy() ? 1 : 0;
 				$managed[] = array( 'plugin', $package );
 			}
 		} catch ( Throwable $failure ) {
@@ -106,7 +106,6 @@ final readonly class OnboardingPresenter {
 			$managed_themes = $themes->all_booster_themes();
 			$theme_count    = count( $managed_themes );
 			foreach ( $managed_themes as $package ) {
-				$disabled += DeploymentPolicy::DISABLED === $package->get_deployment_policy() ? 1 : 0;
 				$managed[] = array( 'theme', $package );
 			}
 		} catch ( Throwable $failure ) {
@@ -137,7 +136,6 @@ final readonly class OnboardingPresenter {
 		$overview['inventory'] = array(
 			'plugins'    => $plugin_count,
 			'themes'     => $theme_count,
-			'disabled'   => $complete ? $disabled : null,
 			'complete'   => $complete,
 			'indicators' => $complete ? $this->package_indicators( $managed, $provider_facts, $readiness_by_provider ) : null,
 		);
@@ -148,12 +146,22 @@ final readonly class OnboardingPresenter {
 		try {
 			$history = $activity?->activity_history( array(), null, 5 );
 			if ( null !== $history && $history['available'] ) {
-				$records = array();
+				$package_lookup = $this->managed_package_lookup( $managed );
+				$records        = array();
 				foreach ( $history['records'] as $record ) {
-					$records[] = array(
-						'operation' => $record['operation'] ?? '',
-						'status'    => DeploymentOutcomeMessage::display_state( (string) ( $record['status'] ?? '' ), is_string( $record['reason'] ?? null ) ? $record['reason'] : null ),
-						'sort_at'   => $record['sort_at'] ?? '',
+					$operation       = is_string( $record['operation'] ?? null ) ? $record['operation'] : '';
+					$sort_at         = is_string( $record['sort_at'] ?? null ) ? $record['sort_at'] : '';
+					$formatted_time  = self::format_site_datetime( $sort_at );
+					$package_context = self::activity_package_context( $record, $package_lookup );
+					$records[]       = array(
+						'operation'       => $operation,
+						'operation_label' => self::operation_label( $operation ),
+						'package_name'    => $package_context['name'],
+						'package_url'     => $package_context['url'],
+						'status'          => DeploymentOutcomeMessage::display_state( (string) ( $record['status'] ?? '' ), is_string( $record['reason'] ?? null ) ? $record['reason'] : null ),
+						'sort_at'         => $sort_at,
+						'time'            => $formatted_time['display'] ?? '',
+						'time_datetime'   => $formatted_time['datetime'],
 					);
 				}
 				$overview['activity'] = array(
@@ -286,10 +294,8 @@ final readonly class OnboardingPresenter {
 				$provider_code       = (string) ( $package->get_provider_code() ?? '' );
 				$provider_unadmitted = false === ( $provider_facts[ $provider_code ]['admitted'] ?? null );
 				$provider_readiness  = $readiness_by_provider[ $provider_code ] ?? null;
-				$branch_site_blocked = PackageSource::BRANCH === $package->get_source()
-					&& null !== $provider_readiness
-					&& WebhookReadiness::READY !== $provider_readiness['site']['status'];
-				if ( $provider_unadmitted || $branch_site_blocked ) {
+				$site_ready          = null !== $provider_readiness && WebhookReadiness::READY === $provider_readiness['site']['status'];
+				if ( PackageSource::BRANCH === $package->get_source() && ( $provider_unadmitted || ! $site_ready ) ) {
 					++$automatic_unavailable;
 				} else {
 					++$automatic;
@@ -417,7 +423,7 @@ final readonly class OnboardingPresenter {
 	 *
 	 * @param list<array{0:'plugin'|'theme',1:Package}> $managed
 	 * @param list<array{code:string,label:string,url:string}> $providers
-	 * @return list<array{label:string,url:string,badge:string,critical:bool,type:string,time:?string}>
+	 * @return list<array{label:string,url:string,badge:string,critical:bool,type:string,time:?string,time_datetime:?string}>
 	 */
 	private function identity_items( array $managed, array $providers ): array {
 		$items = array();
@@ -442,12 +448,13 @@ final readonly class OnboardingPresenter {
 			}
 			foreach ( $entries as $entry ) {
 				$items[] = array(
-					'label'    => $provider['label'] . ': ' . $entry['repository'],
-					'url'      => add_query_arg( 'panel', 'repositories', $provider['url'] ) . ( '' === $entry['id'] ? '' : '#' . RepositoryTableRenderer::anchor( $entry['id'] ) ),
-					'badge'    => '' === $entry['id'] ? __( 'No repository ID', 'ran-booster' ) : __( 'Repository ID conflict', 'ran-booster' ),
-					'critical' => $entry['critical'],
-					'type'     => 'repository',
-					'time'     => null,
+					'label'         => $provider['label'] . ': ' . $entry['repository'],
+					'url'           => add_query_arg( 'panel', 'repositories', $provider['url'] ) . ( '' === $entry['id'] ? '' : '#' . RepositoryTableRenderer::anchor( $entry['id'] ) ),
+					'badge'         => '' === $entry['id'] ? __( 'No repository ID', 'ran-booster' ) : __( 'Repository ID conflict', 'ran-booster' ),
+					'critical'      => $entry['critical'],
+					'type'          => 'repository',
+					'time'          => null,
+					'time_datetime' => null,
 				);
 			}
 		}
@@ -462,7 +469,7 @@ final readonly class OnboardingPresenter {
 	 *
 	 * @param list<array{code:string,label:string,url:string,admitted?:?bool}> $providers
 	 * @param array<string, array{site: array{status: string, reason_codes: list<string>, callback_url: string}, repositories: list<array<string, mixed>>}> $readiness_by_provider
-	 * @return list<array{label:string,url:string,badge:string,critical:bool,type:string,time:?string}>
+	 * @return list<array{label:string,url:string,badge:string,critical:bool,type:string,time:?string,time_datetime:?string}>
 	 */
 	private function webhook_items( array $providers, array $readiness_by_provider ): array {
 		if ( array() === $readiness_by_provider ) {
@@ -490,9 +497,25 @@ final readonly class OnboardingPresenter {
 			$other_items    = array();
 			foreach ( $raw_items as $raw_item ) {
 				if ( 'repository' === $raw_item['type'] ) {
-					$missing_secret[] = $raw_item + array( 'time' => null );
+					$missing_secret[] = $raw_item + array(
+						'time'          => null,
+						'time_datetime' => null,
+					);
+				} elseif ( 'webhook' === $raw_item['type'] && ! $raw_item['critical'] && __( 'Not ready', 'ran-booster' ) === $raw_item['badge'] ) {
+					$other_items[] = array(
+						'label'         => __( 'Webhook receiver', 'ran-booster' ),
+						'url'           => $raw_item['url'],
+						'badge'         => __( 'Not ready to receive webhooks', 'ran-booster' ),
+						'critical'      => false,
+						'type'          => 'webhook',
+						'time'          => null,
+						'time_datetime' => null,
+					);
 				} else {
-					$other_items[] = $raw_item + array( 'time' => null );
+					$other_items[] = $raw_item + array(
+						'time'          => null,
+						'time_datetime' => null,
+					);
 				}
 			}
 			if ( 1 === count( $missing_secret ) ) {
@@ -501,12 +524,13 @@ final readonly class OnboardingPresenter {
 				$repo_count = count( $missing_secret );
 				$items[]    = array(
 					/* translators: %d is the number of repositories. */
-					'label'    => $provider['label'] . ': ' . sprintf( _n( '%d repository', '%d repositories', $repo_count, 'ran-booster' ), $repo_count ),
-					'url'      => add_query_arg( 'panel', 'repositories', $provider['url'] ),
-					'badge'    => __( 'No webhook secret', 'ran-booster' ),
-					'critical' => true,
-					'type'     => 'repository',
-					'time'     => null,
+					'label'         => $provider['label'] . ': ' . sprintf( _n( '%d repository', '%d repositories', $repo_count, 'ran-booster' ), $repo_count ),
+					'url'           => add_query_arg( 'panel', 'repositories', $provider['url'] ),
+					'badge'         => __( 'No webhook secret', 'ran-booster' ),
+					'critical'      => true,
+					'type'          => 'repository',
+					'time'          => null,
+					'time_datetime' => null,
 				);
 			}
 			array_push( $items, ...$other_items );
@@ -522,11 +546,11 @@ final readonly class OnboardingPresenter {
 	 * Critical tiles sort first; five tiles are shown, and overflow opens the matching list.
 	 *
 	 * @param list<array{0:'plugin'|'theme',1:Package}> $managed
-	 * @param array{status:string,total:?int,items:list<array{provider_label:string,label:string,badge_label:string,stage:string,url:string,effective_expires_at?:?string}>} $credentials
+	 * @param array{status:string,total:?int,items:list<array{provider?:string,provider_label:string,label:string,badge_label:string,stage:string,url:string,effective_expires_at?:?string}>} $credentials
 	 * @param list<array{setting:string,title:string,url:string,parts:list<array{label:string,url:string}>,lapsed:bool}> $paused
 	 * @param list<array{code:string,label:string,url:string,admitted?:?bool}> $providers
 	 * @param array<string, array{site: array{status: string, reason_codes: list<string>, callback_url: string}, repositories: list<array<string, mixed>>}> $readiness_by_provider
-	 * @return array{updates_available:bool,items:list<array{label:string,url:string,badge:string,critical:bool,type:string,time:?string}>,total:int,hidden_critical:int,more_url:string}
+	 * @return array{updates_available:bool,items:list<array{label:string,url:string,badge:string,critical:bool,type:string,time:?string,time_datetime:?string}>,total:int,hidden_critical:int,more_url:string}
 	 */
 	private function attention( array $managed, ?ActivityStore $activity, array $credentials, string $activity_url, array $paused, array $providers = array(), array $readiness_by_provider = array() ): array {
 		$packages = array();
@@ -580,42 +604,45 @@ final readonly class OnboardingPresenter {
 			);
 		}
 		foreach ( $update_buckets as $bucket ) {
-			$count     = count( $bucket['entries'] );
-			$is_review = 'needs_review' === $bucket['state'];
-			$condition = $is_review ? __( 'Needs review', 'ran-booster' ) : __( 'Update failed', 'ran-booster' );
-			$time      = self::newest_time( array_column( $bucket['entries'], 'time' ) );
+			$count          = count( $bucket['entries'] );
+			$is_review      = 'needs_review' === $bucket['state'];
+			$condition      = $is_review ? __( 'Needs review', 'ran-booster' ) : __( 'Update failed', 'ran-booster' );
+			$formatted_time = self::format_site_datetime( self::newest_time( array_column( $bucket['entries'], 'time' ) ) );
 			if ( 1 === $count ) {
 				$items[] = array(
-					'label'    => $bucket['entries'][0]['name'],
-					'url'      => $bucket['entries'][0]['url'],
-					'badge'    => $condition,
-					'critical' => true,
-					'type'     => $bucket['type'],
-					'time'     => $time,
+					'label'         => $bucket['entries'][0]['name'],
+					'url'           => $bucket['entries'][0]['url'],
+					'badge'         => $condition,
+					'critical'      => true,
+					'type'          => $bucket['type'],
+					'time'          => $formatted_time['display'],
+					'time_datetime' => $formatted_time['datetime'],
 				);
 			} else {
 				/* translators: %d: number of plugins or themes with failed updates. */
 				$label   = sprintf( 'plugin' === $bucket['type'] ? _nx( '%d plugin', '%d plugins', $count, 'overview attention count', 'ran-booster' ) : _nx( '%d theme', '%d themes', $count, 'overview attention count', 'ran-booster' ), $count );
 				$items[] = array(
-					'label'    => $label,
-					'url'      => admin_url( 'admin.php?page=ran-booster-' . $bucket['type'] . 's&attention=failed' ),
-					'badge'    => $condition,
-					'critical' => true,
-					'type'     => $bucket['type'],
-					'time'     => $time,
+					'label'         => $label,
+					'url'           => self::admin_url_for( 'page=ran-booster-' . $bucket['type'] . 's&attention=failed' ),
+					'badge'         => $condition,
+					'critical'      => true,
+					'type'          => $bucket['type'],
+					'time'          => $formatted_time['display'],
+					'time_datetime' => $formatted_time['datetime'],
 				);
 			}
 		}
 		foreach ( array_filter( $paused, static fn ( array $line ): bool => $line['lapsed'] ) as $line ) {
 			$items[] = array(
-				'label'    => 'branch_sources' === $line['setting']
+				'label'         => 'branch_sources' === $line['setting']
 					? __( 'Branch sources were allowed for another site address', 'ran-booster' )
 					: __( 'Preview tracks were allowed for another site address', 'ran-booster' ),
-				'url'      => $line['url'],
-				'badge'    => __( 'Paused', 'ran-booster' ),
-				'critical' => false,
-				'type'     => '',
-				'time'     => null,
+				'url'           => $line['url'],
+				'badge'         => __( 'Paused', 'ran-booster' ),
+				'critical'      => false,
+				'type'          => '',
+				'time'          => null,
+				'time_datetime' => null,
 			);
 		}
 		array_push( $items, ...$this->identity_items( $managed, $providers ) );
@@ -623,7 +650,10 @@ final readonly class OnboardingPresenter {
 
 		$credential_buckets = array();
 		foreach ( 'captured' === $credentials['status'] ? $credentials['items'] : array() as $item ) {
-			$bucket_id = $item['provider_label'] . "\0" . $item['stage'];
+			$provider_key = is_string( $item['provider'] ?? null ) && '' !== trim( $item['provider'] )
+				? trim( $item['provider'] )
+				: $item['provider_label'];
+			$bucket_id    = $provider_key . "\0" . $item['stage'];
 			if ( ! isset( $credential_buckets[ $bucket_id ] ) ) {
 				$credential_buckets[ $bucket_id ] = array(
 					'provider_label' => $item['provider_label'],
@@ -634,48 +664,292 @@ final readonly class OnboardingPresenter {
 			$credential_buckets[ $bucket_id ]['entries'][] = array(
 				'label'      => $item['label'],
 				'url'        => $item['url'],
-				'expires_at' => self::format_expiry_date( $item['effective_expires_at'] ?? null ),
+				'expires_at' => self::extract_expiry_date( $item['effective_expires_at'] ?? null ),
 			);
 		}
 		foreach ( $credential_buckets as $bucket ) {
-			$count      = count( $bucket['entries'] );
-			$is_expired = 'expired' === $bucket['stage'];
-			$condition  = $is_expired ? __( 'Credential expired', 'ran-booster' ) : __( 'Credential expiring', 'ran-booster' );
-			$critical   = in_array( $bucket['stage'], array( 'expired', 'urgent' ), true );
-			$time       = self::earliest_expiry_date( array_column( $bucket['entries'], 'expires_at' ) );
+			$count          = count( $bucket['entries'] );
+			$is_expired     = 'expired' === $bucket['stage'];
+			$condition      = $is_expired ? __( 'Credential expired', 'ran-booster' ) : __( 'Credential expiring', 'ran-booster' );
+			$critical       = in_array( $bucket['stage'], array( 'expired', 'urgent' ), true );
+			$formatted_date = self::format_site_date( self::earliest_expiry_date( array_column( $bucket['entries'], 'expires_at' ) ) );
 			if ( 1 === $count ) {
 				$items[] = array(
-					'label'    => $bucket['provider_label'] . ': ' . $bucket['entries'][0]['label'],
-					'url'      => $bucket['entries'][0]['url'],
-					'badge'    => $condition,
-					'critical' => $critical,
-					'type'     => 'credential',
-					'time'     => $time,
+					'label'         => $bucket['provider_label'] . ': ' . $bucket['entries'][0]['label'],
+					'url'           => $bucket['entries'][0]['url'],
+					'badge'         => $condition,
+					'critical'      => $critical,
+					'type'          => 'credential',
+					'time'          => $formatted_date['display'],
+					'time_datetime' => $formatted_date['datetime'],
 				);
 			} else {
 				/* translators: %d: number of credentials expiring or expired. */
 				$count_label = sprintf( _n( '%d credential', '%d credentials', $count, 'ran-booster' ), $count );
 				$items[]     = array(
-					'label'    => $bucket['provider_label'] . ': ' . $count_label,
-					'url'      => self::credential_list_url( $bucket['entries'][0]['url'] ),
-					'badge'    => $condition,
-					'critical' => $critical,
-					'type'     => 'credential',
-					'time'     => $time,
+					'label'         => $bucket['provider_label'] . ': ' . $count_label,
+					'url'           => self::credential_list_url( $bucket['entries'][0]['url'] ),
+					'badge'         => $condition,
+					'critical'      => $critical,
+					'type'          => 'credential',
+					'time'          => $formatted_date['display'],
+					'time_datetime' => $formatted_date['datetime'],
 				);
 			}
 		}
 
 		usort( $items, static fn ( array $a, array $b ): int => $b['critical'] <=> $a['critical'] );
-		$hidden       = array_column( array_reverse( array_slice( $items, 5 ) ), 'url', 'type' );
-		$repositories = isset( $hidden['repository'] ) ? self::repository_list_url( $hidden['repository'] ) : ( $hidden['webhook'] ?? $activity_url );
+		$hidden = array_column( array_reverse( array_slice( $items, 5 ) ), 'url', 'type' );
 		return array(
 			'updates_available' => $read['available'],
 			'items'             => array_slice( $items, 0, 5 ),
 			'total'             => count( $items ),
 			'hidden_critical'   => count( array_filter( array_slice( $items, 5 ), static fn ( array $item ): bool => $item['critical'] ) ),
 			// One list can be opened: plugins, then themes, then a hidden repository row's Repositories panel, then a hidden webhook overview; hidden credential rows alone keep Activity.
-			'more_url'          => isset( $hidden['plugin'] ) ? admin_url( 'admin.php?page=ran-booster-plugins&attention=failed' ) : ( isset( $hidden['theme'] ) ? admin_url( 'admin.php?page=ran-booster-themes&attention=failed' ) : $repositories ),
+			'more_url'          => self::resolve_more_url( $hidden, $activity_url ),
+		);
+	}
+
+	/**
+	 * Map a recorded ActivityStore operation code to a translated human-readable label.
+	 */
+	public static function operation_label( string $operation ): string {
+		$trimmed = trim( $operation );
+		if ( '' === $trimmed ) {
+			return '';
+		}
+
+		return match ( $trimmed ) {
+			'install'             => __( 'Install', 'ran-booster' ),
+			'update',
+			'package.update'      => __( 'Update', 'ran-booster' ),
+			'deploy',
+			'webhook.deploy',
+			'branch.deploy'       => __( 'Deploy', 'ran-booster' ),
+			'release.check'       => __( 'Check releases', 'ran-booster' ),
+			'branch.check'        => __( 'Check branch', 'ran-booster' ),
+			'credential.validate' => __( 'Validate credential', 'ran-booster' ),
+			'diagnostics.run'     => __( 'Run diagnostics', 'ran-booster' ),
+			'blueprint.export'    => __( 'Blueprint export', 'ran-booster' ),
+			'workflow.assessment' => __( 'Workflow assessment', 'ran-booster' ),
+			'webhook.upsert'      => __( 'Configure webhook', 'ran-booster' ),
+			'webhook.check'       => __( 'Check webhook', 'ran-booster' ),
+			'webhook.ping'        => __( 'Ping webhook', 'ran-booster' ),
+			'webhook.delete'      => __( 'Remove webhook', 'ran-booster' ),
+			'webhook.push'        => __( 'Webhook push', 'ran-booster' ),
+			'webhook.delivery'    => __( 'Webhook delivery', 'ran-booster' ),
+			default               => ucfirst( str_replace( array( '.', '_' ), ' ', $trimmed ) ),
+		};
+	}
+
+	/**
+	 * Build a managed-package lookup map for Recent Activity display names and edit links.
+	 *
+	 * @param list<array{0:'plugin'|'theme',1:Package}> $managed
+	 * @return array{by_identity:array<string,array{name:string,url:?string}>,by_slug:array<string,array{name:string,url:?string}|null>}
+	 */
+	private function managed_package_lookup( array $managed ): array {
+		$by_identity = array();
+		$by_slug     = array();
+		$admin_base  = self::admin_base_url();
+		$page_slugs  = array(
+			'plugin' => PackagePagePresenter::plugin()->get_page_slug(),
+			'theme'  => PackagePagePresenter::theme()->get_page_slug(),
+		);
+		foreach ( $managed as list( $type, $package ) ) {
+			$identifier = $package->get_identifier();
+			$name       = trim( $package->get_display_name() );
+			if ( '' === $name && is_string( $identifier ) ) {
+				$name = $identifier;
+			}
+			$url = is_string( $identifier ) && '' !== $identifier
+				? add_query_arg(
+					array(
+						'page'    => $page_slugs[ $type ],
+						'package' => $identifier,
+					),
+					$admin_base
+				)
+				: null;
+			if ( is_string( $identifier ) && '' !== $identifier ) {
+				$by_identity[ $type . "\0" . $identifier ] = array(
+					'name' => $name,
+					'url'  => $url,
+				);
+			}
+			$slug = trim( (string) $package->get_slug() );
+			if ( '' !== $slug ) {
+				$slug_key = $type . "\0" . $slug;
+				if ( array_key_exists( $slug_key, $by_slug ) ) {
+					$by_slug[ $slug_key ] = null;
+				} else {
+					$by_slug[ $slug_key ] = array(
+						'name' => $name,
+						'url'  => $url,
+					);
+				}
+			}
+		}
+
+		return array(
+			'by_identity' => $by_identity,
+			'by_slug'     => $by_slug,
+		);
+	}
+
+	/**
+	 * Resolve a Recent Activity record's human-readable package name and edit URL, if it targets a package.
+	 *
+	 * @param array<string, mixed> $record
+	 * @param array{by_identity:array<string,array{name:string,url:?string}>,by_slug:array<string,array{name:string,url:?string}|null>} $lookup
+	 * @return array{name:?string,url:?string}
+	 */
+	private static function activity_package_context( array $record, array $lookup ): array {
+		$subject_type     = is_string( $record['subject_type'] ?? null ) ? $record['subject_type'] : '';
+		$subject_identity = is_string( $record['subject_identity'] ?? null ) ? trim( $record['subject_identity'] ) : '';
+		if ( ! in_array( $subject_type, array( 'plugin', 'theme' ), true ) || '' === $subject_identity ) {
+			return array(
+				'name' => null,
+				'url'  => null,
+			);
+		}
+		$exact = $lookup['by_identity'][ $subject_type . "\0" . $subject_identity ] ?? null;
+		if ( null !== $exact ) {
+			return $exact;
+		}
+		$by_slug = $lookup['by_slug'][ $subject_type . "\0" . $subject_identity ] ?? null;
+		if ( null !== $by_slug ) {
+			return $by_slug;
+		}
+		$facts = is_string( $record['facts'] ?? null ) && strlen( $record['facts'] ) <= 4096 ? json_decode( $record['facts'], true ) : null;
+		$slug  = is_array( $facts ) && is_string( $facts['deployment_package_slug'] ?? null ) ? trim( $facts['deployment_package_slug'] ) : '';
+		if ( '' !== $slug ) {
+			$slug_match = $lookup['by_slug'][ $subject_type . "\0" . $slug ] ?? null;
+			if ( null !== $slug_match ) {
+				return $slug_match;
+			}
+		}
+
+		return array(
+			'name' => $subject_identity,
+			'url'  => null,
+		);
+	}
+
+	/**
+	 * Resolve the single overflow destination for Needs attention:
+	 * plugins, then themes, then a hidden repository row's Repositories panel,
+	 * then a hidden webhook overview, else Activity.
+	 *
+	 * @param array<string, string> $hidden
+	 */
+	private static function resolve_more_url( array $hidden, string $activity_url ): string {
+		if ( isset( $hidden['plugin'] ) ) {
+			return self::admin_url_for( 'page=ran-booster-plugins&attention=failed' );
+		}
+		if ( isset( $hidden['theme'] ) ) {
+			return self::admin_url_for( 'page=ran-booster-themes&attention=failed' );
+		}
+		if ( isset( $hidden['repository'] ) ) {
+			return self::repository_list_url( $hidden['repository'] );
+		}
+
+		return $hidden['webhook'] ?? $activity_url;
+	}
+
+	private static function admin_base_url(): string {
+		return is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+	}
+
+	private static function admin_url_for( string $query ): string {
+		return self::admin_base_url() . '?' . ltrim( $query, '?' );
+	}
+
+	private static function site_date_format(): string {
+		$format = get_option( 'date_format' );
+
+		return is_string( $format ) && '' !== trim( $format ) ? trim( $format ) : 'F j, Y';
+	}
+
+	private static function site_datetime_format(): string {
+		$date = self::site_date_format();
+		$time = get_option( 'time_format' );
+		$time = is_string( $time ) && '' !== trim( $time ) ? trim( $time ) : 'g:i a';
+
+		return $date . ' ' . $time;
+	}
+
+	/** @return array{display:?string,datetime:?string} */
+	private static function format_site_datetime( ?string $raw ): array {
+		if ( null === $raw ) {
+			return array(
+				'display'  => null,
+				'datetime' => null,
+			);
+		}
+		$trimmed = trim( $raw );
+		if ( '' === $trimmed ) {
+			return array(
+				'display'  => null,
+				'datetime' => null,
+			);
+		}
+		$utc  = new DateTimeZone( 'UTC' );
+		$date = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $trimmed, $utc );
+		if ( false === $date || $date->format( 'Y-m-d H:i:s' ) !== $trimmed ) {
+			if ( 1 === preg_match( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})\z/', $trimmed ) ) {
+				try {
+					$date = new DateTimeImmutable( $trimmed, $utc );
+				} catch ( Throwable ) {
+					$date = false;
+				}
+			} else {
+				$date = false;
+			}
+		}
+		if ( ! $date instanceof DateTimeImmutable ) {
+			return array(
+				'display'  => $trimmed,
+				'datetime' => null,
+			);
+		}
+		$timestamp = $date->getTimestamp();
+		$formatted = wp_date( self::site_datetime_format(), $timestamp );
+
+		return array(
+			'display'  => is_string( $formatted ) && '' !== $formatted ? $formatted : $trimmed,
+			'datetime' => gmdate( 'Y-m-d\TH:i:s\Z', $timestamp ),
+		);
+	}
+
+	/** @return array{display:?string,datetime:?string} */
+	private static function format_site_date( ?string $raw ): array {
+		if ( null === $raw ) {
+			return array(
+				'display'  => null,
+				'datetime' => null,
+			);
+		}
+		$trimmed = trim( $raw );
+		if ( '' === $trimmed ) {
+			return array(
+				'display'  => null,
+				'datetime' => null,
+			);
+		}
+		$utc  = new DateTimeZone( 'UTC' );
+		$date = DateTimeImmutable::createFromFormat( '!Y-m-d', $trimmed, $utc );
+		if ( false === $date || $date->format( 'Y-m-d' ) !== $trimmed ) {
+			return array(
+				'display'  => $trimmed,
+				'datetime' => null,
+			);
+		}
+		$formatted = wp_date( self::site_date_format(), $date->getTimestamp(), $utc );
+
+		return array(
+			'display'  => is_string( $formatted ) && '' !== $formatted ? $formatted : $trimmed,
+			'datetime' => $trimmed,
 		);
 	}
 
@@ -698,7 +972,7 @@ final readonly class OnboardingPresenter {
 		return $newest;
 	}
 
-	private static function format_expiry_date( mixed $raw ): ?string {
+	private static function extract_expiry_date( mixed $raw ): ?string {
 		if ( ! is_string( $raw ) ) {
 			return null;
 		}

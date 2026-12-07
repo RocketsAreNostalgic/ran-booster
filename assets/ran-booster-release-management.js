@@ -43,9 +43,23 @@ const findDisclosureFallbackDetails = (host) => {
 	if (directChild) {
 		return directChild;
 	}
-	return (
-		host.querySelector?.(
+	const candidates = Array.from(
+		host.querySelectorAll?.(
 			'details[data-ran-booster-ui-disclosure-fallback]'
+		) || []
+	);
+	return (
+		candidates.find(
+			(el) => el.closest?.('[data-ran-booster-ui-disclosure]') === host
+		) || null
+	);
+};
+
+const findDisclosureTrigger = (host, selector = '[aria-expanded]') => {
+	const candidates = Array.from(host?.querySelectorAll?.(selector) || []);
+	return (
+		candidates.find(
+			(el) => el.closest?.('[data-ran-booster-ui-disclosure]') === host
 		) || null
 	);
 };
@@ -61,7 +75,7 @@ const isDisclosureHostOpen = (scope, name) => {
 	if (details) {
 		return Boolean(details.open || details.hasAttribute?.('open'));
 	}
-	const trigger = host.querySelector?.('[aria-expanded]');
+	const trigger = findDisclosureTrigger(host);
 	return trigger?.getAttribute?.('aria-expanded') === 'true';
 };
 
@@ -2542,11 +2556,11 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			details.removeAttribute?.('open');
 			trigger = details.querySelector?.('summary') || null;
 		} else {
-			const expandedTrigger = host.querySelector?.(
+			const expandedTrigger = findDisclosureTrigger(
+				host,
 				'[aria-expanded="true"]'
 			);
-			trigger =
-				expandedTrigger || host.querySelector?.('[aria-expanded]');
+			trigger = expandedTrigger || findDisclosureTrigger(host);
 			if (expandedTrigger) {
 				expandedTrigger.click?.();
 			}
@@ -2633,7 +2647,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			relationshipValue(
 				relationship,
 				/* translators: %s: release version to install. */
-				__('Reinstall %s (current)', 'ran-booster'),
+				__('Install the %s release', 'ran-booster'),
 				/* translators: %s: release version to install. */
 				__('Install %s (latest)', 'ran-booster'),
 				/* translators: %s: release version to install. */
@@ -2680,6 +2694,97 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			'ran-booster-switch-confirmation__versions',
 			versionText
 		);
+
+		const branch = (
+			str('branch') ||
+			panel.getAttribute?.('data-ran-booster-switch-branch') ||
+			document
+				.querySelector?.('[data-ran-booster-saved-branch]')
+				?.getAttribute?.('data-ran-booster-saved-branch') ||
+			''
+		).trim();
+		const commit = (
+			str('commit') ||
+			panel.getAttribute?.('data-ran-booster-switch-commit') ||
+			document
+				.querySelector?.('[data-ran-booster-deployed-commit]')
+				?.getAttribute?.('data-ran-booster-deployed-commit') ||
+			''
+		).trim();
+		const bareRelease = releaseVersion.replace(/^[vV]+/, '');
+		const changeLines = [];
+		if (bareRelease) {
+			if (branch) {
+				changeLines.push(
+					commit
+						? sprintf(
+								/* translators: 1: tracked branch name, 2: short deployed commit hash, 3: release version without leading v. */
+								__(
+									'%1$s @ %2$s → v%3$s (built ZIP)',
+									'ran-booster'
+								),
+								branch,
+								commit,
+								bareRelease
+							)
+						: sprintf(
+								/* translators: 1: tracked branch name, 2: release version without leading v. */
+								__('%1$s → v%2$s (built ZIP)', 'ran-booster'),
+								branch,
+								bareRelease
+							)
+				);
+			} else {
+				changeLines.push(
+					commit
+						? sprintf(
+								/* translators: 1: short deployed commit hash, 2: release version without leading v. */
+								__(
+									'Tracked branch @ %1$s → v%2$s (built ZIP)',
+									'ran-booster'
+								),
+								commit,
+								bareRelease
+							)
+						: sprintf(
+								/* translators: %s: release version without leading v. */
+								__(
+									'Tracked branch → v%s (built ZIP)',
+									'ran-booster'
+								),
+								bareRelease
+							)
+				);
+			}
+		}
+		changeLines.push(
+			branch
+				? sprintf(
+						/* translators: %s: tracked branch name. */
+						__(
+							'Pushes to %s are ignored on this site.',
+							'ran-booster'
+						),
+						branch
+					)
+				: __(
+						'Pushes to the tracked branch are ignored on this site.',
+						'ran-booster'
+					)
+		);
+		const changesBox = document.createElement('div');
+		changesBox.className = 'ran-booster-switch-confirmation__changes';
+		const changesHeading = document.createElement('h5');
+		changesHeading.textContent = __('What changes', 'ran-booster');
+		const changesList = document.createElement('ul');
+		changeLines.forEach((line) => {
+			const li = document.createElement('li');
+			li.textContent = line;
+			changesList.appendChild(li);
+		});
+		changesBox.append(changesHeading, changesList);
+		container.appendChild(changesBox);
+
 		appendParagraph(
 			'ran-booster-switch-confirmation__note',
 			str('fallback_message')
@@ -2736,7 +2841,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					'data-ran-booster-switch-choice',
 					sprintf(
 						/* translators: %s: release version to install. */
-						__('Reinstall %s (current)', 'ran-booster'),
+						__('Install the %s release', 'ran-booster'),
 						matching.release_version
 					),
 					'installed'
@@ -2752,6 +2857,27 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			footer.appendChild(extraButton);
 		}
 		footer.appendChild(cancelButton);
+		const guideButton = checkStep?.querySelector?.(
+			'[data-ran-booster-release-setup-guide-open]'
+		);
+		if (guideButton) {
+			const footerEnd = document.createElement('span');
+			footerEnd.className = 'ran-booster-switch-panel__footer-end';
+			const clonedGuide =
+				typeof guideButton.cloneNode === 'function'
+					? guideButton.cloneNode(true)
+					: makeButton(
+							guideButton.className || OUTLINE_BUTTON_CLASS,
+							'data-ran-booster-release-setup-guide-open',
+							guideButton.textContent ||
+								__('Release setup guide', 'ran-booster'),
+							guideButton.getAttribute?.(
+								'data-ran-booster-release-setup-guide-open'
+							) || 'switch_panel'
+						);
+			footerEnd.appendChild(clonedGuide);
+			footer.appendChild(footerEnd);
+		}
 		container.appendChild(footer);
 
 		confirmStep.replaceChildren(container);
@@ -3060,11 +3186,11 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			details.removeAttribute?.('open');
 			trigger = details.querySelector?.('summary') || null;
 		} else {
-			const expandedTrigger = host.querySelector?.(
+			const expandedTrigger = findDisclosureTrigger(
+				host,
 				'[aria-expanded="true"]'
 			);
-			trigger =
-				expandedTrigger || host.querySelector?.('[aria-expanded]');
+			trigger = expandedTrigger || findDisclosureTrigger(host);
 			if (expandedTrigger) {
 				expandedTrigger.click?.();
 			}
@@ -3595,6 +3721,66 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 		meta.textContent = summaryText;
 		meta.hidden = false;
+		meta.removeAttribute?.('hidden');
+	}
+
+	function setSwitchFailNotice(panel, gates) {
+		const notice = panel?.querySelector?.(
+			'[data-ran-booster-switch-fail-notice]'
+		);
+		const messageEl = notice?.querySelector?.(
+			'[data-ran-booster-switch-fail-notice-message]'
+		);
+		if (
+			!notice ||
+			!messageEl ||
+			!Array.isArray(gates) ||
+			gates.length === 0
+		) {
+			return;
+		}
+		const allPassed = gates.every((gate) => gate && gate.passed === true);
+		if (allPassed) {
+			messageEl.textContent = '';
+			notice.hidden = true;
+			notice.setAttribute?.('hidden', '');
+			return;
+		}
+		const failedCount = Math.max(
+			1,
+			gates.filter(
+				(gate) =>
+					gate &&
+					(gate.state === 'is-error' || gate.state === 'is-warning')
+			).length
+		);
+		const __ =
+			(typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
+		const _n =
+			(typeof wp !== 'undefined' && wp?.i18n?._n) ||
+			((single, plural, count) => (count === 1 ? single : plural));
+		const sprintf =
+			(typeof wp !== 'undefined' && wp?.i18n?.sprintf) ||
+			((template, value) =>
+				String(template).replace('%d', String(value)));
+		messageEl.textContent =
+			failedCount === 1
+				? __(
+						"Can't switch yet. Fix the failed item, then Recheck.",
+						'ran-booster'
+					)
+				: sprintf(
+						/* translators: %d: number of failed release readiness items. */
+						_n(
+							"Can't switch yet. Fix the %d failed item, then Recheck.",
+							"Can't switch yet. Fix the %d failed items, then Recheck.",
+							failedCount,
+							'ran-booster'
+						),
+						failedCount
+					);
+		notice.hidden = false;
+		notice.removeAttribute?.('hidden');
 	}
 
 	function syncSwitchCheckFormInputs(panel) {
@@ -3727,6 +3913,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			recheckButton.textContent = __('Recheck', 'ran-booster');
 		}
 		renderSwitchReadinessGates(panel, data.gates);
+		setSwitchFailNotice(panel, data.gates);
 		const host = panel.closest?.(
 			'[data-ran-booster-ui-disclosure="package-switch-to-releases"]'
 		);
@@ -3926,9 +4113,8 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					detailsEl.removeAttribute?.('open');
 				}
 				const triggers = [
-					detailsEl?.querySelector?.('summary') ||
-						host.querySelector?.('details > summary'),
-					host.querySelector?.('[aria-expanded]'),
+					detailsEl?.querySelector?.('summary') || null,
+					findDisclosureTrigger(host),
 				];
 				triggers.forEach((trigger) => {
 					if (!trigger) {

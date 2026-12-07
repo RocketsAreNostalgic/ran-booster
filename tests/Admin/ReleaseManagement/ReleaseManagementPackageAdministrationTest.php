@@ -2008,10 +2008,10 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertIsInt( $track_position );
 		self::assertIsInt( $checklist_position );
 		self::assertIsInt( $action_position );
-		self::assertTrue( $heading_position < $track_form_position );
+		self::assertTrue( $heading_position < $checklist_position );
+		self::assertTrue( $checklist_position < $track_form_position );
 		self::assertTrue( $track_form_position < $track_position );
-		self::assertTrue( $track_position < $checklist_position );
-		self::assertTrue( $checklist_position < $action_position );
+		self::assertTrue( $track_position < $action_position );
 		self::assertStringContainsString( 'data-ran-booster-source-transition', $html );
 		self::assertStringContainsString( 'form="ran-booster-release-track-form" data-ran-booster-use-releases data-ran-booster-use-releases-ready="true" aria-disabled="false">Use releases', $html );
 		self::assertStringNotContainsString( 'form="ran-booster-release-track-form" disabled', $html );
@@ -2457,11 +2457,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
 		$html = (string) ob_get_clean();
 
-		$warning_position   = strpos( $html, 'Switching resets Automatic to Manual.' );
-		$checklist_position = strpos( $html, 'Installed identity and Update URI' );
-		self::assertIsInt( $warning_position );
-		self::assertIsInt( $checklist_position );
-		self::assertTrue( $warning_position < $checklist_position );
+		self::assertStringNotContainsString( 'Switching resets Automatic to Manual.', $html );
+		self::assertStringContainsString( 'Installed identity and Update URI', $html );
 		self::assertStringNotContainsString( 'Booster will freshly validate a matching release', $html );
 	}
 
@@ -3399,7 +3396,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 	public function test_native_switch_submits_one_exact_signed_choice_and_refuses_tampering(): void {
 		foreach ( array(
-			'installed' => array( '1.0.0', 'Reinstall 1.0.0 (current)' ),
+			'installed' => array( '1.0.0', 'Install the 1.0.0 release' ),
 			'latest'    => array( '2.0.0', 'Upgrade to 2.0.0 (latest)' ),
 			'older'     => array( '0.9.0', 'Install 0.9.0 (latest)' ),
 		) as $choice => list( $version, $button ) ) {

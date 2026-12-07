@@ -26,6 +26,7 @@ use Throwable;
 
 /**
  * @internal Fixed Core placement for repository release capabilities.
+ * @phpstan-import-type StoredSwitchCheckRecord from SwitchToReleasesCheckStore
  * @phpstan-type SwitchOption array{relationship:'newer'|'same'|'older',version_relationship:'newer'|'same'|'older',channel:'stable'|'prerelease',installed_version:string,release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,fallback_message:string,confirmed_installed_version:string}
  * @phpstan-type ReturnOption array{branch:string,commit:string,short_commit:string,branch_version:string,installed_version:string,relationship:'newer'|'same'|'older',version_relationship:'newer'|'same'|'older',is_older:bool,return_nonce:string,confirmed_return_nonce:string}
  * @phpstan-type ReturnLookupResult array{branch:string,commit:string,short_commit:string,is_default:bool,message:string}
@@ -75,8 +76,8 @@ final class ReleaseManagementControls {
 	 * @param (callable(string,string):bool)|null $return_provider_available
 	 * @param (callable(string,string):bool)|null $has_unresolved_attempt
 	 * @param (callable(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,short_commit?:string,is_default?:bool,rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null $return_branch_lookup
-	 * @param (callable(string,string):?array<string,mixed>)|null $switch_check_reader
-	 * @param (callable(string,string,array<string,mixed>):void)|null $switch_check_writer
+	 * @param (callable(string,string):?StoredSwitchCheckRecord)|null $switch_check_reader
+	 * @param (callable(string,string,array<string,mixed>,?int,?array{target:string,profile:string}):void)|null $switch_check_writer
 	 * @param (callable(string,string,int,string,string):array<string,mixed>)|null $switch_readiness_checker
 	 */
 	public function __construct(
@@ -1341,7 +1342,7 @@ final class ReleaseManagementControls {
 
 		if ( true === ( $check['cooldown_active'] ?? false ) ) {
 			$kept = $this->tracking->read_switch_check( $type, $identifier );
-			if ( null !== $kept ) {
+			if ( null !== $kept && $kept['channel'] === $channel ) {
 				return array(
 					'successful' => true,
 					'code'       => 'cooldown_active',
@@ -1358,6 +1359,19 @@ final class ReleaseManagementControls {
 			);
 		}
 
+		$check_code         = is_string( $check['code'] ?? null ) ? $check['code'] : '';
+		$repository_blocker = ReleaseTrackingOperations::repository_blocker( $status );
+		$failure_code       = is_string( $check['failure_code'] ?? null ) ? $check['failure_code'] : '';
+		$failure_reason     = is_string( $check['failure_reason'] ?? null ) ? $check['failure_reason'] : '';
+		$failure_detail     = is_string( $check['failure_detail'] ?? null ) ? $check['failure_detail'] : '';
+		if ( 'ready' !== $check_code
+			&& '' === $failure_code
+			&& '' === $failure_reason
+			&& '' === $repository_blocker
+			&& $status->eligibility()->eligible() ) {
+			$failure_reason = 'unable_to_check';
+		}
+
 		$provider_code          = is_string( $check['provider_code'] ?? null ) ? $check['provider_code'] : '';
 		$manage_credentials_url = '' !== $provider_code && current_user_can( 'manage_options' )
 			? ProviderTabLinks::link( $this->links, admin_url( 'admin.php' ), $provider_code, '&view=credentials' )
@@ -1371,13 +1385,13 @@ final class ReleaseManagementControls {
 			$status->deployment_policy(),
 			null,
 			array(
-				'repository_blocker'     => ReleaseTrackingOperations::repository_blocker( $status ),
+				'repository_blocker'     => $repository_blocker,
 				'updates_forced_off'     => $this->updates_forced_off_for_display(),
 				'manage_credentials_url' => $manage_credentials_url,
 				'checked'                => (bool) ( $check['checked'] ?? true ),
-				'failure_code'           => is_string( $check['failure_code'] ?? null ) ? $check['failure_code'] : '',
-				'failure_reason'         => is_string( $check['failure_reason'] ?? null ) ? $check['failure_reason'] : '',
-				'failure_detail'         => is_string( $check['failure_detail'] ?? null ) ? $check['failure_detail'] : '',
+				'failure_code'           => $failure_code,
+				'failure_reason'         => $failure_reason,
+				'failure_detail'         => $failure_detail,
 				'provider_access_reason' => is_string( $check['provider_access_reason'] ?? null ) ? $check['provider_access_reason'] : null,
 			)
 		);
@@ -1394,11 +1408,20 @@ final class ReleaseManagementControls {
 				'gates'           => $readiness['gates'],
 			)
 		);
-		if ( null === $record ) {
+		if ( null === $record || ( 'ready' !== $check_code && $record['is_ready'] ) ) {
 			return $this->preflight_error_payload( 'unable_to_check' );
 		}
 
-		$this->tracking->save_switch_check( $type, $identifier, $record );
+		$raw_context   = is_array( $check['check_context'] ?? null ) ? $check['check_context'] : null;
+		$check_context = null !== $raw_context
+			&& is_string( $raw_context['target'] ?? null )
+			&& is_string( $raw_context['profile'] ?? null )
+			? array(
+				'target'  => $raw_context['target'],
+				'profile' => $raw_context['profile'],
+			)
+			: null;
+		$this->tracking->save_switch_check( $type, $identifier, $record, $revision, $check_context );
 		$payload = $this->format_switch_check_payload( $record, $type, $status, false );
 		if ( is_array( $check['rate_limit'] ?? null ) ) {
 			$payload['rate_limit'] = $check['rate_limit'];
@@ -1415,24 +1438,7 @@ final class ReleaseManagementControls {
 	}
 
 	/**
-	 * @param array{
-	 *   checked_at: int,
-	 *   channel: 'stable'|'prerelease',
-	 *   release_tag: string,
-	 *   release_version: string,
-	 *   passed_count: int,
-	 *   total_count: int,
-	 *   is_ready: bool,
-	 *   gates: list<array{
-	 *     key: string,
-	 *     label: string,
-	 *     state: 'is-ok'|'is-warning'|'is-error'|'is-pending'|'is-neutral',
-	 *     passed: bool,
-	 *     message: string,
-	 *     fix_url: ?string,
-	 *     fix_label: ?string
-	 *   }>
-	 * } $record
+	 * @param StoredSwitchCheckRecord $record
 	 * @return array<string, mixed>
 	 */
 	private function format_switch_check_payload(
@@ -1441,41 +1447,23 @@ final class ReleaseManagementControls {
 		ReleaseTrackingStatus $status,
 		bool $cooldown_active
 	): array {
-		$summary      = SwitchToReleasesCheckStore::format_closed_summary( $record );
-		$checked_at   = $record['checked_at'];
-		$checked_on   = (string) wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $checked_at );
-		$checked_html = '' !== $checked_on
-			/* translators: %s is the date and time of the last check. */
-			? sprintf( esc_html__( 'Checked %s', 'ran-booster' ), '<time datetime="' . esc_attr( gmdate( 'Y-m-d\TH:i:s\Z', $checked_at ) ) . '">' . esc_html( $checked_on ) . '</time>' )
-			: '';
-		$release_ref  = '' !== $record['release_tag'] ? $record['release_tag'] : $record['release_version'];
-		$release_line = '' !== $release_ref
-			/* translators: %s: release tag or version checked, for example v1.2.0. */
-			? sprintf( __( 'Checked release %s', 'ran-booster' ), $release_ref )
-			: '';
-		$policy  = $this->request_boundary( $this->updates_forced_off, null );
-		$blocker = $this->switch_blocker( $type, $status, $record['channel'], $policy );
+		$checked_at = $record['checked_at'];
+		$checked_on = (string) wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $checked_at );
+		$policy     = $this->request_boundary( $this->updates_forced_off, null );
+		$blocker    = $this->switch_blocker( $type, $status, $record['channel'], $policy );
 
 		return array(
-			'gates'                => $record['gates'],
-			'passed_count'         => $record['passed_count'],
-			'total_count'          => $record['total_count'],
-			'is_ready'             => $record['is_ready'],
-			'checked_at'           => $checked_at,
-			'checked_text'         => $checked_on,
-			'checked_iso'          => gmdate( 'Y-m-d\TH:i:s\Z', $checked_at ),
-			'channel'              => $record['channel'],
-			'release_tag'          => $record['release_tag'],
-			'release_version'      => $record['release_version'],
-			'summary_text'         => $summary['text'],
-			'summary_html'         => $summary['html'],
-			'summary_date_text'    => $summary['date_text'],
-			'summary_datetime_iso' => $summary['datetime_iso'],
-			'checked_html'         => $checked_html,
-			'release_line'         => $release_line,
-			'cooldown_active'      => $cooldown_active,
-			'message'              => $cooldown_active ? __( 'Checked just now. Showing the last check result.', 'ran-booster' ) : '',
-			'can_switch'           => $record['is_ready'] && '' === $blocker,
+			'gates'           => $record['gates'],
+			'checked_text'    => $checked_on,
+			'checked_iso'     => gmdate( 'Y-m-d\TH:i:s\Z', $checked_at ),
+			'channel'         => $record['channel'],
+			'release_tag'     => $record['release_tag'],
+			'release_version' => $record['release_version'],
+			'summary_text'    => SwitchToReleasesCheckStore::format_closed_summary( $record ),
+			'release_line'    => SwitchToReleasesCheckStore::format_release_line( $record ),
+			'cooldown_active' => $cooldown_active,
+			'message'         => $cooldown_active ? __( 'Checked just now. Showing the last check result.', 'ran-booster' ) : '',
+			'can_switch'      => $record['is_ready'] && '' === $blocker,
 		);
 	}
 

@@ -23,6 +23,9 @@ function createFakeDom({
 	reinstallDisabled = false,
 	branchCheckDisabled = false,
 	includeReadinessGuide = false,
+	includeAdvancedDisclosure = false,
+	branch = 'main',
+	commit = 'a1b2c3d',
 } = {}) {
 	const documentListeners = [];
 	const mutationObservers = [];
@@ -235,6 +238,30 @@ function createFakeDom({
 				}
 				this.parentNode = null;
 			}
+		}
+
+		cloneNode(deep = false) {
+			const clone = new FakeElement(this.tagName);
+			clone.id = this.id;
+			clone.className = this.className;
+			clone.type = this.type;
+			clone.name = this.name;
+			clone.value = this.value;
+			clone.href = this.href;
+			clone.hidden = this.hidden;
+			clone.disabled = this.disabled;
+			clone.checked = this.checked;
+			clone.open = this.open;
+			clone._textContent = this._textContent;
+			for (const [k, v] of this.attributes.entries()) {
+				clone.setAttribute(k, v);
+			}
+			if (deep) {
+				for (const child of this.children) {
+					clone.appendChild(child.cloneNode(true));
+				}
+			}
+			return clone;
 		}
 
 		addEventListener(type, fn, capture = false) {
@@ -646,6 +673,12 @@ function createFakeDom({
 		'data-ran-booster-switch-check-nonces',
 		JSON.stringify({ stable: 'chk-stable', prerelease: 'chk-preview' })
 	);
+	if (branch) {
+		panel.setAttribute('data-ran-booster-switch-branch', branch);
+	}
+	if (commit) {
+		panel.setAttribute('data-ran-booster-switch-commit', commit);
+	}
 
 	const checkStep = new FakeElement('div');
 	checkStep.setAttribute('data-ran-booster-switch-releases-step', 'check');
@@ -700,6 +733,50 @@ function createFakeDom({
 	const gateList = new FakeElement('ul');
 	gateList.setAttribute('data-ran-booster-switch-readiness-list', '');
 	checkStep.appendChild(gateList);
+
+	const failNotice = new FakeElement('div');
+	failNotice.setAttribute('role', 'alert');
+	failNotice.setAttribute('data-ran-booster-switch-fail-notice', '');
+	failNotice.hidden = true;
+	failNotice.setAttribute('hidden', '');
+	const failNoticeMsg = new FakeElement('p');
+	failNoticeMsg.setAttribute(
+		'data-ran-booster-switch-fail-notice-message',
+		''
+	);
+	failNotice.appendChild(failNoticeMsg);
+	checkStep.appendChild(failNotice);
+
+	let advancedDisclosureHost = null;
+	let advancedDisclosureDetails = null;
+	let advancedDisclosureTrigger = null;
+	if (includeAdvancedDisclosure) {
+		advancedDisclosureHost = new FakeElement('div');
+		advancedDisclosureHost.setAttribute(
+			'data-ran-booster-ui-disclosure',
+			'package-switch-advanced-release'
+		);
+		if (mountedDisclosure) {
+			advancedDisclosureTrigger = new FakeElement('div');
+			advancedDisclosureTrigger.setAttribute('role', 'button');
+			advancedDisclosureTrigger.setAttribute('aria-expanded', 'false');
+			advancedDisclosureTrigger.textContent =
+				'Advanced: choose a release';
+			advancedDisclosureHost.appendChild(advancedDisclosureTrigger);
+		} else {
+			advancedDisclosureDetails = new FakeElement('details');
+			advancedDisclosureDetails.setAttribute(
+				'data-ran-booster-ui-disclosure-fallback',
+				''
+			);
+			advancedDisclosureTrigger = new FakeElement('summary');
+			advancedDisclosureTrigger.textContent =
+				'Advanced: choose a release';
+			advancedDisclosureDetails.appendChild(advancedDisclosureTrigger);
+			advancedDisclosureHost.appendChild(advancedDisclosureDetails);
+		}
+		checkStep.appendChild(advancedDisclosureHost);
+	}
 
 	const checkForm = new FakeElement('form');
 	checkForm.setAttribute('data-ran-booster-switch-check-form', '');
@@ -876,6 +953,11 @@ function createFakeDom({
 		confirmStep,
 		checkNotice,
 		checkNoticeMsg,
+		failNotice,
+		failNoticeMsg,
+		advancedDisclosureHost,
+		advancedDisclosureDetails,
+		advancedDisclosureTrigger,
 		gateList,
 		checkForm,
 		checkChannelInput,
@@ -934,12 +1016,15 @@ function bootSwitchRuntime({
 				__(text) {
 					return text;
 				},
+				_n(single, plural, count) {
+					return count === 1 ? single : plural;
+				},
 				sprintf(format, ...args) {
-					let out = format.replace(/%(\d+)\$s/g, (_, idx) =>
+					let out = format.replace(/%(\d+)\$[sd]/g, (_, idx) =>
 						String(args[Number(idx) - 1] ?? '')
 					);
 					let i = 0;
-					out = out.replace(/%s/g, () => String(args[i++] ?? ''));
+					out = out.replace(/%[sd]/g, () => String(args[i++] ?? ''));
 					return out;
 				},
 			},
@@ -1292,7 +1377,7 @@ test('same version shows notice copy without consent checkbox', async () => {
 		'[data-ran-booster-switch-confirm]'
 	);
 	assert.equal(confirmBtn.disabled, false);
-	assert.equal(confirmBtn.textContent, 'Reinstall 1.5.0 (current)');
+	assert.equal(confirmBtn.textContent, 'Install the 1.5.0 release');
 });
 
 test('older release disables confirm until consent checkbox is checked and sends signed older tokens', async () => {
@@ -1611,7 +1696,7 @@ test('both choices submit their exact preflight tuple in one click when matching
 		);
 		assert.ok(matchingBtn);
 		assert.ok(latestBtn);
-		assert.match(matchingBtn.textContent, /Reinstall 1\.0\.0/);
+		assert.match(matchingBtn.textContent, /Install the 1\.0\.0 release/);
 		assert.match(latestBtn.textContent, /Upgrade to 1\.1\.0/);
 		env.confirmStep.querySelector(selector).dispatchClick();
 		const field = (name) =>
@@ -2194,4 +2279,329 @@ test('Release setup guide button opens Dialog in both switch_panel and readiness
 		false
 	);
 	assert.equal(fallbackEnv.guideDetails.open, true);
+});
+
+test('readiness check updates fail-line error notice for singular, plural, and all-pass results', async () => {
+	const responses = [
+		{
+			gates: [
+				{
+					key: 'provider_access',
+					label: 'Access',
+					state: 'is-ok',
+					passed: true,
+					message: 'OK',
+				},
+				{
+					key: 'update_uri',
+					label: 'Update URI',
+					state: 'is-error',
+					passed: false,
+					message: 'Missing',
+				},
+			],
+		},
+		{
+			gates: [
+				{
+					key: 'provider_access',
+					label: 'Access',
+					state: 'is-error',
+					passed: false,
+					message: 'Denied',
+				},
+				{
+					key: 'update_uri',
+					label: 'Update URI',
+					state: 'is-error',
+					passed: false,
+					message: 'Missing',
+				},
+				{
+					key: 'release_assets',
+					label: 'Assets',
+					state: 'is-warning',
+					passed: false,
+					message: 'Wait',
+				},
+			],
+		},
+		{
+			gates: [
+				{
+					key: 'provider_access',
+					label: 'Access',
+					state: 'is-ok',
+					passed: true,
+					message: 'OK',
+				},
+				{
+					key: 'update_uri',
+					label: 'Update URI',
+					state: 'is-ok',
+					passed: true,
+					message: 'OK',
+				},
+			],
+		},
+	];
+	let call = 0;
+	const env = bootSwitchRuntime({
+		domOptions: { hasKept: true, startsOpen: true },
+		async fetchImpl() {
+			const next = responses[call++];
+			return {
+				ok: true,
+				async json() {
+					return {
+						successful: true,
+						code: 'checked',
+						data: {
+							gates: next.gates,
+							can_switch: next.gates.every((g) => g.passed),
+							summary_text: 'Checked',
+						},
+					};
+				},
+			};
+		},
+	});
+
+	await env.triggerFormSubmit(env.checkForm, env.recheckButton);
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(env.failNotice.hidden, false);
+	assert.equal(
+		env.failNoticeMsg.textContent,
+		"Can't switch yet. Fix the failed item, then Recheck."
+	);
+
+	await env.triggerFormSubmit(env.checkForm, env.recheckButton);
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(env.failNotice.hidden, false);
+	assert.equal(
+		env.failNoticeMsg.textContent,
+		"Can't switch yet. Fix the 3 failed items, then Recheck."
+	);
+
+	await env.triggerFormSubmit(env.checkForm, env.recheckButton);
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(env.failNotice.hidden, true);
+	assert.equal(env.failNoticeMsg.textContent, '');
+});
+
+test('nested Advanced: choose a release disclosure does not confuse outer open state, auto-check, or branch locks', async () => {
+	for (const mountedDisclosure of [false, true]) {
+		let fetches = 0;
+		const env = bootSwitchRuntime({
+			domOptions: {
+				hasKept: true,
+				startsOpen: false,
+				mountedDisclosure,
+				includeAdvancedDisclosure: true,
+			},
+			async fetchImpl() {
+				fetches += 1;
+				return {
+					ok: true,
+					async json() {
+						return { successful: true, code: 'ready', data: {} };
+					},
+				};
+			},
+		});
+
+		assert.equal(
+			env.reinstallButton.getAttribute('data-ran-booster-switch-locked'),
+			null
+		);
+
+		// Opening the outer disclosure locks Branch controls.
+		env.openDisclosure();
+		assert.equal(
+			env.reinstallButton.getAttribute('data-ran-booster-switch-locked'),
+			'1'
+		);
+
+		// Toggling the nested Advanced disclosure leaves outer open state & locks intact.
+		if (env.advancedDisclosureDetails) {
+			env.advancedDisclosureDetails.open = true;
+			env.advancedDisclosureDetails.setAttribute('open', '');
+		} else {
+			env.advancedDisclosureTrigger.setAttribute('aria-expanded', 'true');
+		}
+		env.triggerMutations();
+		assert.equal(
+			env.reinstallButton.getAttribute('data-ran-booster-switch-locked'),
+			'1'
+		);
+
+		// Closing the nested disclosure must NOT unlock Branch controls while outer is open.
+		if (env.advancedDisclosureDetails) {
+			env.advancedDisclosureDetails.open = false;
+			env.advancedDisclosureDetails.removeAttribute('open');
+		} else {
+			env.advancedDisclosureTrigger.setAttribute(
+				'aria-expanded',
+				'false'
+			);
+		}
+		env.triggerMutations();
+		assert.equal(
+			env.reinstallButton.getAttribute('data-ran-booster-switch-locked'),
+			'1'
+		);
+
+		// Closing the outer disclosure unlocks Branch controls.
+		env.closeDisclosure();
+		assert.equal(
+			env.reinstallButton.getAttribute('data-ran-booster-switch-locked'),
+			null
+		);
+		assert.equal(fetches, 0);
+	}
+});
+
+test('inline Step 2 confirmation renders What changes, primary-first actions, and Release setup guide button', async () => {
+	const dialogCalls = [];
+	const env = bootSwitchRuntime({
+		domOptions: {
+			hasKept: true,
+			startsOpen: true,
+			branch: 'main',
+			commit: 'a1b2c3d',
+		},
+		openDialogImpl(trigger, content, options) {
+			dialogCalls.push({ trigger, content, options });
+			return { close() {}, teardown() {} };
+		},
+		async fetchImpl() {
+			return {
+				ok: true,
+				async json() {
+					return {
+						successful: true,
+						code: 'ready',
+						data: {
+							installed_version: '1.0.0',
+							release_version: '2.0.0',
+							release_identity: '201',
+							release_tag: 'v2.0.0',
+							confirmed_release_nonce: 'nonce-201',
+							version_relationship: 'newer',
+						},
+					};
+				},
+			};
+		},
+	});
+
+	await env.triggerSubmit();
+	assert.match(env.confirmStep.textContent, /What changes/);
+	assert.match(
+		env.confirmStep.textContent,
+		/main @ a1b2c3d → v2\.0\.0 \(built ZIP\)/
+	);
+	assert.match(
+		env.confirmStep.textContent,
+		/Pushes to main are ignored on this site\./
+	);
+
+	const footer = env.confirmStep.querySelector(
+		'.ran-booster-switch-panel__footer'
+	);
+	assert.ok(footer);
+	const buttons = footer.querySelectorAll('button');
+	assert.equal(
+		buttons[0].getAttribute('data-ran-booster-switch-confirm'),
+		''
+	);
+	assert.equal(
+		buttons[1].getAttribute('data-ran-booster-switch-releases-cancel'),
+		''
+	);
+	const footerEnd = footer.querySelector(
+		'.ran-booster-switch-panel__footer-end'
+	);
+	assert.ok(footerEnd);
+	const confirmGuide = footerEnd.querySelector(
+		'[data-ran-booster-release-setup-guide-open]'
+	);
+	assert.ok(confirmGuide);
+	confirmGuide.dispatchClick();
+	assert.equal(dialogCalls.length, 1);
+	assert.equal(dialogCalls[0].content, env.guideContent);
+
+	// Without a deployed commit, omits "@ <commit>".
+	const noCommitEnv = bootSwitchRuntime({
+		domOptions: {
+			hasKept: true,
+			startsOpen: true,
+			branch: 'develop',
+			commit: '',
+		},
+		async fetchImpl() {
+			return {
+				ok: true,
+				async json() {
+					return {
+						successful: true,
+						code: 'ready',
+						data: {
+							installed_version: '1.0.0',
+							release_version: '2.0.0',
+							release_identity: '202',
+							release_tag: 'v2.0.0',
+							confirmed_release_nonce: 'nonce-202',
+							version_relationship: 'newer',
+						},
+					};
+				},
+			};
+		},
+	});
+	await noCommitEnv.triggerSubmit();
+	assert.match(
+		noCommitEnv.confirmStep.textContent,
+		/develop → v2\.0\.0 \(built ZIP\)/
+	);
+	assert.doesNotMatch(noCommitEnv.confirmStep.textContent, /develop @/);
+});
+
+test('mismatched-channel cooldown response shows notice without applying stale gates or changing can_switch', async () => {
+	const env = bootSwitchRuntime({
+		domOptions: { hasKept: true, startsOpen: true },
+		async fetchImpl() {
+			return {
+				ok: true,
+				async json() {
+					return {
+						successful: false,
+						code: 'cooldown_active',
+						data: {
+							cooldown_active: true,
+							message: 'Checked just now. Try again in a minute.',
+						},
+					};
+				},
+			};
+		},
+	});
+
+	env.submitButton.dataset.ranBoosterUseReleasesReady = 'false';
+	env.submitButton.setAttribute('aria-disabled', 'true');
+	const existingItem = env.doc.createElement('li');
+	existingItem.textContent = 'Existing gate row';
+	env.gateList.appendChild(existingItem);
+
+	await env.triggerFormSubmit(env.checkForm, env.recheckButton);
+	await new Promise((r) => setTimeout(r, 0));
+
+	assert.equal(env.checkNotice.hidden, false);
+	assert.equal(
+		env.checkNoticeMsg.textContent,
+		'Checked just now. Try again in a minute.'
+	);
+	assert.equal(env.gateList.children.length, 1);
+	assert.equal(env.gateList.children[0].textContent, 'Existing gate row');
+	assert.equal(env.submitButton.getAttribute('aria-disabled'), 'true');
 });

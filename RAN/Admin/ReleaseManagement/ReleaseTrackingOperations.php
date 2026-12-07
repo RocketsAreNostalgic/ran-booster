@@ -11,7 +11,10 @@ use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\Logging\BoosterLogger;
 use RAN\PackageSource;
 
-/** @internal Owns ordinary release status reads and exact typed release mutations. */
+/**
+ * @internal Owns ordinary release status reads and exact typed release mutations.
+ * @phpstan-import-type StoredSwitchCheckRecord from SwitchToReleasesCheckStore
+ */
 final class ReleaseTrackingOperations {
 	/** Refresh failures that mean a check ran and should have stored its row. */
 	private const CHECKED_CODES = array( 'refresh_newer_while_off', 'refresh_current_while_off', 'refresh_rejected', 'refresh_rate_limited', 'refresh_check_failed' );
@@ -43,10 +46,10 @@ final class ReleaseTrackingOperations {
 	/** @var (\Closure(string,string):bool)|null */
 	private readonly ?\Closure $unresolved_attempt_check;
 
-	/** @var (\Closure(string,string):?array<string,mixed>)|null */
+	/** @var (\Closure(string,string):?StoredSwitchCheckRecord)|null */
 	private readonly ?\Closure $switch_check_reader;
 
-	/** @var (\Closure(string,string,array<string,mixed>):void)|null */
+	/** @var (\Closure(string,string,array<string,mixed>,?int,?array{target:string,profile:string}):void)|null */
 	private readonly ?\Closure $switch_check_writer;
 
 	/** @var (\Closure(string,string,int,string,string):array<string,mixed>)|null */
@@ -60,8 +63,8 @@ final class ReleaseTrackingOperations {
 	 * @param (callable(string,string):bool)|null $return_provider_available
 	 * @param (callable(string,string):bool)|null $has_unresolved_attempt
 	 * @param (callable(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,short_commit?:string,is_default?:bool,rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null $return_branch_lookup
-	 * @param (callable(string,string):?array<string,mixed>)|null $switch_check_reader
-	 * @param (callable(string,string,array<string,mixed>):void)|null $switch_check_writer
+	 * @param (callable(string,string):?StoredSwitchCheckRecord)|null $switch_check_reader
+	 * @param (callable(string,string,array<string,mixed>,?int,?array{target:string,profile:string}):void)|null $switch_check_writer
 	 * @param (callable(string,string,int,string,string):array<string,mixed>)|null $switch_readiness_checker
 	 */
 	public function __construct(
@@ -108,31 +111,14 @@ final class ReleaseTrackingOperations {
 	/**
 	 * Read the kept Switch to releases check record without provider requests (#1476).
 	 *
-	 * @return array{
-	 *   checked_at: int,
-	 *   channel: 'stable'|'prerelease',
-	 *   release_tag: string,
-	 *   release_version: string,
-	 *   passed_count: int,
-	 *   total_count: int,
-	 *   is_ready: bool,
-	 *   gates: list<array{
-	 *     key: string,
-	 *     label: string,
-	 *     state: 'is-ok'|'is-warning'|'is-error'|'is-pending'|'is-neutral',
-	 *     passed: bool,
-	 *     message: string,
-	 *     fix_url: ?string,
-	 *     fix_label: ?string
-	 *   }>
-	 * }|null
+	 * @return StoredSwitchCheckRecord|null
 	 */
 	public function read_switch_check( string $type, string $identifier ): ?array {
 		if ( null === $this->switch_check_reader ) {
 			return null;
 		}
 		try {
-			return SwitchToReleasesCheckStore::normalize_record( ( $this->switch_check_reader )( $type, $identifier ) );
+			return ( $this->switch_check_reader )( $type, $identifier );
 		} catch ( \Throwable ) {
 			return null;
 		}
@@ -141,18 +127,20 @@ final class ReleaseTrackingOperations {
 	/**
 	 * Persist a validated Switch to releases readiness check record (#1476).
 	 *
-	 * @param array<string, mixed> $record
+	 * @param array<string, mixed>                        $record
+	 * @param array{target: string, profile: string}|null $expected_context
 	 */
-	public function save_switch_check( string $type, string $identifier, array $record ): void {
+	public function save_switch_check(
+		string $type,
+		string $identifier,
+		array $record,
+		?int $expected_source_revision = null,
+		?array $expected_context = null
+	): void {
 		if ( null === $this->switch_check_writer ) {
 			return;
 		}
-		try {
-			( $this->switch_check_writer )( $type, $identifier, $record );
-		} catch ( \Throwable $failure ) {
-			// Best-effort persistence: never break the live check response if the store write fails.
-			unset( $failure );
-		}
+		( $this->switch_check_writer )( $type, $identifier, $record, $expected_source_revision, $expected_context );
 	}
 
 	/**

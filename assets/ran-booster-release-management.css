@@ -256,6 +256,12 @@
 	gap: var(--ran-booster-space-12);
 }
 
+.ran-booster-admin .ran-booster-switch-to-releases [hidden],
+.ran-booster-admin .ran-booster-switch-releases-step[hidden],
+.ran-booster-admin .ran-booster-return-step[hidden] {
+	display: none;
+}
+
 .ran-booster-admin .ran-booster-release-return-form {
 	margin-block-start: 0;
 }
@@ -325,6 +331,53 @@
 .ran-booster-admin .ran-booster-switch-releases-meta {
 	color: var(--ran-booster-text-subtle);
 	font-weight: 400;
+}
+
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure="package-switch-to-releases"]
+	> *
+	> .ran-booster-ui-disclosure
+	> .ran-booster-ui-disclosure__header
+	> [role="button"]
+	> :first-child {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-4) var(--ran-booster-space-12);
+}
+
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure="package-switch-to-releases"]
+	.ran-booster-ui-disclosure__meta,
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure="package-switch-to-releases"]
+	> details[data-ran-booster-ui-disclosure-fallback]
+	> summary
+	> [data-ran-booster-ui-disclosure-meta] {
+	margin-inline: auto 0;
+	color: var(--ran-booster-text-subtle);
+	font-size: var(--ran-booster-font-size-sm);
+	font-weight: 400;
+}
+
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure="package-switch-to-releases"]
+	.ran-booster-ui-disclosure__meta:has(
+		[data-ran-booster-switch-releases-meta][hidden]
+	) {
+	display: none;
+}
+
+@media screen and (max-width: 480px) {
+	.ran-booster-admin
+		[data-ran-booster-ui-disclosure="package-switch-to-releases"]
+		> *
+		> .ran-booster-ui-disclosure
+		> .ran-booster-ui-disclosure__header
+		.ran-booster-ui-disclosure__meta {
+		flex: 1 1 100%;
+		margin-inline: 0;
+	}
 }
 
 .ran-booster-release-setup-guide__content {

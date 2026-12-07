@@ -51,7 +51,7 @@ final class SwitchToReleasesPanelTest extends TestCase {
 
 		self::assertSame( array(), $tracking->calls, 'Rendering with kept switch check makes zero provider calls.' );
 		self::assertStringContainsString( 'data-ran-booster-switch-releases-has-kept="1"', $html );
-		self::assertStringContainsString( '7 of 8 ready · checked <time datetime="2026-12-02T14:30:00Z">2026-12-02</time>', $html );
+		self::assertStringContainsString( '7 of 8 ready · checked 2026-12-02', $html );
 		self::assertStringContainsString( '>Recheck</button>', $html );
 		self::assertStringContainsString( 'Checked release v1.4.0', $html );
 		self::assertStringContainsString( 'Checked <time datetime="2026-12-02T14:30:00Z">2026-12-02 14:30</time>', $html );
@@ -60,6 +60,125 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		self::assertStringContainsString( 'Checked once version header matches.', $html );
 		self::assertStringNotContainsString( 'ran-booster-readiness-warnings', $html, 'Warnings are never shown in Switch to releases.' );
 		self::assertStringContainsString( 'data-ran-booster-use-releases-ready="false" aria-disabled="true"', $html );
+		// AiVZu: static error notice (role="alert") below 8 gates and above Recheck row.
+		self::assertStringContainsString( 'role="alert" data-ran-booster-switch-fail-notice', $html );
+		self::assertStringContainsString( 'Can&#039;t switch yet. Fix the failed item, then Recheck.', $html );
+		self::assertStringNotContainsString( 'Switching resets Automatic to Manual.', $html );
+		// AiVZ0: closed "Advanced: choose a release" disclosure below 8 gates and above Recheck row.
+		$gates_pos    = strpos( $html, 'data-ran-booster-switch-readiness-list' );
+		$fail_pos     = strpos( $html, 'data-ran-booster-switch-fail-notice' );
+		$advanced_pos = strpos( $html, 'data-ran-booster-ui-disclosure="package-switch-advanced-release"' );
+		$preview_pos  = strpos( $html, 'Include preview releases' );
+		$recheck_pos  = strpos( $html, 'data-ran-booster-switch-check-form' );
+		self::assertIsInt( $gates_pos );
+		self::assertIsInt( $fail_pos );
+		self::assertIsInt( $advanced_pos );
+		self::assertIsInt( $preview_pos );
+		self::assertIsInt( $recheck_pos );
+		self::assertTrue( $gates_pos < $fail_pos );
+		self::assertTrue( $fail_pos < $advanced_pos );
+		self::assertTrue( $advanced_pos < $preview_pos );
+		self::assertTrue( $preview_pos < $recheck_pos );
+		self::assertDoesNotMatchRegularExpression( '/<details\s+id="ran-booster-switch-advanced-release"[^>]*\sopen\b/', $html );
+	}
+
+	public function test_switch_panel_omits_automatic_reset_warning_and_renders_plural_fail_notice(): void {
+		$gates             = self::sample_gates( 6 );
+		$gates[6]['state'] = 'is-error';
+		$gates[7]['state'] = 'is-warning';
+		$kept              = SwitchToReleasesCheckStore::normalize_record(
+			array(
+				'checked_at' => 1796212800,
+				'channel'    => 'stable',
+				'gates'      => $gates,
+			)
+		);
+		self::assertNotNull( $kept );
+
+		$tracking                    = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch', 'plugin', deployment_policy: 'automatic' ) );
+		$tracking->kept_switch_check = $kept;
+		$controls                    = ReleaseManagementFixture::controls( $tracking );
+		$package                     = new PackageProjection( 'branch', 'plugin', 3, '', 'main' );
+
+		ob_start();
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
+		$html = (string) ob_get_clean();
+
+		self::assertStringNotContainsString( 'Switching resets Automatic to Manual.', $html );
+		self::assertStringContainsString( 'Can&#039;t switch yet. Fix the 2 failed items, then Recheck.', $html );
+	}
+
+	public function test_switch_confirmation_renders_what_changes_same_version_label_and_confirm_first_footer(): void {
+		$package = new PackageProjection( 'branch', 'plugin', 3, '', 'main', 'abc1234' );
+		$status  = new \RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus(
+			'plugin',
+			'example/example.php',
+			'branch',
+			3,
+			'101',
+			'manual',
+			new \RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility(
+				\RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility::ELIGIBLE,
+				'https://github.com/example/example',
+				'example'
+			),
+			new \RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight(
+				\RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight::READY,
+				'example',
+				'1.0.0',
+				'https://github.com/example/example/releases/tag/v1.0.0'
+			),
+			'example',
+			'1.0.0',
+			'1.0.0',
+			false,
+			'2026-07-24T20:00:00+00:00',
+			'',
+			'',
+			'stable'
+		);
+		ob_start();
+		( new ReleaseManagementDisplay() )->render_settings(
+			$package,
+			$status,
+			$package->settings_url(),
+			'stable',
+			array(
+				'enable'               => 'nonce-enable',
+				'preflight_stable'     => 'nonce-pf-stable',
+				'preflight_prerelease' => 'nonce-pf-preview',
+			),
+			switch_confirmation: array(
+				'relationship'                => 'same',
+				'channel'                     => 'stable',
+				'installed_version'           => '1.0.0',
+				'release_version'             => '1.0.0',
+				'release_identity'            => 'rel-1',
+				'release_tag'                 => 'v1.0.0',
+				'artifact_identity'           => 'asset-1',
+				'artifact_sha256'             => str_repeat( 'a', 64 ),
+				'confirmed_release_nonce'     => 'nonce-confirmed',
+				'fallback_message'            => '',
+				'confirmed_installed_version' => '1.0.0',
+			)
+		);
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( '<h5>What changes</h5>', $html );
+		self::assertStringContainsString( 'main @ abc1234 → v1.0.0 (built ZIP)', $html );
+		self::assertStringContainsString( 'Pushes to main are ignored on this site.', $html );
+		self::assertStringContainsString( '>Install the 1.0.0 release</button>', $html );
+		self::assertStringNotContainsString( 'Reinstall 1.0.0 (current)', $html );
+
+		$confirm_section = substr( $html, (int) strpos( $html, 'data-ran-booster-switch-confirmation' ) );
+		$confirm_btn_pos = strpos( $confirm_section, '>Install the 1.0.0 release</button>' );
+		$cancel_pos      = strpos( $confirm_section, '>Cancel</a>' );
+		$guide_pos       = strpos( $confirm_section, 'data-ran-booster-release-setup-guide-open="switch_panel"' );
+		self::assertIsInt( $confirm_btn_pos );
+		self::assertIsInt( $cancel_pos );
+		self::assertIsInt( $guide_pos );
+		self::assertTrue( $confirm_btn_pos < $cancel_pos, 'Confirm button must appear before Cancel.' );
+		self::assertTrue( $cancel_pos < $guide_pos, 'Release setup guide must appear right-aligned after Cancel.' );
 	}
 
 	public function test_switch_panel_omits_closed_count_before_first_check_and_renders_setup_guide_in_both_placements(): void {
@@ -208,9 +327,15 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		self::assertTrue( $response['data']['can_switch'] );
 		self::assertFalse( $response['data']['cooldown_active'] );
 		self::assertCount( 8, $response['data']['gates'] );
+		self::assertArrayNotHasKey( 'summary_html', $response['data'] );
+		self::assertArrayNotHasKey( 'checked_html', $response['data'] );
+		self::assertArrayNotHasKey( 'passed_count', $response['data'] );
+		self::assertArrayNotHasKey( 'total_count', $response['data'] );
+		self::assertArrayNotHasKey( 'is_ready', $response['data'] );
+		self::assertArrayNotHasKey( 'checked_at', $response['data'] );
 		self::assertSame( array( 'check_switch_readiness', 'save_switch_check' ), array_column( $tracking->calls, 0 ) );
 
-		// Cooldown response replays the kept check with cooldown_active=true and cooldown notice message.
+		// Cooldown response replays the kept check when the stored channel matches the requested channel.
 		$tracking->kept_switch_check   = $record;
 		$tracking->switch_check_result = array(
 			'successful'      => true,
@@ -229,6 +354,65 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		self::assertTrue( $cooldown['successful'] );
 		self::assertTrue( $cooldown['data']['cooldown_active'] );
 		self::assertSame( 'Checked just now. Showing the last check result.', $cooldown['data']['message'] );
+
+		// Stable -> Preview -> Stable within cooldown must NOT replay Preview's kept observation for Stable.
+		$preview_record = SwitchToReleasesCheckStore::normalize_record(
+			array(
+				'checked_at'      => $checked_at,
+				'channel'         => 'prerelease',
+				'release_tag'     => 'v2.1.0-beta.1',
+				'release_version' => '2.1.0-beta.1',
+				'gates'           => self::sample_gates( 8 ),
+			)
+		);
+		self::assertNotNull( $preview_record );
+		$tracking->kept_switch_check = $preview_record;
+		$mismatched_cooldown         = $controls->process_switch_check_request(
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'release_channel'          => 'stable',
+				'_wpnonce'                 => $nonce,
+			)
+		);
+		self::assertFalse( $mismatched_cooldown['successful'] );
+		self::assertSame( 'cooldown_active', $mismatched_cooldown['code'] );
+		self::assertSame( 'Checked just now. Try again in a minute.', $mismatched_cooldown['data']['message'] );
+		self::assertArrayNotHasKey( 'gates', $mismatched_cooldown['data'] );
+		self::assertArrayNotHasKey( 'can_switch', $mismatched_cooldown['data'] );
+	}
+
+	public function test_switch_check_controller_fails_closed_when_facade_returns_non_ready_without_failure_facts(): void {
+		$tracking                      = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch', 'plugin' ) );
+		$tracking->switch_check_result = array(
+			'successful'      => true,
+			'code'            => 'checked',
+			'cooldown_active' => false,
+			'checked'         => true,
+			'checked_at'      => 1796212800,
+			'failure_code'    => '',
+			'failure_reason'  => '',
+			'provider_code'   => 'gh',
+		);
+		$controls                      = ReleaseManagementFixture::controls( $tracking );
+		$nonce                         = 'nonce-for-' . $tracking->nonce_action( 'preflight', 'plugin', 'example/example.php', 3, 'stable' );
+
+		$response = $controls->process_switch_check_request(
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'release_channel'          => 'stable',
+				'_wpnonce'                 => $nonce,
+			)
+		);
+		self::assertTrue( $response['successful'] );
+		self::assertSame( 'checked', $response['code'] );
+		self::assertFalse( $response['data']['can_switch'] );
+		self::assertStringStartsWith( '0 of 8 ready', $response['data']['summary_text'] );
+		self::assertNotNull( $tracking->kept_switch_check );
+		self::assertFalse( $tracking->kept_switch_check['is_ready'] );
 	}
 
 	public function test_no_js_switch_check_post_redirects_back_to_branch_with_switch_panel_open(): void {

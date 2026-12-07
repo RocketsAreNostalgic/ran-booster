@@ -103,22 +103,54 @@ final class SwitchToReleasesCheckStoreTest extends TestCase {
 		// Credential mutation bumped via RepositoryBranchCheckEvidenceStore invalidates automatically.
 		$branch_evidence->bump_profile_generation( 'gh', 'profile-a' );
 		self::assertNull( $store->find( 'plugin', $package, 'profile-a' ) );
+	}
 
-		// Re-record and confirm SwitchToReleasesCheckStore's own generation bump invalidates too.
+	public function test_find_reads_option_once_and_record_skips_stale_pre_remote_context(): void {
+		$branch_evidence = new InMemoryBranchEvidenceForSwitchTest();
+		$store           = new InMemorySwitchToReleasesCheckStore( $branch_evidence );
+		$package         = new SwitchCheckTestPackage( new ManagedRepository( 'gh', 'owner/example', '42', 'main' ), '' );
+
+		$context = $store->capture_context( 'plugin', $package, 'profile-a' );
+		self::assertNotNull( $context );
+
 		$store->record(
 			'plugin',
 			$package,
 			'profile-a',
 			array(
-				'checked_at'      => 1796212801,
-				'channel'         => 'prerelease',
-				'release_tag'     => 'v2.0.0-beta.1',
-				'release_version' => '2.0.0-beta.1',
+				'checked_at'      => 1796212800,
+				'channel'         => 'stable',
+				'release_tag'     => 'v1.0.0',
+				'release_version' => '1.0.0',
 				'gates'           => self::sample_gates( 8 ),
-			)
+			),
+			$context
 		);
-		self::assertNotNull( $store->find( 'plugin', $package, 'profile-a' ) );
-		$store->bump_provider_generation( 'gh' );
+
+		$store->read_option_calls = 0;
+		$found                    = $store->find( 'plugin', $package, 'profile-a' );
+		self::assertNotNull( $found );
+		self::assertSame( 1, $store->read_option_calls, 'find() must read the option only once.' );
+
+		// Capture context, then rotate credentials before saving: stale write must be skipped.
+		$stale_context = $store->capture_context( 'plugin', $package, 'profile-a' );
+		self::assertNotNull( $stale_context );
+		$branch_evidence->bump_profile_generation( 'gh', 'profile-a' );
+		$store->write_option_calls = 0;
+		$store->record(
+			'plugin',
+			$package,
+			'profile-a',
+			array(
+				'checked_at'      => 1796212805,
+				'channel'         => 'stable',
+				'release_tag'     => 'v1.1.0',
+				'release_version' => '1.1.0',
+				'gates'           => self::sample_gates( 8 ),
+			),
+			$stale_context
+		);
+		self::assertSame( 0, $store->write_option_calls, 'Stale context must not write to the store.' );
 		self::assertNull( $store->find( 'plugin', $package, 'profile-a' ) );
 	}
 
@@ -202,15 +234,15 @@ final class SwitchToReleasesCheckStoreTest extends TestCase {
 		self::assertIsInt( $ts );
 		$record = SwitchToReleasesCheckStore::normalize_record(
 			array(
-				'checked_at' => $ts,
-				'channel'    => 'stable',
-				'gates'      => self::sample_gates( 7 ),
+				'checked_at'  => $ts,
+				'channel'     => 'stable',
+				'release_tag' => 'v1.4.0',
+				'gates'       => self::sample_gates( 7 ),
 			)
 		);
 		self::assertNotNull( $record );
-		$summary = SwitchToReleasesCheckStore::format_closed_summary( $record );
-		self::assertSame( '7 of 8 ready · checked 2026-12-02', $summary['text'] );
-		self::assertStringContainsString( '7 of 8 ready · checked <time datetime="2026-12-02T12:00:00Z">2026-12-02</time>', $summary['html'] );
+		self::assertSame( '7 of 8 ready · checked 2026-12-02', SwitchToReleasesCheckStore::format_closed_summary( $record ) );
+		self::assertSame( 'Checked release v1.4.0', SwitchToReleasesCheckStore::format_release_line( $record ) );
 	}
 
 	public function test_native_advisory_lock_rejects_sql_failures_and_always_releases(): void {
@@ -236,20 +268,26 @@ final class SwitchToReleasesCheckStoreTest extends TestCase {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated test database double.
 			$GLOBALS['wpdb'] = $database;
 			$store           = new NativeSwitchCheckOptionStore();
-			$store->bump_provider_generation( 'gh' );
-			self::assertSame( 1, $store->records['generation'] );
+			$package         = new SwitchCheckTestPackage( new ManagedRepository( 'gh', 'owner/example', '42', 'main' ) );
+			$payload         = array(
+				'checked_at' => 1796212800,
+				'channel'    => 'stable',
+				'gates'      => self::sample_gates( 8 ),
+			);
+			$store->record( 'plugin', $package, null, $payload );
+			self::assertCount( 1, $store->records['records'] );
 			self::assertSame( 'SELECT GET_LOCK(%s, 5)', $database->queries[0][0] );
 			self::assertSame( 'SELECT RELEASE_LOCK(%s)', $database->queries[1][0] );
 			self::assertSame( $database->queries[0][1], $database->queries[1][1] );
 
 			$database->result = '0';
 			try {
-				$store->bump_profile_generation( 'gh', 'profile-a' );
+				$store->clear( 'plugin', $package );
 				self::fail( 'Lock acquisition failure must throw.' );
 			} catch ( RuntimeException $failure ) {
 				self::assertSame( 'Booster could not coordinate switch-to-releases check evidence.', $failure->getMessage() );
 			}
-			self::assertSame( 1, $store->records['generation'] );
+			self::assertCount( 1, $store->records['records'] );
 		} finally {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore isolated test database double.
 			$GLOBALS['wpdb'] = $original;
@@ -302,13 +340,17 @@ final class InMemoryBranchEvidenceForSwitchTest extends RepositoryBranchCheckEvi
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Local fixtures keep the cache contract self-contained.
 final class InMemorySwitchToReleasesCheckStore extends SwitchToReleasesCheckStore {
 	/** @var array<string, mixed> */
-	public array $records = array();
+	public array $records          = array();
+	public int $read_option_calls  = 0;
+	public int $write_option_calls = 0;
 
 	protected function read_option(): array {
+		++$this->read_option_calls;
 		return $this->records;
 	}
 
 	protected function write_option( array $records ): bool {
+		++$this->write_option_calls;
 		$this->records = $records;
 		return true;
 	}

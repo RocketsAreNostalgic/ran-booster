@@ -73,9 +73,27 @@ class SwitchToReleasesCheckStore {
 	) {
 	}
 
-	/** Current local credential-access generation. */
-	public function current_generation(): int {
-		return $this->all()['generation'];
+	/**
+	 * Capture the pre-remote target and credential/profile generation fingerprints so a
+	 * concurrent target or credential change during a live check cannot stamp new context
+	 * onto an observation made under the earlier state.
+	 *
+	 * @return array{target: string, profile: string}|null
+	 */
+	public function capture_context( string $type, Package $package, ?string $profile_id ): ?array {
+		if ( PackageSource::BRANCH !== $package->get_source() ) {
+			return null;
+		}
+		try {
+			$this->key( $type, $package );
+
+			return array(
+				'target'  => $this->target_fingerprint( $package ),
+				'profile' => $this->profile_fingerprint( $package, $profile_id ),
+			);
+		} catch ( RuntimeException ) {
+			return null;
+		}
 	}
 
 	/**
@@ -109,10 +127,13 @@ class SwitchToReleasesCheckStore {
 
 	/**
 	 * Persist the latest switch-to-releases check result for a Branch package.
+	 * When $expected_context is supplied from before the remote check, skips persistence
+	 * if the target or credential/profile generation changed while the check was running.
 	 *
-	 * @param array<string, mixed> $result
+	 * @param array<string, mixed>                         $result
+	 * @param array{target: string, profile: string}|null  $expected_context
 	 */
-	public function record( string $type, Package $package, ?string $profile_id, array $result ): void {
+	public function record( string $type, Package $package, ?string $profile_id, array $result, ?array $expected_context = null ): void {
 		if ( PackageSource::BRANCH !== $package->get_source() ) {
 			throw new InvalidArgumentException( 'Switch-to-releases checks can only be stored for Branch packages.' );
 		}
@@ -125,13 +146,21 @@ class SwitchToReleasesCheckStore {
 		$key     = $this->key( $type, $package );
 		$target  = $this->target_fingerprint( $package );
 		$profile = $this->profile_fingerprint( $package, $profile_id );
+		if ( null !== $expected_context && ! self::context_matches( $expected_context, $target, $profile ) ) {
+			return;
+		}
 
 		$this->mutate(
-			static function ( array $all ) use ( $key, $target, $profile, $normalized ): array {
+			function ( array $all ) use ( $key, $package, $profile_id, $expected_context, $normalized ): ?array {
+				$current_target  = $this->target_fingerprint( $package );
+				$current_profile = $this->profile_fingerprint( $package, $profile_id );
+				if ( null !== $expected_context && ! self::context_matches( $expected_context, $current_target, $current_profile ) ) {
+					return null;
+				}
 				unset( $all['records'][ $key ] );
 				$all['records'][ $key ] = $normalized + array(
-					'target'  => $target,
-					'profile' => $profile,
+					'target'  => $current_target,
+					'profile' => $current_profile,
 				);
 				$overflow               = count( $all['records'] ) - self::MAX_RECORDS;
 				if ( $overflow > 0 ) {
@@ -164,59 +193,38 @@ class SwitchToReleasesCheckStore {
 		);
 	}
 
-	/** Invalidate earlier checks after a credential profile is replaced or deleted. */
-	public function bump_profile_generation( string $provider, string $profile_id ): void {
-		$this->require_provider( $provider );
-		$this->require_profile_id( $profile_id );
-		$this->bump_generation();
-	}
-
-	/** Invalidate public checks when the provider default lookup credential changes. */
-	public function bump_provider_generation( string $provider ): void {
-		$this->require_provider( $provider );
-		$this->bump_generation();
-	}
-
 	/**
 	 * Format the closed Switch to releases disclosure heading summary using WordPress's site date format.
 	 *
 	 * @param StoredSwitchCheckRecord $record
-	 * @return array{text: string, html: string, date_text: string, datetime_iso: string}
 	 */
-	public static function format_closed_summary( array $record ): array {
-		$timestamp    = $record['checked_at'];
-		$date_format  = ( function_exists( __NAMESPACE__ . '\\get_option' ) || function_exists( 'get_option' ) )
-			? get_option( 'date_format', 'M j, Y' )
-			: 'M j, Y';
-		$format       = is_string( $date_format ) && '' !== trim( $date_format ) ? $date_format : 'M j, Y';
-		$date_text    = ( function_exists( __NAMESPACE__ . '\\wp_date' ) || function_exists( 'wp_date' ) )
-			? (string) wp_date( $format, $timestamp )
-			: gmdate( $format, $timestamp );
-		$datetime_iso = gmdate( 'Y-m-d\TH:i:s\Z', $timestamp );
-		$passed       = $record['passed_count'];
-		$total        = $record['total_count'];
+	public static function format_closed_summary( array $record ): string {
+		$timestamp   = $record['checked_at'];
+		$date_format = get_option( 'date_format', 'M j, Y' );
+		$format      = is_string( $date_format ) && '' !== trim( $date_format ) ? $date_format : 'M j, Y';
+		$date_text   = (string) wp_date( $format, $timestamp );
 
-		$text = sprintf(
+		return sprintf(
 			/* translators: 1: number of passing release readiness gates, 2: total number of gates (8), 3: site-formatted check date. */
 			__( '%1$d of %2$d ready · checked %3$s', 'ran-booster' ),
-			$passed,
-			$total,
+			$record['passed_count'],
+			$record['total_count'],
 			$date_text
 		);
-		$html = sprintf(
-			/* translators: 1: number of passing release readiness gates, 2: total number of gates (8), 3: site-formatted check date. */
-			esc_html__( '%1$d of %2$d ready · checked %3$s', 'ran-booster' ),
-			$passed,
-			$total,
-			'<time datetime="' . esc_attr( $datetime_iso ) . '">' . esc_html( $date_text ) . '</time>'
-		);
+	}
 
-		return array(
-			'text'         => $text,
-			'html'         => $html,
-			'date_text'    => $date_text,
-			'datetime_iso' => $datetime_iso,
-		);
+	/**
+	 * Format the checked release tag or version label for a Switch to releases check record.
+	 *
+	 * @param StoredSwitchCheckRecord $record
+	 */
+	public static function format_release_line( array $record ): string {
+		$release_ref = '' !== $record['release_tag'] ? $record['release_tag'] : $record['release_version'];
+
+		return '' !== $release_ref
+			/* translators: %s: release tag or version checked, for example v1.2.0. */
+			? sprintf( __( 'Checked release %s', 'ran-booster' ), $release_ref )
+			: '';
 	}
 
 	/**
@@ -322,20 +330,9 @@ class SwitchToReleasesCheckStore {
 		return $value;
 	}
 
-	private function bump_generation(): void {
-		$this->mutate(
-			static function ( array $all ): array {
-				if ( $all['generation'] >= PHP_INT_MAX ) {
-					$all['records']    = array();
-					$all['generation'] = 1;
-
-					return $all;
-				}
-				++$all['generation'];
-
-				return $all;
-			}
-		);
+	/** @param array{target: string, profile: string} $expected */
+	private static function context_matches( array $expected, string $target, string $profile ): bool {
+		return hash_equals( $expected['target'], $target ) && hash_equals( $expected['profile'], $profile );
 	}
 
 	/** @return array<array-key, mixed> */
@@ -348,8 +345,7 @@ class SwitchToReleasesCheckStore {
 		$value = get_option( self::OPTION_NAME, array() );
 
 		return is_array( $value ) ? $value : array(
-			'records'    => array(),
-			'generation' => 0,
+			'records' => array(),
 		);
 	}
 
@@ -358,13 +354,12 @@ class SwitchToReleasesCheckStore {
 		return update_option( self::OPTION_NAME, $records, false );
 	}
 
-	/** @return array{records: array<array-key, mixed>, generation: int} */
+	/** @return array{records: array<array-key, mixed>} */
 	private function all(): array {
 		$value = $this->read_option();
 
 		return array(
-			'records'    => is_array( $value['records'] ?? null ) ? $value['records'] : array(),
-			'generation' => is_int( $value['generation'] ?? null ) && $value['generation'] >= 0 ? $value['generation'] : 0,
+			'records' => is_array( $value['records'] ?? null ) ? $value['records'] : array(),
 		);
 	}
 
@@ -375,14 +370,17 @@ class SwitchToReleasesCheckStore {
 		}
 	}
 
-	/** @param callable(array<string, mixed>): array<string, mixed> $mutation */
+	/** @param callable(array{records: array<array-key, mixed>}): ?array<string, mixed> $mutation */
 	private function mutate( callable $mutation ): void {
 		if ( ! $this->acquire_mutation_lock() ) {
 			throw new RuntimeException( 'Booster could not coordinate switch-to-releases check evidence.' );
 		}
 
 		try {
-			$this->persist( $mutation( $this->all() ) );
+			$updated = $mutation( $this->all() );
+			if ( null !== $updated ) {
+				$this->persist( $updated );
+			}
 		} finally {
 			if ( ! $this->release_mutation_lock() ) {
 				throw new RuntimeException( 'Booster could not release the switch-to-releases check evidence lock.' );
@@ -459,7 +457,6 @@ class SwitchToReleasesCheckStore {
 		$provider            = (string) $package->get_provider_code();
 		$anonymous           = null === $profile_id || '' === $profile_id;
 		$profile             = $anonymous ? 'anonymous:' : 'profile:' . $profile_id;
-		$all                 = $this->all();
 		$evidence_generation = $this->branch_check_evidence?->current_generation() ?? 0;
 
 		return hash(
@@ -469,22 +466,9 @@ class SwitchToReleasesCheckStore {
 				array(
 					$provider,
 					$profile,
-					(string) $all['generation'],
 					(string) $evidence_generation,
 				)
 			)
 		);
-	}
-
-	private function require_provider( string $provider ): void {
-		if ( 1 !== preg_match( '/^[a-z][a-z0-9-]{0,31}$/D', $provider ) ) {
-			throw new RuntimeException( 'Booster cannot update switch-to-releases check evidence for this provider.' );
-		}
-	}
-
-	private function require_profile_id( string $profile_id ): void {
-		if ( 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $profile_id ) ) {
-			throw new RuntimeException( 'Booster cannot update switch-to-releases check evidence for this profile.' );
-		}
 	}
 }

@@ -23,6 +23,8 @@ function createFakeDom({
 	includeManagedBrowser = false,
 	serverConfirmStep = false,
 	serverConfirmOlder = false,
+	disclosureDisabled = false,
+	disclosureDescribedBy = '',
 } = {}) {
 	const documentListeners = [];
 	const mutationObservers = [];
@@ -385,6 +387,18 @@ function createFakeDom({
 	let contentParent = disclosureHost;
 
 	if (mountedDisclosure) {
+		if (disclosureDisabled) {
+			disclosureHost.setAttribute(
+				'data-ran-booster-disclosure-disabled',
+				'true'
+			);
+			if (disclosureDescribedBy) {
+				disclosureHost.setAttribute(
+					'data-ran-booster-disclosure-describedby',
+					disclosureDescribedBy
+				);
+			}
+		}
 		mountedTrigger = new FakeElement('button');
 		mountedTrigger.type = 'button';
 		mountedTrigger.setAttribute(
@@ -1260,4 +1274,66 @@ test('htmx:beforeHistorySave releases transient switch locks and htmx:historyRes
 	assert.equal(env.reviewButton.getAttribute('aria-disabled'), 'false');
 	assert.equal(env.nativeUpdateLink.getAttribute('aria-disabled'), null);
 	assert.equal(env.checkNowButton.getAttribute('aria-disabled'), 'false');
+});
+
+test('repository-changed disclosure stays disabled, blocks opening via click and keyboard, and blocks return submit', async () => {
+	const disabledEnv = bootPanelRuntime({
+		mountedDisclosure: true,
+		startsOpen: false,
+		ariaDisabled: 'true',
+		disclosureDisabled: true,
+		disclosureDescribedBy: 'ran-booster-repository-confirm-result',
+	});
+	disabledEnv.submitButton.setAttribute(
+		'data-ran-booster-repository-changed',
+		'1'
+	);
+
+	assert.equal(
+		disabledEnv.mountedTrigger.getAttribute('aria-disabled'),
+		'true'
+	);
+	assert.equal(
+		disabledEnv.mountedTrigger.getAttribute('aria-describedby'),
+		'ran-booster-repository-confirm-result'
+	);
+
+	let clickPrevented = false;
+	const clickEvent = {
+		type: 'click',
+		target: disabledEnv.mountedTrigger,
+		defaultPrevented: false,
+		preventDefault() {
+			this.defaultPrevented = true;
+			clickPrevented = true;
+		},
+		stopImmediatePropagation() {},
+	};
+	for (const fn of disabledEnv.disclosureHost.listeners.get('click') || []) {
+		fn(clickEvent);
+	}
+	assert.equal(clickPrevented, true);
+
+	let keyPrevented = false;
+	const keyEvent = {
+		type: 'keydown',
+		key: 'Enter',
+		target: disabledEnv.mountedTrigger,
+		defaultPrevented: false,
+		preventDefault() {
+			this.defaultPrevented = true;
+			keyPrevented = true;
+		},
+		stopImmediatePropagation() {},
+	};
+	for (const fn of disabledEnv.disclosureHost.listeners.get('keydown') ||
+		[]) {
+		fn(keyEvent);
+	}
+	assert.equal(keyPrevented, true);
+
+	const submitEvent = await disabledEnv.triggerSubmit(
+		disabledEnv.submitButton
+	);
+	assert.equal(submitEvent.defaultPrevented, true);
 });

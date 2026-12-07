@@ -51,6 +51,9 @@ final class WebhookReadiness {
 	/** @var Closure(string): string */
 	private Closure $endpoint;
 
+	/** @var array<string, array<string, true>> */
+	private array $last_conflicting_keys = array();
+
 	/**
 	 * @param callable(): bool|null        $can_manage
 	 * @param callable(string): string|null $endpoint
@@ -74,8 +77,9 @@ final class WebhookReadiness {
 
 	/** @return ReadinessProjection */
 	public function evaluate( string $provider, ?string $callback_url = null ): array {
-		$provider_code = ProviderCode::parse( $provider )->value;
-		$callback_url  = $callback_url ?? ( $this->endpoint )( $provider_code );
+		$provider_code                                 = ProviderCode::parse( $provider )->value;
+		$this->last_conflicting_keys[ $provider_code ] = array();
+		$callback_url                                  = $callback_url ?? ( $this->endpoint )( $provider_code );
 
 		if ( ! ( $this->can_manage )() ) {
 			return array(
@@ -412,6 +416,7 @@ final class WebhookReadiness {
 		foreach ( array_keys( self::identity_conflicts( $packages ) ) as $index ) {
 			$conflicting_keys[ self::repository_key( (string) $packages[ $index ]->get_repository() ) ] = true;
 		}
+		$this->last_conflicting_keys[ $provider ] = $conflicting_keys;
 		foreach ( $packages as $package ) {
 			$repository    = (string) $package->get_repository();
 			$key           = self::repository_key( $repository );
@@ -870,6 +875,21 @@ final class WebhookReadiness {
 	 */
 	public static function repository_key( string $repository ): string {
 		return strtolower( trim( $repository, " \t\n\r\0\x0B/" ) );
+	}
+
+	/**
+	 * Whether the last evaluate() call for this provider observed an identity conflict
+	 * involving this repository locator across all managed package sources (#1521).
+	 */
+	public function has_evaluated_identity_conflict( string $provider, string $repository ): bool {
+		try {
+			$provider_code = ProviderCode::parse( $provider )->value;
+		} catch ( Throwable ) {
+			return false;
+		}
+		$key = self::repository_key( $repository );
+
+		return '' !== $key && isset( $this->last_conflicting_keys[ $provider_code ][ $key ] );
 	}
 
 	/**

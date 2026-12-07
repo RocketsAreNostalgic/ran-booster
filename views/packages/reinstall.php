@@ -10,16 +10,22 @@
 
 defined( 'WPINC' ) || die;
 
-$provider_unavailable = isset( $provider_unavailable ) && true === $provider_unavailable;
-$package_paused       = true === ( $package_paused ?? false );
-$reinstall_capable    = $package_mutation_available && ! $package_paused;
-$reinstall_available  = $reinstall_capable
+$provider_unavailable       = isset( $provider_unavailable ) && true === $provider_unavailable;
+$package_paused             = true === ( $package_paused ?? false );
+$repository_changed_blocked = true === ( $branch_repository_changed_blocked ?? false );
+$repository_changed_notice  = $repository_changed_blocked && isset( $branch_repository_changed_notice_id ) && is_string( $branch_repository_changed_notice_id )
+	? trim( $branch_repository_changed_notice_id )
+	: '';
+$reinstall_capable          = $package_mutation_available && ! $package_paused && ! $repository_changed_blocked;
+$reinstall_available        = $reinstall_capable
 	&& \RAN\Deployment\DeploymentPolicy::DISABLED->value !== $deployment_policy;
-$reinstall_reason     = match ( true ) {
-	$provider_unavailable => __( 'Restore the Git provider before reinstalling.', 'ran-booster' ),
-	$package_paused       => wp_strip_all_tags( (string) ( $package_paused_text ?? '' ) ),
-	default               => __( 'Set Updates to Manual or Automatic before reinstalling.', 'ran-booster' ),
+$reinstall_reason           = match ( true ) {
+	$repository_changed_blocked => __( 'The saved repository has changed. Stop managing this package and reconnect it if this is the repository you intend to use.', 'ran-booster' ),
+	$provider_unavailable       => __( 'Restore the Git provider before reinstalling.', 'ran-booster' ),
+	$package_paused             => wp_strip_all_tags( (string) ( $package_paused_text ?? '' ) ),
+	default                     => __( 'Set Updates to Manual or Automatic before reinstalling.', 'ran-booster' ),
 };
+$reinstall_describedby     = '' !== $repository_changed_notice ? $repository_changed_notice : 'ran-booster-reinstall-reason';
 $reinstall_branch          = isset( $saved_branch_value ) && is_string( $saved_branch_value ) && '' !== trim( $saved_branch_value )
 	? trim( $saved_branch_value )
 	: ( isset( $package ) && $package instanceof \RAN\Package && '' !== trim( (string) $package->get_branch() )
@@ -49,7 +55,10 @@ $reinstall_confirm_context = \RAN\Admin\PackagePagePresenter::reinstall_confirm_
 	<?php if ( ! $reinstall_available ) { ?>
 	disabled
 	title="<?php echo esc_attr( $reinstall_reason ); ?>"
-	aria-describedby="ran-booster-reinstall-reason"
+	aria-describedby="<?php echo esc_attr( $reinstall_describedby ); ?>"
+	<?php } ?>
+	<?php if ( $repository_changed_blocked ) { ?>
+	data-ran-booster-repository-changed="1"
 	<?php } ?>
 	data-ran-booster-update-button
 	data-ran-booster-settings-reinstall

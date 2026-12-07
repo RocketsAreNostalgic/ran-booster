@@ -22,7 +22,7 @@ final class PackageBusyLabelContractTest extends TestCase {
 		yield 'use releases' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', 'data-ran-booster-use-releases ', 'Switching…' );
 		yield 'use branch' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', 'data-ran-booster-use-branch ', 'Switching…' );
 		yield 'install published release' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', 'data-ran-booster-release-install ', 'Installing…' );
-		yield 'check branch' => array( 'views/packages/branch-readiness.php', "'Check branch'", 'Checking…' );
+		yield 'branch check now' => array( 'views/packages/branch-readiness.php', "'Check now'", 'Checking…' );
 		yield 'save settings' => array( 'views/packages/edit.php', 'data-ran-booster-package-settings-save', 'Saving…' );
 		yield 'install' => array( 'views/packages/create.php', "__( 'Install %s'", 'Installing…' );
 		yield 'bulk apply' => array( 'views/packages/index.php', "'Apply'", 'Applying…' );

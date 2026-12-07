@@ -971,45 +971,59 @@
 						save.disabled = select.value !== 'disabled';
 					}
 					if (reinstall) {
-						const available =
+						if (
 							reinstall.getAttribute(
-								'data-ran-booster-reinstall-capable'
-							) === '1' && select.value !== 'disabled';
-						// Native disabled blocks the post until the activation guard exists; then aria-disabled keeps it focusable for the tooltip.
-						const guarded =
-							window.ranBoosterReasonTooltipInitialized === true;
-						reinstall.disabled = !available && !guarded;
-						if (guarded || available) {
-							reinstall.removeAttribute('title');
-						} else if (reason) {
-							reinstall.setAttribute('title', reason.textContent);
-						}
-						reinstall.setAttribute(
-							'aria-disabled',
-							available ? 'false' : 'true'
-						);
-						reinstall.setAttribute(
-							'data-update-can-run',
-							available ? '1' : '0'
-						);
-						if (available) {
-							wrapper?.removeAttribute(
-								'data-ran-booster-reason-tooltip'
-							);
-							reinstall.removeAttribute('aria-describedby');
-							if (reason) {
-								reason.hidden = true;
-							}
+								'data-ran-booster-repository-changed'
+							) === '1'
+						) {
+							reinstall.disabled = true;
+							reinstall.setAttribute('aria-disabled', 'true');
+							reinstall.setAttribute('data-update-can-run', '0');
 						} else {
-							wrapper?.setAttribute(
-								'data-ran-booster-reason-tooltip',
-								''
-							);
-							if (reason) {
+							const available =
+								reinstall.getAttribute(
+									'data-ran-booster-reinstall-capable'
+								) === '1' && select.value !== 'disabled';
+							// Native disabled blocks the post until the activation guard exists; then aria-disabled keeps it focusable for the tooltip.
+							const guarded =
+								window.ranBoosterReasonTooltipInitialized ===
+								true;
+							reinstall.disabled = !available && !guarded;
+							if (guarded || available) {
+								reinstall.removeAttribute('title');
+							} else if (reason) {
 								reinstall.setAttribute(
-									'aria-describedby',
-									reason.id
+									'title',
+									reason.textContent
 								);
+							}
+							reinstall.setAttribute(
+								'aria-disabled',
+								available ? 'false' : 'true'
+							);
+							reinstall.setAttribute(
+								'data-update-can-run',
+								available ? '1' : '0'
+							);
+							if (available) {
+								wrapper?.removeAttribute(
+									'data-ran-booster-reason-tooltip'
+								);
+								reinstall.removeAttribute('aria-describedby');
+								if (reason) {
+									reason.hidden = true;
+								}
+							} else {
+								wrapper?.setAttribute(
+									'data-ran-booster-reason-tooltip',
+									''
+								);
+								if (reason) {
+									reinstall.setAttribute(
+										'aria-describedby',
+										reason.id
+									);
+								}
 							}
 						}
 					}

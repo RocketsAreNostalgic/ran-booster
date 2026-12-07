@@ -5013,4 +5013,151 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertNull( $combined_controls->package_confirm_action( 'plugin', $package, $package->settings_url() ) );
 		$_GET = array();
 	}
+
+	public function test_releases_check_now_prg_signs_identity_check_query_args_for_settings_only(): void {
+		$tracking                 = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
+		$tracking->refresh_result = \RAN\AddOn\ReleaseTracking\ReleaseTrackingResult::failed(
+			'refresh_check_failed',
+			'Repository changed.',
+			check_reason: 'provider_repository_changed'
+		);
+		$controls                 = ReleaseManagementFixture::controls( $tracking );
+
+		// Settings Check now with provider_repository_changed signs mode=changed.
+		$changed_url = $controls->process_admin_post_request( 'refresh', $this->request( 'refresh' ) + array( 'return_to_settings' => '1' ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Local URL fixture.
+		parse_str( (string) parse_url( $changed_url, PHP_URL_QUERY ), $changed_query );
+		self::assertSame( 'changed', $changed_query['ran_booster_release_identity_mode'] ?? null );
+		$changed_token = $changed_query['ran_booster_release_identity_check'] ?? null;
+		self::assertIsString( $changed_token );
+		self::assertMatchesRegularExpression( '/^[a-f0-9]{16}$/D', $changed_token );
+		self::assertNotEmpty( $changed_query['_ran_booster_release_identity_nonce'] ?? '' );
+
+		// Settings Check now that succeeds signs mode=checked so GET landing runs confirm only when an identity conflict exists.
+		$tracking->refresh_result = null;
+		$checked_url              = $controls->process_admin_post_request( 'refresh', $this->request( 'refresh' ) + array( 'return_to_settings' => '1' ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Local URL fixture.
+		parse_str( (string) parse_url( $checked_url, PHP_URL_QUERY ), $checked_query );
+		self::assertSame( 'checked', $checked_query['ran_booster_release_identity_mode'] ?? null );
+
+		// List page Check releases (without return_to_settings) never adds release identity query args.
+		$list_url = $controls->process_admin_post_request( 'refresh', $this->request( 'refresh' ) );
+		self::assertStringNotContainsString( 'ran_booster_release_identity_', $list_url );
+
+		// Auth rejection and rate limit never sign an identity check.
+		foreach ( array( 'refresh_rejected', 'refresh_rate_limited', 'refresh_failed' ) as $failure_code ) {
+			$tracking->refresh_result = \RAN\AddOn\ReleaseTracking\ReleaseTrackingResult::failed( $failure_code, 'Failed.' );
+			$failed_url               = $controls->process_admin_post_request( 'refresh', $this->request( 'refresh' ) + array( 'return_to_settings' => '1' ) );
+			self::assertStringNotContainsString( 'ran_booster_release_identity_', $failed_url, $failure_code );
+		}
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_releases_changed_repository_disables_review_update_and_switch_to_branch_while_keeping_check_now_enabled(): void {
+		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
+		require_once __DIR__ . '/../../Support/PackageViewWordPressFunctions.php';
+		$GLOBALS['ran_booster_test_site_transients']['update_plugins'] = (object) array(
+			'response' => array(
+				'example/example.php' => (object) array(
+					'plugin'      => 'example/example.php',
+					'new_version' => '2.0.0',
+					'package'     => 'identity-bound-offer',
+				),
+			),
+		);
+		$status   = ReleaseManagementFixture::status( 'release_asset', update_available: true );
+		$tracking = new ReleaseTrackingFacadeDouble( $status );
+		$controls = ReleaseManagementFixture::controls( $tracking );
+		$package  = new PackageProjection( 'release_asset' );
+
+		// 1. Live 'different' confirmation disables Review, Update to %s, and Switch to branch, while keeping Check now enabled.
+		$controls->set_request_repository_confirm(
+			'plugin',
+			'example/example.php',
+			3,
+			array(
+				'outcome'       => 'different',
+				'repository'    => 'owner/example',
+				'repository_id' => 'repo-99',
+			),
+			'repo-42',
+			'manual'
+		);
+		ob_start();
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+		$controls->render_update_source_actions( 'release_asset', 'release_asset', 'plugin', 'example/example.php', 3 );
+		$live_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'id="ran-booster-repository-confirm-result"', $live_html );
+		self::assertStringContainsString( 'ID <code>repo-99</code>', $live_html );
+		self::assertStringContainsString( 'ID <code>repo-42</code>', $live_html );
+		self::assertStringContainsString( 'data-ran-booster-disclosure-disabled="true"', $live_html );
+		self::assertStringContainsString( 'data-ran-booster-disclosure-describedby="ran-booster-repository-confirm-result"', $live_html );
+		self::assertStringContainsString( '<summary aria-disabled="true" aria-describedby="ran-booster-repository-confirm-result">', $live_html );
+		self::assertStringContainsString( 'data-ran-booster-managed-release-review', $live_html );
+		self::assertMatchesRegularExpression( '/<button\b[^>]*\bdisabled="disabled"\s+data-ran-booster-repository-changed="1"\s+aria-disabled="true"\s+aria-describedby="ran-booster-repository-confirm-result"[^>]*data-ran-booster-managed-release-review/s', $live_html );
+		self::assertMatchesRegularExpression( '/<button\b[^>]*\bdisabled="disabled"[^>]*\baria-describedby="ran-booster-repository-confirm-result"[^>]*\bdata-ran-booster-managed-release-native-update\b[^>]*>Update to 2\.0\.0<\/button>/s', $live_html );
+		self::assertStringNotContainsString( '<a class="', strstr( $live_html, 'data-ran-booster-managed-release-native-update', true ) === false ? '' : substr( $live_html, (int) strpos( $live_html, 'data-ran-booster-managed-release-native-update' ) - 200, 260 ) );
+		self::assertMatchesRegularExpression( '/<button type="submit" id="ran-booster-release-readiness-check"[^>]*aria-disabled="false"[^>]*>Check now<\/button>/s', $live_html );
+
+		// 2. Persisted provider_repository_changed across reload disables the same actions via #ran-booster-repository-changed-notice and blocks return_to_branch POST.
+		$persisted_tracking = new ReleaseTrackingFacadeDouble( $status );
+		$persisted_tracking->store_check( 'failed', 'provider_repository_changed' );
+		$persisted_controls = ReleaseManagementFixture::controls( $persisted_tracking );
+		ob_start();
+		$persisted_controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+		$persisted_controls->render_update_source_actions( 'release_asset', 'release_asset', 'plugin', 'example/example.php', 3 );
+		$persisted_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'id="ran-booster-repository-changed-notice"', $persisted_html );
+		self::assertStringContainsString( '<summary aria-disabled="true" aria-describedby="ran-booster-repository-changed-notice">', $persisted_html );
+		self::assertStringContainsString( 'aria-describedby="ran-booster-repository-changed-notice"', $persisted_html );
+		$return_redirect = $persisted_controls->process_admin_post_request( 'return_to_branch', $this->request( 'return_to_branch' ) );
+		self::assertStringContainsString( 'ran_booster_release_result=provider_repository_changed', $return_redirect );
+
+		// 3. 'renamed', 'current', and 'unavailable' confirm notices render without disabling actions.
+		foreach ( array(
+			'current'     => array( 'outcome' => 'current' ),
+			'renamed'     => array(
+				'outcome'    => 'renamed',
+				'repository' => 'owner/renamed',
+			),
+			'unavailable' => array( 'outcome' => 'unavailable' ),
+		) as $label => $confirm_result ) {
+			$allowed_controls = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( $status ) );
+			$allowed_controls->set_request_repository_confirm( 'plugin', 'example/example.php', 3, $confirm_result, 'repo-42', 'manual' );
+			ob_start();
+			$allowed_controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+			$allowed_controls->render_update_source_actions( 'release_asset', 'release_asset', 'plugin', 'example/example.php', 3 );
+			$allowed_html = (string) ob_get_clean();
+
+			self::assertStringContainsString( 'id="ran-booster-repository-confirm-result"', $allowed_html, $label );
+			self::assertStringNotContainsString( 'data-ran-booster-disclosure-disabled="true"', $allowed_html, $label );
+			self::assertStringNotContainsString( 'data-ran-booster-repository-changed="1"', $allowed_html, $label );
+		}
+
+		// 4. Branch package in changed-repository state disables Use releases with aria-describedby pointing at visible notice.
+		$branch_tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch' ) );
+		$branch_controls = ReleaseManagementFixture::controls( $branch_tracking );
+		$branch_controls->set_request_repository_confirm(
+			'plugin',
+			'example/example.php',
+			3,
+			null,
+			'repo-42',
+			'manual',
+			true,
+			'ran-booster-repository-changed-notice'
+		);
+		$branch_package = new PackageProjection( 'branch' );
+		ob_start();
+		$branch_controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $branch_package, $branch_package->settings_url() );
+		$branch_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'id="ran-booster-release-repository-changed-notice"', $branch_html );
+		self::assertStringContainsString( 'data-ran-booster-use-releases-ready="false"', $branch_html );
+		self::assertStringContainsString( 'disabled="disabled" data-ran-booster-repository-changed="1"', $branch_html );
+		self::assertStringContainsString( 'aria-describedby="ran-booster-release-repository-changed-notice"', $branch_html );
+	}
 }

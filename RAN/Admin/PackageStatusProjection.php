@@ -1179,30 +1179,43 @@ final class PackageStatusProjection {
 			&& DeploymentPolicy::DISABLED !== $package->get_deployment_policy();
 		$can_save_package_settings  = $mutation_available || $can_disable_updates_only;
 
+		$is_multisite            = is_multisite();
 		$word_press_status       = PackagePagePresenter::wordpress_state( $package_view->get_type(), $identifier_value );
 		$word_press_enabled      = $word_press_status['active'];
 		$word_press_action_url   = null;
 		$word_press_action_label = null;
-		if ( ! $word_press_enabled && 'plugin' === $package_view->get_type() && current_user_can( 'activate_plugins' ) ) {
+		if ( 'plugin' === $package_view->get_type() && '' !== $identifier_value && ! $is_multisite ) {
+			if ( ! $word_press_enabled && current_user_can( 'activate_plugins' ) && current_user_can( 'activate_plugin', $identifier_value ) ) {
+				$word_press_action_url   = add_query_arg(
+					array(
+						'action'   => 'activate',
+						'plugin'   => rawurlencode( $identifier_value ),
+						'_wpnonce' => wp_create_nonce( 'activate-plugin_' . $identifier_value ),
+					),
+					admin_url( 'plugins.php' )
+				);
+				$word_press_action_label = __( 'Activate in WordPress', 'ran-booster' );
+			} elseif ( $word_press_enabled && current_user_can( 'activate_plugins' ) && current_user_can( 'deactivate_plugin', $identifier_value ) ) {
+				$word_press_action_url   = add_query_arg(
+					array(
+						'action'   => 'deactivate',
+						'plugin'   => rawurlencode( $identifier_value ),
+						'_wpnonce' => wp_create_nonce( 'deactivate-plugin_' . $identifier_value ),
+					),
+					admin_url( 'plugins.php' )
+				);
+				$word_press_action_label = __( 'Deactivate in WordPress', 'ran-booster' );
+			}
+		} elseif ( ! $word_press_enabled && 'theme' === $package_view->get_type() && '' !== $identifier_value && current_user_can( $is_multisite ? 'manage_network_themes' : 'switch_themes' ) ) {
 			$word_press_action_url   = add_query_arg(
 				array(
-					'action'   => 'activate',
-					'plugin'   => $identifier_value,
-					'_wpnonce' => wp_create_nonce( 'activate-plugin_' . $identifier_value ),
+					'action'     => $is_multisite ? 'enable' : 'activate',
+					'stylesheet' => rawurlencode( $identifier_value ),
+					'_wpnonce'   => wp_create_nonce( ( $is_multisite ? 'enable-theme_' : 'switch-theme_' ) . $identifier_value ),
 				),
-				admin_url( 'plugins.php' )
+				$is_multisite ? network_admin_url( 'themes.php' ) : admin_url( 'themes.php' )
 			);
-			$word_press_action_label = __( 'Activate plugin', 'ran-booster' );
-		} elseif ( ! $word_press_enabled && 'theme' === $package_view->get_type() && current_user_can( is_multisite() ? 'manage_network_themes' : 'switch_themes' ) ) {
-			$word_press_action_url   = add_query_arg(
-				array(
-					'action'     => is_multisite() ? 'enable' : 'activate',
-					'stylesheet' => $identifier_value,
-					'_wpnonce'   => wp_create_nonce( ( is_multisite() ? 'enable-theme_' : 'switch-theme_' ) . $identifier_value ),
-				),
-				is_multisite() ? network_admin_url( 'themes.php' ) : admin_url( 'themes.php' )
-			);
-			$word_press_action_label = is_multisite() ? __( 'Enable theme', 'ran-booster' ) : __( 'Activate theme', 'ran-booster' );
+			$word_press_action_label = $is_multisite ? __( 'Enable theme', 'ran-booster' ) : __( 'Activate theme', 'ran-booster' );
 		}
 
 		$source_summary = 'branch' === $package_current_source
@@ -1316,8 +1329,13 @@ final class PackageStatusProjection {
 			: null;
 
 		$word_press_screen_url = 'plugin' === $package_view->get_type()
-			? ( current_user_can( is_multisite() ? 'manage_network_plugins' : 'activate_plugins' ) ? ( is_multisite() ? network_admin_url( 'plugins.php' ) : admin_url( 'plugins.php' ) ) : '' )
-			: ( current_user_can( is_multisite() ? 'manage_network_themes' : 'switch_themes' ) ? ( is_multisite() ? network_admin_url( 'themes.php' ) : admin_url( 'themes.php' ) ) : '' );
+			? ( current_user_can( $is_multisite ? 'manage_network_plugins' : 'activate_plugins' ) ? ( $is_multisite ? network_admin_url( 'plugins.php' ) : admin_url( 'plugins.php' ) ) : '' )
+			: ( current_user_can( $is_multisite ? 'manage_network_themes' : 'switch_themes' ) ? ( $is_multisite ? network_admin_url( 'themes.php' ) : admin_url( 'themes.php' ) ) : '' );
+		$word_press_search     = trim( $package->get_display_name() );
+		if ( '' !== $word_press_screen_url && '' !== $word_press_search ) {
+			$word_press_search_key = 'theme' === $package_view->get_type() && ! $is_multisite ? 'search' : 's';
+			$word_press_screen_url = add_query_arg( $word_press_search_key, rawurlencode( $word_press_search ), $word_press_screen_url );
+		}
 
 		return array(
 			'provider_options'                    => $provider_options,

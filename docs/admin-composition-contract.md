@@ -997,12 +997,15 @@ literals and no new persistent state (#770, #1464):
   asset.
 - **Three-segment onboarding progress bar and calm first-run checklist:** The
   single unnumbered `Get started` static Card carries a text progress summary
-  (`"%d of 2 set up · secure storage is optional"`) and a decorative
-  `aria-hidden="true"` three-segment bar
-  (`.ran-booster-onboarding__progress-bar`): segment 1 (`Git provider`) is
-  always filled; segment 2 (`Your first plugin or theme`) fills from the
-  existing managed-package inventory once any managed plugin or theme exists
-  while keeping the `Install a plugin` and `Install a theme` buttons; segment 3
+  (`"%d of 2 set up · secure storage is optional"` while storage is not set up,
+  and `"%d of 2 set up"` once storage is configured or healthy) and a
+  decorative `aria-hidden="true"` three-segment bar
+  (`.ran-booster-onboarding__progress-bar`): segment 1 (`Git provider`) fills
+  when configured providers are admitted and stays unfilled with a warning icon
+  and inline provider-attention messages when any provider is not admitted;
+  segment 2 (`Your first plugin or theme`) fills from the existing
+  managed-package inventory once any managed plugin or theme exists while
+  keeping the `Install a plugin` and `Install a theme` buttons; segment 3
   (`Secure storage`, optional) renders neutral with a dashed border until
   storage is configured or healthy (`path_configured` or `storage_healthy`),
   when it fills. `@wordpress/ui` `Meter` was considered and rejected because it

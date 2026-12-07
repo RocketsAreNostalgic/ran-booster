@@ -2094,4 +2094,212 @@ final class PackageBranchReadinessViewTest extends TestCase {
 			self::assertStringContainsString( 'data-update-can-run="1"', $allowed, $label );
 		}
 	}
+
+	/** @return iterable<string, array{string, string, string}> */
+	public static function readopt_package_types(): iterable {
+		yield 'plugin' => array( 'plugin', 'example/example.php', 'ran-booster-plugins' );
+		yield 'theme'  => array( 'theme', 'example', 'ran-booster-themes' );
+	}
+
+	#[DataProvider( 'readopt_package_types' )]
+	public function test_different_repository_warning_shows_readopt_shortcut_only_with_all_three_capabilities(
+		string $type,
+		string $identifier,
+		string $page_slug
+	): void {
+		$previous_capabilities = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		$update_cap            = 'plugin' === $type ? 'update_plugins' : 'update_themes';
+		$install_cap           = 'plugin' === $type ? 'install_plugins' : 'install_themes';
+		$render                = static function ( array $confirm_result ) use ( $type ): string {
+			$repository_confirm_result  = $confirm_result;
+			$stored_deployment_policy   = DeploymentPolicy::MANUAL->value;
+			$provider_code              = 'gh';
+			$provider_webhook_available = true;
+			$branch_value               = 'main';
+			$deployment_policy          = DeploymentPolicy::MANUAL->value;
+			$provider_repository_id     = '1315521150';
+			$repository_value           = 'owner/booster-fixture';
+			$is_package_edit            = true;
+			$package_branch_readiness   = array(
+				'site'       => array(
+					'status'       => 'ready',
+					'reason_codes' => array(),
+				),
+				'repository' => array(
+					'repository'            => 'owner/booster-fixture',
+					'reason_codes'          => array( 'repository_identity_conflict' ),
+					'local_secret_coverage' => 'unknown',
+				),
+			);
+			[ $package_view, $identifier_value, $repository_branch_check_args ] = self::check_branch_bindings( $type );
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+			return (string) ob_get_clean();
+		};
+
+		try {
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options' => true,
+				$update_cap      => true,
+				$install_cap     => true,
+			);
+
+			$different_html = $render(
+				array(
+					'outcome'       => 'different',
+					'repository'    => 'owner/booster-fixture',
+					'repository_id' => '999',
+				)
+			);
+			$expected_href  = 'https://example.test/wp-admin/admin.php?page=' . $page_slug . '&amp;package=' . rawurlencode( $identifier ) . '&amp;readopt=1#ran-booster-danger-zone';
+			self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>', $different_html );
+			self::assertStringContainsString( 'class="ran-wp-ui-reset-a ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-neutral is-outline is-compact ran-wp-ui-notice__action-button"', $different_html );
+			self::assertStringContainsString( 'href="' . $expected_href . '"', $different_html );
+			self::assertStringContainsString( 'data-ran-booster-readopt-shortcut>Stop managing and adopt again</a>', $different_html );
+			self::assertSame( 1, substr_count( $different_html, 'data-ran-booster-readopt-shortcut' ) );
+
+			// Omitted for every non-different outcome even with full capabilities.
+			foreach ( array(
+				'current'     => array( 'outcome' => 'current' ),
+				'renamed'     => array(
+					'outcome'    => 'renamed',
+					'repository' => 'owner/renamed',
+				),
+				'unavailable' => array( 'outcome' => 'unavailable' ),
+			) as $label => $result ) {
+				$other_html = $render( $result );
+				self::assertStringNotContainsString( 'Stop managing and adopt again', $other_html, $label );
+				self::assertStringNotContainsString( 'data-ran-booster-ui-notice-actions', $other_html, $label );
+			}
+
+			// Omitted when any one of the three capabilities is missing; warning sentence remains.
+			foreach ( array( 'manage_options', $update_cap, $install_cap ) as $missing_cap ) {
+				$GLOBALS['ran_booster_test_capabilities'] = array(
+					'manage_options' => 'manage_options' !== $missing_cap,
+					$update_cap      => $update_cap !== $missing_cap,
+					$install_cap     => $install_cap !== $missing_cap,
+				);
+				$restricted_html                          = $render(
+					array(
+						'outcome'       => 'different',
+						'repository'    => 'owner/booster-fixture',
+						'repository_id' => '999',
+					)
+				);
+				self::assertStringContainsString( 'To use it, stop managing this package and adopt it again.', $restricted_html, $missing_cap );
+				self::assertStringNotContainsString( 'Stop managing and adopt again', $restricted_html, $missing_cap );
+				self::assertStringNotContainsString( 'data-ran-booster-ui-notice-actions', $restricted_html, $missing_cap );
+			}
+		} finally {
+			if ( null === $previous_capabilities ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $previous_capabilities;
+			}
+		}
+	}
+
+	public function test_danger_zone_opens_and_enables_readopt_hidden_input_when_readopt_is_requested(): void {
+		$package = \RAN\Plugin::from_wp_array(
+			'example/example.php',
+			array(
+				'Name'        => 'Example',
+				'PluginURI'   => '',
+				'Version'     => '1.0.0',
+				'Description' => '',
+				'Author'      => '',
+				'AuthorURI'   => '',
+				'TextDomain'  => '',
+				'DomainPath'  => '',
+				'Network'     => false,
+				'Title'       => 'Example',
+				'AuthorName'  => '',
+			)
+		);
+		$package->set_repository( new \RAN\ManagedRepository( 'gh', 'owner/example', 'R_1', 'main' ) );
+		$package->set_adoption_token( 'gh:R_1:11111111-1111-4111-8111-111111111111' );
+		$package_view        = \RAN\Admin\PackagePagePresenter::plugin();
+		$identifier_value    = 'example/example.php';
+		$package_danger_open = false;
+
+		$package_readopt = false;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/danger-zone.php';
+		$default_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'id="ran-booster-danger-zone"', $default_html );
+		self::assertStringNotContainsString( 'open data-ran-booster-force-open', $default_html );
+		self::assertStringContainsString( '<input type="hidden" name="ran_booster[readopt]" value="0" data-ran-booster-readopt-input disabled>', $default_html );
+		self::assertStringNotContainsString( 'name="ran_booster[readopt]" value="1"', $default_html );
+
+		$package_danger_open = false;
+		$package_readopt     = true;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/danger-zone.php';
+		$readopt_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'id="ran-booster-danger-zone"', $readopt_html );
+		self::assertMatchesRegularExpression( '/<details id="ran-booster-package-danger-zone"[^>]* open data-ran-booster-force-open/', $readopt_html );
+		self::assertSame( 1, substr_count( $readopt_html, '<input type="hidden" name="ran_booster[readopt]" value="1" data-ran-booster-readopt-input>' ) );
+	}
+
+	public function test_create_view_prefills_connect_provider_repository_and_subdirectory_and_opens_advanced_settings(): void {
+		$package_view              = \RAN\Admin\PackagePagePresenter::plugin();
+		$explicit_provider         = true;
+		$open_repository_picker    = false;
+		$connect_identifier        = 'example/example.php';
+		$connect_repository        = 'workspace/example-monorepo';
+		$connect_provider          = 'bb';
+		$connect_subdirectory      = 'packages/example';
+		$package_provider_settings = array(
+			'default_provider' => 'gh',
+			'providers'        => array(
+				array(
+					'code'                       => 'gh',
+					'label'                      => 'GitHub',
+					'owner_label'                => 'Owner',
+					'repository_url_base'        => 'https://github.com/',
+					'credentials_url'            => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
+					'available'                  => true,
+					'browse'                     => true,
+					'credentialed_public_browse' => false,
+					'provider_default_public_lookup_profile' => false,
+					'deploy'                     => true,
+					'webhooks'                   => true,
+					'default_credential_id'      => '',
+					'public_lookup'              => null,
+					'credential_profiles'        => array(),
+				),
+				array(
+					'code'                       => 'bb',
+					'label'                      => 'Bitbucket',
+					'owner_label'                => 'Workspace',
+					'repository_url_base'        => 'https://bitbucket.org/',
+					'credentials_url'            => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=bb',
+					'available'                  => true,
+					'browse'                     => true,
+					'credentialed_public_browse' => false,
+					'provider_default_public_lookup_profile' => false,
+					'deploy'                     => true,
+					'webhooks'                   => true,
+					'default_credential_id'      => '',
+					'public_lookup'              => null,
+					'credential_profiles'        => array(),
+				),
+			),
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'name="ran_booster[exact_identifier]" value="1"', $html );
+		self::assertStringContainsString( 'name="ran_booster[file]" value="example/example.php"', $html );
+		self::assertMatchesRegularExpression( '/<option value="bb"[^>]* selected="selected"/', $html );
+		self::assertStringContainsString( 'value="workspace/example-monorepo"', $html );
+		self::assertStringContainsString( 'id="ran-booster-repository-subdirectory"', $html );
+		self::assertStringContainsString( 'value="packages/example"', $html );
+		self::assertStringContainsString( 'open data-ran-booster-force-open', $html );
+	}
 }

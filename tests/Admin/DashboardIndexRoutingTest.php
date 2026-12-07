@@ -237,6 +237,119 @@ final class DashboardIndexRoutingTest extends TestCase {
 		}
 	}
 
+	public function test_connect_preselection_carries_validated_provider_and_subdirectory_for_readoption(): void {
+		$read      = new ReflectionMethod( Dashboard::class, 'requested_connection' );
+		$dashboard = $this->dashboard( $this->throwing_secrets() );
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'  => true,
+			'install_plugins' => true,
+			'install_themes'  => true,
+		);
+
+		$_GET = array(
+			'connect'      => 'my-plugin/my-plugin.php',
+			'repository'   => 'workspace/my-repo',
+			'provider'     => 'bb',
+			'subdirectory' => 'packages/my-plugin/',
+		);
+		self::assertSame(
+			array(
+				'connect_identifier'   => 'my-plugin/my-plugin.php',
+				'connect_repository'   => 'workspace/my-repo',
+				'connect_provider'     => 'bb',
+				'connect_subdirectory' => 'packages/my-plugin',
+			),
+			$read->invoke( $dashboard, 'plugin' ),
+			'Valid non-GitHub provider and normalized subdirectory are carried for plugin re-adoption.'
+		);
+
+		$_GET = array(
+			'connect'      => 'my-theme',
+			'repository'   => 'workspace/theme-repo',
+			'provider'     => 'bb',
+			'subdirectory' => 'themes/my-theme',
+		);
+		self::assertSame(
+			array(
+				'connect_identifier'   => 'my-theme',
+				'connect_repository'   => 'workspace/theme-repo',
+				'connect_provider'     => 'bb',
+				'connect_subdirectory' => 'themes/my-theme',
+			),
+			$read->invoke( $dashboard, 'theme' ),
+			'Valid non-GitHub provider and subdirectory are carried for theme re-adoption.'
+		);
+
+		foreach ( array( 'overview', 'gh<script>', '../bad', 'UPPER', array( 'bb' ) ) as $bad_provider ) {
+			$_GET = array(
+				'connect'    => 'my-plugin/my-plugin.php',
+				'repository' => 'workspace/my-repo',
+				'provider'   => $bad_provider,
+			);
+			self::assertSame(
+				array(
+					'connect_identifier' => 'my-plugin/my-plugin.php',
+					'connect_repository' => 'workspace/my-repo',
+				),
+				$read->invoke( $dashboard, 'plugin' ),
+				'Invalid provider prefill is dropped while keeping valid connect and repository.'
+			);
+		}
+
+		foreach ( array( '/leading', '../escape', 'a/../b', 'a\\\\b', 'packages/<script>', "bad\x80/sub", "sub\nline", array( 'packages/a' ) ) as $bad_subdirectory ) {
+			$_GET = array(
+				'connect'      => 'my-plugin/my-plugin.php',
+				'repository'   => 'workspace/my-repo',
+				'provider'     => 'gh',
+				'subdirectory' => $bad_subdirectory,
+			);
+			self::assertSame(
+				array(
+					'connect_identifier' => 'my-plugin/my-plugin.php',
+					'connect_repository' => 'workspace/my-repo',
+					'connect_provider'   => 'gh',
+				),
+				$read->invoke( $dashboard, 'plugin' ),
+				'Invalid subdirectory prefill is dropped safely.'
+			);
+		}
+	}
+
+	#[DataProvider( 'package_type_provider' )]
+	public function test_package_edit_route_gates_readopt_query_flag_on_all_three_capabilities( string $type ): void {
+		$identifier = 'plugin' === $type ? 'fixture/fixture.php' : 'fixture';
+		$package    = $this->managed_package( $identifier, 'Fixture Package', 'fixture-package' );
+		$plugins    = $this->createMock( PluginRepository::class );
+		$themes     = $this->createMock( ThemeRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+		$themes->method( 'booster_theme_from_stylesheet' )->willReturn( $package );
+
+		$update_cap  = 'plugin' === $type ? 'update_plugins' : 'update_themes';
+		$install_cap = 'plugin' === $type ? 'install_plugins' : 'install_themes';
+		$_GET        = array(
+			'package' => $identifier,
+			'readopt' => '1',
+		);
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options' => true,
+			$update_cap      => true,
+			$install_cap     => true,
+		);
+		$dashboard                                = $this->dashboard( $this->throwing_secrets(), plugins: $plugins, themes: $themes );
+		$allowed                                  = 'plugin' === $type ? $dashboard->get_plugins() : $dashboard->get_themes();
+		self::assertTrue( $allowed['data']['package_readopt'] );
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options' => true,
+			$update_cap      => true,
+			$install_cap     => false,
+		);
+		$without_install                          = 'plugin' === $type ? $dashboard->get_plugins() : $dashboard->get_themes();
+		self::assertFalse( $without_install['data']['package_readopt'] );
+	}
+
 	public function test_manage_package_route_preserves_percent_and_entity_filenames_without_aliasing(): void {
 		$packages = array(
 			'my-plugin/m%20ain.php' => $this->managed_package( 'my-plugin/m%20ain.php', 'Percent Plugin', 'percent-repo' ),
@@ -3987,10 +4100,12 @@ final class DashboardIndexRoutingTest extends TestCase {
 				'package_branch_check_evidence_projection',
 				'repository_branch_check_args',
 				'repository_confirm_result',
+				'package_readopt',
 			),
 			array_keys( $result['data'] )
 		);
 		self::assertNull( $result['data']['repository_confirm_result'] );
+		self::assertFalse( $result['data']['package_readopt'] );
 		self::assertSame( $package, $result['data']['package'] );
 		self::assertFalse( $result['data']['package_working_copy'] );
 		self::assertMatchesRegularExpression( '/^[a-f0-9]{16}$/D', $result['data']['repository_branch_check_args']['ran_booster_repository_branch_check'] ?? '' );

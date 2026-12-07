@@ -652,6 +652,20 @@ final class PackageStatusProjection {
 	}
 
 	/**
+	 * Whether the current user holds every capability needed to both stop managing
+	 * and adopt a package again (#1515).
+	 */
+	public static function can_readopt( string $type ): bool {
+		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
+			return false;
+		}
+
+		return current_user_can( 'manage_options' )
+			&& current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' )
+			&& current_user_can( 'plugin' === $type ? 'install_plugins' : 'install_themes' );
+	}
+
+	/**
 	 * Build one Managed Plugins or Managed Themes list row projection.
 	 *
 	 * @param array<string, mixed>|null                    $package_provider

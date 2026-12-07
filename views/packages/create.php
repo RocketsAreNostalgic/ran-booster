@@ -75,7 +75,7 @@ $branch_value             = isset( $submitted_package['branch'] ) && is_scalar( 
 	: '';
 $subdirectory_value       = isset( $submitted_package['subdirectory'] ) && is_scalar( $submitted_package['subdirectory'] )
 	? wp_unslash( (string) $submitted_package['subdirectory'] )
-	: '';
+	: ( '' === $recovery_identifier && isset( $connect_subdirectory ) && is_string( $connect_subdirectory ) ? $connect_subdirectory : '' );
 $public_lookup_profile_id = isset( $submitted_package['public_lookup_profile_id'] ) && is_scalar( $submitted_package['public_lookup_profile_id'] )
 	? sanitize_text_field( wp_unslash( (string) $submitted_package['public_lookup_profile_id'] ) )
 	: '';
@@ -88,7 +88,7 @@ $deployment_policy                   = isset( $submitted_package['deployment_pol
 	: \RAN\Deployment\DeploymentPolicy::MANUAL->value;
 $provider_code                       = isset( $submitted_package['provider'] ) && is_scalar( $submitted_package['provider'] )
 	? sanitize_key( wp_unslash( (string) $submitted_package['provider'] ) )
-	: $default_provider_code;
+	: ( '' === $recovery_identifier && isset( $connect_provider ) && is_string( $connect_provider ) ? $connect_provider : $default_provider_code );
 $provider_repository_id              = isset( $submitted_package['provider_repository_id'] ) && is_scalar( $submitted_package['provider_repository_id'] )
 	? wp_strip_all_tags( wp_unslash( (string) $submitted_package['provider_repository_id'] ), true )
 	: '';
@@ -129,7 +129,8 @@ $package_advanced_summary   = isset( $package_source ) && is_string( $package_so
 $package_source_view        = 'branch';
 $package_source_mode        = 'create';
 // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-$package_advanced_open      = isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_booster'] );
+$package_advanced_open      = ( isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_booster'] ) )
+	|| '' !== trim( $subdirectory_value );
 $package_repository_ready   = '' !== trim( $repository_value )
 	&& strlen( $repository_value ) <= 512
 	&& 1 !== preg_match( '/[\x00-\x1F\x7F]/', $repository_value );

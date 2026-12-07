@@ -2327,6 +2327,180 @@ final class PackageOperationServiceTest extends TestCase {
 		self::assertSame( array(), $dashboard->messages );
 	}
 
+	/** @return iterable<string, array{string, string, string, string, string, ?string}> */
+	public static function readopt_unlink_cases(): iterable {
+		yield 'plugin with subdirectory on non-github provider' => array(
+			'unlink-plugin',
+			'ran-booster-plugins-create',
+			'example/example.php',
+			'bb',
+			'workspace/example-monorepo',
+			'packages/example',
+		);
+		yield 'theme at repository root' => array(
+			'unlink-theme',
+			'ran-booster-themes-create',
+			'example',
+			'gh',
+			'owner/example-theme',
+			null,
+		);
+	}
+
+	#[DataProvider( 'readopt_unlink_cases' )]
+	public function test_unlink_with_readopt_captures_verified_stored_record_and_redirects_to_prefilled_install_form(
+		string $action,
+		string $expected_page,
+		string $identifier,
+		string $stored_provider,
+		string $stored_repository,
+		?string $stored_subdirectory
+	): void {
+		$type   = 'unlink-plugin' === $action ? 'plugin' : 'theme';
+		$plugin = $this->plugin();
+		$theme  = new OperationTheme( 'example' );
+		if ( 'plugin' === $type ) {
+			$plugin->set_repository( new ManagedRepository( $stored_provider, $stored_repository, 'R_example', 'main' ) );
+			$plugin->set_subdirectory( $stored_subdirectory );
+		} else {
+			$theme->set_repository( new ManagedRepository( $stored_provider, $stored_repository, 'R_example', 'main' ) );
+			$theme->set_subdirectory( $stored_subdirectory );
+		}
+		$plugins   = new OperationPluginRepository( $plugin );
+		$themes    = new OperationThemeRepository( $theme );
+		$service   = $this->service( $plugins, $themes, new OperationCoordinator() );
+		$dashboard = new Dashboard(
+			new Database(),
+			$plugins,
+			new Booster(),
+			$themes,
+			( new \ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
+			( new \ReflectionClass( TroubleshootingService::class ) )->newInstanceWithoutConstructor(),
+			null,
+			null,
+			$service
+		);
+
+		$previous_capabilities                    = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'         => true,
+			'update_' . $type . 's'  => true,
+			'install_' . $type . 's' => true,
+		);
+		try {
+			// Tampered POST values for provider/repository/subdirectory must be ignored in favour of stored DB record.
+			$redirect = $dashboard->post_package_operation(
+				$action,
+				$this->input(
+					$action,
+					array(
+						'readopt'      => '1',
+						'provider'     => 'evil-provider',
+						'repository'   => 'evil/tampered',
+						'subdirectory' => 'evil/sub',
+					)
+				)
+			);
+			self::assertIsString( $redirect );
+			$query = $this->redirect_query( $redirect );
+			self::assertSame( $expected_page, $query['page'] );
+			self::assertSame( 'unlink', $query['ran_booster_result'] );
+			self::assertSame( $identifier, $query['ran_booster_package'] );
+			self::assertSame( $identifier, $query['connect'] );
+			self::assertSame( $stored_provider, $query['provider'] );
+			self::assertSame( $stored_repository, $query['repository'] );
+			if ( null !== $stored_subdirectory ) {
+				self::assertSame( $stored_subdirectory, $query['subdirectory'] );
+			} else {
+				self::assertArrayNotHasKey( 'subdirectory', $query );
+			}
+			self::assertSame(
+				1,
+				\RAN\wp_verify_nonce(
+					$query['_ran_booster_notice_nonce'],
+					'ran-booster-package-success|' . $type . '|unlink|' . $identifier
+				)
+			);
+			// Files remain installed on disk after stop-managing.
+			self::assertTrue( 'plugin' === $type ? $plugins->installed : $themes->installed );
+		} finally {
+			if ( null === $previous_capabilities ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $previous_capabilities;
+			}
+		}
+	}
+
+	public function test_unlink_with_readopt_falls_back_to_index_without_install_capability_or_on_delete(): void {
+		$previous_capabilities = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		try {
+			// Missing install_plugins: unlink succeeds but redirects to normal list index without prefill.
+			$plugins   = new OperationPluginRepository( $this->plugin() );
+			$themes    = new OperationThemeRepository( new OperationTheme( 'example' ) );
+			$dashboard = new Dashboard(
+				new Database(),
+				$plugins,
+				new Booster(),
+				$themes,
+				( new \ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
+				( new \ReflectionClass( TroubleshootingService::class ) )->newInstanceWithoutConstructor(),
+				null,
+				null,
+				$this->service( $plugins, $themes, new OperationCoordinator() )
+			);
+
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options'  => true,
+				'update_plugins'  => true,
+				'install_plugins' => false,
+			);
+			$redirect                                 = $dashboard->post_package_operation(
+				'unlink-plugin',
+				$this->input( 'unlink-plugin', array( 'readopt' => '1' ) )
+			);
+			self::assertIsString( $redirect );
+			$query = $this->redirect_query( $redirect );
+			self::assertSame( 'ran-booster-plugins', $query['page'] );
+			self::assertArrayNotHasKey( 'connect', $query );
+			self::assertArrayNotHasKey( 'repository', $query );
+
+			// Delete action with readopt=1 never redirects to the install form even with all capabilities.
+			$plugins_del                              = new OperationPluginRepository( $this->plugin() );
+			$plugins_del->installed                   = false;
+			$dashboard_del                            = new Dashboard(
+				new Database(),
+				$plugins_del,
+				new Booster(),
+				$themes,
+				( new \ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
+				( new \ReflectionClass( TroubleshootingService::class ) )->newInstanceWithoutConstructor(),
+				null,
+				null,
+				$this->service( $plugins_del, $themes, new OperationCoordinator() )
+			);
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options'  => true,
+				'update_plugins'  => true,
+				'install_plugins' => true,
+			);
+			$delete_redirect                          = $dashboard_del->post_package_operation(
+				'unlink-delete-plugin',
+				$this->input( 'unlink-delete-plugin', array( 'readopt' => '1' ) )
+			);
+			self::assertIsString( $delete_redirect );
+			$delete_query = $this->redirect_query( $delete_redirect );
+			self::assertSame( 'ran-booster-plugins', $delete_query['page'] );
+			self::assertArrayNotHasKey( 'connect', $delete_query );
+		} finally {
+			if ( null === $previous_capabilities ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $previous_capabilities;
+			}
+		}
+	}
+
 	public function test_dashboard_redacts_unexpected_operation_failures(): void {
 		$plugins                 = new OperationPluginRepository( $this->plugin() );
 		$plugins->unlink_failure = new \RuntimeException( 'secret-canary-token' );

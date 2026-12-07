@@ -192,8 +192,8 @@ class Dashboard {
 			links: $this->tab_links()
 		);
 
-		// The registry names the provider in result notices this controller shows.
-		$this->package_admin = new PackageAdminController( $package_operations, providers: $providers, deployments: $this->deployment_admin, removals: $this->removals );
+		// The registry names the provider in result notices this controller shows; repositories capture verified re-adopt targets before unlink.
+		$this->package_admin = new PackageAdminController( $package_operations, plugins: $plugins, themes: $themes, providers: $providers, deployments: $this->deployment_admin, removals: $this->removals );
 		$this->plugin_pages  = PackagePagePresenter::plugin();
 		$this->theme_pages   = PackagePagePresenter::theme();
 
@@ -1187,6 +1187,7 @@ class Dashboard {
 						? PackageAdminController::repository_branch_check_args( $package, $type )
 						: null;
 					$edit_data['repository_confirm_result']                = $repository_confirm_result;
+					$edit_data['package_readopt']                          = $this->requested_package_readopt( $type );
 					return $this->render(
 						'packages/edit',
 						$edit_data
@@ -1926,6 +1927,22 @@ class Dashboard {
 		return '1' === $value || '' !== $this->requested_package_source_view();
 	}
 
+	private function requested_package_readopt( string $type ): bool {
+		if ( ! PackageStatusProjection::can_readopt( $type ) ) {
+			return false;
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only Danger zone presentation flag; stopping management still requires POST confirmation and nonce.
+		if ( isset( $_GET['readopt'] ) && is_string( $_GET['readopt'] ) && '1' === wp_unslash( $_GET['readopt'] ) ) {
+			return true;
+		}
+		$submitted = $this->requested_package_submission();
+		return is_array( $submitted )
+			&& is_scalar( $submitted['action'] ?? null )
+			&& sanitize_key( wp_unslash( (string) $submitted['action'] ) ) === 'unlink-' . $type
+			&& is_scalar( $submitted['readopt'] ?? null )
+			&& '1' === (string) $submitted['readopt'];
+	}
+
 	private function render_package_create( PackagePagePresenter $package_view ): mixed {
 		try {
 			$this->db->require_ready();
@@ -1941,17 +1958,19 @@ class Dashboard {
 		if ( '' !== $relink && 1 !== preg_match( '//u', $relink ) ) {
 			$relink = '';
 		}
+		$connection = ! $relink_requested ? $this->requested_connection( $package_view->get_type() ) : array();
+		$provider   = $connection['connect_provider'] ?? $this->requested_provider();
 		return $this->render(
 			'packages/create',
 			array_merge(
-				array( 'recovery_identifier' => $relink ) + ( ! $relink_requested ? $this->requested_connection( $package_view->get_type() ) : array() ),
+				array( 'recovery_identifier' => $relink ) + $connection,
 				$package_view->create(
-					CredentialAuthority::package_choices( $this->provider_settings->build_package_form( $this->requested_provider() ) ),
-					$this->has_requested_provider(),
+					CredentialAuthority::package_choices( $this->provider_settings->build_package_form( $provider ) ),
+					$this->has_requested_provider() || isset( $connection['connect_provider'] ),
 					$this->requested_open_picker(),
 					$this->requested_package_source_view(),
 					in_array( $success['operation'] ?? null, array( 'install', 'already-managed' ), true ) ? $success['identifier'] : null,
-					$this->requested_advanced_settings_open()
+					$this->requested_advanced_settings_open() || isset( $connection['connect_subdirectory'] )
 				)
 			)
 		);
@@ -2198,10 +2217,11 @@ class Dashboard {
 	}
 
 	/**
-	 * Read the Plugins or Themes screen's "Connect to Booster" preselection (#959, #892).
+	 * Read the Plugins or Themes screen's "Connect to Booster" preselection (#959, #892)
+	 * and re-adoption prefill (#1515).
 	 * It only fills the form; installing still checks capability, nonce and folder name.
 	 *
-	 * @return array{connect_identifier?: string, connect_repository?: string}
+	 * @return array{connect_identifier?: string, connect_repository?: string, connect_provider?: string, connect_subdirectory?: string}
 	 */
 	private function requested_connection( string $type = 'plugin' ): array {
 		$capability = 'theme' === $type ? 'install_themes' : 'install_plugins';
@@ -2219,7 +2239,40 @@ class Dashboard {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only, pattern-checked form prefill; adoption validates the repository and nonce.
 		$repository = isset( $_GET['repository'] ) && is_string( $_GET['repository'] ) ? wp_unslash( $_GET['repository'] ) : '';
 
-		return array( 'connect_identifier' => $identifier ) + ( PackageConnectionEligibility::is_supported_repository( $repository ) ? array( 'connect_repository' => $repository ) : array() );
+		$connection = array( 'connect_identifier' => $identifier );
+		if ( PackageConnectionEligibility::is_supported_repository( $repository ) ) {
+			$connection['connect_repository'] = $repository;
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only, pattern-checked form prefill; adoption validates the provider and nonce.
+		$raw_provider = isset( $_GET['provider'] ) && is_string( $_GET['provider'] ) ? wp_unslash( $_GET['provider'] ) : '';
+		$provider     = null;
+		if ( '' !== $raw_provider ) {
+			try {
+				$provider = ProviderCode::parse( $raw_provider )->value;
+			} catch ( \RAN\RepositoryProvider\InvalidProviderCode ) {
+				$provider = null;
+			}
+		}
+		if ( null !== $provider ) {
+			$connection['connect_provider'] = $provider;
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only, normalized form prefill; adoption validates the subdirectory and nonce.
+		$raw_subdirectory = isset( $_GET['subdirectory'] ) && is_string( $_GET['subdirectory'] ) ? wp_unslash( $_GET['subdirectory'] ) : '';
+		$subdirectory     = null;
+		if ( '' !== trim( $raw_subdirectory ) ) {
+			try {
+				$subdirectory = \RAN\UpdaterSupport\V1\PackageDirectory::normalize( $raw_subdirectory );
+			} catch ( \InvalidArgumentException ) {
+				$subdirectory = null;
+			}
+		}
+		if ( null !== $subdirectory
+			&& 1 === preg_match( '//u', $subdirectory )
+			&& 0 === preg_match( '/[<>"\'`]/', $subdirectory ) ) {
+			$connection['connect_subdirectory'] = $subdirectory;
+		}
+
+		return $connection;
 	}
 
 	private function requested_provider(): ?string {

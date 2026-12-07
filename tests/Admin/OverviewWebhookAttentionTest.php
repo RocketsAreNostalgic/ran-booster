@@ -137,7 +137,7 @@ final class OverviewWebhookAttentionTest extends TestCase {
 		self::assertSame( 'This site needs a public HTTPS URL to receive webhooks; manual updates still work.', $result['items'][0]['label'] );
 		self::assertSame( 'Not ready', $result['items'][0]['badge'] );
 		self::assertFalse( $result['items'][0]['critical'] );
-		self::assertSame( '/gh?panel=status', $result['items'][0]['url'] );
+		self::assertSame( '/gh?panel=push-to-deploy', $result['items'][0]['url'] );
 	}
 
 	public function test_hidden_repository_webhook_attention_more_url_opens_repositories_list_not_single_repository(): void {

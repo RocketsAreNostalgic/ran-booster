@@ -166,7 +166,7 @@ final class CoreAdminInteractionFacade implements
 		$view = in_array( $view, \RAN\Admin\AdminRoutes::PROVIDER_VIEWS, true ) ? $view : 'overview';
 		if ( 'overview' === $view ) {
 			$panel = $this->query_value( 'panel' );
-			if ( in_array( $panel, \RAN\Admin\AdminRoutes::PROVIDER_TASKS, true ) && 'status' !== $panel ) {
+			if ( in_array( $panel, \RAN\Admin\AdminRoutes::PROVIDER_TASKS, true ) ) {
 				$args['panel'] = $panel;
 				if ( 'repositories' === $panel ) {
 					$repository = $this->requested_repository_id();

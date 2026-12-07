@@ -1775,7 +1775,8 @@ final readonly class ProviderSettingsPresenter {
 		$owner_label    = is_string( $provider['owner_label'] ?? null ) && '' !== trim( $provider['owner_label'] )
 			? $provider['owner_label']
 			: __( 'Owner', 'ran-booster' );
-		$base_url       = admin_url( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) );
+		$admin_base     = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+		$base_url       = $admin_base . '?page=ran-booster&tab=' . rawurlencode( $provider_code );
 		$provider_url   = static fn ( array $args = array() ): string => add_query_arg( $args, $base_url );
 		$kind_labels    = array_column( is_array( $provider['credential_kinds'] ?? null ) ? $provider['credential_kinds'] : array(), 'short_label', 'code' );
 		$kind_full      = array_column( is_array( $provider['credential_kinds'] ?? null ) ? $provider['credential_kinds'] : array(), 'label', 'code' );
@@ -1897,7 +1898,7 @@ final readonly class ProviderSettingsPresenter {
 				)
 			) . '#ran-booster-credential-editor',
 			'secrets_url'                       => $provider_url( array( 'view' => 'signing-secrets' ) ),
-			'provider_list_action_url'          => admin_url( 'admin.php' ),
+			'provider_list_action_url'          => $admin_base,
 			'provider_mutation_fields'          => $mutation_fields,
 			'delete_webhook_interaction_values' => is_string( $interaction_values ) ? $interaction_values : '{}',
 			'credential_row_count'              => count( $credential_projection['rows'] ),
@@ -2720,7 +2721,7 @@ final readonly class ProviderSettingsPresenter {
 					'current'          => $list['current'],
 					'pages'            => $list['pages'],
 					'per_page'         => $state['per_page'],
-					'action_url'       => admin_url( 'admin.php' ),
+					'action_url'       => is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ),
 					'hidden_fields'    => array_filter(
 						array(
 							'page'    => 'ran-booster',

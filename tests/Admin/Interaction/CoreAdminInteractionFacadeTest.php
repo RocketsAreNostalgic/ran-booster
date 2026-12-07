@@ -850,6 +850,22 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 				$request->canonical_url
 			);
 		}
+
+		$_GET    = array( 'panel' => 'push-to-deploy' );
+		$request = $this->facade()->provider_profile_request( 'save-webhook-profile', 'fixture' );
+		self::assertSame(
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=push-to-deploy',
+			$request->canonical_url
+		);
+
+		foreach ( array( 'status', 'webhook-receiver' ) as $removed_panel ) {
+			$_GET    = array( 'panel' => $removed_panel );
+			$request = $this->facade()->provider_profile_request( 'save-webhook-profile', 'fixture' );
+			self::assertSame(
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture',
+				$request->canonical_url
+			);
+		}
 	}
 
 	/** @return iterable<string, array{string}> */

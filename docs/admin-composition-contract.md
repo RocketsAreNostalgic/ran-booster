@@ -745,7 +745,7 @@ markup and is not on that list.
 - **Title, description and actions parts (`#1429`):**
   - When a notice has a heading or summary separate from its detail, render the summary in a direct child `.ran-wp-ui-text.is-heading-md.ran-wp-ui-notice__title` above `.ran-wp-ui-notice__description` rather than using `<p><strong>`, `<strong>…<br>`, or two sibling `<p>` elements inside the description. Notices with a single message omit the title part.
   - Buttons belong in a direct child `.ran-wp-ui-notice__actions` (`data-ran-booster-ui-notice-actions`, hidden when empty, with `is-compact` and `.ran-wp-ui-notice__action-button` on each button to match `Notice.ActionButton`'s compact 32px size) rather than inside `[data-ran-booster-ui-notice-primary]` or a text paragraph. Links in that row take `.ran-wp-ui-text.is-body-md.ran-wp-ui-notice__action-link`. Scripts writing into `[data-ran-booster-ui-notice-primary]` write text only and clear/hide any sibling `[data-ran-booster-ui-notice-actions]` when replacing the notice.
-  - **Right-aligned snooze action exception (`#1561`):** `CredentialExpiryNotice` places its provider `"Review %s credentials"` links at the inline start of `.ran-wp-ui-notice__actions` and pushes its optional `"Remind me in 5 days"` snooze button (`data-ran-booster-notice-preference-mode="snooze"`, compact neutral outline `ButtonClasses` with `.ran-wp-ui-notice__action-button` and `hide-if-no-js`) to the inline end using `margin-inline-start: auto` (RTL-safe) in `25-admin-primitives.css`. Both `CredentialExpiryNotice` and `DeploymentAdminPresenter` use standard `.notice-dismiss` wiring (pre-hidden in PHP and revealed by `assets/notice-preference.js` only when that notice's localized dismissal config is present) instead of separate footer dismiss/acknowledge buttons, and `25-admin-primitives.css` carries the `a.ran-wp-ui-button` colour, radius and box-sizing rules for global notices on core screens where `10-buttons.css` is not loaded.
+  - **Credential expiry snooze link and Overview deduplication (`#1561`):** On writable sites `CredentialExpiryNotice` links each expiring credential directly to its `Replace <label>` destination inside `.ran-wp-ui-notice__description` (falling back to `"Review %s credentials"` when file modifications are disabled). When one credential is shown and snooze is available, `"Remind me in 5 days"` renders inline right after that link as a link-styled `<button type="button" class="ran-booster-notice-snooze-link hide-if-no-js" data-ran-booster-notice-preference-mode="snooze">` behind a `.ran-booster-notice-action-sep` (`|`) separator, leaving `.ran-wp-ui-notice__actions` hidden; when multiple credentials are shown, the link-styled snooze button renders at the inline start of `.ran-wp-ui-notice__actions`. On Overview's dashboard view (`ran_booster_overview_presentation` neither `'onboarding'` nor `'automatic'`), the duplicate banner is suppressed after `snapshot()` so `Needs attention` surfaces expiring credentials once (while onboarding views keep the banner). Both `CredentialExpiryNotice` and `DeploymentAdminPresenter` use standard `.notice-dismiss` wiring (pre-hidden in PHP and revealed by `assets/notice-preference.js` only when that notice's localized dismissal config is present) instead of separate footer dismiss/acknowledge buttons, and `25-admin-primitives.css` carries the `a.ran-wp-ui-button` colour, radius and box-sizing rules for global notices on core screens where `10-buttons.css` is not loaded.
   - Because `@layer wp-ui` sets `display: flex` on `.ran-wp-ui-notice__actions`, `25-admin-primitives.css` also restores `display: none` on `.ran-wp-ui-notice__actions[hidden]` (both inside `.ran-booster-admin` and on global notices), and lets a trailing `[data-ran-booster-ui-disclosure]` auto-place below title, description and actions (`grid-column: 1 / -1`) rather than pinning it to `grid-row: 2`.
 - Core's `notice notice-{intent}` classes (and `inline`, `is-dismissible`) stay,
   because core relocates and dismisses notices by them. Core's unlayered `.notice`
@@ -954,28 +954,39 @@ Overview (`views/onboarding.php`, `views/overview-dashboard.php`,
 built solely from existing tokens and primitives, with no new `@wordpress/ui`
 runtime component or tone and no new persistent state (#966, #1464):
 
-- **Needs attention row and amber border:** Needs attention renders only when at
-  least one condition or unavailable state qualifies, as an open-by-default,
-  non-dismissible prominent disclosure (`data-ran-booster-ui-disclosure="overview-attention"`,
-  `CollapsibleCard` with native `<details open>` fallback and a count `StatusBadge`
-  in the header meta slot). The card uses the built danger border
+- **Needs attention row, amber border and scrollable overflow:** Needs attention
+  renders only when at least one condition or unavailable state qualifies, as an
+  open-by-default, non-dismissible prominent disclosure
+  (`data-ran-booster-ui-disclosure="overview-attention"`, `CollapsibleCard` with
+  native `<details open>` fallback and a count `StatusBadge` in the header meta
+  slot). The card uses the built danger border
   (`data-ran-booster-ui-disclosure-tone="danger"`) when any item is critical and
   the static Booster CSS class `.ran-booster-overview-attention--warning`
-  (`--ran-booster-status-warning-border`) when every item is a warning. Each
-  condition sits in a bordered row (`.ran-booster-overview-attention__row`) with
-  a decorative `NoticeIcon`, bold title or grouped count, plain-text condition
-  underneath (no badges on rows; failures read `"Update failed"` alone), a
-  site-formatted `<time>` only where an event exists (failed/needs-review
-  updates and credential expiry; paused, webhook and repository-identity rows
-  show no time), and one secondary `Review` button whose `aria-describedby`
-  references both the row's title and condition.
-- **Recent Activity colored left-edge status stripe:** Each Recent Activity row
-  (`.ran-booster-overview-activity__row`) shows the site-formatted `<time>`,
-  linked managed package display name when present, translated operation label,
-  and outcome `StatusBadge`, accented with a 3px `border-inline-start` status
-  stripe using existing semantic border tokens (`--ran-booster-status-error-border`,
-  `--ran-booster-status-ok-border`, `--ran-booster-status-warning-border`,
-  `--ran-booster-status-pending-border`, and `--ran-booster-border`).
+  (`--ran-booster-status-warning-border`) when every item is a warning. All
+  sorted items (critical first) render directly in
+  `.ran-booster-overview-attention__list`; when more than five items are
+  present, `.ran-booster-overview-attention__list--scrollable` caps the list at
+  `25rem` with vertical scrolling (`overflow-y: auto`) so every item remains
+  directly actionable (#1582). Each condition sits in a bordered row
+  (`.ran-booster-overview-attention__row`, `--ran-booster-radius-inset`) with a
+  decorative `NoticeIcon`, bold title or grouped count, plain-text condition
+  underneath (no badges on rows; failures read `"Update failed"` alone, and
+  single non-expired credential rows append their countdown detail such as
+  `"Credential expiring · Expires in 22 days"`), a site-formatted `<time>` only
+  where an event exists (failed/needs-review updates and credential expiry;
+  paused, webhook and repository-identity rows show no time), and one secondary
+  `Review` button whose `aria-describedby` references both the row's title and
+  condition.
+- **Recent Activity mini-cards with left-edge status stripe:** Each Recent
+  Activity entry (`.ran-booster-overview-activity__row`) renders as a bordered
+  rounded card (`--ran-booster-radius-inset`) accented with a `4px`
+  `border-inline-start` status stripe using existing semantic border tokens
+  (`--ran-booster-status-error-border`, `--ran-booster-status-ok-border`,
+  `--ran-booster-status-warning-border`, `--ran-booster-status-pending-border`,
+  and `--ran-booster-border`). Its top row uses a `minmax(0, 1fr) auto` header
+  grid for the site-formatted `<time>` and outcome `StatusBadge`, above a second
+  row holding the linked managed package display name (when present) and
+  translated operation label.
 - **Large total numeral:** Plugins and Themes counts in the Managed packages
   card sit side by side in a two-column grid (collapsing to one column only
   below `220px` card body width via container query) with stacked links under

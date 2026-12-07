@@ -266,6 +266,47 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 		);
 	}
 
+	/** @var array{checked_at:int,channel:'stable'|'prerelease',release_tag:string,release_version:string,passed_count:int,total_count:int,is_ready:bool,gates:list<array{key:string,label:string,state:'is-ok'|'is-warning'|'is-error'|'is-pending'|'is-neutral',passed:bool,message:string,fix_url:?string,fix_label:?string}>}|null */
+	public ?array $kept_switch_check = null;
+
+	/** @var array<string, mixed>|null */
+	public ?array $switch_check_result = null;
+
+	/** @return array{checked_at:int,channel:'stable'|'prerelease',release_tag:string,release_version:string,passed_count:int,total_count:int,is_ready:bool,gates:list<array{key:string,label:string,state:'is-ok'|'is-warning'|'is-error'|'is-pending'|'is-neutral',passed:bool,message:string,fix_url:?string,fix_label:?string}>}|null */
+	public function read_switch_check( string $type, string $identifier ): ?array {
+		unset( $type, $identifier );
+
+		return $this->kept_switch_check;
+	}
+
+	/**
+	 * @param array<string, mixed>                        $record
+	 * @param array{target: string, profile: string}|null $expected_context
+	 */
+	public function save_switch_check(
+		string $type,
+		string $identifier,
+		array $record,
+		?int $expected_source_revision = null,
+		?array $expected_context = null
+	): void {
+		$this->calls[]           = array( 'save_switch_check', $type, $identifier, $expected_source_revision, $expected_context );
+		$normalized              = \RAN\Admin\ReleaseManagement\SwitchToReleasesCheckStore::normalize_record( $record );
+		$this->kept_switch_check = $normalized;
+	}
+
+	/** @return array<string, mixed> */
+	public function check_switch_readiness( string $type, string $identifier, int $expected_source_revision, string $channel, string $nonce ): array {
+		$this->calls[] = array( 'check_switch_readiness', $type, $identifier, $expected_source_revision, $channel, $nonce );
+
+		return $this->switch_check_result ?? array(
+			'successful'      => true,
+			'code'            => 'ready',
+			'cooldown_active' => false,
+			'record'          => $this->kept_switch_check,
+		);
+	}
+
 	/**
 	 * @param array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}|null $confirmed_return
 	 */

@@ -27,13 +27,22 @@ use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble;
 
 final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	public function test_unavailable_readiness_keeps_native_text_and_explicit_badge_intent(): void {
-		$package = new PackageProjection();
+		$release_package = new PackageProjection( 'release_asset' );
 		ob_start();
-		( new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay() )->render_settings( $package, null, $package->settings_url() );
-		$html = (string) ob_get_clean();
-		self::assertStringContainsString( '<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-medium-intent" data-ran-booster-badge data-ran-booster-badge-intent="medium">0 of 8 ready</span>', $html );
-		self::assertStringContainsString( 'Published release status is temporarily unavailable. Try again.', $html );
-		self::assertStringContainsString( 'role="tooltip" hidden>Available once release status is available.</span>', $html );
+		( new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay() )->render_settings( $release_package, null, $release_package->settings_url() );
+		$release_html = (string) ob_get_clean();
+		self::assertStringContainsString( '<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-medium-intent" data-ran-booster-badge data-ran-booster-badge-intent="medium">0 of 8 ready</span>', $release_html );
+		self::assertStringContainsString( 'Published release status is temporarily unavailable. Try again.', $release_html );
+
+		$branch_package = new PackageProjection( 'branch' );
+		ob_start();
+		( new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay() )->render_settings( $branch_package, null, $branch_package->settings_url() );
+		$branch_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-switch-to-releases"', $branch_html );
+		self::assertStringContainsString( 'data-ran-booster-switch-releases-meta', $branch_html );
+		self::assertStringNotContainsString( '0 of 8 ready', $branch_html, 'Closed Switch to releases heading omits count before a check is stored.' );
+		self::assertStringContainsString( 'Published release status is temporarily unavailable. Try again.', $branch_html );
+		self::assertStringContainsString( 'aria-disabled="true" aria-describedby="ran-booster-release-use-releases-reason">Use releases</button>', $branch_html );
 	}
 
 	#[Before]
@@ -93,17 +102,22 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$package  = new PackageProjection();
 
 		ob_start();
-		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
 		$html = (string) ob_get_clean();
 
 		self::assertStringNotContainsString( 'Install published releases through WordPress.', $html );
 		self::assertStringNotContainsString( 'Install published releases.', $html );
-		self::assertStringNotContainsString( 'Deploy published releases.', $html, 'The card sub-line text is not repeated in the pane.' );
-		self::assertSame( 1, substr_count( $html, 'ran-booster-package-source-pane__description' ), 'The release pane carries one strapline.' );
-		self::assertStringContainsString( '<p class="ran-booster-package-source-pane__description">Deploy when new packages are released.</p>', $html );
-		self::assertTrue( strpos( $html, 'ran-booster-package-source-pane__description' ) < strpos( $html, 'ran-booster-release-management' ), 'The strapline leads the pane.' );
+		self::assertStringNotContainsString( 'Deploy published releases.', $html );
+		self::assertStringNotContainsString( 'ran-booster-package-source-pane__description', $html, 'Branch inline panel omits the retired tab strapline.' );
+		self::assertStringNotContainsString( 'ran-booster-source-switch-bar', $html, 'Retired source switch bar is absent.' );
+		self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-switch-to-releases"', $html );
+		self::assertStringContainsString( 'data-ran-booster-ui-disclosure-density="compact"', $html );
+		self::assertDoesNotMatchRegularExpression( '/<details\s+id="ran-booster-switch-to-releases"[^>]*\sopen\b/', $html, 'Switch to releases starts closed.' );
+		self::assertStringContainsString( '<h3 id="ran-booster-switch-to-releases-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label">Switch to releases</h3>', $html );
+		self::assertMatchesRegularExpression( '/id="ran-booster-switch-to-releases-status"[^>]*hidden[^>]*><\/small>/', $html, 'Closed heading shows no count before first check.' );
 		self::assertStringContainsString( 'action="https://example.test/wp-admin/admin-post.php"', $html );
 		self::assertStringContainsString( 'name="action" value="ran_booster_release_enable"', $html );
+		self::assertStringContainsString( 'name="action" value="ran_booster_release_switch_check"', $html );
 		self::assertStringContainsString( 'name="expected_type" value="plugin"', $html );
 		self::assertStringContainsString( 'name="expected_identifier" value="example/example.php"', $html );
 		self::assertStringContainsString( 'name="expected_source_revision" value="3"', $html );
@@ -114,17 +128,11 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-ui-switch="release-channel"', $html );
 		self::assertStringContainsString( 'name="release_channel" value="prerelease"', $html );
 		self::assertStringContainsString( 'Include preview releases', $html );
-		self::assertStringNotContainsString( 'name="release_channel" value="stable"', $html );
+		self::assertSame( 0, preg_match( '/<input[^>]*type="radio"[^>]*name="release_channel"[^>]*value="stable"/', $html ) );
 		self::assertStringNotContainsString( 'ran_booster_release_deployments', $html );
 		self::assertStringContainsString( '<strong>Installed identity and Update URI</strong>', $html );
-		self::assertMatchesRegularExpression( '/id="ran-booster-release-readiness-status"[^>]*>\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-medium-intent" data-ran-booster-badge data-ran-booster-badge-intent="medium">1 of 8 ready<\/span>\s*<\/small>/', $html );
+		self::assertStringContainsString( 'data-ran-booster-switch-releases-cancel', $html );
 		self::assertStringNotContainsString( 'Ready for releases', $html );
-		self::assertSame( 1, substr_count( $html, '<h3 id="ran-booster-release-management-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label">Release readiness</h3>' ), 'Release readiness is the title of the readiness disclosure.' );
-		self::assertSame( 1, substr_count( $html, 'Release readiness' ) );
-		self::assertSame( 1, preg_match( '/<header class="ran-booster-package-source-pane__header">\s*<div class="ran-booster-source-switch-bar[^"]*"[^>]*>.*?<\/div>\s*<\/header>/s', $html ), 'Without notices the pane header holds only the source switch bar.' );
-		self::assertStringNotContainsString( '<h4 id="ran-booster-release-readiness-status"', $html );
-		self::assertMatchesRegularExpression( '~<details id="ran-booster-release-readiness"[^>]* open>\s*<summary>\s*<h3 id="ran-booster-release-management-heading"[^>]*>Release readiness</h3>\s*<small id="ran-booster-release-readiness-status"~', $html );
-		self::assertStringContainsString( 'Not checked yet.', $html );
 		self::assertStringNotContainsString( '<strong>Provider</strong>', $html );
 		self::assertStringNotContainsString( '<strong>Repository</strong>', $html );
 		self::assertSame( array(), $tracking->calls );
@@ -137,27 +145,29 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$package  = new PackageProjection( $source, $type );
 
 		ob_start();
-		$controls->render_advanced_source_section( 'edit', $type, 'release_asset', $package, $package->settings_url() );
+		$controls->render_advanced_source_section( 'edit', $type, $source, $package, $package->settings_url() );
 		$html = (string) ob_get_clean();
 
-		$expected_open = 'release_asset' === $source ? ' open' : '';
-		self::assertMatchesRegularExpression(
-			'/<details id="ran-booster-release-track-settings" class="ran-booster-settings-disclosure ran-booster-release-track-section ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure' . $expected_open . '>/',
-			$html
-		);
-		self::assertStringContainsString( '<h3 class="ran-booster-section__title ran-booster-settings-disclosure__label">Release track</h3>', $html );
-		self::assertStringNotContainsString( 'Release Track', $html );
-		self::assertMatchesRegularExpression(
-			'/<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none"[^>]* data-ran-booster-release-track-summary>\s*' . preg_quote( $expected_summary, '/' ) . '\s*<\\/span>/',
-			$html
-		);
-		self::assertStringContainsString( '<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-disclosure__body ran-booster-disclosure__body">', $html );
 		self::assertStringContainsString( '<form id="ran-booster-release-track-form"', $html );
 		if ( 'branch' === $source ) {
+			self::assertStringContainsString( 'id="ran-booster-switch-to-releases"', $html );
+			self::assertDoesNotMatchRegularExpression( '/<details\s+id="ran-booster-switch-to-releases"[^>]*\sopen\b/', $html );
+			self::assertStringNotContainsString( 'id="ran-booster-release-track-settings"', $html, 'Branch embeds track selection inside Switch to releases.' );
 			self::assertStringContainsString( 'form="ran-booster-release-track-form"', $html );
 			self::assertStringContainsString( '<fieldset class="ran-booster-release-track-control"', $html );
 			self::assertStringNotContainsString( 'ran-booster-release-track-control is-disabled', $html );
 		} else {
+			self::assertMatchesRegularExpression(
+				'/<details id="ran-booster-release-track-settings" class="ran-booster-settings-disclosure ran-booster-release-track-section ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure open>/',
+				$html
+			);
+			self::assertStringContainsString( '<h3 class="ran-booster-section__title ran-booster-settings-disclosure__label">Release track</h3>', $html );
+			self::assertStringNotContainsString( 'Release Track', $html );
+			self::assertMatchesRegularExpression(
+				'/<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none"[^>]* data-ran-booster-release-track-summary>\s*' . preg_quote( $expected_summary, '/' ) . '\s*<\\/span>/',
+				$html
+			);
+			self::assertStringContainsString( '<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-disclosure__body ran-booster-disclosure__body">', $html );
 			self::assertStringContainsString( 'name="action" value="ran_booster_release_change_channel"', $html );
 			self::assertStringContainsString( '<fieldset class="ran-booster-release-track-control"', $html );
 		}
@@ -257,7 +267,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( '<fieldset class="ran-booster-release-track-control is-disabled" disabled="disabled"', $html );
 		self::assertStringNotContainsString( '<select', $html );
 		self::assertStringContainsString( 'form="ran-booster-release-track-form" data-ran-booster-use-releases data-ran-booster-use-releases-ready="false" aria-disabled="true" aria-describedby="ran-booster-release-use-releases-reason">Use releases', $html );
-		self::assertStringContainsString( 'id="ran-booster-release-readiness-status"', $html );
+		self::assertStringContainsString( 'id="ran-booster-switch-to-releases-status"', $html );
 	}
 
 	/** @return array<string,array{string,string,bool}> */
@@ -281,11 +291,11 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( '<ul class="ul-disc">', $html );
 		self::assertStringContainsString( 'page=ran-booster-plugins&amp;package=nested%2Fnested.php', $html );
 		self::assertStringContainsString( 'page=ran-booster-themes&amp;package=companion-theme', $html );
-		self::assertMatchesRegularExpression( '/id="ran-booster-release-readiness-status"[^>]*>\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-high-intent" data-ran-booster-badge data-ran-booster-badge-intent="high">0 of 8 ready<\/span>\s*<\/small>/', $html );
+		self::assertMatchesRegularExpression( '/id="ran-booster-switch-to-releases-status"[^>]*hidden[^>]*><\/small>/', $html );
 		self::assertStringNotContainsString( 'data-ran-booster-badge-intent="stable">Ready</span>', $html );
 		self::assertStringContainsString( 'Another managed package already uses this repository.', $html );
 		self::assertStringContainsString( 'Checked once repository access is confirmed.', $html );
-		self::assertMatchesRegularExpression( '/button[^>]+disabled[^>]*>Use releases<\/button>/', $html );
+		self::assertStringContainsString( 'aria-disabled="true" aria-describedby="ran-booster-release-use-releases-reason">Use releases</button>', $html );
 		self::assertStringNotContainsString( 'data-ran-booster-managed-release-browser', $html );
 		self::assertStringNotContainsString( 'Published release status needs attention.', $html );
 		self::assertStringNotContainsString( 'Why this happened and how to fix it', $html );
@@ -649,18 +659,15 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringNotContainsString( 'Manage release workflow', $html );
 		self::assertStringNotContainsString( 'Open repository', $html );
 
-		// When status is unavailable on Branch, Check now stays visible, focusable, aria-disabled, and explained.
+		// When status is unavailable on Branch, the Switch to releases Check button stays visible and disabled.
 		$unavailable_package = new PackageProjection( 'branch', $type );
 		ob_start();
 		( new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay() )->render_settings( $unavailable_package, null, $unavailable_package->settings_url() );
-		$unavailable_actions = $this->readiness_actions( (string) ob_get_clean() );
-		if ( 1 !== preg_match( '~<button type="submit"([^>]*)>Check now</button>~', $unavailable_actions, $button ) ) {
-			self::fail( 'Check now must stay rendered when release status is unavailable.' );
-		}
-		self::assertStringContainsString( 'aria-disabled="true"', $button[1] );
-		self::assertDoesNotMatchRegularExpression( '/\sdisabled(=|\s|$)/', $button[1] );
-		self::assertStringContainsString( 'aria-describedby="ran-booster-release-recheck-reason"', $button[1] );
-		self::assertStringContainsString( '<span id="ran-booster-release-recheck-reason" class="ran-booster-reason-tooltip__bubble" role="tooltip" hidden>' . $reason . '</span>', $unavailable_actions );
+		$unavailable_html = (string) ob_get_clean();
+		self::assertMatchesRegularExpression( '~<button[^>]*data-ran-booster-switch-recheck[^>]*aria-disabled="true"[^>]*>Check</button>~', $unavailable_html );
+		self::assertStringContainsString( 'Published release status is temporarily unavailable. Try again.', $unavailable_html );
+		self::assertStringContainsString( 'aria-disabled="true" aria-describedby="ran-booster-release-use-releases-reason">Use releases</button>', $unavailable_html );
+		unset( $reason );
 	}
 
 	/** @return list<array{'plugin'|'theme'}> */
@@ -673,10 +680,10 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$controls = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch', $type ) ) );
 		$package  = new PackageProjection( 'branch', $type );
 		ob_start();
-		$controls->render_advanced_source_section( 'edit', $type, 'release_asset', $package, $package->settings_url() );
-		$actions = $this->readiness_actions( (string) ob_get_clean() );
-		self::assertMatchesRegularExpression( '~<button type="submit"[^>]*aria-disabled="false"[^>]*>Check now</button>~', $actions );
-		self::assertStringContainsString( 'name="ran_booster_release_recheck" value="1"', $actions );
+		$controls->render_advanced_source_section( 'edit', $type, 'branch', $package, $package->settings_url() );
+		$html = (string) ob_get_clean();
+		self::assertMatchesRegularExpression( '~<button[^>]*data-ran-booster-switch-recheck[^>]*aria-disabled="false"[^>]*>Check</button>~', $html );
+		self::assertStringContainsString( 'name="action" value="ran_booster_release_switch_check"', $html );
 	}
 
 	#[DataProvider( 'eligible_branch_types' )]
@@ -687,79 +694,53 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$tracking->candidate_list = new RepositoryReleaseCandidateList( array() );
 		$package                  = new PackageProjection( 'branch', $type );
 		ob_start();
-		$controls->render_advanced_source_section( 'edit', $type, 'release_asset', $package, $package->settings_url() );
+		$controls->render_advanced_source_section( 'edit', $type, 'branch', $package, $package->settings_url() );
 		$html = (string) ob_get_clean();
 		self::assertCount( 0, $tracking->calls );
 		self::assertStringNotContainsString( 'Browse releases', $html );
-		self::assertStringContainsString( 'data-ran-booster-branch-preview', $html );
-		self::assertStringContainsString( '>Check now</button>', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-branch-preview', $html );
+		self::assertStringContainsString( '>Check</button>', $html );
 		self::assertStringNotContainsString( 'Refresh releases', $html );
 		self::assertStringNotContainsString( 'data-ran-booster-managed-release-review', $html );
 		self::assertStringNotContainsString( 'Check stable releases', $html );
+		// GET query strings never trigger remote calls on Branch packages.
 		$_GET['ran_booster_release_list']                  = 'stable';
-		$_GET['_ran_booster_release_list_nonce']['stable'] = 'invalid';
-		ob_start();
-		$controls->render_advanced_source_section( 'edit', $type, 'release_asset', $package, $package->settings_url() );
-		ob_end_clean();
-		self::assertCount( 0, $tracking->calls );
 		$_GET['_ran_booster_release_list_nonce']['stable'] = 'nonce-for-' . $tracking->nonce_action( 'list_candidates', $type, $status->identifier(), 3, 'stable' );
 		ob_start();
-		$controls->render_advanced_source_section( 'edit', $type, 'release_asset', $package, $package->settings_url() );
-		$html = (string) ob_get_clean();
-		self::assertCount( 1, $tracking->calls );
-		self::assertSame( array( 'list_candidates' ), array_column( $tracking->calls, 0 ) );
-		self::assertStringContainsString( 'Stable track: no published releases found in this lookup.', $html );
+		$controls->render_advanced_source_section( 'edit', $type, 'branch', $package, $package->settings_url() );
+		ob_end_clean();
+		self::assertCount( 0, $tracking->calls );
 	}
 
 	public function test_branch_browse_renders_real_disabled_options_for_each_track(): void {
 		foreach ( array( 'stable', 'prerelease' ) as $channel ) {
-			$status                           = ReleaseManagementFixture::status( 'branch', 'plugin' );
-			$tracking                         = new ReleaseTrackingFacadeDouble( $status );
-			$tracking->candidate_list         = new RepositoryReleaseCandidateList(
-				array(
-					new \RAN\RepositoryProvider\RepositoryReleaseCandidate( '1', 'v2.0.0', '2.0.0', 'prerelease' === $channel, '2026-01-01T00:00:00Z', array() ),
-				)
-			);
-			$controls                         = ReleaseManagementFixture::controls( $tracking );
-			$package                          = new PackageProjection( 'branch', 'plugin' );
-			$_GET['ran_booster_release_list'] = $channel;
-			$_GET['_ran_booster_release_list_nonce'][ $channel ] = 'nonce-for-' . $tracking->nonce_action( 'list_candidates', 'plugin', $status->identifier(), 3, $channel );
+			$status   = ReleaseManagementFixture::status( 'branch', 'plugin' );
+			$tracking = new ReleaseTrackingFacadeDouble( $status );
+			$controls = ReleaseManagementFixture::controls( $tracking );
+			$package  = new PackageProjection( 'branch', 'plugin' );
 			ob_start();
-			$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+			$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
 			$html = (string) ob_get_clean();
-			self::assertCount( 1, $tracking->calls );
-			self::assertSame( 'list_candidates', $tracking->calls[0][0] );
-			self::assertStringContainsString( '2.0.0 (v2.0.0) · ' . ( 'stable' === $channel ? 'Stable' : 'Preview' ), $html );
-			self::assertMatchesRegularExpression( '/<fieldset class="ran-booster-release-candidates" disabled>.*?<input type="radio"[^>]* disabled>/s', $html );
-			self::assertStringNotContainsString( 'track releases found:', $html );
+			self::assertCount( 0, $tracking->calls, 'Rendering Switch to releases never calls provider on page load.' );
 			self::assertStringNotContainsString( 'data-ran-booster-managed-release-review', $html );
+			self::assertStringContainsString( 'data-ran-booster-switch-check-action="ran_booster_release_switch_check"', $html );
+			self::assertStringContainsString( 'preflight-plugin-example\/example.php-3-' . $channel, $html );
 		}
 	}
 
 	public function test_recheck_reads_both_tracks_with_scoped_nonces_and_finds_highest_version(): void {
-		require_once dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
-		$status                              = ReleaseManagementFixture::status( 'branch', 'plugin' );
-		$tracking                            = new ReleaseTrackingFacadeDouble( $status );
-		$tracking->candidate_list            = new RepositoryReleaseCandidateList(
-			array(
-				new \RAN\RepositoryProvider\RepositoryReleaseCandidate( '1', 'v1.0.0', '1.0.0', false, '2026-01-01T00:00:00Z', array() ),
-				new \RAN\RepositoryProvider\RepositoryReleaseCandidate( '2', 'v2.0.0', '2.0.0', false, '2026-01-02T00:00:00Z', array() ),
-			)
-		);
-		$controls                            = ReleaseManagementFixture::controls( $tracking );
-		$package                             = new PackageProjection( 'branch', 'plugin' );
+		$status   = ReleaseManagementFixture::status( 'branch', 'plugin' );
+		$tracking = new ReleaseTrackingFacadeDouble( $status );
+		$controls = ReleaseManagementFixture::controls( $tracking );
+		$package  = new PackageProjection( 'branch', 'plugin' );
+		// Legacy GET recheck query does not trigger provider requests on Branch edit.
 		$_GET['ran_booster_release_recheck'] = '1';
-		foreach ( array( 'stable', 'prerelease' ) as $channel ) {
-			$_GET['_ran_booster_release_list_nonce'][ $channel ] = 'nonce-for-' . $tracking->nonce_action( 'list_candidates', 'plugin', $status->identifier(), 3, $channel );
-		}
 		ob_start();
-		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
 		$html = (string) ob_get_clean();
-		self::assertCount( 2, $tracking->calls );
-		self::assertMatchesRegularExpression( '/<strong>Repository has published releases<\/strong>\s*<span>Latest Stable release found: 2\.0\.0\. Latest Preview release found: 2\.0\.0\.<\/span>/', $html );
-		self::assertStringContainsString( 'Latest Preview release found: 2.0.0.', $html );
-		self::assertStringContainsString( '3 of 8 ready', $html );
-		self::assertStringContainsString( 'Checked <time datetime=', $html );
+		self::assertCount( 0, $tracking->calls );
+		self::assertStringContainsString( 'data-ran-booster-switch-recheck', $html );
+		self::assertStringContainsString( 'name="action" value="ran_booster_release_switch_check"', $html );
 	}
 
 	public function test_browse_preview_is_read_only_and_stays_open_for_managed_source(): void {
@@ -791,7 +772,9 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			20,
 			2
 		);
-		$controls = ReleaseManagementFixture::controls();
+		$controls = ReleaseManagementFixture::controls(
+			new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) )
+		);
 		$package  = new PackageProjection( 'release_asset' );
 
 		ob_start();
@@ -819,20 +802,18 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$package  = new PackageProjection();
 
 		ob_start();
-		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'ran-booster-settings-disclosure ran-booster-release-track-section', $html );
+		self::assertStringContainsString( 'ran-booster-switch-releases-disclosure', $html );
 		self::assertStringContainsString( 'ran-booster-release-track-control is-disabled" disabled', $html );
 		self::assertStringContainsString( 'data-ran-booster-ui-switch="release-channel"', $html );
 		self::assertSame( 1, preg_match_all( '/<input id="ran-booster-release-channel" type="checkbox" role="switch"[^>]*disabled/', $html ) );
 		self::assertStringContainsString( 'Adds alpha, beta and release-candidate builds to the releases below and to update offers.', $html );
-		self::assertStringContainsString( 'ran-booster-release-notices', $html );
-		self::assertMatchesRegularExpression( '/id="ran-booster-release-readiness-status"[^>]*>\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-high-intent" data-ran-booster-badge data-ran-booster-badge-intent="high">0 of 8 ready<\/span>\s*<\/small>/', $html );
 		self::assertStringNotContainsString( 'Not ready for releases', $html );
-		self::assertStringContainsString( 'Published releases require an Update URI matching this repository. Use the header shown below, then use Check now.', $html );
-		self::assertStringNotContainsString( 'This package header does not declare an Update URI for its configured repository.', $html );
+		self::assertStringContainsString( 'Missing from the installed package header.', $html );
 		self::assertStringContainsString( 'Add this exact header, deploy the corrected package, then check again:', $html );
+		self::assertStringContainsString( 'Update URI: https://github.com/example/example', $html );
 		self::assertStringNotContainsString( 'data-ran-booster-managed-release-browser', $html );
 	}
 
@@ -917,11 +898,12 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			$package  = new PackageProjection( $source );
 
 			ob_start();
-			$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+			$controls->render_advanced_source_section( 'edit', 'plugin', $source, $package, $package->settings_url() );
 			$html = (string) ob_get_clean();
 
-			if ( 1 !== preg_match( '/<button[^>]*>Check now<\/button>\s*(?:<span id="ran-booster-release-(?:recheck|readiness-check)-reason"[^>]*>[^<]*<\/span>\s*<\/span>\s*)?<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status><\/span>\s*<\/form>/', $html, $match ) ) {
-				self::fail( 'Expected Check now to be the last control before its form status for ' . $source . '.' );
+			$label = 'branch' === $source ? 'Check' : 'Check now';
+			if ( 1 !== preg_match( '/<button[^>]*>' . preg_quote( $label, '/' ) . '<\/button>\s*(?:<span id="ran-booster-release-(?:recheck|readiness-check)-reason"[^>]*>[^<]*<\/span>\s*<\/span>\s*)?<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status><\/span>\s*<\/form>/', $html, $match ) ) {
+				self::fail( 'Expected ' . $label . ' to be the last control before its form status for ' . $source . '.' );
 			}
 			self::assertStringContainsString( 'data-ran-booster-busy-label="Checking…"', $match[0] );
 			self::assertStringContainsString( 'data-ran-booster-busy-message="Checking published releases and readiness. This can take a few seconds."', $match[0] );
@@ -1834,19 +1816,17 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$package  = new PackageProjection( 'branch', $type );
 
 		ob_start();
-		$controls->render_advanced_source_section( 'edit', $type, 'release_asset', $package, $package->settings_url() );
+		$controls->render_advanced_source_section( 'edit', $type, 'branch', $package, $package->settings_url() );
 		$html                  = (string) ob_get_clean();
 		$use_releases_position = strpos( $html, 'Use releases' );
 		$checklist_position    = strpos( $html, 'Installed identity and Update URI' );
 
-		self::assertStringContainsString( 'data-ran-booster-release-gate-notice', $html );
-		self::assertStringContainsString( 'continue using its configured repository subdirectory with Branch deployments', $html );
 		self::assertStringContainsString( '<strong>Installed identity and Update URI</strong>', $html );
 		self::assertStringContainsString( 'This package uses a repository subdirectory.', $html );
-		self::assertMatchesRegularExpression( '/button[^>]+disabled[^>]*>Use releases<\\/button>/', $html );
+		self::assertStringContainsString( 'aria-disabled="true" aria-describedby="ran-booster-release-use-releases-reason">Use releases</button>', $html );
 		self::assertIsInt( $use_releases_position );
 		self::assertIsInt( $checklist_position );
-		self::assertTrue( $use_releases_position < $checklist_position );
+		self::assertTrue( $checklist_position < $use_releases_position );
 		self::assertDoesNotMatchRegularExpression( '/class="[^"]*\\bran-booster-source-transition\\b/', $html );
 		self::assertStringNotContainsString( '>Branch currently active.', $html );
 		self::assertStringNotContainsString( 'Use branch', $html );
@@ -1857,8 +1837,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringNotContainsString( 'The repository provider does not support published releases.', $html );
 		self::assertStringNotContainsString( 'The saved repository needs attention.', $html );
 		self::assertStringNotContainsString( '<strong>Update URI</strong>', $html );
-		self::assertStringContainsString( '>Check now</button>', $html );
-		self::assertStringContainsString( 'ran_booster_open_advanced=1', $html );
+		self::assertStringContainsString( '>Check</button>', $html );
 	}
 
 	/** @return array<string,array{string}> */
@@ -1897,23 +1876,21 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$package  = new PackageProjection( 'branch', $type );
 
 		ob_start();
-		$controls->render_advanced_source_section( 'edit', $type, 'release_asset', $package, $package->settings_url() );
+		$controls->render_advanced_source_section( 'edit', $type, 'branch', $package, $package->settings_url() );
 		$html = (string) ob_get_clean();
 
-		$gate_position      = strpos( $html, 'data-ran-booster-release-gate-notice' );
-		$component_position = strpos( $html, 'Use releases' );
-		$heading_position   = strpos( $html, 'id="ran-booster-release-management-heading"' );
-		$checklist_position = strpos( $html, 'Installed identity and Update URI' );
-		self::assertSame( 1, substr_count( $html, 'data-ran-booster-release-gate-notice' ) );
-		self::assertIsInt( $gate_position );
-		self::assertIsInt( $component_position );
+		$heading_position     = strpos( $html, 'id="ran-booster-switch-to-releases-heading"' );
+		$checklist_position   = strpos( $html, 'Installed identity and Update URI' );
+		$remediation_position = strpos( $html, 'ran-booster-release-remediation' );
+		$action_position      = strpos( $html, 'Use releases' );
 		self::assertIsInt( $heading_position );
 		self::assertIsInt( $checklist_position );
-		self::assertLessThan( $gate_position, $component_position );
-		self::assertLessThan( $heading_position, $gate_position );
+		self::assertIsInt( $remediation_position );
+		self::assertIsInt( $action_position );
 		self::assertLessThan( $checklist_position, $heading_position );
+		self::assertLessThan( $remediation_position, $checklist_position );
+		self::assertLessThan( $action_position, $remediation_position );
 		self::assertStringNotContainsString( '>Branch currently active.', $html );
-		self::assertStringContainsString( 'Published releases require an Update URI matching this repository. Use the header shown below, then use Check now.', $html );
 		self::assertStringContainsString( $readiness_message, $html );
 		self::assertStringContainsString( 'Update URI: https://github.com/example/example', $html );
 	}
@@ -2018,33 +1995,30 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$package  = new PackageProjection();
 
 		ob_start();
-		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
 		$html = (string) ob_get_clean();
 
-		$heading_position    = strpos( $html, 'id="ran-booster-release-management-heading"' );
-		$checklist_position  = strpos( $html, 'Installed identity and Update URI' );
-		$disclosure_position = strpos( $html, 'id="ran-booster-release-track-settings"' );
+		$heading_position    = strpos( $html, 'id="ran-booster-switch-to-releases-heading"' );
 		$track_form_position = strpos( $html, '<form id="ran-booster-release-track-form"' );
 		$track_position      = strpos( $html, 'data-ran-booster-release-channel-control' );
+		$checklist_position  = strpos( $html, 'Installed identity and Update URI' );
 		$action_position     = strpos( $html, '>Use releases<' );
 		self::assertIsInt( $heading_position );
-		self::assertIsInt( $checklist_position );
-		self::assertIsInt( $disclosure_position );
 		self::assertIsInt( $track_form_position );
 		self::assertIsInt( $track_position );
+		self::assertIsInt( $checklist_position );
 		self::assertIsInt( $action_position );
 		self::assertTrue( $heading_position < $checklist_position );
-		self::assertTrue( $checklist_position < $disclosure_position );
-		self::assertTrue( $disclosure_position < $track_form_position );
+		self::assertTrue( $checklist_position < $track_form_position );
 		self::assertTrue( $track_form_position < $track_position );
-		self::assertTrue( $action_position < $heading_position );
-		self::assertStringNotContainsString( '</details></div>', substr( $html, 0, $action_position ) );
+		self::assertTrue( $track_position < $action_position );
 		self::assertStringContainsString( 'data-ran-booster-source-transition', $html );
 		self::assertStringContainsString( 'form="ran-booster-release-track-form" data-ran-booster-use-releases data-ran-booster-use-releases-ready="true" aria-disabled="false">Use releases', $html );
 		self::assertStringNotContainsString( 'form="ran-booster-release-track-form" disabled', $html );
 		self::assertStringNotContainsString( 'aria-describedby', substr( $html, (int) strpos( $html, 'data-ran-booster-use-releases ' ), 200 ) );
 		self::assertDoesNotMatchRegularExpression( '/class="[^"]*\\bran-booster-source-transition\\b/', $html );
-		self::assertStringContainsString( 'class="ran-booster-source-switch-bar ran-booster-release-switch-actions"', $html );
+		self::assertStringNotContainsString( 'ran-booster-source-switch-bar', $html, 'Retired switch bar is absent.' );
+		self::assertStringContainsString( 'ran-booster-switch-panel__footer', $html );
 		self::assertStringNotContainsString( 'Branch currently active.', $html );
 		self::assertStringNotContainsString( 'Initial release track', $html );
 		self::assertStringNotContainsString( 'id="ran-booster-browse-track"', $html );
@@ -2052,9 +2026,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringNotContainsString( 'Uses saved package settings. Save any edits before switching.', $html );
 		self::assertStringNotContainsString( 'Automatic resets to Manual.', $html );
 		self::assertSame( 1, substr_count( $html, '>Use releases<' ) );
-		self::assertStringContainsString( 'data-ran-booster-use-releases-summary="Switch to releases using the %s track." data-ran-booster-use-releases-summary-unavailable="Releases aren’t ready. Fix the readiness checks below.">Switch to releases using the Stable track.</p>', $html );
 		self::assertSame( 1, preg_match( '/<span class="ran-booster-reason-tooltip">\s*<button[^>]*data-ran-booster-use-releases /', $html ), 'A ready action carries no reason tooltip hook.' );
-		self::assertTrue( strpos( $html, 'data-ran-booster-use-releases-summary' ) < $action_position );
 	}
 
 	public function test_switch_sentence_names_the_saved_preview_track(): void {
@@ -2063,8 +2035,9 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		( new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay() )->render_settings( $package, ReleaseManagementFixture::status(), $package->settings_url(), 'prerelease', array( 'enable' => 'nonce' ) );
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( '>Switch to releases using the Preview track.</p>', $html );
+		self::assertMatchesRegularExpression( '/<input id="ran-booster-release-channel" type="checkbox" role="switch"[^>]*checked=/', $html );
 		self::assertStringNotContainsString( 'Branch currently active.', $html );
+		self::assertStringNotContainsString( 'ran-booster-source-switch-bar', $html );
 	}
 
 	public function test_not_ready_switch_bar_stays_visible_aria_disabled_with_a_reason_tooltip(): void {
@@ -2074,8 +2047,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		( new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay() )->render_settings( $package, $status, $package->settings_url(), 'stable', array() );
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( '>Releases aren’t ready. Fix the readiness checks below.</p>', $html );
-		self::assertStringNotContainsString( 'Branch currently active.', preg_replace( '/data-ran-booster-use-releases-summary="[^"]*"/', '', $html ) ?? '' );
+		self::assertStringNotContainsString( 'ran-booster-source-switch-bar', $html );
+		self::assertStringNotContainsString( 'Branch currently active.', $html );
 		if ( 1 !== preg_match( '/<button[^>]*data-ran-booster-use-releases [^>]*>Use releases<\/button>/', $html, $button ) ) {
 			self::fail( 'The Use releases button must stay visible.' );
 		}
@@ -2105,21 +2078,17 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$branch_tab = (string) ob_get_clean();
 		self::assertSame( '', $branch_tab );
 
-		// Branch active: the Branch tab has no bar, the Releases tab has the bar.
+		// Branch active: uses inline Switch to releases disclosure instead of a source switch bar.
 		$branch_package  = new PackageProjection();
 		$branch_tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
 		$branch_controls = ReleaseManagementFixture::controls( $branch_tracking );
 		ob_start();
 		$branch_controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $branch_package, $branch_package->settings_url() );
-		$branch_active_branch_tab = (string) ob_get_clean();
-		self::assertStringNotContainsString( 'ran-booster-source-switch-bar', $branch_active_branch_tab );
-		self::assertStringNotContainsString( 'Use branch', $branch_active_branch_tab );
-
-		ob_start();
-		$branch_controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $branch_package, $branch_package->settings_url() );
-		$branch_active_releases_tab = (string) ob_get_clean();
-		self::assertSame( 1, substr_count( $branch_active_releases_tab, 'data-ran-booster-source-switch-bar="branch"' ) );
-		self::assertStringNotContainsString( 'Releases currently active.', $branch_active_releases_tab );
+		$branch_active_view = (string) ob_get_clean();
+		self::assertStringNotContainsString( 'ran-booster-source-switch-bar', $branch_active_view );
+		self::assertStringNotContainsString( 'Use branch', $branch_active_view );
+		self::assertStringContainsString( 'data-ran-booster-switch-to-releases-panel', $branch_active_view );
+		self::assertStringNotContainsString( 'Releases currently active.', $branch_active_view );
 	}
 
 	public function test_switch_bar_sits_at_the_top_of_the_releases_pane_under_its_description(): void {
@@ -2127,18 +2096,19 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$controls = ReleaseManagementFixture::controls( $tracking );
 		$package  = new PackageProjection();
 		ob_start();
-		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
 		$html = (string) ob_get_clean();
 
-		$description = strpos( $html, 'ran-booster-package-source-pane__description' );
-		$bar         = strpos( $html, 'data-ran-booster-source-switch-bar="branch"' );
-		$readiness   = strpos( $html, 'id="ran-booster-release-readiness"' );
-		self::assertIsInt( $description );
-		self::assertIsInt( $bar );
-		self::assertIsInt( $readiness );
-		self::assertTrue( $description < $bar );
-		self::assertTrue( $bar < $readiness );
+		$disclosure = strpos( $html, 'data-ran-booster-ui-disclosure="package-switch-to-releases"' );
+		$gates      = strpos( $html, 'data-ran-booster-switch-readiness-list' );
+		$action     = strpos( $html, 'data-ran-booster-use-releases ' );
+		self::assertIsInt( $disclosure );
+		self::assertIsInt( $gates );
+		self::assertIsInt( $action );
+		self::assertTrue( $disclosure < $gates );
+		self::assertTrue( $gates < $action );
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-use-releases ' ) );
+		self::assertStringNotContainsString( 'ran-booster-source-switch-bar', $html );
 	}
 
 	public function test_error_result_keeps_the_switch_bar_with_the_notice_above_it(): void {
@@ -2147,18 +2117,18 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$package  = new PackageProjection();
 		$this->set_conflict_result( 'source_changed' );
 		ob_start();
-		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
 		$html = (string) ob_get_clean();
 
 		$notices = strpos( $html, 'data-ran-booster-release-notices' );
 		$notice  = strpos( $html, 'Package settings changed after this browser page was opened.' );
-		$bar     = strpos( $html, 'data-ran-booster-source-switch-bar="branch"' );
+		$action  = strpos( $html, '>Use releases<' );
 		self::assertIsInt( $notices );
 		self::assertIsInt( $notice );
-		self::assertIsInt( $bar );
+		self::assertIsInt( $action );
 		self::assertTrue( $notices < $notice );
-		self::assertTrue( $notice < $bar );
-		self::assertStringContainsString( '>Use releases<', $html );
+		self::assertTrue( $notice < $action );
+		self::assertMatchesRegularExpression( '/<details\s+id="ran-booster-switch-to-releases"[^>]*\sopen\b/', $html, 'Error result keeps Switch to releases open.' );
 	}
 
 	public function test_error_result_on_the_branch_tab_keeps_the_return_bar_below_the_notice(): void {
@@ -2487,11 +2457,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
 		$html = (string) ob_get_clean();
 
-		$warning_position   = strpos( $html, 'Switching resets Automatic to Manual.' );
-		$checklist_position = strpos( $html, 'Installed identity and Update URI' );
-		self::assertIsInt( $warning_position );
-		self::assertIsInt( $checklist_position );
-		self::assertTrue( $warning_position < $checklist_position );
+		self::assertStringNotContainsString( 'Switching resets Automatic to Manual.', $html );
+		self::assertStringContainsString( 'Installed identity and Update URI', $html );
 		self::assertStringNotContainsString( 'Booster will freshly validate a matching release', $html );
 	}
 
@@ -2503,7 +2470,10 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
 		$html = (string) ob_get_clean();
 
-		self::assertSame( '', $html );
+		self::assertStringContainsString( 'data-ran-booster-switch-to-releases-panel', $html );
+		self::assertStringNotContainsString( 'Use branch', $html );
+		self::assertStringNotContainsString( 'Switch to branch', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-switch-to-branch-panel', $html );
 	}
 
 	public function test_missing_transition_nonce_disables_the_published_release_action_at_the_top(): void {
@@ -3426,7 +3396,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 	public function test_native_switch_submits_one_exact_signed_choice_and_refuses_tampering(): void {
 		foreach ( array(
-			'installed' => array( '1.0.0', 'Reinstall 1.0.0 (current)' ),
+			'installed' => array( '1.0.0', 'Install the 1.0.0 release' ),
 			'latest'    => array( '2.0.0', 'Upgrade to 2.0.0 (latest)' ),
 			'older'     => array( '0.9.0', 'Install 0.9.0 (latest)' ),
 		) as $choice => list( $version, $button ) ) {

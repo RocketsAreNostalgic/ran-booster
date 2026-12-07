@@ -97,7 +97,32 @@ final class TagReleaseWorkflowSnippet {
 		);
 	}
 
-	public static function render_disclosure( PackageDisplayProjection $package, ?ReleaseTrackingStatus $status ): void {
+	/**
+	 * Render the secondary button that opens the Release setup guide dialog when JavaScript is available.
+	 */
+	public static function render_trigger_button(
+		PackageDisplayProjection $package,
+		?ReleaseTrackingStatus $status,
+		string $surface = 'readiness'
+	): void {
+		if ( null === self::for_package( $package, $status ) ) {
+			return;
+		}
+		?>
+		<button
+			type="button"
+			class="<?php echo esc_attr( ButtonClasses::secondary() . ' hide-if-no-js' ); ?>"
+			data-ran-booster-release-setup-guide-open="<?php echo esc_attr( $surface ); ?>"
+			aria-haspopup="dialog"
+			aria-controls="ran-booster-release-setup-guide-content"
+		><?php esc_html_e( 'Release setup guide', 'ran-booster' ); ?></button>
+		<?php
+	}
+
+	/**
+	 * Render the Release setup guide dialog body inside a native `<details>` fallback for no-JS environments.
+	 */
+	public static function render_dialog_source( PackageDisplayProjection $package, ?ReleaseTrackingStatus $status ): void {
 		$model = self::for_package( $package, $status );
 		if ( null === $model ) {
 			return;
@@ -108,33 +133,33 @@ final class TagReleaseWorkflowSnippet {
 		$snippet_copy_label = __( 'Copy YAML', 'ran-booster' );
 		$snippet_rows       = 16;
 		?>
-		<div data-ran-booster-ui-disclosure="package-release-workflow-yaml" data-ran-booster-ui-disclosure-density="compact">
-		<details id="ran-booster-release-workflow-yaml" class="ran-booster-settings-disclosure ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure>
-			<summary>
-				<h3 class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Set up automated releases with GitHub Actions', 'ran-booster' ); ?></h3>
-			</summary>
-			<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-disclosure__body ran-booster-disclosure__body">
-				<p>
+		<div class="ran-booster-release-setup-guide-source hide-if-js" data-ran-booster-release-setup-guide-source>
+			<details id="ran-booster-release-setup-guide" class="ran-booster-settings-disclosure ran-booster-disclosure">
+				<summary>
+					<h4 class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Release setup guide', 'ran-booster' ); ?></h4>
+				</summary>
+				<div id="ran-booster-release-setup-guide-content" class="ran-booster-release-setup-guide__content ran-booster-disclosure__body" data-ran-booster-release-setup-guide-content>
+					<p>
+						<?php
+						printf(
+							/* translators: %s: workflow file path in the repository. */
+							esc_html__( 'Commit this standalone workflow to %s to build, verify and publish a release ZIP whenever you push a version tag. It packages committed files only; adapt the build step if your package needs Composer dependencies or compiled assets.', 'ran-booster' ),
+							'<code>' . esc_html( self::WORKFLOW_FILENAME ) . '</code>'
+						);
+						?>
+					</p>
+					<?php include dirname( __DIR__, 3 ) . '/views/copy-setup-snippet.php'; ?>
+					<p class="ran-booster-standalone-link-row">
+						<a class="<?php echo esc_attr( ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $model['github_url'] ); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'Open in GitHub', 'ran-booster' ); ?> <?php echo ExternalLinkMarker::markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- ExternalLinkMarker::markup() returns constant markup around an escaped translation. ?></a>
+					</p>
+					<p><?php esc_html_e( 'To publish a new release, push a version tag:', 'ran-booster' ); ?></p>
 					<?php
-					printf(
-						/* translators: %s: workflow file path in the repository. */
-						esc_html__( 'Commit this standalone workflow to %s to build, verify and publish a release ZIP whenever you push a version tag. It packages committed files only; adapt the build step if your package needs Composer dependencies or compiled assets.', 'ran-booster' ),
-						'<code>' . esc_html( self::WORKFLOW_FILENAME ) . '</code>'
-					);
+					$copy_value = 'git tag vX.Y.Z && git push origin vX.Y.Z';
+					$copy_label = __( 'Copy tag command', 'ran-booster' );
+					include dirname( __DIR__, 3 ) . '/views/copy-displayed-value.php';
 					?>
-				</p>
-				<?php include dirname( __DIR__, 3 ) . '/views/copy-setup-snippet.php'; ?>
-				<p class="ran-booster-standalone-link-row">
-					<a class="<?php echo esc_attr( ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $model['github_url'] ); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'Open in GitHub', 'ran-booster' ); ?> <?php echo ExternalLinkMarker::markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- ExternalLinkMarker::markup() returns constant markup around an escaped translation. ?></a>
-				</p>
-				<p><?php esc_html_e( 'To publish a new release, push a version tag:', 'ran-booster' ); ?></p>
-				<?php
-				$copy_value = 'git tag vX.Y.Z && git push origin vX.Y.Z';
-				$copy_label = __( 'Copy tag command', 'ran-booster' );
-				include dirname( __DIR__, 3 ) . '/views/copy-displayed-value.php';
-				?>
-			</div>
-		</details>
+				</div>
+			</details>
 		</div>
 		<?php
 	}

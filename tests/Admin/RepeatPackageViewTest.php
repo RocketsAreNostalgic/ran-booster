@@ -121,6 +121,9 @@ final class RepeatPackageViewTest extends TestCase {
 				$url   = html_entity_decode( $attribute, ENT_QUOTES, 'UTF-8' );
 				$parts = wp_parse_url( $url );
 				self::assertIsArray( $parts );
+				if ( str_ends_with( $parts['path'] ?? '', '/plugins.php' ) ) {
+					continue;
+				}
 				$query = array();
 				wp_parse_str( $parts['query'] ?? '', $query );
 				self::assertContains( $query['page'] ?? '', array( $package_view->get_page_slug(), $package_view->get_create_page_slug() ) );
@@ -897,6 +900,8 @@ final class RepeatPackageViewTest extends TestCase {
 		$previous_capabilities                    = $GLOBALS['ran_booster_test_capabilities'] ?? null;
 		$GLOBALS['ran_booster_test_capabilities'] = array(
 			'activate_plugins'       => true,
+			'activate_plugin'        => true,
+			'deactivate_plugin'      => true,
 			'manage_network_plugins' => true,
 			'switch_themes'          => true,
 			'manage_network_themes'  => true,
@@ -951,14 +956,24 @@ final class RepeatPackageViewTest extends TestCase {
 		// Heading value plus the repository line; no third source-state line.
 		self::assertSame( 2, substr_count( $current_source[1], '<p ' ), $package_view->get_type() );
 		self::assertStringNotContainsString( 'Included with Booster', $current_source[1] );
-		$is_plugin = 'plugin' === $package_view->get_type();
+		$is_plugin                = 'plugin' === $package_view->get_type();
+		$expected_wp_screen_base  = $multisite ? 'https://example.test/wp-admin/network/' : 'https://example.test/wp-admin/';
+		$expected_wp_screen_query = ( ! $is_plugin && ! $multisite ? 'search=' : 's=' ) . 'Example%20package';
+		$expected_wp_screen_url   = $expected_wp_screen_base . ( $is_plugin ? 'plugins.php' : 'themes.php' ) . '?' . $expected_wp_screen_query;
 		self::assertMatchesRegularExpression(
-			'/WordPress state<\/p>.*?<a href="[^"]*' . ( $is_plugin ? 'plugins' : 'themes' ) . '\.php">Open WordPress ' . ( $is_plugin ? 'Plugins' : 'Themes' ) . '<\/a>/s',
+			'/WordPress state<\/p>.*?<a href="' . preg_quote( $expected_wp_screen_url, '/' ) . '">Open WordPress ' . ( $is_plugin ? 'Plugins' : 'Themes' ) . '<\/a>/s',
 			$html,
 			$package_view->get_type()
 		);
 		self::assertStringNotContainsString( 'provider is unavailable', $current_source[1] );
 		$save_actions = $this->action_group_by_class( $html, 'ran-booster-package-settings__save-actions' );
+		if ( $is_plugin && $multisite ) {
+			self::assertStringNotContainsString( '>Activate in WordPress</a>', $save_actions );
+			self::assertStringNotContainsString( '>Deactivate in WordPress</a>', $save_actions );
+		} elseif ( $is_plugin ) {
+			self::assertStringContainsString( '>Activate in WordPress</a>', $save_actions );
+			self::assertStringNotContainsString( '>Activate plugin</a>', $save_actions );
+		}
 		self::assertStringContainsString( $install_another_link, $save_actions );
 		// The Shell breadcrumb is the route back to the Managed list; the action bar no longer repeats it.
 		self::assertStringNotContainsString( 'Back to Managed', $save_actions );
@@ -1725,6 +1740,8 @@ final class RepeatPackageViewTest extends TestCase {
 		$previous_capabilities                    = $GLOBALS['ran_booster_test_capabilities'] ?? null;
 		$GLOBALS['ran_booster_test_capabilities'] = array(
 			'activate_plugins'      => true,
+			'activate_plugin'       => true,
+			'deactivate_plugin'     => true,
 			'switch_themes'         => true,
 			'manage_network_themes' => true,
 		);
@@ -1778,6 +1795,7 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringNotContainsString( 'data-ran-booster-settings-reinstall', $card );
 		self::assertStringNotContainsString( 'data-ran-booster-managed-release-review', $card );
 		self::assertStringNotContainsString( '>Activate ', $card );
+		self::assertStringNotContainsString( '>Deactivate ', $card );
 
 		$footer_start = strpos( $source_card, 'data-ran-booster-update-source-footer' );
 		self::assertIsInt( $footer_start );
@@ -1785,9 +1803,172 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertSame( $branch, str_contains( $footer, 'data-ran-booster-settings-reinstall' ) );
 		self::assertSame( ! $branch, str_contains( $footer, 'data-ran-booster-managed-release-review' ) );
 
-		$save_actions   = $this->action_group_by_class( $html, 'ran-booster-package-settings__save-actions' );
-		$activate_label = 'plugin' === $package_view->get_type() ? '>Activate plugin</a>' : '>Activate theme</a>';
-		self::assertSame( ! $already_active, str_contains( $save_actions, $activate_label ) );
+		$save_actions = $this->action_group_by_class( $html, 'ran-booster-package-settings__save-actions' );
+		if ( 'plugin' === $package_view->get_type() ) {
+			self::assertStringNotContainsString( '>Activate plugin</a>', $save_actions );
+			self::assertSame( ! $already_active, str_contains( $save_actions, '>Activate in WordPress</a>' ) );
+			self::assertSame( $already_active, str_contains( $save_actions, '>Deactivate in WordPress</a>' ) );
+		} else {
+			self::assertSame( ! $already_active, str_contains( $save_actions, '>Activate theme</a>' ) );
+			self::assertStringNotContainsString( 'Deactivate', $save_actions );
+		}
+	}
+
+	public function test_edit_view_wordpress_activation_links_and_filtered_screen_urls(): void {
+		/**
+		 * @param array<string, bool> $capabilities
+		 * @param list<string>        $active_plugins
+		 */
+		$render = function (
+			PackagePagePresenter $package_view,
+			\RAN\Package $package,
+			array $capabilities,
+			bool $multisite = false,
+			array $active_plugins = array()
+		): string {
+			self::assertNotSame( '', $package_view->get_type() );
+			self::assertNotSame( '', (string) $package->get_repository() );
+			$GLOBALS['ran_booster_package_view_multisite']   = $multisite;
+			$GLOBALS['ran_booster_dashboard_test_multisite'] = $multisite;
+			$GLOBALS['ran_booster_bulk_active_plugins']      = $active_plugins;
+			$had_capabilities                                = array_key_exists( 'ran_booster_test_capabilities', $GLOBALS );
+			$previous_capabilities                           = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+			$GLOBALS['ran_booster_test_capabilities']        = $capabilities;
+			$package_provider_settings                       = $this->provider_settings( true );
+
+			ob_start();
+			try {
+				require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+			} finally {
+				$html = (string) ob_get_clean();
+				unset( $GLOBALS['ran_booster_bulk_active_plugins'] );
+				$GLOBALS['ran_booster_package_view_multisite']   = false;
+				$GLOBALS['ran_booster_dashboard_test_multisite'] = false;
+				if ( $had_capabilities ) {
+					$GLOBALS['ran_booster_test_capabilities'] = $previous_capabilities;
+				} else {
+					unset( $GLOBALS['ran_booster_test_capabilities'] );
+				}
+			}
+
+			return $html;
+		};
+
+		$plugin_view = PackagePagePresenter::plugin();
+		$plugin      = $this->package( $plugin_view );
+		$full_caps   = array(
+			'activate_plugins'       => true,
+			'activate_plugin'        => true,
+			'deactivate_plugin'      => true,
+			'manage_network_plugins' => true,
+			'switch_themes'          => true,
+			'manage_network_themes'  => true,
+		);
+
+		// Inactive single-site plugin shows Activate in WordPress with encoded plugin + activate-plugin_ nonce.
+		$inactive_html = $render( $plugin_view, $plugin, $full_caps, false, array() );
+		$expected_act  = 'https://example.test/wp-admin/plugins.php?action=activate&amp;plugin=example%2Fexample.php&amp;_wpnonce=' . esc_attr( wp_create_nonce( 'activate-plugin_example/example.php' ) );
+		self::assertStringContainsString( 'href="' . $expected_act . '">Activate in WordPress</a>', $inactive_html );
+		self::assertStringNotContainsString( '>Activate plugin</a>', $inactive_html );
+		self::assertStringNotContainsString( '>Deactivate in WordPress</a>', $inactive_html );
+
+		// Active single-site plugin shows Deactivate in WordPress with encoded plugin + deactivate-plugin_ nonce.
+		$active_html    = $render( $plugin_view, $plugin, $full_caps, false, array( 'example/example.php' ) );
+		$expected_deact = 'https://example.test/wp-admin/plugins.php?action=deactivate&amp;plugin=example%2Fexample.php&amp;_wpnonce=' . esc_attr( wp_create_nonce( 'deactivate-plugin_example/example.php' ) );
+		self::assertStringContainsString( 'href="' . $expected_deact . '">Deactivate in WordPress</a>', $active_html );
+		self::assertStringNotContainsString( '>Activate in WordPress</a>', $active_html );
+
+		// Capability guards: missing activate_plugins or per-plugin meta capability hides the respective action link.
+		$no_activate_plugins = $render(
+			$plugin_view,
+			$plugin,
+			array(
+				'activate_plugins'  => false,
+				'activate_plugin'   => true,
+				'deactivate_plugin' => true,
+			),
+			false,
+			array( 'example/example.php' )
+		);
+		self::assertStringNotContainsString( '>Deactivate in WordPress</a>', $no_activate_plugins );
+		self::assertStringNotContainsString( 'Open WordPress Plugins', $no_activate_plugins );
+
+		$no_deactivate_meta = $render(
+			$plugin_view,
+			$plugin,
+			array(
+				'activate_plugins'  => true,
+				'activate_plugin'   => true,
+				'deactivate_plugin' => false,
+			),
+			false,
+			array( 'example/example.php' )
+		);
+		self::assertStringNotContainsString( '>Deactivate in WordPress</a>', $no_deactivate_meta );
+		self::assertStringContainsString( 'Open WordPress Plugins', $no_deactivate_meta );
+
+		$no_activate_meta = $render(
+			$plugin_view,
+			$plugin,
+			array(
+				'activate_plugins'  => true,
+				'activate_plugin'   => false,
+				'deactivate_plugin' => true,
+			),
+			false,
+			array()
+		);
+		self::assertStringNotContainsString( '>Activate in WordPress</a>', $no_activate_meta );
+
+		// Multisite active and inactive plugins omit single-site activate/deactivate actions and keep the filtered network link (#576).
+		foreach ( array( array(), array( 'example/example.php' ) ) as $active_plugins ) {
+			$network_html = $render( $plugin_view, $plugin, $full_caps, true, $active_plugins );
+			self::assertStringNotContainsString( '>Activate in WordPress</a>', $network_html );
+			self::assertStringNotContainsString( '>Deactivate in WordPress</a>', $network_html );
+			self::assertStringContainsString(
+				'href="https://example.test/wp-admin/network/plugins.php?s=Example%20package">Open WordPress Plugins</a>',
+				$network_html
+			);
+		}
+
+		// Reserved characters in display names are safely URL-encoded in the filtered WordPress screen links.
+		$special_name = 'Acme & Sons + More #1';
+		$plugin->name = $special_name;
+		$encoded      = rawurlencode( $special_name );
+		$special_plug = $render( $plugin_view, $plugin, $full_caps, false, array() );
+		self::assertStringContainsString(
+			'href="https://example.test/wp-admin/plugins.php?s=' . $encoded . '">Open WordPress Plugins</a>',
+			$special_plug
+		);
+
+		$theme_view  = PackagePagePresenter::theme();
+		$theme       = $this->package( $theme_view );
+		$theme->name = $special_name;
+		$special_thm = $render( $theme_view, $theme, $full_caps, false, array() );
+		self::assertStringContainsString(
+			'href="https://example.test/wp-admin/themes.php?search=' . $encoded . '">Open WordPress Themes</a>',
+			$special_thm
+		);
+
+		// Empty display name and identifier fall back cleanly to the unfiltered WordPress screen URL.
+		$blank_plugin       = new RepeatPackageViewPackage( '' );
+		$blank_plugin->name = '   ';
+		$blank_plugin->set_repository( $plugin->get_repository() );
+		$blank_plugin_html = $render( $plugin_view, $blank_plugin, $full_caps, false, array() );
+		self::assertStringContainsString(
+			'href="https://example.test/wp-admin/plugins.php">Open WordPress Plugins</a>',
+			$blank_plugin_html
+		);
+		self::assertStringNotContainsString( '>Activate in WordPress</a>', $blank_plugin_html );
+
+		$blank_theme       = new RepeatPackageViewPackage( '' );
+		$blank_theme->name = '';
+		$blank_theme->set_repository( $theme->get_repository() );
+		$blank_theme_html = $render( $theme_view, $blank_theme, $full_caps, false, array() );
+		self::assertStringContainsString(
+			'href="https://example.test/wp-admin/themes.php">Open WordPress Themes</a>',
+			$blank_theme_html
+		);
 	}
 
 	public function test_package_operation_card_renders_no_empty_action_group(): void {

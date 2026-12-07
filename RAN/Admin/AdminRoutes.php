@@ -14,7 +14,7 @@ namespace RAN\Admin;
 final class AdminRoutes {
 
 	public const TROUBLESHOOTING_PANELS = array( 'installation', 'diagnostics', 'activity', 'logging', 'support-report' );
-	public const PROVIDER_TASKS         = array( 'status', 'repositories', 'webhook-receiver' );
+	public const PROVIDER_TASKS         = array( 'repositories', 'push-to-deploy' );
 	public const PROVIDER_VIEWS         = array( 'overview', 'credentials', 'signing-secrets' );
 
 	/** Provider views that replace the overview with a management card. */

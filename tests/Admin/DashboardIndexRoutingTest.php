@@ -1559,7 +1559,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 		$_GET = array(
 			'tab'             => 'bb',
 			'view'            => 'signing-secrets',
-			'panel'           => 'webhook-receiver',
+			'panel'           => 'push-to-deploy',
 			'repository_view' => 'releases',
 			's'               => ' workspace ',
 			'scope'           => 'owner',
@@ -1571,7 +1571,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 		$data = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ) )->get_index()['data'];
 
 		self::assertSame( 'signing-secrets', $data['provider_view'] );
-		self::assertSame( 'webhook-receiver', $data['provider_task'] );
+		self::assertSame( 'push-to-deploy', $data['provider_task'] );
 		self::assertArrayNotHasKey( 'repository_view', $data );
 		self::assertSame(
 			array(
@@ -1593,7 +1593,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 		$fallback = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ) )->get_index()['data'];
 
 		self::assertSame( 'overview', $fallback['provider_view'] );
-		self::assertSame( 'status', $fallback['provider_task'] );
+		self::assertSame( 'repositories', $fallback['provider_task'] );
 		self::assertArrayNotHasKey( 'repository_view', $fallback );
 		self::assertSame( 'name', $fallback['provider_list_state']['orderby'] );
 	}
@@ -1601,16 +1601,18 @@ final class DashboardIndexRoutingTest extends TestCase {
 	/** @return array<string, array{string, array<string, mixed>}> */
 	public static function unknown_route_requests(): array {
 		return array(
-			'old logging slug'              => array( 'troubleshooting', array( 'panel' => 'debug-capture' ) ),
-			'retired activity alias'        => array( 'troubleshooting', array( 'panel' => 'deployment-activity' ) ),
-			'guessed troubleshooting panel' => array( 'troubleshooting', array( 'panel' => 'invalid' ) ),
-			'empty troubleshooting panel'   => array( 'troubleshooting', array( 'panel' => '' ) ),
-			'array troubleshooting panel'   => array( 'troubleshooting', array( 'panel' => array( 'diagnostics' ) ) ),
-			'old webhook receiver slug'     => array( 'bb', array( 'panel' => 'setup' ) ),
-			'invalid provider panel'        => array( 'bb', array( 'panel' => 'secrets' ) ),
-			'old signing secrets slug'      => array( 'bb', array( 'view' => 'secrets' ) ),
-			'unknown provider view'         => array( 'bb', array( 'view' => 'unknown' ) ),
-			'markup in the slug'            => array( 'bb', array( 'panel' => '<script>alert(1)</script>' ) ),
+			'old logging slug'               => array( 'troubleshooting', array( 'panel' => 'debug-capture' ) ),
+			'retired activity alias'         => array( 'troubleshooting', array( 'panel' => 'deployment-activity' ) ),
+			'guessed troubleshooting panel'  => array( 'troubleshooting', array( 'panel' => 'invalid' ) ),
+			'empty troubleshooting panel'    => array( 'troubleshooting', array( 'panel' => '' ) ),
+			'array troubleshooting panel'    => array( 'troubleshooting', array( 'panel' => array( 'diagnostics' ) ) ),
+			'removed status provider panel'  => array( 'bb', array( 'panel' => 'status' ) ),
+			'removed webhook-receiver panel' => array( 'bb', array( 'panel' => 'webhook-receiver' ) ),
+			'old webhook receiver slug'      => array( 'bb', array( 'panel' => 'setup' ) ),
+			'invalid provider panel'         => array( 'bb', array( 'panel' => 'secrets' ) ),
+			'old signing secrets slug'       => array( 'bb', array( 'view' => 'secrets' ) ),
+			'unknown provider view'          => array( 'bb', array( 'view' => 'unknown' ) ),
+			'markup in the slug'             => array( 'bb', array( 'panel' => '<script>alert(1)</script>' ) ),
 		);
 	}
 
@@ -1648,7 +1650,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 			array( 'troubleshooting', array( 'panel' => 'logging' ) ),
 			array( 'bb', array( 'view' => 'signing-secrets' ) ),
 			array( 'bb', array( 'view' => 'credentials' ) ),
-			array( 'bb', array( 'panel' => 'webhook-receiver' ) ),
+			array( 'bb', array( 'panel' => 'push-to-deploy' ) ),
 			array(
 				'bb',
 				array(
@@ -2165,7 +2167,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertTrue( $repository['has_automatic_branch_consumer'] );
 		self::assertCount( 20, $repository['package_summaries'] );
 		self::assertSame( 1, $repository['package_summaries_omitted'] );
-		self::assertSame( 0, $data['repository_integration_summary']['needs_review'] );
+		self::assertArrayNotHasKey( 'repository_integration_summary', $data );
 	}
 
 	public function test_provider_repository_projection_fails_closed_for_conflicting_stable_identity(): void {

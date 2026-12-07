@@ -276,8 +276,20 @@
 
 .ran-booster-admin
 	.ran-booster-provider-task-panel
-	h5.ran-booster-section__title {
+	> h5.ran-booster-section__title {
 	margin-block: var(--ran-booster-space-16) var(--ran-booster-space-8);
+}
+
+.ran-booster-admin
+	.ran-booster-provider-task-panel
+	> .ran-booster-settings-section {
+	margin-block: var(--ran-booster-space-16) 0;
+}
+
+.ran-booster-admin
+	.ran-booster-provider-task-panel
+	> .ran-booster-standalone-link-row {
+	margin-block: var(--ran-booster-space-16) 0;
 }
 
 .ran-booster-admin .ran-booster-repository-detail {

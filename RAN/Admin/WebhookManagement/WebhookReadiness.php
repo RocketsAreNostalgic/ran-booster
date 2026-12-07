@@ -769,7 +769,7 @@ final class WebhookReadiness {
 			$receiver_attention_added = true;
 			$items[]                  = array(
 				'label'    => Display\WebhookDisplayModel::receiver_unavailable_message(),
-				'url'      => add_query_arg( 'panel', 'status', $provider_url ),
+				'url'      => add_query_arg( 'panel', 'push-to-deploy', $provider_url ),
 				'badge'    => __( 'Not ready', 'ran-booster' ),
 				'critical' => false,
 				'type'     => 'webhook',

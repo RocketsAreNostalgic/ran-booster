@@ -70,16 +70,16 @@ final class LocalDevelopmentNoticeSlotTest extends TestCase {
 		self::assertStringContainsString( '<p><strong>Nice, looks like you’re building the next big thing.</strong> This is a local site, so Push-to-Deploy from your Git provider can’t reach it. Manual installs and release updates still work. Be sure to turn updates off for anything you’re editing, so Booster doesn’t overwrite your changes. <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=documentation#ran-booster-file-protection">Learn about local development</a></p>', $onboarding_html );
 		self::assertStringContainsString( 'class="notice-dismiss" hidden style="display:none"', $onboarding_html );
 
+		$welcome = strpos( $onboarding_html, 'class="ran-booster-onboarding__welcome"' );
 		$heading = strpos( $onboarding_html, 'id="ran-booster-onboarding-heading"' );
-		$welcome = strpos( $onboarding_html, 'id="ran-booster-onboarding-welcome-heading"' );
 		$notice  = strpos( $onboarding_html, 'data-ran-booster-development-safety' );
 		$step_1  = strpos( $onboarding_html, 'id="ran-booster-onboarding-get-started-heading"' );
-		self::assertIsInt( $heading );
 		self::assertIsInt( $welcome );
+		self::assertIsInt( $heading );
 		self::assertIsInt( $notice );
 		self::assertIsInt( $step_1 );
-		self::assertLessThan( $welcome, $heading );
-		self::assertLessThan( $notice, $welcome );
+		self::assertLessThan( $heading, $welcome );
+		self::assertLessThan( $notice, $heading );
 		self::assertLessThan( $step_1, $notice );
 
 		$document = new \DOMDocument();

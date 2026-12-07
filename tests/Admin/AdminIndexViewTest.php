@@ -213,16 +213,16 @@ final class AdminIndexViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Local development detected', $overview );
 		self::assertStringContainsString( '<p><strong>Nice, looks like you’re building the next big thing.</strong> This is a local site, so Push-to-Deploy from your Git provider can’t reach it. Manual installs and release updates still work. Be sure to turn updates off for anything you’re editing, so Booster doesn’t overwrite your changes. <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=documentation#ran-booster-file-protection">Learn about local development</a></p>', $overview );
 		// The onboarding slot sits below the Welcome band and above Get started.
+		$welcome_position = strpos( $overview, 'class="ran-booster-onboarding__welcome"' );
 		$heading_position = strpos( $overview, 'id="ran-booster-onboarding-heading"' );
-		$welcome_position = strpos( $overview, 'id="ran-booster-onboarding-welcome-heading"' );
 		$slot_position    = strpos( $overview, 'data-ran-booster-development-safety' );
 		$step_position    = strpos( $overview, 'id="ran-booster-onboarding-get-started-heading"' );
-		self::assertIsInt( $heading_position );
 		self::assertIsInt( $welcome_position );
+		self::assertIsInt( $heading_position );
 		self::assertIsInt( $slot_position );
 		self::assertIsInt( $step_position );
-		self::assertLessThan( $welcome_position, $heading_position );
-		self::assertLessThan( $slot_position, $welcome_position );
+		self::assertLessThan( $heading_position, $welcome_position );
+		self::assertLessThan( $slot_position, $heading_position );
 		self::assertLessThan( $step_position, $slot_position );
 		// The dismiss button is the notice's own grid item, after the description and before the icon.
 		self::assertMatchesRegularExpression( '~</p>\s*</div>\s*<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text">[^<]+</span></button>\s*<svg class="ran-wp-ui-notice__icon"~', $overview );
@@ -242,7 +242,7 @@ final class AdminIndexViewTest extends TestCase {
 		self::assertSame( 1, preg_match_all( '/<h1\b/', $overview ) );
 		self::assertSame( 1, substr_count( $overview, 'aria-current="page"' ) );
 		self::assertMatchesRegularExpression( '/>Overview(?:<span[^>]*><\/span>)?<\/a>/', $overview );
-		self::assertStringContainsString( '<h2 id="ran-booster-onboarding-heading" class="ran-booster-page-heading__title">Prepare your site</h2>', $overview );
+		self::assertStringContainsString( '<h2 id="ran-booster-onboarding-heading" class="ran-booster-onboarding__welcome-title">Install plugins and themes straight from Git</h2>', $overview );
 	}
 
 	public function test_troubleshooting_keeps_top_level_destinations_and_its_peer_navigation(): void {

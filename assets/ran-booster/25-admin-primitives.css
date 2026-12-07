@@ -334,6 +334,79 @@
 	margin-inline-start: auto;
 }
 
+.ran-booster-admin .ran-wp-ui-notice[data-ran-booster-credential-expiry-notice],
+.ran-wp-ui-notice[data-ran-booster-credential-expiry-notice][data-ran-booster-ui-notice-scope="global"] {
+	column-gap: var(--ran-booster-space-8);
+}
+
+.ran-booster-admin
+	.ran-wp-ui-notice[data-ran-booster-credential-expiry-notice]
+	> .notice-dismiss,
+.ran-wp-ui-notice[data-ran-booster-credential-expiry-notice][data-ran-booster-ui-notice-scope="global"]
+	> .notice-dismiss {
+	justify-self: end;
+}
+
+.ran-booster-admin
+	.ran-wp-ui-notice[data-ran-booster-credential-expiry-notice]
+	> .ran-wp-ui-notice__description,
+.ran-wp-ui-notice[data-ran-booster-credential-expiry-notice][data-ran-booster-ui-notice-scope="global"]
+	> .ran-wp-ui-notice__description {
+	grid-column: 2;
+	grid-row: 2;
+}
+
+.ran-booster-admin
+	.ran-wp-ui-notice[data-ran-booster-credential-expiry-notice]
+	> .ran-wp-ui-notice__description
+	> ul,
+.ran-wp-ui-notice[data-ran-booster-credential-expiry-notice][data-ran-booster-ui-notice-scope="global"]
+	> .ran-wp-ui-notice__description
+	> ul {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ran-booster-admin
+	.ran-wp-ui-notice[data-ran-booster-credential-expiry-notice]
+	> .ran-wp-ui-notice__description
+	> ul
+	> li
+	+ li,
+.ran-wp-ui-notice[data-ran-booster-credential-expiry-notice][data-ran-booster-ui-notice-scope="global"]
+	> .ran-wp-ui-notice__description
+	> ul
+	> li
+	+ li {
+	margin-block-start: var(--ran-booster-space-4);
+}
+
+.ran-booster-admin
+	.ran-wp-ui-notice[data-ran-booster-credential-expiry-notice]
+	> .ran-wp-ui-notice__actions,
+.ran-wp-ui-notice[data-ran-booster-credential-expiry-notice][data-ran-booster-ui-notice-scope="global"]
+	> .ran-wp-ui-notice__actions {
+	grid-column: 3;
+	grid-row: 2;
+	justify-self: end;
+	align-self: center;
+	margin-block-start: 0;
+}
+
+@container (max-width: 600px) {
+	.ran-booster-admin
+		.ran-wp-ui-notice[data-ran-booster-credential-expiry-notice]
+		> .ran-wp-ui-notice__actions,
+	.ran-wp-ui-notice[data-ran-booster-credential-expiry-notice][data-ran-booster-ui-notice-scope="global"]
+		> .ran-wp-ui-notice__actions {
+		grid-column: 2 / -1;
+		grid-row: auto;
+		justify-self: start;
+		margin-block-start: var(--ran-booster-space-8);
+	}
+}
+
 .ran-wp-ui-notice[data-ran-booster-ui-notice-scope="global"]
 	a.ran-wp-ui-button {
 	box-sizing: border-box;

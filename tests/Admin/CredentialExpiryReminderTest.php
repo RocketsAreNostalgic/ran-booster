@@ -211,8 +211,8 @@ final class CredentialExpiryReminderTest extends TestCase {
 				'single' => 'Expires in %d translated day',
 				'plural' => 'Expires in %d translated days',
 			),
-			'%1$s (%2$s): %3$s.'    => '%1$s [%2$s]: %3$s!',
-			'Review %s credentials' => 'Review translated %s credentials',
+			'%1$s (%2$s): %3$s.' => '%1$s [%2$s]: %3$s!',
+			'Replace %s'         => 'Replace translated %s',
 		);
 		$GLOBALS['ran_booster_repository_admin_translations']['ran-booster'] = $GLOBALS['ran_booster_admin_test_translations']['ran-booster'];
 
@@ -221,7 +221,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertStringContainsString( 'Translated credential [GitHub]: Expires in 2 translated days!', $html );
-		self::assertStringContainsString( 'Review translated GitHub credentials', $html );
+		self::assertStringContainsString( 'Replace translated Translated credential', $html );
 	}
 
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
@@ -586,7 +586,8 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Credential expiry reminder</div>', $html );
 		self::assertStringContainsString( '<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>', $html );
 		self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>', $html );
-		self::assertStringContainsString( 'class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="', $html );
+		self::assertStringNotContainsString( 'ran-wp-ui-notice__action-link', $html );
+		self::assertStringContainsString( '>Replace &lt;script&gt;Replace me&lt;/script&gt;</a>', $html );
 		self::assertStringContainsString( '<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text">Dismiss this notice.</span></button>', $html );
 		self::assertStringNotContainsString( '<script>', $html );
 		self::assertStringContainsString( '&lt;script&gt;Replace me&lt;/script&gt;', $html );
@@ -680,8 +681,8 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertStringContainsString( 'tab=other&amp;view=credentials&amp;replace_credential=bad%26%22id', $matches[1][2] );
 		self::assertStringContainsString( 'Replace &lt;script&gt;Other C&lt;/script&gt;', $matches[1][2] );
 		self::assertStringNotContainsString( '<script>', $html );
-		self::assertStringContainsString( 'Review GitHub credentials', $html );
-		self::assertStringContainsString( 'Review Other &lt;provider&gt; credentials', $html );
+		self::assertStringNotContainsString( 'Review GitHub credentials', $html );
+		self::assertStringNotContainsString( 'Review Other &lt;provider&gt; credentials', $html );
 	}
 
 	public function test_notice_gives_each_immutable_credential_its_own_instruction(): void {

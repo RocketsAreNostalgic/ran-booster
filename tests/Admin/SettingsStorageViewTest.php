@@ -220,7 +220,7 @@ final class SettingsStorageViewTest extends TestCase {
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage" and @data-ran-booster-storage-reason="storage_healthy"]/details[not(@open)])' ) );
 		self::assertSame(
 			1.0,
-			$xpath->evaluate( 'count(//span[@data-ran-booster-storage-status="storage_healthy" and @data-ran-booster-badge-intent="stable" and .="Storage healthy"])' )
+			$xpath->evaluate( 'count(//span[@data-ran-booster-storage-status="storage_healthy" and @data-ran-booster-badge-intent="stable" and .="Healthy"])' )
 		);
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//dl[@class="ran-booster-onboarding__storage-facts"])' ) );
 		self::assertStringContainsString( 'Credentials are encrypted in this file; the key is stored separately.', $html );

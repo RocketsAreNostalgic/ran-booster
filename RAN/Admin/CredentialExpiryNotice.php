@@ -106,22 +106,17 @@ final class CredentialExpiryNotice {
 			return;
 		}
 
-		$affected  = $this->visible( $this->snapshot() );
-		$scope     = BoosterNoticeScope::is_booster_screen() ? 'booster' : 'global';
-		$state     = wp_create_nonce( $this->reminders->state_action( $affected, $scope ) );
-		$primary   = $affected[0];
-		$class     = 'warning' === $primary['stage'] ? 'notice-warning' : 'notice-error';
-		$intent    = substr( $class, 7 );
-		$base_url  = function_exists( 'is_network_admin' ) && is_network_admin()
+		$affected   = $this->visible( $this->snapshot() );
+		$scope      = BoosterNoticeScope::is_booster_screen() ? 'booster' : 'global';
+		$state      = wp_create_nonce( $this->reminders->state_action( $affected, $scope ) );
+		$primary    = $affected[0];
+		$class      = 'warning' === $primary['stage'] ? 'notice-warning' : 'notice-error';
+		$intent     = substr( $class, 7 );
+		$base_url   = function_exists( 'is_network_admin' ) && is_network_admin()
 			? network_admin_url( 'admin.php' )
 			: admin_url( 'admin.php' );
-		$writable  = ! PackageMutationGuard::file_mods_disabled();
-		$providers = array();
-		foreach ( $affected as $status ) {
-			$providers[ $status['provider'] ] = $status['provider_label'];
-		}
-		$can_snooze  = $this->reminders->can_snooze( $affected );
-		$has_actions = array() !== $providers || $can_snooze;
+		$writable   = ! PackageMutationGuard::file_mods_disabled();
+		$can_snooze = $this->reminders->can_snooze( $affected );
 		?>
 		<div class="notice <?php echo esc_attr( $class ); ?><?php echo BoosterNoticeScope::is_booster_screen() ? ' inline' : ''; ?> is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $intent ); ?>" data-ran-booster-credential-expiry-notice data-ran-booster-notice-preference="expiry" data-ran-booster-notice-state="<?php echo esc_attr( $state ); ?>" data-ran-booster-notice-scope="<?php echo esc_attr( $scope ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $intent ); ?>" data-ran-booster-ui-notice-scope="global">
 			<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Credential expiry reminder', 'ran-booster' ); ?></div>
@@ -137,15 +132,14 @@ final class CredentialExpiryNotice {
 								<a href="<?php echo esc_url( ProviderTabLinks::link( $this->links, $base_url, $status['provider'], '&view=credentials&replace_credential=' . rawurlencode( $status['id'] ) ) ); ?>"><?php /* translators: %s is the credential label. */ echo esc_html( sprintf( __( 'Replace %s', 'ran-booster' ), $status['label'] ) ); ?></a>
 							<?php } elseif ( ! $status['editable'] ) { ?>
 								<span><?php esc_html_e( 'This credential is managed by deployment configuration; update it there.', 'ran-booster' ); ?></span>
+							<?php } else { ?>
+								<a href="<?php echo esc_url( ProviderTabLinks::link( $this->links, $base_url, $status['provider'], '&view=credentials' ) ); ?>"><?php /* translators: %s is a repository provider label. */ echo esc_html( sprintf( __( 'Review %s credentials', 'ran-booster' ), $status['provider_label'] ) ); ?></a>
 							<?php } ?>
 						</li>
 					<?php } ?>
 				</ul>
 			</div>
-			<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions<?php echo $has_actions ? '' : ' hidden'; ?>>
-				<?php foreach ( $providers as $provider => $label ) { ?>
-					<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="<?php echo esc_url( ProviderTabLinks::link( $this->links, $base_url, $provider, '&view=credentials' ) ); ?>"><?php /* translators: %s is a repository provider label. */ echo esc_html( sprintf( __( 'Review %s credentials', 'ran-booster' ), $label ) ); ?></a>
-				<?php } ?>
+			<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions<?php echo $can_snooze ? '' : ' hidden'; ?>>
 				<?php if ( $can_snooze ) { ?>
 					<button type="button" class="<?php echo esc_attr( ButtonClasses::for( 'neutral', 'outline', true ) . ' ran-wp-ui-notice__action-button hide-if-no-js' ); ?>" data-ran-booster-notice-preference-mode="snooze"><?php esc_html_e( 'Remind me in 5 days', 'ran-booster' ); ?></button>
 				<?php } ?>

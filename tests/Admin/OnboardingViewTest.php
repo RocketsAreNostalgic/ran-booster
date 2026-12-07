@@ -51,11 +51,8 @@ final class OnboardingViewTest extends TestCase {
 			'<section class="ran-booster-page-shell ran-booster-onboarding ran-booster-onboarding--setup"',
 			$html
 		);
-		self::assertStringContainsString(
-			'<h2 id="ran-booster-onboarding-heading" class="ran-booster-page-heading__title">Prepare your site</h2>',
-			$html
-		);
-		self::assertStringContainsString( 'Public repositories do not need credentials or webhooks.', $html );
+		self::assertStringNotContainsString( 'Prepare your site', $html );
+		self::assertStringNotContainsString( 'Public repositories do not need credentials or webhooks.', $html );
 		// Old numbered step cards are retired (#770).
 		self::assertStringNotContainsString( '1. Secure credential storage', $html );
 		self::assertStringNotContainsString( '2. Choose a Git provider', $html );
@@ -67,15 +64,15 @@ final class OnboardingViewTest extends TestCase {
 		self::assertInstanceOf( \DOMNodeList::class, $heading_panels );
 		self::assertCount( 0, $heading_panels );
 
-		// Dark branded Welcome band: heading, body, decorative cream nozzle rings, and zero buttons.
+		// Dark branded Welcome band: h2 heading, body, decorative cream nozzle rings, and Skip onboarding button inside.
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@class="ran-booster-onboarding__welcome"])' ) );
-		self::assertSame( 'Install plugins and themes straight from Git', $xpath->evaluate( 'string(//section[@class="ran-booster-onboarding__welcome"]//h3[@id="ran-booster-onboarding-welcome-heading"])' ) );
+		self::assertSame( 'Install plugins and themes straight from Git', $xpath->evaluate( 'string(//section[@class="ran-booster-onboarding__welcome"]//h2[@id="ran-booster-onboarding-heading"])' ) );
 		self::assertSame(
 			'Booster installs and updates your plugins and themes from GitHub, and from more Git providers through extensions. Free and open source, with no middleman between your site and repos.',
 			$xpath->evaluate( 'string(//section[@class="ran-booster-onboarding__welcome"]//p[@class="ran-booster-onboarding__welcome-body"])' )
 		);
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@class="ran-booster-onboarding__welcome"]//img[@class="ran-booster-onboarding__welcome-rings" and @alt="" and @aria-hidden="true" and contains(@src,"booster-nozzle-10364e-cream-transparent.svg")])' ) );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//section[@class="ran-booster-onboarding__welcome"]//a | //section[@class="ran-booster-onboarding__welcome"]//button)' ), 'Welcome band has no buttons.' );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@class="ran-booster-onboarding__welcome"]/form[contains(@class,"ran-booster-onboarding__welcome-skip")]//button[text()="Skip onboarding"])' ) );
 
 		// Two static Cards sit in the onboarding stack: Get started and Do more with extensions.
 		$cards = $xpath->query( '//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-onboarding__stack ")]/section' );
@@ -122,12 +119,26 @@ final class OnboardingViewTest extends TestCase {
 		self::assertSame( 'Optional', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="migration"]//span[@class="ran-booster-onboarding__step-icon"]/span[@class="screen-reader-text"])' ) );
 		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=portability', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="migration"]//a[text()="Transporter"]/@href)' ) );
 
-		// Slim Do more with extensions card names no provider and keeps the second Browse extensions button.
+		// Slim Do more with extensions card names no provider and keeps its Browse extensions button; Git provider row hides Browse extensions when more than one provider is active.
 		$extensions_text = $xpath->evaluate( 'string(//section[@aria-labelledby="ran-booster-onboarding-extensions-heading"])' );
 		self::assertStringNotContainsString( 'GitHub', $extensions_text );
 		self::assertStringNotContainsString( 'Bitbucket', $extensions_text );
 		self::assertStringNotContainsString( 'GitLab', $extensions_text );
-		self::assertSame( 2, substr_count( $html, '>Browse extensions</a>' ) );
+		self::assertSame( 1, substr_count( $html, '>Browse extensions</a>' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="provider"]//a[text()="Browse extensions"])' ) );
+
+		// When only GitHub is active (no extension provider), the Git provider row shows Browse extensions.
+		$github_only_html  = $this->render_view(
+			array(
+				array(
+					'label' => 'GitHub',
+					'url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
+				),
+			)
+		);
+		$github_only_xpath = $this->storage_xpath( $github_only_html );
+		self::assertSame( 2, substr_count( $github_only_html, '>Browse extensions</a>' ) );
+		self::assertSame( 1.0, $github_only_xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="provider"]//a[text()="Browse extensions"])' ) );
 	}
 
 	public function test_onboarding_done_states_fill_segments_and_keep_install_and_review_buttons(): void {
@@ -149,8 +160,8 @@ final class OnboardingViewTest extends TestCase {
 		);
 		$xpath = $this->storage_xpath( $html );
 
-		// Progress reaches 2 of 2 once any managed package exists; all three segments fill and the optional suffix drops when storage is ready.
-		self::assertSame( '2 of 2 set up', $xpath->evaluate( 'string(//p[@class="ran-booster-onboarding__progress-summary"])' ) );
+		// Once both required items and storage are set up, all three segments fill and the summary reads "All set up".
+		self::assertSame( 'All set up', $xpath->evaluate( 'string(//p[@class="ran-booster-onboarding__progress-summary"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//span[@data-ran-booster-onboarding-segment="provider" and contains(@class,"is-complete")])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//span[@data-ran-booster-onboarding-segment="package" and contains(@class,"is-complete")])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//span[@data-ran-booster-onboarding-segment="storage" and contains(@class,"is-complete")])' ) );
@@ -164,7 +175,7 @@ final class OnboardingViewTest extends TestCase {
 		// Secure storage shows a tick, truthful badge, and keeps Review storage button.
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="storage" and @data-ran-booster-onboarding-state="done"]//svg[contains(@class,"is-success")])' ) );
 		self::assertSame( 'Done', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//span[@class="ran-booster-onboarding__step-icon"]/span[@class="screen-reader-text"])' ) );
-		self::assertSame( 'Storage healthy', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//span[@data-ran-booster-storage-status="storage_healthy"])' ) );
+		self::assertSame( 'Healthy', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//span[@data-ran-booster-storage-status="storage_healthy"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="storage"]//a[@href="/settings#ran-booster-storage" and text()="Review storage"])' ) );
 	}
 
@@ -172,7 +183,7 @@ final class OnboardingViewTest extends TestCase {
 		$cases = array(
 			'path_configured_no_packages'   => array( 'path_configured', 0, '1 of 2 set up' ),
 			'storage_healthy_no_packages'   => array( 'storage_healthy', 0, '1 of 2 set up' ),
-			'path_configured_with_packages' => array( 'path_configured', 1, '2 of 2 set up' ),
+			'path_configured_with_packages' => array( 'path_configured', 1, 'All set up' ),
 			'setup_available_no_packages'   => array( 'setup_available', 0, '1 of 2 set up · secure storage is optional' ),
 			'setup_available_with_packages' => array( 'setup_available', 1, '2 of 2 set up · secure storage is optional' ),
 			'manual_required_with_packages' => array( 'manual_required', 1, '2 of 2 set up · secure storage is optional' ),
@@ -313,7 +324,7 @@ final class OnboardingViewTest extends TestCase {
 		self::assertStringContainsString( '>Install a theme</a>', $html );
 		self::assertStringContainsString( '>Review storage</a>', $html );
 		self::assertStringContainsString( '>Transporter</a>', $html );
-		self::assertSame( 2, substr_count( $html, '>Browse extensions</a>' ) );
+		self::assertSame( 1, substr_count( $html, '>Browse extensions</a>' ) );
 		self::assertStringContainsString(
 			'page=ran-booster&amp;tab=documentation#ran-booster-credential-storage">Learn how Booster manages credentials and keys</a>',
 			$this->render_storage_status( 'storage_healthy', 'automatic' )
@@ -348,7 +359,7 @@ final class OnboardingViewTest extends TestCase {
 		$source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/views/onboarding.php' );
 
 		self::assertStringContainsString(
-			"esc_html_e( 'Prepare your site', 'ran-booster' )",
+			"esc_html_e( 'Install plugins and themes straight from Git', 'ran-booster' )",
 			$source
 		);
 		self::assertStringContainsString( "esc_html_e( 'Browse extensions', 'ran-booster' )", $source );
@@ -561,7 +572,7 @@ final class OnboardingViewTest extends TestCase {
 			'manual',
 			'Encrypted secrets storage is configured and authenticated.'
 		);
-		self::assertStringContainsString( '>Storage healthy</span>', $healthy );
+		self::assertStringContainsString( '>Healthy</span>', $healthy );
 		self::assertStringContainsString( '<dd><code class="ran-booster-onboarding__storage-inline">Configured path</code></dd>', $healthy );
 		self::assertStringNotContainsString( 'Custom wp-config.php path', $healthy );
 		self::assertMatchesRegularExpression( '/<dt>Configuration constant<\/dt><dd>\s*<code class="ran-booster-onboarding__storage-inline">Not configured<\/code>\s*<\/dd>/', $healthy );
@@ -582,7 +593,7 @@ final class OnboardingViewTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-onboarding__storage-details', $healthy );
 		self::assertSame( 1, substr_count( $healthy, 'Encrypted secrets storage is configured and authenticated.' ), 'The state sentence appears only in the header.' );
 		self::assertSame( 1.0, $healthy_xpath->evaluate( 'count(//summary/span[@data-ran-booster-ui-disclosure-heading="h3"]/span[@class="ran-booster-troubleshooting__entry-description" and .="Encrypted secrets storage is configured and authenticated."])' ) );
-		self::assertSame( 1.0, $healthy_xpath->evaluate( 'count(//summary/span[@data-ran-booster-ui-disclosure-meta]/span[@data-ran-booster-storage-status="storage_healthy" and .="Storage healthy"])' ) );
+		self::assertSame( 1.0, $healthy_xpath->evaluate( 'count(//summary/span[@data-ran-booster-ui-disclosure-meta]/span[@data-ran-booster-storage-status="storage_healthy" and .="Healthy"])' ) );
 		self::assertSame( 0.0, $healthy_xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details/div[@data-ran-booster-ui-disclosure-content]//*[contains(text(),"Encrypted secrets storage is configured")])' ) );
 		$path    = strpos( $healthy, 'Storage file' );
 		$source  = strpos( $healthy, 'Path selection' );
@@ -622,7 +633,7 @@ final class OnboardingViewTest extends TestCase {
 	 */
 	public function test_storage_card_default_state_covers_every_storage_state(): void {
 		$expected = array(
-			'storage_healthy'         => array( false, 'Storage healthy', 'stable' ),
+			'storage_healthy'         => array( false, 'Healthy', 'stable' ),
 			'path_configured'         => array( true, 'Path configured', 'none' ),
 			'storage_needs_attention' => array( true, 'Storage needs attention', 'medium' ),
 			'setup_available'         => array( true, 'Setup available', 'none' ),
@@ -931,7 +942,7 @@ final class OnboardingViewTest extends TestCase {
 		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOMNode exposes this native property.
 		self::assertStringContainsString( 'Git providers', $stack_first->textContent );
 		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOMNode exposes this native property.
-		self::assertStringContainsString( 'Secure credential storage', $stack_second->textContent );
+		self::assertStringContainsString( 'Secure storage', $stack_second->textContent );
 		$attention = $xpath->query( '//*[@id="ran-booster-overview-attention"]/ancestor::*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-overview-grid ")]' );
 		self::assertInstanceOf( \DOMNodeList::class, $attention );
 		self::assertCount( 0, $attention );
@@ -1103,20 +1114,24 @@ final class OnboardingViewTest extends TestCase {
 			$html     = $this->render_view( null, null, $extra );
 			$document = new \DOMDocument();
 			$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-			$xpath = new \DOMXPath( $document );
+			$xpath     = new \DOMXPath( $document );
+			$container = 'onboarding' === $view ? '//section[@class="ran-booster-onboarding__welcome"]' : '//header';
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@name="ran_booster[action]" and @value="overview-presentation"])' ) );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//header/form[@method="post" and @action="/overview?keep=route"][input[@name="_wpnonce" and @value="ran-booster-overview-presentation"]])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $container . '/form[@method="post" and @action="/overview?keep=route"][input[@name="_wpnonce" and @value="ran-booster-overview-presentation"]])' ) );
 			$target = 'onboarding' === $view ? 'dashboard' : 'onboarding';
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//header/form/input[@name="ran_booster[presentation]" and @value="' . $target . '"])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $container . '/form/input[@name="ran_booster[presentation]" and @value="' . $target . '"])' ) );
 			$label = 'onboarding' === $view ? 'Skip onboarding' : 'Return to onboarding';
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//header/form/span[@data-ran-booster-ui-button="overview-presentation"])' ) );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//header/form/span/button[@type="submit" and @class="button" and @data-ran-booster-ui-button-fallback and text()="' . $label . '"])' ) );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//header/form/span/span[@data-ran-booster-ui-button-mount and not(node())])' ) );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//header/form//button)' ) );
-			$heading     = 'onboarding' === $view ? 'Prepare your site' : 'Overview';
-			$description = 'onboarding' === $view ? 'Public repositories do not need credentials or webhooks.' : 'Review recent activity, managed packages and your site’s configuration.';
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//header/div/h2[@id="ran-booster-onboarding-heading" and @class="ran-booster-page-heading__title" and text()="' . $heading . '"]/following-sibling::p[@class="ran-booster-page-heading__description" ])' ) );
-			self::assertStringContainsString( $description, $html );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $container . '/form/span[@data-ran-booster-ui-button="overview-presentation"])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $container . '/form/span/button[@type="submit" and @class="button" and @data-ran-booster-ui-button-fallback and text()="' . $label . '"])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $container . '/form/span/span[@data-ran-booster-ui-button-mount and not(node())])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $container . '/form//button)' ) );
+			if ( 'onboarding' === $view ) {
+				self::assertSame( 0.0, $xpath->evaluate( 'count(//header)' ) );
+				self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@class="ran-booster-onboarding__welcome"]//h2[@id="ran-booster-onboarding-heading" and @class="ran-booster-onboarding__welcome-title" and text()="Install plugins and themes straight from Git"])' ) );
+			} else {
+				self::assertSame( 1.0, $xpath->evaluate( 'count(//header/div/h2[@id="ran-booster-onboarding-heading" and @class="ran-booster-page-heading__title" and text()="Overview"]/following-sibling::p[@class="ran-booster-page-heading__description" ])' ) );
+				self::assertStringContainsString( 'Review recent activity, managed packages and your site’s configuration.', $html );
+			}
 			self::assertStringNotContainsString( 'ran-booster-onboarding__presentation-control', $html );
 			$GLOBALS['ran_booster_test_capabilities']['manage_options'] = false;
 			try {
@@ -1751,7 +1766,7 @@ final class OnboardingViewTest extends TestCase {
 	public function test_storage_badge_projects_each_status_on_both_surfaces(): void {
 		$cases = array(
 			'path_configured'         => array( 'Path configured', 'none', 'neutral' ),
-			'storage_healthy'         => array( 'Storage healthy', 'stable', 'ok' ),
+			'storage_healthy'         => array( 'Healthy', 'stable', 'ok' ),
 			'storage_needs_attention' => array( 'Storage needs attention', 'medium', 'warning' ),
 			'setup_available'         => array( 'Setup available', 'none', 'neutral' ),
 			'manual_required'         => array( 'Needs attention', 'medium', 'warning' ),

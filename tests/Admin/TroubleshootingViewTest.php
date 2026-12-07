@@ -689,7 +689,7 @@ final class TroubleshootingViewTest extends TestCase {
 					'Name'   => 'A',
 					'Active' => 'Yes',
 				),
-				array( 'Storage healthy', 'stable', 'ok' ),
+				array( 'Healthy', 'stable', 'ok' ),
 				array( 'Checks enabled', 'stable', 'ok' ),
 				array( 'Active', 'stable', 'ok' ),
 			),

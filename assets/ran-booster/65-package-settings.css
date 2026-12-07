@@ -1302,8 +1302,8 @@
 .ran-booster-admin .ran-booster-settings__switch-row [data-ran-booster-badge] {
 	display: inline-flex;
 	box-sizing: border-box;
-	inline-size: 12ch;
-	min-inline-size: min(12ch, 100%);
+	inline-size: auto;
+	min-inline-size: min(4.5ch, 100%);
 	max-inline-size: 100%;
 	justify-content: center;
 	overflow-wrap: anywhere;
@@ -1589,14 +1589,14 @@ body.js:not(.ran-booster-settings-ready)
 #ran-booster-general-region
 	.ran-booster-settings__switch-row
 	[data-ran-booster-badge] {
-	display: flex;
+	display: inline-flex;
 	align-items: center;
-	inline-size: 9ch;
-	min-inline-size: min(9ch, 100%);
+	inline-size: auto;
+	min-inline-size: min(4.5ch, 100%);
 	/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties -- Apply the owner-selected compact spacing to General status Badges. */
 	--wpds-dimension-padding-xs: 1px;
 	/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties -- Apply the owner-selected compact spacing to General status Badges. */
-	--wpds-dimension-padding-sm: 6px;
+	--wpds-dimension-padding-sm: 8px;
 }
 
 #ran-booster-general-region

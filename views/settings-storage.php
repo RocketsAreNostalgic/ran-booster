@@ -19,7 +19,7 @@ $storage_directory            = null === $secrets_storage
 	: ( $secrets_storage['candidate_directory'] ?? ( is_string( $storage_candidate_path ) ? dirname( $storage_candidate_path ) : null ) );
 $storage_status_labels        = array(
 	'path_configured'         => __( 'Path configured', 'ran-booster' ),
-	'storage_healthy'         => __( 'Storage healthy', 'ran-booster' ),
+	'storage_healthy'         => __( 'Healthy', 'ran-booster' ),
 	'storage_needs_attention' => __( 'Storage needs attention', 'ran-booster' ),
 	'setup_available'         => __( 'Setup available', 'ran-booster' ),
 	'manual_required'         => __( 'Needs attention', 'ran-booster' ),

@@ -70,12 +70,15 @@ final class RepositoryDetailRenderer {
 							$receiver_message,
 							$verified_at,
 							$push_state,
-							$manual_setup_html
+							$manual_setup_html,
+							$coverage,
+							$provider_label,
+							$manual_webhooks_url
 						);
 						?>
 					<?php } ?>
 
-					<?php $this->render_provider_actions( $row, $provider_label, $dedupe_webhooks_url ); ?>
+					<?php $this->render_provider_actions( $row, $provider_label, $dedupe_webhooks_url, $has_branch_consumer ); ?>
 					<?php $this->render_provider_details( $row ); ?>
 				</div>
 
@@ -142,7 +145,10 @@ final class RepositoryDetailRenderer {
 		string $receiver_message,
 		?string $verified_at,
 		array $push_state,
-		string $manual_setup_html
+		string $manual_setup_html,
+		string $coverage,
+		string $provider_label,
+		?string $webhooks_url
 	): void {
 		$hard_reason = ! $receiver_ready && '' !== trim( $receiver_message ) && WebhookDisplayModel::receiver_unavailable_message( true ) !== $receiver_message;
 		if ( $management_supported ) {
@@ -162,6 +168,9 @@ final class RepositoryDetailRenderer {
 			<?php
 			return;
 		}
+		$site_notice = '' !== trim( $receiver_message )
+			? $receiver_message
+			: esc_html__( 'Booster can\'t manage this webhook here.', 'ran-booster' );
 		?>
 		<section class="ran-booster-settings-section ran-booster-repository-webhook-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-webhook-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 			<header class="ran-booster-settings-section__header">
@@ -171,20 +180,49 @@ final class RepositoryDetailRenderer {
 				</div>
 			</header>
 			<div class="ran-booster-settings-section__body">
-				<?php if ( ! $receiver_ready ) { ?>
+				<?php if ( ! $has_branch_consumer ) { ?>
 					<?php
-					$site_notice = '' !== trim( $receiver_message )
-						? $receiver_message
-						: esc_html__( 'Booster can\'t manage this webhook here.', 'ran-booster' );
+					$has_verified   = null !== $verified_at && '' !== trim( $verified_at );
+					$cleanup_needed = $has_verified || in_array( $coverage, array( 'repository', 'shared' ), true );
 					?>
+					<?php if ( ! $cleanup_needed ) { ?>
+						<p class="ran-booster-repository-webhook-state" data-ran-booster-repository-webhook-state><?php echo esc_html( WebhookDisplayModel::release_only_unused_line() ); ?></p>
+					<?php } else { ?>
+						<div class="notice notice-info inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-repository-webhook-cleanup-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( WebhookDisplayModel::release_only_cleanup_notice() ); ?></p></div><?php NoticeIcon::print_intent( 'info' ); ?></div>
+						<?php if ( ! $receiver_ready ) { ?>
+							<div id="ran-booster-repository-webhook-site-notice" class="notice notice-info inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-repository-webhook-site-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo wp_kses_post( $site_notice ); ?></p></div><?php NoticeIcon::print_intent( 'info' ); ?></div>
+						<?php } ?>
+						<?php
+						/* translators: %s: repository provider name. */
+						$remove_description = sprintf( __( 'Delete the webhook from %s and clear its local verification state.', 'ran-booster' ), $provider_label );
+						/* translators: %s: repository provider name. */
+						$remove_reason      = $receiver_ready ? sprintf( __( '%s doesn\'t support managed webhook removal.', 'ran-booster' ), $provider_label ) : '';
+						$remove_describedby = $receiver_ready
+							? 'repository-webhook-management-description-remove repository-webhook-management-disabled-reason-remove'
+							: 'repository-webhook-management-description-remove ran-booster-repository-webhook-site-notice';
+						$remove_title       = '' !== $remove_reason ? $remove_description . ' ' . $remove_reason : $remove_description;
+						?>
+						<div class="ran-booster-repository-webhook-management__cleanup-actions" role="group" aria-label="<?php esc_attr_e( 'Webhook cleanup', 'ran-booster' ); ?>">
+							<button type="button" class="<?php echo esc_attr( ButtonClasses::for( 'danger', 'outline' ) ); ?>" title="<?php echo esc_attr( $remove_title ); ?>" aria-describedby="<?php echo esc_attr( $remove_describedby ); ?>" disabled aria-disabled="true"><?php esc_html_e( 'Remove', 'ran-booster' ); ?></button>
+							<span class="screen-reader-text" id="repository-webhook-management-description-remove"><?php echo esc_html( $remove_description ); ?></span>
+							<?php if ( '' !== $remove_reason ) { ?>
+								<span class="screen-reader-text" id="repository-webhook-management-disabled-reason-remove"><?php echo esc_html( $remove_reason ); ?></span>
+							<?php } ?>
+							<?php if ( null !== $webhooks_url ) { ?>
+								<?php /* translators: %s: repository provider name. */ ?>
+								<a href="<?php echo esc_url( $webhooks_url ); ?>" target="_blank" rel="noopener noreferrer"><?php echo esc_html( sprintf( __( 'Manage repo webhooks on %s', 'ran-booster' ), $provider_label ) ); ?> <?php ExternalLinkMarker::print(); ?></a>
+							<?php } ?>
+						</div>
+					<?php } ?>
+				<?php } elseif ( ! $receiver_ready ) { ?>
 					<div id="ran-booster-repository-webhook-site-notice" class="notice notice-info inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-repository-webhook-site-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo wp_kses_post( $site_notice ); ?></p></div><?php NoticeIcon::print_intent( 'info' ); ?></div>
 				<?php } else { ?>
 					<p class="ran-booster-repository-webhook-state" data-ran-booster-repository-webhook-state><?php echo esc_html( WebhookDisplayModel::state_line( $has_branch_consumer, $verified_at ) ); ?></p>
-					<?php if ( $has_branch_consumer && '' !== trim( $manual_setup_html ) ) { ?>
+					<?php if ( '' !== trim( $manual_setup_html ) ) { ?>
 						<div class="ran-booster-manual-setup ran-booster-manual-setup--inline" data-ran-booster-manual-setup-inline>
 							<?php echo $manual_setup_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured output is rendered and escaped by views/provider/manual-setup.php. ?>
 						</div>
-					<?php } elseif ( $has_branch_consumer ) { ?>
+					<?php } else { ?>
 						<p><?php esc_html_e( 'Booster can\'t manage this webhook here; manual updates still work.', 'ran-booster' ); ?></p>
 					<?php } ?>
 				<?php } ?>
@@ -565,11 +603,14 @@ final class RepositoryDetailRenderer {
 	}
 
 	/** @param array<string, mixed> $row */
-	private function render_provider_actions( array $row, string $provider_label, ?string $rendered_webhooks_url ): void {
+	private function render_provider_actions( array $row, string $provider_label, ?string $rendered_webhooks_url, bool $has_branch_consumer ): void {
 		$actions = array_values(
 			array_filter(
 				is_array( $row['actions'] ?? null ) ? $row['actions'] : array(),
-				fn ( mixed $action ): bool => is_array( $action ) && ! $this->is_release_automation_key( $action['key'] ?? null ) && ! $this->is_package_or_management_action( $action['key'] ?? null )
+				fn ( mixed $action ): bool => is_array( $action )
+					&& ! $this->is_release_automation_key( $action['key'] ?? null )
+					&& ! $this->is_package_or_management_action( $action['key'] ?? null )
+					&& ! ( ! $has_branch_consumer && 'core:provider-webhooks' === ( $action['key'] ?? null ) )
 					&& ! ( null !== $rendered_webhooks_url && '' !== $rendered_webhooks_url && 'core:provider-webhooks' === ( $action['key'] ?? null )
 						&& 'link' === ( $action['type'] ?? null ) && true === ( $action['external'] ?? false ) && true !== ( $action['disabled'] ?? false )
 						&& ( $action['url'] ?? null ) === $rendered_webhooks_url )

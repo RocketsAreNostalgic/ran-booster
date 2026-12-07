@@ -7,6 +7,7 @@ namespace RAN\Tests\Admin;
 require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
 
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\Component\ButtonClasses;
 use RAN\Admin\Component\RepositoryDetailRenderer;
 
 final class RepositoryDetailRendererTest extends TestCase {
@@ -472,7 +473,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 		self::assertStringNotContainsString( 'Booster will not reveal a saved secret again.', $html );
 		self::assertStringContainsString( '>Save webhook secret</button>', $html );
 		self::assertStringContainsString( 'Just the push event', $html );
-		self::assertStringContainsString( 'data-ran-booster-manual-secret-cancel hidden>Cancel</button>', $html );
+		self::assertStringContainsString( 'class="' . ButtonClasses::for( 'neutral', 'outline' ) . '" data-ran-booster-manual-secret-cancel hidden>Cancel</button>', $html );
 		self::assertStringContainsString( 'data-ran-booster-manual-secret-save hidden>Save webhook secret</button>', $html );
 		self::assertStringContainsString( 'data-ran-booster-manual-setup-close>Close</button>', $html );
 		$closing_pos = strpos( $html, 'Booster verifies the webhook when its first delivery arrives.' );
@@ -516,7 +517,7 @@ final class RepositoryDetailRendererTest extends TestCase {
 		self::assertStringContainsString( 'value="__new__" data-profile-id="" data-profile-label="owner/repo" data-profile-target="owner/repo" selected="selected">New repository secret</option>', $empty_html );
 		self::assertStringContainsString( 'data-ran-booster-manual-saved-hint hidden>Saved secrets can’t be shown again.</p>', $empty_html );
 		self::assertStringContainsString( 'data-ran-booster-manual-secret-editor data-webhook-secret-tools data-copy-value-tools>', $empty_html );
-		self::assertStringContainsString( 'data-ran-booster-manual-secret-cancel>Cancel</button>', $empty_html );
+		self::assertStringContainsString( 'class="' . ButtonClasses::for( 'neutral', 'outline' ) . '" data-ran-booster-manual-secret-cancel>Cancel</button>', $empty_html );
 		self::assertStringContainsString( 'data-ran-booster-manual-secret-save>Save webhook secret</button>', $empty_html );
 		self::assertStringContainsString( 'data-ran-booster-manual-setup-close hidden>Close</button>', $empty_html );
 
@@ -702,5 +703,157 @@ final class RepositoryDetailRendererTest extends TestCase {
 		self::assertStringContainsString( '<time datetime="2026-09-01T09:10:11Z">2026-09-01T09:10:11Z</time>', $after_ping_html );
 		self::assertStringContainsString( 'data-ran-booster-badge-intent="stable">Active</span>', $after_ping_html );
 		self::assertStringNotContainsString( '<time datetime="2026-08-20T01:02:03Z">', $after_ping_html );
+	}
+
+	public function test_releases_only_push_to_deploy_card_renders_unused_copy_and_cleanup_cases_for_non_managed_provider(): void {
+		$release_package = array(
+			'type'              => 'plugin',
+			'identifier'        => 'acme/release.php',
+			'display_name'      => 'Release Plugin',
+			'settings_url'      => 'https://example.test/plugins?package=acme%2Frelease.php',
+			'source'            => 'release_asset',
+			'source_revision'   => 1,
+			'branch'            => '',
+			'subdirectory'      => '',
+			'deployment_policy' => 'manual',
+			'wordpress_state'   => array(
+				'active' => true,
+				'label'  => 'Active',
+				'intent' => 'stable',
+			),
+		);
+		$site_reason     = 'This site needs a <a href="https://example.test/wp-admin/options-general.php">public HTTPS URL</a> to receive webhooks; manual updates still work.';
+		$webhooks_url    = 'https://forge.example/acme/release/settings/hooks';
+
+		// Case 1: Releases-only, no verified webhook, no secret coverage (both ready and site-blocked).
+		$clean_row = array(
+			'repository'            => 'acme/release',
+			'source_key'            => 'release_asset',
+			'has_branch_consumer'   => false,
+			'local_secret_coverage' => 'none',
+			'package_summaries'     => array( $release_package ),
+			'details'               => array(),
+			'actions'               => array(
+				'core:provider-webhooks' => array(
+					'key'          => 'core:provider-webhooks',
+					'label'        => 'Forge',
+					'type'         => 'link',
+					'url'          => 'https://example.test/repo#ran-booster-repository-webhook-heading',
+					'hidden'       => array(),
+					'disabled'     => false,
+					'external'     => true,
+					'described_by' => '',
+				),
+			),
+		);
+		foreach ( array( true, false ) as $receiver_ready ) {
+			ob_start();
+			( new RepositoryDetailRenderer() )->render(
+				$clean_row,
+				'Forge',
+				'https://example.test/activity',
+				$receiver_ready,
+				$receiver_ready ? '' : $site_reason,
+				null,
+				array(
+					'manual_setup_html' => '<div data-ran-booster-manual-setup-content>Manual</div>',
+					'webhooks_url'      => $webhooks_url,
+				)
+			);
+			$html = (string) ob_get_clean();
+
+			self::assertStringContainsString( '<h3 id="ran-booster-repository-webhook-heading">Push-to-Deploy</h3>', $html );
+			self::assertStringContainsString( '>Not in use</span>', $html );
+			self::assertStringContainsString( 'Every package here uses Releases, so pushes aren’t used and no webhook is needed.', $html );
+			self::assertStringNotContainsString( 'id="ran-booster-repository-webhook-site-notice"', $html );
+			self::assertStringNotContainsString( 'Published-release packages ignore pushes', $html );
+			self::assertStringNotContainsString( '<select', $html );
+			self::assertStringNotContainsString( '>Set up</button>', $html );
+			self::assertStringNotContainsString( '>Validate</button>', $html );
+			self::assertStringNotContainsString( '>Remove</button>', $html );
+			self::assertStringNotContainsString( '>Manual setup</button>', $html );
+			self::assertStringNotContainsString( 'data-ran-booster-manual-setup-inline', $html );
+			self::assertStringNotContainsString( 'Manage repo webhooks on Forge', $html );
+		}
+
+		// Case 2: Cleanup case (secret coverage OR verified webhook) for both ready and site-blocked sites.
+		$cleanup_rows = array(
+			'secret coverage'  => array(
+				'repository'            => 'acme/release',
+				'source_key'            => 'release_asset',
+				'has_branch_consumer'   => false,
+				'local_secret_coverage' => 'repository',
+				'package_summaries'     => array( $release_package ),
+				'details'               => array(),
+				'actions'               => array(),
+			),
+			'verified webhook' => array(
+				'repository'            => 'acme/release',
+				'source_key'            => 'release_asset',
+				'has_branch_consumer'   => false,
+				'local_secret_coverage' => 'none',
+				'package_summaries'     => array( $release_package ),
+				'details'               => array(
+					array(
+						'key'      => 'core:webhook-last-verified',
+						'label'    => 'Last verified',
+						'value'    => '2026-08-20T01:02:03Z',
+						'datetime' => '2026-08-20T01:02:03Z',
+					),
+				),
+				'actions'               => array(),
+			),
+		);
+		foreach ( $cleanup_rows as $case_name => $cleanup_row ) {
+			foreach ( array( true, false ) as $receiver_ready ) {
+				ob_start();
+				( new RepositoryDetailRenderer() )->render(
+					$cleanup_row,
+					'Forge',
+					'https://example.test/activity',
+					$receiver_ready,
+					$receiver_ready ? '' : $site_reason,
+					null,
+					array(
+						'manual_setup_html' => '<div data-ran-booster-manual-setup-content>Manual</div>',
+						'webhooks_url'      => $webhooks_url,
+					)
+				);
+				$html = (string) ob_get_clean();
+
+				self::assertStringContainsString( '<h3 id="ran-booster-repository-webhook-heading">Push-to-Deploy</h3>', $html, $case_name );
+				self::assertStringContainsString( '>Not in use</span>', $html, $case_name );
+				self::assertStringContainsString( 'Published-release packages ignore pushes; no Branch package currently uses this repository webhook.', $html, $case_name );
+				self::assertStringContainsString( 'data-ran-booster-repository-webhook-cleanup-notice', $html, $case_name );
+				self::assertStringContainsString( 'href="' . $webhooks_url . '" target="_blank" rel="noopener noreferrer">Manage repo webhooks on Forge', $html, $case_name );
+				self::assertStringContainsString( '<span aria-hidden="true">↗</span><span class="screen-reader-text"> (opens in a new tab)</span>', $html, $case_name );
+				self::assertStringNotContainsString( 'Every package here uses Releases', $html, $case_name );
+				self::assertStringNotContainsString( '<select', $html, $case_name );
+				self::assertStringNotContainsString( '>Set up</button>', $html, $case_name );
+				self::assertStringNotContainsString( '>Validate</button>', $html, $case_name );
+				self::assertStringNotContainsString( '>Manual setup</button>', $html, $case_name );
+				self::assertStringNotContainsString( 'ran-booster-card-footer', $html, $case_name );
+
+				$document = new \DOMDocument();
+				$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+				$xpath   = new \DOMXPath( $document );
+				$buttons = $xpath->query( '//button[normalize-space(.)="Remove"]' );
+				self::assertInstanceOf( \DOMNodeList::class, $buttons );
+				self::assertSame( 1, $buttons->length, $case_name );
+				$remove = $buttons->item( 0 );
+				self::assertInstanceOf( \DOMElement::class, $remove );
+				self::assertTrue( $remove->hasAttribute( 'disabled' ), $case_name );
+				self::assertSame( 'true', $remove->getAttribute( 'aria-disabled' ), $case_name );
+				$described_raw = preg_split( '/\s+/', trim( $remove->getAttribute( 'aria-describedby' ) ) );
+				$described_by  = is_array( $described_raw ) ? $described_raw : array();
+				if ( $receiver_ready ) {
+					self::assertStringNotContainsString( 'id="ran-booster-repository-webhook-site-notice"', $html, $case_name );
+					self::assertContains( 'repository-webhook-management-disabled-reason-remove', $described_by, $case_name );
+				} else {
+					self::assertSame( 1, substr_count( $html, 'id="ran-booster-repository-webhook-site-notice"' ), $case_name );
+					self::assertContains( 'ran-booster-repository-webhook-site-notice', $described_by, $case_name );
+				}
+			}
+		}
 	}
 }

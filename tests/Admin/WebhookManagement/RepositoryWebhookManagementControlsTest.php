@@ -191,7 +191,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertStringContainsString( 'hide-if-js', $active_html );
 		self::assertMatchesRegularExpression( '/<button[^>]*class="[^"]*hide-if-no-js[^"]*"[^>]*data-ran-booster-manual-setup-open[^>]*aria-disabled="false"[^>]*>Manual setup<\/button>/', $active_html );
 
-		// Release-only repository shows Not in use badge and disables Manual setup.
+		// Release-only repository with no webhook or secret shows Not in use badge and muted line without selectors or buttons.
 		$inactive_controls = $this->controls( $registry, array(), array(), array(), array() );
 		$inactive_controls->register();
 		ob_start();
@@ -205,7 +205,9 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		$inactive_html = (string) ob_get_clean();
 
 		self::assertStringContainsString( '>Not in use</span>', $inactive_html );
-		self::assertStringContainsString( 'Published-release packages ignore pushes; no Branch package currently uses this repository webhook.', $inactive_html );
+		self::assertStringContainsString( 'Every package here uses Releases, so pushes aren’t used and no webhook is needed.', $inactive_html );
+		self::assertStringNotContainsString( '<select', $inactive_html );
+		self::assertStringNotContainsString( '>Manual setup</button>', $inactive_html );
 
 		// Incomplete provider capability renders a single warning notice.
 		$incomplete_controls = $this->controls(
@@ -487,6 +489,301 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertSame( 'ran-booster-repository-webhook-management', $GLOBALS['ran_booster_repository_webhook_management_styles'][0]['handle'] );
 	}
 
+	public function test_releases_only_case_1_renders_unused_line_without_controls_even_when_site_is_blocked(): void {
+		$registry = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
+		$package  = $this->release_package( 'owner/release.php', 'owner/repo', '101', 'cred_1' );
+		$creds    = array(
+			'cred_1' => array(
+				'id'        => 'cred_1',
+				'label'     => 'Primary token',
+				'source'    => 'file',
+				'immutable' => false,
+			),
+		);
+
+		foreach ( array( 'https://example.com/wp-json/ran-booster/v1/webhooks/gh', 'http://localhost:10443/wp-json/ran-booster/v1/webhooks/gh' ) as $callback_url ) {
+			$controls = $this->controls( $registry, array(), array( $package ), $creds, array(), $callback_url );
+			$controls->register();
+
+			ob_start();
+			$returned_url = $controls->render_repository_webhook_setup(
+				'gh',
+				'101',
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101',
+				false,
+				'owner/repo',
+				array( 'local_secret_coverage' => 'none' ),
+				'<div data-ran-booster-manual-setup-content>Manual steps</div>'
+			);
+			$html         = (string) ob_get_clean();
+
+			self::assertNull( $returned_url );
+			self::assertStringContainsString( '<h3 id="ran-booster-repository-webhook-heading">Push-to-Deploy</h3>', $html );
+			self::assertStringContainsString( '>Not in use</span>', $html );
+			self::assertStringContainsString( 'Every package here uses Releases, so pushes aren’t used and no webhook is needed.', $html );
+			self::assertStringNotContainsString( 'id="ran-booster-repository-webhook-site-notice"', $html );
+			self::assertStringNotContainsString( 'Published-release packages ignore pushes', $html );
+			self::assertStringNotContainsString( '<select', $html );
+			self::assertStringNotContainsString( 'value="upsert"', $html );
+			self::assertStringNotContainsString( 'value="validate"', $html );
+			self::assertStringNotContainsString( 'value="remove"', $html );
+			self::assertStringNotContainsString( '>Manual setup</button>', $html );
+			self::assertStringNotContainsString( 'data-ran-booster-manual-setup-source', $html );
+			self::assertStringNotContainsString( 'Manage repo webhooks on GitHub', $html );
+			self::assertStringNotContainsString( 'ran-booster-card-footer', $html );
+		}
+
+		// Immediately after Remove redirects back to a now-clean Case 1 repository, show the signed removal notice.
+		$removed_action = WebhookManagementController::result_nonce_action( 'gh', '101', 'removed', 'remove', 'succeeded' );
+		$_GET           = array(
+			'webhook_management_result'         => 'removed',
+			'webhook_management_operation'      => 'remove',
+			'webhook_management_state'          => 'succeeded',
+			'webhook_management_provider'       => 'gh',
+			'webhook_management_repository'     => '101',
+			'_ran_booster_webhook_result_nonce' => 'nonce-for-' . hash( 'sha256', $removed_action ),
+		);
+		$controls       = $this->controls( $registry, array(), array( $package ), $creds, array() );
+		$controls->register();
+		ob_start();
+		$controls->render_repository_webhook_setup(
+			'gh',
+			'101',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101',
+			false,
+			'owner/repo',
+			array( 'local_secret_coverage' => 'none' )
+		);
+		$after_remove_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'Every package here uses Releases, so pushes aren’t used and no webhook is needed.', $after_remove_html );
+		self::assertStringContainsString( 'Webhook removed from GitHub.', $after_remove_html );
+		self::assertStringContainsString( 'data-ran-booster-webhook-result="remove"', $after_remove_html );
+	}
+
+	public function test_releases_only_case_2_cleanup_renders_notice_single_remove_and_provider_link_across_ready_blocked_and_credential_states(): void {
+		$secret_id = 'wh_' . str_repeat( 'c', 24 );
+		$registry  = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
+		$creds     = array(
+			'cred_1' => array(
+				'id'        => 'cred_1',
+				'label'     => 'Primary token',
+				'source'    => 'file',
+				'immutable' => false,
+			),
+		);
+		$profiles  = array(
+			$secret_id => array(
+				'label'        => 'Repository secret',
+				'scope'        => 'repository',
+				'target'       => 'owner/repo',
+				'authority_id' => '101',
+				'source'       => 'file',
+				'immutable'    => false,
+				'configured'   => true,
+			),
+		);
+		$verified  = array(
+			'gh:101' => array(
+				'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
+				'last_verified_at'        => '2026-09-05T12:00:05Z',
+				'last_verified_secret_id' => $secret_id,
+				'created_secret_id'       => null,
+				'created_secret_revision' => null,
+			),
+		);
+
+		$cleanup_triggers = array(
+			'verified webhook only'    => array( $verified, array(), array( 'local_secret_coverage' => 'none' ) ),
+			'repository secret only'   => array( array(), $profiles, array( 'local_secret_coverage' => 'repository' ) ),
+			'shared owner secret only' => array(
+				array(),
+				array(
+					$secret_id => array(
+						'label'      => 'Owner secret',
+						'scope'      => 'owner',
+						'target'     => 'owner',
+						'source'     => 'file',
+						'immutable'  => false,
+						'configured' => true,
+					),
+				),
+				array( 'local_secret_coverage' => 'shared' ),
+			),
+		);
+
+		foreach ( $cleanup_triggers as $label => list( $state_rows, $secret_profiles, $row ) ) {
+			// Ready site with package-linked credential: Remove is enabled and submits the resolved credential_id.
+			$controls = $this->controls(
+				$registry,
+				$state_rows,
+				array( $this->release_package( 'owner/release.php', 'owner/repo', '101', 'cred_1' ) ),
+				$creds,
+				$secret_profiles
+			);
+			$controls->register();
+
+			ob_start();
+			$returned_url = $controls->render_repository_webhook_setup(
+				'gh',
+				'101',
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101',
+				false,
+				'owner/repo',
+				$row,
+				'<div data-ran-booster-manual-setup-content>Manual steps</div>'
+			);
+			$ready_html   = (string) ob_get_clean();
+
+			self::assertSame( 'https://fixture-provider.example.test/owner%2Frepo/settings/hooks', $returned_url, $label );
+			self::assertStringContainsString( '<h3 id="ran-booster-repository-webhook-heading">Push-to-Deploy</h3>', $ready_html, $label );
+			self::assertStringContainsString( '>Not in use</span>', $ready_html, $label );
+			self::assertStringContainsString( 'Published-release packages ignore pushes; no Branch package currently uses this repository webhook.', $ready_html, $label );
+			self::assertStringContainsString( 'data-ran-booster-repository-webhook-cleanup-notice', $ready_html, $label );
+			self::assertStringContainsString( 'href="https://fixture-provider.example.test/owner%2Frepo/settings/hooks" target="_blank" rel="noopener noreferrer">Manage repo webhooks on GitHub', $ready_html, $label );
+			self::assertStringContainsString( '<span aria-hidden="true">↗</span><span class="screen-reader-text"> (opens in a new tab)</span>', $ready_html, $label );
+			self::assertStringContainsString( '<input type="hidden" name="booster_credential_id" value="cred_1">', $ready_html, $label );
+			self::assertStringContainsString( '<input type="hidden" name="ran_booster_confirmed" value="0" data-ran-booster-confirm-input>', $ready_html, $label );
+			self::assertStringContainsString( 'data-confirm-intent="irreversible"', $ready_html, $label );
+			self::assertStringNotContainsString( 'id="ran-booster-repository-webhook-site-notice"', $ready_html, $label );
+			self::assertStringNotContainsString( '<select', $ready_html, $label );
+			self::assertStringNotContainsString( 'value="upsert"', $ready_html, $label );
+			self::assertStringNotContainsString( 'value="validate"', $ready_html, $label );
+			self::assertStringNotContainsString( '>Manual setup</button>', $ready_html, $label );
+			self::assertStringNotContainsString( 'data-ran-booster-manual-setup-source', $ready_html, $label );
+			self::assertStringNotContainsString( 'ran-booster-card-footer', $ready_html, $label );
+
+			$document = new \DOMDocument();
+			$document->loadHTML( $ready_html, LIBXML_NOERROR | LIBXML_NOWARNING );
+			$xpath       = new \DOMXPath( $document );
+			$all_buttons = $xpath->query( '//button' );
+			$buttons     = $xpath->query( '//button[normalize-space(.)="Remove"]' );
+			self::assertInstanceOf( \DOMNodeList::class, $all_buttons );
+			self::assertInstanceOf( \DOMNodeList::class, $buttons );
+			self::assertSame( 1, $all_buttons->length, 'Expected exactly one button (Remove) for ' . $label );
+			self::assertSame( 1, $buttons->length, 'Expected Remove button for ' . $label );
+			$remove = $buttons->item( 0 );
+			self::assertInstanceOf( \DOMElement::class, $remove );
+			self::assertFalse( $remove->hasAttribute( 'disabled' ), $label );
+			self::assertSame( 'false', $remove->getAttribute( 'aria-disabled' ), $label );
+
+			// Site-blocked HTTP site: keeps cleanup info notice AND renders site info notice linked by disabled Remove button.
+			$blocked_controls = $this->controls(
+				$registry,
+				$state_rows,
+				array( $this->release_package( 'owner/release.php', 'owner/repo', '101', 'cred_1' ) ),
+				$creds,
+				$secret_profiles,
+				'http://localhost:10443/wp-json/ran-booster/v1/webhooks/gh'
+			);
+			$blocked_controls->register();
+			ob_start();
+			$blocked_controls->render_repository_webhook_setup(
+				'gh',
+				'101',
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101',
+				false,
+				'owner/repo',
+				$row
+			);
+			$blocked_html = (string) ob_get_clean();
+
+			self::assertStringContainsString( 'Published-release packages ignore pushes; no Branch package currently uses this repository webhook.', $blocked_html, $label );
+			self::assertSame( 1, substr_count( $blocked_html, 'id="ran-booster-repository-webhook-site-notice"' ), $label );
+			self::assertStringContainsString( 'public HTTPS URL', $blocked_html, $label );
+			self::assertStringContainsString( 'Manage repo webhooks on GitHub', $blocked_html, $label );
+			self::assertStringNotContainsString( '<select', $blocked_html, $label );
+			self::assertStringNotContainsString( 'value="upsert"', $blocked_html, $label );
+			self::assertStringNotContainsString( 'value="validate"', $blocked_html, $label );
+			self::assertStringNotContainsString( '>Manual setup</button>', $blocked_html, $label );
+
+			$blocked_doc = new \DOMDocument();
+			$blocked_doc->loadHTML( $blocked_html, LIBXML_NOERROR | LIBXML_NOWARNING );
+			$blocked_xpath   = new \DOMXPath( $blocked_doc );
+			$blocked_buttons = $blocked_xpath->query( '//button[normalize-space(.)="Remove"]' );
+			self::assertInstanceOf( \DOMNodeList::class, $blocked_buttons );
+			self::assertSame( 1, $blocked_buttons->length, $label );
+			$blocked_remove = $blocked_buttons->item( 0 );
+			self::assertInstanceOf( \DOMElement::class, $blocked_remove );
+			self::assertTrue( $blocked_remove->hasAttribute( 'disabled' ), $label );
+			self::assertSame( 'true', $blocked_remove->getAttribute( 'aria-disabled' ), $label );
+			$described_raw = preg_split( '/\s+/', trim( $blocked_remove->getAttribute( 'aria-describedby' ) ) );
+			$described_by  = is_array( $described_raw ) ? $described_raw : array();
+			self::assertContains( 'ran-booster-repository-webhook-site-notice', $described_by, $label );
+		}
+
+		// Public release package with a single saved provider credential resolves that credential and enables Remove.
+		$single_cred_controls = $this->controls(
+			$registry,
+			$verified,
+			array( $this->release_package( 'owner/release.php', 'owner/repo', '101', '' ) ),
+			$creds,
+			$profiles
+		);
+		$single_cred_controls->register();
+		ob_start();
+		$single_cred_controls->render_repository_webhook_setup(
+			'gh',
+			'101',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101',
+			false,
+			'owner/repo'
+		);
+		$single_cred_html = (string) ob_get_clean();
+		self::assertStringContainsString( '<input type="hidden" name="booster_credential_id" value="cred_1">', $single_cred_html );
+		self::assertStringContainsString( 'aria-disabled="false">Remove</button>', $single_cred_html );
+
+		// No saved credential or multiple ambiguous credentials on a public release repo disables Remove with an aria-describedby reason.
+		$no_cred_controls = $this->controls(
+			$registry,
+			$verified,
+			array( $this->release_package( 'owner/release.php', 'owner/repo', '101', '' ) ),
+			array(),
+			$profiles
+		);
+		$no_cred_controls->register();
+		ob_start();
+		$no_cred_controls->render_repository_webhook_setup(
+			'gh',
+			'101',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101',
+			false,
+			'owner/repo'
+		);
+		$no_cred_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'aria-describedby="repository-webhook-management-description-remove repository-webhook-management-disabled-reason-remove"', $no_cred_html );
+		self::assertStringContainsString( 'aria-disabled="true">Remove</button>', $no_cred_html );
+		self::assertStringContainsString( 'No saved credential is available to remove this webhook here.', $no_cred_html );
+
+		$ambiguous_cred_controls = $this->controls(
+			$registry,
+			$verified,
+			array( $this->release_package( 'owner/release.php', 'owner/repo', '101', '' ) ),
+			$creds + array(
+				'cred_2' => array(
+					'id'        => 'cred_2',
+					'label'     => 'Secondary token',
+					'source'    => 'file',
+					'immutable' => false,
+				),
+			),
+			$profiles
+		);
+		$ambiguous_cred_controls->register();
+		ob_start();
+		$ambiguous_cred_controls->render_repository_webhook_setup(
+			'gh',
+			'101',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101',
+			false,
+			'owner/repo'
+		);
+		$ambiguous_cred_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'aria-describedby="repository-webhook-management-description-remove repository-webhook-management-disabled-reason-remove"', $ambiguous_cred_html );
+		self::assertStringContainsString( 'aria-disabled="true">Remove</button>', $ambiguous_cred_html );
+		self::assertStringContainsString( 'Multiple saved credentials exist for GitHub.', $ambiguous_cred_html );
+	}
+
 	/**
 	 * @param array<string, array<string, mixed>> $state_rows
 	 * @param list<Package>                       $plugins
@@ -590,13 +887,21 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 	}
 
 	private function branch_package( string $identifier, string $repository, string $repository_id, string $credential_id ): Package {
+		return $this->package( $identifier, $repository, $repository_id, $credential_id, PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC );
+	}
+
+	private function release_package( string $identifier, string $repository, string $repository_id, string $credential_id ): Package {
+		return $this->package( $identifier, $repository, $repository_id, $credential_id, PackageSource::RELEASE_ASSET, DeploymentPolicy::MANUAL );
+	}
+
+	private function package( string $identifier, string $repository, string $repository_id, string $credential_id, PackageSource $source, DeploymentPolicy $policy ): Package {
 		$package = $this->createMock( Package::class );
 		$package->method( 'get_identifier' )->willReturn( $identifier );
 		$package->method( 'get_provider_code' )->willReturn( 'gh' );
 		$package->method( 'get_repository' )->willReturn( new ManagedRepository( 'gh', $repository, $repository_id, 'main', '' !== $credential_id, '' === $credential_id ? null : $credential_id ) );
 		$package->method( 'get_provider_repository_id' )->willReturn( '' === $repository_id ? null : $repository_id );
-		$package->method( 'get_source' )->willReturn( PackageSource::BRANCH );
-		$package->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::AUTOMATIC );
+		$package->method( 'get_source' )->willReturn( $source );
+		$package->method( 'get_deployment_policy' )->willReturn( $policy );
 		$package->method( 'get_credential_id' )->willReturn( $credential_id );
 
 		return $package;

@@ -9,6 +9,7 @@ use DOMXPath;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\Component\ButtonClasses;
 use RAN\Admin\ProviderProfileAdminController;
 use RAN\Admin\ProviderSettingsPresenter;
 use ReflectionClass;
@@ -61,6 +62,7 @@ final class NoJsConfirmActionTest extends TestCase {
 		self::assertSame( 'delete-access-profile', $xpath->evaluate( 'string(//input[@name="ran_booster[action]"]/@value)' ) );
 		self::assertSame( 'ran-booster-save-secrets', $xpath->evaluate( 'string(//input[@name="_wpnonce"]/@value)' ) );
 		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials', $xpath->evaluate( 'string(//a[@data-ran-booster-confirm-cancel]/@href)' ) );
+		self::assertSame( ButtonClasses::for( 'neutral', 'outline', false, true ), $xpath->evaluate( 'string(//a[@data-ran-booster-confirm-cancel]/@class)' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[@data-ran-booster-confirm-submit][@disabled])' ) );
 		self::assertSame( 'Delete', trim( (string) $xpath->evaluate( 'string(//button[@data-ran-booster-confirm-submit])' ) ) );
 		self::assertStringContainsString( 'public repository lookup', $xpath->evaluate( 'string(//section)' ) );
@@ -310,6 +312,56 @@ final class NoJsConfirmActionTest extends TestCase {
 			strpos( $html, 'id="ran-booster-access-secret-help"' ),
 			strpos( $html, 'id="ran-booster-access-secret-error"' )
 		);
+	}
+
+	public function test_provider_modal_cancel_controls_use_neutral_outline_button_classes(): void {
+		$provider                = array(
+			'code'             => 'gh',
+			'label'            => 'GitHub',
+			'credential_kinds' => array(
+				array(
+					'code'               => 'token',
+					'label'              => 'Token',
+					'secret_label'       => 'Token',
+					'secret_placeholder' => '',
+					'fields'             => array(),
+				),
+			),
+			'webhook_scopes'   => array(
+				array(
+					'code'               => 'repository',
+					'label'              => 'Repository',
+					'requires_target'    => true,
+					'target_label'       => 'Repository',
+					'target_placeholder' => 'owner/repo',
+					'description'        => '',
+				),
+			),
+		);
+		$has_credential_settings = true;
+		$has_webhook_settings    = true;
+		$webhook_profiles        = array();
+		$credentials_url         = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials';
+		$credential_form         = array(
+			'open'          => false,
+			'draft'         => false,
+			'id'            => '',
+			'label'         => '',
+			'kind'          => 'token',
+			'configuration' => array(),
+			'expires_on'    => '',
+			'provider_max'  => '',
+			'self_destruct' => false,
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
+		$html = (string) ob_get_clean();
+
+		$xpath = $this->xpath( $html );
+		self::assertSame( ButtonClasses::for( 'neutral', 'outline', false, true ), $xpath->evaluate( 'string(//a[@data-credential-cancel]/@class)' ) );
+		self::assertSame( ButtonClasses::for( 'neutral', 'outline' ), $xpath->evaluate( 'string(//button[@data-delete-credential-cancel]/@class)' ) );
+		self::assertSame( ButtonClasses::for( 'neutral', 'outline' ), $xpath->evaluate( 'string(//button[@data-webhook-cancel]/@class)' ) );
 	}
 
 	public function test_remove_webhook_no_js_confirm_page_renders_heading_cancel_and_confirmed_post_fields(): void {

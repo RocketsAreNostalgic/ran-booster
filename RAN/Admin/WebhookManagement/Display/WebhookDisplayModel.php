@@ -205,6 +205,16 @@ final class WebhookDisplayModel {
 		return is_string( $formatted ) && '' !== $formatted ? $formatted : $iso;
 	}
 
+	/** Shared muted state line for a Releases-only repository with no webhook or secret to clean up. */
+	public static function release_only_unused_line(): string {
+		return __( 'Every package here uses Releases, so pushes aren’t used and no webhook is needed.', 'ran-booster' );
+	}
+
+	/** Shared info notice for a Releases-only repository with a retained webhook or secret coverage. */
+	public static function release_only_cleanup_notice(): string {
+		return __( 'Published-release packages ignore pushes; no Branch package currently uses this repository webhook.', 'ran-booster' );
+	}
+
 	/** Shared delivery-state line for the Push-to-Deploy card. */
 	public static function state_line( bool $has_branch_consumer, ?string $verified_at ): string {
 		if ( null !== $verified_at ) {
@@ -215,7 +225,7 @@ final class WebhookDisplayModel {
 			);
 		}
 		if ( ! $has_branch_consumer ) {
-			return __( 'Published-release packages ignore pushes; no Branch package currently uses this repository webhook.', 'ran-booster' );
+			return self::release_only_unused_line();
 		}
 
 		return __( 'No signed delivery recorded yet. Set up or Validate to test delivery.', 'ran-booster' );
@@ -390,20 +400,231 @@ final class WebhookDisplayModel {
 
 		$reasons = $this->disabled_reasons( $has_credential, $file_mods_disabled );
 		$ops     = $this->operation_models( $available, $provider_code, $provider_label, $repository_id, $reasons );
+		$result  = $this->panel_result(
+			$provider_code,
+			$provider_label,
+			$repository_id,
+			$return_url,
+			$result_code,
+			$remediation,
+			$ping_code,
+			$operation,
+			$state,
+			$ping_state,
+			$since,
+			$ping_remediation
+		);
 
-		$delivered = null !== $since && $this->delivery_confirmed( $provider_code, $repository_id, $since );
-		$result    = null === $result_code
-			? null
-			: ( 'validate' === $operation && null !== $ping_code
-				? $this->validation_presentation( $result_code, $ping_code, $provider_label, $remediation, $state, $ping_state, $delivered, $ping_remediation )
-				: $this->settled_result( $result_code, $provider_label, $remediation, $operation, $state, $delivered, $ping_code, $ping_state, $ping_remediation ) );
+		return array(
+			'disabled'                    => false,
+			'unavailable_reason'          => null,
+			'file_mods_disabled'          => $file_mods_disabled,
+			'webhook_profile_disabled'    => false,
+			'webhook_profile_placeholder' => __( 'Choose a webhook secret', 'ran-booster' ),
+			'webhook_profile_id'          => $preselected_profile,
+			'credentials_url'             => $this->provider_settings_url( $provider_code, 'credentials' ),
+			'secrets_url'                 => $this->provider_settings_url( $provider_code, 'signing-secrets' ),
+			'form_action'                 => WebhookManagementAdminUrl::for_path( 'admin-post.php' ),
+			'admin_action'                => WebhookManagementController::ADMIN_POST_ACTION,
+			'provider_code'               => $provider_code,
+			'provider_label'              => $provider_label,
+			'repository_id'               => $repository_id,
+			'repository'                  => $target['repository'],
+			'webhooks_url'                => $webhooks_url,
+			'return_url'                  => $this->panel_url( $return_url, $repository_id ),
+			'interaction_request'         => AdminInteractionRequest::provider_repositories(
+				'repository-webhook-management:manage-webhook',
+				$this->panel_url( $return_url, $repository_id ),
+				'repository-webhook-management-error'
+			),
+			'result'                      => $result,
+			'management_credential_id'    => $target['preselected_credential_id'],
+			'credential_choices'          => $credentials,
+			'webhook_profile_choices'     => $profile_choices,
+			'operations'                  => $ops,
+			'action_help'                 => null,
+		);
+	}
 
-		if ( null !== $result && null !== $result_code ) {
-			$result['key']       = $this->feedback_key( $result_code );
-			$result['operation'] = $operation ?? 'upsert';
+	/**
+	 * Cleanup-only Push-to-Deploy panel for a Releases-only repository that still
+	 * has a verified webhook or secret coverage: renders only Remove (no selectors,
+	 * no Set up, Validate, or Manual setup).
+	 *
+	 * @param array{result:?string,operation:?string,state:string,ping:?string,ping_state:?string,since:?string,remediation:?string,ping_remediation:?string}|null $context
+	 * @return WebhookPanel
+	 */
+	public function cleanup_panel(
+		string $provider_code,
+		string $provider_label,
+		string $repository_id,
+		string $repository,
+		string $return_url,
+		bool $can_manage,
+		bool $managed_supported,
+		bool $site_blocked,
+		string $site_reason_text,
+		?string $webhooks_url = null,
+		?array $context = null
+	): array {
+		$file_mods_disabled = PackageMutationGuard::file_mods_disabled();
+		$target             = null;
+		if ( $managed_supported && $can_manage && ! $site_blocked && '' !== trim( $repository_id ) ) {
+			try {
+				$target = $this->readiness->target( $provider_code, $repository_id, true );
+			} catch ( \Throwable ) {
+				$target = null;
+			}
+			if ( null !== $target && ! hash_equals( $repository_id, $target['repository_id'] ) ) {
+				$target = null;
+			}
 		}
 
-		if ( null !== $result && null !== $result_code && null !== $since && $this->listens( $result_code, $ping_code, $delivered ) ) {
+		$credentials   = $managed_supported && $can_manage && ! $site_blocked ? $this->credential_choices( $provider_code ) : array();
+		$credential_id = null;
+		if ( null !== $target ) {
+			if ( is_string( $target['preselected_credential_id'] ) && '' !== $target['preselected_credential_id'] ) {
+				$credential_id = $target['preselected_credential_id'];
+			} elseif ( 1 === count( $credentials ) ) {
+				$credential_id = $credentials[0]['id'];
+			}
+		}
+
+		$available = array();
+		$reasons   = array();
+		if ( ! $managed_supported ) {
+			/* translators: %s: provider name. */
+			$reasons['remove'] = sprintf( __( '%s doesn\'t support webhook setup yet.', 'ran-booster' ), $provider_label );
+		} elseif ( ! $can_manage ) {
+			$reasons['remove'] = __( 'You are not permitted to manage this repository webhook.', 'ran-booster' );
+		} elseif ( $site_blocked ) {
+			$reasons['remove'] = $site_reason_text;
+		} elseif ( null === $target ) {
+			$reasons['remove'] = __( 'Webhook removal is unavailable until Booster can confirm this managed repository.', 'ran-booster' );
+		} elseif ( $file_mods_disabled ) {
+			$reasons['remove'] = __( 'File modifications are disabled for this site.', 'ran-booster' );
+		} elseif ( null === $credential_id ) {
+			$reasons['remove'] = 0 === count( $credentials )
+				/* translators: %s: repository provider name. */
+				? sprintf( __( 'No saved credential is available to remove this webhook here. Add one or remove the webhook on %s.', 'ran-booster' ), $provider_label )
+				/* translators: 1: repository provider name, 2: repository provider name (repeated). */
+				: sprintf( __( 'Multiple saved credentials exist for %1$s. Remove the webhook on %2$s instead.', 'ran-booster' ), $provider_label, $provider_label );
+		} else {
+			$available['remove'] = true;
+		}
+
+		$result = is_array( $context )
+			? $this->panel_result(
+				$provider_code,
+				$provider_label,
+				$repository_id,
+				$return_url,
+				$context['result'],
+				$context['remediation'],
+				$context['ping'],
+				$context['operation'],
+				$context['state'],
+				$context['ping_state'],
+				$context['since'],
+				$context['ping_remediation']
+			)
+			: null;
+
+		$resolved_repository = null !== $target ? $target['repository'] : $repository;
+		$panel_url           = $this->panel_url( $return_url, $repository_id );
+
+		return array(
+			'disabled'                    => false,
+			'unavailable_reason'          => $reasons['remove'] ?? null,
+			'file_mods_disabled'          => $file_mods_disabled,
+			'webhook_profile_disabled'    => true,
+			'webhook_profile_placeholder' => __( 'Choose a webhook secret', 'ran-booster' ),
+			'webhook_profile_id'          => null,
+			'credentials_url'             => $this->provider_settings_url( $provider_code, 'credentials' ),
+			'secrets_url'                 => $this->provider_settings_url( $provider_code, 'signing-secrets' ),
+			'form_action'                 => WebhookManagementAdminUrl::for_path( 'admin-post.php' ),
+			'admin_action'                => WebhookManagementController::ADMIN_POST_ACTION,
+			'provider_code'               => $provider_code,
+			'provider_label'              => $provider_label,
+			'repository_id'               => $repository_id,
+			'repository'                  => $resolved_repository,
+			'webhooks_url'                => $webhooks_url,
+			'return_url'                  => $panel_url,
+			'interaction_request'         => isset( $available['remove'] )
+				? AdminInteractionRequest::provider_repositories(
+					'repository-webhook-management:manage-webhook',
+					$panel_url,
+					'repository-webhook-management-error'
+				)
+				: null,
+			'result'                      => $result,
+			'management_credential_id'    => $credential_id,
+			'credential_choices'          => array(),
+			'webhook_profile_choices'     => array(),
+			'operations'                  => $this->operation_models( $available, $provider_code, $provider_label, $repository_id, $reasons, array( 'remove' ) ),
+			'action_help'                 => null,
+		);
+	}
+
+	/**
+	 * Build a settled result notice for a Releases-only repository that just completed cleanup.
+	 *
+	 * @param array{result:?string,operation:?string,state:string,ping:?string,ping_state:?string,since:?string,remediation:?string,ping_remediation:?string} $context
+	 * @return array{class:string,message:string,key?:string,operation?:string,summary?:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string}>,link_sentence?:string,listen?:array{status:string,settle:string,label:string}}|null
+	 */
+	public function panel_result_from_context(
+		string $provider_code,
+		string $provider_label,
+		string $repository_id,
+		string $return_url,
+		array $context
+	): ?array {
+		return $this->panel_result(
+			$provider_code,
+			$provider_label,
+			$repository_id,
+			$return_url,
+			$context['result'],
+			$context['remediation'],
+			$context['ping'],
+			$context['operation'],
+			$context['state'],
+			$context['ping_state'],
+			$context['since'],
+			$context['ping_remediation']
+		);
+	}
+
+	/**
+	 * @return array{class:string,message:string,key?:string,operation?:string,summary?:string,heading?:string,details?:list<string>,lines?:list<array{label:string,text:string}>,link_sentence?:string,listen?:array{status:string,settle:string,label:string}}|null
+	 */
+	private function panel_result(
+		string $provider_code,
+		string $provider_label,
+		string $repository_id,
+		string $return_url,
+		?string $result_code,
+		?string $remediation,
+		?string $ping_code,
+		?string $operation,
+		string $state,
+		?string $ping_state,
+		?string $since,
+		?string $ping_remediation
+	): ?array {
+		if ( null === $result_code ) {
+			return null;
+		}
+
+		$delivered = null !== $since && $this->delivery_confirmed( $provider_code, $repository_id, $since );
+		$result    = 'validate' === $operation && null !== $ping_code
+			? $this->validation_presentation( $result_code, $ping_code, $provider_label, $remediation, $state, $ping_state, $delivered, $ping_remediation )
+			: $this->settled_result( $result_code, $provider_label, $remediation, $operation, $state, $delivered, $ping_code, $ping_state, $ping_remediation );
+
+		$result['key']       = $this->feedback_key( $result_code );
+		$result['operation'] = $operation ?? 'upsert';
+
+		if ( null !== $since && $this->listens( $result_code, $ping_code, $delivered ) ) {
 			$result['listen'] = array(
 				'status' => WebhookManagementAdminUrl::for_path( 'admin-ajax.php' ) . '?' . http_build_query(
 					array(
@@ -452,35 +673,7 @@ final class WebhookDisplayModel {
 			);
 		}
 
-		return array(
-			'disabled'                    => false,
-			'unavailable_reason'          => null,
-			'file_mods_disabled'          => $file_mods_disabled,
-			'webhook_profile_disabled'    => false,
-			'webhook_profile_placeholder' => __( 'Choose a webhook secret', 'ran-booster' ),
-			'webhook_profile_id'          => $preselected_profile,
-			'credentials_url'             => $this->provider_settings_url( $provider_code, 'credentials' ),
-			'secrets_url'                 => $this->provider_settings_url( $provider_code, 'signing-secrets' ),
-			'form_action'                 => WebhookManagementAdminUrl::for_path( 'admin-post.php' ),
-			'admin_action'                => WebhookManagementController::ADMIN_POST_ACTION,
-			'provider_code'               => $provider_code,
-			'provider_label'              => $provider_label,
-			'repository_id'               => $repository_id,
-			'repository'                  => $target['repository'],
-			'webhooks_url'                => $webhooks_url,
-			'return_url'                  => $this->panel_url( $return_url, $repository_id ),
-			'interaction_request'         => AdminInteractionRequest::provider_repositories(
-				'repository-webhook-management:manage-webhook',
-				$this->panel_url( $return_url, $repository_id ),
-				'repository-webhook-management-error'
-			),
-			'result'                      => $result,
-			'management_credential_id'    => $target['preselected_credential_id'],
-			'credential_choices'          => $credentials,
-			'webhook_profile_choices'     => $profile_choices,
-			'operations'                  => $ops,
-			'action_help'                 => null,
-		);
+		return $result;
 	}
 
 	/**
@@ -489,8 +682,9 @@ final class WebhookDisplayModel {
 	 * 2. Validate (check + conditional ping) -> `validate`
 	 * 3. Remove (delete + local state/secret cleanup) -> `remove`
 	 *
-	 * @param array<string, true>  $available
+	 * @param array<string, true>   $available
 	 * @param array<string, string> $reasons
+	 * @param list<string>          $only_keys
 	 * @return list<array{key:string,label:string,description:string,url:string,primary:bool,destructive:bool,confirm:?string,confirm_title:?string,confirm_action:?string,busy_label:string,busy_message:string,disabled:bool,disabled_reason:string,novalidate:bool}>
 	 */
 	private function operation_models(
@@ -498,7 +692,8 @@ final class WebhookDisplayModel {
 		string $provider_code,
 		string $provider_label,
 		string $repository_id,
-		array $reasons
+		array $reasons,
+		array $only_keys = array( 'upsert', 'validate', 'remove' )
 	): array {
 		/* translators: %s: repository provider name. */
 		$setup_description = sprintf( __( 'Create or update the webhook on %s, then send a ping.', 'ran-booster' ), $provider_label );
@@ -552,7 +747,10 @@ final class WebhookDisplayModel {
 
 		$operations = array();
 		foreach ( $slots as $slot ) {
-			$op           = $slot['key'];
+			$op = $slot['key'];
+			if ( ! in_array( $op, $only_keys, true ) ) {
+				continue;
+			}
 			$is_available = isset( $available[ $op ] );
 			$operations[] = array(
 				'key'             => $op,

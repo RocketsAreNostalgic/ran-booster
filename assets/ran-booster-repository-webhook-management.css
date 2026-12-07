@@ -87,6 +87,28 @@
 	color: var(--ran-booster-text-muted);
 }
 
+.ran-booster-admin .ran-booster-repository-webhook-state:last-child {
+	margin-block-end: 0;
+}
+
+.ran-booster-admin .ran-booster-repository-webhook-management__cleanup-form {
+	display: grid;
+	gap: var(--ran-booster-space-16);
+}
+
+.ran-booster-admin
+	.ran-booster-repository-webhook-management__cleanup-form
+	> #repository-webhook-management-error:empty {
+	display: none;
+}
+
+.ran-booster-admin .ran-booster-repository-webhook-management__cleanup-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-12);
+}
+
 .ran-booster-admin
 	.ran-booster-repository-webhook-section
 	.ran-booster-repository-webhook-management__notice {

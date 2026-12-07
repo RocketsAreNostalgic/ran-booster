@@ -222,6 +222,56 @@ final class WebhookManagementControllerTest extends TestCase {
 		self::assertSame( array( array( 'gh', self::SECRET_ID, 3 ) ), $harness['secrets']->deleted_revisions );
 	}
 
+	public function test_releases_only_repository_allows_confirmed_remove_and_rejects_upsert_and_validate(): void {
+		$provider = new ControllerTestLifecycleProvider(
+			delete_result: self::op_result( 'succeeded', 'removed', 'absent', 'unknown', null )
+		);
+		$harness  = $this->harness(
+			$provider,
+			array(
+				'gh:101' => array(
+					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
+					'last_verified_at'        => '2026-09-05T12:00:00Z',
+					'last_verified_secret_id' => self::SECRET_ID,
+					'created_secret_id'       => self::SECRET_ID,
+					'created_secret_revision' => 3,
+				),
+			),
+			source: PackageSource::RELEASE_ASSET
+		);
+
+		// Upsert and validate stay rejected on Releases-only repositories.
+		$upsert_query = $this->query_of(
+			$harness['controller']->handle_admin_post(
+				$this->post_request( 'upsert', 'cred_1', self::SECRET_ID ),
+				$this->nonce( 'upsert' )
+			)
+		);
+		self::assertSame( 'invalid_request', $upsert_query['webhook_management_result'] ?? null );
+
+		$validate_query = $this->query_of(
+			$harness['controller']->handle_admin_post(
+				$this->post_request( 'validate', 'cred_1', '' ),
+				$this->nonce( 'validate' )
+			)
+		);
+		self::assertSame( 'invalid_request', $validate_query['webhook_management_result'] ?? null );
+		self::assertSame( array(), $provider->calls );
+
+		// Confirmed remove cleans up remote hook, local verification state, and unchanged Booster-created secret.
+		$remove_query = $this->query_of(
+			$harness['controller']->handle_admin_post(
+				$this->post_request( 'remove', 'cred_1', '' ),
+				$this->nonce( 'remove' )
+			)
+		);
+		self::assertSame( array( 'delete' ), $provider->calls );
+		self::assertSame( 'remove', $remove_query['webhook_management_operation'] ?? null );
+		self::assertSame( 'removed', $remove_query['webhook_management_result'] ?? null );
+		self::assertNull( $harness['state']->find( 'gh', '101' ) );
+		self::assertSame( array( array( 'gh', self::SECRET_ID, 3 ) ), $harness['secrets']->deleted_revisions );
+	}
+
 	public function test_validate_confirms_fresh_same_second_delivery_without_skipping_a_full_second(): void {
 		$provider = new ControllerTestLifecycleProvider(
 			check_result: self::op_result( 'succeeded', 'configuration_confirmed', 'unverified', 'matched' ),
@@ -659,13 +709,13 @@ final class WebhookManagementControllerTest extends TestCase {
 	 *   secrets: ControllerTestSecretsFile
 	 * }
 	 */
-	private function harness( ControllerTestLifecycleProvider $provider, array $state_rows = array(), ?callable $clock = null, ?callable $can_manage = null, ?\RAN\Activity\ActivityStore $activity = null, string $repository_id = '101', bool $native_nonce = false ): array {
+	private function harness( ControllerTestLifecycleProvider $provider, array $state_rows = array(), ?callable $clock = null, ?callable $can_manage = null, ?\RAN\Activity\ActivityStore $activity = null, string $repository_id = '101', bool $native_nonce = false, PackageSource $source = PackageSource::BRANCH ): array {
 		$package = $this->createMock( Package::class );
 		$package->method( 'get_identifier' )->willReturn( 'owner/one.php' );
 		$package->method( 'get_provider_code' )->willReturn( 'gh' );
 		$package->method( 'get_repository' )->willReturn( new ManagedRepository( 'gh', 'owner/repo', $repository_id, 'main', true, 'cred_1' ) );
 		$package->method( 'get_provider_repository_id' )->willReturn( $repository_id );
-		$package->method( 'get_source' )->willReturn( PackageSource::BRANCH );
+		$package->method( 'get_source' )->willReturn( $source );
 		$package->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::AUTOMATIC );
 		$package->method( 'get_credential_id' )->willReturn( 'cred_1' );
 

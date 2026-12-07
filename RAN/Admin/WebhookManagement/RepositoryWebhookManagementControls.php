@@ -211,12 +211,25 @@ final class RepositoryWebhookManagementControls {
 		array $row = array(),
 		string $manual_setup_html = ''
 	): ?string {
-		$usage       = RepositoryPublishing::usage( $row );
-		$in_use      = is_array( $row['package_summaries'] ?? null ) && array() !== $row['package_summaries'] ? 0 < $usage['branch'] : $has_branch_consumer;
-		$record      = $this->state->find( $provider_code, $repository_id );
-		$verified_at = is_array( $record ) ? $record['last_verified_at'] : null;
-
+		$usage            = RepositoryPublishing::usage( $row );
+		$in_use           = is_array( $row['package_summaries'] ?? null ) && array() !== $row['package_summaries'] ? 0 < $usage['branch'] : $has_branch_consumer;
+		$record           = $this->state->find( $provider_code, $repository_id );
+		$verified_at      = is_array( $record ) ? $record['last_verified_at'] : null;
 		$claimed_metadata = $this->claimed_provider_metadata( $provider_code );
+
+		if ( ! $in_use ) {
+			return $this->render_release_only_webhook_setup(
+				$provider_code,
+				$repository_id,
+				$return_url,
+				$repository,
+				$row,
+				$record,
+				$verified_at,
+				$claimed_metadata
+			);
+		}
+
 		if ( ! $this->supports_provider( $provider_code ) && $claimed_metadata instanceof ProviderMetadata ) {
 			$this->render_repository_webhook_section(
 				StatusBadge::for_intent( __( 'Not ready', 'ran-booster' ), 'medium' ),
@@ -288,6 +301,122 @@ final class RepositoryWebhookManagementControls {
 		);
 
 		return $model['webhooks_url'] ?? null;
+	}
+
+	/**
+	 * Render the Push-to-Deploy card for a Releases-only repository:
+	 * - Case 1 (no verified webhook and no secret coverage): Not in use badge + one muted line.
+	 * - Case 2 (verified webhook or secret coverage): Not in use badge + cleanup info notice,
+	 *   optional site notice when blocked, and single Remove button beside Manage repo webhooks on %s.
+	 *
+	 * @param array<array-key, mixed>                                                                                                   $row
+	 * @param array{schema_version:int,last_verified_at:?string,last_verified_secret_id:?string,created_secret_id:?string,created_secret_revision:?int}|null $record
+	 */
+	private function render_release_only_webhook_setup(
+		string $provider_code,
+		string $repository_id,
+		string $return_url,
+		string $repository,
+		array $row,
+		?array $record,
+		?string $verified_at,
+		?ProviderMetadata $claimed_metadata
+	): ?string {
+		$locator        = '' !== trim( $repository )
+			? $repository
+			: ( is_string( $row['repository'] ?? null ) ? $row['repository'] : '' );
+		$has_locator    = '' !== trim( $locator );
+		$coverage       = $this->repository_secret_coverage( $provider_code, $repository_id, $locator, $row );
+		$has_verified   = null !== $verified_at && '' !== trim( $verified_at );
+		$cleanup_needed = $has_verified || in_array( $coverage, array( WebhookReadiness::SECRET_REPOSITORY, WebhookReadiness::SECRET_SHARED ), true );
+		$badge_html     = StatusBadge::for_intent( __( 'Not in use', 'ran-booster' ), 'none' );
+		$metadata       = $this->supports_provider( $provider_code ) ? $this->controller->provider_metadata( $provider_code ) : null;
+		$webhooks_url   = $this->repository_webhook_settings_url( $provider_code, $has_locator ? $locator : null );
+
+		if ( ! $cleanup_needed ) {
+			$result_html = '';
+			if ( $metadata instanceof ProviderMetadata ) {
+				$context = $this->controller->panel_context( $provider_code, $repository_id );
+				$result  = $this->display->panel_result_from_context( $provider_code, $metadata->label, $repository_id, $return_url, $context );
+				if ( null !== $result ) {
+					$result_html = $this->render_repository_webhook_panel_model(
+						array(
+							'result'       => $result,
+							'webhooks_url' => $webhooks_url,
+						),
+						'result'
+					);
+				}
+			}
+
+			$this->render_repository_webhook_section(
+				$badge_html,
+				WebhookDisplayModel::release_only_unused_line(),
+				$result_html,
+				'',
+				'',
+				null,
+				array()
+			);
+
+			return null;
+		}
+
+		$readiness_state = $this->repository_readiness_state( $provider_code, $repository_id, false, $record );
+		$site_blocked    = $readiness_state['site_blocked'];
+		$site_notice     = $site_blocked ? $readiness_state['site_notice_html'] : null;
+		$site_notice_id  = null !== $site_notice ? 'ran-booster-repository-webhook-site-notice' : '';
+		$provider_label  = $metadata instanceof ProviderMetadata
+			? $metadata->label
+			: ( $claimed_metadata instanceof ProviderMetadata ? $claimed_metadata->label : __( 'Git provider', 'ran-booster' ) );
+		$context         = $metadata instanceof ProviderMetadata ? $this->controller->panel_context( $provider_code, $repository_id ) : null;
+		$cleanup_model   = $this->display->cleanup_panel(
+			$provider_code,
+			$provider_label,
+			$repository_id,
+			$has_locator ? $locator : $repository_id,
+			$return_url,
+			current_user_can( 'manage_options' ),
+			$metadata instanceof ProviderMetadata,
+			$site_blocked,
+			$readiness_state['site_reason_text'],
+			$webhooks_url,
+			$context
+		);
+
+		$this->render_repository_webhook_section(
+			$badge_html,
+			null,
+			$this->render_repository_webhook_panel_model( $cleanup_model, 'cleanup', $site_notice_id ),
+			'',
+			'',
+			$site_notice,
+			array(),
+			WebhookDisplayModel::release_only_cleanup_notice()
+		);
+
+		return $webhooks_url;
+	}
+
+	/** @param array<array-key, mixed> $row */
+	private function repository_secret_coverage( string $provider_code, string $repository_id, string $repository, array $row ): string {
+		$row_coverage = is_string( $row['local_secret_coverage'] ?? null ) ? $row['local_secret_coverage'] : null;
+		if ( in_array( $row_coverage, array( WebhookReadiness::SECRET_REPOSITORY, WebhookReadiness::SECRET_SHARED ), true ) ) {
+			return $row_coverage;
+		}
+		if ( '' !== trim( $repository ) ) {
+			$normalized_id = '' !== trim( $repository_id ) ? $repository_id : null;
+			$computed      = $this->readiness->repository_secret_coverage(
+				$provider_code,
+				$repository,
+				$normalized_id
+			);
+			if ( WebhookReadiness::SECRET_UNKNOWN !== $computed ) {
+				return $computed;
+			}
+		}
+
+		return $row_coverage ?? WebhookReadiness::SECRET_UNKNOWN;
 	}
 
 	/**
@@ -379,7 +508,8 @@ final class RepositoryWebhookManagementControls {
 		string $actions,
 		string $manual_setup_html,
 		?string $site_notice_html,
-		array $notices
+		array $notices,
+		?string $cleanup_notice = null
 	): void {
 		$has_footer = '' !== trim( $actions );
 		?>
@@ -391,6 +521,9 @@ final class RepositoryWebhookManagementControls {
 				</div>
 			</header>
 			<div class="ran-booster-settings-section__body<?php echo $has_footer ? ' ran-booster-settings-section__body--footed' : ''; ?>">
+				<?php if ( null !== $cleanup_notice && '' !== $cleanup_notice ) { ?>
+					<div class="notice notice-info inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-repository-webhook-cleanup-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $cleanup_notice ); ?></p></div><?php NoticeIcon::print_intent( 'info' ); ?></div>
+				<?php } ?>
 				<?php if ( null !== $site_notice_html ) { ?>
 					<div id="ran-booster-repository-webhook-site-notice" class="notice notice-info inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-repository-webhook-site-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo wp_kses_post( $site_notice_html ); ?></p></div><?php NoticeIcon::print_intent( 'info' ); ?></div>
 				<?php } elseif ( null !== $state_line && '' !== $state_line ) { ?>

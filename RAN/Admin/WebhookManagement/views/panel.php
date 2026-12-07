@@ -61,8 +61,13 @@ $render_result_notices = static function () use ( $result_notices, $webhooks_url
 	<?php
 };
 
-$panel_part = isset( $panel_part ) && 'actions' === $panel_part ? 'actions' : 'form';
+$panel_part = isset( $panel_part ) && in_array( $panel_part, array( 'actions', 'cleanup', 'result' ), true ) ? $panel_part : 'form';
 $form_id    = 'repository-webhook-management-form';
+
+if ( 'result' === $panel_part ) {
+	$render_result_notices();
+	return;
+}
 
 $render_operation_buttons = static function () use ( $model, $disabled, $form_id, $site_notice_id, $site_blocked ): void {
 	foreach ( $model['operations'] as $operation ) {
@@ -97,6 +102,34 @@ $render_operation_buttons = static function () use ( $model, $disabled, $form_id
 		<?php
 	}
 };
+
+if ( 'cleanup' === $panel_part ) {
+	$cleanup_credential_id = is_string( $model['management_credential_id'] ?? null ) ? $model['management_credential_id'] : '';
+	$cleanup_provider      = is_string( $model['provider_label'] ?? null ) ? $model['provider_label'] : '';
+	?>
+<div class="ran-booster-repository-webhook-management">
+	<form id="<?php echo esc_attr( $form_id ); ?>" method="post" action="<?php echo esc_url( $model['form_action'] ); ?>" class="ran-booster-repository-webhook-management__cleanup-form" data-ran-booster-submit-busy<?php echo $form_attributes; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Exact Core Admin Interaction facade owns these form attributes. ?>>
+		<input type="hidden" name="action" value="<?php echo esc_attr( $model['admin_action'] ); ?>">
+		<input type="hidden" name="provider_code" value="<?php echo esc_attr( $model['provider_code'] ); ?>">
+		<input type="hidden" name="repository_id" value="<?php echo esc_attr( $model['repository_id'] ); ?>">
+		<input type="hidden" name="booster_credential_id" value="<?php echo esc_attr( $cleanup_credential_id ); ?>">
+		<input type="hidden" name="return_url" value="<?php echo esc_url( $model['return_url'] ); ?>">
+		<input type="hidden" name="ran_booster_confirmed" value="0" data-ran-booster-confirm-input>
+		<div id="repository-webhook-management-error"></div>
+		<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
+		<?php $render_result_notices(); ?>
+		<div class="ran-booster-repository-webhook-management__cleanup-actions" role="group" aria-label="<?php echo esc_attr( __( 'Webhook cleanup', 'ran-booster' ) ); ?>">
+			<?php $render_operation_buttons(); ?>
+			<?php if ( null !== $webhooks_url ) : ?>
+				<?php /* translators: %s: repository provider name. */ ?>
+				<a href="<?php echo esc_url( $webhooks_url ); ?>" target="_blank" rel="noopener noreferrer"><?php echo esc_html( sprintf( __( 'Manage repo webhooks on %s', 'ran-booster' ), $cleanup_provider ) ); ?> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></a>
+			<?php endif; ?>
+		</div>
+	</form>
+</div>
+	<?php
+	return;
+}
 
 if ( 'actions' === $panel_part ) {
 	$manual_disabled  = $site_blocked || ! $manual_setup_available;

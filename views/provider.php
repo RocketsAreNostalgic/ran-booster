@@ -544,7 +544,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				$provider_webhook_action = is_array( $selected_repository_row['actions']['core:provider-webhooks'] ?? null )
 					? $selected_repository_row['actions']['core:provider-webhooks']
 					: null;
-				if ( is_array( $provider_webhook_action ) && true === ( $provider_webhook_action['external'] ?? false ) && is_string( $provider_webhook_action['url'] ?? null ) && '' !== $provider_webhook_action['url'] ) {
+				if ( is_array( $provider_webhook_action ) && true === ( $provider_webhook_action['external'] ?? false ) && is_string( $provider_webhook_action['url'] ?? null ) && '' !== $provider_webhook_action['url'] && ! str_ends_with( $provider_webhook_action['url'], '#ran-booster-repository-webhook-heading' ) ) {
 					$manual_webhooks_url = $provider_webhook_action['url'];
 				}
 			}

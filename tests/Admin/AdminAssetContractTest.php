@@ -1578,8 +1578,19 @@ final class AdminAssetContractTest extends TestCase {
 		foreach ( array( 'repository-webhook-setup', 'repository-release-readiness', 'repository-release-automation', 'repository-release-section', 'repository-detail__record' ) as $class ) {
 			self::assertStringNotContainsString( '.ran-booster-' . $class, $provider_cards, $class );
 		}
-		// Updates column badges never wrap mid-word.
-		self::assertMatchesRegularExpression( '/\.ran-booster-repository-detail__updates\s+\[data-ran-booster-badge\] \{\s*white-space: nowrap;/', $provider_cards );
+		// Packages table badges (Updates and WordPress state) stay single-line and collapse to text width in wide and stacked-card modes.
+		self::assertMatchesRegularExpression(
+			'/\.ran-booster-data-table\.ran-booster-repository-detail__packages\s+\[data-ran-booster-badge\]:not\(\[hidden\]\) \{\s*inline-size: fit-content;\s*white-space: nowrap;/',
+			$provider_cards
+		);
+		self::assertMatchesRegularExpression(
+			'/@container \(max-width: 40rem\) \{[\s\S]*\.ran-booster-data-table\.ran-booster-repository-detail__packages\s+td \{[^}]*align-items: start;[\s\S]*\.ran-booster-data-table\.ran-booster-repository-detail__packages\s+td:not\(:first-child\)\s+> \* \{\s*grid-column: 2;\s*justify-self: start;\s*\}/',
+			$provider_cards
+		);
+		self::assertMatchesRegularExpression(
+			'/\.ran-booster-admin \.ran-booster-data-table > tbody > tr > \[data-label\] \{[^}]*align-items: start;/',
+			$this->asset( 'ran-booster/80-responsive.css' )
+		);
 	}
 
 	public function test_repository_webhook_setup_keeps_its_form_full_width(): void {

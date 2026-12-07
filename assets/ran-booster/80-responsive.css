@@ -311,6 +311,7 @@
 	.ran-booster-admin .ran-booster-data-table > tbody > tr > [data-label] {
 		display: grid;
 		grid-template-columns: minmax(96px, 28%) minmax(0, 1fr);
+		align-items: start;
 		gap: var(--ran-booster-space-12);
 	}
 

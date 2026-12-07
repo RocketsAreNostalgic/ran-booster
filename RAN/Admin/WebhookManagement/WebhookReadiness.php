@@ -129,7 +129,7 @@ final class WebhookReadiness {
 	}
 
 	/** @return WebhookTarget|null */
-	public function target( string $provider_code, string $repository_id ): ?array {
+	public function target( string $provider_code, string $repository_id, bool $allow_release_only = false ): ?array {
 		$provider_code = ProviderCode::parse( $provider_code )->value;
 		if ( ! $this->valid_repository_id( $repository_id ) ) {
 			return null;
@@ -170,7 +170,28 @@ final class WebhookReadiness {
 			}
 		}
 
-		return null;
+		if ( ! $allow_release_only ) {
+			return null;
+		}
+
+		return $this->release_only_target( $provider_code, $repository_id, $readiness['site']['callback_url'] );
+	}
+
+	/** Evaluate local webhook-secret coverage for one managed repository regardless of package source. */
+	public function repository_secret_coverage( string $provider_code, string $repository, ?string $repository_id ): string {
+		$provider_code = ProviderCode::parse( $provider_code )->value;
+		if ( ! ( $this->can_manage )() ) {
+			return self::SECRET_UNKNOWN;
+		}
+
+		try {
+			$this->secrets->assert_managed_storage_ready();
+			$profiles = $this->secrets->webhook_profiles( $provider_code );
+		} catch ( Throwable ) {
+			return self::SECRET_UNKNOWN;
+		}
+
+		return self::local_secret_coverage( $repository, $repository_id, $profiles );
 	}
 
 	/** @return list<array{id:string,label:string,kind:string,destroy_on:?string}> */
@@ -468,6 +489,100 @@ final class WebhookReadiness {
 		}
 
 		return $readiness;
+	}
+
+	/**
+	 * Resolve a Releases-only repository target for webhook removal after
+	 * confirming unambiguous provider identity across all packages sharing it.
+	 *
+	 * @return WebhookTarget|null
+	 */
+	private function release_only_target( string $provider_code, string $repository_id, string $callback_url ): ?array {
+		try {
+			$packages = array_values(
+				array_filter(
+					array_merge( $this->plugins->all_deployment_plugins(), $this->themes->all_deployment_themes() ),
+					static fn ( mixed $package ): bool => $package instanceof Package && $provider_code === $package->get_provider_code()
+				)
+			);
+		} catch ( Throwable ) {
+			return null;
+		}
+
+		$conflicting_keys = array();
+		foreach ( array_keys( self::identity_conflicts( $packages ) ) as $index ) {
+			$conflicting_keys[ self::repository_key( (string) $packages[ $index ]->get_repository() ) ] = true;
+		}
+
+		$matched_key = null;
+		foreach ( $packages as $package ) {
+			$package_id = $package->get_provider_repository_id();
+			if ( is_string( $package_id ) && $this->valid_repository_id( $package_id ) && hash_equals( $repository_id, $package_id ) ) {
+				$key = self::repository_key( (string) $package->get_repository() );
+				if ( '' === $key || isset( $conflicting_keys[ $key ] ) ) {
+					return null;
+				}
+				if ( null !== $matched_key && $matched_key !== $key ) {
+					return null;
+				}
+				$matched_key = $key;
+			}
+		}
+		if ( null === $matched_key ) {
+			return null;
+		}
+
+		$repository     = null;
+		$references     = array();
+		$credential_ids = array();
+		$policies       = array(
+			'automatic' => 0,
+			'manual'    => 0,
+			'disabled'  => 0,
+		);
+		foreach ( $packages as $package ) {
+			$locator = (string) $package->get_repository();
+			if ( self::repository_key( $locator ) !== $matched_key ) {
+				continue;
+			}
+			// Branch repositories are adjudicated exclusively by evaluate().
+			if ( PackageSource::BRANCH === $package->get_source() ) {
+				return null;
+			}
+			$package_id = $package->get_provider_repository_id();
+			if ( ! is_string( $package_id ) || ! $this->valid_repository_id( $package_id ) || ! hash_equals( $repository_id, $package_id ) ) {
+				return null;
+			}
+			if ( null === $repository ) {
+				$repository = $locator;
+			} else {
+				$length_order = strlen( $locator ) <=> strlen( $repository );
+				if ( 0 > $length_order || ( 0 === $length_order && 0 > strcmp( $locator, $repository ) ) ) {
+					$repository = $locator;
+				}
+			}
+			$references[]  = (string) $package->get_identifier();
+			$credential_id = trim( $package->get_credential_id() );
+			if ( '' !== $credential_id ) {
+				$credential_ids[] = $credential_id;
+			}
+			++$policies[ $package->get_deployment_policy()->value ];
+		}
+		if ( null === $repository || array() === $references ) {
+			return null;
+		}
+		sort( $references, SORT_STRING );
+
+		return array(
+			'provider_code'             => $provider_code,
+			'repository_id'             => $repository_id,
+			'repository'                => $repository,
+			'label'                     => $repository,
+			'package_references'        => $references,
+			'deployment_policies'       => $policies,
+			'endpoint'                  => $callback_url,
+			'preselected_credential_id' => $this->preselected_credential_id( $provider_code, $credential_ids ),
+		);
 	}
 
 	/**

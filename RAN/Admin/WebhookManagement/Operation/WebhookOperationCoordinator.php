@@ -94,7 +94,7 @@ final class WebhookOperationCoordinator {
 		?string $selected_profile_id
 	): array {
 		try {
-			$target = $this->readiness->target( $provider_code, $repository_id );
+			$target = $this->readiness->target( $provider_code, $repository_id, 'remove' === $operation );
 		} catch ( Throwable ) {
 			$target = null;
 		}

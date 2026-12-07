@@ -348,6 +348,7 @@ final class AdminAssetContractTest extends TestCase {
 			array(
 				'views/onboarding.php',
 				'views/packages/create.php',
+				'views/provider.php',
 				'views/troubleshooting-installation.php',
 			) as $file
 		) {

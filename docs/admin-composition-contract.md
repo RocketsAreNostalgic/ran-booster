@@ -1707,17 +1707,20 @@ Each Git provider page remains standalone (no Connections wrapper, #1146) and
 renders its **Repository integrations** section with exactly two tabs in
 `AdminRoutes::PROVIDER_TASKS`: **Repositories** (`repositories`, the default
 panel) and **Push-to-Deploy** (`push-to-deploy`) (#1514). The legacy **Status**
-tab (`status` slug, release counts and duplicate Activity link) and the
-`webhook-receiver` slug were removed without aliases; requests for
-`?panel=status` or `?panel=webhook-receiver` fail closed with the dashboard's
-`route_not_found` state. **Push-to-Deploy** holds site webhook delivery
-readiness, the incomplete-inventory note when inventory is unavailable, the
-`WebhookReadiness` readiness roll-up and verified Branch repository counts, the
-existing **Webhook secrets** overview card, and the shared receiver setup card
-(or the provider-unavailable guidance fallback). Every provider link and list
-form uses the network-aware admin base (`is_multisite() ? network_admin_url() :
-admin_url()`). Both tabs remain plain links when JavaScript is disabled and move
-focus to the active tab on HTMX swaps per
+tab (`status` slug and release counts) and the `webhook-receiver` slug were
+removed without aliases; requests for `?panel=status` or
+`?panel=webhook-receiver` fail closed with the dashboard's `route_not_found`
+state. **Repositories** renders the managed repository table, showing the
+incomplete-inventory note alongside shown records when repository inventory is
+unavailable (or the unavailable status when no records exist), regardless of
+provider webhook capability. **Push-to-Deploy** holds, in order: site webhook
+delivery readiness, the `WebhookReadiness` readiness roll-up and verified Branch
+repository counts, the shared receiver setup card (or the provider-unavailable
+guidance fallback), the **Webhook secrets** overview card, and the standalone
+**View Activity** link row (not duplicated above the tabs). Every provider link
+and list form uses the network-aware admin base (`is_multisite() ?
+network_admin_url() : admin_url()`). Both tabs remain plain links when
+JavaScript is disabled and move focus to the active tab on HTMX swaps per
 [enhanced-admin-interactions.md](enhanced-admin-interactions.md).
 
 Core owns and renders the provider repository table and selected-repository

@@ -731,9 +731,6 @@ final class ProviderRepositoryRowsNormalizer {
 			if ( ( isset( $detail['recorded'] ) && ! is_bool( $detail['recorded'] ) ) || ( isset( $detail['identified'] ) && ! is_bool( $detail['identified'] ) ) ) {
 				throw new LogicException( 'Repository detail recorded flags must be boolean.' );
 			}
-			if ( isset( $detail['review_summary'] ) && ! is_bool( $detail['review_summary'] ) ) {
-				throw new LogicException( 'Repository detail review summary flags must be boolean.' );
-			}
 		}
 	}
 

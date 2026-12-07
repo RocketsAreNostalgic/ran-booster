@@ -657,6 +657,7 @@
 	> tbody
 	> tr
 	> td {
+	overflow-wrap: break-word;
 	vertical-align: middle;
 }
 
@@ -718,70 +719,163 @@
 }
 
 .ran-booster-admin
-	.ran-booster-provider-management-table--access
-	th:nth-child(1) {
-	inline-size: 20%;
+	.ran-booster-data-table.ran-booster-provider-management-table {
+	table-layout: auto;
+}
+
+.ran-booster-admin
+	.ran-booster-data-table.ran-booster-provider-management-table
+	> thead
+	> tr
+	> th {
+	overflow-wrap: break-word;
+	white-space: nowrap;
+}
+
+.ran-booster-admin
+	.ran-booster-provider-management-table
+	> tbody
+	> tr
+	> td:first-child
+	:is(.description, .ran-booster-provider-management-table__config-id) {
+	overflow-wrap: anywhere;
 }
 
 .ran-booster-admin
 	.ran-booster-provider-management-table--access
-	th:nth-child(2) {
-	inline-size: 12%;
-}
-
-.ran-booster-admin
-	.ran-booster-provider-management-table--access
-	th:nth-child(3) {
-	inline-size: 12%;
-}
-
-.ran-booster-admin
-	.ran-booster-provider-management-table--access
-	th:nth-child(4) {
-	inline-size: 12%;
-}
-
-.ran-booster-admin
-	.ran-booster-provider-management-table--access
-	th:nth-child(5) {
-	inline-size: 12%;
-}
-
-.ran-booster-admin
-	.ran-booster-provider-management-table--access
-	th:nth-child(6) {
-	inline-size: 32%;
-}
-
-.ran-booster-admin
-	.ran-booster-provider-management-table--access
-	.ran-booster-actions {
-	flex-wrap: wrap;
-	min-inline-size: 0;
-}
-
+	> :is(thead, tbody)
+	> tr
+	> :is(th, td):nth-child(4),
 .ran-booster-admin
 	.ran-booster-provider-management-table--webhook
-	th:nth-child(1) {
-	inline-size: 24%;
+	> :is(thead, tbody)
+	> tr
+	> :is(th, td):nth-child(3) {
+	min-inline-size: 11rem;
 }
 
 .ran-booster-admin
-	.ran-booster-provider-management-table--webhook
-	th:nth-child(2),
+	.ran-booster-provider-management-table--access
+	> tbody
+	> tr
+	> td:nth-child(4)
+	a,
 .ran-booster-admin
 	.ran-booster-provider-management-table--webhook
-	th:nth-child(3),
-.ran-booster-admin
-	.ran-booster-provider-management-table--webhook
-	th:nth-child(4) {
-	inline-size: 20%;
+	> tbody
+	> tr
+	> td:nth-child(3)
+	a {
+	text-decoration: underline;
 }
 
 .ran-booster-admin
-	.ran-booster-provider-management-table--webhook
-	th:nth-child(5) {
-	inline-size: 16%;
+	.ran-booster-provider-management-table--access
+	> tbody
+	> tr
+	> td:nth-child(5),
+.ran-booster-admin
+	.ran-booster-provider-management-table
+	[data-ran-booster-badge] {
+	white-space: nowrap;
+}
+
+.ran-booster-admin .ran-booster-provider-management-table__actions {
+	inline-size: 1%;
+	white-space: nowrap;
+}
+
+.ran-booster-admin .ran-booster-usage-list__locator {
+	overflow-wrap: normal;
+	word-break: normal;
+}
+
+/*
+ * Lightweight in-cell Used by disclosure shared by Credentials and Webhook
+ * secrets: borderless link-coloured count toggle with chevron, hairline under
+ * the summary when open, and a plain underlined list without inter-item rules.
+ */
+
+.ran-booster-admin .ran-booster-usage-disclosure {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+}
+
+.ran-booster-admin .ran-booster-usage-disclosure > summary {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--ran-booster-space-4);
+	padding: 0;
+	border: 0;
+	color: var(--wpds-color-foreground-interactive-brand);
+	font-weight: var(--ran-booster-font-weight-medium);
+	cursor: pointer;
+	list-style: none;
+}
+
+.ran-booster-admin
+	.ran-booster-usage-disclosure
+	> summary::-webkit-details-marker {
+	display: none;
+}
+
+.ran-booster-admin .ran-booster-usage-disclosure > summary::after {
+	flex: none;
+	inline-size: 16px;
+	block-size: 16px;
+	background: currentcolor;
+	content: "";
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M17.5 11.6 12 16l-5.5-4.4.9-1.2L12 14l4.5-3.6 1 1.2z'/%3E%3C/svg%3E")
+		center / 16px 16px no-repeat;
+}
+
+.ran-booster-admin .ran-booster-usage-disclosure > summary:hover {
+	color: var(--wpds-color-foreground-interactive-brand-active);
+	text-decoration: underline;
+}
+
+.ran-booster-admin .ran-booster-usage-disclosure > summary:focus-visible {
+	border-radius: var(--ran-booster-radius-control);
+	outline: 2px solid var(--wpds-color-stroke-focus);
+	outline-offset: 2px;
+}
+
+.ran-booster-admin .ran-booster-usage-disclosure[open] > summary {
+	display: flex;
+	inline-size: 100%;
+	padding-block-end: var(--ran-booster-space-6);
+	border-block-end: 1px solid var(--ran-booster-divider);
+}
+
+.ran-booster-admin .ran-booster-usage-disclosure[open] > summary::after {
+	transform: rotate(180deg);
+}
+
+.ran-booster-admin .ran-booster-usage-disclosure__list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--ran-booster-space-6);
+	margin: var(--ran-booster-space-6) 0 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	list-style: none;
+}
+
+.ran-booster-admin .ran-booster-usage-disclosure__list > li {
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.ran-booster-admin .ran-booster-usage-disclosure__list a {
+	text-decoration: underline;
+}
+
+.ran-booster-admin .ran-booster-usage-disclosure__omitted {
+	color: var(--ran-booster-text-muted);
 }
 
 .ran-booster-admin .ran-booster-provider-table-navigation {
@@ -823,37 +917,13 @@
 	color: var(--ran-booster-text-danger);
 }
 
-.ran-booster-admin .ran-booster-credential-usage__count {
-	display: block;
-}
-
 .ran-booster-admin .ran-booster-credential-usage__list,
-.ran-booster-admin .ran-booster-credential-usage__full-list,
 .ran-booster-admin .ran-booster-push-readiness__packages {
 	margin: var(--ran-booster-space-4) 0 0;
 	padding-inline-start: 0;
 	list-style: none;
 	font-size: var(--ran-booster-font-size-sm);
 	line-height: 1.45;
-}
-
-.ran-booster-admin .ran-booster-credential-usage__toggle {
-	margin-block-start: var(--ran-booster-space-4);
-	font-size: var(--ran-booster-font-size-sm);
-}
-
-.ran-booster-admin .ran-booster-credential-usage__panel {
-	margin-block-start: var(--ran-booster-space-8);
-}
-
-.ran-booster-admin .ran-booster-credential-usage__panel-heading {
-	margin: 0 0 var(--ran-booster-space-4);
-}
-
-.ran-booster-admin .ran-booster-credential-usage__full-list {
-	display: flex;
-	flex-wrap: wrap;
-	gap: var(--ran-booster-space-4) var(--ran-booster-space-12);
 }
 
 .ran-booster-admin .ran-booster-provider-expiry-packages {

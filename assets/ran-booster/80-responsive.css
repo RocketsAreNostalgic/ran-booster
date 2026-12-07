@@ -39,50 +39,12 @@
 	.ran-booster-admin .ran-booster-repository-record__action-group {
 		justify-content: flex-start;
 	}
-}
 
-/*
- * Between the stacking breakpoint and the full-width table the Credentials
- * table keeps its real columns: tighter cell padding, a flatter column split
- * that gives the type and health text room, and word-boundary wrapping so the
- * narrower cells do not split words mid-letter.
- */
-@media screen and (min-width: 783px) and (max-width: 1100px) {
-	.ran-booster-admin
-		.ran-booster-provider-management-table--access
-		th:nth-child(1) {
-		inline-size: 12%;
-	}
-
-	.ran-booster-admin
-		.ran-booster-provider-management-table--access
-		th:nth-child(2) {
-		inline-size: 18%;
-	}
-
-	.ran-booster-admin
-		.ran-booster-provider-management-table--access
-		th:nth-child(3) {
-		inline-size: 12%;
-	}
-
-	.ran-booster-admin
-		.ran-booster-provider-management-table--access
-		th:nth-child(4) {
-		inline-size: 14%;
-	}
-
-	.ran-booster-admin
-		.ran-booster-provider-management-table--access
-		th:nth-child(5) {
-		inline-size: 16%;
-	}
-
-	.ran-booster-admin
-		.ran-booster-provider-management-table--access
-		th:nth-child(6) {
-		inline-size: 28%;
-	}
+	/*
+	 * Between the stacking breakpoint and full desktop width, both provider
+	 * tables stack row actions into a single max-content column, trim Used by
+	 * to 8rem and keep health badges on one line so neither table overflows.
+	 */
 
 	.ran-booster-admin
 		.ran-booster-data-table.ran-booster-provider-management-table
@@ -97,9 +59,97 @@
 		padding-inline: var(--ran-booster-space-8);
 		overflow-wrap: break-word;
 	}
+
+	.ran-booster-admin
+		.ran-booster-provider-management-table--access
+		> :is(thead, tbody)
+		> tr
+		> :is(th, td):nth-child(4),
+	.ran-booster-admin
+		.ran-booster-provider-management-table--webhook
+		> :is(thead, tbody)
+		> tr
+		> :is(th, td):nth-child(3) {
+		min-inline-size: 8rem;
+	}
+
+	.ran-booster-admin
+		.ran-booster-provider-management-table--access
+		> tbody
+		> tr
+		> td:nth-child(5),
+	.ran-booster-admin
+		.ran-booster-provider-management-table
+		[data-ran-booster-badge] {
+		white-space: nowrap;
+	}
+
+	.ran-booster-admin
+		.ran-booster-provider-management-table
+		> tbody
+		> tr
+		> td:first-child
+		:is(.description, .ran-booster-provider-management-table__config-id) {
+		overflow-wrap: anywhere;
+	}
+
+	.ran-booster-admin
+		.ran-booster-provider-management-table__actions
+		> .ran-booster-actions {
+		display: grid;
+		grid-template-columns: max-content;
+		justify-content: end;
+		gap: var(--ran-booster-space-8);
+	}
+
+	.ran-booster-admin
+		.ran-booster-provider-management-table__actions
+		> .ran-booster-actions
+		> .ran-booster-inline-form {
+		display: block;
+		inline-size: 100%;
+	}
+
+	.ran-booster-admin
+		.ran-booster-provider-management-table__actions
+		> .ran-booster-actions
+		:is(.button, .ran-wp-ui-button) {
+		inline-size: 100%;
+		justify-content: center;
+	}
+
+	.ran-booster-admin
+		.ran-booster-provider-management-table__actions
+		> .ran-booster-actions
+		> .description {
+		max-inline-size: 10rem;
+		text-align: end;
+		white-space: normal;
+	}
 }
 
 @media screen and (max-width: 782px) {
+	.ran-booster-admin
+		.ran-booster-provider-management-table--access
+		> :is(thead, tbody)
+		> tr
+		> :is(th, td):nth-child(4),
+	.ran-booster-admin
+		.ran-booster-provider-management-table--webhook
+		> :is(thead, tbody)
+		> tr
+		> :is(th, td):nth-child(3) {
+		min-inline-size: 0;
+	}
+
+	.ran-booster-admin
+		.ran-booster-provider-management-table--access
+		> tbody
+		> tr
+		> td:nth-child(5) {
+		white-space: normal;
+	}
+
 	.ran-booster-admin
 		.ran-booster-data-table.ran-booster-provider-management-table
 		> tbody
@@ -119,9 +169,33 @@
 	.ran-booster-admin
 		.ran-booster-provider-management-table__actions
 		> .ran-booster-actions {
+		display: flex;
 		flex-wrap: wrap;
 		justify-content: flex-start;
 		white-space: normal;
+	}
+
+	.ran-booster-admin
+		.ran-booster-provider-management-table__actions
+		> .ran-booster-actions
+		> .ran-booster-inline-form {
+		display: inline;
+		inline-size: auto;
+	}
+
+	.ran-booster-admin
+		.ran-booster-provider-management-table__actions
+		> .ran-booster-actions
+		:is(.button, .ran-wp-ui-button) {
+		inline-size: auto;
+	}
+
+	.ran-booster-admin
+		.ran-booster-provider-management-table__actions
+		> .ran-booster-actions
+		> .description {
+		max-inline-size: none;
+		text-align: start;
 	}
 
 	/* Stacked records keep one divider per group, as on wide screens. */

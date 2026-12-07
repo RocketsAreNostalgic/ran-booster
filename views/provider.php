@@ -70,7 +70,7 @@
  * @var array{item_count_label:string,page_label:string,current:int,pages:int,per_page:int,action_url:string,hidden_fields:array<string,scalar>,previous_url:string,next_url:string,page_size:bool} $webhook_pagination
  * @var array{rows: list<array<string, mixed>>, total: int, pages: int, current: int} $credential_list
  * @var array{rows: list<array<string, mixed>>, total: int, pages: int, current: int} $webhook_list
- * @var array{tone: string, status: string, heading: string, description: string, affected_packages?: list<array{type: string, identifier: string, installed: bool, edit_url: ?string}>, affected_packages_omitted?: int} $credential_summary
+ * @var array{tone: string, status: string, heading: string, description: string, affected_packages?: list<array{type: string, identifier: string, display_name?: string, installed: bool, edit_url: ?string}>, affected_packages_omitted?: int} $credential_summary
  * @var array{tone: string, status: string, heading: string, description: string} $webhook_summary
  * @var array<string, mixed>|null $selected_repository_row
  * @var array<string, mixed>|null $webhook_setup
@@ -104,46 +104,49 @@ $credential_feedback_for        = static function ( array $profile ) use ( $prov
 		'error'   => $matches ? ( $credential_validation_feedback['error'] ?? null ) : null,
 	);
 };
-$credential_has_overflow_usage  = static function ( array $profile ): bool {
-	$usage = is_array( $profile['usage'] ?? null ) ? $profile['usage'] : array();
-
-	return ! empty( $usage['available'] ) && 3 < (int) ( $usage['total'] ?? 0 ) && is_array( $usage['packages'] ?? null ) && array() !== $usage['packages'];
-};
-$credential_result_visibility   = static function ( array $profile ) use ( $provider, $credential_feedback_for, $credential_has_overflow_usage ): ?bool {
+$credential_result_visibility   = static function ( array $profile ) use ( $provider, $credential_feedback_for ): ?bool {
 	$has_validation = ! empty( $profile['configured'] ) && ! empty( $provider['capabilities']['credentials'] );
-	$has_overflow   = $credential_has_overflow_usage( $profile );
-	if ( ! $has_validation && ! $has_overflow ) {
-		return null;
-	}
 	if ( ! $has_validation ) {
-		return false;
+		return null;
 	}
 	$feedback = $credential_feedback_for( $profile );
 
 	return null !== $feedback['message'] || null !== $feedback['error'];
 };
-$render_credential_package_item = static function ( array $package_usage ) use ( $package_type_labels ): void {
-	$type       = is_string( $package_usage['type'] ?? null ) ? $package_usage['type'] : 'plugin';
-	$identifier = is_string( $package_usage['identifier'] ?? null ) ? $package_usage['identifier'] : '';
-	$edit_url   = is_string( $package_usage['edit_url'] ?? null ) ? $package_usage['edit_url'] : null;
-	$label      = ( $package_type_labels[ $type ] ?? ucfirst( $type ) ) . ': ' . $identifier;
+$render_credential_package_item = static function ( array $package_usage ): void {
+	$identifier   = is_string( $package_usage['identifier'] ?? null ) ? $package_usage['identifier'] : '';
+	$display_name = is_string( $package_usage['display_name'] ?? null ) && '' !== trim( $package_usage['display_name'] )
+		? trim( $package_usage['display_name'] )
+		: $identifier;
+	$edit_url     = is_string( $package_usage['edit_url'] ?? null ) ? $package_usage['edit_url'] : null;
 	if ( null !== $edit_url ) {
 		?>
-		<a href="<?php echo esc_url( $edit_url ); ?>"><?php echo esc_html( $label ); ?></a>
+		<a href="<?php echo esc_url( $edit_url ); ?>"><?php echo esc_html( $display_name ); ?></a>
 		<?php
 		return;
 	}
 	?>
-	<span><?php echo esc_html( $label ); ?><?php echo empty( $package_usage['installed'] ) ? ' ' . esc_html__( '(not installed)', 'ran-booster' ) : ''; ?></span>
+	<span><?php echo esc_html( $display_name ); ?><?php echo empty( $package_usage['installed'] ) ? ' ' . esc_html__( '(not installed)', 'ran-booster' ) : ''; ?></span>
 	<?php
 };
-$credential_delete_base = isset( $credential_return_url ) && is_string( $credential_return_url ) && '' !== $credential_return_url
+$render_repository_locator = static function ( string $locator ): void {
+	$parts = explode( '/', $locator );
+	$last  = count( $parts ) - 1;
+	foreach ( $parts as $index => $part ) {
+		echo esc_html( $part );
+		if ( $index < $last ) {
+			echo '/<wbr>';
+		}
+	}
+};
+$credential_delete_base    = isset( $credential_return_url ) && is_string( $credential_return_url ) && '' !== $credential_return_url
 	? $credential_return_url
 	: $credentials_url;
-$render_credential_cell = static function ( array $profile, string $column ) use ( $package_type_labels, $provider, $credentials_url, $credential_delete_base, $provider_mutation_fields, $credential_feedback_for, $credentials_read_only, $file_mods_notice_id, $credential_has_overflow_usage, $render_credential_package_item ): void {
+$render_credential_cell    = static function ( array $profile, string $column ) use ( $package_type_labels, $provider, $credentials_url, $credential_delete_base, $provider_mutation_fields, $credential_feedback_for, $credentials_read_only, $file_mods_notice_id, $render_credential_package_item ): void {
 	if ( 'name' === $column ) {
+		$is_config_managed = 'constant' === ( $profile['source'] ?? null ) || empty( $profile['editable'] );
 		?>
-		<strong><?php echo esc_html( $profile['label'] ); ?></strong>
+		<strong<?php echo $is_config_managed ? ' class="ran-booster-provider-management-table__config-id"' : ''; ?>><?php echo esc_html( $profile['label'] ); ?></strong>
 		<?php if ( '' !== $profile['configuration_label'] ) { ?>
 			<p class="description"><?php echo esc_html( $profile['configuration_label'] ); ?></p>
 		<?php } ?>
@@ -172,30 +175,27 @@ $render_credential_cell = static function ( array $profile, string $column ) use
 
 			return;
 		}
+		if ( 1 === $usage_total && 1 === count( $usage_packages ) && is_array( $usage_packages[0] ) ) {
+			$render_credential_package_item( $usage_packages[0] );
+
+			return;
+		}
+		$usage_omitted = max( 0, $usage_total - count( $usage_packages ) );
 		?>
-		<span class="ran-booster-credential-usage__count"><?php echo esc_html( $profile['usage_label'] ); ?></span>
-		<ul class="ran-booster-credential-usage__list">
-			<?php foreach ( array_slice( $usage_packages, 0, 3 ) as $package_usage ) { ?>
-				<?php if ( is_array( $package_usage ) ) { ?>
-					<li><?php $render_credential_package_item( $package_usage ); ?></li>
+		<details class="ran-booster-usage-disclosure">
+			<summary><?php echo esc_html( $profile['usage_label'] ); ?></summary>
+			<ul class="ran-booster-usage-disclosure__list">
+				<?php foreach ( $usage_packages as $package_usage ) { ?>
+					<?php if ( is_array( $package_usage ) ) { ?>
+						<li><?php $render_credential_package_item( $package_usage ); ?></li>
+					<?php } ?>
 				<?php } ?>
-			<?php } ?>
-		</ul>
-		<?php if ( $credential_has_overflow_usage( $profile ) ) { ?>
-			<?php
-			/* translators: %d: total number of packages using this credential. */
-			$show_all_label = sprintf( __( 'Show all %d', 'ran-booster' ), $usage_total );
-			?>
-			<button
-				type="button"
-				class="button-link ran-booster-credential-usage__toggle"
-				data-ran-booster-credential-usage-toggle
-				data-show-label="<?php echo esc_attr( $show_all_label ); ?>"
-				data-hide-label="<?php esc_attr_e( 'Hide list', 'ran-booster' ); ?>"
-				aria-expanded="false"
-				aria-controls="<?php echo esc_attr( 'ran-booster-credential-usage-all-' . (string) $profile['id'] ); ?>"
-			><?php echo esc_html( $show_all_label ); ?></button>
-		<?php } ?>
+				<?php if ( 0 < $usage_omitted ) { ?>
+					<?php /* translators: %d is the number of additional packages not listed. */ ?>
+					<li class="ran-booster-usage-disclosure__omitted"><?php echo esc_html( sprintf( _n( '%d more package', '%d more packages', $usage_omitted, 'ran-booster' ), $usage_omitted ) ); ?></li>
+				<?php } ?>
+			</ul>
+		</details>
 		<?php
 		return;
 	}
@@ -215,29 +215,6 @@ $render_credential_cell = static function ( array $profile, string $column ) use
 			$credential_validation_message = $feedback['message'];
 			$credential_validation_error   = $feedback['error'];
 			require __DIR__ . '/provider-credential-health.php';
-		}
-		if ( $credential_has_overflow_usage( $profile ) ) {
-			$usage          = is_array( $profile['usage'] ?? null ) ? $profile['usage'] : array();
-			$usage_packages = is_array( $usage['packages'] ?? null ) ? $usage['packages'] : array();
-			$usage_total    = (int) ( $usage['total'] ?? 0 );
-			$usage_omitted  = max( 0, $usage_total - count( $usage_packages ) );
-			?>
-			<div id="<?php echo esc_attr( 'ran-booster-credential-usage-all-' . (string) $profile['id'] ); ?>" class="ran-booster-credential-usage__panel" data-ran-booster-credential-usage-panel hidden>
-				<?php /* translators: 1: credential name, 2: total number of packages using this credential. */ ?>
-				<p class="ran-booster-credential-usage__panel-heading"><strong><?php echo esc_html( sprintf( __( 'Packages using %1$s (%2$d)', 'ran-booster' ), (string) $profile['label'], $usage_total ) ); ?></strong></p>
-				<ul class="ran-booster-credential-usage__full-list">
-					<?php foreach ( $usage_packages as $package_usage ) { ?>
-						<?php if ( is_array( $package_usage ) ) { ?>
-							<li><?php $render_credential_package_item( $package_usage ); ?></li>
-						<?php } ?>
-					<?php } ?>
-					<?php if ( 0 < $usage_omitted ) { ?>
-						<?php /* translators: %d is the number of additional packages not listed. */ ?>
-						<li><?php echo esc_html( sprintf( _n( '%d more package', '%d more packages', $usage_omitted, 'ran-booster' ), $usage_omitted ) ); ?></li>
-					<?php } ?>
-				</ul>
-			</div>
-			<?php
 		}
 		return;
 	}
@@ -301,47 +278,76 @@ $render_credential_cell = static function ( array $profile, string $column ) use
  *
  * @param list<array{repository: string, url: ?string}> $repositories
  */
-$render_push_repositories = static function ( array $repositories ): void {
+$render_push_repositories = static function ( array $repositories, ?string $list_class = null ) use ( $render_repository_locator ): void {
 	?>
-	<ul>
+	<ul<?php echo null !== $list_class ? ' class="' . esc_attr( $list_class ) . '"' : ''; ?>>
 		<?php foreach ( $repositories as $push_repository ) { ?>
 			<li>
 				<?php if ( null === $push_repository['url'] ) { ?>
-					<?php echo esc_html( $push_repository['repository'] ); ?>
+					<?php if ( null !== $list_class ) { ?>
+						<span class="ran-booster-usage-list__locator"><?php $render_repository_locator( $push_repository['repository'] ); ?></span>
+					<?php } else { ?>
+						<?php echo esc_html( $push_repository['repository'] ); ?>
+					<?php } ?>
 				<?php } else { ?>
-					<a href="<?php echo esc_url( $push_repository['url'] ); ?>"><?php echo esc_html( $push_repository['repository'] ); ?></a>
+					<a<?php echo null !== $list_class ? ' class="ran-booster-usage-list__locator"' : ''; ?> href="<?php echo esc_url( $push_repository['url'] ); ?>"><?php $render_repository_locator( $push_repository['repository'] ); ?></a>
 				<?php } ?>
 			</li>
 		<?php } ?>
 	</ul>
 	<?php
 };
-$render_webhook_cell      = static function ( array $profile, string $column ) use ( $render_push_repositories, $provider, $delete_webhook_interaction_values, $provider_mutation_fields, $credentials_read_only, $file_mods_notice_id ): void {
+$render_webhook_cell      = static function ( array $profile, string $column ) use ( $render_push_repositories, $render_repository_locator, $provider, $delete_webhook_interaction_values, $provider_mutation_fields, $credentials_read_only, $file_mods_notice_id ): void {
 	if ( 'name' === $column ) {
+		$is_config_managed = 'constant' === ( $profile['source'] ?? null ) || empty( $profile['editable'] );
 		?>
-		<strong><?php echo esc_html( $profile['label'] ); ?></strong>
+		<strong<?php echo $is_config_managed ? ' class="ran-booster-provider-management-table__config-id"' : ''; ?>><?php echo esc_html( $profile['label'] ); ?></strong>
 		<?php
 		return;
 	}
 
 	if ( 'scope' === $column ) {
-		echo esc_html( $profile['scope_label'] . ' · ' . $profile['target'] );
+		echo esc_html( $profile['scope_label'] . ' · ' );
+		$render_repository_locator( (string) $profile['target'] );
 
 		return;
 	}
 
 	if ( 'usage' === $column ) {
-		echo esc_html( $profile['usage_label'] );
 		$push_repositories = is_array( $profile['push_repositories'] ?? null ) ? $profile['push_repositories'] : array();
-		if ( array() !== $push_repositories ) {
+		$push_count        = count( $push_repositories );
+		if ( 1 === $push_count ) {
+			$push_repository = $push_repositories[0];
+			if ( null === $push_repository['url'] ) {
+				?>
+				<span class="ran-booster-usage-list__locator"><?php $render_repository_locator( $push_repository['repository'] ); ?></span>
+				<?php
+			} else {
+				?>
+				<a class="ran-booster-usage-list__locator" href="<?php echo esc_url( $push_repository['url'] ); ?>"><?php $render_repository_locator( $push_repository['repository'] ); ?></a>
+				<?php
+			}
+
+			return;
+		}
+		if ( 1 < $push_count ) {
 			?>
-			<details class="ran-booster-disclosure ran-booster-webhook-secret-repositories">
-				<?php /* translators: %d: number of Branch repositories whose pushes the secret may sign. */ ?>
-				<summary><?php echo esc_html( sprintf( _n( '%d Branch repository', '%d Branch repositories', count( $push_repositories ), 'ran-booster' ), count( $push_repositories ) ) ); ?></summary>
-				<div class="ran-booster-disclosure__body"><?php $render_push_repositories( $push_repositories ); ?></div>
+			<details class="ran-booster-usage-disclosure ran-booster-webhook-secret-repositories">
+				<?php /* translators: %d is the number of repositories. */ ?>
+				<summary><?php echo esc_html( sprintf( _n( '%d repository', '%d repositories', $push_count, 'ran-booster' ), $push_count ) ); ?></summary>
+				<?php $render_push_repositories( $push_repositories, 'ran-booster-usage-disclosure__list' ); ?>
 			</details>
 			<?php
+			return;
 		}
+		$usage       = is_array( $profile['usage'] ?? null ) ? $profile['usage'] : array();
+		$usage_total = ! empty( $usage['available'] ) ? (int) ( $usage['total'] ?? 0 ) : -1;
+		if ( 0 === $usage_total ) {
+			\RAN\Admin\Component\StatusBadge::print_intent( __( 'Not used', 'ran-booster' ), 'none' );
+
+			return;
+		}
+		echo esc_html( $profile['usage_label'] );
 
 		return;
 	}

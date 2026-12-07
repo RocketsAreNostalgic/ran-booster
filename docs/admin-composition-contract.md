@@ -664,9 +664,27 @@ focusable table region on the Transporter Package list takes
 Cells carry `data-label` and stack through the shared data-table rules at 782px
 and below, with the result cell a full-width block under the stacked fields;
 only the actions cell stays out of the label grid, with its Buttons in an inner `.ran-booster-actions` row so the
-cell remains a real table cell. Column widths stay on the `--access` and
-`--webhook` modifiers, and their cells are vertically centred like Activity;
-other data tables keep the shared top alignment.
+cell remains a real table cell. Both tables use auto table layout with vertically
+centred cells like Activity; other data tables keep the shared top alignment.
+
+The `Used by` column shares one lightweight in-cell pattern across both provider
+tables (`#1562`). Zero entries stay unchanged (`0 packages` on Credentials; the
+neutral `Not used` Badge on Webhook secrets; Releases-only webhook secrets keep
+their package count text). A single entry renders inline as a plain underlined
+link (package display name only on Credentials, falling back to the identifier
+when uninstalled; repository locator breaking only after `/` on Webhook secrets)
+with no count prefix and no disclosure chrome. Two or more entries render a
+native borderless `<details class="ran-booster-usage-disclosure">` toggle with a
+link-coloured localized count (`%d packages` / `%d repositories`) and rotating
+chevron, a hairline divider beneath `<summary>` while open, and a plain
+underlined `<ul>` with 6px vertical spacing, no inter-item dividers, no card
+box, and any `"N more packages"` cap note preserved at the end — no JavaScript
+toggle or overflow row is used. `Used by` keeps an `11rem` minimum width on
+desktop and narrows to `8rem` inside the existing `max-width: 1100px` block in
+`80-responsive.css`, where `.ran-booster-actions` stacks in a `max-content`
+one-column grid, health labels stay `nowrap`, and only deployment-configuration
+identifiers in the Name cell break anywhere so neither table overflows between
+783px and 1100px.
 
 The Repository detail "Packages using this repository" table and the
 Troubleshooting diagnostics table use the same frame and the `--rows`

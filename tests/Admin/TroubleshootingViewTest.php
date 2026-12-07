@@ -4131,7 +4131,8 @@ final class TroubleshootingViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/provider.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( '<span class="ran-booster-credential-usage__count">2 packages</span>', $html );
+		self::assertStringContainsString( '<details class="ran-booster-usage-disclosure">', $html );
+		self::assertStringContainsString( '<summary>2 packages</summary>', $html );
 		self::assertStringNotContainsString( 'Back to Fixture overview', $html );
 		$this->assert_flat_profile_layout( $html );
 		self::assertStringContainsString( 'id="ran-booster-provider-profile-region"', $html );

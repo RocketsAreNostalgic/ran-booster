@@ -2056,13 +2056,46 @@ final class AdminAssetContractTest extends TestCase {
 			$css
 		);
 		self::assertMatchesRegularExpression(
-			'/\\.ran-booster-provider-management-table--access[\\s\\S]+th:nth-child\\(1\\) \\{\\s+inline-size: 20%;\\s+\\}[\\s\\S]+th:nth-child\\(2\\) \\{\\s+inline-size: 12%;\\s+\\}[\\s\\S]+th:nth-child\\(3\\) \\{\\s+inline-size: 12%;\\s+\\}[\\s\\S]+th:nth-child\\(4\\) \\{\\s+inline-size: 12%;\\s+\\}[\\s\\S]+th:nth-child\\(5\\) \\{\\s+inline-size: 12%;\\s+\\}[\\s\\S]+th:nth-child\\(6\\) \\{\\s+inline-size: 32%;\\s+\\}/',
+			'/\\.ran-booster-data-table\\.ran-booster-provider-management-table \\{\\s+table-layout: auto;\\s+\\}/',
 			$css
 		);
 		self::assertMatchesRegularExpression(
-			'/\\.ran-booster-provider-management-table--access\\s+\\.ran-booster-actions \\{\\s+flex-wrap: wrap;\\s+min-inline-size: 0;\\s+\\}/',
+			'/\\.ran-booster-provider-management-table--access\\s+> :is\\(thead, tbody\\)\\s+> tr\\s+> :is\\(th, td\\):nth-child\\(4\\),\\s+\\.ran-booster-admin\\s+\\.ran-booster-provider-management-table--webhook\\s+> :is\\(thead, tbody\\)\\s+> tr\\s+> :is\\(th, td\\):nth-child\\(3\\) \\{\\s+min-inline-size: 11rem;\\s+\\}/',
 			$css
 		);
+		self::assertMatchesRegularExpression(
+			'/\\.ran-booster-admin \\.ran-booster-usage-disclosure \\{[\\s\\S]+border: 0;\\s+background: transparent;\\s+\\}/',
+			$css
+		);
+		self::assertMatchesRegularExpression(
+			'/\\.ran-booster-admin \\.ran-booster-usage-disclosure > summary::after \\{[\\s\\S]+mask: url\\("data:image\\/svg\\+xml/',
+			$css
+		);
+		self::assertMatchesRegularExpression(
+			'/\\.ran-booster-admin \\.ran-booster-usage-disclosure\\[open\\] > summary \\{[\\s\\S]+border-block-end: 1px solid var\\(--ran-booster-divider\\);\\s+\\}/',
+			$css
+		);
+		self::assertMatchesRegularExpression(
+			'/\\.ran-booster-admin \\.ran-booster-usage-disclosure__list \\{[\\s\\S]+gap: var\\(--ran-booster-space-6\\);[\\s\\S]+border: 0;\\s+background: transparent;\\s+list-style: none;\\s+\\}/',
+			$css
+		);
+		self::assertMatchesRegularExpression(
+			'/\\.ran-booster-admin \\.ran-booster-usage-list__locator \\{\\s+overflow-wrap: normal;\\s+word-break: normal;\\s+\\}/',
+			$css
+		);
+		foreach (
+			array(
+				'ran-booster-credential-usage__count',
+				'ran-booster-credential-usage__toggle',
+				'ran-booster-credential-usage__panel',
+				'ran-booster-credential-usage__full-list',
+			) as $retired_usage_class
+		) {
+			self::assertStringNotContainsString( $retired_usage_class, $css );
+		}
+		$js = $this->asset( 'ran-booster.js' );
+		self::assertStringNotContainsString( 'initCredentialUsageToggles', $js );
+		self::assertStringNotContainsString( 'data-ran-booster-credential-usage-toggle', $js );
 		self::assertStringContainsString( 'inline-size: auto !important;', $css );
 		self::assertMatchesRegularExpression(
 			'/\\.ran-booster-admin \\.ran-booster-data-table > thead > tr > th \\{\\s+border-block-end: 1px solid var\\(--ran-booster-border\\);\\s+background: transparent;\\s+color: var\\(--ran-booster-text\\);\\s+font-size: var\\(--ran-booster-font-size-md\\);\\s+font-weight: 600;\\s+text-align: start;\\s+\\}/',
@@ -2076,7 +2109,7 @@ final class AdminAssetContractTest extends TestCase {
 		// Provider records centre their cells like the Activity table; the
 		// shared rows default stays top-aligned for other tables.
 		self::assertMatchesRegularExpression(
-			'/\\.ran-booster-data-table\\.ran-booster-provider-management-table\\s+> tbody\\s+> tr\\s+> td \\{\\s+vertical-align: middle;\\s+\\}/',
+			'/\\.ran-booster-data-table\\.ran-booster-provider-management-table\\s+> tbody\\s+> tr\\s+> td \\{\\s+overflow-wrap: break-word;\\s+vertical-align: middle;\\s+\\}/',
 			$css
 		);
 		self::assertMatchesRegularExpression(
@@ -2125,10 +2158,20 @@ final class AdminAssetContractTest extends TestCase {
 			'/@media screen and \\(max-width: (?:1100|960|900)px\\) \\{(?:(?!\\n\\}\\n)[\\s\\S])*provider-management-table\\s+> tbody\\s+> tr \\{/',
 			$responsive
 		);
-		self::assertMatchesRegularExpression(
-			'/@media screen and \\(min-width: 783px\\) and \\(max-width: 1100px\\) \\{[\\s\\S]+provider-management-table--access\\s+th:nth-child\\(6\\) \\{\\s+inline-size: 28%;[\\s\\S]+padding-inline: var\\(--ran-booster-space-8\\);\\s+overflow-wrap: break-word;/',
-			$responsive
-		);
+		if ( 1 !== preg_match( '/@media screen and \\(max-width: 1100px\\) \\{\\n((?:(?!\\n\\}\\n)[\\s\\S])*)\\n\\}\\n/', $responsive, $narrow ) ) {
+			self::fail( 'The provider tables need their 1100px narrow-table rules.' );
+		}
+		foreach (
+			array(
+				'/padding-inline: var\\(--ran-booster-space-8\\);\\s+overflow-wrap: break-word;/',
+				'/provider-management-table--access\\s+> :is\\(thead, tbody\\)\\s+> tr\\s+> :is\\(th, td\\):nth-child\\(4\\),\\s+\\.ran-booster-admin\\s+\\.ran-booster-provider-management-table--webhook\\s+> :is\\(thead, tbody\\)\\s+> tr\\s+> :is\\(th, td\\):nth-child\\(3\\) \\{\\s+min-inline-size: 8rem;\\s+\\}/',
+				'/provider-management-table--access\\s+> tbody\\s+> tr\\s+> td:nth-child\\(5\\),\\s+\\.ran-booster-admin\\s+\\.ran-booster-provider-management-table\\s+\\[data-ran-booster-badge\\] \\{\\s+white-space: nowrap;\\s+\\}/',
+				'/provider-management-table\\s+> tbody\\s+> tr\\s+> td:first-child\\s+:is\\(\\.description, \\.ran-booster-provider-management-table__config-id\\) \\{\\s+overflow-wrap: anywhere;\\s+\\}/',
+				'/\\.ran-booster-provider-management-table__actions\\s+> \\.ran-booster-actions \\{\\s+display: grid;\\s+grid-template-columns: max-content;\\s+justify-content: end;\\s+gap: var\\(--ran-booster-space-8\\);\\s+\\}/',
+			) as $narrow_rule
+		) {
+			self::assertMatchesRegularExpression( $narrow_rule, $narrow[1] );
+		}
 		// Stacked records come from the shared data-table rules at 782px; the
 		// provider tables keep only the actions cell out of the label grid and
 		// let each record group own its single divider.
@@ -2147,7 +2190,7 @@ final class AdminAssetContractTest extends TestCase {
 		}
 		self::assertDoesNotMatchRegularExpression( '/provider-management-table[\\s\\S]{0,80}td\\[data-label\\]/', $responsive );
 		self::assertMatchesRegularExpression(
-			'/@media screen and \\(max-width: 782px\\) \\{\\s+\\.ran-booster-admin\\s+\\.ran-booster-data-table\\.ran-booster-provider-management-table\\s+> tbody\\s+> tr\\s+> \\.ran-booster-provider-management-table__actions \\{\\s+display: block;\\s+\\}[\\s\\S]+__actions::before \\{\\s+content: none;\\s+\\}[\\s\\S]+\\.ran-booster-provider-management-table__actions\\s+> \\.ran-booster-actions \\{\\s+flex-wrap: wrap;\\s+justify-content: flex-start;\\s+white-space: normal;\\s+\\}/',
+			'/@media screen and \\(max-width: 782px\\) \\{[\\s\\S]+\\.ran-booster-data-table\\.ran-booster-provider-management-table\\s+> tbody\\s+> tr\\s+> \\.ran-booster-provider-management-table__actions \\{\\s+display: block;\\s+\\}[\\s\\S]+__actions::before \\{\\s+content: none;\\s+\\}[\\s\\S]+\\.ran-booster-provider-management-table__actions\\s+> \\.ran-booster-actions \\{\\s+display: flex;\\s+flex-wrap: wrap;\\s+justify-content: flex-start;\\s+white-space: normal;\\s+\\}/',
 			$responsive
 		);
 		self::assertMatchesRegularExpression(

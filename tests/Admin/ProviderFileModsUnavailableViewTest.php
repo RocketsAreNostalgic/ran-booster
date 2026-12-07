@@ -208,7 +208,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			$owner = $this->disclosure( $xpath, 'owner_hook' );
 			$beta  = $this->disclosure( $xpath, 'beta_hook' );
 
-			self::assertSame( '6 Branch repositories', $owner['summary'], 'visit ' . $visit );
+			self::assertSame( '6 repositories', $owner['summary'], 'visit ' . $visit );
 			self::assertSame(
 				array(
 					'acme/<img src=x onerror=alert(1)>' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101#ran-booster-repository-webhook-heading',
@@ -220,7 +220,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 				),
 				$owner['items']
 			);
-			self::assertSame( '1 Branch repository', $beta['summary'] );
+			self::assertSame( '', $beta['summary'], 'Single covered repository renders inline with no disclosure.' );
 			self::assertSame( array( 'acme/beta' ), array_keys( $beta['items'] ) );
 		}
 	}
@@ -829,12 +829,30 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 
 	/** @return array{summary: string, items: array<string, ?string>} */
 	private function disclosure( DOMXPath $xpath, string $secret_id ): array {
-		$details = $xpath->query( '//tr[.//*[@value="' . $secret_id . '"] or .//a[contains(@href,"' . $secret_id . '")]]//details[contains(@class,"ran-booster-webhook-secret-repositories")]' );
+		$row_query = '//tr[.//*[@value="' . $secret_id . '"] or .//a[contains(@href,"' . $secret_id . '")]]';
+		$details   = $xpath->query( $row_query . '//details[contains(@class,"ran-booster-webhook-secret-repositories")]' );
 		self::assertNotFalse( $details );
 		if ( 0 === $details->length ) {
+			$inline = $xpath->query( $row_query . '/td[@data-label="Used by"]/*[contains(@class,"ran-booster-usage-list__locator")]' );
+			self::assertNotFalse( $inline );
+			if ( 0 === $inline->length ) {
+				return array(
+					'summary' => '',
+					'items'   => array(),
+				);
+			}
+			self::assertSame( 1, $inline->length );
+			$node = $inline->item( 0 );
+			self::assertInstanceOf( \DOMElement::class, $node );
+			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns tagName and textContent.
+			$href = 'a' === strtolower( $node->tagName ) ? $node->getAttribute( 'href' ) : null;
+
 			return array(
 				'summary' => '',
-				'items'   => array(),
+				'items'   => array(
+					// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns textContent.
+					trim( (string) $node->textContent ) => $href,
+				),
 			);
 		}
 		self::assertSame( 1, $details->length );

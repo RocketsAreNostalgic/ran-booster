@@ -29,48 +29,288 @@ final class OnboardingViewTest extends TestCase {
 		self::assertStringContainsString( 'page=ran-booster-themes-create', $html );
 	}
 
-	public function test_guidance_places_storage_before_provider_credentials_and_installation(): void {
-		$html = $this->render_view();
+	public function test_onboarding_renders_welcome_band_get_started_checklist_and_extensions_card(): void {
+		$html = $this->render_view(
+			null,
+			null,
+			array(
+				'storage_summary' => array(
+					'status'  => 'setup_available',
+					'message' => 'Booster can create secure encrypted secrets storage.',
+					'url'     => '/settings#ran-booster-storage',
+				),
+				'inventory'       => array(
+					'plugins'  => 0,
+					'themes'   => 0,
+					'complete' => true,
+				),
+			)
+		);
 
 		self::assertStringContainsString(
 			'<section class="ran-booster-page-shell ran-booster-onboarding ran-booster-onboarding--setup"',
 			$html
 		);
-		self::assertStringContainsString(
-			'<h2 id="ran-booster-onboarding-heading" class="ran-booster-page-heading__title">Prepare your site</h2>',
-			$html
-		);
-		self::assertStringContainsString( '1. Secure credential storage', $html );
-		$document = new \DOMDocument();
-		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-		$xpath          = new \DOMXPath( $document );
+		self::assertStringNotContainsString( 'Prepare your site', $html );
+		self::assertStringNotContainsString( 'Public repositories do not need credentials or webhooks.', $html );
+		// Old numbered step cards are retired (#770).
+		self::assertStringNotContainsString( '1. Secure credential storage', $html );
+		self::assertStringNotContainsString( '2. Choose a Git provider', $html );
+		self::assertStringNotContainsString( '3. Import or migrate (optional)', $html );
+		self::assertStringNotContainsString( '4. Install and manage packages', $html );
+
+		$xpath          = $this->storage_xpath( $html );
 		$heading_panels = $xpath->query( '//*[@id="ran-booster-onboarding-heading"]/ancestor::*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-panel ")]' );
 		self::assertInstanceOf( \DOMNodeList::class, $heading_panels );
 		self::assertCount( 0, $heading_panels );
-		$cards = $xpath->query( '//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-overview-grid ")]/*' );
+
+		// Dark branded Welcome band: h2 heading, body, decorative cream nozzle rings, and Skip onboarding button inside.
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@class="ran-booster-onboarding__welcome"])' ) );
+		self::assertSame( 'Install plugins and themes straight from Git', $xpath->evaluate( 'string(//section[@class="ran-booster-onboarding__welcome"]//h2[@id="ran-booster-onboarding-heading"])' ) );
+		self::assertSame(
+			'Booster installs and updates your plugins and themes from GitHub, and from more Git providers through extensions. Free and open source, with no middleman between your site and repos.',
+			$xpath->evaluate( 'string(//section[@class="ran-booster-onboarding__welcome"]//p[@class="ran-booster-onboarding__welcome-body"])' )
+		);
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@class="ran-booster-onboarding__welcome"]//img[@class="ran-booster-onboarding__welcome-rings" and @alt="" and @aria-hidden="true" and contains(@src,"booster-nozzle-10364e-cream-transparent.svg")])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@class="ran-booster-onboarding__welcome"]/form[contains(@class,"ran-booster-onboarding__welcome-skip")]//button[text()="Skip onboarding"])' ) );
+
+		// Two static Cards sit in the onboarding stack: Get started and Do more with extensions.
+		$cards = $xpath->query( '//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-onboarding__stack ")]/section' );
 		self::assertInstanceOf( \DOMNodeList::class, $cards );
-		self::assertCount( 4, $cards );
-		foreach ( array( '1. Secure credential storage', '2. Choose a Git provider', '3. Import or migrate (optional)', '4. Install and manage packages' ) as $index => $label ) {
+		self::assertCount( 2, $cards );
+		foreach ( array( 'Get started', 'Do more with extensions' ) as $index => $label ) {
 			$card = $cards->item( $index );
 			self::assertInstanceOf( \DOMElement::class, $card );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(self::section)', $card ) );
 			self::assertSame( 'overview', $card->getAttribute( 'data-ran-booster-card' ) );
 			self::assertTrue( $card->hasAttribute( 'class' ) && in_array( 'ran-booster-card', explode( ' ', $card->getAttribute( 'class' ) ), true ) );
 			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOMNode exposes this native property.
 			self::assertStringContainsString( $label, $card->textContent );
 		}
 
-		$install = strpos( $html, 'Install a plugin' );
-		$private = strpos( $html, '2. Choose a Git provider' );
-		$move    = strpos( $html, '3. Import or migrate (optional)' );
+		// Three-segment progress bar: 1 of 2 set up, provider filled, package unfilled, storage dashed optional.
+		self::assertSame( '1 of 2 set up · secure storage is optional', $xpath->evaluate( 'string(//p[@class="ran-booster-onboarding__progress-summary"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@class="ran-booster-onboarding__progress-bar" and @aria-hidden="true"])' ) );
+		self::assertSame( 3.0, $xpath->evaluate( 'count(//div[@class="ran-booster-onboarding__progress-bar"]/span)' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//span[@data-ran-booster-onboarding-segment="provider" and contains(@class,"is-complete")])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//span[@data-ran-booster-onboarding-segment="package" and not(contains(@class,"is-complete"))])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//span[@data-ran-booster-onboarding-segment="storage" and contains(@class,"ran-booster-onboarding__progress-segment--optional") and not(contains(@class,"is-complete"))])' ) );
 
-		self::assertIsInt( $install );
-		self::assertIsInt( $private );
-		self::assertIsInt( $move );
-		self::assertLessThan( $install, $private );
-		self::assertLessThan( $move, $private );
-		self::assertStringContainsString( 'Public repositories do not need credentials or webhooks.', $html );
-		self::assertStringContainsString( 'Add credentials on the provider’s page if needed.', $html );
+		// Four unnumbered Get started rows in exact decided order with screen-reader state text beside each icon.
+		$steps = $xpath->query( '//ul[@class="ran-booster-onboarding__steps"]/li' );
+		self::assertInstanceOf( \DOMNodeList::class, $steps );
+		self::assertCount( 4, $steps );
+		self::assertSame( 'Git provider', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="provider"]//h4)' ) );
+		self::assertSame( 'Booster ships with GitHub support. More Git providers are available as extensions.', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="provider"]//p[@class="ran-booster-onboarding__step-description"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="provider"]//svg[contains(@class,"is-success")])' ) );
+		self::assertSame( 'Done', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="provider"]//span[@class="ran-booster-onboarding__step-icon"]/span[@class="screen-reader-text"])' ) );
+
+		self::assertSame( 'Your first plugin or theme', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="package"]//h4)' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="package"]//svg[contains(@class,"is-success")])' ) );
+		self::assertSame( 'Not set up', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="package"]//span[@class="ran-booster-onboarding__step-icon"]/span[@class="screen-reader-text"])' ) );
+
+		self::assertSame( 'Secure storage', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//h4)' ) );
+		self::assertSame( "When you're ready", $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//span[@data-ran-booster-badge and @data-ran-booster-badge-intent="none"])' ) );
+		self::assertSame( 'Optional', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//span[@class="ran-booster-onboarding__step-icon"]/span[@class="screen-reader-text"])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="storage"]//*[@data-ran-booster-storage-status or (@data-ran-booster-badge and @data-ran-booster-badge-intent!="none")])' ), 'Unset storage shows no warning badge on onboarding.' );
+		self::assertSame( '/settings#ran-booster-storage', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//a[text()="Review storage"]/@href)' ) );
+
+		self::assertSame( 'Moving to or from another site', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="migration"]//h4)' ) );
+		self::assertSame( "When you're ready", $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="migration"]//span[@data-ran-booster-badge and @data-ran-booster-badge-intent="none"])' ) );
+		self::assertSame( 'Optional', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="migration"]//span[@class="ran-booster-onboarding__step-icon"]/span[@class="screen-reader-text"])' ) );
+		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=portability', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="migration"]//a[text()="Transporter"]/@href)' ) );
+
+		// Slim Do more with extensions card names no provider and keeps its Browse extensions button; Git provider row hides Browse extensions when more than one provider is active.
+		$extensions_text = $xpath->evaluate( 'string(//section[@aria-labelledby="ran-booster-onboarding-extensions-heading"])' );
+		self::assertStringNotContainsString( 'GitHub', $extensions_text );
+		self::assertStringNotContainsString( 'Bitbucket', $extensions_text );
+		self::assertStringNotContainsString( 'GitLab', $extensions_text );
+		self::assertSame( 1, substr_count( $html, '>Browse extensions</a>' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="provider"]//a[text()="Browse extensions"])' ) );
+
+		// When only GitHub is active (no extension provider), the Git provider row shows Browse extensions.
+		$github_only_html  = $this->render_view(
+			array(
+				array(
+					'label' => 'GitHub',
+					'url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
+				),
+			)
+		);
+		$github_only_xpath = $this->storage_xpath( $github_only_html );
+		self::assertSame( 2, substr_count( $github_only_html, '>Browse extensions</a>' ) );
+		self::assertSame( 1.0, $github_only_xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="provider"]//a[text()="Browse extensions"])' ) );
+	}
+
+	public function test_onboarding_done_states_fill_segments_and_keep_install_and_review_buttons(): void {
+		$html  = $this->render_view(
+			null,
+			null,
+			array(
+				'inventory'       => array(
+					'plugins'  => 1,
+					'themes'   => 0,
+					'complete' => true,
+				),
+				'storage_summary' => array(
+					'status'  => 'storage_healthy',
+					'message' => 'Encrypted secrets storage is configured and authenticated.',
+					'url'     => '/settings#ran-booster-storage',
+				),
+			)
+		);
+		$xpath = $this->storage_xpath( $html );
+
+		// Once both required items and storage are set up, all three segments fill and the summary reads "All set up".
+		self::assertSame( 'All set up', $xpath->evaluate( 'string(//p[@class="ran-booster-onboarding__progress-summary"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//span[@data-ran-booster-onboarding-segment="provider" and contains(@class,"is-complete")])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//span[@data-ran-booster-onboarding-segment="package" and contains(@class,"is-complete")])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//span[@data-ran-booster-onboarding-segment="storage" and contains(@class,"is-complete")])' ) );
+
+		// Your first plugin or theme shows a tick while keeping Install a plugin and Install a theme buttons (#862, 2026-12-05).
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="package" and @data-ran-booster-onboarding-state="done"]//svg[contains(@class,"is-success")])' ) );
+		self::assertSame( 'Done', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="package"]//span[@class="ran-booster-onboarding__step-icon"]/span[@class="screen-reader-text"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="package"]//a[text()="Install a plugin"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="package"]//a[text()="Install a theme"])' ) );
+
+		// Secure storage shows a tick, truthful badge, and keeps Review storage button.
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="storage" and @data-ran-booster-onboarding-state="done"]//svg[contains(@class,"is-success")])' ) );
+		self::assertSame( 'Done', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//span[@class="ran-booster-onboarding__step-icon"]/span[@class="screen-reader-text"])' ) );
+		self::assertSame( 'Healthy', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//span[@data-ran-booster-storage-status="storage_healthy"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="storage"]//a[@href="/settings#ran-booster-storage" and text()="Review storage"])' ) );
+	}
+
+	public function test_onboarding_progress_summary_drops_optional_suffix_only_when_storage_is_ready(): void {
+		$cases = array(
+			'path_configured_no_packages'   => array( 'path_configured', 0, '1 of 2 set up' ),
+			'storage_healthy_no_packages'   => array( 'storage_healthy', 0, '1 of 2 set up' ),
+			'path_configured_with_packages' => array( 'path_configured', 1, 'All set up' ),
+			'setup_available_no_packages'   => array( 'setup_available', 0, '1 of 2 set up · secure storage is optional' ),
+			'setup_available_with_packages' => array( 'setup_available', 1, '2 of 2 set up · secure storage is optional' ),
+			'manual_required_with_packages' => array( 'manual_required', 1, '2 of 2 set up · secure storage is optional' ),
+			'unsupported_no_packages'       => array( 'unsupported', 0, '1 of 2 set up · secure storage is optional' ),
+		);
+		foreach ( $cases as $label => list( $status, $plugins, $expected_summary ) ) {
+			$html  = $this->render_view(
+				null,
+				null,
+				array(
+					'inventory'       => array(
+						'plugins'  => $plugins,
+						'themes'   => 0,
+						'complete' => true,
+					),
+					'storage_summary' => array(
+						'status'  => $status,
+						'message' => 'Storage message.',
+						'url'     => '/settings#ran-booster-storage',
+					),
+				)
+			);
+			$xpath = $this->storage_xpath( $html );
+			self::assertSame(
+				$expected_summary,
+				$xpath->evaluate( 'string(//p[@class="ran-booster-onboarding__progress-summary"])' ),
+				$label
+			);
+		}
+	}
+
+	public function test_onboarding_surfaces_unadmitted_provider_on_git_provider_row_and_decrements_progress(): void {
+		$unadmitted = array(
+			array(
+				'code'     => 'gh',
+				'label'    => 'GitHub',
+				'url'      => '/github',
+				'admitted' => false,
+				'message'  => 'Bundled GitHub failed to load.',
+			),
+		);
+
+		$without_packages = $this->storage_xpath(
+			$this->render_view(
+				null,
+				null,
+				array(
+					'provider_summaries' => $unadmitted,
+					'inventory'          => array(
+						'plugins'  => 0,
+						'themes'   => 0,
+						'complete' => true,
+					),
+					'storage_summary'    => array(
+						'status'  => 'setup_available',
+						'message' => 'Setup available.',
+						'url'     => '/settings#ran-booster-storage',
+					),
+				)
+			)
+		);
+		self::assertSame( '0 of 2 set up · secure storage is optional', $without_packages->evaluate( 'string(//p[@class="ran-booster-onboarding__progress-summary"])' ) );
+		self::assertSame( 1.0, $without_packages->evaluate( 'count(//span[@data-ran-booster-onboarding-segment="provider" and not(contains(@class,"is-complete"))])' ) );
+		self::assertSame( 1.0, $without_packages->evaluate( 'count(//li[@data-ran-booster-onboarding-step="provider" and @data-ran-booster-onboarding-state="attention"]//svg[contains(@class,"is-warning")])' ) );
+		self::assertSame( 0.0, $without_packages->evaluate( 'count(//li[@data-ran-booster-onboarding-step="provider"]//svg[contains(@class,"is-success")])' ) );
+		self::assertSame( 'Needs attention', $without_packages->evaluate( 'string(//li[@data-ran-booster-onboarding-step="provider"]//span[@class="ran-booster-onboarding__step-icon"]/span[@class="screen-reader-text"])' ) );
+		self::assertSame( 'GitHub: Bundled GitHub failed to load.', $without_packages->evaluate( 'string(//li[@data-ran-booster-onboarding-step="provider"]//p[@class="ran-booster-onboarding__step-attention"])' ) );
+
+		$with_packages = $this->storage_xpath(
+			$this->render_view(
+				null,
+				null,
+				array(
+					'provider_summaries' => $unadmitted,
+					'inventory'          => array(
+						'plugins'  => 1,
+						'themes'   => 0,
+						'complete' => true,
+					),
+					'storage_summary'    => array(
+						'status'  => 'storage_healthy',
+						'message' => 'Storage ready.',
+						'url'     => '/settings#ran-booster-storage',
+					),
+				)
+			)
+		);
+		self::assertSame( '1 of 2 set up', $with_packages->evaluate( 'string(//p[@class="ran-booster-onboarding__progress-summary"])' ) );
+		self::assertSame( 1.0, $with_packages->evaluate( 'count(//span[@data-ran-booster-onboarding-segment="provider" and not(contains(@class,"is-complete"))])' ) );
+		self::assertSame( 1.0, $with_packages->evaluate( 'count(//span[@data-ran-booster-onboarding-segment="package" and contains(@class,"is-complete")])' ) );
+		self::assertSame( 1.0, $with_packages->evaluate( 'count(//span[@data-ran-booster-onboarding-segment="storage" and contains(@class,"is-complete")])' ) );
+	}
+
+	public function test_onboarding_renders_calm_warning_icon_and_badge_for_unsupported_storage(): void {
+		$html  = $this->render_view(
+			null,
+			null,
+			array(
+				'storage_summary' => array(
+					'status'  => 'unsupported',
+					'message' => 'Automatic setup is not supported on this host.',
+					'url'     => '/settings#ran-booster-storage',
+				),
+			)
+		);
+		$xpath = $this->storage_xpath( $html );
+
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="storage" and @data-ran-booster-onboarding-state="attention"]//svg[contains(@class,"is-warning")])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="storage"]//svg[contains(@class,"is-error")])' ) );
+		self::assertSame( 'Needs attention', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//span[@class="ran-booster-onboarding__step-icon"]/span[@class="screen-reader-text"])' ) );
+		self::assertSame( 'Unavailable', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//span[@data-ran-booster-storage-status="unsupported"])' ) );
+		self::assertSame( 'medium', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//span[@data-ran-booster-storage-status="unsupported"]/@data-ran-booster-badge-intent)' ) );
+
+		$pending_xpath = $this->storage_xpath(
+			$this->render_view(
+				null,
+				null,
+				array(
+					'storage_summary' => array(
+						'status'  => 'pending_verification',
+						'message' => 'Waiting for verification.',
+						'url'     => '/settings#ran-booster-storage',
+					),
+				)
+			)
+		);
+		self::assertSame( 'Verification pending', $pending_xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//span[@class="ran-booster-onboarding__step-icon"]/span[@class="screen-reader-text"])' ) );
 	}
 
 	public function test_renders_provider_package_and_help_destinations(): void {
@@ -82,9 +322,9 @@ final class OnboardingViewTest extends TestCase {
 		self::assertStringContainsString( '>Install a plugin</a>', $html );
 		self::assertStringContainsString( 'page=ran-booster-themes-create', $html );
 		self::assertStringContainsString( '>Install a theme</a>', $html );
+		self::assertStringContainsString( '>Review storage</a>', $html );
 		self::assertStringContainsString( '>Transporter</a>', $html );
-		self::assertStringContainsString( '>Browse extensions</a>', $html );
-		self::assertStringContainsString( '>Install another provider</a>', $html );
+		self::assertSame( 1, substr_count( $html, '>Browse extensions</a>' ) );
 		self::assertStringContainsString(
 			'page=ran-booster&amp;tab=documentation#ran-booster-credential-storage">Learn how Booster manages credentials and keys</a>',
 			$this->render_storage_status( 'storage_healthy', 'automatic' )
@@ -113,16 +353,16 @@ final class OnboardingViewTest extends TestCase {
 	public function test_provides_aprovider_fallback_and_uses_the_plugin_text_domain(): void {
 		$html = $this->render_view( array() );
 
-		self::assertStringContainsString( 'Install another provider', $html );
+		self::assertSame( 2, substr_count( $html, '>Browse extensions</a>' ) );
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local fixture source is inspected without a WordPress runtime.
 		$source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/views/onboarding.php' );
 
 		self::assertStringContainsString(
-			"esc_html_e( 'Prepare your site', 'ran-booster' )",
+			"esc_html_e( 'Install plugins and themes straight from Git', 'ran-booster' )",
 			$source
 		);
-		self::assertStringContainsString( "esc_html_e( 'Install another provider', 'ran-booster' )", $source );
+		self::assertStringContainsString( "esc_html_e( 'Browse extensions', 'ran-booster' )", $source );
 		self::assertStringNotContainsString( 'credential_profiles', $source );
 		self::assertStringNotContainsString( 'webhook_profiles', $source );
 	}
@@ -332,7 +572,7 @@ final class OnboardingViewTest extends TestCase {
 			'manual',
 			'Encrypted secrets storage is configured and authenticated.'
 		);
-		self::assertStringContainsString( '>Storage healthy</span>', $healthy );
+		self::assertStringContainsString( '>Healthy</span>', $healthy );
 		self::assertStringContainsString( '<dd><code class="ran-booster-onboarding__storage-inline">Configured path</code></dd>', $healthy );
 		self::assertStringNotContainsString( 'Custom wp-config.php path', $healthy );
 		self::assertMatchesRegularExpression( '/<dt>Configuration constant<\/dt><dd>\s*<code class="ran-booster-onboarding__storage-inline">Not configured<\/code>\s*<\/dd>/', $healthy );
@@ -353,7 +593,7 @@ final class OnboardingViewTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-onboarding__storage-details', $healthy );
 		self::assertSame( 1, substr_count( $healthy, 'Encrypted secrets storage is configured and authenticated.' ), 'The state sentence appears only in the header.' );
 		self::assertSame( 1.0, $healthy_xpath->evaluate( 'count(//summary/span[@data-ran-booster-ui-disclosure-heading="h3"]/span[@class="ran-booster-troubleshooting__entry-description" and .="Encrypted secrets storage is configured and authenticated."])' ) );
-		self::assertSame( 1.0, $healthy_xpath->evaluate( 'count(//summary/span[@data-ran-booster-ui-disclosure-meta]/span[@data-ran-booster-storage-status="storage_healthy" and .="Storage healthy"])' ) );
+		self::assertSame( 1.0, $healthy_xpath->evaluate( 'count(//summary/span[@data-ran-booster-ui-disclosure-meta]/span[@data-ran-booster-storage-status="storage_healthy" and .="Healthy"])' ) );
 		self::assertSame( 0.0, $healthy_xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details/div[@data-ran-booster-ui-disclosure-content]//*[contains(text(),"Encrypted secrets storage is configured")])' ) );
 		$path    = strpos( $healthy, 'Storage file' );
 		$source  = strpos( $healthy, 'Path selection' );
@@ -393,14 +633,14 @@ final class OnboardingViewTest extends TestCase {
 	 */
 	public function test_storage_card_default_state_covers_every_storage_state(): void {
 		$expected = array(
-			'storage_healthy'         => array( false, 'Storage healthy' ),
-			'path_configured'         => array( true, 'Path configured' ),
-			'storage_needs_attention' => array( true, 'Storage needs attention' ),
-			'setup_available'         => array( true, 'Setup available' ),
-			'manual_required'         => array( true, 'Needs attention' ),
-			'unsupported'             => array( true, 'Unavailable' ),
-			'pending_verification'    => array( true, 'Verification pending' ),
-			'an_unknown_state'        => array( true, 'Status unknown' ),
+			'storage_healthy'         => array( false, 'Healthy', 'stable' ),
+			'path_configured'         => array( true, 'Path configured', 'none' ),
+			'storage_needs_attention' => array( true, 'Storage needs attention', 'medium' ),
+			'setup_available'         => array( true, 'Setup available', 'none' ),
+			'manual_required'         => array( true, 'Needs attention', 'medium' ),
+			'unsupported'             => array( true, 'Unavailable', 'high' ),
+			'pending_verification'    => array( true, 'Verification pending', 'informational' ),
+			'an_unknown_state'        => array( true, 'Status unknown', 'none' ),
 		);
 		foreach ( $expected as $status => $row ) {
 			$message = 'Strapline for ' . $status . '.';
@@ -409,12 +649,12 @@ final class OnboardingViewTest extends TestCase {
 			self::assertSame( $row[0] ? 1.0 : 0.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details[@open])' ), $status . ' default state' );
 			self::assertSame( 1, substr_count( $html, $message ), $status . ' strapline appears once' );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details/summary/span[@data-ran-booster-ui-disclosure-heading="h3"]/span[@class="ran-booster-troubleshooting__entry-description" and .=' . "'" . $message . "'" . '])' ), $status . ' strapline in the header' );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details/summary/span[@data-ran-booster-ui-disclosure-meta]/span[@data-ran-booster-storage-status="' . $status . '" and .="' . $row[1] . '"])' ), $status . ' badge in the header' );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details/summary/span[@data-ran-booster-ui-disclosure-meta]/span[@data-ran-booster-storage-status="' . $status . '" and @data-ran-booster-badge-intent="' . $row[2] . '" and .="' . $row[1] . '"])' ), $status . ' badge in the header' );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage"][@data-ran-booster-ui-disclosure="settings-card" and @data-ran-booster-ui-disclosure-density="prominent"])' ), $status );
 			self::assertStringNotContainsString( 'Storage details', $html, $status );
 			// Only the manual-location route keeps its own disclosure; the plain facts are flattened.
 			self::assertSame( in_array( $status, array( 'storage_needs_attention', 'manual_required' ), true ) ? 1.0 : 0.0, $xpath->evaluate( 'count(//details//details)' ), $status . ' nested disclosures' );
-			self::assertSame( 2.0, $xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure-content]/p[@class="ran-booster-onboarding__storage-documentation"]/a)' ), $status . ' links stay in the body' );
+			self::assertSame( 'setup_available' === $status ? 1.0 : 2.0, $xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure-content]/p[@class="ran-booster-onboarding__storage-documentation"]/a)' ), $status . ' links stay in the body' );
 			self::assertSame( in_array( $status, array( 'path_configured', 'storage_healthy', 'storage_needs_attention' ), true ) ? 1.0 : 0.0, $xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure-content]/dl[@class="ran-booster-onboarding__storage-facts"])' ), $status . ' facts in the body' );
 			self::assertSame( 0.0, $xpath->evaluate( 'count(//dl[ancestor::details[2]])' ), $status );
 		}
@@ -668,7 +908,6 @@ final class OnboardingViewTest extends TestCase {
 				'inventory'    => array(
 					'plugins'  => 0,
 					'themes'   => null,
-					'disabled' => null,
 					'complete' => false,
 				),
 				'activity'     => array(
@@ -681,17 +920,29 @@ final class OnboardingViewTest extends TestCase {
 			)
 		);
 		$document             = new \DOMDocument();
-		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
 		$xpath = new \DOMXPath( $document );
 		$cards = $xpath->query( '//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-overview-grid ")]/*' );
 		self::assertInstanceOf( \DOMNodeList::class, $cards );
-		self::assertCount( 4, $cards );
-		foreach ( array( 'Recent Activity', 'Managed packages', 'Git providers', 'Secure credential storage' ) as $index => $label ) {
+		// Overview dashboard places Recent Activity, Managed packages, and the stacked Git providers + Secure credential storage group in three grid slots.
+		self::assertCount( 3, $cards );
+		foreach ( array( 'Recent Activity', 'Managed packages', 'Git providers' ) as $index => $label ) {
 			$card = $cards->item( $index );
 			self::assertInstanceOf( \DOMNode::class, $card );
 			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOMNode exposes this native property.
 			self::assertStringContainsString( $label, $card->textContent );
 		}
+		$stack_cards = $xpath->query( '//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-overview-stack ")]/section' );
+		self::assertInstanceOf( \DOMNodeList::class, $stack_cards );
+		self::assertCount( 2, $stack_cards );
+		$stack_first  = $stack_cards->item( 0 );
+		$stack_second = $stack_cards->item( 1 );
+		self::assertInstanceOf( \DOMElement::class, $stack_first );
+		self::assertInstanceOf( \DOMElement::class, $stack_second );
+		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOMNode exposes this native property.
+		self::assertStringContainsString( 'Git providers', $stack_first->textContent );
+		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOMNode exposes this native property.
+		self::assertStringContainsString( 'Secure storage', $stack_second->textContent );
 		$attention = $xpath->query( '//*[@id="ran-booster-overview-attention"]/ancestor::*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-overview-grid ")]' );
 		self::assertInstanceOf( \DOMNodeList::class, $attention );
 		self::assertCount( 0, $attention );
@@ -699,7 +950,7 @@ final class OnboardingViewTest extends TestCase {
 		self::assertLessThan( strpos( $html, 'id="ran-booster-onboarding-storage-heading"' ), strpos( $html, 'Recent Activity' ) );
 		self::assertLessThan( strpos( $html, 'id="ran-booster-onboarding-storage-heading"' ), strpos( $html, 'Git providers' ) );
 		self::assertLessThan( strpos( $html, 'Git providers' ), strpos( $html, 'Managed packages' ) );
-		self::assertSame( '0 managed', trim( (string) $xpath->evaluate( 'string(//div[@role="group" and @aria-label="Plugins"]/p/span)' ) ) );
+		self::assertSame( '0', trim( (string) $xpath->evaluate( 'string(//div[@role="group" and @aria-label="Plugins"]/p/span)' ) ) );
 		self::assertSame( 'Unknown', trim( (string) $xpath->evaluate( 'string(//div[@role="group" and @aria-label="Themes"]/p/span)' ) ) );
 		self::assertStringContainsString( 'is-none-intent', $html );
 		self::assertStringNotContainsString( 'id="ran-booster-overview-expiry"', $html );
@@ -709,7 +960,10 @@ final class OnboardingViewTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-badge-intent="high">Failed</span>', $html );
 		self::assertStringContainsString( 'is-none-intent', $html );
 		self::assertStringContainsString( '&lt;time&gt;', $html );
-		self::assertStringContainsString( '<strong>&lt;operation&gt;</strong><span aria-hidden="true"> · </span><span class="ran-booster-overview-activity__time">&lt;time&gt;</span>', $html );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//li[@class="ran-booster-overview-activity__row" and @data-ran-booster-activity-tone="error"])' ) );
+		self::assertSame( 4.0, $xpath->evaluate( 'count(//li[@class="ran-booster-overview-activity__row" and @data-ran-booster-activity-tone="neutral"])' ) );
+		self::assertSame( '<time>', trim( (string) $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][1]/div[@class="ran-booster-overview-activity__header"]/*[@class="ran-booster-overview-activity__time"])' ) ) );
+		self::assertSame( '<operation>', preg_replace( '/\s+/', ' ', trim( (string) $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][1]/div[@class="ran-booster-overview-activity__summary"])' ) ) ) );
 		$document = new \DOMDocument();
 		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
 		$xpath   = new \DOMXPath( $document );
@@ -735,46 +989,41 @@ final class OnboardingViewTest extends TestCase {
 				array(
 					'plugins'  => 0,
 					'themes'   => 0,
-					'disabled' => 0,
 					'complete' => true,
 				),
-				array( '0', '0', '0' ),
+				array( '0', '0' ),
 			),
 			array(
 				array(
 					'plugins'  => 12,
 					'themes'   => 3,
-					'disabled' => 2,
 					'complete' => true,
 				),
-				array( '12', '3', '2' ),
+				array( '12', '3' ),
 			),
 			array(
 				array(
 					'plugins'  => null,
 					'themes'   => null,
-					'disabled' => null,
 					'complete' => false,
 				),
-				array( 'Unknown', 'Unknown', 'Unknown' ),
+				array( 'Unknown', 'Unknown' ),
 			),
 			array(
 				array(
 					'plugins'  => 2,
 					'themes'   => null,
-					'disabled' => null,
 					'complete' => false,
 				),
-				array( '2', 'Unknown', 'Unknown' ),
+				array( '2', 'Unknown' ),
 			),
 			array(
 				array(
 					'plugins'  => null,
 					'themes'   => 3,
-					'disabled' => null,
 					'complete' => false,
 				),
-				array( 'Unknown', '3', 'Unknown' ),
+				array( 'Unknown', '3' ),
 			),
 		);
 		foreach ( $cases as list( $inventory, $expected ) ) {
@@ -796,15 +1045,20 @@ final class OnboardingViewTest extends TestCase {
 				$group = '//div[@role="group" and @aria-label="' . $label . '"]';
 				self::assertSame( 1.0, $xpath->evaluate( 'count(' . $group . ')' ) );
 				self::assertSame( $label, trim( (string) $xpath->evaluate( 'string(' . $group . '/p/strong)' ) ) );
-				$count = 'Unknown' === $expected[ $index ] ? 'Unknown' : $expected[ $index ] . ' managed';
-				self::assertSame( $count, trim( (string) $xpath->evaluate( 'string(' . $group . '/p/span)' ) ) );
+				self::assertSame( $expected[ $index ], trim( (string) $xpath->evaluate( 'string(' . $group . '/p/span)' ) ) );
 			}
-			self::assertSame( 'Updates disabled: ' . $expected[2], trim( (string) $xpath->evaluate( 'string(//*[@aria-labelledby="ran-booster-overview-packages"]/div[@class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"]/div[@class="ran-booster-card__content"]/p[contains(concat(" ", normalize-space(@class), " "), " ran-booster-overview-package-policy ")])' ) ) );
+			// "Updates disabled: N" is retired (#966); incomplete inventory preserves its unavailable message.
+			self::assertStringNotContainsString( 'Updates disabled:', $html );
+			if ( empty( $inventory['complete'] ) ) {
+				self::assertStringContainsString( 'Package status breakdown is unavailable.', $html );
+			} else {
+				self::assertStringNotContainsString( 'Package status breakdown is unavailable.', $html );
+			}
 			self::assertSame( '/plugins', $xpath->evaluate( 'string(//div[@role="group" and @aria-label="Plugins"]/div/a[1]/@href)' ) );
 			self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create', $xpath->evaluate( 'string(//div[@role="group" and @aria-label="Plugins"]/div/a[2]/@href)' ) );
 			self::assertSame( '/themes', $xpath->evaluate( 'string(//div[@role="group" and @aria-label="Themes"]/div/a[1]/@href)' ) );
 			self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster-themes-create', $xpath->evaluate( 'string(//div[@role="group" and @aria-label="Themes"]/div/a[2]/@href)' ) );
-			self::assertSame( 0.0, $xpath->evaluate( 'count(//p[contains(concat(" ", normalize-space(@class), " "), " ran-booster-overview-package-policy ")]/br)' ), 'No paused lines without paused counts.' );
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//p[contains(concat(" ", normalize-space(@class), " "), " ran-booster-overview-package-policy ")])' ), 'No paused block without paused counts.' );
 		}
 
 		$html     = $this->render_view(
@@ -839,11 +1093,11 @@ final class OnboardingViewTest extends TestCase {
 		$document = new \DOMDocument();
 		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
 		$xpath = new \DOMXPath( $document );
-		// One block under one divider: "Updates disabled", then a line per pausing switch.
+		// Paused lines from #1111 sit unchanged under a rule when a source switch is off.
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[contains(concat(" ", normalize-space(@class), " "), " ran-booster-overview-package-policy ")])' ) );
 		$paused = '//p[contains(concat(" ", normalize-space(@class), " "), " ran-booster-overview-package-policy ")]';
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $paused . '/br)' ) );
-		self::assertSame( 'Updates disabled: 2 Branch sources off: 3 plugins, 1 theme paused', preg_replace( '/\s+/', ' ', trim( (string) $xpath->evaluate( 'string(' . $paused . ')' ) ) ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $paused . '/br)' ) );
+		self::assertSame( 'Branch sources off: 3 plugins, 1 theme paused', preg_replace( '/\s+/', ' ', trim( (string) $xpath->evaluate( 'string(' . $paused . ')' ) ) ) );
 		foreach ( array( '/settings#branch', '/plugins?paused', '/themes?paused' ) as $index => $href ) {
 			self::assertSame( $href, $xpath->evaluate( 'string(' . $paused . '/a[' . ( $index + 1 ) . ']/@href)' ) );
 		}
@@ -861,20 +1115,24 @@ final class OnboardingViewTest extends TestCase {
 			$html     = $this->render_view( null, null, $extra );
 			$document = new \DOMDocument();
 			$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-			$xpath = new \DOMXPath( $document );
+			$xpath     = new \DOMXPath( $document );
+			$container = 'onboarding' === $view ? '//section[@class="ran-booster-onboarding__welcome"]' : '//header';
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@name="ran_booster[action]" and @value="overview-presentation"])' ) );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//header/form[@method="post" and @action="/overview?keep=route"][input[@name="_wpnonce" and @value="ran-booster-overview-presentation"]])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $container . '/form[@method="post" and @action="/overview?keep=route"][input[@name="_wpnonce" and @value="ran-booster-overview-presentation"]])' ) );
 			$target = 'onboarding' === $view ? 'dashboard' : 'onboarding';
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//header/form/input[@name="ran_booster[presentation]" and @value="' . $target . '"])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $container . '/form/input[@name="ran_booster[presentation]" and @value="' . $target . '"])' ) );
 			$label = 'onboarding' === $view ? 'Skip onboarding' : 'Return to onboarding';
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//header/form/span[@data-ran-booster-ui-button="overview-presentation"])' ) );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//header/form/span/button[@type="submit" and @class="button" and @data-ran-booster-ui-button-fallback and text()="' . $label . '"])' ) );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//header/form/span/span[@data-ran-booster-ui-button-mount and not(node())])' ) );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//header/form//button)' ) );
-			$heading     = 'onboarding' === $view ? 'Prepare your site' : 'Overview';
-			$description = 'onboarding' === $view ? 'Public repositories do not need credentials or webhooks.' : 'Review recent activity, managed packages and your site’s configuration.';
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//header/div/h2[@id="ran-booster-onboarding-heading" and @class="ran-booster-page-heading__title" and text()="' . $heading . '"]/following-sibling::p[@class="ran-booster-page-heading__description" ])' ) );
-			self::assertStringContainsString( $description, $html );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $container . '/form/span[@data-ran-booster-ui-button="overview-presentation"])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $container . '/form/span/button[@type="submit" and @class="button" and @data-ran-booster-ui-button-fallback and text()="' . $label . '"])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $container . '/form/span/span[@data-ran-booster-ui-button-mount and not(node())])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $container . '/form//button)' ) );
+			if ( 'onboarding' === $view ) {
+				self::assertSame( 0.0, $xpath->evaluate( 'count(//header)' ) );
+				self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@class="ran-booster-onboarding__welcome"]//h2[@id="ran-booster-onboarding-heading" and @class="ran-booster-onboarding__welcome-title" and text()="Install plugins and themes straight from Git"])' ) );
+			} else {
+				self::assertSame( 1.0, $xpath->evaluate( 'count(//header/div/h2[@id="ran-booster-onboarding-heading" and @class="ran-booster-page-heading__title" and text()="Overview"]/following-sibling::p[@class="ran-booster-page-heading__description" ])' ) );
+				self::assertStringContainsString( 'Review recent activity, managed packages and your site’s configuration.', $html );
+			}
 			self::assertStringNotContainsString( 'ran-booster-onboarding__presentation-control', $html );
 			$GLOBALS['ran_booster_test_capabilities']['manage_options'] = false;
 			try {
@@ -944,20 +1202,23 @@ final class OnboardingViewTest extends TestCase {
 				self::assertStringContainsString( 'value="ran-booster-overview-presentation"', $html );
 				self::assertStringNotContainsString( '/private/canary', $html );
 				self::assertStringNotContainsString( 'CANARY', $html );
-				self::assertSame( 1, substr_count( $html, 'id="ran-booster-onboarding-storage-heading"' ) );
 				self::assertSame( 1, substr_count( $html, 'migration-marker' ) );
 				self::assertStringContainsString( 'href="/settings#ran-booster-storage"', $html );
 				if ( 'onboarding' === $view ) {
-					$storage     = strpos( $html, 'Secure credential storage' );
-					$provider    = strpos( $html, '2. Choose a Git provider' );
-					$install     = strpos( $html, '4. Install and manage packages' );
-					$credentials = strpos( $html, 'Add credentials on the provider’s page if needed.' );
-					self::assertIsInt( $storage );
+					self::assertSame( 1, substr_count( $html, 'id="ran-booster-onboarding-get-started-heading"' ) );
+					$provider = strpos( $html, 'Git provider' );
+					$install  = strpos( $html, 'Your first plugin or theme' );
+					$storage  = strpos( $html, 'Secure storage' );
+					$move     = strpos( $html, 'Moving to or from another site' );
 					self::assertIsInt( $provider );
 					self::assertIsInt( $install );
-					self::assertIsInt( $credentials );
-					self::assertLessThan( $provider, $storage );
-					self::assertLessThan( $install, $credentials );
+					self::assertIsInt( $storage );
+					self::assertIsInt( $move );
+					self::assertLessThan( $install, $provider );
+					self::assertLessThan( $storage, $install );
+					self::assertLessThan( $move, $storage );
+				} else {
+					self::assertSame( 1, substr_count( $html, 'id="ran-booster-onboarding-storage-heading"' ) );
 				}
 			}
 		} finally {
@@ -966,47 +1227,40 @@ final class OnboardingViewTest extends TestCase {
 	}
 
 	/** @return array<string,mixed> */
-	private function storage_extra( string $status, bool $can_provision, string $view = 'onboarding' ): array {
+	private function storage_extra( string $status, string $view = 'onboarding' ): array {
 		return array(
 			'view'            => $view,
 			'storage_summary' => array(
-				'status'        => $status,
-				'message'       => 'Pathless storage status.',
-				'url'           => '/settings#ran-booster-storage',
-				'can_provision' => $can_provision,
-				'action_url'    => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=overview',
+				'status'             => $status,
+				'message'            => 'Pathless storage status.',
+				'url'                => '/settings#ran-booster-storage',
+				'file_mods_disabled' => false,
 			),
 		);
 	}
 
-	public function test_onboarding_storage_card_offers_default_storage_setup_when_available(): void {
-		$html  = $this->render_view( null, null, $this->storage_extra( 'setup_available', true ) );
-		$xpath = $this->storage_xpath( $html );
-		self::assertSame( 1, substr_count( $html, 'Set up default storage' ) );
-		self::assertSame( 1, substr_count( $html, 'value="create-secure-storage"' ) );
-		self::assertSame( 0, substr_count( $html, 'adopt-secure-storage' ) );
-		self::assertSame( 0, substr_count( $html, 'reset-empty-storage' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-onboarding-storage-heading"]//form[@method="post" and @action="https://example.test/wp-admin/admin.php?page=ran-booster&tab=overview"]//button[@type="submit"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-onboarding-storage-heading"]//form//input[@name="ran_booster[action]" and @value="create-secure-storage"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-onboarding-storage-heading"]//a[@href="/settings#ran-booster-storage"])' ) );
-		self::assertStringNotContainsString( '/private', $html );
-	}
-
-	public function test_onboarding_storage_card_has_no_setup_button_unless_setup_is_available(): void {
-		foreach ( array( 'path_configured', 'storage_healthy', 'pending_verification', 'manual_required', 'storage_needs_attention', 'unsupported' ) as $status ) {
-			$html = $this->render_view( null, null, $this->storage_extra( $status, false ) );
+	public function test_onboarding_storage_row_links_to_settings_without_inline_setup_form(): void {
+		foreach ( array( 'setup_available', 'path_configured', 'storage_healthy', 'pending_verification', 'manual_required', 'storage_needs_attention', 'unsupported' ) as $status ) {
+			$html  = $this->render_view( null, null, $this->storage_extra( $status ) );
+			$xpath = $this->storage_xpath( $html );
 			self::assertSame( 0, substr_count( $html, 'Set up default storage' ), $status );
 			self::assertSame( 0, substr_count( $html, 'create-secure-storage' ), $status );
 			self::assertSame( 0, substr_count( $html, 'ran-booster-create-secure-storage' ), $status );
+			self::assertSame( 0, substr_count( $html, 'adopt-secure-storage' ), $status );
+			self::assertSame( 0, substr_count( $html, 'reset-empty-storage' ), $status );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="storage"]//a[@href="/settings#ran-booster-storage" and text()="Review storage"])' ), $status );
+			self::assertStringNotContainsString( '/private', $html );
 		}
 	}
 
 	public function test_failed_or_pending_setup_never_renders_a_premature_success_state(): void {
-		foreach ( array( 'pending_verification', 'manual_required' ) as $status ) {
-			$html  = $this->render_view( null, null, $this->storage_extra( $status, false ) );
+		foreach ( array( 'pending_verification', 'manual_required', 'storage_needs_attention', 'unsupported' ) as $status ) {
+			$html  = $this->render_view( null, null, $this->storage_extra( $status ) );
 			$xpath = $this->storage_xpath( $html );
 			self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-ran-booster-storage-status="storage_healthy" or @data-ran-booster-storage-status="path_configured"])' ), $status );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-ran-booster-storage-status="' . $status . '"])' ), $status );
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//span[@data-ran-booster-onboarding-segment="storage" and contains(@class,"is-complete")])' ), $status );
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="storage"]//svg[contains(@class,"is-success")])' ), $status );
 		}
 	}
 
@@ -1015,7 +1269,7 @@ final class OnboardingViewTest extends TestCase {
 			null,
 			null,
 			array_merge(
-				$this->storage_extra( 'setup_available', true, 'dashboard' ),
+				$this->storage_extra( 'setup_available', 'dashboard' ),
 				array(
 					'plugins_url'  => '/plugins',
 					'themes_url'   => '/themes',
@@ -1027,101 +1281,152 @@ final class OnboardingViewTest extends TestCase {
 		self::assertSame( 0, substr_count( $html, 'create-secure-storage' ) );
 	}
 
-	public function test_attention_is_visible_in_both_presentations_for_incomplete_inventory_and_storage_failure(): void {
-		foreach ( array( 'onboarding', 'dashboard' ) as $view ) {
-			$extra = array(
-				'view'            => $view,
-				'inventory'       => array(
-					'plugins'  => null,
-					'themes'   => 0,
-					'disabled' => null,
-					'complete' => false,
-				),
-				'storage_summary' => array(
-					'status'  => 'storage_needs_attention',
-					'message' => '<storage failure>',
-				),
-				'plugins_url'     => '/plugins',
-				'themes_url'      => '/themes',
-				'activity_url'    => '/activity',
-			);
-			$html  = $this->render_view( null, null, $extra );
-			self::assertStringContainsString( 'inventory is <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting">incomplete or unavailable</a>.', $html );
-			self::assertStringContainsString( '&lt;storage failure&gt;', $html );
-			self::assertStringContainsString( 'Review storage', $html );
-			$xpath = $this->storage_xpath( $html );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-overview-attention" and @data-ran-booster-card="overview" and contains(concat(" ", normalize-space(@class), " "), " ran-booster-card ")]/div[@class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"]/div[@class="ran-booster-card__content"]/h3[@id="ran-booster-overview-attention"])' ) );
-		}
+	public function test_attention_is_dashboard_only_and_suppressed_during_onboarding(): void {
+		$base = array(
+			'inventory'       => array(
+				'plugins'  => null,
+				'themes'   => 0,
+				'complete' => false,
+			),
+			'storage_summary' => array(
+				'status'  => 'storage_needs_attention',
+				'message' => '<storage failure>',
+			),
+			'plugins_url'     => '/plugins',
+			'themes_url'      => '/themes',
+			'activity_url'    => '/activity',
+		);
+
+		// Onboarding suppresses Needs attention (#770 rules 3 and 4); Secure storage row carries storage state calmly.
+		$onboarding_html  = $this->render_view( null, null, array_merge( $base, array( 'view' => 'onboarding' ) ) );
+		$onboarding_xpath = $this->storage_xpath( $onboarding_html );
+		self::assertSame( 0.0, $onboarding_xpath->evaluate( 'count(//*[@data-ran-booster-ui-disclosure="overview-attention"])' ) );
+		self::assertSame( 0.0, $onboarding_xpath->evaluate( 'count(//*[@id="ran-booster-overview-attention"])' ) );
+		self::assertStringContainsString( '&lt;storage failure&gt;', $onboarding_html );
+		self::assertStringContainsString( 'Review storage', $onboarding_html );
+
+		// Dashboard preserves Needs attention in full.
+		$dashboard_html = $this->render_view( null, null, array_merge( $base, array( 'view' => 'dashboard' ) ) );
+		self::assertStringContainsString( 'inventory is <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting">incomplete or unavailable</a>.', $dashboard_html );
+		self::assertStringContainsString( '&lt;storage failure&gt;', $dashboard_html );
+		self::assertStringContainsString( 'Review storage', $dashboard_html );
+		$dashboard_xpath = $this->storage_xpath( $dashboard_html );
+		self::assertSame( 1.0, $dashboard_xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure="overview-attention" and @data-ran-booster-ui-disclosure-density="prominent"]/details[@open and @data-ran-booster-ui-disclosure-fallback and not(@id)]/summary/span[@id="ran-booster-overview-attention" and @data-ran-booster-ui-disclosure-heading="h3"])' ) );
+		self::assertSame( 1.0, $dashboard_xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure="overview-attention" and contains(concat(" ", normalize-space(@class), " "), " ran-booster-overview-attention--warning ") and not(@data-ran-booster-ui-disclosure-tone)])' ) );
 	}
 
 	public function test_attention_card_is_absent_when_no_attention_is_needed(): void {
-		$xpath = $this->storage_xpath( $this->render_view( null, null, array( 'storage_summary' => array( 'status' => 'storage_healthy' ) ) ) );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-overview-attention"])' ) );
+		$xpath = $this->storage_xpath(
+			$this->render_view(
+				null,
+				null,
+				array(
+					'view'            => 'dashboard',
+					'plugins_url'     => '/plugins',
+					'themes_url'      => '/themes',
+					'activity_url'    => '/activity',
+					'storage_summary' => array( 'status' => 'storage_healthy' ),
+				)
+			)
+		);
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-ran-booster-ui-disclosure="overview-attention"])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-overview-attention"])' ) );
 	}
 
 	public function test_attention_renders_update_rows_the_bounded_count_and_coverage_lines(): void {
 		$row       = array(
-			'label'    => '<Failed plugin>',
-			'url'      => '/activity&activity_package=x',
-			'badge'    => 'Update failed',
-			'critical' => true,
+			'label'         => '<Failed plugin>',
+			'url'           => '/activity&activity_package=x',
+			'badge'         => 'Update failed',
+			'critical'      => true,
+			'time'          => 'December 5, 2026 12:00 pm',
+			'time_datetime' => '2026-12-05T12:00:00Z',
 		);
 		$attention = array(
 			'updates_available' => true,
-			'items'             => array_fill( 0, 5, $row ),
+			'items'             => array_fill( 0, 8, $row ),
 			'total'             => 8,
-			'hidden_critical'   => 2,
-			'more_url'          => '/plugins&attention=failed',
 		);
 		$extra     = array(
+			'view'            => 'dashboard',
+			'plugins_url'     => '/plugins',
+			'themes_url'      => '/themes',
+			'activity'        => array(
+				'available' => true,
+				'records'   => array(),
+			),
 			'storage_summary' => array( 'status' => 'storage_healthy' ),
 			'activity_url'    => '/activity',
 			'attention'       => $attention,
 		);
 		$html      = $this->render_view( null, null, $extra );
 		$xpath     = $this->storage_xpath( $html );
-		$card      = '//section[@aria-labelledby="ran-booster-overview-attention"]';
-		self::assertSame( 5.0, $xpath->evaluate( "count($card//a[@href=\"/activity&activity_package=x\"]/following-sibling::span[@data-ran-booster-badge-intent=\"high\"])" ) );
-		self::assertSame( 5, substr_count( $html, '&lt;Failed plugin&gt;' ) );
-		self::assertSame( 'Showing 5 of 8 items.', $xpath->evaluate( "string($card//a[@href=\"/plugins&attention=failed\"])" ) );
-		self::assertStringContainsString( '2 more are critical.', $html );
+		$card      = '//div[@data-ran-booster-ui-disclosure="overview-attention"]';
+		// Critical items use the red danger tone and high count badge; non-dismissible, open by default.
+		self::assertSame( 1.0, $xpath->evaluate( "count($card" . '[@data-ran-booster-ui-disclosure-tone="danger"])' ) );
+		self::assertSame( '8 items', $xpath->evaluate( "string($card/details/summary/span[@data-ran-booster-ui-disclosure-meta]/span[@data-ran-booster-badge-intent=\"high\"])" ) );
+		self::assertSame( 1.0, $xpath->evaluate( "count($card//ul[contains(@class,\"ran-booster-overview-attention__list--scrollable\")])" ), 'Lists with more than 5 items opt into the scrollable overflow class.' );
+		self::assertSame( 8.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\" and @data-ran-booster-attention-severity=\"critical\"])" ) );
+		// Tiles carry NoticeIcon, bold title, plain condition text, formatted <time>, and a secondary Review button describing both title and condition; no Badges on tiles.
+		self::assertSame( 0.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\"]//*[@data-ran-booster-badge])" ) );
+		self::assertSame( 8.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\"]//svg[contains(@class,\"ran-booster-status-icon\") and contains(@class,\"is-error\")])" ) );
+		self::assertSame( 8.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\"]//span[@class=\"ran-booster-overview-attention__condition\" and text()=\"Update failed\"])" ) );
+		self::assertSame( 8.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\"]//time[@class=\"ran-booster-overview-attention__time\" and @datetime=\"2026-12-05T12:00:00Z\" and text()=\"December 5, 2026 12:00 pm\"])" ) );
+		self::assertSame( 8.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\"]/a[@href=\"/activity&activity_package=x\" and text()=\"Review\"])" ) );
+		self::assertSame(
+			'ran-booster-overview-attention-item-0-title ran-booster-overview-attention-item-0-condition',
+			$xpath->evaluate( "string($card//li[@class=\"ran-booster-overview-attention__row\"][1]/a/@aria-describedby)" )
+		);
+		self::assertSame( 1.0, $xpath->evaluate( "count($card//strong[@id=\"ran-booster-overview-attention-item-0-title\"])" ) );
+		self::assertSame( 1.0, $xpath->evaluate( "count($card//span[@id=\"ran-booster-overview-attention-item-0-condition\"])" ) );
+		self::assertSame( 0.0, $xpath->evaluate( "count($card//*[contains(@class,\"notice-dismiss\") or @data-ran-booster-notice-preference])" ), 'Needs attention is never dismissible.' );
+		self::assertSame( 8, substr_count( $html, 'class="ran-booster-overview-attention__title">&lt;Failed plugin&gt;</strong>' ) );
+		self::assertStringNotContainsString( 'Showing 5 of 8', $html );
+		self::assertStringNotContainsString( 'more are critical.', $html );
 		self::assertStringContainsString( 'Release updates aren&#039;t shown here yet.', $html );
 		self::assertStringNotContainsString( 'Activity is unavailable.', $html );
+
+		// Five or fewer items render without the scrollable overflow class.
+		$extra['attention'] = array(
+			'updates_available' => true,
+			'items'             => array_fill( 0, 5, $row ),
+			'total'             => 5,
+		);
+		$five_xpath         = $this->storage_xpath( $this->render_view( null, null, $extra ) );
+		self::assertSame( 0.0, $five_xpath->evaluate( "count($card//ul[contains(@class,\"ran-booster-overview-attention__list--scrollable\")])" ) );
 
 		$extra['attention'] = array(
 			'updates_available' => false,
 			'items'             => array(),
 			'total'             => 0,
-			'hidden_critical'   => 0,
 		);
 		$html               = $this->render_view( null, null, $extra );
+		$xpath              = $this->storage_xpath( $html );
+		self::assertSame( '1 item', $xpath->evaluate( "string($card/details/summary/span[@data-ran-booster-ui-disclosure-meta]/span[@data-ran-booster-badge-intent=\"medium\"])" ) );
 		self::assertStringContainsString( 'Activity is unavailable.', $html );
 		self::assertStringNotContainsString( 'Showing', $html );
 		self::assertStringNotContainsString( 'critical.', $html );
 	}
 
 	public function test_missing_storage_status_is_unavailable_even_with_complete_inventory(): void {
-		foreach ( array( 'onboarding', 'dashboard' ) as $view ) {
-			$extra = array(
-				'view'            => $view,
-				'inventory'       => array(
-					'plugins'  => 0,
-					'themes'   => 0,
-					'disabled' => 0,
-					'complete' => true,
-				),
-				'storage_summary' => null,
-				'plugins_url'     => '/plugins',
-				'themes_url'      => '/themes',
-				'activity_url'    => '/activity',
-			);
-			$html  = $this->render_view( null, null, $extra );
-			self::assertStringContainsString( 'Secure credential storage status is unavailable.', $html );
-			self::assertStringContainsString( 'id="ran-booster-onboarding-storage-heading"', $html );
-			self::assertStringContainsString( 'Review storage', $html );
-			$extra['storage_summary'] = array( 'message' => 'No status' );
-			self::assertStringContainsString( 'Secure credential storage status is unavailable.', $this->render_view( null, null, $extra ) );
-		}
+		$extra = array(
+			'view'            => 'dashboard',
+			'inventory'       => array(
+				'plugins'  => 0,
+				'themes'   => 0,
+				'complete' => true,
+			),
+			'storage_summary' => null,
+			'plugins_url'     => '/plugins',
+			'themes_url'      => '/themes',
+			'activity_url'    => '/activity',
+		);
+		$html  = $this->render_view( null, null, $extra );
+		self::assertStringContainsString( 'Secure credential storage status is unavailable.', $html );
+		self::assertStringContainsString( 'id="ran-booster-onboarding-storage-heading"', $html );
+		self::assertStringContainsString( 'Review storage', $html );
+		$extra['storage_summary'] = array( 'message' => 'No status' );
+		self::assertStringContainsString( 'Secure credential storage status is unavailable.', $this->render_view( null, null, $extra ) );
 	}
 
 	public function test_provider_admission_remediation_uses_the_shared_message(): void {
@@ -1158,21 +1463,21 @@ final class OnboardingViewTest extends TestCase {
 			);
 			$html  = $this->render_view( null, null, $extra );
 			// A known reason is reported as itself, not as a refused admission.
-			self::assertStringContainsString( '&lt;GitHub&gt;</a>: GitHub is unavailable because &lt;alpha&gt; could not load.', $html );
-			self::assertStringNotContainsString( 'Provider is not admitted.', $html );
-			self::assertStringNotContainsString( '<GitHub>', $html );
-			self::assertStringNotContainsString( '<alpha>', $html );
+			self::assertStringContainsString( '&lt;GitHub&gt;</a>: GitHub is unavailable because &lt;alpha&gt; could not load.', $html, $view );
+			self::assertStringNotContainsString( 'Provider is not admitted.', $html, $view );
+			self::assertStringNotContainsString( '<GitHub>', $html, $view );
+			self::assertStringNotContainsString( '<alpha>', $html, $view );
 			if ( 'dashboard' === $view ) {
 				self::assertStringContainsString( 'Provider source unknown', $html );
 				self::assertStringNotContainsString( 'data-ran-booster-badge-intent="stable">Admitted</span>', $html );
 				self::assertStringNotContainsString( 'Repository access has not been checked here.', $html );
 			}
 			$extra['provider_summaries'][0]['message'] = null;
-			self::assertStringContainsString( '&lt;GitHub&gt;</a>: Provider is not admitted.', $this->render_view( null, null, $extra ) );
+			self::assertStringContainsString( '&lt;GitHub&gt;</a>: Provider is not admitted.', $this->render_view( null, null, $extra ), $view );
 			$extra['provider_summaries'][0]['admitted'] = true;
 			$extra['provider_summaries'][0]['message']  = $sentence;
 			$html                                       = $this->render_view( null, null, $extra );
-			self::assertStringNotContainsString( '&lt;GitHub&gt;</a>:', $html );
+			self::assertStringNotContainsString( '&lt;GitHub&gt;</a>:', $html, $view );
 			if ( 'dashboard' === $view ) {
 				self::assertStringContainsString( 'Provider source unknown', $html );
 			}
@@ -1264,25 +1569,31 @@ final class OnboardingViewTest extends TestCase {
 		self::assertSame(
 			array(
 				array(
-					'label'    => 'GitHub: /Owner/Split/',
-					'url'      => '/gh?panel=repositories#' . \RAN\Admin\Component\RepositoryTableRenderer::anchor( '01' ),
-					'badge'    => 'Repository ID conflict',
-					'critical' => true,
-					'type'     => 'repository',
+					'label'         => 'GitHub: /Owner/Split/',
+					'url'           => '/gh?panel=repositories#' . \RAN\Admin\Component\RepositoryTableRenderer::anchor( '01' ),
+					'badge'         => 'Repository ID conflict',
+					'critical'      => true,
+					'type'          => 'repository',
+					'time'          => null,
+					'time_datetime' => null,
 				),
 				array(
-					'label'    => 'GitHub: owner/old-name',
-					'url'      => '/gh?panel=repositories#' . \RAN\Admin\Component\RepositoryTableRenderer::anchor( '7' ),
-					'badge'    => 'Repository ID conflict',
-					'critical' => false,
-					'type'     => 'repository',
+					'label'         => 'GitHub: owner/old-name',
+					'url'           => '/gh?panel=repositories#' . \RAN\Admin\Component\RepositoryTableRenderer::anchor( '7' ),
+					'badge'         => 'Repository ID conflict',
+					'critical'      => false,
+					'type'          => 'repository',
+					'time'          => null,
+					'time_datetime' => null,
 				),
 				array(
-					'label'    => 'GitHub: owner/new-name',
-					'url'      => '/gh?panel=repositories#' . \RAN\Admin\Component\RepositoryTableRenderer::anchor( '7' ),
-					'badge'    => 'Repository ID conflict',
-					'critical' => false,
-					'type'     => 'repository',
+					'label'         => 'GitHub: owner/new-name',
+					'url'           => '/gh?panel=repositories#' . \RAN\Admin\Component\RepositoryTableRenderer::anchor( '7' ),
+					'badge'         => 'Repository ID conflict',
+					'critical'      => false,
+					'type'          => 'repository',
+					'time'          => null,
+					'time_datetime' => null,
 				),
 			),
 			$attention['items']
@@ -1297,7 +1608,7 @@ final class OnboardingViewTest extends TestCase {
 		self::assertSame( array( 'GitHub: owner/legacy', '/gh?panel=repositories', 'No repository ID', false ), array_values( array_intersect_key( $missing['items'][0], array_flip( array( 'label', 'url', 'badge', 'critical' ) ) ) ) );
 	}
 
-	public function test_hidden_repository_rows_open_the_repositories_panel_not_activity(): void {
+	public function test_all_repository_rows_render_directly_with_their_providers_panel_urls(): void {
 		$packages = array();
 		foreach ( range( 1, 7 ) as $number ) {
 			$packages[] = $this->identity_package( 'gh', 'owner/legacy-' . $number, ' ', \RAN\PackageSource::RELEASE_ASSET, \RAN\Deployment\DeploymentPolicy::MANUAL );
@@ -1305,17 +1616,16 @@ final class OnboardingViewTest extends TestCase {
 		$attention = $this->identity_attention( $packages );
 
 		self::assertSame( 7, $attention['total'] );
-		self::assertCount( 5, $attention['items'] );
-		self::assertSame( 0, $attention['hidden_critical'] );
-		self::assertSame( '/gh?panel=repositories', $attention['more_url'] );
+		self::assertCount( 7, $attention['items'] );
+		self::assertSame( array_fill( 0, 7, '/gh?panel=repositories' ), array_column( $attention['items'], 'url' ) );
 	}
 
-	public function test_hidden_critical_repository_rows_open_their_own_providers_panel(): void {
+	public function test_critical_repository_rows_sort_before_warnings_across_providers(): void {
 		$packages = array();
 		foreach ( range( 1, 5 ) as $number ) {
 			$packages[] = $this->identity_package( 'gh', 'owner/automatic-' . $number, ' ', \RAN\PackageSource::BRANCH, \RAN\Deployment\DeploymentPolicy::AUTOMATIC );
 		}
-		// Critical rows sort first, so the hidden rows are Bitbucket's two critical rows, then GitHub's warning.
+		// Critical rows sort first, followed by warning rows; every row keeps its own provider's Repositories panel URL.
 		$packages[] = $this->identity_package( 'gh', 'owner/manual', ' ', \RAN\PackageSource::BRANCH, \RAN\Deployment\DeploymentPolicy::MANUAL );
 		$packages[] = $this->identity_package( 'bb', 'team/split', '1', \RAN\PackageSource::BRANCH, \RAN\Deployment\DeploymentPolicy::AUTOMATIC );
 		$packages[] = $this->identity_package( 'bb', 'team/split', '2', \RAN\PackageSource::BRANCH, \RAN\Deployment\DeploymentPolicy::MANUAL );
@@ -1323,9 +1633,11 @@ final class OnboardingViewTest extends TestCase {
 		$attention  = $this->identity_attention( $packages );
 
 		self::assertSame( 8, $attention['total'] );
-		self::assertSame( array_fill( 0, 5, true ), array_column( $attention['items'], 'critical' ) );
-		self::assertSame( 2, $attention['hidden_critical'] );
-		self::assertSame( '/bb?panel=repositories', $attention['more_url'] );
+		self::assertCount( 8, $attention['items'] );
+		self::assertSame( array( true, true, true, true, true, true, true, false ), array_column( $attention['items'], 'critical' ) );
+		self::assertStringStartsWith( '/bb?panel=repositories#ran-booster-repository-', $attention['items'][5]['url'] );
+		self::assertSame( '/bb?panel=repositories', $attention['items'][6]['url'] );
+		self::assertSame( '/gh?panel=repositories', $attention['items'][7]['url'] );
 	}
 
 	/**
@@ -1388,34 +1700,30 @@ final class OnboardingViewTest extends TestCase {
 			'observed_at'          => '<2026-10-31>',
 			'url'                  => '/credentials',
 		);
-		foreach ( array( 'onboarding', 'dashboard' ) as $view ) {
-			$html = $this->render_view(
-				null,
-				null,
-				array(
-					'view'              => $view,
-					'plugins_url'       => '/plugins',
-					'themes_url'        => '/themes',
-					'activity_url'      => '/activity',
-					'credential_expiry' => array(
-						'status' => 'captured',
-						'total'  => 6,
-						'items'  => array_fill( 0, 6, $item ),
-					),
-				)
-			);
-			self::assertStringContainsString( 'href="/credentials"', $html );
-			self::assertStringContainsString( '&lt;Expires soon&gt;', $html );
-			self::assertStringNotContainsString( '<credential>', $html );
-			self::assertStringNotContainsString( 'Current credential expiry is unknown', $html );
-			self::assertSame( 5, substr_count( $html, '&lt;credential&gt;' ) );
-			if ( 'dashboard' === $view ) {
-				self::assertStringContainsString( 'Showing 5 of 6 items.', $html );
-				self::assertStringNotContainsString( '&lt;2026-11-02&gt;', $html );
-				self::assertStringNotContainsString( '&lt;provider&gt;', $html );
-				self::assertStringNotContainsString( '&lt;2026-10-31&gt;', $html );
-			}
-		}
+		$html = $this->render_view(
+			null,
+			null,
+			array(
+				'view'              => 'dashboard',
+				'plugins_url'       => '/plugins',
+				'themes_url'        => '/themes',
+				'activity_url'      => '/activity',
+				'credential_expiry' => array(
+					'status' => 'captured',
+					'total'  => 6,
+					'items'  => array_fill( 0, 6, $item ),
+				),
+			)
+		);
+		self::assertStringContainsString( 'href="/credentials"', $html );
+		self::assertStringContainsString( '&lt;GitHub&gt;: 6 credentials', $html );
+		self::assertStringContainsString( 'Credential expiring', $html );
+		self::assertStringContainsString( '&lt;2026-11-02&gt;', $html );
+		self::assertStringNotContainsString( '<GitHub>', $html );
+		self::assertStringNotContainsString( '<credential>', $html );
+		self::assertStringNotContainsString( 'Current credential expiry is unknown', $html );
+		self::assertStringNotContainsString( '&lt;provider&gt;', $html );
+		self::assertStringNotContainsString( '&lt;2026-10-31&gt;', $html );
 	}
 
 	public function test_expiry_snapshot_states_are_distinct(): void {
@@ -1467,9 +1775,9 @@ final class OnboardingViewTest extends TestCase {
 	public function test_storage_badge_projects_each_status_on_both_surfaces(): void {
 		$cases = array(
 			'path_configured'         => array( 'Path configured', 'none', 'neutral' ),
-			'storage_healthy'         => array( 'Storage healthy', 'stable', 'ok' ),
+			'storage_healthy'         => array( 'Healthy', 'stable', 'ok' ),
 			'storage_needs_attention' => array( 'Storage needs attention', 'medium', 'warning' ),
-			'setup_available'         => array( 'Setup available', 'medium', 'warning' ),
+			'setup_available'         => array( 'Setup available', 'none', 'neutral' ),
 			'manual_required'         => array( 'Needs attention', 'medium', 'warning' ),
 			'unsupported'             => array( 'Unavailable', 'high', 'error' ),
 			'pending_verification'    => array( 'Verification pending', 'informational', 'pending' ),
@@ -1479,7 +1787,17 @@ final class OnboardingViewTest extends TestCase {
 		foreach ( $cases as $status => $expected ) {
 			foreach ( array( 'overview', 'settings' ) as $surface ) {
 				$html  = 'overview' === $surface
-					? $this->render_view( null, null, array( 'storage_summary' => array( 'status' => $status ) ) )
+					? $this->render_view(
+						null,
+						null,
+						array(
+							'view'            => 'dashboard',
+							'plugins_url'     => '/plugins',
+							'themes_url'      => '/themes',
+							'activity_url'    => '/activity',
+							'storage_summary' => array( 'status' => $status ),
+						)
+					)
 					: $this->render_storage_status( $status, 'automatic' );
 				$xpath = $this->storage_xpath( $html );
 				$hosts = $xpath->query( '//span[@data-ran-booster-storage-status]' );
@@ -1499,7 +1817,17 @@ final class OnboardingViewTest extends TestCase {
 			}
 		}
 		foreach ( array(
-			$this->render_view( null, null, array( 'storage_summary' => array() ) ),
+			$this->render_view(
+				null,
+				null,
+				array(
+					'view'            => 'dashboard',
+					'plugins_url'     => '/plugins',
+					'themes_url'      => '/themes',
+					'activity_url'    => '/activity',
+					'storage_summary' => array(),
+				)
+			),
 			$this->render_view(
 				null,
 				array(
@@ -1514,25 +1842,37 @@ final class OnboardingViewTest extends TestCase {
 			self::assertSame( 'none', $xpath->evaluate( 'string(//span[@data-ran-booster-storage-status]/@data-ran-booster-badge-intent)' ) );
 		}
 		$GLOBALS['ran_booster_admin_test_translations']['ran-booster']['Status unknown'] = 'Unknown <storage> & "quoted"';
-		foreach ( array( $this->render_view(), $this->render_storage_status( '', 'automatic' ) ) as $html ) {
+		foreach ( array(
+			$this->render_view(
+				null,
+				null,
+				array(
+					'view'         => 'dashboard',
+					'plugins_url'  => '/plugins',
+					'themes_url'   => '/themes',
+					'activity_url' => '/activity',
+				)
+			),
+			$this->render_storage_status( '', 'automatic' ),
+		) as $html ) {
 			$xpath = $this->storage_xpath( $html );
 			self::assertSame( 'Unknown <storage> & "quoted"', $xpath->evaluate( 'string(//span[@data-ran-booster-storage-status])' ) );
 		}
 	}
 
-	public function test_expiry_badges_preserve_labels_and_render_static_badges(): void {
+	public function test_expiry_rows_render_tiles_with_date_tone_and_review_button(): void {
 		foreach ( array(
-			'expired' => 'high',
-			'urgent'  => 'high',
-			'warning' => 'medium',
-		) as $stage => $intent ) {
+			'expired' => array( 'critical', 'error', 'Expired 2026-11-02', 'Credential expired', true ),
+			'urgent'  => array( 'critical', 'error', 'Expires tomorrow', 'Credential expiring · Expires tomorrow', true ),
+			'warning' => array( 'warning', 'warning', 'Expires in 22 days', 'Credential expiring · Expires in 22 days', false ),
+		) as $stage => list( $severity, $icon_status, $badge_label, $condition, $danger_border ) ) {
 			$item  = array(
 				'provider'             => 'gh',
 				'provider_label'       => 'GitHub',
-				'label'                => 'Credential',
-				'badge_label'          => 'Expires <soon> & "quoted"',
+				'label'                => 'Credential <token>',
+				'badge_label'          => $badge_label,
 				'stage'                => $stage,
-				'effective_expires_at' => 'private-date',
+				'effective_expires_at' => '2026-11-02T00:00:00Z',
 				'source'               => 'private-source',
 				'observed_at'          => null,
 				'url'                  => '/credentials',
@@ -1541,6 +1881,11 @@ final class OnboardingViewTest extends TestCase {
 				null,
 				null,
 				array(
+					'view'              => 'dashboard',
+					'plugins_url'       => '/plugins',
+					'themes_url'        => '/themes',
+					'activity_url'      => '/activity',
+					'storage_summary'   => array( 'status' => 'storage_healthy' ),
 					'credential_expiry' => array(
 						'status' => 'captured',
 						'total'  => 1,
@@ -1549,24 +1894,279 @@ final class OnboardingViewTest extends TestCase {
 				)
 			);
 			$xpath = $this->storage_xpath( $html );
-			$hosts = $xpath->query( '//a[@href="/credentials"]/following-sibling::span[@data-ran-booster-badge]' );
-			self::assertInstanceOf( \DOMNodeList::class, $hosts );
-			self::assertCount( 1, $hosts );
-			$host = $hosts->item( 0 );
-			self::assertInstanceOf( \DOMElement::class, $host );
-			self::assertSame( 3, $host->attributes->length );
-			self::assertSame( $intent, $host->getAttribute( 'data-ran-booster-badge-intent' ) );
-			self::assertSame( 'ran-wp-ui-text is-body-sm ran-wp-ui-badge is-' . $intent . '-intent', $host->getAttribute( 'class' ) );
-			self::assertSame( $item['badge_label'], $xpath->evaluate( 'string(.)', $host ) );
-			self::assertSame( 0.0, $xpath->evaluate( 'count(./*)', $host ) );
-			self::assertSame( 0.0, $xpath->evaluate( 'count(.//*[@role or @aria-live] | self::*[@role or @aria-live])', $host ) );
-			self::assertStringNotContainsString( 'private-', $xpath->evaluate( 'string(.)', $host ) );
+			$card  = '//div[@data-ran-booster-ui-disclosure="overview-attention"]';
+			self::assertSame(
+				$danger_border ? 1.0 : 0.0,
+				$xpath->evaluate( "count($card" . '[@data-ran-booster-ui-disclosure-tone="danger"])' ),
+				$stage . ' danger border'
+			);
+			self::assertSame(
+				$danger_border ? 0.0 : 1.0,
+				$xpath->evaluate( "count($card" . '[contains(concat(" ", normalize-space(@class), " "), " ran-booster-overview-attention--warning ")])' ),
+				$stage . ' amber warning border'
+			);
+			$rows = $xpath->query( "$card//li[@class=\"ran-booster-overview-attention__row\" and @data-ran-booster-attention-severity=\"$severity\"]" );
+			self::assertInstanceOf( \DOMNodeList::class, $rows );
+			self::assertCount( 1, $rows );
+			self::assertSame( 0.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\"]//*[@data-ran-booster-badge])" ), 'Tiles never render status badges.' );
+			self::assertSame( 1.0, $xpath->evaluate( "count($card//li//svg[contains(@class,\"ran-booster-status-icon\") and contains(@class,\"is-$icon_status\")])" ) );
+			self::assertSame( 'GitHub: Credential <token>', $xpath->evaluate( "string($card//li//strong[@class=\"ran-booster-overview-attention__title\"])" ) );
+			self::assertSame( $condition, $xpath->evaluate( "string($card//li//span[@class=\"ran-booster-overview-attention__condition\"])" ) );
+			self::assertSame( 'November 2, 2026', $xpath->evaluate( "string($card//li//time[@class=\"ran-booster-overview-attention__time\" and @datetime=\"2026-11-02\"])" ) );
+			self::assertSame( 'Review', $xpath->evaluate( "string($card//li/a[@href=\"/credentials\"])" ) );
+			self::assertSame(
+				'ran-booster-overview-attention-item-0-title ran-booster-overview-attention-item-0-condition',
+				$xpath->evaluate( "string($card//li/a[@href=\"/credentials\"]/@aria-describedby)" )
+			);
+			self::assertStringNotContainsString( 'private-source', $html );
 		}
+	}
+
+	public function test_overview_redesign_attention_time_rules_proportion_bars_and_underlined_headers(): void {
+		$html  = $this->render_view(
+			null,
+			null,
+			array(
+				'view'            => 'dashboard',
+				'storage_summary' => array(
+					'status'  => 'storage_healthy',
+					'message' => 'Storage ready.',
+				),
+				'inventory'       => array(
+					'plugins'    => 3,
+					'themes'     => 1,
+					'complete'   => true,
+					'indicators' => array(
+						array(
+							'key'      => 'source',
+							'label'    => 'Update source',
+							'segments' => array(
+								array(
+									'key'   => 'releases',
+									'label' => 'Releases',
+									'tone'  => 'source-releases',
+									'count' => 1,
+								),
+								array(
+									'key'   => 'branch',
+									'label' => 'Branch',
+									'tone'  => 'source-branch',
+									'count' => 2,
+								),
+								array(
+									'key'   => 'working_copy',
+									'label' => 'Working copy',
+									'tone'  => 'warning',
+									'count' => 1,
+								),
+							),
+						),
+						array(
+							'key'      => 'updates',
+							'label'    => 'Updates',
+							'segments' => array(
+								array(
+									'key'   => 'automatic',
+									'label' => 'Automatic',
+									'tone'  => 'ok',
+									'count' => 1,
+								),
+								array(
+									'key'   => 'automatic_unavailable',
+									'label' => 'Automatic, unavailable',
+									'tone'  => 'neutral',
+									'count' => 1,
+								),
+								array(
+									'key'   => 'manual',
+									'label' => 'Manual',
+									'tone'  => 'pending',
+									'count' => 1,
+								),
+								array(
+									'key'   => 'disabled',
+									'label' => 'Disabled',
+									'tone'  => 'muted',
+									'count' => 1,
+								),
+							),
+						),
+						array(
+							'key'      => 'wordpress',
+							'label'    => 'WordPress',
+							'segments' => array(
+								array(
+									'key'   => 'active',
+									'label' => 'Active',
+									'tone'  => 'ok',
+									'count' => 2,
+								),
+							),
+						),
+					),
+				),
+				'attention'       => array(
+					'updates_available' => true,
+					'items'             => array(
+						array(
+							'label'    => 'Branch sources were allowed for another site address',
+							'url'      => '/settings#branch',
+							'badge'    => 'Paused',
+							'critical' => false,
+							'type'     => '',
+							'time'     => null,
+						),
+						array(
+							'label'    => 'GitHub: 2 repositories',
+							'url'      => '/gh?panel=repositories',
+							'badge'    => 'No webhook secret',
+							'critical' => false,
+							'type'     => 'repository',
+							'time'     => null,
+						),
+						array(
+							'label'    => 'GitHub: owner/legacy',
+							'url'      => '/gh?panel=repositories',
+							'badge'    => 'No repository ID',
+							'critical' => false,
+							'type'     => 'repository',
+							'time'     => null,
+						),
+					),
+					'total'             => 3,
+				),
+				'plugins_url'     => '/plugins',
+				'themes_url'      => '/themes',
+				'activity_url'    => '/activity',
+			)
+		);
+		$xpath = $this->storage_xpath( $html );
+
+		// Warning-only Needs attention gets amber border (not danger), 3 items badge, and ZERO time spans on paused/webhook/identity rows.
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure="overview-attention" and contains(@class,"ran-booster-overview-attention--warning") and not(@data-ran-booster-ui-disclosure-tone)])' ) );
+		self::assertSame( '3 items', $xpath->evaluate( 'string(//div[@data-ran-booster-ui-disclosure="overview-attention"]//span[@data-ran-booster-ui-disclosure-meta]/span[@data-ran-booster-badge-intent="medium"])' ) );
+		self::assertSame( 3.0, $xpath->evaluate( 'count(//li[@class="ran-booster-overview-attention__row"])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//span[@class="ran-booster-overview-attention__time"])' ), 'Paused, webhook and identity rows show no time.' );
+
+		// Managed packages proportion bars are aria-hidden, omit zero-count states (Inactive omitted from WordPress), and use neutral for Automatic, unavailable.
+		self::assertSame( 3.0, $xpath->evaluate( 'count(//div[@class="ran-booster-overview-proportion-bar" and @aria-hidden="true"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@data-ran-booster-overview-indicator="source"]//span[contains(@class,"ran-booster-overview-proportion-bar__segment") and contains(@class,"is-warning")])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@data-ran-booster-overview-indicator="updates"]//span[contains(@class,"ran-booster-overview-proportion-bar__segment") and contains(@class,"is-neutral")])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//div[@data-ran-booster-overview-indicator="updates"]//span[contains(@class,"ran-booster-overview-proportion-bar__segment") and contains(@class,"is-warning")])' ), 'Automatic, unavailable is neutral, not amber.' );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@data-ran-booster-overview-indicator="wordpress"]//li[@class="ran-booster-overview-indicator__legend-item"])' ), 'Zero-count Inactive state is omitted.' );
+		self::assertStringNotContainsString( 'Inactive', $xpath->evaluate( 'string(//div[@data-ran-booster-overview-indicator="wordpress"])' ) );
+
+		// Every Overview dashboard card gets an underlined header; Secure credential storage header shares its row with its Badge.
+		self::assertSame( 4.0, $xpath->evaluate( 'count(//div[contains(concat(" ", normalize-space(@class), " "), " ran-booster-settings-section__header ")])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[contains(@class,"ran-booster-settings-section__header") and contains(@class,"ran-booster-onboarding__storage-heading")]/span[@data-ran-booster-storage-status="storage_healthy"])' ) );
+	}
+
+	public function test_recent_activity_renders_formatted_time_linked_package_operation_and_status_stripes(): void {
+		$html  = $this->render_view(
+			null,
+			null,
+			array(
+				'view'            => 'dashboard',
+				'storage_summary' => array( 'status' => 'storage_healthy' ),
+				'activity'        => array(
+					'available' => true,
+					'records'   => array(
+						array(
+							'operation'       => 'update',
+							'operation_label' => 'Update',
+							'package_name'    => 'Booster Demo',
+							'package_url'     => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=booster-demo/booster-demo.php',
+							'status'          => 'succeeded',
+							'sort_at'         => '2026-12-07 00:15:36',
+							'time'            => 'Dec 7, 2026 12:15 am',
+							'time_datetime'   => '2026-12-07T00:15:36Z',
+						),
+						array(
+							'operation'       => 'credential.validate',
+							'operation_label' => 'Validate credential',
+							'package_name'    => null,
+							'package_url'     => null,
+							'status'          => 'failed',
+							'sort_at'         => '2026-12-06 18:00:00',
+							'time'            => 'Dec 6, 2026 6:00 pm',
+							'time_datetime'   => '2026-12-06T18:00:00Z',
+						),
+						array(
+							'operation'       => 'release.check',
+							'operation_label' => 'Check releases',
+							'package_name'    => 'Removed Theme',
+							'package_url'     => null,
+							'status'          => 'incomplete',
+							'sort_at'         => '2026-12-06 12:00:00',
+							'time'            => 'Dec 6, 2026 12:00 pm',
+							'time_datetime'   => '2026-12-06T12:00:00Z',
+						),
+						array(
+							'operation'       => 'deploy',
+							'operation_label' => 'Deploy',
+							'package_name'    => 'Queued Plugin',
+							'package_url'     => null,
+							'status'          => 'queued',
+							'sort_at'         => '2026-12-06 11:00:00',
+							'time'            => 'Dec 6, 2026 11:00 am',
+							'time_datetime'   => '2026-12-06T11:00:00Z',
+						),
+					),
+				),
+				'plugins_url'     => '/plugins',
+				'themes_url'      => '/themes',
+				'activity_url'    => '/activity',
+			)
+		);
+		$xpath = $this->storage_xpath( $html );
+
+		// Row 1: time + Succeeded badge on line 1, linked package + operation on line 2, ok stripe.
+		self::assertSame( 'ok', $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][1]/@data-ran-booster-activity-tone)' ) );
+		self::assertSame( 'Dec 7, 2026 12:15 am', $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][1]//time[@datetime="2026-12-07T00:15:36Z"])' ) );
+		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=booster-demo/booster-demo.php', $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][1]//a[@class="ran-booster-overview-activity__package"]/@href)' ) );
+		self::assertSame( 'Booster Demo Update', preg_replace( '/\s+/', ' ', trim( (string) $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][1]/div[@class="ran-booster-overview-activity__summary"])' ) ) ) );
+
+		// Row 2: non-package record omits package cleanly and uses error stripe.
+		self::assertSame( 'error', $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][2]/@data-ran-booster-activity-tone)' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//li[@class="ran-booster-overview-activity__row"][2]//*[@class="ran-booster-overview-activity__package"])' ) );
+		self::assertSame( 'Dec 6, 2026 6:00 pm', $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][2]//time[@datetime="2026-12-06T18:00:00Z"])' ) );
+		self::assertSame( 'Validate credential', preg_replace( '/\s+/', ' ', trim( (string) $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][2]/div[@class="ran-booster-overview-activity__summary"])' ) ) ) );
+
+		// Row 3: unlinked package uses warning stripe for incomplete.
+		self::assertSame( 'warning', $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][3]/@data-ran-booster-activity-tone)' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//li[@class="ran-booster-overview-activity__row"][3]//span[@class="ran-booster-overview-activity__package" and text()="Removed Theme"])' ) );
+
+		// Row 4: queued uses pending stripe.
+		self::assertSame( 'pending', $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][4]/@data-ran-booster-activity-tone)' ) );
+	}
+
+	public function test_overview_round_two_css_contracts(): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local asset contract inspection.
+		$css = (string) file_get_contents( dirname( __DIR__, 2 ) . '/assets/ran-booster-onboarding.css' );
+
+		// Storage heading badge never wraps or shrinks, and underlined body gets zero extra heading gap.
+		self::assertMatchesRegularExpression( '/\.ran-booster-onboarding__storage-heading\s+> \[data-ran-booster-badge\]:not\(\[hidden\]\)\s*\{\s*flex-shrink: 0;\s*white-space: nowrap;/', $css );
+		self::assertStringContainsString( '+ :not(.ran-booster-settings-section__body)', $css );
+		// Native <details> warning fallback beats 25-admin-primitives.css (0,4,1) border shorthand.
+		self::assertStringContainsString( '> details.ran-booster-disclosure[data-ran-booster-ui-disclosure-fallback]', $css );
+		// <=480px resets --ran-booster-header-inset-inline back to 16px.
+		self::assertMatchesRegularExpression( '/@media screen and \(max-width: 480px\)[\s\S]*?--ran-booster-header-inset-inline: var\(--ran-booster-space-16\);/', $css );
+		// Two-column Overview stack spans full row side by side between 584px and <888px.
+		self::assertStringContainsString( '@container (584px <= inline-size < 888px)', $css );
+		// Managed packages Plugins and Themes stay side by side with narrow container fallback.
+		self::assertStringContainsString( 'grid-template-columns: repeat(2, minmax(0, 1fr));', $css );
+		self::assertStringContainsString( '@container ran-booster-overview-packages (max-inline-size: 219px)', $css );
+		// Recent Activity cards carry 4px colored left-edge status stripes using semantic status tokens.
+		self::assertStringContainsString( 'border-inline-start: 4px solid var(--ran-booster-border);', $css );
+		self::assertStringContainsString( 'border-inline-start-color: var(--ran-booster-status-error);', $css );
+		self::assertStringContainsString( 'border-inline-start-color: var(--ran-booster-status-ok);', $css );
+		self::assertStringContainsString( 'border-inline-start-color: var(--ran-booster-status-warning);', $css );
+		self::assertStringContainsString( 'border-inline-start-color: var(--ran-booster-border);', $css );
 	}
 
 	private function storage_xpath( string $html ): \DOMXPath {
 		$document = new \DOMDocument();
-		$document->loadHTML( $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );
 		return new \DOMXPath( $document );
 	}
 
@@ -1621,7 +2221,7 @@ final class OnboardingViewTest extends TestCase {
 			unset( $GLOBALS['ran_booster_admin_view_actions']['ran_booster_overview_render_migration_prompt'] );
 		}
 
-		$primary   = strpos( $html, '3. Import or migrate (optional)' );
+		$primary   = strpos( $html, 'Moving to or from another site' );
 		$migration = strpos( $html, 'Migration available' );
 		self::assertIsInt( $primary );
 		self::assertIsInt( $migration );
@@ -1820,9 +2420,8 @@ final class OnboardingViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Automatic adoption remains disabled.', $reset_html );
 	}
 
-	public function test_onboarding_renders_storage_setup_unavailable_without_file_mods(): void {
-		$reason = 'This site does not allow file changes, so Booster cannot change its secure storage.';
-		$html   = $this->render_view(
+	public function test_onboarding_keeps_calm_review_storage_button_and_truthful_copy_when_file_mods_are_disabled(): void {
+		$disabled_html  = $this->render_view(
 			null,
 			null,
 			array(
@@ -1832,18 +2431,74 @@ final class OnboardingViewTest extends TestCase {
 					'reason_code'        => 'setup_available',
 					'message'            => 'Booster can create secure encrypted secrets storage.',
 					'url'                => 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage',
-					'can_provision'      => false,
 					'file_mods_disabled' => true,
-					'action_url'         => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=overview',
+				),
+			)
+		);
+		$disabled_xpath = $this->storage_xpath( $disabled_html );
+
+		self::assertStringNotContainsString( 'create-secure-storage', $disabled_html );
+		self::assertStringNotContainsString( 'ran-booster-create-secure-storage', $disabled_html );
+		self::assertSame( 1.0, $disabled_xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="storage"]//a[@href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage" and text()="Review storage"])' ) );
+		self::assertSame( "When you're ready", $disabled_xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//span[@data-ran-booster-badge and @data-ran-booster-badge-intent="none"])' ) );
+		self::assertSame(
+			'Only needed for private repositories or Push-to-Deploy. This site does not allow file changes, so Booster cannot set up encrypted storage automatically. Review storage for manual setup instructions.',
+			trim( (string) $disabled_xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//p[@class="ran-booster-onboarding__step-description"])' ) )
+		);
+		self::assertStringNotContainsString( 'Booster can create it when you add your first credential or webhook secret.', $disabled_html );
+
+		$allowed_html  = $this->render_view(
+			null,
+			null,
+			array(
+				'view'            => 'onboarding',
+				'storage_summary' => array(
+					'status'             => 'setup_available',
+					'reason_code'        => 'setup_available',
+					'message'            => 'Booster can create secure encrypted secrets storage.',
+					'url'                => 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage',
+					'file_mods_disabled' => false,
+				),
+			)
+		);
+		$allowed_xpath = $this->storage_xpath( $allowed_html );
+
+		self::assertSame(
+			'Only needed for private repositories or Push-to-Deploy. Booster can create it when you add your first credential or webhook secret.',
+			trim( (string) $allowed_xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//p[@class="ran-booster-onboarding__step-description"])' ) )
+		);
+	}
+
+	public function test_overview_dashboard_storage_card_renders_neutral_badge_and_truthful_copy_when_file_mods_are_disabled(): void {
+		$result = \RAN\Secrets\SecretsStorageProvisioningResult::setup_available( '/canary-private/ran-booster-store.json' );
+		$html   = $this->render_view(
+			null,
+			null,
+			array(
+				'view'            => 'dashboard',
+				'plugins_url'     => '/plugins',
+				'themes_url'      => '/themes',
+				'activity_url'    => '/activity',
+				'storage_summary' => array(
+					'status'             => $result->status(),
+					'reason_code'        => $result->code(),
+					'message'            => $result->message(),
+					'url'                => 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage',
+					'file_mods_disabled' => true,
 				),
 			)
 		);
 		$xpath  = $this->storage_xpath( $html );
 
-		self::assertSame( 1, substr_count( $html, $reason ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-onboarding-storage-file-mods-reason" and normalize-space(.)="Set up default storage"])' ) );
-		self::assertStringNotContainsString( 'create-secure-storage', $html );
-		self::assertStringNotContainsString( 'ran-booster-create-secure-storage', $html );
-		self::assertStringContainsString( 'Review secure credential storage', $html );
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-onboarding-storage-heading"]//span[@data-ran-booster-storage-status="setup_available" and @data-ran-booster-badge-intent="none" and contains(@class,"is-none-intent") and .="Setup available"])' )
+		);
+		self::assertSame(
+			'Credentials and secure storage are only needed for private repositories or Push-to-Deploy.',
+			trim( (string) $xpath->evaluate( 'string(//section[@aria-labelledby="ran-booster-onboarding-storage-heading"]//div[@class="ran-booster-settings-section__body"]/p[1])' ) )
+		);
+		self::assertStringNotContainsString( 'Booster can create', $html );
+		self::assertStringNotContainsString( 'canary-private', $html );
 	}
 }

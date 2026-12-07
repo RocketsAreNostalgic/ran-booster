@@ -744,7 +744,7 @@ final class AdminAssetContractTest extends TestCase {
 	public function test_disclosure_hosts_own_their_margins_and_prominent_rules_stay_scoped(): void {
 		$css = $this->asset( 'ran-booster/25-admin-primitives.css' );
 		self::assertStringContainsString( '> details[data-ran-booster-ui-disclosure-fallback] {' . "\n\t" . 'margin: 0;', $css );
-		foreach ( array( 'troubleshooting-logging', 'troubleshooting-evidence', 'provider-webhook-setup', 'package-advanced-settings', 'package-release-track', 'package-danger-zone' ) as $kind ) {
+		foreach ( array( 'troubleshooting-logging', 'troubleshooting-evidence', 'provider-webhook-setup', 'package-advanced-settings', 'package-branch-settings', 'package-release-track', 'package-danger-zone' ) as $kind ) {
 			self::assertStringContainsString( 'data-ran-booster-ui-disclosure="' . $kind . '"', $css, $kind );
 		}
 		foreach ( array( 'repository-webhook-setup', 'repository-release-readiness', 'repository-release-workflow' ) as $removed ) {
@@ -896,14 +896,14 @@ final class AdminAssetContractTest extends TestCase {
 			'/@media screen and \(min-width: 1101px\)\s*\{\s*\.ran-booster-admin\s+\.ran-booster-repository-record__summary:has\(\s*\.ran-booster-repository-record__packages-column\s*\)\s*\{[^}]*grid-template-columns:/s',
 			$tables
 		);
-		self::assertStringContainsString( 'grid-template-columns: repeat(2, minmax(0, 1fr));', $responsive );
+		self::assertStringContainsString( 'grid-template-columns: minmax(0, 1fr) auto;', $responsive );
 		self::assertStringContainsString( 'grid-template-columns: minmax(0, 1fr);', $responsive );
 	}
 
 	public function test_framed_fact_grids_share_one_summary_grid_profile(): void {
 		$css = $this->asset( 'ran-booster/25-admin-primitives.css' );
 		foreach ( array(
-			'provider.php'      => 3,
+			'provider.php'      => 2,
 			'packages/edit.php' => 1,
 		) as $view => $expected ) {
 			self::assertSame( $expected, substr_count( $this->view( $view ), 'ran-booster-summary-grid' ) - substr_count( $this->view( $view ), 'ran-booster-summary-grid__label' ) - substr_count( $this->view( $view ), 'ran-booster-summary-grid--standalone' ), $view );
@@ -1097,27 +1097,17 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( 'margin-block: var(--ran-booster-space-4) 0;', $description );
 		self::assertStringContainsString( 'max-inline-size: none;', $description );
 
-		// The select owns its row at 40px; the old select-plus-action row is gone.
+		// The select owns its row at 40px; the old select-plus-action row and Package operation actions are gone.
 		self::assertStringContainsString( 'min-block-size: 40px;', $rule( $css, '\.ran-booster-admin \.ran-booster-deployment-policy-row > select' ) );
 		self::assertStringNotContainsString( 'deployment-policy-row--with-action', $css );
 		self::assertStringNotContainsString( 'package-operation-settings__body--split', $css );
+		self::assertStringNotContainsString( 'package-operation-settings__actions', $css );
 
-		// Buttons sit side by side at equal widths, 8px apart.
-		$actions = $rule( $css, '\.ran-booster-admin \.ran-booster-package-operation-settings__actions' );
-		self::assertStringContainsString( 'display: flex;', $actions );
-		self::assertStringContainsString( 'flex-wrap: nowrap;', $actions );
-		self::assertStringContainsString( 'gap: var(--ran-booster-space-8);', $actions );
-		self::assertStringNotContainsString( 'justify-content: flex-end', $actions );
-		$button = $rule( $css, '\.ran-booster-admin\n\t\.ran-booster-package-operation-settings__actions\n\t\.ran-wp-ui-button' );
-		self::assertStringContainsString( 'flex: 1 1 0;', $button );
-		self::assertStringContainsString( 'min-block-size: 40px;', $button );
-
-		// Narrow card: the buttons stack at full width.
-		if ( 1 !== preg_match( '/@container \(max-width: 36rem\) \{(.*?)\n\}/s', $css, $narrow ) ) {
-			self::fail( 'The Package operation narrow container query is missing.' );
-		}
-		self::assertMatchesRegularExpression( '/__actions \{\s*flex-direction: column;/', $narrow[1] );
-		self::assertMatchesRegularExpression( '/\.ran-wp-ui-button \{\s*flex: 0 0 auto;\s*inline-size: 100%;/', $narrow[1] );
+		// Update source card footer band uses the shared Card inset and right-aligns Open WordPress updates.
+		$update_source_body = $rule( $css, '\.ran-booster-admin\n\t\.ran-booster-update-source-card\n\t\.ran-booster-settings-section__body' );
+		self::assertStringContainsString( '--ran-booster-card-inset-inline: var(--ran-booster-header-inset-inline);', $update_source_body );
+		$footer_end = $rule( $css, '\.ran-booster-admin\n\t\.ran-booster-card-footer\n\t> \.ran-booster-update-source__footer-end' );
+		self::assertStringContainsString( 'margin-inline-start: auto;', $footer_end );
 
 		// The Release track card no longer carries a footer wrapper for Update now.
 		self::assertStringNotContainsString( 'managed-release-browser__footer', $this->asset( 'ran-booster-release-management.css' ) );
@@ -2056,13 +2046,74 @@ final class AdminAssetContractTest extends TestCase {
 			$css
 		);
 		self::assertMatchesRegularExpression(
-			'/\\.ran-booster-provider-management-table--access[\\s\\S]+th:nth-child\\(1\\) \\{\\s+inline-size: 20%;\\s+\\}[\\s\\S]+th:nth-child\\(2\\) \\{\\s+inline-size: 12%;\\s+\\}[\\s\\S]+th:nth-child\\(3\\) \\{\\s+inline-size: 12%;\\s+\\}[\\s\\S]+th:nth-child\\(4\\) \\{\\s+inline-size: 12%;\\s+\\}[\\s\\S]+th:nth-child\\(5\\) \\{\\s+inline-size: 12%;\\s+\\}[\\s\\S]+th:nth-child\\(6\\) \\{\\s+inline-size: 32%;\\s+\\}/',
+			'/\\.ran-booster-data-table\\.ran-booster-provider-management-table \\{\\s+table-layout: auto;\\s+\\}/',
 			$css
 		);
 		self::assertMatchesRegularExpression(
-			'/\\.ran-booster-provider-management-table--access\\s+\\.ran-booster-actions \\{\\s+flex-wrap: wrap;\\s+min-inline-size: 0;\\s+\\}/',
+			'/\\.ran-booster-provider-management-table--access\\s+> :is\\(thead, tbody\\)\\s+> tr\\s+> :is\\(th, td\\):nth-child\\(4\\),\\s+\\.ran-booster-admin\\s+\\.ran-booster-provider-management-table--webhook\\s+> :is\\(thead, tbody\\)\\s+> tr\\s+> :is\\(th, td\\):nth-child\\(3\\) \\{\\s+min-inline-size: 11rem;\\s+\\}/',
 			$css
 		);
+		self::assertMatchesRegularExpression(
+			'/\\.ran-booster-admin \\.ran-booster-usage-disclosure \\{[\\s\\S]+border: 0;\\s+background: transparent;\\s+\\}/',
+			$css
+		);
+		self::assertMatchesRegularExpression(
+			'/\\.ran-booster-admin \\.ran-booster-usage-disclosure > summary::after \\{[\\s\\S]+mask: url\\("data:image\\/svg\\+xml/',
+			$css
+		);
+		self::assertMatchesRegularExpression(
+			'/\\.ran-booster-admin \\.ran-booster-usage-disclosure\\[open\\] > summary \\{[\\s\\S]+border-block-end: 1px solid var\\(--ran-booster-divider\\);\\s+\\}/',
+			$css
+		);
+		self::assertMatchesRegularExpression(
+			'/\\.ran-booster-admin \\.ran-booster-usage-disclosure__list \\{[\\s\\S]+gap: var\\(--ran-booster-space-6\\);[\\s\\S]+border: 0;\\s+background: transparent;\\s+list-style: none;\\s+\\}/',
+			$css
+		);
+		self::assertMatchesRegularExpression(
+			'/\\.ran-booster-provider-management-table\\s+> tbody\\s+> tr\\s+> td:first-child\\s+\\.ran-booster-provider-management-table__config-id \\{\\s+overflow-wrap: anywhere;\\s+\\}/',
+			$css
+		);
+		self::assertDoesNotMatchRegularExpression(
+			'/:is\\(\\.description, \\.ran-booster-provider-management-table__config-id\\)/',
+			$css
+		);
+		self::assertMatchesRegularExpression(
+			'/\\.ran-booster-provider-management-table--access\\s+> tbody\\s+> tr\\s+> td:nth-child\\(5\\),\\s+\\.ran-booster-admin\\s+\\.ran-booster-provider-management-table\\s+\\[data-ran-booster-badge\\] \\{\\s+white-space: nowrap;\\s+\\}/',
+			$css
+		);
+		self::assertMatchesRegularExpression(
+			'/\\.ran-booster-admin \\.ran-booster-usage-list__locator \\{\\s+overflow-wrap: normal;\\s+word-break: normal;\\s+\\}/',
+			$css
+		);
+		self::assertMatchesRegularExpression(
+			'/\\.ran-booster-admin \\.ran-booster-usage-list__locator-part \\{\\s+white-space: nowrap;\\s+\\}/',
+			$css
+		);
+		foreach (
+			array(
+				'ran-booster-credential-usage__count',
+				'ran-booster-credential-usage__toggle',
+				'ran-booster-credential-usage__panel',
+				'ran-booster-credential-usage__full-list',
+			) as $retired_usage_class
+		) {
+			self::assertStringNotContainsString( $retired_usage_class, $css );
+		}
+		$js_files = glob( dirname( __DIR__, 2 ) . '/assets/*.js' );
+		self::assertIsArray( $js_files );
+		self::assertNotEmpty( $js_files );
+		foreach ( $js_files as $js_file ) {
+			$js_source = $this->raw_asset( basename( $js_file ) );
+			foreach (
+				array(
+					'initCredentialUsageToggles',
+					'credential-usage-toggle',
+					'credential-usage-panel',
+				) as $retired_usage_js
+			) {
+				self::assertStringNotContainsString( $retired_usage_js, $js_source, basename( $js_file ) );
+			}
+		}
 		self::assertStringContainsString( 'inline-size: auto !important;', $css );
 		self::assertMatchesRegularExpression(
 			'/\\.ran-booster-admin \\.ran-booster-data-table > thead > tr > th \\{\\s+border-block-end: 1px solid var\\(--ran-booster-border\\);\\s+background: transparent;\\s+color: var\\(--ran-booster-text\\);\\s+font-size: var\\(--ran-booster-font-size-md\\);\\s+font-weight: 600;\\s+text-align: start;\\s+\\}/',
@@ -2076,7 +2127,7 @@ final class AdminAssetContractTest extends TestCase {
 		// Provider records centre their cells like the Activity table; the
 		// shared rows default stays top-aligned for other tables.
 		self::assertMatchesRegularExpression(
-			'/\\.ran-booster-data-table\\.ran-booster-provider-management-table\\s+> tbody\\s+> tr\\s+> td \\{\\s+vertical-align: middle;\\s+\\}/',
+			'/\\.ran-booster-data-table\\.ran-booster-provider-management-table\\s+> tbody\\s+> tr\\s+> td \\{\\s+overflow-wrap: break-word;\\s+vertical-align: middle;\\s+\\}/',
 			$css
 		);
 		self::assertMatchesRegularExpression(
@@ -2125,10 +2176,20 @@ final class AdminAssetContractTest extends TestCase {
 			'/@media screen and \\(max-width: (?:1100|960|900)px\\) \\{(?:(?!\\n\\}\\n)[\\s\\S])*provider-management-table\\s+> tbody\\s+> tr \\{/',
 			$responsive
 		);
-		self::assertMatchesRegularExpression(
-			'/@media screen and \\(min-width: 783px\\) and \\(max-width: 1100px\\) \\{[\\s\\S]+provider-management-table--access\\s+th:nth-child\\(6\\) \\{\\s+inline-size: 28%;[\\s\\S]+padding-inline: var\\(--ran-booster-space-8\\);\\s+overflow-wrap: break-word;/',
-			$responsive
-		);
+		if ( 1 !== preg_match( '/@media screen and \\(max-width: 1100px\\) \\{\\n((?:(?!\\n\\}\\n)[\\s\\S])*)\\n\\}\\n/', $responsive, $narrow ) ) {
+			self::fail( 'The provider tables need their 1100px narrow-table rules.' );
+		}
+		foreach (
+			array(
+				'/padding-inline: var\\(--ran-booster-space-8\\);\\s+overflow-wrap: break-word;/',
+				'/provider-management-table--access\\s+> :is\\(thead, tbody\\)\\s+> tr\\s+> :is\\(th, td\\):nth-child\\(4\\),\\s+\\.ran-booster-admin\\s+\\.ran-booster-provider-management-table--webhook\\s+> :is\\(thead, tbody\\)\\s+> tr\\s+> :is\\(th, td\\):nth-child\\(3\\) \\{\\s+min-inline-size: 8rem;\\s+\\}/',
+				'/\\.ran-booster-provider-management-table__actions\\s+> \\.ran-booster-actions \\{\\s+display: grid;\\s+grid-template-columns: max-content;\\s+justify-content: end;\\s+gap: var\\(--ran-booster-space-8\\);\\s+\\}/',
+			) as $narrow_rule
+		) {
+			self::assertMatchesRegularExpression( $narrow_rule, $narrow[1] );
+		}
+		self::assertStringNotContainsString( 'overflow-wrap: anywhere', $narrow[1] );
+		self::assertStringNotContainsString( '[data-ran-booster-badge]', $narrow[1] );
 		// Stacked records come from the shared data-table rules at 782px; the
 		// provider tables keep only the actions cell out of the label grid and
 		// let each record group own its single divider.
@@ -2147,7 +2208,7 @@ final class AdminAssetContractTest extends TestCase {
 		}
 		self::assertDoesNotMatchRegularExpression( '/provider-management-table[\\s\\S]{0,80}td\\[data-label\\]/', $responsive );
 		self::assertMatchesRegularExpression(
-			'/@media screen and \\(max-width: 782px\\) \\{\\s+\\.ran-booster-admin\\s+\\.ran-booster-data-table\\.ran-booster-provider-management-table\\s+> tbody\\s+> tr\\s+> \\.ran-booster-provider-management-table__actions \\{\\s+display: block;\\s+\\}[\\s\\S]+__actions::before \\{\\s+content: none;\\s+\\}[\\s\\S]+\\.ran-booster-provider-management-table__actions\\s+> \\.ran-booster-actions \\{\\s+flex-wrap: wrap;\\s+justify-content: flex-start;\\s+white-space: normal;\\s+\\}/',
+			'/@media screen and \\(max-width: 782px\\) \\{[\\s\\S]+\\.ran-booster-data-table\\.ran-booster-provider-management-table\\s+> tbody\\s+> tr\\s+> \\.ran-booster-provider-management-table__actions \\{\\s+display: block;\\s+\\}[\\s\\S]+__actions::before \\{\\s+content: none;\\s+\\}[\\s\\S]+\\.ran-booster-provider-management-table__actions\\s+> \\.ran-booster-actions \\{\\s+display: flex;\\s+flex-wrap: wrap;\\s+justify-content: flex-start;\\s+white-space: normal;\\s+\\}/',
 			$responsive
 		);
 		self::assertMatchesRegularExpression(
@@ -2799,9 +2860,7 @@ final class AdminAssetContractTest extends TestCase {
 	 * @var array<string, string>
 	 */
 	private const NATIVE_BUTTON_FILES = array(
-		'views/generated/ran-admin-shell.php'    => 'Generated Shell header actions, styled by ran-admin-shell.css; they move with the Shell.',
-		'RAN/Admin/CredentialExpiryNotice.php'   => 'Global notice that renders on core screens, where the static Button stylesheet is not loaded.',
-		'RAN/Admin/DeploymentAdminPresenter.php' => 'Global notice that renders on core screens, where the static Button stylesheet is not loaded.',
+		'views/generated/ran-admin-shell.php' => 'Generated Shell header actions, styled by ran-admin-shell.css; they move with the Shell.',
 	);
 
 	/**
@@ -2849,8 +2908,8 @@ final class AdminAssetContractTest extends TestCase {
 	public function test_advanced_settings_summary_stacks_on_narrow_screens(): void {
 		$primitives = $this->asset( 'ran-booster/25-admin-primitives.css' );
 
-		if ( 1 !== preg_match( '/prominent"\]\s*> \*\s*> \.ran-booster-ui-disclosure\s*> \.ran-booster-ui-disclosure__header\s*> \[role="button"\]\s*> :first-child \{([^}]*)\}/', $primitives, $header ) ) {
-			self::fail( 'The prominent Disclosure header content rule is missing.' );
+		if ( 1 !== preg_match( '/disclosure-density(?:="prominent")?\]\s*> \*\s*> \.ran-booster-ui-disclosure\s*> \.ran-booster-ui-disclosure__header\s*> \[role="button"\]\s*> :first-child \{([^}]*)\}/', $primitives, $header ) ) {
+			self::fail( 'The shared Disclosure header content rule is missing.' );
 		}
 		self::assertStringContainsString( 'flex-wrap: wrap;', $header[1] );
 

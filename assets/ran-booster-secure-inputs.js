@@ -1380,6 +1380,80 @@
 					switchIdentity();
 				});
 			});
+
+		let replaceId = '';
+		try {
+			replaceId =
+				new URL(window.location.href).searchParams.get(
+					'replace_credential'
+				) || '';
+		} catch {
+			replaceId = '';
+		}
+		const replaceButton =
+			replaceId !== '' &&
+			!editor.hidden &&
+			form.elements['ran_booster[id]'].value === replaceId
+				? Array.from(
+						document.querySelectorAll(
+							'.ran-booster-open-credential-modal[data-modal="access"]'
+						)
+					).find(
+						(button) =>
+							(button.getAttribute('data-id') || '') === replaceId
+					) || null
+				: null;
+		const openReplaceModal = () => {
+			if (
+				!replaceButton ||
+				dialog ||
+				editor.hidden ||
+				editor.isConnected === false ||
+				form.elements['ran_booster[id]'].value !== replaceId ||
+				typeof window.ranBoosterOpenDialog !== 'function'
+			) {
+				return false;
+			}
+			try {
+				dialog = window.ranBoosterOpenDialog(replaceButton, form, {
+					title: editor.querySelector('.ran-booster-dialog__title')
+						.textContent,
+					footer,
+					initialFocus: () => form.elements['ran_booster[secret]'],
+					disablePointerDismissal: true,
+					closeLabel: __('Close', 'ran-booster'),
+					onClose: () => {
+						dialog = null;
+					},
+				});
+			} catch {
+				dialog = null;
+			}
+			if (!dialog) {
+				return false;
+			}
+			editor.hidden = true;
+			if (typeof window.history?.replaceState === 'function') {
+				try {
+					const cleaned = new URL(window.location.href);
+					cleaned.searchParams.delete('replace_credential');
+					if (cleaned.hash === '#ran-booster-credential-editor') {
+						cleaned.hash = '';
+					}
+					window.history.replaceState(
+						window.history.state,
+						'',
+						cleaned.toString()
+					);
+				} catch {
+					// Keep the current URL when history rewriting is unavailable.
+				}
+			}
+			return true;
+		};
+		if (replaceButton && !openReplaceModal()) {
+			window.addEventListener('load', openReplaceModal, { once: true });
+		}
 	}
 
 	function initDeleteCredentialDialog() {

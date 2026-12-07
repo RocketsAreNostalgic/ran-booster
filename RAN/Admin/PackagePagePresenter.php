@@ -414,7 +414,10 @@ final class PackagePagePresenter {
 		?\RAN\Admin\ReleaseManagement\ReleaseManagementControls $release_management = null
 	): array {
 		$package_source                    = $this->source_composition( 'edit', $requested_source_view, $package, $open_advanced );
-		$package_source['deployed_commit'] = $this->deployed_commit( $package, $attempts );
+		$deployed_evidence                 = $this->deployed_evidence( $package, $attempts );
+		$package_source['deployed_commit'] = $deployed_evidence['commit'];
+		$package_source['deployed_at']     = $deployed_evidence['deployed_at'];
+		$package_source['release_summary'] = $this->release_update_source_summary( $package, $release_management );
 		$package_paused                    = PackageSourceGate::pauses_package( $package, $this->type );
 
 		return array(
@@ -765,6 +768,7 @@ final class PackagePagePresenter {
 		$current  = null === $package ? PackageSource::BRANCH->value : $package->get_source()->value;
 		$selected = null === $package ? PackageSource::BRANCH->value : $current;
 		if ( null !== $package
+			&& PackageSource::RELEASE_ASSET->value !== $current
 			&& isset( $choices[ $requested ] )
 			&& ! $choices[ $requested ]['disabled']
 			&& ( PackageSource::BRANCH->value === $current || $choices[ $current ]['hydrated'] ) ) {
@@ -885,7 +889,7 @@ final class PackagePagePresenter {
 				$status = __( 'Active', 'ran-booster' );
 			} elseif ( PackageSource::RELEASE_ASSET->value === $source ) {
 				$badges[] = array(
-					'label' => __( 'Stable', 'ran-booster' ),
+					'label' => PackageStatusProjection::release_track_label( 'stable', true ),
 				);
 				$status   = __( 'Active', 'ran-booster' );
 			}
@@ -1179,28 +1183,77 @@ final class PackagePagePresenter {
 		);
 	}
 
-	private function deployed_commit( Package $package, ?DeploymentAttemptRepository $attempts = null ): ?string {
-		if ( PackageSource::BRANCH !== $package->get_source() ) {
+	/**
+	 * @return array{installed_version:string,channel:'stable'|'prerelease',update_available:bool}|null
+	 */
+	private function release_update_source_summary(
+		Package $package,
+		?\RAN\Admin\ReleaseManagement\ReleaseManagementControls $release_management
+	): ?array {
+		if ( null === $release_management || PackageSource::RELEASE_ASSET !== $package->get_source() ) {
 			return null;
+		}
+		try {
+			return $release_management->package_update_source_summary(
+				$this->type,
+				$this->projection( $package )
+			);
+		} catch ( Throwable $failure ) {
+			$this->log_failure( 'release update source summary unavailable', 'release_update_source_summary', $failure );
+			return null;
+		}
+	}
+
+	/**
+	 * Resolve the last successful Branch deployment commit and finished timestamp without adding stored state.
+	 *
+	 * @return array{commit: ?string, deployed_at: ?string}
+	 */
+	private function deployed_evidence( Package $package, ?DeploymentAttemptRepository $attempts = null ): array {
+		if ( PackageSource::BRANCH !== $package->get_source() ) {
+			return array(
+				'commit'      => null,
+				'deployed_at' => null,
+			);
 		}
 		$adoption_token = AdoptionIdentity::of( $package );
 		if ( null === $adoption_token ) {
-			return null;
+			return array(
+				'commit'      => null,
+				'deployed_at' => null,
+			);
 		}
 		try {
 			$slug = (string) $package->get_slug();
 			if ( '' === $slug ) {
-				return null;
+				return array(
+					'commit'      => null,
+					'deployed_at' => null,
+				);
 			}
 			$repository = $attempts ?? new DeploymentAttemptRepository();
 			$summary    = $repository->package_activity_summary( $this->type, $slug, $adoption_token );
 		} catch ( Throwable ) {
-			return null;
+			return array(
+				'commit'      => null,
+				'deployed_at' => null,
+			);
 		}
 
-		return self::deployed_commit_from_attempt(
-			$package,
-			$summary['last_successful'] instanceof DeploymentAttempt ? $summary['last_successful'] : null
+		$last_successful = $summary['last_successful'] instanceof DeploymentAttempt ? $summary['last_successful'] : null;
+		$commit          = self::deployed_commit_from_attempt( $package, $last_successful );
+		$deployed_at     = null;
+		if ( null !== $commit && $last_successful instanceof DeploymentAttempt ) {
+			$data        = $last_successful->safe_data();
+			$finished_at = $data['finished_at'] ?? null;
+			if ( is_string( $finished_at ) && '' !== trim( $finished_at ) ) {
+				$deployed_at = trim( $finished_at );
+			}
+		}
+
+		return array(
+			'commit'      => $commit,
+			'deployed_at' => $deployed_at,
 		);
 	}
 

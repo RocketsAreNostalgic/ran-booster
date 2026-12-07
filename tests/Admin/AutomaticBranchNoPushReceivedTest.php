@@ -231,7 +231,7 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 			$no_push
 		);
 		self::assertMatchesRegularExpression(
-			'/<li class="ran-booster-readiness-item is-neutral">\s*<svg class="ran-booster-status-icon is-not-applicable"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Webhook health<\/strong>\s*<span>\s*Local webhook requirements are ready\. <a href="https:\/\/example\.test\/wp-admin\/admin\.php\?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42">No push received yet<\/a>\./s',
+			'/<li class="ran-booster-readiness-item is-pending">\s*<svg class="ran-booster-status-icon is-not-checked"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Webhook health<\/strong>\s*<span>\s*Local webhook requirements are ready\. <a href="https:\/\/example\.test\/wp-admin\/admin\.php\?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42">No push received yet<\/a>\./s',
 			$no_push
 		);
 		self::assertStringNotContainsString( 'Needs attention', $no_push );

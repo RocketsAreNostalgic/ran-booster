@@ -70,9 +70,8 @@
  * @var array{item_count_label:string,page_label:string,current:int,pages:int,per_page:int,action_url:string,hidden_fields:array<string,scalar>,previous_url:string,next_url:string,page_size:bool} $webhook_pagination
  * @var array{rows: list<array<string, mixed>>, total: int, pages: int, current: int} $credential_list
  * @var array{rows: list<array<string, mixed>>, total: int, pages: int, current: int} $webhook_list
- * @var array{tone: string, status: string, heading: string, description: string, affected_packages?: list<array{type: string, identifier: string, installed: bool, edit_url: ?string}>, affected_packages_omitted?: int} $credential_summary
+ * @var array{tone: string, status: string, heading: string, description: string, affected_packages?: list<array{type: string, identifier: string, display_name?: string, installed: bool, edit_url: ?string}>, affected_packages_omitted?: int} $credential_summary
  * @var array{tone: string, status: string, heading: string, description: string} $webhook_summary
- * @var array<string, int|bool> $repository_integration_summary
  * @var array<string, mixed>|null $selected_repository_row
  * @var array<string, mixed>|null $webhook_setup
  * @var array{configured_id: string, stale: bool}|null $public_lookup_profile
@@ -105,46 +104,50 @@ $credential_feedback_for        = static function ( array $profile ) use ( $prov
 		'error'   => $matches ? ( $credential_validation_feedback['error'] ?? null ) : null,
 	);
 };
-$credential_has_overflow_usage  = static function ( array $profile ): bool {
-	$usage = is_array( $profile['usage'] ?? null ) ? $profile['usage'] : array();
-
-	return ! empty( $usage['available'] ) && 3 < (int) ( $usage['total'] ?? 0 ) && is_array( $usage['packages'] ?? null ) && array() !== $usage['packages'];
-};
-$credential_result_visibility   = static function ( array $profile ) use ( $provider, $credential_feedback_for, $credential_has_overflow_usage ): ?bool {
+$credential_result_visibility   = static function ( array $profile ) use ( $provider, $credential_feedback_for ): ?bool {
 	$has_validation = ! empty( $profile['configured'] ) && ! empty( $provider['capabilities']['credentials'] );
-	$has_overflow   = $credential_has_overflow_usage( $profile );
-	if ( ! $has_validation && ! $has_overflow ) {
-		return null;
-	}
 	if ( ! $has_validation ) {
-		return false;
+		return null;
 	}
 	$feedback = $credential_feedback_for( $profile );
 
 	return null !== $feedback['message'] || null !== $feedback['error'];
 };
-$render_credential_package_item = static function ( array $package_usage ) use ( $package_type_labels ): void {
-	$type       = is_string( $package_usage['type'] ?? null ) ? $package_usage['type'] : 'plugin';
-	$identifier = is_string( $package_usage['identifier'] ?? null ) ? $package_usage['identifier'] : '';
-	$edit_url   = is_string( $package_usage['edit_url'] ?? null ) ? $package_usage['edit_url'] : null;
-	$label      = ( $package_type_labels[ $type ] ?? ucfirst( $type ) ) . ': ' . $identifier;
+$render_credential_package_item = static function ( array $package_usage ): void {
+	$identifier   = is_string( $package_usage['identifier'] ?? null ) ? $package_usage['identifier'] : '';
+	$display_name = is_string( $package_usage['display_name'] ?? null ) && '' !== trim( $package_usage['display_name'] )
+		? trim( $package_usage['display_name'] )
+		: $identifier;
+	$edit_url     = is_string( $package_usage['edit_url'] ?? null ) ? $package_usage['edit_url'] : null;
 	if ( null !== $edit_url ) {
 		?>
-		<a href="<?php echo esc_url( $edit_url ); ?>"><?php echo esc_html( $label ); ?></a>
+		<a href="<?php echo esc_url( $edit_url ); ?>"><?php echo esc_html( $display_name ); ?></a>
 		<?php
 		return;
 	}
 	?>
-	<span><?php echo esc_html( $label ); ?><?php echo empty( $package_usage['installed'] ) ? ' ' . esc_html__( '(not installed)', 'ran-booster' ) : ''; ?></span>
+	<span><?php echo esc_html( $display_name ); ?><?php echo empty( $package_usage['installed'] ) ? ' ' . esc_html__( '(not installed)', 'ran-booster' ) : ''; ?></span>
 	<?php
 };
-$credential_delete_base = isset( $credential_return_url ) && is_string( $credential_return_url ) && '' !== $credential_return_url
+$render_repository_locator = static function ( string $locator ): void {
+	$parts = explode( '/', $locator );
+	$last  = count( $parts ) - 1;
+	foreach ( $parts as $index => $part ) {
+		$has_more = $index < $last;
+		echo '<span class="ran-booster-usage-list__locator-part">' . esc_html( $part . ( $has_more ? '/' : '' ) ) . '</span>';
+		if ( $has_more ) {
+			echo '<wbr>';
+		}
+	}
+};
+$credential_delete_base    = isset( $credential_return_url ) && is_string( $credential_return_url ) && '' !== $credential_return_url
 	? $credential_return_url
 	: $credentials_url;
-$render_credential_cell = static function ( array $profile, string $column ) use ( $package_type_labels, $provider, $credentials_url, $credential_delete_base, $provider_mutation_fields, $credential_feedback_for, $credentials_read_only, $file_mods_notice_id, $credential_has_overflow_usage, $render_credential_package_item ): void {
+$render_credential_cell    = static function ( array $profile, string $column ) use ( $package_type_labels, $provider, $credentials_url, $credential_delete_base, $provider_mutation_fields, $credential_feedback_for, $credentials_read_only, $file_mods_notice_id, $render_credential_package_item ): void {
 	if ( 'name' === $column ) {
+		$is_config_managed = 'constant' === ( $profile['source'] ?? null ) || empty( $profile['editable'] );
 		?>
-		<strong><?php echo esc_html( $profile['label'] ); ?></strong>
+		<strong<?php echo $is_config_managed ? ' class="ran-booster-provider-management-table__config-id"' : ''; ?>><?php echo esc_html( $profile['label'] ); ?></strong>
 		<?php if ( '' !== $profile['configuration_label'] ) { ?>
 			<p class="description"><?php echo esc_html( $profile['configuration_label'] ); ?></p>
 		<?php } ?>
@@ -173,30 +176,27 @@ $render_credential_cell = static function ( array $profile, string $column ) use
 
 			return;
 		}
+		if ( 1 === $usage_total && 1 === count( $usage_packages ) && is_array( $usage_packages[0] ) ) {
+			$render_credential_package_item( $usage_packages[0] );
+
+			return;
+		}
+		$usage_omitted = max( 0, $usage_total - count( $usage_packages ) );
 		?>
-		<span class="ran-booster-credential-usage__count"><?php echo esc_html( $profile['usage_label'] ); ?></span>
-		<ul class="ran-booster-credential-usage__list">
-			<?php foreach ( array_slice( $usage_packages, 0, 3 ) as $package_usage ) { ?>
-				<?php if ( is_array( $package_usage ) ) { ?>
-					<li><?php $render_credential_package_item( $package_usage ); ?></li>
+		<details class="ran-booster-usage-disclosure">
+			<summary><?php echo esc_html( $profile['usage_label'] ); ?></summary>
+			<ul class="ran-booster-usage-disclosure__list">
+				<?php foreach ( $usage_packages as $package_usage ) { ?>
+					<?php if ( is_array( $package_usage ) ) { ?>
+						<li><?php $render_credential_package_item( $package_usage ); ?></li>
+					<?php } ?>
 				<?php } ?>
-			<?php } ?>
-		</ul>
-		<?php if ( $credential_has_overflow_usage( $profile ) ) { ?>
-			<?php
-			/* translators: %d: total number of packages using this credential. */
-			$show_all_label = sprintf( __( 'Show all %d', 'ran-booster' ), $usage_total );
-			?>
-			<button
-				type="button"
-				class="button-link ran-booster-credential-usage__toggle"
-				data-ran-booster-credential-usage-toggle
-				data-show-label="<?php echo esc_attr( $show_all_label ); ?>"
-				data-hide-label="<?php esc_attr_e( 'Hide list', 'ran-booster' ); ?>"
-				aria-expanded="false"
-				aria-controls="<?php echo esc_attr( 'ran-booster-credential-usage-all-' . (string) $profile['id'] ); ?>"
-			><?php echo esc_html( $show_all_label ); ?></button>
-		<?php } ?>
+				<?php if ( 0 < $usage_omitted ) { ?>
+					<?php /* translators: %d is the number of additional packages not listed. */ ?>
+					<li class="ran-booster-usage-disclosure__omitted"><?php echo esc_html( sprintf( _n( '%d more package', '%d more packages', $usage_omitted, 'ran-booster' ), $usage_omitted ) ); ?></li>
+				<?php } ?>
+			</ul>
+		</details>
 		<?php
 		return;
 	}
@@ -216,29 +216,6 @@ $render_credential_cell = static function ( array $profile, string $column ) use
 			$credential_validation_message = $feedback['message'];
 			$credential_validation_error   = $feedback['error'];
 			require __DIR__ . '/provider-credential-health.php';
-		}
-		if ( $credential_has_overflow_usage( $profile ) ) {
-			$usage          = is_array( $profile['usage'] ?? null ) ? $profile['usage'] : array();
-			$usage_packages = is_array( $usage['packages'] ?? null ) ? $usage['packages'] : array();
-			$usage_total    = (int) ( $usage['total'] ?? 0 );
-			$usage_omitted  = max( 0, $usage_total - count( $usage_packages ) );
-			?>
-			<div id="<?php echo esc_attr( 'ran-booster-credential-usage-all-' . (string) $profile['id'] ); ?>" class="ran-booster-credential-usage__panel" data-ran-booster-credential-usage-panel hidden>
-				<?php /* translators: 1: credential name, 2: total number of packages using this credential. */ ?>
-				<p class="ran-booster-credential-usage__panel-heading"><strong><?php echo esc_html( sprintf( __( 'Packages using %1$s (%2$d)', 'ran-booster' ), (string) $profile['label'], $usage_total ) ); ?></strong></p>
-				<ul class="ran-booster-credential-usage__full-list">
-					<?php foreach ( $usage_packages as $package_usage ) { ?>
-						<?php if ( is_array( $package_usage ) ) { ?>
-							<li><?php $render_credential_package_item( $package_usage ); ?></li>
-						<?php } ?>
-					<?php } ?>
-					<?php if ( 0 < $usage_omitted ) { ?>
-						<?php /* translators: %d is the number of additional packages not listed. */ ?>
-						<li><?php echo esc_html( sprintf( _n( '%d more package', '%d more packages', $usage_omitted, 'ran-booster' ), $usage_omitted ) ); ?></li>
-					<?php } ?>
-				</ul>
-			</div>
-			<?php
 		}
 		return;
 	}
@@ -302,47 +279,77 @@ $render_credential_cell = static function ( array $profile, string $column ) use
  *
  * @param list<array{repository: string, url: ?string}> $repositories
  */
-$render_push_repositories = static function ( array $repositories ): void {
+$render_push_repositories = static function ( array $repositories, ?string $list_class = null ) use ( $render_repository_locator ): void {
 	?>
-	<ul>
+	<ul<?php echo null !== $list_class ? ' class="' . esc_attr( $list_class ) . '"' : ''; ?>>
 		<?php foreach ( $repositories as $push_repository ) { ?>
 			<li>
 				<?php if ( null === $push_repository['url'] ) { ?>
-					<?php echo esc_html( $push_repository['repository'] ); ?>
+					<?php if ( null !== $list_class ) { ?>
+						<span class="ran-booster-usage-list__locator"><?php $render_repository_locator( $push_repository['repository'] ); ?></span>
+					<?php } else { ?>
+						<?php echo esc_html( $push_repository['repository'] ); ?>
+					<?php } ?>
 				<?php } else { ?>
-					<a href="<?php echo esc_url( $push_repository['url'] ); ?>"><?php echo esc_html( $push_repository['repository'] ); ?></a>
+					<a<?php echo null !== $list_class ? ' class="ran-booster-usage-list__locator"' : ''; ?> href="<?php echo esc_url( $push_repository['url'] ); ?>"><?php $render_repository_locator( $push_repository['repository'] ); ?></a>
 				<?php } ?>
 			</li>
 		<?php } ?>
 	</ul>
 	<?php
 };
-$render_webhook_cell      = static function ( array $profile, string $column ) use ( $render_push_repositories, $provider, $delete_webhook_interaction_values, $provider_mutation_fields, $credentials_read_only, $file_mods_notice_id ): void {
+$render_webhook_cell      = static function ( array $profile, string $column ) use ( $render_push_repositories, $render_repository_locator, $provider, $delete_webhook_interaction_values, $provider_mutation_fields, $credentials_read_only, $file_mods_notice_id ): void {
 	if ( 'name' === $column ) {
+		$is_config_managed = 'constant' === ( $profile['source'] ?? null ) || empty( $profile['editable'] );
 		?>
-		<strong><?php echo esc_html( $profile['label'] ); ?></strong>
+		<strong<?php echo $is_config_managed ? ' class="ran-booster-provider-management-table__config-id"' : ''; ?>><?php echo esc_html( $profile['label'] ); ?></strong>
 		<?php
 		return;
 	}
 
 	if ( 'scope' === $column ) {
-		echo esc_html( $profile['scope_label'] . ' · ' . $profile['target'] );
+		?>
+		<span><?php echo esc_html( $profile['scope_label'] . ' · ' ); ?><?php $render_repository_locator( (string) $profile['target'] ); ?></span>
+		<?php
 
 		return;
 	}
 
 	if ( 'usage' === $column ) {
-		echo esc_html( $profile['usage_label'] );
 		$push_repositories = is_array( $profile['push_repositories'] ?? null ) ? $profile['push_repositories'] : array();
-		if ( array() !== $push_repositories ) {
+		$push_count        = count( $push_repositories );
+		if ( 1 === $push_count ) {
+			$push_repository = $push_repositories[0];
+			if ( null === $push_repository['url'] ) {
+				?>
+				<span class="ran-booster-usage-list__locator"><?php $render_repository_locator( $push_repository['repository'] ); ?></span>
+				<?php
+			} else {
+				?>
+				<a class="ran-booster-usage-list__locator" href="<?php echo esc_url( $push_repository['url'] ); ?>"><?php $render_repository_locator( $push_repository['repository'] ); ?></a>
+				<?php
+			}
+
+			return;
+		}
+		if ( 1 < $push_count ) {
 			?>
-			<details class="ran-booster-disclosure ran-booster-webhook-secret-repositories">
-				<?php /* translators: %d: number of Branch repositories whose pushes the secret may sign. */ ?>
-				<summary><?php echo esc_html( sprintf( _n( '%d Branch repository', '%d Branch repositories', count( $push_repositories ), 'ran-booster' ), count( $push_repositories ) ) ); ?></summary>
-				<div class="ran-booster-disclosure__body"><?php $render_push_repositories( $push_repositories ); ?></div>
+			<details class="ran-booster-usage-disclosure ran-booster-webhook-secret-repositories">
+				<?php /* translators: %d is the number of repositories. */ ?>
+				<summary><?php echo esc_html( sprintf( _n( '%d repository', '%d repositories', $push_count, 'ran-booster' ), $push_count ) ); ?></summary>
+				<?php $render_push_repositories( $push_repositories, 'ran-booster-usage-disclosure__list' ); ?>
 			</details>
 			<?php
+			return;
 		}
+		$usage       = is_array( $profile['usage'] ?? null ) ? $profile['usage'] : array();
+		$usage_total = ! empty( $usage['available'] ) ? (int) ( $usage['total'] ?? 0 ) : -1;
+		if ( 0 === $usage_total ) {
+			\RAN\Admin\Component\StatusBadge::print_intent( __( 'Not used', 'ran-booster' ), 'none' );
+
+			return;
+		}
+		echo esc_html( $profile['usage_label'] );
 
 		return;
 	}
@@ -685,42 +692,6 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			<?php require __DIR__ . '/provider-public-lookup-profile.php'; ?>
 		<?php } ?>
 
-		<?php if ( $has_webhook_settings ) { ?>
-			<section class="ran-booster-provider-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-webhook-secrets-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-				<header class="ran-booster-provider-section__header">
-					<h3 id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title"><?php esc_html_e( 'Webhook secrets', 'ran-booster' ); ?></h3>
-					<p class="ran-booster-section__description"><?php esc_html_e( 'Webhook secrets verify repository webhook deliveries.', 'ran-booster' ); ?></p>
-				</header>
-				<div class="ran-booster-provider-section__body">
-					<?php
-					$status_summary_renderer->render(
-						$webhook_summary['tone'],
-						$webhook_summary['heading'],
-						$webhook_summary['description'],
-						static function () use ( $secrets_url, $storage_unavailable, $webhook_row_count, $credentials_read_only, $file_mods_notice_id ): void {
-							if ( 0 === $webhook_row_count ) {
-								if ( $credentials_read_only ) {
-									?>
-									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
-									<?php
-								} else {
-									?>
-									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
-									<?php
-								}
-							} elseif ( ! $storage_unavailable ) {
-								?>
-								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $secrets_url ); ?>"><?php esc_html_e( 'Manage webhook secrets', 'ran-booster' ); ?></a>
-									<?php
-							}
-						},
-						$webhook_summary['status']
-					);
-			?>
-				</div>
-			</div></div></section>
-		<?php } ?>
-
 		<?php if ( $repository_integration_available ) { ?>
 			<section class="ran-booster-provider-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-integrations-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 				<header class="ran-booster-provider-section__header">
@@ -741,9 +712,8 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 							<ul class="filter-links ran-section-navigation ran-section-navigation--thin">
 							<?php
 							foreach ( array(
-								'status'           => __( 'Status', 'ran-booster' ),
-								'repositories'     => __( 'Repositories', 'ran-booster' ),
-								'webhook-receiver' => __( 'Webhook receiver', 'ran-booster' ),
+								'repositories'   => __( 'Repositories', 'ran-booster' ),
+								'push-to-deploy' => __( 'Push-to-Deploy', 'ran-booster' ),
 							) as $task => $label ) {
 								?>
 								<li><a class="ran-wp-ui-box-sizing ran-wp-ui-reset-a ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-link is-unstyled ran-booster-provider-task-tab ran-section-navigation__link<?php echo $provider_task === $task ? ' current' : ''; ?>" href="<?php echo esc_url( $task_urls[ $task ] ); ?>" hx-get="<?php echo esc_url( $task_request_urls[ $task ] ); ?>" data-ran-booster-provider-task="<?php echo esc_attr( $task ); ?>" aria-controls="ran-booster-provider-task-panel" <?php echo $provider_task === $task ? 'aria-current="page"' : ''; ?>><?php echo esc_html( $label ); ?></a></li>
@@ -758,30 +728,20 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 							<p><?php esc_html_e( 'Booster could not load that Git provider view. The current view is unchanged; choose the task again to retry.', 'ran-booster' ); ?></p>
 						</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 
-						<?php if ( 'status' === $provider_task ) { ?>
-							<section id="ran-booster-provider-task-panel" class="ran-booster-provider-task-panel" data-ran-booster-provider-task="status" aria-labelledby="ran-booster-provider-status-heading">
-							<div class="ran-booster-provider-task-panel__heading">
-								<div>
-									<h4 id="ran-booster-provider-status-heading" class="ran-booster-section__title"><?php esc_html_e( 'Status', 'ran-booster' ); ?></h4>
-								</div>
-							</div>
-							<?php
-							$release_package_count            = (int) $repository_integration_summary['release_packages'];
-							$workflow_review_count            = (int) $repository_integration_summary['release_workflows_needing_review'];
-							$branch_repo_count                = is_int( $branch_repository_count ?? null ) ? $branch_repository_count : 0;
-							$verified_branch_repo_count       = is_int( $verified_branch_repository_count ?? null ) ? $verified_branch_repository_count : 0;
-							$automatic_packages               = is_array( $automatic_branch_packages ?? null ) ? $automatic_branch_packages : array();
-							$automatic_packages_omitted_count = is_int( $automatic_branch_packages_omitted ?? null ) ? $automatic_branch_packages_omitted : 0;
-							$site_reason_code_list            = is_array( $webhook_site_reason_codes ?? null ) ? $webhook_site_reason_codes : array();
-							$secrets_over_limit               = true === ( $webhook_over_limit ?? false );
-							?>
-							<?php $render_webhook_delivery_notice(); ?>
-							<?php if ( ! $repository_inventory_available ) { ?>
-								<p><?php esc_html_e( 'Repository inventory is unavailable; shown records may be incomplete.', 'ran-booster' ); ?></p>
-							<?php } ?>
-							<?php if ( ! empty( $provider['capabilities']['webhooks'] ) ) { ?>
+						<?php if ( 'push-to-deploy' === $provider_task ) { ?>
+							<section id="ran-booster-provider-task-panel" class="ran-booster-provider-task-panel" data-ran-booster-provider-task="push-to-deploy" aria-labelledby="ran-booster-webhook-instructions-heading">
+							<?php if ( empty( $provider['capabilities']['webhooks'] ) ) { ?>
+								<h4 id="ran-booster-webhook-instructions-heading" class="ran-booster-section__title"><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></h4>
+								<p><?php esc_html_e( 'Push-to-Deploy guidance is unavailable for this provider.', 'ran-booster' ); ?></p>
+							<?php } else { ?>
 								<?php
-								$push_readiness = \RAN\Admin\WebhookManagement\WebhookReadiness::push_readiness_summary(
+								$branch_repo_count                = is_int( $branch_repository_count ?? null ) ? $branch_repository_count : 0;
+								$verified_branch_repo_count       = is_int( $verified_branch_repository_count ?? null ) ? $verified_branch_repository_count : 0;
+								$automatic_packages               = is_array( $automatic_branch_packages ?? null ) ? $automatic_branch_packages : array();
+								$automatic_packages_omitted_count = is_int( $automatic_branch_packages_omitted ?? null ) ? $automatic_branch_packages_omitted : 0;
+								$site_reason_code_list            = is_array( $webhook_site_reason_codes ?? null ) ? $webhook_site_reason_codes : array();
+								$secrets_over_limit               = true === ( $webhook_over_limit ?? false );
+								$push_readiness                   = \RAN\Admin\WebhookManagement\WebhookReadiness::push_readiness_summary(
 									$webhook_assistance_provider_capable,
 									$webhook_assistance_site_ready,
 									$site_reason_code_list,
@@ -792,11 +752,23 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 									$verified_branch_repo_count
 								);
 								?>
+							<div class="ran-booster-provider-task-panel__heading">
+								<div>
+									<h4 id="ran-booster-webhook-instructions-heading" class="ran-booster-section__title"><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></h4>
+									<p class="ran-booster-section__description"><?php esc_html_e( 'This Git provider uses one shared receiver on this site. Set up and validate each repository from Repositories.', 'ran-booster' ); ?></p>
+								</div>
+							</div>
+								<?php $render_webhook_delivery_notice(); ?>
 								<div data-ran-booster-ui-disclosure="provider-push-readiness" data-ran-booster-ui-disclosure-density="compact">
 									<details data-ran-booster-ui-disclosure-fallback class="ran-booster-provider-disclosure ran-booster-disclosure ran-booster-push-readiness-disclosure"<?php echo $push_readiness['open'] ? ' open' : ''; ?>>
 										<summary>
-											<span data-ran-booster-ui-disclosure-heading="h5"><?php echo esc_html( $push_readiness['summary'] ); ?></span>
-											<span data-ran-booster-ui-disclosure-meta><?php \RAN\Admin\Component\StatusBadge::print_intent( $push_readiness['badge'], $push_readiness['badge_intent'] ); ?></span>
+											<span data-ran-booster-ui-disclosure-heading="h5"><?php esc_html_e( 'Readiness', 'ran-booster' ); ?></span>
+											<span data-ran-booster-ui-disclosure-meta>
+												<?php if ( ! in_array( $push_readiness['state'], array( 'set_up', 'neutral' ), true ) ) { ?>
+													<span class="ran-booster-push-readiness-disclosure__summary"><?php echo esc_html( $push_readiness['summary'] ); ?></span>
+												<?php } ?>
+												<?php \RAN\Admin\Component\StatusBadge::print_intent( $push_readiness['badge'], $push_readiness['badge_intent'] ); ?>
+											</span>
 										</summary>
 										<div data-ran-booster-ui-disclosure-content class="ran-booster-provider-disclosure__body ran-booster-disclosure__body">
 											<dl class="ran-booster-repository-integration-status ran-booster-summary-grid">
@@ -844,44 +816,6 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 										</div>
 									</details>
 								</div>
-							<?php } ?>
-							<?php if ( 0 < $release_package_count || 0 < $workflow_review_count ) { ?>
-							<dl class="ran-booster-repository-integration-status ran-booster-summary-grid">
-								<?php if ( 0 < $release_package_count ) { ?>
-									<div><dt><?php esc_html_e( 'Release packages recorded', 'ran-booster' ); ?></dt><dd>
-									<?php
-										$release_count_label = sprintf( /* translators: %d is the number of recorded release packages. */ _n( '%d package', '%d packages', $release_package_count, 'ran-booster' ), $release_package_count );
-										echo esc_html(
-											! $repository_inventory_available || ! empty( $repository_integration_summary['release_totals_incomplete'] )
-											? sprintf( /* translators: %s is the lower-bound package count. */ __( 'At least %s; exact totals unavailable.', 'ran-booster' ), $release_count_label )
-											: $release_count_label
-										);
-									?>
-										</dd></div>
-								<?php } ?>
-								<?php if ( 0 < $workflow_review_count ) { ?>
-									<div><dt><?php esc_html_e( 'Release workflow observations', 'ran-booster' ); ?></dt><dd><?php echo esc_html( sprintf( /* translators: %d is the number of observations needing review. */ _n( '%d observation shown needs review; coverage may be incomplete.', '%d observations shown need review; coverage may be incomplete.', $workflow_review_count, 'ran-booster' ), $workflow_review_count ) ); ?></dd></div>
-								<?php } ?>
-							</dl>
-							<?php } ?>
-							<?php if ( ! empty( $repository_integration_summary['release_workflows_inventory_incomplete'] ) ) { ?>
-								<p><?php esc_html_e( 'Release workflow observations are incomplete because some package details are omitted.', 'ran-booster' ); ?></p>
-							<?php } ?>
-							<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $activity_url ); ?>"><?php esc_html_e( 'View Activity', 'ran-booster' ); ?></a></p>
-					</section>
-				<?php } elseif ( 'webhook-receiver' === $provider_task ) { ?>
-					<section id="ran-booster-provider-task-panel" class="ran-booster-provider-task-panel" data-ran-booster-provider-task="webhook-receiver" aria-labelledby="ran-booster-webhook-instructions-heading">
-							<?php if ( empty( $provider['capabilities']['webhooks'] ) ) { ?>
-								<h4 id="ran-booster-webhook-instructions-heading" class="ran-booster-section__title"><?php esc_html_e( 'Webhook receiver', 'ran-booster' ); ?></h4>
-								<p><?php esc_html_e( 'Webhook receiver guidance is unavailable for this provider.', 'ran-booster' ); ?></p>
-							<?php } else { ?>
-							<div class="ran-booster-provider-task-panel__heading">
-								<div>
-									<h4 id="ran-booster-webhook-instructions-heading" class="ran-booster-section__title"><?php esc_html_e( 'Webhook receiver', 'ran-booster' ); ?></h4>
-									<p class="ran-booster-section__description"><?php esc_html_e( 'This Git provider uses one shared receiver on this site. Set up and validate each repository from Repositories.', 'ran-booster' ); ?></p>
-								</div>
-							</div>
-								<?php $render_webhook_delivery_notice(); ?>
 								<?php
 								$receiver_rows = array_values(
 									array_filter(
@@ -994,8 +928,44 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 								</div>
 								<?php } ?>
 							</div></div></section>
+								<?php if ( $has_webhook_settings ) { ?>
+									<section class="ran-booster-settings-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-webhook-secrets-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+										<header class="ran-booster-settings-section__header">
+											<h5 id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title"><?php esc_html_e( 'Webhook secrets', 'ran-booster' ); ?></h5>
+											<p class="ran-booster-section__description"><?php esc_html_e( 'Webhook secrets verify repository webhook deliveries.', 'ran-booster' ); ?></p>
+										</header>
+										<div class="ran-booster-settings-section__body">
+											<?php
+											$status_summary_renderer->render(
+												$webhook_summary['tone'],
+												$webhook_summary['heading'],
+												$webhook_summary['description'],
+												static function () use ( $secrets_url, $storage_unavailable, $webhook_row_count, $credentials_read_only, $file_mods_notice_id ): void {
+													if ( 0 === $webhook_row_count ) {
+														if ( $credentials_read_only ) {
+															?>
+															<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
+															<?php
+														} else {
+															?>
+															<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
+															<?php
+														}
+													} elseif ( ! $storage_unavailable ) {
+														?>
+														<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $secrets_url ); ?>"><?php esc_html_e( 'Manage webhook secrets', 'ran-booster' ); ?></a>
+														<?php
+													}
+												},
+												$webhook_summary['status']
+											);
+									?>
+										</div>
+									</div></div></section>
+								<?php } ?>
 							<?php } ?>
-				</section>
+							<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $activity_url ); ?>"><?php esc_html_e( 'View Activity', 'ran-booster' ); ?></a></p>
+					</section>
 				<?php } else { ?>
 					<section id="ran-booster-provider-task-panel" class="ran-booster-provider-task-panel" data-ran-booster-provider-task="repositories" aria-labelledby="ran-booster-managed-webhook-repositories-heading">
 						<div class="ran-booster-provider-task-panel__heading">
@@ -1004,19 +974,22 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 								<p class="ran-booster-section__description"><?php echo esc_html( $repository_webhook_description ); ?></p>
 							</div>
 						</div>
-						<?php
-						foreach ( is_array( $repository_enrichment_warnings ?? null ) ? $repository_enrichment_warnings : array() as $enrichment_warning ) {
-							?>
+							<?php
+							foreach ( is_array( $repository_enrichment_warnings ?? null ) ? $repository_enrichment_warnings : array() as $enrichment_warning ) {
+								?>
 							<div class="notice notice-warning inline ran-booster-provider__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-repository-enrichment-warning="<?php echo esc_attr( $enrichment_warning['step'] ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">
 								<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
 									<p><?php echo wp_kses_post( $enrichment_warning['message_html'] ); ?></p>
 								</div>
 								<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
 							</div>
-							<?php
-						}
-						?>
-						<?php if ( array() !== $repository_table_rows ) { ?>
+								<?php
+							}
+							?>
+							<?php if ( array() !== $repository_table_rows ) { ?>
+								<?php if ( ! $repository_inventory_available ) { ?>
+									<p class="description"><?php esc_html_e( 'Repository inventory is unavailable; shown records may be incomplete.', 'ran-booster' ); ?></p>
+								<?php } ?>
 							<div class="ran-booster-collection">
 							<div class="ran-booster-provider-repository-tools ran-booster-collection__toolbar">
 								<label class="screen-reader-text" for="ran-booster-provider-repository-search"><?php esc_html_e( 'Filter managed repositories', 'ran-booster' ); ?></label>
@@ -1028,7 +1001,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 									<?php echo esc_html( $repository_row_count_label ); ?>
 								</span>
 							</div>
-							<?php $repository_table_renderer->render( 'ran-booster-managed-webhook-repositories-heading', $repository_table_rows ); ?>
+								<?php $repository_table_renderer->render( 'ran-booster-managed-webhook-repositories-heading', $repository_table_rows ); ?>
 							</div>
 						<?php } elseif ( $repository_inventory_available ) { ?>
 							<div class="ran-booster-provider-empty-actions">

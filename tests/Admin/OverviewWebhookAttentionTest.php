@@ -41,6 +41,7 @@ final class OverviewWebhookAttentionTest extends TestCase {
 		self::assertSame( 'GitHub: owner/auto-repo', $result['items'][0]['label'] );
 		self::assertSame( 'No webhook secret', $result['items'][0]['badge'] );
 		self::assertTrue( $result['items'][0]['critical'] );
+		self::assertNull( $result['items'][0]['time'] );
 		self::assertStringContainsString( 'panel=repositories', $result['items'][0]['url'] );
 		self::assertStringContainsString( 'repository=101', $result['items'][0]['url'] );
 		self::assertStringNotContainsString( 'repository_view', $result['items'][0]['url'] );
@@ -58,6 +59,7 @@ final class OverviewWebhookAttentionTest extends TestCase {
 		self::assertSame( 'Webhook secrets are unavailable', $result['items'][0]['label'] );
 		self::assertSame( 'Webhook secret unavailable', $result['items'][0]['badge'] );
 		self::assertTrue( $result['items'][0]['critical'] );
+		self::assertNull( $result['items'][0]['time'] );
 		self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-storage', $result['items'][0]['url'] );
 	}
 
@@ -132,15 +134,17 @@ final class OverviewWebhookAttentionTest extends TestCase {
 			array()
 		)['attention'];
 
-		// Site-wide receiver failure uses the approved 2026-12-04 wording and is emitted once across providers.
+		// Site-wide receiver failure is mapped to concise Overview subject and condition copy, emitted once across providers.
 		self::assertSame( 1, $result['total'] );
-		self::assertSame( 'This site needs a public HTTPS URL to receive webhooks; manual updates still work.', $result['items'][0]['label'] );
-		self::assertSame( 'Not ready', $result['items'][0]['badge'] );
+		self::assertSame( 'Webhook receiver', $result['items'][0]['label'] );
+		self::assertSame( 'Not ready to receive webhooks', $result['items'][0]['badge'] );
 		self::assertFalse( $result['items'][0]['critical'] );
-		self::assertSame( '/gh?panel=status', $result['items'][0]['url'] );
+		self::assertNull( $result['items'][0]['time'] );
+		self::assertNull( $result['items'][0]['time_datetime'] );
+		self::assertSame( '/gh?panel=push-to-deploy', $result['items'][0]['url'] );
 	}
 
-	public function test_hidden_repository_webhook_attention_more_url_opens_repositories_list_not_single_repository(): void {
+	public function test_multiple_repositories_missing_webhook_secret_group_into_repository_count_tile(): void {
 		$packages = array();
 		for ( $i = 1; $i <= 6; ++$i ) {
 			$packages[] = $this->package( 'gh', 'owner/auto-repo-' . $i, (string) ( 100 + $i ), PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC );
@@ -152,10 +156,13 @@ final class OverviewWebhookAttentionTest extends TestCase {
 			callback_url: 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
 		);
 
-		self::assertSame( 6, $result['total'] );
-		self::assertCount( 5, $result['items'] );
-		self::assertSame( 1, $result['hidden_critical'] );
-		self::assertSame( '/gh?panel=repositories', $result['more_url'] );
+		self::assertSame( 1, $result['total'] );
+		self::assertCount( 1, $result['items'] );
+		self::assertSame( 'GitHub: 6 repositories', $result['items'][0]['label'] );
+		self::assertSame( 'No webhook secret', $result['items'][0]['badge'] );
+		self::assertTrue( $result['items'][0]['critical'] );
+		self::assertNull( $result['items'][0]['time'] );
+		self::assertSame( '/gh?panel=repositories', $result['items'][0]['url'] );
 	}
 
 	#[RunInSeparateProcess]

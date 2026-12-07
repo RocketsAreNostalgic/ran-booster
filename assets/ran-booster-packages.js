@@ -7,6 +7,13 @@
 	const submittedPackageFingerprints = new WeakMap();
 
 	document.addEventListener('click', handlePackageReinstallClick, true);
+	document.addEventListener(
+		'invalid',
+		(event) => {
+			revealBranchSettingsDisclosure(event.target);
+		},
+		true
+	);
 
 	document.addEventListener('ran-booster:enhanced-mutation-idle', (event) => {
 		packageSaveAndCheckSync?.(event.detail?.target);
@@ -104,11 +111,19 @@
 						delete button.dataset.ranBoosterSaveAndCheckBound;
 					}
 				});
+			document
+				.querySelectorAll?.('[data-ran-booster-readopt-shortcut]')
+				.forEach(function (link) {
+					if (link.dataset) {
+						delete link.dataset.ranBoosterReadoptShortcutBound;
+					}
+				});
 		}
 		initPackageLeaveGuard();
 		if (restored) {
 			initPackageSourceUnsavedGuard();
 			initPackageSaveAndCheck();
+			initReadoptShortcuts();
 		}
 	});
 
@@ -127,12 +142,76 @@
 		initPackageMutationForms();
 		initPackageOperationControls();
 		initPackageSourceControls();
+		initBranchSettingsDisclosure();
 		initPackageSourceUnsavedGuard();
 		initPackageLeaveGuard();
 		initPackageSaveAndCheck();
 		initPackageRowReinstallTooltips();
 		initConfirmedPackageRemovals();
+		initReadoptShortcuts();
 		initPackageUpdateProgress();
+	}
+
+	function revealBranchSettingsDisclosure(element) {
+		const host = element?.closest?.(
+			'[data-ran-booster-ui-disclosure="package-branch-settings"]'
+		);
+		if (!host) {
+			return false;
+		}
+		const trigger = host.querySelector?.('[role="button"]');
+		if (trigger?.getAttribute?.('aria-expanded') === 'false') {
+			trigger.click?.();
+			return true;
+		}
+		const details = host.querySelector?.(':scope > details:not([open])');
+		if (!trigger && details) {
+			details.open = true;
+			return true;
+		}
+		return false;
+	}
+
+	function initBranchSettingsDisclosure() {
+		document
+			.querySelectorAll(
+				'[data-ran-booster-ui-disclosure="package-branch-settings"]'
+			)
+			.forEach(function (host) {
+				if (
+					host.dataset?.ranBoosterBranchSettingsDisclosureBound ===
+					'true'
+				) {
+					return;
+				}
+				if (host.dataset) {
+					host.dataset.ranBoosterBranchSettingsDisclosureBound =
+						'true';
+				}
+				const inputs = Array.from(
+					host.querySelectorAll(
+						'.ran-booster-branch-input, .ran-booster-subdirectory-input'
+					)
+				);
+				inputs.forEach(function (input) {
+					const initial = (
+						input.defaultValue ??
+						input.value ??
+						''
+					).trim();
+					const sync = function () {
+						const changed = (input.value || '').trim() !== initial;
+						const invalid =
+							input.getAttribute?.('aria-invalid') === 'true';
+						if (changed || invalid) {
+							revealBranchSettingsDisclosure(input);
+						}
+					};
+					input.addEventListener('input', sync);
+					input.addEventListener('change', sync);
+					sync();
+				});
+			});
 	}
 
 	function initPackageRowReinstallTooltips() {
@@ -872,9 +951,19 @@
 				const notice = (operation ?? field).querySelector(
 					'[data-ran-booster-local-development-warning]'
 				);
-				const reinstall = operation?.querySelector(
-					'[data-ran-booster-settings-reinstall]'
-				);
+				const reinstall =
+					operation?.querySelector?.(
+						'[data-ran-booster-settings-reinstall]'
+					) ||
+					field
+						.closest?.('.ran-booster-package-settings__main')
+						?.querySelector?.(
+							'[data-ran-booster-settings-reinstall]'
+						) ||
+					document.querySelector?.(
+						'[data-ran-booster-settings-reinstall]'
+					) ||
+					null;
 				const wrapper = reinstall?.closest(
 					'.ran-booster-reason-tooltip'
 				);
@@ -891,45 +980,59 @@
 						save.disabled = select.value !== 'disabled';
 					}
 					if (reinstall) {
-						const available =
+						if (
 							reinstall.getAttribute(
-								'data-ran-booster-reinstall-capable'
-							) === '1' && select.value !== 'disabled';
-						// Native disabled blocks the post until the activation guard exists; then aria-disabled keeps it focusable for the tooltip.
-						const guarded =
-							window.ranBoosterReasonTooltipInitialized === true;
-						reinstall.disabled = !available && !guarded;
-						if (guarded || available) {
-							reinstall.removeAttribute('title');
-						} else if (reason) {
-							reinstall.setAttribute('title', reason.textContent);
-						}
-						reinstall.setAttribute(
-							'aria-disabled',
-							available ? 'false' : 'true'
-						);
-						reinstall.setAttribute(
-							'data-update-can-run',
-							available ? '1' : '0'
-						);
-						if (available) {
-							wrapper?.removeAttribute(
-								'data-ran-booster-reason-tooltip'
-							);
-							reinstall.removeAttribute('aria-describedby');
-							if (reason) {
-								reason.hidden = true;
-							}
+								'data-ran-booster-repository-changed'
+							) === '1'
+						) {
+							reinstall.disabled = true;
+							reinstall.setAttribute('aria-disabled', 'true');
+							reinstall.setAttribute('data-update-can-run', '0');
 						} else {
-							wrapper?.setAttribute(
-								'data-ran-booster-reason-tooltip',
-								''
-							);
-							if (reason) {
+							const available =
+								reinstall.getAttribute(
+									'data-ran-booster-reinstall-capable'
+								) === '1' && select.value !== 'disabled';
+							// Native disabled blocks the post until the activation guard exists; then aria-disabled keeps it focusable for the tooltip.
+							const guarded =
+								window.ranBoosterReasonTooltipInitialized ===
+								true;
+							reinstall.disabled = !available && !guarded;
+							if (guarded || available) {
+								reinstall.removeAttribute('title');
+							} else if (reason) {
 								reinstall.setAttribute(
-									'aria-describedby',
-									reason.id
+									'title',
+									reason.textContent
 								);
+							}
+							reinstall.setAttribute(
+								'aria-disabled',
+								available ? 'false' : 'true'
+							);
+							reinstall.setAttribute(
+								'data-update-can-run',
+								available ? '1' : '0'
+							);
+							if (available) {
+								wrapper?.removeAttribute(
+									'data-ran-booster-reason-tooltip'
+								);
+								reinstall.removeAttribute('aria-describedby');
+								if (reason) {
+									reason.hidden = true;
+								}
+							} else {
+								wrapper?.setAttribute(
+									'data-ran-booster-reason-tooltip',
+									''
+								);
+								if (reason) {
+									reinstall.setAttribute(
+										'aria-describedby',
+										reason.id
+									);
+								}
 							}
 						}
 					}
@@ -1142,6 +1245,102 @@
 					}
 				});
 				synchronize();
+			});
+	}
+
+	function initReadoptShortcuts() {
+		document
+			.querySelectorAll?.('[data-ran-booster-readopt-shortcut]')
+			?.forEach(function (link) {
+				if (link.dataset?.ranBoosterReadoptShortcutBound === 'true') {
+					return;
+				}
+				if (link.dataset) {
+					link.dataset.ranBoosterReadoptShortcutBound = 'true';
+				}
+
+				link.addEventListener('click', function (event) {
+					const host = document.querySelector(
+						'[data-ran-booster-ui-disclosure="package-danger-zone"]'
+					);
+					if (!host) {
+						return;
+					}
+					const unlinkForm =
+						host.querySelector('[data-ran-booster-unlink-form]') ||
+						host.querySelector(
+							'form[data-ran-booster-confirmed-package-removal]'
+						);
+					const confirmation = unlinkForm?.querySelector(
+						'[data-ran-booster-package-removal-confirm]'
+					);
+					if (!unlinkForm || !confirmation) {
+						return;
+					}
+
+					event.preventDefault();
+
+					const trigger = host.querySelector(
+						'[role="button"][aria-expanded], button[aria-expanded]'
+					);
+					if (trigger?.getAttribute?.('aria-expanded') === 'false') {
+						trigger.click?.();
+					} else {
+						const details = host.querySelector(
+							':scope > details:not([open]), details:not([open])'
+						);
+						if (!trigger && details) {
+							details.open = true;
+						}
+					}
+
+					let readoptInput = unlinkForm.querySelector(
+						'[data-ran-booster-readopt-input], input[name="ran_booster[readopt]"]'
+					);
+					if (readoptInput) {
+						readoptInput.disabled = false;
+						readoptInput.removeAttribute?.('disabled');
+						readoptInput.value = '1';
+					} else if (typeof document.createElement === 'function') {
+						readoptInput = document.createElement('input');
+						readoptInput.type = 'hidden';
+						readoptInput.name = 'ran_booster[readopt]';
+						readoptInput.value = '1';
+						readoptInput.setAttribute(
+							'data-ran-booster-readopt-input',
+							''
+						);
+						unlinkForm.appendChild?.(readoptInput);
+					}
+
+					const reducedMotion =
+						typeof window !== 'undefined' &&
+						typeof window.matchMedia === 'function' &&
+						window.matchMedia('(prefers-reduced-motion: reduce)')
+							.matches;
+					const scrollTarget =
+						typeof host.scrollIntoView === 'function'
+							? host
+							: confirmation;
+					scrollTarget.scrollIntoView?.({
+						behavior: reducedMotion ? 'auto' : 'smooth',
+						block: 'nearest',
+					});
+					confirmation.focus?.();
+					const ownerDoc = confirmation.ownerDocument;
+					if (
+						typeof window !== 'undefined' &&
+						typeof window.requestAnimationFrame === 'function' &&
+						ownerDoc &&
+						ownerDoc.activeElement !== confirmation
+					) {
+						window.requestAnimationFrame(function () {
+							if (ownerDoc.activeElement !== confirmation) {
+								confirmation.focus?.();
+							}
+						});
+					}
+				});
 			});
 	}
 

@@ -17,6 +17,7 @@
  * @var bool|null $saved_update_uses_credential
  * @var bool|null $repository_branch_check_replayed
  * @var string|null $repository_branch_check_replayed_at
+ * @var array{stored_outcome:?string,stored_at:?string,stored_ts:?int,update_outcome:?string,update_at:?string,update_ts:?int,effective_outcome:?string,effective_at:?string,effective_ts:?int,replay_superseded:bool,branch_check_now:bool,update_evidence_wins:bool,result_outcome:?string,verified:bool,row_credential_label:?string,row_uses_credential:bool,known_message:string,list_message:?string,checked_at:?string,branch_checked_ts:?int,evidence_date_line:?string,notice_outcome:?string}|null $package_branch_check_evidence_projection
  */
 
 defined( 'WPINC' ) || die;
@@ -91,17 +92,19 @@ $receiver_label  = match ( true ) {
 $needs_attention                  = ! $published_release_source
 	&& \RAN\Deployment\DeploymentPolicy::AUTOMATIC->value === $deployment_policy
 	&& ( ! $receiver_ready || ! $identity_ready || ! $secret_ready );
-$branch_check_evidence_projection = \RAN\Admin\PackageStatusProjection::branch_check_evidence(
-	is_array( $repository_branch_check_evidence ?? null ) ? $repository_branch_check_evidence : null,
-	! empty( $provider_unavailable ),
-	isset( $saved_branch_check_credential_label ) && is_string( $saved_branch_check_credential_label ) ? $saved_branch_check_credential_label : null,
-	isset( $saved_branch_check_uses_credential ) ? true === $saved_branch_check_uses_credential : true,
-	isset( $saved_update_credential_label ) && is_string( $saved_update_credential_label ) ? $saved_update_credential_label : null,
-	isset( $saved_update_uses_credential ) ? true === $saved_update_uses_credential : true,
-	$repository_branch_check_outcome,
-	isset( $repository_branch_check_replayed ) && true === $repository_branch_check_replayed,
-	is_string( $repository_branch_check_replayed_at ?? null ) ? $repository_branch_check_replayed_at : null
-);
+$branch_check_evidence_projection = isset( $package_branch_check_evidence_projection ) && is_array( $package_branch_check_evidence_projection )
+	? $package_branch_check_evidence_projection
+	: \RAN\Admin\PackageStatusProjection::branch_check_evidence(
+		is_array( $repository_branch_check_evidence ?? null ) ? $repository_branch_check_evidence : null,
+		! empty( $provider_unavailable ),
+		isset( $saved_branch_check_credential_label ) && is_string( $saved_branch_check_credential_label ) ? $saved_branch_check_credential_label : null,
+		isset( $saved_branch_check_uses_credential ) ? true === $saved_branch_check_uses_credential : true,
+		isset( $saved_update_credential_label ) && is_string( $saved_update_credential_label ) ? $saved_update_credential_label : null,
+		isset( $saved_update_uses_credential ) ? true === $saved_update_uses_credential : true,
+		$repository_branch_check_outcome,
+		isset( $repository_branch_check_replayed ) && true === $repository_branch_check_replayed,
+		is_string( $repository_branch_check_replayed_at ?? null ) ? $repository_branch_check_replayed_at : null
+	);
 $stored_branch_check_outcome      = $branch_check_evidence_projection['stored_outcome'];
 $replay_superseded                = $branch_check_evidence_projection['replay_superseded'];
 $branch_check_result              = $branch_check_evidence_projection['result_outcome'];
@@ -126,39 +129,43 @@ $saved_branch_value = isset( $saved_branch_value ) && is_string( $saved_branch_v
 $branch_check_known = $branch_check_evidence_projection['known_message'];
 $evidence_date_line = $branch_check_evidence_projection['evidence_date_line'];
 // Escaped links to the packages that disagree about this repository's identity.
-$identity_conflict_links   = array_map(
+$identity_conflict_links             = array_map(
 	static fn ( array $other ): string => '<a href="' . esc_url( (string) $other['settings_url'] ) . '">' . esc_html( (string) $other['display_name'] ) . '</a>',
 	array_values( array_filter( is_array( $package_branch_readiness['identity_conflicts'] ?? null ) ? $package_branch_readiness['identity_conflicts'] : array(), 'is_array' ) )
 );
-$repository_confirm_result = is_array( $repository_confirm_result ?? null ) ? $repository_confirm_result : null;
-$repository_confirm_intent = match ( $repository_confirm_result['outcome'] ?? null ) {
-	'current' => 'success',
-	'renamed' => 'info',
-	'different' => 'warning',
-	default => 'error',
-};
-// Escaped HTML; the comparison names both IDs, and only the provider's answer can show a new repository name.
-$repository_confirm_message = match ( $repository_confirm_result['outcome'] ?? null ) {
-	null => null,
-	'current' => esc_html__( 'The Git provider confirms this package\'s repository ID is current.', 'ran-booster' ),
-	'renamed' => sprintf(
-		// A Disabled save keeps the stored name without asking the provider, so only a Manual or Automatic save records the new one.
-		\RAN\Deployment\DeploymentPolicy::DISABLED->value === ( $stored_deployment_policy ?? $deployment_policy ?? null )
-			/* translators: %s: the repository's current name on the Git provider. */
-			? esc_html__( 'The Git provider confirms this package\'s repository ID. The repository is now named %s. To record the new name, set Updates to Manual or Automatic and save the package settings.', 'ran-booster' )
-			/* translators: %s: the repository's current name on the Git provider. */
-			: esc_html__( 'The Git provider confirms this package\'s repository ID. The repository is now named %s; save the package settings to record the new name.', 'ran-booster' ),
-		'<code>' . esc_html( (string) ( $repository_confirm_result['repository'] ?? '' ) ) . '</code>'
-	),
-	'different' => sprintf(
-		/* translators: 1: repository name, 2: repository ID the provider reports, 3: repository ID this package records. */
-		esc_html__( 'The Git provider has a different repository at %1$s (ID %2$s) than the one this package records (ID %3$s). A repository created again under an old name may belong to someone else. To use it, stop managing this package and adopt it again.', 'ran-booster' ),
-		'<code>' . esc_html( (string) ( $repository_confirm_result['repository'] ?? '' ) ) . '</code>',
-		'<code>' . esc_html( (string) ( $repository_confirm_result['repository_id'] ?? '' ) ) . '</code>',
-		'<code>' . esc_html( $persisted_repository_id ) . '</code>'
-	),
-	default => esc_html__( 'Booster couldn\'t look the repository up on the Git provider. Try again later.', 'ran-booster' ),
-};
+$repository_confirm_result           = ! $published_release_source && ! $replay_superseded && is_array( $repository_confirm_result ?? null ) ? $repository_confirm_result : null;
+$repository_confirm_notice           = \RAN\Admin\PackageStatusProjection::repository_confirm_notice(
+	$repository_confirm_result,
+	$persisted_repository_id,
+	is_string( $stored_deployment_policy ?? null ) ? $stored_deployment_policy : ( is_string( $deployment_policy ?? null ) ? $deployment_policy : null )
+);
+$branch_repository_changed_state     = $published_release_source
+	? array(
+		'blocked'                => false,
+		'notice_id'              => '',
+		'suppress_generic_error' => false,
+	)
+	: \RAN\Admin\PackageStatusProjection::repository_changed_state(
+		$repository_confirm_result,
+		$branch_check_result,
+		$branch_check_evidence_projection['notice_outcome']
+	);
+$branch_repository_changed_blocked   = $branch_repository_changed_state['blocked'];
+$branch_repository_changed_notice_id = $branch_repository_changed_state['notice_id'];
+if ( $branch_repository_changed_state['suppress_generic_error'] ) {
+	$repository_branch_check_message = null;
+}
+$branch_checked_ts   = $branch_check_evidence_projection['branch_checked_ts'];
+$branch_checked_on   = null !== $branch_checked_ts
+	? \RAN\Admin\PackageStatusProjection::format_site_datetime( $branch_checked_ts )
+	: '';
+$branch_checked_html = null !== $branch_checked_ts && '' !== $branch_checked_on
+	? sprintf(
+		/* translators: %s is the date and time of the last check. */
+		esc_html__( 'Checked %s', 'ran-booster' ),
+		'<time datetime="' . esc_attr( gmdate( 'Y-m-d\TH:i:s\Z', $branch_checked_ts ) ) . '">' . esc_html( $branch_checked_on ) . '</time>'
+	)
+	: '';
 $saved_repository_message = $identity_ready
 	? sprintf(
 		/* translators: 1: branch name, 2: what Booster knows about it. */
@@ -169,10 +176,10 @@ $saved_repository_message = $identity_ready
 	: ( '' === $persisted_repository_id
 		? esc_html__( 'No repository ID is saved for this package. To record one, stop managing it and adopt it again.', 'ran-booster' )
 		: ( array() === $identity_conflict_links
-			? esc_html__( 'Other packages record a different name or ID for this repository. Use Confirm repository.', 'ran-booster' )
+			? esc_html__( 'Other packages record a different name or ID for this repository. Use Check now.', 'ran-booster' )
 			: sprintf(
 				/* translators: %s: comma-separated links to the other packages. */
-				_n( '%s records a different name or ID for this repository. Use Confirm repository.', '%s record a different name or ID for this repository. Use Confirm repository.', count( $identity_conflict_links ), 'ran-booster' ),
+				_n( '%s records a different name or ID for this repository. Use Check now.', '%s record a different name or ID for this repository. Use Check now.', count( $identity_conflict_links ), 'ran-booster' ),
 				implode( ', ', $identity_conflict_links )
 			) ) );
 // The subfolder row uses this request's un-superseded check, else a stored "not found" or "could not be checked"; a stored pass may have left the subfolder for later, so it says nothing.
@@ -227,14 +234,16 @@ $branch_awaiting_push    = \RAN\Admin\PackagePagePresenter::awaiting_first_push(
 $push_setup_url          = $repository_detail_available && current_user_can( 'manage_options' ) ? $provider_settings_url : null;
 $automatic_updates_ready = $receiver_ready && $identity_ready && $secret_ready;
 $webhook_state_class     = match ( true ) {
-	$published_release_source => 'is-pending',
+	$published_release_source  => 'is-neutral',
 	! $automatic_updates_ready => 'is-warning',
-	$branch_awaiting_push     => 'is-neutral',
-	default                   => 'is-ok',
+	$branch_awaiting_push      => 'is-pending',
+	default                    => 'is-ok',
 };
 $branch_readiness_open  = $needs_attention
 	|| in_array( $repository_state_class, array( 'is-warning', 'is-error' ), true )
-	|| in_array( $subdirectory_state_class, array( 'is-warning', 'is-error' ), true );
+	|| in_array( $subdirectory_state_class, array( 'is-warning', 'is-error' ), true )
+	|| null !== $repository_confirm_notice
+	|| $branch_repository_changed_blocked;
 $readiness_package_type = isset( $package_view ) && is_object( $package_view ) && is_callable( array( $package_view, 'get_type' ) )
 	? (string) $package_view->get_type()
 	: '';
@@ -244,6 +253,20 @@ $readiness_package_id   = isset( $identifier_value ) && is_string( $identifier_v
 $readiness_session_key  = '' !== $readiness_package_type && '' !== $readiness_package_id
 	? 'branch:' . $readiness_package_type . ':' . $readiness_package_id
 	: '';
+$readopt_url            = $is_package_edit
+	&& null !== $repository_confirm_notice
+	&& 'different' === $repository_confirm_notice['outcome']
+	&& '' !== $readiness_package_id
+	&& \RAN\Admin\PackageStatusProjection::can_readopt( $readiness_package_type )
+	? add_query_arg(
+		array(
+			'page'    => $package_view->get_page_slug(),
+			'package' => rawurlencode( $readiness_package_id ),
+			'readopt' => '1',
+		) + array_map( 'rawurlencode', is_array( $package_return_args ?? null ) ? $package_return_args : array() ),
+		$package_view->get_admin_url()
+	) . '#ran-booster-danger-zone'
+	: null;
 // Escaped HTML; the attention and no-push states link to the repository's webhook setup, which the Manage webhooks button also opens.
 $webhook_message = match ( true ) {
 	$published_release_source => esc_html__( 'Pushes are ignored while Releases is active.', 'ran-booster' ),
@@ -286,7 +309,7 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 				<li class="ran-booster-readiness-item <?php echo esc_attr( $repository_state_class ); ?>">
 					<?php \RAN\Admin\Component\NoticeIcon::print_state( $repository_state_class ); ?>
 					<strong><?php esc_html_e( 'Saved repository', 'ran-booster' ); ?></strong>
-					<span>
+					<span id="ran-booster-branch-saved-repository-status">
 						<?php echo wp_kses_post( $saved_repository_message ); ?>
 						<?php if ( null !== $evidence_date_line ) { ?>
 							<br/><span><?php echo esc_html( $evidence_date_line ); ?></span>
@@ -340,6 +363,17 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 					</div>
 					<?php \RAN\Admin\Component\NoticeIcon::print_intent( $repository_branch_check_intent ); ?>
 				</div>
+				<?php if ( null !== $repository_confirm_notice ) { ?>
+					<div id="ran-booster-repository-confirm-result" class="notice notice-<?php echo esc_attr( $repository_confirm_notice['intent'] ); ?> inline ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $repository_confirm_notice['intent'] ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $repository_confirm_notice['intent'] ); ?>" role="status" tabindex="-1">
+						<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo wp_kses_post( $repository_confirm_notice['html'] ); ?></p></div>
+						<?php if ( null !== $readopt_url ) { ?>
+							<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
+								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', true, true ) . ' ran-wp-ui-notice__action-button' ); ?>" href="<?php echo esc_url( $readopt_url ); ?>" data-ran-booster-readopt-shortcut><?php esc_html_e( 'Stop managing and adopt again', 'ran-booster' ); ?></a>
+							</div>
+						<?php } ?>
+						<?php \RAN\Admin\Component\NoticeIcon::print_intent( $repository_confirm_notice['intent'] ); ?>
+					</div>
+				<?php } ?>
 				<?php if ( $is_package_edit && is_array( $repository_branch_check_args ?? null ) ) { ?>
 					<form method="get" action="<?php echo esc_url( $package_view->get_admin_url() . '#ran-booster-branch-readiness' ); ?>" class="ran-booster-branch-readiness-check-form" data-ran-booster-submit-busy>
 						<?php
@@ -360,36 +394,20 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 						<?php } ?>
 						data-ran-booster-busy-label="<?php echo esc_attr( __( 'Checking…', 'ran-booster' ) ); ?>"
 						data-ran-booster-busy-message="<?php echo esc_attr( __( 'Checking the branch. This can take a few seconds.', 'ran-booster' ) ); ?>"
-						><?php esc_html_e( 'Check branch', 'ran-booster' ); ?></button>
+						><?php esc_html_e( 'Check now', 'ran-booster' ); ?></button>
 						<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 					</form>
 				<?php } ?>
-				<?php if ( null !== $repository_confirm_message ) { ?>
-					<div id="ran-booster-repository-confirm-result" class="notice notice-<?php echo esc_attr( $repository_confirm_intent ); ?> inline ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $repository_confirm_intent ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $repository_confirm_intent ); ?>" role="status" tabindex="-1">
-						<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo wp_kses_post( $repository_confirm_message ); ?></p></div>
-						<?php \RAN\Admin\Component\NoticeIcon::print_intent( $repository_confirm_intent ); ?>
-					</div>
+				<?php if ( '' !== $branch_checked_html ) { ?>
+					<span class="ran-booster-readiness-actions__meta"><?php echo wp_kses( $branch_checked_html, array( 'time' => array( 'datetime' => true ) ) ); ?></span>
 				<?php } ?>
-				<?php if ( $is_package_edit && $identity_conflict && empty( $provider_unavailable ) && is_array( $repository_confirm_args ?? null ) ) { ?>
-					<form method="get" action="<?php echo esc_url( $package_view->get_admin_url() . '#ran-booster-repository-confirm-result' ); ?>" data-ran-booster-submit-busy>
-						<?php
-						foreach ( array(
-							'page'        => $package_view->get_page_slug(),
-							'package'     => $identifier_value,
-							'source_view' => 'branch',
-						) + $repository_confirm_args + ( $package_return_args ?? array() ) as $confirm_field => $confirm_value ) {
-							?>
-							<input type="hidden" name="<?php echo esc_attr( (string) $confirm_field ); ?>" value="<?php echo esc_attr( (string) $confirm_value ); ?>">
-						<?php } ?>
-						<button type="submit" id="ran-booster-repository-confirm" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Confirming…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Looking the repository up on the Git provider.', 'ran-booster' ) ); ?>"><?php esc_html_e( 'Confirm repository', 'ran-booster' ); ?></button>
-						<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
-					</form>
-				<?php } ?>
-				<?php if ( $repository_detail_available ) { ?>
-					<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $provider_settings_url ); ?>"><?php echo esc_html( $webhook_action_label ); ?></a>
-				<?php } else { ?>
-					<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true"><?php echo esc_html( $webhook_action_label ); ?></button>
-				<?php } ?>
+				<span class="ran-booster-readiness-actions__end">
+					<?php if ( $repository_detail_available ) { ?>
+						<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $provider_settings_url ); ?>"><?php echo esc_html( $webhook_action_label ); ?></a>
+					<?php } else { ?>
+						<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true"><?php echo esc_html( $webhook_action_label ); ?></button>
+					<?php } ?>
+				</span>
 			</div>
 			</div>
 		</details>

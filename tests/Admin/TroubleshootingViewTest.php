@@ -689,7 +689,7 @@ final class TroubleshootingViewTest extends TestCase {
 					'Name'   => 'A',
 					'Active' => 'Yes',
 				),
-				array( 'Storage healthy', 'stable', 'ok' ),
+				array( 'Healthy', 'stable', 'ok' ),
 				array( 'Checks enabled', 'stable', 'ok' ),
 				array( 'Active', 'stable', 'ok' ),
 			),
@@ -2779,14 +2779,29 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'ran-booster-page-shell ran-booster-provider', $html );
 		foreach ( array( 'gh', 'bb', 'other' ) as $code ) {
 			$provider['code'] = $code;
+			$provider_task    = 'repositories';
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/provider.php';
 			$rendered = (string) ob_get_clean();
-			foreach ( array( 'ran-booster-access-tokens-heading', 'ran-booster-webhook-secrets-heading', 'ran-booster-repository-integrations-heading' ) as $heading ) {
+			foreach ( array( 'ran-booster-access-tokens-heading', 'ran-booster-repository-integrations-heading' ) as $heading ) {
 				self::assertSame( 1, preg_match( '/<section[^>]*data-ran-booster-card="provider"[^>]*aria-labelledby="' . $heading . '"/', $rendered ) );
 			}
+			self::assertStringNotContainsString( 'ran-booster-webhook-secrets-heading', $rendered );
 			self::assertStringContainsString( 'id="ran-booster-provider-task-panel"', $rendered );
+
+			$provider_task = 'push-to-deploy';
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/provider.php';
+			$push_rendered = (string) ob_get_clean();
+			foreach ( array( 'ran-booster-access-tokens-heading', 'ran-booster-repository-integrations-heading', 'ran-booster-webhook-secrets-heading' ) as $heading ) {
+				self::assertSame( 1, preg_match( '/<section[^>]*data-ran-booster-card="provider"[^>]*aria-labelledby="' . $heading . '"/', $push_rendered ) );
+			}
 		}
+		$provider_task = 'push-to-deploy';
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider.php';
+		$push_html = (string) ob_get_clean();
+
 		self::assertStringContainsString( 'Repository access', $html );
 		self::assertStringContainsString( 'Saved credentials are used for repository access.', $html );
 		self::assertStringNotContainsString( 'Saved credentials can be used for repository access.', $html );
@@ -2794,21 +2809,23 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( '>Add credential</a>', $html );
 		self::assertStringContainsString( 'data-credential-modal="access"', $html );
 		self::assertStringNotContainsString( 'ran-booster-provider-management-table--access', $html );
-		self::assertStringContainsString( 'id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title">Webhook secrets</h3>', $html );
-		self::assertStringContainsString( 'Webhook secrets verify repository webhook deliveries.', $html );
-		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</button>', $html );
-		self::assertLessThan( strpos( $html, 'id="ran-booster-repository-integrations-heading"' ), strpos( $html, 'id="ran-booster-webhook-secrets-heading"' ) );
-		self::assertSame( 0, substr_count( $html, 'Manage webhook secrets' ) );
+		self::assertStringContainsString( 'id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title">Webhook secrets</h5>', $push_html );
+		self::assertStringContainsString( 'Webhook secrets verify repository webhook deliveries.', $push_html );
+		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</button>', $push_html );
+		self::assertGreaterThan( strpos( $push_html, 'id="ran-booster-repository-integrations-heading"' ), strpos( $push_html, 'id="ran-booster-webhook-secrets-heading"' ) );
+		self::assertSame( 0, substr_count( $push_html, 'Manage webhook secrets' ) );
 		self::assertStringContainsString( 'id="ran-booster-repository-integrations-heading" class="ran-booster-section__title">Repository integrations</h3>', $html );
 		self::assertStringNotContainsString( 'Review managed repositories and available integrations.', $html );
-		self::assertSame( 2, substr_count( $html, 'ran-booster-status-summary--pending' ) );
-		self::assertStringContainsString( '<strong>Webhook secrets</strong> <span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">No secret saved</span>', $html );
+		self::assertSame( 1, substr_count( $html, 'ran-booster-status-summary--pending' ) );
+		self::assertSame( 2, substr_count( $push_html, 'ran-booster-status-summary--pending' ) );
+		self::assertStringContainsString( '<strong>Webhook secrets</strong> <span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">No secret saved</span>', $push_html );
 		self::assertStringContainsString( '<strong>No credential saved</strong> <span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">Not set up</span>', $html );
 		self::assertStringNotContainsString( 'ran-booster-status-dot', $html );
 		self::assertStringNotContainsString( 'ran-booster-status-summary--attention', $html );
-		self::assertStringContainsString( 'panel=status', $html );
+		self::assertStringNotContainsString( 'panel=status', $html );
+		self::assertStringNotContainsString( 'panel=webhook-receiver', $html );
 		self::assertStringContainsString( 'panel=repositories', $html );
-		self::assertStringContainsString( 'panel=webhook-receiver', $html );
+		self::assertStringContainsString( 'panel=push-to-deploy', $html );
 		self::assertStringContainsString( 'owner/example', $html );
 		self::assertStringContainsString( 'class="ran-booster-repository-list" role="list"', $html );
 		self::assertStringContainsString( 'data-ran-booster-provider-repository', $html );
@@ -2861,7 +2878,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'Copy the secret before saving.', $html );
 		self::assertStringContainsString( 'saving it here does not create or verify the remote webhook', $html );
 
-		$provider_task      = 'webhook-receiver';
+		$provider_task      = 'push-to-deploy';
 		$provider_view_data = $this->provider_view_data( get_defined_vars() );
 		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
 		extract( $provider_view_data );
@@ -3034,7 +3051,7 @@ final class TroubleshootingViewTest extends TestCase {
 		$provider['capabilities']['webhooks'] = true;
 		$credential_profiles                  = array();
 		$webhook_profiles                     = array();
-		$provider_task                        = 'status';
+		$provider_task                        = 'push-to-deploy';
 		// Each reason is the shared webhook-screen sentence carrying its own one link; no trailing link follows.
 		$https    = 'This site needs a <a href="[^"]*options-general\.php">public HTTPS URL</a> to receive webhooks; manual updates still work\.';
 		$database = 'Webhook setup is paused while Booster&#039;s <a href="[^"]*page=ran-booster&amp;tab=troubleshooting">database storage</a> needs attention\.';
@@ -3081,7 +3098,7 @@ final class TroubleshootingViewTest extends TestCase {
 		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
 		extract( $provider_view_data );
 		$delivery_notices = array();
-		foreach ( array( 'status', 'webhook-receiver', 'repositories' ) as $delivery_task ) {
+		foreach ( array( 'push-to-deploy', 'repositories' ) as $delivery_task ) {
 			$provider_task = $delivery_task;
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/provider.php';
@@ -3105,8 +3122,8 @@ final class TroubleshootingViewTest extends TestCase {
 			self::assertStringNotContainsString( 'ran-booster-webhook-endpoint', $head[0], $delivery_task );
 			self::assertStringContainsString( 'notice-warning', $delivery_notices[ $delivery_task ], $delivery_task );
 		}
-		self::assertSame( $delivery_notices['status'], $delivery_notices['webhook-receiver'] );
-		$provider_task = 'status';
+		self::assertArrayHasKey( 'push-to-deploy', $delivery_notices );
+		$provider_task = 'push-to-deploy';
 		foreach ( array(
 			array(
 				'site' => array(
@@ -3171,7 +3188,7 @@ final class TroubleshootingViewTest extends TestCase {
 			'repositories' => $repositories,
 		);
 		$panels                               = array();
-		foreach ( array( 'status', 'repositories', 'webhook-receiver' ) as $panel_name ) {
+		foreach ( array( 'repositories', 'push-to-deploy' ) as $panel_name ) {
 			$provider_task      = $panel_name;
 			$provider_view_data = $this->provider_view_data( get_defined_vars() );
 			// The receiver offers Automated setup only for a provider with complete webhook management.
@@ -3242,7 +3259,7 @@ final class TroubleshootingViewTest extends TestCase {
 			),
 			'repositories' => array(),
 		);
-		$html  = $this->render_provider_panels( $ready, $this->branch_and_release_repositories() )['webhook-receiver'];
+		$html  = $this->render_provider_panels( $ready, $this->branch_and_release_repositories() )['push-to-deploy'];
 
 		self::assertStringNotContainsString( 'data-ran-booster-assistance-site-notice', $html );
 		self::assertStringContainsString( '<section class="ran-booster-settings-section ran-booster-card ran-booster-provider-receiver" data-ran-booster-card="provider" data-ran-booster-receiver-setup><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">', $html );
@@ -3295,14 +3312,14 @@ final class TroubleshootingViewTest extends TestCase {
 		// The reachability sentence is a plain paragraph in the manual disclosure body: after the provider steps list, before the timeouts paragraph, never a list item; the orphan line and its Learn more link are gone from the panel top.
 		self::assertStringNotContainsString( 'Keep this URL reachable', $html );
 		self::assertStringNotContainsString( 'about keeping the webhook receiver URL reachable', $html );
-		if ( 1 !== preg_match( '~<details[^>]*>.*?</details>~s', $html, $disclosure ) ) {
+		if ( 1 !== preg_match( '~data-ran-booster-ui-disclosure="provider-webhook-setup"[^>]*>\s*(<details[^>]*>.*?</details>)~s', $html, $disclosure ) ) {
 			self::fail( 'The manual setup disclosure was not rendered.' );
 		}
 		$sentence = 'Keep the webhook receiver URL reachable: do not cache, challenge or transform its requests on this route.';
 		self::assertSame( 1, substr_count( $html, $sentence ) );
-		self::assertSame( 1, substr_count( $disclosure[0], $sentence ) );
-		self::assertStringContainsString( 'ran-booster-provider-disclosure__body', $disclosure[0] );
-		self::assertSame( 1, preg_match( '~</ol>\s*<p>' . preg_quote( $sentence, '~' ) . '</p>\s*<p>For timeouts and failed responses~', $disclosure[0] ) );
+		self::assertSame( 1, substr_count( $disclosure[1], $sentence ) );
+		self::assertStringContainsString( 'ran-booster-provider-disclosure__body', $disclosure[1] );
+		self::assertSame( 1, preg_match( '~</ol>\s*<p>' . preg_quote( $sentence, '~' ) . '</p>\s*<p>For timeouts and failed responses~', $disclosure[1] ) );
 		self::assertSame( 0, preg_match( '~<li>[^<]*Keep the webhook receiver URL reachable~', $html ) );
 		self::assertGreaterThan( (int) strpos( $html, 'data-ran-booster-receiver-panel="manual"' ), (int) strpos( $html, $sentence ) );
 		self::assertMatchesRegularExpression( '~data-ran-booster-receiver-panel="manual"[^>]*>\s*<p class="ran-booster-section__description">Generate a webhook for Push-to-Deploy manually using these values\.~', $html );
@@ -3316,7 +3333,7 @@ final class TroubleshootingViewTest extends TestCase {
 		}
 		self::assertStringContainsString( 'This Git provider uses one shared receiver on this site. Set up and validate each repository from Repositories.', $html );
 
-		$empty       = $this->render_provider_panels( $ready, array() )['webhook-receiver'];
+		$empty       = $this->render_provider_panels( $ready, array() )['push-to-deploy'];
 		$unsupported = $this->render_provider_panels(
 			$ready,
 			$this->branch_and_release_repositories(),
@@ -3325,7 +3342,7 @@ final class TroubleshootingViewTest extends TestCase {
 
 				return $data;
 			}
-		)['webhook-receiver'];
+		)['push-to-deploy'];
 		foreach ( array( $empty, $unsupported ) as $manual_only ) {
 			self::assertStringNotContainsString( 'data-ran-booster-receiver-tabs', $manual_only );
 			self::assertStringNotContainsString( 'data-ran-booster-receiver-panel', $manual_only );
@@ -3369,7 +3386,7 @@ final class TroubleshootingViewTest extends TestCase {
 
 			return $data;
 		};
-		$html         = $this->render_provider_panels( $ready, $this->branch_and_release_repositories(), $with_records )['webhook-receiver'];
+		$html         = $this->render_provider_panels( $ready, $this->branch_and_release_repositories(), $with_records )['push-to-deploy'];
 
 		self::assertStringContainsString( 'data-ran-booster-webhook-set="true">', $html );
 		// Plain option text: no colour emoji, which option text cannot style and screen readers announce as noise.
@@ -3379,7 +3396,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertSame( 1, substr_count( $html, ' — webhook set up' ) );
 	}
 
-	public function test_status_panel_leads_with_the_notice_and_has_no_button_row(): void {
+	public function test_push_to_deploy_panel_leads_with_the_notice_and_holds_readiness_setup_secrets_and_activity(): void {
 		$blocked = array(
 			'site'         => array(
 				'status'       => 'blocked',
@@ -3388,19 +3405,23 @@ final class TroubleshootingViewTest extends TestCase {
 			),
 			'repositories' => array(),
 		);
-		$html    = $this->render_provider_panels( $blocked, $this->branch_and_release_repositories() )['status'];
+		$panels  = $this->render_provider_panels( $blocked, $this->branch_and_release_repositories() );
+		$html    = $panels['push-to-deploy'];
 
 		self::assertGreaterThan( 0, (int) strpos( $html, 'data-ran-booster-assistance-site-notice' ) );
 		self::assertLessThan( (int) strpos( $html, 'ran-booster-repository-integration-status' ), (int) strpos( $html, 'data-ran-booster-assistance-site-notice' ) );
+		self::assertLessThan( (int) strpos( $html, 'data-ran-booster-receiver-setup' ), (int) strpos( $html, 'ran-booster-repository-integration-status' ) );
+		self::assertLessThan( (int) strpos( $html, 'id="ran-booster-webhook-secrets-heading"' ), (int) strpos( $html, 'data-ran-booster-receiver-setup' ) );
+		self::assertLessThan( (int) strpos( $html, 'ran-booster-standalone-link-row' ), (int) strpos( $html, 'id="ran-booster-webhook-secrets-heading"' ) );
+		self::assertSame( 1, substr_count( $html, 'View Activity' ) );
+		self::assertStringContainsString( '<p class="ran-booster-standalone-link-row"><a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">View Activity</a></p>', $html );
+		self::assertGreaterThan( (int) strpos( $html, 'id="ran-booster-provider-task-panel"' ), (int) strpos( $html, 'View Activity' ) );
+		self::assertStringNotContainsString( 'View Activity', $panels['repositories'] );
 		self::assertStringContainsString( 'notice-info', $html );
 		self::assertStringNotContainsString( 'Review repositories', $html );
 		self::assertStringNotContainsString( 'ran-booster-provider-task-actions', $html );
-		if ( 1 !== preg_match( '~</dl>.*?</section>~s', $html, $after_rows ) ) {
-			self::fail( 'The Status panel does not end after its summary rows.' );
-		}
-		self::assertStringNotContainsString( 'ran-wp-ui-button', $after_rows[0] );
-		// View Activity is one plain text link after the Push-to-Deploy disclosure summary rows.
-		self::assertMatchesRegularExpression( '~</dl>\s*</div>\s*</details>\s*</div>\s*<p class="ran-booster-standalone-link-row"><a href="[^"]*">View Activity</a></p>~', $html );
+		self::assertStringNotContainsString( 'Release packages recorded', $html );
+		self::assertStringNotContainsString( 'Release workflow observations', $html );
 		// The receiver sentence appears once in the top notice and once in the Push-to-Deploy Webhook receiver row.
 		self::assertSame( 2, substr_count( $html, 'public HTTPS URL' ) );
 		if ( 1 !== preg_match( '~data-ran-booster-assistance-site-notice.*?</svg>\s*</div>~s', $html, $notice ) ) {
@@ -3418,10 +3439,14 @@ final class TroubleshootingViewTest extends TestCase {
 				'repositories' => array(),
 			),
 			$this->branch_and_release_repositories()
-		)['status'];
+		)['push-to-deploy'];
 		self::assertStringNotContainsString( 'public HTTPS URL', $ready_html );
 		self::assertStringNotContainsString( 'data-ran-booster-assistance-site-notice', $ready_html );
-		self::assertMatchesRegularExpression( '~</dl>\s*</div>\s*</details>\s*</div>\s*<p class="ran-booster-standalone-link-row"><a href="[^"]*">View Activity</a></p>~', $ready_html );
+		self::assertStringContainsString( 'data-ran-booster-receiver-setup', $ready_html );
+		self::assertStringContainsString( 'id="ran-booster-webhook-secrets-heading"', $ready_html );
+		self::assertLessThan( (int) strpos( $ready_html, 'id="ran-booster-webhook-secrets-heading"' ), (int) strpos( $ready_html, 'data-ran-booster-receiver-setup' ) );
+		self::assertLessThan( (int) strpos( $ready_html, 'ran-booster-standalone-link-row' ), (int) strpos( $ready_html, 'id="ran-booster-webhook-secrets-heading"' ) );
+		self::assertSame( 1, substr_count( $ready_html, 'View Activity' ) );
 	}
 
 	public function test_provider_settings_explains_blocked_local_assisted_hook_setup(): void {
@@ -3796,6 +3821,7 @@ final class TroubleshootingViewTest extends TestCase {
 		$credential_profiles                  = array();
 		$webhook_profiles                     = array();
 		$secrets_storage_unavailable          = true;
+		$provider_task                        = 'push-to-deploy';
 		$webhook_assistance_readiness         = array(
 			'site'         => array(
 				'status'       => 'blocked',
@@ -4105,7 +4131,8 @@ final class TroubleshootingViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/provider.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( '<span class="ran-booster-credential-usage__count">2 packages</span>', $html );
+		self::assertStringContainsString( '<details class="ran-booster-usage-disclosure">', $html );
+		self::assertStringContainsString( '<summary>2 packages</summary>', $html );
 		self::assertStringNotContainsString( 'Back to Fixture overview', $html );
 		$this->assert_flat_profile_layout( $html );
 		self::assertStringContainsString( 'id="ran-booster-provider-profile-region"', $html );
@@ -4196,7 +4223,7 @@ final class TroubleshootingViewTest extends TestCase {
 		$provider['capabilities']['webhooks'] = true;
 		$credential_profiles                  = array();
 		$webhook_profiles                     = array();
-		$provider_task                        = 'webhook-receiver';
+		$provider_task                        = 'push-to-deploy';
 		$provider_view_data                   = $this->provider_view_data( get_defined_vars() );
 		foreach ( array( 'gh', 'bb', 'other' ) as $provider_code ) {
 			$provider_view_data['provider']['code'] = $provider_code;
@@ -4213,20 +4240,18 @@ final class TroubleshootingViewTest extends TestCase {
 			self::assertStringNotContainsString( 'about keeping the webhook receiver URL reachable', $html );
 			self::assertStringNotContainsString( 'notice-warning', $html );
 			// The troubleshooting sentence and the operations guide moved into the manual setup disclosure (inline when the provider has no setup metadata).
-			$guidance = 1 === preg_match( '~<details.*?</details>~s', $html, $disclosure ) ? $disclosure[0] : $html;
+			$guidance = 1 === preg_match( '~data-ran-booster-ui-disclosure="provider-webhook-setup"[^>]*>\s*(<details.*?</details>)~s', $html, $disclosure ) ? $disclosure[1] : $html;
 			self::assertStringContainsString( 'For timeouts and failed responses, compare Git provider delivery history with the Git provider request ID in Booster Activity.', $guidance );
 			self::assertMatchesRegularExpression( '~<a href="https://example\.test/guide\?one=1&amp;two=&quot;safe&quot;" target="_blank" rel="noopener noreferrer">Read the webhook operations guide <span aria-hidden="true">~', $guidance );
 			self::assertSame( 1, substr_count( $html, 'Read the webhook operations guide' ) );
 			self::assertSame( 1, substr_count( $html, 'Git provider request ID in Booster Activity' ) );
 		}
-		foreach ( array( 'status', 'repositories' ) as $task ) {
-			$provider_task = $task;
-			ob_start();
-			require dirname( __DIR__, 2 ) . '/views/provider.php';
-			$html = (string) ob_get_clean();
-			self::assertStringNotContainsString( 'Webhook signatures authorize deployment; they do not protect your host from traffic.', $html );
-		}
-		$provider_task                        = 'webhook-receiver';
+		$provider_task = 'repositories';
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider.php';
+		$html = (string) ob_get_clean();
+		self::assertStringNotContainsString( 'Webhook signatures authorize deployment; they do not protect your host from traffic.', $html );
+		$provider_task                        = 'push-to-deploy';
 		$provider['capabilities']['webhooks'] = false;
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/provider.php';
@@ -4298,52 +4323,53 @@ final class TroubleshootingViewTest extends TestCase {
 			),
 		);
 
-		$provider_task      = 'status';
+		$provider_task      = 'repositories';
 		$provider_view_data = $this->provider_view_data( get_defined_vars() );
 		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
 		extract( $provider_view_data );
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/provider.php';
-		$status_html = (string) ob_get_clean();
+		$default_html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'id="ran-booster-provider-tasks"', $status_html );
-		self::assertStringContainsString( 'data-ran-booster-ui-navigation="thin"', $status_html );
-		self::assertStringContainsString( 'hx-target="#ran-booster-provider-task-panel"', $status_html );
-		self::assertStringContainsString( 'hx-select="#ran-booster-provider-task-panel"', $status_html );
-		self::assertStringContainsString( 'hx-swap="outerHTML transition:false show:none"', $status_html );
-		self::assertStringContainsString( 'hx-push-url="true"', $status_html );
-		self::assertStringContainsString( 'hx-history="false"', $status_html );
-		self::assertStringContainsString( 'hx-sync="this:replace"', $status_html );
-		self::assertSame( 3, substr_count( $status_html, 'hx-get="admin.php?page=ran-booster&amp;tab=bb&amp;panel=' ) );
-		self::assertSame( 4, substr_count( $status_html, 'data-ran-booster-provider-task="' ) );
-		self::assertSame( 1, substr_count( $status_html, 'hx-boost="true"' ) );
+		self::assertStringContainsString( 'id="ran-booster-provider-tasks"', $default_html );
+		self::assertStringContainsString( 'data-ran-booster-ui-navigation="thin"', $default_html );
+		self::assertStringContainsString( 'hx-target="#ran-booster-provider-task-panel"', $default_html );
+		self::assertStringContainsString( 'hx-select="#ran-booster-provider-task-panel"', $default_html );
+		self::assertStringContainsString( 'hx-swap="outerHTML transition:false show:none"', $default_html );
+		self::assertStringContainsString( 'hx-push-url="true"', $default_html );
+		self::assertStringContainsString( 'hx-history="false"', $default_html );
+		self::assertStringContainsString( 'hx-sync="this:replace"', $default_html );
+		self::assertSame( 2, substr_count( $default_html, 'hx-get="admin.php?page=ran-booster&amp;tab=bb&amp;panel=' ) );
+		self::assertSame( 3, substr_count( $default_html, 'data-ran-booster-provider-task="' ) );
+		self::assertSame( 1, substr_count( $default_html, 'hx-boost="true"' ) );
 		$dom             = new \DOMDocument();
 		$previous_errors = libxml_use_internal_errors( true );
-		$dom->loadHTML( $status_html );
+		$dom->loadHTML( $default_html );
 		libxml_clear_errors();
 		libxml_use_internal_errors( $previous_errors );
 		$xpath      = new \DOMXPath( $dom );
 		$task_links = $xpath->query( '//ul[contains(concat(" ", normalize-space(@class), " "), " filter-links ")]/li/a[@data-ran-booster-provider-task]' );
 		self::assertInstanceOf( \DOMNodeList::class, $task_links );
-		self::assertSame( 3, $task_links->length );
-		self::assertStringContainsString( 'data-ran-booster-provider-task-progress', $status_html );
-		self::assertStringContainsString( 'data-ran-booster-provider-task-error', $status_html );
+		self::assertSame( 2, $task_links->length );
+		self::assertStringContainsString( 'data-ran-booster-provider-task-progress', $default_html );
+		self::assertStringContainsString( 'data-ran-booster-provider-task-error', $default_html );
 		self::assertMatchesRegularExpression(
 			'/<nav class="ran-booster-provider-task-tabs"[\s\S]+data-ran-booster-provider-task-progress[\s\S]+<\/nav>/',
-			$status_html
+			$default_html
 		);
 		self::assertMatchesRegularExpression(
-			'/panel=status"[^>]+data-ran-booster-provider-task="status"[^>]+aria-current="page">Status<\/a>/',
-			$status_html
+			'/panel=repositories"[^>]+data-ran-booster-provider-task="repositories"[^>]+aria-current="page">Repositories<\/a>/',
+			$default_html
 		);
-		self::assertStringContainsString( '<h4 id="ran-booster-provider-status-heading" class="ran-booster-section__title">Status</h4>', $status_html );
-		self::assertStringContainsString( 'At least 1 package; exact totals unavailable.', $status_html );
-		self::assertStringContainsString( 'Release packages recorded', $status_html );
-		self::assertStringNotContainsString( 'workflows need review', $status_html );
-		self::assertStringNotContainsString( 'Repository hooks', $status_html );
-		self::assertStringNotContainsString( 'id="ran-booster-webhook-instructions-heading"', $status_html );
+		self::assertStringNotContainsString( 'panel=status', $default_html );
+		self::assertStringNotContainsString( 'panel=webhook-receiver', $default_html );
+		self::assertStringNotContainsString( 'id="ran-booster-provider-status-heading"', $default_html );
+		self::assertStringNotContainsString( 'Release packages recorded', $default_html );
+		self::assertStringNotContainsString( 'workflows need review', $default_html );
+		self::assertStringNotContainsString( 'Repository hooks', $default_html );
+		self::assertStringNotContainsString( 'id="ran-booster-webhook-instructions-heading"', $default_html );
 
-		$provider_task      = 'webhook-receiver';
+		$provider_task      = 'push-to-deploy';
 		$provider_view_data = $this->provider_view_data( get_defined_vars() );
 		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
 		extract( $provider_view_data );
@@ -4354,11 +4380,15 @@ final class TroubleshootingViewTest extends TestCase {
 		// Only the task navigation is boosted; the manual setup disclosure carries no internal link.
 		self::assertSame( 1, substr_count( $setup_html, 'hx-boost="true"' ) );
 		self::assertMatchesRegularExpression(
-			'/panel=webhook-receiver"[^>]+data-ran-booster-provider-task="webhook-receiver"[^>]+aria-current="page">Webhook receiver<\/a>/',
+			'/panel=push-to-deploy"[^>]+data-ran-booster-provider-task="push-to-deploy"[^>]+aria-current="page">Push-to-Deploy<\/a>/',
 			$setup_html
 		);
-		self::assertStringContainsString( '<h4 id="ran-booster-webhook-instructions-heading" class="ran-booster-section__title">Webhook receiver</h4>', $setup_html );
+		self::assertStringContainsString( '<h4 id="ran-booster-webhook-instructions-heading" class="ran-booster-section__title">Push-to-Deploy</h4>', $setup_html );
 		self::assertStringContainsString( 'This Git provider uses one shared receiver on this site. Set up and validate each repository from Repositories.', $setup_html );
+		self::assertStringContainsString( 'id="ran-booster-webhook-secrets-heading"', $setup_html );
+		self::assertStringContainsString( 'data-ran-booster-ui-disclosure="provider-push-readiness"', $setup_html );
+		self::assertStringContainsString( '<span data-ran-booster-ui-disclosure-heading="h5">Readiness</span>', $setup_html );
+		self::assertStringContainsString( '<span class="ran-booster-push-readiness-disclosure__summary">No webhook secret yet</span>', $setup_html );
 		self::assertStringNotContainsString( 'Manage repositories', $setup_html );
 		self::assertStringContainsString( 'panel=repositories', $setup_html );
 		self::assertStringContainsString( 'Payload URL', $setup_html );
@@ -4398,15 +4428,13 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringNotContainsString( 'GitHub', $repositories_html );
 	}
 
-
-
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
-	public function test_provider_status_shows_incomplete_workflows_with_exact_release_count(): void {
+	public function test_provider_repositories_keeps_incomplete_inventory_warning_and_omits_removed_status_counts(): void {
 		$provider              = $this->provider_without_optional_settings();
 		$credential_profiles   = array();
 		$webhook_profiles      = array();
-		$provider_task         = 'status';
+		$provider_task         = 'repositories';
 		$provider_repositories = array(
 			'available'    => true,
 			'repositories' => array(
@@ -4434,17 +4462,15 @@ final class TroubleshootingViewTest extends TestCase {
 		);
 		$provider_view_data    = $this->provider_view_data( get_defined_vars() );
 		self::assertTrue( $provider_view_data['repository_inventory_available'] );
-		self::assertSame( 2, $provider_view_data['repository_integration_summary']['release_packages'] );
-		self::assertFalse( $provider_view_data['repository_integration_summary']['release_totals_incomplete'] );
-		self::assertTrue( $provider_view_data['repository_integration_summary']['release_workflows_inventory_incomplete'] );
-		self::assertSame( 0, $provider_view_data['repository_integration_summary']['release_workflows_needing_review'] );
+		self::assertArrayNotHasKey( 'repository_integration_summary', $provider_view_data );
 		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
 		extract( $provider_view_data );
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/provider.php';
 		$html = (string) ob_get_clean();
-		self::assertMatchesRegularExpression( '/<dt>Release packages recorded<\/dt><dd>\s*2 packages\s*<\/dd>/', $html );
-		self::assertStringContainsString( 'Release workflow observations are incomplete because some package details are omitted.', $html );
+		self::assertStringContainsString( 'Package inventory incomplete', $html );
+		self::assertStringNotContainsString( 'Release packages recorded', $html );
+		self::assertStringNotContainsString( 'Release workflow observations', $html );
 		self::assertStringNotContainsString( '0 workflows need review', $html );
 		self::assertStringNotContainsString( 'observation shown needs review', $html );
 		self::assertStringNotContainsString( 'observations shown need review', $html );
@@ -4452,7 +4478,7 @@ final class TroubleshootingViewTest extends TestCase {
 
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
-	public function test_provider_status_shows_supplied_workflow_observation_and_retains_recovery(): void {
+	public function test_provider_repository_detail_keeps_supplied_workflow_observation_while_overview_omits_status_counts(): void {
 		$provider                             = $this->provider_without_optional_settings();
 		$provider['capabilities']['webhooks'] = true;
 		$provider['webhook_scopes']           = $this->webhook_scopes();
@@ -4497,19 +4523,17 @@ final class TroubleshootingViewTest extends TestCase {
 			);
 			return $rows;
 		};
-		$provider_task      = 'status';
+		$provider_task      = 'push-to-deploy';
 		$provider_view_data = $this->provider_view_data( get_defined_vars() );
 		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
 		extract( $provider_view_data );
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/provider.php';
-		$status_html = (string) ob_get_clean();
-		self::assertStringContainsString( 'Release packages recorded', $status_html );
-		self::assertStringContainsString( '1 package', $status_html );
-		self::assertStringContainsString( 'Release workflow observations', $status_html );
-		self::assertStringContainsString( '1 observation shown needs review; coverage may be incomplete.', $status_html );
-		self::assertStringNotContainsString( '0 workflows need review', $status_html );
-		self::assertStringContainsString( 'View Activity', $status_html );
+		$push_html = (string) ob_get_clean();
+		self::assertStringNotContainsString( 'Release packages recorded', $push_html );
+		self::assertStringNotContainsString( 'Release workflow observations', $push_html );
+		self::assertStringNotContainsString( '0 workflows need review', $push_html );
+		self::assertSame( 1, substr_count( $push_html, 'View Activity' ) );
 
 		$provider_task           = 'repositories';
 		$requested_repository_id = 'release-42';
@@ -4524,7 +4548,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Back to repositories', $repository_html );
 	}
 
-	public function test_provider_status_distinguishes_empty_and_unavailable_inventory(): void {
+	public function test_provider_repositories_distinguishes_empty_unavailable_and_partial_inventory(): void {
 		foreach ( array( true, false ) as $available ) {
 			$provider                             = $this->provider_without_optional_settings();
 			$provider['capabilities']['webhooks'] = true;
@@ -4535,18 +4559,66 @@ final class TroubleshootingViewTest extends TestCase {
 				'available'    => $available,
 				'repositories' => array(),
 			);
-			$provider_task                        = 'status';
+			$provider_task                        = 'repositories';
+			$provider_view_data                   = $this->provider_view_data( get_defined_vars() );
+			// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
+			extract( $provider_view_data );
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/provider.php';
+			$repositories_html = (string) ob_get_clean();
+			self::assertSame( ! $available, str_contains( $repositories_html, 'Managed repository status is temporarily unavailable.' ) );
+			self::assertStringNotContainsString( 'Repository inventory is unavailable; shown records may be incomplete.', $repositories_html );
+
+			$provider_task      = 'push-to-deploy';
+			$provider_view_data = $this->provider_view_data( get_defined_vars() );
+			// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
+			extract( $provider_view_data );
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/provider.php';
+			$push_html = (string) ob_get_clean();
+			self::assertStringNotContainsString( 'Release packages recorded', $push_html );
+			self::assertStringNotContainsString( 'workflows need review', $push_html );
+			self::assertStringNotContainsString( 'Repository hooks', $push_html );
+			self::assertStringContainsString( 'Readiness not assessed', $push_html );
+			self::assertStringNotContainsString( 'Repository inventory is unavailable; shown records may be incomplete.', $push_html );
+		}
+	}
+
+	public function test_provider_repositories_shows_incomplete_inventory_note_with_saved_records_even_without_webhooks(): void {
+		foreach ( array( true, false ) as $webhooks_capable ) {
+			$provider                             = $this->provider_without_optional_settings();
+			$provider['capabilities']['webhooks'] = $webhooks_capable;
+			$provider['webhook_scopes']           = $webhooks_capable ? $this->webhook_scopes() : array();
+			$credential_profiles                  = array();
+			$webhook_profiles                     = array();
+			$provider_repositories                = array(
+				'available'    => false,
+				'repositories' => array(
+					array(
+						'target'              => 'owner/saved-record',
+						'repository_id'       => 'saved-1',
+						'source'              => 'branch',
+						'package_references'  => array( 'saved/saved.php' ),
+						'automatic_count'     => 0,
+						'deployment_policies' => array(
+							'automatic' => 0,
+							'manual'    => 1,
+							'disabled'  => 0,
+						),
+					),
+				),
+			);
+			$provider_task                        = 'repositories';
 			$provider_view_data                   = $this->provider_view_data( get_defined_vars() );
 			// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
 			extract( $provider_view_data );
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/provider.php';
 			$html = (string) ob_get_clean();
-			self::assertStringNotContainsString( 'Release packages recorded', $html );
-			self::assertStringNotContainsString( 'workflows need review', $html );
-			self::assertStringNotContainsString( 'Repository hooks', $html );
-			self::assertStringContainsString( 'Readiness not assessed', $html );
-			self::assertSame( ! $available, str_contains( $html, 'Repository inventory is unavailable' ) );
+			self::assertStringContainsString( 'owner/saved-record', $html );
+			self::assertStringContainsString( 'Repository inventory is unavailable; shown records may be incomplete.', $html );
+			self::assertStringNotContainsString( 'Managed repository status is temporarily unavailable.', $html );
+			self::assertLessThan( (int) strpos( $html, 'ran-booster-collection' ), (int) strpos( $html, 'Repository inventory is unavailable; shown records may be incomplete.' ) );
 		}
 	}
 
@@ -4575,7 +4647,7 @@ final class TroubleshootingViewTest extends TestCase {
 						'provider'                     => $provider,
 						'credential_profiles'          => array(),
 						'webhook_profiles'             => array(),
-						'provider_task'                => 'webhook-receiver',
+						'provider_task'                => 'push-to-deploy',
 						'webhook_assistance_readiness' => array(
 							'site' => array(
 								'status'       => 'ready',
@@ -4646,7 +4718,7 @@ final class TroubleshootingViewTest extends TestCase {
 			'available'    => false,
 			'repositories' => array(),
 		);
-		$provider_task         = 'webhook-receiver';
+		$provider_task         = 'push-to-deploy';
 		$provider_view_data    = $this->provider_view_data( get_defined_vars() );
 		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
 		extract( $provider_view_data );
@@ -4654,8 +4726,10 @@ final class TroubleshootingViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/provider.php';
 		$html = (string) ob_get_clean();
 		self::assertStringContainsString( 'id="ran-booster-webhook-instructions-heading"', $html );
-		self::assertStringContainsString( 'Webhook receiver guidance is unavailable for this provider.', $html );
+		self::assertStringContainsString( 'Push-to-Deploy guidance is unavailable for this provider.', $html );
 		self::assertStringNotContainsString( 'Payload URL', $html );
+		self::assertSame( 1, substr_count( $html, 'View Activity' ) );
+		self::assertLessThan( (int) strpos( $html, 'ran-booster-standalone-link-row' ), (int) strpos( $html, 'Push-to-Deploy guidance is unavailable for this provider.' ) );
 	}
 
 	public function test_webhook_secret_management_uses_provider_neutral_inventory_and_actions(): void {
@@ -4724,7 +4798,8 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( '>Add webhook secret</button>', $html );
 		self::assertStringContainsString( 'ran-booster-provider-management-table--webhook', $html );
 		self::assertStringContainsString( '<strong>Workspace hook</strong>', $html );
-		self::assertStringContainsString( 'Owner · workspace', $html );
+		self::assertStringContainsString( '<span>Owner · <span class="ran-booster-usage-list__locator-part">workspace</span></span>', $html );
+		self::assertStringContainsString( '<span>Repository (no longer offered) · <span class="ran-booster-usage-list__locator-part">workspace/</span><wbr><span class="ran-booster-usage-list__locator-part">one</span></span>', $html );
 		self::assertStringContainsString( '>2 packages</td>', $html );
 		self::assertStringContainsString( 'name="ran_booster[action]" value="delete-webhook-profile"', $html );
 		self::assertStringContainsString( 'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:save-webhook-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"', $html );

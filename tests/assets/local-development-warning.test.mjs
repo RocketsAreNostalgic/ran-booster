@@ -406,3 +406,35 @@ test('row reinstall tooltips swap native disabled for aria-disabled once the gua
 		delete globalThis.window;
 	}
 });
+
+test('a repository-changed reinstall button stays natively disabled and preserves its notice aria-describedby across policy changes', () => {
+	const state = fixture('manual', true);
+	state.attributes.set('data-ran-booster-repository-changed', '1');
+	state.attributes.set(
+		'aria-describedby',
+		'ran-booster-repository-confirm-result'
+	);
+
+	try {
+		loadInitializer()();
+		assert.equal(state.reinstall.disabled, true);
+		assert.equal(state.attributes.get('aria-disabled'), 'true');
+		assert.equal(state.attributes.get('data-update-can-run'), '0');
+		assert.equal(
+			state.attributes.get('aria-describedby'),
+			'ran-booster-repository-confirm-result'
+		);
+
+		state.select.value = 'automatic';
+		state.listeners.get('change')();
+		assert.equal(state.reinstall.disabled, true);
+		assert.equal(state.attributes.get('aria-disabled'), 'true');
+		assert.equal(
+			state.attributes.get('aria-describedby'),
+			'ran-booster-repository-confirm-result'
+		);
+	} finally {
+		delete globalThis.document;
+		delete globalThis.window;
+	}
+});

@@ -126,21 +126,29 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertSame( 1, substr_count( $empty_html, self::PROVIDER_REASON ) );
 		self::assertSame( 1.0, $empty_xpath->evaluate( 'count(//*[@id="ran-booster-provider-file-mods-notice"])' ) );
 		self::assertSame( 1.0, $empty_xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-provider-file-mods-notice" and normalize-space(.)="Add credential"])' ) );
-		self::assertSame( 1.0, $empty_xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-provider-file-mods-notice" and normalize-space(.)="Add webhook secret"])' ) );
 		self::assertStringNotContainsString( 'ran-booster-open-credential-modal', $empty_html );
 		self::assertStringNotContainsString( 'ran-booster-credential-editor', $empty_html );
 		self::assertStringNotContainsString( 'save-access-profile', $empty_html );
 		self::assertStringNotContainsString( 'save-webhook-profile', $empty_html );
 		self::assertSame( 1.0, $empty_xpath->evaluate( 'count(//form[input[@name="ran_booster[action]" and @value="save-public-lookup-profile"]]//button[@type="submit" and not(@disabled)])' ) );
 
+		$empty_push_html  = $this->render_provider( 'overview', array(), array(), task: 'push-to-deploy' );
+		$empty_push_xpath = $this->xpath( $empty_push_html );
+		self::assertSame( 1.0, $empty_push_xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-provider-file-mods-notice" and normalize-space(.)="Add webhook secret"])' ) );
+		self::assertStringNotContainsString( 'ran-booster-open-credential-modal', $empty_push_html );
+
 		$populated_html  = $this->render_provider( 'overview', $this->saved_credentials(), $this->saved_webhooks() );
 		$populated_xpath = $this->xpath( $populated_html );
 
 		self::assertSame( 1, substr_count( $populated_html, self::PROVIDER_REASON ) );
 		self::assertSame( 1.0, $populated_xpath->evaluate( 'count(//a[normalize-space(.)="Manage credentials"])' ) );
-		self::assertSame( 1.0, $populated_xpath->evaluate( 'count(//a[normalize-space(.)="Manage webhook secrets"])' ) );
 		self::assertSame( 1.0, $populated_xpath->evaluate( 'count(//form[input[@name="ran_booster[action]" and @value="save-public-lookup-profile"]]//button[@type="submit" and not(@disabled)])' ) );
 		self::assertStringNotContainsString( 'ran-booster-open-credential-modal', $populated_html );
+
+		$populated_push_html  = $this->render_provider( 'overview', $this->saved_credentials(), $this->saved_webhooks(), task: 'push-to-deploy' );
+		$populated_push_xpath = $this->xpath( $populated_push_html );
+		self::assertSame( 1.0, $populated_push_xpath->evaluate( 'count(//a[normalize-space(.)="Manage webhook secrets"])' ) );
+		self::assertStringNotContainsString( 'ran-booster-open-credential-modal', $populated_push_html );
 	}
 
 	public function test_credentials_view_disables_mutations_while_keeping_validate_and_constant_labels(): void {
@@ -200,7 +208,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			$owner = $this->disclosure( $xpath, 'owner_hook' );
 			$beta  = $this->disclosure( $xpath, 'beta_hook' );
 
-			self::assertSame( '6 Branch repositories', $owner['summary'], 'visit ' . $visit );
+			self::assertSame( '6 repositories', $owner['summary'], 'visit ' . $visit );
 			self::assertSame(
 				array(
 					'acme/<img src=x onerror=alert(1)>' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101#ran-booster-repository-webhook-heading',
@@ -212,7 +220,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 				),
 				$owner['items']
 			);
-			self::assertSame( '1 Branch repository', $beta['summary'] );
+			self::assertSame( '', $beta['summary'], 'Single covered repository renders inline with no disclosure.' );
 			self::assertSame( array( 'acme/beta' ), array_keys( $beta['items'] ) );
 		}
 	}
@@ -821,12 +829,30 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 
 	/** @return array{summary: string, items: array<string, ?string>} */
 	private function disclosure( DOMXPath $xpath, string $secret_id ): array {
-		$details = $xpath->query( '//tr[.//*[@value="' . $secret_id . '"] or .//a[contains(@href,"' . $secret_id . '")]]//details[contains(@class,"ran-booster-webhook-secret-repositories")]' );
+		$row_query = '//tr[.//*[@value="' . $secret_id . '"] or .//a[contains(@href,"' . $secret_id . '")]]';
+		$details   = $xpath->query( $row_query . '//details[contains(@class,"ran-booster-webhook-secret-repositories")]' );
 		self::assertNotFalse( $details );
 		if ( 0 === $details->length ) {
+			$inline = $xpath->query( $row_query . '/td[@data-label="Used by"]/*[contains(@class,"ran-booster-usage-list__locator")]' );
+			self::assertNotFalse( $inline );
+			if ( 0 === $inline->length ) {
+				return array(
+					'summary' => '',
+					'items'   => array(),
+				);
+			}
+			self::assertSame( 1, $inline->length );
+			$node = $inline->item( 0 );
+			self::assertInstanceOf( \DOMElement::class, $node );
+			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns tagName and textContent.
+			$href = 'a' === strtolower( $node->tagName ) ? $node->getAttribute( 'href' ) : null;
+
 			return array(
 				'summary' => '',
-				'items'   => array(),
+				'items'   => array(
+					// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns textContent.
+					trim( (string) $node->textContent ) => $href,
+				),
 			);
 		}
 		self::assertSame( 1, $details->length );
@@ -942,7 +968,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$xpath = $this->xpath( $html );
 
 		self::assertStringContainsString( 'Retired scope secret', $html, 'A secret whose scope the provider no longer lists stays visible.' );
-		self::assertStringContainsString( 'Retired-scope (no longer offered) · legacy', $html );
+		self::assertStringContainsString( '<span>Retired-scope (no longer offered) · <span class="ran-booster-usage-list__locator-part">legacy</span></span>', $html );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[.//input[@name="ran_booster[id]" and @value="retired_scope_hook"]]//button[normalize-space(.)="Delete"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[@data-id="retired_scope_hook"])' ), 'It cannot be edited into an unsupported scope.' );
 		self::assertStringContainsString( '<span>16 of 16 secrets</span>', $html );
@@ -957,10 +983,10 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			$this->many_webhooks( 16 )
 		);
 
-		$html  = $this->render_provider( 'overview', array(), $webhooks );
+		$html  = $this->render_provider( 'overview', array(), $webhooks, task: 'push-to-deploy' );
 		$xpath = $this->xpath( $html );
 
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//a[normalize-space(.)="Manage webhook secrets"])' ), 'Retired-scope secrets count as rows, so the overview leads to them.' );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//a[normalize-space(.)="Manage webhook secrets"])' ), 'Retired-scope secrets count as rows, so Push-to-Deploy leads to them.' );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[normalize-space(.)="Add webhook secret"])' ) );
 		self::assertStringNotContainsString( 'data-modal="webhook"', $html );
 	}
@@ -986,7 +1012,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			self::assertStringContainsString( '<span>' . $count . ' of 16 secrets</span>', $html );
 			self::assertSame( (float) $count, $xpath->evaluate( 'count(//form[.//input[@name="ran_booster[action]" and @value="delete-webhook-profile"]]//button[not(@disabled) and normalize-space(.)="Delete"])' ) );
 			self::assertSame( 0.0, $xpath->evaluate( 'count(//button[normalize-space(.)="Edit"])' ), 'Owner scope is no longer offered, so no secret can be edited into it.' );
-			self::assertStringContainsString( 'Owner (no longer offered) · owner1', $html );
+			self::assertStringContainsString( '<span>Owner (no longer offered) · <span class="ran-booster-usage-list__locator-part">owner1</span></span>', $html );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@disabled and @aria-describedby="ran-booster-webhook-capacity-note" and normalize-space(.)="Add webhook secret"])' ) );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-webhook-capacity-note" and normalize-space(.)="Limit of 16 webhook secrets reached. Remove a secret before adding another."])' ), 'No shared owner advice when owner scope is not offered.' );
 		}
@@ -996,7 +1022,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 		$webhooks = $this->many_webhooks( 17 );
 
-		$overview = $this->xpath( $this->render_provider( 'overview', array(), $webhooks, array(), array() ) );
+		$overview = $this->xpath( $this->render_provider( 'overview', array(), $webhooks, array(), array(), task: 'push-to-deploy' ) );
 		self::assertSame( 1.0, $overview->evaluate( 'count(//a[normalize-space(.)="Manage webhook secrets"])' ) );
 		self::assertSame( 0.0, $overview->evaluate( 'count(//button[normalize-space(.)="Add webhook secret"])' ) );
 
@@ -1013,7 +1039,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertSame( 0.0, $locked->evaluate( 'count(//button[not(@disabled) and normalize-space(.)="Delete"] | //button[normalize-space(.)="Edit" or normalize-space(.)="Add webhook secret"])' ) );
 
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
-		$empty = $this->render_provider( 'overview', array(), array(), array(), array() );
+		$empty = $this->render_provider( 'overview', array(), array(), array(), array(), task: 'push-to-deploy' );
 		self::assertStringNotContainsString( 'ran-booster-webhook-secrets-heading', $empty, 'With nothing saved, a provider listing no scopes shows no signing-secret management.' );
 		self::assertStringNotContainsString( 'secrets</span>', $this->render_provider( 'signing-secrets', array(), array(), array(), array() ) );
 	}
@@ -1059,7 +1085,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertSame( array( 'Deliveries refused: over the secret limit' ), array_values( array_unique( array_column( $attention['rows'], 'health_label' ) ) ) );
 		self::assertSame( 17, $summary( $this->many_webhooks( 17 ), '', 'Deliveries refused' )['webhook_list']['total'], 'Search matches the displayed health label.' );
 		self::assertSame( 0, $summary( $this->many_webhooks( 17 ), '', 'Remote delivery not verified by Core' )['webhook_list']['total'] );
-		$card = $this->render_provider( 'overview', array(), $this->many_webhooks( 17 ) );
+		$card = $this->render_provider( 'overview', array(), $this->many_webhooks( 17 ), task: 'push-to-deploy' );
 		self::assertStringContainsString( 'Signed deliveries are refused while more than 16 secrets are saved.', $card );
 		self::assertStringNotContainsString( 'can verify signed deliveries', $card );
 
@@ -1086,7 +1112,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</button>', $html );
 	}
 
-	public function test_dashboard_storage_summary_gates_can_provision_on_file_mods_policy(): void {
+	public function test_dashboard_storage_summary_reports_file_mods_policy_without_overview_provisioning_keys(): void {
 		$dashboard = ( new ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
 		$dashboard->set_secrets_storage_provisioning_result(
 			SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json' )
@@ -1095,14 +1121,16 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
 		$blocked = $dashboard->storage_summary();
 		self::assertNotNull( $blocked );
-		self::assertFalse( $blocked['can_provision'] );
 		self::assertTrue( $blocked['file_mods_disabled'] );
+		self::assertArrayNotHasKey( 'can_provision', $blocked );
+		self::assertArrayNotHasKey( 'action_url', $blocked );
 
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 		$allowed = $dashboard->storage_summary();
 		self::assertNotNull( $allowed );
-		self::assertTrue( $allowed['can_provision'] );
 		self::assertFalse( $allowed['file_mods_disabled'] );
+		self::assertArrayNotHasKey( 'can_provision', $allowed );
+		self::assertArrayNotHasKey( 'action_url', $allowed );
 	}
 
 	public function test_repository_status_links_omit_add_secret_when_file_mods_are_disabled(): void {
@@ -1422,7 +1450,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 	 * @param array<string, mixed>|null $provider_repositories The provider's repository inventory, when the test supplies it.
 	 * @param (\Closure(array<string, mixed>): array<string, mixed>)|null $adjust Changes the page data before the rows and list are projected.
 	 */
-	private function render_provider( string $view, array $credentials, array $webhooks, array $form_request = array(), array $scope_codes = array( 'owner', 'repository' ), ?array $readiness_repositories = null, ?array $provider_repositories = null, ?\Closure $adjust = null, ?CoreAdminInteractionFacade $interaction = null ): string {
+	private function render_provider( string $view, array $credentials, array $webhooks, array $form_request = array(), array $scope_codes = array( 'owner', 'repository' ), ?array $readiness_repositories = null, ?array $provider_repositories = null, ?\Closure $adjust = null, ?CoreAdminInteractionFacade $interaction = null, string $task = 'repositories' ): string {
 		$presenter = $this->presenter( $credentials, $webhooks, $scope_codes, $interaction );
 		$data      = $presenter->build( 'fixture' );
 		if ( null !== $readiness_repositories ) {
@@ -1438,7 +1466,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$data += array(
 			'credential_validation_feedback'     => null,
 			'provider_view'                      => $view,
-			'provider_task'                      => 'status',
+			'provider_task'                      => $task,
 			'provider_list_state'                => $this->list_state(),
 			'replace_credential'                 => is_string( $form_request['id'] ?? null ) ? $form_request['id'] : '',
 			'credential_form_request'            => $form_request,

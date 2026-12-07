@@ -57,10 +57,10 @@ final class PackageBranchReadinessViewTest extends TestCase {
 
 		if ( $expects_readiness ) {
 			self::assertStringContainsString( 'id="ran-booster-branch-readiness"', $html );
-			self::assertStringContainsString( '>Check branch</button>', $html );
+			self::assertStringContainsString( '>Check now</button>', $html );
 		} else {
 			self::assertStringNotContainsString( 'id="ran-booster-branch-readiness"', $html );
-			self::assertStringNotContainsString( '>Check branch</button>', $html );
+			self::assertStringNotContainsString( '>Check now</button>', $html );
 		}
 	}
 
@@ -129,11 +129,13 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringContainsString( '>Manage webhooks</a>', $html );
 		self::assertStringContainsString( 'href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42"', $html );
 		self::assertStringNotContainsString( 'repository=repo-42#', $html );
-		$check_position  = strpos( $html, '>Check branch</button>' );
+		$check_position  = strpos( $html, '>Check now</button>' );
 		$manage_position = strrpos( $html, '>Manage webhooks</a>' );
 		self::assertIsInt( $check_position );
 		self::assertIsInt( $manage_position );
 		self::assertTrue( $check_position < $manage_position );
+		self::assertStringContainsString( '<span class="ran-booster-readiness-actions__end">', $html );
+		self::assertStringNotContainsString( '>Confirm repository</button>', $html );
 		self::assertStringNotContainsString( 'form="ran-booster-package-edit-form"', $html );
 		self::assertStringNotContainsString( 'hx-post=', $html );
 		self::assertStringNotContainsString( 'hx-get=', $html );
@@ -213,7 +215,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 			restore_error_handler();
 		}
 
-		self::assertStringNotContainsString( '>Check branch</button>', $html );
+		self::assertStringNotContainsString( '>Check now</button>', $html );
 		self::assertStringContainsString( '<button type="button" class="ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-outline" disabled aria-disabled="true">Manage webhooks</button>', $html );
 	}
 
@@ -284,14 +286,19 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/source-settings.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'Inactive Branch deployment settings', $html );
+		// Inactive Branch deployment settings stay hidden on Releases packages, while retained Branch readiness stays reachable in the Branch switch panel (#894).
+		self::assertStringNotContainsString( 'Inactive Branch deployment settings', $html );
+		self::assertStringNotContainsString( 'id="ran-booster-repository-branch"', $html );
+		self::assertStringNotContainsString( 'id="ran-booster-repository-subdirectory"', $html );
+		self::assertStringNotContainsString( 'ran-booster-branch-settings', $html );
 		self::assertStringContainsString( 'id="ran-booster-branch-readiness"', $html );
 		self::assertStringContainsString( 'Pushes are ignored while Releases is active.', $html );
 		self::assertSame( 1, substr_count( $html, '<h4 id="ran-booster-branch-readiness-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label">Branch readiness</h4>' ) );
 		self::assertStringContainsString( 'A repository-specific webhook secret is saved.', $html );
 		self::assertStringContainsString( 'Webhook receiver: this site has a public HTTPS address.', $html );
+		self::assertStringContainsString( '>Manage webhooks</a>', $html );
 		self::assertStringNotContainsString( '>Needs attention</span>', $html );
-		self::assertStringNotContainsString( '>Check branch</button>', $html, 'A release-managed package gets no check values, so no Check branch.' );
+		self::assertStringNotContainsString( '>Check now</button>', $html, 'A release-managed package gets no check values, so no Check now.' );
 	}
 
 	#[DataProvider( 'subdirectory_checklist_provider' )]
@@ -497,14 +504,14 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringContainsString( '<button type="button" class="ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-outline" disabled aria-disabled="true">Manage webhooks</button>', $html );
 	}
 
-	/** @return iterable<string, array{string, list<array{display_name: string, settings_url: string}>, string, bool}> */
+	/** @return iterable<string, array{string, list<array{display_name: string, settings_url: string}>, string}> */
 	public static function identity_states(): iterable {
 		$other = array(
 			'display_name' => 'Other <Plugin>',
 			'settings_url' => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=other%2Fother.php',
 		);
-		yield 'missing id' => array( '', array(), 'No repository ID is saved for this package. To record one, stop managing it and adopt it again.', false );
-		yield 'one other package' => array( '1315521150', array( $other ), '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=other%2Fother.php">Other &lt;Plugin&gt;</a> records a different name or ID for this repository. Use Confirm repository.', true );
+		yield 'missing id' => array( '', array(), 'No repository ID is saved for this package. To record one, stop managing it and adopt it again.' );
+		yield 'one other package' => array( '1315521150', array( $other ), '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=other%2Fother.php">Other &lt;Plugin&gt;</a> records a different name or ID for this repository. Use Check now.' );
 		yield 'two other packages' => array(
 			'1315521150',
 			array(
@@ -514,15 +521,14 @@ final class PackageBranchReadinessViewTest extends TestCase {
 					'settings_url' => 'https://example.test/t',
 				),
 			),
-			'</a>, <a href="https://example.test/t">Theme</a> record a different name or ID for this repository. Use Confirm repository.',
-			true,
+			'</a>, <a href="https://example.test/t">Theme</a> record a different name or ID for this repository. Use Check now.',
 		);
-		yield 'others not found' => array( '1315521150', array(), 'Other packages record a different name or ID for this repository. Use Confirm repository.', true );
+		yield 'others not found' => array( '1315521150', array(), 'Other packages record a different name or ID for this repository. Use Check now.' );
 	}
 
 	/** @param list<array{display_name: string, settings_url: string}> $identity_conflicts */
 	#[DataProvider( 'identity_states' )]
-	public function test_identity_problems_say_why_and_offer_confirm_repository_only_for_a_conflict( string $provider_repository_id, array $identity_conflicts, string $message, bool $confirm ): void {
+	public function test_identity_problems_say_why_and_direct_operators_to_check_now( string $provider_repository_id, array $identity_conflicts, string $message ): void {
 		$provider_code              = 'gh';
 		$provider_webhook_available = true;
 		$branch_value               = 'main';
@@ -542,10 +548,6 @@ final class PackageBranchReadinessViewTest extends TestCase {
 			'identity_conflicts' => $identity_conflicts,
 		);
 		[ $package_view, $identifier_value, $repository_branch_check_args ] = self::check_branch_bindings();
-		$repository_confirm_args = array(
-			'ran_booster_repository_confirm'        => '1',
-			'_ran_booster_repository_confirm_nonce' => 'confirm-nonce',
-		);
 
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
@@ -554,44 +556,25 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringContainsString( $message, $html );
 		self::assertStringNotContainsString( 'needs one stable Git provider identity', $html );
 		self::assertStringNotContainsString( 'panel=repositories', $html );
-		self::assertSame( $confirm ? 1 : 0, substr_count( $html, '>Confirm repository</button>' ) );
-		if ( $confirm ) {
-			// The button sits in the action row after Check branch and before Manage webhooks, never in the list.
-			self::assertGreaterThan( strpos( $html, '>Check branch</button>' ), strpos( $html, '>Confirm repository</button>' ) );
-			self::assertLessThan( strpos( $html, '>Manage webhooks</button>' ), strpos( $html, '>Confirm repository</button>' ) );
-			self::assertGreaterThan( strpos( $html, '</ul>' ), strpos( $html, '>Confirm repository</button>' ) );
-			self::assertStringContainsString( '<input type="hidden" name="_ran_booster_repository_confirm_nonce" value="confirm-nonce">', $html );
-			self::assertStringContainsString( '<input type="hidden" name="package" value="example/example.php">', $html );
-			self::assertStringContainsString( '#ran-booster-repository-confirm-result" data-ran-booster-submit-busy>', $html );
-		}
+		self::assertStringNotContainsString( '>Confirm repository</button>', $html );
+		self::assertStringNotContainsString( 'ran_booster_repository_confirm', $html );
+		self::assertGreaterThan( strpos( $html, '</ul>' ), strpos( $html, '>Check now</button>' ) );
+		self::assertLessThan( strpos( $html, '>Manage webhooks</button>' ), strpos( $html, '>Check now</button>' ) );
 	}
 
-	/** @return iterable<string, array{list<string>, bool, array<string, string>|null, bool}> */
-	public static function confirm_visibility(): iterable {
-		$args = array( 'ran_booster_repository_confirm' => '1' );
-		yield 'no conflict' => array( array(), false, $args, false );
-		yield 'conflict' => array( array( 'repository_identity_conflict' ), false, $args, true );
-		yield 'provider unavailable' => array( array( 'repository_identity_conflict' ), true, $args, false );
-		// The Dashboard supplies no confirm arguments to an administrator without manage_options.
-		yield 'no manage_options' => array( array( 'repository_identity_conflict' ), false, null, false );
-	}
-
-	/**
-	 * @param list<string>               $reason_codes
-	 * @param array<string, string>|null $confirm_args
-	 */
-	#[DataProvider( 'confirm_visibility' )]
-	public function test_confirm_repository_needs_a_conflict_a_provider_and_its_arguments( array $reason_codes, bool $unavailable, ?array $confirm_args, bool $shown ): void {
-		$provider_unavailable       = $unavailable;
-		$repository_confirm_args    = $confirm_args;
-		$provider_code              = 'gh';
-		$provider_webhook_available = true;
-		$branch_value               = 'main';
-		$deployment_policy          = DeploymentPolicy::MANUAL->value;
-		$provider_repository_id     = '1315521150';
-		$repository_value           = 'owner/booster-fixture-plugin';
-		$is_package_edit            = true;
-		$package_branch_readiness   = array(
+	public function test_branch_readiness_footer_places_check_now_and_checked_time_at_start_and_manage_webhooks_at_end(): void {
+		$provider_code                    = 'gh';
+		$provider_webhook_available       = true;
+		$branch_value                     = 'main';
+		$deployment_policy                = DeploymentPolicy::MANUAL->value;
+		$provider_repository_id           = '1315521150';
+		$repository_value                 = 'owner/booster-fixture-plugin';
+		$is_package_edit                  = true;
+		$repository_branch_check_evidence = array(
+			'outcome'    => 'verified',
+			'checked_at' => '2026-11-21T10:00:00Z',
+		);
+		$package_branch_readiness         = array(
 			'site'       => array(
 				'status'       => 'ready',
 				'reason_codes' => array(),
@@ -599,7 +582,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 			'repository' => array(
 				'repository_id'         => '1315521150',
 				'repository'            => 'owner/booster-fixture-plugin',
-				'reason_codes'          => $reason_codes,
+				'reason_codes'          => array(),
 				'local_secret_coverage' => 'repository',
 			),
 		);
@@ -609,8 +592,28 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
 		$html = (string) ob_get_clean();
 
-		self::assertSame( $shown, str_contains( $html, '>Confirm repository</button>' ) );
-		self::assertSame( $shown, str_contains( $html, 'name="ran_booster_repository_confirm" value="1"' ) );
+		$check_pos  = strpos( $html, '>Check now</button>' );
+		$meta_pos   = strpos( $html, '<span class="ran-booster-readiness-actions__meta">Checked <time datetime="2026-11-21T10:00:00Z">' );
+		$end_pos    = strpos( $html, '<span class="ran-booster-readiness-actions__end">' );
+		$manage_pos = strpos( $html, '>Manage webhooks</a>' );
+		self::assertIsInt( $check_pos );
+		self::assertIsInt( $meta_pos );
+		self::assertIsInt( $end_pos );
+		self::assertIsInt( $manage_pos );
+		self::assertLessThan( $meta_pos, $check_pos );
+		self::assertLessThan( $end_pos, $meta_pos );
+		self::assertLessThan( $manage_pos, $end_pos );
+		self::assertStringNotContainsString( '>Confirm repository</button>', $html );
+		self::assertStringNotContainsString( 'Last checked:', $html );
+
+		// Without branch-check args (e.g. lacks manage_options), Check now is omitted while Manage webhooks stays at the end.
+		$repository_branch_check_args = null;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$without_check = (string) ob_get_clean();
+
+		self::assertStringNotContainsString( '>Check now</button>', $without_check );
+		self::assertStringContainsString( '<span class="ran-booster-readiness-actions__end">', $without_check );
 	}
 
 	/** @return iterable<string, array{0: array<string, string>, 1: string, 2: string, 3?: string}> */
@@ -738,7 +741,8 @@ final class PackageBranchReadinessViewTest extends TestCase {
 
 		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item ' . $css_class . '">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Saved repository<\/strong>/s', $html );
 		self::assertStringContainsString( 'This package tracks the branch <code>main</code>. ' . $sentence, $html );
-		self::assertSame( $shows_date, str_contains( $html, 'Last checked: 2026-11-21T10:00:00Z.' ) );
+		$expected_checked = 'Checked <time datetime="2026-11-21T10:00:00Z">' . \RAN\Admin\PackageStatusProjection::format_site_datetime( strtotime( '2026-11-21T10:00:00Z' ) ) . '</time>';
+		self::assertSame( $shows_date, str_contains( $html, $expected_checked ) );
 	}
 
 	/** @return array<string, array{0: array{outcome: string, checked_at: string}|null, 1: string|null, 2: string, 3: string, 4: bool, 5?: bool}> */
@@ -1172,8 +1176,8 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		$paragraph = $primary->item( 0 );
 		self::assertInstanceOf( \DOMElement::class, $paragraph );
 		self::assertSame( '<p data-ran-booster-ui-notice-primary>' . $message . '</p>', $document->saveHTML( $paragraph ) );
-		// Check branch is its own GET form back to this page: it posts nothing to the save form.
-		$forms = $xpath->query( '//form[@method="get"][@data-ran-booster-submit-busy][button[@type="submit"][normalize-space()="Check branch"]]' );
+		// Check now is its own GET form back to this page: it posts nothing to the save form.
+		$forms = $xpath->query( '//form[@method="get"][@data-ran-booster-submit-busy][button[@type="submit"][normalize-space()="Check now"]]' );
 		self::assertNotFalse( $forms );
 		self::assertCount( 1, $forms );
 		$form = $forms->item( 0 );
@@ -1305,7 +1309,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 			$html
 		);
 		self::assertLessThan(
-			strpos( $html, '>Check branch</button>' ),
+			strpos( $html, '>Check now</button>' ),
 			strpos( $html, 'id="ran-booster-repository-branch-check-error"' )
 		);
 		self::assertStringContainsString( 'Booster could not access the saved repository and branch. Check the branch name and repository access, then try again.', $html );
@@ -1338,9 +1342,9 @@ final class PackageBranchReadinessViewTest extends TestCase {
 				$editable_html = (string) ob_get_clean();
 
 				self::assertMatchesRegularExpression(
-					'/<button\b[^>]*\bid="ran-booster-branch-readiness-check"[^>]*\bdata-ran-booster-save-and-check\b[^>]*>Check branch<\/button>/s',
+					'/<button\b[^>]*\bid="ran-booster-branch-readiness-check"[^>]*\bdata-ran-booster-save-and-check\b[^>]*>Check now<\/button>/s',
 					$editable_html,
-					'Branch readiness Check branch button must expose the Save and check enhancement hook when the user can edit ' . $type . 's.'
+					'Branch readiness Check now button must expose the Save and check enhancement hook when the user can edit ' . $type . 's.'
 				);
 
 				$GLOBALS['ran_booster_test_capabilities'] = array(
@@ -1352,14 +1356,14 @@ final class PackageBranchReadinessViewTest extends TestCase {
 				$readonly_html = (string) ob_get_clean();
 
 				self::assertMatchesRegularExpression(
-					'/<button\b[^>]*\bid="ran-booster-branch-readiness-check"[^>]*>Check branch<\/button>/s',
+					'/<button\b[^>]*\bid="ran-booster-branch-readiness-check"[^>]*>Check now<\/button>/s',
 					$readonly_html,
-					'Standalone Check branch button must remain available for ' . $type . 's without edit capability.'
+					'Standalone Check now button must remain available for ' . $type . 's without edit capability.'
 				);
 				self::assertStringNotContainsString(
 					'data-ran-booster-save-and-check',
 					$readonly_html,
-					'Check branch must not expose Save and check when the user lacks ' . $edit_capability . '.'
+					'Check now must not expose Save and check when the user lacks ' . $edit_capability . '.'
 				);
 			}
 		} finally {
@@ -1409,7 +1413,15 @@ final class PackageBranchReadinessViewTest extends TestCase {
 
 		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item ' . $css_class . '">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Saved repository<\/strong>/s', $html );
 		self::assertStringContainsString( 'This package tracks the branch <code>main</code>. ' . $expected_sentence, $html );
-		self::assertStringContainsString( $expected_date_line, $html );
+		$expected_formatted = str_replace(
+			array( '{2026-11-21T10:05:00Z}', '{2026-11-21T10:10:00Z}' ),
+			array(
+				\RAN\Admin\PackageStatusProjection::format_site_datetime( strtotime( '2026-11-21T10:05:00Z' ) ),
+				\RAN\Admin\PackageStatusProjection::format_site_datetime( strtotime( '2026-11-21T10:10:00Z' ) ),
+			),
+			$expected_date_line
+		);
+		self::assertStringContainsString( $expected_formatted, $html );
 		self::assertSame( $names_credential, str_contains( $html, 'Deploy &lt;PAT&gt;' ) );
 		self::assertStringNotContainsString( 'Deploy <PAT>', $html );
 		self::assertStringNotContainsString( 'Repository access', $html );
@@ -1430,7 +1442,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 				null,
 				'is-warning',
 				'The Git provider rejected the credential &quot;Deploy &lt;PAT&gt;&quot;. Replace or update it.',
-				'Last update attempt: 2026-11-21T10:05:00Z.',
+				'Last update attempt: {2026-11-21T10:05:00Z}.',
 				true,
 			),
 			'newer failed update beats older passing check (rate limited, no credential named)' => array(
@@ -1445,7 +1457,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 				null,
 				'is-warning',
 				'The Git provider rate limit was reached. Wait for its quota to reset or use an authenticated credential.',
-				'Last update attempt: 2026-11-21T10:05:00Z.',
+				'Last update attempt: {2026-11-21T10:05:00Z}.',
 				false,
 			),
 			'newer failed update beats older passing check (provider unreachable, no credential named)' => array(
@@ -1460,7 +1472,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 				null,
 				'is-warning',
 				'The Git provider could not be reached or returned an invalid response. Try again later.',
-				'Last update attempt: 2026-11-21T10:05:00Z.',
+				'Last update attempt: {2026-11-21T10:05:00Z}.',
 				false,
 			),
 			'newer passing check beats older failed update (no credential named)' => array(
@@ -1475,7 +1487,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 				null,
 				'is-ok',
 				'Booster reached it at the last check.',
-				'Last checked: 2026-11-21T10:10:00Z.',
+				'Checked <time datetime="2026-11-21T10:10:00Z">{2026-11-21T10:10:00Z}</time>',
 				false,
 			),
 			'newer passing update beats older failed check (no credential named)' => array(
@@ -1490,7 +1502,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 				null,
 				'is-ok',
 				'Booster reached it during the last update.',
-				'Last update: 2026-11-21T10:05:00Z.',
+				'Last update: {2026-11-21T10:05:00Z}.',
 				false,
 			),
 			'failed update without prior branch check' => array(
@@ -1503,7 +1515,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 				null,
 				'is-warning',
 				'The repository was not found, or the credential &quot;Deploy &lt;PAT&gt;&quot; cannot access it. Check that the repository exists and that this credential can access it.',
-				'Last update attempt: 2026-11-21T10:05:00Z.',
+				'Last update attempt: {2026-11-21T10:05:00Z}.',
 				true,
 			),
 			'live passing check beats older failed update (no credential named)' => array(
@@ -1518,7 +1530,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 				'verified',
 				'is-ok',
 				'Booster can reach it.',
-				'Last checked: 2026-11-21T10:10:00Z.',
+				'Checked <time datetime="2026-11-21T10:10:00Z">{2026-11-21T10:10:00Z}</time>',
 				false,
 			),
 		);
@@ -1607,9 +1619,10 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
 		$html = (string) ob_get_clean();
 
+		$formatted_update_at = \RAN\Admin\PackageStatusProjection::format_site_datetime( strtotime( '2026-11-21T10:05:00Z' ) );
 		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-warning">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Saved repository<\/strong>/s', $html );
 		self::assertStringContainsString( 'The Git provider rejected the credential &quot;Deploy PAT&quot;. Replace or update it.', $html );
-		self::assertStringContainsString( 'Last update attempt: 2026-11-21T10:05:00Z.', $html );
+		self::assertStringContainsString( 'Last update attempt: ' . $formatted_update_at . '.', $html );
 		self::assertStringNotContainsString( 'Booster can reach it.', $html );
 		self::assertStringNotContainsString( 'Booster reached it at the last check.', $html );
 
@@ -1629,7 +1642,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 
 		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Saved repository<\/strong>/s', $recovered );
 		self::assertStringContainsString( 'Booster reached it during the last update.', $recovered );
-		self::assertStringContainsString( 'Last update: 2026-11-21T10:05:00Z.', $recovered );
+		self::assertStringContainsString( 'Last update: ' . $formatted_update_at . '.', $recovered );
 		self::assertStringNotContainsString( 'data-ran-booster-repository-branch-check', $recovered );
 		self::assertStringNotContainsString( 'Deploy PAT', $recovered );
 	}
@@ -1666,7 +1679,10 @@ final class PackageBranchReadinessViewTest extends TestCase {
 
 		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Saved repository<\/strong>/s', $html );
 		self::assertStringContainsString( 'Booster reached it at the last check.', $html );
-		self::assertStringContainsString( 'Last checked: 2026-10-25T00:45:00Z.', $html );
+		self::assertStringContainsString(
+			'Checked <time datetime="2026-10-25T00:45:00Z">' . \RAN\Admin\PackageStatusProjection::format_site_datetime( strtotime( '2026-10-25T00:45:00Z' ) ) . '</time>',
+			$html
+		);
 
 		// When the branch check predates the earliest possible UTC instant, the update still wins.
 		$repository_branch_check_evidence['checked_at'] = '2026-10-25T00:00:00Z';
@@ -1743,9 +1759,10 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
 		$html = (string) ob_get_clean();
 
+		$expected_checked = 'Checked <time datetime="2026-11-21T10:10:00Z">' . \RAN\Admin\PackageStatusProjection::format_site_datetime( strtotime( '2026-11-21T10:10:00Z' ) ) . '</time>';
 		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Saved repository<\/strong>/s', $html );
 		self::assertStringContainsString( 'Booster reached it at the last check.', $html );
-		self::assertStringContainsString( 'Last checked: 2026-11-21T10:10:00Z.', $html );
+		self::assertStringContainsString( $expected_checked, $html );
 		self::assertStringNotContainsString( 'rejected the credential', $html );
 		self::assertStringNotContainsString( 'Deploy PAT', $html );
 		self::assertStringNotContainsString( 'data-ran-booster-repository-branch-check', $html );
@@ -1758,7 +1775,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 
 		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-ok">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Saved repository<\/strong>/s', $legacy );
 		self::assertStringContainsString( 'Booster reached it at the last check.', $legacy );
-		self::assertStringContainsString( 'Last checked: 2026-11-21T10:10:00Z.', $legacy );
+		self::assertStringContainsString( $expected_checked, $legacy );
 		self::assertStringNotContainsString( 'rejected the credential', $legacy );
 		self::assertStringNotContainsString( 'data-ran-booster-repository-branch-check', $legacy );
 	}
@@ -1925,6 +1942,364 @@ final class PackageBranchReadinessViewTest extends TestCase {
 
 		self::assertStringContainsString( '<strong>Webhook secret</strong>', $retained );
 		self::assertStringContainsString( '<strong>Webhook receiver</strong>', $retained );
-		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-pending">\s*<svg class="ran-booster-status-icon is-not-checked"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Webhook health<\/strong>/s', $retained );
+		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-neutral">\s*<svg class="ran-booster-status-icon is-not-applicable"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Webhook health<\/strong>/s', $retained );
+	}
+
+	public function test_repository_changed_with_different_confirm_suppresses_duplicate_generic_error_notice(): void {
+		$provider_code                   = 'gh';
+		$provider_webhook_available      = true;
+		$branch_value                    = 'main';
+		$deployment_policy               = DeploymentPolicy::MANUAL->value;
+		$provider_repository_id          = '1315521150';
+		$repository_value                = 'owner/booster-fixture-plugin';
+		$is_package_edit                 = true;
+		$repository_branch_check_outcome = 'repository_changed';
+		$repository_confirm_result       = array(
+			'outcome'       => 'different',
+			'repository'    => 'owner/booster-fixture-plugin',
+			'repository_id' => '999',
+		);
+		$package_branch_readiness        = array(
+			'site'       => array(
+				'status'       => 'ready',
+				'reason_codes' => array(),
+			),
+			'repository' => array(
+				'repository_id' => '1315521150',
+				'reason_codes'  => array(),
+			),
+		);
+		[ $package_view, $identifier_value, $repository_branch_check_args ] = self::check_branch_bindings();
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'id="ran-booster-repository-confirm-result"', $html );
+		self::assertStringContainsString( '(ID <code>999</code>) than the one this package records (ID <code>1315521150</code>)', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-repository-branch-check', $html, 'Generic repository_changed notice is suppressed when the richer different notice renders.' );
+		self::assertStringNotContainsString( 'id="ran-booster-repository-changed-notice"', $html );
+	}
+
+	public function test_branch_reinstall_is_disabled_with_describedby_on_different_confirm_or_persisted_repository_changed_only(): void {
+		$render_source_settings = static function (
+			?string $check_outcome,
+			?array $check_evidence,
+			?array $confirm_result,
+			array $reason_codes = array()
+		): string {
+			$package_mutation_available       = true;
+			$package_source_choices           = array(
+				'branch' => array(
+					'heading'           => 'Branch',
+					'description'       => 'Deploy a saved repository branch.',
+					'url'               => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins',
+					'disabled'          => false,
+					'hydrated'          => true,
+					'client_hydratable' => false,
+				),
+			);
+			$package_source_mode              = 'edit';
+			$package_field_layout             = 'grid';
+			$package_source_view              = 'branch';
+			$show_branch_settings             = true;
+			$show_branch_operations           = true;
+			$release_managed                  = false;
+			$branch_read_only                 = false;
+			$branch_value                     = 'main';
+			$subdirectory_value               = '';
+			$package_advanced_sections        = array();
+			$package_advanced_summary         = 'Branch';
+			$package_advanced_open            = false;
+			$package_repository_ready         = true;
+			$package_source                   = array();
+			$provider_code                    = 'gh';
+			$settings_url                     = 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php';
+			$provider_webhook_available       = true;
+			$deployment_policy                = DeploymentPolicy::MANUAL->value;
+			$provider_repository_id           = '1315521150';
+			$repository_value                 = 'owner/example';
+			$repository_branch_check_outcome  = $check_outcome;
+			$repository_branch_check_evidence = $check_evidence;
+			$repository_confirm_result        = $confirm_result;
+			$package_branch_readiness         = array(
+				'site'       => array(
+					'status'       => 'ready',
+					'reason_codes' => array(),
+				),
+				'repository' => array(
+					'repository_id' => array() === $reason_codes ? '1315521150' : null,
+					'reason_codes'  => $reason_codes,
+				),
+			);
+			[ $package_view, $identifier_value, $repository_branch_check_args ] = self::check_branch_bindings();
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/source-settings.php';
+			return (string) ob_get_clean();
+		};
+
+		// 1. Live different confirm -> Reinstall visible, disabled, aria-describedby points to #ran-booster-repository-confirm-result.
+		$live_different = $render_source_settings(
+			'repository_changed',
+			array(
+				'outcome'    => 'repository_changed',
+				'checked_at' => '2026-11-21T10:00:00Z',
+			),
+			array(
+				'outcome'       => 'different',
+				'repository'    => 'owner/example',
+				'repository_id' => '999',
+			)
+		);
+		self::assertStringContainsString( 'id="ran-booster-repository-confirm-result"', $live_different );
+		self::assertStringContainsString( 'data-ran-booster-repository-changed="1"', $live_different );
+		self::assertStringContainsString( 'aria-describedby="ran-booster-repository-confirm-result"', $live_different );
+		self::assertMatchesRegularExpression( '/<button\b[^>]*\bdisabled\b[^>]*\bdata-ran-booster-settings-reinstall\b/s', $live_different );
+
+		// 2. Persisted repository_changed across reload -> Saved repository row explains it and Reinstall points aria-describedby at that row ID.
+		$persisted_changed = $render_source_settings(
+			null,
+			array(
+				'outcome'    => 'repository_changed',
+				'checked_at' => '2026-11-21T10:00:00Z',
+			),
+			null
+		);
+		self::assertStringContainsString( 'id="ran-booster-branch-saved-repository-status"', $persisted_changed );
+		self::assertStringContainsString( 'The repository changed identity. Review the package source.', $persisted_changed );
+		self::assertStringContainsString( 'data-ran-booster-repository-changed="1"', $persisted_changed );
+		self::assertStringContainsString( 'aria-describedby="ran-booster-branch-saved-repository-status"', $persisted_changed );
+		self::assertStringContainsString( 'title="The repository changed identity."', $persisted_changed );
+		self::assertStringNotContainsString( 'id="ran-booster-repository-changed-notice"', $persisted_changed );
+		self::assertStringNotContainsString( 'reconnect', $persisted_changed );
+
+		// 3. Conflict alone, renamed, current, and unavailable lookup do NOT disable Reinstall.
+		foreach ( array(
+			'conflict alone' => array( null, null, null, array( 'repository_identity_conflict' ) ),
+			'renamed'        => array(
+				'verified',
+				null,
+				array(
+					'outcome'    => 'renamed',
+					'repository' => 'owner/renamed',
+				),
+				array( 'repository_identity_conflict' ),
+			),
+			'current'        => array( 'verified', null, array( 'outcome' => 'current' ), array( 'repository_identity_conflict' ) ),
+			'unavailable'    => array( 'verified', null, array( 'outcome' => 'unavailable' ), array( 'repository_identity_conflict' ) ),
+		) as $label => $args ) {
+			$allowed = $render_source_settings( $args[0], $args[1], $args[2], $args[3] );
+			self::assertStringNotContainsString( 'data-ran-booster-repository-changed="1"', $allowed, $label );
+			self::assertStringContainsString( 'data-update-can-run="1"', $allowed, $label );
+		}
+	}
+
+	/** @return iterable<string, array{string, string, string}> */
+	public static function readopt_package_types(): iterable {
+		yield 'plugin' => array( 'plugin', 'example/example.php', 'ran-booster-plugins' );
+		yield 'theme'  => array( 'theme', 'example', 'ran-booster-themes' );
+	}
+
+	#[DataProvider( 'readopt_package_types' )]
+	public function test_different_repository_warning_shows_readopt_shortcut_only_with_all_three_capabilities(
+		string $type,
+		string $identifier,
+		string $page_slug
+	): void {
+		$previous_capabilities = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		$update_cap            = 'plugin' === $type ? 'update_plugins' : 'update_themes';
+		$install_cap           = 'plugin' === $type ? 'install_plugins' : 'install_themes';
+		$render                = static function ( array $confirm_result ) use ( $type ): string {
+			$repository_confirm_result  = $confirm_result;
+			$stored_deployment_policy   = DeploymentPolicy::MANUAL->value;
+			$provider_code              = 'gh';
+			$provider_webhook_available = true;
+			$branch_value               = 'main';
+			$deployment_policy          = DeploymentPolicy::MANUAL->value;
+			$provider_repository_id     = '1315521150';
+			$repository_value           = 'owner/booster-fixture';
+			$is_package_edit            = true;
+			$package_branch_readiness   = array(
+				'site'       => array(
+					'status'       => 'ready',
+					'reason_codes' => array(),
+				),
+				'repository' => array(
+					'repository'            => 'owner/booster-fixture',
+					'reason_codes'          => array( 'repository_identity_conflict' ),
+					'local_secret_coverage' => 'unknown',
+				),
+			);
+			[ $package_view, $identifier_value, $repository_branch_check_args ] = self::check_branch_bindings( $type );
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+			return (string) ob_get_clean();
+		};
+
+		try {
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options' => true,
+				$update_cap      => true,
+				$install_cap     => true,
+			);
+
+			$different_html = $render(
+				array(
+					'outcome'       => 'different',
+					'repository'    => 'owner/booster-fixture',
+					'repository_id' => '999',
+				)
+			);
+			$expected_href  = 'https://example.test/wp-admin/admin.php?page=' . $page_slug . '&amp;package=' . rawurlencode( $identifier ) . '&amp;readopt=1#ran-booster-danger-zone';
+			self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>', $different_html );
+			self::assertStringContainsString( 'class="ran-wp-ui-reset-a ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-neutral is-outline is-compact ran-wp-ui-notice__action-button"', $different_html );
+			self::assertStringContainsString( 'href="' . $expected_href . '"', $different_html );
+			self::assertStringContainsString( 'data-ran-booster-readopt-shortcut>Stop managing and adopt again</a>', $different_html );
+			self::assertSame( 1, substr_count( $different_html, 'data-ran-booster-readopt-shortcut' ) );
+
+			// Omitted for every non-different outcome even with full capabilities.
+			foreach ( array(
+				'current'     => array( 'outcome' => 'current' ),
+				'renamed'     => array(
+					'outcome'    => 'renamed',
+					'repository' => 'owner/renamed',
+				),
+				'unavailable' => array( 'outcome' => 'unavailable' ),
+			) as $label => $result ) {
+				$other_html = $render( $result );
+				self::assertStringNotContainsString( 'Stop managing and adopt again', $other_html, $label );
+				self::assertStringNotContainsString( 'data-ran-booster-ui-notice-actions', $other_html, $label );
+			}
+
+			// Omitted when any one of the three capabilities is missing; warning sentence remains.
+			foreach ( array( 'manage_options', $update_cap, $install_cap ) as $missing_cap ) {
+				$GLOBALS['ran_booster_test_capabilities'] = array(
+					'manage_options' => 'manage_options' !== $missing_cap,
+					$update_cap      => $update_cap !== $missing_cap,
+					$install_cap     => $install_cap !== $missing_cap,
+				);
+				$restricted_html                          = $render(
+					array(
+						'outcome'       => 'different',
+						'repository'    => 'owner/booster-fixture',
+						'repository_id' => '999',
+					)
+				);
+				self::assertStringContainsString( 'To use it, stop managing this package and adopt it again.', $restricted_html, $missing_cap );
+				self::assertStringNotContainsString( 'Stop managing and adopt again', $restricted_html, $missing_cap );
+				self::assertStringNotContainsString( 'data-ran-booster-ui-notice-actions', $restricted_html, $missing_cap );
+			}
+		} finally {
+			if ( null === $previous_capabilities ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $previous_capabilities;
+			}
+		}
+	}
+
+	public function test_danger_zone_opens_and_enables_readopt_hidden_input_when_readopt_is_requested(): void {
+		$package = \RAN\Plugin::from_wp_array(
+			'example/example.php',
+			array(
+				'Name'        => 'Example',
+				'PluginURI'   => '',
+				'Version'     => '1.0.0',
+				'Description' => '',
+				'Author'      => '',
+				'AuthorURI'   => '',
+				'TextDomain'  => '',
+				'DomainPath'  => '',
+				'Network'     => false,
+				'Title'       => 'Example',
+				'AuthorName'  => '',
+			)
+		);
+		$package->set_repository( new \RAN\ManagedRepository( 'gh', 'owner/example', 'R_1', 'main' ) );
+		$package->set_adoption_token( 'gh:R_1:11111111-1111-4111-8111-111111111111' );
+		$package_view        = \RAN\Admin\PackagePagePresenter::plugin();
+		$identifier_value    = 'example/example.php';
+		$package_danger_open = false;
+
+		$package_readopt = false;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/danger-zone.php';
+		$default_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'id="ran-booster-danger-zone"', $default_html );
+		self::assertStringNotContainsString( 'open data-ran-booster-force-open', $default_html );
+		self::assertStringContainsString( '<input type="hidden" name="ran_booster[readopt]" value="0" data-ran-booster-readopt-input disabled>', $default_html );
+		self::assertStringNotContainsString( 'name="ran_booster[readopt]" value="1"', $default_html );
+
+		$package_danger_open = false;
+		$package_readopt     = true;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/danger-zone.php';
+		$readopt_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'id="ran-booster-danger-zone"', $readopt_html );
+		self::assertMatchesRegularExpression( '/<details id="ran-booster-package-danger-zone"[^>]* open data-ran-booster-force-open/', $readopt_html );
+		self::assertSame( 1, substr_count( $readopt_html, '<input type="hidden" name="ran_booster[readopt]" value="1" data-ran-booster-readopt-input>' ) );
+	}
+
+	public function test_create_view_prefills_connect_provider_repository_and_subdirectory_and_opens_advanced_settings(): void {
+		$package_view              = \RAN\Admin\PackagePagePresenter::plugin();
+		$explicit_provider         = true;
+		$open_repository_picker    = false;
+		$connect_identifier        = 'example/example.php';
+		$connect_repository        = 'workspace/example-monorepo';
+		$connect_provider          = 'bb';
+		$connect_subdirectory      = 'packages/example';
+		$package_provider_settings = array(
+			'default_provider' => 'gh',
+			'providers'        => array(
+				array(
+					'code'                       => 'gh',
+					'label'                      => 'GitHub',
+					'owner_label'                => 'Owner',
+					'repository_url_base'        => 'https://github.com/',
+					'credentials_url'            => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
+					'available'                  => true,
+					'browse'                     => true,
+					'credentialed_public_browse' => false,
+					'provider_default_public_lookup_profile' => false,
+					'deploy'                     => true,
+					'webhooks'                   => true,
+					'default_credential_id'      => '',
+					'public_lookup'              => null,
+					'credential_profiles'        => array(),
+				),
+				array(
+					'code'                       => 'bb',
+					'label'                      => 'Bitbucket',
+					'owner_label'                => 'Workspace',
+					'repository_url_base'        => 'https://bitbucket.org/',
+					'credentials_url'            => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=bb',
+					'available'                  => true,
+					'browse'                     => true,
+					'credentialed_public_browse' => false,
+					'provider_default_public_lookup_profile' => false,
+					'deploy'                     => true,
+					'webhooks'                   => true,
+					'default_credential_id'      => '',
+					'public_lookup'              => null,
+					'credential_profiles'        => array(),
+				),
+			),
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'name="ran_booster[exact_identifier]" value="1"', $html );
+		self::assertStringContainsString( 'name="ran_booster[file]" value="example/example.php"', $html );
+		self::assertMatchesRegularExpression( '/<option value="bb"[^>]* selected="selected"/', $html );
+		self::assertStringContainsString( 'value="workspace/example-monorepo"', $html );
+		self::assertStringContainsString( 'id="ran-booster-repository-subdirectory"', $html );
+		self::assertStringContainsString( 'value="packages/example"', $html );
+		self::assertStringContainsString( 'open data-ran-booster-force-open', $html );
 	}
 }

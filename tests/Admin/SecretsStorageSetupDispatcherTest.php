@@ -150,43 +150,6 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		);
 	}
 
-	public function test_create_from_overview_provisions_and_redirects_to_overview_without_paths(): void {
-		$_GET        = array(
-			'page' => 'ran-booster',
-			'tab'  => 'overview',
-		);
-		$provisioner = new SetupActionProvisioner(
-			SecretsStorageProvisioningResult::pending_verification( '/private/canary/secrets.json' )
-		);
-
-		try {
-			$this->dispatcher( $this->createStub( Dashboard::class ), $provisioner )->dispatch_post_requests();
-			self::fail( 'Successful setup must redirect for a fresh configuration load.' );
-		} catch ( SetupActionRedirect $redirect ) {
-			self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=overview', $redirect->url );
-			self::assertStringNotContainsString( 'private', $redirect->url );
-		}
-
-		self::assertSame( 1, $provisioner->provision_calls );
-		self::assertSame( array( 'ran-booster-create-secure-storage' ), $GLOBALS['ran_booster_test_nonce_checks'] );
-	}
-
-	public function test_create_from_overview_failure_stays_on_the_protected_response(): void {
-		$_GET        = array(
-			'page' => 'ran-booster',
-			'tab'  => 'overview',
-		);
-		$result      = SecretsStorageProvisioningResult::manual_required( 'filesystem_probe_failed', 'Could not verify.', '/private/canary/secrets.json' );
-		$provisioner = new SetupActionProvisioner( $result );
-		$dashboard   = $this->createMock( Dashboard::class );
-		$dashboard->expects( self::once() )->method( 'set_secrets_storage_provisioning_result' )->with( $result );
-		$dashboard->expects( self::never() )->method( 'add_message' );
-
-		$this->dispatcher( $dashboard, $provisioner )->dispatch_post_requests();
-
-		self::assertSame( 1, $provisioner->provision_calls );
-	}
-
 	public function test_create_from_the_overview_page_without_the_overview_tab_is_rejected(): void {
 		$_GET        = array( 'page' => 'ran-booster' );
 		$provisioner = new SetupActionProvisioner( SecretsStorageProvisioningResult::setup_available( '/private/canary/secrets.json' ) );
@@ -196,19 +159,21 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 				static fn ( \WP_Error $error ): bool => 'ran_booster_storage_route_changed' === $error->get_error_code()
 			)
 		);
+		$dashboard->expects( self::never() )->method( 'set_secrets_storage_provisioning_result' );
 		$this->dispatcher( $dashboard, $provisioner )->dispatch_post_requests();
 		self::assertSame( 0, $provisioner->provision_calls );
 	}
 
 	/** @return iterable<string, array{string, array<string,string>}> */
 	public static function overview_forbidden_action_cases(): iterable {
+		yield 'create' => array( 'create-secure-storage', array() );
 		yield 'adopt' => array( 'adopt-secure-storage', array( 'recovery_token' => 'token' ) );
 		yield 'reset' => array( 'reset-empty-storage', array( 'reset_confirmation' => 'RESET' ) );
 	}
 
 	/** @param array<string,string> $fields */
 	#[DataProvider( 'overview_forbidden_action_cases' )]
-	public function test_adopt_and_reset_from_overview_are_still_rejected( string $action, array $fields ): void {
+	public function test_storage_actions_from_overview_are_rejected( string $action, array $fields ): void {
 		$_GET                 = array(
 			'page' => 'ran-booster',
 			'tab'  => 'overview',
@@ -286,7 +251,6 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 
 	/** @return iterable<string, array{string, array<string,string>}> */
 	public static function storage_change_action_cases(): iterable {
-		yield 'create' => array( 'create-secure-storage', array() );
 		yield from self::overview_forbidden_action_cases();
 	}
 

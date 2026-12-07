@@ -5,49 +5,6 @@
 		return;
 	}
 	window.ranBoosterNoticePreferenceInitialized = true;
-	const developmentSelector =
-		'[data-ran-booster-development-safety], [data-ran-booster-core-development-notice]';
-	const acknowledgedDevelopmentStates = new Set();
-	function removeDevelopmentNotice(notice) {
-		if (notice.contains(notice.ownerDocument.activeElement)) {
-			const heading =
-				document.getElementById('ran-booster-onboarding-heading') ||
-				document.getElementById('ran-booster-package-create-heading') ||
-				document.querySelector('#wpbody-content h1');
-			if (heading) {
-				heading.setAttribute('tabindex', '-1');
-				heading.focus();
-			}
-		}
-		notice.dispatchEvent(
-			new window.CustomEvent('ran-booster:ui-notice-update', {
-				bubbles: true,
-			})
-		);
-		notice.remove();
-	}
-	function initDevelopmentNotice() {
-		document
-			.querySelectorAll(developmentSelector)
-			.forEach(function (notice) {
-				if (
-					acknowledgedDevelopmentStates.has(
-						notice.dataset.ranBoosterNoticeState
-					)
-				) {
-					removeDevelopmentNotice(notice);
-					return;
-				}
-				const button = notice.querySelector('.notice-dismiss');
-				if (button) {
-					button.style.display = '';
-					button.hidden = false;
-				}
-			});
-	}
-	initDevelopmentNotice();
-	document.addEventListener('htmx:load', initDevelopmentNotice);
-	document.addEventListener('htmx:historyRestore', initDevelopmentNotice);
 	const notices = [
 		{
 			selector: '[data-ran-booster-credential-expiry-notice]',
@@ -76,6 +33,53 @@
 			development: true,
 		},
 	];
+	const acknowledgedDevelopmentStates = new Set();
+	function removeDevelopmentNotice(notice) {
+		if (notice.contains(notice.ownerDocument.activeElement)) {
+			const heading =
+				document.getElementById('ran-booster-onboarding-heading') ||
+				document.getElementById('ran-booster-package-create-heading') ||
+				document.querySelector('#wpbody-content h1');
+			if (heading) {
+				heading.setAttribute('tabindex', '-1');
+				heading.focus();
+			}
+		}
+		notice.dispatchEvent(
+			new window.CustomEvent('ran-booster:ui-notice-update', {
+				bubbles: true,
+			})
+		);
+		notice.remove();
+	}
+	function initNotices() {
+		notices.forEach(function (entry) {
+			if (!window[entry.config]) {
+				return;
+			}
+			document
+				.querySelectorAll(entry.selector)
+				.forEach(function (notice) {
+					if (
+						entry.development &&
+						acknowledgedDevelopmentStates.has(
+							notice.dataset.ranBoosterNoticeState
+						)
+					) {
+						removeDevelopmentNotice(notice);
+						return;
+					}
+					const button = notice.querySelector('.notice-dismiss');
+					if (button) {
+						button.style.display = '';
+						button.hidden = false;
+					}
+				});
+		});
+	}
+	initNotices();
+	document.addEventListener('htmx:load', initNotices);
+	document.addEventListener('htmx:historyRestore', initNotices);
 	const pending = new WeakSet();
 	document.addEventListener(
 		'click',
@@ -180,7 +184,7 @@
 						if (developmentState) {
 							acknowledgedDevelopmentStates.add(developmentState);
 							removeDevelopmentNotice(notice);
-							initDevelopmentNotice();
+							initNotices();
 						} else {
 							notice.dispatchEvent(
 								new window.CustomEvent(

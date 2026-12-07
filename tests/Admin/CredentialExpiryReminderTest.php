@@ -57,9 +57,10 @@ final class CredentialExpiryReminderTest extends TestCase {
 		$this->previous_wpdb = $GLOBALS['wpdb'] ?? null;
 		$this->lock_database = new NoticePreferenceLockDatabase();
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install the isolated advisory-lock database double for this test.
-		$GLOBALS['wpdb']                                      = $this->lock_database;
-		$GLOBALS['ran_booster_admin_test_translations']       = array();
-		$GLOBALS['ran_booster_expiry_test_screen']            = 'toplevel_page_ran-booster';
+		$GLOBALS['wpdb']                                = $this->lock_database;
+		$GLOBALS['ran_booster_admin_test_translations'] = array();
+		$GLOBALS['ran_booster_expiry_test_screen']      = 'toplevel_page_ran-booster';
+		$_GET['tab']                                    = 'gh';
 		$GLOBALS['ran_booster_repository_admin_translations'] = array();
 
 		$this->directory    = sys_get_temp_dir() . '/ran-booster-expiry-reminder-' . bin2hex( random_bytes( 8 ) );
@@ -100,6 +101,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 			$_POST['mode'],
 			$_POST['state'],
 			$_POST['scope'],
+			$_GET['tab'],
 			$GLOBALS['ran_booster_expiry_test_screen'],
 			$GLOBALS['ran_booster_repository_admin_allowed'],
 			$GLOBALS['ran_booster_repository_admin_nonce_valid'],
@@ -107,7 +109,8 @@ final class CredentialExpiryReminderTest extends TestCase {
 			$GLOBALS['ran_booster_repository_admin_user_meta'],
 			$GLOBALS['ran_booster_repository_admin_user_meta_write_fails'],
 			$GLOBALS['ran_booster_admin_test_translations'],
-			$GLOBALS['ran_booster_repository_admin_translations']
+			$GLOBALS['ran_booster_repository_admin_translations'],
+			$GLOBALS['ran_booster_storage_test_options'][ \RAN\Admin\OnboardingPresenter::PRESENTATION_OPTION ]
 		);
 
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the shared WordPress database double.
@@ -211,8 +214,8 @@ final class CredentialExpiryReminderTest extends TestCase {
 				'single' => 'Expires in %d translated day',
 				'plural' => 'Expires in %d translated days',
 			),
-			'%1$s (%2$s): %3$s.'    => '%1$s [%2$s]: %3$s!',
-			'Review %s credentials' => 'Review translated %s credentials',
+			'%1$s (%2$s): %3$s.' => '%1$s [%2$s]: %3$s!',
+			'Replace %s'         => 'Replace translated %s',
 		);
 		$GLOBALS['ran_booster_repository_admin_translations']['ran-booster'] = $GLOBALS['ran_booster_admin_test_translations']['ran-booster'];
 
@@ -221,7 +224,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertStringContainsString( 'Translated credential [GitHub]: Expires in 2 translated days!', $html );
-		self::assertStringContainsString( 'Review translated GitHub credentials', $html );
+		self::assertStringContainsString( 'Replace translated Translated credential', $html );
 	}
 
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
@@ -582,14 +585,58 @@ final class CredentialExpiryReminderTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-credential-expiry-notice' ) );
+		self::assertStringContainsString( 'is-dismissible ran-wp-ui-notice', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Credential expiry reminder</div>', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions hidden>', $html );
+		self::assertStringNotContainsString( 'ran-wp-ui-notice__action-link', $html );
+		self::assertStringContainsString( '>Replace &lt;script&gt;Replace me&lt;/script&gt;</a>', $html );
+		self::assertStringContainsString( '<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text">Dismiss this notice.</span></button>', $html );
 		self::assertStringNotContainsString( '<script>', $html );
 		self::assertStringContainsString( '&lt;script&gt;Replace me&lt;/script&gt;', $html );
 		self::assertStringContainsString( 'tab=gh&amp;view=credentials', $html );
 		self::assertStringContainsString( 'tab=gh&amp;view=credentials&amp;replace_credential=replace_me', $html );
-		self::assertStringContainsString( 'class="button hide-if-no-js" data-ran-booster-notice-preference-mode="snooze"', $html );
-		self::assertStringContainsString( 'class="button hide-if-no-js" data-ran-booster-notice-preference-mode="dismiss"', $html );
+		self::assertStringContainsString( '<span class="ran-booster-notice-action-sep hide-if-no-js" aria-hidden="true">|</span>', $html );
+		self::assertStringContainsString( '<button type="button" class="ran-booster-notice-snooze-link hide-if-no-js" data-ran-booster-notice-preference-mode="snooze">Remind me in 5 days</button>', $html );
+		self::assertStringNotContainsString( 'ran-wp-ui-notice__action-button', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-notice-preference-mode="dismiss"', $html );
+		self::assertStringNotContainsString( 'Dismiss this reminder', $html );
 		self::assertSame( 2, substr_count( $html, 'hide-if-no-js' ) );
-		self::assertStringNotContainsString( 'class="button button-primary"', $html );
+		self::assertStringNotContainsString( 'class="button', $html );
+
+		// Overview dashboard suppresses the duplicate reminder banner while still capturing overview_summary() for Needs attention.
+		$GLOBALS['ran_booster_storage_test_options'][ \RAN\Admin\OnboardingPresenter::PRESENTATION_OPTION ] = 'dashboard';
+		foreach ( array( '', 'overview' ) as $overview_tab ) {
+			if ( '' === $overview_tab ) {
+				unset( $_GET['tab'] );
+			} else {
+				$_GET['tab'] = $overview_tab;
+			}
+			$overview_notice = new CredentialExpiryNotice( $this->reminders() );
+			self::assertFalse( $overview_notice->should_render(), 'Overview dashboard tab "' . $overview_tab . '" suppresses the duplicate banner.' );
+			self::assertSame( 'captured', $overview_notice->overview_summary()['status'] );
+			self::assertSame( 1, $overview_notice->overview_summary()['total'] );
+		}
+
+		// Overview onboarding guide has no Needs attention card, so keep the reminder banner visible there.
+		foreach ( array( 'onboarding', 'automatic' ) as $onboarding_mode ) {
+			$GLOBALS['ran_booster_storage_test_options'][ \RAN\Admin\OnboardingPresenter::PRESENTATION_OPTION ] = $onboarding_mode;
+			$_GET['tab']       = 'overview';
+			$onboarding_notice = new CredentialExpiryNotice( $this->reminders() );
+			self::assertTrue( $onboarding_notice->should_render(), 'Overview mode "' . $onboarding_mode . '" keeps the reminder banner visible.' );
+		}
+		unset( $GLOBALS['ran_booster_storage_test_options'][ \RAN\Admin\OnboardingPresenter::PRESENTATION_OPTION ] );
+		$_GET['tab'] = 'gh';
+
+		// Multiple expiring credentials keep the link-styled snooze action in the notice actions row.
+		$this->credential( 'second_token', 'Second token' );
+		$this->provider_expiry( 'second_token', $this->now->modify( '+12 days' ) );
+		ob_start();
+		( new CredentialExpiryNotice( $this->reminders() ) )->render();
+		$multi_html = (string) ob_get_clean();
+		self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>', $multi_html );
+		self::assertStringContainsString( '<button type="button" class="ran-booster-notice-snooze-link hide-if-no-js" data-ran-booster-notice-preference-mode="snooze">Remind me in 5 days</button>', $multi_html );
+		self::assertStringNotContainsString( 'ran-booster-notice-action-sep', $multi_html );
 
 		$GLOBALS['ran_booster_repository_admin_allowed'] = false;
 		ob_start();
@@ -673,8 +720,8 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertStringContainsString( 'tab=other&amp;view=credentials&amp;replace_credential=bad%26%22id', $matches[1][2] );
 		self::assertStringContainsString( 'Replace &lt;script&gt;Other C&lt;/script&gt;', $matches[1][2] );
 		self::assertStringNotContainsString( '<script>', $html );
-		self::assertStringContainsString( 'Review GitHub credentials', $html );
-		self::assertStringContainsString( 'Review Other &lt;provider&gt; credentials', $html );
+		self::assertStringNotContainsString( 'Review GitHub credentials', $html );
+		self::assertStringNotContainsString( 'Review Other &lt;provider&gt; credentials', $html );
 	}
 
 	public function test_notice_gives_each_immutable_credential_its_own_instruction(): void {
@@ -739,6 +786,9 @@ final class CredentialExpiryReminderTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-secrets-storage-notice' ) );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Booster cannot read saved credentials.</div>', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>', $html );
 		self::assertStringContainsString( 'Credential-backed operations remain paused', $html );
 		self::assertStringContainsString( 'Booster cannot read saved credentials.', $html );
 		self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-storage', $html );

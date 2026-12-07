@@ -121,6 +121,9 @@ final class RepeatPackageViewTest extends TestCase {
 				$url   = html_entity_decode( $attribute, ENT_QUOTES, 'UTF-8' );
 				$parts = wp_parse_url( $url );
 				self::assertIsArray( $parts );
+				if ( str_ends_with( $parts['path'] ?? '', '/plugins.php' ) ) {
+					continue;
+				}
 				$query = array();
 				wp_parse_str( $parts['query'] ?? '', $query );
 				self::assertContains( $query['page'] ?? '', array( $package_view->get_page_slug(), $package_view->get_create_page_slug() ) );
@@ -655,6 +658,7 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertMatchesRegularExpression( '/<button[^>]*data-ran-booster-source-choice="branch"/', $form );
 		self::assertStringContainsString( 'Choose a repository first.', $html );
 		self::assertStringContainsString( 'Selecting it does not install the package.', $html );
+		self::assertStringNotContainsString( 'Check now', $html );
 		self::assertStringNotContainsString( 'Check branch', $html );
 		self::assertMatchesRegularExpression(
 			'/name="ran_booster\\[install_another\\]" value="1"\\s*>Install and add another<\\/button>/',
@@ -765,6 +769,7 @@ final class RepeatPackageViewTest extends TestCase {
 		}
 
 		self::assertStringContainsString( 'ran-booster-package-settings--create', $html );
+		self::assertStringNotContainsString( 'Check now', $html );
 		self::assertStringNotContainsString( 'Check branch', $html );
 	}
 
@@ -897,6 +902,8 @@ final class RepeatPackageViewTest extends TestCase {
 		$previous_capabilities                    = $GLOBALS['ran_booster_test_capabilities'] ?? null;
 		$GLOBALS['ran_booster_test_capabilities'] = array(
 			'activate_plugins'       => true,
+			'activate_plugin'        => true,
+			'deactivate_plugin'      => true,
 			'manage_network_plugins' => true,
 			'switch_themes'          => true,
 			'manage_network_themes'  => true,
@@ -951,14 +958,24 @@ final class RepeatPackageViewTest extends TestCase {
 		// Heading value plus the repository line; no third source-state line.
 		self::assertSame( 2, substr_count( $current_source[1], '<p ' ), $package_view->get_type() );
 		self::assertStringNotContainsString( 'Included with Booster', $current_source[1] );
-		$is_plugin = 'plugin' === $package_view->get_type();
+		$is_plugin                = 'plugin' === $package_view->get_type();
+		$expected_wp_screen_base  = $multisite ? 'https://example.test/wp-admin/network/' : 'https://example.test/wp-admin/';
+		$expected_wp_screen_query = ( ! $is_plugin && ! $multisite ? 'search=' : 's=' ) . 'Example%20package';
+		$expected_wp_screen_url   = $expected_wp_screen_base . ( $is_plugin ? 'plugins.php' : 'themes.php' ) . '?' . $expected_wp_screen_query;
 		self::assertMatchesRegularExpression(
-			'/WordPress state<\/p>.*?<a href="[^"]*' . ( $is_plugin ? 'plugins' : 'themes' ) . '\.php">Open WordPress ' . ( $is_plugin ? 'Plugins' : 'Themes' ) . '<\/a>/s',
+			'/WordPress state<\/p>.*?<a href="' . preg_quote( $expected_wp_screen_url, '/' ) . '">Open WordPress ' . ( $is_plugin ? 'Plugins' : 'Themes' ) . '<\/a>/s',
 			$html,
 			$package_view->get_type()
 		);
 		self::assertStringNotContainsString( 'provider is unavailable', $current_source[1] );
 		$save_actions = $this->action_group_by_class( $html, 'ran-booster-package-settings__save-actions' );
+		if ( $is_plugin && $multisite ) {
+			self::assertStringNotContainsString( '>Activate in WordPress</a>', $save_actions );
+			self::assertStringNotContainsString( '>Deactivate in WordPress</a>', $save_actions );
+		} elseif ( $is_plugin ) {
+			self::assertStringContainsString( '>Activate in WordPress</a>', $save_actions );
+			self::assertStringNotContainsString( '>Activate plugin</a>', $save_actions );
+		}
 		self::assertStringContainsString( $install_another_link, $save_actions );
 		// The Shell breadcrumb is the route back to the Managed list; the action bar no longer repeats it.
 		self::assertStringNotContainsString( 'Back to Managed', $save_actions );
@@ -984,45 +1001,49 @@ final class RepeatPackageViewTest extends TestCase {
 				$html,
 				'The visible link text is Open repository; the repository name stays in the accessible name.'
 			);
-			$advanced_position = strpos( $html, '<details id="ran-booster-advanced-source-settings-disclosure" class="ran-booster-settings-disclosure ran-booster-advanced-source-settings ran-booster-disclosure"' );
+			$advanced_position = strpos( $html, '<div id="ran-booster-advanced-source-settings" class="ran-booster-update-source-card" data-ran-booster-ui-disclosure="package-update-source" data-ran-booster-ui-disclosure-density="prominent">' );
 			self::assertIsInt( $advanced_position );
-			$advanced_end = strpos( $html, '</details>', $advanced_position );
-			self::assertIsInt( $advanced_end );
 			$readiness_position = strpos( $html, 'id="ran-booster-branch-readiness"', $advanced_position );
 			self::assertIsInt( $readiness_position );
+			$branch_field_position = strpos( $html, 'id="ran-booster-repository-branch"', $advanced_position );
+			self::assertIsInt( $branch_field_position );
+			$source_footer_position = strpos( $html, 'data-ran-booster-update-source-footer', $advanced_position );
+			self::assertIsInt( $source_footer_position );
+			$reinstall_position = strpos( $html, 'data-ran-booster-settings-reinstall', $source_footer_position );
+			self::assertIsInt( $reinstall_position );
 			$automation_position = strpos( $html, 'name="ran_booster[deployment_policy]"' );
 			self::assertIsInt( $automation_position );
 			$operation_position = strpos( $html, 'class="ran-booster-settings-section ran-booster-package-operation-settings ran-booster-card"' );
 			self::assertIsInt( $operation_position );
-			$label_position = strpos( $html, '<label for="ran-booster-deployment-policy">', $operation_position );
-			self::assertIsInt( $label_position );
-			$select_position = strpos( $html, 'name="ran_booster[deployment_policy]"', $label_position );
+			$advanced_end = strrpos( substr( $html, 0, $operation_position ), '</details>' );
+			self::assertIsInt( $advanced_end );
+			self::assertStringNotContainsString( '<label for="ran-booster-deployment-policy">', $html );
+			$select_position = strpos( $html, 'name="ran_booster[deployment_policy]"', $operation_position );
 			self::assertIsInt( $select_position );
-			$description_position = strpos( $html, 'Manual waits for an administrator. Automatic deploys on push.', $select_position );
+			self::assertMatchesRegularExpression( '/<select[^>]*id="ran-booster-deployment-policy"[^>]*aria-labelledby="ran-booster-package-operation-heading"[^>]*aria-describedby="ran-booster-deployment-policy-description"/', $html );
+			$description_position = strpos( $html, 'id="ran-booster-deployment-policy-description"', $select_position );
 			self::assertIsInt( $description_position );
+			self::assertStringContainsString( 'Manual waits for an administrator. Automatic deploys on push.', $html );
 			$notice_position = strpos( $html, 'data-ran-booster-local-development-warning', $description_position );
 			self::assertIsInt( $notice_position );
 			self::assertStringNotContainsString( 'data-ran-booster-reinstall-guidance', $html );
+			self::assertStringNotContainsString( 'ran-booster-package-operation-settings__actions', $html );
 			self::assertSame( 1, substr_count( $html, 'id="ran-booster-reinstall-reason" class="ran-booster-reason-tooltip__bubble" role="tooltip"' ) );
-			$actions_position = strpos( $html, 'class="ran-booster-package-operation-settings__actions"', $notice_position );
-			self::assertIsInt( $actions_position );
-			$reinstall_position = strpos( $html, 'data-ran-booster-settings-reinstall', $actions_position );
-			self::assertIsInt( $reinstall_position );
 			$operation_end = strpos( $html, '</section>', $operation_position );
 			self::assertIsInt( $operation_end );
 			$save_actions_position = strpos( $html, 'class="ran-wp-ui-card__content ran-booster-package-settings__save-actions"', $operation_end );
 			self::assertIsInt( $save_actions_position );
 			self::assertLessThan( $automation_position, $advanced_position );
 			self::assertTrue( $advanced_position < $readiness_position );
-			self::assertTrue( $readiness_position < $advanced_end );
-			// Label, select, description, notice, then the action group last.
-			self::assertTrue( $operation_position < $label_position );
-			self::assertTrue( $label_position < $select_position );
+			self::assertTrue( $readiness_position < $branch_field_position );
+			self::assertTrue( $branch_field_position < $source_footer_position );
+			self::assertTrue( $source_footer_position < $reinstall_position );
+			self::assertTrue( $reinstall_position < $advanced_end );
+			// Updates card holds the select (labelled by card heading), description, and notice; no inline action row.
+			self::assertTrue( $operation_position < $select_position );
 			self::assertTrue( $select_position < $description_position );
 			self::assertTrue( $description_position < $notice_position );
-			self::assertTrue( $notice_position < $actions_position );
-			self::assertTrue( $actions_position < $reinstall_position );
-			self::assertTrue( $reinstall_position < $operation_end );
+			self::assertTrue( $notice_position < $operation_end );
 			self::assertTrue( $operation_end < $save_actions_position );
 			self::assertStringContainsString(
 				'Save ' . $package_view->get_type() . ' settings',
@@ -1031,7 +1052,8 @@ final class RepeatPackageViewTest extends TestCase {
 			);
 			self::assertStringNotContainsString( 'id="ran-booster-package-reinstall-heading"', $html );
 			self::assertStringContainsString( 'id="ran-booster-advanced-source-settings"', $html );
-			self::assertStringContainsString( 'Deploy the saved branch, manually or on Push-to-Deploy.', $html );
+			self::assertStringNotContainsString( 'id="ran-booster-source-tab-branch-heading"', $html );
+			self::assertStringContainsString( 'ran-booster-branch-pane--direct', $html );
 			self::assertStringContainsString(
 				'id="ran-booster-package-edit-form" action="" method="POST" data-ran-booster-package-mutation',
 				$html
@@ -1041,8 +1063,18 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertStringNotContainsString( 'id="ran-booster-advanced-source-settings"', $edit_form );
 			self::assertStringNotContainsString( 'id="ran-booster-package-operation-heading"', $edit_form );
 			self::assertSame(
-				array( 'Repository configuration', 'Advanced settings', 'Package operation', 'Danger zone' ),
+				array( 'Repository', 'Updates', 'Danger zone' ),
 				$this->h3_headings( $html ),
+				$package_view->get_type()
+			);
+			self::assertStringContainsString(
+				'data-ran-booster-ui-disclosure-heading="h3"',
+				$html,
+				$package_view->get_type()
+			);
+			self::assertStringContainsString(
+				'id="ran-booster-update-source-heading" class="ran-booster-troubleshooting__entry-title">Update source</span>',
+				$html,
 				$package_view->get_type()
 			);
 		}
@@ -1228,7 +1260,12 @@ final class RepeatPackageViewTest extends TestCase {
 			$html = (string) ob_get_clean();
 
 			self::assertStringContainsString(
-				'<details id="ran-booster-advanced-source-settings-disclosure" class="ran-booster-settings-disclosure ran-booster-advanced-source-settings ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure data-ran-booster-advanced-source-settings open',
+				'<div id="ran-booster-advanced-source-settings" class="ran-booster-update-source-card" data-ran-booster-ui-disclosure="package-update-source" data-ran-booster-ui-disclosure-density="prominent">',
+				$html,
+				$package_view->get_type()
+			);
+			self::assertStringContainsString(
+				'<details id="ran-booster-advanced-source-settings-disclosure" class="ran-booster-disclosure ran-booster-update-source__disclosure" data-ran-booster-ui-disclosure-fallback open>',
 				$html,
 				$package_view->get_type()
 			);
@@ -1243,18 +1280,32 @@ final class RepeatPackageViewTest extends TestCase {
 
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
-		$html = (string) ob_get_clean();
+		$edit_html = (string) ob_get_clean();
 
-		$document = new \DOMDocument();
-		$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-		$xpath = new \DOMXPath( $document );
+		$edit_document = new \DOMDocument();
+		$edit_document->loadHTML( '<?xml encoding="UTF-8">' . $edit_html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$edit_xpath = new \DOMXPath( $edit_document );
 
-		// The public anchor is unique and on the runtime Disclosure host, not on the fallback the runtime replaces.
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-advanced-source-settings"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-advanced-source-settings"][@data-ran-booster-ui-disclosure="package-advanced-settings"])' ) );
-		// The fallback keeps a distinct ID for its own open-state tracking, directly inside the host.
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-advanced-source-settings-disclosure"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-advanced-source-settings"]/details[@id="ran-booster-advanced-source-settings-disclosure"][@data-ran-booster-ui-disclosure-fallback][@data-ran-booster-package-disclosure][@open])' ) );
+		// On Edit, the public anchor sits on the collapsible Update source disclosure host (open by default).
+		self::assertSame( 1.0, $edit_xpath->evaluate( 'count(//*[@id="ran-booster-advanced-source-settings"])' ) );
+		self::assertSame( 1.0, $edit_xpath->evaluate( 'count(//div[@id="ran-booster-advanced-source-settings"][@data-ran-booster-ui-disclosure="package-update-source"])' ) );
+		self::assertSame( 1.0, $edit_xpath->evaluate( 'count(//details[@id="ran-booster-advanced-source-settings-disclosure"][@open])' ) );
+
+		// On Create, the disclosure host and fallback remain intact.
+		$explicit_provider      = false;
+		$open_repository_picker = false;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$create_html = (string) ob_get_clean();
+
+		$create_document = new \DOMDocument();
+		$create_document->loadHTML( '<?xml encoding="UTF-8">' . $create_html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$create_xpath = new \DOMXPath( $create_document );
+
+		self::assertSame( 1.0, $create_xpath->evaluate( 'count(//*[@id="ran-booster-advanced-source-settings"])' ) );
+		self::assertSame( 1.0, $create_xpath->evaluate( 'count(//div[@id="ran-booster-advanced-source-settings"][@data-ran-booster-ui-disclosure="package-advanced-settings"])' ) );
+		self::assertSame( 1.0, $create_xpath->evaluate( 'count(//*[@id="ran-booster-advanced-source-settings-disclosure"])' ) );
+		self::assertSame( 1.0, $create_xpath->evaluate( 'count(//div[@id="ran-booster-advanced-source-settings"]/details[@id="ran-booster-advanced-source-settings-disclosure"][@data-ran-booster-ui-disclosure-fallback][@data-ran-booster-package-disclosure])' ) );
 	}
 
 	public function test_edit_and_reinstall_snapshots_stay_authoritative_while_attempted_values_are_retained(): void {
@@ -1430,8 +1481,8 @@ final class RepeatPackageViewTest extends TestCase {
 				self::assertStringContainsString( '>Branch</strong>', $html, $package_view->get_type() );
 				self::assertStringContainsString( '>Releases</strong>', $html, $package_view->get_type() );
 				self::assertStringContainsString( '<legend class="screen-reader-text">Update source</legend>', $html, $package_view->get_type() );
-				self::assertStringContainsString( '<h4 id="ran-booster-package-source-heading" class="ran-booster-section__title ran-booster-section__title--sub">Update source</h4>', $html, $package_view->get_type() );
-				self::assertStringContainsString( '<div class="ran-booster-package-source__header">', $html, $package_view->get_type() );
+				self::assertStringNotContainsString( 'id="ran-booster-package-source-heading"', $html, $package_view->get_type() );
+				self::assertStringNotContainsString( 'ran-booster-package-source__header', $html, $package_view->get_type() );
 				self::assertStringNotContainsString( '<header', $html, $package_view->get_type() );
 				self::assertStringNotContainsString( 'aria-labelledby="ran-booster-package-source-heading"', $html, $package_view->get_type() );
 				self::assertStringContainsString( 'ran-booster-package-source--navigation', $html, $package_view->get_type() );
@@ -1706,13 +1757,15 @@ final class RepeatPackageViewTest extends TestCase {
 		$previous_capabilities                    = $GLOBALS['ran_booster_test_capabilities'] ?? null;
 		$GLOBALS['ran_booster_test_capabilities'] = array(
 			'activate_plugins'      => true,
+			'activate_plugin'       => true,
+			'deactivate_plugin'     => true,
 			'switch_themes'         => true,
 			'manage_network_themes' => true,
 		);
-		$GLOBALS['ran_booster_admin_view_actions']['ran_booster_admin_package_operation_actions'] = array(
+		$GLOBALS['ran_booster_admin_view_actions']['ran_booster_admin_update_source_actions'] = array(
 			static function ( string $current, string $selected ): void {
 				if ( 'release_asset' === $current && 'release_asset' === $selected ) {
-					echo '<a class="disabled" aria-disabled="true" tabindex="-1" data-ran-booster-managed-release-native-update>Update now</a>';
+					echo '<button type="button" data-ran-booster-managed-release-review>Review release</button>';
 				}
 			},
 		);
@@ -1722,7 +1775,7 @@ final class RepeatPackageViewTest extends TestCase {
 			require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 		} finally {
 			$html = (string) ob_get_clean();
-			unset( $GLOBALS['ran_booster_bulk_active_plugins'], $GLOBALS['ran_booster_admin_view_actions']['ran_booster_admin_package_operation_actions'] );
+			unset( $GLOBALS['ran_booster_bulk_active_plugins'], $GLOBALS['ran_booster_admin_view_actions']['ran_booster_admin_update_source_actions'] );
 			if ( $had_capabilities ) {
 				$GLOBALS['ran_booster_test_capabilities'] = $previous_capabilities;
 			} else {
@@ -1730,42 +1783,221 @@ final class RepeatPackageViewTest extends TestCase {
 			}
 		}
 
+		$source_start = strpos( $html, 'id="ran-booster-advanced-source-settings"' );
+		self::assertIsInt( $source_start );
 		$operation_start = strpos( $html, 'ran-booster-package-operation-settings ran-booster-card' );
 		self::assertIsInt( $operation_start );
+		$source_card   = substr( $html, $source_start, $operation_start - $source_start );
 		$operation_end = strpos( $html, '</section>', $operation_start );
 		self::assertIsInt( $operation_end );
 		$card = substr( $html, $operation_start, $operation_end - $operation_start );
 
-		$branch  = PackageSource::BRANCH === $current_source;
-		$buttons = array();
-		if ( ! $already_active ) {
-			$buttons[] = 'plugin' === $package_view->get_type() ? '>Activate plugin</a>' : '>Activate theme</a>';
-		}
-		$buttons[] = $branch ? 'data-ran-booster-settings-reinstall' : 'data-ran-booster-managed-release-native-update';
-
-		$needles   = array(
-			'<label for="ran-booster-deployment-policy">',
+		$branch   = PackageSource::BRANCH === $current_source;
+		$needles  = array(
 			'name="ran_booster[deployment_policy]"',
 			$branch ? 'Automatic deploys on push.' : 'Automatic installs validated releases.',
 			'data-ran-booster-local-development-warning',
 		);
-		$needles[] = 'class="ran-booster-package-operation-settings__actions" role="group" aria-label="Package operations"';
-		$previous  = -1;
-		foreach ( array_merge( $needles, $buttons ) as $needle ) {
+		$previous = -1;
+		foreach ( $needles as $needle ) {
 			$position = strpos( $card, $needle );
 			if ( false === $position ) {
-				self::fail( 'Missing in Package operation card: ' . $needle );
+				self::fail( 'Missing in Updates card: ' . $needle );
 			}
 			self::assertGreaterThan( $previous, $position, $needle );
 			$previous = $position;
 		}
-		self::assertSame( 1, substr_count( $card, 'ran-booster-package-operation-settings__actions' ) );
-		self::assertSame( count( $buttons ), preg_match_all( '/<(?:a|button)\b/', (string) preg_replace( '/^.*?class="ran-booster-package-operation-settings__actions".*?>/s', '', $card, 1 ) ) );
-		// The action group closes the card body; nothing follows it inside the Updates field.
-		self::assertMatchesRegularExpression( '/<\/(?:a|button|span)>\s*<\/div>\s*<\/div>\s*<\/div>\s*<\/div>\s*<\/div>\s*$/', $card );
-		// Branch packages keep Reinstall out of the Releases card and vice versa.
-		self::assertSame( $branch, str_contains( $card, 'data-ran-booster-settings-reinstall' ) );
-		self::assertSame( ! $branch, str_contains( $card, 'data-ran-booster-managed-release-native-update' ) );
+		// Updates card holds only the select and notices; commit actions live in the Update source footer and Activate sits beside Save.
+		self::assertStringNotContainsString( 'ran-booster-package-operation-settings__actions', $card );
+		self::assertStringNotContainsString( 'data-ran-booster-settings-reinstall', $card );
+		self::assertStringNotContainsString( 'data-ran-booster-managed-release-review', $card );
+		self::assertStringNotContainsString( '>Activate ', $card );
+		self::assertStringNotContainsString( '>Deactivate ', $card );
+
+		$footer_start = strpos( $source_card, 'data-ran-booster-update-source-footer' );
+		self::assertIsInt( $footer_start );
+		$footer = substr( $source_card, $footer_start );
+		self::assertSame( $branch, str_contains( $footer, 'data-ran-booster-settings-reinstall' ) );
+		self::assertSame( ! $branch, str_contains( $footer, 'data-ran-booster-managed-release-review' ) );
+
+		$save_actions = $this->action_group_by_class( $html, 'ran-booster-package-settings__save-actions' );
+		if ( 'plugin' === $package_view->get_type() ) {
+			self::assertStringNotContainsString( '>Activate plugin</a>', $save_actions );
+			self::assertSame( ! $already_active, str_contains( $save_actions, '>Activate in WordPress</a>' ) );
+			self::assertSame( $already_active, str_contains( $save_actions, '>Deactivate in WordPress</a>' ) );
+		} else {
+			self::assertSame( ! $already_active, str_contains( $save_actions, '>Activate theme</a>' ) );
+			self::assertStringNotContainsString( 'Deactivate', $save_actions );
+		}
+	}
+
+	public function test_edit_view_wordpress_activation_links_and_filtered_screen_urls(): void {
+		/**
+		 * @param array<string, bool> $capabilities
+		 * @param list<string>        $active_plugins
+		 */
+		$render = function (
+			PackagePagePresenter $package_view,
+			\RAN\Package $package,
+			array $capabilities,
+			bool $multisite = false,
+			array $active_plugins = array()
+		): string {
+			self::assertNotSame( '', $package_view->get_type() );
+			self::assertNotSame( '', (string) $package->get_repository() );
+			$GLOBALS['ran_booster_package_view_multisite']   = $multisite;
+			$GLOBALS['ran_booster_dashboard_test_multisite'] = $multisite;
+			$GLOBALS['ran_booster_bulk_active_plugins']      = $active_plugins;
+			$had_capabilities                                = array_key_exists( 'ran_booster_test_capabilities', $GLOBALS );
+			$previous_capabilities                           = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+			$GLOBALS['ran_booster_test_capabilities']        = $capabilities;
+			$package_provider_settings                       = $this->provider_settings( true );
+
+			ob_start();
+			try {
+				require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+			} finally {
+				$html = (string) ob_get_clean();
+				unset( $GLOBALS['ran_booster_bulk_active_plugins'] );
+				$GLOBALS['ran_booster_package_view_multisite']   = false;
+				$GLOBALS['ran_booster_dashboard_test_multisite'] = false;
+				if ( $had_capabilities ) {
+					$GLOBALS['ran_booster_test_capabilities'] = $previous_capabilities;
+				} else {
+					unset( $GLOBALS['ran_booster_test_capabilities'] );
+				}
+			}
+
+			return $html;
+		};
+
+		$plugin_view = PackagePagePresenter::plugin();
+		$plugin      = $this->package( $plugin_view );
+		$full_caps   = array(
+			'activate_plugins'       => true,
+			'activate_plugin'        => true,
+			'deactivate_plugin'      => true,
+			'manage_network_plugins' => true,
+			'switch_themes'          => true,
+			'manage_network_themes'  => true,
+		);
+
+		// Inactive single-site plugin shows Activate in WordPress with encoded plugin + activate-plugin_ nonce.
+		$inactive_html = $render( $plugin_view, $plugin, $full_caps, false, array() );
+		$expected_act  = 'https://example.test/wp-admin/plugins.php?action=activate&amp;plugin=example%2Fexample.php&amp;_wpnonce=' . esc_attr( wp_create_nonce( 'activate-plugin_example/example.php' ) );
+		self::assertStringContainsString( 'href="' . $expected_act . '">Activate in WordPress</a>', $inactive_html );
+		self::assertStringNotContainsString( '>Activate plugin</a>', $inactive_html );
+		self::assertStringNotContainsString( '>Deactivate in WordPress</a>', $inactive_html );
+
+		// Active single-site plugin shows Deactivate in WordPress with encoded plugin + deactivate-plugin_ nonce.
+		$active_html    = $render( $plugin_view, $plugin, $full_caps, false, array( 'example/example.php' ) );
+		$expected_deact = 'https://example.test/wp-admin/plugins.php?action=deactivate&amp;plugin=example%2Fexample.php&amp;_wpnonce=' . esc_attr( wp_create_nonce( 'deactivate-plugin_example/example.php' ) );
+		self::assertStringContainsString( 'href="' . $expected_deact . '">Deactivate in WordPress</a>', $active_html );
+		self::assertStringNotContainsString( '>Activate in WordPress</a>', $active_html );
+
+		// Capability guards: missing activate_plugins or per-plugin meta capability hides the respective action link.
+		$no_activate_plugins = $render(
+			$plugin_view,
+			$plugin,
+			array(
+				'activate_plugins'  => false,
+				'activate_plugin'   => true,
+				'deactivate_plugin' => true,
+			),
+			false,
+			array( 'example/example.php' )
+		);
+		self::assertStringNotContainsString( '>Deactivate in WordPress</a>', $no_activate_plugins );
+		self::assertStringNotContainsString( 'Open WordPress Plugins', $no_activate_plugins );
+
+		$no_deactivate_meta = $render(
+			$plugin_view,
+			$plugin,
+			array(
+				'activate_plugins'  => true,
+				'activate_plugin'   => true,
+				'deactivate_plugin' => false,
+			),
+			false,
+			array( 'example/example.php' )
+		);
+		self::assertStringNotContainsString( '>Deactivate in WordPress</a>', $no_deactivate_meta );
+		self::assertStringContainsString( 'Open WordPress Plugins', $no_deactivate_meta );
+
+		$no_activate_meta = $render(
+			$plugin_view,
+			$plugin,
+			array(
+				'activate_plugins'  => true,
+				'activate_plugin'   => false,
+				'deactivate_plugin' => true,
+			),
+			false,
+			array()
+		);
+		self::assertStringNotContainsString( '>Activate in WordPress</a>', $no_activate_meta );
+
+		// Multisite active and inactive plugins omit single-site activate/deactivate actions and keep the filtered network link (#576).
+		foreach ( array( array(), array( 'example/example.php' ) ) as $active_plugins ) {
+			$network_html = $render( $plugin_view, $plugin, $full_caps, true, $active_plugins );
+			self::assertStringNotContainsString( '>Activate in WordPress</a>', $network_html );
+			self::assertStringNotContainsString( '>Deactivate in WordPress</a>', $network_html );
+			self::assertStringContainsString(
+				'href="https://example.test/wp-admin/network/plugins.php?s=Example%20package">Open WordPress Plugins</a>',
+				$network_html
+			);
+		}
+
+		// Reserved characters in display names are safely URL-encoded in the filtered WordPress screen links.
+		$special_name = 'Acme & Sons + More #1';
+		$plugin->name = $special_name;
+		$encoded      = rawurlencode( $special_name );
+		$special_plug = $render( $plugin_view, $plugin, $full_caps, false, array() );
+		self::assertStringContainsString(
+			'href="https://example.test/wp-admin/plugins.php?s=' . $encoded . '">Open WordPress Plugins</a>',
+			$special_plug
+		);
+
+		$theme_view  = PackagePagePresenter::theme();
+		$theme       = $this->package( $theme_view );
+		$theme->name = $special_name;
+		$special_thm = $render( $theme_view, $theme, $full_caps, false, array() );
+		self::assertStringContainsString(
+			'href="https://example.test/wp-admin/themes.php?search=' . $encoded . '">Open WordPress Themes</a>',
+			$special_thm
+		);
+		self::assertStringContainsString(
+			'href="https://example.test/wp-admin/themes.php?action=activate&amp;stylesheet=example-theme&amp;_wpnonce=' . esc_attr( wp_create_nonce( 'switch-theme_example-theme' ) ) . '">Activate theme</a>',
+			$special_thm
+		);
+
+		// Multisite theme enable link uses WordPress network/themes.php's theme= query parameter.
+		$network_theme_html = $render( $theme_view, $theme, $full_caps, true, array() );
+		self::assertStringContainsString(
+			'href="https://example.test/wp-admin/network/themes.php?action=enable&amp;theme=example-theme&amp;_wpnonce=' . esc_attr( wp_create_nonce( 'enable-theme_example-theme' ) ) . '">Enable theme</a>',
+			$network_theme_html
+		);
+		self::assertStringNotContainsString( 'action=enable&amp;stylesheet=', $network_theme_html );
+
+		// Empty display name and identifier fall back cleanly to the unfiltered WordPress screen URL.
+		$blank_plugin       = new RepeatPackageViewPackage( '' );
+		$blank_plugin->name = '   ';
+		$blank_plugin->set_repository( $plugin->get_repository() );
+		$blank_plugin_html = $render( $plugin_view, $blank_plugin, $full_caps, false, array() );
+		self::assertStringContainsString(
+			'href="https://example.test/wp-admin/plugins.php">Open WordPress Plugins</a>',
+			$blank_plugin_html
+		);
+		self::assertStringNotContainsString( '>Activate in WordPress</a>', $blank_plugin_html );
+
+		$blank_theme       = new RepeatPackageViewPackage( '' );
+		$blank_theme->name = '';
+		$blank_theme->set_repository( $theme->get_repository() );
+		$blank_theme_html = $render( $theme_view, $blank_theme, $full_caps, false, array() );
+		self::assertStringContainsString(
+			'href="https://example.test/wp-admin/themes.php">Open WordPress Themes</a>',
+			$blank_theme_html
+		);
 	}
 
 	public function test_package_operation_card_renders_no_empty_action_group(): void {
@@ -1786,9 +2018,10 @@ final class RepeatPackageViewTest extends TestCase {
 		$html = (string) ob_get_clean();
 		unset( $GLOBALS['ran_booster_bulk_active_plugins'] );
 
-		// Plugin already active and no add-on action: no group wrapper at all.
+		// Plugin already active and no Update source footer action: no empty footer band or action group.
 		self::assertStringContainsString( 'name="ran_booster[deployment_policy]"', $html );
 		self::assertStringNotContainsString( 'ran-booster-package-operation-settings__actions', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-update-source-footer', $html );
 	}
 
 	/** @return list<array{PackagePagePresenter, PackageSource, bool}> */
@@ -1815,7 +2048,7 @@ final class RepeatPackageViewTest extends TestCase {
 				'current'           => $current_source->value,
 				'selected'          => PackageSource::BRANCH->value,
 				'unavailable'       => false,
-				'advanced_sections' => array( '<div class="ran-booster-release-return">Return action</div>' ),
+				'advanced_sections' => array( '<div class="ran-booster-release-return">Return action<!-- ran-booster:retained-branch-readiness --></div>' ),
 			);
 
 			ob_start();
@@ -1824,54 +2057,220 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertStringContainsString( 'data-ran-booster-card="package-edit"', $html, $package_view->get_type() );
 
 			if ( $branch_settings_inactive ) {
-				self::assertStringNotContainsString(
-					'data-ran-booster-settings-reinstall',
-					$html,
-					$package_view->get_type()
-				);
+				self::assertStringNotContainsString( 'id="ran-booster-source-tab-branch-heading"', $html, $package_view->get_type() );
+				self::assertStringNotContainsString( 'id="ran-booster-source-pane-branch"', $html, $package_view->get_type() );
+				self::assertStringNotContainsString( 'data-ran-booster-settings-reinstall', $html, $package_view->get_type() );
+				self::assertStringNotContainsString( 'id="ran-booster-repository-branch"', $html, $package_view->get_type() );
+				self::assertStringNotContainsString( 'id="ran-booster-repository-subdirectory"', $html, $package_view->get_type() );
+				self::assertStringNotContainsString( 'ran-booster-branch-settings', $html, $package_view->get_type() );
+				self::assertStringContainsString( 'class="ran-booster-release-return"', $html, $package_view->get_type() );
+				self::assertStringContainsString( 'id="ran-booster-branch-readiness"', $html, $package_view->get_type() );
+				$return_position    = strpos( $html, 'class="ran-booster-release-return"' );
+				$readiness_position = strpos( $html, 'id="ran-booster-branch-readiness"' );
+				self::assertIsInt( $return_position, $package_view->get_type() );
+				self::assertIsInt( $readiness_position, $package_view->get_type() );
+				self::assertTrue( $return_position < $readiness_position, $package_view->get_type() );
+				return;
 			}
+
+			self::assertStringNotContainsString( 'id="ran-booster-source-tab-branch-heading"', $html, $package_view->get_type() );
+			self::assertStringContainsString( 'ran-booster-branch-pane--direct', $html, $package_view->get_type() );
+			$branch_pane_position = strpos( $html, 'id="ran-booster-source-pane-branch"' );
+			$return_position      = strpos( $html, 'class="ran-booster-release-return"' );
+			self::assertIsInt( $branch_pane_position, $package_view->get_type() );
+			self::assertIsInt( $return_position, $package_view->get_type() );
+			self::assertTrue( $branch_pane_position < $return_position, $package_view->get_type() );
+
 			self::assertMatchesRegularExpression(
 				'/data-ran-booster-branch-fields\s*>/',
 				$html,
 				$package_view->get_type()
 			);
-			self::assertSame(
-				$branch_settings_inactive,
-				// phpcs:ignore WordPress.PHP.YodaConditions.NotYoda -- Already literal-first; the sniff scans across the preceding assertion argument.
-				1 === preg_match( '/id="ran-booster-repository-branch"[^>]*disabled="disabled"/', $html ),
-				$package_view->get_type()
-			);
-			self::assertSame(
-				$branch_settings_inactive,
-				// phpcs:ignore WordPress.PHP.YodaConditions.NotYoda -- Already literal-first; the sniff scans across the preceding assertion argument.
-				1 === preg_match( '/id="ran-booster-repository-subdirectory"[^>]*disabled="disabled"/', $html ),
-				$package_view->get_type()
-			);
+			self::assertDoesNotMatchRegularExpression( '/id="ran-booster-repository-branch"[^>]*disabled="disabled"/', $html, $package_view->get_type() );
+			self::assertDoesNotMatchRegularExpression( '/id="ran-booster-repository-subdirectory"[^>]*disabled="disabled"/', $html, $package_view->get_type() );
 			self::assertSame( 1, substr_count( $html, '<h4 id="ran-booster-branch-readiness-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label">Branch readiness</h4>' ), $package_view->get_type() );
 			self::assertStringContainsString( 'aria-labelledby="ran-booster-branch-readiness-heading"', $html, $package_view->get_type() );
-			self::assertStringNotContainsString( 'Published releases remain the package source and settings are retained until returning.', $html, $package_view->get_type() );
-			self::assertStringContainsString( 'class="screen-reader-text">' . ( $branch_settings_inactive ? 'Inactive Branch deployment settings' : 'Branch deployment settings' ) . '</legend>', $html, $package_view->get_type() );
-			self::assertSame(
-				$branch_settings_inactive,
-				// phpcs:ignore WordPress.PHP.YodaConditions.NotYoda -- Already literal-first; the sniff scans across the preceding assertion argument.
-				1 === preg_match( '/ran-booster-branch-settings is-inactive[^>]*disabled="disabled"[^>]*aria-disabled="true"/', $html ),
-				$package_view->get_type()
-			);
+			self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-branch-settings" data-ran-booster-ui-disclosure-density="compact"', $html, $package_view->get_type() );
+			self::assertDoesNotMatchRegularExpression( '/<details id="ran-booster-branch-settings-disclosure"[^>]* open\b/', $html, $package_view->get_type() );
+			self::assertSame( 1, substr_count( $html, '<h4 id="ran-booster-branch-settings-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label">Branch deployment settings</h4>' ), $package_view->get_type() );
+			self::assertStringContainsString( 'class="screen-reader-text">Branch deployment settings</legend>', $html, $package_view->get_type() );
 			self::assertStringContainsString( 'id="ran-booster-branch-readiness"', $html, $package_view->get_type() );
-			self::assertMatchesRegularExpression( '/id="ran-booster-source-pane-branch"[^>]*role="group"[^>]*aria-labelledby="ran-booster-source-tab-branch-heading"/', $html, $package_view->get_type() );
-			self::assertSame( 1, substr_count( $html, 'id="ran-booster-source-tab-branch-heading"' ), $package_view->get_type() );
-			self::assertMatchesRegularExpression( '/<strong id="ran-booster-source-tab-branch-heading" data-ran-booster-source-heading>Branch<\/strong>/', $html, $package_view->get_type() );
-			$branch_pane_position   = strpos( $html, 'id="ran-booster-source-pane-branch"' );
-			$return_position        = strpos( $html, 'class="ran-booster-release-return"' );
-			$branch_fields_position = strpos( $html, '<fieldset class="ran-booster-branch-settings' );
-			$readiness_position     = strpos( $html, 'id="ran-booster-branch-readiness"' );
-			self::assertIsInt( $branch_pane_position, $package_view->get_type() );
-			self::assertIsInt( $return_position, $package_view->get_type() );
-			self::assertIsInt( $branch_fields_position, $package_view->get_type() );
+			$readiness_position         = strpos( $html, 'id="ran-booster-branch-readiness"' );
+			$branch_disclosure_position = strpos( $html, 'id="ran-booster-branch-settings-disclosure"' );
+			$branch_fields_position     = strpos( $html, 'id="ran-booster-repository-branch"' );
+			$footer_position            = strpos( $html, 'data-ran-booster-update-source-footer' );
 			self::assertIsInt( $readiness_position, $package_view->get_type() );
-			self::assertTrue( $branch_pane_position < $return_position, $package_view->get_type() );
-			self::assertTrue( $return_position < $branch_fields_position, $package_view->get_type() );
-			self::assertTrue( $branch_fields_position < $readiness_position, $package_view->get_type() );
+			self::assertIsInt( $branch_disclosure_position, $package_view->get_type() );
+			self::assertIsInt( $branch_fields_position, $package_view->get_type() );
+			self::assertIsInt( $footer_position, $package_view->get_type() );
+			self::assertTrue( $return_position < $readiness_position, $package_view->get_type() );
+			self::assertTrue( $readiness_position < $branch_disclosure_position, $package_view->get_type() );
+			self::assertTrue( $branch_disclosure_position < $branch_fields_position, $package_view->get_type() );
+			self::assertTrue( $branch_fields_position < $footer_position, $package_view->get_type() );
+	}
+
+	public function test_branch_deployment_settings_disclosure_starts_closed_and_opens_on_change_or_error(): void {
+		$package_view              = PackagePagePresenter::plugin();
+		$package                   = $this->package( $package_view );
+		$package_provider_settings = $this->provider_settings( true );
+		$package_source            = array(
+			'current'  => 'branch',
+			'selected' => 'branch',
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+		$default_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-branch-settings" data-ran-booster-ui-disclosure-density="compact"', $default_html );
+		self::assertDoesNotMatchRegularExpression( '/<details id="ran-booster-branch-settings-disclosure"[^>]* open\b/', $default_html );
+
+		// Unsaved branch change opens the disclosure for no-JS and HTMX swaps.
+		$submitted_package = array(
+			'branch' => 'develop',
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+		$branch_changed_html = (string) ob_get_clean();
+		self::assertMatchesRegularExpression( '/<details id="ran-booster-branch-settings-disclosure"[^>]* open data-ran-booster-force-open>/', $branch_changed_html );
+
+		// Unsaved subdirectory change opens the disclosure as well.
+		$submitted_package = array(
+			'subdirectory' => 'packages/example',
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+		$subdir_changed_html = (string) ob_get_clean();
+		self::assertMatchesRegularExpression( '/<details id="ran-booster-branch-settings-disclosure"[^>]* open data-ran-booster-force-open>/', $subdir_changed_html );
+
+		// Server-reported validation error opens the disclosure even without a value diff.
+		$submitted_package         = null;
+		$branch_settings_has_error = true;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+		$error_html = (string) ob_get_clean();
+		self::assertMatchesRegularExpression( '/<details id="ran-booster-branch-settings-disclosure"[^>]* open data-ran-booster-force-open>/', $error_html );
+	}
+
+	public function test_update_source_card_header_shows_active_pill_summary_line_and_optional_update_available_pill(): void {
+		$package_view              = PackagePagePresenter::plugin();
+		$package                   = $this->package( $package_view );
+		$package_provider_settings = $this->provider_settings( true );
+
+		// Branch with deployed commit + timestamp uses site date format and monospace ref.
+		$previous_options = $GLOBALS['ran_booster_storage_test_options'] ?? null;
+		$GLOBALS['ran_booster_storage_test_options']['date_format'] = 'F j, Y';
+		try {
+			$package_source = array(
+				'current'         => 'branch',
+				'selected'        => 'branch',
+				'deployed_commit' => 'a1b2c3d',
+				'deployed_at'     => '2026-12-01 10:00:00',
+			);
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+			$branch_deployed = (string) ob_get_clean();
+			self::assertStringContainsString( '<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-stable-intent" data-ran-booster-badge data-ran-booster-badge-intent="stable">Active</span>', $branch_deployed );
+			self::assertStringContainsString( '<code class="ran-booster-update-source__summary-ref">main @ a1b2c3d</code> · deployed December 1, 2026', $branch_deployed );
+			self::assertStringNotContainsString( '10:00:00', $branch_deployed );
+			self::assertStringNotContainsString( 'Update available', $branch_deployed );
+		} finally {
+			if ( null === $previous_options ) {
+				unset( $GLOBALS['ran_booster_storage_test_options'] );
+			} else {
+				$GLOBALS['ran_booster_storage_test_options'] = $previous_options;
+			}
+		}
+
+		// Branch with commit only (no timestamp) still renders monospace ref.
+		$package_source = array(
+			'current'         => 'branch',
+			'selected'        => 'branch',
+			'deployed_commit' => 'a1b2c3d',
+			'deployed_at'     => '',
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+		$branch_commit_only = (string) ob_get_clean();
+		self::assertMatchesRegularExpression( '/<span class="ran-booster-troubleshooting__entry-description ran-booster-update-source__summary-detail"[^>]*>\s*<code class="ran-booster-update-source__summary-ref">main @ a1b2c3d<\/code>\s*<\/span>/', $branch_commit_only );
+
+		// Branch never deployed by Booster yet.
+		$package_source = array(
+			'current'         => 'branch',
+			'selected'        => 'branch',
+			'deployed_commit' => '',
+			'deployed_at'     => '',
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+		$branch_undeployed = (string) ob_get_clean();
+		self::assertStringContainsString( 'main · not deployed by Booster yet', $branch_undeployed );
+
+		// Add-on projection explicitly clearing status suppresses the Active pill (#894).
+		$package_source = array(
+			'current'                     => 'branch',
+			'selected'                    => 'branch',
+			'advanced_summary_projection' => array(
+				'heading' => 'Branch',
+				'badges'  => array(),
+				'status'  => '',
+			),
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+		$cleared_status = (string) ob_get_clean();
+		self::assertStringNotContainsString( '>Active</span>', $cleared_status );
+
+		// Releases on Stable track with an update available.
+		$package->set_source( PackageSource::RELEASE_ASSET, 2 );
+		$package_source = array(
+			'current'         => 'release_asset',
+			'selected'        => 'release_asset',
+			'unavailable'     => false,
+			'release_summary' => array(
+				'installed_version' => '1.4.0',
+				'channel'           => 'stable',
+				'update_available'  => true,
+			),
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+		$releases_waiting = (string) ob_get_clean();
+		self::assertStringContainsString( '<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">Stable track</span>', $releases_waiting );
+		self::assertStringContainsString( '<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-stable-intent" data-ran-booster-badge data-ran-booster-badge-intent="stable">Active</span>', $releases_waiting );
+		self::assertStringContainsString( '<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-informational-intent" data-ran-booster-badge data-ran-booster-badge-intent="informational">Update available</span>', $releases_waiting );
+		self::assertStringContainsString( 'v1.4.0 installed · Stable track', $releases_waiting );
+
+		// Releases on Preview track with no update available.
+		$package_source['release_summary'] = array(
+			'installed_version' => '1.4.0-beta.1',
+			'channel'           => 'prerelease',
+			'update_available'  => false,
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+		$releases_preview = (string) ob_get_clean();
+		self::assertStringContainsString( '<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">Preview track</span>', $releases_preview );
+		self::assertStringContainsString( 'v1.4.0-beta.1 installed · Preview track', $releases_preview );
+		self::assertStringNotContainsString( 'Update available', $releases_preview );
+
+		// Releases without a structured channel does not infer Preview from badge strings.
+		$package_source = array(
+			'current'                     => 'release_asset',
+			'selected'                    => 'release_asset',
+			'unavailable'                 => false,
+			'advanced_summary_projection' => array(
+				'heading' => 'Releases',
+				'badges'  => array(
+					array( 'label' => 'Preview' ),
+				),
+				'status'  => 'Active',
+			),
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+		$releases_unknown_channel = (string) ob_get_clean();
+		self::assertStringNotContainsString( 'Preview track', $releases_unknown_channel );
+		self::assertStringNotContainsString( 'Stable track', $releases_unknown_channel );
 	}
 
 	#[DataProvider( 'managed_package_context_matrix' )]

@@ -41,6 +41,7 @@ use RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls;
 use RAN\Internal\CoreContainer;
 use RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader;
 use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
+use RAN\Admin\ReleaseManagement\SwitchToReleasesCheckStore;
 use RAN\RepositoryProvider\ProviderCredentialStore;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderCode;
@@ -301,6 +302,12 @@ final class BoosterServiceProvider {
 			new WordPressPackageRemovalGateway()
 		);
 		$container->bind(
+			SwitchToReleasesCheckStore::class,
+			static fn ( CoreContainer $container ): SwitchToReleasesCheckStore => new SwitchToReleasesCheckStore(
+				$container->make( RepositoryBranchCheckEvidenceStore::class )
+			)
+		);
+		$container->bind(
 			PackageRemovalService::class,
 			static fn ( CoreContainer $container ): PackageRemovalService => new PackageRemovalService(
 				$container->make( PluginRepository::class ),
@@ -308,7 +315,8 @@ final class BoosterServiceProvider {
 				$container->make( PackageRemovalGateway::class ),
 				$container->make( DeploymentAttemptRepository::class ),
 				$container->make( WordPressUpdaterLock::class ),
-				$container->make( RepositoryBranchCheckEvidenceStore::class )
+				$container->make( RepositoryBranchCheckEvidenceStore::class ),
+				$container->make( SwitchToReleasesCheckStore::class )
 			)
 		);
 		$container->bind(
@@ -385,7 +393,8 @@ final class BoosterServiceProvider {
 			$container->make( WordPressUpdaterLock::class ),
 			$container->make( ProviderRegistry::class ),
 			public_lookup_profile: static fn ( string $provider ): ?string => $container->make( PublicRepositoryLookupProfileStore::class )->get( $provider ),
-			source_guard: new \RAN\Storage\RepositorySourceGuard( null, $database )
+			source_guard: new \RAN\Storage\RepositorySourceGuard( null, $database ),
+			switch_check_store: $container->make( SwitchToReleasesCheckStore::class )
 		);
 		$container->bind( NativeReleaseTrackingFacade::class, $release_facade );
 		$container->bind( ReleaseTrackingFacade::class, $release_facade );

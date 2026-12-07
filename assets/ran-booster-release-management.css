@@ -5,6 +5,19 @@
 	padding-block: var(--ran-booster-space-16) var(--ran-booster-space-8);
 }
 
+.ran-booster-admin
+	.ran-booster-package-source-pane.ran-booster-release-pane--direct {
+	min-block-size: 0;
+	margin-block-start: 0;
+	padding-block-start: 0;
+}
+
+.ran-booster-admin .ran-booster-release-stack {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--ran-booster-card-gap);
+}
+
 .ran-booster-admin .ran-booster-release-pane [hidden] {
 	display: none !important;
 }
@@ -215,26 +228,168 @@
 	gap: var(--ran-booster-space-8);
 }
 
-.ran-booster-admin .ran-booster-release-return__controls {
+.ran-booster-switch-confirmation__header {
 	display: flex;
 	flex-wrap: wrap;
-	align-items: flex-end;
-	gap: var(--ran-booster-space-12);
-	inline-size: 100%;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--ran-booster-space-8);
 }
 
-.ran-booster-admin .ran-booster-release-return__branch {
+.ran-booster-switch-confirmation__changes h5 {
+	margin: 0 0 var(--ran-booster-space-5);
+	font-size: inherit;
+}
+
+.ran-booster-switch-confirmation__changes ul {
+	margin: 0;
+	padding-inline-start: var(--ran-booster-space-18);
+	list-style: disc;
+}
+
+.ran-booster-admin .ran-booster-release-return,
+.ran-booster-admin .ran-booster-return-step,
+.ran-booster-admin .ran-booster-release-return-form,
+.ran-booster-admin .ran-booster-switch-to-releases,
+.ran-booster-admin .ran-booster-switch-releases-step {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--ran-booster-space-12);
+}
+
+.ran-booster-admin .ran-booster-switch-releases-step > * {
+	min-inline-size: 0;
+}
+
+.ran-booster-admin .ran-booster-switch-to-releases [hidden],
+.ran-booster-admin .ran-booster-switch-releases-step[hidden],
+.ran-booster-admin .ran-booster-return-step[hidden] {
+	display: none;
+}
+
+.ran-booster-admin .ran-booster-release-return-form {
+	margin-block-start: 0;
+}
+
+.ran-booster-admin .ran-booster-release-return__branch-field {
 	display: grid;
 	gap: var(--ran-booster-space-5);
-	flex: 1 1 16rem;
-	min-inline-size: 0;
 }
 
 .ran-booster-admin .ran-booster-release-return__branch-label {
 	font-weight: 600;
 }
 
-.ran-booster-admin .ran-booster-release-return__branch input[type="text"] {
-	inline-size: 100%;
+.ran-booster-admin .ran-booster-release-return__branch-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-8);
+}
+
+.ran-booster-admin .ran-booster-release-return__branch-row input[type="text"] {
+	flex: 1 1 16rem;
+	min-inline-size: 0;
 	max-inline-size: 24rem;
+}
+
+.ran-booster-admin .ran-booster-release-return__lookup-status {
+	margin: 0;
+	color: var(--ran-booster-text-muted);
+}
+
+.ran-booster-admin .ran-booster-release-return__lookup-status.is-ok {
+	color: var(--ran-booster-status-ok);
+}
+
+.ran-booster-admin .ran-booster-release-return__lookup-status.is-error {
+	color: var(--ran-booster-status-error);
+}
+
+.ran-booster-admin .ran-booster-switch-panel__footer {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-8);
+	padding-block-start: var(--ran-booster-space-12);
+	border-block-start: 1px solid var(--ran-booster-border);
+}
+
+.ran-booster-admin .ran-booster-switch-panel__footer-end {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-8);
+	margin-inline-start: auto;
+}
+
+.ran-booster-admin .ran-booster-switch-panel__footer-end:empty {
+	display: none;
+}
+
+.ran-booster-admin .ran-booster-switch-releases__check-row {
+	padding-block: var(--ran-booster-space-4);
+	padding-inline: 0;
+	border-block-start: 0;
+}
+
+.ran-booster-admin .ran-booster-switch-releases-meta {
+	color: var(--ran-booster-text-subtle);
+	font-weight: 400;
+}
+
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure="package-switch-to-releases"]
+	> *
+	> .ran-booster-ui-disclosure
+	> .ran-booster-ui-disclosure__header
+	> [role="button"]
+	> :first-child {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-4) var(--ran-booster-space-12);
+}
+
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure="package-switch-to-releases"]
+	.ran-booster-ui-disclosure__meta,
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure="package-switch-to-releases"]
+	> details[data-ran-booster-ui-disclosure-fallback]
+	> summary
+	> [data-ran-booster-ui-disclosure-meta] {
+	margin-inline: auto 0;
+	color: var(--ran-booster-text-subtle);
+	font-size: var(--ran-booster-font-size-sm);
+	font-weight: 400;
+}
+
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure="package-switch-to-releases"]
+	.ran-booster-ui-disclosure__meta:has(
+		[data-ran-booster-switch-releases-meta][hidden]
+	) {
+	display: none;
+}
+
+@media screen and (max-width: 480px) {
+	.ran-booster-admin
+		[data-ran-booster-ui-disclosure="package-switch-to-releases"]
+		> *
+		> .ran-booster-ui-disclosure
+		> .ran-booster-ui-disclosure__header
+		.ran-booster-ui-disclosure__meta {
+		flex: 1 1 100%;
+		margin-inline: 0;
+	}
+}
+
+.ran-booster-release-setup-guide__content {
+	display: grid;
+	gap: var(--ran-booster-space-12);
+}
+
+.ran-booster-release-setup-guide__content > p {
+	margin: 0;
 }

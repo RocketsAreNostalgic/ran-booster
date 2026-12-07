@@ -355,12 +355,12 @@ final class RAN_Booster_ReleaseSwitchProof {
 		$dom->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
 		$xpath         = new DOMXPath( $dom );
 		$form_selector = '//form[contains(@class, "ran-booster-switch-confirmation__form")]';
-		$current       = $xpath->query( $form_selector . '[button[contains(normalize-space(.), "Reinstall 0.2.2")]]' );
+		$current       = $xpath->query( $form_selector . '[button[contains(normalize-space(.), "Install the 0.2.2 release")]]' );
 		$latest        = $xpath->query( $form_selector . '[button[contains(normalize-space(.), "Upgrade to 0.2.3")]]' );
 		if ( false === $current || 1 !== $current->length || false === $latest || 1 !== $latest->length ) {
 			throw new RuntimeException( 'Both releases must have direct, separately signed submit buttons.' );
 		}
-		$form_selector .= '[button[contains(., "Reinstall")]]';
+		$form_selector .= '[button[contains(normalize-space(.), "Install the 0.2.2 release")]]';
 		$forms          = $xpath->query( $form_selector );
 		if ( false === $forms || 1 !== $forms->length ) {
 			throw new RuntimeException( 'The proof must submit exactly one rendered confirmation form.' );
@@ -670,7 +670,7 @@ final class RAN_Booster_ReleaseSwitchProof {
 				$package = new AdminPackageProjection( $this->kind, $this->identity, $this->slug, 'gh', 'release_asset', 2, 'manual', admin_url( 'admin.php' ) );
 				$_GET    = $query;
 				ob_start();
-				$controls->render_advanced_source_section( 'edit', $this->kind, 'branch', $package, $package->settings_url() );
+				$controls->render_advanced_source_section( 'edit', $this->kind, 'release_asset', $package, $package->settings_url() );
 				$notice = (string) ob_get_clean();
 				if ( ! str_contains( $notice, 'The WordPress package updater lock blocked the switch to Branch.' ) || ! str_contains( $notice, 'choose Use branch again' ) ) {
 					throw new RuntimeException( 'Use branch did not show the lock reason and retry action.' );
@@ -704,7 +704,7 @@ final class RAN_Booster_ReleaseSwitchProof {
 		$_GET    = $choose_query;
 		ob_start();
 		try {
-			$controls->render_advanced_source_section( 'edit', $this->kind, 'branch', $package, $package->settings_url() );
+			$controls->render_advanced_source_section( 'edit', $this->kind, 'release_asset', $package, $package->settings_url() );
 		} finally {
 			$confirm_html = (string) ob_get_clean();
 			$_GET         = $get;

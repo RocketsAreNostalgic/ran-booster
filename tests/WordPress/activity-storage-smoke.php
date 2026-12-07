@@ -809,7 +809,7 @@ return static function ( wpdb $database ): void {
 		$retained = $database->get_col( $database->prepare( 'SELECT correlation FROM %i ORDER BY id', $table ) );
 		$expect( $raced && array( $uncertain->get_correlation_id(), $racer->get_correlation_id() ) === $retained && ! in_array( $refusal->get_correlation_id(), $retained, true ), 'the racing batch keeps the old and the new deciding rows' );
 		$expect( array( 'failed', $racer->get_correlation_id() ) === $decide(), 'the new failure decides' );
-		// Overview lists the failure outside the five-row preview, first within one cap of five.
+		// Overview lists the failure outside the five-row preview, sorted first ahead of all warning items.
 		$unrelated = new DeploymentRequest( 'ran/other-proof', null, false, 'main', 'other-proof', null, DeploymentPolicy::MANUAL, 1 );
 		for ( $index = 0; $index < 6; ++$index ) {
 			$journal->finish( $journal->admit_and_claim_manual( 'install', 'plugin', 'gh', 'other-proof', $unrelated, 'main', 'branch', 1 )->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
@@ -848,21 +848,21 @@ return static function ( wpdb $database ): void {
 			array(
 				'status' => 'captured',
 				'total'  => 5,
-				'items'  => array_fill(
-					0,
-					5,
-					array(
-						'provider_label' => 'GitHub',
+				'items'  => array_map(
+					static fn ( int $index ): array => array(
+						'provider'       => 'provider-' . $index,
+						'provider_label' => 'Provider ' . $index,
 						'label'          => 'credential',
 						'badge_label'    => 'Expires soon',
 						'stage'          => 'warning',
 						'url'            => '/',
-					)
+					),
+					range( 1, 5 )
 				),
 			)
 		);
 		$expect( array( 'succeeded' ) === array_values( array_unique( array_column( $overview['activity']['records'], 'status' ) ) ) && 5 === count( $overview['activity']['records'] ), 'the failure is outside the five-row preview' );
-		$expect( $overview['attention']['updates_available'] && 6 === $overview['attention']['total'] && 5 === count( $overview['attention']['items'] ) && array( 'activity-proof', 'Update failed' ) === array( $overview['attention']['items'][0]['label'], $overview['attention']['items'][0]['badge'] ), 'Needs attention lists the failure first within one cap' );
+		$expect( $overview['attention']['updates_available'] && 6 === $overview['attention']['total'] && 6 === count( $overview['attention']['items'] ) && array( 'activity-proof', 'Update failed' ) === array( $overview['attention']['items'][0]['label'], $overview['attention']['items'][0]['badge'] ), 'Needs attention lists the failure first with all six items' );
 		$query( $database->prepare( "DELETE FROM %i WHERE subject_identity = 'other-proof'", $table ) );
 		$expect( 1 === $store->prune( array( $capture ) ) && array( 'failed', $racer->get_correlation_id() ) === $decide(), 'the next batch removes the superseded failure' );
 		$expect( array( 'clear', null ) === $decide( AdoptionIdentity::create( 'gh', 'activity-proof' ) ), 're-adoption inherits no failure' );

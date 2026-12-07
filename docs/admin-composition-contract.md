@@ -225,8 +225,16 @@ retired; only minimal shared form-interior layout rules remain in
 `30-provider-cards.css` and `25-admin-primitives.css`.
 
 Initial focus is Label for credential and webhook-secret Add/Edit (or Secret
-only when the clicked credential ID exactly matches the current
+when opening a credential whose ID exactly matches the current
 `replace_credential` URL value), and Cancel for Delete repository credential.
+Navigating to `view=credentials&replace_credential=<id>` renders
+`#ran-booster-credential-editor` unhidden as the no-JS fallback; with JavaScript
+and the dialog runtime available, `initCredentialEditor()` automatically hides
+the inline fallback, opens `ranBoosterOpenDialog` with initial focus on Secret
+(retrying once on `window` `load` if the deferred overlay module has not yet
+published `Dialog`), and strips `replace_credential` from the URL via
+`history.replaceState`. Without JavaScript or the dialog runtime, the inline
+editor stays visible and usable.
 Deletable unused repository credentials open through
 `ranBoosterOpenDialog.confirm` (`AlertDialog`, `intent: 'irreversible'`,
 `[Cancel] [Delete]`, no close ×, `window.confirm` fallback); in-use repository
@@ -320,10 +328,10 @@ outside-click, focus return, layering, RTL, forced colours and the no-JavaScript
 fallback. Installed WordPress admin, screen reader and native zoom acceptance
 remain separate.
 
-### Webhook receiver setup Tabs
+### Push-to-Deploy receiver setup Tabs
 
-The provider Webhook receiver card switches between Automated setup and Manual
-setup with the public `Tabs` export of `@wordpress/ui` 0.26.0 (`Tabs.Root`,
+The provider Push-to-Deploy tab's receiver card switches between Automated setup
+and Manual setup with the public `Tabs` export of `@wordpress/ui` 0.26.0 (`Tabs.Root`,
 `List`, `Tab` and `Panel`), already published on `window.ranBoosterUI.Tabs` by
 the overlay module that loads on every provider page. The overlay is
 unchanged, so this adds no bundle bytes. `initReceiverTabs` in
@@ -664,9 +672,27 @@ focusable table region on the Transporter Package list takes
 Cells carry `data-label` and stack through the shared data-table rules at 782px
 and below, with the result cell a full-width block under the stacked fields;
 only the actions cell stays out of the label grid, with its Buttons in an inner `.ran-booster-actions` row so the
-cell remains a real table cell. Column widths stay on the `--access` and
-`--webhook` modifiers, and their cells are vertically centred like Activity;
-other data tables keep the shared top alignment.
+cell remains a real table cell. Both tables use auto table layout with vertically
+centred cells like Activity; other data tables keep the shared top alignment.
+
+The `Used by` column shares one lightweight in-cell pattern across both provider
+tables (`#1562`). Zero entries stay unchanged (`0 packages` on Credentials; the
+neutral `Not used` Badge on Webhook secrets; Releases-only webhook secrets keep
+their package count text). A single entry renders inline as a plain underlined
+link (package display name only on Credentials, falling back to the identifier
+when uninstalled; repository locator breaking only after `/` on Webhook secrets)
+with no count prefix and no disclosure chrome. Two or more entries render a
+native borderless `<details class="ran-booster-usage-disclosure">` toggle with a
+link-coloured localized count (`%d packages` / `%d repositories`) and rotating
+chevron, a hairline divider beneath `<summary>` while open, and a plain
+underlined `<ul>` with 6px vertical spacing, no inter-item dividers, no card
+box, and any `"N more packages"` cap note preserved at the end — no JavaScript
+toggle or overflow row is used. `Used by` keeps an `11rem` minimum width on
+desktop and narrows to `8rem` inside the existing `max-width: 1100px` block in
+`80-responsive.css`, where `.ran-booster-actions` stacks in a `max-content`
+one-column grid, health labels stay `nowrap`, and only deployment-configuration
+identifiers in the Name cell break anywhere so neither table overflows between
+783px and 1100px.
 
 The Repository detail "Packages using this repository" table and the
 Troubleshooting diagnostics table use the same frame and the `--rows`
@@ -718,7 +744,8 @@ markup and is not on that list.
 
 - **Title, description and actions parts (`#1429`):**
   - When a notice has a heading or summary separate from its detail, render the summary in a direct child `.ran-wp-ui-text.is-heading-md.ran-wp-ui-notice__title` above `.ran-wp-ui-notice__description` rather than using `<p><strong>`, `<strong>…<br>`, or two sibling `<p>` elements inside the description. Notices with a single message omit the title part.
-  - Buttons belong in a direct child `.ran-wp-ui-notice__actions` (`data-ran-booster-ui-notice-actions`, hidden when empty, with `is-compact` and `.ran-wp-ui-notice__action-button` on each button to match `Notice.ActionButton`'s compact 32px size) rather than inside `[data-ran-booster-ui-notice-primary]` or a text paragraph. Scripts writing into `[data-ran-booster-ui-notice-primary]` write text only and clear/hide any sibling `[data-ran-booster-ui-notice-actions]` when replacing the notice.
+  - Buttons belong in a direct child `.ran-wp-ui-notice__actions` (`data-ran-booster-ui-notice-actions`, hidden when empty, with `is-compact` and `.ran-wp-ui-notice__action-button` on each button to match `Notice.ActionButton`'s compact 32px size) rather than inside `[data-ran-booster-ui-notice-primary]` or a text paragraph. Links in that row take `.ran-wp-ui-text.is-body-md.ran-wp-ui-notice__action-link`. Scripts writing into `[data-ran-booster-ui-notice-primary]` write text only and clear/hide any sibling `[data-ran-booster-ui-notice-actions]` when replacing the notice.
+  - **Credential expiry snooze link exception and Overview deduplication (`#1561`):** Inside `.ran-wp-ui-notice__description`, `CredentialExpiryNotice` ends each expiring-credential entry with its `Replace <label>` link on writable sites, a deployment-configuration note (`"This credential is managed by deployment configuration; update it there."`) when the credential is not editable in Booster, or a `"Review %s credentials"` link when file modifications are disabled. As a deliberate exception to the general `.ran-wp-ui-notice__action-button` rule, when one credential is shown and snooze is available, `"Remind me in 5 days"` renders inline right after that action or note as a link-styled `<button type="button" class="ran-booster-notice-snooze-link hide-if-no-js" data-ran-booster-notice-preference-mode="snooze">` behind a `.ran-booster-notice-action-sep` (`|`) separator, leaving `.ran-wp-ui-notice__actions` hidden; when multiple credentials are shown, the link-styled snooze button renders at the inline start of `.ran-wp-ui-notice__actions`. On Overview's dashboard view (`ran_booster_overview_presentation` neither `'onboarding'` nor `'automatic'`), the duplicate banner is suppressed after `snapshot()` so `Needs attention` surfaces expiring credentials once (while onboarding views keep the banner). Both `CredentialExpiryNotice` and `DeploymentAdminPresenter` use standard `.notice-dismiss` wiring (pre-hidden in PHP and revealed by `assets/notice-preference.js` only when that notice's localized dismissal config is present) instead of separate footer dismiss/acknowledge buttons, and `25-admin-primitives.css` carries the `a.ran-wp-ui-button` colour, radius and box-sizing rules for global notices on core screens where `10-buttons.css` is not loaded.
   - Because `@layer wp-ui` sets `display: flex` on `.ran-wp-ui-notice__actions`, `25-admin-primitives.css` also restores `display: none` on `.ran-wp-ui-notice__actions[hidden]` (both inside `.ran-booster-admin` and on global notices), and lets a trailing `[data-ran-booster-ui-disclosure]` auto-place below title, description and actions (`grid-column: 1 / -1`) rather than pinning it to `grid-row: 2`.
 - Core's `notice notice-{intent}` classes (and `inline`, `is-dismissible`) stay,
   because core relocates and dismisses notices by them. Core's unlayered `.notice`
@@ -920,6 +947,115 @@ single column at `782px`. The superseded multi-column
 `.ran-booster-package-row__details-grid--branch` classes and CSS rules are
 retired (#1464).
 
+### Overview named static additions (#966)
+
+Overview (`views/onboarding.php`, `views/overview-dashboard.php`,
+`assets/ran-booster-onboarding.css`) adds five owner-authorised static patterns
+built solely from existing tokens and primitives, with no new `@wordpress/ui`
+runtime component or tone and no new persistent state (#966, #1464):
+
+- **Needs attention row, amber border and scrollable overflow:** Needs attention
+  renders only when at least one condition or unavailable state qualifies, as an
+  open-by-default, non-dismissible prominent disclosure
+  (`data-ran-booster-ui-disclosure="overview-attention"`, `CollapsibleCard` with
+  native `<details open>` fallback and a count `StatusBadge` in the header meta
+  slot). The card uses the built danger border
+  (`data-ran-booster-ui-disclosure-tone="danger"`) when any item is critical and
+  the static Booster CSS class `.ran-booster-overview-attention--warning`
+  (`--ran-booster-status-warning-border`) when every item is a warning. All
+  sorted items (critical first) render directly in
+  `.ran-booster-overview-attention__list`; when more than five items are
+  present, `.ran-booster-overview-attention__list--scrollable` caps the list at
+  `25rem` with vertical scrolling (`overflow-y: auto`) so every item remains
+  directly actionable (#1582). Each condition sits in a bordered row
+  (`.ran-booster-overview-attention__row`, `--ran-booster-radius-inset`) with a
+  decorative `NoticeIcon`, bold title or grouped count, plain-text condition
+  underneath (no badges on rows; failures read `"Update failed"` alone, and
+  single non-expired credential rows append their countdown detail such as
+  `"Credential expiring · Expires in 22 days"`), a site-formatted `<time>` only
+  where an event exists (failed/needs-review updates and credential expiry;
+  paused, webhook and repository-identity rows show no time), and one secondary
+  `Review` button whose `aria-describedby` references both the row's title and
+  condition.
+- **Recent Activity mini-cards with left-edge status stripe:** Each Recent
+  Activity entry (`.ran-booster-overview-activity__row`) renders as a bordered
+  rounded card (`--ran-booster-radius-inset`) accented with a `4px`
+  `border-inline-start` status stripe using existing semantic status tokens
+  (`--ran-booster-status-error`, `--ran-booster-status-ok`, and
+  `--ran-booster-status-warning`, with pending and neutral tones falling back
+  to `--ran-booster-border`). Its top row uses a `minmax(0, 1fr) auto` header
+  grid for the site-formatted `<time>` and outcome `StatusBadge`, above a second
+  row holding the linked managed package display name (when present) and
+  translated operation label.
+- **Large total numeral:** Plugins and Themes counts in the Managed packages
+  card sit side by side in a two-column grid (collapsing to one column only
+  below `220px` card body width via container query) with stacked links under
+  each label and use the static numeral style
+  `.ran-booster-overview-package-count` (`28px`, tabular numerals; allowlisted
+  as a stat numeral in `AdminAssetContractTest`), replacing the retired
+  `"Updates disabled: N"` line while retaining `#1111`'s paused source lines
+  under a divider rule when a source switch is off and preserving the
+  unavailable state when inventory is incomplete.
+- **Proportion bar:** Managed packages renders three ordered indicators
+  (`Update source`, `Updates`, `WordPress`) with a decorative
+  `aria-hidden="true"` bar (`.ran-booster-overview-proportion-bar`) and an
+  accessible text legend carrying every non-zero count. Zero-count states are
+  omitted from both bar and legend. State colours come solely from existing
+  tokens (`Automatic, unavailable` uses the neutral tone matching `#890` and
+  applies only to Branch + Automatic packages when the provider is unadmitted
+  or site readiness is not ready; `Working copy` uses the amber warning token
+  and reads the shared `#889` `TargetWorkingCopy` probe).
+- **Underlined card headers and stacked group:** Overview and onboarding cards
+  reuse `.ran-booster-settings-section__header` and
+  `.ran-booster-settings-section__body` from `65-package-settings.css`
+  (including the heading-and-badge row on Secure credential storage, with a
+  non-wrapping badge and zero extra gap above the body) so every card header
+  carries the same full-width underline without a second header style. On the
+  Overview dashboard, Git providers stacks over Secure credential storage inside
+  `.ran-booster-overview-stack` in the three-column band (`>= 888px`), spans the
+  full row side by side in the two-column band (`584px <= inline-size < 888px`
+  via container query), and returns to stacked in the single-column band
+  (`< 584px`).
+
+### Onboarding named static additions (#770)
+
+Onboarding (`views/onboarding.php`, `assets/ran-booster-onboarding.css`) adds
+two static patterns built solely from existing Admin Shell assets, tokens and
+primitives, with no new `@wordpress/ui` runtime component, no new colour
+literals and no new persistent state (#770, #1464):
+
+- **Branded welcome band:** A dark, button-free welcome band
+  (`.ran-booster-onboarding__welcome`) sits below the onboarding page heading
+  and above the local-development card and Get started checklist. It reuses the
+  Admin Shell's 135-degree gradient tokens (`--ran-booster-shell-gradient-start`
+  to `--ran-booster-shell-gradient-end`), existing neutral foreground tokens and
+  the decorative `aria-hidden="true"` cream nozzle SVG asset
+  (`assets/booster-nozzle-10364e-cream-transparent.svg`), with a `forced-colors`
+  fallback that switches to `Canvas` / `CanvasText` and hides the decorative
+  asset.
+- **Three-segment onboarding progress bar and calm first-run checklist:** The
+  single unnumbered `Get started` static Card carries a text progress summary
+  (`"%d of 2 set up · secure storage is optional"` while storage is not set up,
+  and `"%d of 2 set up"` once storage is configured or healthy) and a
+  decorative `aria-hidden="true"` three-segment bar
+  (`.ran-booster-onboarding__progress-bar`): segment 1 (`Git provider`) fills
+  when configured providers are admitted and stays unfilled with a warning icon
+  and inline provider-attention messages when any provider is not admitted;
+  segment 2 (`Your first plugin or theme`) fills from the existing
+  managed-package inventory once any managed plugin or theme exists while
+  keeping the `Install a plugin` and `Install a theme` buttons; segment 3
+  (`Secure storage`, optional) renders neutral with a dashed border until
+  storage is configured or healthy (`path_configured` or `storage_healthy`),
+  when it fills. `@wordpress/ui` `Meter` was considered and rejected because it
+  represents one scalar value rather than three distinct step segments.
+  `Moving to or from another site` (`Transporter`) is not counted in the bar.
+  During onboarding, Needs attention does not render (it remains an Overview
+  dashboard surface), no notice renders when secure storage has never been set
+  up, and the unreadable-storage notice in `CredentialExpiryNotice` renders on
+  Booster pages except Settings. A slim `Do more with extensions` static Card
+  naming no provider sits below `Get started`, keeping both `Browse extensions`
+  buttons.
+
 ### Type scale
 
 Booster uses the WordPress design-system type scale, the same one Jetpack Boost
@@ -1088,6 +1224,12 @@ WordPress core's `.button`. Markup takes its classes from
   shared disabled Button.
 - Native `disabled`, `aria-disabled="true"` and a disabled fieldset all draw the
   disabled Button; the stylesheet bridges them to the library's `data-disabled`.
+  A disabled or unavailable button of every tone and variant, including one
+  disabled while busy, draws as a pale-grey `--ran-booster-surface-subtle` fill
+  with a 1px `--ran-booster-control-border` stroke (3:1 or more against white
+  and the grey surface), muted text at 4.5:1 or more on the fill, no opacity
+  and no hover change. Where the button receives pointer events its cursor is
+  `not-allowed`; a busy form keeps its progress cursor.
 - The Button sets `display` inside the layer, so `10-buttons.css` restores
   `[hidden]`, and keeps a Button at its label's width in flex rows.
 - Busy update buttons keep their hooks (`button-update-package`,
@@ -1097,8 +1239,7 @@ WordPress core's `.button`. Markup takes its classes from
 - `test_converted_markup_draws_buttons_with_the_static_button_and_never_core_classes`
   scans every view, PHP class and admin script and fails on a core button class.
   Its allowlists name what stays native and why: the generated Shell header
-  actions, global notices that also render on core screens without the static
-  stylesheet, the icon-only copy controls and password tools, the segmented
+  actions, the icon-only copy controls and password tools, the segmented
   release track options, and the no-JS fallback for the mounted Skip onboarding
   button. `button-link` is Link, not Button, and is out of scope.
 
@@ -1182,12 +1323,28 @@ they apply to, and keeps Save and Apply in one predictable place.
     credential field in its own form, several forms can show at once, and there
     is no single primary action to finish the disclosure.
 11. Readiness footer band (`.ran-booster-readiness-actions`): sits at the
-    bottom of a readiness disclosure with the primary check action (`Check now`)
-    and `Checked <time>` metadata (`.ran-booster-readiness-actions__meta`) at
-    the start, plus a dedicated end-aligned slot
-    (`.ran-booster-readiness-actions__end`, `margin-inline-start: auto`, hidden
-    when empty) for secondary panel-level reference links such as the release
-    setup guide trigger (#965).
+    bottom of both Branch readiness and Release readiness disclosures with the
+    primary check action (`Check now`) and site-formatted `Checked <time>`
+    metadata (`.ran-booster-readiness-actions__meta`) at the start, plus a
+    dedicated end-aligned slot (`.ran-booster-readiness-actions__end`,
+    `margin-inline-start: auto`, hidden when empty) for secondary panel-level
+    controls such as `Manage webhooks` on Branch readiness and the release
+    setup guide trigger on Release readiness (#965, #1521). `Check now`
+    combines readiness checking with conditional read-only repository identity
+    confirmation, skipping auth, rate-limit, unreachable, and 404 failures, and
+    replays from a 1-hour transient without adding persistent options. On Branch
+    packages, `Check now` runs identity confirmation when `repository_changed`
+    or a local `repository_identity_conflict` applies, and persisted
+    `repository_changed` evidence continues to disable `Reinstall` and `Use
+    releases` across reloads with `aria-describedby` pointing at the live
+    confirm notice, live check error, or Saved repository row. On Releases
+    packages, `Check now` runs identity confirmation when a local
+    `repository_identity_conflict` applies after a successful check, and a live
+    `different` confirmation disables `Review release`, `Update to %s`, and
+    `Switch to branch` with `aria-describedby` pointing at that rendered
+    notice; single-package persisted Releases identity mismatch awaits a
+    distinct failure code from `ran/wp-release-updater`. `Check now`, `Save`,
+    and `Stop managing` stay enabled throughout.
 12. Push-to-Deploy card footer band
     (`.ran-booster-card-footer.ran-booster-repository-webhook-management__actions`):
     sits at the bottom of the Repository page's **Push-to-Deploy** card with
@@ -1201,49 +1358,133 @@ they apply to, and keeps Save and Apply in one predictable place.
     buttons are disabled and reference the card's single site info notice via
     `aria-describedby` (#1418).
 
+13. Update source card footer band
+    (`.ran-booster-card-footer.ran-booster-update-source__footer`): sits at the
+    bottom of the package edit **Update source** card and holds commit actions
+    only (#894, #1428). On Releases packages it fires
+    `ran_booster_admin_update_source_actions` to render start-aligned
+    `Review <version>` (primary only when the selected release is newer than
+    installed; secondary for a reinstall or older release; disabled with a
+    reason and never hidden when unavailable, empty, or without JavaScript,
+    alongside `Update to %s` while WordPress holds a native offer) and an
+    end-aligned `Open WordPress updates` link
+    (`.ran-booster-card-footer > .ran-booster-update-source__footer-end`,
+    `margin-inline-start: auto`).
+    On Branch packages it renders `Reinstall` (preserving its `AlertDialog`
+    confirmation and no-JS direct submit). `Check now` remains in the readiness
+    disclosure footer band rather than this card footer.
+
 | Surface | Screen | Placement |
 | --- | --- | --- |
-| Card footer | Edit plugin and theme, Save plugin settings and Install another | Start, primary first |
+| Card footer | Edit plugin and theme, Save plugin settings, Activate (when inactive) and Install another | Start, primary first |
+| Card footer band | Edit plugin and theme, Update source (`Review <version>` and end-aligned `Open WordPress updates` on Releases; `Reinstall` on Branch) | Start, commit actions only, with end-aligned `Open WordPress updates` link on Releases |
 | Card footer band | Settings, History Save changes | Start, in the footer band |
 | Card footer band | Transporter Open and Create | Start, in the footer band |
 | Card footer band | Install plugin and theme, Package operation | Start, primary first; shown only for a Branch source |
 | Card footer band | Troubleshooting Logging capture actions | Start, Delete capture last |
 | Card footer band | Troubleshooting Diagnostics and Diagnostic report | Start, primary first |
 | Card footer band | Repository Push-to-Deploy (`Set up`, `Validate`, `Remove`, end-aligned `Manual setup`) | Start (`Remove` last), with end-aligned static secondary `Manual setup` exception |
-| Disclosure footer band | Edit plugin and theme, Release readiness (`Check now`, `Checked <time>`, end slot) | Start, primary first, with end-aligned reference slot |
+| Disclosure footer band | Edit plugin and theme, Branch readiness and Release readiness (`Check now`, `Checked <time>`, end slot) | Start, primary first, with end-aligned secondary control/reference slot (`Manage webhooks` on Branch readiness; `Release setup guide` dialog trigger exception on Release readiness) |
+| Disclosure footer band | Edit plugin and theme, Switch to releases panel (`Use releases`, `Cancel`, end slot) | Start (`Use releases` primary, `Cancel` outline neutral), with end-aligned secondary `Release setup guide` dialog trigger exception |
 | Heading row | Managed Plugins and Themes, Install another | End of the heading row |
 | Heading row | Overview, Return to onboarding | End of the heading row |
 | Dialog | Add credential, Add webhook secret, Delete confirmation | End, the exception |
 | Table row | Managed packages and provider credentials | Actions column, end of row |
 
-Exceptions are deliberate and small: dialogs end-align their actions, and row
-actions stay in the Actions column. A new screen that needs another exception
-changes this section first.
+Exceptions are deliberate and small: dialogs end-align their actions, row
+actions stay in the Actions column, and the secondary `Release setup guide`
+dialog trigger sits end-aligned in two explicit slots — the Release readiness
+footer band (`.ran-booster-readiness-actions__end`) on Releases packages and
+the Switch to releases panel `Cancel` row (`.ran-booster-switch-panel__footer-end`)
+on Branch packages, retiring the standalone workflow disclosure below Release
+track. A new screen that needs another exception changes this section first.
 
-#### Source switch bar (state row)
+#### Inline Switch to releases and Switch to branch disclosures
 
-The Update source tabs on Edit plugin and theme use one state row to move
-between Branch and Releases (`.ran-booster-source-switch-bar`). The message
-sits at the start of the row and one action at the end. It is a state row, an
-intentional exception to start-aligned action placement, because it reports a
-state rather than finishing a form. It wraps on narrow widths.
+On **Branch-managed** package edit screens, the `Branch | Releases` tab bar,
+the old `.ran-booster-source-switch-bar` row, and the separate
+Switch-to-Releases modal dialog are retired (#894 slice 3, #1476). Switching to
+releases lives in an inline compact `CollapsibleCard` disclosure
+(`data-ran-booster-ui-disclosure="package-switch-to-releases"`) placed first in
+the Branch Update source stack, directly above **Branch readiness** (fixed
+order: **Switch to releases** → **Branch readiness** → **Branch deployment
+settings** → Update source footer with `Reinstall`):
 
-- The bar shows only on the tab of the source that is not active, directly
-  under the pane description. The active source's tab never shows it; the green
-  dot on the active tab label is the active signal.
-- Success makes the target source active, so the bar is gone and the success
-  notice takes its place at the top of the pane. An error keeps the bar, with
-  the notice above it.
-- An unavailable action stays visible, `aria-disabled="true"` (never the native
-  `disabled` attribute, so it stays focusable), with a reason message in the
-  row and the reason tooltip on hover and keyboard focus. It is never hidden.
+- **Kept check store (#1476):** `SwitchToReleasesCheckStore` stores the last
+  8-gate switch-to-releases readiness check per Branch package in a bounded,
+  non-autoloaded option (`ran_booster_switch_to_releases_check`, max 200
+  records): the 8 ordered gates from `PackageStatusProjection::release_readiness( 'switch_panel', ... )`
+  (preserving unreached gates that name the gate they wait on — never passed or
+  failed), the count (`n of 8 ready`), the checked release tag/version, the
+  track (`stable` or `prerelease`), and `checked_at`. Warnings are never stored,
+  counted or rendered in the switch panel, and package list rows show no
+  release readiness. Stored records invalidate via target/profile fingerprints
+  when repository, subfolder, credential, credential generation or source
+  changes, and are explicitly cleared on source switch, package removal
+  (`PackageRemovalService`) and plugin uninstall (`LocalDataRemover`).
+- **Closed heading summary:** Before the first check (or after invalidation),
+  the closed heading shows `Switch to releases` alone with no count. After a
+  valid check, it shows the kept count and site-formatted date via `wp_date()`,
+  for example `7 of 8 ready · checked Dec 2, 2026`.
+- **Opening the panel & Step 1 (check):** Opening with no valid kept result
+  runs the switch-to-releases readiness check automatically via AJAX (or via
+  plain `Check` form submit without JavaScript). Opening with a valid kept
+  result renders it immediately with zero provider requests alongside a
+  `Recheck` button respecting the per-package cooldown. The panel footer band
+  places `Use releases` (primary) and `Cancel` (`outline` neutral) at the start
+  and the secondary `Release setup guide` dialog button at the end
+  (`.ran-booster-switch-panel__footer-end`, with a native `<details>` fallback
+  when JavaScript is off).
+- **Step 2 (confirm inline):** Submitting `Use releases` replaces Step 1 inline
+  inside the same disclosure (with and without JavaScript), showing
+  `Switch to releases?`, installed-to-release versions, any skipped-release
+  fallback note, downgrade warning + required consent checkbox when older,
+  optional same-version reinstall choice, primary confirm submit, and `Cancel`.
+- **Open-panel locking & changed-repository disabling:** While **Switch to
+  releases** is open, Branch's Update source footer `Reinstall` button and
+  **Branch readiness** `Check now` stay visible and disabled
+  (`"Close Switch to releases to use this action."`); closing or clicking
+  `Cancel` restores their pre-open state (and `htmx:beforeHistorySave` /
+  `htmx:historyRestore` release temporary locks before snapshotting). When the
+  Branch package is in the changed-repository state, the `Switch to releases`
+  disclosure trigger carries `aria-disabled="true"`, cannot open, and points
+  `aria-describedby` at the repository-changed notice ID.
 
-A disabled or unavailable button of every tone and variant, including one
-disabled while busy, draws as a pale-grey `--ran-booster-surface-subtle` fill
-with a 1px `--ran-booster-control-border` stroke (3:1 or more against white and
-the grey surface), muted text at 4.5:1 or more on the fill, no opacity and no
-hover change. Where the button receives pointer events its cursor is
-`not-allowed`; a busy form keeps its progress cursor.
+On **Releases-managed** package edit screens, the `Branch | Releases` tab bar
+and separate Return-to-Branch modal dialog are removed (#894). Switching back
+to Branch lives in an inline compact `CollapsibleCard` disclosure
+(`data-ran-booster-ui-disclosure="package-switch-to-branch"`) placed first in
+the Update source stack, directly above **Release readiness** (fixed order:
+**Switch to branch** → **Release readiness** → **Release track** → Update
+source footer):
+
+- **Step 1 (choose):** `Target branch` input (blank resolves the repository's
+  default branch), **Look up** button using the existing branch-verification
+  endpoint with inline status/error feedback, the retained **Branch
+  readiness** disclosure (`Webhook secret`, `Webhook receiver`, `"Pushes are
+  ignored while Releases is active."`, `Manage webhooks`), and a start-aligned
+  panel footer band with **Use branch** (primary) and **Cancel** (`outline`
+  neutral).
+- **Step 2 (confirm inline):** replaces Step 1 inside the same panel (with
+  and without JavaScript), showing branch and package-build readiness rows,
+  `Switch to Branch?` with **Change branch**, the installed-to-branch version
+  line, `What changes` (including `"New releases are no longer offered as
+  updates on this site."`), same-version or older downgrade note + required
+  downgrade consent checkbox, and a footer band with the primary switch submit
+  button and **Cancel** (`outline` neutral).
+- **Open-panel disabling:** while **Switch to branch** is open, the Update
+  source footer actions (`Review <version>`, `Update to %s`) and **Release
+  readiness** `Check now` stay visible and disabled with a reason tooltip
+  (`"Close Switch to branch to use this action."`). Clicking **Cancel** or
+  collapsing the disclosure immediately restores each control's pre-open
+  availability without falsely enabling controls already disabled for another
+  reason.
+- **Release setup guide dialog:** On Releases packages, **Release readiness**
+  renders the secondary `Release setup guide` button right-aligned in its
+  footer band (`.ran-booster-readiness-actions__end`) opening the shared
+  `@wordpress/ui` `Dialog` (`window.ranBoosterOpenDialog`) with the GitHub
+  Actions workflow snippet and copy controls (falling back to native
+  `<details>` without JavaScript).
 
 ### Off-site links
 
@@ -1703,6 +1944,26 @@ hook.
 
 ## Provider repository surface
 
+Each Git provider page remains standalone (no Connections wrapper, #1146) and
+renders its **Repository integrations** section with exactly two tabs in
+`AdminRoutes::PROVIDER_TASKS`: **Repositories** (`repositories`, the default
+panel) and **Push-to-Deploy** (`push-to-deploy`) (#1514). The legacy **Status**
+tab (`status` slug and release counts) and the `webhook-receiver` slug were
+removed without aliases; requests for `?panel=status` or
+`?panel=webhook-receiver` fail closed with the dashboard's `route_not_found`
+state. **Repositories** renders the managed repository table, showing the
+incomplete-inventory note alongside shown records when repository inventory is
+unavailable (or the unavailable status when no records exist), regardless of
+provider webhook capability. **Push-to-Deploy** holds, in order: site webhook
+delivery readiness, the `WebhookReadiness` readiness roll-up and verified Branch
+repository counts, the shared receiver setup card (or the provider-unavailable
+guidance fallback), the **Webhook secrets** overview card, and the standalone
+**View Activity** link row (not duplicated above the tabs). Every provider link
+and list form uses the network-aware admin base (`is_multisite() ?
+network_admin_url() : admin_url()`). Both tabs remain plain links when
+JavaScript is disabled and move focus to the active tab on HTMX swaps per
+[enhanced-admin-interactions.md](enhanced-admin-interactions.md).
+
 Core owns and renders the provider repository table and selected-repository
 page. The selected-repository page uses the two-column layout shared with the
 package edit screen: a main column with **Packages (n)** (read-only table of
@@ -1789,11 +2050,23 @@ facts. An absent or failed rendering callback does not establish provider incapa
 ## Package screen anatomy
 
 Plugin and theme installation and management use the same information
-architecture. Core renders, in order: page identity, **Repository
-configuration**, **Advanced settings** with **Package source**, source-specific
-settings and readiness, **Package operation**, any bounded management-only
-sections, and **Danger zone**. Add-ons contribute inside those Core-owned
-regions; they do not create a parallel installation or management layout.
+architecture. On **Edit plugin** and **Edit theme**, Core renders, in order:
+page identity, **Repository**, **Update source** (heading, source summary line
+and status pill, showing only the active source's content in the fixed order:
+switch controls, readiness disclosure — including the retained **Branch
+readiness** disclosure inside a Releases package's Branch switch panel — the
+source's own settings — **Release track** with no buttons or footer band, or
+the compact **Branch deployment settings** disclosure that starts closed and
+opens automatically on unsaved changes or validation errors — and the
+**Update source** footer band holding commit actions only), **Updates** (the
+Updates select labelled by the card heading via `aria-labelledby`, with its
+hint linked via `aria-describedby` and any pause/local-development notices),
+the page footer (`Save`, optional `Activate`, and `Install another`), any
+bounded management-only sections, and **Danger zone** (#894, #1428). On
+**Install plugin** and **Install theme**, Core retains **Repository
+configuration**, **Advanced settings**, and **Package operation**. Add-ons
+contribute inside those Core-owned regions; they do not create a parallel
+installation or management layout.
 
 The lifecycle changes available controls, not their order:
 
@@ -1899,10 +2172,22 @@ do_action(
 	$package,
 	$page_url
 );
+
+do_action(
+	'ran_booster_admin_update_source_actions',
+	$current_source,
+	$selected_source,
+	$type,
+	$identifier,
+	$source_revision
+);
 ```
 
 The advanced action is only for source-specific fields such as branch,
-subdirectory, release track and exact candidate selection. Add-ons may filter
+subdirectory, release track and exact candidate selection. The
+`ran_booster_admin_update_source_actions` action renders source-specific commit
+actions inside the **Update source** footer band on managed package edit
+screens (#1428). Add-ons may filter
 `ran_booster_admin_package_advanced_source_summary` with the same mode, type,
 selected source and projection arguments, but must return one bounded
 plain-text summary.

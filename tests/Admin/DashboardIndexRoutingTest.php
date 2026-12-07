@@ -237,6 +237,119 @@ final class DashboardIndexRoutingTest extends TestCase {
 		}
 	}
 
+	public function test_connect_preselection_carries_validated_provider_and_subdirectory_for_readoption(): void {
+		$read      = new ReflectionMethod( Dashboard::class, 'requested_connection' );
+		$dashboard = $this->dashboard( $this->throwing_secrets() );
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'  => true,
+			'install_plugins' => true,
+			'install_themes'  => true,
+		);
+
+		$_GET = array(
+			'connect'      => 'my-plugin/my-plugin.php',
+			'repository'   => 'workspace/my-repo',
+			'provider'     => 'bb',
+			'subdirectory' => 'packages/my-plugin/',
+		);
+		self::assertSame(
+			array(
+				'connect_identifier'   => 'my-plugin/my-plugin.php',
+				'connect_repository'   => 'workspace/my-repo',
+				'connect_provider'     => 'bb',
+				'connect_subdirectory' => 'packages/my-plugin',
+			),
+			$read->invoke( $dashboard, 'plugin' ),
+			'Valid non-GitHub provider and normalized subdirectory are carried for plugin re-adoption.'
+		);
+
+		$_GET = array(
+			'connect'      => 'my-theme',
+			'repository'   => 'workspace/theme-repo',
+			'provider'     => 'bb',
+			'subdirectory' => 'themes/my-theme',
+		);
+		self::assertSame(
+			array(
+				'connect_identifier'   => 'my-theme',
+				'connect_repository'   => 'workspace/theme-repo',
+				'connect_provider'     => 'bb',
+				'connect_subdirectory' => 'themes/my-theme',
+			),
+			$read->invoke( $dashboard, 'theme' ),
+			'Valid non-GitHub provider and subdirectory are carried for theme re-adoption.'
+		);
+
+		foreach ( array( 'overview', 'gh<script>', '../bad', 'UPPER', array( 'bb' ) ) as $bad_provider ) {
+			$_GET = array(
+				'connect'    => 'my-plugin/my-plugin.php',
+				'repository' => 'workspace/my-repo',
+				'provider'   => $bad_provider,
+			);
+			self::assertSame(
+				array(
+					'connect_identifier' => 'my-plugin/my-plugin.php',
+					'connect_repository' => 'workspace/my-repo',
+				),
+				$read->invoke( $dashboard, 'plugin' ),
+				'Invalid provider prefill is dropped while keeping valid connect and repository.'
+			);
+		}
+
+		foreach ( array( '/leading', '../escape', 'a/../b', 'a\\\\b', 'packages/<script>', "bad\x80/sub", "sub\nline", array( 'packages/a' ) ) as $bad_subdirectory ) {
+			$_GET = array(
+				'connect'      => 'my-plugin/my-plugin.php',
+				'repository'   => 'workspace/my-repo',
+				'provider'     => 'gh',
+				'subdirectory' => $bad_subdirectory,
+			);
+			self::assertSame(
+				array(
+					'connect_identifier' => 'my-plugin/my-plugin.php',
+					'connect_repository' => 'workspace/my-repo',
+					'connect_provider'   => 'gh',
+				),
+				$read->invoke( $dashboard, 'plugin' ),
+				'Invalid subdirectory prefill is dropped safely.'
+			);
+		}
+	}
+
+	#[DataProvider( 'package_type_provider' )]
+	public function test_package_edit_route_gates_readopt_query_flag_on_all_three_capabilities( string $type ): void {
+		$identifier = 'plugin' === $type ? 'fixture/fixture.php' : 'fixture';
+		$package    = $this->managed_package( $identifier, 'Fixture Package', 'fixture-package' );
+		$plugins    = $this->createMock( PluginRepository::class );
+		$themes     = $this->createMock( ThemeRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+		$themes->method( 'booster_theme_from_stylesheet' )->willReturn( $package );
+
+		$update_cap  = 'plugin' === $type ? 'update_plugins' : 'update_themes';
+		$install_cap = 'plugin' === $type ? 'install_plugins' : 'install_themes';
+		$_GET        = array(
+			'package' => $identifier,
+			'readopt' => '1',
+		);
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options' => true,
+			$update_cap      => true,
+			$install_cap     => true,
+		);
+		$dashboard                                = $this->dashboard( $this->throwing_secrets(), plugins: $plugins, themes: $themes );
+		$allowed                                  = 'plugin' === $type ? $dashboard->get_plugins() : $dashboard->get_themes();
+		self::assertTrue( $allowed['data']['package_readopt'] );
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options' => true,
+			$update_cap      => true,
+			$install_cap     => false,
+		);
+		$without_install                          = 'plugin' === $type ? $dashboard->get_plugins() : $dashboard->get_themes();
+		self::assertFalse( $without_install['data']['package_readopt'] );
+	}
+
 	public function test_manage_package_route_preserves_percent_and_entity_filenames_without_aliasing(): void {
 		$packages = array(
 			'my-plugin/m%20ain.php' => $this->managed_package( 'my-plugin/m%20ain.php', 'Percent Plugin', 'percent-repo' ),
@@ -1559,7 +1672,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 		$_GET = array(
 			'tab'             => 'bb',
 			'view'            => 'signing-secrets',
-			'panel'           => 'webhook-receiver',
+			'panel'           => 'push-to-deploy',
 			'repository_view' => 'releases',
 			's'               => ' workspace ',
 			'scope'           => 'owner',
@@ -1571,7 +1684,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 		$data = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ) )->get_index()['data'];
 
 		self::assertSame( 'signing-secrets', $data['provider_view'] );
-		self::assertSame( 'webhook-receiver', $data['provider_task'] );
+		self::assertSame( 'push-to-deploy', $data['provider_task'] );
 		self::assertArrayNotHasKey( 'repository_view', $data );
 		self::assertSame(
 			array(
@@ -1593,7 +1706,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 		$fallback = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ) )->get_index()['data'];
 
 		self::assertSame( 'overview', $fallback['provider_view'] );
-		self::assertSame( 'status', $fallback['provider_task'] );
+		self::assertSame( 'repositories', $fallback['provider_task'] );
 		self::assertArrayNotHasKey( 'repository_view', $fallback );
 		self::assertSame( 'name', $fallback['provider_list_state']['orderby'] );
 	}
@@ -1601,16 +1714,18 @@ final class DashboardIndexRoutingTest extends TestCase {
 	/** @return array<string, array{string, array<string, mixed>}> */
 	public static function unknown_route_requests(): array {
 		return array(
-			'old logging slug'              => array( 'troubleshooting', array( 'panel' => 'debug-capture' ) ),
-			'retired activity alias'        => array( 'troubleshooting', array( 'panel' => 'deployment-activity' ) ),
-			'guessed troubleshooting panel' => array( 'troubleshooting', array( 'panel' => 'invalid' ) ),
-			'empty troubleshooting panel'   => array( 'troubleshooting', array( 'panel' => '' ) ),
-			'array troubleshooting panel'   => array( 'troubleshooting', array( 'panel' => array( 'diagnostics' ) ) ),
-			'old webhook receiver slug'     => array( 'bb', array( 'panel' => 'setup' ) ),
-			'invalid provider panel'        => array( 'bb', array( 'panel' => 'secrets' ) ),
-			'old signing secrets slug'      => array( 'bb', array( 'view' => 'secrets' ) ),
-			'unknown provider view'         => array( 'bb', array( 'view' => 'unknown' ) ),
-			'markup in the slug'            => array( 'bb', array( 'panel' => '<script>alert(1)</script>' ) ),
+			'old logging slug'               => array( 'troubleshooting', array( 'panel' => 'debug-capture' ) ),
+			'retired activity alias'         => array( 'troubleshooting', array( 'panel' => 'deployment-activity' ) ),
+			'guessed troubleshooting panel'  => array( 'troubleshooting', array( 'panel' => 'invalid' ) ),
+			'empty troubleshooting panel'    => array( 'troubleshooting', array( 'panel' => '' ) ),
+			'array troubleshooting panel'    => array( 'troubleshooting', array( 'panel' => array( 'diagnostics' ) ) ),
+			'removed status provider panel'  => array( 'bb', array( 'panel' => 'status' ) ),
+			'removed webhook-receiver panel' => array( 'bb', array( 'panel' => 'webhook-receiver' ) ),
+			'old webhook receiver slug'      => array( 'bb', array( 'panel' => 'setup' ) ),
+			'invalid provider panel'         => array( 'bb', array( 'panel' => 'secrets' ) ),
+			'old signing secrets slug'       => array( 'bb', array( 'view' => 'secrets' ) ),
+			'unknown provider view'          => array( 'bb', array( 'view' => 'unknown' ) ),
+			'markup in the slug'             => array( 'bb', array( 'panel' => '<script>alert(1)</script>' ) ),
 		);
 	}
 
@@ -1648,7 +1763,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 			array( 'troubleshooting', array( 'panel' => 'logging' ) ),
 			array( 'bb', array( 'view' => 'signing-secrets' ) ),
 			array( 'bb', array( 'view' => 'credentials' ) ),
-			array( 'bb', array( 'panel' => 'webhook-receiver' ) ),
+			array( 'bb', array( 'panel' => 'push-to-deploy' ) ),
 			array(
 				'bb',
 				array(
@@ -2165,7 +2280,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertTrue( $repository['has_automatic_branch_consumer'] );
 		self::assertCount( 20, $repository['package_summaries'] );
 		self::assertSame( 1, $repository['package_summaries_omitted'] );
-		self::assertSame( 0, $data['repository_integration_summary']['needs_review'] );
+		self::assertArrayNotHasKey( 'repository_integration_summary', $data );
 	}
 
 	public function test_provider_repository_projection_fails_closed_for_conflicting_stable_identity(): void {
@@ -2219,22 +2334,42 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertStringNotContainsString( 'Manage repository', $html );
 	}
 
-	public function test_confirm_repository_reports_the_providers_answer(): void {
+	public function test_combined_check_now_runs_conditional_confirm_and_replays_from_transient(): void {
 		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
 		$package = $this->managed_package( 'example/example.php', 'Example', 'repo-42', repository: 'owner/example' );
-		$confirm = new ReflectionMethod( Dashboard::class, 'requested_package_repository_confirm' );
-		$nonce   = \RAN\wp_create_nonce( \RAN\Admin\PackageAdminController::repository_branch_check_action( $package, 'plugin', 'confirm' ) );
+		$check   = new ReflectionMethod( Dashboard::class, 'requested_package_repository_branch_check' );
+		$confirm = new \ReflectionProperty( Dashboard::class, 'repository_branch_check_confirm' );
+		$nonce   = \RAN\wp_create_nonce( \RAN\Admin\PackageAdminController::repository_branch_check_action( $package, 'plugin' ) );
+
+		// Healthy package with no conflict runs only the branch check and makes zero identity lookup requests.
+		$healthy_provider = new DashboardRepositoryConfirmProvider( 'owner/example', 'repo-42' );
+		$healthy_dash     = $this->dashboard( $this->throwing_secrets(), providers: new ProviderRegistry( array( $healthy_provider ) ) );
+		$_GET             = array(
+			'ran_booster_repository_branch_check'  => '0000000000000001',
+			'_ran_booster_repository_branch_nonce' => $nonce,
+		);
+		self::assertSame( 'verified', $check->invoke( $healthy_dash, $package, 'plugin', false ) );
+		self::assertNull( $confirm->getValue( $healthy_dash ) );
+		self::assertSame( 1, $healthy_provider->prepare_calls );
+		self::assertSame( 0, $healthy_provider->resolve_calls );
+
+		// When identity conflict exists or branch check reports repository_changed, Check now runs confirm and replays from cache.
+		$token_index = 2;
 		foreach ( array(
-			'current'           => array( new DashboardRepositoryConfirmProvider( 'Owner/Example', 'repo-42' ), array( 'outcome' => 'current' ) ),
+			'current'           => array( new DashboardRepositoryConfirmProvider( 'Owner/Example', 'repo-42' ), true, 'verified', array( 'outcome' => 'current' ) ),
 			'renamed same ID'   => array(
 				new DashboardRepositoryConfirmProvider( 'owner/renamed', 'repo-42' ),
+				true,
+				'verified',
 				array(
 					'outcome'    => 'renamed',
 					'repository' => 'owner/renamed',
 				),
 			),
 			'recreated repo'    => array(
-				new DashboardRepositoryConfirmProvider( 'owner/example', 'repo-99' ),
+				new DashboardRepositoryConfirmProvider( 'owner/example', 'repo-99', 'repository_identity_changed' ),
+				false,
+				'repository_changed',
 				array(
 					'outcome'       => 'different',
 					'repository'    => 'owner/example',
@@ -2242,63 +2377,173 @@ final class DashboardIndexRoutingTest extends TestCase {
 				),
 			),
 			'padded ID differs' => array(
-				new DashboardRepositoryConfirmProvider( 'owner/example', 'repo-42 ' ),
+				new DashboardRepositoryConfirmProvider( 'owner/example', 'repo-42 ', 'repository_identity_changed' ),
+				false,
+				'repository_changed',
 				array(
 					'outcome'       => 'different',
 					'repository'    => 'owner/example',
 					'repository_id' => 'repo-42 ',
 				),
 			),
-			'lookup failure'    => array( new DashboardRepositoryConfirmProvider( null, null ), array( 'outcome' => 'unavailable' ) ),
-		) as $case => list( $provider, $expected ) ) {
+			'lookup failure'    => array(
+				new DashboardRepositoryConfirmProvider( null, null, 'repository_identity_changed' ),
+				false,
+				'repository_changed',
+				array( 'outcome' => 'unavailable' ),
+			),
+		) as $case => list( $provider, $has_conflict, $expected_branch, $expected_confirm ) ) {
 			$dashboard = $this->dashboard( $this->throwing_secrets(), providers: new ProviderRegistry( array( $provider ) ) );
 			$_GET      = array(
-				'ran_booster_repository_confirm'        => '1',
-				'_ran_booster_repository_confirm_nonce' => $nonce,
+				'ran_booster_repository_branch_check'  => sprintf( '%016x', $token_index++ ),
+				'_ran_booster_repository_branch_nonce' => $nonce,
 			);
 
-			self::assertSame( $expected, $confirm->invoke( $dashboard, $package, 'plugin' ), $case );
+			self::assertSame( $expected_branch, $check->invoke( $dashboard, $package, 'plugin', $has_conflict ), $case );
+			self::assertSame( $expected_confirm, $confirm->getValue( $dashboard ), $case );
 			self::assertSame( 1, $provider->resolve_calls, $case );
 			self::assertSame( 'owner/example', $provider->request?->locator, $case );
+
+			// Reloading the exact same token replays both branch outcome and confirm result without repeating remote calls.
+			self::assertSame( $expected_branch, $check->invoke( $dashboard, $package, 'plugin', $has_conflict ), $case . ' replay' );
+			self::assertSame( $expected_confirm, $confirm->getValue( $dashboard ), $case . ' replay confirm' );
+			self::assertSame( 1, $provider->prepare_calls, $case . ' replay prepare' );
+			self::assertSame( 1, $provider->resolve_calls, $case . ' replay resolve' );
+		}
+
+		// Auth, rate-limit, unreachable, and 404 failures skip identity lookup even when a conflict exists.
+		foreach ( array(
+			'auth rejected' => 'credential_rejected',
+			'rate limited'  => 'rate_limited',
+			'unreachable'   => 'http_5xx',
+			'not found 404' => 'repository_not_found_or_no_access',
+		) as $case => $failure_code ) {
+			$provider  = new DashboardRepositoryConfirmProvider( 'owner/example', 'repo-99', $failure_code );
+			$dashboard = $this->dashboard( $this->throwing_secrets(), providers: new ProviderRegistry( array( $provider ) ) );
+			$_GET      = array(
+				'ran_booster_repository_branch_check'  => sprintf( '%016x', $token_index++ ),
+				'_ran_booster_repository_branch_nonce' => $nonce,
+			);
+
+			$check->invoke( $dashboard, $package, 'plugin', true );
+			self::assertNull( $confirm->getValue( $dashboard ), $case );
+			self::assertSame( 0, $provider->resolve_calls, $case );
 		}
 	}
 
-	public function test_confirm_repository_needs_its_nonce_capability_and_a_branch_package(): void {
-		$provider  = new DashboardRepositoryConfirmProvider( 'owner/example', 'repo-42' );
+	public function test_check_now_gates_args_on_manage_options_and_releases_identity_check_uses_signed_get_landing_and_replay_cache(): void {
+		$provider  = new DashboardRepositoryConfirmProvider( 'owner/example', 'repo-99' );
 		$dashboard = $this->dashboard( $this->throwing_secrets(), providers: new ProviderRegistry( array( $provider ) ) );
-		$package   = $this->managed_package( 'example/example.php', 'Example', 'repo-42', repository: 'owner/example' );
+		$branch    = $this->managed_package( 'example/example.php', 'Example', 'repo-42', repository: 'owner/example' );
 		$release   = $this->managed_package( 'example/example.php', 'Example', 'repo-42', \RAN\PackageSource::RELEASE_ASSET, repository: 'owner/example' );
-		$confirm   = new ReflectionMethod( Dashboard::class, 'requested_package_repository_confirm' );
-		$valid     = array(
-			'ran_booster_repository_confirm'        => '1',
-			'_ran_booster_repository_confirm_nonce' => \RAN\wp_create_nonce( \RAN\Admin\PackageAdminController::repository_branch_check_action( $package, 'plugin', 'confirm' ) ),
-		);
-		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
+		$identity  = new ReflectionMethod( Dashboard::class, 'requested_package_release_identity_check' );
 
-		$_GET = array();
-		self::assertNull( $confirm->invoke( $dashboard, $package, 'plugin' ) );
-		$_GET = array( 'ran_booster_repository_confirm' => '1' );
-		self::assertNull( $confirm->invoke( $dashboard, $package, 'plugin' ) );
-		// A branch-check nonce, another package's nonce and a theme route are not this confirmation.
-		$_GET = array( '_ran_booster_repository_confirm_nonce' => \RAN\wp_create_nonce( \RAN\Admin\PackageAdminController::repository_branch_check_action( $package, 'plugin' ) ) ) + $valid;
-		self::assertNull( $confirm->invoke( $dashboard, $package, 'plugin' ) );
-		$_GET = array( '_ran_booster_repository_confirm_nonce' => \RAN\wp_create_nonce( \RAN\Admin\PackageAdminController::repository_branch_check_action( $this->managed_package( 'other/other.php', 'Other', 'repo-42', repository: 'owner/example' ), 'plugin', 'confirm' ) ) ) + $valid;
-		self::assertNull( $confirm->invoke( $dashboard, $package, 'plugin' ) );
-		$_GET = $valid;
-		self::assertNull( $confirm->invoke( $dashboard, $package, 'theme' ) );
-		self::assertNull( $confirm->invoke( $dashboard, $release, 'plugin' ) );
+		// Without manage_options the package page offers no Check now args and no removed confirm args.
 		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = false;
-		self::assertNull( $confirm->invoke( $dashboard, $package, 'plugin' ) );
-		self::assertSame( 0, $provider->resolve_calls );
-
-		// Without manage_options the package page offers no Confirm repository action.
 		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $branch );
 		$_GET   = array( 'package' => 'example/example.php' );
 		$result = $this->dashboard( $this->throwing_secrets(), plugins: $plugins, providers: new ProviderRegistry( array( $provider ) ) )->get_plugins();
 		self::assertSame( 'packages/edit', $result['view'] );
-		self::assertNull( $result['data']['repository_confirm_args'] );
-		self::assertIsArray( $result['data']['repository_branch_check_args'] );
+		self::assertArrayNotHasKey( 'repository_confirm_args', $result['data'] );
+		self::assertNull( $result['data']['repository_branch_check_args'] );
+
+		// Releases GET landing requires manage_options, RELEASE_ASSET source, valid signed nonce, and skips healthy packages.
+		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
+		$identity_action = \RAN\Admin\ReleaseManagement\ReleaseManagementControls::release_identity_check_nonce_action( 'plugin', 'example/example.php', 1, 'aaaaaaaaaaaaaaaa' );
+		$_GET            = array(
+			'ran_booster_release_identity_check'  => 'aaaaaaaaaaaaaaaa',
+			'_ran_booster_release_identity_nonce' => \RAN\wp_create_nonce( $identity_action ),
+		);
+		self::assertNull( $identity->invoke( $dashboard, $release, 'plugin', false ), 'Healthy Releases package makes zero identity lookup requests.' );
+		self::assertNull( $identity->invoke( $dashboard, $branch, 'plugin', true ), 'Branch package ignores release identity check args.' );
+		self::assertSame( 0, $provider->resolve_calls );
+
+		// Releases with repository_identity_conflict runs lookup once and replays from the 1-hour cache.
+		$expected_different = array(
+			'outcome'       => 'different',
+			'repository'    => 'owner/example',
+			'repository_id' => 'repo-99',
+		);
+		self::assertSame( $expected_different, $identity->invoke( $dashboard, $release, 'plugin', true ) );
+		self::assertThat( $identity->invoke( $dashboard, $release, 'plugin', true ), self::identicalTo( $expected_different ), 'Reload replays from cache.' );
+		self::assertSame( 1, $provider->resolve_calls );
+
+		// Without manage_options, Releases GET landing never runs lookup.
+		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = false;
+		self::assertNull( $identity->invoke( $dashboard, $release, 'plugin', true ) );
+		self::assertSame( 1, $provider->resolve_calls );
+	}
+
+	public function test_superseded_branch_check_replay_discards_cached_different_confirm_and_does_not_disable_actions(): void {
+		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
+		$GLOBALS['ran_booster_test_capabilities']['update_plugins'] = true;
+		$package = $this->managed_package( 'example/example.php', 'Example', 'repo-42', repository: 'owner/example' );
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( array( $package ) );
+		$evidence = new DashboardBranchCheckEvidenceStore();
+		$provider = new DashboardRepositoryConfirmProvider( 'owner/example', 'repo-99', 'repository_identity_changed' );
+		$nonce    = \RAN\wp_create_nonce( \RAN\Admin\PackageAdminController::repository_branch_check_action( $package, 'plugin' ) );
+
+		// First request runs Check now -> repository_changed + confirm=different cached in the 1-hour replay transient.
+		$release_controls = \RAN\Tests\Admin\ReleaseManagement\Support\ReleaseManagementFixture::controls(
+			new \RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble(
+				\RAN\Tests\Admin\ReleaseManagement\Support\ReleaseManagementFixture::status( 'branch', revision: $package->get_source_revision() )
+			)
+		);
+		$dashboard        = $this->dashboard(
+			new SecretsFile( null, array(), ShippedSecretPolicyCatalog::create() ),
+			plugins: $plugins,
+			providers: new ProviderRegistry( array( $provider ) ),
+			branch_check_evidence: $evidence,
+			release_management: $release_controls
+		);
+		$_GET             = array(
+			'page'                                 => 'ran-booster-plugins',
+			'package'                              => 'example/example.php',
+			'ran_booster_repository_branch_check'  => '000000000000abcd',
+			'_ran_booster_repository_branch_nonce' => $nonce,
+		);
+		$initial          = $dashboard->get_plugins();
+		self::assertSame( 'packages/edit', $initial['view'] );
+		self::assertSame( 'different', $initial['data']['repository_confirm_result']['outcome'] ?? null );
+		self::assertSame( 1, $provider->resolve_calls );
+
+		// Newer stored verified evidence supersedes the earlier replayed check.
+		$evidence->begin_check( 'plugin', $package, null );
+		$evidence->record( 'plugin', $package, null, 'verified' );
+
+		$replayed = $dashboard->get_plugins();
+		self::assertSame( 'packages/edit', $replayed['view'] );
+		self::assertTrue( $replayed['data']['package_branch_check_evidence_projection']['replay_superseded'] ?? false );
+		self::assertNull( $replayed['data']['repository_confirm_result'], 'Superseded replay must discard the cached different confirmation.' );
+		self::assertSame( 1, $provider->resolve_calls, 'Superseded replay must not trigger another remote lookup.' );
+
+		// Render the edit view and Releases tab and verify neither the obsolete warning nor disabled Reinstall / Use releases appears.
+		ob_start();
+		( static function ( array $ran_booster_view_data ): void {
+			// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Mirrors Dashboard::render() template extraction in test.
+			extract( $ran_booster_view_data, EXTR_SKIP );
+			require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+		} )( $replayed['data'] );
+		$html = (string) ob_get_clean();
+
+		ob_start();
+		$release_controls->render_advanced_source_section(
+			'edit',
+			'plugin',
+			'release_asset',
+			new \RAN\Tests\Admin\ReleaseManagement\Support\PackageProjection( 'branch', 'plugin', $package->get_source_revision() ),
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php'
+		);
+		$releases_tab_html = (string) ob_get_clean();
+
+		self::assertStringNotContainsString( 'id="ran-booster-repository-confirm-result"', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-repository-changed="1"', $html );
+		self::assertStringContainsString( 'data-update-can-run="1"', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-repository-changed="1"', $releases_tab_html );
+		self::assertStringContainsString( 'data-ran-booster-use-releases-ready="true"', $releases_tab_html );
 	}
 
 	public function test_branch_readiness_names_the_packages_that_disagree_about_the_repository(): void {
@@ -2801,20 +3046,32 @@ final class DashboardIndexRoutingTest extends TestCase {
 		}
 	}
 
-	public function test_overview_storage_summary_offers_provisioning_only_when_setup_is_available(): void {
+	public function test_overview_storage_summary_projects_pathless_status_and_settings_url(): void {
 		$_GET['tab'] = 'overview';
 		foreach ( array(
-			'setup_available' => array( \RAN\Secrets\SecretsStorageProvisioningResult::setup_available( '/private/secrets.json' ), true ),
-			'storage_healthy' => array( \RAN\Secrets\SecretsStorageProvisioningResult::storage_healthy( '/private/secrets.json', 'manual' ), false ),
-			'pending'         => array( \RAN\Secrets\SecretsStorageProvisioningResult::pending_verification( '/private/secrets.json' ), false ),
-		) as $label => list( $result, $expected ) ) {
+			'setup_available' => array( \RAN\Secrets\SecretsStorageProvisioningResult::setup_available( '/canary-private/secrets.json' ), 'setup_available' ),
+			'storage_healthy' => array( \RAN\Secrets\SecretsStorageProvisioningResult::storage_healthy( '/canary-private/secrets.json', 'manual' ), 'storage_healthy' ),
+			'pending'         => array( \RAN\Secrets\SecretsStorageProvisioningResult::pending_verification( '/canary-private/secrets.json' ), 'pending_verification' ),
+		) as $label => list( $result, $expected_status ) ) {
 			$provisioner = $this->createStub( \RAN\Secrets\SecretsStorageProvisioner::class );
 			$provisioner->method( 'status' )->willReturn( $result );
 			$summary = $this->dashboard( $this->throwing_secrets(), secrets_storage: $provisioner )->get_index()['data']['onboarding']['storage_summary'];
 			self::assertIsArray( $summary, $label );
-			self::assertSame( $expected, $summary['can_provision'], $label );
-			self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=overview', $summary['action_url'], $label );
-			self::assertStringNotContainsString( 'private', (string) wp_json_encode( $summary ), $label );
+			self::assertSame( $expected_status, $summary['status'], $label );
+			self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage', $summary['url'], $label );
+			self::assertArrayHasKey( 'file_mods_disabled', $summary, $label );
+			self::assertArrayNotHasKey( 'can_provision', $summary, $label );
+			self::assertArrayNotHasKey( 'action_url', $summary, $label );
+			$encoded = (string) wp_json_encode( $summary );
+			self::assertStringNotContainsString( 'canary-private', $encoded, $label );
+			self::assertStringNotContainsString( 'secrets.json', $encoded, $label );
+			if ( 'setup_available' === $expected_status ) {
+				self::assertSame(
+					'Credentials and secure storage are only needed for private repositories or Push-to-Deploy.',
+					$summary['message'],
+					$label
+				);
+			}
 		}
 	}
 
@@ -3840,14 +4097,15 @@ final class DashboardIndexRoutingTest extends TestCase {
 				'repository_branch_check_replayed',
 				'repository_branch_check_replayed_at',
 				'repository_branch_check_evidence',
+				'package_branch_check_evidence_projection',
 				'repository_branch_check_args',
-				'repository_confirm_args',
 				'repository_confirm_result',
+				'package_readopt',
 			),
 			array_keys( $result['data'] )
 		);
-		self::assertSame( \wp_create_nonce( \RAN\Admin\PackageAdminController::repository_branch_check_action( $package, $type, 'confirm' ) ), $result['data']['repository_confirm_args']['_ran_booster_repository_confirm_nonce'] ?? '' );
 		self::assertNull( $result['data']['repository_confirm_result'] );
+		self::assertFalse( $result['data']['package_readopt'] );
 		self::assertSame( $package, $result['data']['package'] );
 		self::assertFalse( $result['data']['package_working_copy'] );
 		self::assertMatchesRegularExpression( '/^[a-f0-9]{16}$/D', $result['data']['repository_branch_check_args']['ran_booster_repository_branch_check'] ?? '' );
@@ -5785,7 +6043,8 @@ final class DashboardIndexRoutingTest extends TestCase {
 		?PackageRemovalService $removals = null,
 		?\RAN\Admin\CredentialExpiryNotice $credential_expiry_notice = null,
 		?\RAN\Secrets\SecretsStorageProvisioner $secrets_storage = null,
-		?\RAN\Admin\GitHubVisibility $github_visibility = null
+		?\RAN\Admin\GitHubVisibility $github_visibility = null,
+		?\RAN\Admin\ReleaseManagement\ReleaseManagementControls $release_management = null
 	): RoutingDashboard {
 		$providers         = $providers ?? $this->providers( $provider_credentials );
 		$branch_check_lock = $branch_check_lock ?? new DashboardBranchCheckUpdaterLock();
@@ -5846,7 +6105,8 @@ final class DashboardIndexRoutingTest extends TestCase {
 			removals: $removals,
 			activity: $this->empty_activity_store(),
 			github_visibility: $github_visibility,
-			credential_expiry_notice: $credential_expiry_notice
+			credential_expiry_notice: $credential_expiry_notice,
+			release_management: $release_management
 		);
 	}
 
@@ -6469,19 +6729,41 @@ final class ThrowingDashboardBranchCheckEvidenceStore extends RepositoryBranchCh
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- The bounded provider fake belongs to its production-controller test.
-final class DashboardRepositoryConfirmProvider implements RepositoryProvider {
+final class DashboardRepositoryConfirmProvider implements RepositoryProvider, ProviderCredentialPolicySupplier {
 
 	use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
 	public int $resolve_calls                                        = 0;
+	public int $prepare_calls                                        = 0;
 	public ?\RAN\RepositoryProvider\RepositoryLookupRequest $request = null;
 
 	/** A null locator makes the lookup fail. */
-	public function __construct( private readonly ?string $locator, private readonly ?string $repository_id ) {
+	public function __construct(
+		private readonly ?string $locator,
+		private readonly ?string $repository_id,
+		private readonly ?string $prepare_failure = null
+	) {
 	}
 
 	public function get_metadata(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner' );
+		return new ProviderMetadata(
+			ProviderCode::parse( 'gh' ),
+			'GitHub',
+			'https://example.test/',
+			'Owner',
+			new ProviderAdminMetadata(
+				array(),
+				array(),
+				navigation: new \RAN\RepositoryProvider\Admin\ProviderNavigationPlacement(
+					\RAN\RepositoryProvider\Admin\ProviderNavigationPlacement::GIT_HOST,
+					100
+				)
+			)
+		);
+	}
+
+	public function get_credential_policy(): \RAN\RepositoryProvider\ProviderCredentialPolicy {
+		return ShippedSecretPolicyCatalog::create()->credential_policy( ProviderCode::parse( 'gh' ) );
 	}
 
 	public function resolve_repository( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): \RAN\RepositoryProvider\RepositoryDescriptor {
@@ -6496,6 +6778,25 @@ final class DashboardRepositoryConfirmProvider implements RepositoryProvider {
 
 	public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
 		unset( $request );
-		throw new RuntimeException( 'Confirm repository never prepares an archive.' );
+		++$this->prepare_calls;
+		if ( null !== $this->prepare_failure ) {
+			throw new \RAN\RepositoryProvider\ProviderRequestFailed( new \RAN\RepositoryProvider\ProviderFailure( $this->prepare_failure, 409 ) );
+		}
+
+		return new class() implements PreparedArchive {
+			public function get_url(): string {
+				return 'https://example.test/archive.zip';
+			}
+
+			public function get_resolved_ref(): string {
+				return str_repeat( 'a', 40 );
+			}
+
+			public function verify_current_head(): void {
+			}
+
+			public function cleanup(): void {
+			}
+		};
 	}
 }

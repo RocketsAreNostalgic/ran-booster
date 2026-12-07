@@ -11,7 +11,10 @@ use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\Logging\BoosterLogger;
 use RAN\PackageSource;
 
-/** @internal Owns ordinary release status reads and exact typed release mutations. */
+/**
+ * @internal Owns ordinary release status reads and exact typed release mutations.
+ * @phpstan-import-type StoredSwitchCheckRecord from SwitchToReleasesCheckStore
+ */
 final class ReleaseTrackingOperations {
 	/** Refresh failures that mean a check ran and should have stored its row. */
 	private const CHECKED_CODES = array( 'refresh_newer_while_off', 'refresh_current_while_off', 'refresh_rejected', 'refresh_rate_limited', 'refresh_check_failed' );
@@ -34,11 +37,23 @@ final class ReleaseTrackingOperations {
 	/** @var (\Closure(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,branch_version?:string,installed_version?:string,relationship?:'newer'|'same'|'older',rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null */
 	private readonly ?\Closure $return_preview;
 
+	/** @var (\Closure(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,short_commit?:string,is_default?:bool,rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null */
+	private readonly ?\Closure $return_branch_lookup;
+
 	/** @var (\Closure(string,string):bool)|null */
 	private readonly ?\Closure $return_provider_check;
 
 	/** @var (\Closure(string,string):bool)|null */
 	private readonly ?\Closure $unresolved_attempt_check;
+
+	/** @var (\Closure(string,string):?StoredSwitchCheckRecord)|null */
+	private readonly ?\Closure $switch_check_reader;
+
+	/** @var (\Closure(string,string,array<string,mixed>,?int,?array{target:string,profile:string}):void)|null */
+	private readonly ?\Closure $switch_check_writer;
+
+	/** @var (\Closure(string,string,int,string,string):array<string,mixed>)|null */
+	private readonly ?\Closure $switch_readiness_checker;
 
 	/**
 	 * @param (callable(string,string,int,string,string,string,string,?array{identity:string,tag:string,version:string,installed_version?:string,confirmation?:array{artifact_identity:string,artifact_sha256:string,installed_version:string}}):ReleaseTrackingResult)|null $confirmed_enable
@@ -47,6 +62,10 @@ final class ReleaseTrackingOperations {
 	 * @param (callable(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,branch_version?:string,installed_version?:string,relationship?:'newer'|'same'|'older',rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null $return_preview
 	 * @param (callable(string,string):bool)|null $return_provider_available
 	 * @param (callable(string,string):bool)|null $has_unresolved_attempt
+	 * @param (callable(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,short_commit?:string,is_default?:bool,rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null $return_branch_lookup
+	 * @param (callable(string,string):?StoredSwitchCheckRecord)|null $switch_check_reader
+	 * @param (callable(string,string,array<string,mixed>,?int,?array{target:string,profile:string}):void)|null $switch_check_writer
+	 * @param (callable(string,string,int,string,string):array<string,mixed>)|null $switch_readiness_checker
 	 */
 	public function __construct(
 		private readonly ReleaseTrackingFacade $releases,
@@ -55,7 +74,11 @@ final class ReleaseTrackingOperations {
 		?callable $confirmed_return = null,
 		?callable $return_preview = null,
 		?callable $return_provider_available = null,
-		?callable $has_unresolved_attempt = null
+		?callable $has_unresolved_attempt = null,
+		?callable $return_branch_lookup = null,
+		?callable $switch_check_reader = null,
+		?callable $switch_check_writer = null,
+		?callable $switch_readiness_checker = null
 	) {
 		$this->confirmed_enable         = null === $confirmed_enable ? null : \Closure::fromCallable( $confirmed_enable );
 		$this->stored_check             = null === $last_check ? null : \Closure::fromCallable( $last_check );
@@ -65,12 +88,72 @@ final class ReleaseTrackingOperations {
 		$this->return_preview           = null !== $return_preview
 			? \Closure::fromCallable( $return_preview )
 			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->preview_return_to_branch( ... ) : null );
+		$this->return_branch_lookup     = null !== $return_branch_lookup
+			? \Closure::fromCallable( $return_branch_lookup )
+			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->lookup_return_branch( ... ) : null );
 		$this->return_provider_check    = null !== $return_provider_available
 			? \Closure::fromCallable( $return_provider_available )
 			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->return_provider_available( ... ) : null );
 		$this->unresolved_attempt_check = null !== $has_unresolved_attempt
 			? \Closure::fromCallable( $has_unresolved_attempt )
 			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->has_unresolved_attempt( ... ) : null );
+		$this->switch_check_reader      = null !== $switch_check_reader
+			? \Closure::fromCallable( $switch_check_reader )
+			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->read_switch_readiness_check( ... ) : null );
+		$this->switch_check_writer      = null !== $switch_check_writer
+			? \Closure::fromCallable( $switch_check_writer )
+			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->save_switch_readiness_check( ... ) : null );
+		$this->switch_readiness_checker = null !== $switch_readiness_checker
+			? \Closure::fromCallable( $switch_readiness_checker )
+			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->check_switch_readiness( ... ) : null );
+	}
+
+	/**
+	 * Read the kept Switch to releases check record without provider requests (#1476).
+	 *
+	 * @return StoredSwitchCheckRecord|null
+	 */
+	public function read_switch_check( string $type, string $identifier ): ?array {
+		if ( null === $this->switch_check_reader ) {
+			return null;
+		}
+		try {
+			return ( $this->switch_check_reader )( $type, $identifier );
+		} catch ( \Throwable ) {
+			return null;
+		}
+	}
+
+	/**
+	 * Persist a validated Switch to releases readiness check record (#1476).
+	 *
+	 * @param array<string, mixed>                        $record
+	 * @param array{target: string, profile: string}|null $expected_context
+	 */
+	public function save_switch_check(
+		string $type,
+		string $identifier,
+		array $record,
+		?int $expected_source_revision = null,
+		?array $expected_context = null
+	): void {
+		if ( null === $this->switch_check_writer ) {
+			return;
+		}
+		( $this->switch_check_writer )( $type, $identifier, $record, $expected_source_revision, $expected_context );
+	}
+
+	/**
+	 * Run a live read-only Switch to releases readiness check across all 8 gates (#1476).
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	public function check_switch_readiness( string $type, string $identifier, int $revision, string $channel, string $nonce ): ?array {
+		if ( null === $this->switch_readiness_checker ) {
+			return null;
+		}
+
+		return ( $this->switch_readiness_checker )( $type, $identifier, $revision, $channel, $nonce );
 	}
 
 	/** Report whether the target currently owns an unresolved branch deployment attempt; null if unreadable. */
@@ -116,6 +199,26 @@ final class ReleaseTrackingOperations {
 		}
 
 		return ( $this->return_preview )( $type, $identifier, $revision, $target_branch, $nonce );
+	}
+
+	/**
+	 * @return array{
+	 *   successful: bool,
+	 *   code: string,
+	 *   branch?: string,
+	 *   commit?: string,
+	 *   short_commit?: string,
+	 *   is_default?: bool,
+	 *   rate_limit?: array{provider:string,retry_at:int|null},
+	 *   rate_limited_provider?: string
+	 * }|null
+	 */
+	public function lookup_return_branch( string $type, string $identifier, int $revision, string $target_branch, string $nonce ): ?array {
+		if ( null === $this->return_branch_lookup ) {
+			return null;
+		}
+
+		return ( $this->return_branch_lookup )( $type, $identifier, $revision, $target_branch, $nonce );
 	}
 
 	/**

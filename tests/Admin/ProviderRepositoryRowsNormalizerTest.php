@@ -174,8 +174,7 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		$result = $this->project_single_repository_page( null, true );
 
 		self::assertSame( array(), $result['repository_table_rows'][0]['details'] );
-		self::assertSame( 0, $result['repository_integration_summary']['recorded_hooks'] );
-		self::assertSame( 1, $result['repository_integration_summary']['needs_review'] );
+		self::assertArrayNotHasKey( 'repository_integration_summary', $result );
 	}
 
 	public function test_project_retains_core_rows_when_provider_row_enrichment_is_invalid(): void {
@@ -794,13 +793,12 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		self::assertArrayNotHasKey( 'repository_view', $result );
 		self::assertArrayNotHasKey( 'repository_view_urls', $result );
 		self::assertArrayNotHasKey( 'repository_view_request_urls', $result );
+		self::assertArrayNotHasKey( 'repository_integration_summary', $result );
+		self::assertSame( 'repositories', $result['provider_task'] );
+		self::assertSame( array( 'repositories', 'push-to-deploy' ), array_keys( $result['task_urls'] ) );
+		self::assertSame( array( 'repositories', 'push-to-deploy' ), array_keys( $result['task_request_urls'] ) );
 		self::assertStringContainsString( 'panel=repositories&repository=101', html_entity_decode( $result['provider_return_url'] ) );
 		self::assertStringNotContainsString( 'repository_view', $result['provider_return_url'] );
-		self::assertSame( 3, $result['repository_integration_summary']['release_packages'] );
-		self::assertSame( 2, $result['repository_integration_summary']['release_repositories'] );
-		self::assertFalse( $result['repository_integration_summary']['release_totals_incomplete'] );
-		self::assertTrue( $result['repository_integration_summary']['release_workflows_inventory_incomplete'] );
-		self::assertSame( 3, $result['repository_integration_summary']['release_workflows_needing_review'] );
 	}
 
 	#[RunInSeparateProcess]
@@ -831,7 +829,13 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		);
 
 		self::assertStringStartsWith( 'https://example.test/wp-admin/network/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101', html_entity_decode( $result['provider_return_url'] ) );
+		self::assertStringStartsWith( 'https://example.test/wp-admin/network/admin.php?page=ran-booster&tab=gh&panel=push-to-deploy', html_entity_decode( $result['task_urls']['push-to-deploy'] ) );
+		self::assertStringStartsWith( 'https://example.test/wp-admin/network/admin.php?page=ran-booster&tab=documentation#ran-booster-push-to-deploy', $result['webhook_operations_url'] );
+		self::assertStringStartsWith( 'https://example.test/wp-admin/network/admin.php?page=ran-booster-plugins-create&provider=gh', $result['install_plugin_url'] );
+		self::assertStringStartsWith( 'https://example.test/wp-admin/network/admin.php?page=ran-booster-themes-create&provider=gh', $result['install_theme_url'] );
+		self::assertStringStartsWith( 'https://example.test/wp-admin/network/admin.php?page=ran-booster&tab=troubleshooting&panel=activity', $result['activity_url'] );
 		self::assertSame( 'admin.php?page=ran-booster&tab=gh&panel=repositories', $result['task_request_urls']['repositories'] );
+		self::assertSame( 'admin.php?page=ran-booster&tab=gh&panel=push-to-deploy', $result['task_request_urls']['push-to-deploy'] );
 	}
 
 	public function test_repository_summary_uses_automatic_branch_aggregate_beyond_package_summary_cap(): void {
@@ -890,7 +894,7 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		self::assertFalse( $result['repository_table_rows'][0]['has_automatic_branch_consumer'] );
 		self::assertSame( 'Package inventory incomplete', $result['repository_table_rows'][0]['management_label'] );
 		self::assertSame( array(), $result['repository_table_rows'][0]['actions'] );
-		self::assertSame( 0, $result['repository_integration_summary']['needs_review'] );
+		self::assertArrayNotHasKey( 'repository_integration_summary', $result );
 	}
 
 	public function test_rejects_provider_rewrite_of_immutable_package_summaries(): void {

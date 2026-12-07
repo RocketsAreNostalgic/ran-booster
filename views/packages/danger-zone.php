@@ -11,24 +11,31 @@
 
 defined( 'WPINC' ) || die;
 
-$package_type_label = strtolower( $package_view->get_singular_label() );
-$unlink_checkbox_id = 'ran-booster-confirm-unlink-' . $package_view->get_type();
-$delete_checkbox_id = 'ran-booster-confirm-delete-' . $package_view->get_type();
-$delete_description = 'plugin' === $package_view->get_type()
+$package_readopt     = true === ( $package_readopt ?? false );
+$package_danger_open = true === ( $package_danger_open ?? false ) || $package_readopt;
+$package_type_label  = strtolower( $package_view->get_singular_label() );
+$unlink_checkbox_id  = 'ran-booster-confirm-unlink-' . $package_view->get_type();
+$delete_checkbox_id  = 'ran-booster-confirm-delete-' . $package_view->get_type();
+$delete_description  = 'plugin' === $package_view->get_type()
 	? __( 'WordPress will deactivate the plugin and run its package-defined uninstall before deletion. Settings may be permanently removed, while incomplete cleanup may leave incompatible data. This is not a rollback.', 'ran-booster' )
 	: __( 'WordPress will delete the inactive theme before Booster unlinks it. Active, parent and depended-on themes are protected. Theme deletion is not a database rollback.', 'ran-booster' );
 
 ?>
-<div data-ran-booster-ui-disclosure="package-danger-zone" data-ran-booster-ui-disclosure-density="prominent" data-ran-booster-ui-disclosure-tone="danger">
-<details id="ran-booster-package-danger-zone" class="ran-booster-settings-disclosure ran-booster-package-danger-zone ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure <?php echo $package_danger_open ? 'open' : ''; ?> aria-labelledby="ran-booster-package-danger-zone-heading">
+<div id="ran-booster-danger-zone" data-ran-booster-ui-disclosure="package-danger-zone" data-ran-booster-ui-disclosure-density="prominent" data-ran-booster-ui-disclosure-tone="danger">
+<details id="ran-booster-package-danger-zone" class="ran-booster-settings-disclosure ran-booster-package-danger-zone ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure <?php echo $package_danger_open ? 'open' : ''; ?><?php echo $package_readopt ? ' data-ran-booster-force-open' : ''; ?> aria-labelledby="ran-booster-package-danger-zone-heading">
 	<summary><h3 id="ran-booster-package-danger-zone-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Danger zone', 'ran-booster' ); ?></h3></summary>
 	<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-disclosure__body ran-booster-package-danger-zone__actions ran-booster-disclosure__body">
-		<form action="" method="POST" data-ran-booster-confirmed-package-removal data-ran-booster-package-mutation data-ran-booster-native-submit data-ran-booster-submit-busy>
+		<form action="" method="POST" data-ran-booster-confirmed-package-removal data-ran-booster-unlink-form data-ran-booster-package-mutation data-ran-booster-native-submit data-ran-booster-submit-busy>
 			<?php \RAN\Admin\Component\NonceField::print( $package_view->get_action( 'unlink' ) ); ?>
 			<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $package_view->get_action( 'unlink' ) ); ?>">
 			<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo esc_attr( $identifier_value ); ?>">
 			<input type="hidden" name="ran_booster[expected_adoption_token]" value="<?php echo esc_attr( (string) \RAN\AdoptionIdentity::of( $package ) ); ?>">
 			<input type="hidden" name="ran_booster[expected_source_revision]" value="<?php echo esc_attr( (string) $package->get_source_revision() ); ?>">
+			<?php if ( $package_readopt ) { ?>
+				<input type="hidden" name="ran_booster[readopt]" value="1" data-ran-booster-readopt-input>
+			<?php } else { ?>
+				<input type="hidden" name="ran_booster[readopt]" value="0" data-ran-booster-readopt-input disabled>
+			<?php } ?>
 			<label for="<?php echo esc_attr( $unlink_checkbox_id ); ?>">
 				<input id="<?php echo esc_attr( $unlink_checkbox_id ); ?>" type="checkbox" name="ran_booster[confirm_package_removal]" value="1" required data-ran-booster-package-removal-confirm>
 				<?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'I understand Booster will stop managing this %s.', 'ran-booster' ), $package_type_label ) ); ?>

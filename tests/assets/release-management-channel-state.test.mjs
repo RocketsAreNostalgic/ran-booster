@@ -153,7 +153,7 @@ for (const picker of ['managed', 'prospective']) {
 			const form={querySelector:()=>({value:'example'})};
 			const hasSubdirectory=()=>false, providerSupported=()=>true;
 			const forceBranchForSubdirectory=()=>{}, forceBranchForUnsupportedProvider=()=>{};
-			const clearChosen=()=>{}, clearError=()=>{}, setListBusy=()=>{};
+			const clearChosen=()=>{}, clearError=()=>{}, setListBusy=()=>{}, syncReviewButton=()=>{}; const { __, sprintf } = wp.i18n;
 			const showPlaceholder=()=>{}, setStatus=()=>{}, setChecking=()=>{}, showUnavailable=()=>{}, showError=()=>{};
 			const showCandidates=()=>{}, inspect=()=>{};
 			const candidateElements=new Map(); let selectedOutcome=null;
@@ -1166,28 +1166,30 @@ for (const enhanced of [true, false]) {
 			};
 		}
 		const review = { hidden: false };
+		const reviewCalls = [];
 		const list = Function(
 			'candidateList',
 			'review',
+			'syncReviewButton',
 			'window',
 			'wp',
 			'request',
-			`let sequence = 0, selected = null; const clearChosen=()=>{}, clearError=()=>{}, setListBusy=()=>{}, setStatus=()=>{}, showError=()=>{}, showPlaceholder=()=>{}; const candidates=null, observations=null; const renderListingObservations=()=>{}; ${declaration('list')} return list;`
+			`let sequence = 0, selected = null; const branch = false; const clearChosen=()=>{}, clearError=()=>{}, setListBusy=()=>{}, setStatus=()=>{}, showError=()=>{}, showPlaceholder=()=>{}; const candidates=null, observations=null; const renderListingObservations=()=>{}; const __ = wp.i18n.__; ${declaration('list')} return list;`
 		)(
 			candidateList,
 			review,
+			(state) => reviewCalls.push(state),
 			window,
 			{ i18n: { __: (text) => text } },
 			async () => ({ successful: false })
 		);
 		await list();
-		assert.equal(review.hidden, true);
+		assert.equal(reviewCalls.at(-1)?.enabled, false);
 		assert.deepEqual(order, [enhanced ? 'htmx-swap' : 'native-clear']);
 	});
 }
 
-const eligibleMessage =
-	'Branch currently active. Switch to releases using the %s track.';
+const eligibleMessage = 'Switch to releases using the %s track.';
 const notReadyMessage =
 	'Releases aren’t ready. Fix the readiness checks below.';
 
@@ -1241,13 +1243,9 @@ function switchBarHarness({ ready, track = 'Stable', disabled = false }) {
 	};
 }
 
-test('the source switch bar message follows the selected release track when releases are ready', () => {
+test('Use releases clears its tooltip and aria-disabled when readiness is true', () => {
 	const bar = switchBarHarness({ ready: true, track: 'Preview' });
 	bar.sync();
-	assert.equal(
-		bar.summary.textContent,
-		'Branch currently active. Switch to releases using the Preview track.'
-	);
 	assert.equal(bar.attributes.get('aria-disabled'), 'false');
 	assert.equal(
 		bar.wrapperAttributes.has('data-ran-booster-reason-tooltip'),
@@ -1255,40 +1253,31 @@ test('the source switch bar message follows the selected release track when rele
 	);
 });
 
-test('the source switch bar switches to the not-ready message and tooltip when readiness is lost', () => {
+test('Use releases re-applies aria-disabled and tooltip when readiness is lost', () => {
 	const bar = switchBarHarness({ ready: true });
 	bar.sync();
 	bar.button.dataset.ranBoosterUseReleasesReady = 'false';
 	bar.sync();
-	assert.equal(bar.summary.textContent, notReadyMessage);
 	assert.equal(bar.attributes.get('aria-disabled'), 'true');
 	assert.equal(bar.attributes.get('aria-describedby'), 'reason-id');
 	assert.equal(
 		bar.wrapperAttributes.has('data-ran-booster-reason-tooltip'),
 		true
 	);
-	bar.badge.textContent = 'Preview';
-	bar.sync();
-	assert.equal(bar.summary.textContent, notReadyMessage);
 });
 
-test('the source switch bar returns to the eligible message with the current track when readiness is gained', () => {
+test('Use releases restores enabled state and hides reason when readiness is gained', () => {
 	const bar = switchBarHarness({ ready: false });
 	bar.sync();
-	assert.equal(bar.summary.textContent, notReadyMessage);
+	assert.equal(bar.attributes.get('aria-disabled'), 'true');
 	bar.button.dataset.ranBoosterUseReleasesReady = 'true';
-	bar.badge.textContent = 'Preview';
 	bar.sync();
-	assert.equal(
-		bar.summary.textContent,
-		'Branch currently active. Switch to releases using the Preview track.'
-	);
 	assert.equal(bar.attributes.get('aria-disabled'), 'false');
 	assert.equal(bar.attributes.has('aria-describedby'), false);
 	assert.equal(bar.reason.hidden, true);
 });
 
-test('the Use releases message follows the selected release track switch', () => {
+test('the release track disclosure badge follows the selected release track switch', () => {
 	const bar = switchBarHarness({ ready: true });
 	bar.badge.dataset = {
 		ranBoosterTrackStableLabel: 'Stable track',
@@ -1313,17 +1302,12 @@ test('the Use releases message follows the selected release track switch', () =>
 			querySelector: (selector) =>
 				({
 					'[data-ran-booster-use-releases]': bar.button,
-					'[data-ran-booster-use-releases-summary]': bar.summary,
 					'[data-ran-booster-release-track-summary]': bar.badge,
 				})[selector] ?? null,
 		},
 		{ target }
 	);
 	assert.equal(bar.badge.textContent, 'Preview track');
-	assert.equal(
-		bar.summary.textContent,
-		'Branch currently active. Switch to releases using the Preview track.'
-	);
 });
 
 test('the script watches the ready flag so readiness changes reach the switch bar', () => {
@@ -1484,6 +1468,7 @@ test('managed release browser populates go-back stable version on Automatic when
 			`
 			let sequence = 0;
 			let selected = null;
+			const syncReviewButton = () => {};
 			const createElement = () => ({
 				className: '',
 				dataset: {},

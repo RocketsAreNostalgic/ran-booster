@@ -145,7 +145,11 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-background-failure-notice' ) );
-		self::assertStringContainsString( 'Booster automatic deployment failed', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Booster automatic deployment failed</div>', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>', $html );
+		self::assertStringContainsString( 'class="' . \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'solid', true, true ) . ' ran-wp-ui-notice__action-button" href="', $html );
+		self::assertStringContainsString( 'class="' . \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', true, true ) . ' ran-wp-ui-notice__action-button" href="', $html );
 		self::assertStringContainsString( 'tab=troubleshooting&amp;panel=activity', $html );
 		self::assertStringContainsString( 'tab=gh&amp;view=credentials&amp;replace_credential=profile_123', $html );
 		self::assertStringNotContainsString( 'secret-canary', $html );
@@ -156,8 +160,10 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 			self::fail( 'The rendered notice did not include its state nonce.' );
 		}
 		$_POST['state'] = $matches[1];
-		self::assertStringContainsString( 'class="button hide-if-no-js" data-ran-booster-notice-preference-mode="acknowledge">Acknowledge this incident', $html );
-		self::assertSame( 1, substr_count( $html, 'hide-if-no-js' ) );
+		self::assertStringContainsString( '<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text">Dismiss this notice.</span></button>', $html );
+		self::assertStringNotContainsString( 'Acknowledge this incident', $html );
+		self::assertStringNotContainsString( 'class="button', $html );
+		self::assertSame( 0, substr_count( $html, 'hide-if-no-js' ) );
 		$result = ( new DeploymentAdminController( $this->createStub( Dashboard::class ), monitor: $monitor ) )->handle();
 
 		self::assertTrue( $result['success'] );

@@ -8,6 +8,23 @@ if ( ! function_exists( 'get_current_screen' ) ) {
 	}
 }
 
+if ( ! function_exists( 'get_option' ) ) {
+	/**
+	 * @param string $option
+	 * @param mixed $default
+	 * @return mixed
+	 */
+	function get_option( $option, $default = false ) { // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Universal.NamingConventions.NoReservedKeywordParameterNames.defaultFound -- Preserve the WordPress function parameter signature. WordPress function double must retain the host-owned name.
+		global $ran_booster_storage_test_options;
+
+		if ( array_key_exists( $option, $ran_booster_storage_test_options ?? array() ) ) {
+			return $ran_booster_storage_test_options[ $option ];
+		}
+
+		return $default;
+	}
+}
+
 if ( ! function_exists( 'wp_cache_delete' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress cache API test double.
 	function wp_cache_delete( int $key, string $group ): bool {

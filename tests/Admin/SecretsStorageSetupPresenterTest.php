@@ -102,7 +102,7 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 
 	public function test_presents_translated_storage_result_without_changing_its_protected_code_or_path(): void {
 		$GLOBALS['ran_booster_secrets_test_translations']['ran-booster'] = array(
-			'Booster can create secure encrypted secrets storage.' => 'Stockage sécurisé disponible.',
+			'Credentials and secure storage are only needed for private repositories or Push-to-Deploy.' => 'Stockage sécurisé disponible.',
 		);
 		$candidate = '/private/canary/ran-booster-store.json';
 		$payload   = ( new SecretsStorageSetupPresenter() )->build(
@@ -342,6 +342,7 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 		);
 		self::assertTrue( $setup['file_mods_disabled'] );
 		self::assertFalse( $setup['can_provision'] );
+		self::assertSame( 'Credentials and secure storage are only needed for private repositories or Push-to-Deploy.', $setup['message'] );
 		self::assertSame( $candidate, $setup['candidate_path'] );
 		self::assertNotNull( $setup['manual_preflight'] );
 		self::assertCount( 1, $setup['directory_commands'] );

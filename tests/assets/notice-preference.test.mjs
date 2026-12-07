@@ -620,3 +620,70 @@ test('dismissal failures remain in the retained Notice content and reuse the sam
 	assert.equal(state.notice.removed, false);
 	assert.deepEqual(state.lifecycle, []);
 });
+
+test('expiry and failure dismiss buttons reveal only when their dismissal config is localized', () => {
+	const makeNotice = () => {
+		const button = { hidden: true, style: { display: 'none' } };
+		return {
+			button,
+			notice: {
+				dataset: { ranBoosterNoticeState: 'state-1' },
+				querySelector: (selector) =>
+					selector === '.notice-dismiss' ? button : null,
+			},
+		};
+	};
+	const expiry = makeNotice();
+	const failure = makeNotice();
+	const handlers = {};
+	const document = {
+		addEventListener(type, callback) {
+			(handlers[type] ||= []).push(callback);
+		},
+		querySelectorAll(selector) {
+			if (selector === '[data-ran-booster-credential-expiry-notice]') {
+				return [expiry.notice];
+			}
+			if (selector === '[data-ran-booster-background-failure-notice]') {
+				return [failure.notice];
+			}
+			return [];
+		},
+	};
+	const window = {
+		ranBoosterBackgroundFailureNotice: {
+			ajaxUrl: '/ajax',
+			action: 'failure',
+			nonce: 'nonce',
+			errorMessage: 'Retry',
+		},
+	};
+	withAnnounce(window);
+	vm.runInNewContext(source, {
+		window,
+		document,
+		URLSearchParams,
+		WeakSet,
+		Error,
+	});
+	assert.equal(
+		expiry.button.hidden,
+		true,
+		'expiry dismiss stays hidden when ranBoosterCredentialExpiryNotice is not localized'
+	);
+	assert.equal(expiry.button.style.display, 'none');
+	assert.equal(failure.button.hidden, false);
+	assert.equal(failure.button.style.display, '');
+
+	window.ranBoosterCredentialExpiryNotice = {
+		ajaxUrl: '/ajax',
+		action: 'expiry',
+		nonce: 'nonce',
+		errorMessage: 'Retry',
+	};
+	for (const handler of handlers['htmx:load'] || []) {
+		handler({});
+	}
+	assert.equal(expiry.button.hidden, false);
+	assert.equal(expiry.button.style.display, '');
+});

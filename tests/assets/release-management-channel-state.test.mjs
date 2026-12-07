@@ -310,7 +310,16 @@ test('branch release track selection updates only its local disclosure summary',
 		`"use strict"; ${declaration('syncUseReleasesState')} ${declaration('updateReleaseTrackSummary')} return updateReleaseTrackSummary;`
 	)();
 	globalThis.document = { querySelector: () => null };
-	const badge = { textContent: 'Stable' };
+	const badge = {
+		textContent: 'Stable track',
+		dataset: {
+			ranBoosterTrackStableLabel: 'Stable track',
+			ranBoosterTrackPreviewLabel: 'Preview track',
+			ranBoosterTrackStableShort: 'Stable',
+			ranBoosterTrackPreviewShort: 'Preview',
+			ranBoosterTrackShort: 'Stable',
+		},
+	};
 	const disclosure = {
 		querySelector(selector) {
 			return selector === '[data-ran-booster-release-track-summary]'
@@ -318,7 +327,10 @@ test('branch release track selection updates only its local disclosure summary',
 				: null;
 		},
 	};
-	const radio = (label, trackDisclosure = disclosure) => ({
+	const toggle = (checked, trackDisclosure = disclosure) => ({
+		type: 'checkbox',
+		checked,
+		value: 'prerelease',
 		matches(selector) {
 			return selector === '[data-ran-booster-release-channel]';
 		},
@@ -329,23 +341,23 @@ test('branch release track selection updates only its local disclosure summary',
 			) {
 				return trackDisclosure;
 			}
-			return selector === 'label' ? label : null;
-		},
-	});
-	const label = (text) => ({
-		querySelector(selector) {
-			return selector === 'span' ? { textContent: text } : null;
+			return null;
 		},
 	});
 
-	updateReleaseTrackSummary({ target: radio(label('Preview')) });
-	assert.equal(badge.textContent, 'Preview');
-	updateReleaseTrackSummary({ target: radio(label('Stable')) });
-	assert.equal(badge.textContent, 'Stable');
-	updateReleaseTrackSummary({ target: { matches: () => false } });
-	updateReleaseTrackSummary({ target: radio(label('Preview'), null) });
-	assert.equal(badge.textContent, 'Stable');
-	delete globalThis.document;
+	try {
+		updateReleaseTrackSummary({ target: toggle(true) });
+		assert.equal(badge.textContent, 'Preview track');
+		assert.equal(badge.dataset.ranBoosterTrackShort, 'Preview');
+		updateReleaseTrackSummary({ target: toggle(false) });
+		assert.equal(badge.textContent, 'Stable track');
+		assert.equal(badge.dataset.ranBoosterTrackShort, 'Stable');
+		updateReleaseTrackSummary({ target: { matches: () => false } });
+		updateReleaseTrackSummary({ target: toggle(true, null) });
+		assert.equal(badge.textContent, 'Stable track');
+	} finally {
+		delete globalThis.document;
+	}
 });
 
 test('prospective client contains no managed release track dirty-state behavior', () => {
@@ -1276,14 +1288,21 @@ test('the source switch bar returns to the eligible message with the current tra
 	assert.equal(bar.reason.hidden, true);
 });
 
-test('the Use releases message follows the selected release track radio', () => {
+test('the Use releases message follows the selected release track switch', () => {
 	const bar = switchBarHarness({ ready: true });
+	bar.badge.dataset = {
+		ranBoosterTrackStableLabel: 'Stable track',
+		ranBoosterTrackPreviewLabel: 'Preview track',
+		ranBoosterTrackStableShort: 'Stable',
+		ranBoosterTrackPreviewShort: 'Preview',
+		ranBoosterTrackShort: 'Stable',
+	};
 	const target = {
+		type: 'checkbox',
+		checked: true,
+		value: 'prerelease',
 		matches: () => true,
-		closest: (selector) =>
-			selector === 'label'
-				? { querySelector: () => ({ textContent: 'Preview' }) }
-				: { querySelector: () => bar.badge },
+		closest: () => ({ querySelector: () => bar.badge }),
 	};
 	new Function(
 		'document',
@@ -1300,7 +1319,7 @@ test('the Use releases message follows the selected release track radio', () => 
 		},
 		{ target }
 	);
-	assert.equal(bar.badge.textContent, 'Preview');
+	assert.equal(bar.badge.textContent, 'Preview track');
 	assert.equal(
 		bar.summary.textContent,
 		'Branch currently active. Switch to releases using the Preview track.'
@@ -1427,4 +1446,105 @@ test('create-page release workflow re-initializes on wpbody-content HTMX swaps a
 		declaration('cleanupCreateWorkflow'),
 		/requestSequence \+= 1;/
 	);
+});
+
+test('managed release browser populates go-back stable version on Automatic when downgrades are allowed and omits it on Disabled', async () => {
+	const runCase = async (policy, allowDowngrades) => {
+		const trackForm = {
+			dataset: {
+				ranBoosterReleaseChannelPolicy: policy,
+				ranBoosterAllowDowngrades: allowDowngrades,
+			},
+			querySelector: () => null,
+		};
+		const list = Function(
+			'document',
+			'wp',
+			'window',
+			'host',
+			'branch',
+			'canInspect',
+			'candidateList',
+			'candidates',
+			'review',
+			'managedBrowser',
+			'showPlaceholder',
+			'setStatus',
+			'clearChosen',
+			'clearError',
+			'setListBusy',
+			'showError',
+			'promptReview',
+			'mountDisclosure',
+			'renderListingObservations',
+			'observations',
+			'request',
+			'__',
+			'sprintf',
+			`
+			let sequence = 0;
+			let selected = null;
+			const createElement = () => ({
+				className: '',
+				dataset: {},
+				textContent: '',
+				hidden: false,
+				children: [],
+				setAttribute() {},
+				addEventListener() {},
+				append(...nodes) { this.children.push(...nodes); },
+			});
+			document.createElement = createElement;
+			${declaration('list')}
+			return list;
+			`
+		)(
+			{ querySelector: () => trackForm },
+			observationI18n,
+			{},
+			{ querySelector: () => trackForm },
+			false,
+			() => false,
+			{ replaceChildren() {}, append() {} },
+			{ hidden: true },
+			null,
+			{ dataset: { ranBoosterManagedReleaseOlder: 'false' } },
+			() => {},
+			() => {},
+			() => {},
+			() => {},
+			() => {},
+			() => {},
+			() => {},
+			() => {},
+			() => {},
+			observationNode(),
+			async () => ({
+				successful: true,
+				code: 'release_candidates_available',
+				data: {
+					candidates: [
+						{
+							release_id: 1,
+							version: 'v0.3.0',
+							tag: 'v0.3.0',
+							prerelease: false,
+							version_relationship: 'older',
+							latest_eligible: true,
+						},
+					],
+				},
+			}),
+			observationI18n.i18n.__,
+			observationI18n.i18n.sprintf
+		);
+
+		await list();
+
+		return trackForm.dataset.ranBoosterGoBackVersion ?? '';
+	};
+
+	assert.equal(await runCase('automatic', 'true'), '0.3.0');
+	assert.equal(await runCase('automatic', 'false'), '');
+	assert.equal(await runCase('disabled', 'true'), '');
 });

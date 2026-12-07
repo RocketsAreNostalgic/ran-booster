@@ -288,6 +288,73 @@ final class PackagePagePresenterTest extends TestCase {
 			}
 		}
 	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_edit_resolves_package_confirm_action_internally_without_a_public_filter(): void {
+		require_once __DIR__ . '/ReleaseManagement/Support/ReleaseManagementWordPressFunctions.php';
+		require_once __DIR__ . '/ReleaseManagement/Support/ReleaseManagementFixtures.php';
+
+		$plugin = \RAN\Plugin::from_wp_array(
+			'example/example.php',
+			array_fill_keys( array( 'Name', 'PluginURI', 'Version', 'Description', 'Author', 'AuthorURI', 'TextDomain', 'DomainPath', 'Title', 'AuthorName' ), '' ) + array( 'Network' => false )
+		);
+		$plugin->set_repository( new \RAN\ManagedRepository( 'gh', 'owner/repo', 'repository-1', 'main' ) );
+		$plugin->set_source( \RAN\PackageSource::RELEASE_ASSET, 3 );
+
+		$tracking = new \RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble(
+			\RAN\Tests\Admin\ReleaseManagement\Support\ReleaseManagementFixture::status( 'release_asset', 'plugin', channel: 'stable', deployment_policy: 'automatic', installed_version: '1.2.0' )
+		);
+		$controls = \RAN\Tests\Admin\ReleaseManagement\Support\ReleaseManagementFixture::controls( $tracking );
+		$redirect = $controls->process_admin_post_request(
+			'change_channel',
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'_wpnonce'                 => 'nonce-for-release-tracking-change_channel-plugin-example/example.php-3',
+				'release_channel_switch'   => '1',
+				'release_channel'          => 'prerelease',
+			)
+		);
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Isolated unit test without wp_parse_url loaded.
+		parse_str( (string) parse_url( $redirect, PHP_URL_QUERY ), $query );
+		$query_string = static fn ( string $key ): string => is_string( $query[ $key ] ?? null ) ? $query[ $key ] : '';
+		$_GET         = array(
+			'ran_booster_confirm'        => $query_string( 'ran_booster_confirm' ),
+			'confirm_channel'            => $query_string( 'confirm_channel' ),
+			'_ran_booster_confirm_nonce' => $query_string( '_ran_booster_confirm_nonce' ),
+		);
+		try {
+			// A third-party filter on the retired name is never consulted.
+			$GLOBALS['ran_booster_admin_view_filters']['ran_booster_admin_package_confirm_action'] = array(
+				static fn (): array => array(
+					'kind'          => 'arbitrary',
+					'heading'       => 'Injected',
+					'descriptions'  => array( 'Should never render.' ),
+					'confirm_label' => 'Injected',
+					'cancel_url'    => 'https://evil.example/',
+					'form_action'   => 'https://evil.example/post',
+					'hidden_fields' => array(),
+				),
+			);
+
+			$without_controls = PackagePagePresenter::plugin()->edit( $plugin, array(), null, 'release_asset' );
+			self::assertNull( $without_controls['package_confirm_action'] );
+
+			$with_controls = PackagePagePresenter::plugin()->edit( $plugin, array(), null, 'release_asset', release_management: $controls );
+			self::assertIsArray( $with_controls['package_confirm_action'] );
+			self::assertSame( 'change-release-channel', $with_controls['package_confirm_action']['kind'] );
+			self::assertSame( 'Include preview releases?', $with_controls['package_confirm_action']['heading'] );
+			self::assertSame( array( 'Updates will change from Automatic to Manual.' ), $with_controls['package_confirm_action']['descriptions'] );
+
+			$_GET['_ran_booster_confirm_nonce'] = 'forged';
+			$forged                             = PackagePagePresenter::plugin()->edit( $plugin, array(), null, 'release_asset', release_management: $controls );
+			self::assertNull( $forged['package_confirm_action'] );
+		} finally {
+			$_GET = array();
+		}
+	}
 }
 
 // phpcs:ignore Universal.Namespaces.OneDeclarationPerFile.MultipleFound -- The presenter's WordPress function double stays with its target-folder tests.

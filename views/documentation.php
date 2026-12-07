@@ -59,6 +59,8 @@ $reserved_documentation_ids = array_fill_keys(
 		'ran-booster-file-protection',
 		'ran-booster-credential-storage',
 		'ran-booster-installing-and-managing-packages',
+		'ran-booster-release-requirements',
+		'ran-booster-skipped-releases',
 		'ran-booster-deployment-recovery',
 		'ran-booster-push-to-deploy',
 		'ran-booster-webhook-cleanup',
@@ -464,6 +466,11 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 				<p><?php esc_html_e( 'Immutable releases, manifests, checksums and signatures are not required. GitHub’s automatic source archives are not used, so a release without an uploaded ZIP is not accepted. If your workflow builds the ZIP, attach it with:', 'ran-booster' ); ?></p>
 				<pre tabindex="0" role="region" aria-label="<?php esc_attr_e( 'Code example: attach the release ZIP', 'ran-booster' ); ?>"><code>gh release upload "$TAG" my-package.zip</code></pre>
 				<p><?php esc_html_e( 'For a GitHub repository-root package, its package settings also offer an optional Set up automated releases with GitHub Actions workflow you can copy into .github/workflows/release.yml. Pushing a v* tag builds a ZIP from committed files only, verifies the package headers and PHP syntax, and publishes the GitHub release (marking hyphenated tags such as v1.2.3-rc.1 as prereleases). Adapt its build step if your package needs Composer dependencies or compiled assets, or use any release workflow that attaches one valid ZIP.', 'ran-booster' ); ?></p>
+				<h4 id="ran-booster-skipped-releases"><?php esc_html_e( 'Why published releases may be skipped', 'ran-booster' ); ?></h4>
+				<p><?php esc_html_e( 'The release picker shows observations from its current bounded search, including skipped releases and whether the search stopped early. An empty search does not prove that the repository has no releases.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'Listing checks release metadata. Selecting a release inspects its exact ZIP, including its published digest. Automatic preflight considers at most two candidates and continues only after incompatibility.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'Open a managed package’s Releases settings or choose Releases while adding a package to see its current search. Troubleshooting does not fetch or retain that list.', 'ran-booster' ); ?></p>
+				<p><a href="<?php echo esc_url( $manage_plugins_url ); ?>"><?php esc_html_e( 'Manage plugins', 'ran-booster' ); ?></a> · <a href="<?php echo esc_url( $manage_themes_url ); ?>"><?php esc_html_e( 'Manage themes', 'ran-booster' ); ?></a></p>
 				<h4 id="ran-booster-deployment-recovery"><?php esc_html_e( 'When a deployment stops part-way', 'ran-booster' ); ?></h4>
 				<p><?php esc_html_e( 'WordPress creates a .maintenance file in the WordPress root directory while it updates and deletes it when it finishes. A stopped update can leave the file behind. WordPress ignores one older than ten minutes, but Booster will not deploy while it exists.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'Treat the file as in use if it is less than ten minutes old or Activity shows a running deployment. Otherwise delete it, then check the package. Deleting the file does not repair the package.', 'ran-booster' ); ?></p>

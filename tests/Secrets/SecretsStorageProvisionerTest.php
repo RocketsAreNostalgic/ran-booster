@@ -98,7 +98,7 @@ final class SecretsStorageProvisionerTest extends TestCase {
 
 	public function test_localizes_factory_status_and_pending_messages_without_changing_codes_or_paths(): void {
 		$GLOBALS['ran_booster_secrets_test_translations']['ran-booster'] = array(
-			'Booster can create secure encrypted secrets storage.' => 'Stockage sécurisé prêt.',
+			'Only needed for private repositories or Push-to-Deploy. Booster can create it when you add your first credential or webhook secret.' => 'Stockage sécurisé prêt.',
 			'WordPress must reload before the encrypted secrets path can be trusted.' => 'WordPress doit recharger.',
 			'Encrypted secrets storage is incomplete, unreadable or could not be authenticated.' => 'Stockage chiffré incomplet.',
 		);

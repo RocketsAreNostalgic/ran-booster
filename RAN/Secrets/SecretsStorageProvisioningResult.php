@@ -88,7 +88,7 @@ final readonly class SecretsStorageProvisioningResult {
 		return new self(
 			self::SETUP_AVAILABLE,
 			'setup_available',
-			__( 'Booster can create secure encrypted secrets storage.', 'ran-booster' ),
+			__( 'Only needed for private repositories or Push-to-Deploy. Booster can create it when you add your first credential or webhook secret.', 'ran-booster' ),
 			$candidate_path,
 			self::PATH_SOURCE_AUTOMATIC
 		);

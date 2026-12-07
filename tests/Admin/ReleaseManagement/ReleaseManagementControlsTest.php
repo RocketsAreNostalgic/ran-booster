@@ -115,7 +115,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 		self::assertSame(
 			array(
 				'ran_booster_admin_package_advanced_source_sections',
-				'ran_booster_admin_package_operation_actions',
+				'ran_booster_admin_update_source_actions',
 				'admin_notices',
 				'admin_enqueue_scripts',
 				'admin_post_ran_booster_release_enable',
@@ -324,7 +324,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 				'heading' => 'Releases',
 				'badges'  => array(
 					array(
-						'label' => 'Preview',
+						'label' => 'Preview track',
 					),
 				),
 				'status'  => 'Active',
@@ -369,6 +369,35 @@ final class ReleaseManagementControlsTest extends TestCase {
 		);
 	}
 
+	public function test_retired_package_operation_actions_hook_has_zero_remaining_references(): void {
+		$retired_hook = implode( '_', array( 'ran', 'booster', 'admin', 'package', 'operation', 'actions' ) );
+		$root         = dirname( __DIR__, 3 );
+		$directories  = array( 'RAN', 'views', 'assets', 'scripts', 'tests', 'docs' );
+		$matches      = array();
+
+		foreach ( $directories as $directory ) {
+			$path = $root . '/' . $directory;
+			if ( ! is_dir( $path ) ) {
+				continue;
+			}
+			$iterator = new \RecursiveIteratorIterator(
+				new \RecursiveDirectoryIterator( $path, \FilesystemIterator::SKIP_DOTS )
+			);
+			foreach ( $iterator as $file ) {
+				if ( ! $file instanceof \SplFileInfo || ! $file->isFile() ) {
+					continue;
+				}
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Direct local source-conformance read.
+				$contents = file_get_contents( $file->getPathname() );
+				if ( is_string( $contents ) && str_contains( $contents, $retired_hook ) ) {
+					$matches[] = str_replace( $root . '/', '', $file->getPathname() );
+				}
+			}
+		}
+
+		self::assertSame( array(), $matches, 'No reference to the retired package operation actions hook may remain outside CHANGELOG.md.' );
+	}
+
 	public function test_neutral_control_source_contains_no_retired_route_query_asset_or_text_domain(): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Direct local source-conformance read.
 		$source = file_get_contents( dirname( __DIR__, 3 ) . '/RAN/Admin/ReleaseManagement/ReleaseManagementControls.php' );
@@ -389,5 +418,21 @@ final class ReleaseManagementControlsTest extends TestCase {
 		self::assertStringContainsString( "'heading'           => __( 'Releases', 'ran-booster' )", $fallback );
 		self::assertStringNotContainsString( 'Release Deployments add-on', $fallback );
 		self::assertStringNotContainsString( 'Subscriber feature', $fallback );
+	}
+
+	public function test_managed_browser_enabled_is_single_source_of_truth_for_browser_and_footer_review(): void {
+		$eligible_status = ReleaseManagementFixture::status( 'release_asset', 'plugin', ReleaseTrackingEligibility::ELIGIBLE, false, 'stable' );
+		$nonces          = array(
+			'list_candidates'   => 'list-nonce',
+			'inspect_candidate' => 'inspect-nonce',
+		);
+
+		self::assertTrue( \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay::managed_browser_enabled( $eligible_status, $nonces ) );
+		self::assertFalse( \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay::managed_browser_enabled( null, $nonces ) );
+		self::assertFalse( \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay::managed_browser_enabled( ReleaseManagementFixture::status( 'branch', 'plugin', ReleaseTrackingEligibility::ELIGIBLE ), $nonces ) );
+		self::assertFalse( \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay::managed_browser_enabled( ReleaseManagementFixture::status( 'release_asset', 'plugin', ReleaseTrackingEligibility::MISSING_UPDATE_URI ), $nonces ) );
+		self::assertFalse( \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay::managed_browser_enabled( $eligible_status, array( 'list_candidates' => 'list-nonce' ) ) );
+		self::assertFalse( \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay::managed_browser_enabled( $eligible_status, array( 'inspect_candidate' => 'inspect-nonce' ) ) );
+		self::assertFalse( \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay::managed_browser_enabled( $eligible_status, $nonces, 'release_repository_conflict' ) );
 	}
 }

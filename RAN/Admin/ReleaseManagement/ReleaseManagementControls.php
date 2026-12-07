@@ -105,7 +105,7 @@ final class ReleaseManagementControls {
 		add_filter( 'ran_booster_admin_package_save_release_check', array( $this, 'filter_post_save_release_check' ), 10, 4 );
 		add_filter( 'ran_booster_documentation_sections_before_about', array( $this, 'filter_documentation_sections' ), 10, 3 );
 		add_action( 'ran_booster_admin_package_advanced_source_sections', array( $this, 'render_advanced_source_section' ), 10, 5 );
-		add_action( 'ran_booster_admin_package_operation_actions', array( $this, 'render_package_operation_actions' ), 10, 5 );
+		add_action( 'ran_booster_admin_update_source_actions', array( $this, 'render_update_source_actions' ), 10, 5 );
 		add_action( 'admin_notices', array( $this, 'render_operation_notice' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_prospective_assets' ) );
 
@@ -209,12 +209,50 @@ final class ReleaseManagementControls {
 	}
 
 
-	public function render_package_operation_actions( string $current_source, string $selected_source, string $type = '', string $identifier = '', int $revision = 0 ): void {
+	public function render_update_source_actions( string $current_source, string $selected_source, string $type = '', string $identifier = '', int $revision = 0 ): void {
 		if ( 'release_asset' === $current_source && 'release_asset' === $selected_source ) {
 			$status             = $revision > 0 ? $this->request_boundary( fn () => $this->tracking->status( $type, $identifier, $revision ), null ) : null;
 			$updates_forced_off = $this->updates_forced_off_for_display();
-			$this->request_boundary( fn () => $this->display->render_native_update_action( $updates_forced_off ? null : $status ), null );
+			$nonce_actions      = null === $status ? array() : array(
+				'list_candidates'   => $this->request_boundary(
+					fn (): string => $this->tracking->nonce_action( 'list_candidates', $status->type(), $status->identifier(), $status->source_revision(), $status->channel() ),
+					''
+				),
+				'inspect_candidate' => $this->request_boundary(
+					fn (): string => $this->tracking->nonce_action( 'inspect_candidate', $status->type(), $status->identifier(), $status->source_revision(), $status->channel() ),
+					''
+				),
+			);
+			$review_available   = ReleaseManagementDisplay::managed_browser_enabled( $status, $nonce_actions );
+			$this->request_boundary(
+				fn () => $this->display->render_update_source_actions( $status, $updates_forced_off, $review_available, '' !== $type ? $type : 'plugin' ),
+				null
+			);
 		}
+	}
+
+	/**
+	 * Project display-safe release summary facts for the Update source card header (#894).
+	 *
+	 * @return array{installed_version:string,channel:'stable'|'prerelease',update_available:bool}|null
+	 */
+	public function package_update_source_summary( string $type, object $package ): ?array {
+		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
+			return null;
+		}
+		$status = $this->package_status( $package );
+		if ( null === $status || 'release_asset' !== $status->source() || $type !== $status->type() ) {
+			return null;
+		}
+
+		return array(
+			'installed_version' => $status->installed_version(),
+			'channel'           => 'prerelease' === $status->channel() ? 'prerelease' : 'stable',
+			'update_available'  => $status->update_available()
+				&& 'disabled' !== $status->deployment_policy()
+				&& '' === ReleaseTrackingOperations::repository_blocker( $status )
+				&& ! $this->updates_forced_off_for_display(),
+		);
 	}
 
 	private function updates_forced_off_for_display(): bool {

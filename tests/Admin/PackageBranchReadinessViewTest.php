@@ -284,12 +284,17 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/source-settings.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'Inactive Branch deployment settings', $html );
+		// Inactive Branch deployment settings stay hidden on Releases packages, while retained Branch readiness stays reachable in the Branch switch panel (#894).
+		self::assertStringNotContainsString( 'Inactive Branch deployment settings', $html );
+		self::assertStringNotContainsString( 'id="ran-booster-repository-branch"', $html );
+		self::assertStringNotContainsString( 'id="ran-booster-repository-subdirectory"', $html );
+		self::assertStringNotContainsString( 'ran-booster-branch-settings', $html );
 		self::assertStringContainsString( 'id="ran-booster-branch-readiness"', $html );
 		self::assertStringContainsString( 'Pushes are ignored while Releases is active.', $html );
 		self::assertSame( 1, substr_count( $html, '<h4 id="ran-booster-branch-readiness-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label">Branch readiness</h4>' ) );
 		self::assertStringContainsString( 'A repository-specific webhook secret is saved.', $html );
 		self::assertStringContainsString( 'Webhook receiver: this site has a public HTTPS address.', $html );
+		self::assertStringContainsString( '>Manage webhooks</a>', $html );
 		self::assertStringNotContainsString( '>Needs attention</span>', $html );
 		self::assertStringNotContainsString( '>Check branch</button>', $html, 'A release-managed package gets no check values, so no Check branch.' );
 	}

@@ -602,7 +602,9 @@ test('branch track changes and refresh list metadata without selecting or inspec
 			.filter((node) => node.tagName === 'input')
 			.every((node) => node.disabled && !node.checked)
 	);
-	assert.ok(harness.nodes.get('review').hidden);
+	// Branch-mode listing does not wire or activate a Releases footer Review button.
+	await harness.nodes.get('review').dispatch('click');
+	assert.equal(harness.requests.length, 3);
 });
 
 test('managed browser uses an origin-relative AJAX URL', async () => {
@@ -1230,18 +1232,29 @@ for (const type of ['plugin', 'theme']) {
 	}
 }
 
-test('managed browser preselects and explicitly reviews the installed release even when a newer release is listed first', async () => {
+test('managed browser preselects the newest eligible release over installed and uses primary styling only for newer', async () => {
 	const harness = createHarness(
-		[...installedAndNewer, readyResponse('2.0.0', 'same')],
+		[
+			...installedAndNewer,
+			readyResponse('3.0.0', 'newer'),
+			readyResponse('2.0.0', 'same'),
+		],
 		'new'
 	);
 	harness.initialize(harness.browser);
 	await flush();
-	await harness.nodes.get('review').dispatch('click');
 
-	assert.equal(checkedRadio(harness).dataset.releaseId, 'same');
+	const review = harness.nodes.get('review');
+	assert.equal(checkedRadio(harness).dataset.releaseId, 'new');
+	assert.equal(Boolean(review.hidden), false);
+	assert.equal(review.getAttribute('aria-disabled'), 'false');
+	assert.equal(review.textContent, 'Review 3.0.0');
+	assert.equal(review.classList.contains('is-solid'), true);
+	assert.equal(review.classList.contains('is-outline'), false);
+
+	await review.dispatch('click');
 	assert.equal(harness.requests.length, 2);
-	assert.equal(harness.requests[1].get('release_id'), 'same');
+	assert.equal(harness.requests[1].get('release_id'), 'new');
 	assert.equal(
 		harness.nodes.get('candidate-list').children[0].children[0].dataset
 			.releaseId,
@@ -1251,6 +1264,18 @@ test('managed browser preselects and explicitly reviews the installed release ev
 	const text = listText(harness);
 	assert.match(text, /3\.0\.0.*Latest eligible.*Newer than installed/);
 	assert.match(text, /2\.0\.0.*Installed\/current/);
+	assert.match(dialogText(harness), /Selected: 3\.0\.0/);
+
+	// Switching to the installed release demotes Review to secondary styling.
+	const sameRadio = radioFor(harness, 'same');
+	sameRadio.checked = true;
+	await sameRadio.dispatch('change');
+	assert.equal(review.textContent, 'Review 2.0.0');
+	assert.equal(review.classList.contains('is-solid'), false);
+	assert.equal(review.classList.contains('is-outline'), true);
+	await review.dispatch('click');
+	assert.equal(harness.requests.length, 3);
+	assert.equal(harness.requests[2].get('release_id'), 'same');
 	assert.match(dialogText(harness), /matches the installed version/);
 });
 
@@ -2616,27 +2641,24 @@ test('review opens checking immediately and cancelling prevents a late install f
 	harness.initialize(harness.browser);
 	await flush();
 	assert.equal(harness.requests.length, 1);
-	assert.equal(
-		harness.nodes.get('review').textContent,
-		'Review release 2.0.0'
-	);
+	assert.equal(harness.nodes.get('review').textContent, 'Review 3.0.0');
 	const review = harness.nodes.get('review').dispatch('click');
 	const dialog = harness.dialogs[0];
-	assert.equal(dialog.options.title, 'Review 2.0.0');
+	assert.equal(dialog.options.title, 'Review 3.0.0');
 	assert.equal(
 		dialog.body.children[0].textContent,
-		'Checking release 2.0.0…'
+		'Checking release 3.0.0…'
 	);
 	assert.equal(harness.requests.length, 2);
 	await dialog.options.footer.children[0].dispatch('click');
 	pending.resolve({
 		ok: true,
 		json: async () =>
-			readyResponse('2.0.0', 'same', {
+			readyResponse('3.0.0', 'newer', {
 				chosen_install: {
-					release_id: 'same',
-					release_tag: 'v2.0.0',
-					release_version: '2.0.0',
+					release_id: 'new',
+					release_tag: 'v3.0.0',
+					release_version: '3.0.0',
 					installed_version: '2.0.0',
 					artifact_identity: 'asset',
 					artifact_sha256: 'a'.repeat(64),
@@ -2678,10 +2700,7 @@ test('listing omits redundant tags, stable markers and zero skip counts', async 
 	radio.checked = true;
 	await radio.dispatch('change');
 	assert.equal(harness.requests.length, 1);
-	assert.equal(
-		harness.nodes.get('review').textContent,
-		'Review release 3.0.0'
-	);
+	assert.equal(harness.nodes.get('review').textContent, 'Review 3.0.0');
 });
 
 test('reselecting and reopening ignores the previous inspection response', async () => {
@@ -2743,17 +2762,17 @@ test('external close blocks a late inspection before asynchronous teardown', asy
 	await flush();
 	const review = harness.nodes.get('review').dispatch('click');
 	const dialog = harness.dialogs[0];
-	assert.equal(dialog.title, 'Review 2.0.0');
+	assert.equal(dialog.title, 'Review 3.0.0');
 	dialog.closeWithoutTeardown();
 	assert.equal(dialog.body.parentNode, dialog.surface);
 	pending.resolve({
 		ok: true,
 		json: async () =>
-			readyResponse('2.0.0', 'same', {
+			readyResponse('3.0.0', 'newer', {
 				chosen_install: {
-					release_id: 'same',
-					release_tag: 'v2.0.0',
-					release_version: '2.0.0',
+					release_id: 'new',
+					release_tag: 'v3.0.0',
+					release_version: '3.0.0',
 					installed_version: '2.0.0',
 					artifact_identity: 'asset',
 					artifact_sha256: 'a'.repeat(64),
@@ -2770,7 +2789,7 @@ test('external close blocks a late inspection before asynchronous teardown', asy
 		dialog.options.footer.children.some((node) => node.type === 'submit'),
 		false
 	);
-	assert.equal(dialog.title, 'Review 2.0.0');
+	assert.equal(dialog.title, 'Review 3.0.0');
 	dialog.finishTeardown();
 });
 
@@ -2855,4 +2874,198 @@ test('generic inspection failure is not described as a rate limit', async () => 
 	assert.match(dialogText(harness), /could not check the selected release/i);
 	assert.doesNotMatch(dialogText(harness), /rate.limit|credential/i);
 	assert.equal(harness.nodes.get('error').hidden, true);
+});
+
+test('footer review button outside managed browser stays visible and disabled with reason tooltip when no releases exist', async () => {
+	const harness = createHarness([
+		{
+			successful: true,
+			code: 'no_releases',
+			data: { installed_version: '2.0.0', candidates: [] },
+		},
+	]);
+	const review = harness.nodes.get('review');
+	review.className = 'ran-wp-ui-button is-brand is-outline';
+	review.dataset.ranBoosterReviewAvailable = 'true';
+	const tooltip = new Node('span');
+	tooltip.id = 'ran-booster-managed-release-review-reason';
+	const wrapper = new Node('span');
+	wrapper.querySelector = (selector) =>
+		selector === '[data-ran-booster-managed-release-review-reason]' ||
+		selector === '[role="tooltip"]'
+			? tooltip
+			: null;
+	review.closest = (selector) =>
+		selector === '.ran-booster-reason-tooltip' ? wrapper : null;
+	const origBrowserQuery = harness.browser.querySelector;
+	harness.browser.querySelector = (selector) =>
+		selector === '[data-ran-booster-managed-release-review]'
+			? null
+			: origBrowserQuery(selector);
+	const origDocQuery = harness.window.document.querySelector;
+	harness.window.document.querySelector = (selector) =>
+		selector === '[data-ran-booster-managed-release-review]'
+			? review
+			: origDocQuery(selector);
+
+	harness.initialize(harness.browser);
+	await flush();
+
+	assert.equal(Boolean(review.hidden), false);
+	assert.equal(review.getAttribute('aria-disabled'), 'true');
+	assert.equal(review.textContent, 'Review release');
+	assert.equal(review.classList.contains('is-outline'), true);
+	assert.equal(review.classList.contains('is-solid'), false);
+	assert.equal(
+		review.getAttribute('aria-describedby'),
+		'ran-booster-managed-release-review-reason'
+	);
+	assert.match(tooltip.textContent, /No eligible releases/);
+	assert.equal(tooltip.hidden, true);
+	assert.match(review.getAttribute('title'), /No eligible releases/);
+	// Clicking the disabled Review button does not trigger an inspection request.
+	await review.dispatch('click');
+	assert.equal(harness.requests.length, 1);
+});
+
+test('review dialog keeps Cancel secondary when footer Review is primary for a newer release', async () => {
+	const harness = createHarness([
+		...installedAndNewer,
+		readyResponse('3.0.0', 'newer', {
+			chosen_install: {
+				release_id: 'new',
+				release_tag: 'v3.0.0',
+				release_version: '3.0.0',
+				installed_version: '2.0.0',
+				artifact_identity: 'asset',
+				artifact_sha256: 'a'.repeat(64),
+				_wpnonce: 'nonce',
+			},
+		}),
+	]);
+	harness.browser.dataset.ranBoosterManagedReleasePostUrl =
+		'/wp-admin/admin-post.php';
+	const review = harness.nodes.get('review');
+	review.className = 'ran-wp-ui-button is-brand is-outline';
+
+	harness.initialize(harness.browser);
+	await flush();
+	assert.equal(review.classList.contains('is-solid'), true);
+
+	await review.dispatch('click');
+	const dialog = harness.dialogs.at(-1);
+	const cancel = dialog.options.footer.children.find(
+		(node) => node.textContent === 'Cancel'
+	);
+	const submit = dialog.options.footer.children.find(
+		(node) => node.type === 'submit'
+	);
+	assert.ok(cancel);
+	assert.ok(submit);
+	assert.equal(cancel.classList.contains('is-outline'), true);
+	assert.equal(cancel.classList.contains('is-solid'), false);
+	assert.equal(submit.classList.contains('is-solid'), true);
+	assert.equal(submit.classList.contains('is-outline'), false);
+});
+
+test('default selection falls back to installed with secondary styling when no newer release exists', async () => {
+	const harness = createHarness([
+		{
+			successful: true,
+			code: 'release_candidates_available',
+			data: {
+				installed_version: '2.0.0',
+				candidates: [
+					candidate('same', '2.0.0', 'same', '2026-08-03T00:00:00Z'),
+					candidate('old', '1.0.0', 'older', '2026-08-01T00:00:00Z'),
+				],
+			},
+		},
+	]);
+	const review = harness.nodes.get('review');
+	review.className = 'ran-wp-ui-button is-brand is-outline';
+	harness.browser.dataset.ranBoosterManagedReleaseOlder = 'true';
+
+	harness.initialize(harness.browser);
+	await flush();
+
+	assert.equal(checkedRadio(harness).dataset.releaseId, 'same');
+	assert.equal(Boolean(review.disabled), false);
+	assert.equal(review.textContent, 'Review 2.0.0');
+	assert.equal(review.classList.contains('is-outline'), true);
+	assert.equal(review.classList.contains('is-solid'), false);
+
+	const oldRadio = radioFor(harness, 'old');
+	oldRadio.checked = true;
+	await oldRadio.dispatch('change');
+	assert.equal(review.textContent, 'Review 1.0.0');
+	assert.equal(review.classList.contains('is-outline'), true);
+	assert.equal(review.classList.contains('is-solid'), false);
+});
+
+test('collapsed Release track replaces the no-JS footer Review tooltip and enables once opened', async () => {
+	const harness = createHarness(installedAndNewer.slice());
+	const review = harness.nodes.get('review');
+	review.className = 'ran-wp-ui-button is-brand is-outline';
+	const tooltip = new Node('span');
+	tooltip.id = 'ran-booster-managed-release-review-reason';
+	tooltip.textContent =
+		'Select a release from the list above to review it. Requires JavaScript.';
+	const wrapper = new Node('span');
+	wrapper.querySelector = (selector) =>
+		selector === '[data-ran-booster-managed-release-review-reason]' ||
+		selector === '[role="tooltip"]'
+			? tooltip
+			: null;
+	review.closest = (selector) =>
+		selector === '.ran-booster-reason-tooltip' ? wrapper : null;
+	const details = new Node('details');
+	details.open = false;
+	const host = new Node('div');
+	host.querySelector = () => details;
+	harness.browser.closest = () => host;
+	let notify;
+	harness.window.MutationObserver = class {
+		constructor(callback) {
+			notify = callback;
+		}
+		observe() {}
+		disconnect() {}
+	};
+
+	harness.initialize(harness.browser);
+	await flush();
+
+	assert.equal(harness.requests.length, 0);
+	assert.equal(review.getAttribute('aria-disabled'), 'true');
+	assert.doesNotMatch(tooltip.textContent, /Requires JavaScript/);
+	assert.equal(tooltip.textContent, 'Open Release track to load releases.');
+	assert.equal(
+		review.getAttribute('title'),
+		'Open Release track to load releases.'
+	);
+
+	details.open = true;
+	notify();
+	await flush();
+
+	assert.equal(harness.requests.length, 1);
+	assert.equal(review.getAttribute('aria-disabled'), 'false');
+	assert.equal(review.textContent, 'Review 3.0.0');
+	assert.equal(review.classList.contains('is-solid'), true);
+});
+
+test('Update source footer-end selector beats card-footer margin reset and keeps narrow-screen reset at equal specificity', () => {
+	assert.match(
+		primitiveStyles,
+		/\.ran-booster-admin\s+\.ran-booster-card-footer\s*>\s*:is\(p,\s*div\)\s*\{\s*margin:\s*0;\s*\}/
+	);
+	assert.match(
+		packageStyles,
+		/\.ran-booster-admin\s+\.ran-booster-card-footer\s*>\s*\.ran-booster-update-source__footer-end\s*\{[^}]*margin-inline-start:\s*auto;/s
+	);
+	assert.match(
+		packageStyles,
+		/@media\s+screen\s+and\s+\(max-width:\s*782px\)\s*\{[\s\S]*?\.ran-booster-admin\s+\.ran-booster-card-footer\s*>\s*\.ran-booster-update-source__footer-end\s*\{\s*margin-inline-start:\s*0;\s*\}/
+	);
 });

@@ -66,6 +66,9 @@ $subdirectory_value                  = $edit_projection['subdirectory_value'];
 $saved_subdirectory_value            = $edit_projection['saved_subdirectory_value'];
 $saved_branch_value                  = $edit_projection['saved_branch_value'];
 $package_deployed_commit             = $edit_projection['package_deployed_commit'];
+$update_source_summary_detail        = $edit_projection['update_source_summary_detail'];
+$update_source_track_label           = $edit_projection['update_source_track_label'];
+$update_source_update_available      = $edit_projection['update_source_update_available'];
 $deployment_policy                   = $edit_projection['deployment_policy'];
 $stored_deployment_policy            = $edit_projection['stored_deployment_policy'];
 $identifier_value                    = $edit_projection['identifier_value'];
@@ -112,7 +115,6 @@ $word_press_state                    = $edit_projection['word_press_state'];
 $word_press_action_url               = $edit_projection['word_press_action_url'];
 $word_press_action_label             = $edit_projection['word_press_action_label'];
 $word_press_screen_url               = $edit_projection['word_press_screen_url'];
-$show_package_operation_actions      = $edit_projection['show_package_operation_actions'];
 $package_settings_save_label         = $edit_projection['package_settings_save_label'];
 $source_summary                      = $edit_projection['source_summary'];
 $package_paused                      = $edit_projection['package_paused'];
@@ -224,49 +226,20 @@ $package_push_setup_url              = $edit_projection['package_push_setup_url'
 
 			<section class="ran-booster-settings-section ran-booster-package-operation-settings ran-booster-card" data-ran-booster-card="package-edit" aria-labelledby="ran-booster-package-operation-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 				<header class="ran-booster-settings-section__header">
-					<h3 id="ran-booster-package-operation-heading" class="ran-booster-section__title"><?php esc_html_e( 'Package operation', 'ran-booster' ); ?></h3>
+					<h3 id="ran-booster-package-operation-heading" class="ran-booster-section__title"><?php esc_html_e( 'Updates', 'ran-booster' ); ?></h3>
 				</header>
 				<div class="ran-booster-settings-section__body">
 					<?php
-					$package_field_form             = 'ran-booster-package-edit-form';
-					$package_automation_source      = $package_current_source;
-					$package_operation_layout       = true;
-					$package_operation_actions_html = '';
-					$package_operation_notice_html  = '';
-					ob_start();
-					if ( $release_managed ) {
-						/**
-						 * Lets an add-on append source-specific buttons to the Package operations group.
-						 *
-						 * @param string $package_current_source Current package update source.
-						 * @param string $package_source_view    Update source selected for this view.
-						 * @param string $type                  Package type.
-						 * @param string $identifier            Installed package identifier.
-						 * @param int    $source_revision       Package source revision.
-						 */
-						do_action( 'ran_booster_admin_package_operation_actions', $package_current_source, $package_source_view, $package_view->get_type(), $identifier_value, $package->get_source_revision() );
-					}
-					$package_add_on_operation_actions = trim( (string) ob_get_clean() );
-					if ( $show_package_operation_actions || '' !== $package_add_on_operation_actions ) {
-						ob_start();
-						?>
-					<div class="ran-booster-package-operation-settings__actions" role="group" aria-label="<?php esc_attr_e( 'Package operations', 'ran-booster' ); ?>">
-						<?php if ( is_string( $word_press_action_url ) && is_string( $word_press_action_label ) ) { ?>
-							<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $word_press_action_url ); ?>"><?php echo esc_html( $word_press_action_label ); ?></a>
-						<?php } ?>
-						<?php if ( $show_branch_operations ) { ?>
-							<?php require __DIR__ . '/reinstall.php'; ?>
-						<?php } ?>
-						<?php echo $package_add_on_operation_actions; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Add-on hook output is rendered as-is, like other package hooks. ?>
-					</div>
-						<?php
-						$package_operation_actions_html = (string) ob_get_clean();
-					}
+					$package_field_form            = 'ran-booster-package-edit-form';
+					$package_automation_source     = $package_current_source;
+					$package_operation_layout      = true;
+					$package_policy_labelled_by    = 'ran-booster-package-operation-heading';
+					$package_operation_notice_html = '';
 					if ( $package_paused ) {
 						$package_operation_notice_html = '<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>' . wp_kses_post( $package_paused_text ) . ' ' . esc_html__( 'Changes here are saved and apply only when re-enabled.', 'ran-booster' ) . '</p></div>' . \RAN\Admin\Component\NoticeIcon::markup( 'warning' ) . '</div>';
 					}
 					require __DIR__ . '/fields/deployment-policy.php';
-					unset( $package_field_form, $package_operation_layout, $package_operation_actions_html, $package_operation_notice_html, $package_add_on_operation_actions );
+					unset( $package_field_form, $package_operation_layout, $package_policy_labelled_by, $package_operation_notice_html );
 					?>
 				</div>
 			</div></div></section>
@@ -274,6 +247,9 @@ $package_push_setup_url              = $edit_projection['package_push_setup_url'
 			<div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-package-settings__save-card">
 				<div class="ran-wp-ui-card__content ran-booster-package-settings__save-actions" role="group" aria-label="<?php esc_attr_e( 'Package settings actions', 'ran-booster' ); ?>">
 					<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" form="ran-booster-package-edit-form" id="ran-booster-package-settings-save" data-ran-booster-package-settings-save data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-package-mutation-error" data-ran-booster-package-mutation hx-post="<?php echo esc_url( wp_make_link_relative( $settings_save_url ) ); ?>" hx-target="#ran-booster-package-edit-region" hx-select="#ran-booster-package-edit-region" hx-swap="outerHTML show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-include="#ran-booster-package-edit-form, [form=&quot;ran-booster-package-edit-form&quot;]" <?php disabled( ! $can_save_package_settings ); ?><?php echo $can_disable_updates_only ? ' data-ran-booster-disable-updates-only="1"' : ''; ?> data-ran-booster-busy-label="<?php echo esc_attr( __( 'Saving…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Saving package settings. This can take a few seconds.', 'ran-booster' ) ); ?>"><?php echo esc_html( $package_settings_save_label ); ?></button>
+					<?php if ( is_string( $word_press_action_url ) && is_string( $word_press_action_label ) ) { ?>
+						<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $word_press_action_url ); ?>"><?php echo esc_html( $word_press_action_label ); ?></a>
+					<?php } ?>
 					<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $install_another_url ); ?>"><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Install another %s', 'ran-booster' ), $package_view->get_type() ) ); ?></a>
 				</div>
 			</div>

@@ -133,6 +133,13 @@ final class ReleaseManagementDisplay {
 			(string) ( $repository_state['persisted_repository_id'] ?? '' ),
 			$repository_state['stored_deployment_policy'] ?? null
 		);
+		$readopt_base_url           = strtok( $settings_url, '#' );
+		$readopt_url                = null !== $repository_confirm_notice
+			&& 'different' === $repository_confirm_notice['outcome']
+			&& '' !== $package->identifier()
+			&& PackageStatusProjection::can_readopt( $package->type() )
+			? add_query_arg( 'readopt', '1', is_string( $readopt_base_url ) ? $readopt_base_url : $settings_url ) . '#ran-booster-danger-zone'
+			: null;
 		$repository_changed_blocked = (bool) ( $repository_state['blocked'] ?? ( 'different' === ( $repository_confirm_notice['outcome'] ?? null ) ) );
 		$repository_notice_id       = (string) ( $repository_state['notice_id'] ?? '' );
 		$resolved_changed_notice_id = $repository_changed_blocked
@@ -305,7 +312,15 @@ final class ReleaseManagementDisplay {
 							tabindex="-1"
 							data-ran-booster-ui-notice
 							data-ran-booster-ui-notice-intent="<?php echo esc_attr( $repository_confirm_notice['intent'] ); ?>"
-						><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo wp_kses_post( $repository_confirm_notice['html'] ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( $repository_confirm_notice['intent'] ); ?></div>
+						>
+							<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo wp_kses_post( $repository_confirm_notice['html'] ); ?></p></div>
+							<?php if ( null !== $readopt_url ) { ?>
+								<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
+									<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', true, true ) . ' ran-wp-ui-notice__action-button' ); ?>" href="<?php echo esc_url( $readopt_url ); ?>" data-ran-booster-readopt-shortcut><?php esc_html_e( 'Stop managing and adopt again', 'ran-booster' ); ?></a>
+								</div>
+							<?php } ?>
+							<?php \RAN\Admin\Component\NoticeIcon::print_intent( $repository_confirm_notice['intent'] ); ?>
+						</div>
 					<?php } ?>
 					<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-release-check-form"<?php echo $refresh_enabled ? ' data-ran-booster-package-mutation' : ''; ?>>
 						<?php if ( $refresh_enabled ) { ?>

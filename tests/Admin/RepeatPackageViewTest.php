@@ -1966,6 +1966,18 @@ final class RepeatPackageViewTest extends TestCase {
 			'href="https://example.test/wp-admin/themes.php?search=' . $encoded . '">Open WordPress Themes</a>',
 			$special_thm
 		);
+		self::assertStringContainsString(
+			'href="https://example.test/wp-admin/themes.php?action=activate&amp;stylesheet=example-theme&amp;_wpnonce=' . esc_attr( wp_create_nonce( 'switch-theme_example-theme' ) ) . '">Activate theme</a>',
+			$special_thm
+		);
+
+		// Multisite theme enable link uses WordPress network/themes.php's theme= query parameter.
+		$network_theme_html = $render( $theme_view, $theme, $full_caps, true, array() );
+		self::assertStringContainsString(
+			'href="https://example.test/wp-admin/network/themes.php?action=enable&amp;theme=example-theme&amp;_wpnonce=' . esc_attr( wp_create_nonce( 'enable-theme_example-theme' ) ) . '">Enable theme</a>',
+			$network_theme_html
+		);
+		self::assertStringNotContainsString( 'action=enable&amp;stylesheet=', $network_theme_html );
 
 		// Empty display name and identifier fall back cleanly to the unfiltered WordPress screen URL.
 		$blank_plugin       = new RepeatPackageViewPackage( '' );

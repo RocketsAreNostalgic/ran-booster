@@ -1223,9 +1223,9 @@ final class PackageStatusProjection {
 		} elseif ( ! $word_press_enabled && 'theme' === $package_view->get_type() && '' !== $identifier_value && current_user_can( $is_multisite ? 'manage_network_themes' : 'switch_themes' ) ) {
 			$word_press_action_url   = add_query_arg(
 				array(
-					'action'     => $is_multisite ? 'enable' : 'activate',
-					'stylesheet' => rawurlencode( $identifier_value ),
-					'_wpnonce'   => wp_create_nonce( ( $is_multisite ? 'enable-theme_' : 'switch-theme_' ) . $identifier_value ),
+					'action'                               => $is_multisite ? 'enable' : 'activate',
+					$is_multisite ? 'theme' : 'stylesheet' => rawurlencode( $identifier_value ),
+					'_wpnonce'                             => wp_create_nonce( ( $is_multisite ? 'enable-theme_' : 'switch-theme_' ) . $identifier_value ),
 				),
 				$is_multisite ? network_admin_url( 'themes.php' ) : admin_url( 'themes.php' )
 			);

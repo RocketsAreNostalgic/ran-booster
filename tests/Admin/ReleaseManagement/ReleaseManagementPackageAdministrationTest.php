@@ -5055,6 +5055,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'id="ran-booster-repository-confirm-result"', $live_html );
 		self::assertStringContainsString( 'ID <code>repo-99</code>', $live_html );
 		self::assertStringContainsString( 'ID <code>repo-42</code>', $live_html );
+		self::assertStringContainsString( 'data-ran-booster-readopt-shortcut>Stop managing and adopt again</a>', $live_html );
+		self::assertStringContainsString( 'readopt=1#ran-booster-danger-zone', $live_html );
 		self::assertStringContainsString( 'The repository changed identity.', $live_html );
 		self::assertStringNotContainsString( 'reconnect', $live_html );
 		self::assertStringContainsString( 'data-ran-booster-disclosure-disabled="true"', $live_html );
@@ -5083,6 +5085,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			$allowed_html = (string) ob_get_clean();
 
 			self::assertStringContainsString( 'id="ran-booster-repository-confirm-result"', $allowed_html, $label );
+			self::assertStringNotContainsString( 'data-ran-booster-readopt-shortcut', $allowed_html, $label );
 			self::assertStringNotContainsString( 'data-ran-booster-disclosure-disabled="true"', $allowed_html, $label );
 			self::assertStringNotContainsString( 'data-ran-booster-repository-changed="1"', $allowed_html, $label );
 			self::assertStringNotContainsString( 'aria-describedby="ran-booster-repository-confirm-result"', $allowed_html, $label );

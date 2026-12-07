@@ -184,7 +184,7 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';
 		$html = (string) ob_get_clean();
-		self::assertStringContainsString( 'Why published releases may be skipped', $html );
+		self::assertStringNotContainsString( 'Why published releases may be skipped', $html );
 		self::assertStringNotContainsString( 'withheld-listing-canary', $html );
 		self::assertStringNotContainsString( 'ran_booster_release_list_candidates', $html );
 

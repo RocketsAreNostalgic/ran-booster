@@ -149,14 +149,15 @@ lock can wait, so this check has no time-bound guarantee. Other Troubleshooting
 panels and support-report POST collection do not start this check. Storage
 setup and recovery remain in Settings.
 
-## Published-release guidance (Core #828)
+## Published-release guidance (Core #828, moved to Documentation in #1585)
 
-Troubleshooting provides fixed guidance explaining skipped releases and points
-to the managed or prospective release picker. Actual observations appear only
-under the picker that requested its current bounded search. This satisfies the
-owner's smaller #828 scope once the producer/provider pieces are published and
-adopted. It does not add a listing action to Troubleshooting or an observation
-transport from another operation.
+Documentation (`#ran-booster-skipped-releases`, under Published release
+requirements in `views/documentation.php`) provides fixed guidance explaining
+skipped releases and points to the managed or prospective release picker. Actual
+observations appear only under the picker that requested its current bounded
+search. Troubleshooting does not embed that static reference disclosure inside
+the diagnostics form, does not add a listing action, and does not transport
+observations from another operation.
 
 Listing counts and samples describe records examined in that search. The
 search can stop with zero or fewer than eight candidates; an empty result

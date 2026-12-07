@@ -115,6 +115,52 @@ test('static notices hand their frame to the layer and are never a fallback', ()
 	]) {
 		assert.ok(title[1].includes(`\n\t${declaration}`), declaration);
 	}
+	assert.match(
+		primitives,
+		/\.ran-booster-admin\n\t\.ran-wp-ui-notice\n\t\.ran-wp-ui-notice__actions\n\t> \[data-ran-booster-notice-preference-mode="snooze"\],\n\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\]\n\t\.ran-wp-ui-notice__actions\n\t> \[data-ran-booster-notice-preference-mode="snooze"\] \{\n\tmargin-inline-start: auto;\n\}/
+	);
+	assert.match(
+		primitives,
+		/\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\]\s+a\.ran-wp-ui-button \{[^}]*color: var\(--wp-ui-button-foreground-color\);/
+	);
+	const expiryNotice = fs.readFileSync(
+		'RAN/Admin/CredentialExpiryNotice.php',
+		'utf8'
+	);
+	assert.match(
+		expiryNotice,
+		/is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing/
+	);
+	assert.match(
+		expiryNotice,
+		/<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">/
+	);
+	assert.match(
+		expiryNotice,
+		/<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions/
+	);
+	assert.match(
+		expiryNotice,
+		/<button type="button" class="notice-dismiss" hidden style="display:none">/
+	);
+	assert.doesNotMatch(expiryNotice, /Dismiss this reminder/);
+	const failureNotice = fs.readFileSync(
+		'RAN/Admin/DeploymentAdminPresenter.php',
+		'utf8'
+	);
+	assert.match(
+		failureNotice,
+		/<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">/
+	);
+	assert.match(
+		failureNotice,
+		/<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>/
+	);
+	assert.match(
+		failureNotice,
+		/<button type="button" class="notice-dismiss" hidden style="display:none">/
+	);
+	assert.doesNotMatch(failureNotice, /Acknowledge this incident/);
 	const baseView = fs.readFileSync('views/base.php', 'utf8');
 	assert.match(
 		baseView,

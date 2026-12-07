@@ -582,14 +582,21 @@ final class CredentialExpiryReminderTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-credential-expiry-notice' ) );
+		self::assertStringContainsString( 'is-dismissible ran-wp-ui-notice', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Credential expiry reminder</div>', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>', $html );
+		self::assertStringContainsString( 'class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="', $html );
+		self::assertStringContainsString( '<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text">Dismiss this notice.</span></button>', $html );
 		self::assertStringNotContainsString( '<script>', $html );
 		self::assertStringContainsString( '&lt;script&gt;Replace me&lt;/script&gt;', $html );
 		self::assertStringContainsString( 'tab=gh&amp;view=credentials', $html );
 		self::assertStringContainsString( 'tab=gh&amp;view=credentials&amp;replace_credential=replace_me', $html );
-		self::assertStringContainsString( 'class="button hide-if-no-js" data-ran-booster-notice-preference-mode="snooze"', $html );
-		self::assertStringContainsString( 'class="button hide-if-no-js" data-ran-booster-notice-preference-mode="dismiss"', $html );
-		self::assertSame( 2, substr_count( $html, 'hide-if-no-js' ) );
-		self::assertStringNotContainsString( 'class="button button-primary"', $html );
+		self::assertStringContainsString( 'class="' . \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', true ) . ' ran-wp-ui-notice__action-button hide-if-no-js" data-ran-booster-notice-preference-mode="snooze"', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-notice-preference-mode="dismiss"', $html );
+		self::assertStringNotContainsString( 'Dismiss this reminder', $html );
+		self::assertSame( 1, substr_count( $html, 'hide-if-no-js' ) );
+		self::assertStringNotContainsString( 'class="button', $html );
 
 		$GLOBALS['ran_booster_repository_admin_allowed'] = false;
 		ob_start();
@@ -739,6 +746,9 @@ final class CredentialExpiryReminderTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-secrets-storage-notice' ) );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Booster cannot read saved credentials.</div>', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>', $html );
 		self::assertStringContainsString( 'Credential-backed operations remain paused', $html );
 		self::assertStringContainsString( 'Booster cannot read saved credentials.', $html );
 		self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-storage', $html );

@@ -425,9 +425,9 @@ final class OverviewPresenterTest extends TestCase {
 			array( 'Failed', 'Review', 'GitHub: 2 credentials', 'GitHub: urgent-token', 'Bitbucket: expired-token' ),
 			array_column( $attention['items'], 'label' )
 		);
-		// Update failure reads "Update failed" alone with no cause suffix; credential rows use "Credential expired" / "Credential expiring".
+		// Update failure reads "Update failed" alone with no cause suffix; single non-expired credential rows include their countdown detail.
 		self::assertSame(
-			array( 'Update failed', 'Needs review', 'Credential expired', 'Credential expiring', 'Credential expired' ),
+			array( 'Update failed', 'Needs review', 'Credential expired', 'Credential expiring · badge-urgent', 'Credential expired' ),
 			array_column( $attention['items'], 'badge' )
 		);
 		self::assertSame(
@@ -450,7 +450,7 @@ final class OverviewPresenterTest extends TestCase {
 		$result = $this->present( $this->plugins( $plugins ), $this->themes( array() ), null, $credentials );
 		self::assertFalse( $result['attention']['updates_available'] );
 		self::assertSame(
-			array( 'Credential expired', 'Credential expiring', 'Credential expired', 'Credential expiring', 'Credential expiring' ),
+			array( 'Credential expired', 'Credential expiring · badge-urgent', 'Credential expired', 'Credential expiring · badge-urgent', 'Credential expiring · badge-warning' ),
 			array_column( $result['attention']['items'], 'badge' )
 		);
 	}

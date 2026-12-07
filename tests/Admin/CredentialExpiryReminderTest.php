@@ -109,7 +109,8 @@ final class CredentialExpiryReminderTest extends TestCase {
 			$GLOBALS['ran_booster_repository_admin_user_meta'],
 			$GLOBALS['ran_booster_repository_admin_user_meta_write_fails'],
 			$GLOBALS['ran_booster_admin_test_translations'],
-			$GLOBALS['ran_booster_repository_admin_translations']
+			$GLOBALS['ran_booster_repository_admin_translations'],
+			$GLOBALS['ran_booster_storage_test_options'][ \RAN\Admin\OnboardingPresenter::PRESENTATION_OPTION ]
 		);
 
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the shared WordPress database double.
@@ -603,7 +604,8 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertSame( 2, substr_count( $html, 'hide-if-no-js' ) );
 		self::assertStringNotContainsString( 'class="button', $html );
 
-		// Overview suppresses the duplicate reminder banner while still capturing overview_summary() for Needs attention.
+		// Overview dashboard suppresses the duplicate reminder banner while still capturing overview_summary() for Needs attention.
+		$GLOBALS['ran_booster_storage_test_options'][ \RAN\Admin\OnboardingPresenter::PRESENTATION_OPTION ] = 'dashboard';
 		foreach ( array( '', 'overview' ) as $overview_tab ) {
 			if ( '' === $overview_tab ) {
 				unset( $_GET['tab'] );
@@ -611,10 +613,19 @@ final class CredentialExpiryReminderTest extends TestCase {
 				$_GET['tab'] = $overview_tab;
 			}
 			$overview_notice = new CredentialExpiryNotice( $this->reminders() );
-			self::assertFalse( $overview_notice->should_render(), 'Overview tab "' . $overview_tab . '" suppresses the duplicate banner.' );
+			self::assertFalse( $overview_notice->should_render(), 'Overview dashboard tab "' . $overview_tab . '" suppresses the duplicate banner.' );
 			self::assertSame( 'captured', $overview_notice->overview_summary()['status'] );
 			self::assertSame( 1, $overview_notice->overview_summary()['total'] );
 		}
+
+		// Overview onboarding guide has no Needs attention card, so keep the reminder banner visible there.
+		foreach ( array( 'onboarding', 'automatic' ) as $onboarding_mode ) {
+			$GLOBALS['ran_booster_storage_test_options'][ \RAN\Admin\OnboardingPresenter::PRESENTATION_OPTION ] = $onboarding_mode;
+			$_GET['tab']       = 'overview';
+			$onboarding_notice = new CredentialExpiryNotice( $this->reminders() );
+			self::assertTrue( $onboarding_notice->should_render(), 'Overview mode "' . $onboarding_mode . '" keeps the reminder banner visible.' );
+		}
+		unset( $GLOBALS['ran_booster_storage_test_options'][ \RAN\Admin\OnboardingPresenter::PRESENTATION_OPTION ] );
 		$_GET['tab'] = 'gh';
 
 		// Multiple expiring credentials keep the link-styled snooze action in the notice actions row.

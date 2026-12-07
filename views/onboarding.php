@@ -247,7 +247,7 @@ $has_overview_attention        = $overview_inventory_incomplete
 								<div class="ran-booster-onboarding__step-header">
 									<h4 class="ran-booster-onboarding__step-title"><?php esc_html_e( 'Secure storage', 'ran-booster' ); ?></h4>
 									<?php if ( $onboarding_storage_optional ) { ?>
-										<span class="ran-booster-onboarding__step-meta"><?php esc_html_e( "When you're ready", 'ran-booster' ); ?></span>
+										<?php echo \RAN\Admin\Component\StatusBadge::for_intent( __( "When you're ready", 'ran-booster' ), 'none' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
 									<?php } else { ?>
 										<?php $overview_storage_label = $overview_storage_labels[ $overview_storage_status ] ?? __( 'Status unknown', 'ran-booster' ); ?>
 										<?php $onboarding_storage_badge_intent = 'unsupported' === $overview_storage_status ? 'medium' : (string) ( $overview_storage_intents[ $overview_storage_status ] ?? 'none' ); ?>
@@ -280,7 +280,7 @@ $has_overview_attention        = $overview_inventory_incomplete
 							<div class="ran-booster-onboarding__step-body">
 								<div class="ran-booster-onboarding__step-header">
 									<h4 class="ran-booster-onboarding__step-title"><?php esc_html_e( 'Moving to or from another site', 'ran-booster' ); ?></h4>
-									<span class="ran-booster-onboarding__step-meta"><?php esc_html_e( "When you're ready", 'ran-booster' ); ?></span>
+									<?php echo \RAN\Admin\Component\StatusBadge::for_intent( __( "When you're ready", 'ran-booster' ), 'none' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
 								</div>
 								<p class="ran-booster-onboarding__step-description"><?php esc_html_e( 'Export or import a Booster Blueprint with Transporter.', 'ran-booster' ); ?></p>
 							</div>

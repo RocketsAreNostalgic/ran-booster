@@ -87,8 +87,8 @@ final class CredentialExpiryNotice {
 			return false;
 		}
 
-		// Overview surfaces expiring credentials in its Needs attention card; suppress the duplicate banner there after capturing snapshot().
-		if ( self::is_overview_screen() ) {
+		// Overview dashboard surfaces expiring credentials in its Needs attention card; suppress the duplicate banner there after capturing snapshot().
+		if ( self::is_overview_dashboard_screen() ) {
 			return false;
 		}
 
@@ -186,7 +186,7 @@ final class CredentialExpiryNotice {
 		return $this->reminders->visible( $affected, $user_id, $scope, new NoticePreference() );
 	}
 
-	private static function is_overview_screen(): bool {
+	private static function is_overview_dashboard_screen(): bool {
 		$screen    = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
 		$screen_id = self::screen_id_from( $screen );
 		if ( 'toplevel_page_ran-booster' !== $screen_id && 'toplevel_page_ran-booster-network' !== $screen_id ) {
@@ -195,8 +195,14 @@ final class CredentialExpiryNotice {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only Overview tab routing check.
 		$raw_tab = isset( $_GET['tab'] ) && is_string( $_GET['tab'] ) ? wp_unslash( $_GET['tab'] ) : '';
 		$tab     = strtolower( trim( $raw_tab ) );
+		if ( '' !== $tab && 'overview' !== $tab ) {
+			return false;
+		}
+		$presentation = function_exists( 'get_option' )
+			? \get_option( OnboardingPresenter::PRESENTATION_OPTION )
+			: false;
 
-		return '' === $tab || 'overview' === $tab;
+		return ! in_array( $presentation, array( 'onboarding', 'automatic' ), true );
 	}
 
 	private static function is_settings_screen(): bool {

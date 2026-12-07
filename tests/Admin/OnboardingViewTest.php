@@ -109,13 +109,13 @@ final class OnboardingViewTest extends TestCase {
 		self::assertSame( 'Not set up', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="package"]//span[@class="ran-booster-onboarding__step-icon"]/span[@class="screen-reader-text"])' ) );
 
 		self::assertSame( 'Secure storage', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//h4)' ) );
-		self::assertSame( "When you're ready", $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//span[@class="ran-booster-onboarding__step-meta"])' ) );
+		self::assertSame( "When you're ready", $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//span[@data-ran-booster-badge and @data-ran-booster-badge-intent="none"])' ) );
 		self::assertSame( 'Optional', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//span[@class="ran-booster-onboarding__step-icon"]/span[@class="screen-reader-text"])' ) );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="storage"]//*[@data-ran-booster-badge])' ), 'Unset storage shows no warning badge on onboarding.' );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="storage"]//*[@data-ran-booster-storage-status or (@data-ran-booster-badge and @data-ran-booster-badge-intent!="none")])' ), 'Unset storage shows no warning badge on onboarding.' );
 		self::assertSame( '/settings#ran-booster-storage', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//a[text()="Review storage"]/@href)' ) );
 
 		self::assertSame( 'Moving to or from another site', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="migration"]//h4)' ) );
-		self::assertSame( "When you're ready", $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="migration"]//span[@class="ran-booster-onboarding__step-meta"])' ) );
+		self::assertSame( "When you're ready", $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="migration"]//span[@data-ran-booster-badge and @data-ran-booster-badge-intent="none"])' ) );
 		self::assertSame( 'Optional', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="migration"]//span[@class="ran-booster-onboarding__step-icon"]/span[@class="screen-reader-text"])' ) );
 		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=portability', $xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="migration"]//a[text()="Transporter"]/@href)' ) );
 
@@ -1854,7 +1854,7 @@ final class OnboardingViewTest extends TestCase {
 
 	public function test_expiry_rows_render_tiles_with_date_tone_and_review_button(): void {
 		foreach ( array(
-			'expired' => array( 'critical', 'error', 'Expired', 'Credential expired', true ),
+			'expired' => array( 'critical', 'error', 'Expired 2026-11-02', 'Credential expired', true ),
 			'urgent'  => array( 'critical', 'error', 'Expires tomorrow', 'Credential expiring · Expires tomorrow', true ),
 			'warning' => array( 'warning', 'warning', 'Expires in 22 days', 'Credential expiring · Expires in 22 days', false ),
 		) as $stage => list( $severity, $icon_status, $badge_label, $condition, $danger_border ) ) {
@@ -2434,7 +2434,7 @@ final class OnboardingViewTest extends TestCase {
 		self::assertStringNotContainsString( 'create-secure-storage', $disabled_html );
 		self::assertStringNotContainsString( 'ran-booster-create-secure-storage', $disabled_html );
 		self::assertSame( 1.0, $disabled_xpath->evaluate( 'count(//li[@data-ran-booster-onboarding-step="storage"]//a[@href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage" and text()="Review storage"])' ) );
-		self::assertSame( "When you're ready", $disabled_xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//span[@class="ran-booster-onboarding__step-meta"])' ) );
+		self::assertSame( "When you're ready", $disabled_xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//span[@data-ran-booster-badge and @data-ran-booster-badge-intent="none"])' ) );
 		self::assertSame(
 			'Only needed for private repositories or Push-to-Deploy. This site does not allow file changes, so Booster cannot set up encrypted storage automatically. Review storage for manual setup instructions.',
 			trim( (string) $disabled_xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//p[@class="ran-booster-onboarding__step-description"])' ) )

@@ -395,17 +395,23 @@
 	padding: 0;
 	border: 0;
 	background: transparent;
-	color: var(--ran-booster-link-strong);
+	color: var(--wpds-color-foreground-interactive-brand);
 	font: inherit;
 	text-decoration: underline;
 	text-underline-offset: 2px;
 	cursor: pointer;
 }
 
+.ran-booster-admin .ran-booster-notice-snooze-link:hover,
+.ran-wp-ui-notice[data-ran-booster-ui-notice-scope="global"]
+	.ran-booster-notice-snooze-link:hover {
+	color: var(--wpds-color-foreground-interactive-brand-active);
+}
+
 .ran-booster-admin .ran-booster-notice-snooze-link:focus-visible,
 .ran-wp-ui-notice[data-ran-booster-ui-notice-scope="global"]
 	.ran-booster-notice-snooze-link:focus-visible {
-	outline: 2px solid var(--ran-booster-link-strong);
+	outline: 2px solid var(--wpds-color-foreground-interactive-brand);
 	outline-offset: 2px;
 	border-radius: var(--ran-booster-radius-control);
 }

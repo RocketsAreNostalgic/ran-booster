@@ -675,13 +675,14 @@ final readonly class OnboardingPresenter {
 			$critical       = in_array( $bucket['stage'], array( 'expired', 'urgent' ), true );
 			$formatted_date = self::format_site_date( self::earliest_expiry_date( array_column( $bucket['entries'], 'expires_at' ) ) );
 			if ( 1 === $count ) {
-				$detail        = $bucket['entries'][0]['badge_label'];
-				$row_condition = '' !== $detail
-					&& 0 !== strcasecmp( $detail, $condition )
-					&& ! ( $is_expired && 'expired' === strtolower( $detail ) )
-					? $condition . ' · ' . $detail
-					: $condition;
-				$items[]       = array(
+				$detail = $bucket['entries'][0]['badge_label'];
+				if ( ! $is_expired && '' !== $detail && 0 !== strcasecmp( $detail, $condition ) ) {
+					/* translators: 1: short expiry condition label, 2: expiry countdown detail. */
+					$row_condition = sprintf( _x( '%1$s · %2$s', 'credential expiry status and countdown', 'ran-booster' ), $condition, $detail );
+				} else {
+					$row_condition = $condition;
+				}
+				$items[] = array(
 					'label'         => $bucket['provider_label'] . ': ' . $bucket['entries'][0]['label'],
 					'url'           => $bucket['entries'][0]['url'],
 					'badge'         => $row_condition,

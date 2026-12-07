@@ -2399,11 +2399,6 @@ label + .ran-booster-secret-field {
 	line-height: var(--ran-booster-line-height-heading);
 }
 
-.ran-booster-admin .ran-booster-onboarding__step-meta {
-	color: var(--ran-booster-text-subtle);
-	font-size: var(--ran-booster-font-size-sm);
-}
-
 .ran-booster-admin .ran-booster-onboarding__step-description {
 	margin-block: var(--ran-booster-space-4) 0;
 	margin-inline: 0;

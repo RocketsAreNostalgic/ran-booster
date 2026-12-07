@@ -153,7 +153,7 @@ for (const picker of ['managed', 'prospective']) {
 			const form={querySelector:()=>({value:'example'})};
 			const hasSubdirectory=()=>false, providerSupported=()=>true;
 			const forceBranchForSubdirectory=()=>{}, forceBranchForUnsupportedProvider=()=>{};
-			const clearChosen=()=>{}, clearError=()=>{}, setListBusy=()=>{};
+			const clearChosen=()=>{}, clearError=()=>{}, setListBusy=()=>{}, syncReviewButton=()=>{}; const { __, sprintf } = wp.i18n;
 			const showPlaceholder=()=>{}, setStatus=()=>{}, setChecking=()=>{}, showUnavailable=()=>{}, showError=()=>{};
 			const showCandidates=()=>{}, inspect=()=>{};
 			const candidateElements=new Map(); let selectedOutcome=null;
@@ -1166,22 +1166,25 @@ for (const enhanced of [true, false]) {
 			};
 		}
 		const review = { hidden: false };
+		const reviewCalls = [];
 		const list = Function(
 			'candidateList',
 			'review',
+			'syncReviewButton',
 			'window',
 			'wp',
 			'request',
-			`let sequence = 0, selected = null; const clearChosen=()=>{}, clearError=()=>{}, setListBusy=()=>{}, setStatus=()=>{}, showError=()=>{}, showPlaceholder=()=>{}; const candidates=null, observations=null; const renderListingObservations=()=>{}; ${declaration('list')} return list;`
+			`let sequence = 0, selected = null; const branch = false; const clearChosen=()=>{}, clearError=()=>{}, setListBusy=()=>{}, setStatus=()=>{}, showError=()=>{}, showPlaceholder=()=>{}; const candidates=null, observations=null; const renderListingObservations=()=>{}; const __ = wp.i18n.__; ${declaration('list')} return list;`
 		)(
 			candidateList,
 			review,
+			(state) => reviewCalls.push(state),
 			window,
 			{ i18n: { __: (text) => text } },
 			async () => ({ successful: false })
 		);
 		await list();
-		assert.equal(review.hidden, true);
+		assert.equal(reviewCalls.at(-1)?.enabled, false);
 		assert.deepEqual(order, [enhanced ? 'htmx-swap' : 'native-clear']);
 	});
 }
@@ -1484,6 +1487,7 @@ test('managed release browser populates go-back stable version on Automatic when
 			`
 			let sequence = 0;
 			let selected = null;
+			const syncReviewButton = () => {};
 			const createElement = () => ({
 				className: '',
 				dataset: {},

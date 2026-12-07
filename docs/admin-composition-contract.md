@@ -1260,9 +1260,26 @@ they apply to, and keeps Save and Apply in one predictable place.
     buttons are disabled and reference the card's single site info notice via
     `aria-describedby` (#1418).
 
+13. Update source card footer band
+    (`.ran-booster-card-footer.ran-booster-update-source__footer`): sits at the
+    bottom of the package edit **Update source** card and holds commit actions
+    only (#894, #1428). On Releases packages it fires
+    `ran_booster_admin_update_source_actions` to render start-aligned
+    `Review <version>` (primary only when the selected release is newer than
+    installed; secondary for a reinstall or older release; disabled with a
+    reason and never hidden when unavailable, empty, or without JavaScript,
+    alongside `Update to %s` while WordPress holds a native offer) and an
+    end-aligned `Open WordPress updates` link
+    (`.ran-booster-card-footer > .ran-booster-update-source__footer-end`,
+    `margin-inline-start: auto`).
+    On Branch packages it renders `Reinstall` (preserving its `AlertDialog`
+    confirmation and no-JS direct submit). `Check now` remains in the readiness
+    disclosure footer band rather than this card footer.
+
 | Surface | Screen | Placement |
 | --- | --- | --- |
-| Card footer | Edit plugin and theme, Save plugin settings and Install another | Start, primary first |
+| Card footer | Edit plugin and theme, Save plugin settings, Activate (when inactive) and Install another | Start, primary first |
+| Card footer band | Edit plugin and theme, Update source (`Review <version>` and end-aligned `Open WordPress updates` on Releases; `Reinstall` on Branch) | Start, commit actions only, with end-aligned `Open WordPress updates` link on Releases |
 | Card footer band | Settings, History Save changes | Start, in the footer band |
 | Card footer band | Transporter Open and Create | Start, in the footer band |
 | Card footer band | Install plugin and theme, Package operation | Start, primary first; shown only for a Branch source |
@@ -1868,11 +1885,23 @@ facts. An absent or failed rendering callback does not establish provider incapa
 ## Package screen anatomy
 
 Plugin and theme installation and management use the same information
-architecture. Core renders, in order: page identity, **Repository
-configuration**, **Advanced settings** with **Package source**, source-specific
-settings and readiness, **Package operation**, any bounded management-only
-sections, and **Danger zone**. Add-ons contribute inside those Core-owned
-regions; they do not create a parallel installation or management layout.
+architecture. On **Edit plugin** and **Edit theme**, Core renders, in order:
+page identity, **Repository**, **Update source** (heading, source summary line
+and status pill, showing only the active source's content in the fixed order:
+switch controls, readiness disclosure — including the retained **Branch
+readiness** disclosure inside a Releases package's Branch switch panel — the
+source's own settings — **Release track** with no buttons or footer band, or
+the compact **Branch deployment settings** disclosure that starts closed and
+opens automatically on unsaved changes or validation errors — and the
+**Update source** footer band holding commit actions only), **Updates** (the
+Updates select labelled by the card heading via `aria-labelledby`, with its
+hint linked via `aria-describedby` and any pause/local-development notices),
+the page footer (`Save`, optional `Activate`, and `Install another`), any
+bounded management-only sections, and **Danger zone** (#894, #1428). On
+**Install plugin** and **Install theme**, Core retains **Repository
+configuration**, **Advanced settings**, and **Package operation**. Add-ons
+contribute inside those Core-owned regions; they do not create a parallel
+installation or management layout.
 
 The lifecycle changes available controls, not their order:
 
@@ -1978,10 +2007,22 @@ do_action(
 	$package,
 	$page_url
 );
+
+do_action(
+	'ran_booster_admin_update_source_actions',
+	$current_source,
+	$selected_source,
+	$type,
+	$identifier,
+	$source_revision
+);
 ```
 
 The advanced action is only for source-specific fields such as branch,
-subdirectory, release track and exact candidate selection. Add-ons may filter
+subdirectory, release track and exact candidate selection. The
+`ran_booster_admin_update_source_actions` action renders source-specific commit
+actions inside the **Update source** footer band on managed package edit
+screens (#1428). Add-ons may filter
 `ran_booster_admin_package_advanced_source_summary` with the same mode, type,
 selected source and projection arguments, but must return one bounded
 plain-text summary.

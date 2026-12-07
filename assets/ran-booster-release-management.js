@@ -324,9 +324,31 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 	const message = managedBrowser.querySelector(
 		'[data-ran-booster-managed-release-message]'
 	);
-	const review = managedBrowser.querySelector(
-		'[data-ran-booster-managed-release-review]'
-	);
+	const review = branch
+		? null
+		: managedBrowser.querySelector(
+				'[data-ran-booster-managed-release-review]'
+			) ||
+			managedBrowser
+				.closest?.('#ran-booster-advanced-source-settings')
+				?.querySelector?.(
+					'[data-ran-booster-managed-release-review]'
+				) ||
+			document.querySelector?.(
+				'[data-ran-booster-managed-release-review]'
+			) ||
+			null;
+	const reviewWrapper =
+		review?.closest?.('.ran-booster-reason-tooltip') || null;
+	const reviewReason =
+		reviewWrapper?.querySelector?.(
+			'[data-ran-booster-managed-release-review-reason]'
+		) ||
+		reviewWrapper?.querySelector?.('[role="tooltip"]') ||
+		document.querySelector?.(
+			'[data-ran-booster-managed-release-review-reason]'
+		) ||
+		null;
 	const errorNotice = managedBrowser.querySelector(
 		'[data-ran-booster-managed-release-error]'
 	);
@@ -343,13 +365,62 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			message.textContent = text;
 		}
 	};
-	const promptReview = () => {
-		if (review && selected) {
-			review.textContent = sprintf(
-				/* translators: %s: selected release version. */
-				__('Review release %s', 'ran-booster'),
-				selected.candidate.version
+	const defaultReviewLabel = () => __('Review release', 'ran-booster');
+	const syncReviewButton = ({
+		enabled = false,
+		label = defaultReviewLabel(),
+		primary = false,
+		reason = '',
+	} = {}) => {
+		if (!review) {
+			return;
+		}
+		review.hidden = false;
+		review.textContent = label;
+		review.setAttribute('aria-disabled', enabled ? 'false' : 'true');
+		review.classList?.toggle?.('is-solid', enabled && primary);
+		review.classList?.toggle?.('is-outline', !enabled || !primary);
+		if (enabled) {
+			reviewWrapper?.removeAttribute?.('data-ran-booster-reason-tooltip');
+			review.removeAttribute('aria-describedby');
+			review.removeAttribute('title');
+			if (reviewReason) {
+				reviewReason.hidden = true;
+			}
+			return;
+		}
+		const reasonText =
+			reason ||
+			__(
+				'Select a release from the list above to review it.',
+				'ran-booster'
 			);
+		if (reviewReason) {
+			reviewReason.textContent = reasonText;
+			reviewReason.hidden = true;
+		}
+		reviewWrapper?.setAttribute?.('data-ran-booster-reason-tooltip', '');
+		if (reviewReason?.id) {
+			review.setAttribute('aria-describedby', reviewReason.id);
+		}
+		if (window.ranBoosterReasonTooltipInitialized === true) {
+			review.removeAttribute('title');
+		} else {
+			review.setAttribute('title', reasonText);
+		}
+	};
+	const promptReview = () => {
+		if (selected) {
+			const isNewer = selected.candidate.version_relationship === 'newer';
+			syncReviewButton({
+				enabled: true,
+				label: sprintf(
+					/* translators: %s: selected release version. */
+					__('Review %s', 'ran-booster'),
+					selected.candidate.version
+				),
+				primary: isNewer,
+			});
 		}
 		setStatus(__('Releases loaded', 'ran-booster'), '');
 	};
@@ -377,10 +448,14 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		if (candidates) {
 			candidates.disabled = busy;
 		}
-		review?.setAttribute(
-			'aria-disabled',
-			busy || !selected ? 'true' : 'false'
-		);
+		if (busy) {
+			syncReviewButton({
+				enabled: false,
+				reason: __('Loading releases…', 'ran-booster'),
+			});
+		} else if (selected) {
+			promptReview();
+		}
 	};
 	const request = async (operation, extra = {}) => {
 		const data = new FormData();
@@ -472,7 +547,8 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const button = document.createElement('button');
 		button.type = 'submit';
 		button.className = review.className;
-		button.classList.replace('is-outline', 'is-solid');
+		button.classList?.remove?.('is-outline');
+		button.classList?.add?.('is-solid');
 		button.setAttribute('form', form.id);
 		if (relationship === 'older') {
 			const warning = document.createElement('p');
@@ -561,6 +637,8 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const cancel = document.createElement('button');
 		cancel.type = 'button';
 		cancel.className = review.className;
+		cancel.classList?.remove?.('is-solid');
+		cancel.classList?.add?.('is-outline');
 		cancel.textContent = __('Cancel', 'ran-booster');
 		footer.append(cancel);
 		chosenHost.append(body, footer);
@@ -653,6 +731,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			}
 			const { version, version_relationship: relationship } =
 				response.data;
+			candidate.version_relationship = relationship;
 			renderRelationship(relationship, version);
 			if (input.disabled) {
 				input.checked = false;
@@ -660,18 +739,26 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			}
 			const fields = response.data.chosen_install;
 			if (!canInspect(relationship) || !version) {
-				outcome.textContent =
+				const blockedReason =
 					relationship === 'older'
 						? __(
 								'Downgrades are unavailable for this package.',
 								'ran-booster'
 							)
 						: __('Version comparison unavailable', 'ran-booster');
-				review.setAttribute(
-					'aria-disabled',
-					selected ? 'false' : 'true'
-				);
+				outcome.textContent = blockedReason;
+				if (!selected) {
+					syncReviewButton({
+						enabled: false,
+						reason: blockedReason,
+					});
+				} else {
+					promptReview();
+				}
 				return;
+			}
+			if (selected) {
+				promptReview();
 			}
 			outcome.textContent = sprintf(
 				/* translators: 1: installed package version, 2: selected release version. */
@@ -731,9 +818,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const current = ++sequence;
 		renderListingObservations(observations);
 		selected = null;
-		if (review) {
-			review.hidden = true;
-		}
 		clearError();
 		setListBusy(true);
 		if (candidateList) {
@@ -816,6 +900,15 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					wp.i18n.__('No eligible releases found', 'ran-booster'),
 					empty.textContent
 				);
+				if (!branch) {
+					syncReviewButton({
+						enabled: false,
+						reason: __(
+							'No eligible releases are available to review.',
+							'ran-booster'
+						),
+					});
+				}
 				renderListingObservations(observations, response.data, branch);
 				return;
 			}
@@ -826,6 +919,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			const inspectable = releases.filter((candidate) =>
 				canInspect(candidate.version_relationship)
 			);
+			const newerCandidate = inspectable.find(
+				(candidate) => candidate.version_relationship === 'newer'
+			);
 			const preferredCandidate = branch
 				? releases.find(
 						(candidate) => candidate.latest_eligible === true
@@ -834,7 +930,8 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			const installedCandidate = releases.find(
 				(candidate) => candidate.version_relationship === 'same'
 			);
-			const preselected = installedCandidate || inspectable[0];
+			const preselected =
+				newerCandidate || installedCandidate || inspectable[0];
 			const visible = [preferredCandidate];
 			if (installedCandidate && !visible.includes(installedCandidate)) {
 				visible.push(installedCandidate);
@@ -1059,15 +1156,19 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			if (branch) {
 				setStatus(__('Releases loaded', 'ran-booster'), '');
 			} else if (selected) {
-				if (review) {
-					review.hidden = false;
-				}
 				promptReview();
 			} else if (
 				releases.some(
 					(candidate) => candidate.version_relationship !== 'older'
 				)
 			) {
+				syncReviewButton({
+					enabled: false,
+					reason: __(
+						'Version comparison unavailable.',
+						'ran-booster'
+					),
+				});
 				setStatus(
 					__('Version comparison unavailable', 'ran-booster'),
 					__(
@@ -1076,6 +1177,13 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					)
 				);
 			} else {
+				syncReviewButton({
+					enabled: false,
+					reason: __(
+						'No current or newer release is available to review.',
+						'ran-booster'
+					),
+				});
 				if (
 					managedBrowser.dataset.ranBoosterManagedReleaseChannel ===
 					'prerelease'
@@ -1124,6 +1232,15 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					'Booster did not receive a usable response from this site. Refresh the page and try again.',
 					'ran-booster'
 				);
+				if (!branch) {
+					syncReviewButton({
+						enabled: false,
+						reason: __(
+							'Releases could not be loaded. Use Check now and try again.',
+							'ran-booster'
+						),
+					});
+				}
 				showError(failureMessage, lookupHint);
 				setStatus(
 					wp.i18n.__(
@@ -1171,6 +1288,14 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				if (!sequence) {
 					list();
 				}
+			} else if (!branch && !sequence) {
+				syncReviewButton({
+					enabled: false,
+					reason: __(
+						'Open Release track to load releases.',
+						'ran-booster'
+					),
+				});
 			}
 		};
 		const observer = new window.MutationObserver(loadWhenOpen);

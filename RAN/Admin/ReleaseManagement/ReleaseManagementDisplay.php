@@ -28,6 +28,26 @@ final class ReleaseManagementDisplay {
 
 
 	/**
+	 * Single source of truth for whether the managed release browser and footer Review action can run.
+	 *
+	 * @param array<string, string> $nonce_actions
+	 */
+	public static function managed_browser_enabled(
+		?ReleaseTrackingStatus $status,
+		array $nonce_actions,
+		?string $repository_blocker = null
+	): bool {
+		if ( null === $status || 'release_asset' !== $status->source() || ! $status->eligibility()->eligible() ) {
+			return false;
+		}
+		$blocker = $repository_blocker ?? ReleaseTrackingOperations::repository_blocker( $status );
+
+		return '' === $blocker
+			&& '' !== ( $nonce_actions['list_candidates'] ?? '' )
+			&& '' !== ( $nonce_actions['inspect_candidate'] ?? '' );
+	}
+
+	/**
 	 * @param array<string,string> $nonce_actions
 	 * @param list<array{name:string,url:string,type:string,view_all?:bool}> $repository_conflict
 	 * @param array{relationship:'newer'|'same'|'older',channel:'stable'|'prerelease',installed_version:string,release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,fallback_message:string,confirmed_installed_version?:string,matching_release?:array{relationship:'same',release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,confirmed_installed_version:string}}|null $switch_confirmation
@@ -126,16 +146,9 @@ final class ReleaseManagementDisplay {
 		$recheck_enabled           = $status_available && 'branch' === $source;
 		$refresh_enabled           = null !== $refresh_nonce_action && ! $repository_blocked;
 		$recheck_reason            = __( 'Available once release status is available.', 'ran-booster' );
-		$browser_enabled           = $status_available
-			&& 'release_asset' === $source
-			&& $eligibility->eligible()
-
-			&& '' !== ( $nonce_actions['list_candidates'] ?? '' )
-
-			&& '' !== ( $nonce_actions['inspect_candidate'] ?? '' )
-			&& ! $repository_blocked;
-		$status_notice_visible = $status_available && 'release_asset' === $source && '' !== $failure_code && ! $repository_blocked && ! $this->eligibility_explains_failure( $status );
-		$readiness_context     = array(
+		$browser_enabled           = self::managed_browser_enabled( $status, $nonce_actions, $repository_blocker );
+		$status_notice_visible     = $status_available && 'release_asset' === $source && '' !== $failure_code && ! $repository_blocked && ! $this->eligibility_explains_failure( $status );
+		$readiness_context         = array(
 			'repository_blocker'     => $repository_blocker,
 			'updates_forced_off'     => $updates_forced_off,
 			'manage_credentials_url' => $manage_credentials_url,
@@ -395,7 +408,7 @@ final class ReleaseManagementDisplay {
 			</details></div>
 		</section>
 		<div data-ran-booster-ui-disclosure="package-release-track" data-ran-booster-ui-disclosure-density="prominent">
-		<details id="ran-booster-release-track-settings" class="ran-booster-settings-disclosure ran-booster-release-track-section ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure<?php echo '' !== $browse_message || array() !== $browse_candidates ? ' open' : ''; ?>>
+		<details id="ran-booster-release-track-settings" class="ran-booster-settings-disclosure ran-booster-release-track-section ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure<?php echo 'release_asset' === $source || '' !== $browse_message || array() !== $browse_candidates ? ' open' : ''; ?>>
 			<summary>
 				<h3 class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Release track', 'ran-booster' ); ?></h3>
 				<small class="ran-booster-advanced-source-summary" data-ran-booster-ui-disclosure-meta>
@@ -685,7 +698,6 @@ final class ReleaseManagementDisplay {
 				<div data-ran-booster-managed-release-candidate-list></div>
 			</fieldset>
 			<?php if ( $enabled && null === $branch_channel ) { ?>
-				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" hidden aria-disabled="true" data-ran-booster-managed-release-review><?php esc_html_e( 'Review selected release', 'ran-booster' ); ?></button>
 				<div hidden data-ran-booster-managed-release-chosen></div>
 			<?php } ?>
 			<div class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-managed-release-status>
@@ -697,22 +709,65 @@ final class ReleaseManagementDisplay {
 		<?php
 	}
 
-	/** Renders the current native offer in Package operations, including when scripts are unavailable. */
+	/**
+	 * Renders the Update source footer actions for a Releases package:
+	 * Review <version> (plus Update to %s while a native offer is active) on the left,
+	 * and Open WordPress updates on the right (#894, #1428).
+	 */
+	public function render_update_source_actions(
+		?ReleaseTrackingStatus $status,
+		bool $updates_forced_off = false,
+		bool $review_available = false,
+		string $type = 'plugin'
+	): void {
+		$effective_type     = null !== $status ? $status->type() : $type;
+		$repository_blocker = null !== $status ? ReleaseTrackingOperations::repository_blocker( $status ) : '';
+		$review_reason      = '' !== $repository_blocker
+			? __( 'Resolve the repository notice above before reviewing a release.', 'ran-booster' )
+			: ( ! $review_available
+				? __( 'Release review is unavailable until release status and controls are ready.', 'ran-booster' )
+				: __( 'Select a release from the list above to review it. Requires JavaScript.', 'ran-booster' ) );
+		$updates_cap        = 'theme' === $effective_type ? 'update_themes' : 'update_plugins';
+		$updates_url        = current_user_can( $updates_cap )
+			? ( is_multisite() ? network_admin_url( 'update-core.php' ) : admin_url( 'update-core.php' ) )
+			: '';
+		?>
+		<div class="ran-booster-update-source__footer-start">
+			<span class="ran-booster-reason-tooltip" data-ran-booster-reason-tooltip>
+				<button
+					type="button"
+					class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"
+					aria-disabled="true"
+					aria-describedby="ran-booster-managed-release-review-reason"
+					title="<?php echo esc_attr( $review_reason ); ?>"
+					data-ran-booster-managed-release-review
+					data-ran-booster-review-available="<?php echo $review_available ? '1' : '0'; ?>"
+				><?php esc_html_e( 'Review release', 'ran-booster' ); ?></button>
+				<span id="ran-booster-managed-release-review-reason" class="ran-booster-reason-tooltip__bubble" role="tooltip" data-ran-booster-managed-release-review-reason hidden><?php echo esc_html( $review_reason ); ?></span>
+			</span>
+			<?php $this->render_native_update_action( $updates_forced_off ? null : $status ); ?>
+		</div>
+		<?php if ( '' !== $updates_url ) { ?>
+			<div class="ran-booster-update-source__footer-end">
+				<a class="ran-booster-update-source__updates-link" href="<?php echo esc_url( $updates_url ); ?>"><?php esc_html_e( 'Open WordPress updates', 'ran-booster' ); ?></a>
+			</div>
+		<?php } ?>
+		<?php
+	}
+
+	/** Renders the current native offer in the Update source footer when WordPress holds an authorized offer. */
 	public function render_native_update_action( ?ReleaseTrackingStatus $status ): void {
 		$version = null === $status ? '' : ManagedReleaseBrowserOperations::persisted_offer_version( $status );
 		$url     = null !== $status && '' !== $version ? $this->native_update_url( $status ) : '';
-		$class   = \RAN\Admin\Component\ButtonClasses::secondary( false, true );
-		if ( '' !== $url ) {
-			/* translators: %s: release version. */
-			$label = sprintf( __( 'Update to %s', 'ran-booster' ), $version );
-			?>
-			<a class="<?php echo esc_attr( $class . ' ran-booster-managed-release-native-update' ); ?>" href="<?php echo esc_url( $url ); ?>" data-ran-booster-managed-release-native-update><?php echo esc_html( $label ); ?></a>
-			<?php
-		} else {
-			?>
-			<a class="<?php echo esc_attr( $class . ' disabled ran-booster-managed-release-native-update' ); ?>" aria-disabled="true" tabindex="-1" data-ran-booster-managed-release-native-update><?php esc_html_e( 'Update now', 'ran-booster' ); ?></a>
-			<?php
+		if ( '' === $url ) {
+			return;
 		}
+		$class = \RAN\Admin\Component\ButtonClasses::secondary( false, true );
+		/* translators: %s: release version. */
+		$label = sprintf( __( 'Update to %s', 'ran-booster' ), $version );
+		?>
+		<a class="<?php echo esc_attr( $class . ' ran-booster-managed-release-native-update' ); ?>" href="<?php echo esc_url( $url ); ?>" data-ran-booster-managed-release-native-update><?php echo esc_html( $label ); ?></a>
+		<?php
 	}
 
 	private function native_update_url( ReleaseTrackingStatus $status ): string {
@@ -1046,7 +1101,7 @@ final class ReleaseManagementDisplay {
 			'heading' => __( 'Releases', 'ran-booster' ),
 			'badges'  => array(
 				array(
-					'label' => 'prerelease' === $status->channel() ? __( 'Preview', 'ran-booster' ) : __( 'Stable', 'ran-booster' ),
+					'label' => PackageStatusProjection::release_track_label( $status->channel(), true ),
 				),
 			),
 			'status'  => __( 'Active', 'ran-booster' ),

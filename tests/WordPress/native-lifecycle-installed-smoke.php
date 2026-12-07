@@ -343,10 +343,10 @@ foreach ( array( $ran_booster_items[ (int) $ran_booster_index - 1 ] ) as $ran_bo
 			throw new RuntimeException( 'The installed native manual plugin fixture is not active.' );
 		}
 		ob_start();
-		do_action( 'ran_booster_admin_package_operation_actions', 'release_asset', 'release_asset', $type, $ran_booster_identifier, 1 );
+		do_action( 'ran_booster_admin_update_source_actions', 'release_asset', 'release_asset', $type, $ran_booster_identifier, 1 );
 		$ran_booster_actions = (string) ob_get_clean();
 		if ( 1 !== preg_match( '/<a [^>]*href="([^"]+)" data-ran-booster-managed-release-native-update>Update to 2\.0\.0<\/a>/', $ran_booster_actions, $ran_booster_match ) ) {
-			throw new RuntimeException( 'The Package operations group rendered no version-labelled native link.' );
+			throw new RuntimeException( 'The Update source actions footer rendered no version-labelled native link.' );
 		}
 		$ran_booster_link  = html_entity_decode( $ran_booster_match[1], ENT_QUOTES | ENT_HTML5 );
 		$ran_booster_query = array();

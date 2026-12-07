@@ -961,6 +961,9 @@ final class PackageStatusProjection {
 		$deployed_commit        = is_string( $package_source['deployed_commit'] ?? null ) && '' !== $package_source['deployed_commit']
 			? $package_source['deployed_commit']
 			: null;
+		$deployed_at            = is_string( $package_source['deployed_at'] ?? null ) && '' !== trim( $package_source['deployed_at'] )
+			? trim( $package_source['deployed_at'] )
+			: null;
 		$submitted_policy       = isset( $submitted['deployment_policy'] ) && is_scalar( $submitted['deployment_policy'] )
 			? DeploymentPolicy::tryFrom( sanitize_key( wp_unslash( (string) $submitted['deployment_policy'] ) ) )
 			: null;
@@ -1125,6 +1128,77 @@ final class PackageStatusProjection {
 			? self::branch_source_summary( (string) $package->get_branch() )
 			: (string) ( $package_source_choices[ $package_current_source ]['heading'] ?? __( 'Unavailable update source', 'ran-booster' ) );
 
+		$release_summary                = is_array( $package_source['release_summary'] ?? null )
+			? $package_source['release_summary']
+			: null;
+		$update_source_update_available = $release_managed
+			&& is_array( $release_summary )
+			&& true === ( $release_summary['update_available'] ?? false );
+		$update_source_track_label      = '';
+		if ( $release_managed ) {
+			$installed_ver             = is_string( $release_summary['installed_version'] ?? null ) && '' !== trim( $release_summary['installed_version'] )
+				? trim( $release_summary['installed_version'] )
+				: trim( (string) $package->get_version() );
+			$channel_candidate         = $release_summary['channel'] ?? ( $package_source['channel'] ?? null );
+			$channel                   = is_string( $channel_candidate )
+				&& in_array( $channel_candidate, array( 'stable', 'prerelease' ), true )
+				? $channel_candidate
+				: null;
+			$track_label               = null !== $channel
+				? self::release_track_label( $channel, true )
+				: '';
+			$update_source_track_label = $track_label;
+			$bare_version              = ltrim( $installed_ver, 'vV' );
+			if ( '' !== $bare_version && '' !== $track_label ) {
+				$update_source_summary_detail = sprintf(
+					/* translators: 1: installed package version without leading v, 2: release track label such as Stable track or Preview track. */
+					esc_html__( 'v%1$s installed · %2$s', 'ran-booster' ),
+					esc_html( $bare_version ),
+					esc_html( $track_label )
+				);
+			} elseif ( '' !== $bare_version ) {
+				$update_source_summary_detail = sprintf(
+					/* translators: %s: installed package version without leading v. */
+					esc_html__( 'v%s installed', 'ran-booster' ),
+					esc_html( $bare_version )
+				);
+			} else {
+				$update_source_summary_detail = esc_html( $track_label );
+			}
+		} else {
+			$branch_label = '' !== trim( $saved_branch )
+				? trim( $saved_branch )
+				: __( 'repository default', 'ran-booster' );
+			if ( null !== $deployed_commit ) {
+				$deployed_ref = sprintf(
+					'<code class="ran-booster-update-source__summary-ref">%s</code>',
+					esc_html(
+						sprintf(
+							/* translators: 1: repository branch name, 2: short deployed commit hash. */
+							__( '%1$s @ %2$s', 'ran-booster' ),
+							$branch_label,
+							$deployed_commit
+						)
+					)
+				);
+				$deployed_date                = self::format_site_date( $deployed_at );
+				$update_source_summary_detail = '' !== $deployed_date
+					? sprintf(
+						/* translators: 1: monospace branch and short commit reference, 2: site-formatted date of the last deployment. */
+						esc_html__( '%1$s · deployed %2$s', 'ran-booster' ),
+						$deployed_ref,
+						esc_html( $deployed_date )
+					)
+					: $deployed_ref;
+			} else {
+				$update_source_summary_detail = sprintf(
+					/* translators: %s: repository branch name. */
+					esc_html__( '%s · not deployed by Booster yet', 'ran-booster' ),
+					esc_html( $branch_label )
+				);
+			}
+		}
+
 		$package_receiver_ready          = ! $provider_unavailable
 			&& $provider_webhook_available
 			&& is_array( $package_branch_readiness )
@@ -1175,6 +1249,10 @@ final class PackageStatusProjection {
 			'saved_subdirectory_value'            => $saved_subdirectory,
 			'saved_branch_value'                  => $saved_branch,
 			'package_deployed_commit'             => $deployed_commit,
+			'package_deployed_at'                 => $deployed_at,
+			'update_source_summary_detail'        => $update_source_summary_detail,
+			'update_source_track_label'           => $update_source_track_label,
+			'update_source_update_available'      => $update_source_update_available,
 			'deployment_policy'                   => $deployment_policy,
 			'stored_deployment_policy'            => $stored_deployment_policy,
 			'identifier_value'                    => $identifier_value,
@@ -1221,7 +1299,6 @@ final class PackageStatusProjection {
 			'word_press_action_url'               => $word_press_action_url,
 			'word_press_action_label'             => $word_press_action_label,
 			'word_press_screen_url'               => $word_press_screen_url,
-			'show_package_operation_actions'      => $show_branch_operations || ( is_string( $word_press_action_url ) && is_string( $word_press_action_label ) ),
 			'package_settings_save_label'         => 'plugin' === $package_view->get_type()
 				? __( 'Save plugin settings', 'ran-booster' )
 				: __( 'Save theme settings', 'ran-booster' ),
@@ -1297,18 +1374,9 @@ final class PackageStatusProjection {
 		return __( 'Credential missing', 'ran-booster' );
 	}
 
-	/**
-	 * Format a stored UTC branch-check timestamp for list display so it matches
-	 * Activity times (`Y-m-d H:i:s`, UTC) while keeping ISO-8601 in `<time datetime>`.
-	 *
-	 * @return array{display: string, datetime: string}
-	 */
-	private static function format_list_timestamp( ?string $value ): array {
+	private static function parse_utc_timestamp( ?string $value ): ?int {
 		if ( null === $value || '' === trim( $value ) ) {
-			return array(
-				'display'  => '',
-				'datetime' => '',
-			);
+			return null;
 		}
 		$trimmed   = trim( $value );
 		$timestamp = RepositoryBranchCheckEvidenceStore::utc_timestamp( $trimmed );
@@ -1318,6 +1386,33 @@ final class PackageStatusProjection {
 				$timestamp = $parsed->getTimestamp();
 			}
 		}
+
+		return $timestamp;
+	}
+
+	/** Format a stored UTC timestamp as a date-only string in the site's timezone and date format. */
+	private static function format_site_date( ?string $value ): string {
+		$timestamp = self::parse_utc_timestamp( $value );
+		if ( null === $timestamp ) {
+			return '';
+		}
+		$date_format = \get_option( 'date_format' );
+		$format      = is_string( $date_format ) && '' !== trim( $date_format )
+			? trim( $date_format )
+			: 'Y-m-d';
+		$formatted   = \wp_date( $format, $timestamp );
+
+		return is_string( $formatted ) ? trim( $formatted ) : '';
+	}
+
+	/**
+	 * Format a stored UTC branch-check timestamp for list display so it matches
+	 * Activity times (`Y-m-d H:i:s`, UTC) while keeping ISO-8601 in `<time datetime>`.
+	 *
+	 * @return array{display: string, datetime: string}
+	 */
+	private static function format_list_timestamp( ?string $value ): array {
+		$timestamp = self::parse_utc_timestamp( $value );
 		if ( null === $timestamp ) {
 			return array(
 				'display'  => '',

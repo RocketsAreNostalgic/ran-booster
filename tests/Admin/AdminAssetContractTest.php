@@ -744,7 +744,7 @@ final class AdminAssetContractTest extends TestCase {
 	public function test_disclosure_hosts_own_their_margins_and_prominent_rules_stay_scoped(): void {
 		$css = $this->asset( 'ran-booster/25-admin-primitives.css' );
 		self::assertStringContainsString( '> details[data-ran-booster-ui-disclosure-fallback] {' . "\n\t" . 'margin: 0;', $css );
-		foreach ( array( 'troubleshooting-logging', 'troubleshooting-evidence', 'provider-webhook-setup', 'package-advanced-settings', 'package-release-track', 'package-danger-zone' ) as $kind ) {
+		foreach ( array( 'troubleshooting-logging', 'troubleshooting-evidence', 'provider-webhook-setup', 'package-advanced-settings', 'package-branch-settings', 'package-release-track', 'package-danger-zone' ) as $kind ) {
 			self::assertStringContainsString( 'data-ran-booster-ui-disclosure="' . $kind . '"', $css, $kind );
 		}
 		foreach ( array( 'repository-webhook-setup', 'repository-release-readiness', 'repository-release-workflow' ) as $removed ) {
@@ -1097,27 +1097,17 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( 'margin-block: var(--ran-booster-space-4) 0;', $description );
 		self::assertStringContainsString( 'max-inline-size: none;', $description );
 
-		// The select owns its row at 40px; the old select-plus-action row is gone.
+		// The select owns its row at 40px; the old select-plus-action row and Package operation actions are gone.
 		self::assertStringContainsString( 'min-block-size: 40px;', $rule( $css, '\.ran-booster-admin \.ran-booster-deployment-policy-row > select' ) );
 		self::assertStringNotContainsString( 'deployment-policy-row--with-action', $css );
 		self::assertStringNotContainsString( 'package-operation-settings__body--split', $css );
+		self::assertStringNotContainsString( 'package-operation-settings__actions', $css );
 
-		// Buttons sit side by side at equal widths, 8px apart.
-		$actions = $rule( $css, '\.ran-booster-admin \.ran-booster-package-operation-settings__actions' );
-		self::assertStringContainsString( 'display: flex;', $actions );
-		self::assertStringContainsString( 'flex-wrap: nowrap;', $actions );
-		self::assertStringContainsString( 'gap: var(--ran-booster-space-8);', $actions );
-		self::assertStringNotContainsString( 'justify-content: flex-end', $actions );
-		$button = $rule( $css, '\.ran-booster-admin\n\t\.ran-booster-package-operation-settings__actions\n\t\.ran-wp-ui-button' );
-		self::assertStringContainsString( 'flex: 1 1 0;', $button );
-		self::assertStringContainsString( 'min-block-size: 40px;', $button );
-
-		// Narrow card: the buttons stack at full width.
-		if ( 1 !== preg_match( '/@container \(max-width: 36rem\) \{(.*?)\n\}/s', $css, $narrow ) ) {
-			self::fail( 'The Package operation narrow container query is missing.' );
-		}
-		self::assertMatchesRegularExpression( '/__actions \{\s*flex-direction: column;/', $narrow[1] );
-		self::assertMatchesRegularExpression( '/\.ran-wp-ui-button \{\s*flex: 0 0 auto;\s*inline-size: 100%;/', $narrow[1] );
+		// Update source card footer band uses the shared Card inset and right-aligns Open WordPress updates.
+		$update_source_body = $rule( $css, '\.ran-booster-admin\n\t\.ran-booster-update-source-card\n\t\.ran-booster-settings-section__body' );
+		self::assertStringContainsString( '--ran-booster-card-inset-inline: var(--ran-booster-header-inset-inline);', $update_source_body );
+		$footer_end = $rule( $css, '\.ran-booster-admin\n\t\.ran-booster-card-footer\n\t> \.ran-booster-update-source__footer-end' );
+		self::assertStringContainsString( 'margin-inline-start: auto;', $footer_end );
 
 		// The Release track card no longer carries a footer wrapper for Update now.
 		self::assertStringNotContainsString( 'managed-release-browser__footer', $this->asset( 'ran-booster-release-management.css' ) );

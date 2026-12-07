@@ -141,7 +141,7 @@ final class OverviewWebhookAttentionTest extends TestCase {
 		self::assertFalse( $result['items'][0]['critical'] );
 		self::assertNull( $result['items'][0]['time'] );
 		self::assertNull( $result['items'][0]['time_datetime'] );
-		self::assertSame( '/gh?panel=status', $result['items'][0]['url'] );
+		self::assertSame( '/gh?panel=push-to-deploy', $result['items'][0]['url'] );
 	}
 
 	public function test_multiple_repositories_missing_webhook_secret_group_into_repository_count_tile(): void {

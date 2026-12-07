@@ -518,7 +518,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		$html = $this->render_provider_view(
 			array(
 				'provider_view'                => 'overview',
-				'provider_task'                => 'status',
+				'provider_task'                => 'push-to-deploy',
 				'webhook_profiles'             => array(
 					array(
 						'id'         => 'wh_0123456789abcdef01234567',
@@ -577,6 +577,9 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		self::assertStringContainsString( '1 of 1 Branch repositories verified', $html );
 		self::assertStringContainsString( '>Set up</span>', $html );
 		self::assertStringNotContainsString( 'ran-booster-push-readiness-disclosure" open>', $html );
+		self::assertSame( 1, substr_count( $html, 'View Activity' ) );
+		self::assertLessThan( (int) strpos( $html, 'id="ran-booster-webhook-secrets-heading"' ), (int) strpos( $html, 'data-ran-booster-receiver-setup' ) );
+		self::assertLessThan( (int) strpos( $html, 'ran-booster-standalone-link-row' ), (int) strpos( $html, 'id="ran-booster-webhook-secrets-heading"' ) );
 	}
 
 	public function test_repository_row_enrichment_fallback_shows_exact_warnings_with_logging_link(): void {
@@ -666,7 +669,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		$html = $this->render_provider_view(
 			array(
 				'provider_view'                => 'overview',
-				'provider_task'                => 'status',
+				'provider_task'                => 'push-to-deploy',
 				'webhook_profiles'             => array(
 					array(
 						'id'         => 'wh_0123456789abcdef01234567',
@@ -762,7 +765,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 				'secrets_storage_unavailable'  => false,
 				'webhook_assistance_readiness' => null,
 				'provider_view'                => 'overview',
-				'provider_task'                => 'status',
+				'provider_task'                => 'push-to-deploy',
 				'provider_list_state'          => array(
 					'search'   => '',
 					'kind'     => '',

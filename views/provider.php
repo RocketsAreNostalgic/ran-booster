@@ -72,7 +72,6 @@
  * @var array{rows: list<array<string, mixed>>, total: int, pages: int, current: int} $webhook_list
  * @var array{tone: string, status: string, heading: string, description: string, affected_packages?: list<array{type: string, identifier: string, installed: bool, edit_url: ?string}>, affected_packages_omitted?: int} $credential_summary
  * @var array{tone: string, status: string, heading: string, description: string} $webhook_summary
- * @var array<string, int|bool> $repository_integration_summary
  * @var array<string, mixed>|null $selected_repository_row
  * @var array<string, mixed>|null $webhook_setup
  * @var array{configured_id: string, stale: bool}|null $public_lookup_profile
@@ -685,42 +684,6 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			<?php require __DIR__ . '/provider-public-lookup-profile.php'; ?>
 		<?php } ?>
 
-		<?php if ( $has_webhook_settings ) { ?>
-			<section class="ran-booster-provider-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-webhook-secrets-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-				<header class="ran-booster-provider-section__header">
-					<h3 id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title"><?php esc_html_e( 'Webhook secrets', 'ran-booster' ); ?></h3>
-					<p class="ran-booster-section__description"><?php esc_html_e( 'Webhook secrets verify repository webhook deliveries.', 'ran-booster' ); ?></p>
-				</header>
-				<div class="ran-booster-provider-section__body">
-					<?php
-					$status_summary_renderer->render(
-						$webhook_summary['tone'],
-						$webhook_summary['heading'],
-						$webhook_summary['description'],
-						static function () use ( $secrets_url, $storage_unavailable, $webhook_row_count, $credentials_read_only, $file_mods_notice_id ): void {
-							if ( 0 === $webhook_row_count ) {
-								if ( $credentials_read_only ) {
-									?>
-									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
-									<?php
-								} else {
-									?>
-									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
-									<?php
-								}
-							} elseif ( ! $storage_unavailable ) {
-								?>
-								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $secrets_url ); ?>"><?php esc_html_e( 'Manage webhook secrets', 'ran-booster' ); ?></a>
-									<?php
-							}
-						},
-						$webhook_summary['status']
-					);
-			?>
-				</div>
-			</div></div></section>
-		<?php } ?>
-
 		<?php if ( $repository_integration_available ) { ?>
 			<section class="ran-booster-provider-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-repository-integrations-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 				<header class="ran-booster-provider-section__header">
@@ -741,9 +704,8 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 							<ul class="filter-links ran-section-navigation ran-section-navigation--thin">
 							<?php
 							foreach ( array(
-								'status'           => __( 'Status', 'ran-booster' ),
-								'repositories'     => __( 'Repositories', 'ran-booster' ),
-								'webhook-receiver' => __( 'Webhook receiver', 'ran-booster' ),
+								'repositories'   => __( 'Repositories', 'ran-booster' ),
+								'push-to-deploy' => __( 'Push-to-Deploy', 'ran-booster' ),
 							) as $task => $label ) {
 								?>
 								<li><a class="ran-wp-ui-box-sizing ran-wp-ui-reset-a ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-link is-unstyled ran-booster-provider-task-tab ran-section-navigation__link<?php echo $provider_task === $task ? ' current' : ''; ?>" href="<?php echo esc_url( $task_urls[ $task ] ); ?>" hx-get="<?php echo esc_url( $task_request_urls[ $task ] ); ?>" data-ran-booster-provider-task="<?php echo esc_attr( $task ); ?>" aria-controls="ran-booster-provider-task-panel" <?php echo $provider_task === $task ? 'aria-current="page"' : ''; ?>><?php echo esc_html( $label ); ?></a></li>
@@ -758,30 +720,20 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 							<p><?php esc_html_e( 'Booster could not load that Git provider view. The current view is unchanged; choose the task again to retry.', 'ran-booster' ); ?></p>
 						</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 
-						<?php if ( 'status' === $provider_task ) { ?>
-							<section id="ran-booster-provider-task-panel" class="ran-booster-provider-task-panel" data-ran-booster-provider-task="status" aria-labelledby="ran-booster-provider-status-heading">
-							<div class="ran-booster-provider-task-panel__heading">
-								<div>
-									<h4 id="ran-booster-provider-status-heading" class="ran-booster-section__title"><?php esc_html_e( 'Status', 'ran-booster' ); ?></h4>
-								</div>
-							</div>
-							<?php
-							$release_package_count            = (int) $repository_integration_summary['release_packages'];
-							$workflow_review_count            = (int) $repository_integration_summary['release_workflows_needing_review'];
-							$branch_repo_count                = is_int( $branch_repository_count ?? null ) ? $branch_repository_count : 0;
-							$verified_branch_repo_count       = is_int( $verified_branch_repository_count ?? null ) ? $verified_branch_repository_count : 0;
-							$automatic_packages               = is_array( $automatic_branch_packages ?? null ) ? $automatic_branch_packages : array();
-							$automatic_packages_omitted_count = is_int( $automatic_branch_packages_omitted ?? null ) ? $automatic_branch_packages_omitted : 0;
-							$site_reason_code_list            = is_array( $webhook_site_reason_codes ?? null ) ? $webhook_site_reason_codes : array();
-							$secrets_over_limit               = true === ( $webhook_over_limit ?? false );
-							?>
-							<?php $render_webhook_delivery_notice(); ?>
-							<?php if ( ! $repository_inventory_available ) { ?>
-								<p><?php esc_html_e( 'Repository inventory is unavailable; shown records may be incomplete.', 'ran-booster' ); ?></p>
-							<?php } ?>
-							<?php if ( ! empty( $provider['capabilities']['webhooks'] ) ) { ?>
+						<?php if ( 'push-to-deploy' === $provider_task ) { ?>
+							<section id="ran-booster-provider-task-panel" class="ran-booster-provider-task-panel" data-ran-booster-provider-task="push-to-deploy" aria-labelledby="ran-booster-webhook-instructions-heading">
+							<?php if ( empty( $provider['capabilities']['webhooks'] ) ) { ?>
+								<h4 id="ran-booster-webhook-instructions-heading" class="ran-booster-section__title"><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></h4>
+								<p><?php esc_html_e( 'Push-to-Deploy guidance is unavailable for this provider.', 'ran-booster' ); ?></p>
+							<?php } else { ?>
 								<?php
-								$push_readiness = \RAN\Admin\WebhookManagement\WebhookReadiness::push_readiness_summary(
+								$branch_repo_count                = is_int( $branch_repository_count ?? null ) ? $branch_repository_count : 0;
+								$verified_branch_repo_count       = is_int( $verified_branch_repository_count ?? null ) ? $verified_branch_repository_count : 0;
+								$automatic_packages               = is_array( $automatic_branch_packages ?? null ) ? $automatic_branch_packages : array();
+								$automatic_packages_omitted_count = is_int( $automatic_branch_packages_omitted ?? null ) ? $automatic_branch_packages_omitted : 0;
+								$site_reason_code_list            = is_array( $webhook_site_reason_codes ?? null ) ? $webhook_site_reason_codes : array();
+								$secrets_over_limit               = true === ( $webhook_over_limit ?? false );
+								$push_readiness                   = \RAN\Admin\WebhookManagement\WebhookReadiness::push_readiness_summary(
 									$webhook_assistance_provider_capable,
 									$webhook_assistance_site_ready,
 									$site_reason_code_list,
@@ -792,6 +744,13 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 									$verified_branch_repo_count
 								);
 								?>
+							<div class="ran-booster-provider-task-panel__heading">
+								<div>
+									<h4 id="ran-booster-webhook-instructions-heading" class="ran-booster-section__title"><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></h4>
+									<p class="ran-booster-section__description"><?php esc_html_e( 'This Git provider uses one shared receiver on this site. Set up and validate each repository from Repositories.', 'ran-booster' ); ?></p>
+								</div>
+							</div>
+								<?php $render_webhook_delivery_notice(); ?>
 								<div data-ran-booster-ui-disclosure="provider-push-readiness" data-ran-booster-ui-disclosure-density="compact">
 									<details data-ran-booster-ui-disclosure-fallback class="ran-booster-provider-disclosure ran-booster-disclosure ran-booster-push-readiness-disclosure"<?php echo $push_readiness['open'] ? ' open' : ''; ?>>
 										<summary>
@@ -844,44 +803,6 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 										</div>
 									</details>
 								</div>
-							<?php } ?>
-							<?php if ( 0 < $release_package_count || 0 < $workflow_review_count ) { ?>
-							<dl class="ran-booster-repository-integration-status ran-booster-summary-grid">
-								<?php if ( 0 < $release_package_count ) { ?>
-									<div><dt><?php esc_html_e( 'Release packages recorded', 'ran-booster' ); ?></dt><dd>
-									<?php
-										$release_count_label = sprintf( /* translators: %d is the number of recorded release packages. */ _n( '%d package', '%d packages', $release_package_count, 'ran-booster' ), $release_package_count );
-										echo esc_html(
-											! $repository_inventory_available || ! empty( $repository_integration_summary['release_totals_incomplete'] )
-											? sprintf( /* translators: %s is the lower-bound package count. */ __( 'At least %s; exact totals unavailable.', 'ran-booster' ), $release_count_label )
-											: $release_count_label
-										);
-									?>
-										</dd></div>
-								<?php } ?>
-								<?php if ( 0 < $workflow_review_count ) { ?>
-									<div><dt><?php esc_html_e( 'Release workflow observations', 'ran-booster' ); ?></dt><dd><?php echo esc_html( sprintf( /* translators: %d is the number of observations needing review. */ _n( '%d observation shown needs review; coverage may be incomplete.', '%d observations shown need review; coverage may be incomplete.', $workflow_review_count, 'ran-booster' ), $workflow_review_count ) ); ?></dd></div>
-								<?php } ?>
-							</dl>
-							<?php } ?>
-							<?php if ( ! empty( $repository_integration_summary['release_workflows_inventory_incomplete'] ) ) { ?>
-								<p><?php esc_html_e( 'Release workflow observations are incomplete because some package details are omitted.', 'ran-booster' ); ?></p>
-							<?php } ?>
-							<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $activity_url ); ?>"><?php esc_html_e( 'View Activity', 'ran-booster' ); ?></a></p>
-					</section>
-				<?php } elseif ( 'webhook-receiver' === $provider_task ) { ?>
-					<section id="ran-booster-provider-task-panel" class="ran-booster-provider-task-panel" data-ran-booster-provider-task="webhook-receiver" aria-labelledby="ran-booster-webhook-instructions-heading">
-							<?php if ( empty( $provider['capabilities']['webhooks'] ) ) { ?>
-								<h4 id="ran-booster-webhook-instructions-heading" class="ran-booster-section__title"><?php esc_html_e( 'Webhook receiver', 'ran-booster' ); ?></h4>
-								<p><?php esc_html_e( 'Webhook receiver guidance is unavailable for this provider.', 'ran-booster' ); ?></p>
-							<?php } else { ?>
-							<div class="ran-booster-provider-task-panel__heading">
-								<div>
-									<h4 id="ran-booster-webhook-instructions-heading" class="ran-booster-section__title"><?php esc_html_e( 'Webhook receiver', 'ran-booster' ); ?></h4>
-									<p class="ran-booster-section__description"><?php esc_html_e( 'This Git provider uses one shared receiver on this site. Set up and validate each repository from Repositories.', 'ran-booster' ); ?></p>
-								</div>
-							</div>
-								<?php $render_webhook_delivery_notice(); ?>
 								<?php
 								$receiver_rows = array_values(
 									array_filter(
@@ -994,8 +915,44 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 								</div>
 								<?php } ?>
 							</div></div></section>
+								<?php if ( $has_webhook_settings ) { ?>
+									<section class="ran-booster-settings-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-webhook-secrets-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+										<header class="ran-booster-settings-section__header">
+											<h5 id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title"><?php esc_html_e( 'Webhook secrets', 'ran-booster' ); ?></h5>
+											<p class="ran-booster-section__description"><?php esc_html_e( 'Webhook secrets verify repository webhook deliveries.', 'ran-booster' ); ?></p>
+										</header>
+										<div class="ran-booster-settings-section__body">
+											<?php
+											$status_summary_renderer->render(
+												$webhook_summary['tone'],
+												$webhook_summary['heading'],
+												$webhook_summary['description'],
+												static function () use ( $secrets_url, $storage_unavailable, $webhook_row_count, $credentials_read_only, $file_mods_notice_id ): void {
+													if ( 0 === $webhook_row_count ) {
+														if ( $credentials_read_only ) {
+															?>
+															<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
+															<?php
+														} else {
+															?>
+															<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
+															<?php
+														}
+													} elseif ( ! $storage_unavailable ) {
+														?>
+														<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $secrets_url ); ?>"><?php esc_html_e( 'Manage webhook secrets', 'ran-booster' ); ?></a>
+														<?php
+													}
+												},
+												$webhook_summary['status']
+											);
+									?>
+										</div>
+									</div></div></section>
+								<?php } ?>
 							<?php } ?>
-				</section>
+							<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $activity_url ); ?>"><?php esc_html_e( 'View Activity', 'ran-booster' ); ?></a></p>
+					</section>
 				<?php } else { ?>
 					<section id="ran-booster-provider-task-panel" class="ran-booster-provider-task-panel" data-ran-booster-provider-task="repositories" aria-labelledby="ran-booster-managed-webhook-repositories-heading">
 						<div class="ran-booster-provider-task-panel__heading">
@@ -1004,19 +961,22 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 								<p class="ran-booster-section__description"><?php echo esc_html( $repository_webhook_description ); ?></p>
 							</div>
 						</div>
-						<?php
-						foreach ( is_array( $repository_enrichment_warnings ?? null ) ? $repository_enrichment_warnings : array() as $enrichment_warning ) {
-							?>
+							<?php
+							foreach ( is_array( $repository_enrichment_warnings ?? null ) ? $repository_enrichment_warnings : array() as $enrichment_warning ) {
+								?>
 							<div class="notice notice-warning inline ran-booster-provider__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-repository-enrichment-warning="<?php echo esc_attr( $enrichment_warning['step'] ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">
 								<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
 									<p><?php echo wp_kses_post( $enrichment_warning['message_html'] ); ?></p>
 								</div>
 								<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
 							</div>
-							<?php
-						}
-						?>
-						<?php if ( array() !== $repository_table_rows ) { ?>
+								<?php
+							}
+							?>
+							<?php if ( array() !== $repository_table_rows ) { ?>
+								<?php if ( ! $repository_inventory_available ) { ?>
+									<p class="description"><?php esc_html_e( 'Repository inventory is unavailable; shown records may be incomplete.', 'ran-booster' ); ?></p>
+								<?php } ?>
 							<div class="ran-booster-collection">
 							<div class="ran-booster-provider-repository-tools ran-booster-collection__toolbar">
 								<label class="screen-reader-text" for="ran-booster-provider-repository-search"><?php esc_html_e( 'Filter managed repositories', 'ran-booster' ); ?></label>
@@ -1028,7 +988,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 									<?php echo esc_html( $repository_row_count_label ); ?>
 								</span>
 							</div>
-							<?php $repository_table_renderer->render( 'ran-booster-managed-webhook-repositories-heading', $repository_table_rows ); ?>
+								<?php $repository_table_renderer->render( 'ran-booster-managed-webhook-repositories-heading', $repository_table_rows ); ?>
 							</div>
 						<?php } elseif ( $repository_inventory_available ) { ?>
 							<div class="ran-booster-provider-empty-actions">

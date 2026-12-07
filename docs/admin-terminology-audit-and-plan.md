@@ -50,7 +50,7 @@ workflow exists or has run. Neither mode is a synonym for GitOps or CI/CD.
 | Repository Branch section | Repository webhook | Branch publishing (tier subheading: Push-to-Deploy; rebuilt with the repository page in #1418) |
 | Repository Releases section | Published releases | Release publishing (rebuilt with the repository page in #1418) |
 | Optional producer setup and its history group | Release automation | Release workflow |
-| Provider navigation | Status / Repositories / Webhook receiver | Unchanged (provider tabs updated in #1514) |
+| Provider navigation | Status / Repositories / Webhook receiver | Repositories / Push-to-Deploy (updated in #1514; Status dropped) |
 | Mechanism-specific controls | Webhook readiness / Webhook setup / Webhook secrets | Unchanged |
 
 Keep "published releases" in explanatory text when publication state matters.
@@ -74,7 +74,7 @@ slug.
 | Route | Label | Slug |
 | --- | --- | --- |
 | Troubleshooting panel | Installation, Diagnostics, Activity, Logging, Diagnostic report | `installation`, `diagnostics`, `activity`, `logging`, `support-report` |
-| Provider panel | Status, Repositories, Webhook receiver | `status`, `repositories`, `webhook-receiver` |
+| Provider panel | Repositories, Push-to-Deploy | `repositories`, `push-to-deploy` |
 | Provider view | Credentials, Webhook secrets (the provider overview has no label) | `credentials`, `signing-secrets` (`overview`) |
 | Repository view | Status, Branch, Releases | `status`, `branch`, `releases` |
 
@@ -87,7 +87,7 @@ page for it and never echoes the value. That covers an unknown, empty or
 array-valued `tab`, an unregistered add-on key, a hidden provider tab and a
 deactivated add-on; the notice does not reveal whether a deactivated add-on
 exists. Retired slugs (`debug-capture`, `deployment-activity`, `setup`,
-`secrets`) have no alias or redirect. Top-level tab keys and the public add-on
+`secrets`, `status`, `webhook-receiver`) have no alias or redirect. Top-level tab keys and the public add-on
 tab registry keys are unchanged. The page keeps HTTP 200; a real 404 status
 for tabs and panels together is a separate follow-up.
 
@@ -258,7 +258,8 @@ disposable activation check as passed.
 - Repository HTMX navigation retains one page/profile/detail container and
   the canonical repository URL. Inactive webhook controls remain visible and
   disabled. Release history remains grouped separately.
-- Provider tabs remain Status / Repositories / Webhook receiver. The local
+- Provider tabs remained Status / Repositories / Webhook receiver at Slice 1
+  (later replaced by Repositories / Push-to-Deploy in #1514). The local
   release-count tile now reads Releases.
 - Desktop inspection at 1,422 pixels found no horizontal overflow. No
   stylesheet was changed. Narrow-viewport and JavaScript-disabled browser

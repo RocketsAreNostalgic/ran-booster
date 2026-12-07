@@ -80,7 +80,7 @@ function fixture() {
 	const otherAttributes = new Map([['aria-current', 'page']]);
 	const other = {
 		classList: { toggle() {} },
-		dataset: { ranBoosterProviderTask: 'status' },
+		dataset: { ranBoosterProviderTask: 'push-to-deploy' },
 		removeAttribute(name) {
 			otherAttributes.delete(name);
 		},
@@ -281,7 +281,7 @@ test('repeated provider traversal reloads an unmarked destination only when the 
 	let reloads = 0;
 	const listeners = new Map();
 	const location = {
-		href: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=status',
+		href: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=push-to-deploy',
 		reload() {
 			reloads++;
 		},
@@ -301,7 +301,10 @@ test('repeated provider traversal reloads an unmarked destination only when the 
 	location.href += '#same-panel';
 	pop(null);
 	assert.equal(reloads, 0);
-	location.href = location.href.replace('panel=status', 'panel=repositories');
+	location.href = location.href.replace(
+		'panel=push-to-deploy',
+		'panel=repositories'
+	);
 	pop({ htmx: true });
 	assert.equal(reloads, 0);
 	const detail = { target: state.panel, xhr: {} };
@@ -309,7 +312,10 @@ test('repeated provider traversal reloads an unmarked destination only when the 
 	state.listeners.get('htmx:afterSwap')({ detail });
 	pop({ idx: 0 });
 	assert.equal(reloads, 0);
-	location.href = location.href.replace('panel=repositories', 'panel=status');
+	location.href = location.href.replace(
+		'panel=repositories',
+		'panel=push-to-deploy'
+	);
 	pop({ idx: 0 });
 	assert.equal(reloads, 1);
 	location.href = location.href.replace('tab=gh', 'tab=overview');
@@ -557,7 +563,7 @@ function regionGuardFixture() {
 		initProviderRepositoryFilter() {},
 		window: {
 			location: {
-				href: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=status#ran-booster-provider-tasks',
+				href: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=push-to-deploy#ran-booster-provider-tasks',
 				assign: (url) => assigned.push(url),
 			},
 			addEventListener() {},
@@ -641,7 +647,7 @@ test('a lapsed session sends a provider or repository tab to its own link, never
 	assert.deepEqual(assigned, [
 		taskHref,
 		repositoryHref,
-		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=status',
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=push-to-deploy',
 	]);
 	assert.deepEqual(snapshots, []);
 	assert.equal(state.error.hidden, true);

@@ -385,10 +385,6 @@ final class ProviderTrustNoticeTest extends TestCase {
 			'heading'     => 'No signing secrets saved',
 			'description' => 'Add one for webhooks.',
 		);
-		$repository_integration_summary      = array(
-			'release_packages'                 => 0,
-			'release_workflows_needing_review' => 0,
-		);
 		$selected_repository_row             = null;
 		$webhook_setup                       = null;
 		$public_lookup_profile               = null;

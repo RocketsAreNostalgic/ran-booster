@@ -2122,7 +2122,7 @@ class Dashboard {
 	/** @return array{view: string, task: string}|null */
 	public static function requested_provider_route(): ?array {
 		$provider_view = self::requested_route_slug( 'view', AdminRoutes::PROVIDER_VIEWS, 'overview' );
-		$provider_task = self::requested_route_slug( 'panel', AdminRoutes::PROVIDER_TASKS, 'status' );
+		$provider_task = self::requested_route_slug( 'panel', AdminRoutes::PROVIDER_TASKS, 'repositories' );
 		if ( null === $provider_view || null === $provider_task ) {
 			return null;
 		}

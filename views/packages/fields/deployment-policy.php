@@ -25,9 +25,6 @@ $policy_labelled_by               = isset( $package_policy_labelled_by ) && is_s
 	? trim( $package_policy_labelled_by )
 	: '';
 $policy_description_id            = '' !== $policy_labelled_by ? 'ran-booster-deployment-policy-description' : '';
-$operation_actions_html           = isset( $package_operation_actions_html ) && is_string( $package_operation_actions_html )
-	? $package_operation_actions_html
-	: '';
 $operation_notice_html            = isset( $package_operation_notice_html ) && is_string( $package_operation_notice_html )
 	? $package_operation_notice_html
 	: '';
@@ -108,7 +105,6 @@ $render_policy_description = static function () use ( $operation_layout, $policy
 		</div>
 		<?php echo $operation_notice_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured from escaped package templates in the including view. ?>
 		<?php $render_development_safety_notice(); ?>
-		<?php echo $operation_actions_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured from escaped package templates in the including view. ?>
 	</div>
 <?php } else { ?>
 	<?php if ( $package_field_grid ) { ?>

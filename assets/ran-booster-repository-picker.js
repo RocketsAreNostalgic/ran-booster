@@ -730,6 +730,22 @@
 			syncBranchChangeSaveButton(saveButton, false);
 			return;
 		}
+		const disclosureHost = input.closest?.(
+			'[data-ran-booster-ui-disclosure="package-branch-settings"]'
+		);
+		if (disclosureHost) {
+			const trigger = disclosureHost.querySelector?.('[role="button"]');
+			if (trigger?.getAttribute?.('aria-expanded') === 'false') {
+				trigger.click?.();
+			} else if (!trigger) {
+				const details = disclosureHost.querySelector?.(
+					':scope > details:not([open])'
+				);
+				if (details) {
+					details.open = true;
+				}
+			}
+		}
 		if (branchChanged) {
 			const blockedReason = branchChangeBlockedReason(preview, form, doc);
 			const deployedCommit = (

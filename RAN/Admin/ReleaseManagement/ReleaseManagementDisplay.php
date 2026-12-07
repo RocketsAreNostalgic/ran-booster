@@ -28,6 +28,26 @@ final class ReleaseManagementDisplay {
 
 
 	/**
+	 * Single source of truth for whether the managed release browser and footer Review action can run.
+	 *
+	 * @param array<string, string> $nonce_actions
+	 */
+	public static function managed_browser_enabled(
+		?ReleaseTrackingStatus $status,
+		array $nonce_actions,
+		?string $repository_blocker = null
+	): bool {
+		if ( null === $status || 'release_asset' !== $status->source() || ! $status->eligibility()->eligible() ) {
+			return false;
+		}
+		$blocker = $repository_blocker ?? ReleaseTrackingOperations::repository_blocker( $status );
+
+		return '' === $blocker
+			&& '' !== ( $nonce_actions['list_candidates'] ?? '' )
+			&& '' !== ( $nonce_actions['inspect_candidate'] ?? '' );
+	}
+
+	/**
 	 * @param array<string,string> $nonce_actions
 	 * @param list<array{name:string,url:string,type:string,view_all?:bool}> $repository_conflict
 	 * @param array{relationship:'newer'|'same'|'older',channel:'stable'|'prerelease',installed_version:string,release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,fallback_message:string,confirmed_installed_version?:string,matching_release?:array{relationship:'same',release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,confirmed_installed_version:string}}|null $switch_confirmation
@@ -126,16 +146,9 @@ final class ReleaseManagementDisplay {
 		$recheck_enabled           = $status_available && 'branch' === $source;
 		$refresh_enabled           = null !== $refresh_nonce_action && ! $repository_blocked;
 		$recheck_reason            = __( 'Available once release status is available.', 'ran-booster' );
-		$browser_enabled           = $status_available
-			&& 'release_asset' === $source
-			&& $eligibility->eligible()
-
-			&& '' !== ( $nonce_actions['list_candidates'] ?? '' )
-
-			&& '' !== ( $nonce_actions['inspect_candidate'] ?? '' )
-			&& ! $repository_blocked;
-		$status_notice_visible = $status_available && 'release_asset' === $source && '' !== $failure_code && ! $repository_blocked && ! $this->eligibility_explains_failure( $status );
-		$readiness_context     = array(
+		$browser_enabled           = self::managed_browser_enabled( $status, $nonce_actions, $repository_blocker );
+		$status_notice_visible     = $status_available && 'release_asset' === $source && '' !== $failure_code && ! $repository_blocked && ! $this->eligibility_explains_failure( $status );
+		$readiness_context         = array(
 			'repository_blocker'     => $repository_blocker,
 			'updates_forced_off'     => $updates_forced_off,
 			'manage_credentials_url' => $manage_credentials_url,
@@ -1088,7 +1101,7 @@ final class ReleaseManagementDisplay {
 			'heading' => __( 'Releases', 'ran-booster' ),
 			'badges'  => array(
 				array(
-					'label' => 'prerelease' === $status->channel() ? __( 'Preview', 'ran-booster' ) : __( 'Stable', 'ran-booster' ),
+					'label' => PackageStatusProjection::release_track_label( $status->channel(), true ),
 				),
 			),
 			'status'  => __( 'Active', 'ran-booster' ),

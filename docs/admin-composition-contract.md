@@ -1211,7 +1211,8 @@ they apply to, and keeps Save and Apply in one predictable place.
     reason and never hidden when unavailable, empty, or without JavaScript,
     alongside `Update to %s` while WordPress holds a native offer) and an
     end-aligned `Open WordPress updates` link
-    (`.ran-booster-update-source__footer-end`, `margin-inline-start: auto`).
+    (`.ran-booster-card-footer > .ran-booster-update-source__footer-end`,
+    `margin-inline-start: auto`).
     On Branch packages it renders `Reinstall` (preserving its `AlertDialog`
     confirmation and no-JS direct submit). `Check now` remains in the readiness
     disclosure footer band rather than this card footer.
@@ -1808,8 +1809,11 @@ Plugin and theme installation and management use the same information
 architecture. On **Edit plugin** and **Edit theme**, Core renders, in order:
 page identity, **Repository**, **Update source** (heading, source summary line
 and status pill, showing only the active source's content in the fixed order:
-switch controls, readiness disclosure, the source's own settings — **Release
-track** with no buttons or footer band, or Branch deployment settings — and the
+switch controls, readiness disclosure — including the retained **Branch
+readiness** disclosure inside a Releases package's Branch switch panel — the
+source's own settings — **Release track** with no buttons or footer band, or
+the compact **Branch deployment settings** disclosure that starts closed and
+opens automatically on unsaved changes or validation errors — and the
 **Update source** footer band holding commit actions only), **Updates** (the
 Updates select labelled by the card heading via `aria-labelledby`, with its
 hint linked via `aria-describedby` and any pause/local-development notices),

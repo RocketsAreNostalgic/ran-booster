@@ -7,6 +7,13 @@
 	const submittedPackageFingerprints = new WeakMap();
 
 	document.addEventListener('click', handlePackageReinstallClick, true);
+	document.addEventListener(
+		'invalid',
+		(event) => {
+			revealBranchSettingsDisclosure(event.target);
+		},
+		true
+	);
 
 	document.addEventListener('ran-booster:enhanced-mutation-idle', (event) => {
 		packageSaveAndCheckSync?.(event.detail?.target);
@@ -127,12 +134,75 @@
 		initPackageMutationForms();
 		initPackageOperationControls();
 		initPackageSourceControls();
+		initBranchSettingsDisclosure();
 		initPackageSourceUnsavedGuard();
 		initPackageLeaveGuard();
 		initPackageSaveAndCheck();
 		initPackageRowReinstallTooltips();
 		initConfirmedPackageRemovals();
 		initPackageUpdateProgress();
+	}
+
+	function revealBranchSettingsDisclosure(element) {
+		const host = element?.closest?.(
+			'[data-ran-booster-ui-disclosure="package-branch-settings"]'
+		);
+		if (!host) {
+			return false;
+		}
+		const trigger = host.querySelector?.('[role="button"]');
+		if (trigger?.getAttribute?.('aria-expanded') === 'false') {
+			trigger.click?.();
+			return true;
+		}
+		const details = host.querySelector?.(':scope > details:not([open])');
+		if (!trigger && details) {
+			details.open = true;
+			return true;
+		}
+		return false;
+	}
+
+	function initBranchSettingsDisclosure() {
+		document
+			.querySelectorAll(
+				'[data-ran-booster-ui-disclosure="package-branch-settings"]'
+			)
+			.forEach(function (host) {
+				if (
+					host.dataset?.ranBoosterBranchSettingsDisclosureBound ===
+					'true'
+				) {
+					return;
+				}
+				if (host.dataset) {
+					host.dataset.ranBoosterBranchSettingsDisclosureBound =
+						'true';
+				}
+				const inputs = Array.from(
+					host.querySelectorAll(
+						'.ran-booster-branch-input, .ran-booster-subdirectory-input'
+					)
+				);
+				inputs.forEach(function (input) {
+					const initial = (
+						input.defaultValue ??
+						input.value ??
+						''
+					).trim();
+					const sync = function () {
+						const changed = (input.value || '').trim() !== initial;
+						const invalid =
+							input.getAttribute?.('aria-invalid') === 'true';
+						if (changed || invalid) {
+							revealBranchSettingsDisclosure(input);
+						}
+					};
+					input.addEventListener('input', sync);
+					input.addEventListener('change', sync);
+					sync();
+				});
+			});
 	}
 
 	function initPackageRowReinstallTooltips() {

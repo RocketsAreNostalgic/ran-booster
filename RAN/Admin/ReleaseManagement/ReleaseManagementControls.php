@@ -213,21 +213,17 @@ final class ReleaseManagementControls {
 		if ( 'release_asset' === $current_source && 'release_asset' === $selected_source ) {
 			$status             = $revision > 0 ? $this->request_boundary( fn () => $this->tracking->status( $type, $identifier, $revision ), null ) : null;
 			$updates_forced_off = $this->updates_forced_off_for_display();
-			$review_available   = false;
-			if ( null !== $status
-				&& 'release_asset' === $status->source()
-				&& $status->eligibility()->eligible()
-				&& '' === ReleaseTrackingOperations::repository_blocker( $status ) ) {
-				$list_nonce       = $this->request_boundary(
+			$nonce_actions      = null === $status ? array() : array(
+				'list_candidates'   => $this->request_boundary(
 					fn (): string => $this->tracking->nonce_action( 'list_candidates', $status->type(), $status->identifier(), $status->source_revision(), $status->channel() ),
 					''
-				);
-				$inspect_nonce    = $this->request_boundary(
+				),
+				'inspect_candidate' => $this->request_boundary(
 					fn (): string => $this->tracking->nonce_action( 'inspect_candidate', $status->type(), $status->identifier(), $status->source_revision(), $status->channel() ),
 					''
-				);
-				$review_available = '' !== $list_nonce && '' !== $inspect_nonce;
-			}
+				),
+			);
+			$review_available   = ReleaseManagementDisplay::managed_browser_enabled( $status, $nonce_actions );
 			$this->request_boundary(
 				fn () => $this->display->render_update_source_actions( $status, $updates_forced_off, $review_available, '' !== $type ? $type : 'plugin' ),
 				null

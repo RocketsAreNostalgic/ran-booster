@@ -814,16 +814,20 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 		$html = (string) ob_get_clean();
 
-		// Releases packages hide the inactive Branch deployment settings and Branch readiness (#894).
-		self::assertStringNotContainsString( 'id="ran-booster-branch-readiness"', $html );
-		self::assertStringNotContainsString( '>Manage webhooks</a>', $html );
+		// Releases packages keep the retained Branch readiness view in the Branch switch panel while hiding inactive Branch deployment settings (#894).
+		self::assertStringContainsString( 'id="ran-booster-branch-readiness"', $html );
+		self::assertStringContainsString( 'panel=repositories&amp;repository=stable-provider-id"', $html );
+		self::assertStringNotContainsString( 'repository_view', $html );
+		self::assertStringContainsString( '>Manage webhooks</a>', $html );
+		self::assertStringNotContainsString( 'id="ran-booster-repository-branch"', $html );
+		self::assertStringNotContainsString( 'ran-booster-branch-settings', $html );
 
 		$package_source['selected'] = PackageSource::RELEASE_ASSET->value;
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 		$release_view = (string) ob_get_clean();
 		self::assertStringNotContainsString( 'Webhook setup', $release_view );
-		self::assertStringNotContainsString( '>Manage webhooks</a>', $release_view );
+		self::assertStringContainsString( '>Manage webhooks</a>', $release_view );
 	}
 
 	public function test_release_managed_list_uses_the_existing_deployment_position_and_read_only_summary(): void {
@@ -1116,16 +1120,13 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 	 *
 	 * @return string The field HTML.
 	 */
-	private function render_operation_policy( bool $with_action, bool $with_notice, string $source, string $policy = DeploymentPolicy::MANUAL->value ): string {
+	private function render_operation_policy( bool $with_notice, string $source, string $policy = DeploymentPolicy::MANUAL->value ): string {
 		$deployment_policy                = $policy;
 		$provider_webhook_available       = true;
 		$provider_code                    = 'gh';
 		$package_automation_source        = $source;
 		$development_environment_detected = $with_notice;
 		$package_operation_layout         = true;
-		$package_operation_actions_html   = $with_action
-			? '<div class="ran-booster-package-operation-settings__actions" role="group"><a class="ran-wp-ui-button" href="#activate">Activate plugin</a></div>'
-			: '';
 		$package_field_layout             = 'grid';
 		$package_field_form               = 'ran-booster-package-edit-form';
 
@@ -1153,8 +1154,8 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		return $positions;
 	}
 
-	public function test_operation_layout_orders_label_select_description_notice_then_actions_for_releases(): void {
-		$html = $this->render_operation_policy( true, true, 'release_asset' );
+	public function test_operation_layout_orders_label_select_description_then_notice_for_releases(): void {
+		$html = $this->render_operation_policy( true, 'release_asset' );
 
 		$this->positions_in_order(
 			$html,
@@ -1163,18 +1164,17 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 				'select'      => 'name="ran_booster[deployment_policy]"',
 				'description' => 'Manual waits for an administrator. Automatic installs validated releases.',
 				'notice'      => 'data-ran-booster-local-development-warning',
-				'actions'     => 'class="ran-booster-package-operation-settings__actions"',
 			)
 		);
-		// The description stays in the label/select group; the notice and actions are siblings after it.
+		// The description stays in the label/select group; the notice is a sibling after it and no inline action wrapper exists.
 		self::assertMatchesRegularExpression( '/<\/select>\s*<\/div>\s*<p class="description">[^<]*<\/p>\s*<\/div>\s*<div class="notice notice-warning inline ran-wp-ui-notice/', $html );
 		self::assertSame( 1, substr_count( $html, 'ran-booster-deployment-policy-group' ) );
 		self::assertStringNotContainsString( 'deployment-policy-row--with-action', $html );
-		self::assertMatchesRegularExpression( '/<\/div>\s*<div class="ran-booster-package-operation-settings__actions" role="group">.*<\/div>\s*<\/div>\s*$/s', $html );
+		self::assertStringNotContainsString( 'ran-booster-package-operation-settings__actions', $html );
 	}
 
 	public function test_operation_layout_shows_the_branch_description_under_the_select(): void {
-		$html = $this->render_operation_policy( true, true, 'branch' );
+		$html = $this->render_operation_policy( true, 'branch' );
 
 		$this->positions_in_order(
 			$html,
@@ -1183,7 +1183,6 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 				'select'      => 'name="ran_booster[deployment_policy]"',
 				'description' => 'Manual waits for an administrator. Automatic deploys on push.',
 				'notice'      => 'data-ran-booster-local-development-warning',
-				'actions'     => 'class="ran-booster-package-operation-settings__actions"',
 			)
 		);
 		// With the notice present its links live in the notice, not the description.
@@ -1191,14 +1190,14 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 	}
 
 	public function test_operation_layout_branch_description_keeps_push_to_deploy_links_without_the_notice(): void {
-		$html = $this->render_operation_policy( true, false, 'branch' );
+		$html = $this->render_operation_policy( false, 'branch' );
 
 		self::assertStringNotContainsString( 'data-ran-booster-local-development-warning', $html );
 		self::assertMatchesRegularExpression( '/Automatic deploys on push\.\s*<br\/><a [^>]*>Push-to-Deploy setting<\/a> \| <a [^>]*>Docs<\/a>\s*<\/p>/', $html );
 	}
 
 	public function test_operation_layout_hides_the_notice_when_disabled_and_keeps_the_description_first(): void {
-		$html = $this->render_operation_policy( true, true, 'release_asset', DeploymentPolicy::DISABLED->value );
+		$html = $this->render_operation_policy( true, 'release_asset', DeploymentPolicy::DISABLED->value );
 
 		self::assertMatchesRegularExpression( '/<div class="notice notice-warning inline[^>]* data-ran-booster-local-development-warning hidden>/', $html );
 		$this->positions_in_order(
@@ -1207,13 +1206,12 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 				'select'      => 'name="ran_booster[deployment_policy]"',
 				'description' => 'Manual waits for an administrator',
 				'notice'      => 'data-ran-booster-local-development-warning',
-				'actions'     => 'class="ran-booster-package-operation-settings__actions"',
 			)
 		);
 	}
 
-	public function test_operation_layout_without_action_group_renders_no_empty_wrapper(): void {
-		$html = $this->render_operation_policy( false, true, 'release_asset' );
+	public function test_operation_layout_renders_no_action_wrapper(): void {
+		$html = $this->render_operation_policy( true, 'release_asset' );
 
 		self::assertStringNotContainsString( 'ran-booster-package-operation-settings__actions', $html );
 		self::assertStringContainsString( 'class="ran-booster-deployment-policy-row"', $html );
@@ -1228,17 +1226,11 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 	}
 
 	public function test_operation_layout_without_notice_has_no_notice_markup(): void {
-		$html = $this->render_operation_policy( true, false, 'release_asset' );
+		$html = $this->render_operation_policy( false, 'release_asset' );
 
 		self::assertStringNotContainsString( 'data-ran-booster-local-development-warning', $html );
 		self::assertStringNotContainsString( 'class="notice', $html );
-		$this->positions_in_order(
-			$html,
-			array(
-				'description' => 'Manual waits for an administrator',
-				'actions'     => 'class="ran-booster-package-operation-settings__actions"',
-			)
-		);
+		self::assertStringContainsString( 'Manual waits for an administrator', $html );
 	}
 
 	public function test_non_operation_policy_field_has_no_branch_description(): void {

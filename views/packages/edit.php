@@ -67,6 +67,7 @@ $saved_subdirectory_value            = $edit_projection['saved_subdirectory_valu
 $saved_branch_value                  = $edit_projection['saved_branch_value'];
 $package_deployed_commit             = $edit_projection['package_deployed_commit'];
 $update_source_summary_detail        = $edit_projection['update_source_summary_detail'];
+$update_source_track_label           = $edit_projection['update_source_track_label'];
 $update_source_update_available      = $edit_projection['update_source_update_available'];
 $deployment_policy                   = $edit_projection['deployment_policy'];
 $stored_deployment_policy            = $edit_projection['stored_deployment_policy'];
@@ -229,17 +230,16 @@ $package_push_setup_url              = $edit_projection['package_push_setup_url'
 				</header>
 				<div class="ran-booster-settings-section__body">
 					<?php
-					$package_field_form             = 'ran-booster-package-edit-form';
-					$package_automation_source      = $package_current_source;
-					$package_operation_layout       = true;
-					$package_policy_labelled_by     = 'ran-booster-package-operation-heading';
-					$package_operation_actions_html = '';
-					$package_operation_notice_html  = '';
+					$package_field_form            = 'ran-booster-package-edit-form';
+					$package_automation_source     = $package_current_source;
+					$package_operation_layout      = true;
+					$package_policy_labelled_by    = 'ran-booster-package-operation-heading';
+					$package_operation_notice_html = '';
 					if ( $package_paused ) {
 						$package_operation_notice_html = '<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>' . wp_kses_post( $package_paused_text ) . ' ' . esc_html__( 'Changes here are saved and apply only when re-enabled.', 'ran-booster' ) . '</p></div>' . \RAN\Admin\Component\NoticeIcon::markup( 'warning' ) . '</div>';
 					}
 					require __DIR__ . '/fields/deployment-policy.php';
-					unset( $package_field_form, $package_operation_layout, $package_policy_labelled_by, $package_operation_actions_html, $package_operation_notice_html );
+					unset( $package_field_form, $package_operation_layout, $package_policy_labelled_by, $package_operation_notice_html );
 					?>
 				</div>
 			</div></div></section>

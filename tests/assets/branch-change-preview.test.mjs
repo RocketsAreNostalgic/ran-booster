@@ -695,3 +695,87 @@ test('syncBranchChangePreview treats bare slash differently from empty root and 
 		);
 	}
 });
+
+test('syncBranchChangePreview opens a collapsed Branch deployment settings disclosure on change', () => {
+	// Mounted CollapsibleCard disclosure (role="button" aria-expanded="false").
+	let clicked = 0;
+	const trigger = {
+		getAttribute: (name) => (name === 'aria-expanded' ? 'false' : null),
+		click: () => {
+			clicked += 1;
+		},
+	};
+	const mountedHost = {
+		querySelector: (selector) =>
+			selector === '[role="button"]' ? trigger : null,
+	};
+	const mountedFixture = fieldFixture({
+		value: 'main',
+		savedBranch: 'main',
+	});
+	const baseClosest = mountedFixture.input.closest;
+	mountedFixture.input.closest = (selector) =>
+		selector ===
+		'[data-ran-booster-ui-disclosure="package-branch-settings"]'
+			? mountedHost
+			: baseClosest(selector);
+
+	syncBranchChangePreview(mountedFixture.input);
+	assert.equal(clicked, 0, 'Unchanged fields keep the disclosure closed.');
+
+	mountedFixture.input.value = 'develop';
+	syncBranchChangePreview(mountedFixture.input);
+	assert.equal(
+		clicked,
+		1,
+		'Editing the branch opens the mounted CollapsibleCard disclosure.'
+	);
+
+	// Fallback native <details> disclosure before mount.
+	const details = { open: false };
+	const fallbackHost = {
+		querySelector: (selector) =>
+			selector === ':scope > details:not([open])' && !details.open
+				? details
+				: null,
+	};
+	const fallbackFixture = fieldFixture({
+		value: 'main',
+		savedBranch: 'main',
+		subdirectoryValue: '',
+		savedSubdirectory: '',
+	});
+	const fallbackClosest = fallbackFixture.input.closest;
+	fallbackFixture.input.closest = (selector) =>
+		selector ===
+		'[data-ran-booster-ui-disclosure="package-branch-settings"]'
+			? fallbackHost
+			: fallbackClosest(selector);
+
+	fallbackFixture.subdirectoryInput.value = 'packages/sub';
+	syncBranchChangePreview(fallbackFixture.input);
+	assert.equal(
+		details.open,
+		true,
+		'Editing the subdirectory opens the native fallback disclosure.'
+	);
+});
+
+test('ran-booster-packages.js opens Branch deployment settings on input changes and invalid events', () => {
+	const packagesSource = fs.readFileSync(
+		new URL('../../assets/ran-booster-packages.js', import.meta.url),
+		'utf8'
+	);
+	assert.match(
+		packagesSource,
+		/function revealBranchSettingsDisclosure\(element\)/
+	);
+	assert.match(
+		packagesSource,
+		/document\.addEventListener\(\s*'invalid',\s*\(event\)\s*=>\s*\{\s*revealBranchSettingsDisclosure\(event\.target\);\s*\},\s*true\s*\)/
+	);
+	assert.match(
+		packagesSource,
+		/\[data-ran-booster-ui-disclosure="package-branch-settings"\]/
+	);
+});

@@ -324,7 +324,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 				'heading' => 'Releases',
 				'badges'  => array(
 					array(
-						'label' => 'Preview',
+						'label' => 'Preview track',
 					),
 				),
 				'status'  => 'Active',
@@ -418,5 +418,21 @@ final class ReleaseManagementControlsTest extends TestCase {
 		self::assertStringContainsString( "'heading'           => __( 'Releases', 'ran-booster' )", $fallback );
 		self::assertStringNotContainsString( 'Release Deployments add-on', $fallback );
 		self::assertStringNotContainsString( 'Subscriber feature', $fallback );
+	}
+
+	public function test_managed_browser_enabled_is_single_source_of_truth_for_browser_and_footer_review(): void {
+		$eligible_status = ReleaseManagementFixture::status( 'release_asset', 'plugin', ReleaseTrackingEligibility::ELIGIBLE, false, 'stable' );
+		$nonces          = array(
+			'list_candidates'   => 'list-nonce',
+			'inspect_candidate' => 'inspect-nonce',
+		);
+
+		self::assertTrue( \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay::managed_browser_enabled( $eligible_status, $nonces ) );
+		self::assertFalse( \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay::managed_browser_enabled( null, $nonces ) );
+		self::assertFalse( \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay::managed_browser_enabled( ReleaseManagementFixture::status( 'branch', 'plugin', ReleaseTrackingEligibility::ELIGIBLE ), $nonces ) );
+		self::assertFalse( \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay::managed_browser_enabled( ReleaseManagementFixture::status( 'release_asset', 'plugin', ReleaseTrackingEligibility::MISSING_UPDATE_URI ), $nonces ) );
+		self::assertFalse( \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay::managed_browser_enabled( $eligible_status, array( 'list_candidates' => 'list-nonce' ) ) );
+		self::assertFalse( \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay::managed_browser_enabled( $eligible_status, array( 'inspect_candidate' => 'inspect-nonce' ) ) );
+		self::assertFalse( \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay::managed_browser_enabled( $eligible_status, $nonces, 'release_repository_conflict' ) );
 	}
 }

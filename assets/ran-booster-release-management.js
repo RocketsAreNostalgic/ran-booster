@@ -1288,6 +1288,14 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				if (!sequence) {
 					list();
 				}
+			} else if (!branch && !sequence) {
+				syncReviewButton({
+					enabled: false,
+					reason: __(
+						'Open Release track to load releases.',
+						'ran-booster'
+					),
+				});
 			}
 		};
 		const observer = new window.MutationObserver(loadWhenOpen);

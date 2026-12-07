@@ -888,7 +888,7 @@ final class PackagePagePresenter {
 				$status = __( 'Active', 'ran-booster' );
 			} elseif ( PackageSource::RELEASE_ASSET->value === $source ) {
 				$badges[] = array(
-					'label' => __( 'Stable', 'ran-booster' ),
+					'label' => PackageStatusProjection::release_track_label( 'stable', true ),
 				);
 				$status   = __( 'Active', 'ran-booster' );
 			}

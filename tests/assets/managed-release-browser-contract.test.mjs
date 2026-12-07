@@ -3002,3 +3002,70 @@ test('default selection falls back to installed with secondary styling when no n
 	assert.equal(review.classList.contains('is-outline'), true);
 	assert.equal(review.classList.contains('is-solid'), false);
 });
+
+test('collapsed Release track replaces the no-JS footer Review tooltip and enables once opened', async () => {
+	const harness = createHarness(installedAndNewer.slice());
+	const review = harness.nodes.get('review');
+	review.className = 'ran-wp-ui-button is-brand is-outline';
+	const tooltip = new Node('span');
+	tooltip.id = 'ran-booster-managed-release-review-reason';
+	tooltip.textContent =
+		'Select a release from the list above to review it. Requires JavaScript.';
+	const wrapper = new Node('span');
+	wrapper.querySelector = (selector) =>
+		selector === '[data-ran-booster-managed-release-review-reason]' ||
+		selector === '[role="tooltip"]'
+			? tooltip
+			: null;
+	review.closest = (selector) =>
+		selector === '.ran-booster-reason-tooltip' ? wrapper : null;
+	const details = new Node('details');
+	details.open = false;
+	const host = new Node('div');
+	host.querySelector = () => details;
+	harness.browser.closest = () => host;
+	let notify;
+	harness.window.MutationObserver = class {
+		constructor(callback) {
+			notify = callback;
+		}
+		observe() {}
+		disconnect() {}
+	};
+
+	harness.initialize(harness.browser);
+	await flush();
+
+	assert.equal(harness.requests.length, 0);
+	assert.equal(review.getAttribute('aria-disabled'), 'true');
+	assert.doesNotMatch(tooltip.textContent, /Requires JavaScript/);
+	assert.equal(tooltip.textContent, 'Open Release track to load releases.');
+	assert.equal(
+		review.getAttribute('title'),
+		'Open Release track to load releases.'
+	);
+
+	details.open = true;
+	notify();
+	await flush();
+
+	assert.equal(harness.requests.length, 1);
+	assert.equal(review.getAttribute('aria-disabled'), 'false');
+	assert.equal(review.textContent, 'Review 3.0.0');
+	assert.equal(review.classList.contains('is-solid'), true);
+});
+
+test('Update source footer-end selector beats card-footer margin reset and keeps narrow-screen reset at equal specificity', () => {
+	assert.match(
+		primitiveStyles,
+		/\.ran-booster-admin\s+\.ran-booster-card-footer\s*>\s*:is\(p,\s*div\)\s*\{\s*margin:\s*0;\s*\}/
+	);
+	assert.match(
+		packageStyles,
+		/\.ran-booster-admin\s+\.ran-booster-card-footer\s*>\s*\.ran-booster-update-source__footer-end\s*\{[^}]*margin-inline-start:\s*auto;/s
+	);
+	assert.match(
+		packageStyles,
+		/@media\s+screen\s+and\s+\(max-width:\s*782px\)\s*\{[\s\S]*?\.ran-booster-admin\s+\.ran-booster-card-footer\s*>\s*\.ran-booster-update-source__footer-end\s*\{\s*margin-inline-start:\s*0;\s*\}/
+	);
+});

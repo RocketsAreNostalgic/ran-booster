@@ -47,17 +47,54 @@ ob_start();
 		<?php if ( $is_package_edit && 'branch' === $package_source_view ) { ?>
 			<?php echo $package_advanced_sections_markup; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Trusted bounded add-on renderer. ?>
 		<?php } ?>
+		<?php if ( $is_package_edit ) { ?>
+			<?php require __DIR__ . '/branch-readiness.php'; ?>
+		<?php } ?>
 		<?php if ( ! $branch_settings_inactive ) { ?>
+			<?php
+			ob_start();
+			?>
 		<fieldset class="ran-booster-branch-settings">
 			<legend class="screen-reader-text"><?php esc_html_e( 'Branch deployment settings', 'ran-booster' ); ?></legend>
-			<?php if ( $is_package_edit ) { ?>
-				<?php require __DIR__ . '/branch-readiness.php'; ?>
-			<?php } ?>
 			<div class="ran-booster-settings-fields">
 				<?php require __DIR__ . '/fields/branch.php'; ?>
 				<?php require __DIR__ . '/fields/subdirectory.php'; ?>
 			</div>
 		</fieldset>
+			<?php
+			$branch_settings_fields_html = (string) ob_get_clean();
+			if ( $is_package_edit ) {
+				$branch_settings_branch_changed       = isset( $saved_branch_value, $branch_value )
+					&& is_string( $saved_branch_value )
+					&& is_string( $branch_value )
+					&& trim( $branch_value ) !== trim( $saved_branch_value );
+				$branch_settings_saved_subdirectory   = isset( $saved_subdirectory_value ) && is_string( $saved_subdirectory_value )
+					? trim( $saved_subdirectory_value )
+					: '';
+				$branch_settings_current_subdirectory = isset( $subdirectory_value ) && is_string( $subdirectory_value )
+					? trim( $subdirectory_value )
+					: $branch_settings_saved_subdirectory;
+				$branch_settings_subdirectory_changed = $branch_settings_current_subdirectory !== $branch_settings_saved_subdirectory;
+				$branch_settings_open                 = $branch_settings_branch_changed
+					|| $branch_settings_subdirectory_changed
+					|| true === ( $branch_settings_has_error ?? false )
+					|| str_contains( $branch_settings_fields_html, 'aria-invalid="true"' );
+				?>
+				<div data-ran-booster-ui-disclosure="package-branch-settings" data-ran-booster-ui-disclosure-density="compact">
+					<details id="ran-booster-branch-settings-disclosure" class="ran-booster-settings-disclosure ran-booster-branch-settings-disclosure ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure<?php echo $branch_settings_open ? ' open data-ran-booster-force-open' : ''; ?>>
+						<summary>
+							<h4 id="ran-booster-branch-settings-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Branch deployment settings', 'ran-booster' ); ?></h4>
+						</summary>
+						<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-disclosure__body ran-booster-disclosure__body">
+							<?php echo $branch_settings_fields_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core branch and subdirectory field templates escape every value. ?>
+						</div>
+					</details>
+				</div>
+				<?php
+			} else {
+				echo $branch_settings_fields_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core branch and subdirectory field templates escape every value.
+			}
+			?>
 		<?php } ?>
 	</div>
 	<?php if ( ! ( $is_package_edit && 'branch' === $package_source_view ) ) { ?>
@@ -89,8 +126,15 @@ if ( is_array( $update_source_projection ) && is_array( $update_source_projectio
 			);
 		}
 	}
+} elseif ( null === $update_source_projection
+	&& $release_managed
+	&& is_string( $update_source_track_label ?? null )
+	&& '' !== trim( $update_source_track_label ) ) {
+	$update_source_badges[] = array(
+		'label' => trim( $update_source_track_label ),
+	);
 }
-$update_source_status_label     = is_array( $update_source_projection ) && is_string( $update_source_projection['status'] ?? null ) && '' !== trim( $update_source_projection['status'] )
+$update_source_status_label     = is_array( $update_source_projection ) && array_key_exists( 'status', $update_source_projection ) && is_string( $update_source_projection['status'] )
 	? trim( $update_source_projection['status'] )
 	: __( 'Active', 'ran-booster' );
 $update_source_summary_detail   = isset( $update_source_summary_detail ) && is_string( $update_source_summary_detail )
@@ -151,7 +195,7 @@ $update_source_footer_html = trim( (string) ob_get_clean() );
 			</div>
 		</div>
 		<?php if ( '' !== $update_source_summary_detail ) { ?>
-			<p class="ran-booster-update-source__summary-detail" data-ran-booster-update-source-summary-detail><?php echo esc_html( $update_source_summary_detail ); ?></p>
+			<p class="ran-booster-update-source__summary-detail" data-ran-booster-update-source-summary-detail><?php echo wp_kses_post( $update_source_summary_detail ); ?></p>
 		<?php } ?>
 	</header>
 	<div class="ran-booster-settings-section__body<?php echo '' !== $update_source_footer_html ? ' ran-booster-settings-section__body--footed' : ''; ?>">

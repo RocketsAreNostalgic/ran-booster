@@ -367,7 +367,7 @@ final readonly class PackageRepositoryRequestResolver {
 			&& ! hash_equals( $target['expected_repository_id'], $repository->provider_repository_id ) ) {
 			throw new RuntimeException(
 				'Repository identity no longer matches the provider resolution.',
-				self::CODE_REPOSITORY_IDENTITY_MISMATCH
+				(int) self::CODE_REPOSITORY_IDENTITY_MISMATCH
 			);
 		}
 

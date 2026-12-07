@@ -737,7 +737,7 @@
 	> tbody
 	> tr
 	> td:first-child
-	:is(.description, .ran-booster-provider-management-table__config-id) {
+	.ran-booster-provider-management-table__config-id {
 	overflow-wrap: anywhere;
 }
 
@@ -788,6 +788,10 @@
 .ran-booster-admin .ran-booster-usage-list__locator {
 	overflow-wrap: normal;
 	word-break: normal;
+}
+
+.ran-booster-admin .ran-booster-usage-list__locator-part {
+	white-space: nowrap;
 }
 
 /*

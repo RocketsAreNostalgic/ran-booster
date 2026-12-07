@@ -639,7 +639,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 			trim( (string) $xpath->evaluate( 'string(//tr[td/strong="Zero secret"]/td[@data-label="Used by"]/span[@data-ran-booster-badge and @data-ran-booster-badge-intent="none"])' ) )
 		);
 
-		// 1 Branch repository: inline plain link to #ran-booster-repository-webhook-heading, <wbr> after /, no disclosure, no redundant package count.
+		// 1 Branch repository: inline plain link to #ran-booster-repository-webhook-heading, nowrap segments with <wbr> after /, no disclosure, no redundant package count.
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//tr[td/strong="Single secret"]/td[@data-label="Used by"]//details)' ) );
 		self::assertSame(
 			'acme/solo-repo',
@@ -650,7 +650,10 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 			(string) $xpath->evaluate( 'string(//tr[td/strong="Single secret"]/td[@data-label="Used by"]/a/@href)' )
 		);
 		self::assertStringNotContainsString( '1 package', trim( (string) $xpath->evaluate( 'string(//tr[td/strong="Single secret"]/td[@data-label="Used by"])' ) ) );
-		self::assertStringContainsString( 'acme/<wbr>solo-repo', $html );
+		self::assertStringContainsString(
+			'<span class="ran-booster-usage-list__locator-part">acme/</span><wbr><span class="ran-booster-usage-list__locator-part">solo-repo</span>',
+			$html
+		);
 
 		// 2+ Branch repositories: borderless <details> with "2 repositories", plain <ul> linking to #ran-booster-repository-webhook-heading, no redundant package count.
 		self::assertSame(

@@ -133,9 +133,10 @@ $render_repository_locator = static function ( string $locator ): void {
 	$parts = explode( '/', $locator );
 	$last  = count( $parts ) - 1;
 	foreach ( $parts as $index => $part ) {
-		echo esc_html( $part );
-		if ( $index < $last ) {
-			echo '/<wbr>';
+		$has_more = $index < $last;
+		echo '<span class="ran-booster-usage-list__locator-part">' . esc_html( $part . ( $has_more ? '/' : '' ) ) . '</span>';
+		if ( $has_more ) {
+			echo '<wbr>';
 		}
 	}
 };
@@ -307,8 +308,9 @@ $render_webhook_cell      = static function ( array $profile, string $column ) u
 	}
 
 	if ( 'scope' === $column ) {
-		echo esc_html( $profile['scope_label'] . ' · ' );
-		$render_repository_locator( (string) $profile['target'] );
+		?>
+		<span><?php echo esc_html( $profile['scope_label'] . ' · ' ); ?><?php $render_repository_locator( (string) $profile['target'] ); ?></span>
+		<?php
 
 		return;
 	}

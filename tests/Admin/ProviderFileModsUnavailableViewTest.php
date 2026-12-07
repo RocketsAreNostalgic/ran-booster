@@ -968,7 +968,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$xpath = $this->xpath( $html );
 
 		self::assertStringContainsString( 'Retired scope secret', $html, 'A secret whose scope the provider no longer lists stays visible.' );
-		self::assertStringContainsString( 'Retired-scope (no longer offered) · legacy', $html );
+		self::assertStringContainsString( '<span>Retired-scope (no longer offered) · <span class="ran-booster-usage-list__locator-part">legacy</span></span>', $html );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[.//input[@name="ran_booster[id]" and @value="retired_scope_hook"]]//button[normalize-space(.)="Delete"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[@data-id="retired_scope_hook"])' ), 'It cannot be edited into an unsupported scope.' );
 		self::assertStringContainsString( '<span>16 of 16 secrets</span>', $html );
@@ -1012,7 +1012,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			self::assertStringContainsString( '<span>' . $count . ' of 16 secrets</span>', $html );
 			self::assertSame( (float) $count, $xpath->evaluate( 'count(//form[.//input[@name="ran_booster[action]" and @value="delete-webhook-profile"]]//button[not(@disabled) and normalize-space(.)="Delete"])' ) );
 			self::assertSame( 0.0, $xpath->evaluate( 'count(//button[normalize-space(.)="Edit"])' ), 'Owner scope is no longer offered, so no secret can be edited into it.' );
-			self::assertStringContainsString( 'Owner (no longer offered) · owner1', $html );
+			self::assertStringContainsString( '<span>Owner (no longer offered) · <span class="ran-booster-usage-list__locator-part">owner1</span></span>', $html );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@disabled and @aria-describedby="ran-booster-webhook-capacity-note" and normalize-space(.)="Add webhook secret"])' ) );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-webhook-capacity-note" and normalize-space(.)="Limit of 16 webhook secrets reached. Remove a secret before adding another."])' ), 'No shared owner advice when owner scope is not offered.' );
 		}

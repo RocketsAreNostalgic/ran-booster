@@ -1653,55 +1653,15 @@ final readonly class ProviderSettingsPresenter {
 	private function package_usage_link( array $package, array $display_names = array() ): array {
 		$page       = 'plugin' === $package['type'] ? 'ran-booster-plugins' : 'ran-booster-themes';
 		$admin_base = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+		$key        = $package['type'] . "\0" . $package['identifier'];
+		$name       = trim( $display_names[ $key ] ?? '' );
 
 		return $package + array(
-			'display_name' => $this->package_usage_display_name( $package, $display_names ),
+			'display_name' => '' !== $name ? $name : $package['identifier'],
 			'edit_url'     => $package['installed'] && $this->can_open_package( $package['type'] )
 				? $admin_base . '?page=' . rawurlencode( $page ) . '&package=' . rawurlencode( $package['identifier'] )
 				: null,
 		);
-	}
-
-	/**
-	 * Resolve a package display name from stored package records or installed
-	 * WordPress headers, falling back to the package identifier when unavailable.
-	 *
-	 * @param array{type: string, identifier: string, installed: bool} $package
-	 * @param array<string, string>                                    $display_names
-	 */
-	private function package_usage_display_name( array $package, array $display_names ): string {
-		$type       = $package['type'];
-		$identifier = $package['identifier'];
-		$key        = $type . "\0" . $identifier;
-		if ( isset( $display_names[ $key ] ) && '' !== trim( $display_names[ $key ] ) ) {
-			return trim( $display_names[ $key ] );
-		}
-		if ( $package['installed'] ) {
-			if ( 'plugin' === $type ) {
-				if ( function_exists( 'get_plugins' ) ) {
-					$plugins = get_plugins();
-					$name    = isset( $plugins[ $identifier ]['Name'] ) && is_string( $plugins[ $identifier ]['Name'] ) ? trim( $plugins[ $identifier ]['Name'] ) : '';
-					if ( '' !== $name && strlen( $name ) <= 255 ) {
-						return $name;
-					}
-				}
-				if ( function_exists( 'get_plugin_data' ) && defined( 'WP_PLUGIN_DIR' ) && is_file( WP_PLUGIN_DIR . '/' . $identifier ) ) {
-					$plugin_data = get_plugin_data( WP_PLUGIN_DIR . '/' . $identifier, false, false );
-					$name        = is_string( $plugin_data['Name'] ?? null ) ? trim( $plugin_data['Name'] ) : '';
-					if ( '' !== $name && strlen( $name ) <= 255 ) {
-						return $name;
-					}
-				}
-			} elseif ( 'theme' === $type && function_exists( 'wp_get_theme' ) ) {
-				$theme = wp_get_theme( $identifier );
-				$name  = $theme->get( 'Name' );
-				if ( is_string( $name ) && '' !== trim( $name ) && strlen( trim( $name ) ) <= 255 ) {
-					return trim( $name );
-				}
-			}
-		}
-
-		return $identifier;
 	}
 
 	private function can_open_package( string $type ): bool {

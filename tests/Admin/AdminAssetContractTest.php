@@ -2080,7 +2080,23 @@ final class AdminAssetContractTest extends TestCase {
 			$css
 		);
 		self::assertMatchesRegularExpression(
+			'/\\.ran-booster-provider-management-table\\s+> tbody\\s+> tr\\s+> td:first-child\\s+\\.ran-booster-provider-management-table__config-id \\{\\s+overflow-wrap: anywhere;\\s+\\}/',
+			$css
+		);
+		self::assertDoesNotMatchRegularExpression(
+			'/:is\\(\\.description, \\.ran-booster-provider-management-table__config-id\\)/',
+			$css
+		);
+		self::assertMatchesRegularExpression(
+			'/\\.ran-booster-provider-management-table--access\\s+> tbody\\s+> tr\\s+> td:nth-child\\(5\\),\\s+\\.ran-booster-admin\\s+\\.ran-booster-provider-management-table\\s+\\[data-ran-booster-badge\\] \\{\\s+white-space: nowrap;\\s+\\}/',
+			$css
+		);
+		self::assertMatchesRegularExpression(
 			'/\\.ran-booster-admin \\.ran-booster-usage-list__locator \\{\\s+overflow-wrap: normal;\\s+word-break: normal;\\s+\\}/',
+			$css
+		);
+		self::assertMatchesRegularExpression(
+			'/\\.ran-booster-admin \\.ran-booster-usage-list__locator-part \\{\\s+white-space: nowrap;\\s+\\}/',
 			$css
 		);
 		foreach (
@@ -2093,9 +2109,21 @@ final class AdminAssetContractTest extends TestCase {
 		) {
 			self::assertStringNotContainsString( $retired_usage_class, $css );
 		}
-		$js = $this->asset( 'ran-booster.js' );
-		self::assertStringNotContainsString( 'initCredentialUsageToggles', $js );
-		self::assertStringNotContainsString( 'data-ran-booster-credential-usage-toggle', $js );
+		$js_files = glob( dirname( __DIR__, 2 ) . '/assets/*.js' );
+		self::assertIsArray( $js_files );
+		self::assertNotEmpty( $js_files );
+		foreach ( $js_files as $js_file ) {
+			$js_source = $this->raw_asset( basename( $js_file ) );
+			foreach (
+				array(
+					'initCredentialUsageToggles',
+					'credential-usage-toggle',
+					'credential-usage-panel',
+				) as $retired_usage_js
+			) {
+				self::assertStringNotContainsString( $retired_usage_js, $js_source, basename( $js_file ) );
+			}
+		}
 		self::assertStringContainsString( 'inline-size: auto !important;', $css );
 		self::assertMatchesRegularExpression(
 			'/\\.ran-booster-admin \\.ran-booster-data-table > thead > tr > th \\{\\s+border-block-end: 1px solid var\\(--ran-booster-border\\);\\s+background: transparent;\\s+color: var\\(--ran-booster-text\\);\\s+font-size: var\\(--ran-booster-font-size-md\\);\\s+font-weight: 600;\\s+text-align: start;\\s+\\}/',
@@ -2165,13 +2193,13 @@ final class AdminAssetContractTest extends TestCase {
 			array(
 				'/padding-inline: var\\(--ran-booster-space-8\\);\\s+overflow-wrap: break-word;/',
 				'/provider-management-table--access\\s+> :is\\(thead, tbody\\)\\s+> tr\\s+> :is\\(th, td\\):nth-child\\(4\\),\\s+\\.ran-booster-admin\\s+\\.ran-booster-provider-management-table--webhook\\s+> :is\\(thead, tbody\\)\\s+> tr\\s+> :is\\(th, td\\):nth-child\\(3\\) \\{\\s+min-inline-size: 8rem;\\s+\\}/',
-				'/provider-management-table--access\\s+> tbody\\s+> tr\\s+> td:nth-child\\(5\\),\\s+\\.ran-booster-admin\\s+\\.ran-booster-provider-management-table\\s+\\[data-ran-booster-badge\\] \\{\\s+white-space: nowrap;\\s+\\}/',
-				'/provider-management-table\\s+> tbody\\s+> tr\\s+> td:first-child\\s+:is\\(\\.description, \\.ran-booster-provider-management-table__config-id\\) \\{\\s+overflow-wrap: anywhere;\\s+\\}/',
 				'/\\.ran-booster-provider-management-table__actions\\s+> \\.ran-booster-actions \\{\\s+display: grid;\\s+grid-template-columns: max-content;\\s+justify-content: end;\\s+gap: var\\(--ran-booster-space-8\\);\\s+\\}/',
 			) as $narrow_rule
 		) {
 			self::assertMatchesRegularExpression( $narrow_rule, $narrow[1] );
 		}
+		self::assertStringNotContainsString( 'overflow-wrap: anywhere', $narrow[1] );
+		self::assertStringNotContainsString( '[data-ran-booster-badge]', $narrow[1] );
 		// Stacked records come from the shared data-table rules at 782px; the
 		// provider tables keep only the actions cell out of the label grid and
 		// let each record group own its single divider.

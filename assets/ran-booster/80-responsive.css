@@ -43,7 +43,7 @@
 	/*
 	 * Between the stacking breakpoint and full desktop width, both provider
 	 * tables stack row actions into a single max-content column, trim Used by
-	 * to 8rem and keep health badges on one line so neither table overflows.
+	 * to 8rem and tighten cell padding so neither table overflows.
 	 */
 
 	.ran-booster-admin
@@ -71,26 +71,6 @@
 		> tr
 		> :is(th, td):nth-child(3) {
 		min-inline-size: 8rem;
-	}
-
-	.ran-booster-admin
-		.ran-booster-provider-management-table--access
-		> tbody
-		> tr
-		> td:nth-child(5),
-	.ran-booster-admin
-		.ran-booster-provider-management-table
-		[data-ran-booster-badge] {
-		white-space: nowrap;
-	}
-
-	.ran-booster-admin
-		.ran-booster-provider-management-table
-		> tbody
-		> tr
-		> td:first-child
-		:is(.description, .ran-booster-provider-management-table__config-id) {
-		overflow-wrap: anywhere;
 	}
 
 	.ran-booster-admin

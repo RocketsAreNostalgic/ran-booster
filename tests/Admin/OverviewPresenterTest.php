@@ -418,32 +418,33 @@ final class OverviewPresenterTest extends TestCase {
 		$result                   = $this->present( $this->plugins( $plugins ), $this->themes( array() ), new ActivityStore( $connection ), $credentials );
 		$attention                = $result['attention'];
 		self::assertTrue( $attention['updates_available'] );
-		// 2 update tiles (Failed, Review) + 4 credential buckets (GitHub expired grouped, GitHub urgent, Bitbucket expired, Bitbucket urgent) + 1 warning = 7 tiles; capped at 5.
+		// 2 update tiles (Failed, Review) + 4 credential buckets (GitHub expired grouped, GitHub urgent, Bitbucket expired, Bitbucket urgent) + 1 warning = 7 tiles; all returned critical first.
 		self::assertSame( 7, $attention['total'] );
-		self::assertSame( 1, $attention['hidden_critical'] );
+		self::assertCount( 7, $attention['items'] );
+		self::assertArrayNotHasKey( 'hidden_critical', $attention );
+		self::assertArrayNotHasKey( 'more_url', $attention );
 		self::assertSame(
-			array( 'Failed', 'Review', 'GitHub: 2 credentials', 'GitHub: urgent-token', 'Bitbucket: expired-token' ),
+			array( 'Failed', 'Review', 'GitHub: 2 credentials', 'GitHub: urgent-token', 'Bitbucket: expired-token', 'Bitbucket: urgent-token', 'GitHub: warning-token' ),
 			array_column( $attention['items'], 'label' )
 		);
 		// Update failure reads "Update failed" alone with no cause suffix; single non-expired credential rows include their countdown detail.
 		self::assertSame(
-			array( 'Update failed', 'Needs review', 'Credential expired', 'Credential expiring · badge-urgent', 'Credential expired' ),
+			array( 'Update failed', 'Needs review', 'Credential expired', 'Credential expiring · badge-urgent', 'Credential expired', 'Credential expiring · badge-urgent', 'Credential expiring · badge-warning' ),
 			array_column( $attention['items'], 'badge' )
 		);
 		self::assertSame(
-			array( 'December 5, 2026 12:15 pm', 'December 5, 2026 11:30 am', 'November 1, 2026', 'December 8, 2026', 'November 5, 2026' ),
+			array( 'December 5, 2026 12:15 pm', 'December 5, 2026 11:30 am', 'November 1, 2026', 'December 8, 2026', 'November 5, 2026', 'December 9, 2026', 'December 20, 2026' ),
 			array_column( $attention['items'], 'time' )
 		);
 		self::assertSame(
-			array( '2026-12-05T12:15:00Z', '2026-12-05T11:30:00Z', '2026-11-01', '2026-12-08', '2026-11-05' ),
+			array( '2026-12-05T12:15:00Z', '2026-12-05T11:30:00Z', '2026-11-01', '2026-12-08', '2026-11-05', '2026-12-09', '2026-12-20' ),
 			array_column( $attention['items'], 'time_datetime' )
 		);
-		self::assertSame( array( true, true, true, true, true ), array_column( $attention['items'], 'critical' ) );
+		self::assertSame( array( true, true, true, true, true, true, false ), array_column( $attention['items'], 'critical' ) );
 		self::assertSame( $result['activity_url'] . '&activity_package=' . rawurlencode( (string) wp_json_encode( array( 'gh', 'plugin', 'failed/failed.php' ) ) ), $attention['items'][0]['url'] );
 		self::assertSame( $result['activity_url'] . '&attempt=41&reference=corr-review', $attention['items'][1]['url'] );
 		self::assertSame( '/credentials?view=credentials', $attention['items'][2]['url'], 'Grouped credential tile opens the provider credentials list without replace_credential.' );
 		self::assertSame( $credentials, $result['credential_expiry'] );
-		self::assertSame( $result['activity_url'], $attention['more_url'], 'Hidden credential rows alone keep Activity.' );
 		$keys = array_map( static fn ( string $slug ): string => hash( 'sha256', "plugin\0$slug/$slug.php\0$token\0" ), array( 'failed', 'review', 'clear' ) );
 		self::assertSame( $keys, $connection->prepared[ count( $connection->prepared ) - 1 ]['args'] ?? null );
 
@@ -566,69 +567,6 @@ final class OverviewPresenterTest extends TestCase {
 				$GLOBALS['ran_booster_storage_test_options']['date_format'],
 				$GLOBALS['ran_booster_test_timezone']
 			);
-		}
-	}
-
-	public function test_more_url_prefers_plugins_over_themes_when_update_tiles_overflow(): void {
-		$resolve = new \ReflectionMethod( OnboardingPresenter::class, 'resolve_more_url' );
-
-		self::assertSame(
-			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&attention=failed',
-			$resolve->invoke(
-				null,
-				array(
-					'theme'  => '/theme',
-					'plugin' => '/plugin',
-				),
-				'/activity'
-			)
-		);
-		self::assertSame(
-			'https://example.test/wp-admin/admin.php?page=ran-booster-themes&attention=failed',
-			$resolve->invoke(
-				null,
-				array(
-					'repository' => '/gh?panel=repositories&repository=101#repo-101',
-					'theme'      => '/theme',
-				),
-				'/activity'
-			)
-		);
-		self::assertSame(
-			'/gh?panel=repositories',
-			$resolve->invoke(
-				null,
-				array(
-					'webhook'    => '/gh?panel=push-to-deploy',
-					'repository' => '/gh?panel=repositories&repository=101#repo-101',
-				),
-				'/activity'
-			)
-		);
-		self::assertSame(
-			'/activity',
-			$resolve->invoke(
-				null,
-				array( 'credential' => '/gh?view=credentials' ),
-				'/activity'
-			)
-		);
-
-		$GLOBALS['ran_booster_package_view_multisite'] = true;
-		try {
-			self::assertSame(
-				'https://example.test/wp-admin/network/admin.php?page=ran-booster-plugins&attention=failed',
-				$resolve->invoke(
-					null,
-					array(
-						'theme'  => '/theme',
-						'plugin' => '/plugin',
-					),
-					'/activity'
-				)
-			);
-		} finally {
-			unset( $GLOBALS['ran_booster_package_view_multisite'] );
 		}
 	}
 

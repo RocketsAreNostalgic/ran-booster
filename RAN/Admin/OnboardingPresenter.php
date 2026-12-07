@@ -543,14 +543,15 @@ final readonly class OnboardingPresenter {
 	 * Needs attention: grouped failed or uncertain Core updates per package type,
 	 * lapsed source switches, repository identity items, stateless webhook readiness
 	 * items for Automatic Branch repositories, and credential expiry reminders.
-	 * Critical tiles sort first; five tiles are shown, and overflow opens the matching list.
+	 * Critical tiles sort first; all tiles are returned so the scrollable Needs attention
+	 * list keeps every item directly actionable.
 	 *
 	 * @param list<array{0:'plugin'|'theme',1:Package}> $managed
 	 * @param array{status:string,total:?int,items:list<array{provider?:string,provider_label:string,label:string,badge_label:string,stage:string,url:string,effective_expires_at?:?string}>} $credentials
 	 * @param list<array{setting:string,title:string,url:string,parts:list<array{label:string,url:string}>,lapsed:bool}> $paused
 	 * @param list<array{code:string,label:string,url:string,admitted?:?bool}> $providers
 	 * @param array<string, array{site: array{status: string, reason_codes: list<string>, callback_url: string}, repositories: list<array<string, mixed>>}> $readiness_by_provider
-	 * @return array{updates_available:bool,items:list<array{label:string,url:string,badge:string,critical:bool,type:string,time:?string,time_datetime:?string}>,total:int,hidden_critical:int,more_url:string}
+	 * @return array{updates_available:bool,items:list<array{label:string,url:string,badge:string,critical:bool,type:string,time:?string,time_datetime:?string}>,total:int}
 	 */
 	private function attention( array $managed, ?ActivityStore $activity, array $credentials, string $activity_url, array $paused, array $providers = array(), array $readiness_by_provider = array() ): array {
 		$packages = array();
@@ -707,14 +708,10 @@ final readonly class OnboardingPresenter {
 		}
 
 		usort( $items, static fn ( array $a, array $b ): int => $b['critical'] <=> $a['critical'] );
-		$hidden = array_column( array_reverse( array_slice( $items, 5 ) ), 'url', 'type' );
 		return array(
 			'updates_available' => $read['available'],
-			'items'             => array_slice( $items, 0, 5 ),
+			'items'             => $items,
 			'total'             => count( $items ),
-			'hidden_critical'   => count( array_filter( array_slice( $items, 5 ), static fn ( array $item ): bool => $item['critical'] ) ),
-			// One list can be opened: plugins, then themes, then a hidden repository row's Repositories panel, then a hidden webhook overview; hidden credential rows alone keep Activity.
-			'more_url'          => self::resolve_more_url( $hidden, $activity_url ),
 		);
 	}
 
@@ -842,27 +839,6 @@ final readonly class OnboardingPresenter {
 			'name' => $subject_identity,
 			'url'  => null,
 		);
-	}
-
-	/**
-	 * Resolve the single overflow destination for Needs attention:
-	 * plugins, then themes, then a hidden repository row's Repositories panel,
-	 * then a hidden webhook overview, else Activity.
-	 *
-	 * @param array<string, string> $hidden
-	 */
-	private static function resolve_more_url( array $hidden, string $activity_url ): string {
-		if ( isset( $hidden['plugin'] ) ) {
-			return self::admin_url_for( 'page=ran-booster-plugins&attention=failed' );
-		}
-		if ( isset( $hidden['theme'] ) ) {
-			return self::admin_url_for( 'page=ran-booster-themes&attention=failed' );
-		}
-		if ( isset( $hidden['repository'] ) ) {
-			return self::repository_list_url( $hidden['repository'] );
-		}
-
-		return $hidden['webhook'] ?? $activity_url;
 	}
 
 	private static function admin_base_url(): string {
@@ -1025,22 +1001,5 @@ final readonly class OnboardingPresenter {
 		$fragment = isset( $parts[1] ) ? '#' . $parts[1] : '';
 
 		return ( '' === $rebuilt ? $base : $base . '?' . $rebuilt ) . $fragment;
-	}
-
-	/**
-	 * Convert a single-repository attention link (anchor or detail query args)
-	 * back to its Connections Repositories list destination for "N more".
-	 */
-	private static function repository_list_url( string $url ): string {
-		$without_fragment = explode( '#', $url, 2 )[0];
-		if ( ! str_contains( $without_fragment, '?' ) ) {
-			return $without_fragment;
-		}
-		[ $base, $query ] = explode( '?', $without_fragment, 2 );
-		parse_str( $query, $params );
-		unset( $params['repository'], $params['repository_view'] );
-		$rebuilt = http_build_query( $params );
-
-		return '' === $rebuilt ? $base : $base . '?' . $rebuilt;
 	}
 }

@@ -42,8 +42,6 @@ $overview_attention            = $onboarding['attention'] ?? array(
 	'updates_available' => true,
 	'items'             => array(),
 	'total'             => 0,
-	'hidden_critical'   => 0,
-	'more_url'          => '',
 );
 $overview_inventory_incomplete = isset( $onboarding['inventory'] ) && empty( $onboarding['inventory']['complete'] );
 $overview_storage_summary      = $onboarding['storage_summary'] ?? null;
@@ -315,17 +313,17 @@ $has_overview_attention        = $overview_inventory_incomplete
 			$attention_badge_count  = (int) $overview_attention['total'] + $attention_system_count;
 			/* translators: %d: item count. */
 			$attention_count_label  = sprintf( _n( '%d item', '%d items', $attention_badge_count, 'ran-booster' ), $attention_badge_count );
-			$attention_has_critical = (int) $overview_attention['hidden_critical'] > 0
-				|| array() !== array_filter( $overview_attention['items'], static fn ( array $item ): bool => ! empty( $item['critical'] ) )
+			$attention_has_critical = array() !== array_filter( $overview_attention['items'], static fn ( array $item ): bool => ! empty( $item['critical'] ) )
 				|| 'unsupported' === $overview_storage_status
 				|| array() !== $provider_attention;
+			$attention_scrollable   = count( $overview_attention['items'] ) > 5;
 			?>
 			<div class="ran-booster-overview-attention<?php echo $attention_has_critical ? '' : ' ran-booster-overview-attention--warning'; ?>" data-ran-booster-ui-disclosure="overview-attention" data-ran-booster-ui-disclosure-density="prominent"<?php echo $attention_has_critical ? ' data-ran-booster-ui-disclosure-tone="danger"' : ''; ?>>
 			<details class="ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback open>
 			<summary aria-label="<?php esc_attr_e( 'Needs attention', 'ran-booster' ); ?>"><span id="ran-booster-overview-attention" data-ran-booster-ui-disclosure-heading="h3"><?php esc_html_e( 'Needs attention', 'ran-booster' ); ?></span><span data-ran-booster-ui-disclosure-meta><?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $attention_count_label, $attention_has_critical ? 'high' : 'medium' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></span></summary>
 			<div class="ran-booster-disclosure__body ran-booster-overview-attention__body" data-ran-booster-ui-disclosure-content>
 				<?php if ( array() !== $overview_attention['items'] ) { ?>
-					<ul class="ran-booster-overview-attention__list">
+					<ul class="ran-booster-overview-attention__list<?php echo $attention_scrollable ? ' ran-booster-overview-attention__list--scrollable' : ''; ?>">
 						<?php
 						foreach ( $overview_attention['items'] as $attention_index => $attention_item ) {
 							$attention_is_critical   = ! empty( $attention_item['critical'] );
@@ -355,16 +353,6 @@ $has_overview_attention        = $overview_inventory_incomplete
 							</li>
 						<?php } ?>
 					</ul>
-				<?php } ?>
-				<?php if ( $overview_attention['total'] > count( $overview_attention['items'] ) ) { ?>
-					<p class="ran-booster-overview-attention__overflow">
-					<?php // translators: 1: displayed items, 2: total items. ?>
-					<a href="<?php echo esc_url( $overview_attention['more_url'] ); ?>"><?php echo esc_html( sprintf( __( 'Showing %1$d of %2$d items.', 'ran-booster' ), count( $overview_attention['items'] ), $overview_attention['total'] ) ); ?></a>
-					<?php if ( $overview_attention['hidden_critical'] > 0 ) { ?>
-						<?php // translators: %d: hidden critical items. ?>
-						<?php echo esc_html( sprintf( _n( '%d more is critical.', '%d more are critical.', $overview_attention['hidden_critical'], 'ran-booster' ), $overview_attention['hidden_critical'] ) ); ?>
-					<?php } ?>
-					</p>
 				<?php } ?>
 				<?php if ( ! $overview_attention['updates_available'] ) { ?>
 					<p class="ran-booster-overview-attention__system"><?php esc_html_e( 'Activity is unavailable.', 'ran-booster' ); ?></p>

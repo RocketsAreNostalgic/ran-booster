@@ -1344,10 +1344,8 @@ final class OnboardingViewTest extends TestCase {
 		);
 		$attention = array(
 			'updates_available' => true,
-			'items'             => array_fill( 0, 5, $row ),
+			'items'             => array_fill( 0, 8, $row ),
 			'total'             => 8,
-			'hidden_critical'   => 2,
-			'more_url'          => '/plugins&attention=failed',
 		);
 		$extra     = array(
 			'view'            => 'dashboard',
@@ -1367,13 +1365,14 @@ final class OnboardingViewTest extends TestCase {
 		// Critical items use the red danger tone and high count badge; non-dismissible, open by default.
 		self::assertSame( 1.0, $xpath->evaluate( "count($card" . '[@data-ran-booster-ui-disclosure-tone="danger"])' ) );
 		self::assertSame( '8 items', $xpath->evaluate( "string($card/details/summary/span[@data-ran-booster-ui-disclosure-meta]/span[@data-ran-booster-badge-intent=\"high\"])" ) );
-		self::assertSame( 5.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\" and @data-ran-booster-attention-severity=\"critical\"])" ) );
+		self::assertSame( 1.0, $xpath->evaluate( "count($card//ul[contains(@class,\"ran-booster-overview-attention__list--scrollable\")])" ), 'Lists with more than 5 items opt into the scrollable overflow class.' );
+		self::assertSame( 8.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\" and @data-ran-booster-attention-severity=\"critical\"])" ) );
 		// Tiles carry NoticeIcon, bold title, plain condition text, formatted <time>, and a secondary Review button describing both title and condition; no Badges on tiles.
 		self::assertSame( 0.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\"]//*[@data-ran-booster-badge])" ) );
-		self::assertSame( 5.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\"]//svg[contains(@class,\"ran-booster-status-icon\") and contains(@class,\"is-error\")])" ) );
-		self::assertSame( 5.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\"]//span[@class=\"ran-booster-overview-attention__condition\" and text()=\"Update failed\"])" ) );
-		self::assertSame( 5.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\"]//time[@class=\"ran-booster-overview-attention__time\" and @datetime=\"2026-12-05T12:00:00Z\" and text()=\"December 5, 2026 12:00 pm\"])" ) );
-		self::assertSame( 5.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\"]/a[@href=\"/activity&activity_package=x\" and text()=\"Review\"])" ) );
+		self::assertSame( 8.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\"]//svg[contains(@class,\"ran-booster-status-icon\") and contains(@class,\"is-error\")])" ) );
+		self::assertSame( 8.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\"]//span[@class=\"ran-booster-overview-attention__condition\" and text()=\"Update failed\"])" ) );
+		self::assertSame( 8.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\"]//time[@class=\"ran-booster-overview-attention__time\" and @datetime=\"2026-12-05T12:00:00Z\" and text()=\"December 5, 2026 12:00 pm\"])" ) );
+		self::assertSame( 8.0, $xpath->evaluate( "count($card//li[@class=\"ran-booster-overview-attention__row\"]/a[@href=\"/activity&activity_package=x\" and text()=\"Review\"])" ) );
 		self::assertSame(
 			'ran-booster-overview-attention-item-0-title ran-booster-overview-attention-item-0-condition',
 			$xpath->evaluate( "string($card//li[@class=\"ran-booster-overview-attention__row\"][1]/a/@aria-describedby)" )
@@ -1381,17 +1380,25 @@ final class OnboardingViewTest extends TestCase {
 		self::assertSame( 1.0, $xpath->evaluate( "count($card//strong[@id=\"ran-booster-overview-attention-item-0-title\"])" ) );
 		self::assertSame( 1.0, $xpath->evaluate( "count($card//span[@id=\"ran-booster-overview-attention-item-0-condition\"])" ) );
 		self::assertSame( 0.0, $xpath->evaluate( "count($card//*[contains(@class,\"notice-dismiss\") or @data-ran-booster-notice-preference])" ), 'Needs attention is never dismissible.' );
-		self::assertSame( 5, substr_count( $html, 'class="ran-booster-overview-attention__title">&lt;Failed plugin&gt;</strong>' ) );
-		self::assertSame( 'Showing 5 of 8 items.', $xpath->evaluate( "string($card//a[@href=\"/plugins&attention=failed\"])" ) );
-		self::assertStringContainsString( '2 more are critical.', $html );
+		self::assertSame( 8, substr_count( $html, 'class="ran-booster-overview-attention__title">&lt;Failed plugin&gt;</strong>' ) );
+		self::assertStringNotContainsString( 'Showing 5 of 8', $html );
+		self::assertStringNotContainsString( 'more are critical.', $html );
 		self::assertStringContainsString( 'Release updates aren&#039;t shown here yet.', $html );
 		self::assertStringNotContainsString( 'Activity is unavailable.', $html );
+
+		// Five or fewer items render without the scrollable overflow class.
+		$extra['attention'] = array(
+			'updates_available' => true,
+			'items'             => array_fill( 0, 5, $row ),
+			'total'             => 5,
+		);
+		$five_xpath         = $this->storage_xpath( $this->render_view( null, null, $extra ) );
+		self::assertSame( 0.0, $five_xpath->evaluate( "count($card//ul[contains(@class,\"ran-booster-overview-attention__list--scrollable\")])" ) );
 
 		$extra['attention'] = array(
 			'updates_available' => false,
 			'items'             => array(),
 			'total'             => 0,
-			'hidden_critical'   => 0,
 		);
 		$html               = $this->render_view( null, null, $extra );
 		$xpath              = $this->storage_xpath( $html );
@@ -1601,7 +1608,7 @@ final class OnboardingViewTest extends TestCase {
 		self::assertSame( array( 'GitHub: owner/legacy', '/gh?panel=repositories', 'No repository ID', false ), array_values( array_intersect_key( $missing['items'][0], array_flip( array( 'label', 'url', 'badge', 'critical' ) ) ) ) );
 	}
 
-	public function test_hidden_repository_rows_open_the_repositories_panel_not_activity(): void {
+	public function test_all_repository_rows_render_directly_with_their_providers_panel_urls(): void {
 		$packages = array();
 		foreach ( range( 1, 7 ) as $number ) {
 			$packages[] = $this->identity_package( 'gh', 'owner/legacy-' . $number, ' ', \RAN\PackageSource::RELEASE_ASSET, \RAN\Deployment\DeploymentPolicy::MANUAL );
@@ -1609,17 +1616,16 @@ final class OnboardingViewTest extends TestCase {
 		$attention = $this->identity_attention( $packages );
 
 		self::assertSame( 7, $attention['total'] );
-		self::assertCount( 5, $attention['items'] );
-		self::assertSame( 0, $attention['hidden_critical'] );
-		self::assertSame( '/gh?panel=repositories', $attention['more_url'] );
+		self::assertCount( 7, $attention['items'] );
+		self::assertSame( array_fill( 0, 7, '/gh?panel=repositories' ), array_column( $attention['items'], 'url' ) );
 	}
 
-	public function test_hidden_critical_repository_rows_open_their_own_providers_panel(): void {
+	public function test_critical_repository_rows_sort_before_warnings_across_providers(): void {
 		$packages = array();
 		foreach ( range( 1, 5 ) as $number ) {
 			$packages[] = $this->identity_package( 'gh', 'owner/automatic-' . $number, ' ', \RAN\PackageSource::BRANCH, \RAN\Deployment\DeploymentPolicy::AUTOMATIC );
 		}
-		// Critical rows sort first, so the hidden rows are Bitbucket's two critical rows, then GitHub's warning.
+		// Critical rows sort first, followed by warning rows; every row keeps its own provider's Repositories panel URL.
 		$packages[] = $this->identity_package( 'gh', 'owner/manual', ' ', \RAN\PackageSource::BRANCH, \RAN\Deployment\DeploymentPolicy::MANUAL );
 		$packages[] = $this->identity_package( 'bb', 'team/split', '1', \RAN\PackageSource::BRANCH, \RAN\Deployment\DeploymentPolicy::AUTOMATIC );
 		$packages[] = $this->identity_package( 'bb', 'team/split', '2', \RAN\PackageSource::BRANCH, \RAN\Deployment\DeploymentPolicy::MANUAL );
@@ -1627,9 +1633,11 @@ final class OnboardingViewTest extends TestCase {
 		$attention  = $this->identity_attention( $packages );
 
 		self::assertSame( 8, $attention['total'] );
-		self::assertSame( array_fill( 0, 5, true ), array_column( $attention['items'], 'critical' ) );
-		self::assertSame( 2, $attention['hidden_critical'] );
-		self::assertSame( '/bb?panel=repositories', $attention['more_url'] );
+		self::assertCount( 8, $attention['items'] );
+		self::assertSame( array( true, true, true, true, true, true, true, false ), array_column( $attention['items'], 'critical' ) );
+		self::assertStringStartsWith( '/bb?panel=repositories#ran-booster-repository-', $attention['items'][5]['url'] );
+		self::assertSame( '/bb?panel=repositories', $attention['items'][6]['url'] );
+		self::assertSame( '/gh?panel=repositories', $attention['items'][7]['url'] );
 	}
 
 	/**
@@ -2026,8 +2034,6 @@ final class OnboardingViewTest extends TestCase {
 						),
 					),
 					'total'             => 3,
-					'hidden_critical'   => 0,
-					'more_url'          => '/activity',
 				),
 				'plugins_url'     => '/plugins',
 				'themes_url'      => '/themes',

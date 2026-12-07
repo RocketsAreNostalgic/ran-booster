@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\Admin\Component\ButtonClasses;
 use RAN\Admin\Component\NoticeIcon;
 use RAN\Deployment\{DeploymentAttempt, DeploymentAttemptRepository, DeploymentOutcome, DeploymentStorageFailure, PackageMutationGuard};
 use RAN\RepositoryProvider\ProviderFailure;
@@ -56,15 +57,23 @@ final class DeploymentAdminPresenter {
 			_n( '%d managed package needs attention.', '%d managed packages need attention.', $count, 'ran-booster' ),
 			$count
 		);
-		$credential_link = is_string( $primary['credential_id'] ) && '' !== $primary['credential_id'] && ! PackageMutationGuard::file_mods_disabled()
-			? '<a class="button" href="' . esc_url( $this->credential_url( $primary ) ) . '">' . esc_html( __( 'Replace credential', 'ran-booster' ) ) . '</a>'
-			: '';
-		echo '<div class="notice notice-error is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-background-failure-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global" data-ran-booster-notice-preference="failure" data-ran-booster-notice-state="' . esc_attr( $state ) . '"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><strong>'
-			. esc_html( __( 'Booster automatic deployment failed:', 'ran-booster' ) ) . '</strong> '
-			. esc_html( $summary ) . ' '
-			. esc_html( (string) $primary['package_slug'] . ' (' . (string) $primary['provider_label'] . '): ' ) . wp_kses_post( DeploymentOutcomeMessage::for_code_html( (string) $primary['outcome_code'], $this->retained_branch_facts( (string) $primary['correlation_id'], (int) $primary['attempt_id'] ) ) )
-			. '</p><p><a class="button button-primary" href="' . esc_url( $this->activity_url( $primary ) ) . '">' . esc_html( __( 'Review deployment', 'ran-booster' ) ) . '</a>'
-			. $credential_link . ' <button type="button" class="button hide-if-no-js" data-ran-booster-notice-preference-mode="acknowledge">' . esc_html( __( 'Acknowledge this incident', 'ran-booster' ) ) . '</button></p></div>' . NoticeIcon::markup( 'error' ) . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Every dynamic value is escaped above; NoticeIcon::markup() escapes its path data.
+		$show_credential = is_string( $primary['credential_id'] ) && '' !== $primary['credential_id'] && ! PackageMutationGuard::file_mods_disabled();
+		?>
+		<div class="notice notice-error is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-background-failure-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global" data-ran-booster-notice-preference="failure" data-ran-booster-notice-state="<?php echo esc_attr( $state ); ?>">
+			<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Booster automatic deployment failed', 'ran-booster' ); ?></div>
+			<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+				<p><?php echo esc_html( $summary ); ?> <?php echo esc_html( (string) $primary['package_slug'] . ' (' . (string) $primary['provider_label'] . '): ' ); ?><?php echo wp_kses_post( DeploymentOutcomeMessage::for_code_html( (string) $primary['outcome_code'], $this->retained_branch_facts( (string) $primary['correlation_id'], (int) $primary['attempt_id'] ) ) ); ?></p>
+			</div>
+			<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
+				<a class="<?php echo esc_attr( ButtonClasses::for( 'neutral', 'solid', true, true ) . ' ran-wp-ui-notice__action-button' ); ?>" href="<?php echo esc_url( $this->activity_url( $primary ) ); ?>"><?php esc_html_e( 'Review deployment', 'ran-booster' ); ?></a>
+				<?php if ( $show_credential ) { ?>
+					<a class="<?php echo esc_attr( ButtonClasses::for( 'neutral', 'outline', true, true ) . ' ran-wp-ui-notice__action-button' ); ?>" href="<?php echo esc_url( $this->credential_url( $primary ) ); ?>"><?php esc_html_e( 'Replace credential', 'ran-booster' ); ?></a>
+				<?php } ?>
+			</div>
+			<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text"><?php esc_html_e( 'Dismiss this notice.', 'ran-booster' ); ?></span></button>
+			<?php NoticeIcon::print_intent( 'error' ); ?>
+		</div>
+		<?php
 	}
 
 	/** @return array{message: array<string, string>, context: array<string, string>}|null */

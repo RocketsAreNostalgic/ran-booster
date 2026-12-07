@@ -597,19 +597,34 @@ test('changed destination makes an accepted switch stale', () => {
 	assert.deepEqual(state.navigations, []);
 });
 
-for (const [query, id, secret] of [
-	['?replace_credential=saved', 'saved', true],
-	['?replace_credential=other', 'saved', false],
-	['?replace_credential=', '', false],
-	['?add_credential=1', '', false],
-	['', 'saved', false],
+for (const [query, id, secret, autoOpens] of [
+	['?replace_credential=saved', 'saved', true, true],
+	['?replace_credential=other', 'saved', false, false],
+	['?replace_credential=', '', false, false],
+	['?add_credential=1', '', false, false],
+	['', 'saved', false, false],
 ]) {
 	test(`focus is keyed to exact replacement request: ${query || 'none'} / ${id || 'add'}`, () => {
 		const state = fixture(true, query);
+		if (autoOpens) {
+			assert.equal(
+				state.opens,
+				1,
+				'matching replace_credential deep-link opens the dialog automatically'
+			);
+			assert.equal(state.editor.hidden, true);
+			assert.equal(
+				state.focusTarget,
+				state.form.elements['ran_booster[secret]']
+			);
+			state.cancel.dispatchEvent(event('click'));
+			assert.equal(state.moved, false);
+			return;
+		}
 		assert.equal(
 			state.opens,
 			0,
-			'native URL selections remain inline with JS'
+			'non-matching URL selections remain inline until opened'
 		);
 		state.button.getAttribute = () => id;
 		state.form.elements['ran_booster[id]'].value = id;

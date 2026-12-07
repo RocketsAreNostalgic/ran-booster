@@ -284,3 +284,159 @@ test('the lifecycle handlers are registered on the post-swap and safe success ev
 		/onClose:\s*\(\)\s*=>\s*\{[\s\S]+?resetCredentialModal\(modal\);/
 	);
 });
+
+test('replace_credential deep-link auto-opens the Edit dialog with secret focus and cleans the URL', () => {
+	function makeFixture({ availableOnInit = true, availableOnLoad = true }) {
+		const document = new EventTarget();
+		const window = new EventTarget();
+		const replacedUrls = [];
+		window.location = {
+			href: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_1#ran-booster-credential-editor',
+			assign() {},
+		};
+		window.history = {
+			state: { keep: true },
+			replaceState(state, title, url) {
+				replacedUrls.push({ state, title, url });
+				window.location.href = url;
+			},
+		};
+		const cancel = new EventTarget();
+		const kind = new EventTarget();
+		const removal = new EventTarget();
+		const button = new EventTarget();
+		button.isConnected = true;
+		button.href = window.location.href;
+		button.getAttribute = (name) => (name === 'data-id' ? 'cred_1' : '');
+		const footer = { dataset: { dialogFooter: '' } };
+		const form = new EventTarget();
+		form.elements = {
+			'ran_booster[id]': { value: 'cred_1' },
+			'ran_booster[label]': { name: 'label' },
+			'ran_booster[secret]': { name: 'secret' },
+			'ran_booster[expires_on]': { value: '2027-01-01', dataset: {} },
+		};
+		form.querySelector = (selector) =>
+			({
+				'[data-dialog-footer]': footer,
+				'[data-credential-cancel]': cancel,
+			})[selector] || null;
+		const editor = {
+			isConnected: true,
+			dataset: {},
+			hidden: false,
+			contains: () => !opened,
+			querySelector(selector) {
+				return {
+					form,
+					'.ran-booster-credential-kind': kind,
+					'.ran-booster-credential-self-destruct': removal,
+					'[data-credential-native-help]': {},
+					'.ran-booster-dialog__title': {
+						textContent: 'Edit repository credential',
+					},
+				}[selector];
+			},
+		};
+		let opened = false;
+		let focusTarget = null;
+		let canOpen = availableOnInit;
+		window.ranBoosterOpenDialog = (trigger, content, options) => {
+			if (!canOpen) {
+				return null;
+			}
+			assert.equal(trigger, button);
+			assert.equal(content, form);
+			assert.equal(options.footer, footer);
+			assert.equal(options.title, 'Edit repository credential');
+			assert.equal(options.disablePointerDismissal, true);
+			focusTarget = options.initialFocus();
+			opened = true;
+			return {
+				close() {
+					opened = false;
+					options.onClose?.();
+				},
+			};
+		};
+		document.querySelector = (selector) =>
+			selector === '#ran-booster-credential-editor' ? editor : null;
+		document.querySelectorAll = (selector) =>
+			selector ===
+			'.ran-booster-open-credential-modal[data-modal="access"]'
+				? [button]
+				: [];
+
+		const initCredentialEditor = loadFunction('initCredentialEditor', {
+			document,
+			window,
+			__: (text) => text,
+			populateCredentialModal() {},
+			updateCredentialFields() {},
+			updateCredentialSelfDestructFields() {},
+		});
+		initCredentialEditor();
+		return {
+			editor,
+			form,
+			window,
+			replacedUrls,
+			get opened() {
+				return opened;
+			},
+			get focusTarget() {
+				return focusTarget;
+			},
+			fireLoad() {
+				canOpen = availableOnLoad;
+				window.dispatchEvent(new Event('load'));
+			},
+		};
+	}
+
+	const immediate = makeFixture({ availableOnInit: true });
+	assert.equal(immediate.opened, true);
+	assert.equal(immediate.editor.hidden, true);
+	assert.equal(
+		immediate.focusTarget,
+		immediate.form.elements['ran_booster[secret]']
+	);
+	assert.deepEqual(immediate.replacedUrls, [
+		{
+			state: { keep: true },
+			title: '',
+			url: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials',
+		},
+	]);
+
+	const deferred = makeFixture({
+		availableOnInit: false,
+		availableOnLoad: true,
+	});
+	assert.equal(deferred.opened, false);
+	assert.equal(
+		deferred.editor.hidden,
+		false,
+		'inline fallback stays visible until the overlay runtime publishes Dialog'
+	);
+	deferred.fireLoad();
+	assert.equal(deferred.opened, true);
+	assert.equal(deferred.editor.hidden, true);
+	assert.equal(
+		deferred.focusTarget,
+		deferred.form.elements['ran_booster[secret]']
+	);
+
+	const unavailable = makeFixture({
+		availableOnInit: false,
+		availableOnLoad: false,
+	});
+	unavailable.fireLoad();
+	assert.equal(unavailable.opened, false);
+	assert.equal(
+		unavailable.editor.hidden,
+		false,
+		'inline fallback stays visible when the dialog runtime never loads'
+	);
+	assert.deepEqual(unavailable.replacedUrls, []);
+});

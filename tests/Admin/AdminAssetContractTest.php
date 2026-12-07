@@ -2860,9 +2860,7 @@ final class AdminAssetContractTest extends TestCase {
 	 * @var array<string, string>
 	 */
 	private const NATIVE_BUTTON_FILES = array(
-		'views/generated/ran-admin-shell.php'    => 'Generated Shell header actions, styled by ran-admin-shell.css; they move with the Shell.',
-		'RAN/Admin/CredentialExpiryNotice.php'   => 'Global notice that renders on core screens, where the static Button stylesheet is not loaded.',
-		'RAN/Admin/DeploymentAdminPresenter.php' => 'Global notice that renders on core screens, where the static Button stylesheet is not loaded.',
+		'views/generated/ran-admin-shell.php' => 'Generated Shell header actions, styled by ran-admin-shell.css; they move with the Shell.',
 	);
 
 	/**

@@ -324,6 +324,28 @@
 	font-weight: revert-layer;
 }
 
+.ran-booster-admin
+	.ran-wp-ui-notice
+	.ran-wp-ui-notice__actions
+	> [data-ran-booster-notice-preference-mode="snooze"],
+.ran-wp-ui-notice[data-ran-booster-ui-notice-scope="global"]
+	.ran-wp-ui-notice__actions
+	> [data-ran-booster-notice-preference-mode="snooze"] {
+	margin-inline-start: auto;
+}
+
+.ran-wp-ui-notice[data-ran-booster-ui-notice-scope="global"]
+	a.ran-wp-ui-button {
+	box-sizing: border-box;
+	border-radius: var(--wpds-border-radius-sm);
+	color: var(--wp-ui-button-foreground-color);
+}
+
+.ran-wp-ui-notice[data-ran-booster-ui-notice-scope="global"]
+	a.ran-wp-ui-button:not([aria-disabled="true"]):is(:hover, :focus, :active) {
+	color: var(--wp-ui-button-foreground-color-active);
+}
+
 [data-ran-booster-background-failure-row]
 	.update-message[data-ran-booster-ui-notice][data-ran-booster-ui-notice-scope="global"][data-ran-booster-ui-mounted]
 	[data-ran-booster-ui-notice-content]

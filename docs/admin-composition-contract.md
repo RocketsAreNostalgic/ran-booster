@@ -225,8 +225,16 @@ retired; only minimal shared form-interior layout rules remain in
 `30-provider-cards.css` and `25-admin-primitives.css`.
 
 Initial focus is Label for credential and webhook-secret Add/Edit (or Secret
-only when the clicked credential ID exactly matches the current
+when opening a credential whose ID exactly matches the current
 `replace_credential` URL value), and Cancel for Delete repository credential.
+Navigating to `view=credentials&replace_credential=<id>` renders
+`#ran-booster-credential-editor` unhidden as the no-JS fallback; with JavaScript
+and the dialog runtime available, `initCredentialEditor()` automatically hides
+the inline fallback, opens `ranBoosterOpenDialog` with initial focus on Secret
+(retrying once on `window` `load` if the deferred overlay module has not yet
+published `Dialog`), and strips `replace_credential` from the URL via
+`history.replaceState`. Without JavaScript or the dialog runtime, the inline
+editor stays visible and usable.
 Deletable unused repository credentials open through
 `ranBoosterOpenDialog.confirm` (`AlertDialog`, `intent: 'irreversible'`,
 `[Cancel] [Delete]`, no close ×, `window.confirm` fallback); in-use repository
@@ -736,7 +744,8 @@ markup and is not on that list.
 
 - **Title, description and actions parts (`#1429`):**
   - When a notice has a heading or summary separate from its detail, render the summary in a direct child `.ran-wp-ui-text.is-heading-md.ran-wp-ui-notice__title` above `.ran-wp-ui-notice__description` rather than using `<p><strong>`, `<strong>…<br>`, or two sibling `<p>` elements inside the description. Notices with a single message omit the title part.
-  - Buttons belong in a direct child `.ran-wp-ui-notice__actions` (`data-ran-booster-ui-notice-actions`, hidden when empty, with `is-compact` and `.ran-wp-ui-notice__action-button` on each button to match `Notice.ActionButton`'s compact 32px size) rather than inside `[data-ran-booster-ui-notice-primary]` or a text paragraph. Scripts writing into `[data-ran-booster-ui-notice-primary]` write text only and clear/hide any sibling `[data-ran-booster-ui-notice-actions]` when replacing the notice.
+  - Buttons belong in a direct child `.ran-wp-ui-notice__actions` (`data-ran-booster-ui-notice-actions`, hidden when empty, with `is-compact` and `.ran-wp-ui-notice__action-button` on each button to match `Notice.ActionButton`'s compact 32px size) rather than inside `[data-ran-booster-ui-notice-primary]` or a text paragraph. Links in that row take `.ran-wp-ui-text.is-body-md.ran-wp-ui-notice__action-link`. Scripts writing into `[data-ran-booster-ui-notice-primary]` write text only and clear/hide any sibling `[data-ran-booster-ui-notice-actions]` when replacing the notice.
+  - **Right-aligned snooze action exception (`#1561`):** `CredentialExpiryNotice` places its provider `"Review %s credentials"` links at the inline start of `.ran-wp-ui-notice__actions` and pushes its optional `"Remind me in 5 days"` snooze button (`data-ran-booster-notice-preference-mode="snooze"`, compact neutral outline `ButtonClasses` with `.ran-wp-ui-notice__action-button` and `hide-if-no-js`) to the inline end using `margin-inline-start: auto` (RTL-safe) in `25-admin-primitives.css`. Both `CredentialExpiryNotice` and `DeploymentAdminPresenter` use standard `.notice-dismiss` wiring (pre-hidden in PHP and revealed by `assets/notice-preference.js` only when that notice's localized dismissal config is present) instead of separate footer dismiss/acknowledge buttons, and `25-admin-primitives.css` carries the `a.ran-wp-ui-button` colour, radius and box-sizing rules for global notices on core screens where `10-buttons.css` is not loaded.
   - Because `@layer wp-ui` sets `display: flex` on `.ran-wp-ui-notice__actions`, `25-admin-primitives.css` also restores `display: none` on `.ran-wp-ui-notice__actions[hidden]` (both inside `.ran-booster-admin` and on global notices), and lets a trailing `[data-ran-booster-ui-disclosure]` auto-place below title, description and actions (`grid-column: 1 / -1`) rather than pinning it to `grid-row: 2`.
 - Core's `notice notice-{intent}` classes (and `inline`, `is-dismissible`) stay,
   because core relocates and dismisses notices by them. Core's unlayered `.notice`
@@ -1213,8 +1222,7 @@ WordPress core's `.button`. Markup takes its classes from
 - `test_converted_markup_draws_buttons_with_the_static_button_and_never_core_classes`
   scans every view, PHP class and admin script and fails on a core button class.
   Its allowlists name what stays native and why: the generated Shell header
-  actions, global notices that also render on core screens without the static
-  stylesheet, the icon-only copy controls and password tools, the segmented
+  actions, the icon-only copy controls and password tools, the segmented
   release track options, and the no-JS fallback for the mounted Skip onboarding
   button. `button-link` is Link, not Button, and is out of scope.
 

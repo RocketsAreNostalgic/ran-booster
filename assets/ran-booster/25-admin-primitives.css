@@ -339,11 +339,13 @@
 	box-sizing: border-box;
 	border-radius: var(--wpds-border-radius-sm);
 	color: var(--wp-ui-button-foreground-color);
+	text-decoration: none;
 }
 
 .ran-wp-ui-notice[data-ran-booster-ui-notice-scope="global"]
 	a.ran-wp-ui-button:not([aria-disabled="true"]):is(:hover, :focus, :active) {
 	color: var(--wp-ui-button-foreground-color-active);
+	text-decoration: none;
 }
 
 [data-ran-booster-background-failure-row]

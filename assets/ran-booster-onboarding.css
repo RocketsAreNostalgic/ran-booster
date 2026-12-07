@@ -1557,6 +1557,16 @@ label + .ran-booster-secret-field {
 	list-style: none;
 }
 
+.ran-booster-admin .ran-booster-overview-attention__list--scrollable {
+	max-block-size: 25rem;
+	margin-block: calc(var(--ran-booster-space-2) * -1);
+	margin-inline: calc(var(--ran-booster-space-2) * -1) 0;
+	padding-block: var(--ran-booster-space-2);
+	padding-inline: var(--ran-booster-space-2) var(--ran-booster-space-8);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
 /* Named static addition (issue 966): bordered condition row inside Needs attention. */
 .ran-booster-admin .ran-booster-overview-attention__row {
 	display: flex;
@@ -1617,7 +1627,6 @@ label + .ran-booster-secret-field {
 	margin-inline-start: auto;
 }
 
-.ran-booster-admin .ran-booster-overview-attention__overflow,
 .ran-booster-admin .ran-booster-overview-attention__system,
 .ran-booster-admin .ran-booster-overview-attention__footnote {
 	margin-block: var(--ran-booster-space-12) 0;

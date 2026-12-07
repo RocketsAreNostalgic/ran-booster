@@ -920,6 +920,65 @@ single column at `782px`. The superseded multi-column
 `.ran-booster-package-row__details-grid--branch` classes and CSS rules are
 retired (#1464).
 
+### Overview named static additions (#966)
+
+Overview (`views/onboarding.php`, `views/overview-dashboard.php`,
+`assets/ran-booster-onboarding.css`) adds five owner-authorised static patterns
+built solely from existing tokens and primitives, with no new `@wordpress/ui`
+runtime component or tone and no new persistent state (#966, #1464):
+
+- **Needs attention row and amber border:** Needs attention renders only when at
+  least one condition or unavailable state qualifies, as an open-by-default,
+  non-dismissible prominent disclosure (`data-ran-booster-ui-disclosure="overview-attention"`,
+  `CollapsibleCard` with native `<details open>` fallback and a count `StatusBadge`
+  in the header meta slot). The card uses the built danger border
+  (`data-ran-booster-ui-disclosure-tone="danger"`) when any item is critical and
+  the static Booster CSS class `.ran-booster-overview-attention--warning`
+  (`--ran-booster-status-warning-border`) when every item is a warning. Each
+  condition sits in a bordered row (`.ran-booster-overview-attention__row`) with
+  a decorative `NoticeIcon`, bold title or grouped count, plain-text condition
+  underneath (no badges on rows; failures read `"Update failed"` alone), a
+  site-formatted `<time>` only where an event exists (failed/needs-review
+  updates and credential expiry; paused, webhook and repository-identity rows
+  show no time), and one secondary `Review` button whose `aria-describedby`
+  references both the row's title and condition.
+- **Recent Activity colored left-edge status stripe:** Each Recent Activity row
+  (`.ran-booster-overview-activity__row`) shows the site-formatted `<time>`,
+  linked managed package display name when present, translated operation label,
+  and outcome `StatusBadge`, accented with a 3px `border-inline-start` status
+  stripe using existing semantic border tokens (`--ran-booster-status-error-border`,
+  `--ran-booster-status-ok-border`, `--ran-booster-status-warning-border`,
+  `--ran-booster-status-pending-border`, and `--ran-booster-border`).
+- **Large total numeral:** Plugins and Themes counts in the Managed packages
+  card sit side by side in a two-column grid (collapsing to one column only
+  below `220px` card body width via container query) with stacked links under
+  each label and use the static numeral style
+  `.ran-booster-overview-package-count` (`28px`, tabular numerals; allowlisted
+  as a stat numeral in `AdminAssetContractTest`), replacing the retired
+  `"Updates disabled: N"` line while retaining `#1111`'s paused source lines
+  under a divider rule when a source switch is off and preserving the
+  unavailable state when inventory is incomplete.
+- **Proportion bar:** Managed packages renders three ordered indicators
+  (`Update source`, `Updates`, `WordPress`) with a decorative
+  `aria-hidden="true"` bar (`.ran-booster-overview-proportion-bar`) and an
+  accessible text legend carrying every non-zero count. Zero-count states are
+  omitted from both bar and legend. State colours come solely from existing
+  tokens (`Automatic, unavailable` uses the neutral tone matching `#890` and
+  applies only to Branch + Automatic packages when the provider is unadmitted
+  or site readiness is not ready; `Working copy` uses the amber warning token
+  and reads the shared `#889` `TargetWorkingCopy` probe).
+- **Underlined card headers and stacked group:** Overview and onboarding cards
+  reuse `.ran-booster-settings-section__header` and
+  `.ran-booster-settings-section__body` from `65-package-settings.css`
+  (including the heading-and-badge row on Secure credential storage, with a
+  non-wrapping badge and zero extra gap above the body) so every card header
+  carries the same full-width underline without a second header style. On the
+  Overview dashboard, Git providers stacks over Secure credential storage inside
+  `.ran-booster-overview-stack` in the three-column band (`>= 888px`), spans the
+  full row side by side in the two-column band (`584px <= inline-size < 888px`
+  via container query), and returns to stacked in the single-column band
+  (`< 584px`).
+
 ### Type scale
 
 Booster uses the WordPress design-system type scale, the same one Jetpack Boost

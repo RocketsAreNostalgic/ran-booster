@@ -1112,7 +1112,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</button>', $html );
 	}
 
-	public function test_dashboard_storage_summary_gates_can_provision_on_file_mods_policy(): void {
+	public function test_dashboard_storage_summary_reports_file_mods_policy_without_overview_provisioning_keys(): void {
 		$dashboard = ( new ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
 		$dashboard->set_secrets_storage_provisioning_result(
 			SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json' )
@@ -1121,14 +1121,16 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
 		$blocked = $dashboard->storage_summary();
 		self::assertNotNull( $blocked );
-		self::assertFalse( $blocked['can_provision'] );
 		self::assertTrue( $blocked['file_mods_disabled'] );
+		self::assertArrayNotHasKey( 'can_provision', $blocked );
+		self::assertArrayNotHasKey( 'action_url', $blocked );
 
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 		$allowed = $dashboard->storage_summary();
 		self::assertNotNull( $allowed );
-		self::assertTrue( $allowed['can_provision'] );
 		self::assertFalse( $allowed['file_mods_disabled'] );
+		self::assertArrayNotHasKey( 'can_provision', $allowed );
+		self::assertArrayNotHasKey( 'action_url', $allowed );
 	}
 
 	public function test_repository_status_links_omit_add_secret_when_file_mods_are_disabled(): void {

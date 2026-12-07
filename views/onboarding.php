@@ -33,6 +33,50 @@ $provider_attention         = array_filter(
 	static fn( array $provider ): bool => false === $provider['admitted']
 );
 
+$credential_expiry             = $onboarding['credential_expiry'] ?? array(
+	'status' => 'unknown',
+	'total'  => null,
+	'items'  => array(),
+);
+$overview_attention            = $onboarding['attention'] ?? array(
+	'updates_available' => true,
+	'items'             => array(),
+	'total'             => 0,
+	'hidden_critical'   => 0,
+	'more_url'          => '',
+);
+$overview_inventory_incomplete = isset( $onboarding['inventory'] ) && empty( $onboarding['inventory']['complete'] );
+$overview_storage_summary      = $onboarding['storage_summary'] ?? null;
+$overview_storage_url          = $overview_storage_summary['url'] ?? admin_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' );
+$overview_storage_status       = is_array( $overview_storage_summary ) ? (string) ( $overview_storage_summary['status'] ?? '' ) : '';
+$overview_storage_labels       = array(
+	'path_configured'         => __( 'Path configured', 'ran-booster' ),
+	'storage_healthy'         => __( 'Storage healthy', 'ran-booster' ),
+	'storage_needs_attention' => __( 'Storage needs attention', 'ran-booster' ),
+	'setup_available'         => __( 'Setup available', 'ran-booster' ),
+	'manual_required'         => __( 'Needs attention', 'ran-booster' ),
+	'unsupported'             => __( 'Unavailable', 'ran-booster' ),
+	'pending_verification'    => __( 'Verification pending', 'ran-booster' ),
+);
+$overview_storage_intents      = array(
+	'path_configured'         => 'none',
+	'storage_healthy'         => 'stable',
+	'storage_needs_attention' => 'medium',
+	'setup_available'         => 'medium',
+	'manual_required'         => 'medium',
+	'unsupported'             => 'high',
+	'pending_verification'    => 'informational',
+);
+$overview_storage_unknown      = '' === $overview_storage_status;
+$overview_storage_problem      = in_array( $overview_storage_status, array( 'storage_needs_attention', 'manual_required', 'unsupported' ), true );
+$has_overview_attention        = $overview_inventory_incomplete
+	|| $overview_storage_unknown
+	|| $overview_storage_problem
+	|| array() !== $provider_attention
+	|| 'unavailable' === $credential_expiry['status']
+	|| array() !== $overview_attention['items']
+	|| ! $overview_attention['updates_available'];
+
 ?>
 <section class="ran-booster-page-shell ran-booster-onboarding<?php echo 'onboarding' === $overview_view ? ' ran-booster-onboarding--setup' : ''; ?>" aria-labelledby="ran-booster-onboarding-heading">
 	<header class="ran-booster-page-shell__header ran-booster-onboarding__header">
@@ -60,260 +104,317 @@ $provider_attention         = array_filter(
 		<?php } ?>
 	</header>
 
-	<?php if ( 'onboarding' === $overview_view && ! empty( $onboarding_local_development_notice ) ) { ?>
-		<?php $local_development_docs_url = ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=documentation#ran-booster-file-protection'; ?>
-		<div class="notice notice-info inline is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-development-safety data-ran-booster-notice-state="<?php echo esc_attr( \RAN\Admin\DevelopmentSafetyNoticeController::ONBOARDING_NOTICE_STATE ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-			<p><strong><?php esc_html_e( 'Nice, looks like you’re building the next big thing.', 'ran-booster' ); ?></strong> <?php esc_html_e( 'This is a local site, so Push-to-Deploy from your Git provider can’t reach it. Manual installs and release updates still work. Be sure to turn updates off for anything you’re editing, so Booster doesn’t overwrite your changes.', 'ran-booster' ); ?> <a href="<?php echo esc_url( $local_development_docs_url ); ?>"><?php esc_html_e( 'Learn about local development', 'ran-booster' ); ?></a></p>
-			<?php
-			if ( isset( $core_self_update_development_notice ) && $core_self_update_development_notice instanceof \RAN\Admin\CoreSelfUpdateDevelopmentNotice ) {
-				$core_self_update_development_notice->render_local_fact();
-			}
-			?>
-		</div>
-		<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text"><?php esc_html_e( 'Dismiss this notice.', 'ran-booster' ); ?></span></button>
-		<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?>
-		</div>
-	<?php } ?>
-
-	<?php
-	$credential_expiry             = $onboarding['credential_expiry'] ?? array(
-		'status' => 'unknown',
-		'total'  => null,
-		'items'  => array(),
-	);
-	$overview_attention            = $onboarding['attention'] ?? array(
-		'updates_available' => true,
-		'items'             => array(),
-		'total'             => 0,
-		'hidden_critical'   => 0,
-		'more_url'          => '',
-	);
-	$overview_inventory_incomplete = isset( $onboarding['inventory'] ) && empty( $onboarding['inventory']['complete'] );
-	$overview_storage_summary      = $onboarding['storage_summary'] ?? null;
-	$overview_storage_url          = $overview_storage_summary['url'] ?? admin_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' );
-	$overview_storage_status       = is_array( $overview_storage_summary ) ? (string) ( $overview_storage_summary['status'] ?? '' ) : '';
-	$overview_storage_labels       = array(
-		'path_configured'         => __( 'Path configured', 'ran-booster' ),
-		'storage_healthy'         => __( 'Storage healthy', 'ran-booster' ),
-		'storage_needs_attention' => __( 'Storage needs attention', 'ran-booster' ),
-		'setup_available'         => __( 'Setup available', 'ran-booster' ),
-		'manual_required'         => __( 'Needs attention', 'ran-booster' ),
-		'unsupported'             => __( 'Unavailable', 'ran-booster' ),
-		'pending_verification'    => __( 'Verification pending', 'ran-booster' ),
-	);
-	$overview_storage_classes      = array(
-		'path_configured'         => 'neutral',
-		'storage_healthy'         => 'ok',
-		'storage_needs_attention' => 'warning',
-		'setup_available'         => 'warning',
-		'manual_required'         => 'warning',
-		'unsupported'             => 'error',
-		'pending_verification'    => 'pending',
-	);
-	$overview_storage_intents      = array(
-		'path_configured'         => 'none',
-		'storage_healthy'         => 'stable',
-		'storage_needs_attention' => 'medium',
-		'setup_available'         => 'medium',
-		'manual_required'         => 'medium',
-		'unsupported'             => 'high',
-		'pending_verification'    => 'informational',
-	);
-	$overview_storage_unknown      = '' === $overview_storage_status;
-	$overview_storage_problem      = in_array( $overview_storage_status, array( 'storage_needs_attention', 'manual_required', 'unsupported' ), true );
-	?>
-	<?php
-	$has_overview_attention = $overview_inventory_incomplete
-		|| $overview_storage_unknown
-		|| $overview_storage_problem
-		|| array() !== $provider_attention
-		|| 'unavailable' === $credential_expiry['status']
-		|| array() !== $overview_attention['items']
-		|| ! $overview_attention['updates_available'];
-	?>
-	<?php if ( $has_overview_attention ) { ?>
-		<?php
-		$attention_system_count = ( ! $overview_attention['updates_available'] ? 1 : 0 )
-			+ ( 'unavailable' === $credential_expiry['status'] ? 1 : 0 )
-			+ count( $provider_attention )
-			+ ( $overview_inventory_incomplete ? 1 : 0 )
-			+ ( ( $overview_storage_unknown || $overview_storage_problem ) ? 1 : 0 );
-		$attention_badge_count  = (int) $overview_attention['total'] + $attention_system_count;
-		/* translators: %d: item count. */
-		$attention_count_label  = sprintf( _n( '%d item', '%d items', $attention_badge_count, 'ran-booster' ), $attention_badge_count );
-		$attention_has_critical = (int) $overview_attention['hidden_critical'] > 0
-			|| array() !== array_filter( $overview_attention['items'], static fn ( array $item ): bool => ! empty( $item['critical'] ) )
-			|| 'unsupported' === $overview_storage_status
-			|| array() !== $provider_attention;
-		?>
-		<div class="ran-booster-overview-attention<?php echo $attention_has_critical ? '' : ' ran-booster-overview-attention--warning'; ?>" data-ran-booster-ui-disclosure="overview-attention" data-ran-booster-ui-disclosure-density="prominent"<?php echo $attention_has_critical ? ' data-ran-booster-ui-disclosure-tone="danger"' : ''; ?>>
-		<details class="ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback open>
-		<summary aria-label="<?php esc_attr_e( 'Needs attention', 'ran-booster' ); ?>"><span id="ran-booster-overview-attention" data-ran-booster-ui-disclosure-heading="h3"><?php esc_html_e( 'Needs attention', 'ran-booster' ); ?></span><span data-ran-booster-ui-disclosure-meta><?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $attention_count_label, $attention_has_critical ? 'high' : 'medium' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></span></summary>
-		<div class="ran-booster-disclosure__body ran-booster-overview-attention__body" data-ran-booster-ui-disclosure-content>
-			<?php if ( array() !== $overview_attention['items'] ) { ?>
-				<ul class="ran-booster-overview-attention__list">
-					<?php
-					foreach ( $overview_attention['items'] as $attention_index => $attention_item ) {
-						$attention_is_critical   = ! empty( $attention_item['critical'] );
-						$attention_time          = is_string( $attention_item['time'] ?? null ) && '' !== $attention_item['time'] ? $attention_item['time'] : '';
-						$attention_time_datetime = is_string( $attention_item['time_datetime'] ?? null ) && '' !== $attention_item['time_datetime'] ? $attention_item['time_datetime'] : '';
-						$attention_title_id      = 'ran-booster-overview-attention-item-' . (int) $attention_index . '-title';
-						$attention_condition     = (string) ( $attention_item['badge'] ?? '' );
-						$attention_condition_id  = 'ran-booster-overview-attention-item-' . (int) $attention_index . '-condition';
-						$attention_describedby   = '' !== $attention_condition ? $attention_title_id . ' ' . $attention_condition_id : $attention_title_id;
-						?>
-						<li class="ran-booster-overview-attention__row" data-ran-booster-attention-severity="<?php echo $attention_is_critical ? 'critical' : 'warning'; ?>">
-							<span class="ran-booster-overview-attention__icon"><?php \RAN\Admin\Component\NoticeIcon::print_status( $attention_is_critical ? 'error' : 'warning' ); ?></span>
-							<div class="ran-booster-overview-attention__text">
-								<strong id="<?php echo esc_attr( $attention_title_id ); ?>" class="ran-booster-overview-attention__title"><?php echo esc_html( (string) $attention_item['label'] ); ?></strong>
-								<?php if ( '' !== $attention_condition ) { ?>
-									<span id="<?php echo esc_attr( $attention_condition_id ); ?>" class="ran-booster-overview-attention__condition"><?php echo esc_html( $attention_condition ); ?></span>
-								<?php } ?>
-							</div>
-							<?php if ( '' !== $attention_time ) { ?>
-								<?php if ( '' !== $attention_time_datetime ) { ?>
-									<time class="ran-booster-overview-attention__time" datetime="<?php echo esc_attr( $attention_time_datetime ); ?>"><?php echo esc_html( $attention_time ); ?></time>
-								<?php } else { ?>
-									<span class="ran-booster-overview-attention__time"><?php echo esc_html( $attention_time ); ?></span>
-								<?php } ?>
-							<?php } ?>
-							<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?> ran-booster-overview-attention__action" href="<?php echo esc_url( (string) $attention_item['url'] ); ?>" aria-describedby="<?php echo esc_attr( $attention_describedby ); ?>"><?php esc_html_e( 'Review', 'ran-booster' ); ?></a>
-						</li>
-					<?php } ?>
-				</ul>
-			<?php } ?>
-			<?php if ( $overview_attention['total'] > count( $overview_attention['items'] ) ) { ?>
-				<p class="ran-booster-overview-attention__overflow">
-				<?php // translators: 1: displayed items, 2: total items. ?>
-				<a href="<?php echo esc_url( $overview_attention['more_url'] ); ?>"><?php echo esc_html( sprintf( __( 'Showing %1$d of %2$d items.', 'ran-booster' ), count( $overview_attention['items'] ), $overview_attention['total'] ) ); ?></a>
-				<?php if ( $overview_attention['hidden_critical'] > 0 ) { ?>
-					<?php // translators: %d: hidden critical items. ?>
-					<?php echo esc_html( sprintf( _n( '%d more is critical.', '%d more are critical.', $overview_attention['hidden_critical'], 'ran-booster' ), $overview_attention['hidden_critical'] ) ); ?>
-				<?php } ?>
-				</p>
-			<?php } ?>
-			<?php if ( ! $overview_attention['updates_available'] ) { ?>
-				<p class="ran-booster-overview-attention__system"><?php esc_html_e( 'Activity is unavailable.', 'ran-booster' ); ?></p>
-			<?php } ?>
-			<?php if ( 'unavailable' === $credential_expiry['status'] ) { ?>
-				<p class="ran-booster-overview-attention__system"><?php esc_html_e( 'Credential expiry reminders are unavailable. Review credentials in provider settings.', 'ran-booster' ); ?>
-				<?php foreach ( $onboarding['provider_links'] as $provider_link ) { ?>
-					<a href="<?php echo esc_url( $provider_link['url'] ); ?>"><?php echo esc_html( $provider_link['label'] ); ?></a>
-				<?php } ?>
-				</p>
-			<?php } ?>
-			<?php foreach ( $provider_attention as $provider ) { ?>
-				<p class="ran-booster-overview-attention__system"><a href="<?php echo esc_url( $provider['url'] ); ?>"><?php echo esc_html( $provider['label'] ); ?></a>: <?php echo esc_html( $provider_attention_message( $provider ) ); ?></p>
-			<?php } ?>
-			<?php if ( $overview_inventory_incomplete ) { ?>
-				<p class="ran-booster-overview-attention__system">
-					<?php
-					echo wp_kses_post(
-						sprintf(
-							/* translators: 1: opening link tag to Troubleshooting, or nothing; 2: closing link tag, or nothing. */
-							esc_html__( 'The managed package inventory is %1$sincomplete or unavailable%2$s.', 'ran-booster' ),
-							current_user_can( 'manage_options' ) ? '<a href="' . esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=troubleshooting' ) . '">' : '',
-							current_user_can( 'manage_options' ) ? '</a>' : ''
-						)
-					);
-					?>
-				</p>
-			<?php } ?>
-			<?php if ( $overview_storage_unknown ) { ?>
-				<p class="ran-booster-overview-attention__system"><?php esc_html_e( 'Secure credential storage status is unavailable.', 'ran-booster' ); ?> <a href="<?php echo esc_url( $overview_storage_url ); ?>"><?php esc_html_e( 'Review storage', 'ran-booster' ); ?></a></p>
-			<?php } elseif ( $overview_storage_problem ) { ?>
-				<p class="ran-booster-overview-attention__system"><?php echo esc_html( $overview_storage_summary['message'] ?? '' ); ?> <a href="<?php echo esc_url( $overview_storage_url ); ?>"><?php esc_html_e( 'Review storage', 'ran-booster' ); ?></a></p>
-			<?php } ?>
-			<p class="ran-booster-overview-attention__footnote"><?php esc_html_e( "Release updates aren't shown here yet.", 'ran-booster' ); ?></p>
-		</div>
-		</details>
-		</div>
-	<?php } ?>
-
-	<div class="ran-booster-overview-grid<?php echo 'dashboard' === $overview_view ? ' ran-booster-overview-grid--dashboard' : ''; ?>">
-	<?php if ( 'dashboard' === $overview_view ) { ?>
-		<?php
-		$overview_dashboard_section = 'activity';
-		require __DIR__ . '/overview-dashboard.php';
-		$overview_dashboard_section = 'packages';
-		require __DIR__ . '/overview-dashboard.php';
-		?>
-		<div class="ran-booster-overview-stack">
-		<?php
-		$overview_dashboard_section = 'providers';
-		require __DIR__ . '/overview-dashboard.php';
-		?>
-	<?php } ?>
-	<section class="ran-booster-panel ran-booster-onboarding__storage ran-booster-card" data-ran-booster-card="overview" aria-labelledby="ran-booster-onboarding-storage-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-		<div class="ran-booster-settings-section__header ran-booster-onboarding__storage-heading">
-			<h3 id="ran-booster-onboarding-storage-heading"><?php echo esc_html( 'onboarding' === $overview_view ? __( '1. Secure credential storage', 'ran-booster' ) : __( 'Secure credential storage', 'ran-booster' ) ); ?></h3>
-			<?php $overview_storage_label = $overview_storage_labels[ $overview_storage_status ] ?? __( 'Status unknown', 'ran-booster' ); ?>
-			<?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $overview_storage_label, (string) ( $overview_storage_intents[ $overview_storage_status ] ?? 'none' ), array( 'data-ran-booster-storage-status' => (string) $overview_storage_status ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
-		</div>
-		<div class="ran-booster-settings-section__body">
-			<p><?php echo esc_html( $overview_storage_summary['message'] ?? __( 'Storage status is unavailable.', 'ran-booster' ) ); ?></p>
-			<?php if ( 'onboarding' === $overview_view && ! empty( $overview_storage_summary['can_provision'] ) ) { ?>
-				<form class="ran-booster-onboarding__storage-actions" method="post" action="<?php echo esc_url( (string) ( $overview_storage_summary['action_url'] ?? admin_url( 'admin.php?page=ran-booster&tab=overview' ) ) ); ?>">
-					<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-create-secure-storage' ); ?>
-					<input type="hidden" name="ran_booster[action]" value="create-secure-storage">
-					<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"><?php esc_html_e( 'Set up default storage', 'ran-booster' ); ?></button>
-				</form>
-			<?php } elseif ( 'onboarding' === $overview_view && 'setup_available' === $overview_storage_status && ! empty( $overview_storage_summary['file_mods_disabled'] ) ) { ?>
-				<p id="ran-booster-onboarding-storage-file-mods-reason" class="description" data-ran-booster-storage-file-mods-reason><?php esc_html_e( 'This site does not allow file changes, so Booster cannot change its secure storage.', 'ran-booster' ); ?></p>
-				<p class="ran-booster-onboarding__storage-actions">
-					<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" disabled aria-disabled="true" aria-describedby="ran-booster-onboarding-storage-file-mods-reason"><?php esc_html_e( 'Set up default storage', 'ran-booster' ); ?></button>
-				</p>
-			<?php } ?>
-			<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $overview_storage_url ); ?>"><?php esc_html_e( 'Review secure credential storage', 'ran-booster' ); ?></a></p>
-		</div>
-	</div></div></section>
-	<?php if ( 'dashboard' === $overview_view ) { ?>
-		</div>
-	<?php } ?>
-
 	<?php if ( 'onboarding' === $overview_view ) { ?>
+		<?php
+		$onboarding_nozzle_url                 = plugins_url( 'assets/booster-nozzle-10364e-cream-transparent.svg', dirname( __DIR__ ) . '/ran-booster.php' );
+		$onboarding_extensions_url             = ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster-extensions';
+		$onboarding_provider_ready             = array() === $provider_attention;
+		$onboarding_inventory                  = is_array( $onboarding['inventory'] ?? null ) ? $onboarding['inventory'] : array();
+		$onboarding_has_packages               = ! empty( $onboarding_inventory['complete'] )
+			&& ( (int) ( $onboarding_inventory['plugins'] ?? 0 ) + (int) ( $onboarding_inventory['themes'] ?? 0 ) ) > 0;
+		$onboarding_completed_steps            = ( $onboarding_provider_ready ? 1 : 0 ) + ( $onboarding_has_packages ? 1 : 0 );
+		$onboarding_storage_ready              = in_array( $overview_storage_status, array( 'storage_healthy', 'path_configured' ), true );
+		$onboarding_storage_optional           = null === $overview_storage_summary || 'setup_available' === $overview_storage_status;
+		$onboarding_storage_file_mods_disabled = is_array( $overview_storage_summary ) && ! empty( $overview_storage_summary['file_mods_disabled'] );
+		$onboarding_storage_message            = is_array( $overview_storage_summary ) && is_string( $overview_storage_summary['message'] ?? null )
+			? $overview_storage_summary['message']
+			: __( 'Storage status is unavailable.', 'ran-booster' );
+		if ( $onboarding_storage_ready ) {
+			/* translators: %d: number of required onboarding steps set up (0 to 2). */
+			$onboarding_progress_summary = sprintf( __( '%d of 2 set up', 'ran-booster' ), $onboarding_completed_steps );
+		} else {
+			/* translators: %d: number of required onboarding steps set up (0 to 2). */
+			$onboarding_progress_summary = sprintf( __( '%d of 2 set up · secure storage is optional', 'ran-booster' ), $onboarding_completed_steps );
+		}
+		?>
+		<section class="ran-booster-onboarding__welcome" aria-labelledby="ran-booster-onboarding-welcome-heading">
+			<img class="ran-booster-onboarding__welcome-rings" src="<?php echo esc_url( $onboarding_nozzle_url ); ?>" width="512" height="512" alt="" aria-hidden="true" />
+			<div class="ran-booster-onboarding__welcome-content">
+				<h3 id="ran-booster-onboarding-welcome-heading" class="ran-booster-onboarding__welcome-title"><?php esc_html_e( 'Install plugins and themes straight from Git', 'ran-booster' ); ?></h3>
+				<p class="ran-booster-onboarding__welcome-body"><?php esc_html_e( 'Booster installs and updates your plugins and themes from GitHub, and from more Git providers through extensions. Free and open source, with no middleman between your site and repos.', 'ran-booster' ); ?></p>
+			</div>
+		</section>
 
-	<section class="ran-booster-panel ran-booster-onboarding__storage ran-booster-card" data-ran-booster-card="overview" aria-labelledby="ran-booster-onboarding-connect-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-		<div class="ran-booster-settings-section__header">
-			<h3 class="ran-booster-overview-card-title" id="ran-booster-onboarding-connect-heading"><?php esc_html_e( '2. Choose a Git provider', 'ran-booster' ); ?></h3>
+		<?php if ( ! empty( $onboarding_local_development_notice ) ) { ?>
+			<?php $local_development_docs_url = ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=documentation#ran-booster-file-protection'; ?>
+			<div class="notice notice-info inline is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-development-safety data-ran-booster-notice-state="<?php echo esc_attr( \RAN\Admin\DevelopmentSafetyNoticeController::ONBOARDING_NOTICE_STATE ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+				<p><strong><?php esc_html_e( 'Nice, looks like you’re building the next big thing.', 'ran-booster' ); ?></strong> <?php esc_html_e( 'This is a local site, so Push-to-Deploy from your Git provider can’t reach it. Manual installs and release updates still work. Be sure to turn updates off for anything you’re editing, so Booster doesn’t overwrite your changes.', 'ran-booster' ); ?> <a href="<?php echo esc_url( $local_development_docs_url ); ?>"><?php esc_html_e( 'Learn about local development', 'ran-booster' ); ?></a></p>
+				<?php
+				if ( isset( $core_self_update_development_notice ) && $core_self_update_development_notice instanceof \RAN\Admin\CoreSelfUpdateDevelopmentNotice ) {
+					$core_self_update_development_notice->render_local_fact();
+				}
+				?>
+			</div>
+			<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text"><?php esc_html_e( 'Dismiss this notice.', 'ran-booster' ); ?></span></button>
+			<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?>
+			</div>
+		<?php } ?>
+
+		<div class="ran-booster-onboarding__stack">
+			<section class="ran-booster-panel ran-booster-onboarding__storage ran-booster-onboarding__get-started ran-booster-card" data-ran-booster-card="overview" aria-labelledby="ran-booster-onboarding-get-started-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+				<div class="ran-booster-settings-section__header ran-booster-onboarding__get-started-header">
+					<div class="ran-booster-onboarding__get-started-heading">
+						<h3 id="ran-booster-onboarding-get-started-heading"><?php esc_html_e( 'Get started', 'ran-booster' ); ?></h3>
+						<p class="ran-booster-onboarding__progress-summary"><?php echo esc_html( $onboarding_progress_summary ); ?></p>
+					</div>
+					<div class="ran-booster-onboarding__progress-bar" aria-hidden="true">
+						<span class="ran-booster-onboarding__progress-segment<?php echo $onboarding_provider_ready ? ' is-complete' : ''; ?>" data-ran-booster-onboarding-segment="provider"></span>
+						<span class="ran-booster-onboarding__progress-segment<?php echo $onboarding_has_packages ? ' is-complete' : ''; ?>" data-ran-booster-onboarding-segment="package"></span>
+						<span class="ran-booster-onboarding__progress-segment ran-booster-onboarding__progress-segment--optional<?php echo $onboarding_storage_ready ? ' is-complete' : ''; ?>" data-ran-booster-onboarding-segment="storage"></span>
+					</div>
+				</div>
+				<div class="ran-booster-settings-section__body">
+					<ul class="ran-booster-onboarding__steps">
+						<li class="ran-booster-onboarding__step" data-ran-booster-onboarding-step="provider" data-ran-booster-onboarding-state="<?php echo $onboarding_provider_ready ? 'done' : 'attention'; ?>">
+							<span class="ran-booster-onboarding__step-icon">
+								<?php if ( $onboarding_provider_ready ) { ?>
+									<?php \RAN\Admin\Component\NoticeIcon::print_status( 'success' ); ?>
+									<span class="screen-reader-text"><?php esc_html_e( 'Done', 'ran-booster' ); ?></span>
+								<?php } else { ?>
+									<?php \RAN\Admin\Component\NoticeIcon::print_status( 'warning' ); ?>
+									<span class="screen-reader-text"><?php esc_html_e( 'Needs attention', 'ran-booster' ); ?></span>
+								<?php } ?>
+							</span>
+							<div class="ran-booster-onboarding__step-body">
+								<div class="ran-booster-onboarding__step-header">
+									<h4 class="ran-booster-onboarding__step-title"><?php esc_html_e( 'Git provider', 'ran-booster' ); ?></h4>
+								</div>
+								<p class="ran-booster-onboarding__step-description"><?php esc_html_e( 'Booster ships with GitHub support. More Git providers are available as extensions.', 'ran-booster' ); ?></p>
+								<?php foreach ( $provider_attention as $provider ) { ?>
+									<p class="ran-booster-onboarding__step-attention"><a href="<?php echo esc_url( $provider['url'] ); ?>"><?php echo esc_html( $provider['label'] ); ?></a>: <?php echo esc_html( $provider_attention_message( $provider ) ); ?></p>
+								<?php } ?>
+								<p class="ran-booster-onboarding__actions">
+									<?php foreach ( $provider_summaries as $provider ) { ?>
+										<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $provider['url'] ); ?>"><?php echo esc_html( $provider['label'] ); ?></a>
+									<?php } ?>
+									<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding_extensions_url ); ?>"><?php esc_html_e( 'Browse extensions', 'ran-booster' ); ?></a>
+								</p>
+							</div>
+						</li>
+						<li class="ran-booster-onboarding__step" data-ran-booster-onboarding-step="package" data-ran-booster-onboarding-state="<?php echo $onboarding_has_packages ? 'done' : 'todo'; ?>">
+							<span class="ran-booster-onboarding__step-icon">
+								<?php if ( $onboarding_has_packages ) { ?>
+									<?php \RAN\Admin\Component\NoticeIcon::print_status( 'success' ); ?>
+									<span class="screen-reader-text"><?php esc_html_e( 'Done', 'ran-booster' ); ?></span>
+								<?php } else { ?>
+									<?php \RAN\Admin\Component\NoticeIcon::print_status( 'not_checked', 'ran-booster-status-icon ran-booster-onboarding__step-icon--muted' ); ?>
+									<span class="screen-reader-text"><?php esc_html_e( 'Not set up', 'ran-booster' ); ?></span>
+								<?php } ?>
+							</span>
+							<div class="ran-booster-onboarding__step-body">
+								<div class="ran-booster-onboarding__step-header">
+									<h4 class="ran-booster-onboarding__step-title"><?php esc_html_e( 'Your first plugin or theme', 'ran-booster' ); ?></h4>
+								</div>
+								<p class="ran-booster-onboarding__step-description"><?php esc_html_e( 'Install a plugin or theme from a Git repository, or link one already installed on this site.', 'ran-booster' ); ?></p>
+								<p class="ran-booster-onboarding__actions">
+									<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding['install_plugin_url'] ); ?>"><?php esc_html_e( 'Install a plugin', 'ran-booster' ); ?></a>
+									<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding['install_theme_url'] ); ?>"><?php esc_html_e( 'Install a theme', 'ran-booster' ); ?></a>
+								</p>
+							</div>
+						</li>
+						<li class="ran-booster-onboarding__step" data-ran-booster-onboarding-step="storage" data-ran-booster-onboarding-state="<?php echo $onboarding_storage_ready ? 'done' : ( $overview_storage_problem ? 'attention' : 'optional' ); ?>">
+							<span class="ran-booster-onboarding__step-icon">
+								<?php if ( $onboarding_storage_ready ) { ?>
+									<?php \RAN\Admin\Component\NoticeIcon::print_status( 'success' ); ?>
+									<span class="screen-reader-text"><?php esc_html_e( 'Done', 'ran-booster' ); ?></span>
+								<?php } elseif ( $overview_storage_problem ) { ?>
+									<?php \RAN\Admin\Component\NoticeIcon::print_status( 'warning' ); ?>
+									<span class="screen-reader-text"><?php esc_html_e( 'Needs attention', 'ran-booster' ); ?></span>
+								<?php } elseif ( 'pending_verification' === $overview_storage_status ) { ?>
+									<?php \RAN\Admin\Component\NoticeIcon::print_status( 'info' ); ?>
+									<span class="screen-reader-text"><?php esc_html_e( 'Verification pending', 'ran-booster' ); ?></span>
+								<?php } else { ?>
+									<?php \RAN\Admin\Component\NoticeIcon::print_status( 'not_checked', 'ran-booster-status-icon ran-booster-onboarding__step-icon--muted' ); ?>
+									<span class="screen-reader-text"><?php esc_html_e( 'Optional', 'ran-booster' ); ?></span>
+								<?php } ?>
+							</span>
+							<div class="ran-booster-onboarding__step-body">
+								<div class="ran-booster-onboarding__step-header">
+									<h4 class="ran-booster-onboarding__step-title"><?php esc_html_e( 'Secure storage', 'ran-booster' ); ?></h4>
+									<?php if ( $onboarding_storage_optional ) { ?>
+										<span class="ran-booster-onboarding__step-meta"><?php esc_html_e( "When you're ready", 'ran-booster' ); ?></span>
+									<?php } else { ?>
+										<?php $overview_storage_label = $overview_storage_labels[ $overview_storage_status ] ?? __( 'Status unknown', 'ran-booster' ); ?>
+										<?php $onboarding_storage_badge_intent = 'unsupported' === $overview_storage_status ? 'medium' : (string) ( $overview_storage_intents[ $overview_storage_status ] ?? 'none' ); ?>
+										<?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $overview_storage_label, $onboarding_storage_badge_intent, array( 'data-ran-booster-storage-status' => (string) $overview_storage_status ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
+									<?php } ?>
+								</div>
+								<p class="ran-booster-onboarding__step-description">
+									<?php
+									if ( $onboarding_storage_optional ) {
+										if ( $onboarding_storage_file_mods_disabled ) {
+											esc_html_e( 'Only needed for private repositories or Push-to-Deploy. This site does not allow file changes, so Booster cannot set up encrypted storage automatically. Review storage for manual setup instructions.', 'ran-booster' );
+										} else {
+											esc_html_e( 'Only needed for private repositories or Push-to-Deploy. Booster can create it when you add your first credential or webhook secret.', 'ran-booster' );
+										}
+									} else {
+										echo esc_html( $onboarding_storage_message );
+									}
+									?>
+								</p>
+								<p class="ran-booster-onboarding__actions">
+									<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $overview_storage_url ); ?>"><?php esc_html_e( 'Review storage', 'ran-booster' ); ?></a>
+								</p>
+							</div>
+						</li>
+						<li class="ran-booster-onboarding__step" data-ran-booster-onboarding-step="migration" data-ran-booster-onboarding-state="optional">
+							<span class="ran-booster-onboarding__step-icon">
+								<?php \RAN\Admin\Component\NoticeIcon::print_status( 'not_checked', 'ran-booster-status-icon ran-booster-onboarding__step-icon--muted' ); ?>
+								<span class="screen-reader-text"><?php esc_html_e( 'Optional', 'ran-booster' ); ?></span>
+							</span>
+							<div class="ran-booster-onboarding__step-body">
+								<div class="ran-booster-onboarding__step-header">
+									<h4 class="ran-booster-onboarding__step-title"><?php esc_html_e( 'Moving to or from another site', 'ran-booster' ); ?></h4>
+									<span class="ran-booster-onboarding__step-meta"><?php esc_html_e( "When you're ready", 'ran-booster' ); ?></span>
+								</div>
+								<p class="ran-booster-onboarding__step-description"><?php esc_html_e( 'Export or import a Booster Blueprint with Transporter.', 'ran-booster' ); ?></p>
+								<p class="ran-booster-onboarding__actions">
+									<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding['portability_url'] ); ?>"><?php esc_html_e( 'Transporter', 'ran-booster' ); ?></a>
+								</p>
+							</div>
+						</li>
+					</ul>
+				</div>
+			</div></div></section>
+
+			<section class="ran-booster-panel ran-booster-onboarding__storage ran-booster-onboarding__extensions ran-booster-card" data-ran-booster-card="overview" aria-labelledby="ran-booster-onboarding-extensions-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+				<div class="ran-booster-onboarding__extensions-row">
+					<div class="ran-booster-onboarding__extensions-copy">
+						<h3 id="ran-booster-onboarding-extensions-heading" class="ran-booster-onboarding__extensions-title"><?php esc_html_e( 'Do more with extensions', 'ran-booster' ); ?></h3>
+						<p class="ran-booster-onboarding__extensions-description"><?php esc_html_e( 'Add more Git providers, migration tools, and site integrations as you need them.', 'ran-booster' ); ?></p>
+					</div>
+					<p class="ran-booster-onboarding__actions ran-booster-onboarding__extensions-actions">
+						<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding_extensions_url ); ?>"><?php esc_html_e( 'Browse extensions', 'ran-booster' ); ?></a>
+					</p>
+				</div>
+			</div></div></section>
 		</div>
-		<div class="ran-booster-settings-section__body">
-			<p><?php esc_html_e( 'Add credentials on the provider’s page if needed.', 'ran-booster' ); ?></p>
-			<p class="ran-booster-onboarding__actions">
-				<?php foreach ( $provider_summaries as $provider ) { ?>
-					<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $provider['url'] ); ?>"><?php echo esc_html( $provider['label'] ); ?></a>
+	<?php } else { ?>
+		<?php if ( $has_overview_attention ) { ?>
+			<?php
+			$attention_system_count = ( ! $overview_attention['updates_available'] ? 1 : 0 )
+				+ ( 'unavailable' === $credential_expiry['status'] ? 1 : 0 )
+				+ count( $provider_attention )
+				+ ( $overview_inventory_incomplete ? 1 : 0 )
+				+ ( ( $overview_storage_unknown || $overview_storage_problem ) ? 1 : 0 );
+			$attention_badge_count  = (int) $overview_attention['total'] + $attention_system_count;
+			/* translators: %d: item count. */
+			$attention_count_label  = sprintf( _n( '%d item', '%d items', $attention_badge_count, 'ran-booster' ), $attention_badge_count );
+			$attention_has_critical = (int) $overview_attention['hidden_critical'] > 0
+				|| array() !== array_filter( $overview_attention['items'], static fn ( array $item ): bool => ! empty( $item['critical'] ) )
+				|| 'unsupported' === $overview_storage_status
+				|| array() !== $provider_attention;
+			?>
+			<div class="ran-booster-overview-attention<?php echo $attention_has_critical ? '' : ' ran-booster-overview-attention--warning'; ?>" data-ran-booster-ui-disclosure="overview-attention" data-ran-booster-ui-disclosure-density="prominent"<?php echo $attention_has_critical ? ' data-ran-booster-ui-disclosure-tone="danger"' : ''; ?>>
+			<details class="ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback open>
+			<summary aria-label="<?php esc_attr_e( 'Needs attention', 'ran-booster' ); ?>"><span id="ran-booster-overview-attention" data-ran-booster-ui-disclosure-heading="h3"><?php esc_html_e( 'Needs attention', 'ran-booster' ); ?></span><span data-ran-booster-ui-disclosure-meta><?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $attention_count_label, $attention_has_critical ? 'high' : 'medium' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></span></summary>
+			<div class="ran-booster-disclosure__body ran-booster-overview-attention__body" data-ran-booster-ui-disclosure-content>
+				<?php if ( array() !== $overview_attention['items'] ) { ?>
+					<ul class="ran-booster-overview-attention__list">
+						<?php
+						foreach ( $overview_attention['items'] as $attention_index => $attention_item ) {
+							$attention_is_critical   = ! empty( $attention_item['critical'] );
+							$attention_time          = is_string( $attention_item['time'] ?? null ) && '' !== $attention_item['time'] ? $attention_item['time'] : '';
+							$attention_time_datetime = is_string( $attention_item['time_datetime'] ?? null ) && '' !== $attention_item['time_datetime'] ? $attention_item['time_datetime'] : '';
+							$attention_title_id      = 'ran-booster-overview-attention-item-' . (int) $attention_index . '-title';
+							$attention_condition     = (string) ( $attention_item['badge'] ?? '' );
+							$attention_condition_id  = 'ran-booster-overview-attention-item-' . (int) $attention_index . '-condition';
+							$attention_describedby   = '' !== $attention_condition ? $attention_title_id . ' ' . $attention_condition_id : $attention_title_id;
+							?>
+							<li class="ran-booster-overview-attention__row" data-ran-booster-attention-severity="<?php echo $attention_is_critical ? 'critical' : 'warning'; ?>">
+								<span class="ran-booster-overview-attention__icon"><?php \RAN\Admin\Component\NoticeIcon::print_status( $attention_is_critical ? 'error' : 'warning' ); ?></span>
+								<div class="ran-booster-overview-attention__text">
+									<strong id="<?php echo esc_attr( $attention_title_id ); ?>" class="ran-booster-overview-attention__title"><?php echo esc_html( (string) $attention_item['label'] ); ?></strong>
+									<?php if ( '' !== $attention_condition ) { ?>
+										<span id="<?php echo esc_attr( $attention_condition_id ); ?>" class="ran-booster-overview-attention__condition"><?php echo esc_html( $attention_condition ); ?></span>
+									<?php } ?>
+								</div>
+								<?php if ( '' !== $attention_time ) { ?>
+									<?php if ( '' !== $attention_time_datetime ) { ?>
+										<time class="ran-booster-overview-attention__time" datetime="<?php echo esc_attr( $attention_time_datetime ); ?>"><?php echo esc_html( $attention_time ); ?></time>
+									<?php } else { ?>
+										<span class="ran-booster-overview-attention__time"><?php echo esc_html( $attention_time ); ?></span>
+									<?php } ?>
+								<?php } ?>
+								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?> ran-booster-overview-attention__action" href="<?php echo esc_url( (string) $attention_item['url'] ); ?>" aria-describedby="<?php echo esc_attr( $attention_describedby ); ?>"><?php esc_html_e( 'Review', 'ran-booster' ); ?></a>
+							</li>
+						<?php } ?>
+					</ul>
 				<?php } ?>
-				<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( admin_url( 'admin.php?page=ran-booster-extensions' ) ); ?>"><?php esc_html_e( 'Install another provider', 'ran-booster' ); ?></a>
-			</p>
-		</div>
-	</div></div></section>
-	<section class="ran-booster-panel ran-booster-onboarding__storage ran-booster-card" data-ran-booster-card="overview" aria-labelledby="ran-booster-onboarding-next-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-		<div class="ran-booster-settings-section__header">
-			<h3 class="ran-booster-overview-card-title" id="ran-booster-onboarding-next-heading"><?php esc_html_e( '3. Import or migrate (optional)', 'ran-booster' ); ?></h3>
-		</div>
-		<div class="ran-booster-settings-section__body">
-			<p><?php esc_html_e( 'Import a Booster Blueprint with Transporter. To migrate from another tool, browse the available extensions.', 'ran-booster' ); ?></p>
-			<p class="ran-booster-onboarding__actions">
-				<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding['portability_url'] ); ?>"><?php esc_html_e( 'Transporter', 'ran-booster' ); ?></a>
-				<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( admin_url( 'admin.php?page=ran-booster-extensions' ) ); ?>"><?php esc_html_e( 'Browse extensions', 'ran-booster' ); ?></a>
-			</p>
-		</div>
-	</div></div></section>
-	<section class="ran-booster-panel ran-booster-onboarding__storage ran-booster-card" data-ran-booster-card="overview"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-		<div class="ran-booster-settings-section__header">
-			<h3 class="ran-booster-overview-card-title"><?php esc_html_e( '4. Install and manage packages', 'ran-booster' ); ?></h3>
-		</div>
-		<div class="ran-booster-settings-section__body">
-			<p><?php esc_html_e( 'Install a plugin or theme from a Git repository, or link one already installed on this site.', 'ran-booster' ); ?></p>
-			<p class="ran-booster-onboarding__actions">
-				<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding['install_plugin_url'] ); ?>"><?php esc_html_e( 'Install a plugin', 'ran-booster' ); ?></a>
-				<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $onboarding['install_theme_url'] ); ?>"><?php esc_html_e( 'Install a theme', 'ran-booster' ); ?></a>
-			</p>
-		</div>
-	</div></div></section>
+				<?php if ( $overview_attention['total'] > count( $overview_attention['items'] ) ) { ?>
+					<p class="ran-booster-overview-attention__overflow">
+					<?php // translators: 1: displayed items, 2: total items. ?>
+					<a href="<?php echo esc_url( $overview_attention['more_url'] ); ?>"><?php echo esc_html( sprintf( __( 'Showing %1$d of %2$d items.', 'ran-booster' ), count( $overview_attention['items'] ), $overview_attention['total'] ) ); ?></a>
+					<?php if ( $overview_attention['hidden_critical'] > 0 ) { ?>
+						<?php // translators: %d: hidden critical items. ?>
+						<?php echo esc_html( sprintf( _n( '%d more is critical.', '%d more are critical.', $overview_attention['hidden_critical'], 'ran-booster' ), $overview_attention['hidden_critical'] ) ); ?>
+					<?php } ?>
+					</p>
+				<?php } ?>
+				<?php if ( ! $overview_attention['updates_available'] ) { ?>
+					<p class="ran-booster-overview-attention__system"><?php esc_html_e( 'Activity is unavailable.', 'ran-booster' ); ?></p>
+				<?php } ?>
+				<?php if ( 'unavailable' === $credential_expiry['status'] ) { ?>
+					<p class="ran-booster-overview-attention__system"><?php esc_html_e( 'Credential expiry reminders are unavailable. Review credentials in provider settings.', 'ran-booster' ); ?>
+					<?php foreach ( $onboarding['provider_links'] as $provider_link ) { ?>
+						<a href="<?php echo esc_url( $provider_link['url'] ); ?>"><?php echo esc_html( $provider_link['label'] ); ?></a>
+					<?php } ?>
+					</p>
+				<?php } ?>
+				<?php foreach ( $provider_attention as $provider ) { ?>
+					<p class="ran-booster-overview-attention__system"><a href="<?php echo esc_url( $provider['url'] ); ?>"><?php echo esc_html( $provider['label'] ); ?></a>: <?php echo esc_html( $provider_attention_message( $provider ) ); ?></p>
+				<?php } ?>
+				<?php if ( $overview_inventory_incomplete ) { ?>
+					<p class="ran-booster-overview-attention__system">
+						<?php
+						echo wp_kses_post(
+							sprintf(
+								/* translators: 1: opening link tag to Troubleshooting, or nothing; 2: closing link tag, or nothing. */
+								esc_html__( 'The managed package inventory is %1$sincomplete or unavailable%2$s.', 'ran-booster' ),
+								current_user_can( 'manage_options' ) ? '<a href="' . esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=troubleshooting' ) . '">' : '',
+								current_user_can( 'manage_options' ) ? '</a>' : ''
+							)
+						);
+						?>
+					</p>
+				<?php } ?>
+				<?php if ( $overview_storage_unknown ) { ?>
+					<p class="ran-booster-overview-attention__system"><?php esc_html_e( 'Secure credential storage status is unavailable.', 'ran-booster' ); ?> <a href="<?php echo esc_url( $overview_storage_url ); ?>"><?php esc_html_e( 'Review storage', 'ran-booster' ); ?></a></p>
+				<?php } elseif ( $overview_storage_problem ) { ?>
+					<p class="ran-booster-overview-attention__system"><?php echo esc_html( $overview_storage_summary['message'] ?? '' ); ?> <a href="<?php echo esc_url( $overview_storage_url ); ?>"><?php esc_html_e( 'Review storage', 'ran-booster' ); ?></a></p>
+				<?php } ?>
+				<p class="ran-booster-overview-attention__footnote"><?php esc_html_e( "Release updates aren't shown here yet.", 'ran-booster' ); ?></p>
+			</div>
+			</details>
+			</div>
+		<?php } ?>
 
+		<div class="ran-booster-overview-grid ran-booster-overview-grid--dashboard">
+			<?php
+			$overview_dashboard_section = 'activity';
+			require __DIR__ . '/overview-dashboard.php';
+			$overview_dashboard_section = 'packages';
+			require __DIR__ . '/overview-dashboard.php';
+			?>
+			<div class="ran-booster-overview-stack">
+				<?php
+				$overview_dashboard_section = 'providers';
+				require __DIR__ . '/overview-dashboard.php';
+				?>
+				<section class="ran-booster-panel ran-booster-onboarding__storage ran-booster-card" data-ran-booster-card="overview" aria-labelledby="ran-booster-onboarding-storage-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+					<div class="ran-booster-settings-section__header ran-booster-onboarding__storage-heading">
+						<h3 id="ran-booster-onboarding-storage-heading"><?php esc_html_e( 'Secure credential storage', 'ran-booster' ); ?></h3>
+						<?php $overview_storage_label = $overview_storage_labels[ $overview_storage_status ] ?? __( 'Status unknown', 'ran-booster' ); ?>
+						<?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $overview_storage_label, (string) ( $overview_storage_intents[ $overview_storage_status ] ?? 'none' ), array( 'data-ran-booster-storage-status' => (string) $overview_storage_status ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
+					</div>
+					<div class="ran-booster-settings-section__body">
+						<p><?php echo esc_html( $overview_storage_summary['message'] ?? __( 'Storage status is unavailable.', 'ran-booster' ) ); ?></p>
+						<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $overview_storage_url ); ?>"><?php esc_html_e( 'Review secure credential storage', 'ran-booster' ); ?></a></p>
+					</div>
+				</div></div></section>
+			</div>
+		</div>
 	<?php } ?>
-	</div>
 
 	<?php
 	$migration_prompt_buffer_level = ob_get_level();

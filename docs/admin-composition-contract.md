@@ -997,6 +997,45 @@ runtime component or tone and no new persistent state (#966, #1464):
   via container query), and returns to stacked in the single-column band
   (`< 584px`).
 
+### Onboarding named static additions (#770)
+
+Onboarding (`views/onboarding.php`, `assets/ran-booster-onboarding.css`) adds
+two static patterns built solely from existing Admin Shell assets, tokens and
+primitives, with no new `@wordpress/ui` runtime component, no new colour
+literals and no new persistent state (#770, #1464):
+
+- **Branded welcome band:** A dark, button-free welcome band
+  (`.ran-booster-onboarding__welcome`) sits below the onboarding page heading
+  and above the local-development card and Get started checklist. It reuses the
+  Admin Shell's 135-degree gradient tokens (`--ran-booster-shell-gradient-start`
+  to `--ran-booster-shell-gradient-end`), existing neutral foreground tokens and
+  the decorative `aria-hidden="true"` cream nozzle SVG asset
+  (`assets/booster-nozzle-10364e-cream-transparent.svg`), with a `forced-colors`
+  fallback that switches to `Canvas` / `CanvasText` and hides the decorative
+  asset.
+- **Three-segment onboarding progress bar and calm first-run checklist:** The
+  single unnumbered `Get started` static Card carries a text progress summary
+  (`"%d of 2 set up · secure storage is optional"` while storage is not set up,
+  and `"%d of 2 set up"` once storage is configured or healthy) and a
+  decorative `aria-hidden="true"` three-segment bar
+  (`.ran-booster-onboarding__progress-bar`): segment 1 (`Git provider`) fills
+  when configured providers are admitted and stays unfilled with a warning icon
+  and inline provider-attention messages when any provider is not admitted;
+  segment 2 (`Your first plugin or theme`) fills from the existing
+  managed-package inventory once any managed plugin or theme exists while
+  keeping the `Install a plugin` and `Install a theme` buttons; segment 3
+  (`Secure storage`, optional) renders neutral with a dashed border until
+  storage is configured or healthy (`path_configured` or `storage_healthy`),
+  when it fills. `@wordpress/ui` `Meter` was considered and rejected because it
+  represents one scalar value rather than three distinct step segments.
+  `Moving to or from another site` (`Transporter`) is not counted in the bar.
+  During onboarding, Needs attention does not render (it remains an Overview
+  dashboard surface), no notice renders when secure storage has never been set
+  up, and the unreadable-storage notice in `CredentialExpiryNotice` renders on
+  Booster pages except Settings. A slim `Do more with extensions` static Card
+  naming no provider sits below `Get started`, keeping both `Browse extensions`
+  buttons.
+
 ### Type scale
 
 Booster uses the WordPress design-system type scale, the same one Jetpack Boost

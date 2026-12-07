@@ -80,7 +80,7 @@ final class CredentialExpiryNotice {
 
 		$affected = $this->visible( $this->snapshot() );
 		if ( $this->storage_unavailable ) {
-			return true;
+			return BoosterNoticeScope::is_booster_screen() && ! self::is_settings_screen();
 		}
 
 		if ( array() === $affected ) {
@@ -188,6 +188,20 @@ final class CredentialExpiryNotice {
 		}
 		$scope = BoosterNoticeScope::is_booster_screen() ? 'booster' : 'global';
 		return $this->reminders->visible( $affected, $user_id, $scope, new NoticePreference() );
+	}
+
+	private static function is_settings_screen(): bool {
+		$screen    = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+		$screen_id = self::screen_id_from( $screen );
+		$settings  = AdminRoutes::submenu_hook( 'ran-booster-settings' );
+
+		return $screen_id === $settings || $screen_id === $settings . '-network';
+	}
+
+	private static function screen_id_from( mixed $screen ): string {
+		return is_object( $screen ) && isset( $screen->id ) && is_string( $screen->id )
+			? $screen->id
+			: '';
 	}
 
 	private function render_storage_unavailable(): void {

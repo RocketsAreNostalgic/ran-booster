@@ -212,14 +212,17 @@ final class AdminIndexViewTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-notice-state="local-development-onboarding-v1"', $overview );
 		self::assertStringNotContainsString( 'Local development detected', $overview );
 		self::assertStringContainsString( '<p><strong>Nice, looks like you’re building the next big thing.</strong> This is a local site, so Push-to-Deploy from your Git provider can’t reach it. Manual installs and release updates still work. Be sure to turn updates off for anything you’re editing, so Booster doesn’t overwrite your changes. <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=documentation#ran-booster-file-protection">Learn about local development</a></p>', $overview );
-		// The onboarding slot sits below the Onboarding heading and above step 1.
+		// The onboarding slot sits below the Welcome band and above Get started.
 		$heading_position = strpos( $overview, 'id="ran-booster-onboarding-heading"' );
+		$welcome_position = strpos( $overview, 'id="ran-booster-onboarding-welcome-heading"' );
 		$slot_position    = strpos( $overview, 'data-ran-booster-development-safety' );
-		$step_position    = strpos( $overview, '1. Secure credential storage' );
+		$step_position    = strpos( $overview, 'id="ran-booster-onboarding-get-started-heading"' );
 		self::assertIsInt( $heading_position );
+		self::assertIsInt( $welcome_position );
 		self::assertIsInt( $slot_position );
 		self::assertIsInt( $step_position );
-		self::assertLessThan( $slot_position, $heading_position );
+		self::assertLessThan( $welcome_position, $heading_position );
+		self::assertLessThan( $slot_position, $welcome_position );
 		self::assertLessThan( $step_position, $slot_position );
 		// The dismiss button is the notice's own grid item, after the description and before the icon.
 		self::assertMatchesRegularExpression( '~</p>\s*</div>\s*<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text">[^<]+</span></button>\s*<svg class="ran-wp-ui-notice__icon"~', $overview );

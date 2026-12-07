@@ -895,18 +895,15 @@ class Dashboard {
 		return $this->secrets_storage_result;
 	}
 
-	/** @return array{status:string,reason_code:string,message:string,url:string,can_provision:bool,file_mods_disabled:bool,action_url:string}|null */
+	/** @return array{status:string,reason_code:string,message:string,url:string,file_mods_disabled:bool}|null */
 	public function storage_summary(): ?array {
-		$result             = $this->storage_status();
-		$file_mods_disabled = PackageMutationGuard::file_mods_disabled();
+		$result = $this->storage_status();
 		return null === $result ? null : array(
 			'status'             => $result->status(),
 			'reason_code'        => $result->code(),
 			'message'            => $result->message(),
 			'url'                => admin_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' ),
-			'can_provision'      => ! $file_mods_disabled && $result->can_provision_automatically(),
-			'file_mods_disabled' => $file_mods_disabled,
-			'action_url'         => admin_url( 'admin.php?page=ran-booster&tab=overview' ),
+			'file_mods_disabled' => PackageMutationGuard::file_mods_disabled(),
 		);
 	}
 

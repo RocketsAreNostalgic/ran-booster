@@ -23,7 +23,8 @@ use Throwable;
  * @phpstan-import-type WebhookStateRecord from WebhookStateStore
  * @phpstan-type ReadinessProjection array{
  *   site: array{status: string, reason_codes: list<string>, callback_url: string},
- *   repositories: list<array<string, mixed>>
+ *   repositories: list<array<string, mixed>>,
+ *   conflicting_repository_keys?: list<string>
  * }
  * @phpstan-type WebhookTarget array{
  *   provider_code: string,
@@ -51,9 +52,6 @@ final class WebhookReadiness {
 	/** @var Closure(string): string */
 	private Closure $endpoint;
 
-	/** @var array<string, array<string, true>> */
-	private array $last_conflicting_keys = array();
-
 	/**
 	 * @param callable(): bool|null        $can_manage
 	 * @param callable(string): string|null $endpoint
@@ -77,9 +75,8 @@ final class WebhookReadiness {
 
 	/** @return ReadinessProjection */
 	public function evaluate( string $provider, ?string $callback_url = null ): array {
-		$provider_code                                 = ProviderCode::parse( $provider )->value;
-		$this->last_conflicting_keys[ $provider_code ] = array();
-		$callback_url                                  = $callback_url ?? ( $this->endpoint )( $provider_code );
+		$provider_code = ProviderCode::parse( $provider )->value;
+		$callback_url  = $callback_url ?? ( $this->endpoint )( $provider_code );
 
 		if ( ! ( $this->can_manage )() ) {
 			return array(
@@ -113,22 +110,24 @@ final class WebhookReadiness {
 			$site_reasons[] = 'callback_requires_public_https';
 		}
 
-		$repositories = array();
+		$repositories                = array();
+		$conflicting_repository_keys = array();
 		if ( $database_ready ) {
 			try {
-				$repositories = $this->repository_readiness( $provider_code, $site_reasons, $profiles );
+				$repositories = $this->repository_readiness( $provider_code, $site_reasons, $profiles, $conflicting_repository_keys );
 			} catch ( Throwable ) {
 				$site_reasons[] = 'managed_packages_unavailable';
 			}
 		}
 
 		return array(
-			'site'         => array(
+			'site'                        => array(
 				'status'       => array() === $site_reasons ? self::READY : self::BLOCKED,
 				'reason_codes' => $site_reasons,
 				'callback_url' => $callback_url,
 			),
-			'repositories' => $repositories,
+			'repositories'                => $repositories,
+			'conflicting_repository_keys' => $conflicting_repository_keys,
 		);
 	}
 
@@ -401,9 +400,10 @@ final class WebhookReadiness {
 	/**
 	 * @param list<string>                             $site_reasons
 	 * @param array<string, array<string, mixed>>|null $profiles
+	 * @param list<string>                             $conflicting_repository_keys
 	 * @return list<array<string, mixed>>
 	 */
-	private function repository_readiness( string $provider, array $site_reasons, ?array $profiles ): array {
+	private function repository_readiness( string $provider, array $site_reasons, ?array $profiles, array &$conflicting_repository_keys = array() ): array {
 		$repositories = array();
 		$packages     = array_values(
 			array_filter(
@@ -416,7 +416,7 @@ final class WebhookReadiness {
 		foreach ( array_keys( self::identity_conflicts( $packages ) ) as $index ) {
 			$conflicting_keys[ self::repository_key( (string) $packages[ $index ]->get_repository() ) ] = true;
 		}
-		$this->last_conflicting_keys[ $provider ] = $conflicting_keys;
+		$conflicting_repository_keys = array_keys( $conflicting_keys );
 		foreach ( $packages as $package ) {
 			$repository    = (string) $package->get_repository();
 			$key           = self::repository_key( $repository );
@@ -875,21 +875,6 @@ final class WebhookReadiness {
 	 */
 	public static function repository_key( string $repository ): string {
 		return strtolower( trim( $repository, " \t\n\r\0\x0B/" ) );
-	}
-
-	/**
-	 * Whether the last evaluate() call for this provider observed an identity conflict
-	 * involving this repository locator across all managed package sources (#1521).
-	 */
-	public function has_evaluated_identity_conflict( string $provider, string $repository ): bool {
-		try {
-			$provider_code = ProviderCode::parse( $provider )->value;
-		} catch ( Throwable ) {
-			return false;
-		}
-		$key = self::repository_key( $repository );
-
-		return '' !== $key && isset( $this->last_conflicting_keys[ $provider_code ][ $key ] );
 	}
 
 	/**

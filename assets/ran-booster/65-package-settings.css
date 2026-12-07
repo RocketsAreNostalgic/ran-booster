@@ -815,9 +815,9 @@
 .ran-booster-admin
 	[data-ran-booster-ui-disclosure="package-switch-to-branch"][data-ran-booster-disclosure-disabled="true"]
 	[aria-expanded][aria-disabled="true"] {
-	color: var(--ran-booster-text-subtle);
+	background: var(--ran-booster-surface-subtle);
+	color: var(--ran-booster-text-muted);
 	cursor: not-allowed;
-	opacity: 0.58;
 }
 
 .ran-booster-admin .ran-booster-release-switch-form,

@@ -2057,7 +2057,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertStringContainsString( 'aria-describedby="ran-booster-repository-confirm-result"', $live_different );
 		self::assertMatchesRegularExpression( '/<button\b[^>]*\bdisabled\b[^>]*\bdata-ran-booster-settings-reinstall\b/s', $live_different );
 
-		// 2. Persisted repository_changed across reload -> visible persisted notice + Reinstall disabled pointing to it.
+		// 2. Persisted repository_changed across reload -> Saved repository row explains it and Reinstall points aria-describedby at that row ID.
 		$persisted_changed = $render_source_settings(
 			null,
 			array(
@@ -2066,9 +2066,13 @@ final class PackageBranchReadinessViewTest extends TestCase {
 			),
 			null
 		);
-		self::assertStringContainsString( 'id="ran-booster-repository-changed-notice"', $persisted_changed );
+		self::assertStringContainsString( 'id="ran-booster-branch-saved-repository-status"', $persisted_changed );
+		self::assertStringContainsString( 'The repository changed identity. Review the package source.', $persisted_changed );
 		self::assertStringContainsString( 'data-ran-booster-repository-changed="1"', $persisted_changed );
-		self::assertStringContainsString( 'aria-describedby="ran-booster-repository-changed-notice"', $persisted_changed );
+		self::assertStringContainsString( 'aria-describedby="ran-booster-branch-saved-repository-status"', $persisted_changed );
+		self::assertStringContainsString( 'title="The repository changed identity."', $persisted_changed );
+		self::assertStringNotContainsString( 'id="ran-booster-repository-changed-notice"', $persisted_changed );
+		self::assertStringNotContainsString( 'reconnect', $persisted_changed );
 
 		// 3. Conflict alone, renamed, current, and unavailable lookup do NOT disable Reinstall.
 		foreach ( array(

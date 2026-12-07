@@ -416,8 +416,7 @@ final class BoosterServiceProvider {
 				new \RAN\Admin\ReleaseManagement\NativeManagedReleaseBrowser( $container->make( NativeReleaseTrackingFacade::class ) ),
 				links: $container->make( \RAN\Admin\ProviderTabLinks::class ),
 				confirmed_enable: $container->make( NativeReleaseTrackingFacade::class )->enable( ... ),
-				last_check: $container->make( ManagedReleaseTargetRegistrar::class )->last_check( ... ),
-				check_outcome: $container->make( ManagedReleaseTargetRegistrar::class )->check_outcome( ... )
+				last_check: $container->make( ManagedReleaseTargetRegistrar::class )->last_check( ... )
 			)
 		);
 	}

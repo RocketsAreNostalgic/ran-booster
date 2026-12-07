@@ -528,7 +528,7 @@ final class PackageStatusProjection {
 			default => null,
 		};
 
-		$update_display_at  = null !== $update_at ? self::format_utc_site_datetime( $update_at ) : null;
+		$update_display_at  = null !== $update_at ? self::format_site_datetime( $update_at ) : null;
 		$evidence_date_line = match ( true ) {
 			$update_evidence_wins && $verified && null !== $update_display_at => sprintf(
 				/* translators: %s: site-formatted date and time of the last matching package update. */
@@ -620,16 +620,16 @@ final class PackageStatusProjection {
 	}
 
 	/**
-	 * Determine whether a Branch package is in the changed/different-repository state
-	 * and which visible notice ID disabled actions should reference via aria-describedby (#1521).
+	 * Determine whether a package is in the changed/different-repository state
+	 * and which visible element ID disabled actions reference via aria-describedby (#1521).
 	 *
 	 * @param array<string, mixed>|null $confirm_result
-	 * @return array{blocked: bool, notice_id: string, suppress_generic_error: bool, show_persisted_notice: bool}
+	 * @return array{blocked: bool, notice_id: string, suppress_generic_error: bool}
 	 */
-	public static function branch_repository_changed_state(
-		?string $branch_check_result,
+	public static function repository_changed_state(
 		?array $confirm_result,
-		?string $notice_outcome
+		?string $branch_check_result = null,
+		?string $notice_outcome = null
 	): array {
 		$confirm_outcome        = is_array( $confirm_result ) && is_string( $confirm_result['outcome'] ?? null )
 			? $confirm_result['outcome']
@@ -637,20 +637,17 @@ final class PackageStatusProjection {
 		$blocked                = 'different' === $confirm_outcome
 			|| ( 'repository_changed' === $branch_check_result && ! in_array( $confirm_outcome, array( 'current', 'renamed' ), true ) );
 		$suppress_generic_error = 'repository_changed' === $notice_outcome && 'different' === $confirm_outcome;
-		$has_live_generic_error = 'repository_changed' === $notice_outcome && ! $suppress_generic_error;
-		$show_persisted_notice  = $blocked && 'different' !== $confirm_outcome && ! $has_live_generic_error;
 		$notice_id              = match ( true ) {
-			! $blocked                       => '',
-			'different' === $confirm_outcome => 'ran-booster-repository-confirm-result',
-			$has_live_generic_error          => 'ran-booster-repository-branch-check-error',
-			default                          => 'ran-booster-repository-changed-notice',
+			! $blocked                               => '',
+			'different' === $confirm_outcome         => 'ran-booster-repository-confirm-result',
+			'repository_changed' === $notice_outcome => 'ran-booster-repository-branch-check-error',
+			default                                  => 'ran-booster-branch-saved-repository-status',
 		};
 
 		return array(
 			'blocked'                => $blocked,
 			'notice_id'              => $notice_id,
 			'suppress_generic_error' => $suppress_generic_error,
-			'show_persisted_notice'  => $show_persisted_notice,
 		);
 	}
 
@@ -1489,32 +1486,22 @@ final class PackageStatusProjection {
 		return is_string( $formatted ) ? trim( $formatted ) : '';
 	}
 
-	/** Format a Unix timestamp in the site's configured date and time format. */
-	public static function format_site_datetime( int $timestamp ): string {
-		$date_format = function_exists( 'get_option' ) ? \get_option( 'date_format' ) : '';
-		$date        = is_string( $date_format ) && '' !== trim( $date_format )
-			? trim( $date_format )
-			: 'F j, Y';
-		$time_format = function_exists( 'get_option' ) ? \get_option( 'time_format' ) : '';
-		$time        = is_string( $time_format ) && '' !== trim( $time_format )
-			? trim( $time_format )
-			: 'g:i a';
-		$formatted   = function_exists( 'wp_date' )
-			? \wp_date( $date . ' ' . $time, $timestamp )
-			: gmdate( $date . ' ' . $time, $timestamp );
-
-		return is_string( $formatted ) ? trim( $formatted ) : '';
-	}
-
-	/** Format a UTC ISO-8601 timestamp using the site's date and time format, keeping non-ISO fallback values unchanged. */
-	private static function format_utc_site_datetime( string $value ): string {
-		$timestamp = RepositoryBranchCheckEvidenceStore::utc_timestamp( $value );
+	/** Format a Unix timestamp or UTC ISO-8601 string in the site's configured date and time format. */
+	public static function format_site_datetime( int|string $value ): string {
+		$timestamp = is_int( $value ) ? $value : RepositoryBranchCheckEvidenceStore::utc_timestamp( $value );
 		if ( null === $timestamp ) {
-			return $value;
+			return is_string( $value ) ? $value : '';
 		}
-		$formatted = self::format_site_datetime( $timestamp );
+		$date_format = \get_option( 'date_format' );
+		$time_format = \get_option( 'time_format' );
+		$format      = ( is_string( $date_format ) && '' !== trim( $date_format ) ? trim( $date_format ) : 'F j, Y' )
+			. ' '
+			. ( is_string( $time_format ) && '' !== trim( $time_format ) ? trim( $time_format ) : 'g:i a' );
+		$formatted   = \wp_date( $format, $timestamp );
 
-		return '' !== $formatted ? $formatted : $value;
+		return is_string( $formatted ) && '' !== trim( $formatted )
+			? trim( $formatted )
+			: ( is_string( $value ) ? $value : '' );
 	}
 
 	/**
@@ -2037,15 +2024,13 @@ final class PackageStatusProjection {
 			|| in_array( $failure_code, $access_failure_codes, true )
 			|| in_array( $failure_reason, $access_failure_codes, true )
 			|| in_array( $check_reason, $access_failure_codes, true ) ) {
-			$repository_missing = in_array( 'provider_repository_missing', array( $failure_code, $failure_reason, $check_reason ), true );
-			$repository_changed = in_array( 'provider_repository_changed', array( $failure_code, $failure_reason, $check_reason ), true );
-			$state              = $repository_missing || $repository_changed
+			$state   = in_array( $failure_code, array( 'provider_repository_missing', 'provider_repository_changed' ), true )
 				? 'is-error'
 				: 'is-warning';
-			$message            = $provider_access_reason ?? match ( true ) {
+			$message = $provider_access_reason ?? match ( true ) {
 				'operation_in_progress' === $failure_reason => __( 'Another deployment is still running or needs attention.', 'ran-booster' ),
-				$repository_missing => __( 'The configured repository could not be found on the Git provider.', 'ran-booster' ),
-				$repository_changed => __( 'The live repository no longer matches the saved repository identity.', 'ran-booster' ),
+				'provider_repository_missing' === $failure_code => __( 'The configured repository could not be found on the Git provider.', 'ran-booster' ),
+				'provider_repository_changed' === $failure_code => __( 'The live repository no longer matches the saved repository identity.', 'ran-booster' ),
 				default => __( 'Booster could not finish the repository check. Try again.', 'ran-booster' ),
 			};
 			return $make( 'repository_access', $state, $message );

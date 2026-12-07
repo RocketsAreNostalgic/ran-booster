@@ -1008,7 +1008,6 @@ class Dashboard {
 			}
 			if ( null !== $package ) {
 				try {
-					$package_branch_readiness = $this->provider_settings->build_package_branch_readiness( $package );
 					// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Presence check only; each check handler verifies its own capability and action nonce before use.
 					$identity_check_requested = isset( $_GET['ran_booster_repository_branch_check'] )
 						// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Presence check only; each check handler verifies its own capability and action nonce before use.
@@ -1016,7 +1015,7 @@ class Dashboard {
 						// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Presence check only; each check handler verifies its own capability and action nonce before use.
 						|| isset( $_GET['ran_booster_release_identity_check'] );
 					$has_repository_identity_conflict = $identity_check_requested
-						&& $this->provider_settings->has_repository_identity_conflict( $package, $package_branch_readiness );
+						&& $this->provider_settings->has_repository_identity_conflict( $package );
 					$repository_branch_check_outcome  = $this->requested_package_repository_branch_check( $package, $type, $has_repository_identity_conflict );
 					$repository_branch_check_evidence = $this->provider_settings->package_repository_branch_evidence( $type, $package );
 					$package_provider_settings        = CredentialAuthority::package_choices(
@@ -1025,21 +1024,36 @@ class Dashboard {
 						$package->get_credential_id()
 					);
 					$branch_check_context             = $this->package_branch_check_credential_context( $package, $package_provider_settings );
+					$branch_check_evidence_projection = PackageSource::BRANCH === $package->get_source()
+						? PackageStatusProjection::branch_check_evidence(
+							$repository_branch_check_evidence,
+							$branch_check_context['provider_unavailable'],
+							$branch_check_context['branch_check_label'],
+							$branch_check_context['branch_check_uses_credential'],
+							$branch_check_context['update_label'],
+							$branch_check_context['update_uses_credential'],
+							$repository_branch_check_outcome,
+							$this->repository_branch_check_replayed,
+							$this->repository_branch_check_replayed_at
+						)
+						: null;
 					// A save that returns with a failed check says so beside the saved notice, linking to the card that shows it.
 					$save_check_sentences = null;
 					if ( 'edit' === ( $saved['operation'] ?? null ) && ( $saved['identifier'] ?? null ) === $identifier ) {
-						$save_check_superseded = $this->repository_branch_check_replayed
-							&& RepositoryBranchCheckEvidenceStore::is_replayed_check_superseded(
-								$repository_branch_check_outcome,
-								$this->repository_branch_check_replayed_at,
-								$repository_branch_check_evidence,
-								$branch_check_context['provider_unavailable']
-							);
+						$save_check_superseded = null !== $branch_check_evidence_projection
+							? $branch_check_evidence_projection['replay_superseded']
+							: ( $this->repository_branch_check_replayed
+								&& RepositoryBranchCheckEvidenceStore::is_replayed_check_superseded(
+									$repository_branch_check_outcome,
+									$this->repository_branch_check_replayed_at,
+									$repository_branch_check_evidence,
+									$branch_check_context['provider_unavailable']
+								) );
 						if ( ! $save_check_superseded ) {
 							$save_check_sentences = PackageAdminController::repository_branch_check_sentences(
 								$repository_branch_check_outcome,
-								$branch_check_context['label'],
-								$branch_check_context['uses_credential']
+								$branch_check_context['branch_check_label'],
+								$branch_check_context['branch_check_uses_credential']
 							);
 						}
 					}
@@ -1121,6 +1135,7 @@ class Dashboard {
 							$this->add_message( $release_message );
 						}
 					}
+					$package_branch_readiness = $this->provider_settings->build_package_branch_readiness( $package );
 					if ( is_array( $package_branch_readiness ) && PackageSource::BRANCH === $package->get_source() ) {
 						$verified_push = $this->package_verified_push_delivery( $package, $package_branch_readiness );
 						if ( $verified_push['available'] ) {
@@ -1128,41 +1143,25 @@ class Dashboard {
 							$package_branch_readiness['verified_push_at']        = $verified_push['received_at'];
 						}
 					}
-					$repository_confirm_result           = PackageSource::RELEASE_ASSET === $package->get_source()
+					$branch_replay_superseded        = null !== $branch_check_evidence_projection && $branch_check_evidence_projection['replay_superseded'];
+					$repository_confirm_result       = PackageSource::RELEASE_ASSET === $package->get_source()
 						? ( $this->release_save_check_confirm ?? $this->requested_package_release_identity_check( $package, $type, $has_repository_identity_conflict ) )
-						: $this->repository_branch_check_confirm;
-					$persisted_repository_id             = AdminRoutes::repository_id( $package->get_provider_repository_id() );
-					$branch_repository_changed           = false;
-					$branch_repository_changed_notice_id = '';
-					if ( PackageSource::BRANCH === $package->get_source() ) {
-						$branch_evidence                     = PackageStatusProjection::branch_check_evidence(
-							$repository_branch_check_evidence,
-							$branch_check_context['provider_unavailable'],
-							$branch_check_context['label'],
-							$branch_check_context['uses_credential'],
-							null,
-							true,
-							$repository_branch_check_outcome,
-							$this->repository_branch_check_replayed,
-							$this->repository_branch_check_replayed_at
-						);
-						$changed_state                       = PackageStatusProjection::branch_repository_changed_state(
-							$branch_evidence['result_outcome'],
+						: ( $branch_replay_superseded ? null : $this->repository_branch_check_confirm );
+					$branch_repository_changed_state = null !== $branch_check_evidence_projection
+						? PackageStatusProjection::repository_changed_state(
 							$repository_confirm_result,
-							$branch_evidence['notice_outcome']
-						);
-						$branch_repository_changed           = $changed_state['blocked'];
-						$branch_repository_changed_notice_id = $changed_state['notice_id'];
-					}
+							$branch_check_evidence_projection['result_outcome'],
+							$branch_check_evidence_projection['notice_outcome']
+						)
+						: null;
 					$this->release_management?->set_request_repository_confirm(
 						$type,
 						(string) $package->get_identifier(),
 						$package->get_source_revision(),
 						PackageSource::RELEASE_ASSET === $package->get_source() ? $repository_confirm_result : null,
-						$persisted_repository_id,
+						AdminRoutes::repository_id( $package->get_provider_repository_id() ),
 						$package->get_deployment_policy()->value,
-						$branch_repository_changed,
-						$branch_repository_changed_notice_id
+						$branch_repository_changed_state
 					);
 					$edit_return_args = array( 'return_type' => $type );
 					foreach ( $this->package_return_context( $type ) as $key => $value ) {
@@ -1183,10 +1182,11 @@ class Dashboard {
 					$edit_data['repository_branch_check_replayed']    = $this->repository_branch_check_replayed;
 					$edit_data['repository_branch_check_replayed_at'] = $this->repository_branch_check_replayed_at;
 					$edit_data['repository_branch_check_evidence']    = $repository_branch_check_evidence;
-					$edit_data['repository_branch_check_args']        = PackageSource::BRANCH === $package->get_source() && current_user_can( 'manage_options' )
+					$edit_data['package_branch_check_evidence_projection'] = $branch_check_evidence_projection;
+					$edit_data['repository_branch_check_args']             = PackageSource::BRANCH === $package->get_source() && current_user_can( 'manage_options' )
 						? PackageAdminController::repository_branch_check_args( $package, $type )
 						: null;
-					$edit_data['repository_confirm_result']           = $repository_confirm_result;
+					$edit_data['repository_confirm_result']                = $repository_confirm_result;
 					return $this->render(
 						'packages/edit',
 						$edit_data
@@ -1323,10 +1323,10 @@ class Dashboard {
 	}
 
 	/**
-	 * Resolve the screened credential label, credential-use flag, and provider availability for a package's branch check.
+	 * Resolve the screened credential labels, credential-use flags, and provider availability for a package's branch check.
 	 *
 	 * @param PackageProviderSettings $package_provider_settings
-	 * @return array{label: ?string, uses_credential: bool, provider_unavailable: bool}
+	 * @return array{update_label: ?string, branch_check_label: ?string, update_uses_credential: bool, branch_check_uses_credential: bool, provider_unavailable: bool}
 	 */
 	private function package_branch_check_credential_context( Package $package, array $package_provider_settings ): array {
 		$provider_code            = (string) ( $package->get_provider_code() ?? '' );
@@ -1337,13 +1337,8 @@ class Dashboard {
 				break;
 			}
 		}
-		$context = PackageStatusProjection::branch_check_credential_context( $package, $selected_provider_option, false );
 
-		return array(
-			'label'                => $context['branch_check_label'],
-			'uses_credential'      => $context['branch_check_uses_credential'],
-			'provider_unavailable' => $context['provider_unavailable'],
-		);
+		return PackageStatusProjection::branch_check_credential_context( $package, $selected_provider_option, false );
 	}
 
 	/**
@@ -1493,37 +1488,28 @@ class Dashboard {
 	 * @return array{outcome: 'current'|'renamed'|'different'|'unavailable', repository?: string, repository_id?: string}|null
 	 */
 	private function requested_package_release_identity_check( Package $package, string $type, bool $has_identity_conflict ): ?array {
-		if ( PackageSource::RELEASE_ASSET !== $package->get_source()
+		if ( ! $has_identity_conflict
+			|| PackageSource::RELEASE_ASSET !== $package->get_source()
 			|| '' === AdminRoutes::repository_id( $package->get_provider_repository_id() )
-			|| ! isset( $_GET['ran_booster_release_identity_check'], $_GET['ran_booster_release_identity_mode'], $_GET['_ran_booster_release_identity_nonce'] )
+			|| ! isset( $_GET['ran_booster_release_identity_check'], $_GET['_ran_booster_release_identity_nonce'] )
 			|| ! is_string( $_GET['ran_booster_release_identity_check'] )
-			|| ! is_string( $_GET['ran_booster_release_identity_mode'] )
 			|| ! is_string( $_GET['_ran_booster_release_identity_nonce'] )
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Bound into the action-specific nonce verified immediately below.
 			|| 1 !== preg_match( '/^[a-f0-9]{1,16}$/D', $_GET['ran_booster_release_identity_check'] )
-			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Bound into the action-specific nonce verified immediately below.
-			|| ! in_array( $_GET['ran_booster_release_identity_mode'], array( 'changed', 'checked' ), true )
 			|| ! current_user_can( 'manage_options' )
 		) {
 			return null;
 		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified against the action-specific nonce below.
-		$token = $_GET['ran_booster_release_identity_check'];
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified against the action-specific nonce below.
-		$mode   = $_GET['ran_booster_release_identity_mode'];
+		$token  = $_GET['ran_booster_release_identity_check'];
 		$nonce  = wp_unslash( $_GET['_ran_booster_release_identity_nonce'] );
 		$action = \RAN\Admin\ReleaseManagement\ReleaseManagementControls::release_identity_check_nonce_action(
 			$type,
 			(string) $package->get_identifier(),
 			$package->get_source_revision(),
-			$token,
-			$mode
+			$token
 		);
 		if ( ! wp_verify_nonce( $nonce, $action ) ) {
-			return null;
-		}
-		// Healthy Releases packages with no identity conflict never make an extra lookup.
-		if ( 'checked' === $mode && ! $has_identity_conflict ) {
 			return null;
 		}
 
@@ -1605,14 +1591,11 @@ class Dashboard {
 					return null;
 				}
 
-				$code       = $outcome['code'];
-				$is_changed = 'provider_repository_changed' === $code
-					|| 'provider_repository_changed' === ( $outcome['check_reason'] ?? '' )
-					|| 'provider_repository_changed' === ( $outcome['reason'] ?? '' );
-				$is_checked = in_array( $code, array( 'release_current', 'release_update_available', 'refresh_current_while_off', 'refresh_newer_while_off' ), true );
-				$confirm    = null;
-				if ( '' !== AdminRoutes::repository_id( $package->get_provider_repository_id() )
-					&& ( $is_changed || ( $has_identity_conflict && $is_checked ) ) ) {
+				$code    = $outcome['code'];
+				$confirm = null;
+				if ( $has_identity_conflict
+					&& '' !== AdminRoutes::repository_id( $package->get_provider_repository_id() )
+					&& \RAN\Admin\ReleaseManagement\ReleaseManagementControls::is_identity_checkable_refresh_code( $code ) ) {
 					$confirm = $this->provider_settings->confirm_package_repository( $package );
 				}
 				$this->release_save_check_confirm = $confirm;

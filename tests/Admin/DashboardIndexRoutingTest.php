@@ -2337,17 +2337,16 @@ final class DashboardIndexRoutingTest extends TestCase {
 
 		// Releases GET landing requires manage_options, RELEASE_ASSET source, valid signed nonce, and skips healthy packages.
 		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
-		$checked_action = \RAN\Admin\ReleaseManagement\ReleaseManagementControls::release_identity_check_nonce_action( 'plugin', 'example/example.php', 1, 'aaaaaaaaaaaaaaaa', 'checked' );
-		$_GET           = array(
+		$identity_action = \RAN\Admin\ReleaseManagement\ReleaseManagementControls::release_identity_check_nonce_action( 'plugin', 'example/example.php', 1, 'aaaaaaaaaaaaaaaa' );
+		$_GET            = array(
 			'ran_booster_release_identity_check'  => 'aaaaaaaaaaaaaaaa',
-			'ran_booster_release_identity_mode'   => 'checked',
-			'_ran_booster_release_identity_nonce' => \RAN\wp_create_nonce( $checked_action ),
+			'_ran_booster_release_identity_nonce' => \RAN\wp_create_nonce( $identity_action ),
 		);
 		self::assertNull( $identity->invoke( $dashboard, $release, 'plugin', false ), 'Healthy Releases package makes zero identity lookup requests.' );
 		self::assertNull( $identity->invoke( $dashboard, $branch, 'plugin', true ), 'Branch package ignores release identity check args.' );
 		self::assertSame( 0, $provider->resolve_calls );
 
-		// Releases with repository_identity_conflict on mode=checked runs lookup once and replays from the 1-hour cache.
+		// Releases with repository_identity_conflict runs lookup once and replays from the 1-hour cache.
 		$expected_different = array(
 			'outcome'       => 'different',
 			'repository'    => 'owner/example',
@@ -2357,21 +2356,81 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertThat( $identity->invoke( $dashboard, $release, 'plugin', true ), self::identicalTo( $expected_different ), 'Reload replays from cache.' );
 		self::assertSame( 1, $provider->resolve_calls );
 
-		// Releases with mode=changed runs lookup even without a local conflict and caches it.
-		$changed_action = \RAN\Admin\ReleaseManagement\ReleaseManagementControls::release_identity_check_nonce_action( 'plugin', 'example/example.php', 1, 'bbbbbbbbbbbbbbbb', 'changed' );
-		$_GET           = array(
-			'ran_booster_release_identity_check'  => 'bbbbbbbbbbbbbbbb',
-			'ran_booster_release_identity_mode'   => 'changed',
-			'_ran_booster_release_identity_nonce' => \RAN\wp_create_nonce( $changed_action ),
-		);
-		self::assertSame( $expected_different, $identity->invoke( $dashboard, $release, 'plugin', false ) );
-		self::assertThat( $identity->invoke( $dashboard, $release, 'plugin', false ), self::identicalTo( $expected_different ) );
-		self::assertSame( 2, $provider->resolve_calls );
-
 		// Without manage_options, Releases GET landing never runs lookup.
 		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = false;
 		self::assertNull( $identity->invoke( $dashboard, $release, 'plugin', true ) );
-		self::assertSame( 2, $provider->resolve_calls );
+		self::assertSame( 1, $provider->resolve_calls );
+	}
+
+	public function test_superseded_branch_check_replay_discards_cached_different_confirm_and_does_not_disable_actions(): void {
+		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
+		$GLOBALS['ran_booster_test_capabilities']['update_plugins'] = true;
+		$package = $this->managed_package( 'example/example.php', 'Example', 'repo-42', repository: 'owner/example' );
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( array( $package ) );
+		$evidence = new DashboardBranchCheckEvidenceStore();
+		$provider = new DashboardRepositoryConfirmProvider( 'owner/example', 'repo-99', 'repository_identity_changed' );
+		$nonce    = \RAN\wp_create_nonce( \RAN\Admin\PackageAdminController::repository_branch_check_action( $package, 'plugin' ) );
+
+		// First request runs Check now -> repository_changed + confirm=different cached in the 1-hour replay transient.
+		$release_controls = \RAN\Tests\Admin\ReleaseManagement\Support\ReleaseManagementFixture::controls(
+			new \RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble(
+				\RAN\Tests\Admin\ReleaseManagement\Support\ReleaseManagementFixture::status( 'branch', revision: $package->get_source_revision() )
+			)
+		);
+		$dashboard        = $this->dashboard(
+			new SecretsFile( null, array(), ShippedSecretPolicyCatalog::create() ),
+			plugins: $plugins,
+			providers: new ProviderRegistry( array( $provider ) ),
+			branch_check_evidence: $evidence,
+			release_management: $release_controls
+		);
+		$_GET             = array(
+			'page'                                 => 'ran-booster-plugins',
+			'package'                              => 'example/example.php',
+			'ran_booster_repository_branch_check'  => '000000000000abcd',
+			'_ran_booster_repository_branch_nonce' => $nonce,
+		);
+		$initial          = $dashboard->get_plugins();
+		self::assertSame( 'packages/edit', $initial['view'] );
+		self::assertSame( 'different', $initial['data']['repository_confirm_result']['outcome'] ?? null );
+		self::assertSame( 1, $provider->resolve_calls );
+
+		// Newer stored verified evidence supersedes the earlier replayed check.
+		$evidence->begin_check( 'plugin', $package, null );
+		$evidence->record( 'plugin', $package, null, 'verified' );
+
+		$replayed = $dashboard->get_plugins();
+		self::assertSame( 'packages/edit', $replayed['view'] );
+		self::assertTrue( $replayed['data']['package_branch_check_evidence_projection']['replay_superseded'] ?? false );
+		self::assertNull( $replayed['data']['repository_confirm_result'], 'Superseded replay must discard the cached different confirmation.' );
+		self::assertSame( 1, $provider->resolve_calls, 'Superseded replay must not trigger another remote lookup.' );
+
+		// Render the edit view and Releases tab and verify neither the obsolete warning nor disabled Reinstall / Use releases appears.
+		ob_start();
+		( static function ( array $ran_booster_view_data ): void {
+			// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Mirrors Dashboard::render() template extraction in test.
+			extract( $ran_booster_view_data, EXTR_SKIP );
+			require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+		} )( $replayed['data'] );
+		$html = (string) ob_get_clean();
+
+		ob_start();
+		$release_controls->render_advanced_source_section(
+			'edit',
+			'plugin',
+			'release_asset',
+			new \RAN\Tests\Admin\ReleaseManagement\Support\PackageProjection( 'branch', 'plugin', $package->get_source_revision() ),
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php'
+		);
+		$releases_tab_html = (string) ob_get_clean();
+
+		self::assertStringNotContainsString( 'id="ran-booster-repository-confirm-result"', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-repository-changed="1"', $html );
+		self::assertStringContainsString( 'data-update-can-run="1"', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-repository-changed="1"', $releases_tab_html );
+		self::assertStringContainsString( 'data-ran-booster-use-releases-ready="true"', $releases_tab_html );
 	}
 
 	public function test_branch_readiness_names_the_packages_that_disagree_about_the_repository(): void {
@@ -3925,6 +3984,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 				'repository_branch_check_replayed',
 				'repository_branch_check_replayed_at',
 				'repository_branch_check_evidence',
+				'package_branch_check_evidence_projection',
 				'repository_branch_check_args',
 				'repository_confirm_result',
 			),
@@ -5868,7 +5928,8 @@ final class DashboardIndexRoutingTest extends TestCase {
 		?PackageRemovalService $removals = null,
 		?\RAN\Admin\CredentialExpiryNotice $credential_expiry_notice = null,
 		?\RAN\Secrets\SecretsStorageProvisioner $secrets_storage = null,
-		?\RAN\Admin\GitHubVisibility $github_visibility = null
+		?\RAN\Admin\GitHubVisibility $github_visibility = null,
+		?\RAN\Admin\ReleaseManagement\ReleaseManagementControls $release_management = null
 	): RoutingDashboard {
 		$providers         = $providers ?? $this->providers( $provider_credentials );
 		$branch_check_lock = $branch_check_lock ?? new DashboardBranchCheckUpdaterLock();
@@ -5929,7 +5990,8 @@ final class DashboardIndexRoutingTest extends TestCase {
 			removals: $removals,
 			activity: $this->empty_activity_store(),
 			github_visibility: $github_visibility,
-			credential_expiry_notice: $credential_expiry_notice
+			credential_expiry_notice: $credential_expiry_notice,
+			release_management: $release_management
 		);
 	}
 
@@ -6552,7 +6614,7 @@ final class ThrowingDashboardBranchCheckEvidenceStore extends RepositoryBranchCh
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- The bounded provider fake belongs to its production-controller test.
-final class DashboardRepositoryConfirmProvider implements RepositoryProvider {
+final class DashboardRepositoryConfirmProvider implements RepositoryProvider, ProviderCredentialPolicySupplier {
 
 	use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
@@ -6569,7 +6631,24 @@ final class DashboardRepositoryConfirmProvider implements RepositoryProvider {
 	}
 
 	public function get_metadata(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner' );
+		return new ProviderMetadata(
+			ProviderCode::parse( 'gh' ),
+			'GitHub',
+			'https://example.test/',
+			'Owner',
+			new ProviderAdminMetadata(
+				array(),
+				array(),
+				navigation: new \RAN\RepositoryProvider\Admin\ProviderNavigationPlacement(
+					\RAN\RepositoryProvider\Admin\ProviderNavigationPlacement::GIT_HOST,
+					100
+				)
+			)
+		);
+	}
+
+	public function get_credential_policy(): \RAN\RepositoryProvider\ProviderCredentialPolicy {
+		return ShippedSecretPolicyCatalog::create()->credential_policy( ProviderCode::parse( 'gh' ) );
 	}
 
 	public function resolve_repository( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): \RAN\RepositoryProvider\RepositoryDescriptor {

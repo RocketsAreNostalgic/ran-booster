@@ -43,9 +43,6 @@ final class ReleaseTrackingOperations {
 	/** @var (\Closure(string,string):bool)|null */
 	private readonly ?\Closure $unresolved_attempt_check;
 
-	/** @var (\Closure(string,string):(?array{status:string,reason:string}))|null */
-	private readonly ?\Closure $observed_check_outcome;
-
 	/**
 	 * @param (callable(string,string,int,string,string,string,string,?array{identity:string,tag:string,version:string,installed_version?:string,confirmation?:array{artifact_identity:string,artifact_sha256:string,installed_version:string}}):ReleaseTrackingResult)|null $confirmed_enable
 	 * @param (callable(string,string):(array{id:int,status:string,reason:string,checked_at:int}|false|null))|null $last_check The stored release check reader.
@@ -54,7 +51,6 @@ final class ReleaseTrackingOperations {
 	 * @param (callable(string,string):bool)|null $return_provider_available
 	 * @param (callable(string,string):bool)|null $has_unresolved_attempt
 	 * @param (callable(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,short_commit?:string,is_default?:bool,rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null $return_branch_lookup
-	 * @param (callable(string,string):(?array{status:string,reason:string}))|null $check_outcome
 	 */
 	public function __construct(
 		private readonly ReleaseTrackingFacade $releases,
@@ -64,8 +60,7 @@ final class ReleaseTrackingOperations {
 		?callable $return_preview = null,
 		?callable $return_provider_available = null,
 		?callable $has_unresolved_attempt = null,
-		?callable $return_branch_lookup = null,
-		?callable $check_outcome = null
+		?callable $return_branch_lookup = null
 	) {
 		$this->confirmed_enable         = null === $confirmed_enable ? null : \Closure::fromCallable( $confirmed_enable );
 		$this->stored_check             = null === $last_check ? null : \Closure::fromCallable( $last_check );
@@ -84,23 +79,6 @@ final class ReleaseTrackingOperations {
 		$this->unresolved_attempt_check = null !== $has_unresolved_attempt
 			? \Closure::fromCallable( $has_unresolved_attempt )
 			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->has_unresolved_attempt( ... ) : null );
-		$this->observed_check_outcome   = null === $check_outcome ? null : \Closure::fromCallable( $check_outcome );
-	}
-
-	/**
-	 * The in-request release check outcome observed for this target, if any.
-	 *
-	 * @return array{status: string, reason: string}|null
-	 */
-	public function check_outcome( string $type, string $identifier ): ?array {
-		if ( null === $this->observed_check_outcome ) {
-			return null;
-		}
-		try {
-			return ( $this->observed_check_outcome )( $type, $identifier );
-		} catch ( \Throwable ) {
-			return null;
-		}
 	}
 
 	/** Report whether the target currently owns an unresolved branch deployment attempt; null if unreadable. */

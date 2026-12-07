@@ -17,6 +17,7 @@
  * @var bool|null $saved_update_uses_credential
  * @var bool|null $repository_branch_check_replayed
  * @var string|null $repository_branch_check_replayed_at
+ * @var array{stored_outcome:?string,stored_at:?string,stored_ts:?int,update_outcome:?string,update_at:?string,update_ts:?int,effective_outcome:?string,effective_at:?string,effective_ts:?int,replay_superseded:bool,branch_check_now:bool,update_evidence_wins:bool,result_outcome:?string,verified:bool,row_credential_label:?string,row_uses_credential:bool,known_message:string,list_message:?string,checked_at:?string,branch_checked_ts:?int,evidence_date_line:?string,notice_outcome:?string}|null $package_branch_check_evidence_projection
  */
 
 defined( 'WPINC' ) || die;
@@ -91,17 +92,19 @@ $receiver_label  = match ( true ) {
 $needs_attention                  = ! $published_release_source
 	&& \RAN\Deployment\DeploymentPolicy::AUTOMATIC->value === $deployment_policy
 	&& ( ! $receiver_ready || ! $identity_ready || ! $secret_ready );
-$branch_check_evidence_projection = \RAN\Admin\PackageStatusProjection::branch_check_evidence(
-	is_array( $repository_branch_check_evidence ?? null ) ? $repository_branch_check_evidence : null,
-	! empty( $provider_unavailable ),
-	isset( $saved_branch_check_credential_label ) && is_string( $saved_branch_check_credential_label ) ? $saved_branch_check_credential_label : null,
-	isset( $saved_branch_check_uses_credential ) ? true === $saved_branch_check_uses_credential : true,
-	isset( $saved_update_credential_label ) && is_string( $saved_update_credential_label ) ? $saved_update_credential_label : null,
-	isset( $saved_update_uses_credential ) ? true === $saved_update_uses_credential : true,
-	$repository_branch_check_outcome,
-	isset( $repository_branch_check_replayed ) && true === $repository_branch_check_replayed,
-	is_string( $repository_branch_check_replayed_at ?? null ) ? $repository_branch_check_replayed_at : null
-);
+$branch_check_evidence_projection = isset( $package_branch_check_evidence_projection ) && is_array( $package_branch_check_evidence_projection )
+	? $package_branch_check_evidence_projection
+	: \RAN\Admin\PackageStatusProjection::branch_check_evidence(
+		is_array( $repository_branch_check_evidence ?? null ) ? $repository_branch_check_evidence : null,
+		! empty( $provider_unavailable ),
+		isset( $saved_branch_check_credential_label ) && is_string( $saved_branch_check_credential_label ) ? $saved_branch_check_credential_label : null,
+		isset( $saved_branch_check_uses_credential ) ? true === $saved_branch_check_uses_credential : true,
+		isset( $saved_update_credential_label ) && is_string( $saved_update_credential_label ) ? $saved_update_credential_label : null,
+		isset( $saved_update_uses_credential ) ? true === $saved_update_uses_credential : true,
+		$repository_branch_check_outcome,
+		isset( $repository_branch_check_replayed ) && true === $repository_branch_check_replayed,
+		is_string( $repository_branch_check_replayed_at ?? null ) ? $repository_branch_check_replayed_at : null
+	);
 $stored_branch_check_outcome      = $branch_check_evidence_projection['stored_outcome'];
 $replay_superseded                = $branch_check_evidence_projection['replay_superseded'];
 $branch_check_result              = $branch_check_evidence_projection['result_outcome'];
@@ -130,7 +133,7 @@ $identity_conflict_links             = array_map(
 	static fn ( array $other ): string => '<a href="' . esc_url( (string) $other['settings_url'] ) . '">' . esc_html( (string) $other['display_name'] ) . '</a>',
 	array_values( array_filter( is_array( $package_branch_readiness['identity_conflicts'] ?? null ) ? $package_branch_readiness['identity_conflicts'] : array(), 'is_array' ) )
 );
-$repository_confirm_result           = ! $published_release_source && is_array( $repository_confirm_result ?? null ) ? $repository_confirm_result : null;
+$repository_confirm_result           = ! $published_release_source && ! $replay_superseded && is_array( $repository_confirm_result ?? null ) ? $repository_confirm_result : null;
 $repository_confirm_notice           = \RAN\Admin\PackageStatusProjection::repository_confirm_notice(
 	$repository_confirm_result,
 	$persisted_repository_id,
@@ -141,11 +144,10 @@ $branch_repository_changed_state     = $published_release_source
 		'blocked'                => false,
 		'notice_id'              => '',
 		'suppress_generic_error' => false,
-		'show_persisted_notice'  => false,
 	)
-	: \RAN\Admin\PackageStatusProjection::branch_repository_changed_state(
-		$branch_check_result,
+	: \RAN\Admin\PackageStatusProjection::repository_changed_state(
 		$repository_confirm_result,
+		$branch_check_result,
 		$branch_check_evidence_projection['notice_outcome']
 	);
 $branch_repository_changed_blocked   = $branch_repository_changed_state['blocked'];
@@ -293,7 +295,7 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 				<li class="ran-booster-readiness-item <?php echo esc_attr( $repository_state_class ); ?>">
 					<?php \RAN\Admin\Component\NoticeIcon::print_state( $repository_state_class ); ?>
 					<strong><?php esc_html_e( 'Saved repository', 'ran-booster' ); ?></strong>
-					<span>
+					<span id="ran-booster-branch-saved-repository-status">
 						<?php echo wp_kses_post( $saved_repository_message ); ?>
 						<?php if ( null !== $evidence_date_line ) { ?>
 							<br/><span><?php echo esc_html( $evidence_date_line ); ?></span>
@@ -351,11 +353,6 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 					<div id="ran-booster-repository-confirm-result" class="notice notice-<?php echo esc_attr( $repository_confirm_notice['intent'] ); ?> inline ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $repository_confirm_notice['intent'] ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $repository_confirm_notice['intent'] ); ?>" role="status" tabindex="-1">
 						<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo wp_kses_post( $repository_confirm_notice['html'] ); ?></p></div>
 						<?php \RAN\Admin\Component\NoticeIcon::print_intent( $repository_confirm_notice['intent'] ); ?>
-					</div>
-				<?php } elseif ( $branch_repository_changed_state['show_persisted_notice'] ) { ?>
-					<div id="ran-booster-repository-changed-notice" class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-repository-changed-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning" role="status" tabindex="-1">
-						<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'The saved repository has changed. Stop managing this package and reconnect it if this is the repository you intend to use.', 'ran-booster' ); ?></p></div>
-						<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
 					</div>
 				<?php } ?>
 				<?php if ( $is_package_edit && is_array( $repository_branch_check_args ?? null ) ) { ?>

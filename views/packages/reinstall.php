@@ -20,7 +20,7 @@ $reinstall_capable          = $package_mutation_available && ! $package_paused &
 $reinstall_available        = $reinstall_capable
 	&& \RAN\Deployment\DeploymentPolicy::DISABLED->value !== $deployment_policy;
 $reinstall_reason           = match ( true ) {
-	$repository_changed_blocked => __( 'The saved repository has changed. Stop managing this package and reconnect it if this is the repository you intend to use.', 'ran-booster' ),
+	$repository_changed_blocked => __( 'The repository changed identity.', 'ran-booster' ),
 	$provider_unavailable       => __( 'Restore the Git provider before reinstalling.', 'ran-booster' ),
 	$package_paused             => wp_strip_all_tags( (string) ( $package_paused_text ?? '' ) ),
 	default                     => __( 'Set Updates to Manual or Automatic before reinstalling.', 'ran-booster' ),

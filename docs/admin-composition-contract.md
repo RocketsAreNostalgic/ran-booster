@@ -1314,15 +1314,20 @@ they apply to, and keeps Save and Apply in one predictable place.
     controls such as `Manage webhooks` on Branch readiness and the release
     setup guide trigger on Release readiness (#965, #1521). `Check now`
     combines readiness checking with conditional read-only repository identity
-    confirmation only when `repository_changed` /
-    `provider_repository_changed` or a `repository_identity_conflict` applies,
-    skipping auth, rate-limit, unreachable, and 404 failures, and replays from
-    a 1-hour transient without adding persistent options. While a live
-    `different` confirmation or persisted repository-changed check applies,
-    install and source-switch actions (`Reinstall`, `Review release`,
-    `Update to %s`, `Switch to branch`, and `Use releases`) stay visible and
-    disabled with `aria-describedby` pointing at the visible repository-changed
-    notice ID, while `Check now`, `Save`, and `Stop managing` stay enabled.
+    confirmation, skipping auth, rate-limit, unreachable, and 404 failures, and
+    replays from a 1-hour transient without adding persistent options. On Branch
+    packages, `Check now` runs identity confirmation when `repository_changed`
+    or a local `repository_identity_conflict` applies, and persisted
+    `repository_changed` evidence continues to disable `Reinstall` and `Use
+    releases` across reloads with `aria-describedby` pointing at the live
+    confirm notice, live check error, or Saved repository row. On Releases
+    packages, `Check now` runs identity confirmation when a local
+    `repository_identity_conflict` applies after a successful check, and a live
+    `different` confirmation disables `Review release`, `Update to %s`, and
+    `Switch to branch` with `aria-describedby` pointing at that rendered
+    notice; single-package persisted Releases identity mismatch awaits a
+    distinct failure code from `ran/wp-release-updater`. `Check now`, `Save`,
+    and `Stop managing` stay enabled throughout.
 12. Push-to-Deploy card footer band
     (`.ran-booster-card-footer.ran-booster-repository-webhook-management__actions`):
     sits at the bottom of the Repository page's **Push-to-Deploy** card with

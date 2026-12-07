@@ -5015,37 +5015,25 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	}
 
 	public function test_releases_check_now_prg_signs_identity_check_query_args_for_settings_only(): void {
-		$tracking                 = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
-		$tracking->refresh_result = \RAN\AddOn\ReleaseTracking\ReleaseTrackingResult::failed(
-			'refresh_check_failed',
-			'Repository changed.',
-			check_reason: 'provider_repository_changed'
-		);
-		$controls                 = ReleaseManagementFixture::controls( $tracking );
+		$tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
+		$controls = ReleaseManagementFixture::controls( $tracking );
 
-		// Settings Check now with provider_repository_changed signs mode=changed.
-		$changed_url = $controls->process_admin_post_request( 'refresh', $this->request( 'refresh' ) + array( 'return_to_settings' => '1' ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Local URL fixture.
-		parse_str( (string) parse_url( $changed_url, PHP_URL_QUERY ), $changed_query );
-		self::assertSame( 'changed', $changed_query['ran_booster_release_identity_mode'] ?? null );
-		$changed_token = $changed_query['ran_booster_release_identity_check'] ?? null;
-		self::assertIsString( $changed_token );
-		self::assertMatchesRegularExpression( '/^[a-f0-9]{16}$/D', $changed_token );
-		self::assertNotEmpty( $changed_query['_ran_booster_release_identity_nonce'] ?? '' );
-
-		// Settings Check now that succeeds signs mode=checked so GET landing runs confirm only when an identity conflict exists.
-		$tracking->refresh_result = null;
-		$checked_url              = $controls->process_admin_post_request( 'refresh', $this->request( 'refresh' ) + array( 'return_to_settings' => '1' ) );
+		// Settings Check now that succeeds signs a one-time token so GET landing runs confirm only when a conflict exists.
+		$checked_url = $controls->process_admin_post_request( 'refresh', $this->request( 'refresh' ) + array( 'return_to_settings' => '1' ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Local URL fixture.
 		parse_str( (string) parse_url( $checked_url, PHP_URL_QUERY ), $checked_query );
-		self::assertSame( 'checked', $checked_query['ran_booster_release_identity_mode'] ?? null );
+		$token = $checked_query['ran_booster_release_identity_check'] ?? null;
+		self::assertIsString( $token );
+		self::assertMatchesRegularExpression( '/^[a-f0-9]{16}$/D', $token );
+		self::assertNotEmpty( $checked_query['_ran_booster_release_identity_nonce'] ?? '' );
+		self::assertArrayNotHasKey( 'ran_booster_release_identity_mode', $checked_query );
 
 		// List page Check releases (without return_to_settings) never adds release identity query args.
 		$list_url = $controls->process_admin_post_request( 'refresh', $this->request( 'refresh' ) );
 		self::assertStringNotContainsString( 'ran_booster_release_identity_', $list_url );
 
-		// Auth rejection and rate limit never sign an identity check.
-		foreach ( array( 'refresh_rejected', 'refresh_rate_limited', 'refresh_failed' ) as $failure_code ) {
+		// Auth, rate-limit, unreachable, and check failure outcomes never sign an identity check.
+		foreach ( array( 'refresh_check_failed', 'refresh_rejected', 'refresh_rate_limited', 'refresh_failed' ) as $failure_code ) {
 			$tracking->refresh_result = \RAN\AddOn\ReleaseTracking\ReleaseTrackingResult::failed( $failure_code, 'Failed.' );
 			$failed_url               = $controls->process_admin_post_request( 'refresh', $this->request( 'refresh' ) + array( 'return_to_settings' => '1' ) );
 			self::assertStringNotContainsString( 'ran_booster_release_identity_', $failed_url, $failure_code );
@@ -5092,6 +5080,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'id="ran-booster-repository-confirm-result"', $live_html );
 		self::assertStringContainsString( 'ID <code>repo-99</code>', $live_html );
 		self::assertStringContainsString( 'ID <code>repo-42</code>', $live_html );
+		self::assertStringContainsString( 'The repository changed identity.', $live_html );
+		self::assertStringNotContainsString( 'reconnect', $live_html );
 		self::assertStringContainsString( 'data-ran-booster-disclosure-disabled="true"', $live_html );
 		self::assertStringContainsString( 'data-ran-booster-disclosure-describedby="ran-booster-repository-confirm-result"', $live_html );
 		self::assertStringContainsString( '<summary aria-disabled="true" aria-describedby="ran-booster-repository-confirm-result">', $live_html );
@@ -5101,22 +5091,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringNotContainsString( '<a class="', strstr( $live_html, 'data-ran-booster-managed-release-native-update', true ) === false ? '' : substr( $live_html, (int) strpos( $live_html, 'data-ran-booster-managed-release-native-update' ) - 200, 260 ) );
 		self::assertMatchesRegularExpression( '/<button type="submit" id="ran-booster-release-readiness-check"[^>]*aria-disabled="false"[^>]*>Check now<\/button>/s', $live_html );
 
-		// 2. Persisted provider_repository_changed across reload disables the same actions via #ran-booster-repository-changed-notice and blocks return_to_branch POST.
-		$persisted_tracking = new ReleaseTrackingFacadeDouble( $status );
-		$persisted_tracking->store_check( 'failed', 'provider_repository_changed' );
-		$persisted_controls = ReleaseManagementFixture::controls( $persisted_tracking );
-		ob_start();
-		$persisted_controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
-		$persisted_controls->render_update_source_actions( 'release_asset', 'release_asset', 'plugin', 'example/example.php', 3 );
-		$persisted_html = (string) ob_get_clean();
-
-		self::assertStringContainsString( 'id="ran-booster-repository-changed-notice"', $persisted_html );
-		self::assertStringContainsString( '<summary aria-disabled="true" aria-describedby="ran-booster-repository-changed-notice">', $persisted_html );
-		self::assertStringContainsString( 'aria-describedby="ran-booster-repository-changed-notice"', $persisted_html );
-		$return_redirect = $persisted_controls->process_admin_post_request( 'return_to_branch', $this->request( 'return_to_branch' ) );
-		self::assertStringContainsString( 'ran_booster_release_result=provider_repository_changed', $return_redirect );
-
-		// 3. 'renamed', 'current', and 'unavailable' confirm notices render without disabling actions.
+		// 2. 'renamed', 'current', and 'unavailable' confirm notices render without disabling actions or creating dangling aria-describedby.
 		foreach ( array(
 			'current'     => array( 'outcome' => 'current' ),
 			'renamed'     => array(
@@ -5135,9 +5110,10 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			self::assertStringContainsString( 'id="ran-booster-repository-confirm-result"', $allowed_html, $label );
 			self::assertStringNotContainsString( 'data-ran-booster-disclosure-disabled="true"', $allowed_html, $label );
 			self::assertStringNotContainsString( 'data-ran-booster-repository-changed="1"', $allowed_html, $label );
+			self::assertStringNotContainsString( 'aria-describedby="ran-booster-repository-confirm-result"', $allowed_html, $label );
 		}
 
-		// 4. Branch package in changed-repository state disables Use releases with aria-describedby pointing at visible notice.
+		// 3. Branch package in persisted repository_changed state disables Use releases with aria-describedby pointing at the Saved repository row ID.
 		$branch_tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch' ) );
 		$branch_controls = ReleaseManagementFixture::controls( $branch_tracking );
 		$branch_controls->set_request_repository_confirm(
@@ -5147,17 +5123,18 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			null,
 			'repo-42',
 			'manual',
-			true,
-			'ran-booster-repository-changed-notice'
+			\RAN\Admin\PackageStatusProjection::repository_changed_state( null, 'repository_changed', null )
 		);
 		$branch_package = new PackageProjection( 'branch' );
 		ob_start();
 		$branch_controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $branch_package, $branch_package->settings_url() );
 		$branch_html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'id="ran-booster-release-repository-changed-notice"', $branch_html );
+		self::assertStringNotContainsString( 'id="ran-booster-release-repository-changed-notice"', $branch_html );
+		self::assertStringNotContainsString( 'reconnect', $branch_html );
+		self::assertStringContainsString( 'The repository changed identity.', $branch_html );
 		self::assertStringContainsString( 'data-ran-booster-use-releases-ready="false"', $branch_html );
 		self::assertStringContainsString( 'disabled="disabled" data-ran-booster-repository-changed="1"', $branch_html );
-		self::assertStringContainsString( 'aria-describedby="ran-booster-release-repository-changed-notice"', $branch_html );
+		self::assertStringContainsString( 'aria-describedby="ran-booster-branch-saved-repository-status"', $branch_html );
 	}
 }

@@ -452,7 +452,8 @@ final readonly class ProviderSettingsPresenter {
 				if ( null === $retention ) {
 					return null;
 				}
-				$has_conflict       = $this->webhook_assistance->has_evaluated_identity_conflict( $provider_code, (string) $package->get_repository() );
+				$repo_key           = WebhookReadiness::repository_key( (string) $package->get_repository() );
+				$has_conflict       = '' !== $repo_key && in_array( $repo_key, $readiness['conflicting_repository_keys'] ?? array(), true );
 				$identity_conflicts = $has_conflict ? $this->identity_conflict_packages( $provider_code, $package ) : array();
 
 				return array(
@@ -505,19 +506,8 @@ final readonly class ProviderSettingsPresenter {
 
 	/**
 	 * Whether another managed package on the same provider disagrees with this package's saved repository identity.
-	 *
-	 * @param array<string, mixed>|null $branch_readiness Optional prebuilt readiness projection.
 	 */
-	public function has_repository_identity_conflict( Package $package, ?array $branch_readiness = null ): bool {
-		if ( is_array( $branch_readiness ) ) {
-			if ( is_array( $branch_readiness['repository']['reason_codes'] ?? null )
-				&& in_array( 'repository_identity_conflict', $branch_readiness['repository']['reason_codes'], true ) ) {
-				return true;
-			}
-			if ( is_array( $branch_readiness['identity_conflicts'] ?? null ) ) {
-				return array() !== $branch_readiness['identity_conflicts'];
-			}
-		}
+	public function has_repository_identity_conflict( Package $package ): bool {
 		$provider_code = (string) ( $package->get_provider_code() ?? '' );
 		if ( '' === $provider_code ) {
 			return false;

@@ -276,11 +276,19 @@
 	.ran-booster-admin .ran-booster-onboarding__storage {
 		padding: var(--ran-booster-space-18);
 	}
+
+	.ran-booster-admin .ran-booster-onboarding__welcome {
+		padding-inline: var(--ran-booster-space-18);
+	}
 }
 
 @media screen and (max-width: 480px) {
 	.ran-booster-admin .ran-booster-onboarding__storage {
 		padding: var(--ran-booster-space-16);
+	}
+
+	.ran-booster-admin .ran-booster-onboarding__welcome {
+		padding-inline: var(--ran-booster-space-16);
 	}
 
 	.ran-booster-admin .ran-booster-onboarding__actions .ran-wp-ui-button {
@@ -2105,4 +2113,254 @@ label + .ran-booster-secret-field {
 	> [data-ran-booster-development-safety] {
 	margin-block: 0 var(--ran-booster-card-gap);
 	margin-inline: 0;
+}
+
+/* Named static addition (issue 770): dark branded welcome band reusing Admin Shell gradient and cream nozzle asset. */
+.ran-booster-admin .ran-booster-onboarding__welcome {
+	position: relative;
+	z-index: 0;
+	isolation: isolate;
+	overflow: hidden;
+	margin-block: 0 var(--ran-booster-card-gap);
+	padding-block: var(--ran-booster-space-24);
+	padding-inline: var(--ran-booster-space-24);
+	border-radius: var(--ran-booster-radius-card);
+	background: linear-gradient(
+		135deg,
+		var(--ran-booster-shell-gradient-start) 0%,
+		var(--ran-booster-shell-gradient-end) 100%
+	);
+	color: var(--ran-booster-color-neutral-0);
+}
+
+.ran-booster-admin .ran-booster-onboarding__welcome-rings {
+	position: absolute;
+	z-index: -1;
+	inset-block-start: 50%;
+	inset-inline-end: calc(var(--ran-booster-space-24) * -1);
+	inline-size: 16rem;
+	block-size: 16rem;
+	opacity: 0.14;
+	pointer-events: none;
+	translate: 0 -50%;
+}
+
+.ran-booster-admin .ran-booster-onboarding__welcome-content {
+	position: relative;
+	max-inline-size: 65ch;
+}
+
+.ran-booster-admin .ran-booster-onboarding__welcome-title {
+	margin-block: 0 var(--ran-booster-space-8);
+	margin-inline: 0;
+	color: var(--ran-booster-color-neutral-0);
+	font-size: var(--ran-booster-font-size-xl);
+	font-weight: var(--ran-booster-font-weight-heading);
+	line-height: var(--ran-booster-line-height-tight);
+}
+
+.ran-booster-admin .ran-booster-onboarding__welcome-body {
+	margin: 0;
+	color: var(--ran-booster-color-neutral-100);
+	font-size: var(--ran-booster-font-size-md);
+	line-height: var(--ran-booster-line-height-base);
+}
+
+@media (forced-colors: active) {
+	.ran-booster-admin .ran-booster-onboarding__welcome {
+		border: 1px solid CanvasText;
+		border-radius: var(--ran-booster-radius-card);
+		background: Canvas;
+		color: CanvasText;
+	}
+
+	.ran-booster-admin .ran-booster-onboarding__welcome-title,
+	.ran-booster-admin .ran-booster-onboarding__welcome-body {
+		color: CanvasText;
+	}
+
+	.ran-booster-admin .ran-booster-onboarding__welcome-rings {
+		display: none;
+	}
+}
+
+.ran-booster-admin .ran-booster-onboarding__stack {
+	display: grid;
+	gap: var(--ran-booster-card-gap);
+	margin-block-start: 0;
+}
+
+.ran-booster-admin
+	.ran-booster-onboarding__stack
+	> .ran-booster-onboarding__storage {
+	min-inline-size: 0;
+	margin-block-start: 0;
+}
+
+.ran-booster-admin .ran-booster-onboarding__get-started-heading {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--ran-booster-space-4) var(--ran-booster-space-12);
+}
+
+.ran-booster-admin .ran-booster-onboarding__get-started-heading > h3 {
+	margin: 0;
+	font-size: var(--ran-booster-font-size-lg);
+	font-weight: var(--ran-booster-font-weight-heading);
+	line-height: var(--ran-booster-line-height-heading);
+}
+
+.ran-booster-admin .ran-booster-onboarding__progress-summary {
+	margin: 0;
+	color: var(--ran-booster-text-subtle);
+	font-size: var(--ran-booster-font-size-sm);
+}
+
+/* Named static addition (issue 770): decorative three-segment onboarding progress bar; summary text carries the count. */
+.ran-booster-admin .ran-booster-onboarding__progress-bar {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: var(--ran-booster-space-6);
+	margin-block-start: var(--ran-booster-space-12);
+}
+
+.ran-booster-admin .ran-booster-onboarding__progress-segment {
+	block-size: var(--ran-booster-space-6);
+	border-radius: var(--ran-booster-radius-control);
+	background: var(--ran-booster-color-neutral-200);
+}
+
+.ran-booster-admin .ran-booster-onboarding__progress-segment--optional {
+	border: 1px dashed var(--ran-booster-border);
+	border-radius: var(--ran-booster-radius-control);
+	background: var(--ran-booster-surface-subtle);
+}
+
+.ran-booster-admin .ran-booster-onboarding__progress-segment.is-complete {
+	border: 0;
+	background: var(--ran-booster-status-ok);
+}
+
+.ran-booster-admin .ran-booster-onboarding__steps {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ran-booster-admin .ran-booster-onboarding__step {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--ran-booster-space-14);
+	margin: 0;
+	padding-block: var(--ran-booster-space-16);
+}
+
+.ran-booster-admin .ran-booster-onboarding__step:first-child {
+	padding-block-start: 0;
+}
+
+.ran-booster-admin .ran-booster-onboarding__step:last-child {
+	padding-block-end: 0;
+}
+
+.ran-booster-admin
+	.ran-booster-onboarding__step
+	+ .ran-booster-onboarding__step {
+	border-block-start: 1px solid var(--ran-booster-border);
+}
+
+.ran-booster-admin .ran-booster-onboarding__step-icon {
+	display: flex;
+	flex: 0 0 auto;
+	align-items: center;
+	justify-content: center;
+	inline-size: var(--ran-booster-space-20);
+	block-size: var(--ran-booster-space-20);
+	margin-block-start: var(--ran-booster-space-1);
+}
+
+.ran-booster-admin
+	.ran-booster-onboarding__step-icon--muted.ran-booster-status-icon {
+	color: var(--ran-booster-text-subtle);
+}
+
+.ran-booster-admin .ran-booster-onboarding__step-body {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+}
+
+.ran-booster-admin .ran-booster-onboarding__step-header {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-8);
+}
+
+.ran-booster-admin .ran-booster-onboarding__step-title {
+	margin: 0;
+	color: var(--ran-booster-text);
+	font-size: var(--ran-booster-font-size-md);
+	font-weight: var(--ran-booster-font-weight-semibold);
+	line-height: var(--ran-booster-line-height-heading);
+}
+
+.ran-booster-admin .ran-booster-onboarding__step-meta {
+	color: var(--ran-booster-text-subtle);
+	font-size: var(--ran-booster-font-size-sm);
+}
+
+.ran-booster-admin .ran-booster-onboarding__step-description {
+	margin-block: var(--ran-booster-space-4) 0;
+	margin-inline: 0;
+	color: var(--ran-booster-text-muted);
+	font-size: var(--ran-booster-font-size-md);
+	line-height: var(--ran-booster-line-height-base);
+}
+
+.ran-booster-admin
+	.ran-booster-onboarding__step-body
+	> .ran-booster-onboarding__actions {
+	margin-block: var(--ran-booster-space-12) 0;
+	margin-inline: 0;
+}
+
+.ran-booster-admin
+	.ran-booster-onboarding__extensions[data-ran-booster-card="overview"]
+	.ran-booster-card__content {
+	padding-block: var(--ran-booster-space-18);
+}
+
+.ran-booster-admin .ran-booster-onboarding__extensions-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--ran-booster-space-12) var(--ran-booster-space-16);
+}
+
+.ran-booster-admin .ran-booster-onboarding__extensions-copy {
+	flex: 1 1 18rem;
+	min-inline-size: 0;
+}
+
+.ran-booster-admin .ran-booster-onboarding__extensions-title {
+	margin: 0;
+	color: var(--ran-booster-text);
+	font-size: var(--ran-booster-font-size-lg);
+	font-weight: var(--ran-booster-font-weight-heading);
+	line-height: var(--ran-booster-line-height-heading);
+}
+
+.ran-booster-admin .ran-booster-onboarding__extensions-description {
+	margin-block: var(--ran-booster-space-4) 0;
+	margin-inline: 0;
+	color: var(--ran-booster-text-muted);
+	font-size: var(--ran-booster-font-size-md);
+}
+
+.ran-booster-admin .ran-booster-onboarding__extensions-actions {
+	flex: 0 0 auto;
+	margin: 0;
 }

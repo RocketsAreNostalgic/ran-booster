@@ -71,12 +71,15 @@ final class LocalDevelopmentNoticeSlotTest extends TestCase {
 		self::assertStringContainsString( 'class="notice-dismiss" hidden style="display:none"', $onboarding_html );
 
 		$heading = strpos( $onboarding_html, 'id="ran-booster-onboarding-heading"' );
+		$welcome = strpos( $onboarding_html, 'id="ran-booster-onboarding-welcome-heading"' );
 		$notice  = strpos( $onboarding_html, 'data-ran-booster-development-safety' );
-		$step_1  = strpos( $onboarding_html, '1. Secure credential storage' );
+		$step_1  = strpos( $onboarding_html, 'id="ran-booster-onboarding-get-started-heading"' );
 		self::assertIsInt( $heading );
+		self::assertIsInt( $welcome );
 		self::assertIsInt( $notice );
 		self::assertIsInt( $step_1 );
-		self::assertLessThan( $notice, $heading );
+		self::assertLessThan( $welcome, $heading );
+		self::assertLessThan( $notice, $welcome );
 		self::assertLessThan( $step_1, $notice );
 
 		$document = new \DOMDocument();

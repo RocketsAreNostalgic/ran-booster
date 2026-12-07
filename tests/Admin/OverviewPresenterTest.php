@@ -599,7 +599,7 @@ final class OverviewPresenterTest extends TestCase {
 			$resolve->invoke(
 				null,
 				array(
-					'webhook'    => '/gh?panel=status',
+					'webhook'    => '/gh?panel=push-to-deploy',
 					'repository' => '/gh?panel=repositories&repository=101#repo-101',
 				),
 				'/activity'

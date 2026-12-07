@@ -4131,7 +4131,8 @@ final class TroubleshootingViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/provider.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( '<span class="ran-booster-credential-usage__count">2 packages</span>', $html );
+		self::assertStringContainsString( '<details class="ran-booster-usage-disclosure">', $html );
+		self::assertStringContainsString( '<summary>2 packages</summary>', $html );
 		self::assertStringNotContainsString( 'Back to Fixture overview', $html );
 		$this->assert_flat_profile_layout( $html );
 		self::assertStringContainsString( 'id="ran-booster-provider-profile-region"', $html );
@@ -4795,7 +4796,8 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( '>Add webhook secret</button>', $html );
 		self::assertStringContainsString( 'ran-booster-provider-management-table--webhook', $html );
 		self::assertStringContainsString( '<strong>Workspace hook</strong>', $html );
-		self::assertStringContainsString( 'Owner · workspace', $html );
+		self::assertStringContainsString( '<span>Owner · <span class="ran-booster-usage-list__locator-part">workspace</span></span>', $html );
+		self::assertStringContainsString( '<span>Repository (no longer offered) · <span class="ran-booster-usage-list__locator-part">workspace/</span><wbr><span class="ran-booster-usage-list__locator-part">one</span></span>', $html );
 		self::assertStringContainsString( '>2 packages</td>', $html );
 		self::assertStringContainsString( 'name="ran_booster[action]" value="delete-webhook-profile"', $html );
 		self::assertStringContainsString( 'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:save-webhook-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"', $html );

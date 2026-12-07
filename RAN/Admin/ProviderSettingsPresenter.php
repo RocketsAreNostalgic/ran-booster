@@ -1546,7 +1546,7 @@ final readonly class ProviderSettingsPresenter {
 	 *   id: string, provider: string, label: string, kind: string, configuration: array<string, string>,
 	 *   source: string, immutable: bool, configured: bool, editable: bool, self_destruct: bool,
 	 *   destroy_on: string|null, expiry: array<string, mixed>, expiry_status: array<string, mixed>,
-	 *   usage: array{available: bool, total: int|null, packages: list<array{type: string, identifier: string, installed: bool, edit_url: string|null}>}
+	 *   usage: array{available: bool, total: int|null, packages: list<array{type: string, identifier: string, display_name: string, installed: bool, edit_url: string|null}>}
 	 * }>
 	 */
 	private function credential_profiles( string $provider, ProviderAdminMetadata $admin, bool $include_details = false ): array {
@@ -1555,9 +1555,13 @@ final readonly class ProviderSettingsPresenter {
 			return array();
 		}
 
-		$profiles = array();
+		$raw_profiles  = $this->secrets->credential_profiles( $provider );
+		$display_names = $include_details && array() !== $raw_profiles
+			? $this->provider_package_display_names( $provider )
+			: array();
+		$profiles      = array();
 
-		foreach ( $this->secrets->credential_profiles( $provider ) as $profile ) {
+		foreach ( $raw_profiles as $profile ) {
 			$kind          = $admin->get_credential_kind( (string) ( $profile['kind'] ?? '' ) );
 			$configuration = array();
 
@@ -1609,7 +1613,10 @@ final readonly class ProviderSettingsPresenter {
 				'usage'         => array(
 					'available' => $usage['available'],
 					'total'     => $usage['total'],
-					'packages'  => array_map( $this->package_usage_link( ... ), $usage['packages'] ),
+					'packages'  => array_map(
+						fn ( array $package ): array => $this->package_usage_link( $package, $display_names ),
+						$usage['packages']
+					),
 				),
 			);
 		}
@@ -1618,15 +1625,41 @@ final readonly class ProviderSettingsPresenter {
 	}
 
 	/**
-	 * @param array{type: string, identifier: string, installed: bool} $package Managed package identity.
-	 * @return array{type: string, identifier: string, installed: bool, edit_url: ?string}
+	 * @return array<string, string>
 	 */
-	private function package_usage_link( array $package ): array {
-		$page = 'plugin' === $package['type'] ? 'ran-booster-plugins' : 'ran-booster-themes';
+	private function provider_package_display_names( string $provider ): array {
+		$names = array();
+		try {
+			foreach ( $this->provider_packages( $provider ) as $entry ) {
+				$package    = $entry['package'];
+				$identifier = (string) $package->get_identifier();
+				$name       = trim( $package->get_display_name() );
+				if ( '' !== $identifier && '' !== $name ) {
+					$names[ $entry['type'] . "\0" . $identifier ] = $name;
+				}
+			}
+		} catch ( Throwable ) {
+			return array();
+		}
+
+		return $names;
+	}
+
+	/**
+	 * @param array{type: string, identifier: string, installed: bool} $package Managed package identity.
+	 * @param array<string, string>                                    $display_names Known display names keyed by "type\0identifier".
+	 * @return array{type: string, identifier: string, display_name: string, installed: bool, edit_url: ?string}
+	 */
+	private function package_usage_link( array $package, array $display_names = array() ): array {
+		$page       = 'plugin' === $package['type'] ? 'ran-booster-plugins' : 'ran-booster-themes';
+		$admin_base = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+		$key        = $package['type'] . "\0" . $package['identifier'];
+		$name       = trim( $display_names[ $key ] ?? '' );
 
 		return $package + array(
-			'edit_url' => $package['installed'] && $this->can_open_package( $package['type'] )
-				? 'admin.php?page=' . rawurlencode( $page ) . '&package=' . rawurlencode( $package['identifier'] )
+			'display_name' => '' !== $name ? $name : $package['identifier'],
+			'edit_url'     => $package['installed'] && $this->can_open_package( $package['type'] )
+				? $admin_base . '?page=' . rawurlencode( $page ) . '&package=' . rawurlencode( $package['identifier'] )
 				: null,
 		);
 	}
@@ -2286,7 +2319,7 @@ final readonly class ProviderSettingsPresenter {
 				'delete_confirmation_title'  => __( 'Delete webhook secret', 'ran-booster' ),
 				'delete_confirmation_action' => __( 'Delete', 'ran-booster' ),
 				'status_key'                 => ! $refused && ! empty( $profile['configured'] ) && ! empty( $usage['available'] ) && empty( $profile['retired'] ) ? 'ready' : 'attention',
-				'search_value'               => strtolower( implode( ' ', array( $label, $scope, $target, $usage_label, $health ) ) ),
+				'search_value'               => strtolower( implode( ' ', array( $label, $scope, $target, $usage_label, 0 === $usage_total ? __( 'Not used', 'ran-booster' ) : '', $health ) ) ),
 			);
 		}
 
@@ -2489,7 +2522,7 @@ final readonly class ProviderSettingsPresenter {
 	 *     status: string,
 	 *     heading: string,
 	 *     description: string,
-	 *     affected_packages: list<array{type: string, identifier: string, installed: bool, edit_url: ?string}>,
+	 *     affected_packages: list<array{type: string, identifier: string, display_name: string, installed: bool, edit_url: ?string}>,
 	 *     affected_packages_omitted: int
 	 *   },
 	 *   webhook: array{tone: string, status: string, heading: string, description: string}
@@ -2519,7 +2552,7 @@ final readonly class ProviderSettingsPresenter {
 	 *   status: string,
 	 *   heading: string,
 	 *   description: string,
-	 *   affected_packages: list<array{type: string, identifier: string, installed: bool, edit_url: ?string}>,
+	 *   affected_packages: list<array{type: string, identifier: string, display_name: string, installed: bool, edit_url: ?string}>,
 	 *   affected_packages_omitted: int
 	 * }
 	 */
@@ -2591,10 +2624,13 @@ final readonly class ProviderSettingsPresenter {
 					$key              = $package['type'] . ':' . $package['identifier'];
 					$row_keys[ $key ] = true;
 					$packages[ $key ] = array(
-						'type'       => $package['type'],
-						'identifier' => $package['identifier'],
-						'installed'  => ! empty( $package['installed'] ),
-						'edit_url'   => is_string( $package['edit_url'] ?? null ) ? $package['edit_url'] : null,
+						'type'         => $package['type'],
+						'identifier'   => $package['identifier'],
+						'display_name' => is_string( $package['display_name'] ?? null ) && '' !== trim( $package['display_name'] )
+							? trim( $package['display_name'] )
+							: $package['identifier'],
+						'installed'    => ! empty( $package['installed'] ),
+						'edit_url'     => is_string( $package['edit_url'] ?? null ) ? $package['edit_url'] : null,
 					);
 				}
 				// Each managed package row holds one credential_id, so distinct credentials partition overflow beyond the per-credential display limit.

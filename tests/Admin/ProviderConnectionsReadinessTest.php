@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\AdminStatusSummaryRenderer;
 use RAN\Admin\Component\ProviderManagementTableRenderer;
@@ -12,6 +14,10 @@ use RAN\Admin\Component\RepositoryTableRenderer;
 use RAN\Admin\ProviderRepositoryRowsNormalizer;
 use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
+use RAN\Package;
+use RAN\PackageSource;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
 
 require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 
@@ -220,12 +226,13 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		self::assertSame( '', $rows['104']['policy_detail'] );
 	}
 
-	public function test_credentials_table_used_by_covers_empty_one_three_and_more_than_three_packages_with_capabilities(): void {
-		$make_pkg = static fn ( int $n ): array => array(
-			'type'       => 'plugin',
-			'identifier' => 'pkg-' . $n . '/pkg.php',
-			'installed'  => true,
-			'edit_url'   => 'admin.php?page=ran-booster-plugins&package=pkg-' . $n . '%2Fpkg.php',
+	public function test_credentials_table_used_by_covers_empty_single_multiple_capped_and_capabilities(): void {
+		$make_pkg = static fn ( int $n, ?string $display_name = null, bool $installed = true ): array => array(
+			'type'         => 'plugin',
+			'identifier'   => 'pkg-' . $n . '/pkg.php',
+			'display_name' => $display_name ?? 'Package ' . $n,
+			'installed'    => $installed,
+			'edit_url'     => $installed ? 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=pkg-' . $n . '%2Fpkg.php' : null,
 		);
 
 		$html = $this->render_provider_view(
@@ -265,25 +272,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 						'usage'         => array(
 							'available' => true,
 							'total'     => 1,
-							'packages'  => array( $make_pkg( 1 ) ),
-						),
-					),
-					array(
-						'id'            => 'cred_three',
-						'label'         => 'Three',
-						'kind'          => 'token',
-						'configured'    => true,
-						'source'        => 'file',
-						'editable'      => true,
-						'expiry_status' => array(
-							'stage'       => 'future',
-							'badge_label' => 'Expires 2027-06-01',
-							'badge_tone'  => 'neutral',
-						),
-						'usage'         => array(
-							'available' => true,
-							'total'     => 3,
-							'packages'  => array( $make_pkg( 1 ), $make_pkg( 2 ), $make_pkg( 3 ) ),
+							'packages'  => array( $make_pkg( 1, 'RAN Duplicate Detector' ) ),
 						),
 					),
 					array(
@@ -301,24 +290,85 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 						'usage'         => array(
 							'available' => true,
 							'total'     => 5,
-							'packages'  => array( $make_pkg( 1 ), $make_pkg( 2 ), $make_pkg( 3 ), $make_pkg( 4 ), $make_pkg( 5 ) ),
+							'packages'  => array(
+								$make_pkg( 1, 'Alpha Plugin' ),
+								$make_pkg( 2, 'Beta Plugin' ),
+								$make_pkg( 3, 'Gamma Plugin' ),
+								$make_pkg( 4, 'Delta Plugin' ),
+								$make_pkg( 5, '', false ),
+							),
+						),
+					),
+					array(
+						'id'            => 'cred_capped',
+						'label'         => 'Capped',
+						'kind'          => 'token',
+						'configured'    => true,
+						'source'        => 'file',
+						'editable'      => true,
+						'expiry_status' => array(
+							'stage'       => 'future',
+							'badge_label' => 'Expires 2027-06-01',
+							'badge_tone'  => 'neutral',
+						),
+						'usage'         => array(
+							'available' => true,
+							'total'     => 22,
+							'packages'  => array( $make_pkg( 1, 'First Listed' ), $make_pkg( 2, 'Second Listed' ) ),
 						),
 					),
 				),
 			)
 		);
 
-		self::assertStringContainsString( '>0 packages</td>', $html );
-		self::assertStringContainsString( '1 package', $html );
-		self::assertStringContainsString( '3 packages', $html );
-		self::assertStringContainsString( '5 packages', $html );
-		self::assertStringContainsString( '>Show all 5</button>', $html );
-		self::assertStringNotContainsString( 'Show all 3', $html );
-		self::assertStringContainsString( 'id="ran-booster-credential-usage-all-cred_five"', $html );
-		self::assertStringContainsString( 'Packages using Five (5)', $html );
-		self::assertStringContainsString( 'pkg-5/pkg.php', $html );
+		$dom      = new \DOMDocument();
+		$previous = libxml_use_internal_errors( true );
+		$dom->loadHTML( '<?xml encoding="utf-8" ?>' . $html );
+		libxml_clear_errors();
+		libxml_use_internal_errors( $previous );
+		$xpath = new \DOMXPath( $dom );
 
-		// Without update_plugins capability, presenter omits edit_url and Used by renders plain text without "(not installed)".
+		// 0 entries: unchanged "0 packages" with no disclosure.
+		self::assertStringContainsString( '>0 packages</td>', $html );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//tr[td/strong="Zero"]/td[@data-label="Used by"]//details)' ) );
+
+		// 1 entry: inline plain link with display name only, no count prefix, no disclosure, no "Plugin:" prefix.
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//tr[td/strong="One"]/td[@data-label="Used by"]//details)' ) );
+		self::assertSame(
+			'RAN Duplicate Detector',
+			trim( (string) $xpath->evaluate( 'string(//tr[td/strong="One"]/td[@data-label="Used by"]/a)' ) )
+		);
+		self::assertStringNotContainsString( '1 package', trim( (string) $xpath->evaluate( 'string(//tr[td/strong="One"]/td[@data-label="Used by"])' ) ) );
+		self::assertStringNotContainsString( 'Plugin:', trim( (string) $xpath->evaluate( 'string(//tr[td/strong="One"]/td[@data-label="Used by"])' ) ) );
+
+		// 2+ entries: native in-cell <details> with localized count, display names, uninstalled identifier fallback, and no legacy "Show all N" overflow row.
+		self::assertSame(
+			'5 packages',
+			trim( (string) $xpath->evaluate( 'string(//tr[td/strong="Five"]/td[@data-label="Used by"]/details[@class="ran-booster-usage-disclosure"]/summary)' ) )
+		);
+		self::assertSame(
+			'Alpha Plugin',
+			trim( (string) $xpath->evaluate( 'string(//tr[td/strong="Five"]/td[@data-label="Used by"]//ul[@class="ran-booster-usage-disclosure__list"]/li[1]/a)' ) )
+		);
+		self::assertSame(
+			'pkg-5/pkg.php (not installed)',
+			trim( (string) $xpath->evaluate( 'string(//tr[td/strong="Five"]/td[@data-label="Used by"]//ul[@class="ran-booster-usage-disclosure__list"]/li[5]/span)' ) )
+		);
+		self::assertStringNotContainsString( 'Show all 5', $html );
+		self::assertStringNotContainsString( 'ran-booster-credential-usage-all-', $html );
+		self::assertStringNotContainsString( 'Packages using Five (5)', $html );
+
+		// Capped list preserves "N more packages" note inside the in-cell list.
+		self::assertSame(
+			'22 packages',
+			trim( (string) $xpath->evaluate( 'string(//tr[td/strong="Capped"]/td[@data-label="Used by"]/details[@class="ran-booster-usage-disclosure"]/summary)' ) )
+		);
+		self::assertSame(
+			'20 more packages',
+			trim( (string) $xpath->evaluate( 'string(//tr[td/strong="Capped"]/td[@data-label="Used by"]//li[@class="ran-booster-usage-disclosure__omitted"])' ) )
+		);
+
+		// Without update_plugins capability, presenter omits edit_url and Used by renders plain text without "(not installed)" or "Plugin:".
 		$GLOBALS['ran_booster_test_capabilities']['update_plugins'] = false;
 		$presenter  = ( new \ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor();
 		$usage_link = new \ReflectionMethod( $presenter, 'package_usage_link' );
@@ -328,11 +378,15 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 				'type'       => 'plugin',
 				'identifier' => 'pkg-1/pkg.php',
 				'installed'  => true,
+			),
+			array(
+				"plugin\0pkg-1/pkg.php" => 'RAN Duplicate Detector',
 			)
 		);
 		self::assertIsArray( $denied_pkg );
 		self::assertArrayHasKey( 'edit_url', $denied_pkg );
 		self::assertNull( $denied_pkg['edit_url'] );
+		self::assertSame( 'RAN Duplicate Detector', $denied_pkg['display_name'] );
 
 		$no_cap_html = $this->render_provider_view(
 			array(
@@ -359,9 +413,265 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 				),
 			)
 		);
-		self::assertStringContainsString( '<span>Plugin: pkg-1/pkg.php</span>', $no_cap_html );
-		self::assertStringNotContainsString( '(not installed)', $no_cap_html );
-		self::assertStringNotContainsString( 'href="admin.php?page=ran-booster-plugins&amp;package=pkg-1', $no_cap_html );
+		$no_cap_dom  = new \DOMDocument();
+		$prev_err    = libxml_use_internal_errors( true );
+		$no_cap_dom->loadHTML( '<?xml encoding="utf-8" ?>' . $no_cap_html );
+		libxml_clear_errors();
+		libxml_use_internal_errors( $prev_err );
+		$no_cap_xpath = new \DOMXPath( $no_cap_dom );
+		$no_cap_cell  = trim( (string) $no_cap_xpath->evaluate( 'string(//tr[td/strong="One"]/td[@data-label="Used by"])' ) );
+
+		self::assertSame( 'RAN Duplicate Detector', $no_cap_cell );
+		self::assertStringContainsString( '<span>RAN Duplicate Detector</span>', $no_cap_html );
+		self::assertStringNotContainsString( '(not installed)', $no_cap_cell );
+		self::assertStringNotContainsString( 'Plugin:', $no_cap_cell );
+		self::assertStringNotContainsString( 'page=ran-booster-plugins&amp;package=pkg-1', $no_cap_html );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_package_usage_link_resolves_display_names_fallbacks_and_network_aware_urls(): void {
+		$plugin = $this->createStub( Package::class );
+		$plugin->method( 'get_provider_code' )->willReturn( 'gh' );
+		$plugin->method( 'get_identifier' )->willReturn( 'dup/duplicate.php' );
+		$plugin->method( 'get_display_name' )->willReturn( 'RAN Duplicate Detector' );
+		$plugin->method( 'get_source' )->willReturn( PackageSource::BRANCH );
+
+		$theme = $this->createStub( Package::class );
+		$theme->method( 'get_provider_code' )->willReturn( 'gh' );
+		$theme->method( 'get_identifier' )->willReturn( 'ran-theme' );
+		$theme->method( 'get_display_name' )->willReturn( 'RAN Starter Theme' );
+		$theme->method( 'get_source' )->willReturn( PackageSource::BRANCH );
+
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'dup/duplicate.php' => $plugin ) );
+		$themes = $this->createStub( ThemeRepository::class );
+		$themes->method( 'all_deployment_themes' )->willReturn( array( 'ran-theme' => $theme ) );
+
+		$presenter = new ProviderSettingsPresenter(
+			new \RAN\RepositoryProvider\ProviderRegistry(),
+			( new \ReflectionClass( \RAN\Secrets\SecretsFile::class ) )->newInstanceWithoutConstructor(),
+			( new \ReflectionClass( \RAN\Storage\CredentialUsageReader::class ) )->newInstanceWithoutConstructor(),
+			plugins: $plugins,
+			themes: $themes
+		);
+
+		$names_method = new \ReflectionMethod( $presenter, 'provider_package_display_names' );
+		$link_method  = new \ReflectionMethod( $presenter, 'package_usage_link' );
+		$names        = $names_method->invoke( $presenter, 'gh' );
+		self::assertIsArray( $names );
+
+		$single_site = $link_method->invoke(
+			$presenter,
+			array(
+				'type'       => 'plugin',
+				'identifier' => 'dup/duplicate.php',
+				'installed'  => true,
+			),
+			$names
+		);
+		self::assertIsArray( $single_site );
+		self::assertSame( 'RAN Duplicate Detector', $single_site['display_name'] );
+		self::assertSame(
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=dup%2Fduplicate.php',
+			$single_site['edit_url']
+		);
+
+		$uninstalled = $link_method->invoke(
+			$presenter,
+			array(
+				'type'       => 'theme',
+				'identifier' => 'missing-theme',
+				'installed'  => false,
+			),
+			$names
+		);
+		self::assertIsArray( $uninstalled );
+		self::assertSame( 'missing-theme', $uninstalled['display_name'] );
+		self::assertNull( $uninstalled['edit_url'] );
+
+		$GLOBALS['ran_booster_package_view_multisite'] = true;
+		$multisite                                     = $link_method->invoke(
+			$presenter,
+			array(
+				'type'       => 'theme',
+				'identifier' => 'ran-theme',
+				'installed'  => true,
+			),
+			$names
+		);
+		self::assertIsArray( $multisite );
+		self::assertSame( 'RAN Starter Theme', $multisite['display_name'] );
+		self::assertSame(
+			'https://example.test/wp-admin/network/admin.php?page=ran-booster-themes&package=ran-theme',
+			$multisite['edit_url']
+		);
+	}
+
+	public function test_webhook_secrets_table_used_by_covers_zero_single_multiple_and_releases_only(): void {
+		$provider                                      = $this->provider();
+		$provider['capabilities']['webhook_lifecycle'] = false;
+		$provider['webhook_scopes'][]                  = array(
+			'code'               => 'owner',
+			'label'              => 'Owner',
+			'requires_target'    => true,
+			'target_label'       => 'Owner',
+			'target_placeholder' => 'owner',
+			'description'        => '',
+		);
+
+		$html = $this->render_provider_view(
+			array(
+				'provider_view'                => 'signing-secrets',
+				'provider'                     => $provider,
+				'webhook_profiles'             => array(
+					array(
+						'id'         => 'wh_zero',
+						'label'      => 'Zero secret',
+						'scope'      => 'repository',
+						'target'     => 'acme/unused',
+						'configured' => true,
+						'source'     => 'file',
+						'editable'   => true,
+						'usage'      => array(
+							'available'    => true,
+							'total'        => 0,
+							'repositories' => array(),
+						),
+					),
+					array(
+						'id'           => 'wh_one',
+						'label'        => 'Single secret',
+						'scope'        => 'repository',
+						'target'       => 'acme/solo-repo',
+						'authority_id' => '101',
+						'configured'   => true,
+						'source'       => 'file',
+						'editable'     => true,
+						'usage'        => array(
+							'available'    => true,
+							'total'        => 1,
+							'repositories' => array( array( 'target' => 'acme/solo-repo' ) ),
+						),
+					),
+					array(
+						'id'         => 'wh_many',
+						'label'      => 'Multi secret',
+						'scope'      => 'owner',
+						'target'     => 'acme',
+						'configured' => true,
+						'source'     => 'file',
+						'editable'   => true,
+						'usage'      => array(
+							'available'    => true,
+							'total'        => 3,
+							'repositories' => array(
+								array( 'target' => 'acme/solo-repo' ),
+								array( 'target' => 'acme/second-repo' ),
+							),
+						),
+					),
+					array(
+						'id'         => 'wh_releases',
+						'label'      => 'Releases secret',
+						'scope'      => 'repository',
+						'target'     => 'other/releases-only',
+						'configured' => true,
+						'source'     => 'file',
+						'editable'   => true,
+						'usage'      => array(
+							'available'    => true,
+							'total'        => 2,
+							'repositories' => array( array( 'target' => 'other/releases-only' ) ),
+						),
+					),
+				),
+				'webhook_assistance_readiness' => array(
+					'site'         => array(
+						'status'       => 'ready',
+						'reason_codes' => array(),
+						'callback_url' => 'https://example.test/wp-json/ran-booster/v1/webhooks/gh',
+					),
+					'repositories' => array(
+						array(
+							'provider_code'         => 'gh',
+							'repository'            => 'acme/solo-repo',
+							'repository_id'         => '101',
+							'local_secret_coverage' => 'shared',
+						),
+						array(
+							'provider_code'         => 'gh',
+							'repository'            => 'acme/second-repo',
+							'repository_id'         => '102',
+							'local_secret_coverage' => 'shared',
+						),
+					),
+				),
+				'provider_repositories'        => array(
+					'available'    => true,
+					'owners'       => array( 'acme' ),
+					'repositories' => array(
+						array(
+							'target'        => 'acme/solo-repo',
+							'repository_id' => '101',
+							'source'        => 'branch',
+						),
+						array(
+							'target'        => 'acme/second-repo',
+							'repository_id' => '102',
+							'source'        => 'branch',
+						),
+					),
+				),
+			)
+		);
+
+		$dom      = new \DOMDocument();
+		$previous = libxml_use_internal_errors( true );
+		$dom->loadHTML( '<?xml encoding="utf-8" ?>' . $html );
+		libxml_clear_errors();
+		libxml_use_internal_errors( $previous );
+		$xpath = new \DOMXPath( $dom );
+
+		// 0 entries: "Not used" neutral pill.
+		self::assertSame(
+			'Not used',
+			trim( (string) $xpath->evaluate( 'string(//tr[td/strong="Zero secret"]/td[@data-label="Used by"]/span[@data-ran-booster-badge and @data-ran-booster-badge-intent="none"])' ) )
+		);
+
+		// 1 Branch repository: inline plain link to #ran-booster-repository-webhook-heading, nowrap segments with <wbr> after /, no disclosure, no redundant package count.
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//tr[td/strong="Single secret"]/td[@data-label="Used by"]//details)' ) );
+		self::assertSame(
+			'acme/solo-repo',
+			trim( (string) $xpath->evaluate( 'string(//tr[td/strong="Single secret"]/td[@data-label="Used by"]/a[@class="ran-booster-usage-list__locator"])' ) )
+		);
+		self::assertSame(
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101#ran-booster-repository-webhook-heading',
+			(string) $xpath->evaluate( 'string(//tr[td/strong="Single secret"]/td[@data-label="Used by"]/a/@href)' )
+		);
+		self::assertStringNotContainsString( '1 package', trim( (string) $xpath->evaluate( 'string(//tr[td/strong="Single secret"]/td[@data-label="Used by"])' ) ) );
+		self::assertStringContainsString(
+			'<span class="ran-booster-usage-list__locator-part">acme/</span><wbr><span class="ran-booster-usage-list__locator-part">solo-repo</span>',
+			$html
+		);
+
+		// 2+ Branch repositories: borderless <details> with "2 repositories", plain <ul> linking to #ran-booster-repository-webhook-heading, no redundant package count.
+		self::assertSame(
+			'2 repositories',
+			trim( (string) $xpath->evaluate( 'string(//tr[td/strong="Multi secret"]/td[@data-label="Used by"]/details[contains(@class,"ran-booster-usage-disclosure")]/summary)' ) )
+		);
+		self::assertSame(
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=102#ran-booster-repository-webhook-heading',
+			(string) $xpath->evaluate( 'string(//tr[td/strong="Multi secret"]/td[@data-label="Used by"]//ul[@class="ran-booster-usage-disclosure__list"]/li[2]/a/@href)' )
+		);
+		self::assertStringNotContainsString( '3 packages', trim( (string) $xpath->evaluate( 'string(//tr[td/strong="Multi secret"]/td[@data-label="Used by"])' ) ) );
+
+		// Releases-only (0 Branch repositories, 2 packages): keeps existing count text cleanly.
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//tr[td/strong="Releases secret"]/td[@data-label="Used by"]//details)' ) );
+		self::assertSame(
+			'2 packages',
+			trim( (string) $xpath->evaluate( 'string(//tr[td/strong="Releases secret"]/td[@data-label="Used by"])' ) )
+		);
 	}
 
 	public function test_repository_access_summary_replaces_ready_rollup_with_expiry_alerts_and_affected_packages(): void {
@@ -780,9 +1090,9 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 			$overrides
 		);
 
+		$data      = array_merge( $data, ( new ProviderRepositoryRowsNormalizer() )->project_page( $data ) );
 		$projected = array_merge(
 			$data,
-			( new ProviderRepositoryRowsNormalizer() )->project_page( $data ),
 			$presenter->build_profile_list_projection( $data ),
 			array(
 				'webhook_management'                 => null,

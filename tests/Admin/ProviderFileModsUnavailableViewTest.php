@@ -208,7 +208,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			$owner = $this->disclosure( $xpath, 'owner_hook' );
 			$beta  = $this->disclosure( $xpath, 'beta_hook' );
 
-			self::assertSame( '6 Branch repositories', $owner['summary'], 'visit ' . $visit );
+			self::assertSame( '6 repositories', $owner['summary'], 'visit ' . $visit );
 			self::assertSame(
 				array(
 					'acme/<img src=x onerror=alert(1)>' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101#ran-booster-repository-webhook-heading',
@@ -220,7 +220,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 				),
 				$owner['items']
 			);
-			self::assertSame( '1 Branch repository', $beta['summary'] );
+			self::assertSame( '', $beta['summary'], 'Single covered repository renders inline with no disclosure.' );
 			self::assertSame( array( 'acme/beta' ), array_keys( $beta['items'] ) );
 		}
 	}
@@ -829,12 +829,30 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 
 	/** @return array{summary: string, items: array<string, ?string>} */
 	private function disclosure( DOMXPath $xpath, string $secret_id ): array {
-		$details = $xpath->query( '//tr[.//*[@value="' . $secret_id . '"] or .//a[contains(@href,"' . $secret_id . '")]]//details[contains(@class,"ran-booster-webhook-secret-repositories")]' );
+		$row_query = '//tr[.//*[@value="' . $secret_id . '"] or .//a[contains(@href,"' . $secret_id . '")]]';
+		$details   = $xpath->query( $row_query . '//details[contains(@class,"ran-booster-webhook-secret-repositories")]' );
 		self::assertNotFalse( $details );
 		if ( 0 === $details->length ) {
+			$inline = $xpath->query( $row_query . '/td[@data-label="Used by"]/*[contains(@class,"ran-booster-usage-list__locator")]' );
+			self::assertNotFalse( $inline );
+			if ( 0 === $inline->length ) {
+				return array(
+					'summary' => '',
+					'items'   => array(),
+				);
+			}
+			self::assertSame( 1, $inline->length );
+			$node = $inline->item( 0 );
+			self::assertInstanceOf( \DOMElement::class, $node );
+			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns tagName and textContent.
+			$href = 'a' === strtolower( $node->tagName ) ? $node->getAttribute( 'href' ) : null;
+
 			return array(
 				'summary' => '',
-				'items'   => array(),
+				'items'   => array(
+					// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns textContent.
+					trim( (string) $node->textContent ) => $href,
+				),
 			);
 		}
 		self::assertSame( 1, $details->length );
@@ -950,7 +968,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$xpath = $this->xpath( $html );
 
 		self::assertStringContainsString( 'Retired scope secret', $html, 'A secret whose scope the provider no longer lists stays visible.' );
-		self::assertStringContainsString( 'Retired-scope (no longer offered) · legacy', $html );
+		self::assertStringContainsString( '<span>Retired-scope (no longer offered) · <span class="ran-booster-usage-list__locator-part">legacy</span></span>', $html );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[.//input[@name="ran_booster[id]" and @value="retired_scope_hook"]]//button[normalize-space(.)="Delete"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[@data-id="retired_scope_hook"])' ), 'It cannot be edited into an unsupported scope.' );
 		self::assertStringContainsString( '<span>16 of 16 secrets</span>', $html );
@@ -994,7 +1012,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			self::assertStringContainsString( '<span>' . $count . ' of 16 secrets</span>', $html );
 			self::assertSame( (float) $count, $xpath->evaluate( 'count(//form[.//input[@name="ran_booster[action]" and @value="delete-webhook-profile"]]//button[not(@disabled) and normalize-space(.)="Delete"])' ) );
 			self::assertSame( 0.0, $xpath->evaluate( 'count(//button[normalize-space(.)="Edit"])' ), 'Owner scope is no longer offered, so no secret can be edited into it.' );
-			self::assertStringContainsString( 'Owner (no longer offered) · owner1', $html );
+			self::assertStringContainsString( '<span>Owner (no longer offered) · <span class="ran-booster-usage-list__locator-part">owner1</span></span>', $html );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@disabled and @aria-describedby="ran-booster-webhook-capacity-note" and normalize-space(.)="Add webhook secret"])' ) );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-webhook-capacity-note" and normalize-space(.)="Limit of 16 webhook secrets reached. Remove a secret before adding another."])' ), 'No shared owner advice when owner scope is not offered.' );
 		}

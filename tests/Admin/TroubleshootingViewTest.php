@@ -4387,6 +4387,8 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'This Git provider uses one shared receiver on this site. Set up and validate each repository from Repositories.', $setup_html );
 		self::assertStringContainsString( 'id="ran-booster-webhook-secrets-heading"', $setup_html );
 		self::assertStringContainsString( 'data-ran-booster-ui-disclosure="provider-push-readiness"', $setup_html );
+		self::assertStringContainsString( '<span data-ran-booster-ui-disclosure-heading="h5">Readiness</span>', $setup_html );
+		self::assertStringContainsString( '<span class="ran-booster-push-readiness-disclosure__summary">No webhook secret yet</span>', $setup_html );
 		self::assertStringNotContainsString( 'Manage repositories', $setup_html );
 		self::assertStringContainsString( 'panel=repositories', $setup_html );
 		self::assertStringContainsString( 'Payload URL', $setup_html );

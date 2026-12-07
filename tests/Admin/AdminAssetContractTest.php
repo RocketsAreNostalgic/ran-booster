@@ -896,7 +896,7 @@ final class AdminAssetContractTest extends TestCase {
 			'/@media screen and \(min-width: 1101px\)\s*\{\s*\.ran-booster-admin\s+\.ran-booster-repository-record__summary:has\(\s*\.ran-booster-repository-record__packages-column\s*\)\s*\{[^}]*grid-template-columns:/s',
 			$tables
 		);
-		self::assertStringContainsString( 'grid-template-columns: repeat(2, minmax(0, 1fr));', $responsive );
+		self::assertStringContainsString( 'grid-template-columns: minmax(0, 1fr) auto;', $responsive );
 		self::assertStringContainsString( 'grid-template-columns: minmax(0, 1fr);', $responsive );
 	}
 

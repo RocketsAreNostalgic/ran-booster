@@ -236,8 +236,9 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 		self::assertIsInt( $guide_pos );
 		self::assertGreaterThan( $cancel_pos, $guide_pos );
 		self::assertStringContainsString( 'Release setup guide', $html );
+		self::assertStringContainsString( 'aria-label="Copy Update URI header"', $html );
 		self::assertStringContainsString( 'aria-label="Copy YAML"', $html );
-		self::assertSame( 2, substr_count( $html, 'class="button ran-booster-copy-value__button hide-if-no-js" data-copy-value-button' ) );
+		self::assertSame( 3, substr_count( $html, 'class="button ran-booster-copy-value__button hide-if-no-js" data-copy-value-button' ) );
 		self::assertStringContainsString( 'aria-label="Copy tag command"', $html );
 		self::assertStringContainsString( 'actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2', $html );
 		self::assertStringContainsString(

@@ -764,7 +764,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 										<summary>
 											<span data-ran-booster-ui-disclosure-heading="h5"><?php esc_html_e( 'Readiness', 'ran-booster' ); ?></span>
 											<span data-ran-booster-ui-disclosure-meta>
-												<?php if ( 'set_up' !== $push_readiness['state'] ) { ?>
+												<?php if ( ! in_array( $push_readiness['state'], array( 'set_up', 'neutral' ), true ) ) { ?>
 													<span class="ran-booster-push-readiness-disclosure__summary"><?php echo esc_html( $push_readiness['summary'] ); ?></span>
 												<?php } ?>
 												<?php \RAN\Admin\Component\StatusBadge::print_intent( $push_readiness['badge'], $push_readiness['badge_intent'] ); ?>

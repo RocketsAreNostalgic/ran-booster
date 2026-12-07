@@ -29,15 +29,25 @@
 	}
 
 	.ran-booster-admin .ran-booster-repository-record__summary {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: start;
+		gap: var(--ran-booster-space-8) var(--ran-booster-space-20);
+	}
+
+	.ran-booster-admin
+		.ran-booster-repository-record__summary
+		> :not(.ran-booster-repository-record__actions) {
+		grid-column: 1;
 	}
 
 	.ran-booster-admin .ran-booster-repository-record__actions {
-		grid-column: 1 / -1;
+		grid-column: 2;
+		grid-row: 1 / span 3;
+		align-self: center;
 	}
 
 	.ran-booster-admin .ran-booster-repository-record__action-group {
-		justify-content: flex-start;
+		justify-content: flex-end;
 	}
 
 	/*
@@ -389,6 +399,15 @@
 
 	.ran-booster-admin .ran-booster-repository-record__summary {
 		grid-template-columns: minmax(0, 1fr);
+		gap: var(--ran-booster-space-10);
+	}
+
+	.ran-booster-admin
+		.ran-booster-repository-record__summary
+		> :not(.ran-booster-repository-record__actions),
+	.ran-booster-admin .ran-booster-repository-record__actions {
+		grid-column: 1;
+		grid-row: auto;
 	}
 
 	.ran-booster-admin .ran-booster-repository-record__action-group {

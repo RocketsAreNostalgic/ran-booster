@@ -962,7 +962,8 @@ final class OnboardingViewTest extends TestCase {
 		self::assertStringContainsString( '&lt;time&gt;', $html );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//li[@class="ran-booster-overview-activity__row" and @data-ran-booster-activity-tone="error"])' ) );
 		self::assertSame( 4.0, $xpath->evaluate( 'count(//li[@class="ran-booster-overview-activity__row" and @data-ran-booster-activity-tone="neutral"])' ) );
-		self::assertSame( '<time> · <operation>', preg_replace( '/\s+/', ' ', trim( (string) $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][1]/div[@class="ran-booster-overview-activity__summary"])' ) ) ) );
+		self::assertSame( '<time>', trim( (string) $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][1]/div[@class="ran-booster-overview-activity__header"]/*[@class="ran-booster-overview-activity__time"])' ) ) );
+		self::assertSame( '<operation>', preg_replace( '/\s+/', ' ', trim( (string) $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][1]/div[@class="ran-booster-overview-activity__summary"])' ) ) ) );
 		$document = new \DOMDocument();
 		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
 		$xpath   = new \DOMXPath( $document );
@@ -2113,16 +2114,17 @@ final class OnboardingViewTest extends TestCase {
 		);
 		$xpath = $this->storage_xpath( $html );
 
-		// Row 1: time · linked package · operation · ok stripe & Succeeded badge.
+		// Row 1: time + Succeeded badge on line 1, linked package + operation on line 2, ok stripe.
 		self::assertSame( 'ok', $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][1]/@data-ran-booster-activity-tone)' ) );
 		self::assertSame( 'Dec 7, 2026 12:15 am', $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][1]//time[@datetime="2026-12-07T00:15:36Z"])' ) );
 		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=booster-demo/booster-demo.php', $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][1]//a[@class="ran-booster-overview-activity__package"]/@href)' ) );
-		self::assertSame( 'Dec 7, 2026 12:15 am · Booster Demo · Update', preg_replace( '/\s+/', ' ', trim( (string) $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][1]/div[@class="ran-booster-overview-activity__summary"])' ) ) ) );
+		self::assertSame( 'Booster Demo Update', preg_replace( '/\s+/', ' ', trim( (string) $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][1]/div[@class="ran-booster-overview-activity__summary"])' ) ) ) );
 
-		// Row 2: non-package record omits package cleanly (no double separator) and uses error stripe.
+		// Row 2: non-package record omits package cleanly and uses error stripe.
 		self::assertSame( 'error', $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][2]/@data-ran-booster-activity-tone)' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//li[@class="ran-booster-overview-activity__row"][2]//*[@class="ran-booster-overview-activity__package"])' ) );
-		self::assertSame( 'Dec 6, 2026 6:00 pm · Validate credential', preg_replace( '/\s+/', ' ', trim( (string) $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][2]/div[@class="ran-booster-overview-activity__summary"])' ) ) ) );
+		self::assertSame( 'Dec 6, 2026 6:00 pm', $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][2]//time[@datetime="2026-12-06T18:00:00Z"])' ) );
+		self::assertSame( 'Validate credential', preg_replace( '/\s+/', ' ', trim( (string) $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][2]/div[@class="ran-booster-overview-activity__summary"])' ) ) ) );
 
 		// Row 3: unlinked package uses warning stripe for incomplete.
 		self::assertSame( 'warning', $xpath->evaluate( 'string(//li[@class="ran-booster-overview-activity__row"][3]/@data-ran-booster-activity-tone)' ) );
@@ -2148,12 +2150,12 @@ final class OnboardingViewTest extends TestCase {
 		// Managed packages Plugins and Themes stay side by side with narrow container fallback.
 		self::assertStringContainsString( 'grid-template-columns: repeat(2, minmax(0, 1fr));', $css );
 		self::assertStringContainsString( '@container ran-booster-overview-packages (max-inline-size: 219px)', $css );
-		// Recent Activity rows carry colored left-edge status stripes using existing semantic border tokens.
-		self::assertStringContainsString( 'border-inline-start: 3px solid var(--ran-booster-border);', $css );
-		self::assertStringContainsString( 'border-inline-start-color: var(--ran-booster-status-error-border);', $css );
-		self::assertStringContainsString( 'border-inline-start-color: var(--ran-booster-status-ok-border);', $css );
-		self::assertStringContainsString( 'border-inline-start-color: var(--ran-booster-status-warning-border);', $css );
-		self::assertStringContainsString( 'border-inline-start-color: var(--ran-booster-status-pending-border);', $css );
+		// Recent Activity cards carry 4px colored left-edge status stripes using semantic status tokens.
+		self::assertStringContainsString( 'border-inline-start: 4px solid var(--ran-booster-border);', $css );
+		self::assertStringContainsString( 'border-inline-start-color: var(--ran-booster-status-error);', $css );
+		self::assertStringContainsString( 'border-inline-start-color: var(--ran-booster-status-ok);', $css );
+		self::assertStringContainsString( 'border-inline-start-color: var(--ran-booster-status-warning);', $css );
+		self::assertStringContainsString( 'border-inline-start-color: var(--ran-booster-border);', $css );
 	}
 
 	private function storage_xpath( string $html ): \DOMXPath {

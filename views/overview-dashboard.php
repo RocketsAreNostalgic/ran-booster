@@ -75,37 +75,30 @@ if ( 'activity' === $dashboard_section ) {
 						$activity_operation = is_string( $record['operation_label'] ?? null ) && '' !== $record['operation_label']
 							? $record['operation_label']
 							: \RAN\Admin\OnboardingPresenter::operation_label( is_string( $record['operation'] ?? null ) ? $record['operation'] : '' );
-						$activity_has_prev  = false;
 						?>
 						<li class="ran-booster-overview-activity__row" data-ran-booster-activity-tone="<?php echo esc_attr( $stripe_tones[ $state ] ?? 'neutral' ); ?>">
-							<div class="ran-booster-overview-activity__summary">
+							<div class="ran-booster-overview-activity__header">
 								<?php if ( '' !== $activity_time ) { ?>
 									<?php if ( '' !== $activity_datetime ) { ?>
 										<time class="ran-booster-overview-activity__time" datetime="<?php echo esc_attr( $activity_datetime ); ?>"><?php echo esc_html( $activity_time ); ?></time>
 									<?php } else { ?>
 										<span class="ran-booster-overview-activity__time"><?php echo esc_html( $activity_time ); ?></span>
 									<?php } ?>
-									<?php $activity_has_prev = true; ?>
 								<?php } ?>
+								<?php echo \RAN\Admin\Component\StatusBadge::markup( $state_labels[ $state ] ?? __( 'Unknown', 'ran-booster' ), $state_tones[ $state ] ?? 'neutral' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
+							</div>
+							<div class="ran-booster-overview-activity__summary">
 								<?php if ( '' !== $activity_pkg_name ) { ?>
-									<?php if ( $activity_has_prev ) { ?>
-										<span aria-hidden="true"> · </span>
-									<?php } ?>
 									<?php if ( '' !== $activity_pkg_url ) { ?>
 										<a class="ran-booster-overview-activity__package" href="<?php echo esc_url( $activity_pkg_url ); ?>"><?php echo esc_html( $activity_pkg_name ); ?></a>
 									<?php } else { ?>
 										<span class="ran-booster-overview-activity__package"><?php echo esc_html( $activity_pkg_name ); ?></span>
 									<?php } ?>
-									<?php $activity_has_prev = true; ?>
 								<?php } ?>
 								<?php if ( '' !== $activity_operation ) { ?>
-									<?php if ( $activity_has_prev ) { ?>
-										<span aria-hidden="true"> · </span>
-									<?php } ?>
 									<span class="ran-booster-overview-activity__operation"><?php echo esc_html( $activity_operation ); ?></span>
 								<?php } ?>
 							</div>
-							<?php echo \RAN\Admin\Component\StatusBadge::markup( $state_labels[ $state ] ?? __( 'Unknown', 'ran-booster' ), $state_tones[ $state ] ?? 'neutral' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
 						</li>
 					<?php } ?>
 				</ul>

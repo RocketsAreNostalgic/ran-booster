@@ -1781,62 +1781,81 @@ label + .ran-booster-secret-field {
 }
 
 .ran-booster-admin .ran-booster-overview-activity__list {
+	display: grid;
+	gap: var(--ran-booster-space-8);
 	margin: 0;
 	padding: 0;
 	list-style: none;
 }
 
-/* Named static addition (issue 966): colored left-edge status stripe on Recent Activity rows. */
+.ran-booster-admin
+	.ran-booster-overview-activity__list
+	+ .ran-booster-overview-card-note {
+	margin-block-start: var(--ran-booster-space-12);
+}
+
+/* Named static addition (issue 966): colored left-edge status stripe on Recent Activity cards. */
 .ran-booster-admin .ran-booster-overview-activity__row {
 	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--ran-booster-space-8);
+	flex-direction: column;
+	gap: var(--ran-booster-space-6);
 	margin: 0;
-	padding-block: var(--ran-booster-space-8);
-	padding-inline: var(--ran-booster-space-10) 0;
-	border-block-end: 1px solid var(--ran-booster-border);
-	border-inline-start: 3px solid var(--ran-booster-border);
+	padding: var(--ran-booster-space-12) var(--ran-booster-space-14);
+	border: 1px solid var(--ran-booster-border);
+	border-inline-start: 4px solid var(--ran-booster-border);
+	border-radius: var(--ran-booster-radius-control);
+	background: var(--ran-booster-surface);
 }
 
 .ran-booster-admin
 	.ran-booster-overview-activity__row[data-ran-booster-activity-tone="error"] {
-	border-inline-start-color: var(--ran-booster-status-error-border);
+	border-inline-start-color: var(--ran-booster-status-error);
 }
 
 .ran-booster-admin
 	.ran-booster-overview-activity__row[data-ran-booster-activity-tone="ok"] {
-	border-inline-start-color: var(--ran-booster-status-ok-border);
+	border-inline-start-color: var(--ran-booster-status-ok);
 }
 
 .ran-booster-admin
 	.ran-booster-overview-activity__row[data-ran-booster-activity-tone="warning"] {
-	border-inline-start-color: var(--ran-booster-status-warning-border);
+	border-inline-start-color: var(--ran-booster-status-warning);
 }
 
 .ran-booster-admin
 	.ran-booster-overview-activity__row[data-ran-booster-activity-tone="pending"] {
-	border-inline-start-color: var(--ran-booster-status-pending-border);
+	border-inline-start-color: var(--ran-booster-border);
 }
 
-.ran-booster-admin .ran-booster-overview-activity__row > div {
-	min-width: 0;
-	flex: 1 1 50%;
-	overflow-wrap: anywhere;
+.ran-booster-admin .ran-booster-overview-activity__header {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--ran-booster-space-6) var(--ran-booster-space-10);
+	min-inline-size: 0;
 }
 
 .ran-booster-admin
-	.ran-booster-overview-activity__row
+	.ran-booster-overview-activity__header
 	> [data-ran-booster-badge] {
 	max-inline-size: 100%;
+	margin-inline-start: auto;
 	flex: none;
+}
+
+.ran-booster-admin .ran-booster-overview-activity__summary {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--ran-booster-space-4) var(--ran-booster-space-10);
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
 }
 
 .ran-booster-admin .ran-booster-overview-activity__time {
 	color: var(--ran-booster-text-muted);
-	font-size: var(--ran-booster-font-size-sm);
-	white-space: nowrap;
+	font-size: var(--ran-booster-font-size-md);
 }
 
 .ran-booster-admin .ran-booster-overview-activity__package {

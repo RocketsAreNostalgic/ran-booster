@@ -544,7 +544,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
 		$html = (string) ob_get_clean();
 		self::assertSame( 1, substr_count( $html, '>View all conflicting packages</a>' ) );
-		self::assertStringContainsString( 'tab=gh&amp;panel=repositories&amp;repository=101&amp;repository_view=status', $html );
+		self::assertStringContainsString( 'tab=gh&amp;panel=repositories&amp;repository=101"', $html );
+		self::assertStringNotContainsString( 'repository_view', $html );
 		self::assertStringNotContainsString( 'extra-11', $html );
 	}
 
@@ -569,7 +570,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$query = array();
 		\RAN\Admin\ReleaseManagement\wp_parse_str( $parts['query'] ?? '', $query );
 		self::assertSame( $repository_id, $query['repository'] ?? null );
-		self::assertSame( 'status', $query['repository_view'] ?? null );
+		self::assertArrayNotHasKey( 'repository_view', $query );
 	}
 
 	private function conflict_controls( bool $unavailable = false, int $extra_count = 0, string $repository_id = '101' ): \RAN\Admin\ReleaseManagement\ReleaseManagementControls {
@@ -4788,7 +4789,10 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			strpos( $confirm_html, 'v1.3.0-beta.1 is a preview.' ),
 			strpos( $confirm_html, 'Updates will change from Automatic to Manual.' )
 		);
-		self::assertStringContainsString( 'data-ran-booster-confirm-cancel', $confirm_html );
+		self::assertStringContainsString(
+			'class="' . \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', false, true ) . '" data-ran-booster-confirm-cancel',
+			$confirm_html
+		);
 		self::assertStringContainsString( 'data-ran-booster-confirm-submit', $confirm_html );
 
 		// Forged nonce fails closed.

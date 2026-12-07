@@ -1991,8 +1991,10 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertIsString( $url );
 		$parts = wp_parse_url( $url );
 		self::assertIsArray( $parts );
+		self::assertSame( 'ran-booster-repository-webhook-heading', $parts['fragment'] ?? null );
 		$query = array();
 		wp_parse_str( $parts['query'] ?? '', $query );
+		self::assertArrayNotHasKey( 'repository_view', $query );
 		$_GET = $query;
 
 		$data = $this->dashboard( $this->createStub( SecretsFile::class ), plugins: $plugins, provider_credentials: true )->get_index()['data'];

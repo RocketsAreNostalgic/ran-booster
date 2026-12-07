@@ -1630,11 +1630,10 @@ final class ReleaseManagementControls {
 				'name'     => __( 'View all conflicting packages', 'ran-booster' ),
 				'url'      => add_query_arg(
 					array(
-						'page'            => 'ran-booster',
-						'tab'             => $provider,
-						'panel'           => 'repositories',
-						'repository'      => rawurlencode( $status->provider_repository_id() ),
-						'repository_view' => 'status',
+						'page'       => 'ran-booster',
+						'tab'        => $provider,
+						'panel'      => 'repositories',
+						'repository' => rawurlencode( $status->provider_repository_id() ),
 					),
 					admin_url( 'admin.php' )
 				),

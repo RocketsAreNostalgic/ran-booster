@@ -30,6 +30,9 @@ reconciliation, Abilities and whole-site V3 remain outside this delivery.
 
 ## Technical references
 
+- [Domain boundaries, developer glossary and capability checklist](domain-boundaries-and-glossary.md)
+  records Booster's five bounded contexts, developer terminology, Branch vs.
+  Releases adoption matrix and the three-scenario capability-planning checklist.
 - [Administration composition contract](admin-composition-contract.md) covers
   Admin Shell continuity, page-local navigation, supported extension surfaces
   and [action placement](admin-composition-contract.md#action-placement).

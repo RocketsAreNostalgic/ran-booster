@@ -341,6 +341,8 @@ This file is the single source of agent policy for this repository. Do not
 duplicate it in tool-specific files. Skills live in `.agents/skills/`:
 
 - Core: `.agents/skills/code-review`, for every pull request and patch review.
+- Core: `.agents/skills/domain-driven-design`, for scoping capabilities,
+  reviewing monolith splits and checking domain boundaries.
 - Workbench (nested repo, local only): `ran-booster-workbench/.agents/skills/ran-booster-dex`, for the Dex
   workflow.
 - Release work: the shared RAN Release Please skill linked above.

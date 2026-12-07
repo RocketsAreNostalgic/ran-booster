@@ -213,6 +213,9 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 
 	public bool $throw_on_unresolved_attempt = false;
 
+	/** @var array{successful:bool,code:string,branch?:string,commit?:string,short_commit?:string,is_default?:bool,rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string}|null */
+	public ?array $return_lookup_result = null;
+
 	/** @var array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}|null */
 	public ?array $last_confirmed_return = null;
 
@@ -244,6 +247,22 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 			'branch_version'    => '1.2.0',
 			'installed_version' => '1.0.0',
 			'relationship'      => 'newer',
+		);
+	}
+
+	/**
+	 * @return array{successful:bool,code:string,branch?:string,commit?:string,short_commit?:string,is_default?:bool,rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string}
+	 */
+	public function lookup_return_branch( string $type, string $identifier, int $expected_source_revision, string $target_branch, string $nonce ): array {
+		$this->calls[] = array( 'lookup_return_branch', $type, $identifier, $expected_source_revision, $target_branch, $nonce );
+
+		return $this->return_lookup_result ?? array(
+			'successful'   => true,
+			'code'         => 'ready',
+			'branch'       => '' === $target_branch ? 'main' : $target_branch,
+			'commit'       => 'abcdef1234567890abcdef1234567890abcdef12',
+			'short_commit' => 'abcdef1',
+			'is_default'   => '' === $target_branch,
 		);
 	}
 

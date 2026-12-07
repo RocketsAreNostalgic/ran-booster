@@ -27,12 +27,35 @@ ob_start();
 ?>
 <fieldset class="ran-booster-package-source-shell" data-ran-booster-source-controls <?php disabled( ! $is_package_edit && ! $package_mutation_available ); ?>>
 	<?php
-	require __DIR__ . '/source-choices.php';
+	if ( ! $branch_settings_inactive ) {
+		require __DIR__ . '/source-choices.php';
+	}
 	$package_field_form = $is_package_edit ? 'ran-booster-package-edit-form' : '';
 	?>
 	<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" id="ran-booster-source-unsaved-notice" role="alert" hidden data-ran-booster-source-unsaved-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
 		<p><?php esc_html_e( 'Save or revert changes before switching source.', 'ran-booster' ); ?></p>
 	</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
+	<?php if ( $branch_settings_inactive ) { ?>
+		<?php
+		ob_start();
+		require __DIR__ . '/branch-readiness.php';
+		$retained_branch_readiness_html = (string) ob_get_clean();
+		$retained_slot_marker           = '<!-- ran-booster:retained-branch-readiness -->';
+		$retained_slot_position         = strpos( $package_advanced_sections_markup, $retained_slot_marker );
+		if ( false !== $retained_slot_position ) {
+			$package_advanced_sections_markup = substr_replace(
+				$package_advanced_sections_markup,
+				$retained_branch_readiness_html,
+				$retained_slot_position,
+				strlen( $retained_slot_marker )
+			);
+			echo $package_advanced_sections_markup; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Trusted bounded add-on renderer with escaped Core readiness markup.
+		} else {
+			echo $package_advanced_sections_markup; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Trusted bounded add-on renderer.
+			echo $retained_branch_readiness_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core readiness template escapes every value.
+		}
+		?>
+	<?php } else { ?>
 	<div
 		id="ran-booster-source-pane-branch"
 		class="ran-booster-package-source-pane<?php echo $is_package_edit ? '' : ' ran-booster-settings-fields__branch'; ?>"
@@ -50,10 +73,9 @@ ob_start();
 		<?php if ( $is_package_edit ) { ?>
 			<?php require __DIR__ . '/branch-readiness.php'; ?>
 		<?php } ?>
-		<?php if ( ! $branch_settings_inactive ) { ?>
-			<?php
-			ob_start();
-			?>
+		<?php
+		ob_start();
+		?>
 		<fieldset class="ran-booster-branch-settings">
 			<legend class="screen-reader-text"><?php esc_html_e( 'Branch deployment settings', 'ran-booster' ); ?></legend>
 			<div class="ran-booster-settings-fields">
@@ -61,44 +83,44 @@ ob_start();
 				<?php require __DIR__ . '/fields/subdirectory.php'; ?>
 			</div>
 		</fieldset>
-			<?php
-			$branch_settings_fields_html = (string) ob_get_clean();
-			if ( $is_package_edit ) {
-				$branch_settings_branch_changed       = isset( $saved_branch_value, $branch_value )
-					&& is_string( $saved_branch_value )
-					&& is_string( $branch_value )
-					&& trim( $branch_value ) !== trim( $saved_branch_value );
-				$branch_settings_saved_subdirectory   = isset( $saved_subdirectory_value ) && is_string( $saved_subdirectory_value )
-					? trim( $saved_subdirectory_value )
-					: '';
-				$branch_settings_current_subdirectory = isset( $subdirectory_value ) && is_string( $subdirectory_value )
-					? trim( $subdirectory_value )
-					: $branch_settings_saved_subdirectory;
-				$branch_settings_subdirectory_changed = $branch_settings_current_subdirectory !== $branch_settings_saved_subdirectory;
-				$branch_settings_open                 = $branch_settings_branch_changed
-					|| $branch_settings_subdirectory_changed
-					|| true === ( $branch_settings_has_error ?? false )
-					|| str_contains( $branch_settings_fields_html, 'aria-invalid="true"' );
-				?>
-				<div data-ran-booster-ui-disclosure="package-branch-settings" data-ran-booster-ui-disclosure-density="compact">
-					<details id="ran-booster-branch-settings-disclosure" class="ran-booster-settings-disclosure ran-booster-branch-settings-disclosure ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure<?php echo $branch_settings_open ? ' open data-ran-booster-force-open' : ''; ?>>
-						<summary>
-							<h4 id="ran-booster-branch-settings-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Branch deployment settings', 'ran-booster' ); ?></h4>
-						</summary>
-						<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-disclosure__body ran-booster-disclosure__body">
-							<?php echo $branch_settings_fields_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core branch and subdirectory field templates escape every value. ?>
-						</div>
-					</details>
-				</div>
-				<?php
-			} else {
-				echo $branch_settings_fields_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core branch and subdirectory field templates escape every value.
-			}
+		<?php
+		$branch_settings_fields_html = (string) ob_get_clean();
+		if ( $is_package_edit ) {
+			$branch_settings_branch_changed       = isset( $saved_branch_value, $branch_value )
+				&& is_string( $saved_branch_value )
+				&& is_string( $branch_value )
+				&& trim( $branch_value ) !== trim( $saved_branch_value );
+			$branch_settings_saved_subdirectory   = isset( $saved_subdirectory_value ) && is_string( $saved_subdirectory_value )
+				? trim( $saved_subdirectory_value )
+				: '';
+			$branch_settings_current_subdirectory = isset( $subdirectory_value ) && is_string( $subdirectory_value )
+				? trim( $subdirectory_value )
+				: $branch_settings_saved_subdirectory;
+			$branch_settings_subdirectory_changed = $branch_settings_current_subdirectory !== $branch_settings_saved_subdirectory;
+			$branch_settings_open                 = $branch_settings_branch_changed
+				|| $branch_settings_subdirectory_changed
+				|| true === ( $branch_settings_has_error ?? false )
+				|| str_contains( $branch_settings_fields_html, 'aria-invalid="true"' );
 			?>
-		<?php } ?>
+			<div data-ran-booster-ui-disclosure="package-branch-settings" data-ran-booster-ui-disclosure-density="compact">
+				<details id="ran-booster-branch-settings-disclosure" class="ran-booster-settings-disclosure ran-booster-branch-settings-disclosure ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure<?php echo $branch_settings_open ? ' open data-ran-booster-force-open' : ''; ?>>
+					<summary>
+						<h4 id="ran-booster-branch-settings-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Branch deployment settings', 'ran-booster' ); ?></h4>
+					</summary>
+					<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-disclosure__body ran-booster-disclosure__body">
+						<?php echo $branch_settings_fields_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core branch and subdirectory field templates escape every value. ?>
+					</div>
+				</details>
+			</div>
+			<?php
+		} else {
+			echo $branch_settings_fields_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core branch and subdirectory field templates escape every value.
+		}
+		?>
 	</div>
-	<?php if ( ! ( $is_package_edit && 'branch' === $package_source_view ) ) { ?>
-		<?php echo $package_advanced_sections_markup; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Trusted bounded add-on renderer. ?>
+		<?php if ( ! ( $is_package_edit && 'branch' === $package_source_view ) ) { ?>
+			<?php echo $package_advanced_sections_markup; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Trusted bounded add-on renderer. ?>
+		<?php } ?>
 	<?php } ?>
 </fieldset>
 <?php

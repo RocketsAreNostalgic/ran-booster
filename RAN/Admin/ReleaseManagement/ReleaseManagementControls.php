@@ -28,6 +28,7 @@ use Throwable;
  * @internal Fixed Core placement for repository release capabilities.
  * @phpstan-type SwitchOption array{relationship:'newer'|'same'|'older',version_relationship:'newer'|'same'|'older',channel:'stable'|'prerelease',installed_version:string,release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,fallback_message:string,confirmed_installed_version:string}
  * @phpstan-type ReturnOption array{branch:string,commit:string,short_commit:string,branch_version:string,installed_version:string,relationship:'newer'|'same'|'older',version_relationship:'newer'|'same'|'older',is_older:bool,return_nonce:string,confirmed_return_nonce:string}
+ * @phpstan-type ReturnLookupResult array{branch:string,commit:string,short_commit:string,is_default:bool,message:string}
  * @phpstan-type SwitchError array{successful:false,code:string,data:array{message:string,reason?:string,detail?:string,rate_limit?:array{provider?:mixed,retry_at?:mixed},message_suffix?:string}}
  */
 final class ReleaseManagementControls {
@@ -61,6 +62,7 @@ final class ReleaseManagementControls {
 	 * @param (callable(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,branch_version?:string,installed_version?:string,relationship?:'newer'|'same'|'older',rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null $return_preview
 	 * @param (callable(string,string):bool)|null $return_provider_available
 	 * @param (callable(string,string):bool)|null $has_unresolved_attempt
+	 * @param (callable(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,short_commit?:string,is_default?:bool,rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null $return_branch_lookup
 	 */
 	public function __construct(
 		ReleaseTrackingFacade $releases,
@@ -75,7 +77,8 @@ final class ReleaseManagementControls {
 		?callable $confirmed_return = null,
 		?callable $return_preview = null,
 		?callable $return_provider_available = null,
-		?callable $has_unresolved_attempt = null
+		?callable $has_unresolved_attempt = null,
+		?callable $return_branch_lookup = null
 	) {
 		$this->display  = new ReleaseManagementDisplay();
 		$this->tracking = new ReleaseTrackingOperations(
@@ -85,7 +88,8 @@ final class ReleaseManagementControls {
 			$confirmed_return,
 			$return_preview ?? ( $managed_browser instanceof NativeManagedReleaseBrowser ? $managed_browser->preview_return_to_branch( ... ) : null ),
 			$return_provider_available,
-			$has_unresolved_attempt
+			$has_unresolved_attempt,
+			$return_branch_lookup ?? ( $managed_browser instanceof NativeManagedReleaseBrowser ? $managed_browser->lookup_return_branch( ... ) : null )
 		);
 
 		$this->managed_browser = new ManagedReleaseBrowserOperations( $managed_browser, $releases );
@@ -119,6 +123,7 @@ final class ReleaseManagementControls {
 		add_action( 'wp_ajax_ran_booster_release_inspect', array( $this, 'handle_prospective_inspect' ) );
 		add_action( 'wp_ajax_ran_booster_release_switch_preflight', array( $this, 'handle_switch_preflight' ) );
 		add_action( 'wp_ajax_ran_booster_branch_return_preflight', array( $this, 'handle_return_preflight' ) );
+		add_action( 'wp_ajax_ran_booster_branch_return_lookup', array( $this, 'handle_return_branch_lookup' ) );
 		add_action( 'wp_ajax_ran_booster_managed_release_list_candidates', array( $this, 'handle_managed_list_candidates' ) );
 		add_action( 'wp_ajax_ran_booster_managed_release_inspect', array( $this, 'handle_managed_inspect' ) );
 	}
@@ -275,20 +280,25 @@ final class ReleaseManagementControls {
 		}
 		$code = $result['code'] ?? '';
 
-		$release_pane = 'edit' === $mode && 'release_asset' === $selected_source && null !== $package;
+		$status             = null === $package ? null : $this->package_status( $package );
+		$release_pane       = 'edit' === $mode && 'release_asset' === $selected_source && null !== $package;
+		$package_is_release = null !== $package && ( ( is_callable( array( $package, 'source' ) ) && 'release_asset' === $package->source() ) || 'release_asset' === $status?->source() );
 		if ( $release_pane ) {
 			?>
 			<div
 				id="ran-booster-source-pane-release_asset"
-				class="ran-booster-package-source-pane ran-booster-release-pane"
-				aria-labelledby="ran-booster-source-tab-release_asset"
+				class="ran-booster-package-source-pane ran-booster-release-pane<?php echo $package_is_release ? ' ran-booster-release-pane--direct' : ''; ?>"
+				<?php if ( ! $package_is_release ) { ?>
+					aria-labelledby="ran-booster-source-tab-release_asset"
+				<?php } ?>
 				data-ran-booster-source-pane="release_asset"
 			>
-				<p class="ran-booster-package-source-pane__description"><?php esc_html_e( 'Deploy when new packages are released.', 'ran-booster' ); ?></p>
+				<?php if ( ! $package_is_release ) { ?>
+					<p class="ran-booster-package-source-pane__description"><?php esc_html_e( 'Deploy when new packages are released.', 'ran-booster' ); ?></p>
+				<?php } ?>
 			<?php
 		}
 
-		$status                    = null === $package ? null : $this->package_status( $package );
 		$repository_conflict       = null === $package ? array() : $this->repository_conflict_packages( $package, $status );
 		$nonces                    = null === $package ? array() : $this->package_nonce_actions( $package, $status );
 		$policy_read               = $this->request_boundary( $this->updates_forced_off, null );
@@ -298,12 +308,13 @@ final class ReleaseManagementControls {
 			: $this->request_boundary( fn (): bool => $this->tracking->return_provider_available( $type, $package->identifier() ), false );
 		$switch_confirmation       = null;
 		$return_confirmation       = null;
+		$return_lookup             = null;
+		$return_notice_html        = '';
 		$operation_notice_html     = '';
 		$duplicate_conflict        = in_array( $code, array( 'release_repository_conflict', 'repository_release_owner_exists' ), true )
 			&& null !== $status && in_array( $status->failure_code(), array( 'release_repository_conflict', 'repository_release_owner_exists' ), true )
 			&& $release_pane;
-		$return_pane               = 'edit' === $mode && null !== $package && ( 'branch' === $selected_source
-			|| ( $release_pane && ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED === $status?->eligibility()->code() ) );
+		$return_pane               = $release_pane && $package_is_release;
 		if ( 'edit' === $mode && null !== $result && '' !== $code && ! $duplicate_conflict ) {
 			if ( 'switch_choose' === $code ) {
 				if ( $release_pane ) {
@@ -325,6 +336,17 @@ final class ReleaseManagementControls {
 						}
 					}
 				}
+			} elseif ( in_array( $code, array( 'return_lookup_found', 'return_lookup_default_found' ), true ) ) {
+				if ( $return_pane && '' !== $result['return_branch'] && '' !== $result['detail'] ) {
+					$short_commit  = substr( $result['detail'], 0, 7 );
+					$is_default    = 'return_lookup_default_found' === $code;
+					$return_lookup = array(
+						'branch'       => $result['return_branch'],
+						'short_commit' => $short_commit,
+						'is_default'   => $is_default,
+						'message'      => $this->return_lookup_message( $result['return_branch'], $short_commit, $is_default ),
+					);
+				}
 			} elseif ( 'return_choose' === $code ) {
 				if ( $return_pane ) {
 					$target_branch = $result['return_branch'];
@@ -336,20 +358,25 @@ final class ReleaseManagementControls {
 						$blocker = 'unable_to_check';
 					}
 					if ( '' !== $blocker ) {
-						$operation_notice_html = $this->capture_operation_notice( $blocker, false, $type, $result['identifier'] );
+						$return_notice_html = $this->capture_operation_notice( $blocker, false, $type, $result['identifier'] );
 					} elseif ( null !== $status ) {
 						$preview = $this->return_preview_payload( $type, $status->identifier(), $status->source_revision(), $target_branch, $nonces['return_preflight'], $nonces['return_to_branch'] );
 						if ( $preview['successful'] ) {
 							$return_confirmation = $preview['data'];
 						} else {
-							$operation_notice_html = $this->capture_operation_notice( $preview['code'], false, $type, $result['identifier'] );
+							$return_notice_html = $this->capture_operation_notice( $preview['code'], false, $type, $result['identifier'] );
 						}
 					}
 				}
 			} elseif ( ! $this->is_top_level_switch_outcome( $code ) ) {
 				[ $code, $successful ] = ReleaseTrackingOperations::settled( $code, $result['successful'], $status, $result['detail'] );
 				$reload_url            = '' !== $result['identifier'] ? $this->return_url( $result['type'], $result['identifier'], true ) : '';
-				$operation_notice_html = $this->capture_operation_notice( $code, $successful, $result['type'], $result['identifier'], $result['channel'], $status, $result['reason'], $result['detail'], $reload_url );
+				$captured              = $this->capture_operation_notice( $code, $successful, $result['type'], $result['identifier'], $result['channel'], $status, $result['reason'], $result['detail'], $reload_url );
+				if ( $return_pane && $this->is_return_panel_code( $code, $result['return_branch'] ) ) {
+					$return_notice_html = $captured;
+				} else {
+					$operation_notice_html = $captured;
+				}
 			}
 		}
 		$browse_candidates = array();
@@ -444,7 +471,7 @@ final class ReleaseManagementControls {
 			: null;
 
 		$last_check = $release_pane && null !== $status ? $this->tracking->last_check( $type, $status->identifier() ) : null;
-		$this->request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome ), null );
+		$this->request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, null, $return_notice_html, $return_lookup, $result['return_branch'] ?? '' ), null );
 		if ( $release_pane ) {
 			?>
 			</div>
@@ -968,14 +995,31 @@ final class ReleaseManagementControls {
 					} elseif ( 'return_to_branch' === $operation ) {
 						if ( '1' !== $this->string_field( $request, 'confirm_return' ) ) {
 							$target_branch = $this->string_field( $request, 'target_branch', true );
+							$branch_action = sanitize_key( $this->string_field( $request, 'return_branch_action' ) );
 							if ( '' !== $target_branch && ! $this->valid_target_branch( $target_branch ) ) {
 								$outcome = $this->package_outcome( $type, $identifier, 'invalid_branch', false );
+							} elseif ( 'lookup' === $branch_action ) {
+								[ 'status' => $status, 'blocker' => $blocker ] = $this->check_return_availability( $type, $identifier, $revision, check_lock: false );
+								$preflight_action                              = $this->request_boundary( fn (): string => $this->tracking->nonce_action( 'return_preflight', $type, $identifier, $revision ), '' );
+								if ( '' !== $blocker || null === $status || '' === $preflight_action ) {
+									$outcome = $this->package_outcome( $type, $identifier, '' !== $blocker ? $blocker : 'unable_to_check', false )
+										+ ( '' !== $target_branch ? array( 'return_branch' => $target_branch ) : array() );
+								} else {
+									$lookup = $this->return_branch_lookup_payload( $type, $identifier, $revision, $target_branch, wp_create_nonce( $preflight_action ) );
+									if ( true === $lookup['successful'] && isset( $lookup['data']['branch'], $lookup['data']['short_commit'] ) ) {
+										$lookup_code = $lookup['data']['is_default'] ? 'return_lookup_default_found' : 'return_lookup_found';
+										$outcome     = $this->package_outcome( $type, $identifier, $lookup_code, true ) + array(
+											'return_branch' => $lookup['data']['branch'],
+											'detail' => $lookup['data']['short_commit'],
+										);
+									} else {
+										$outcome = $this->package_outcome( $type, $identifier, $lookup['code'], false )
+											+ ( '' !== $target_branch ? array( 'return_branch' => $target_branch ) : array() );
+									}
+								}
 							} else {
-								$status  = $this->request_boundary( fn () => $this->tracking->status( $type, $identifier, $revision ), null );
-								$policy  = $this->request_boundary( $this->updates_forced_off, null );
-								$avail   = $this->request_boundary( fn (): bool => $this->tracking->return_provider_available( $type, $identifier ), false );
-								$blocker = $this->return_blocker( $type, $status, $policy, $avail );
-								$outcome = '' !== $blocker || null === $status
+								[ 'status' => $status, 'blocker' => $blocker ] = $this->check_return_availability( $type, $identifier, $revision, check_lock: true );
+								$outcome                                       = '' !== $blocker || null === $status
 									? $this->package_outcome( $type, $identifier, '' !== $blocker ? $blocker : 'source_changed', false )
 									: $this->package_outcome( $type, $identifier, 'return_choose', false ) + array(
 										'detail'        => hash( 'sha256', $nonce . '|' . $status->installed_version() . '|' . $target_branch ),
@@ -1059,7 +1103,7 @@ final class ReleaseManagementControls {
 		if ( $settings ) {
 			$url = add_query_arg(
 				array(
-					'source_view'               => 'return_to_branch' === $operation ? 'branch' : 'release_asset',
+					'source_view'               => 'return_to_branch' === $operation && $outcome['successful'] && 'branch_restored' === $outcome['code'] ? 'branch' : 'release_asset',
 					'ran_booster_open_advanced' => '1',
 				),
 				$url
@@ -1093,6 +1137,10 @@ final class ReleaseManagementControls {
 		wp_send_json( $this->process_return_preflight_request( $this->post_request() ) );
 	}
 
+	public function handle_return_branch_lookup(): void {
+		wp_send_json( $this->process_return_branch_lookup_request( $this->post_request() ) );
+	}
+
 	/**
 	 * @param array<string, mixed> $request
 	 * @return array{type:string,identifier:string,revision:int,nonce:string,mutation_action:string}|string
@@ -1118,12 +1166,81 @@ final class ReleaseManagementControls {
 	}
 
 	/**
-	 * Run read-only preflight before opening the interactive Releases-to-Branch confirmation dialog.
+	 * Run read-only branch verification for the Switch to branch panel's Look up action.
 	 *
 	 * @param array<string, mixed> $request
-	 * @return array{successful:true,code:string,data:ReturnOption}|SwitchError
+	 * @return array{successful:true,code:string,data:ReturnLookupResult}|SwitchError
 	 */
-	public function process_return_preflight_request( array $request ): array {
+	public function process_return_branch_lookup_request( array $request ): array {
+		$validated = $this->validate_return_ajax_request( $request, check_lock: false );
+		if ( ! isset( $validated['type'] ) ) {
+			return $validated;
+		}
+
+		return $this->return_branch_lookup_payload( $validated['type'], $validated['identifier'], $validated['revision'], $validated['target_branch'], $validated['nonce'] );
+	}
+
+	/** @return array{successful:true,code:string,data:ReturnLookupResult}|SwitchError */
+	private function return_branch_lookup_payload( string $type, string $identifier, int $revision, string $target_branch, string $preflight_nonce ): array {
+		$lookup = $this->request_boundary(
+			fn () => $this->tracking->lookup_return_branch( $type, $identifier, $revision, $target_branch, $preflight_nonce ),
+			null
+		);
+		if ( null === $lookup || ! $lookup['successful'] ) {
+			$code = null !== $lookup ? $lookup['code'] : 'unable_to_check';
+			if ( null !== $lookup && ( isset( $lookup['rate_limit'] ) || 'rate_limited' === $code ) ) {
+				return $this->rate_limited_payload( $lookup['rate_limit'] ?? null, isset( $lookup['rate_limited_provider'] ) );
+			}
+
+			return $this->preflight_error_payload( $code );
+		}
+
+		$branch       = trim( (string) ( $lookup['branch'] ?? '' ) );
+		$commit       = trim( (string) ( $lookup['commit'] ?? '' ) );
+		$short_commit = trim( (string) ( $lookup['short_commit'] ?? substr( $commit, 0, 7 ) ) );
+		$is_default   = true === ( $lookup['is_default'] ?? ( '' === $target_branch ) );
+		if ( ! $this->valid_target_branch( $branch ) || '' === $commit || '' === $short_commit ) {
+			return $this->preflight_error_payload( 'unable_to_check' );
+		}
+
+		return array(
+			'successful' => true,
+			'code'       => 'ready',
+			'data'       => array(
+				'branch'       => $branch,
+				'commit'       => $commit,
+				'short_commit' => $short_commit,
+				'is_default'   => $is_default,
+				'message'      => $this->return_lookup_message( $branch, $short_commit, $is_default ),
+			),
+		);
+	}
+
+	private function return_lookup_message( string $branch, string $short_commit, bool $is_default ): string {
+		if ( $is_default ) {
+			return sprintf(
+				/* translators: 1: default branch name, 2: short commit hash. */
+				__( 'Default branch %1$s found @ %2$s.', 'ran-booster' ),
+				$branch,
+				$short_commit
+			);
+		}
+
+		return sprintf(
+			/* translators: 1: branch name, 2: short commit hash. */
+			__( 'Branch %1$s found @ %2$s.', 'ran-booster' ),
+			$branch,
+			$short_commit
+		);
+	}
+
+	/**
+	 * Validate a return-to-branch AJAX lookup or preflight request and check package availability.
+	 *
+	 * @param array<string, mixed> $request
+	 * @return array{type:string,identifier:string,revision:int,nonce:string,mutation_action:string,target_branch:string}|SwitchError
+	 */
+	private function validate_return_ajax_request( array $request, bool $check_lock ): array {
 		$validated = $this->validate_preflight_request( $request, 'return_preflight', 'return_to_branch' );
 		if ( is_string( $validated ) ) {
 			return $this->preflight_error_payload( $validated );
@@ -1133,16 +1250,27 @@ final class ReleaseManagementControls {
 			return $this->preflight_error_payload( 'invalid_branch' );
 		}
 
-		[ 'type' => $type, 'identifier' => $identifier, 'revision' => $revision ] = $validated;
-		$status  = $this->request_boundary( fn (): ?ReleaseTrackingStatus => $this->tracking->status( $type, $identifier, $revision ), null );
-		$policy  = $this->request_boundary( $this->updates_forced_off, null );
-		$avail   = $this->request_boundary( fn (): bool => $this->tracking->return_provider_available( $type, $identifier ), false );
-		$blocker = $this->return_blocker( $type, $status, $policy, $avail );
+		[ 'status' => $status, 'blocker' => $blocker ] = $this->check_return_availability( $validated['type'], $validated['identifier'], $validated['revision'], $check_lock );
 		if ( '' !== $blocker || null === $status ) {
 			return $this->preflight_error_payload( '' !== $blocker ? $blocker : 'unable_to_check' );
 		}
 
-		return $this->return_preview_payload( $type, $identifier, $revision, $target_branch, $validated['nonce'], wp_create_nonce( $validated['mutation_action'] ) );
+		return $validated + array( 'target_branch' => $target_branch );
+	}
+
+	/**
+	 * Run read-only preflight before opening the inline Switch to branch confirmation step.
+	 *
+	 * @param array<string, mixed> $request
+	 * @return array{successful:true,code:string,data:ReturnOption}|SwitchError
+	 */
+	public function process_return_preflight_request( array $request ): array {
+		$validated = $this->validate_return_ajax_request( $request, check_lock: true );
+		if ( ! isset( $validated['type'] ) ) {
+			return $validated;
+		}
+
+		return $this->return_preview_payload( $validated['type'], $validated['identifier'], $validated['revision'], $validated['target_branch'], $validated['nonce'], wp_create_nonce( $validated['mutation_action'] ) );
 	}
 
 	/** @return array{successful:true,code:string,data:ReturnOption}|SwitchError */
@@ -1374,7 +1502,42 @@ final class ReleaseManagementControls {
 	}
 
 	private function is_switch_confirmation_code( string $code ): bool {
-		return in_array( $code, array( 'switch_choose', 'return_choose' ), true );
+		return in_array( $code, array( 'switch_choose', 'return_choose', 'return_lookup_found', 'return_lookup_default_found' ), true );
+	}
+
+	private function is_return_panel_code( string $code, string $return_branch ): bool {
+		return '' !== $return_branch
+			|| in_array(
+				$code,
+				array(
+					'invalid_branch',
+					'branch_selection_changed',
+					'downgrade_blocked',
+					'lock_unavailable',
+					'branch_switch_unavailable',
+					'provider_unavailable',
+					'provider_reference_unavailable',
+					'provider_repository_changed',
+					'provider_repository_missing',
+					'provider_credential_unavailable',
+					'provider_credential_rejected',
+					'provider_access_denied',
+					'provider_failed',
+				),
+				true
+			);
+	}
+
+	/** @return array{status:?ReleaseTrackingStatus,blocker:string} */
+	private function check_return_availability( string $type, string $identifier, int $revision, bool $check_lock = true ): array {
+		$status = $this->request_boundary( fn (): ?ReleaseTrackingStatus => $this->tracking->status( $type, $identifier, $revision ), null );
+		$policy = $this->request_boundary( $this->updates_forced_off, null );
+		$avail  = $this->request_boundary( fn (): bool => $this->tracking->return_provider_available( $type, $identifier ), false );
+
+		return array(
+			'status'  => $status,
+			'blocker' => $this->return_blocker( $type, $status, $policy, $avail, $check_lock ),
+		);
 	}
 
 	private function switch_blocker( string $type, ?ReleaseTrackingStatus $status, string $channel, ?bool $policy ): string {
@@ -1395,8 +1558,8 @@ final class ReleaseManagementControls {
 		return null === $unresolved ? 'unable_to_check' : ( $unresolved ? 'operation_in_progress' : '' );
 	}
 
-	private function return_blocker( string $type, ?ReleaseTrackingStatus $status, ?bool $policy, bool $provider_available = true ): string {
-		$lock_blocker = $this->return_lock_blocker();
+	private function return_blocker( string $type, ?ReleaseTrackingStatus $status, ?bool $policy, bool $provider_available = true, bool $check_lock = true ): string {
+		$lock_blocker = $check_lock ? $this->return_lock_blocker() : '';
 
 		return match ( true ) {
 			! $this->can_manage_package( $type ) => 'forbidden',

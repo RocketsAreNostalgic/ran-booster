@@ -1353,13 +1353,42 @@ Exceptions are deliberate and small: dialogs end-align their actions, and row
 actions stay in the Actions column. A new screen that needs another exception
 changes this section first.
 
-#### Source switch bar (state row)
+#### Source switch bar (state row) and inline Switch to branch disclosure
 
-The Update source tabs on Edit plugin and theme use one state row to move
-between Branch and Releases (`.ran-booster-source-switch-bar`). The message
-sits at the start of the row and one action at the end. It is a state row, an
-intentional exception to start-aligned action placement, because it reports a
-state rather than finishing a form. It wraps on narrow widths.
+On **Branch-managed** package edit screens, the Update source tabs use one
+state row (`.ran-booster-source-switch-bar`) on the Releases tab until its
+inline switch disclosure replaces it: the message sits at the start of the
+row and one action at the end (no `"currently active"` prefix).
+
+On **Releases-managed** package edit screens, the `Branch | Releases` tab bar
+and separate Return-to-Branch modal dialog are removed (#894). Switching back
+to Branch lives in an inline compact `CollapsibleCard` disclosure
+(`data-ran-booster-ui-disclosure="package-switch-to-branch"`) placed first in
+the Update source stack, directly above **Release readiness** (fixed order:
+**Switch to branch** → **Release readiness** → **Release track** → Update
+source footer):
+
+- **Step 1 (choose):** `Target branch` input (blank resolves the repository's
+  default branch), **Look up** button using the existing branch-verification
+  endpoint with inline status/error feedback, the retained **Branch
+  readiness** disclosure (`Webhook secret`, `Webhook receiver`, `"Pushes are
+  ignored while Releases is active."`, `Manage webhooks`), and a start-aligned
+  panel footer band with **Use branch** (primary) and **Cancel** (`outline`
+  neutral).
+- **Step 2 (confirm inline):** replaces Step 1 inside the same panel (with
+  and without JavaScript), showing branch and package-build readiness rows,
+  `Switch to Branch?` with **Change branch**, the installed-to-branch version
+  line, `What changes` (including `"New releases are no longer offered as
+  updates on this site."`), same-version or older downgrade note + required
+  downgrade consent checkbox, and a footer band with the primary switch submit
+  button and **Cancel** (`outline` neutral).
+- **Open-panel disabling:** while **Switch to branch** is open, the Update
+  source footer actions (`Review <version>`, `Update to %s`) and **Release
+  readiness** `Check now` stay visible and disabled with a reason tooltip
+  (`"Close Switch to branch to use this action."`). Clicking **Cancel** or
+  collapsing the disclosure immediately restores each control's pre-open
+  availability without falsely enabling controls already disabled for another
+  reason.
 
 - The bar shows only on the tab of the source that is not active, directly
   under the pane description. The active source's tab never shows it; the green

@@ -38,7 +38,8 @@ final class ReleaseManagementFixture {
 			array( $tracking, 'return_to_branch' ),
 			array( $tracking, 'preview_return_to_branch' ),
 			array( $tracking, 'return_provider_available' ),
-			array( $tracking, 'has_unresolved_attempt' )
+			array( $tracking, 'has_unresolved_attempt' ),
+			array( $tracking, 'lookup_return_branch' )
 		);
 	}
 
@@ -107,7 +108,8 @@ final class ReleaseManagementFixture {
 		) as $suffix ) {
 			unset( $GLOBALS[ 'ran_booster_release_management_test_' . $suffix ] );
 		}
-		$_GET  = array();
-		$_POST = array();
+		$GLOBALS['ran_booster_storage_test_options'] = array();
+		$_GET                                        = array();
+		$_POST                                       = array();
 	}
 }

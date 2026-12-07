@@ -5,6 +5,19 @@
 	padding-block: var(--ran-booster-space-16) var(--ran-booster-space-8);
 }
 
+.ran-booster-admin
+	.ran-booster-package-source-pane.ran-booster-release-pane--direct {
+	min-block-size: 0;
+	margin-block-start: 0;
+	padding-block-start: 0;
+}
+
+.ran-booster-admin .ran-booster-release-stack {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--ran-booster-card-gap);
+}
+
 .ran-booster-admin .ran-booster-release-pane [hidden] {
 	display: none !important;
 }
@@ -215,26 +228,76 @@
 	gap: var(--ran-booster-space-8);
 }
 
-.ran-booster-admin .ran-booster-release-return__controls {
+.ran-booster-switch-confirmation__header {
 	display: flex;
 	flex-wrap: wrap;
-	align-items: flex-end;
-	gap: var(--ran-booster-space-12);
-	inline-size: 100%;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--ran-booster-space-8);
 }
 
-.ran-booster-admin .ran-booster-release-return__branch {
+.ran-booster-switch-confirmation__changes h5 {
+	margin: 0 0 var(--ran-booster-space-5);
+	font-size: inherit;
+}
+
+.ran-booster-switch-confirmation__changes ul {
+	margin: 0;
+	padding-inline-start: var(--ran-booster-space-18);
+	list-style: disc;
+}
+
+.ran-booster-admin .ran-booster-release-return,
+.ran-booster-admin .ran-booster-return-step,
+.ran-booster-admin .ran-booster-release-return-form {
+	display: grid;
+	gap: var(--ran-booster-space-12);
+}
+
+.ran-booster-admin .ran-booster-release-return-form {
+	margin-block-start: 0;
+}
+
+.ran-booster-admin .ran-booster-release-return__branch-field {
 	display: grid;
 	gap: var(--ran-booster-space-5);
-	flex: 1 1 16rem;
-	min-inline-size: 0;
 }
 
 .ran-booster-admin .ran-booster-release-return__branch-label {
 	font-weight: 600;
 }
 
-.ran-booster-admin .ran-booster-release-return__branch input[type="text"] {
-	inline-size: 100%;
+.ran-booster-admin .ran-booster-release-return__branch-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-8);
+}
+
+.ran-booster-admin .ran-booster-release-return__branch-row input[type="text"] {
+	flex: 1 1 16rem;
+	min-inline-size: 0;
 	max-inline-size: 24rem;
+}
+
+.ran-booster-admin .ran-booster-release-return__lookup-status {
+	margin: 0;
+	color: var(--ran-booster-text-muted);
+}
+
+.ran-booster-admin .ran-booster-release-return__lookup-status.is-ok {
+	color: var(--ran-booster-status-ok);
+}
+
+.ran-booster-admin .ran-booster-release-return__lookup-status.is-error {
+	color: var(--ran-booster-status-error);
+}
+
+.ran-booster-admin .ran-booster-switch-panel__footer {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-8);
+	padding-block-start: var(--ran-booster-space-12);
+	border-block-start: 1px solid var(--ran-booster-border);
 }

@@ -49,7 +49,7 @@ final class SettingsStorageViewTest extends TestCase {
 			$xpath->evaluate( 'string(//div[@id="ran-booster-storage"]/details/summary//span[@class="ran-booster-troubleshooting__entry-title"])' )
 		);
 		self::assertSame(
-			'Only needed for private repositories or Push-to-Deploy. Booster can create it when you add your first credential or webhook secret.',
+			'Credentials and secure storage are only needed for private repositories or Push-to-Deploy.',
 			$xpath->evaluate( 'string(//div[@id="ran-booster-storage"]/details/summary//span[@class="ran-booster-troubleshooting__entry-description"])' )
 		);
 		self::assertSame(
@@ -125,7 +125,7 @@ final class SettingsStorageViewTest extends TestCase {
 		$xpath   = $this->xpath( $html );
 
 		self::assertSame(
-			'Only needed for private repositories or Push-to-Deploy.',
+			'Credentials and secure storage are only needed for private repositories or Push-to-Deploy.',
 			$xpath->evaluate( 'string(//div[@id="ran-booster-storage"]/details/summary//span[@class="ran-booster-troubleshooting__entry-description"])' )
 		);
 		self::assertSame(
@@ -142,12 +142,20 @@ final class SettingsStorageViewTest extends TestCase {
 		);
 		self::assertStringNotContainsString( 'create-secure-storage', $html );
 		self::assertSame(
+			0.0,
+			$xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details/div[@data-ran-booster-ui-disclosure-content]/p[@class="description" and contains(.,"When you configure credential storage yourself, you are responsible for keeping it private.")])' )
+		);
+		self::assertSame(
 			1.0,
 			$xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure="settings-storage"]/details[not(@open) and summary[.="Manual setup instructions"]])' )
 		);
 		self::assertSame(
 			1.0,
 			$xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure="settings-storage"]/details/div[@data-ran-booster-ui-disclosure-content]/p[@class="description" and contains(.,"When you configure credential storage yourself, you are responsible for keeping it private.")])' )
+		);
+		self::assertSame(
+			1,
+			substr_count( $html, 'When you configure credential storage yourself, you are responsible for keeping it private.' )
 		);
 		self::assertStringNotContainsString( 'Manual storage override', $html );
 	}
@@ -219,6 +227,27 @@ final class SettingsStorageViewTest extends TestCase {
 		self::assertStringNotContainsString( 'When you configure credential storage yourself', $html );
 		self::assertSame( 2.0, $xpath->evaluate( 'count(//p[@class="ran-booster-onboarding__storage-documentation"]/a)' ) );
 		self::assertStringContainsString( 'Manual storage override', $html );
+	}
+
+	public function test_manual_path_source_keeps_self_configuration_privacy_warning_visible_on_card(): void {
+		$payload = ( new SecretsStorageSetupPresenter() )->build(
+			SecretsStorageProvisioningResult::storage_healthy(
+				'/private/.ran-booster/custom/ran-booster-store.json',
+				SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL
+			),
+			self::ACTION_URL
+		);
+		$html    = $this->render_storage( $payload );
+		$xpath   = $this->xpath( $html );
+
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage" and @data-ran-booster-storage-reason="storage_healthy"]/details[not(@open)])' ) );
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details/div[@data-ran-booster-ui-disclosure-content]/p[@class="description" and contains(.,"When you configure credential storage yourself, you are responsible for keeping it private.")])' )
+		);
+		self::assertStringContainsString( 'Configured path', $html );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//dl[@class="ran-booster-onboarding__storage-facts"])' ) );
+		self::assertSame( 2.0, $xpath->evaluate( 'count(//p[@class="ran-booster-onboarding__storage-documentation"]/a)' ) );
 	}
 
 	public function test_storage_needs_attention_preserves_diagnostic_code_override_disclosure_and_recovery_safeguards(): void {

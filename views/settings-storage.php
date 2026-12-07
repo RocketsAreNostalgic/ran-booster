@@ -26,15 +26,6 @@ $storage_status_labels        = array(
 	'unsupported'             => __( 'Unavailable', 'ran-booster' ),
 	'pending_verification'    => __( 'Verification pending', 'ran-booster' ),
 );
-$storage_status_classes       = array(
-	'path_configured'         => 'neutral',
-	'storage_healthy'         => 'ok',
-	'storage_needs_attention' => 'warning',
-	'setup_available'         => 'neutral',
-	'manual_required'         => 'warning',
-	'unsupported'             => 'error',
-	'pending_verification'    => 'pending',
-);
 $storage_status_intents       = array(
 	'path_configured'         => 'none',
 	'storage_healthy'         => 'stable',

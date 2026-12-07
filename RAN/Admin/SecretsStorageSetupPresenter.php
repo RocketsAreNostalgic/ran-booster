@@ -111,14 +111,10 @@ final readonly class SecretsStorageSetupPresenter {
 			? $this->localized_discarded_candidates( $result->discarded_candidates() )
 			: array();
 
-		$message = $file_mods_disabled && SecretsStorageProvisioningResult::SETUP_AVAILABLE === $result->status()
-			? __( 'Only needed for private repositories or Push-to-Deploy.', 'ran-booster' )
-			: $result->message();
-
 		return array(
 			'status'               => $result->status(),
 			'reason_code'          => $result->code(),
-			'message'              => $message,
+			'message'              => $result->message(),
 			'candidate_path'       => $candidate,
 			'candidate_directory'  => null === $candidate ? null : dirname( $candidate ),
 

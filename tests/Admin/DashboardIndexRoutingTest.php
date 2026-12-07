@@ -2822,6 +2822,13 @@ final class DashboardIndexRoutingTest extends TestCase {
 			$encoded = (string) wp_json_encode( $summary );
 			self::assertStringNotContainsString( 'canary-private', $encoded, $label );
 			self::assertStringNotContainsString( 'secrets.json', $encoded, $label );
+			if ( 'setup_available' === $expected_status ) {
+				self::assertSame(
+					'Credentials and secure storage are only needed for private repositories or Push-to-Deploy.',
+					$summary['message'],
+					$label
+				);
+			}
 		}
 	}
 

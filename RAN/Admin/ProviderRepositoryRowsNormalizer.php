@@ -39,8 +39,8 @@ final class ProviderRepositoryRowsNormalizer {
 		$site_endpoint  = is_string( $site['callback_url'] ?? null ) ? $site['callback_url'] : $endpoint;
 		$reason_codes   = is_array( $site['reason_codes'] ?? null ) ? $site['reason_codes'] : array();
 		$site_ready     = null !== $site && 'ready' === ( $site['status'] ?? null );
-		$base_url       = ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) )
-			. '?page=ran-booster&tab=' . rawurlencode( $provider_code );
+		$admin_base     = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+		$base_url       = $admin_base . '?page=ran-booster&tab=' . rawurlencode( $provider_code );
 		$provider_url   = static function ( array $args = array() ) use ( $base_url ): string {
 			// WordPress expects new query values to be URL-encoded.
 			if ( is_string( $args['repository'] ?? null ) ) {
@@ -66,10 +66,10 @@ final class ProviderRepositoryRowsNormalizer {
 		foreach ( $managed['repositories'] as $repository ) {
 			$automatic_count += (int) ( $repository['automatic_count'] ?? 0 );
 		}
-		$shared_label       = sprintf( /* translators: %s is the repository owner label. */ __( '%s secret', 'ran-booster' ), $owner_label );
-		$webhook_label      = sprintf( /* translators: %s is the repository provider name. */ __( '%s webhooks', 'ran-booster' ), $provider_label );
-		$verified_pushes    = is_array( $data['verified_repository_pushes'] ?? null ) ? $data['verified_repository_pushes'] : null;
-		$model              = $this->project(
+		$shared_label    = sprintf( /* translators: %s is the repository owner label. */ __( '%s secret', 'ran-booster' ), $owner_label );
+		$webhook_label   = sprintf( /* translators: %s is the repository provider name. */ __( '%s webhooks', 'ran-booster' ), $provider_label );
+		$verified_pushes = is_array( $data['verified_repository_pushes'] ?? null ) ? $data['verified_repository_pushes'] : null;
+		$model           = $this->project(
 			$repositories['repositories'],
 			$provider_code,
 			$provider_label,
@@ -84,18 +84,16 @@ final class ProviderRepositoryRowsNormalizer {
 			$task_urls['repositories'],
 			$verified_pushes
 		);
-		$repository_summary = $this->repository_summary( $model['rows'] );
-		$branch_summary     = $this->branch_readiness_counts( $model['rows'], $this->readiness_indexes( $readiness['repositories'] ?? null, $provider_code ) );
+		$branch_summary  = $this->branch_readiness_counts( $model['rows'], $this->readiness_indexes( $readiness['repositories'] ?? null, $provider_code ) );
 
 		return array(
-			'provider_task'                       => in_array( $data['provider_task'] ?? null, \RAN\Admin\AdminRoutes::PROVIDER_TASKS, true ) ? $data['provider_task'] : 'status',
+			'provider_task'                       => in_array( $data['provider_task'] ?? null, \RAN\Admin\AdminRoutes::PROVIDER_TASKS, true ) ? $data['provider_task'] : 'repositories',
 			'managed_repositories'                => $managed,
 			'webhook_endpoint'                    => $endpoint,
 			'webhook_assistance_provider_capable' => null !== $site,
 			'webhook_assistance_site_ready'       => $site_ready,
 			'repository_inventory_available'      => $repositories['available'],
-			'repository_integration_available'    => ! $repositories['available'] || array() !== $model['rows'] || ( ! empty( $provider['capabilities']['webhooks'] ) && ! empty( $provider['webhook_scopes'] ) ),
-			'repository_integration_summary'      => $repository_summary,
+			'repository_integration_available'    => ! $repositories['available'] || array() !== $model['rows'] || ( ! empty( $provider['capabilities']['webhooks'] ) && ( ! empty( $provider['webhook_scopes'] ) || array() !== ( is_array( $data['webhook_profiles'] ?? null ) ? $data['webhook_profiles'] : array() ) ) ),
 			'webhook_site_reasons'                => $this->site_reasons( $reason_codes ),
 			'webhook_site_reason_codes'           => array_values( array_filter( $reason_codes, 'is_string' ) ),
 			'webhook_has_hard_failure'            => array() !== array_intersect( $reason_codes, array( 'database_unavailable', 'secrets_storage_unavailable', 'managed_packages_unavailable' ) ),
@@ -106,9 +104,9 @@ final class ProviderRepositoryRowsNormalizer {
 			'repository_enrichment_warnings'      => $this->enrichment_warnings( $model['fallback_steps'] ),
 			'task_urls'                           => $task_urls,
 			'task_request_urls'                   => $task_requests,
-			'webhook_operations_url'              => admin_url( 'admin.php?page=ran-booster&tab=documentation#ran-booster-push-to-deploy' ),
-			'install_plugin_url'                  => admin_url( 'admin.php?page=ran-booster-plugins-create&provider=' . rawurlencode( $provider_code ) ),
-			'install_theme_url'                   => admin_url( 'admin.php?page=ran-booster-themes-create&provider=' . rawurlencode( $provider_code ) ),
+			'webhook_operations_url'              => $admin_base . '?page=ran-booster&tab=documentation#ran-booster-push-to-deploy',
+			'install_plugin_url'                  => $admin_base . '?page=ran-booster-plugins-create&provider=' . rawurlencode( $provider_code ),
+			'install_theme_url'                   => $admin_base . '?page=ran-booster-themes-create&provider=' . rawurlencode( $provider_code ),
 			'automaticPackageCount'               => $automatic_count,
 			'requested_repository_id'             => $model['requested_id'],
 			'repository_list_url'                 => $model['list_url'],
@@ -116,7 +114,7 @@ final class ProviderRepositoryRowsNormalizer {
 			'repository_table_rows'               => array_values( $model['rows'] ),
 			'repository_row_count_label'          => sprintf( /* translators: %d is the number of repositories shown. */ _nx( '%d repository shown', '%d repositories shown', count( $model['rows'] ), 'Provider table repository count', 'ran-booster' ), count( $model['rows'] ) ),
 			'selected_repository_row'             => $model['selected'],
-			'activity_url'                        => admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=activity' ),
+			'activity_url'                        => $admin_base . '?page=ran-booster&tab=troubleshooting&panel=activity',
 		) + $this->copy( $provider_label, is_array( $provider['webhook_setup'] ?? null ) ? $provider['webhook_setup'] : null );
 	}
 
@@ -737,103 +735,6 @@ final class ProviderRepositoryRowsNormalizer {
 				throw new LogicException( 'Repository detail review summary flags must be boolean.' );
 			}
 		}
-	}
-
-	/**
-	 * @param array<array-key,array<string,mixed>> $rows        Provider-enriched rows.
-	 * @return array{repositories:int,recorded_hooks:int,needs_review:int,release_packages:int,release_repositories:int,release_totals_incomplete:bool,release_workflows_inventory_incomplete:bool,release_workflows_needing_review:int}
-	 */
-	private function repository_summary( array $rows ): array {
-		$recorded_hooks                   = 0;
-		$needs_review                     = 0;
-		$release_packages                 = 0;
-		$release_repositories             = 0;
-		$release_totals_incomplete        = false;
-		$release_workflows_incomplete     = false;
-		$release_workflows_needing_review = 0;
-		$release_workflow_keys            = array();
-		foreach ( $rows as $row ) {
-			$recorded = false;
-			$healthy  = false;
-			foreach ( is_array( $row['details'] ?? null ) ? $row['details'] : array() as $detail ) {
-				if ( ! is_array( $detail ) || 'core:webhook-recorded-status' !== ( $detail['key'] ?? null ) ) {
-					continue;
-				}
-				$recorded = true === ( $detail['recorded'] ?? false );
-				$healthy  = 'configured' === ( $detail['state'] ?? null );
-				break;
-			}
-			if ( $recorded ) {
-				++$recorded_hooks;
-			}
-			$automatic_branch = true === ( $row['has_automatic_branch_consumer'] ?? false );
-			if ( ( $automatic_branch && ! $recorded ) || ( $recorded && ! $healthy ) ) {
-				++$needs_review;
-			}
-		}
-		foreach ( $rows as $row ) {
-			if ( true === ( $row['historical'] ?? false ) ) {
-				continue;
-			}
-			$source                         = is_string( $row['source_key'] ?? null ) ? $row['source_key'] : '';
-			$package_summaries_omitted      = max( 0, (int) ( $row['package_summaries_omitted'] ?? 0 ) );
-			$release_packages_in_repository = 0;
-			foreach ( is_array( $row['package_summaries'] ?? null ) ? $row['package_summaries'] : array() as $summary ) {
-				if ( is_array( $summary ) && 'release_asset' === ( $summary['source'] ?? null ) ) {
-					++$release_packages_in_repository;
-				}
-			}
-			if ( 'release_asset' === $source && 0 < $package_summaries_omitted ) {
-				$release_packages_in_repository = is_array( $row['package_references'] ?? null )
-					? count( array_filter( $row['package_references'], 'is_string' ) )
-					: 0;
-				if ( 0 === $release_packages_in_repository ) {
-					$release_packages_in_repository = count( is_array( $row['package_summaries'] ?? null ) ? $row['package_summaries'] : array() ) + $package_summaries_omitted;
-				}
-				$release_workflows_incomplete = true;
-			} elseif ( 'mixed' === $source && 0 < $package_summaries_omitted ) {
-				$release_packages_in_repository = max( 1, $release_packages_in_repository );
-				$release_totals_incomplete      = true;
-				$release_workflows_incomplete   = true;
-			}
-			if ( 0 < $release_packages_in_repository ) {
-				$release_packages += $release_packages_in_repository;
-				++$release_repositories;
-			}
-			if ( 0 < $package_summaries_omitted ) {
-				continue;
-			}
-			foreach ( is_array( $row['details'] ?? null ) ? $row['details'] : array() as $detail ) {
-				if ( ! is_array( $detail )
-					|| ! $this->is_release_workflow_detail( $detail )
-					|| ! in_array( $detail['tone'] ?? null, array( 'pending', 'warning' ), true ) ) {
-					continue;
-				}
-				$key = is_string( $detail['key'] ?? null ) ? $detail['key'] : '';
-				if ( '' === $key || isset( $release_workflow_keys[ $key ] ) ) {
-					continue;
-				}
-				$release_workflow_keys[ $key ] = true;
-				++$release_workflows_needing_review;
-			}
-		}
-
-		return array(
-			'repositories'                           => count( $rows ),
-			'recorded_hooks'                         => $recorded_hooks,
-			'needs_review'                           => $needs_review,
-			'release_packages'                       => $release_packages,
-			'release_repositories'                   => $release_repositories,
-			'release_totals_incomplete'              => $release_totals_incomplete,
-			'release_workflows_inventory_incomplete' => $release_workflows_incomplete,
-			'release_workflows_needing_review'       => $release_workflows_needing_review,
-		);
-	}
-
-	/** @param array<string, mixed> $detail */
-	private function is_release_workflow_detail( array $detail ): bool {
-		return 'release_workflow' === ( $detail['kind'] ?? null )
-			|| ( 'release_workflow' === ( $detail['category'] ?? null ) && true === ( $detail['review_summary'] ?? false ) );
 	}
 
 	/**

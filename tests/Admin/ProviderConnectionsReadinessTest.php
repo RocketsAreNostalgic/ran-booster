@@ -518,7 +518,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		$html = $this->render_provider_view(
 			array(
 				'provider_view'                => 'overview',
-				'provider_task'                => 'status',
+				'provider_task'                => 'push-to-deploy',
 				'webhook_profiles'             => array(
 					array(
 						'id'         => 'wh_0123456789abcdef01234567',
@@ -666,7 +666,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		$html = $this->render_provider_view(
 			array(
 				'provider_view'                => 'overview',
-				'provider_task'                => 'status',
+				'provider_task'                => 'push-to-deploy',
 				'webhook_profiles'             => array(
 					array(
 						'id'         => 'wh_0123456789abcdef01234567',
@@ -762,7 +762,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 				'secrets_storage_unavailable'  => false,
 				'webhook_assistance_readiness' => null,
 				'provider_view'                => 'overview',
-				'provider_task'                => 'status',
+				'provider_task'                => 'push-to-deploy',
 				'provider_list_state'          => array(
 					'search'   => '',
 					'kind'     => '',

@@ -320,10 +320,10 @@ outside-click, focus return, layering, RTL, forced colours and the no-JavaScript
 fallback. Installed WordPress admin, screen reader and native zoom acceptance
 remain separate.
 
-### Webhook receiver setup Tabs
+### Push-to-Deploy receiver setup Tabs
 
-The provider Webhook receiver card switches between Automated setup and Manual
-setup with the public `Tabs` export of `@wordpress/ui` 0.26.0 (`Tabs.Root`,
+The provider Push-to-Deploy tab's receiver card switches between Automated setup
+and Manual setup with the public `Tabs` export of `@wordpress/ui` 0.26.0 (`Tabs.Root`,
 `List`, `Tab` and `Panel`), already published on `window.ranBoosterUI.Tabs` by
 the overlay module that loads on every provider page. The overlay is
 unchanged, so this adds no bundle bytes. `initReceiverTabs` in
@@ -1702,6 +1702,23 @@ entitlement state, and the local stylesheet is limited to the Extensions screen
 hook.
 
 ## Provider repository surface
+
+Each Git provider page remains standalone (no Connections wrapper, #1146) and
+renders its **Repository integrations** section with exactly two tabs in
+`AdminRoutes::PROVIDER_TASKS`: **Repositories** (`repositories`, the default
+panel) and **Push-to-Deploy** (`push-to-deploy`) (#1514). The legacy **Status**
+tab (`status` slug, release counts and duplicate Activity link) and the
+`webhook-receiver` slug were removed without aliases; requests for
+`?panel=status` or `?panel=webhook-receiver` fail closed with the dashboard's
+`route_not_found` state. **Push-to-Deploy** holds site webhook delivery
+readiness, the incomplete-inventory note when inventory is unavailable, the
+`WebhookReadiness` readiness roll-up and verified Branch repository counts, the
+existing **Webhook secrets** overview card, and the shared receiver setup card
+(or the provider-unavailable guidance fallback). Every provider link and list
+form uses the network-aware admin base (`is_multisite() ? network_admin_url() :
+admin_url()`). Both tabs remain plain links when JavaScript is disabled and move
+focus to the active tab on HTMX swaps per
+[enhanced-admin-interactions.md](enhanced-admin-interactions.md).
 
 Core owns and renders the provider repository table and selected-repository
 page. The selected-repository page uses the two-column layout shared with the

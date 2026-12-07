@@ -348,7 +348,6 @@ final class AdminAssetContractTest extends TestCase {
 			array(
 				'views/onboarding.php',
 				'views/packages/create.php',
-				'views/provider.php',
 				'views/troubleshooting-installation.php',
 			) as $file
 		) {
@@ -903,7 +902,7 @@ final class AdminAssetContractTest extends TestCase {
 	public function test_framed_fact_grids_share_one_summary_grid_profile(): void {
 		$css = $this->asset( 'ran-booster/25-admin-primitives.css' );
 		foreach ( array(
-			'provider.php'      => 3,
+			'provider.php'      => 2,
 			'packages/edit.php' => 1,
 		) as $view => $expected ) {
 			self::assertSame( $expected, substr_count( $this->view( $view ), 'ran-booster-summary-grid' ) - substr_count( $this->view( $view ), 'ran-booster-summary-grid__label' ) - substr_count( $this->view( $view ), 'ran-booster-summary-grid--standalone' ), $view );

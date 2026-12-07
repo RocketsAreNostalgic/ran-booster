@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
-use RAN\Admin\Component\ButtonClasses;
 use RAN\Admin\Component\NoticeIcon;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Secrets\SecretsStorageUnavailable;
@@ -88,6 +87,11 @@ final class CredentialExpiryNotice {
 			return false;
 		}
 
+		// Overview surfaces expiring credentials in its Needs attention card; suppress the duplicate banner there after capturing snapshot().
+		if ( self::is_overview_screen() ) {
+			return false;
+		}
+
 		return get_current_user_id() > 0;
 	}
 
@@ -106,17 +110,18 @@ final class CredentialExpiryNotice {
 			return;
 		}
 
-		$affected   = $this->visible( $this->snapshot() );
-		$scope      = BoosterNoticeScope::is_booster_screen() ? 'booster' : 'global';
-		$state      = wp_create_nonce( $this->reminders->state_action( $affected, $scope ) );
-		$primary    = $affected[0];
-		$class      = 'warning' === $primary['stage'] ? 'notice-warning' : 'notice-error';
-		$intent     = substr( $class, 7 );
-		$base_url   = function_exists( 'is_network_admin' ) && is_network_admin()
+		$affected      = $this->visible( $this->snapshot() );
+		$scope         = BoosterNoticeScope::is_booster_screen() ? 'booster' : 'global';
+		$state         = wp_create_nonce( $this->reminders->state_action( $affected, $scope ) );
+		$primary       = $affected[0];
+		$class         = 'warning' === $primary['stage'] ? 'notice-warning' : 'notice-error';
+		$intent        = substr( $class, 7 );
+		$base_url      = function_exists( 'is_network_admin' ) && is_network_admin()
 			? network_admin_url( 'admin.php' )
 			: admin_url( 'admin.php' );
-		$writable   = ! PackageMutationGuard::file_mods_disabled();
-		$can_snooze = $this->reminders->can_snooze( $affected );
+		$writable      = ! PackageMutationGuard::file_mods_disabled();
+		$can_snooze    = $this->reminders->can_snooze( $affected );
+		$inline_snooze = $can_snooze && 1 === count( $affected );
 		?>
 		<div class="notice <?php echo esc_attr( $class ); ?><?php echo BoosterNoticeScope::is_booster_screen() ? ' inline' : ''; ?> is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $intent ); ?>" data-ran-booster-credential-expiry-notice data-ran-booster-notice-preference="expiry" data-ran-booster-notice-state="<?php echo esc_attr( $state ); ?>" data-ran-booster-notice-scope="<?php echo esc_attr( $scope ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $intent ); ?>" data-ran-booster-ui-notice-scope="global">
 			<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Credential expiry reminder', 'ran-booster' ); ?></div>
@@ -135,13 +140,17 @@ final class CredentialExpiryNotice {
 							<?php } else { ?>
 								<a href="<?php echo esc_url( ProviderTabLinks::link( $this->links, $base_url, $status['provider'], '&view=credentials' ) ); ?>"><?php /* translators: %s is a repository provider label. */ echo esc_html( sprintf( __( 'Review %s credentials', 'ran-booster' ), $status['provider_label'] ) ); ?></a>
 							<?php } ?>
+							<?php if ( $inline_snooze ) { ?>
+								<span class="ran-booster-notice-action-sep hide-if-no-js" aria-hidden="true">|</span>
+								<button type="button" class="ran-booster-notice-snooze-link hide-if-no-js" data-ran-booster-notice-preference-mode="snooze"><?php esc_html_e( 'Remind me in 5 days', 'ran-booster' ); ?></button>
+							<?php } ?>
 						</li>
 					<?php } ?>
 				</ul>
 			</div>
-			<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions<?php echo $can_snooze ? '' : ' hidden'; ?>>
-				<?php if ( $can_snooze ) { ?>
-					<button type="button" class="<?php echo esc_attr( ButtonClasses::for( 'neutral', 'outline', true ) . ' ran-wp-ui-notice__action-button hide-if-no-js' ); ?>" data-ran-booster-notice-preference-mode="snooze"><?php esc_html_e( 'Remind me in 5 days', 'ran-booster' ); ?></button>
+			<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions<?php echo ( $can_snooze && ! $inline_snooze ) ? '' : ' hidden'; ?>>
+				<?php if ( $can_snooze && ! $inline_snooze ) { ?>
+					<button type="button" class="ran-booster-notice-snooze-link hide-if-no-js" data-ran-booster-notice-preference-mode="snooze"><?php esc_html_e( 'Remind me in 5 days', 'ran-booster' ); ?></button>
 				<?php } ?>
 			</div>
 			<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text"><?php esc_html_e( 'Dismiss this notice.', 'ran-booster' ); ?></span></button>
@@ -175,6 +184,19 @@ final class CredentialExpiryNotice {
 		}
 		$scope = BoosterNoticeScope::is_booster_screen() ? 'booster' : 'global';
 		return $this->reminders->visible( $affected, $user_id, $scope, new NoticePreference() );
+	}
+
+	private static function is_overview_screen(): bool {
+		$screen    = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+		$screen_id = self::screen_id_from( $screen );
+		if ( 'toplevel_page_ran-booster' !== $screen_id && 'toplevel_page_ran-booster-network' !== $screen_id ) {
+			return false;
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only Overview tab routing check.
+		$raw_tab = isset( $_GET['tab'] ) && is_string( $_GET['tab'] ) ? wp_unslash( $_GET['tab'] ) : '';
+		$tab     = strtolower( trim( $raw_tab ) );
+
+		return '' === $tab || 'overview' === $tab;
 	}
 
 	private static function is_settings_screen(): bool {

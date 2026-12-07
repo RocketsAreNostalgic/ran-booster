@@ -1803,7 +1803,7 @@ label + .ran-booster-secret-field {
 	padding: var(--ran-booster-space-10) var(--ran-booster-space-12);
 	border: 1px solid var(--ran-booster-border);
 	border-inline-start: 4px solid var(--ran-booster-border);
-	border-radius: var(--ran-booster-radius-control);
+	border-radius: var(--ran-booster-radius-inset);
 	background: var(--ran-booster-surface);
 }
 

@@ -662,9 +662,10 @@ final readonly class OnboardingPresenter {
 				);
 			}
 			$credential_buckets[ $bucket_id ]['entries'][] = array(
-				'label'      => $item['label'],
-				'url'        => $item['url'],
-				'expires_at' => self::extract_expiry_date( $item['effective_expires_at'] ?? null ),
+				'label'       => $item['label'],
+				'badge_label' => is_string( $item['badge_label'] ?? null ) ? trim( $item['badge_label'] ) : '',
+				'url'         => $item['url'],
+				'expires_at'  => self::extract_expiry_date( $item['effective_expires_at'] ?? null ),
 			);
 		}
 		foreach ( $credential_buckets as $bucket ) {
@@ -674,10 +675,16 @@ final readonly class OnboardingPresenter {
 			$critical       = in_array( $bucket['stage'], array( 'expired', 'urgent' ), true );
 			$formatted_date = self::format_site_date( self::earliest_expiry_date( array_column( $bucket['entries'], 'expires_at' ) ) );
 			if ( 1 === $count ) {
-				$items[] = array(
+				$detail        = $bucket['entries'][0]['badge_label'];
+				$row_condition = '' !== $detail
+					&& 0 !== strcasecmp( $detail, $condition )
+					&& ! ( $is_expired && 'expired' === strtolower( $detail ) )
+					? $condition . ' · ' . $detail
+					: $condition;
+				$items[]       = array(
 					'label'         => $bucket['provider_label'] . ': ' . $bucket['entries'][0]['label'],
 					'url'           => $bucket['entries'][0]['url'],
-					'badge'         => $condition,
+					'badge'         => $row_condition,
 					'critical'      => $critical,
 					'type'          => 'credential',
 					'time'          => $formatted_date['display'],

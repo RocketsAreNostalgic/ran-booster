@@ -352,7 +352,7 @@
 	> .ran-wp-ui-notice__description,
 .ran-wp-ui-notice[data-ran-booster-credential-expiry-notice][data-ran-booster-ui-notice-scope="global"]
 	> .ran-wp-ui-notice__description {
-	grid-column: 2;
+	grid-column: 2 / -1;
 	grid-row: 2;
 }
 
@@ -382,29 +382,51 @@
 	margin-block-start: var(--ran-booster-space-4);
 }
 
+.ran-booster-admin .ran-booster-notice-action-sep,
+.ran-wp-ui-notice[data-ran-booster-ui-notice-scope="global"]
+	.ran-booster-notice-action-sep {
+	margin-inline: var(--ran-booster-space-4);
+	color: var(--ran-booster-text-subtle);
+}
+
+.ran-booster-admin .ran-booster-notice-snooze-link,
+.ran-wp-ui-notice[data-ran-booster-ui-notice-scope="global"]
+	.ran-booster-notice-snooze-link {
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--ran-booster-link-strong);
+	font: inherit;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	cursor: pointer;
+}
+
+.ran-booster-admin .ran-booster-notice-snooze-link:focus-visible,
+.ran-wp-ui-notice[data-ran-booster-ui-notice-scope="global"]
+	.ran-booster-notice-snooze-link:focus-visible {
+	outline: 2px solid var(--ran-booster-link-strong);
+	outline-offset: 2px;
+	border-radius: var(--ran-booster-radius-control);
+}
+
 .ran-booster-admin
 	.ran-wp-ui-notice[data-ran-booster-credential-expiry-notice]
 	> .ran-wp-ui-notice__actions,
 .ran-wp-ui-notice[data-ran-booster-credential-expiry-notice][data-ran-booster-ui-notice-scope="global"]
 	> .ran-wp-ui-notice__actions {
-	grid-column: 3;
-	grid-row: 2;
-	justify-self: end;
-	align-self: center;
-	margin-block-start: 0;
+	grid-column: 2 / -1;
+	justify-content: flex-start;
 }
 
-@container (max-width: 600px) {
-	.ran-booster-admin
-		.ran-wp-ui-notice[data-ran-booster-credential-expiry-notice]
-		> .ran-wp-ui-notice__actions,
-	.ran-wp-ui-notice[data-ran-booster-credential-expiry-notice][data-ran-booster-ui-notice-scope="global"]
-		> .ran-wp-ui-notice__actions {
-		grid-column: 2 / -1;
-		grid-row: auto;
-		justify-self: start;
-		margin-block-start: var(--ran-booster-space-8);
-	}
+.ran-booster-admin
+	.ran-wp-ui-notice[data-ran-booster-credential-expiry-notice]
+	.ran-wp-ui-notice__actions
+	> [data-ran-booster-notice-preference-mode="snooze"],
+.ran-wp-ui-notice[data-ran-booster-credential-expiry-notice][data-ran-booster-ui-notice-scope="global"]
+	.ran-wp-ui-notice__actions
+	> [data-ran-booster-notice-preference-mode="snooze"] {
+	margin-inline-start: 0;
 }
 
 .ran-wp-ui-notice[data-ran-booster-ui-notice-scope="global"]

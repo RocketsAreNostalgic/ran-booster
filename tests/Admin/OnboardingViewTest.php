@@ -1854,15 +1854,15 @@ final class OnboardingViewTest extends TestCase {
 
 	public function test_expiry_rows_render_tiles_with_date_tone_and_review_button(): void {
 		foreach ( array(
-			'expired' => array( 'critical', 'error', 'Credential expired', true ),
-			'urgent'  => array( 'critical', 'error', 'Credential expiring', true ),
-			'warning' => array( 'warning', 'warning', 'Credential expiring', false ),
-		) as $stage => list( $severity, $icon_status, $condition, $danger_border ) ) {
+			'expired' => array( 'critical', 'error', 'Expired', 'Credential expired', true ),
+			'urgent'  => array( 'critical', 'error', 'Expires tomorrow', 'Credential expiring · Expires tomorrow', true ),
+			'warning' => array( 'warning', 'warning', 'Expires in 22 days', 'Credential expiring · Expires in 22 days', false ),
+		) as $stage => list( $severity, $icon_status, $badge_label, $condition, $danger_border ) ) {
 			$item  = array(
 				'provider'             => 'gh',
 				'provider_label'       => 'GitHub',
 				'label'                => 'Credential <token>',
-				'badge_label'          => 'Unused legacy label',
+				'badge_label'          => $badge_label,
 				'stage'                => $stage,
 				'effective_expires_at' => '2026-11-02T00:00:00Z',
 				'source'               => 'private-source',

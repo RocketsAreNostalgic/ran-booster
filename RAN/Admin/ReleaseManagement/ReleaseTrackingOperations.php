@@ -34,6 +34,9 @@ final class ReleaseTrackingOperations {
 	/** @var (\Closure(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,branch_version?:string,installed_version?:string,relationship?:'newer'|'same'|'older',rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null */
 	private readonly ?\Closure $return_preview;
 
+	/** @var (\Closure(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,short_commit?:string,is_default?:bool,rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null */
+	private readonly ?\Closure $return_branch_lookup;
+
 	/** @var (\Closure(string,string):bool)|null */
 	private readonly ?\Closure $return_provider_check;
 
@@ -47,6 +50,7 @@ final class ReleaseTrackingOperations {
 	 * @param (callable(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,branch_version?:string,installed_version?:string,relationship?:'newer'|'same'|'older',rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null $return_preview
 	 * @param (callable(string,string):bool)|null $return_provider_available
 	 * @param (callable(string,string):bool)|null $has_unresolved_attempt
+	 * @param (callable(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,short_commit?:string,is_default?:bool,rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null $return_branch_lookup
 	 */
 	public function __construct(
 		private readonly ReleaseTrackingFacade $releases,
@@ -55,7 +59,8 @@ final class ReleaseTrackingOperations {
 		?callable $confirmed_return = null,
 		?callable $return_preview = null,
 		?callable $return_provider_available = null,
-		?callable $has_unresolved_attempt = null
+		?callable $has_unresolved_attempt = null,
+		?callable $return_branch_lookup = null
 	) {
 		$this->confirmed_enable         = null === $confirmed_enable ? null : \Closure::fromCallable( $confirmed_enable );
 		$this->stored_check             = null === $last_check ? null : \Closure::fromCallable( $last_check );
@@ -65,6 +70,9 @@ final class ReleaseTrackingOperations {
 		$this->return_preview           = null !== $return_preview
 			? \Closure::fromCallable( $return_preview )
 			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->preview_return_to_branch( ... ) : null );
+		$this->return_branch_lookup     = null !== $return_branch_lookup
+			? \Closure::fromCallable( $return_branch_lookup )
+			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->lookup_return_branch( ... ) : null );
 		$this->return_provider_check    = null !== $return_provider_available
 			? \Closure::fromCallable( $return_provider_available )
 			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->return_provider_available( ... ) : null );
@@ -116,6 +124,26 @@ final class ReleaseTrackingOperations {
 		}
 
 		return ( $this->return_preview )( $type, $identifier, $revision, $target_branch, $nonce );
+	}
+
+	/**
+	 * @return array{
+	 *   successful: bool,
+	 *   code: string,
+	 *   branch?: string,
+	 *   commit?: string,
+	 *   short_commit?: string,
+	 *   is_default?: bool,
+	 *   rate_limit?: array{provider:string,retry_at:int|null},
+	 *   rate_limited_provider?: string
+	 * }|null
+	 */
+	public function lookup_return_branch( string $type, string $identifier, int $revision, string $target_branch, string $nonce ): ?array {
+		if ( null === $this->return_branch_lookup ) {
+			return null;
+		}
+
+		return ( $this->return_branch_lookup )( $type, $identifier, $revision, $target_branch, $nonce );
 	}
 
 	/**

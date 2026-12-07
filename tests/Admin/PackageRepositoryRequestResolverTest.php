@@ -149,6 +149,7 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 			)
 		);
 		self::assertSame( '' === $branch ? 'trunk' : $branch, $result['branch'] );
+		self::assertSame( str_repeat( 'a', 40 ), $result['resolved_ref'] );
 	}
 
 	public function test_invalid_subdirectory_keeps_typed_admin_refusal_in_both_paths(): void {

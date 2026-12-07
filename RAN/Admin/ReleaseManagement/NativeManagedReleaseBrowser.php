@@ -40,4 +40,20 @@ final class NativeManagedReleaseBrowser implements ManagedReleaseBrowser {
 	public function preview_return_to_branch( string $type, string $identifier, int $revision, string $target_branch, string $nonce ): array {
 		return $this->releases->preview_return_to_branch( $type, $identifier, $revision, $target_branch, $nonce );
 	}
+
+	/**
+	 * @return array{
+	 *   successful: bool,
+	 *   code: string,
+	 *   branch?: string,
+	 *   commit?: string,
+	 *   short_commit?: string,
+	 *   is_default?: bool,
+	 *   rate_limit?: array{provider:string,retry_at:int|null},
+	 *   rate_limited_provider?: string
+	 * }
+	 */
+	public function lookup_return_branch( string $type, string $identifier, int $revision, string $target_branch, string $nonce ): array {
+		return $this->releases->lookup_return_branch( $type, $identifier, $revision, $target_branch, $nonce );
+	}
 }

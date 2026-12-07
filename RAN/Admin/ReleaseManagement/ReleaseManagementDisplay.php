@@ -15,6 +15,7 @@ use Throwable;
 /**
  * @internal Contributes release-specific state and actions to Core-owned package pages.
  * @phpstan-type ReturnConfirmation array{branch:string,commit:string,short_commit:string,branch_version:string,installed_version:string,relationship:'newer'|'same'|'older',version_relationship:'newer'|'same'|'older',is_older:bool,return_nonce:string,confirmed_return_nonce:string}
+ * @phpstan-type ReturnLookup array{branch:string,commit:string,short_commit:string,is_default:bool,message:string}
  */
 final class ReleaseManagementDisplay {
 	private const ELIGIBILITY_RECHECK_QUERY_KEY = 'ran_booster_release_recheck';
@@ -55,6 +56,7 @@ final class ReleaseManagementDisplay {
 	 * @param array{id:int,status:string,reason:string,checked_at:int}|false|null $last_check The stored release check; false when it cannot be read.
 	 * @param ReturnConfirmation|null $return_confirmation
 	 * @param array{has_releases?:bool,rate_limited?:bool,failed?:bool,access_reason?:?string,checked_at?:int}|null $recheck_outcome
+	 * @param ReturnLookup|null $return_lookup
 	 */
 	public function render_settings(
 		object $package,
@@ -76,7 +78,10 @@ final class ReleaseManagementDisplay {
 		?array $return_confirmation = null,
 		?string $manage_credentials_url = null,
 		?array $recheck_outcome = null,
-		?bool $release_immutable = null
+		?bool $release_immutable = null,
+		string $return_notice_html = '',
+		?array $return_lookup = null,
+		string $return_branch_input = ''
 	): void {
 		unset( $eligibility_recheck ); // Retain the public named-parameter contract.
 		if ( ! $this->is_projection( $package ) ) {
@@ -260,28 +265,46 @@ final class ReleaseManagementDisplay {
 						</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
 					<?php } ?>
 					<?php echo $gate_notice_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured markup rendered by this class. ?>
-				<?php } elseif ( $status_available && 'release_asset' === $source && $subdirectory_incompatible ) { ?>
-					<?php
-					$this->render_return_to_branch(
-						$package,
-						$nonce_actions['return_to_branch'] ?? null,
-						'',
-						$automatic_policy,
-						$updates_forced_off,
-						'disabled' === $status->deployment_policy(),
-						! $return_provider_available,
-						\RAN\Deployment\PackageSourceGate::pauses( \RAN\PackageSource::BRANCH ),
-						$nonce_actions['return_preflight'] ?? '',
-						$return_confirmation,
-						$release_view_url
-					);
-					?>
 				<?php } ?>
 			<?php $pane_header = trim( (string) ob_get_clean() ); ?>
 			<?php if ( '' !== $pane_header ) { ?>
 				<header class="ran-booster-package-source-pane__header">
 					<?php echo $pane_header; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured markup rendered by this class. ?>
 				</header>
+			<?php } ?>
+			<?php if ( 'release_asset' === $source ) { ?>
+				<?php
+				$switch_to_branch_open = $subdirectory_incompatible
+					|| null !== $return_confirmation
+					|| null !== $return_lookup
+					|| '' !== $return_notice_html;
+				?>
+				<div data-ran-booster-ui-disclosure="package-switch-to-branch" data-ran-booster-ui-disclosure-density="compact">
+					<details id="ran-booster-switch-to-branch" class="ran-booster-settings-disclosure ran-booster-switch-disclosure ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure<?php echo $switch_to_branch_open ? ' open' : ''; ?>>
+						<summary>
+							<h3 id="ran-booster-switch-to-branch-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Switch to branch', 'ran-booster' ); ?></h3>
+						</summary>
+						<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-disclosure__body ran-booster-disclosure__body ran-booster-switch-disclosure__body">
+							<?php
+							$this->render_return_to_branch(
+								$package,
+								$nonce_actions['return_to_branch'] ?? null,
+								$return_notice_html,
+								$automatic_policy,
+								$updates_forced_off,
+								$status_available && 'disabled' === $status->deployment_policy(),
+								! $return_provider_available,
+								\RAN\Deployment\PackageSourceGate::pauses( \RAN\PackageSource::BRANCH ),
+								$nonce_actions['return_preflight'] ?? '',
+								$return_confirmation,
+								$release_view_url,
+								$return_lookup,
+								$return_branch_input
+							);
+							?>
+						</div>
+					</details>
+				</div>
 			<?php } ?>
 			<div data-ran-booster-ui-disclosure="package-release-readiness" data-ran-booster-ui-disclosure-density="compact" data-ran-booster-readiness-session-key="<?php echo esc_attr( $readiness_session_key ); ?>">
 			<details id="ran-booster-release-readiness" class="ran-booster-settings-disclosure ran-booster-readiness-disclosure ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure<?php echo $readiness_open ? ' open' : ''; ?>>
@@ -348,7 +371,10 @@ final class ReleaseManagementDisplay {
 								<?php $this->admin_post_fields( 'refresh', $package, $refresh_nonce_action ); ?>
 								<input type="hidden" name="return_to_settings" value="1">
 							<?php } ?>
-							<button type="submit" id="ran-booster-release-readiness-check" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"<?php disabled( ! $refresh_enabled ); ?> aria-disabled="<?php echo $refresh_enabled ? 'false' : 'true'; ?>"<?php echo $refresh_enabled ? ' data-ran-booster-save-and-check data-ran-booster-release-check-now' : ''; ?> data-ran-booster-busy-label="<?php echo esc_attr( __( 'Checking…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Checking published releases and readiness. This can take a few seconds.', 'ran-booster' ) ); ?>"><?php esc_html_e( 'Check now', 'ran-booster' ); ?></button>
+							<span class="ran-booster-reason-tooltip">
+								<button type="submit" id="ran-booster-release-readiness-check" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"<?php disabled( ! $refresh_enabled ); ?> aria-disabled="<?php echo $refresh_enabled ? 'false' : 'true'; ?>"<?php echo $refresh_enabled ? ' data-ran-booster-save-and-check data-ran-booster-release-check-now' : ''; ?> data-ran-booster-busy-label="<?php echo esc_attr( __( 'Checking…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Checking published releases and readiness. This can take a few seconds.', 'ran-booster' ) ); ?>"><?php esc_html_e( 'Check now', 'ran-booster' ); ?></button>
+								<span id="ran-booster-release-readiness-check-reason" class="ran-booster-reason-tooltip__bubble" role="tooltip" data-ran-booster-release-check-reason hidden></span>
+							</span>
 							<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 						</form>
 					<?php } else { ?>
@@ -494,7 +520,7 @@ final class ReleaseManagementDisplay {
 		bool $policy_disabled = false
 	): void {
 		/* translators: %s is the selected release track, Stable or Preview. */
-		$eligible_template   = __( 'Branch currently active. Switch to releases using the %s track.', 'ran-booster' );
+		$eligible_template   = __( 'Switch to releases using the %s track.', 'ran-booster' );
 		$unavailable_message = __( 'Releases aren’t ready. Fix the readiness checks below.', 'ran-booster' );
 		$summary_text        = sprintf( $eligible_template, $track_label );
 		$tooltip_text        = __( 'Available once the readiness checks pass.', 'ran-booster' );
@@ -542,7 +568,7 @@ final class ReleaseManagementDisplay {
 			: ( '' !== $release
 				/* translators: %s: published release version to install. */
 				? sprintf( __( 'Latest eligible release: %s.', 'ran-booster' ), $release )
-				: __( 'Branch currently active.', 'ran-booster' ) );
+				: '' );
 		$after_note = 'same' === $relationship || ! empty( $confirmation['matching_release'] )
 			? __( 'Same version: this replaces the installed files with the release.', 'ran-booster' )
 			: ( 'older' === $relationship
@@ -766,7 +792,10 @@ final class ReleaseManagementDisplay {
 		/* translators: %s: release version. */
 		$label = sprintf( __( 'Update to %s', 'ran-booster' ), $version );
 		?>
-		<a class="<?php echo esc_attr( $class . ' ran-booster-managed-release-native-update' ); ?>" href="<?php echo esc_url( $url ); ?>" data-ran-booster-managed-release-native-update><?php echo esc_html( $label ); ?></a>
+		<span class="ran-booster-reason-tooltip">
+			<a class="<?php echo esc_attr( $class . ' ran-booster-managed-release-native-update' ); ?>" href="<?php echo esc_url( $url ); ?>" data-ran-booster-managed-release-native-update><?php echo esc_html( $label ); ?></a>
+			<span id="ran-booster-managed-release-native-update-reason" class="ran-booster-reason-tooltip__bubble" role="tooltip" data-ran-booster-managed-release-native-update-reason hidden></span>
+		</span>
 		<?php
 	}
 
@@ -815,6 +844,7 @@ final class ReleaseManagementDisplay {
 	 * @param array{id:int,status:string,reason:string,checked_at:int}|false|null $last_check The stored release check; false when it cannot be read.
 	 * @param ReturnConfirmation|null $return_confirmation
 	 * @param array{has_releases?:bool,rate_limited?:bool,failed?:bool,access_reason?:?string,checked_at?:int}|null $recheck_outcome
+	 * @param ReturnLookup|null $return_lookup
 	 */
 	public function render_advanced_source_section(
 		string $mode,
@@ -840,7 +870,10 @@ final class ReleaseManagementDisplay {
 		?array $return_confirmation = null,
 		?string $manage_credentials_url = null,
 		?array $recheck_outcome = null,
-		?bool $release_immutable = null
+		?bool $release_immutable = null,
+		string $return_notice_html = '',
+		?array $return_lookup = null,
+		string $return_branch_input = ''
 	): void {
 		if ( ! in_array( $mode, array( 'create', 'edit' ), true )
 			|| ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
@@ -856,7 +889,7 @@ final class ReleaseManagementDisplay {
 
 		if ( 'release_asset' === $selected_source ) {
 
-			$this->render_settings( $package, $status, $page_url, $selected_channel, $nonce_actions, $eligibility_recheck, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, $release_immutable );
+			$this->render_settings( $package, $status, $page_url, $selected_channel, $nonce_actions, $eligibility_recheck, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, $release_immutable, $return_notice_html, $return_lookup, $return_branch_input );
 
 		} elseif ( 'branch' === $selected_source && $this->is_projection( $package ) ) {
 			if ( 'release_asset' === $package->source() ) {
@@ -864,7 +897,7 @@ final class ReleaseManagementDisplay {
 				$this->render_return_to_branch(
 					$package,
 					$nonce_actions['return_to_branch'] ?? null,
-					$operation_notice_html,
+					'' !== $return_notice_html ? $return_notice_html : $operation_notice_html,
 					null !== $status && 'automatic' === $status->deployment_policy(),
 					$updates_forced_off,
 					null !== $status && 'disabled' === $status->deployment_policy(),
@@ -872,7 +905,9 @@ final class ReleaseManagementDisplay {
 					\RAN\Deployment\PackageSourceGate::pauses( \RAN\PackageSource::BRANCH ),
 					$nonce_actions['return_preflight'] ?? '',
 					$return_confirmation,
-					add_query_arg( array( 'source_view' => 'branch' ), $page_url )
+					add_query_arg( array( 'source_view' => 'release_asset' ), $page_url ),
+					$return_lookup,
+					$return_branch_input
 				);
 
 			} elseif ( '' !== $operation_notice_html ) {
@@ -888,6 +923,7 @@ final class ReleaseManagementDisplay {
 
 	/**
 	 * @param ReturnConfirmation|null $return_confirmation
+	 * @param ReturnLookup|null       $return_lookup
 	 */
 	private function render_return_to_branch(
 		PackageDisplayProjection $package,
@@ -900,17 +936,25 @@ final class ReleaseManagementDisplay {
 		bool $source_paused = false,
 		string $return_preflight_nonce = '',
 		?array $return_confirmation = null,
-		string $cancel_url = ''
+		string $cancel_url = '',
+		?array $return_lookup = null,
+		string $return_branch_input = ''
 	): void {
-		$enabled         = null !== $nonce_action && 'release_asset' === $package->source();
-		$blocked         = ! $enabled || $updates_forced_off || $policy_disabled || $provider_unavailable || $source_paused;
-		$ready           = ! $blocked;
-		$has_preflight   = $ready && '' !== $return_preflight_nonce;
-		$retained_branch = is_callable( array( $package, 'branch' ) ) && is_string( $package->branch() )
+		$enabled               = null !== $nonce_action && 'release_asset' === $package->source();
+		$blocked               = ! $enabled || $updates_forced_off || $policy_disabled || $provider_unavailable || $source_paused;
+		$ready                 = ! $blocked;
+		$has_preflight         = $ready && '' !== $return_preflight_nonce;
+		$retained_branch       = is_callable( array( $package, 'branch' ) ) && is_string( $package->branch() )
 			? trim( (string) $package->branch() )
 			: '';
-		$summary_text    = __( 'Releases currently active.', 'ran-booster' );
-		$tooltip_text    = __( 'Branch switching is temporarily unavailable.', 'ran-booster' );
+		$retained_subdirectory = is_callable( array( $package, 'subdirectory' ) ) && is_string( $package->subdirectory() )
+			? trim( (string) $package->subdirectory() )
+			: '';
+		$branch_value          = '' !== trim( $return_branch_input )
+			? trim( $return_branch_input )
+			: ( null !== $return_lookup && '' !== trim( $return_lookup['branch'] ) ? trim( $return_lookup['branch'] ) : $retained_branch );
+		$summary_text          = __( 'Switch this package back to a Git branch. Installs the chosen branch build and sets Updates to Manual; existing webhook settings stay unchanged.', 'ran-booster' );
+		$tooltip_text          = __( 'Branch switching is temporarily unavailable.', 'ran-booster' );
 		if ( ! $enabled ) {
 			$summary_text = __( 'Branch cannot be selected because source transition controls are temporarily unavailable.', 'ran-booster' );
 			$tooltip_text = $summary_text;
@@ -927,48 +971,67 @@ final class ReleaseManagementDisplay {
 			$summary_text = __( 'The Git provider or its branch archive support is unavailable, so this package can\'t switch to Branch.', 'ran-booster' );
 			$tooltip_text = $summary_text;
 		}
-		$reason_id = 'ran-booster-release-return-reason';
+		$reason_id           = 'ran-booster-release-return-reason';
+		$return_form_id      = 'ran-booster-return-branch-form';
+		$resolved_cancel_url = '' !== $cancel_url ? $cancel_url : $package->settings_url();
+		$cancel_href         = $resolved_cancel_url . '#ran-booster-advanced-source-settings';
+		$cancel_class        = \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', false, true );
+		$showing_confirm     = null !== $return_confirmation && $ready && null !== $nonce_action;
+		$lookup_message      = null !== $return_lookup ? $return_lookup['message'] : '';
 		?>
-		<div class="ran-booster-release-return">
-			<div class="ran-booster-release-notices" data-ran-booster-release-notices>
-				<?php // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured trusted admin operation notice. ?>
-				<?php echo $operation_notice_html; ?>
-				<?php if ( ! $enabled ) { ?>
-					<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'Branch cannot be selected because source transition controls are temporarily unavailable. No package settings were changed.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
+		<div class="ran-booster-release-return" data-ran-booster-switch-to-branch-panel data-ran-booster-return-subdirectory="<?php echo esc_attr( $retained_subdirectory ); ?>" data-ran-booster-return-cancel-url="<?php echo esc_url( $cancel_href ); ?>">
+			<div class="ran-booster-return-step ran-booster-return-step--choose" data-ran-booster-return-step="choose"<?php echo $showing_confirm ? ' hidden' : ''; ?>>
+				<?php if ( '' !== $operation_notice_html || ! $enabled ) { ?>
+					<div class="ran-booster-release-notices"<?php echo '' !== $operation_notice_html ? ' data-ran-booster-release-notices' : ''; ?>>
+						<?php // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured trusted admin operation notice. ?>
+						<?php echo $operation_notice_html; ?>
+						<?php if ( ! $enabled ) { ?>
+							<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'Branch cannot be selected because source transition controls are temporarily unavailable. No package settings were changed.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
+						<?php } ?>
+					</div>
 				<?php } ?>
-			</div>
-			<?php if ( $automatic_policy ) { ?>
-				<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-					<p><?php esc_html_e( 'Returning resets Automatic to Manual. Existing repository webhook configuration is unchanged.', 'ran-booster' ); ?></p>
-				</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
-			<?php } ?>
-			<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-source-switch-bar ran-booster-release-return-form ran-booster-source-transition" data-ran-booster-source-transition data-ran-booster-source-switch-bar="release_asset"<?php echo $has_preflight ? ' data-ran-booster-return-preflight-url="' . esc_url( admin_url( 'admin-ajax.php' ) ) . '" data-ran-booster-return-preflight-action="ran_booster_branch_return_preflight" data-ran-booster-return-preflight-nonce="' . esc_attr( $return_preflight_nonce ) . '"' : ''; ?><?php echo $ready ? ' data-ran-booster-package-mutation' : ''; ?>>
-				<?php if ( $ready ) { ?>
-					<?php $this->admin_post_fields( 'return_to_branch', $package, $nonce_action ); ?>
+				<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-return-error data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning" role="alert" hidden><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-return-error-message></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
+				<?php if ( $automatic_policy ) { ?>
+					<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+						<p><?php esc_html_e( 'Returning resets Automatic to Manual. Existing repository webhook configuration is unchanged.', 'ran-booster' ); ?></p>
+					</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
 				<?php } ?>
-				<p class="ran-booster-release-switch-actions__summary"><?php echo esc_html( $summary_text ); ?></p>
-				<div class="ran-booster-release-return__controls">
-					<label class="ran-booster-release-return__branch">
-						<span class="ran-booster-release-return__branch-label"><?php esc_html_e( 'Target branch', 'ran-booster' ); ?></span>
-						<input type="text" name="target_branch" value="<?php echo esc_attr( $retained_branch ); ?>" placeholder="<?php echo esc_attr( __( 'Repository default branch', 'ran-booster' ) ); ?>" maxlength="255" autocomplete="off" aria-describedby="ran-booster-release-return-branch-hint"<?php disabled( ! $ready ); ?>>
+				<form id="<?php echo esc_attr( $return_form_id ); ?>" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-release-return-form ran-booster-source-transition" data-ran-booster-source-transition data-ran-booster-return-form<?php echo $has_preflight ? ' data-ran-booster-return-preflight-url="' . esc_url( admin_url( 'admin-ajax.php' ) ) . '" data-ran-booster-return-preflight-action="ran_booster_branch_return_preflight" data-ran-booster-return-lookup-action="ran_booster_branch_return_lookup" data-ran-booster-return-preflight-nonce="' . esc_attr( $return_preflight_nonce ) . '"' : ''; ?><?php echo $ready ? ' data-ran-booster-package-mutation' : ''; ?>>
+					<?php if ( $ready ) { ?>
+						<?php $this->admin_post_fields( 'return_to_branch', $package, $nonce_action ); ?>
+					<?php } ?>
+					<p class="ran-booster-release-switch-actions__summary"><?php echo esc_html( $summary_text ); ?></p>
+					<div class="ran-booster-release-return__branch-field">
+						<label for="ran-booster-return-target-branch" class="ran-booster-release-return__branch-label"><?php esc_html_e( 'Target branch', 'ran-booster' ); ?></label>
+						<div class="ran-booster-release-return__branch-row">
+							<input id="ran-booster-return-target-branch" type="text" name="target_branch" value="<?php echo esc_attr( $branch_value ); ?>" placeholder="<?php echo esc_attr( __( 'Repository default branch', 'ran-booster' ) ); ?>" maxlength="255" autocomplete="off" aria-describedby="ran-booster-release-return-branch-hint"<?php echo $ready ? '' : ' disabled="disabled"'; ?>>
+							<button type="submit" name="return_branch_action" value="lookup" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-return-lookup data-ran-booster-busy-label="<?php echo esc_attr( __( 'Looking up…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Looking up the branch on the Git provider.', 'ran-booster' ) ); ?>"<?php echo $ready ? '' : ' disabled="disabled"'; ?> aria-disabled="<?php echo $ready ? 'false' : 'true'; ?>"><?php esc_html_e( 'Look up', 'ran-booster' ); ?></button>
+						</div>
 						<span id="ran-booster-release-return-branch-hint" class="description"><?php esc_html_e( 'Leave empty to use the repository’s default branch.', 'ran-booster' ); ?></span>
-					</label>
+						<p class="ran-booster-release-return__lookup-status<?php echo '' !== $lookup_message ? ' is-ok' : ''; ?>" role="status" aria-live="polite" data-ran-booster-return-lookup-status<?php echo '' === $lookup_message ? ' hidden' : ''; ?>><?php echo esc_html( $lookup_message ); ?></p>
+					</div>
+					<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
+				</form>
+				<!-- ran-booster:retained-branch-readiness -->
+				<div class="ran-booster-switch-panel__footer">
 					<span class="ran-booster-reason-tooltip"<?php echo $blocked ? ' data-ran-booster-reason-tooltip' : ''; ?>>
-						<button type="submit" data-ran-booster-use-branch data-ran-booster-use-branch-ready="<?php echo $ready ? 'true' : 'false'; ?>" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Switching…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Switching to Branch. This can take a few seconds.', 'ran-booster' ) ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" aria-disabled="<?php echo $ready ? 'false' : 'true'; ?>"<?php echo $blocked ? ' aria-describedby="' . esc_attr( $reason_id ) . '"' : ''; ?>><?php esc_html_e( 'Use branch', 'ran-booster' ); ?></button>
+						<button type="submit" form="<?php echo esc_attr( $return_form_id ); ?>" data-ran-booster-use-branch data-ran-booster-use-branch-ready="<?php echo $ready ? 'true' : 'false'; ?>" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Switching…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Switching to Branch. This can take a few seconds.', 'ran-booster' ) ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" aria-disabled="<?php echo $ready ? 'false' : 'true'; ?>"<?php echo $blocked ? ' aria-describedby="' . esc_attr( $reason_id ) . '"' : ''; ?>><?php esc_html_e( 'Use branch', 'ran-booster' ); ?></button>
 						<span id="<?php echo esc_attr( $reason_id ); ?>" class="ran-booster-reason-tooltip__bubble" role="tooltip" hidden><?php echo esc_html( $tooltip_text ); ?></span>
 					</span>
+					<a href="<?php echo esc_url( $cancel_href ); ?>" class="<?php echo esc_attr( $cancel_class ); ?>" data-ran-booster-return-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></a>
 				</div>
-				<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
-			</form>
-			<?php if ( null !== $return_confirmation && $ready && null !== $nonce_action ) { ?>
-				<?php $this->render_return_confirmation( $package, $return_confirmation, $nonce_action, '' !== $cancel_url ? $cancel_url : $package->settings_url() ); ?>
-			<?php } ?>
+			</div>
+			<div class="ran-booster-return-step ran-booster-return-step--confirm" data-ran-booster-return-step="confirm"<?php echo $showing_confirm ? '' : ' hidden'; ?>>
+				<?php if ( $showing_confirm && null !== $return_confirmation && null !== $nonce_action ) { ?>
+					<?php $this->render_return_confirmation( $package, $return_confirmation, $nonce_action, $resolved_cancel_url, $retained_subdirectory ); ?>
+				<?php } ?>
+			</div>
 		</div>
 		<?php
 	}
 
 	/**
-	 * Inline fallback confirmation step when Return to Branch runs without JavaScript.
+	 * Inline Step 2 confirmation inside the Switch to branch panel (rendered server-side without JS).
 	 *
 	 * @param ReturnConfirmation $confirmation
 	 */
@@ -976,7 +1039,8 @@ final class ReleaseManagementDisplay {
 		PackageDisplayProjection $package,
 		array $confirmation,
 		string $nonce_action,
-		string $cancel_url
+		string $cancel_url,
+		string $subdirectory = ''
 	): void {
 		$installed    = $this->bounded_string( $confirmation['installed_version'], 64 );
 		$branch       = $this->bounded_string( $confirmation['branch'], 255 );
@@ -1000,41 +1064,100 @@ final class ReleaseManagementDisplay {
 			/* translators: %s: branch version to install. */
 			default => sprintf( __( 'Switch and update to %s', 'ran-booster' ), $branch_ver ),
 		};
-		$after_note = 'same' === $relationship
+		$after_note    = 'same' === $relationship
 			? __( 'Same version: this replaces the installed files with the branch code.', 'ran-booster' )
 			: ( $is_older
 				? __( 'This branch version is older than what\'s installed. Switching replaces the code but cannot roll back database changes. Have a recent database backup ready.', 'ran-booster' )
 				: '' );
-		$this->render_source_switch_confirmation(
-			$package,
-			'return_to_branch',
-			$cancel_url,
-			array(
-				'heading_id'   => 'ran-booster-return-confirmation-heading',
-				'heading'      => __( 'Switch to Branch?', 'ran-booster' ),
-				'version_line' => $version_line,
-				'before_note'  => '',
-				'database'     => __( 'Installs immediately. After switching, Updates will be set to Manual. Existing repository webhook configuration is unchanged.', 'ran-booster' ),
-				'after_note'   => $after_note,
-				'busy_message' => __( 'Switching to Branch. This can take a few seconds.', 'ran-booster' ),
-			),
-			array(
-				array(
-					'nonce'          => $confirmation['return_nonce'] ?? $nonce_action,
-					'hidden'         => array(
-						'confirm_return'              => '1',
-						'confirmed_branch'            => $confirmation['branch'],
-						'confirmed_commit'            => $confirmation['commit'],
-						'confirmed_branch_version'    => $confirmation['branch_version'],
-						'confirmed_installed_version' => $confirmation['installed_version'],
-						'confirmed_branch_older'      => $is_older ? '1' : '0',
-						'confirmed_return_nonce'      => $confirmation['confirmed_return_nonce'],
-					),
-					'older_checkbox' => $is_older ? 'confirm_older_branch' : '',
-					'label'          => $confirm_label,
-				),
-			)
+		$primary_class = \RAN\Admin\Component\ButtonClasses::primary();
+		$outline_class = \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', false, true );
+		$cancel_href   = $cancel_url . '#ran-booster-advanced-source-settings';
+		$hidden        = array(
+			'confirm_return'              => '1',
+			'confirmed_branch'            => $confirmation['branch'],
+			'confirmed_commit'            => $confirmation['commit'],
+			'confirmed_branch_version'    => $confirmation['branch_version'],
+			'confirmed_installed_version' => $confirmation['installed_version'],
+			'confirmed_branch_older'      => $is_older ? '1' : '0',
+			'confirmed_return_nonce'      => $confirmation['confirmed_return_nonce'],
 		);
+		?>
+		<div class="ran-booster-switch-confirmation" data-ran-booster-return-confirmation role="region" aria-labelledby="ran-booster-return-confirmation-heading">
+			<div class="ran-booster-switch-confirmation__header">
+				<h4 id="ran-booster-return-confirmation-heading" class="ran-booster-switch-confirmation__title" tabindex="-1"><?php esc_html_e( 'Switch to Branch?', 'ran-booster' ); ?></h4>
+				<a href="<?php echo esc_url( $cancel_href ); ?>" class="<?php echo esc_attr( $outline_class ); ?>" data-ran-booster-return-change-branch><?php esc_html_e( 'Change branch', 'ran-booster' ); ?></a>
+			</div>
+			<ul class="ran-booster-readiness-list">
+				<li class="ran-booster-readiness-item is-ok">
+					<?php \RAN\Admin\Component\NoticeIcon::print_status( 'success' ); ?>
+					<strong><?php esc_html_e( 'Branch', 'ran-booster' ); ?></strong>
+					<span>
+						<?php
+						echo wp_kses_post(
+							sprintf(
+								/* translators: 1: target branch name, 2: short commit hash. */
+								__( 'Branch <code>%1$s</code> found @ <code>%2$s</code>.', 'ran-booster' ),
+								esc_html( $branch ),
+								esc_html( $short_commit )
+							)
+						);
+						?>
+					</span>
+				</li>
+				<li class="ran-booster-readiness-item is-ok">
+					<?php \RAN\Admin\Component\NoticeIcon::print_status( 'success' ); ?>
+					<strong><?php esc_html_e( 'Package build', 'ran-booster' ); ?></strong>
+					<span>
+						<?php
+						echo wp_kses_post(
+							'' !== $subdirectory
+								? sprintf(
+									/* translators: 1: branch package version, 2: configured subdirectory. */
+									__( 'Version <code>%1$s</code> found in subdirectory <code>%2$s</code>.', 'ran-booster' ),
+									esc_html( $branch_ver ),
+									esc_html( $subdirectory )
+								)
+								: sprintf(
+									/* translators: %s: branch package version. */
+									__( 'Version <code>%s</code> found at repository root.', 'ran-booster' ),
+									esc_html( $branch_ver )
+								)
+						);
+						?>
+					</span>
+				</li>
+			</ul>
+			<p class="ran-booster-switch-confirmation__versions"><?php echo esc_html( $version_line ); ?></p>
+			<div class="ran-booster-switch-confirmation__changes">
+				<h5><?php esc_html_e( 'What changes', 'ran-booster' ); ?></h5>
+				<ul>
+					<li><?php esc_html_e( 'Installs the branch build immediately and replaces the current package files.', 'ran-booster' ); ?></li>
+					<li><?php esc_html_e( 'New releases are no longer offered as updates on this site.', 'ran-booster' ); ?></li>
+				</ul>
+			</div>
+			<p class="ran-booster-switch-confirmation__database"><?php esc_html_e( 'Installs immediately. After switching, Updates will be set to Manual. Existing repository webhook configuration is unchanged.', 'ran-booster' ); ?></p>
+			<?php if ( '' !== $after_note ) { ?>
+				<p class="ran-booster-switch-confirmation__note"><?php echo esc_html( $after_note ); ?></p>
+			<?php } ?>
+			<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-switch-confirmation__form" data-ran-booster-source-transition data-ran-booster-package-mutation>
+				<?php $this->admin_post_fields( 'return_to_branch', $package, $confirmation['return_nonce'] ?? $nonce_action ); ?>
+				<?php foreach ( $hidden as $name => $value ) { ?>
+					<input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="<?php echo esc_attr( $value ); ?>">
+				<?php } ?>
+				<?php if ( $is_older ) { ?>
+					<label class="ran-booster-switch-confirmation__consent">
+						<input type="checkbox" name="confirm_older_branch" value="1" required>
+						<span><?php esc_html_e( 'I understand the database won\'t be rolled back.', 'ran-booster' ); ?></span>
+					</label>
+				<?php } ?>
+				<div class="ran-booster-switch-panel__footer">
+					<button type="submit" class="<?php echo esc_attr( $primary_class ); ?>" data-ran-booster-return-confirm-submit data-ran-booster-busy-label="<?php echo esc_attr( __( 'Switching…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Switching to Branch. This can take a few seconds.', 'ran-booster' ) ); ?>"><?php echo esc_html( $confirm_label ); ?></button>
+					<a href="<?php echo esc_url( $cancel_href ); ?>" class="<?php echo esc_attr( $outline_class ); ?>" data-ran-booster-return-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></a>
+				</div>
+				<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
+			</form>
+		</div>
+		<?php
 	}
 
 
@@ -1818,7 +1941,7 @@ final class ReleaseManagementDisplay {
 			'branch_selection_changed' => __( 'The branch build or installed version changed, or your confirmation expired. Choose Use branch to open a new confirmation.', 'ran-booster' ),
 			'downgrade_blocked' => __( 'This branch version is older than what\'s installed. Confirm the older branch build before switching.', 'ran-booster' ),
 			'provider_unavailable' => __( 'The Git provider or its branch archive support is unavailable. No files were changed.', 'ran-booster' ),
-			'provider_reference_unavailable' => __( 'That branch could not be found in the repository. Check the branch name and try again.', 'ran-booster' ),
+			'provider_reference_unavailable' => __( 'Branch not found in the repository. Check the branch name and try again.', 'ran-booster' ),
 			'provider_repository_changed' => __( 'The live repository no longer matches the saved repository identity. No files were changed.', 'ran-booster' ),
 			'provider_repository_missing' => __( 'The configured repository could not be found on the Git provider. No files were changed.', 'ran-booster' ),
 			'provider_credential_unavailable', 'provider_credential_rejected', 'provider_access_denied' => __( 'The Git provider rejected access to this repository. Check the saved credential and try again.', 'ran-booster' ),

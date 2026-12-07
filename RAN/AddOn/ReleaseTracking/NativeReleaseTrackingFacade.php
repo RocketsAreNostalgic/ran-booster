@@ -15,11 +15,13 @@ use RAN\Deployment\PackageInstalledAction;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Deployment\PackageSourceGate;
 use RAN\Admin\CredentialAuthority;
+use RAN\Admin\PackageRepositoryRequestResolver;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;
 use RAN\PackageArtifactLimit;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ArchiveRequest;
+use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
 use RAN\RepositoryProvider\GitReferenceSyntax;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderFailure;
@@ -1119,6 +1121,92 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		}
 		$blocker = $this->return_preflight_blocker( $type, $identifier, $expected_source_revision, $live );
 		return '' !== $blocker ? self::preview_error( $blocker ) : $this->resolve_and_preview_branch( $type, $identifier, $live, $target_branch, true );
+	}
+
+	/**
+	 * Resolve a target branch (or repository default branch when empty) for the Switch to branch
+	 * panel's Look up action without downloading a package archive.
+	 *
+	 * @return array{successful:bool,code:string,branch?:string,commit?:string,short_commit?:string,is_default?:bool,rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string}
+	 */
+	public function lookup_return_branch( string $type, string $identifier, int $expected_source_revision, string $target_branch, string $nonce ): array {
+		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
+			return self::preview_error( UnsupportedRuntimeException::ERROR_CODE );
+		}
+		$package = $this->authorized( 'return_preflight', $type, $identifier, $expected_source_revision, $nonce );
+		if ( null === $package ) {
+			return self::preview_error( 'forbidden' );
+		}
+		$live = $this->recheck_return_package( $type, $identifier, $expected_source_revision, $package );
+		if ( null === $live ) {
+			return self::preview_error( 'source_changed' );
+		}
+		$trimmed_branch = trim( $target_branch );
+		if ( '' !== $trimmed_branch && ! self::is_valid_branch_ref( $trimmed_branch ) ) {
+			return self::preview_error( 'invalid_branch' );
+		}
+		$stored_repo_id = (string) $live->get_provider_repository_id();
+		if ( '' === $stored_repo_id || ! $this->has_v2_branch_provider( $live ) ) {
+			return self::preview_error( 'provider_unavailable' );
+		}
+		$provider_code_str = (string) $live->get_provider_code();
+		$repository        = $live->get_repository()->reference;
+		if ( $repository->private && null === $repository->credential_id ) {
+			return self::preview_error( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_UNAVAILABLE );
+		}
+
+		$trusted_public_lookup = null;
+		$lookup_reference      = $repository;
+		if ( ! $repository->private && null === $repository->credential_id && CredentialAuthority::held() ) {
+			$profile_id = ( $this->public_lookup_profile )( $provider_code_str );
+			if ( is_string( $profile_id ) && '' !== $profile_id ) {
+				try {
+					$browser = $this->providers->require_capability( $provider_code_str, CredentialedPublicRepositoryBrowser::class );
+					if ( $browser->get_public_repository_browse_metadata()->supports_provider_default_profile ) {
+						$trusted_public_lookup = array( 'profile_id' => $profile_id );
+						$lookup_reference      = $this->repository_with_credential( $repository, $profile_id );
+					}
+				} catch ( Throwable ) {
+					$trusted_public_lookup = null;
+				}
+			}
+		}
+
+		$raw_subdir = $live->get_subdirectory();
+		$request    = array(
+			'provider'               => wp_slash( $provider_code_str ),
+			'repository'             => wp_slash( (string) $live->get_repository() ),
+			'credential_id'          => wp_slash( (string) ( $repository->credential_id ?? '' ) ),
+			'provider_repository_id' => wp_slash( $stored_repo_id ),
+			'subdirectory'           => wp_slash( is_string( $raw_subdir ) ? $raw_subdir : '' ),
+			'branch'                 => wp_slash( $trimmed_branch ),
+			'deployment_policy'      => DeploymentPolicy::MANUAL->value,
+		);
+
+		try {
+			$resolved = ( new PackageRepositoryRequestResolver( $this->providers ) )->resolve_branch( $request, $trusted_public_lookup );
+		} catch ( Throwable $failure ) {
+			if ( 'Repository identity no longer matches the provider resolution.' === $failure->getMessage() ) {
+				return self::preview_error( DeploymentOutcome::CODE_PROVIDER_REPOSITORY_CHANGED );
+			}
+
+			return $this->branch_preview_provider_failure( $failure, $lookup_reference, $provider_code_str );
+		}
+
+		$branch   = is_string( $resolved['branch'] ?? null ) ? trim( $resolved['branch'] ) : '';
+		$revision = is_string( $resolved['resolved_ref'] ?? null ) ? trim( $resolved['resolved_ref'] ) : '';
+		if ( ! self::is_valid_branch_ref( $branch ) || '' === $revision ) {
+			return self::preview_error( 'unable_to_check' );
+		}
+
+		return array(
+			'successful'   => true,
+			'code'         => 'ready',
+			'branch'       => $branch,
+			'commit'       => $revision,
+			'short_commit' => substr( $revision, 0, 7 ),
+			'is_default'   => '' === $trimmed_branch,
+		);
 	}
 
 	/**

@@ -1189,8 +1189,7 @@ for (const enhanced of [true, false]) {
 	});
 }
 
-const eligibleMessage =
-	'Branch currently active. Switch to releases using the %s track.';
+const eligibleMessage = 'Switch to releases using the %s track.';
 const notReadyMessage =
 	'Releases aren’t ready. Fix the readiness checks below.';
 
@@ -1249,7 +1248,7 @@ test('the source switch bar message follows the selected release track when rele
 	bar.sync();
 	assert.equal(
 		bar.summary.textContent,
-		'Branch currently active. Switch to releases using the Preview track.'
+		'Switch to releases using the Preview track.'
 	);
 	assert.equal(bar.attributes.get('aria-disabled'), 'false');
 	assert.equal(
@@ -1284,7 +1283,7 @@ test('the source switch bar returns to the eligible message with the current tra
 	bar.sync();
 	assert.equal(
 		bar.summary.textContent,
-		'Branch currently active. Switch to releases using the Preview track.'
+		'Switch to releases using the Preview track.'
 	);
 	assert.equal(bar.attributes.get('aria-disabled'), 'false');
 	assert.equal(bar.attributes.has('aria-describedby'), false);
@@ -1325,7 +1324,7 @@ test('the Use releases message follows the selected release track switch', () =>
 	assert.equal(bar.badge.textContent, 'Preview track');
 	assert.equal(
 		bar.summary.textContent,
-		'Branch currently active. Switch to releases using the Preview track.'
+		'Switch to releases using the Preview track.'
 	);
 });
 

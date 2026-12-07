@@ -1260,6 +1260,8 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertSame( 0.0, $edit_xpath->evaluate( 'count(//*[@id="ran-booster-advanced-source-settings-disclosure"])' ) );
 
 		// On Create, the disclosure host and fallback remain intact.
+		$explicit_provider      = false;
+		$open_repository_picker = false;
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
 		$create_html = (string) ob_get_clean();
@@ -1836,13 +1838,31 @@ final class RepeatPackageViewTest extends TestCase {
 				'current'           => $current_source->value,
 				'selected'          => PackageSource::BRANCH->value,
 				'unavailable'       => false,
-				'advanced_sections' => array( '<div class="ran-booster-release-return">Return action</div>' ),
+				'advanced_sections' => array( '<div class="ran-booster-release-return">Return action<!-- ran-booster:retained-branch-readiness --></div>' ),
 			);
 
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 			$html = (string) ob_get_clean();
 			self::assertStringContainsString( 'data-ran-booster-card="package-edit"', $html, $package_view->get_type() );
+
+			if ( $branch_settings_inactive ) {
+				self::assertStringNotContainsString( 'id="ran-booster-source-tab-branch-heading"', $html, $package_view->get_type() );
+				self::assertStringNotContainsString( 'id="ran-booster-source-pane-branch"', $html, $package_view->get_type() );
+				self::assertStringNotContainsString( 'data-ran-booster-settings-reinstall', $html, $package_view->get_type() );
+				self::assertStringNotContainsString( 'id="ran-booster-repository-branch"', $html, $package_view->get_type() );
+				self::assertStringNotContainsString( 'id="ran-booster-repository-subdirectory"', $html, $package_view->get_type() );
+				self::assertStringNotContainsString( 'ran-booster-branch-settings', $html, $package_view->get_type() );
+				self::assertStringContainsString( 'class="ran-booster-release-return"', $html, $package_view->get_type() );
+				self::assertStringContainsString( 'id="ran-booster-branch-readiness"', $html, $package_view->get_type() );
+				$return_position    = strpos( $html, 'class="ran-booster-release-return"' );
+				$readiness_position = strpos( $html, 'id="ran-booster-branch-readiness"' );
+				self::assertIsInt( $return_position, $package_view->get_type() );
+				self::assertIsInt( $readiness_position, $package_view->get_type() );
+				self::assertTrue( $return_position < $readiness_position, $package_view->get_type() );
+				return;
+			}
+
 			self::assertMatchesRegularExpression( '/id="ran-booster-source-pane-branch"[^>]*role="group"[^>]*aria-labelledby="ran-booster-source-tab-branch-heading"/', $html, $package_view->get_type() );
 			self::assertSame( 1, substr_count( $html, 'id="ran-booster-source-tab-branch-heading"' ), $package_view->get_type() );
 			self::assertMatchesRegularExpression( '/<strong id="ran-booster-source-tab-branch-heading" data-ran-booster-source-heading>Branch<\/strong>/', $html, $package_view->get_type() );
@@ -1851,18 +1871,6 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertIsInt( $branch_pane_position, $package_view->get_type() );
 			self::assertIsInt( $return_position, $package_view->get_type() );
 			self::assertTrue( $branch_pane_position < $return_position, $package_view->get_type() );
-
-			if ( $branch_settings_inactive ) {
-				self::assertStringNotContainsString( 'data-ran-booster-settings-reinstall', $html, $package_view->get_type() );
-				self::assertStringNotContainsString( 'id="ran-booster-repository-branch"', $html, $package_view->get_type() );
-				self::assertStringNotContainsString( 'id="ran-booster-repository-subdirectory"', $html, $package_view->get_type() );
-				self::assertStringNotContainsString( 'ran-booster-branch-settings', $html, $package_view->get_type() );
-				self::assertStringContainsString( 'id="ran-booster-branch-readiness"', $html, $package_view->get_type() );
-				$readiness_position = strpos( $html, 'id="ran-booster-branch-readiness"' );
-				self::assertIsInt( $readiness_position, $package_view->get_type() );
-				self::assertTrue( $return_position < $readiness_position, $package_view->get_type() );
-				return;
-			}
 
 			self::assertMatchesRegularExpression(
 				'/data-ran-booster-branch-fields\s*>/',

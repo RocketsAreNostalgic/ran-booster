@@ -389,7 +389,17 @@ final class PackagePagePresenter {
 	 * @return array{
 	 *   package_provider_settings: TProviderSettings, package_branch_readiness: array<string, mixed>|null,
 	 *   package: Package, package_view: self, package_extension_panels: list<string>, package_source: array<string, mixed>,
-	 *   package_paused: bool, package_working_copy: bool, package_edit_projection: array<string, mixed>
+	 *   package_paused: bool, package_working_copy: bool,
+	 *   package_confirm_action: ?array{
+	 *     kind: string,
+	 *     heading: string,
+	 *     descriptions: list<string>,
+	 *     confirm_label: string,
+	 *     cancel_url: string,
+	 *     form_action: string,
+	 *     hidden_fields: array<string, string>
+	 *   },
+	 *   package_edit_projection: array<string, mixed>
 	 * }
 	 */
 	public function edit(
@@ -401,7 +411,8 @@ final class PackagePagePresenter {
 		?DeploymentAttemptRepository $attempts = null,
 		?array $submitted_package = null,
 		?string $repository_branch_check_outcome = null,
-		array $package_return_args = array()
+		array $package_return_args = array(),
+		?\RAN\Admin\ReleaseManagement\ReleaseManagementControls $release_management = null
 	): array {
 		$package_source                    = $this->source_composition( 'edit', $requested_source_view, $package, $open_advanced );
 		$package_source['deployed_commit'] = $this->deployed_commit( $package, $attempts );
@@ -416,6 +427,7 @@ final class PackagePagePresenter {
 			'package_source'            => $package_source,
 			'package_paused'            => $package_paused,
 			'package_working_copy'      => $this->is_working_copy( $package ),
+			'package_confirm_action'    => $this->confirm_action( $package, $release_management ),
 			'package_edit_projection'   => PackageStatusProjection::edit(
 				$package,
 				$this,
@@ -428,6 +440,40 @@ final class PackagePagePresenter {
 				$repository_branch_check_outcome
 			),
 		);
+	}
+
+	/**
+	 * Resolve any verified server-rendered no-JS confirmation step for this package edit route.
+	 *
+	 * @return array{
+	 *   kind: string,
+	 *   heading: string,
+	 *   descriptions: list<string>,
+	 *   confirm_label: string,
+	 *   cancel_url: string,
+	 *   form_action: string,
+	 *   hidden_fields: array<string, string>
+	 * }|null
+	 */
+	private function confirm_action(
+		Package $package,
+		?\RAN\Admin\ReleaseManagement\ReleaseManagementControls $release_management
+	): ?array {
+		if ( null === $release_management ) {
+			return null;
+		}
+		try {
+			$projection = $this->projection( $package );
+
+			return $release_management->package_confirm_action(
+				$this->type,
+				$projection,
+				$projection->settings_url()
+			);
+		} catch ( Throwable $failure ) {
+			$this->log_failure( 'package confirmation projection unavailable', 'package_confirm_action', $failure );
+			return null;
+		}
 	}
 
 	/**

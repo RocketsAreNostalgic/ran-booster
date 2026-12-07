@@ -43,19 +43,14 @@ final class ReleaseManagementControlsTest extends TestCase {
 			$controls                 = ReleaseManagementFixture::controls( $tracking );
 			$package                  = new PackageProjection( 'branch', 'plugin' );
 
-			$_GET['ran_booster_release_recheck'] = '1';
-			foreach ( array( 'stable', 'prerelease' ) as $channel ) {
-				$_GET['_ran_booster_release_list_nonce'][ $channel ] = 'nonce-for-' . $tracking->nonce_action( 'list_candidates', 'plugin', $status->identifier(), 3, $channel );
-			}
 			ob_start();
 			try {
-				$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+				$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
 				$html = (string) ob_get_contents();
 			} finally {
 				ob_end_clean();
 			}
-			self::assertStringContainsString( 'Stable track: the latest version could not be determined.', $html );
-			self::assertStringContainsString( 'Preview track: the latest version could not be determined.', $html );
+			self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-switch-to-releases"', $html );
 			$result = $controls->process_switch_preflight_request(
 				array(
 					'expected_type'            => 'plugin',
@@ -122,10 +117,12 @@ final class ReleaseManagementControlsTest extends TestCase {
 				'admin_post_ran_booster_release_refresh',
 				'admin_post_ran_booster_release_return_to_branch',
 				'admin_post_ran_booster_release_change_channel',
+				'admin_post_ran_booster_release_switch_check',
 				'admin_post_ran_booster_release_install',
 				'admin_post_ran_booster_release_install_chosen',
 				'wp_ajax_ran_booster_release_list_candidates',
 				'wp_ajax_ran_booster_release_inspect',
+				'wp_ajax_ran_booster_release_switch_check',
 				'wp_ajax_ran_booster_release_switch_preflight',
 				'wp_ajax_ran_booster_branch_return_preflight',
 				'wp_ajax_ran_booster_branch_return_lookup',

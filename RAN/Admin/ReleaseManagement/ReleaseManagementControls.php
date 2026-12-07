@@ -44,6 +44,7 @@ final class ReleaseManagementControls {
 	private const REASON_QUERY_KEY         = 'ran_booster_release_reason';
 	private const DETAIL_QUERY_KEY         = 'ran_booster_release_detail';
 	private const RETURN_BRANCH_QUERY_KEY  = 'ran_booster_return_branch';
+	private const SWITCH_OPEN_QUERY_KEY    = 'ran_booster_switch_releases_open';
 
 	private readonly ProspectiveReleaseOperations $prospective_operations;
 	private readonly ReleaseTrackingOperations $tracking;
@@ -74,6 +75,9 @@ final class ReleaseManagementControls {
 	 * @param (callable(string,string):bool)|null $return_provider_available
 	 * @param (callable(string,string):bool)|null $has_unresolved_attempt
 	 * @param (callable(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,short_commit?:string,is_default?:bool,rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null $return_branch_lookup
+	 * @param (callable(string,string):?array<string,mixed>)|null $switch_check_reader
+	 * @param (callable(string,string,array<string,mixed>):void)|null $switch_check_writer
+	 * @param (callable(string,string,int,string,string):array<string,mixed>)|null $switch_readiness_checker
 	 */
 	public function __construct(
 		ReleaseTrackingFacade $releases,
@@ -89,7 +93,10 @@ final class ReleaseManagementControls {
 		?callable $return_preview = null,
 		?callable $return_provider_available = null,
 		?callable $has_unresolved_attempt = null,
-		?callable $return_branch_lookup = null
+		?callable $return_branch_lookup = null,
+		?callable $switch_check_reader = null,
+		?callable $switch_check_writer = null,
+		?callable $switch_readiness_checker = null
 	) {
 		$this->display  = new ReleaseManagementDisplay();
 		$this->tracking = new ReleaseTrackingOperations(
@@ -100,7 +107,10 @@ final class ReleaseManagementControls {
 			$return_preview ?? ( $managed_browser instanceof NativeManagedReleaseBrowser ? $managed_browser->preview_return_to_branch( ... ) : null ),
 			$return_provider_available,
 			$has_unresolved_attempt,
-			$return_branch_lookup ?? ( $managed_browser instanceof NativeManagedReleaseBrowser ? $managed_browser->lookup_return_branch( ... ) : null )
+			$return_branch_lookup ?? ( $managed_browser instanceof NativeManagedReleaseBrowser ? $managed_browser->lookup_return_branch( ... ) : null ),
+			$switch_check_reader,
+			$switch_check_writer,
+			$switch_readiness_checker
 		);
 
 		$this->managed_browser = new ManagedReleaseBrowserOperations( $managed_browser, $releases );
@@ -168,10 +178,12 @@ final class ReleaseManagementControls {
 		add_action( 'admin_post_ran_booster_release_refresh', array( $this, 'handle_refresh' ) );
 		add_action( 'admin_post_ran_booster_release_return_to_branch', array( $this, 'handle_return_to_branch' ) );
 		add_action( 'admin_post_ran_booster_release_change_channel', array( $this, 'handle_change_channel' ) );
+		add_action( 'admin_post_ran_booster_release_switch_check', array( $this, 'handle_switch_check_post' ) );
 		add_action( 'admin_post_ran_booster_release_install', array( $this, 'handle_prospective_install' ) );
 		add_action( 'admin_post_ran_booster_release_install_chosen', fn () => $this->handle_admin_post( 'install_chosen' ) );
 		add_action( 'wp_ajax_ran_booster_release_list_candidates', array( $this, 'handle_prospective_list_candidates' ) );
 		add_action( 'wp_ajax_ran_booster_release_inspect', array( $this, 'handle_prospective_inspect' ) );
+		add_action( 'wp_ajax_ran_booster_release_switch_check', array( $this, 'handle_switch_check' ) );
 		add_action( 'wp_ajax_ran_booster_release_switch_preflight', array( $this, 'handle_switch_preflight' ) );
 		add_action( 'wp_ajax_ran_booster_branch_return_preflight', array( $this, 'handle_return_preflight' ) );
 		add_action( 'wp_ajax_ran_booster_branch_return_lookup', array( $this, 'handle_return_branch_lookup' ) );
@@ -355,22 +367,20 @@ final class ReleaseManagementControls {
 		}
 		$code = $result['code'] ?? '';
 
-		$status             = null === $package ? null : $this->package_status( $package );
-		$release_pane       = 'edit' === $mode && 'release_asset' === $selected_source && null !== $package;
-		$package_is_release = null !== $package && ( ( is_callable( array( $package, 'source' ) ) && 'release_asset' === $package->source() ) || 'release_asset' === $status?->source() );
+		$status               = null === $package ? null : $this->package_status( $package );
+		$authoritative_source = null !== $status
+			? $status->source()
+			: ( null !== $package && is_callable( array( $package, 'source' ) ) && is_string( $package->source() ) ? $package->source() : '' );
+		$package_is_release   = 'edit' === $mode && 'release_asset' === $authoritative_source;
+		$package_is_branch    = 'edit' === $mode && null !== $package && 'branch' === $authoritative_source;
+		$release_pane         = $package_is_release && 'release_asset' === $selected_source;
 		if ( $release_pane ) {
 			?>
 			<div
 				id="ran-booster-source-pane-release_asset"
-				class="ran-booster-package-source-pane ran-booster-release-pane<?php echo $package_is_release ? ' ran-booster-release-pane--direct' : ''; ?>"
-				<?php if ( ! $package_is_release ) { ?>
-					aria-labelledby="ran-booster-source-tab-release_asset"
-				<?php } ?>
+				class="ran-booster-package-source-pane ran-booster-release-pane ran-booster-release-pane--direct"
 				data-ran-booster-source-pane="release_asset"
 			>
-				<?php if ( ! $package_is_release ) { ?>
-					<p class="ran-booster-package-source-pane__description"><?php esc_html_e( 'Deploy when new packages are released.', 'ran-booster' ); ?></p>
-				<?php } ?>
 			<?php
 		}
 
@@ -388,11 +398,11 @@ final class ReleaseManagementControls {
 		$operation_notice_html     = '';
 		$duplicate_conflict        = in_array( $code, array( 'release_repository_conflict', 'repository_release_owner_exists' ), true )
 			&& null !== $status && in_array( $status->failure_code(), array( 'release_repository_conflict', 'repository_release_owner_exists' ), true )
-			&& $release_pane;
+			&& ( $release_pane || $package_is_branch );
 		$return_pane               = $release_pane && $package_is_release;
 		if ( 'edit' === $mode && null !== $result && '' !== $code && ! $duplicate_conflict ) {
 			if ( 'switch_choose' === $code ) {
-				if ( $release_pane ) {
+				if ( $package_is_branch ) {
 					$blocker = $this->switch_blocker( $type, $status, $result['channel'], $policy_read );
 					if ( '' === $blocker && ( null === $status || hash( 'sha256', ( $nonces['enable'] ?? '' ) . '|' . $status->installed_version() ) !== $result['detail'] ) ) {
 						$blocker = 'release_selection_changed';
@@ -541,7 +551,7 @@ final class ReleaseManagementControls {
 		$provider_code          = null !== $package && is_callable( array( $package, 'provider_code' ) ) && is_string( $package->provider_code() )
 			? $package->provider_code()
 			: '';
-		$manage_credentials_url = $release_pane && '' !== $provider_code && current_user_can( 'manage_options' )
+		$manage_credentials_url = ( $release_pane || $package_is_branch ) && '' !== $provider_code && current_user_can( 'manage_options' )
 			? ProviderTabLinks::link( $this->links, admin_url( 'admin.php' ), $provider_code, '&view=credentials' )
 			: null;
 
@@ -555,7 +565,12 @@ final class ReleaseManagementControls {
 				? $package->source_revision()
 				: 0 );
 		$repository_state   = $this->request_repository_state( $type, $package_identifier, $package_revision );
-		$this->request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, null, $return_notice_html, $return_lookup, $result['return_branch'] ?? '', $repository_state ), null );
+		$kept_switch_check  = $package_is_branch && '' !== $package_identifier
+			? $this->tracking->read_switch_check( $type, $package_identifier )
+			: null;
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only disclosure open hint after a no-JS switch check or validation redirect.
+		$switch_releases_open = $package_is_branch && '1' === ( is_string( $_GET[ self::SWITCH_OPEN_QUERY_KEY ] ?? null ) ? wp_unslash( $_GET[ self::SWITCH_OPEN_QUERY_KEY ] ) : '' );
+		$this->request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, null, $return_notice_html, $return_lookup, $result['return_branch'] ?? '', $repository_state, $kept_switch_check, $switch_releases_open ), null );
 		if ( $release_pane ) {
 			?>
 			</div>
@@ -1185,13 +1200,16 @@ final class ReleaseManagementControls {
 			|| ( is_string( $request['return_to_settings'] ?? null ) && '1' === wp_unslash( $request['return_to_settings'] ) );
 		$url      = $this->return_url( $outcome['type'], $outcome['identifier'], $settings );
 		if ( $settings ) {
-			$url = add_query_arg(
-				array(
-					'source_view'               => 'return_to_branch' === $operation && $outcome['successful'] && 'branch_restored' === $outcome['code'] ? 'branch' : 'release_asset',
-					'ran_booster_open_advanced' => '1',
-				),
-				$url
+			$stay_on_branch = ( 'return_to_branch' === $operation && $outcome['successful'] && 'branch_restored' === $outcome['code'] )
+				|| ( 'enable' === $operation && ! ( $outcome['successful'] && 'release_enabled' === $outcome['code'] ) );
+			$redirect_args  = array(
+				'source_view'               => $stay_on_branch ? 'branch' : 'release_asset',
+				'ran_booster_open_advanced' => '1',
 			);
+			if ( 'enable' === $operation && $stay_on_branch && ! $this->is_top_level_switch_outcome( $outcome['code'] ) ) {
+				$redirect_args[ self::SWITCH_OPEN_QUERY_KEY ] = '1';
+			}
+			$url = add_query_arg( $redirect_args, $url );
 		}
 		// A confirmed Check releases result travels as a closed-code flash, not as query arguments.
 		$flash = 'refresh' === $operation && $outcome['successful']
@@ -1234,6 +1252,231 @@ final class ReleaseManagementControls {
 
 	public function handle_switch_preflight(): void {
 		wp_send_json( $this->process_switch_preflight_request( $this->post_request() ) );
+	}
+
+	public function handle_switch_check(): void {
+		wp_send_json( $this->process_switch_check_request( $this->post_request() ) );
+	}
+
+	public function handle_switch_check_post(): never {
+		$this->redirect_to(
+			\RAN\Activity\ActivityStore::announce_after(
+				fn (): string => $this->process_switch_check_post_request( $this->post_request() )
+			)
+		);
+	}
+
+	/**
+	 * Process a no-JS Switch to releases check/recheck POST and build its PRG redirect URL (#1476).
+	 *
+	 * @param array<string, mixed> $request
+	 */
+	public function process_switch_check_post_request( array $request ): string {
+		$type       = $this->strict_requested_type( $request );
+		$identifier = $this->requested_identifier( $request );
+		$channel    = array_key_exists( 'release_channel', $request ) ? $this->release_channel_from( $request ) : 'stable';
+		$result     = $this->process_switch_check_request( $request );
+		$url        = $this->return_url( '' !== $type ? $type : 'plugin', $identifier, '' !== $identifier );
+		$args       = array(
+			'source_view'               => 'branch',
+			'ran_booster_open_advanced' => '1',
+			self::SWITCH_OPEN_QUERY_KEY => '1',
+		);
+		if ( ! $result['successful'] || 'cooldown_active' === $result['code'] ) {
+			$outcome = $this->package_outcome(
+				'' !== $type ? $type : 'plugin',
+				$identifier,
+				'cooldown_active' === $result['code'] ? 'switch_check_recent' : $result['code'],
+				false
+			);
+			$args   += $this->result_query_arguments( $outcome, '' !== $channel ? $channel : 'stable' );
+		}
+
+		return add_query_arg( $args, $url ) . '#ran-booster-switch-to-releases';
+	}
+
+	/**
+	 * Run the read-only Switch to releases 8-gate readiness check, persist the kept result,
+	 * and return the display payload for AJAX or no-JS callers (#1476).
+	 *
+	 * @param array<string, mixed> $request
+	 * @return array{successful:bool,code:string,data:array<string, mixed>}
+	 */
+	public function process_switch_check_request( array $request ): array {
+		$channel = array_key_exists( 'release_channel', $request )
+			? $this->release_channel_from( $request )
+			: 'stable';
+		if ( '' === $channel ) {
+			return $this->preflight_error_payload( 'invalid_request' );
+		}
+		$type       = $this->strict_requested_type( $request );
+		$identifier = $this->requested_identifier( $request );
+		$revision   = $this->requested_revision( $request );
+		$nonce      = sanitize_text_field( $this->string_field( $request, '_wpnonce' ) );
+		if ( '' === $type || '' === $identifier || $revision < 1 ) {
+			return $this->preflight_error_payload( 'invalid_request' );
+		}
+		if ( ! $this->can_manage_package( $type ) ) {
+			return $this->preflight_error_payload( 'forbidden' );
+		}
+		$action = $this->request_boundary( fn (): string => $this->tracking->nonce_action( 'preflight', $type, $identifier, $revision, $channel ), '' );
+		if ( '' === $action || '' === $nonce || false === wp_verify_nonce( $nonce, $action ) ) {
+			return $this->preflight_error_payload( 'invalid_request' );
+		}
+
+		$status = $this->request_boundary( fn (): ?ReleaseTrackingStatus => $this->tracking->status( $type, $identifier, $revision ), null );
+		if ( null === $status || PackageSource::BRANCH->value !== $status->source() ) {
+			return $this->preflight_error_payload( 'source_changed' );
+		}
+
+		$check = $this->request_boundary(
+			fn (): ?array => $this->tracking->check_switch_readiness( $type, $identifier, $revision, $channel, $nonce ),
+			null
+		);
+		if ( null === $check || true !== ( $check['successful'] ?? false ) ) {
+			$error_code = is_string( $check['code'] ?? null ) && '' !== $check['code'] ? $check['code'] : 'unable_to_check';
+
+			return $this->preflight_error_payload( $error_code );
+		}
+
+		if ( true === ( $check['cooldown_active'] ?? false ) ) {
+			$kept = $this->tracking->read_switch_check( $type, $identifier );
+			if ( null !== $kept ) {
+				return array(
+					'successful' => true,
+					'code'       => 'cooldown_active',
+					'data'       => $this->format_switch_check_payload( $kept, $type, $status, true ),
+				);
+			}
+
+			return array(
+				'successful' => false,
+				'code'       => 'cooldown_active',
+				'data'       => array(
+					'message' => __( 'Checked just now. Try again in a minute.', 'ran-booster' ),
+				),
+			);
+		}
+
+		$provider_code          = is_string( $check['provider_code'] ?? null ) ? $check['provider_code'] : '';
+		$manage_credentials_url = '' !== $provider_code && current_user_can( 'manage_options' )
+			? ProviderTabLinks::link( $this->links, admin_url( 'admin.php' ), $provider_code, '&view=credentials' )
+			: null;
+		$readiness              = \RAN\Admin\PackageStatusProjection::release_readiness(
+			'switch_panel',
+			'theme' === $type ? 'theme' : 'plugin',
+			$status->eligibility(),
+			$status,
+			null,
+			$status->deployment_policy(),
+			null,
+			array(
+				'repository_blocker'     => ReleaseTrackingOperations::repository_blocker( $status ),
+				'updates_forced_off'     => $this->updates_forced_off_for_display(),
+				'manage_credentials_url' => $manage_credentials_url,
+				'checked'                => (bool) ( $check['checked'] ?? true ),
+				'failure_code'           => is_string( $check['failure_code'] ?? null ) ? $check['failure_code'] : '',
+				'failure_reason'         => is_string( $check['failure_reason'] ?? null ) ? $check['failure_reason'] : '',
+				'failure_detail'         => is_string( $check['failure_detail'] ?? null ) ? $check['failure_detail'] : '',
+				'provider_access_reason' => is_string( $check['provider_access_reason'] ?? null ) ? $check['provider_access_reason'] : null,
+			)
+		);
+		$checked_at             = is_int( $check['checked_at'] ?? null ) && $check['checked_at'] > 0 ? $check['checked_at'] : time();
+		$record                 = SwitchToReleasesCheckStore::normalize_record(
+			array(
+				'checked_at'      => $checked_at,
+				'channel'         => $channel,
+				'release_tag'     => is_string( $check['release_tag'] ?? null ) ? $check['release_tag'] : '',
+				'release_version' => is_string( $check['release_version'] ?? null ) ? $check['release_version'] : '',
+				'passed_count'    => $readiness['passed_count'],
+				'total_count'     => $readiness['total_count'],
+				'is_ready'        => $readiness['is_ready'],
+				'gates'           => $readiness['gates'],
+			)
+		);
+		if ( null === $record ) {
+			return $this->preflight_error_payload( 'unable_to_check' );
+		}
+
+		$this->tracking->save_switch_check( $type, $identifier, $record );
+		$payload = $this->format_switch_check_payload( $record, $type, $status, false );
+		if ( is_array( $check['rate_limit'] ?? null ) ) {
+			$payload['rate_limit'] = $check['rate_limit'];
+		}
+		if ( is_string( $check['rate_limited_provider'] ?? null ) && '' !== $check['rate_limited_provider'] ) {
+			$payload['message_suffix'] = __( 'Or choose a dedicated lookup credential in provider settings.', 'ran-booster' );
+		}
+
+		return array(
+			'successful' => true,
+			'code'       => $record['is_ready'] ? 'ready' : 'checked',
+			'data'       => $payload,
+		);
+	}
+
+	/**
+	 * @param array{
+	 *   checked_at: int,
+	 *   channel: 'stable'|'prerelease',
+	 *   release_tag: string,
+	 *   release_version: string,
+	 *   passed_count: int,
+	 *   total_count: int,
+	 *   is_ready: bool,
+	 *   gates: list<array{
+	 *     key: string,
+	 *     label: string,
+	 *     state: 'is-ok'|'is-warning'|'is-error'|'is-pending'|'is-neutral',
+	 *     passed: bool,
+	 *     message: string,
+	 *     fix_url: ?string,
+	 *     fix_label: ?string
+	 *   }>
+	 * } $record
+	 * @return array<string, mixed>
+	 */
+	private function format_switch_check_payload(
+		array $record,
+		string $type,
+		ReleaseTrackingStatus $status,
+		bool $cooldown_active
+	): array {
+		$summary      = SwitchToReleasesCheckStore::format_closed_summary( $record );
+		$checked_at   = $record['checked_at'];
+		$checked_on   = (string) wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $checked_at );
+		$checked_html = '' !== $checked_on
+			/* translators: %s is the date and time of the last check. */
+			? sprintf( esc_html__( 'Checked %s', 'ran-booster' ), '<time datetime="' . esc_attr( gmdate( 'Y-m-d\TH:i:s\Z', $checked_at ) ) . '">' . esc_html( $checked_on ) . '</time>' )
+			: '';
+		$release_ref  = '' !== $record['release_tag'] ? $record['release_tag'] : $record['release_version'];
+		$release_line = '' !== $release_ref
+			/* translators: %s: release tag or version checked, for example v1.2.0. */
+			? sprintf( __( 'Checked release %s', 'ran-booster' ), $release_ref )
+			: '';
+		$policy  = $this->request_boundary( $this->updates_forced_off, null );
+		$blocker = $this->switch_blocker( $type, $status, $record['channel'], $policy );
+
+		return array(
+			'gates'                => $record['gates'],
+			'passed_count'         => $record['passed_count'],
+			'total_count'          => $record['total_count'],
+			'is_ready'             => $record['is_ready'],
+			'checked_at'           => $checked_at,
+			'checked_text'         => $checked_on,
+			'checked_iso'          => gmdate( 'Y-m-d\TH:i:s\Z', $checked_at ),
+			'channel'              => $record['channel'],
+			'release_tag'          => $record['release_tag'],
+			'release_version'      => $record['release_version'],
+			'summary_text'         => $summary['text'],
+			'summary_html'         => $summary['html'],
+			'summary_date_text'    => $summary['date_text'],
+			'summary_datetime_iso' => $summary['datetime_iso'],
+			'checked_html'         => $checked_html,
+			'release_line'         => $release_line,
+			'cooldown_active'      => $cooldown_active,
+			'message'              => $cooldown_active ? __( 'Checked just now. Showing the last check result.', 'ran-booster' ) : '',
+			'can_switch'           => $record['is_ready'] && '' === $blocker,
+		);
 	}
 
 	public function handle_return_preflight(): void {
@@ -2050,7 +2293,7 @@ final class ReleaseManagementControls {
 					$actions['return_preflight'] = wp_create_nonce( $return_preflight );
 				}
 			}
-		} elseif ( '' !== ( $actions['enable'] ?? '' ) && null !== $status && 'branch' === $status->source() && $status->eligible() ) {
+		} elseif ( null !== $status && 'branch' === $status->source() ) {
 			foreach ( array( 'stable', 'prerelease' ) as $channel ) {
 				$nonce = $this->package_nonce_action( 'preflight', $package, $channel );
 				if ( null !== $nonce ) {

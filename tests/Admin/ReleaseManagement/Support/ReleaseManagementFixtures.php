@@ -39,7 +39,10 @@ final class ReleaseManagementFixture {
 			array( $tracking, 'preview_return_to_branch' ),
 			array( $tracking, 'return_provider_available' ),
 			array( $tracking, 'has_unresolved_attempt' ),
-			array( $tracking, 'lookup_return_branch' )
+			array( $tracking, 'lookup_return_branch' ),
+			array( $tracking, 'read_switch_check' ),
+			array( $tracking, 'save_switch_check' ),
+			array( $tracking, 'check_switch_readiness' )
 		);
 	}
 

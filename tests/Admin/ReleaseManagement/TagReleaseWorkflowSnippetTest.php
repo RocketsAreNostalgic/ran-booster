@@ -227,13 +227,15 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 		);
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-release-workflow-yaml"', $html );
-		$track_pos    = strpos( $html, 'data-ran-booster-ui-disclosure="package-release-track"' );
-		$workflow_pos = strpos( $html, 'data-ran-booster-ui-disclosure="package-release-workflow-yaml"' );
-		self::assertIsInt( $track_pos );
-		self::assertIsInt( $workflow_pos );
-		self::assertGreaterThan( $track_pos, $workflow_pos );
-		self::assertStringContainsString( 'Set up automated releases with GitHub Actions', $html );
+		self::assertStringNotContainsString( 'package-release-workflow-yaml', $html );
+		self::assertStringContainsString( 'data-ran-booster-release-setup-guide-open="switch_panel"', $html );
+		self::assertStringContainsString( 'data-ran-booster-release-setup-guide-source', $html );
+		$cancel_pos = strpos( $html, 'data-ran-booster-switch-releases-cancel' );
+		$guide_pos  = strpos( $html, 'data-ran-booster-release-setup-guide-open="switch_panel"' );
+		self::assertIsInt( $cancel_pos );
+		self::assertIsInt( $guide_pos );
+		self::assertGreaterThan( $cancel_pos, $guide_pos );
+		self::assertStringContainsString( 'Release setup guide', $html );
 		self::assertStringContainsString( 'aria-label="Copy YAML"', $html );
 		self::assertSame( 2, substr_count( $html, 'class="button ran-booster-copy-value__button hide-if-no-js" data-copy-value-button' ) );
 		self::assertStringContainsString( 'aria-label="Copy tag command"', $html );
@@ -246,6 +248,51 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 		self::assertStringContainsString( ExternalLinkMarker::markup(), $html );
 		self::assertStringContainsString( 'To publish a new release, push a version tag:', $html );
 		self::assertStringContainsString( '<code data-copy-value>git tag vX.Y.Z &amp;&amp; git push origin vX.Y.Z</code>', $html );
+
+		// Releases package places Release setup guide right-aligned in the Release readiness footer band.
+		$release_package = new AdminPackageProjection(
+			'plugin',
+			'example/example.php',
+			'Example Plugin',
+			'gh',
+			'release_asset',
+			2,
+			'manual',
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
+			'',
+			'trunk'
+		);
+		$release_status  = new ReleaseTrackingStatus(
+			'plugin',
+			'example/example.php',
+			'release_asset',
+			2,
+			'101',
+			'manual',
+			new ReleaseTrackingEligibility(
+				ReleaseTrackingEligibility::ELIGIBLE,
+				'https://github.com/acme-org/example-plugin',
+				'example'
+			)
+		);
+		ob_start();
+		( new ReleaseManagementDisplay() )->render_settings(
+			$release_package,
+			$release_status,
+			$release_package->settings_url()
+		);
+		$release_html = (string) ob_get_clean();
+
+		self::assertStringNotContainsString( 'package-release-workflow-yaml', $release_html );
+		self::assertStringContainsString( 'data-ran-booster-release-setup-guide-open="readiness"', $release_html );
+		$end_slot_pos      = strpos( $release_html, 'data-ran-booster-readiness-actions-end' );
+		$release_guide_pos = strpos( $release_html, 'data-ran-booster-release-setup-guide-open="readiness"' );
+		$release_track_pos = strpos( $release_html, 'data-ran-booster-ui-disclosure="package-release-track"' );
+		self::assertIsInt( $end_slot_pos );
+		self::assertIsInt( $release_guide_pos );
+		self::assertIsInt( $release_track_pos );
+		self::assertGreaterThan( $end_slot_pos, $release_guide_pos );
+		self::assertLessThan( $release_track_pos, $release_guide_pos );
 	}
 
 	public function test_display_omits_workflow_disclosure_for_non_github_and_subdirectory_packages(): void {

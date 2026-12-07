@@ -14,6 +14,7 @@ use RAN\Admin\DevelopmentSafetyNoticeController;
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\Interaction\SignedAdminInteractionFlow;
 use RAN\Admin\PublicRepositoryLookupProfileStore;
+use RAN\Admin\ReleaseManagement\SwitchToReleasesCheckStore;
 use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\Admin\WebhookManagement\WebhookStateStore;
 use RAN\Booster;
@@ -42,6 +43,7 @@ class LocalDataRemover {
 		CredentialExpiryObservationStore::OPTION_NAME,
 		PublicRepositoryLookupProfileStore::OPTION_NAME,
 		RepositoryBranchCheckEvidenceStore::OPTION_NAME,
+		SwitchToReleasesCheckStore::OPTION_NAME,
 		WebhookStateStore::OPTION_NAME,
 		GeneralPreferenceStore::OPTION_NAME,
 		\RAN\Troubleshooting\DiagnosticRunStore::OPTION_NAME,

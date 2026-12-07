@@ -809,11 +809,27 @@
 }
 
 .ran-booster-admin
+	.ran-booster-package-source-pane.ran-booster-branch-pane--direct {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--ran-booster-card-gap);
+	margin-block-start: 0;
+	padding-block-start: 0;
+}
+
+.ran-booster-admin
 	[data-ran-booster-ui-disclosure="package-switch-to-branch"][data-ran-booster-disclosure-disabled="true"]
 	> details
 	> summary[aria-disabled="true"],
 .ran-booster-admin
 	[data-ran-booster-ui-disclosure="package-switch-to-branch"][data-ran-booster-disclosure-disabled="true"]
+	[aria-expanded][aria-disabled="true"],
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure="package-switch-to-releases"][data-ran-booster-disclosure-disabled="true"]
+	> details
+	> summary[aria-disabled="true"],
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure="package-switch-to-releases"][data-ran-booster-disclosure-disabled="true"]
 	[aria-expanded][aria-disabled="true"] {
 	background: var(--ran-booster-surface-subtle);
 	color: var(--ran-booster-text-muted);

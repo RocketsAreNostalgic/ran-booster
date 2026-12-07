@@ -43,6 +43,15 @@ final class ReleaseTrackingOperations {
 	/** @var (\Closure(string,string):bool)|null */
 	private readonly ?\Closure $unresolved_attempt_check;
 
+	/** @var (\Closure(string,string):?array<string,mixed>)|null */
+	private readonly ?\Closure $switch_check_reader;
+
+	/** @var (\Closure(string,string,array<string,mixed>):void)|null */
+	private readonly ?\Closure $switch_check_writer;
+
+	/** @var (\Closure(string,string,int,string,string):array<string,mixed>)|null */
+	private readonly ?\Closure $switch_readiness_checker;
+
 	/**
 	 * @param (callable(string,string,int,string,string,string,string,?array{identity:string,tag:string,version:string,installed_version?:string,confirmation?:array{artifact_identity:string,artifact_sha256:string,installed_version:string}}):ReleaseTrackingResult)|null $confirmed_enable
 	 * @param (callable(string,string):(array{id:int,status:string,reason:string,checked_at:int}|false|null))|null $last_check The stored release check reader.
@@ -51,6 +60,9 @@ final class ReleaseTrackingOperations {
 	 * @param (callable(string,string):bool)|null $return_provider_available
 	 * @param (callable(string,string):bool)|null $has_unresolved_attempt
 	 * @param (callable(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,short_commit?:string,is_default?:bool,rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null $return_branch_lookup
+	 * @param (callable(string,string):?array<string,mixed>)|null $switch_check_reader
+	 * @param (callable(string,string,array<string,mixed>):void)|null $switch_check_writer
+	 * @param (callable(string,string,int,string,string):array<string,mixed>)|null $switch_readiness_checker
 	 */
 	public function __construct(
 		private readonly ReleaseTrackingFacade $releases,
@@ -60,7 +72,10 @@ final class ReleaseTrackingOperations {
 		?callable $return_preview = null,
 		?callable $return_provider_available = null,
 		?callable $has_unresolved_attempt = null,
-		?callable $return_branch_lookup = null
+		?callable $return_branch_lookup = null,
+		?callable $switch_check_reader = null,
+		?callable $switch_check_writer = null,
+		?callable $switch_readiness_checker = null
 	) {
 		$this->confirmed_enable         = null === $confirmed_enable ? null : \Closure::fromCallable( $confirmed_enable );
 		$this->stored_check             = null === $last_check ? null : \Closure::fromCallable( $last_check );
@@ -79,6 +94,78 @@ final class ReleaseTrackingOperations {
 		$this->unresolved_attempt_check = null !== $has_unresolved_attempt
 			? \Closure::fromCallable( $has_unresolved_attempt )
 			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->has_unresolved_attempt( ... ) : null );
+		$this->switch_check_reader      = null !== $switch_check_reader
+			? \Closure::fromCallable( $switch_check_reader )
+			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->read_switch_readiness_check( ... ) : null );
+		$this->switch_check_writer      = null !== $switch_check_writer
+			? \Closure::fromCallable( $switch_check_writer )
+			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->save_switch_readiness_check( ... ) : null );
+		$this->switch_readiness_checker = null !== $switch_readiness_checker
+			? \Closure::fromCallable( $switch_readiness_checker )
+			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->check_switch_readiness( ... ) : null );
+	}
+
+	/**
+	 * Read the kept Switch to releases check record without provider requests (#1476).
+	 *
+	 * @return array{
+	 *   checked_at: int,
+	 *   channel: 'stable'|'prerelease',
+	 *   release_tag: string,
+	 *   release_version: string,
+	 *   passed_count: int,
+	 *   total_count: int,
+	 *   is_ready: bool,
+	 *   gates: list<array{
+	 *     key: string,
+	 *     label: string,
+	 *     state: 'is-ok'|'is-warning'|'is-error'|'is-pending'|'is-neutral',
+	 *     passed: bool,
+	 *     message: string,
+	 *     fix_url: ?string,
+	 *     fix_label: ?string
+	 *   }>
+	 * }|null
+	 */
+	public function read_switch_check( string $type, string $identifier ): ?array {
+		if ( null === $this->switch_check_reader ) {
+			return null;
+		}
+		try {
+			return SwitchToReleasesCheckStore::normalize_record( ( $this->switch_check_reader )( $type, $identifier ) );
+		} catch ( \Throwable ) {
+			return null;
+		}
+	}
+
+	/**
+	 * Persist a validated Switch to releases readiness check record (#1476).
+	 *
+	 * @param array<string, mixed> $record
+	 */
+	public function save_switch_check( string $type, string $identifier, array $record ): void {
+		if ( null === $this->switch_check_writer ) {
+			return;
+		}
+		try {
+			( $this->switch_check_writer )( $type, $identifier, $record );
+		} catch ( \Throwable $failure ) {
+			// Best-effort persistence: never break the live check response if the store write fails.
+			unset( $failure );
+		}
+	}
+
+	/**
+	 * Run a live read-only Switch to releases readiness check across all 8 gates (#1476).
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	public function check_switch_readiness( string $type, string $identifier, int $revision, string $channel, string $nonce ): ?array {
+		if ( null === $this->switch_readiness_checker ) {
+			return null;
+		}
+
+		return ( $this->switch_readiness_checker )( $type, $identifier, $revision, $channel, $nonce );
 	}
 
 	/** Report whether the target currently owns an unresolved branch deployment attempt; null if unreadable. */

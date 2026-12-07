@@ -1213,6 +1213,12 @@ WordPress core's `.button`. Markup takes its classes from
   shared disabled Button.
 - Native `disabled`, `aria-disabled="true"` and a disabled fieldset all draw the
   disabled Button; the stylesheet bridges them to the library's `data-disabled`.
+  A disabled or unavailable button of every tone and variant, including one
+  disabled while busy, draws as a pale-grey `--ran-booster-surface-subtle` fill
+  with a 1px `--ran-booster-control-border` stroke (3:1 or more against white
+  and the grey surface), muted text at 4.5:1 or more on the fill, no opacity
+  and no hover change. Where the button receives pointer events its cursor is
+  `not-allowed`; a busy form keeps its progress cursor.
 - The Button sets `display` inside the layer, so `10-buttons.css` restores
   `[hidden]`, and keeps a Button at its label's width in flex rows.
 - Busy update buttons keep their hooks (`button-update-package`,
@@ -1367,22 +1373,71 @@ they apply to, and keeps Save and Apply in one predictable place.
 | Card footer band | Troubleshooting Logging capture actions | Start, Delete capture last |
 | Card footer band | Troubleshooting Diagnostics and Diagnostic report | Start, primary first |
 | Card footer band | Repository Push-to-Deploy (`Set up`, `Validate`, `Remove`, end-aligned `Manual setup`) | Start (`Remove` last), with end-aligned static secondary `Manual setup` exception |
-| Disclosure footer band | Edit plugin and theme, Branch readiness and Release readiness (`Check now`, `Checked <time>`, end slot) | Start, primary first, with end-aligned secondary control/reference slot |
+| Disclosure footer band | Edit plugin and theme, Branch readiness and Release readiness (`Check now`, `Checked <time>`, end slot) | Start, primary first, with end-aligned secondary control/reference slot (`Manage webhooks` on Branch readiness; `Release setup guide` dialog trigger exception on Release readiness) |
+| Disclosure footer band | Edit plugin and theme, Switch to releases panel (`Use releases`, `Cancel`, end slot) | Start (`Use releases` primary, `Cancel` outline neutral), with end-aligned secondary `Release setup guide` dialog trigger exception |
 | Heading row | Managed Plugins and Themes, Install another | End of the heading row |
 | Heading row | Overview, Return to onboarding | End of the heading row |
 | Dialog | Add credential, Add webhook secret, Delete confirmation | End, the exception |
 | Table row | Managed packages and provider credentials | Actions column, end of row |
 
-Exceptions are deliberate and small: dialogs end-align their actions, and row
-actions stay in the Actions column. A new screen that needs another exception
-changes this section first.
+Exceptions are deliberate and small: dialogs end-align their actions, row
+actions stay in the Actions column, and the secondary `Release setup guide`
+dialog trigger sits end-aligned in two explicit slots — the Release readiness
+footer band (`.ran-booster-readiness-actions__end`) on Releases packages and
+the Switch to releases panel `Cancel` row (`.ran-booster-switch-panel__footer-end`)
+on Branch packages, retiring the standalone workflow disclosure below Release
+track. A new screen that needs another exception changes this section first.
 
-#### Source switch bar (state row) and inline Switch to branch disclosure
+#### Inline Switch to releases and Switch to branch disclosures
 
-On **Branch-managed** package edit screens, the Update source tabs use one
-state row (`.ran-booster-source-switch-bar`) on the Releases tab until its
-inline switch disclosure replaces it: the message sits at the start of the
-row and one action at the end (no `"currently active"` prefix).
+On **Branch-managed** package edit screens, the `Branch | Releases` tab bar,
+the old `.ran-booster-source-switch-bar` row, and the separate
+Switch-to-Releases modal dialog are retired (#894 slice 3, #1476). Switching to
+releases lives in an inline compact `CollapsibleCard` disclosure
+(`data-ran-booster-ui-disclosure="package-switch-to-releases"`) placed first in
+the Branch Update source stack, directly above **Branch readiness** (fixed
+order: **Switch to releases** → **Branch readiness** → **Branch deployment
+settings** → Update source footer with `Reinstall`):
+
+- **Kept check store (#1476):** `SwitchToReleasesCheckStore` stores the last
+  8-gate switch-to-releases readiness check per Branch package in a bounded,
+  non-autoloaded option (`ran_booster_switch_to_releases_check`, max 200
+  records): the 8 ordered gates from `PackageStatusProjection::release_readiness( 'switch_panel', ... )`
+  (preserving unreached gates that name the gate they wait on — never passed or
+  failed), the count (`n of 8 ready`), the checked release tag/version, the
+  track (`stable` or `prerelease`), and `checked_at`. Warnings are never stored,
+  counted or rendered in the switch panel, and package list rows show no
+  release readiness. Stored records invalidate via target/profile fingerprints
+  when repository, subfolder, credential, credential generation or source
+  changes, and are explicitly cleared on source switch, package removal
+  (`PackageRemovalService`) and plugin uninstall (`LocalDataRemover`).
+- **Closed heading summary:** Before the first check (or after invalidation),
+  the closed heading shows `Switch to releases` alone with no count. After a
+  valid check, it shows the kept count and site-formatted date via `wp_date()`,
+  for example `7 of 8 ready · checked Dec 2, 2026`.
+- **Opening the panel & Step 1 (check):** Opening with no valid kept result
+  runs the switch-to-releases readiness check automatically via AJAX (or via
+  plain `Check` form submit without JavaScript). Opening with a valid kept
+  result renders it immediately with zero provider requests alongside a
+  `Recheck` button respecting the per-package cooldown. The panel footer band
+  places `Use releases` (primary) and `Cancel` (`outline` neutral) at the start
+  and the secondary `Release setup guide` dialog button at the end
+  (`.ran-booster-switch-panel__footer-end`, with a native `<details>` fallback
+  when JavaScript is off).
+- **Step 2 (confirm inline):** Submitting `Use releases` replaces Step 1 inline
+  inside the same disclosure (with and without JavaScript), showing
+  `Switch to releases?`, installed-to-release versions, any skipped-release
+  fallback note, downgrade warning + required consent checkbox when older,
+  optional same-version reinstall choice, primary confirm submit, and `Cancel`.
+- **Open-panel locking & changed-repository disabling:** While **Switch to
+  releases** is open, Branch's Update source footer `Reinstall` button and
+  **Branch readiness** `Check now` stay visible and disabled
+  (`"Close Switch to releases to use this action."`); closing or clicking
+  `Cancel` restores their pre-open state (and `htmx:beforeHistorySave` /
+  `htmx:historyRestore` release temporary locks before snapshotting). When the
+  Branch package is in the changed-repository state, the `Switch to releases`
+  disclosure trigger carries `aria-disabled="true"`, cannot open, and points
+  `aria-describedby` at the repository-changed notice ID.
 
 On **Releases-managed** package edit screens, the `Branch | Releases` tab bar
 and separate Return-to-Branch modal dialog are removed (#894). Switching back
@@ -1413,23 +1468,12 @@ source footer):
   collapsing the disclosure immediately restores each control's pre-open
   availability without falsely enabling controls already disabled for another
   reason.
-
-- The bar shows only on the tab of the source that is not active, directly
-  under the pane description. The active source's tab never shows it; the green
-  dot on the active tab label is the active signal.
-- Success makes the target source active, so the bar is gone and the success
-  notice takes its place at the top of the pane. An error keeps the bar, with
-  the notice above it.
-- An unavailable action stays visible, `aria-disabled="true"` (never the native
-  `disabled` attribute, so it stays focusable), with a reason message in the
-  row and the reason tooltip on hover and keyboard focus. It is never hidden.
-
-A disabled or unavailable button of every tone and variant, including one
-disabled while busy, draws as a pale-grey `--ran-booster-surface-subtle` fill
-with a 1px `--ran-booster-control-border` stroke (3:1 or more against white and
-the grey surface), muted text at 4.5:1 or more on the fill, no opacity and no
-hover change. Where the button receives pointer events its cursor is
-`not-allowed`; a busy form keeps its progress cursor.
+- **Release setup guide dialog:** On Releases packages, **Release readiness**
+  renders the secondary `Release setup guide` button right-aligned in its
+  footer band (`.ran-booster-readiness-actions__end`) opening the shared
+  `@wordpress/ui` `Dialog` (`window.ranBoosterOpenDialog`) with the GitHub
+  Actions workflow snippet and copy controls (falling back to native
+  `<details>` without JavaScript).
 
 ### Off-site links
 

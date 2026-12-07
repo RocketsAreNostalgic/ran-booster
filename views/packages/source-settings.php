@@ -27,7 +27,7 @@ ob_start();
 ?>
 <fieldset class="ran-booster-package-source-shell" data-ran-booster-source-controls <?php disabled( ! $is_package_edit && ! $package_mutation_available ); ?>>
 	<?php
-	if ( ! $branch_settings_inactive ) {
+	if ( ! $is_package_edit ) {
 		require __DIR__ . '/source-choices.php';
 	}
 	$package_field_form = $is_package_edit ? 'ran-booster-package-edit-form' : '';
@@ -58,19 +58,15 @@ ob_start();
 	<?php } else { ?>
 	<div
 		id="ran-booster-source-pane-branch"
-		class="ran-booster-package-source-pane<?php echo $is_package_edit ? '' : ' ran-booster-settings-fields__branch'; ?>"
-		role="group" aria-labelledby="ran-booster-source-tab-branch-heading"
+		class="ran-booster-package-source-pane<?php echo $is_package_edit ? ' ran-booster-branch-pane--direct' : ' ran-booster-settings-fields__branch'; ?>"
+		<?php if ( ! $is_package_edit ) { ?>
+			role="group" aria-labelledby="ran-booster-source-tab-branch-heading"
+		<?php } ?>
 		data-ran-booster-source-pane="branch"
 		data-ran-booster-branch-fields
-		<?php echo $is_package_edit && ! ( $show_branch_settings ?? false ) ? 'hidden' : ''; ?>
 	>
-		<?php if ( $is_package_edit && ( $show_branch_settings ?? false ) && isset( $package_source_choices['branch']['description'] ) ) { ?>
-			<p class="ran-booster-package-source-pane__description"><?php echo esc_html( (string) $package_source_choices['branch']['description'] ); ?></p>
-		<?php } ?>
-		<?php if ( $is_package_edit && 'branch' === $package_source_view ) { ?>
-			<?php echo $package_advanced_sections_markup; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Trusted bounded add-on renderer. ?>
-		<?php } ?>
 		<?php if ( $is_package_edit ) { ?>
+			<?php echo $package_advanced_sections_markup; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Trusted bounded add-on renderer. ?>
 			<?php require __DIR__ . '/branch-readiness.php'; ?>
 		<?php } ?>
 		<?php
@@ -118,7 +114,7 @@ ob_start();
 		}
 		?>
 	</div>
-		<?php if ( ! ( $is_package_edit && 'branch' === $package_source_view ) ) { ?>
+		<?php if ( ! $is_package_edit ) { ?>
 			<?php echo $package_advanced_sections_markup; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Trusted bounded add-on renderer. ?>
 		<?php } ?>
 	<?php } ?>
@@ -164,7 +160,8 @@ $update_source_summary_detail   = isset( $update_source_summary_detail ) && is_s
 	: '';
 $update_source_update_available = isset( $update_source_update_available ) && true === $update_source_update_available;
 $update_source_footer_html      = '';
-$update_source_show_branch_foot = true === ( $show_branch_operations ?? false );
+$update_source_show_branch_foot = true === ( $show_branch_operations ?? false )
+	|| ( ! $release_managed && isset( $deployment_policy, $settings_url ) );
 $update_source_current          = isset( $package_current_source ) && is_string( $package_current_source )
 	? $package_current_source
 	: ( $release_managed ? 'release_asset' : 'branch' );

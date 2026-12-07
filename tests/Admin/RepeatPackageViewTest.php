@@ -1052,7 +1052,8 @@ final class RepeatPackageViewTest extends TestCase {
 			);
 			self::assertStringNotContainsString( 'id="ran-booster-package-reinstall-heading"', $html );
 			self::assertStringContainsString( 'id="ran-booster-advanced-source-settings"', $html );
-			self::assertStringContainsString( 'Deploy the saved branch, manually or on Push-to-Deploy.', $html );
+			self::assertStringNotContainsString( 'id="ran-booster-source-tab-branch-heading"', $html );
+			self::assertStringContainsString( 'ran-booster-branch-pane--direct', $html );
 			self::assertStringContainsString(
 				'id="ran-booster-package-edit-form" action="" method="POST" data-ran-booster-package-mutation',
 				$html
@@ -2046,9 +2047,8 @@ final class RepeatPackageViewTest extends TestCase {
 				return;
 			}
 
-			self::assertMatchesRegularExpression( '/id="ran-booster-source-pane-branch"[^>]*role="group"[^>]*aria-labelledby="ran-booster-source-tab-branch-heading"/', $html, $package_view->get_type() );
-			self::assertSame( 1, substr_count( $html, 'id="ran-booster-source-tab-branch-heading"' ), $package_view->get_type() );
-			self::assertMatchesRegularExpression( '/<strong id="ran-booster-source-tab-branch-heading" data-ran-booster-source-heading>Branch<\/strong>/', $html, $package_view->get_type() );
+			self::assertStringNotContainsString( 'id="ran-booster-source-tab-branch-heading"', $html, $package_view->get_type() );
+			self::assertStringContainsString( 'ran-booster-branch-pane--direct', $html, $package_view->get_type() );
 			$branch_pane_position = strpos( $html, 'id="ran-booster-source-pane-branch"' );
 			$return_position      = strpos( $html, 'class="ran-booster-release-return"' );
 			self::assertIsInt( $branch_pane_position, $package_view->get_type() );

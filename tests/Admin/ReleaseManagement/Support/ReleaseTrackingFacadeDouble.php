@@ -266,6 +266,37 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 		);
 	}
 
+	/** @var array<string, mixed>|null */
+	public ?array $kept_switch_check = null;
+
+	/** @var array<string, mixed>|null */
+	public ?array $switch_check_result = null;
+
+	/** @return array<string, mixed>|null */
+	public function read_switch_check( string $type, string $identifier ): ?array {
+		unset( $type, $identifier );
+
+		return $this->kept_switch_check;
+	}
+
+	/** @param array<string, mixed> $record */
+	public function save_switch_check( string $type, string $identifier, array $record ): void {
+		$this->calls[]           = array( 'save_switch_check', $type, $identifier );
+		$this->kept_switch_check = $record;
+	}
+
+	/** @return array<string, mixed> */
+	public function check_switch_readiness( string $type, string $identifier, int $expected_source_revision, string $channel, string $nonce ): array {
+		$this->calls[] = array( 'check_switch_readiness', $type, $identifier, $expected_source_revision, $channel, $nonce );
+
+		return $this->switch_check_result ?? array(
+			'successful'      => true,
+			'code'            => 'ready',
+			'cooldown_active' => false,
+			'record'          => $this->kept_switch_check,
+		);
+	}
+
 	/**
 	 * @param array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}|null $confirmed_return
 	 */

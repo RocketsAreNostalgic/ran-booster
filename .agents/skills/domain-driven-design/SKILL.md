@@ -56,10 +56,16 @@ Apply the upstream viability check before reaching for heavy patterns:
   as `Package`, `DeploymentAttempt` or `ManagedRepository`) over adding new
   wrapper types. Respect `AGENTS.md`'s strict restriction on production LoC and
   concept count.
-- **Evented architecture is not justified by default:** Event sourcing, CQRS
-  command buses and generic migration sagas are explicitly rejected by
-  Booster's decision registers (`PU-001`–`PU-003`, portability decision
-  register) unless a named reconsideration trigger and new evidence arise.
+- **Evented architecture is not justified by default:** Durable migration and
+  switch sagas are explicitly rejected by `PT-004`
+  (`docs/portability-decision-register.md`) and `PU-037`
+  (`docs/package-update-orchestration-decision-register.md`), generic
+  release/branch engines, exact-Reinstall receipt frameworks and widened branch
+  attempts are rejected by `PU-001`–`PU-003`, and event sourcing or generic
+  CQRS command buses do not clear `AGENTS.md`'s low-concept-count policy (with
+  generic command buses excluded by `docs/enhanced-admin-interactions.md` and
+  `docs/characterization/core-v3-c2-c3-operator-journey-map.md`) unless a named
+  reconsideration trigger and new evidence arise.
 
 ## Procedure
 
@@ -78,8 +84,8 @@ Apply the upstream viability check before reaching for heavy patterns:
 3. **Check invariants at the scale where they hold.** In WordPress/MySQL,
    check whether a rule spans multiple rows (`SERIALIZABLE` / locked reads),
    crosses WordPress's non-transactional filesystem boundary (files changed
-   before a DB commit or lock release), or spans two stores (DB option + POSIX
-   secrets file).
+   before a DB commit or lock release), or spans two stores (DB options/tables
+   + POSIX secrets file).
 4. **Run the 3-scenario walk for every new capability or cross-store write.**
    Use the checklist in `docs/domain-boundaries-and-glossary.md`:
    - *Success* (owner, identity, truthful claim);

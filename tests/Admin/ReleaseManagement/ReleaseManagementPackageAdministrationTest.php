@@ -1983,6 +1983,11 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertIsInt( $track_position );
 		self::assertTrue( $switch_position < $readiness_position );
 		self::assertTrue( $readiness_position < $track_position );
+		self::assertStringContainsString( 'ran-booster-release-pane--direct', $html );
+		self::assertStringContainsString( '<div class="ran-booster-release-stack">', $html );
+		self::assertStringNotContainsString( 'Deploy when new packages are released.', $html );
+		self::assertStringNotContainsString( 'aria-labelledby="ran-booster-source-tab-release_asset"', $html );
+		self::assertStringNotContainsString( 'Switch this package back to a Git branch.', $html );
 		self::assertDoesNotMatchRegularExpression( '/<details id="ran-booster-switch-to-branch"[^>]* open\b/', $html );
 		self::assertStringContainsString( '>Switch to branch</h3>', $html );
 		self::assertStringContainsString( 'data-ran-booster-return-lookup', $html );
@@ -1994,7 +1999,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringNotContainsString( 'Branch currently active.', $html );
 	}
 
-	public function test_published_release_branch_view_retains_return_to_branch_recovery(): void {
+	public function test_published_release_branch_view_renders_no_duplicate_return_panel(): void {
 		$controls = ReleaseManagementFixture::controls(
 			new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) )
 		);
@@ -2004,9 +2009,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
 		$html = (string) ob_get_clean();
 
-		self::assertStringNotContainsString( 'Releases currently active.', $html );
-		self::assertStringContainsString( 'Use branch', $html );
-		self::assertStringContainsString( 'Look up', $html );
+		self::assertSame( '', $html );
 	}
 
 	public function test_eligible_branch_transition_action_follows_readiness_and_the_release_track_and_submits_its_form(): void {
@@ -2100,9 +2103,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		ob_start();
 		$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
 		$branch_tab = (string) ob_get_clean();
-		self::assertStringNotContainsString( 'ran-booster-source-switch-bar', $branch_tab );
-		self::assertStringNotContainsString( 'Releases currently active.', $branch_tab );
-		self::assertStringContainsString( 'data-ran-booster-switch-to-branch-panel', $branch_tab );
+		self::assertSame( '', $branch_tab );
 
 		// Branch active: the Branch tab has no bar, the Releases tab has the bar.
 		$branch_package  = new PackageProjection();
@@ -2166,7 +2167,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$package  = new PackageProjection( 'release_asset' );
 		$this->set_conflict_result( 'source_changed' );
 		ob_start();
-		$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
 		$html = (string) ob_get_clean();
 
 		$notices = strpos( $html, 'data-ran-booster-release-notices' );
@@ -2184,7 +2185,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 		$this->set_conflict_result( 'branch_switch_unavailable' );
 		ob_start();
-		$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
 		$html = (string) ob_get_clean();
 		self::assertStringContainsString( 'Booster could not verify the switch to Branch. Reload this page to check the current source.', $html );
 		self::assertStringNotContainsString( 'The WordPress package updater lock blocked', $html );
@@ -4035,20 +4036,21 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$package  = new PackageProjection( 'release_asset', 'plugin', 3, '', 'develop' );
 
 		ob_start();
-		$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
 		$ready_html = (string) ob_get_clean();
 
 		self::assertStringContainsString( 'name="target_branch" value="develop"', $ready_html );
 		self::assertStringContainsString( 'Leave empty to use the repository’s default branch.', $ready_html );
 		self::assertStringContainsString( 'data-ran-booster-return-preflight-action="ran_booster_branch_return_preflight"', $ready_html );
 		self::assertStringContainsString( 'aria-disabled="false">Use branch', $ready_html );
+		self::assertStringNotContainsString( 'ran-booster-release-switch-actions__summary', $ready_html );
 
 		// Policy disabled blocks Use branch with explicit Set Updates to Manual guidance.
 		$disabled_controls = ReleaseManagementFixture::controls(
 			new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', deployment_policy: 'disabled' ) )
 		);
 		ob_start();
-		$disabled_controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
+		$disabled_controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
 		$disabled_html = (string) ob_get_clean();
 		self::assertStringContainsString( 'Set Updates to Manual to switch.', $disabled_html );
 		self::assertStringContainsString( 'aria-disabled="true"', $disabled_html );
@@ -4059,7 +4061,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$unavail_tracking->return_provider_available = false;
 		$unavail_controls                            = ReleaseManagementFixture::controls( $unavail_tracking );
 		ob_start();
-		$unavail_controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
+		$unavail_controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
 		$unavail_html = (string) ob_get_clean();
 		self::assertStringContainsString( 'branch archive support is unavailable', $unavail_html );
 		self::assertStringContainsString( 'aria-disabled="true"', $unavail_html );
@@ -4070,7 +4072,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			updates_forced_off: static fn (): bool => true
 		);
 		ob_start();
-		$forced_controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
+		$forced_controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
 		$forced_html = (string) ob_get_clean();
 		self::assertStringContainsString( 'Updates are turned off by this site&#039;s configuration', $forced_html );
 		self::assertStringContainsString( 'aria-disabled="true"', $forced_html );
@@ -4207,6 +4209,86 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( '<details id="ran-booster-switch-to-branch" class="ran-booster-settings-disclosure ran-booster-switch-disclosure ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure open>', $html );
 		self::assertStringContainsString( 'Branch develop found @ abcdef1.', $html );
 		self::assertStringContainsString( 'name="target_branch" value="develop"', $html );
+
+		// No-JS blank Look up preserves is_default across redirect so it matches JS default-branch copy.
+		$blank_lookup_url = $controls->process_admin_post_request(
+			'return_to_branch',
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'target_branch'            => '',
+				'return_branch_action'     => 'lookup',
+				'_wpnonce'                 => $this->nonce( 'return_to_branch' ),
+			)
+		);
+		$blank_query      = $this->query_of( $blank_lookup_url );
+		self::assertSame( 'return_lookup_default_found', $blank_query['ran_booster_release_result'] ?? null );
+		self::assertSame( 'main', $blank_query['ran_booster_return_branch'] ?? null );
+		self::assertSame( 'abcdef1', $blank_query['ran_booster_release_detail'] ?? null );
+
+		$_GET = $blank_query;
+		ob_start();
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+		$blank_html = (string) ob_get_clean();
+		$_GET       = array();
+
+		self::assertStringContainsString( 'Default branch main found @ abcdef1.', $blank_html );
+		self::assertStringContainsString( 'name="target_branch" value="main"', $blank_html );
+	}
+
+	public function test_return_branch_lookup_ajax_rejects_forbidden_user_wrong_nonces_and_blocked_policies(): void {
+		$tracking     = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
+		$controls     = ReleaseManagementFixture::controls( $tracking );
+		$base_request = array(
+			'expected_type'            => 'plugin',
+			'expected_identifier'      => 'example/example.php',
+			'expected_source_revision' => '3',
+			'target_branch'            => 'develop',
+			'_wpnonce'                 => $this->nonce( 'return_preflight' ),
+		);
+
+		// Forbidden user (missing required capability).
+		$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array( 'update_plugins' );
+		try {
+			$forbidden = $controls->process_return_branch_lookup_request( $base_request );
+		} finally {
+			unset( $GLOBALS['ran_booster_release_management_test_denied_capabilities'] );
+		}
+		self::assertFalse( $forbidden['successful'] );
+		self::assertSame( 'forbidden', $forbidden['code'] );
+
+		// Nonce generated for a different package identifier.
+		$other_package_nonce = wp_create_nonce( $tracking->nonce_action( 'return_preflight', 'plugin', 'other/other.php', 3 ) );
+		$wrong_package       = $controls->process_return_branch_lookup_request(
+			array( '_wpnonce' => $other_package_nonce ) + $base_request
+		);
+		self::assertFalse( $wrong_package['successful'] );
+		self::assertSame( 'invalid_request', $wrong_package['code'] );
+
+		// return_to_branch nonce sent instead of return_preflight nonce.
+		$wrong_purpose = $controls->process_return_branch_lookup_request(
+			array( '_wpnonce' => $this->nonce( 'return_to_branch' ) ) + $base_request
+		);
+		self::assertFalse( $wrong_purpose['successful'] );
+		self::assertSame( 'invalid_request', $wrong_purpose['code'] );
+
+		// Blocked policy: Updates Disabled on the package.
+		$disabled_controls = ReleaseManagementFixture::controls(
+			new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', deployment_policy: 'disabled' ) )
+		);
+		$disabled          = $disabled_controls->process_return_branch_lookup_request( $base_request );
+		self::assertFalse( $disabled['successful'] );
+		self::assertSame( 'policy_disabled', $disabled['code'] );
+
+		// Blocked policy: Updates forced off site-wide (DISALLOW_FILE_MODS).
+		$forced_off_controls = ReleaseManagementFixture::controls(
+			new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) ),
+			updates_forced_off: static fn (): bool => true
+		);
+		$forced_off          = $forced_off_controls->process_return_branch_lookup_request( $base_request );
+		self::assertFalse( $forced_off['successful'] );
+		self::assertSame( 'policy_forced_off', $forced_off['code'] );
 	}
 
 	/** @return array<string, array{int}> */
@@ -4361,7 +4443,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$_GET    = $query;
 		$package = new PackageProjection( 'release_asset', 'plugin', 3, '', 'main' );
 		ob_start();
-		$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
 		$html = (string) ob_get_clean();
 		$_GET = array();
 

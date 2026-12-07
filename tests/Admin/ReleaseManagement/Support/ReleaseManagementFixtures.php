@@ -108,7 +108,8 @@ final class ReleaseManagementFixture {
 		) as $suffix ) {
 			unset( $GLOBALS[ 'ran_booster_release_management_test_' . $suffix ] );
 		}
-		$_GET  = array();
-		$_POST = array();
+		$GLOBALS['ran_booster_storage_test_options'] = array();
+		$_GET                                        = array();
+		$_POST                                       = array();
 	}
 }

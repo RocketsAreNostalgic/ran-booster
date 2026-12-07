@@ -1124,8 +1124,10 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 	}
 
 	/**
-	 * Resolve a target branch (or repository default branch when empty) for the Switch to branch
-	 * panel's Look up action without downloading a package archive.
+	 * Resolve and verify a target branch (or repository default branch when empty) for the
+	 * Switch to branch panel's Look up action via PackageRepositoryRequestResolver::resolve_branch()
+	 * (which verifies the branch through provider archive preparation and immediately discards
+	 * the temporary archive without installing or mutating package state).
 	 *
 	 * @return array{successful:bool,code:string,branch?:string,commit?:string,short_commit?:string,is_default?:bool,rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string}
 	 */
@@ -1186,7 +1188,8 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		try {
 			$resolved = ( new PackageRepositoryRequestResolver( $this->providers ) )->resolve_branch( $request, $trusted_public_lookup );
 		} catch ( Throwable $failure ) {
-			if ( 'Repository identity no longer matches the provider resolution.' === $failure->getMessage() ) {
+			if ( $failure instanceof RuntimeException
+				&& PackageRepositoryRequestResolver::CODE_REPOSITORY_IDENTITY_MISMATCH === $failure->getCode() ) {
 				return self::preview_error( DeploymentOutcome::CODE_PROVIDER_REPOSITORY_CHANGED );
 			}
 

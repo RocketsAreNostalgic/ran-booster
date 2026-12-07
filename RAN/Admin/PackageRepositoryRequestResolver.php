@@ -33,6 +33,7 @@ use RuntimeException;
  * }
  */
 final readonly class PackageRepositoryRequestResolver {
+	public const CODE_REPOSITORY_IDENTITY_MISMATCH = 1;
 
 	public function __construct( private ProviderRegistry $providers ) {
 	}
@@ -364,7 +365,10 @@ final readonly class PackageRepositoryRequestResolver {
 		// A supplied ID is an expectation; the fresh provider descriptor stays authoritative.
 		if ( null !== $target['expected_repository_id'] && '' !== $target['expected_repository_id']
 			&& ! hash_equals( $target['expected_repository_id'], $repository->provider_repository_id ) ) {
-			throw new RuntimeException( 'Repository identity no longer matches the provider resolution.' );
+			throw new RuntimeException(
+				'Repository identity no longer matches the provider resolution.',
+				self::CODE_REPOSITORY_IDENTITY_MISMATCH
+			);
 		}
 
 		$effective_credential_id = $trusted_public_lookup

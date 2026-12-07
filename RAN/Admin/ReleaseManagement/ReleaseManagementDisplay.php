@@ -15,7 +15,7 @@ use Throwable;
 /**
  * @internal Contributes release-specific state and actions to Core-owned package pages.
  * @phpstan-type ReturnConfirmation array{branch:string,commit:string,short_commit:string,branch_version:string,installed_version:string,relationship:'newer'|'same'|'older',version_relationship:'newer'|'same'|'older',is_older:bool,return_nonce:string,confirmed_return_nonce:string}
- * @phpstan-type ReturnLookup array{branch:string,commit:string,short_commit:string,is_default:bool,message:string}
+ * @phpstan-type ReturnLookup array{branch:string,short_commit:string,is_default:bool,message:string}
  */
 final class ReleaseManagementDisplay {
 	private const ELIGIBILITY_RECHECK_QUERY_KEY = 'ran_booster_release_recheck';
@@ -272,6 +272,7 @@ final class ReleaseManagementDisplay {
 					<?php echo $pane_header; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured markup rendered by this class. ?>
 				</header>
 			<?php } ?>
+			<div class="ran-booster-release-stack">
 			<?php if ( 'release_asset' === $source ) { ?>
 				<?php
 				$switch_to_branch_open = $subdirectory_incompatible
@@ -432,6 +433,7 @@ final class ReleaseManagementDisplay {
 				</div>
 				</div>
 			</details></div>
+			</div>
 		</section>
 		<div data-ran-booster-ui-disclosure="package-release-track" data-ran-booster-ui-disclosure-density="prominent">
 		<details id="ran-booster-release-track-settings" class="ran-booster-settings-disclosure ran-booster-release-track-section ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure<?php echo 'release_asset' === $source || '' !== $browse_message || array() !== $browse_candidates ? ' open' : ''; ?>>
@@ -891,33 +893,13 @@ final class ReleaseManagementDisplay {
 
 			$this->render_settings( $package, $status, $page_url, $selected_channel, $nonce_actions, $eligibility_recheck, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, $release_immutable, $return_notice_html, $return_lookup, $return_branch_input );
 
-		} elseif ( 'branch' === $selected_source && $this->is_projection( $package ) ) {
-			if ( 'release_asset' === $package->source() ) {
-
-				$this->render_return_to_branch(
-					$package,
-					$nonce_actions['return_to_branch'] ?? null,
-					'' !== $return_notice_html ? $return_notice_html : $operation_notice_html,
-					null !== $status && 'automatic' === $status->deployment_policy(),
-					$updates_forced_off,
-					null !== $status && 'disabled' === $status->deployment_policy(),
-					! $return_provider_available,
-					\RAN\Deployment\PackageSourceGate::pauses( \RAN\PackageSource::BRANCH ),
-					$nonce_actions['return_preflight'] ?? '',
-					$return_confirmation,
-					add_query_arg( array( 'source_view' => 'release_asset' ), $page_url ),
-					$return_lookup,
-					$return_branch_input
-				);
-
-			} elseif ( '' !== $operation_notice_html ) {
-				?>
-				<div class="ran-booster-release-notices" data-ran-booster-release-notices>
-					<?php // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Retain the public named-parameter contract. Captured trusted admin operation notice. ?>
-					<?php echo $operation_notice_html; ?>
-				</div>
-				<?php
-			}
+		} elseif ( 'branch' === $selected_source && $this->is_projection( $package ) && 'release_asset' !== $package->source() && '' !== $operation_notice_html ) {
+			?>
+			<div class="ran-booster-release-notices" data-ran-booster-release-notices>
+				<?php // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Retain the public named-parameter contract. Captured trusted admin operation notice. ?>
+				<?php echo $operation_notice_html; ?>
+			</div>
+			<?php
 		}
 	}
 
@@ -953,7 +935,7 @@ final class ReleaseManagementDisplay {
 		$branch_value          = '' !== trim( $return_branch_input )
 			? trim( $return_branch_input )
 			: ( null !== $return_lookup && '' !== trim( $return_lookup['branch'] ) ? trim( $return_lookup['branch'] ) : $retained_branch );
-		$summary_text          = __( 'Switch this package back to a Git branch. Installs the chosen branch build and sets Updates to Manual; existing webhook settings stay unchanged.', 'ran-booster' );
+		$summary_text          = '';
 		$tooltip_text          = __( 'Branch switching is temporarily unavailable.', 'ran-booster' );
 		if ( ! $enabled ) {
 			$summary_text = __( 'Branch cannot be selected because source transition controls are temporarily unavailable.', 'ran-booster' );
@@ -979,7 +961,7 @@ final class ReleaseManagementDisplay {
 		$showing_confirm     = null !== $return_confirmation && $ready && null !== $nonce_action;
 		$lookup_message      = null !== $return_lookup ? $return_lookup['message'] : '';
 		?>
-		<div class="ran-booster-release-return" data-ran-booster-switch-to-branch-panel data-ran-booster-return-subdirectory="<?php echo esc_attr( $retained_subdirectory ); ?>" data-ran-booster-return-cancel-url="<?php echo esc_url( $cancel_href ); ?>">
+		<div class="ran-booster-release-return" data-ran-booster-switch-to-branch-panel>
 			<div class="ran-booster-return-step ran-booster-return-step--choose" data-ran-booster-return-step="choose"<?php echo $showing_confirm ? ' hidden' : ''; ?>>
 				<?php if ( '' !== $operation_notice_html || ! $enabled ) { ?>
 					<div class="ran-booster-release-notices"<?php echo '' !== $operation_notice_html ? ' data-ran-booster-release-notices' : ''; ?>>
@@ -990,7 +972,6 @@ final class ReleaseManagementDisplay {
 						<?php } ?>
 					</div>
 				<?php } ?>
-				<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-return-error data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning" role="alert" hidden><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-return-error-message></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
 				<?php if ( $automatic_policy ) { ?>
 					<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
 						<p><?php esc_html_e( 'Returning resets Automatic to Manual. Existing repository webhook configuration is unchanged.', 'ran-booster' ); ?></p>
@@ -1000,7 +981,9 @@ final class ReleaseManagementDisplay {
 					<?php if ( $ready ) { ?>
 						<?php $this->admin_post_fields( 'return_to_branch', $package, $nonce_action ); ?>
 					<?php } ?>
-					<p class="ran-booster-release-switch-actions__summary"><?php echo esc_html( $summary_text ); ?></p>
+					<?php if ( '' !== $summary_text ) { ?>
+						<p class="ran-booster-release-switch-actions__summary"><?php echo esc_html( $summary_text ); ?></p>
+					<?php } ?>
 					<div class="ran-booster-release-return__branch-field">
 						<label for="ran-booster-return-target-branch" class="ran-booster-release-return__branch-label"><?php esc_html_e( 'Target branch', 'ran-booster' ); ?></label>
 						<div class="ran-booster-release-return__branch-row">

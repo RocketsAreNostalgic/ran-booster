@@ -26,20 +26,11 @@ $storage_status_labels        = array(
 	'unsupported'             => __( 'Unavailable', 'ran-booster' ),
 	'pending_verification'    => __( 'Verification pending', 'ran-booster' ),
 );
-$storage_status_classes       = array(
-	'path_configured'         => 'neutral',
-	'storage_healthy'         => 'ok',
-	'storage_needs_attention' => 'warning',
-	'setup_available'         => 'warning',
-	'manual_required'         => 'warning',
-	'unsupported'             => 'error',
-	'pending_verification'    => 'pending',
-);
 $storage_status_intents       = array(
 	'path_configured'         => 'none',
 	'storage_healthy'         => 'stable',
 	'storage_needs_attention' => 'medium',
-	'setup_available'         => 'medium',
+	'setup_available'         => 'none',
 	'manual_required'         => 'medium',
 	'unsupported'             => 'high',
 	'pending_verification'    => 'informational',
@@ -69,7 +60,8 @@ $shows_storage_override       = in_array( $storage_status, array( 'storage_needs
 	&& null === ( $secrets_storage['config_alternatives'] ?? null );
 $has_storage_details          = in_array( $storage_status, array( 'path_configured', 'storage_healthy', 'storage_needs_attention' ), true );
 // The Card rests closed only while storage is healthy and nothing needs a decision; every other state, and any recovery route, opens it.
-$storage_card_open = 'storage_healthy' !== $storage_status || null !== $storage_recovery;
+$storage_card_open           = 'storage_healthy' !== $storage_status || null !== $storage_recovery;
+$storage_self_config_warning = __( 'When you configure credential storage yourself, you are responsible for keeping it private. Choose a directory outside every location the web server serves, including aliases, and verify it stays private.', 'ran-booster' );
 
 ?>
 	<?php
@@ -81,8 +73,8 @@ $storage_card_open = 'storage_healthy' !== $storage_status || null !== $storage_
 				<p class="description"><strong><?php esc_html_e( 'Diagnostic code:', 'ran-booster' ); ?></strong> <code><?php echo esc_html( $storage_reason_code ); ?></code></p>
 			<?php } ?>
 
-			<?php if ( $shows_storage_override || null !== $secrets_storage['config_alternatives'] || 'manual' === $storage_path_source ) { ?>
-				<p class="description"><?php esc_html_e( 'When you configure credential storage yourself, you are responsible for keeping it private. Choose a directory outside every location the web server serves, including aliases, and verify it stays private.', 'ran-booster' ); ?></p>
+			<?php if ( $shows_storage_override || ( null !== $secrets_storage['config_alternatives'] && 'setup_available' !== $storage_status ) || 'manual' === $storage_path_source ) { ?>
+				<p class="description"><?php echo esc_html( $storage_self_config_warning ); ?></p>
 			<?php } ?>
 
 			<?php if ( $storage_setup_unavailable || $storage_adopt_unavailable || $storage_reset_unavailable ) { ?>
@@ -217,6 +209,9 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 				<details data-ran-booster-ui-disclosure-fallback class="ran-booster-onboarding__storage-manual ran-booster-disclosure" <?php echo esc_attr( 'manual_required' === $storage_status ? 'open' : '' ); ?>>
 					<summary><?php echo esc_html( $secrets_storage['can_provision'] ? __( 'Custom setup instructions', 'ran-booster' ) : __( 'Manual setup instructions', 'ran-booster' ) ); ?></summary>
 					<div class="ran-booster-disclosure__body" data-ran-booster-ui-disclosure-content>
+						<?php if ( 'setup_available' === $storage_status ) { ?>
+							<p class="description"><?php echo esc_html( $storage_self_config_warning ); ?></p>
+						<?php } ?>
 						<p><?php echo esc_html( $secrets_storage['manual_preflight'] ); ?></p>
 						<p><?php esc_html_e( 'Use an absolute private directory on durable local storage. It must be owned by PHP, readable and writable by PHP, and mode 0700; Booster manages ran-booster-store.json within it.', 'ran-booster' ); ?></p>
 						<ol>
@@ -348,7 +343,9 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 			<?php } ?>
 			<p class="ran-booster-onboarding__storage-documentation">
 				<a href="<?php echo esc_url( $credential_storage_documentation_url ); ?>"><?php esc_html_e( 'Learn how Booster manages credentials and keys', 'ran-booster' ); ?></a>
+				<?php if ( 'setup_available' !== $storage_status ) { ?>
 					<span aria-hidden="true"> · </span><a href="<?php echo esc_url( str_replace( '#ran-booster-credential-storage', '#ran-booster-manual-storage-override', $credential_storage_documentation_url ) ); ?>"><?php esc_html_e( 'Manual storage override', 'ran-booster' ); ?></a>
+				<?php } ?>
 			</p>
 		<?php
 		$card_body        = (string) ob_get_clean();

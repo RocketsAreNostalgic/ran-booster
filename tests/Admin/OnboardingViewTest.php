@@ -622,14 +622,14 @@ final class OnboardingViewTest extends TestCase {
 	 */
 	public function test_storage_card_default_state_covers_every_storage_state(): void {
 		$expected = array(
-			'storage_healthy'         => array( false, 'Storage healthy' ),
-			'path_configured'         => array( true, 'Path configured' ),
-			'storage_needs_attention' => array( true, 'Storage needs attention' ),
-			'setup_available'         => array( true, 'Setup available' ),
-			'manual_required'         => array( true, 'Needs attention' ),
-			'unsupported'             => array( true, 'Unavailable' ),
-			'pending_verification'    => array( true, 'Verification pending' ),
-			'an_unknown_state'        => array( true, 'Status unknown' ),
+			'storage_healthy'         => array( false, 'Storage healthy', 'stable' ),
+			'path_configured'         => array( true, 'Path configured', 'none' ),
+			'storage_needs_attention' => array( true, 'Storage needs attention', 'medium' ),
+			'setup_available'         => array( true, 'Setup available', 'none' ),
+			'manual_required'         => array( true, 'Needs attention', 'medium' ),
+			'unsupported'             => array( true, 'Unavailable', 'high' ),
+			'pending_verification'    => array( true, 'Verification pending', 'informational' ),
+			'an_unknown_state'        => array( true, 'Status unknown', 'none' ),
 		);
 		foreach ( $expected as $status => $row ) {
 			$message = 'Strapline for ' . $status . '.';
@@ -638,12 +638,12 @@ final class OnboardingViewTest extends TestCase {
 			self::assertSame( $row[0] ? 1.0 : 0.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details[@open])' ), $status . ' default state' );
 			self::assertSame( 1, substr_count( $html, $message ), $status . ' strapline appears once' );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details/summary/span[@data-ran-booster-ui-disclosure-heading="h3"]/span[@class="ran-booster-troubleshooting__entry-description" and .=' . "'" . $message . "'" . '])' ), $status . ' strapline in the header' );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details/summary/span[@data-ran-booster-ui-disclosure-meta]/span[@data-ran-booster-storage-status="' . $status . '" and .="' . $row[1] . '"])' ), $status . ' badge in the header' );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details/summary/span[@data-ran-booster-ui-disclosure-meta]/span[@data-ran-booster-storage-status="' . $status . '" and @data-ran-booster-badge-intent="' . $row[2] . '" and .="' . $row[1] . '"])' ), $status . ' badge in the header' );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage"][@data-ran-booster-ui-disclosure="settings-card" and @data-ran-booster-ui-disclosure-density="prominent"])' ), $status );
 			self::assertStringNotContainsString( 'Storage details', $html, $status );
 			// Only the manual-location route keeps its own disclosure; the plain facts are flattened.
 			self::assertSame( in_array( $status, array( 'storage_needs_attention', 'manual_required' ), true ) ? 1.0 : 0.0, $xpath->evaluate( 'count(//details//details)' ), $status . ' nested disclosures' );
-			self::assertSame( 2.0, $xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure-content]/p[@class="ran-booster-onboarding__storage-documentation"]/a)' ), $status . ' links stay in the body' );
+			self::assertSame( 'setup_available' === $status ? 1.0 : 2.0, $xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure-content]/p[@class="ran-booster-onboarding__storage-documentation"]/a)' ), $status . ' links stay in the body' );
 			self::assertSame( in_array( $status, array( 'path_configured', 'storage_healthy', 'storage_needs_attention' ), true ) ? 1.0 : 0.0, $xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure-content]/dl[@class="ran-booster-onboarding__storage-facts"])' ), $status . ' facts in the body' );
 			self::assertSame( 0.0, $xpath->evaluate( 'count(//dl[ancestor::details[2]])' ), $status );
 		}
@@ -1753,7 +1753,7 @@ final class OnboardingViewTest extends TestCase {
 			'path_configured'         => array( 'Path configured', 'none', 'neutral' ),
 			'storage_healthy'         => array( 'Storage healthy', 'stable', 'ok' ),
 			'storage_needs_attention' => array( 'Storage needs attention', 'medium', 'warning' ),
-			'setup_available'         => array( 'Setup available', 'medium', 'warning' ),
+			'setup_available'         => array( 'Setup available', 'none', 'neutral' ),
 			'manual_required'         => array( 'Needs attention', 'medium', 'warning' ),
 			'unsupported'             => array( 'Unavailable', 'high', 'error' ),
 			'pending_verification'    => array( 'Verification pending', 'informational', 'pending' ),
@@ -2444,5 +2444,38 @@ final class OnboardingViewTest extends TestCase {
 			'Only needed for private repositories or Push-to-Deploy. Booster can create it when you add your first credential or webhook secret.',
 			trim( (string) $allowed_xpath->evaluate( 'string(//li[@data-ran-booster-onboarding-step="storage"]//p[@class="ran-booster-onboarding__step-description"])' ) )
 		);
+	}
+
+	public function test_overview_dashboard_storage_card_renders_neutral_badge_and_truthful_copy_when_file_mods_are_disabled(): void {
+		$result = \RAN\Secrets\SecretsStorageProvisioningResult::setup_available( '/canary-private/ran-booster-store.json' );
+		$html   = $this->render_view(
+			null,
+			null,
+			array(
+				'view'            => 'dashboard',
+				'plugins_url'     => '/plugins',
+				'themes_url'      => '/themes',
+				'activity_url'    => '/activity',
+				'storage_summary' => array(
+					'status'             => $result->status(),
+					'reason_code'        => $result->code(),
+					'message'            => $result->message(),
+					'url'                => 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage',
+					'file_mods_disabled' => true,
+				),
+			)
+		);
+		$xpath  = $this->storage_xpath( $html );
+
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-onboarding-storage-heading"]//span[@data-ran-booster-storage-status="setup_available" and @data-ran-booster-badge-intent="none" and contains(@class,"is-none-intent") and .="Setup available"])' )
+		);
+		self::assertSame(
+			'Credentials and secure storage are only needed for private repositories or Push-to-Deploy.',
+			trim( (string) $xpath->evaluate( 'string(//section[@aria-labelledby="ran-booster-onboarding-storage-heading"]//div[@class="ran-booster-settings-section__body"]/p[1])' ) )
+		);
+		self::assertStringNotContainsString( 'Booster can create', $html );
+		self::assertStringNotContainsString( 'canary-private', $html );
 	}
 }

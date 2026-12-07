@@ -2806,9 +2806,9 @@ final class DashboardIndexRoutingTest extends TestCase {
 	public function test_overview_storage_summary_projects_pathless_status_and_settings_url(): void {
 		$_GET['tab'] = 'overview';
 		foreach ( array(
-			'setup_available' => array( \RAN\Secrets\SecretsStorageProvisioningResult::setup_available( '/private/secrets.json' ), 'setup_available' ),
-			'storage_healthy' => array( \RAN\Secrets\SecretsStorageProvisioningResult::storage_healthy( '/private/secrets.json', 'manual' ), 'storage_healthy' ),
-			'pending'         => array( \RAN\Secrets\SecretsStorageProvisioningResult::pending_verification( '/private/secrets.json' ), 'pending_verification' ),
+			'setup_available' => array( \RAN\Secrets\SecretsStorageProvisioningResult::setup_available( '/canary-private/secrets.json' ), 'setup_available' ),
+			'storage_healthy' => array( \RAN\Secrets\SecretsStorageProvisioningResult::storage_healthy( '/canary-private/secrets.json', 'manual' ), 'storage_healthy' ),
+			'pending'         => array( \RAN\Secrets\SecretsStorageProvisioningResult::pending_verification( '/canary-private/secrets.json' ), 'pending_verification' ),
 		) as $label => list( $result, $expected_status ) ) {
 			$provisioner = $this->createStub( \RAN\Secrets\SecretsStorageProvisioner::class );
 			$provisioner->method( 'status' )->willReturn( $result );
@@ -2819,7 +2819,16 @@ final class DashboardIndexRoutingTest extends TestCase {
 			self::assertArrayHasKey( 'file_mods_disabled', $summary, $label );
 			self::assertArrayNotHasKey( 'can_provision', $summary, $label );
 			self::assertArrayNotHasKey( 'action_url', $summary, $label );
-			self::assertStringNotContainsString( 'private', (string) wp_json_encode( $summary ), $label );
+			$encoded = (string) wp_json_encode( $summary );
+			self::assertStringNotContainsString( 'canary-private', $encoded, $label );
+			self::assertStringNotContainsString( 'secrets.json', $encoded, $label );
+			if ( 'setup_available' === $expected_status ) {
+				self::assertSame(
+					'Credentials and secure storage are only needed for private repositories or Push-to-Deploy.',
+					$summary['message'],
+					$label
+				);
+			}
 		}
 	}
 

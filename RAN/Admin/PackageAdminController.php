@@ -290,6 +290,11 @@ final class PackageAdminController {
 				throw new LogicException( 'Package operations are not configured.' );
 			}
 			$operation = PackageOperation::from_input( $action, $request );
+			$readopt   = 'unlink' === $operation->operation
+				&& $this->enabled( $request, 'readopt' )
+				&& PackageStatusProjection::can_readopt( $operation->package_type )
+				? $this->capture_readopt_target( $operation )
+				: null;
 			$reinstall = 'edit' === $operation->operation
 				&& $this->enabled( $request, 'reinstall_after_save' );
 			$result    = $this->operations->execute( $operation );
@@ -399,7 +404,12 @@ final class PackageAdminController {
 		}
 		if ( in_array( $status, array( 'unlinked', 'deleted' ), true ) ) {
 
-			return $this->success_redirect( $operation, (string) $operation->identifier, $list_arguments );
+			return $this->success_redirect(
+				$operation,
+				(string) $operation->identifier,
+				$list_arguments,
+				readopt: 'unlinked' === $status ? $readopt : null
+			);
 		}
 		if ( 'conflict' === $status ) {
 			status_header( 409 );
@@ -1031,19 +1041,63 @@ final class PackageAdminController {
 	}
 
 	/**
-	 * @param array<string, string>                   $list_arguments
-	 * @param array{code:string,retry_at:int|null}|null $rate_limit Provider code and retry time for a save that skipped a rate-limited check.
+	 * Capture verified provider, repository, and optional subdirectory from the stored
+	 * package record before unlink removes management (#1515). Never trusts POST values.
+	 *
+	 * @return array{provider?: string, repository?: string, subdirectory?: string}|null
 	 */
-	private function success_redirect( PackageOperation $operation, Package|string $package, array $list_arguments, bool $install_another = false, bool $return_to_settings = false, ?string $result_operation = null, bool $check_branch = false, ?array $rate_limit = null, bool $check_release = false ): string {
+	private function capture_readopt_target( PackageOperation $operation ): ?array {
+		if ( null === $operation->identifier || '' === $operation->identifier ) {
+			return null;
+		}
+		try {
+			$package = 'plugin' === $operation->package_type
+				? $this->plugins?->booster_plugin_from_file( $operation->identifier )
+				: $this->themes?->booster_theme_from_stylesheet( $operation->identifier );
+		} catch ( Throwable ) {
+			return null;
+		}
+		if ( ! $package instanceof Package ) {
+			return null;
+		}
+
+		$captured = array();
+		$provider = $package->get_provider_code();
+		if ( is_string( $provider ) && '' !== trim( $provider ) ) {
+			$captured['provider'] = trim( $provider );
+		}
+		$repository = trim( (string) $package->get_repository() );
+		if ( '' !== $repository ) {
+			$captured['repository'] = $repository;
+		}
+		try {
+			$subdirectory = PackageDirectory::normalize( $package->get_subdirectory() );
+		} catch ( InvalidArgumentException ) {
+			$subdirectory = null;
+		}
+		if ( null !== $subdirectory && '' !== $subdirectory ) {
+			$captured['subdirectory'] = $subdirectory;
+		}
+
+		return $captured;
+	}
+
+	/**
+	 * @param array<string, string>                                                $list_arguments
+	 * @param array{code:string,retry_at:int|null}|null                            $rate_limit Provider code and retry time for a save that skipped a rate-limited check.
+	 * @param array{provider?: string, repository?: string, subdirectory?: string}|null $readopt Verified stored repository metadata for a post-unlink re-adoption redirect (#1515).
+	 */
+	private function success_redirect( PackageOperation $operation, Package|string $package, array $list_arguments, bool $install_another = false, bool $return_to_settings = false, ?string $result_operation = null, bool $check_branch = false, ?array $rate_limit = null, bool $check_release = false, ?array $readopt = null ): string {
 		$identifier = $package instanceof Package ? $package->get_identifier() : $package;
 		if ( ! is_string( $identifier ) || '' === $identifier ) {
 			throw new LogicException( 'The deployed package identity is unavailable.' );
 		}
 		$type               = $operation->package_type;
 		$result_operation ??= $operation->operation;
+		$is_readopt         = 'unlink' === $operation->operation && null !== $readopt;
 
 		$args = array(
-			'page'                      => $install_another ? 'ran-booster-' . $type . 's-create' : 'ran-booster-' . $type . 's',
+			'page'                      => ( $install_another || $is_readopt ) ? 'ran-booster-' . $type . 's-create' : 'ran-booster-' . $type . 's',
 			'ran_booster_result'        => $result_operation,
 			'ran_booster_package'       => $identifier,
 			'_ran_booster_notice_nonce' => wp_create_nonce( self::success_nonce_action( $type, $result_operation, $identifier, $rate_limit ) ),
@@ -1055,6 +1109,17 @@ final class PackageAdminController {
 		if ( $install_another ) {
 			$args['provider']    = (string) $operation->provider_code;
 			$args['open_picker'] = '1';
+		} elseif ( $is_readopt ) {
+			$args['connect'] = $identifier;
+			if ( isset( $readopt['provider'] ) ) {
+				$args['provider'] = $readopt['provider'];
+			}
+			if ( isset( $readopt['repository'] ) ) {
+				$args['repository'] = $readopt['repository'];
+			}
+			if ( isset( $readopt['subdirectory'] ) ) {
+				$args['subdirectory'] = $readopt['subdirectory'];
+			}
 		} elseif ( in_array( $operation->operation, array( 'install', 'edit' ), true ) || $return_to_settings ) {
 			$args['package'] = $identifier;
 			if ( $check_branch && $package instanceof Package ) {

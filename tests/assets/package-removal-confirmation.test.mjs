@@ -161,3 +161,153 @@ test('package-removal initialization is idempotent', () => {
 	assert.equal(fixture.listeners.size, listenerCount);
 	assert.equal(fixture.form.dataset.ranBoosterPackageRemovalBound, 'true');
 });
+
+function readoptFixture({ hydrated = true } = {}) {
+	const linkListeners = [];
+	const link = {
+		dataset: {},
+		addEventListener(type, listener) {
+			if (type === 'click') {
+				linkListeners.push(listener);
+			}
+		},
+	};
+	const readoptInput = {
+		disabled: true,
+		removedAttributes: [],
+		value: '0',
+		removeAttribute(name) {
+			this.removedAttributes.push(name);
+		},
+	};
+	const confirmation = {
+		focused: false,
+		focus() {
+			this.focused = true;
+		},
+	};
+	const unlinkForm = {
+		querySelector(selector) {
+			if (selector === '[data-ran-booster-package-removal-confirm]') {
+				return confirmation;
+			}
+			if (
+				selector ===
+				'[data-ran-booster-readopt-input], input[name="ran_booster[readopt]"]'
+			) {
+				return readoptInput;
+			}
+			return null;
+		},
+	};
+	const trigger = hydrated
+		? {
+				expanded: 'false',
+				clicked: 0,
+				getAttribute(name) {
+					return name === 'aria-expanded' ? this.expanded : null;
+				},
+				click() {
+					this.clicked += 1;
+					this.expanded = 'true';
+				},
+			}
+		: null;
+	const details = { open: false };
+	const scrollCalls = [];
+	const host = {
+		scrollIntoView(options) {
+			scrollCalls.push(options);
+		},
+		querySelector(selector) {
+			if (selector === '[data-ran-booster-unlink-form]') {
+				return unlinkForm;
+			}
+			if (
+				selector ===
+				'[role="button"][aria-expanded], button[aria-expanded]'
+			) {
+				return trigger;
+			}
+			if (
+				selector === ':scope > details:not([open]), details:not([open])'
+			) {
+				return details.open ? null : details;
+			}
+			return null;
+		},
+	};
+	const doc = {
+		activeElement: null,
+		querySelector(selector) {
+			return selector ===
+				'[data-ran-booster-ui-disclosure="package-danger-zone"]'
+				? host
+				: null;
+		},
+		querySelectorAll(selector) {
+			return selector === '[data-ran-booster-readopt-shortcut]'
+				? [link]
+				: [];
+		},
+	};
+
+	return {
+		confirmation,
+		details,
+		doc,
+		link,
+		linkListeners,
+		readoptInput,
+		scrollCalls,
+		trigger,
+	};
+}
+
+test('clicking the re-adopt shortcut opens hydrated Danger zone, enables readopt, scrolls smoothly, and focuses confirmation', () => {
+	const fixture = readoptFixture({ hydrated: true });
+	const initialize = loadFunction('initReadoptShortcuts')(fixture.doc);
+	initialize();
+
+	assert.equal(fixture.linkListeners.length, 1);
+	let prevented = false;
+	fixture.linkListeners[0]({
+		preventDefault() {
+			prevented = true;
+		},
+	});
+
+	assert.equal(prevented, true);
+	assert.equal(fixture.trigger.clicked, 1);
+	assert.equal(fixture.trigger.expanded, 'true');
+	assert.equal(fixture.readoptInput.disabled, false);
+	assert.deepEqual(fixture.readoptInput.removedAttributes, ['disabled']);
+	assert.equal(fixture.readoptInput.value, '1');
+	assert.deepEqual(fixture.scrollCalls, [
+		{ behavior: 'smooth', block: 'nearest' },
+	]);
+	assert.equal(fixture.confirmation.focused, true);
+});
+
+test('clicking the re-adopt shortcut opens native details fallback and initializes idempotently', () => {
+	const fixture = readoptFixture({ hydrated: false });
+	const initialize = loadFunction('initReadoptShortcuts')(fixture.doc);
+	initialize();
+	initialize();
+
+	assert.equal(fixture.linkListeners.length, 1);
+	assert.equal(fixture.link.dataset.ranBoosterReadoptShortcutBound, 'true');
+
+	let prevented = false;
+	fixture.linkListeners[0]({
+		preventDefault() {
+			prevented = true;
+		},
+	});
+
+	assert.equal(prevented, true);
+	assert.equal(fixture.details.open, true);
+	assert.equal(fixture.readoptInput.disabled, false);
+	assert.equal(fixture.readoptInput.value, '1');
+	assert.equal(fixture.confirmation.focused, true);
+});

@@ -253,6 +253,20 @@ $readiness_package_id   = isset( $identifier_value ) && is_string( $identifier_v
 $readiness_session_key  = '' !== $readiness_package_type && '' !== $readiness_package_id
 	? 'branch:' . $readiness_package_type . ':' . $readiness_package_id
 	: '';
+$readopt_url            = $is_package_edit
+	&& null !== $repository_confirm_notice
+	&& 'different' === $repository_confirm_notice['outcome']
+	&& '' !== $readiness_package_id
+	&& \RAN\Admin\PackageStatusProjection::can_readopt( $readiness_package_type )
+	? add_query_arg(
+		array(
+			'page'    => $package_view->get_page_slug(),
+			'package' => rawurlencode( $readiness_package_id ),
+			'readopt' => '1',
+		) + array_map( 'rawurlencode', is_array( $package_return_args ?? null ) ? $package_return_args : array() ),
+		$package_view->get_admin_url()
+	) . '#ran-booster-danger-zone'
+	: null;
 // Escaped HTML; the attention and no-push states link to the repository's webhook setup, which the Manage webhooks button also opens.
 $webhook_message = match ( true ) {
 	$published_release_source => esc_html__( 'Pushes are ignored while Releases is active.', 'ran-booster' ),
@@ -352,6 +366,11 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 				<?php if ( null !== $repository_confirm_notice ) { ?>
 					<div id="ran-booster-repository-confirm-result" class="notice notice-<?php echo esc_attr( $repository_confirm_notice['intent'] ); ?> inline ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $repository_confirm_notice['intent'] ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $repository_confirm_notice['intent'] ); ?>" role="status" tabindex="-1">
 						<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo wp_kses_post( $repository_confirm_notice['html'] ); ?></p></div>
+						<?php if ( null !== $readopt_url ) { ?>
+							<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
+								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', true, true ) . ' ran-wp-ui-notice__action-button' ); ?>" href="<?php echo esc_url( $readopt_url ); ?>" data-ran-booster-readopt-shortcut><?php esc_html_e( 'Stop managing and adopt again', 'ran-booster' ); ?></a>
+							</div>
+						<?php } ?>
 						<?php \RAN\Admin\Component\NoticeIcon::print_intent( $repository_confirm_notice['intent'] ); ?>
 					</div>
 				<?php } ?>

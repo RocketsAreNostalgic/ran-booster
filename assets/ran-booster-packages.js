@@ -111,11 +111,19 @@
 						delete button.dataset.ranBoosterSaveAndCheckBound;
 					}
 				});
+			document
+				.querySelectorAll?.('[data-ran-booster-readopt-shortcut]')
+				.forEach(function (link) {
+					if (link.dataset) {
+						delete link.dataset.ranBoosterReadoptShortcutBound;
+					}
+				});
 		}
 		initPackageLeaveGuard();
 		if (restored) {
 			initPackageSourceUnsavedGuard();
 			initPackageSaveAndCheck();
+			initReadoptShortcuts();
 		}
 	});
 
@@ -140,6 +148,7 @@
 		initPackageSaveAndCheck();
 		initPackageRowReinstallTooltips();
 		initConfirmedPackageRemovals();
+		initReadoptShortcuts();
 		initPackageUpdateProgress();
 	}
 
@@ -1236,6 +1245,102 @@
 					}
 				});
 				synchronize();
+			});
+	}
+
+	function initReadoptShortcuts() {
+		document
+			.querySelectorAll?.('[data-ran-booster-readopt-shortcut]')
+			?.forEach(function (link) {
+				if (link.dataset?.ranBoosterReadoptShortcutBound === 'true') {
+					return;
+				}
+				if (link.dataset) {
+					link.dataset.ranBoosterReadoptShortcutBound = 'true';
+				}
+
+				link.addEventListener('click', function (event) {
+					const host = document.querySelector(
+						'[data-ran-booster-ui-disclosure="package-danger-zone"]'
+					);
+					if (!host) {
+						return;
+					}
+					const unlinkForm =
+						host.querySelector('[data-ran-booster-unlink-form]') ||
+						host.querySelector(
+							'form[data-ran-booster-confirmed-package-removal]'
+						);
+					const confirmation = unlinkForm?.querySelector(
+						'[data-ran-booster-package-removal-confirm]'
+					);
+					if (!unlinkForm || !confirmation) {
+						return;
+					}
+
+					event.preventDefault();
+
+					const trigger = host.querySelector(
+						'[role="button"][aria-expanded], button[aria-expanded]'
+					);
+					if (trigger?.getAttribute?.('aria-expanded') === 'false') {
+						trigger.click?.();
+					} else {
+						const details = host.querySelector(
+							':scope > details:not([open]), details:not([open])'
+						);
+						if (!trigger && details) {
+							details.open = true;
+						}
+					}
+
+					let readoptInput = unlinkForm.querySelector(
+						'[data-ran-booster-readopt-input], input[name="ran_booster[readopt]"]'
+					);
+					if (readoptInput) {
+						readoptInput.disabled = false;
+						readoptInput.removeAttribute?.('disabled');
+						readoptInput.value = '1';
+					} else if (typeof document.createElement === 'function') {
+						readoptInput = document.createElement('input');
+						readoptInput.type = 'hidden';
+						readoptInput.name = 'ran_booster[readopt]';
+						readoptInput.value = '1';
+						readoptInput.setAttribute(
+							'data-ran-booster-readopt-input',
+							''
+						);
+						unlinkForm.appendChild?.(readoptInput);
+					}
+
+					const reducedMotion =
+						typeof window !== 'undefined' &&
+						typeof window.matchMedia === 'function' &&
+						window.matchMedia('(prefers-reduced-motion: reduce)')
+							.matches;
+					const scrollTarget =
+						typeof host.scrollIntoView === 'function'
+							? host
+							: confirmation;
+					scrollTarget.scrollIntoView?.({
+						behavior: reducedMotion ? 'auto' : 'smooth',
+						block: 'nearest',
+					});
+					confirmation.focus?.();
+					const ownerDoc = confirmation.ownerDocument;
+					if (
+						typeof window !== 'undefined' &&
+						typeof window.requestAnimationFrame === 'function' &&
+						ownerDoc &&
+						ownerDoc.activeElement !== confirmation
+					) {
+						window.requestAnimationFrame(function () {
+							if (ownerDoc.activeElement !== confirmation) {
+								confirmation.focus?.();
+							}
+						});
+					}
+				});
 			});
 	}
 

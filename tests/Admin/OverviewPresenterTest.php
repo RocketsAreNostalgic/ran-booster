@@ -33,10 +33,54 @@ final class OverviewPresenterTest extends TestCase {
 		$result  = $this->present( $plugins, $themes );
 		self::assertSame(
 			array(
-				'plugins'  => 1,
-				'themes'   => 1,
-				'disabled' => 1,
-				'complete' => true,
+				'plugins'    => 1,
+				'themes'     => 1,
+				'disabled'   => 1,
+				'complete'   => true,
+				'indicators' => array(
+					array(
+						'key'      => 'source',
+						'label'    => 'Update source',
+						'segments' => array(
+							array(
+								'key'   => 'branch',
+								'label' => 'Branch',
+								'tone'  => 'source-branch',
+								'count' => 2,
+							),
+						),
+					),
+					array(
+						'key'      => 'updates',
+						'label'    => 'Updates',
+						'segments' => array(
+							array(
+								'key'   => 'manual',
+								'label' => 'Manual',
+								'tone'  => 'pending',
+								'count' => 1,
+							),
+							array(
+								'key'   => 'disabled',
+								'label' => 'Disabled',
+								'tone'  => 'muted',
+								'count' => 1,
+							),
+						),
+					),
+					array(
+						'key'      => 'wordpress',
+						'label'    => 'WordPress',
+						'segments' => array(
+							array(
+								'key'   => 'inactive',
+								'label' => 'Inactive',
+								'tone'  => 'muted',
+								'count' => 2,
+							),
+						),
+					),
+				),
 			),
 			$result['inventory']
 		);
@@ -58,10 +102,11 @@ final class OverviewPresenterTest extends TestCase {
 		$result  = $this->present( $plugins, $themes );
 		self::assertSame(
 			array(
-				'plugins'  => null,
-				'themes'   => 1,
-				'disabled' => null,
-				'complete' => false,
+				'plugins'    => null,
+				'themes'     => 1,
+				'disabled'   => null,
+				'complete'   => false,
+				'indicators' => null,
 			),
 			$result['inventory']
 		);
@@ -256,7 +301,7 @@ final class OverviewPresenterTest extends TestCase {
 			}
 			$plugins[] = $plugin;
 		}
-		$row                      = static fn ( string $slug, string $status, string $facts ): object => (object) array(
+		$row                      = static fn ( string $slug, string $status, string $facts, string $sort_at = '2026-12-05 10:00:00' ): object => (object) array(
 			'context_key'      => hash( 'sha256', "plugin\0$slug/$slug.php\0$token\0" ),
 			'provider'         => 'gh',
 			'subject_type'     => 'plugin',
@@ -264,38 +309,61 @@ final class OverviewPresenterTest extends TestCase {
 			'adoption_token'   => $token,
 			'correlation'      => "corr-$slug",
 			'status'           => $status,
+			'reason'           => 'download_timed_out',
+			'sort_at'          => $sort_at,
 			'facts'            => $facts,
 		);
 		$connection->read_results = array(
 			array(),
 			array(
-				$row( 'review', 'incomplete', '{"deployment_attempt_id":41,"deployment_resolved_at":null}' ),
-				$row( 'failed', 'failed', '{"deployment_attempt_id":40}' ),
-				$row( 'clear', 'succeeded', '{"deployment_attempt_id":39}' ),
+				$row( 'review', 'incomplete', '{"deployment_attempt_id":41,"deployment_resolved_at":null}', '2026-12-05 11:30:00' ),
+				$row( 'failed', 'failed', '{"deployment_attempt_id":40}', '2026-12-05 12:15:00' ),
+				$row( 'clear', 'succeeded', '{"deployment_attempt_id":39}', '2026-12-05 13:00:00' ),
 			),
 		);
-		$credential               = static fn ( string $stage ): array => array(
-			'provider_label' => 'GitHub',
-			'label'          => $stage,
-			'badge_label'    => "badge-$stage",
-			'stage'          => $stage,
-			'url'            => "/credentials-$stage",
+		$credential               = static fn ( string $provider_label, string $stage, string $expires_at ): array => array(
+			'provider_label'       => $provider_label,
+			'label'                => $stage . '-token',
+			'badge_label'          => "badge-$stage",
+			'stage'                => $stage,
+			'effective_expires_at' => $expires_at,
+			'url'                  => '/credentials?view=credentials&replace_credential=' . $stage,
 		);
 		$credentials              = array(
 			'status' => 'captured',
-			'total'  => 5,
-			'items'  => array( $credential( 'warning' ), $credential( 'expired' ), $credential( 'urgent' ), $credential( 'expired' ), $credential( 'urgent' ) ),
+			'total'  => 6,
+			'items'  => array(
+				$credential( 'GitHub', 'warning', '2026-12-20T00:00:00Z' ),
+				$credential( 'GitHub', 'expired', '2026-11-10T00:00:00Z' ),
+				$credential( 'GitHub', 'expired', '2026-11-01T00:00:00Z' ),
+				$credential( 'GitHub', 'urgent', '2026-12-08T00:00:00Z' ),
+				$credential( 'Bitbucket', 'expired', '2026-11-05T00:00:00Z' ),
+				$credential( 'Bitbucket', 'urgent', '2026-12-09T00:00:00Z' ),
+			),
 		);
 		$result                   = $this->present( $this->plugins( $plugins ), $this->themes( array() ), new ActivityStore( $connection ), $credentials );
 		$attention                = $result['attention'];
 		self::assertTrue( $attention['updates_available'] );
+		// 2 update tiles (Failed, Review) + 4 credential buckets (GitHub expired grouped, GitHub urgent, Bitbucket expired, Bitbucket urgent) + 1 warning = 7 tiles; capped at 5.
 		self::assertSame( 7, $attention['total'] );
 		self::assertSame( 1, $attention['hidden_critical'] );
-		self::assertSame( array( 'Failed', 'Review', 'GitHub: expired', 'GitHub: urgent', 'GitHub: expired' ), array_column( $attention['items'], 'label' ) );
-		self::assertSame( array( 'Update failed', 'Needs review', 'badge-expired', 'badge-urgent', 'badge-expired' ), array_column( $attention['items'], 'badge' ) );
+		self::assertSame(
+			array( 'Failed', 'Review', 'GitHub: 2 credentials', 'GitHub: urgent-token', 'Bitbucket: expired-token' ),
+			array_column( $attention['items'], 'label' )
+		);
+		// Update failure reads "Update failed" alone with no cause suffix; credential rows use "Credential expired" / "Credential expiring".
+		self::assertSame(
+			array( 'Update failed', 'Needs review', 'Credential expired', 'Credential expiring', 'Credential expired' ),
+			array_column( $attention['items'], 'badge' )
+		);
+		self::assertSame(
+			array( '2026-12-05 12:15:00', '2026-12-05 11:30:00', '2026-11-01', '2026-12-08', '2026-11-05' ),
+			array_column( $attention['items'], 'time' )
+		);
 		self::assertSame( array( true, true, true, true, true ), array_column( $attention['items'], 'critical' ) );
 		self::assertSame( $result['activity_url'] . '&activity_package=' . rawurlencode( (string) wp_json_encode( array( 'gh', 'plugin', 'failed/failed.php' ) ) ), $attention['items'][0]['url'] );
 		self::assertSame( $result['activity_url'] . '&attempt=41&reference=corr-review', $attention['items'][1]['url'] );
+		self::assertSame( '/credentials?view=credentials', $attention['items'][2]['url'], 'Grouped credential tile opens the provider credentials list without replace_credential.' );
 		self::assertSame( $credentials, $result['credential_expiry'] );
 		self::assertSame( $result['activity_url'], $attention['more_url'], 'Hidden credential rows alone keep Activity.' );
 		$keys = array_map( static fn ( string $slug ): string => hash( 'sha256', "plugin\0$slug/$slug.php\0$token\0" ), array( 'failed', 'review', 'clear' ) );
@@ -303,14 +371,17 @@ final class OverviewPresenterTest extends TestCase {
 
 		$result = $this->present( $this->plugins( $plugins ), $this->themes( array() ), null, $credentials );
 		self::assertFalse( $result['attention']['updates_available'] );
-		self::assertSame( array( 'badge-expired', 'badge-urgent', 'badge-expired', 'badge-urgent', 'badge-warning' ), array_column( $result['attention']['items'], 'badge' ) );
+		self::assertSame(
+			array( 'Credential expired', 'Credential expiring', 'Credential expired', 'Credential expiring', 'Credential expiring' ),
+			array_column( $result['attention']['items'], 'badge' )
+		);
 	}
 
-	public function test_the_count_opens_the_filtered_list_of_hidden_updates_plugins_first(): void {
+	public function test_grouped_failed_updates_show_count_newest_failure_time_and_filtered_list_url(): void {
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$token                                   = 'gh:repository-1:11111111-1111-4111-8111-111111111111';
 		$fields                                  = array_fill_keys( array( 'Name', 'PluginURI', 'Version', 'Description', 'Author', 'AuthorURI', 'TextDomain', 'DomainPath', 'Title', 'AuthorName' ), '' ) + array( 'Network' => false );
-		$failed                                  = static function ( string $type, string $identity ) use ( $token ): object {
+		$failed                                  = static function ( string $type, string $identity, string $sort_at ) use ( $token ): object {
 			return (object) array(
 				'context_key'      => hash( 'sha256', "$type\0$identity\0$token\0" ),
 				'subject_type'     => $type,
@@ -319,31 +390,212 @@ final class OverviewPresenterTest extends TestCase {
 				'provider'         => 'gh',
 				'correlation'      => $identity,
 				'status'           => 'failed',
+				'sort_at'          => $sort_at,
 				'facts'            => '{"deployment_attempt_id":1}',
 			);
 		};
-		$theme                                   = new class() extends Theme {
-			public function get_identifier(): mixed {
-				return 'failing-theme';
+		$themes                                  = array();
+		foreach ( array( 'theme-a', 'theme-b' ) as $theme_slug ) {
+			$theme = new class( $theme_slug ) extends Theme {
+				public function __construct( private string $slug = '' ) {}
+				public function get_identifier(): mixed {
+					return $this->slug;
+				}
+			};
+			$theme->set_adoption_token( $token );
+			$themes[] = $theme;
+		}
+		$plugins = array();
+		for ( $index = 0; $index < 3; ++$index ) {
+			$plugins[] = Plugin::from_wp_array( "p$index/p$index.php", $fields );
+			$plugins[ $index ]->set_adoption_token( $token );
+		}
+		$connection               = new ActivityConnection();
+		$connection->read_results = array(
+			array(),
+			array(
+				$failed( 'plugin', 'p0/p0.php', '2026-12-05 09:00:00' ),
+				$failed( 'plugin', 'p1/p1.php', '2026-12-05 14:45:00' ),
+				$failed( 'plugin', 'p2/p2.php', '2026-12-05 11:20:00' ),
+				$failed( 'theme', 'theme-a', '2026-12-04 08:15:00' ),
+				$failed( 'theme', 'theme-b', '2026-12-05 16:00:00' ),
+			),
+		);
+		$attention                = $this->present( $this->plugins( $plugins ), $this->themes( $themes ), new ActivityStore( $connection ) )['attention'];
+
+		self::assertSame( 2, $attention['total'] );
+		self::assertSame( '3 plugins', $attention['items'][0]['label'] );
+		self::assertSame( 'Update failed', $attention['items'][0]['badge'] );
+		self::assertSame( '2026-12-05 14:45:00', $attention['items'][0]['time'] );
+		self::assertStringEndsWith( 'admin.php?page=ran-booster-plugins&attention=failed', $attention['items'][0]['url'] );
+
+		self::assertSame( '2 themes', $attention['items'][1]['label'] );
+		self::assertSame( 'Update failed', $attention['items'][1]['badge'] );
+		self::assertSame( '2026-12-05 16:00:00', $attention['items'][1]['time'] );
+		self::assertStringEndsWith( 'admin.php?page=ran-booster-themes&attention=failed', $attention['items'][1]['url'] );
+	}
+
+	public function test_package_indicators_classify_working_copies_automatic_unavailable_and_wordpress_state(): void {
+		$root = sys_get_temp_dir() . '/ran-booster-overview-wc-' . bin2hex( random_bytes( 6 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated working-copy fixture.
+		mkdir( $root . '/wc-plugin/.git', 0700, true );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated process defines WP_PLUGIN_DIR for working-copy probe test.
+		define( 'WP_PLUGIN_DIR', $root );
+		$GLOBALS['ran_booster_bulk_active_plugins'] = array( 'rel-plugin/rel-plugin.php' );
+		try {
+			$release_auto = $this->createStub( Plugin::class );
+			$release_auto->method( 'get_provider_code' )->willReturn( 'gh' );
+			$release_auto->method( 'get_provider_repository_id' )->willReturn( '1' );
+			$release_auto->method( 'get_repository' )->willReturn( new \RAN\ManagedRepository( 'gh', 'owner/rel', '1', 'main', false, null ) );
+			$release_auto->method( 'get_identifier' )->willReturn( 'rel-plugin/rel-plugin.php' );
+			$release_auto->method( 'get_source' )->willReturn( \RAN\PackageSource::RELEASE_ASSET );
+			$release_auto->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::AUTOMATIC );
+			$release_auto->method( 'get_display_name' )->willReturn( 'Release Plugin' );
+
+			$branch_auto = $this->createStub( Plugin::class );
+			$branch_auto->method( 'get_provider_code' )->willReturn( 'gh' );
+			$branch_auto->method( 'get_provider_repository_id' )->willReturn( '2' );
+			$branch_auto->method( 'get_repository' )->willReturn( new \RAN\ManagedRepository( 'gh', 'owner/branch', '2', 'main', false, null ) );
+			$branch_auto->method( 'get_identifier' )->willReturn( 'branch-plugin/branch-plugin.php' );
+			$branch_auto->method( 'get_source' )->willReturn( \RAN\PackageSource::BRANCH );
+			$branch_auto->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::AUTOMATIC );
+			$branch_auto->method( 'get_display_name' )->willReturn( 'Branch Plugin' );
+
+			$working_copy = $this->createStub( Plugin::class );
+			$working_copy->method( 'get_provider_code' )->willReturn( 'gh' );
+			$working_copy->method( 'get_provider_repository_id' )->willReturn( '3' );
+			$working_copy->method( 'get_repository' )->willReturn( new \RAN\ManagedRepository( 'gh', 'owner/wc', '3', 'main', false, null ) );
+			$working_copy->method( 'get_identifier' )->willReturn( 'wc-plugin/wc-plugin.php' );
+			$working_copy->method( 'get_source' )->willReturn( \RAN\PackageSource::BRANCH );
+			$working_copy->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::MANUAL );
+			$working_copy->method( 'get_display_name' )->willReturn( 'Working Copy' );
+
+			$disabled_theme = $this->createStub( Theme::class );
+			$disabled_theme->method( 'get_provider_code' )->willReturn( 'gh' );
+			$disabled_theme->method( 'get_provider_repository_id' )->willReturn( '4' );
+			$disabled_theme->method( 'get_repository' )->willReturn( new \RAN\ManagedRepository( 'gh', 'owner/disabled', '4', 'main', false, null ) );
+			$disabled_theme->method( 'get_identifier' )->willReturn( 'disabled-theme' );
+			$disabled_theme->method( 'get_source' )->willReturn( \RAN\PackageSource::BRANCH );
+			$disabled_theme->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::DISABLED );
+			$disabled_theme->method( 'get_display_name' )->willReturn( 'Disabled Theme' );
+
+			$plugins = $this->plugins( array( $release_auto, $branch_auto, $working_copy ) );
+			$themes  = $this->themes( array( $disabled_theme ) );
+			$secrets = $this->createStub( \RAN\Secrets\SecretsFile::class );
+			$secrets->method( 'webhook_profiles' )->willReturn( array() );
+			$readiness = new \RAN\Admin\WebhookManagement\WebhookReadiness(
+				$plugins,
+				$themes,
+				$secrets,
+				$this->createStub( \RAN\Storage\Database::class ),
+				static fn (): bool => true,
+				static fn (): string => 'http://site.local/wp-json/ran-booster/v1/webhooks/gh'
+			);
+			$tabs      = array(
+				array(
+					'key'      => 'gh',
+					'label'    => 'GitHub',
+					'url'      => '/gh',
+					'active'   => false,
+					'provider' => true,
+				),
+			);
+			foreach ( array( 'portability', 'documentation', 'troubleshooting' ) as $key ) {
+				$tabs[] = array(
+					'key'      => $key,
+					'label'    => $key,
+					'url'      => '/' . $key,
+					'active'   => false,
+					'provider' => false,
+				);
 			}
-		};
-		$theme->set_adoption_token( $token );
-		foreach ( array(
-			5 => 'admin.php?page=ran-booster-themes&attention=failed',
-			6 => 'admin.php?page=ran-booster-plugins&attention=failed',
-		) as $count => $expected ) {
-			$plugins = array();
-			$rows    = array( $failed( 'theme', 'failing-theme' ) );
-			for ( $index = 0; $index < $count; ++$index ) {
-				$plugins[] = Plugin::from_wp_array( "p$index/p$index.php", $fields );
-				$plugins[ $index ]->set_adoption_token( $token );
-				$rows[] = $failed( 'plugin', "p$index/p$index.php" );
-			}
-			$connection               = new ActivityConnection();
-			$connection->read_results = array( array(), $rows );
-			$attention                = $this->present( $this->plugins( $plugins ), $this->themes( array( $theme ) ), new ActivityStore( $connection ) )['attention'];
-			self::assertSame( $count + 1, $attention['total'] );
-			self::assertStringEndsWith( $expected, $attention['more_url'] );
+			$overview = ( new OnboardingPresenter( $readiness ) )->build_overview( $tabs, '/install-plugin', '/install-theme', $plugins, $themes, null );
+
+			self::assertSame(
+				array(
+					array(
+						'key'      => 'source',
+						'label'    => 'Update source',
+						'segments' => array(
+							array(
+								'key'   => 'releases',
+								'label' => 'Releases',
+								'tone'  => 'source-releases',
+								'count' => 1,
+							),
+							array(
+								'key'   => 'branch',
+								'label' => 'Branch',
+								'tone'  => 'source-branch',
+								'count' => 2,
+							),
+							array(
+								'key'   => 'working_copy',
+								'label' => 'Working copy',
+								'tone'  => 'warning',
+								'count' => 1,
+							),
+						),
+					),
+					array(
+						'key'      => 'updates',
+						'label'    => 'Updates',
+						'segments' => array(
+							array(
+								'key'   => 'automatic',
+								'label' => 'Automatic',
+								'tone'  => 'ok',
+								'count' => 1,
+							),
+							array(
+								'key'   => 'automatic_unavailable',
+								'label' => 'Automatic, unavailable',
+								'tone'  => 'neutral',
+								'count' => 1,
+							),
+							array(
+								'key'   => 'manual',
+								'label' => 'Manual',
+								'tone'  => 'pending',
+								'count' => 1,
+							),
+							array(
+								'key'   => 'disabled',
+								'label' => 'Disabled',
+								'tone'  => 'muted',
+								'count' => 1,
+							),
+						),
+					),
+					array(
+						'key'      => 'wordpress',
+						'label'    => 'WordPress',
+						'segments' => array(
+							array(
+								'key'   => 'active',
+								'label' => 'Active',
+								'tone'  => 'ok',
+								'count' => 1,
+							),
+							array(
+								'key'   => 'inactive',
+								'label' => 'Inactive',
+								'tone'  => 'muted',
+								'count' => 3,
+							),
+						),
+					),
+				),
+				$overview['inventory']['indicators']
+			);
+		} finally {
+			unset( $GLOBALS['ran_booster_bulk_active_plugins'] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated working-copy fixture cleanup.
+			rmdir( $root . '/wc-plugin/.git' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated working-copy fixture cleanup.
+			rmdir( $root . '/wc-plugin' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated working-copy fixture cleanup.
+			rmdir( $root );
 		}
 	}
 
@@ -385,6 +637,7 @@ final class OverviewPresenterTest extends TestCase {
 			self::assertSame( array( 'Branch sources were allowed for another site address' ), array_column( $attention['items'], 'label' ), 'The count lives only in the card.' );
 			self::assertSame( array( 'Paused' ), array_column( $attention['items'], 'badge' ) );
 			self::assertSame( array( false ), array_column( $attention['items'], 'critical' ) );
+			self::assertSame( array( null ), array_column( $attention['items'], 'time' ), 'Paused rows are settings, not events, and show no time.' );
 			self::assertStringEndsWith( 'page=ran-booster-settings#ran-booster-general-branch_sources', $attention['items'][0]['url'] );
 
 			self::assertSame( array(), $this->present( $this->plugins( array() ), $this->themes( array() ) )['paused'], 'No counts, no lines.' );
@@ -407,6 +660,18 @@ final class OverviewPresenterTest extends TestCase {
 				}
 				return $this->packages;
 			}
+			public function all_deployment_plugins( ?\RAN\PackageSource $source = null ): array {
+				if ( null === $this->packages ) {
+					throw new RuntimeException( 'Unavailable' );
+				}
+				$result = array();
+				foreach ( $this->packages as $index => $package ) {
+					if ( null === $source || $package->get_source() === $source ) {
+						$result[ 'plugin-' . $index ] = $package;
+					}
+				}
+				return $result;
+			}
 		};
 	}
 
@@ -425,6 +690,18 @@ final class OverviewPresenterTest extends TestCase {
 				$result = array();
 				foreach ( $this->packages as $index => $package ) {
 					$result[ 'theme-' . $index ] = $package;
+				}
+				return $result;
+			}
+			public function all_deployment_themes( ?\RAN\PackageSource $source = null ): array {
+				if ( null === $this->packages ) {
+					throw new RuntimeException( 'Unavailable' );
+				}
+				$result = array();
+				foreach ( $this->packages as $index => $package ) {
+					if ( null === $source || $package->get_source() === $source ) {
+						$result[ 'theme-' . $index ] = $package;
+					}
 				}
 				return $result;
 			}

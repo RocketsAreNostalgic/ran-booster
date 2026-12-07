@@ -920,6 +920,51 @@ single column at `782px`. The superseded multi-column
 `.ran-booster-package-row__details-grid--branch` classes and CSS rules are
 retired (#1464).
 
+### Overview named static additions (#966)
+
+Overview (`views/onboarding.php`, `views/overview-dashboard.php`,
+`assets/ran-booster-onboarding.css`) adds four owner-authorised static patterns
+built solely from existing tokens and primitives, with no new `@wordpress/ui`
+runtime component or tone and no new persistent state (#966, #1464):
+
+- **Needs attention row and amber border:** Needs attention renders only when at
+  least one condition or unavailable state qualifies, as an open-by-default,
+  non-dismissible prominent disclosure (`data-ran-booster-ui-disclosure="overview-attention"`,
+  `CollapsibleCard` with native `<details open>` fallback and a count `StatusBadge`
+  in the header meta slot). The card uses the built danger border
+  (`data-ran-booster-ui-disclosure-tone="danger"`) when any item is critical and
+  the static Booster CSS class `.ran-booster-overview-attention--warning`
+  (`--ran-booster-status-warning-border`) when every item is a warning. Each
+  condition sits in a bordered row (`.ran-booster-overview-attention__row`) with
+  a decorative `NoticeIcon`, bold title or grouped count, plain-text condition
+  underneath (no badges on rows; failures read `"Update failed"` alone), an
+  event time only where an event exists (failed/needs-review updates and
+  credential expiry; paused, webhook and repository-identity rows show no time),
+  and one secondary `Review` button.
+- **Large total numeral:** Plugins and Themes counts in the Managed packages
+  card use the static numeral style `.ran-booster-overview-package-count`
+  (`28px`, tabular numerals; allowlisted as a stat numeral in
+  `AdminAssetContractTest`), replacing the retired `"Updates disabled: N"` line
+  while retaining `#1111`'s paused source lines under a divider rule when a
+  source switch is off and preserving the unavailable state when inventory is
+  incomplete.
+- **Proportion bar:** Managed packages renders three ordered indicators
+  (`Update source`, `Updates`, `WordPress`) with a decorative
+  `aria-hidden="true"` bar (`.ran-booster-overview-proportion-bar`) and an
+  accessible text legend carrying every non-zero count. Zero-count states are
+  omitted from both bar and legend. State colours come solely from existing
+  tokens (`Automatic, unavailable` uses the neutral tone matching `#890`;
+  `Working copy` uses the amber warning token and reads the shared `#889`
+  `TargetWorkingCopy` probe).
+- **Underlined card headers and stacked group:** Overview and onboarding cards
+  reuse `.ran-booster-settings-section__header` and
+  `.ran-booster-settings-section__body` from `65-package-settings.css`
+  (including the heading-and-badge row on Secure credential storage) so every
+  card header carries the same full-width underline without a second header
+  style. On the Overview dashboard, Git providers stacks over Secure credential
+  storage inside `.ran-booster-overview-stack` so the pair occupies one grid
+  slot beside Recent Activity and Managed packages and wraps as a single unit.
+
 ### Type scale
 
 Booster uses the WordPress design-system type scale, the same one Jetpack Boost

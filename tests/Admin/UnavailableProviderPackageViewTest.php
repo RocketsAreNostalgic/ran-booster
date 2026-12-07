@@ -1098,7 +1098,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertStringContainsString( 'Making local edits? Choose Disabled.', $html );
 		self::assertStringContainsString( 'Push-to-Deploy setting', $html );
 		self::assertStringContainsString( 'Manual and Automatic can overwrite local changes when an update or reinstall runs.', $html );
-		self::assertStringContainsString( 'tab=gh#ran-booster-webhook-secrets-heading', $html );
+		self::assertStringContainsString( 'tab=gh&amp;panel=push-to-deploy#ran-booster-webhook-secrets-heading', $html );
 	}
 
 	public function test_deployment_policy_hides_local_warning_when_automation_is_disabled(): void {

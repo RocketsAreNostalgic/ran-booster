@@ -10,27 +10,29 @@
 
 defined( 'WPINC' ) || die;
 
-$push_to_deploy_documentation_url = admin_url( 'admin.php?page=ran-booster&tab=documentation#ran-booster-push-to-deploy' );
-$push_to_deploy_provider_url      = admin_url( 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '#ran-booster-webhook-secrets-heading' );
-$provider_unavailable             = isset( $provider_unavailable ) && true === $provider_unavailable;
-$release_automation               = isset( $package_automation_source ) && 'release_asset' === $package_automation_source;
-$automatic_available              = $release_automation || $provider_webhook_available;
-$package_field_grid               = isset( $package_field_layout ) && 'grid' === $package_field_layout;
-$package_field_form               = isset( $package_field_form ) && is_string( $package_field_form )
+$push_to_deploy_documentation_path = 'admin.php?page=ran-booster&tab=documentation#ran-booster-push-to-deploy';
+$push_to_deploy_provider_path      = 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '&panel=push-to-deploy#ran-booster-webhook-secrets-heading';
+$push_to_deploy_documentation_url  = is_multisite() ? network_admin_url( $push_to_deploy_documentation_path ) : admin_url( $push_to_deploy_documentation_path );
+$push_to_deploy_provider_url       = is_multisite() ? network_admin_url( $push_to_deploy_provider_path ) : admin_url( $push_to_deploy_provider_path );
+$provider_unavailable              = isset( $provider_unavailable ) && true === $provider_unavailable;
+$release_automation                = isset( $package_automation_source ) && 'release_asset' === $package_automation_source;
+$automatic_available               = $release_automation || $provider_webhook_available;
+$package_field_grid                = isset( $package_field_layout ) && 'grid' === $package_field_layout;
+$package_field_form                = isset( $package_field_form ) && is_string( $package_field_form )
 	? $package_field_form
 	: '';
-$operation_layout                 = ! empty( $package_operation_layout );
-$policy_source_toggle             = ! empty( $package_policy_source_toggle );
-$policy_labelled_by               = isset( $package_policy_labelled_by ) && is_string( $package_policy_labelled_by ) && '' !== trim( $package_policy_labelled_by )
+$operation_layout                  = ! empty( $package_operation_layout );
+$policy_source_toggle              = ! empty( $package_policy_source_toggle );
+$policy_labelled_by                = isset( $package_policy_labelled_by ) && is_string( $package_policy_labelled_by ) && '' !== trim( $package_policy_labelled_by )
 	? trim( $package_policy_labelled_by )
 	: '';
-$policy_description_id            = '' !== $policy_labelled_by ? 'ran-booster-deployment-policy-description' : '';
-$operation_notice_html            = isset( $package_operation_notice_html ) && is_string( $package_operation_notice_html )
+$policy_description_id             = '' !== $policy_labelled_by ? 'ran-booster-deployment-policy-description' : '';
+$operation_notice_html             = isset( $package_operation_notice_html ) && is_string( $package_operation_notice_html )
 	? $package_operation_notice_html
 	: '';
-$branch_policy_description        = __( 'Manual waits for an administrator. Automatic deploys on push.', 'ran-booster' );
-$show_development_safety_notice   = ! empty( $development_environment_detected );
-$hide_development_safety_notice   = \RAN\Deployment\DeploymentPolicy::DISABLED->value === $deployment_policy;
+$branch_policy_description         = __( 'Manual waits for an administrator. Automatic deploys on push.', 'ran-booster' );
+$show_development_safety_notice    = ! empty( $development_environment_detected );
+$hide_development_safety_notice    = \RAN\Deployment\DeploymentPolicy::DISABLED->value === $deployment_policy;
 
 $render_development_safety_notice = static function () use ( $show_development_safety_notice, $hide_development_safety_notice, $release_automation, $provider_webhook_available, $push_to_deploy_provider_url, $push_to_deploy_documentation_url ): void {
 	if ( $show_development_safety_notice ) {

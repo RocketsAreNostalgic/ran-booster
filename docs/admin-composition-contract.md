@@ -1188,6 +1188,18 @@ they apply to, and keeps Save and Apply in one predictable place.
     (`.ran-booster-readiness-actions__end`, `margin-inline-start: auto`, hidden
     when empty) for secondary panel-level reference links such as the release
     setup guide trigger (#965).
+12. Push-to-Deploy card footer band
+    (`.ran-booster-card-footer.ran-booster-repository-webhook-management__actions`):
+    sits at the bottom of the Repository page's **Push-to-Deploy** card with
+    start-aligned lifecycle actions (`Set up`, `Validate`, `Remove`, with
+    `Remove` last in danger outline style) and an end-aligned static secondary
+    **Manual setup** button (`.ran-booster-repository-webhook-management__actions-end`,
+    `margin-inline-start: auto`) opening the shared Manual setup dialog. This
+    is an explicit action-placement exception separating automated remote
+    lifecycle actions from the manual setup trigger. When the site cannot
+    receive webhooks (`WebhookReadiness` reports any site reason), all four
+    buttons are disabled and reference the card's single site info notice via
+    `aria-describedby` (#1418).
 
 | Surface | Screen | Placement |
 | --- | --- | --- |
@@ -1197,7 +1209,7 @@ they apply to, and keeps Save and Apply in one predictable place.
 | Card footer band | Install plugin and theme, Package operation | Start, primary first; shown only for a Branch source |
 | Card footer band | Troubleshooting Logging capture actions | Start, Delete capture last |
 | Card footer band | Troubleshooting Diagnostics and Diagnostic report | Start, primary first |
-| Disclosure footer band | Repository Webhook management, inside the Webhook setup disclosure | Start, Remove last |
+| Card footer band | Repository Push-to-Deploy (`Set up`, `Validate`, `Remove`, end-aligned `Manual setup`) | Start (`Remove` last), with end-aligned static secondary `Manual setup` exception |
 | Disclosure footer band | Edit plugin and theme, Release readiness (`Check now`, `Checked <time>`, end slot) | Start, primary first, with end-aligned reference slot |
 | Heading row | Managed Plugins and Themes, Install another | End of the heading row |
 | Heading row | Overview, Return to onboarding | End of the heading row |
@@ -1691,13 +1703,39 @@ hook.
 
 ## Provider repository surface
 
-Core owns and renders the provider repository table. Its internal webhook
-controls enrich rows and render the selected-repository panel only when the
-selected provider resolves both `RepositoryWebhookLifecycle` and
-`WebhookNormalizer` to the same registered aggregate. Core validates the
-resulting rows and preserves the fixed
-`core:webhook-management` action. Providers and administration add-ons may
-extend those normalized rows through one structured filter:
+Core owns and renders the provider repository table and selected-repository
+page. The selected-repository page uses the two-column layout shared with the
+package edit screen: a main column with **Packages (n)** (read-only table of
+connected packages with Package, Update source, Updates `StatusBadge` linked to
+`#ran-booster-deployment-policy`, and WordPress state including `Parent of
+active`), **Push-to-Deploy** (state badge in the heading, one delivery state
+line, management credential and webhook secret selectors, and footer band with
+`Set up`, `Validate`, `Remove`, and end-aligned `Manual setup`), optional
+**Repository details** from `ran_booster_provider_repository_rows` (hidden when
+empty), and a right **Repository summary** sidebar reusing the package summary
+markup (Push-to-Deploy state, Last verified, Packages count with `%d of %d set
+to Automatic`, Webhook secret in use, `Open repository`, and `View activity`).
+The legacy repository detail `Status`/`Branch`/`Releases` tabs, Integration
+status card (removing the dead "Add repository secret" link, #1412), Management
+history card, and the `ran_booster_admin_repository_release_sections` action hook
+were removed (#1418). `WebhookDisplayModel::history_details()` remains active
+for the repository list.
+
+Manual setup (`views/provider/manual-setup.php`) opens inside the shared
+`@wordpress/ui` `Dialog` (`ranBoosterOpenDialog`) with built modal chrome and
+no bottom Close button, and renders the exact same steps inline when JavaScript
+is disabled or when the selected provider does not implement automated webhook
+management. Its Secret row and the provider webhook-secret modal share
+`views/provider/secret-field.php` (masked input, embedded visibility toggle
+hidden and disabled while empty, and copy icon button disabled while empty so a
+saved secret is never shown or copied).
+
+Core's internal webhook controls enrich rows and render the selected-repository
+panel only when the selected provider resolves both `RepositoryWebhookLifecycle`
+and `WebhookNormalizer` to the same registered aggregate. Core validates the
+resulting rows and preserves the fixed `core:webhook-management` action.
+Providers and administration add-ons may extend those normalized rows through
+one structured filter:
 
 ```php
 $rows = apply_filters(

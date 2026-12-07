@@ -8,11 +8,18 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /** @var array<string, mixed> $model */
 /** @var string $form_attributes */
-$disabled           = true === ( $model['disabled'] ?? false );
-$file_mods_disabled = true === ( $model['file_mods_disabled'] ?? false );
-$profile_disabled   = $disabled || true === ( $model['webhook_profile_disabled'] ?? false );
-$result_notices     = is_array( $model['result'] ?? null ) ? array( $model['result'] ) : array();
-$webhooks_url       = is_string( $model['webhooks_url'] ?? null ) && '' !== $model['webhooks_url'] ? $model['webhooks_url'] : null;
+/** @var string $site_notice_id */
+/** @var bool $manual_setup_available */
+/** @var string $manual_disabled_reason */
+$disabled               = true === ( $model['disabled'] ?? false );
+$file_mods_disabled     = true === ( $model['file_mods_disabled'] ?? false );
+$profile_disabled       = $disabled || true === ( $model['webhook_profile_disabled'] ?? false );
+$result_notices         = is_array( $model['result'] ?? null ) ? array( $model['result'] ) : array();
+$webhooks_url           = is_string( $model['webhooks_url'] ?? null ) && '' !== $model['webhooks_url'] ? $model['webhooks_url'] : null;
+$site_notice_id         = isset( $site_notice_id ) && is_string( $site_notice_id ) ? $site_notice_id : '';
+$site_blocked           = '' !== $site_notice_id;
+$manual_setup_available = isset( $manual_setup_available ) && true === $manual_setup_available;
+$manual_disabled_reason = isset( $manual_disabled_reason ) && is_string( $manual_disabled_reason ) ? $manual_disabled_reason : '';
 
 $render_result_notices = static function () use ( $result_notices, $webhooks_url ): void {
 	?>
@@ -54,16 +61,27 @@ $render_result_notices = static function () use ( $result_notices, $webhooks_url
 	<?php
 };
 
-$panel_part = isset( $panel_part ) && 'actions' === $panel_part ? 'actions' : 'form';
+$panel_part = isset( $panel_part ) && in_array( $panel_part, array( 'actions', 'cleanup', 'result' ), true ) ? $panel_part : 'form';
 $form_id    = 'repository-webhook-management-form';
 
-$render_operation_buttons = static function () use ( $model, $disabled, $form_id ): void {
+if ( 'result' === $panel_part ) {
+	$render_result_notices();
+	return;
+}
+
+$render_operation_buttons = static function () use ( $model, $disabled, $form_id, $site_notice_id, $site_blocked ): void {
 	foreach ( $model['operations'] as $operation ) {
-		$operation_disabled = $disabled || true === ( $operation['disabled'] ?? false );
+		$operation_disabled = $disabled || $site_blocked || true === ( $operation['disabled'] ?? false );
 		$description_id     = 'repository-webhook-management-description-' . $operation['key'];
-		$reason             = $operation_disabled && is_string( $operation['disabled_reason'] ?? null ) ? $operation['disabled_reason'] : '';
+		$reason             = ! $site_blocked && $operation_disabled && is_string( $operation['disabled_reason'] ?? null ) ? $operation['disabled_reason'] : '';
 		$reason_id          = 'repository-webhook-management-disabled-reason-' . $operation['key'];
-		$describedby        = $description_id . ( '' !== $reason ? ' ' . $reason_id : '' );
+		$described_parts    = array( $description_id );
+		if ( $site_blocked ) {
+			$described_parts[] = $site_notice_id;
+		} elseif ( '' !== $reason ) {
+			$described_parts[] = $reason_id;
+		}
+		$describedby = implode( ' ', $described_parts );
 		if ( $operation['primary'] ) {
 			$button_classes = \RAN\Admin\Component\ButtonClasses::primary();
 		} elseif ( $operation['destructive'] ) {
@@ -85,10 +103,51 @@ $render_operation_buttons = static function () use ( $model, $disabled, $form_id
 	}
 };
 
+if ( 'cleanup' === $panel_part ) {
+	$cleanup_credential_id = is_string( $model['management_credential_id'] ?? null ) ? $model['management_credential_id'] : '';
+	$cleanup_provider      = is_string( $model['provider_label'] ?? null ) ? $model['provider_label'] : '';
+	?>
+<div class="ran-booster-repository-webhook-management">
+	<form id="<?php echo esc_attr( $form_id ); ?>" method="post" action="<?php echo esc_url( $model['form_action'] ); ?>" class="ran-booster-repository-webhook-management__cleanup-form" data-ran-booster-submit-busy<?php echo $form_attributes; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Exact Core Admin Interaction facade owns these form attributes. ?>>
+		<input type="hidden" name="action" value="<?php echo esc_attr( $model['admin_action'] ); ?>">
+		<input type="hidden" name="provider_code" value="<?php echo esc_attr( $model['provider_code'] ); ?>">
+		<input type="hidden" name="repository_id" value="<?php echo esc_attr( $model['repository_id'] ); ?>">
+		<input type="hidden" name="booster_credential_id" value="<?php echo esc_attr( $cleanup_credential_id ); ?>">
+		<input type="hidden" name="return_url" value="<?php echo esc_url( $model['return_url'] ); ?>">
+		<input type="hidden" name="ran_booster_confirmed" value="0" data-ran-booster-confirm-input>
+		<div id="repository-webhook-management-error"></div>
+		<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
+		<?php $render_result_notices(); ?>
+		<div class="ran-booster-repository-webhook-management__cleanup-actions" role="group" aria-label="<?php echo esc_attr( __( 'Webhook cleanup', 'ran-booster' ) ); ?>">
+			<?php $render_operation_buttons(); ?>
+			<?php if ( null !== $webhooks_url ) : ?>
+				<?php /* translators: %s: repository provider name. */ ?>
+				<a href="<?php echo esc_url( $webhooks_url ); ?>" target="_blank" rel="noopener noreferrer"><?php echo esc_html( sprintf( __( 'Manage repo webhooks on %s', 'ran-booster' ), $cleanup_provider ) ); ?> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></a>
+			<?php endif; ?>
+		</div>
+	</form>
+</div>
+	<?php
+	return;
+}
+
 if ( 'actions' === $panel_part ) {
+	$manual_disabled  = $site_blocked || ! $manual_setup_available;
+	$manual_reason_id = 'repository-webhook-management-disabled-reason-manual';
+	$manual_described = $site_blocked
+		? $site_notice_id
+		: ( $manual_disabled && '' !== $manual_disabled_reason ? $manual_reason_id : '' );
 	?>
 <div class="ran-booster-card-footer ran-booster-repository-webhook-management__actions" role="group" aria-label="<?php echo esc_attr( __( 'Webhook', 'ran-booster' ) ); ?>">
-	<?php $render_operation_buttons(); ?>
+	<div class="ran-booster-repository-webhook-management__actions-start">
+		<?php $render_operation_buttons(); ?>
+	</div>
+	<div class="ran-booster-repository-webhook-management__actions-end">
+		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' hide-if-no-js' ); ?>" data-ran-booster-manual-setup-open<?php echo '' !== $manual_described ? ' aria-describedby="' . esc_attr( $manual_described ) . '"' : ''; ?><?php disabled( $manual_disabled ); ?> aria-disabled="<?php echo $manual_disabled ? 'true' : 'false'; ?>"><?php esc_html_e( 'Manual setup', 'ran-booster' ); ?></button>
+		<?php if ( ! $site_blocked && $manual_disabled && '' !== $manual_disabled_reason ) : ?>
+			<span class="screen-reader-text" id="<?php echo esc_attr( $manual_reason_id ); ?>"><?php echo esc_html( $manual_disabled_reason ); ?></span>
+		<?php endif; ?>
+	</div>
 </div>
 	<?php
 	return;
@@ -106,46 +165,41 @@ $selected_profile = is_string( $model['webhook_profile_id'] ?? null ) ? $model['
 				<input type="hidden" name="return_url" value="<?php echo esc_url( $model['return_url'] ); ?>">
 				<input type="hidden" name="ran_booster_confirmed" value="0" data-ran-booster-confirm-input>
 				<div id="repository-webhook-management-error"></div>
-					<div class="ran-booster-repository-webhook-management__field ran-booster-repository-webhook-management__field--wide">
-						<label class="ran-booster-public-lookup-profile__label" for="repository-webhook-management-saved-credential"><?php esc_html_e( 'Management credential', 'ran-booster' ); ?></label>
-						<div class="ran-booster-repository-webhook-management__select-action">
-							<select id="repository-webhook-management-saved-credential" name="booster_credential_id" aria-describedby="repository-webhook-management-saved-credential-hint"<?php disabled( $disabled ); ?><?php echo $disabled ? '' : ' required'; ?>>
-								<option value=""><?php esc_html_e( 'Choose a saved credential', 'ran-booster' ); ?></option>
-								<?php foreach ( $model['credential_choices'] as $choice ) : ?>
-									<option value="<?php echo esc_attr( $choice['id'] ); ?>"<?php selected( $model['management_credential_id'] ?? null, $choice['id'] ); ?>><?php echo esc_html( $choice['label'] ); ?></option>
-								<?php endforeach; ?>
-							</select>
-							<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $model['credentials_url'] ); ?>"><?php esc_html_e( 'Manage credentials', 'ran-booster' ); ?></a>
-						</div>
-						<span class="description" id="repository-webhook-management-saved-credential-hint"><?php esc_html_e( 'Choose the saved credential used to manage this repository webhook. A current selection does not prove Git provider authority until the operation checks it.', 'ran-booster' ); ?></span>
+				<div class="ran-booster-repository-webhook-management__field ran-booster-repository-webhook-management__field--wide">
+					<label class="ran-booster-public-lookup-profile__label" for="repository-webhook-management-saved-credential"><?php esc_html_e( 'Management credential', 'ran-booster' ); ?></label>
+					<div class="ran-booster-repository-webhook-management__select-action">
+						<select id="repository-webhook-management-saved-credential" name="booster_credential_id" aria-describedby="repository-webhook-management-saved-credential-hint"<?php disabled( $disabled || $site_blocked ); ?><?php echo $disabled || $site_blocked ? '' : ' required'; ?>>
+							<option value=""><?php esc_html_e( 'Choose a saved credential', 'ran-booster' ); ?></option>
+							<?php foreach ( $model['credential_choices'] as $choice ) : ?>
+								<option value="<?php echo esc_attr( $choice['id'] ); ?>"<?php selected( $model['management_credential_id'] ?? null, $choice['id'] ); ?>><?php echo esc_html( $choice['label'] ); ?></option>
+							<?php endforeach; ?>
+						</select>
+						<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $model['credentials_url'] ); ?>"><?php esc_html_e( 'Manage credentials', 'ran-booster' ); ?></a>
 					</div>
+					<span class="description" id="repository-webhook-management-saved-credential-hint"><?php esc_html_e( 'Choose the saved credential used to manage this repository webhook. A current selection does not prove Git provider authority until the operation checks it.', 'ran-booster' ); ?></span>
+				</div>
 
-					<div class="ran-booster-repository-webhook-management__field ran-booster-repository-webhook-management__field--wide">
-						<label class="ran-booster-public-lookup-profile__label" for="repository-webhook-management-webhook-profile"><?php esc_html_e( 'Webhook secret', 'ran-booster' ); ?></label>
-						<div class="ran-booster-repository-webhook-management__select-action">
-							<select id="repository-webhook-management-webhook-profile" name="webhook_profile_id" aria-describedby="repository-webhook-management-webhook-profile-hint"<?php disabled( $profile_disabled ); ?>>
-								<option value=""<?php selected( $selected_profile, '' ); ?>><?php echo esc_html( $model['webhook_profile_placeholder'] ); ?></option>
-								<option value="create_repository_secret"<?php disabled( $file_mods_disabled ); ?>><?php esc_html_e( 'Create a repository webhook secret', 'ran-booster' ); ?></option>
-								<?php foreach ( $model['webhook_profile_choices'] as $choice ) : ?>
-									<option value="<?php echo esc_attr( $choice['id'] ); ?>"<?php selected( $selected_profile, $choice['id'] ); ?>><?php echo esc_html( $choice['label'] . ' (' . $choice['scope'] . ')' ); ?></option>
-								<?php endforeach; ?>
-							</select>
-							<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $model['secrets_url'] ); ?>"><?php esc_html_e( 'Manage webhook secrets', 'ran-booster' ); ?></a>
-						</div>
-						<span class="description" id="repository-webhook-management-webhook-profile-hint"><?php esc_html_e( 'Choose an applicable saved webhook secret, or create one only for this repository.', 'ran-booster' ); ?></span>
+				<div class="ran-booster-repository-webhook-management__field ran-booster-repository-webhook-management__field--wide">
+					<label class="ran-booster-public-lookup-profile__label" for="repository-webhook-management-webhook-profile"><?php esc_html_e( 'Webhook secret', 'ran-booster' ); ?></label>
+					<div class="ran-booster-repository-webhook-management__select-action">
+						<select id="repository-webhook-management-webhook-profile" name="webhook_profile_id" aria-describedby="repository-webhook-management-webhook-profile-hint"<?php disabled( $profile_disabled || $site_blocked ); ?>>
+							<option value=""<?php selected( $selected_profile, '' ); ?>><?php echo esc_html( $model['webhook_profile_placeholder'] ); ?></option>
+							<option value="create_repository_secret"<?php disabled( $file_mods_disabled ); ?>><?php esc_html_e( 'Create a repository webhook secret', 'ran-booster' ); ?></option>
+							<?php foreach ( $model['webhook_profile_choices'] as $choice ) : ?>
+								<option value="<?php echo esc_attr( $choice['id'] ); ?>"<?php selected( $selected_profile, $choice['id'] ); ?>><?php echo esc_html( $choice['label'] . ' (' . $choice['scope'] . ')' ); ?></option>
+							<?php endforeach; ?>
+						</select>
+						<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $model['secrets_url'] ); ?>"><?php esc_html_e( 'Manage webhook secrets', 'ran-booster' ); ?></a>
 					</div>
+					<span class="description" id="repository-webhook-management-webhook-profile-hint"><?php esc_html_e( 'Choose an applicable saved webhook secret, or create one only for this repository.', 'ran-booster' ); ?></span>
+				</div>
 
 				<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 				<?php $render_result_notices(); ?>
 				<?php if ( is_string( $model['action_help'] ) ) : ?>
 					<p class="description ran-booster-repository-webhook-management__action-help"><?php echo esc_html( $model['action_help'] ); ?></p>
 				<?php endif; ?>
-				<?php if ( is_string( $model['webhooks_url'] ?? null ) && '' !== $model['webhooks_url'] ) : ?>
-					<?php /* translators: %s: repository provider name. */ ?>
-					<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $model['webhooks_url'] ); ?>" target="_blank" rel="noopener noreferrer"><?php echo esc_html( sprintf( __( 'Manage repo webhooks on %s', 'ran-booster' ), $model['provider_label'] ) ); ?> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></a></p>
-				<?php endif; ?>
 			</form>
-
 		</div>
 	</div>
 </div>

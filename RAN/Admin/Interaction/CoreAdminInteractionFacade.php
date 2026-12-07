@@ -172,10 +172,6 @@ final class CoreAdminInteractionFacade implements
 					$repository = $this->requested_repository_id();
 					if ( '' !== $repository ) {
 						$args['repository'] = $repository;
-						$repository_view    = $this->query_value( 'repository_view' );
-						if ( in_array( $repository_view, \RAN\Admin\AdminRoutes::REPOSITORY_VIEWS, true ) ) {
-							$args['repository_view'] = $repository_view;
-						}
 					}
 				}
 			}

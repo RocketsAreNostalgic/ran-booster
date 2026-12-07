@@ -230,7 +230,7 @@ final class PackagePagePresenter {
 	}
 
 	/**
-	 * Internal admin URL to a repository's Push-to-Deploy (Branch) view when valid and authorised.
+	 * Internal admin URL to a repository's Push-to-Deploy card when valid and authorised.
 	 */
 	public static function push_to_deploy_url(
 		string $admin_url,
@@ -249,14 +249,13 @@ final class PackagePagePresenter {
 
 		return add_query_arg(
 			array(
-				'page'            => 'ran-booster',
-				'tab'             => rawurlencode( $provider_code ),
-				'panel'           => 'repositories',
-				'repository'      => rawurlencode( $repository_id ),
-				'repository_view' => 'branch',
+				'page'       => 'ran-booster',
+				'tab'        => rawurlencode( $provider_code ),
+				'panel'      => 'repositories',
+				'repository' => rawurlencode( $repository_id ),
 			),
 			$admin_url
-		);
+		) . '#ran-booster-repository-webhook-heading';
 	}
 
 	/**

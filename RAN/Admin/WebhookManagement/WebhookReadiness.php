@@ -129,7 +129,7 @@ final class WebhookReadiness {
 	}
 
 	/** @return WebhookTarget|null */
-	public function target( string $provider_code, string $repository_id ): ?array {
+	public function target( string $provider_code, string $repository_id, bool $allow_release_only = false ): ?array {
 		$provider_code = ProviderCode::parse( $provider_code )->value;
 		if ( ! $this->valid_repository_id( $repository_id ) ) {
 			return null;
@@ -170,7 +170,28 @@ final class WebhookReadiness {
 			}
 		}
 
-		return null;
+		if ( ! $allow_release_only ) {
+			return null;
+		}
+
+		return $this->release_only_target( $provider_code, $repository_id, $readiness['site']['callback_url'] );
+	}
+
+	/** Evaluate local webhook-secret coverage for one managed repository regardless of package source. */
+	public function repository_secret_coverage( string $provider_code, string $repository, ?string $repository_id ): string {
+		$provider_code = ProviderCode::parse( $provider_code )->value;
+		if ( ! ( $this->can_manage )() ) {
+			return self::SECRET_UNKNOWN;
+		}
+
+		try {
+			$this->secrets->assert_managed_storage_ready();
+			$profiles = $this->secrets->webhook_profiles( $provider_code );
+		} catch ( Throwable ) {
+			return self::SECRET_UNKNOWN;
+		}
+
+		return self::local_secret_coverage( $repository, $repository_id, $profiles );
 	}
 
 	/** @return list<array{id:string,label:string,kind:string,destroy_on:?string}> */
@@ -471,6 +492,100 @@ final class WebhookReadiness {
 	}
 
 	/**
+	 * Resolve a Releases-only repository target for webhook removal after
+	 * confirming unambiguous provider identity across all packages sharing it.
+	 *
+	 * @return WebhookTarget|null
+	 */
+	private function release_only_target( string $provider_code, string $repository_id, string $callback_url ): ?array {
+		try {
+			$packages = array_values(
+				array_filter(
+					array_merge( $this->plugins->all_deployment_plugins(), $this->themes->all_deployment_themes() ),
+					static fn ( mixed $package ): bool => $package instanceof Package && $provider_code === $package->get_provider_code()
+				)
+			);
+		} catch ( Throwable ) {
+			return null;
+		}
+
+		$conflicting_keys = array();
+		foreach ( array_keys( self::identity_conflicts( $packages ) ) as $index ) {
+			$conflicting_keys[ self::repository_key( (string) $packages[ $index ]->get_repository() ) ] = true;
+		}
+
+		$matched_key = null;
+		foreach ( $packages as $package ) {
+			$package_id = $package->get_provider_repository_id();
+			if ( is_string( $package_id ) && $this->valid_repository_id( $package_id ) && hash_equals( $repository_id, $package_id ) ) {
+				$key = self::repository_key( (string) $package->get_repository() );
+				if ( '' === $key || isset( $conflicting_keys[ $key ] ) ) {
+					return null;
+				}
+				if ( null !== $matched_key && $matched_key !== $key ) {
+					return null;
+				}
+				$matched_key = $key;
+			}
+		}
+		if ( null === $matched_key ) {
+			return null;
+		}
+
+		$repository     = null;
+		$references     = array();
+		$credential_ids = array();
+		$policies       = array(
+			'automatic' => 0,
+			'manual'    => 0,
+			'disabled'  => 0,
+		);
+		foreach ( $packages as $package ) {
+			$locator = (string) $package->get_repository();
+			if ( self::repository_key( $locator ) !== $matched_key ) {
+				continue;
+			}
+			// Branch repositories are adjudicated exclusively by evaluate().
+			if ( PackageSource::BRANCH === $package->get_source() ) {
+				return null;
+			}
+			$package_id = $package->get_provider_repository_id();
+			if ( ! is_string( $package_id ) || ! $this->valid_repository_id( $package_id ) || ! hash_equals( $repository_id, $package_id ) ) {
+				return null;
+			}
+			if ( null === $repository ) {
+				$repository = $locator;
+			} else {
+				$length_order = strlen( $locator ) <=> strlen( $repository );
+				if ( 0 > $length_order || ( 0 === $length_order && 0 > strcmp( $locator, $repository ) ) ) {
+					$repository = $locator;
+				}
+			}
+			$references[]  = (string) $package->get_identifier();
+			$credential_id = trim( $package->get_credential_id() );
+			if ( '' !== $credential_id ) {
+				$credential_ids[] = $credential_id;
+			}
+			++$policies[ $package->get_deployment_policy()->value ];
+		}
+		if ( null === $repository || array() === $references ) {
+			return null;
+		}
+		sort( $references, SORT_STRING );
+
+		return array(
+			'provider_code'             => $provider_code,
+			'repository_id'             => $repository_id,
+			'repository'                => $repository,
+			'label'                     => $repository,
+			'package_references'        => $references,
+			'deployment_policies'       => $policies,
+			'endpoint'                  => $callback_url,
+			'preselected_credential_id' => $this->preselected_credential_id( $provider_code, $credential_ids ),
+		);
+	}
+
+	/**
 	 * Option B verified count rule: a Branch repository counts as verified only
 	 * when it has both a readable signing secret and a recorded signed delivery
 	 * timestamp (`last_verified_at`), with no expiry or age rule.
@@ -633,9 +748,8 @@ final class WebhookReadiness {
 				$target_url    = '' !== $repository_id
 					? add_query_arg(
 						array(
-							'panel'           => 'repositories',
-							'repository'      => rawurlencode( $repository_id ),
-							'repository_view' => 'branch',
+							'panel'      => 'repositories',
+							'repository' => rawurlencode( $repository_id ),
 						),
 						$provider_url
 					)
@@ -787,14 +901,89 @@ final class WebhookReadiness {
 		return $conflicts;
 	}
 
+	/**
+	 * Select and rank saved webhook profiles that apply to one managed repository,
+	 * reusing applies_to() for exact authority_id/owner matching and identifying
+	 * the first replaceable manual repository-scoped secret (never Booster-created).
+	 *
+	 * @param array<array-key, mixed> $profiles
+	 * @param array<string, string>   $scope_labels
+	 * @return array{
+	 *   profiles: list<array{id: string, label: string, scope: string, scope_label: string, is_repository: bool}>,
+	 *   replaceable_repository_profile: ?array{id: string, label: string, target: string}
+	 * }
+	 */
+	public static function applicable_webhook_profiles(
+		string $repository_id,
+		string $repository,
+		array $profiles,
+		array $scope_labels = array()
+	): array {
+		$applicable  = array();
+		$replaceable = null;
+		foreach ( $profiles as $candidate ) {
+			if ( ! is_array( $candidate ) || empty( $candidate['configured'] ) || ! empty( $candidate['retired'] ) ) {
+				continue;
+			}
+			$id    = is_string( $candidate['id'] ?? null ) ? $candidate['id'] : '';
+			$label = is_string( $candidate['label'] ?? null ) ? $candidate['label'] : '';
+			$scope = is_string( $candidate['scope'] ?? null ) ? $candidate['scope'] : '';
+			if ( '' === $id || '' === $label || ! self::applies_to( $repository_id, $repository, $candidate ) ) {
+				continue;
+			}
+			$is_repository = 'repository' === $scope;
+			$applicable[]  = array(
+				'id'            => $id,
+				'label'         => $label,
+				'scope'         => $scope,
+				'scope_label'   => $scope_labels[ $scope ] ?? ucfirst( $scope ),
+				'is_repository' => $is_repository,
+				'rank'          => $is_repository ? 0 : 1,
+			);
+			$origin        = is_string( $candidate['origin'] ?? null ) ? $candidate['origin'] : 'manual';
+			$source        = is_string( $candidate['source'] ?? null ) ? $candidate['source'] : 'file';
+			$is_editable   = ! empty( $candidate['editable'] ) && empty( $candidate['immutable'] ) && 'constant' !== $source;
+			if ( $is_repository && null === $replaceable && $is_editable && 'manual' === $origin ) {
+				$stored_target = is_string( $candidate['target'] ?? null ) ? trim( $candidate['target'] ) : '';
+				$replaceable   = array(
+					'id'     => $id,
+					'label'  => $label,
+					'target' => '' !== $stored_target ? $stored_target : $repository,
+				);
+			}
+		}
+
+		usort(
+			$applicable,
+			static fn ( array $left, array $right ): int => $left['rank'] <=> $right['rank']
+		);
+
+		return array(
+			'profiles'                       => array_map(
+				static fn ( array $item ): array => array(
+					'id'            => $item['id'],
+					'label'         => $item['label'],
+					'scope'         => $item['scope'],
+					'scope_label'   => $item['scope_label'],
+					'is_repository' => $item['is_repository'],
+				),
+				$applicable
+			),
+			'replaceable_repository_profile' => $replaceable,
+		);
+	}
+
 	/** @param array<string, mixed> $profile */
-	private static function applies_to( string $repository_id, string $repository, array $profile ): bool {
+	public static function applies_to( string $repository_id, string $repository, array $profile ): bool {
 		$key = self::repository_key( $repository );
 		if ( '' === $key || false === ( $profile['configured'] ?? true ) ) {
 			return false;
 		}
 		if ( 'repository' === ( $profile['scope'] ?? null ) ) {
-			return is_string( $profile['authority_id'] ?? null ) && hash_equals( $repository_id, $profile['authority_id'] );
+			return '' !== $repository_id
+				&& is_string( $profile['authority_id'] ?? null )
+				&& '' !== $profile['authority_id']
+				&& hash_equals( $repository_id, $profile['authority_id'] );
 		}
 
 		$owner = explode( '/', $key, 2 )[0];

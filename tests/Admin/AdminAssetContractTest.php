@@ -350,8 +350,6 @@ final class AdminAssetContractTest extends TestCase {
 				'views/packages/create.php',
 				'views/provider.php',
 				'views/troubleshooting-installation.php',
-				'RAN/Admin/Component/RepositoryDetailRenderer.php',
-				'RAN/Admin/WebhookManagement/views/panel.php',
 			) as $file
 		) {
 			self::assertStringContainsString( '<p class="ran-booster-standalone-link-row"><a href=', (string) file_get_contents( dirname( __DIR__, 2 ) . '/' . $file ), $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads repository source in a contract test.
@@ -746,8 +744,11 @@ final class AdminAssetContractTest extends TestCase {
 	public function test_disclosure_hosts_own_their_margins_and_prominent_rules_stay_scoped(): void {
 		$css = $this->asset( 'ran-booster/25-admin-primitives.css' );
 		self::assertStringContainsString( '> details[data-ran-booster-ui-disclosure-fallback] {' . "\n\t" . 'margin: 0;', $css );
-		foreach ( array( 'troubleshooting-logging', 'troubleshooting-evidence', 'provider-webhook-setup', 'package-advanced-settings', 'package-release-track', 'package-danger-zone', 'repository-webhook-setup', 'repository-release-readiness', 'repository-release-workflow' ) as $kind ) {
+		foreach ( array( 'troubleshooting-logging', 'troubleshooting-evidence', 'provider-webhook-setup', 'package-advanced-settings', 'package-release-track', 'package-danger-zone' ) as $kind ) {
 			self::assertStringContainsString( 'data-ran-booster-ui-disclosure="' . $kind . '"', $css, $kind );
+		}
+		foreach ( array( 'repository-webhook-setup', 'repository-release-readiness', 'repository-release-workflow' ) as $removed ) {
+			self::assertStringNotContainsString( 'data-ran-booster-ui-disclosure="' . $removed . '"', $css, $removed );
 		}
 		// A prominent header rule must name the host's own disclosure, never every nested one.
 		self::assertSame( 0, preg_match( '/density="prominent"\]\s+\.ran-booster-ui-disclosure__header/', $css ) );
@@ -865,9 +866,7 @@ final class AdminAssetContractTest extends TestCase {
 	public function test_repository_detail_spacing_uses_the_shared_heading_and_card_gaps(): void {
 		$cards = 'ran-booster/30-provider-cards.css';
 		$rows  = array(
-			array( $cards, '\n\.ran-booster-admin \.ran-booster-repository-detail__header \{', 'margin-block-end: var(--ran-booster-card-gap);' ),
 			array( $cards, '\n\.ran-booster-admin \.ran-booster-repository-detail__tabs \{', 'margin-block: 0 var(--ran-booster-card-gap);' ),
-			array( $cards, '\n\.ran-booster-admin \.ran-booster-repository-detail__header p \{', 'margin-block: var(--ran-booster-card-heading-gap) 0;' ),
 			array( $cards, '\n\.ran-booster-admin \.ran-booster-repository-detail__layout \{', 'gap: var(--ran-booster-card-gap);' ),
 			array( $cards, '\n\.ran-booster-admin\n\t\.ran-booster-repository-detail__main\n\t> \.ran-booster-settings-section \{', 'margin-block-end: var(--ran-booster-card-gap);' ),
 			array( $cards, '\n\.ran-booster-admin\n\t\.ran-booster-repository-detail\n\t\.ran-booster-settings-section__header\n\tp,\n\.ran-booster-admin\n\t\.ran-booster-repository-detail\n\t\.ran-booster-readiness-panel__top\n\tp \{', 'margin-block: var(--ran-booster-card-heading-gap) 0;' ),
@@ -883,9 +882,10 @@ final class AdminAssetContractTest extends TestCase {
 			self::assertStringContainsString( $row[2], $m[1], $row[0] );
 		}
 
-		// The retired 2px, 6px, 16px, 18px and 22px literals no longer set these gaps.
+		// The retired 2px, 6px, 16px, 18px and 22px literals and orphaned detail header rules remain absent.
 		self::assertDoesNotMatchRegularExpression( '/\.ran-booster-repository-detail__layout \{[^}]*space-22/', $this->asset( $cards ) );
-		self::assertDoesNotMatchRegularExpression( '/\.ran-booster-repository-detail__header p \{[^}]*space-6/', $this->asset( $cards ) );
+		self::assertStringNotContainsString( '.ran-booster-repository-detail__header', $this->asset( $cards ) );
+		self::assertStringNotContainsString( '.ran-booster-repository-detail__header', $this->asset( 'ran-booster/80-responsive.css' ) );
 	}
 
 	public function test_repository_packages_column_grid_does_not_override_responsive_stacking(): void {
@@ -954,14 +954,13 @@ final class AdminAssetContractTest extends TestCase {
 		$view     = $this->source( 'views/packages/source-choices.php' );
 		$tabs     = $this->source( 'RAN/Admin/Component/SectionTabs.php' );
 
-		// One definition of the strip classes and the dot, used by both screens.
+		// One definition of the strip classes and the dot, reused by Edit source tabs.
 		self::assertStringContainsString( "'ran-booster-provider-task-tabs'", $tabs );
 		self::assertStringContainsString( "'filter-links ran-section-navigation ran-section-navigation--thin'", $tabs );
 		self::assertStringContainsString( 'ran-booster-provider-task-tab ran-section-navigation__link', $tabs );
 		self::assertStringContainsString( 'SectionTabs::TAB_CLASS', $view );
 		self::assertStringContainsString( 'SectionTabs::print_in_use_marker()', $view );
-		self::assertStringContainsString( 'SectionTabs::TAB_CLASS', $this->source( 'RAN/Admin/Component/RepositoryDetailRenderer.php' ) );
-		self::assertStringContainsString( 'SectionTabs::print_in_use_marker()', $this->source( 'RAN/Admin/Component/RepositoryDetailRenderer.php' ) );
+		self::assertStringNotContainsString( 'SectionTabs::TAB_CLASS', $this->source( 'RAN/Admin/Component/RepositoryDetailRenderer.php' ) );
 
 		// The tab strip and dot are styled once, in the repository stylesheet; Edit adds only button resets.
 		self::assertSame( 1, substr_count( $provider, '.ran-booster-provider-task-tab__source-indicator {' ) );
@@ -1347,19 +1346,16 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringNotContainsString( 'class="ran-booster-debug-capture__footer"', $view );
 	}
 
-	public function test_webhook_management_band_is_the_flush_footer_of_the_setup_disclosure(): void {
+	public function test_webhook_management_band_is_the_flush_footer_of_the_push_to_deploy_card(): void {
 		$css = $this->asset( 'ran-booster-repository-webhook-management.css' );
 
-		// The disclosure body supplies the 16px inset the band bleeds through and drops its bottom padding so the band meets the border.
-		self::assertMatchesRegularExpression( '/\.ran-booster-repository-webhook-setup__body\.ran-booster-disclosure__body \{\s*--ran-booster-card-inset-inline: var\(--ran-booster-space-16\);\s*padding-block-end: 0;/', $css );
-		// 16px content-to-band gap. The band declares no radius: the disclosure root clips its content to its own rounded corners.
-		self::assertMatchesRegularExpression( '/\.ran-booster-repository-webhook-setup__content\s*> \.ran-booster-card-footer\.ran-booster-repository-webhook-management__actions \{\s*margin-block-start: var\(--ran-booster-space-16\);\s*\}/', $css );
+		// The footed Card body supplies the inline inset the band bleeds through and drops its bottom padding so the band meets the border.
+		self::assertMatchesRegularExpression( '/\.ran-booster-repository-webhook-section\s+\.ran-booster-settings-section__body--footed \{\s*--ran-booster-card-inset-inline: var\(--ran-booster-header-inset-inline\);\s*padding-block-end: 0;/', $css );
+		self::assertMatchesRegularExpression( '/\.ran-booster-card-footer\.ran-booster-repository-webhook-management__actions \{\s*justify-content: space-between;\s*align-items: center;\s*margin-block-start: var\(--ran-booster-space-20\);\s*\}/', $css );
+		self::assertMatchesRegularExpression( '/\.ran-booster-repository-webhook-management__actions-end \{\s*margin-inline-start: auto;\s*\}/', $css );
 		self::assertDoesNotMatchRegularExpression( '/__actions \{[^}]*radius/', $css );
-		// The band is no longer a Card-level footer: no open-state :has() rules and no footed Card body for this surface.
-		self::assertStringNotContainsString( 'settings-section__body--footed', $css );
 		self::assertStringNotContainsString( ':has(', $css );
-		self::assertMatchesRegularExpression( '/max-width: 782px\) \{\s*\.ran-booster-admin \.ran-booster-repository-webhook-management__actions \{\s*align-items: stretch;\s*flex-direction: column;/', $css );
-		self::assertDoesNotMatchRegularExpression( '/__actions \{[^}]*(justify-content:\s*(?!flex-start)[a-z-]+|margin-inline-start:\s*auto)/', $css );
+		self::assertMatchesRegularExpression( '/max-width: 782px\) \{\s*\.ran-booster-admin \.ran-booster-repository-webhook-management__actions,\s*\.ran-booster-admin\s*\.ran-booster-repository-webhook-management__actions-start \{\s*align-items: stretch;\s*flex-direction: column;/', $css );
 	}
 
 	public function test_install_package_operation_card_uses_the_footer_band_and_one_updates_field_rhythm(): void {
@@ -1553,60 +1549,59 @@ final class AdminAssetContractTest extends TestCase {
 				+ substr_count( $package_settings, 'grid-template-columns: var(--ran-booster-space-20)' )
 		);
 
-		// Steps reflow by the Card body's width, never by an auto-fit wrap that orphans a step.
+		// Removed legacy step-list grid, inactive lifecycle, and orphaned publishing/release CSS rules stay absent.
 		self::assertStringNotContainsString( 'auto-fit', $webhook_management );
 		self::assertStringNotContainsString( '--ran-booster-step-min-inline-size', $webhook_management );
-		self::assertMatchesRegularExpression( '/\.ran-booster-repository-release-section\s*\)\s*>\s*\.ran-wp-ui-card\s*\.ran-booster-settings-section__body\s*\{\s*container-type: inline-size;/', $webhook_management );
-		self::assertMatchesRegularExpression( '/\.ran-booster-webhook-steps \{[^}]*grid-template-columns: minmax\(0, 1fr\);/', $webhook_management );
-		self::assertMatchesRegularExpression( '/@container \(min-width: 440px\) \{\s*\.ran-booster-admin \.ran-booster-webhook-steps \{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/', $webhook_management );
-		self::assertMatchesRegularExpression( '/@container \(min-width: 440px\)[^@]*\.ran-booster-repository-release-lifecycle \{\s*grid-auto-flow: column;[^}]*grid-auto-columns: minmax\(0, 1fr\);/', $webhook_management );
-		self::assertMatchesRegularExpression( '/@container \(min-width: 868px\) \{[^@]*:not\(\s*\.ran-booster-repository-release-lifecycle\s*\)\s*\{\s*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\);/', $webhook_management );
-		self::assertDoesNotMatchRegularExpression( '/max-width: 782px\)\s*\{\s*\.ran-booster-admin \.ran-booster-webhook-steps/', $webhook_management );
-		self::assertStringContainsString( "grid-template-rows: auto 1fr;\n\talign-content: start;", $webhook_management );
-		// WordPress gives every li a 6px bottom margin; without a reset all but the last step in a row are shorter.
-		self::assertMatchesRegularExpression( '/\.ran-booster-webhook-step\s*\{[^}]*\n\tmargin:\s*0;/', $webhook_management );
-		// Two-tier publishing: the header badge sits one heading gap after its title, the delivery line and the Push-to-deploy tier sit one card gap apart, and the tier heading uses the shared heading size and gap.
+		self::assertStringNotContainsString( '.ran-booster-webhook-steps', $webhook_management );
+		self::assertStringNotContainsString( '.ran-booster-webhook-step', $webhook_management );
+		self::assertStringNotContainsString( '.ran-booster-webhook-step', $primitives );
+		self::assertStringNotContainsString( '.ran-booster-repository-webhook-lifecycle', $webhook_management );
+		self::assertStringNotContainsString( '.ran-booster-repository-release-section', $webhook_management );
+		self::assertStringNotContainsString( '.ran-booster-repository-release-section', $primitives );
+		self::assertStringNotContainsString( '.ran-booster-repository-release-readiness__body', $webhook_management );
+		self::assertMatchesRegularExpression( '/\.ran-booster-repository-webhook-section\s*>\s*\.ran-wp-ui-card\s*\.ran-booster-settings-section__body\s*\{\s*container-type: inline-size;/', $webhook_management );
+		// Push-to-Deploy card heading keeps the heading gap between title and badge; orphaned publishing row/subheading/tier/strapline rules stay absent.
 		self::assertMatchesRegularExpression( '/\.ran-booster-repository-publishing__heading\s*\{[^}]*display: flex;[^}]*gap: var\(--ran-booster-space-8\);/', $webhook_management );
-		self::assertMatchesRegularExpression( '/\.ran-booster-repository-publishing__row\s*\{[^}]*display: flex;[^}]*justify-content: space-between;/', $webhook_management );
+		self::assertStringNotContainsString( 'ran-booster-repository-publishing__row', $webhook_management );
+		self::assertStringNotContainsString( 'ran-booster-repository-publishing__row', $primitives );
 		self::assertStringNotContainsString( 'ran-booster-repository-publishing__line', $webhook_management );
-		self::assertMatchesRegularExpression( '/\.ran-booster-repository-publishing__subheading\s*\{[^}]*gap: var\(--ran-booster-space-8\);[^}]*margin: 0 0 var\(--ran-booster-space-8\);[^}]*font-size: var\(--ran-booster-font-size-lg\);/', $webhook_management );
+		self::assertStringNotContainsString( 'ran-booster-repository-publishing__subheading', $webhook_management );
+		self::assertStringNotContainsString( 'ran-booster-repository-publishing__tier', $webhook_management );
+		self::assertStringNotContainsString( 'ran-booster-repository-publishing__strapline', $webhook_management );
 		// The webhook notices wrapper owns the gap between a notice and the steps below it.
 		self::assertMatchesRegularExpression( '/\.ran-booster-repository-webhook-management__notices\s*\{[^}]*margin-block:\s*0 var\(--ran-booster-space-16\)/', $webhook_management );
 		// The operation result sits exactly one section gap (16px) under the Webhook group, with no extra margin from the notice itself.
 		self::assertMatchesRegularExpression( '/\.ran-booster-repository-webhook-management__result\s*\{[^}]*margin-block:\s*var\(--ran-booster-space-16\) 0;/', $webhook_management );
 		self::assertMatchesRegularExpression( '/\.ran-booster-repository-webhook-management__result \.notice\s*\{\s*margin:\s*0;/', $webhook_management );
-		self::assertStringContainsString(
-			".ran-booster-admin .ran-booster-webhook-step {\n\tdisplay: grid;\n\tgrid-template-columns: var(--ran-booster-space-20) minmax(0, 1fr);",
-			$webhook_management
-		);
-		self::assertStringContainsString(
-			".ran-booster-admin .ran-booster-webhook-step > .ran-booster-status-icon {\n\tgrid-row: span 2;\n}",
-			$webhook_management
-		);
-		// Repository disclosures use the standard disclosure border; no nested-panel reset may strip it.
+		// Repository disclosures use the standard disclosure border; no nested-panel reset or orphaned release section rules remain.
 		$provider_cards = $this->asset( 'ran-booster/30-provider-cards.css' );
-		foreach ( array( 'repository-webhook-setup', 'repository-release-readiness', 'repository-release-automation' ) as $class ) {
+		foreach ( array( 'repository-webhook-setup', 'repository-release-readiness', 'repository-release-automation', 'repository-release-section', 'repository-detail__record' ) as $class ) {
 			self::assertStringNotContainsString( '.ran-booster-' . $class, $provider_cards, $class );
 		}
-		// Disclosures after each other sit one Card gap apart; the step list owns the gap above the first.
-		self::assertMatchesRegularExpression( '/\+ \[data-ran-booster-ui-disclosure\] \{\s*margin-block-start: var\(--ran-booster-card-gap\);/', $primitives );
-		self::assertMatchesRegularExpression( '/\.ran-booster-webhook-steps \{[^}]*margin: 0 0 var\(--ran-booster-card-gap\);/', $webhook_management );
-		// The release workflow badge keeps the heading gap from its title.
-		self::assertMatchesRegularExpression( '/\[data-ran-booster-ui-disclosure="repository-release-workflow"\]\s*\.ran-booster-ui-disclosure__meta \{\s*margin-inline-start: var\(--ran-booster-space-8\);/', $primitives );
+		// Packages table badges (Updates and WordPress state) stay single-line and collapse to text width in wide and stacked-card modes.
+		self::assertMatchesRegularExpression(
+			'/\.ran-booster-data-table\.ran-booster-repository-detail__packages\s+\[data-ran-booster-badge\]:not\(\[hidden\]\) \{\s*inline-size: fit-content;\s*white-space: nowrap;/',
+			$provider_cards
+		);
+		self::assertMatchesRegularExpression(
+			'/@container \(max-width: 40rem\) \{[\s\S]*\.ran-booster-data-table\.ran-booster-repository-detail__packages\s+td \{[^}]*align-items: start;[\s\S]*\.ran-booster-data-table\.ran-booster-repository-detail__packages\s+td:not\(:first-child\)\s+> \* \{\s*grid-column: 2;\s*justify-self: start;\s*\}/',
+			$provider_cards
+		);
+		self::assertMatchesRegularExpression(
+			'/\.ran-booster-admin \.ran-booster-data-table > tbody > tr > \[data-label\] \{[^}]*align-items: start;/',
+			$this->asset( 'ran-booster/80-responsive.css' )
+		);
 	}
 
 	public function test_repository_webhook_setup_keeps_its_form_full_width(): void {
 		$webhook_management = $this->asset( 'ran-booster-repository-webhook-management.css' );
 		$controls           = $this->source( 'RAN/Admin/WebhookManagement/RepositoryWebhookManagementControls.php' );
 
-		self::assertStringContainsString( 'data-ran-booster-ui-disclosure="repository-webhook-setup"', $controls );
-		self::assertStringContainsString( 'class="ran-booster-repository-webhook-setup ran-booster-disclosure', $controls );
-		self::assertStringContainsString( 'ran-booster-repository-webhook-setup__body ran-booster-disclosure__body', $controls );
+		self::assertStringNotContainsString( 'data-ran-booster-ui-disclosure="repository-webhook-setup"', $controls );
 		self::assertStringNotContainsString( 'ran-booster-readiness-panel', $controls );
 		self::assertStringNotContainsString( 'ran-booster-repository-webhook-management__manage-link', $webhook_management );
+		self::assertStringContainsString( 'ran-booster-settings-section__body--footed', $controls );
 
-		// The Disclosure replaces the native details element, so the layout must not depend on its class.
-		self::assertStringNotContainsString( '.ran-booster-repository-webhook-setup\n', $webhook_management );
 		self::assertMatchesRegularExpression(
 			'/\.ran-booster-repository-webhook-management\s+\.ran-booster-repository-webhook-management__layout \{\s*display: block;\s*padding: 0;\s*border-block-start: 0;\s*\}/',
 			$webhook_management
@@ -1615,10 +1610,7 @@ final class AdminAssetContractTest extends TestCase {
 			'/\.ran-booster-repository-webhook-management\s+\.ran-booster-repository-webhook-management__form \{\s*display: grid;\s*grid-template-columns: minmax\(0, 1fr\);\s*gap: var\(--ran-booster-space-20\);\s*padding: 0;\s*\}/',
 			$webhook_management
 		);
-		// The tier strapline: no top margin (the sub-heading owns the 8px gap), a 16px gap before the steps.
-		self::assertMatchesRegularExpression( '/\.ran-booster-repository-publishing__tier\s*> \.ran-booster-repository-publishing__strapline \{\s*margin-block: 0 var\(--ran-booster-space-16\);/', $webhook_management );
 		self::assertStringNotContainsString( 'Sets up this repository', $controls );
-		self::assertStringContainsString( 'ran-booster-section__description ran-booster-repository-publishing__strapline', $controls );
 		// An empty error slot is a grid item and must not add a gap above the first field.
 		self::assertMatchesRegularExpression( '/> #repository-webhook-management-error:empty \{\s*display: none;/', $webhook_management );
 		self::assertStringContainsString( 'id="repository-webhook-management-error"', $this->source( 'RAN/Admin/WebhookManagement/views/panel.php' ) );
@@ -1928,7 +1920,7 @@ final class AdminAssetContractTest extends TestCase {
 
 		self::assertStringContainsString( 'class="ran-booster-credential-modal__form" autocomplete="off"', $modals );
 		self::assertStringContainsString( 'id="ran-booster-access-secret" type="password"', $modals );
-		self::assertStringContainsString( 'autocomplete="one-time-code" autocapitalize="none" spellcheck="false"', $modals );
+		self::assertStringContainsString( 'autocomplete="one-time-code" autocapitalize="none" spellcheck="false"', $this->view( 'provider/secret-field.php' ) );
 		self::assertStringContainsString( 'A credential secret is already saved. Leave this field unchanged to keep it, or enter a replacement.', $modals );
 		self::assertStringContainsString( "data-show-label=\"<?php esc_attr_e( 'Show credential secret'", $modals );
 		self::assertStringContainsString( "data-hide-label=\"<?php esc_attr_e( 'Hide credential secret'", $modals );
@@ -1963,8 +1955,10 @@ final class AdminAssetContractTest extends TestCase {
 	}
 
 	public function test_webhook_secret_field_keeps_managed_suggestions_and_saved_state_separate_from_browser_autofill(): void {
-		$modals = $this->view( 'provider/modals.php' );
-		$script = $this->asset( 'ran-booster-secure-inputs.js' );
+		$modals       = $this->view( 'provider/modals.php' );
+		$secret_field = $this->view( 'provider/secret-field.php' );
+		$manual_setup = $this->view( 'provider/manual-setup.php' );
+		$script       = $this->asset( 'ran-booster-secure-inputs.js' );
 
 		self::assertStringContainsString( 'data-credential-modal="webhook"', $modals );
 		self::assertStringContainsString( 'class="ran-booster-credential-modal__form" autocomplete="off"', substr( $modals, (int) strpos( $modals, 'data-credential-modal="webhook"' ) ) );
@@ -1974,12 +1968,17 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( 'No managed owners available', $modals );
 		self::assertStringContainsString( 'No managed repositories available', $modals );
 		self::assertStringNotContainsString( '<datalist', $modals );
-		self::assertStringContainsString( 'id="ran-booster-webhook-secret" type="password"', $modals );
+		self::assertStringContainsString( "\$secret_field_id              = 'ran-booster-webhook-secret';", $modals );
+		self::assertStringContainsString( "require __DIR__ . '/secret-field.php';", $modals );
+		self::assertStringContainsString( "require __DIR__ . '/secret-field.php';", $manual_setup );
+		self::assertStringContainsString( 'type="password"', $secret_field );
+		self::assertStringContainsString( 'autocomplete="one-time-code" autocapitalize="none" spellcheck="false"', $secret_field );
 		self::assertStringContainsString( 'autocomplete="off" autocapitalize="none" spellcheck="false"', $modals );
-		self::assertStringContainsString( "data-add-placeholder=\"<?php esc_attr_e( 'Long random secret'", $modals );
-		self::assertStringContainsString( 'data-webhook-secret-visibility', $modals );
-		self::assertStringContainsString( 'hidden disabled><span class="dashicons dashicons-visibility" data-webhook-secret-visibility-icon', $modals );
+		self::assertStringContainsString( 'data-add-placeholder="<?php echo esc_attr( $secret_add_placeholder ); ?>"', $secret_field );
+		self::assertStringContainsString( 'data-webhook-secret-visibility', $secret_field );
+		self::assertStringContainsString( 'hidden disabled><span class="dashicons dashicons-visibility" data-webhook-secret-visibility-icon', $secret_field );
 		self::assertStringNotContainsString( 'value="••••', $modals );
+		self::assertStringNotContainsString( 'value="••••', $secret_field );
 		self::assertStringContainsString( 'Booster will not reveal a saved secret again', $modals );
 		self::assertStringContainsString( "secretInput.dataset.saved = isEdit ? 'true' : 'false';", $script );
 		self::assertStringContainsString( "? '••••••••••'", $script );
@@ -2890,9 +2889,8 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringNotContainsString( 'opacity', $disabled[1] ?? '' );
 		self::assertStringContainsString( 'color: var(--ran-booster-text-subtle)', $disabled[1] ?? '' );
 
-		// The lifecycle container itself carries no opacity (it dimmed every step's text); only the decorative markers do.
-		self::assertSame( 0, preg_match( '/\.ran-booster-repository-webhook-lifecycle\.is-inactive\s*\{[^}]*opacity/', $webhook ) );
-		self::assertSame( 1, preg_match( '/\.is-inactive\s+\.ran-booster-webhook-step\s+:is\(strong, p\)\s*\{\s*color: var\(--ran-booster-text-subtle\);/', $webhook ) );
+		// The removed lifecycle container stays absent from the webhook stylesheet.
+		self::assertStringNotContainsString( '.ran-booster-repository-webhook-lifecycle', $webhook );
 	}
 
 	public function test_form_controls_share_one_border_token_and_components_do_not_override_it(): void {

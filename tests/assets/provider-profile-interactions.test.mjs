@@ -68,6 +68,9 @@ test('authoritative provider profile swaps rebind the live post-swap region inst
 			initWebhookSecretTools(target) {
 				calls.push(['secret-tools', target.id, target.role]);
 			},
+			initManualWebhookSetup(target) {
+				calls.push(['manual-setup', target.id, target.role]);
+			},
 		}
 	);
 
@@ -83,6 +86,7 @@ test('authoritative provider profile swaps rebind the live post-swap region inst
 		['secret-tools', 'ran-booster-provider-profile-region', 'live'],
 		['access-tools', 'ran-booster-provider-profile-region', 'live'],
 		['credentials'],
+		['manual-setup', 'ran-booster-provider-profile-region', 'live'],
 	]);
 });
 
@@ -234,7 +238,8 @@ test('only verified provider profile success operations restore focus', () => {
 
 	try {
 		const handleProviderProfileSuccess = loadFunction(
-			'handleProviderProfileSuccess'
+			'handleProviderProfileSuccess',
+			{ activeManualSetupDialog: null }
 		);
 
 		handleProviderProfileSuccess({

@@ -19,6 +19,7 @@ final class HtmxRequestTimeoutContractTest extends TestCase {
 	private const BOUNDED = array(
 		'views/settings-general.php'               => 1,
 		'views/provider-public-lookup-profile.php' => 1,
+		'views/provider/manual-setup.php'          => 1,
 		'views/provider/modals.php'                => 2,
 		'views/packages/edit.php'                  => 1,
 	);
@@ -67,6 +68,7 @@ final class HtmxRequestTimeoutContractTest extends TestCase {
 		yield 'public lookup profile save' => array( 'views/provider-public-lookup-profile.php', 'ran-booster-public-lookup-profile__form', true );
 		yield 'credential profile save' => array( 'views/provider/modals.php', '#ran-booster-access-profile-error"', true );
 		yield 'webhook secret profile save' => array( 'views/provider/modals.php', '#ran-booster-webhook-profile-error"', true );
+		yield 'manual setup webhook secret save' => array( 'views/provider/manual-setup.php', 'data-ran-booster-manual-secret-form', true );
 		yield 'package settings save' => array( 'views/packages/edit.php', 'data-ran-booster-package-settings-save', true );
 		yield 'credential validation' => array( 'views/provider.php', 'data-ran-booster-credential-validation', false );
 		yield 'webhook profile delete' => array( 'views/provider.php', '#ran-booster-delete-webhook-profile-error', false );

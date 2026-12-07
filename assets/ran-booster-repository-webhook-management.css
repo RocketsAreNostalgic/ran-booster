@@ -78,67 +78,48 @@
 	margin: 0;
 }
 
-/* The background alone marks an inactive setup: opacity also dimmed its disabled Buttons. */
-.ran-booster-admin .ran-booster-repository-webhook-setup.is-inactive {
-	background: var(--ran-booster-surface-subtle);
-}
-
 .ran-booster-admin .ran-booster-repository-webhook-section {
 	overflow-anchor: none;
 }
 
-/*
- * Steps reflow by the Card body's own width: one column when narrow, then the
- * whole process in as few rows as it divides into evenly, so a laptop-width
- * body never wraps to a lone orphan step.
- */
+.ran-booster-admin .ran-booster-repository-webhook-state {
+	margin: 0 0 var(--ran-booster-space-16);
+	color: var(--ran-booster-text-muted);
+}
+
+.ran-booster-admin .ran-booster-repository-webhook-state:last-child {
+	margin-block-end: 0;
+}
+
+.ran-booster-admin .ran-booster-repository-webhook-management__cleanup-form {
+	display: grid;
+	gap: var(--ran-booster-space-16);
+}
 
 .ran-booster-admin
-	:is(
-		.ran-booster-repository-webhook-section,
-		.ran-booster-repository-release-section
-	)
+	.ran-booster-repository-webhook-management__cleanup-form
+	> #repository-webhook-management-error:empty {
+	display: none;
+}
+
+.ran-booster-admin .ran-booster-repository-webhook-management__cleanup-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-12);
+}
+
+.ran-booster-admin
+	.ran-booster-repository-webhook-section
+	.ran-booster-repository-webhook-management__notice {
+	margin-block: 0 var(--ran-booster-space-16);
+}
+
+.ran-booster-admin
+	.ran-booster-repository-webhook-section
 	> .ran-wp-ui-card
 	.ran-booster-settings-section__body {
 	container-type: inline-size;
-}
-
-.ran-booster-admin .ran-booster-webhook-steps {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr);
-	gap: var(--ran-booster-space-12);
-	margin: 0 0 var(--ran-booster-card-gap);
-	padding: 0;
-	list-style: none;
-}
-
-@container (min-width: 440px) {
-	.ran-booster-admin .ran-booster-webhook-steps {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-	}
-
-	.ran-booster-admin .ran-booster-repository-release-lifecycle {
-		grid-auto-flow: column;
-		grid-template-columns: none;
-		grid-auto-columns: minmax(0, 1fr);
-	}
-}
-
-@container (min-width: 868px) {
-	.ran-booster-admin
-		.ran-booster-webhook-steps:not(
-			.ran-booster-repository-release-lifecycle
-		) {
-		grid-template-columns: repeat(4, minmax(0, 1fr));
-	}
-}
-
-/* The header row carries the title, the delivery badge and the settings link; an optional strapline sits under it. */
-.ran-booster-admin .ran-booster-repository-publishing__row {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--ran-booster-space-12);
 }
 
 .ran-booster-admin .ran-booster-repository-publishing__heading {
@@ -147,22 +128,6 @@
 	flex-wrap: wrap;
 	gap: var(--ran-booster-space-8);
 	min-inline-size: 0;
-}
-
-.ran-booster-admin .ran-booster-repository-publishing__subheading {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: var(--ran-booster-space-8);
-	margin: 0 0 var(--ran-booster-space-8);
-	font-size: var(--ran-booster-font-size-lg);
-}
-
-/* The strapline sits one heading gap under the sub-heading row (which carries that gap itself) and a section gap above the steps. */
-.ran-booster-admin
-	.ran-booster-repository-publishing__tier
-	> .ran-booster-repository-publishing__strapline {
-	margin-block: 0 var(--ran-booster-space-16);
 }
 
 .ran-booster-admin .ran-booster-repository-webhook-management__notices {
@@ -176,25 +141,140 @@
 }
 
 /*
- * The webhook actions are the footer band of the 'Webhook setup' disclosure:
- * the last child of its body, so they open and close with it. The band bleeds
- * through the body's 16px inline padding, the body drops its bottom padding so
- * the band ends flush with the disclosure border. The disclosure root clips its
- * content to its own rounded corners, so the band follows them without radii of
- * its own. The Card body keeps its normal padding.
+ * The webhook actions sit in the Push-to-Deploy card's footer band: the last
+ * child of its body, bleeding through the card's inline inset and ending flush
+ * with the card's bottom border. Start-aligned lifecycle buttons stay on the
+ * start edge; the Manual setup secondary trigger sits at the end edge.
  */
 
 .ran-booster-admin
-	.ran-booster-repository-webhook-setup__body.ran-booster-disclosure__body {
-	--ran-booster-card-inset-inline: var(--ran-booster-space-16);
+	.ran-booster-repository-webhook-section
+	.ran-booster-settings-section__body--footed {
+	--ran-booster-card-inset-inline: var(--ran-booster-header-inset-inline);
 
 	padding-block-end: 0;
 }
 
 .ran-booster-admin
-	.ran-booster-repository-webhook-setup__content
-	> .ran-booster-card-footer.ran-booster-repository-webhook-management__actions {
-	margin-block-start: var(--ran-booster-space-16);
+	.ran-booster-card-footer.ran-booster-repository-webhook-management__actions {
+	justify-content: space-between;
+	align-items: center;
+	margin-block-start: var(--ran-booster-space-20);
+}
+
+.ran-booster-admin .ran-booster-repository-webhook-management__actions-start {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-12);
+}
+
+.ran-booster-admin .ran-booster-repository-webhook-management__actions-end {
+	margin-inline-start: auto;
+}
+
+/* Manual setup steps render inside the shared Dialog portal (JS) or inline (no-JS / non-managed providers). */
+.ran-booster-admin .ran-booster-manual-setup {
+	margin-block-start: var(--ran-booster-space-20);
+	padding-block-start: var(--ran-booster-space-20);
+	border-block-start: 1px solid var(--ran-booster-divider);
+}
+
+.ran-booster-admin .ran-booster-manual-setup--inline {
+	margin-block-start: 0;
+	padding-block-start: 0;
+	border-block-start: 0;
+}
+
+.ran-booster-admin .ran-booster-manual-setup__heading {
+	margin: 0 0 var(--ran-booster-space-12);
+	font-size: var(--ran-booster-font-size-lg);
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__instruction {
+	margin: 0 0 var(--ran-booster-space-16);
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__rows {
+	display: grid;
+	gap: var(--ran-booster-space-16);
+	margin: 0;
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__row {
+	display: grid;
+	gap: var(--ran-booster-space-6);
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__row
+	> dt {
+	font-weight: var(--ran-booster-font-weight-semibold);
+	color: var(--ran-booster-text);
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__row
+	> dd {
+	margin: 0;
+	min-inline-size: 0;
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__secret-form {
+	display: grid;
+	gap: var(--ran-booster-space-12);
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__secret-select {
+	inline-size: 100%;
+	max-inline-size: none;
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__saved-hint {
+	margin: 0;
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__closing {
+	margin: var(--ran-booster-space-16) 0 0;
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__secret-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-12);
+	margin-block-start: var(--ran-booster-space-12);
+}
+
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__footer {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--ran-booster-space-8);
+}
+
+.ran-booster-ui-dialog-portal .ran-booster-manual-setup__secret-actions,
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	:is(
+		.ran-booster-manual-setup__secret-field,
+		.ran-booster-manual-setup__saved-hint,
+		.ran-booster-manual-setup__secret-actions,
+		.ran-booster-manual-setup__footer
+	)[hidden],
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__footer
+	[hidden] {
+	display: none;
 }
 
 /* The operation result sits one section gap under the Webhook button group. */
@@ -208,72 +288,16 @@
 	margin: 0;
 }
 
-.ran-booster-admin .ran-booster-webhook-step {
-	display: grid;
-	grid-template-columns: var(--ran-booster-space-20) minmax(0, 1fr);
-	column-gap: var(--ran-booster-space-10);
-
-	/* Rows pack under the heading; spare height from taller neighbours stays below the text. */
-	grid-template-rows: auto 1fr;
-	align-content: start;
-	min-inline-size: 0;
-
-	/* WordPress adds a 6px bottom margin to every li, which shortens all but the last step in a row. */
-	margin: 0;
-	padding: var(--ran-booster-space-12);
-	border: 1px solid var(--ran-booster-divider);
-	background: var(--ran-booster-surface-subtle);
-}
-
-.ran-booster-admin .ran-booster-webhook-step > .ran-booster-status-icon {
-	grid-row: span 2;
-}
-
-.ran-booster-admin .ran-booster-webhook-step strong {
-	display: block;
-	overflow-wrap: break-word;
-	color: var(--ran-booster-text);
-}
-
-.ran-booster-admin .ran-booster-webhook-step p {
-	margin: var(--ran-booster-space-4) 0 0;
-	color: var(--ran-booster-text-muted);
-}
-
-/*
- * An inactive lifecycle is de-emphasised with subtler text colours, not
- * whole-element opacity, which dropped step text below 4.5:1. Only the
- * decorative step markers are dimmed.
- */
-
-.ran-booster-admin
-	.ran-booster-repository-webhook-lifecycle.is-inactive
-	.ran-booster-webhook-step
-	:is(strong, p) {
-	color: var(--ran-booster-text-subtle);
-}
-
-.ran-booster-admin
-	.ran-booster-repository-webhook-lifecycle.is-inactive
-	.ran-booster-webhook-step
-	> .ran-booster-status-icon {
-	opacity: 0.62;
-}
-
-.ran-booster-admin .ran-booster-repository-release-readiness__body {
-	padding-block: var(--ran-booster-space-12) 0;
-}
-
-.ran-booster-admin
-	.ran-booster-repository-release-readiness__body
-	.ran-booster-readiness-item {
-	padding-inline: 0;
-}
-
 @media screen and (max-width: 782px) {
-	.ran-booster-admin .ran-booster-repository-webhook-management__actions {
+	.ran-booster-admin .ran-booster-repository-webhook-management__actions,
+	.ran-booster-admin
+		.ran-booster-repository-webhook-management__actions-start {
 		align-items: stretch;
 		flex-direction: column;
+	}
+
+	.ran-booster-admin .ran-booster-repository-webhook-management__actions-end {
+		margin-inline-start: 0;
 	}
 
 	.ran-booster-admin

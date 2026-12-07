@@ -31,7 +31,7 @@ if ( ! defined( 'WPINC' ) ) {
 			<p><?php echo esc_html( $description ); ?></p>
 		<?php } ?>
 		<div class="ran-booster-confirm-action__actions">
-			<a href="<?php echo esc_url( $package_confirm_action['cancel_url'] ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'minimal', false, true ) ); ?>" data-ran-booster-confirm-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></a>
+			<a href="<?php echo esc_url( $package_confirm_action['cancel_url'] ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', false, true ) ); ?>" data-ran-booster-confirm-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></a>
 			<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-ran-booster-confirm-submit><?php echo esc_html( $package_confirm_action['confirm_label'] ); ?></button>
 		</div>
 	</form>

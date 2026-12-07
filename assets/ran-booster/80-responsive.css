@@ -265,11 +265,6 @@
 		overflow-x: visible;
 	}
 
-	.ran-booster-admin .ran-booster-repository-detail__header {
-		align-items: stretch;
-		flex-direction: column;
-	}
-
 	.ran-booster-admin .ran-booster-repository-detail__facts > div {
 		grid-template-columns: minmax(0, 1fr);
 	}
@@ -316,6 +311,7 @@
 	.ran-booster-admin .ran-booster-data-table > tbody > tr > [data-label] {
 		display: grid;
 		grid-template-columns: minmax(96px, 28%) minmax(0, 1fr);
+		align-items: start;
 		gap: var(--ran-booster-space-12);
 	}
 

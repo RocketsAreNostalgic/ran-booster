@@ -43,7 +43,7 @@ final class OverviewWebhookAttentionTest extends TestCase {
 		self::assertTrue( $result['items'][0]['critical'] );
 		self::assertStringContainsString( 'panel=repositories', $result['items'][0]['url'] );
 		self::assertStringContainsString( 'repository=101', $result['items'][0]['url'] );
-		self::assertStringContainsString( 'repository_view=branch', $result['items'][0]['url'] );
+		self::assertStringNotContainsString( 'repository_view', $result['items'][0]['url'] );
 	}
 
 	public function test_unavailable_secret_storage_raises_critical_attention_linking_to_settings(): void {
@@ -219,7 +219,7 @@ final class OverviewWebhookAttentionTest extends TestCase {
 			self::assertStringContainsString( 'No webhook secret', $html );
 			self::assertStringContainsString( 'panel=repositories', $html );
 			self::assertStringContainsString( 'repository=501', $html );
-			self::assertStringContainsString( 'repository_view=branch', $html );
+			self::assertStringNotContainsString( 'repository_view', $html );
 		} finally {
 			unset( $_GET['page'], $_GET['tab'], $GLOBALS['wpdb'], $GLOBALS['ran_booster_test_capabilities'] );
 		}

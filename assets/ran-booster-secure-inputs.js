@@ -4,8 +4,9 @@
 
 	const accessSecretToolResets = new WeakMap();
 	const webhookSecretToolResets = new WeakMap();
+	const manualSetupResets = new WeakMap();
 	const clipboardStates = new WeakMap();
-	let credentialRequestHandled = false;
+	let activeManualSetupDialog = null;
 
 	function onDomReady(callback) {
 		if (document.readyState === 'loading') {
@@ -23,6 +24,7 @@
 		initWebhookSecretTools();
 		initAccessSecretTools();
 		initCredentialSettings();
+		initManualWebhookSetup();
 	});
 
 	document.addEventListener(
@@ -33,7 +35,9 @@
 				return;
 			}
 
+			initWebhookSecretTools(root);
 			initCredentialSettings();
+			initManualWebhookSetup(root);
 		}
 	);
 
@@ -361,6 +365,7 @@
 		initWebhookSecretTools(region);
 		initAccessSecretTools(region);
 		initCredentialSettings();
+		initManualWebhookSetup(region);
 	}
 
 	function handleProviderProfileSuccess(event) {
@@ -375,6 +380,10 @@
 			].includes(operation)
 		) {
 			return;
+		}
+
+		if (operation === 'core:save-webhook-profile') {
+			activeManualSetupDialog?.close();
 		}
 
 		const focusTarget = document.querySelector(
@@ -495,20 +504,22 @@
 			showStatus('');
 		}
 
-		generate.addEventListener('click', function () {
-			resetClipboard(copy);
-			try {
-				const generated = generateSecureBase64Url(byteLength);
-				input.value = generated;
-				if (onGenerate) {
-					onGenerate(generated);
+		if (generate) {
+			generate.addEventListener('click', function () {
+				resetClipboard(copy);
+				try {
+					const generated = generateSecureBase64Url(byteLength);
+					input.value = generated;
+					if (onGenerate) {
+						onGenerate(generated);
+					}
+					updateCopyState();
+					showStatus(status.dataset.generatedMessage, true);
+				} catch {
+					showStatus(status.dataset.generationFailedMessage);
 				}
-				updateCopyState();
-				showStatus(status.dataset.generatedMessage, true);
-			} catch {
-				showStatus(status.dataset.generationFailedMessage);
-			}
-		});
+			});
+		}
 
 		input.addEventListener('input', function () {
 			resetClipboard(copy);
@@ -769,9 +780,6 @@
 				const visibilityIcon = toolRoot.querySelector(
 					'[data-webhook-secret-visibility-icon]'
 				);
-				const generate = toolRoot.querySelector(
-					'[data-webhook-secret-generate]'
-				);
 				const copy = toolRoot.querySelector('[data-copy-value-button]');
 				const status = toolRoot.querySelector(
 					'[data-copy-value-status]'
@@ -781,12 +789,14 @@
 					!secret ||
 					!visibility ||
 					!visibilityIcon ||
-					!generate ||
 					!copy ||
 					!status
 				) {
 					return;
 				}
+				const generate = toolRoot.querySelector(
+					'[data-webhook-secret-generate]'
+				);
 				if (toolRoot.dataset) {
 					toolRoot.dataset.ranBoosterWebhookSecretBound = 'true';
 				}
@@ -1772,44 +1782,12 @@
 				}
 			});
 		});
-
-		if (!credentialRequestHandled) {
-			credentialRequestHandled = true;
-			openRequestedWebhookSecretModal(openButtons);
-		}
 	}
 
 	function initCredentialSettings() {
 		initCredentialEditor();
 		initDeleteCredentialDialog();
 		initWebhookSecretDialog();
-	}
-
-	function openRequestedWebhookSecretModal(openButtons) {
-		const parameters = new URLSearchParams(window.location.search);
-		if (parameters.get('add_webhook_secret') !== '1') {
-			return;
-		}
-
-		const addButton = Array.from(openButtons).find(function (button) {
-			return (
-				button.getAttribute('data-modal') === 'webhook' &&
-				!button.getAttribute('data-id')
-			);
-		});
-
-		const requestedScope = parameters.get('webhook_scope');
-		const requestedTarget = parameters.get('webhook_target');
-		if (
-			addButton &&
-			['owner', 'repository'].includes(requestedScope) &&
-			requestedTarget
-		) {
-			addButton.setAttribute('data-scope', requestedScope);
-			addButton.setAttribute('data-target', requestedTarget);
-		}
-
-		addButton?.click();
 	}
 
 	function populateDeleteCredentialModal(modal, button) {
@@ -2199,5 +2177,400 @@
 			__('Target', 'ran-booster');
 		field.querySelector('.ran-booster-webhook-target-help').textContent =
 			option.getAttribute('data-description') || '';
+	}
+
+	function initManualSetupContent(content) {
+		if (
+			!content ||
+			content.dataset?.ranBoosterManualSetupBound === 'true'
+		) {
+			return manualSetupResets.get(content) || null;
+		}
+		const select = content.querySelector(
+			'[data-ran-booster-manual-secret-select]'
+		);
+		const footer = content.querySelector(
+			'[data-ran-booster-manual-setup-footer]'
+		);
+		const closeButton = footer?.querySelector(
+			'[data-ran-booster-manual-setup-close]'
+		);
+		const form = content.querySelector(
+			'[data-ran-booster-manual-secret-form]'
+		);
+		const toolRoot = content.querySelector('[data-webhook-secret-tools]');
+		const secretInput = toolRoot?.querySelector(
+			'[data-webhook-secret-input]'
+		);
+		const visibility = toolRoot?.querySelector(
+			'[data-webhook-secret-visibility]'
+		);
+		const copy = toolRoot?.querySelector('[data-copy-value-button]');
+		const status = toolRoot?.querySelector('[data-copy-value-status]');
+		const hasEditableForm = Boolean(
+			form &&
+			select &&
+			toolRoot &&
+			secretInput &&
+			visibility &&
+			copy &&
+			status
+		);
+		if (!hasEditableForm && !footer && !select) {
+			return null;
+		}
+		if (content.dataset) {
+			content.dataset.ranBoosterManualSetupBound = 'true';
+		}
+
+		let inDialog = false;
+		const savedHint = content.querySelector(
+			'[data-ran-booster-manual-saved-hint]'
+		);
+		const dialogCancel = footer?.querySelector(
+			'[data-ran-booster-manual-secret-cancel]'
+		);
+		const dialogSave = footer?.querySelector(
+			'[data-ran-booster-manual-secret-save]'
+		);
+
+		if (closeButton) {
+			closeButton.addEventListener('click', function () {
+				activeManualSetupDialog?.close();
+			});
+		}
+
+		if (!hasEditableForm) {
+			function resetReadOnly() {
+				if (select) {
+					const initial = select.dataset?.initialValue ?? '';
+					const hasInitial = Array.from(select.options || []).some(
+						(option) => option.value === initial
+					);
+					select.value = hasInitial
+						? initial
+						: select.options?.[0]?.value || '';
+				}
+				if (savedHint) {
+					savedHint.hidden = !(select?.value || '').startsWith(
+						'saved:'
+					);
+				}
+				if (dialogCancel) {
+					dialogCancel.hidden = true;
+				}
+				if (dialogSave) {
+					dialogSave.hidden = true;
+				}
+				if (closeButton) {
+					closeButton.hidden = false;
+				}
+			}
+
+			const readOnlyState = {
+				footer,
+				reset: resetReadOnly,
+				setDialogMode(next) {
+					inDialog = Boolean(next);
+					if (footer) {
+						footer.hidden = !inDialog;
+					}
+					resetReadOnly();
+				},
+			};
+			manualSetupResets.set(content, readOnlyState);
+			resetReadOnly();
+			return readOnlyState;
+		}
+
+		initWebhookSecretTools(content);
+
+		const idInput = form.querySelector(
+			'[data-ran-booster-manual-secret-id]'
+		);
+		const labelInput = form.querySelector(
+			'[data-ran-booster-manual-secret-label]'
+		);
+		const targetInput = form.querySelector(
+			'[data-ran-booster-manual-secret-target]'
+		);
+		const inlineActions = form.querySelector(
+			'[data-ran-booster-manual-secret-actions]'
+		);
+		const cancelButton =
+			dialogCancel ||
+			form.querySelector('[data-ran-booster-manual-secret-cancel]');
+		const errorRegion = form.querySelector(
+			'[data-ran-booster-admin-mutation-error]'
+		);
+
+		function isNewOrReplace(value) {
+			return value === '__new__' || value === '__replace__';
+		}
+
+		function clearManualErrors() {
+			clearFieldError(secretInput);
+			if (errorRegion) {
+				errorRegion.hidden = true;
+				const primary = errorRegion.querySelector(
+					'[data-ran-booster-ui-notice-primary]'
+				);
+				if (primary) {
+					primary.textContent = '';
+				}
+			}
+		}
+
+		function syncState(generateNow) {
+			clearManualErrors();
+			const selectedValue = select.value || '';
+			if (isNewOrReplace(selectedValue)) {
+				const selectedOption = select.options?.[select.selectedIndex];
+				if (idInput) {
+					idInput.value = selectedOption?.dataset?.profileId || '';
+				}
+				if (labelInput) {
+					labelInput.value =
+						selectedOption?.dataset?.profileLabel ||
+						labelInput.defaultValue ||
+						'';
+				}
+				if (targetInput) {
+					targetInput.value =
+						selectedOption?.dataset?.profileTarget ||
+						targetInput.defaultValue ||
+						'';
+				}
+				toolRoot.hidden = false;
+				if (savedHint) {
+					savedHint.hidden = true;
+				}
+				secretInput.disabled = false;
+				if (inlineActions) {
+					inlineActions.hidden = inDialog;
+				}
+				if (dialogCancel) {
+					dialogCancel.hidden = false;
+				}
+				if (dialogSave) {
+					dialogSave.hidden = false;
+				}
+				if (closeButton) {
+					closeButton.hidden = true;
+				}
+				if (generateNow) {
+					resetClipboard(copy);
+					try {
+						const generated = generateSecureBase64Url(48);
+						secretInput.type = 'password';
+						secretInput.value = generated;
+						visibility.disabled = false;
+						visibility.hidden = false;
+						visibility.setAttribute('aria-pressed', 'false');
+						visibility.setAttribute(
+							'aria-label',
+							visibility.dataset.showLabel
+						);
+						visibility.setAttribute(
+							'title',
+							visibility.dataset.showLabel
+						);
+						copy.disabled = false;
+						status.textContent =
+							status.dataset.generatedMessage || '';
+						status.classList.toggle(
+							'screen-reader-text',
+							Boolean(status.dataset.generatedMessage)
+						);
+					} catch {
+						secretInput.value = '';
+						resetWebhookSecretTools(toolRoot);
+						status.textContent =
+							status.dataset.generationFailedMessage || '';
+						status.classList.remove('screen-reader-text');
+					}
+				} else {
+					secretInput.value = '';
+					resetWebhookSecretTools(toolRoot);
+				}
+				return;
+			}
+
+			secretInput.value = '';
+			secretInput.disabled = true;
+			resetWebhookSecretTools(toolRoot);
+			toolRoot.hidden = true;
+			if (savedHint) {
+				savedHint.hidden = !selectedValue.startsWith('saved:');
+			}
+			if (inlineActions) {
+				inlineActions.hidden = true;
+			}
+			if (dialogCancel) {
+				dialogCancel.hidden = true;
+			}
+			if (dialogSave) {
+				dialogSave.hidden = true;
+			}
+			if (closeButton) {
+				closeButton.hidden = false;
+			}
+		}
+
+		function reset(generateIfEditable = false) {
+			const initial = select.dataset?.initialValue ?? '';
+			const hasInitial = Array.from(select.options || []).some(
+				(option) => option.value === initial
+			);
+			select.value = hasInitial
+				? initial
+				: select.options?.[0]?.value || '';
+			syncState(
+				Boolean(generateIfEditable) && isNewOrReplace(select.value)
+			);
+		}
+
+		select.addEventListener('change', function () {
+			syncState(true);
+		});
+
+		if (cancelButton) {
+			cancelButton.addEventListener('click', function () {
+				const initial = select.dataset?.initialValue ?? '';
+				if (
+					inDialog &&
+					isNewOrReplace(initial) &&
+					activeManualSetupDialog
+				) {
+					activeManualSetupDialog.close();
+					return;
+				}
+				reset(false);
+			});
+		}
+
+		form.addEventListener('submit', function (event) {
+			if (!isNewOrReplace(select.value || '')) {
+				event.preventDefault();
+				return;
+			}
+			clearManualErrors();
+			secretInput.value = secretInput.value.trim();
+			const secretValue = secretInput.value;
+			if (!secretValue) {
+				event.preventDefault();
+				event.stopImmediatePropagation?.();
+				setFieldError(
+					secretInput,
+					__('Enter the webhook secret.', 'ran-booster')
+				);
+				secretInput.focus();
+				return;
+			}
+			if (secretValue.length < 32 || secretValue.length > 512) {
+				event.preventDefault();
+				event.stopImmediatePropagation?.();
+				setFieldError(
+					secretInput,
+					__(
+						'Webhook secrets must be between 32 and 512 characters.',
+						'ran-booster'
+					)
+				);
+				secretInput.focus();
+			}
+		});
+
+		const state = {
+			footer,
+			reset,
+			setDialogMode(next) {
+				inDialog = Boolean(next);
+				if (footer) {
+					footer.hidden = !inDialog;
+				}
+				if (inlineActions) {
+					inlineActions.hidden =
+						inDialog || !isNewOrReplace(select.value || '');
+				}
+			},
+		};
+		manualSetupResets.set(content, state);
+		const isHiddenDialogSource = Boolean(
+			content.closest?.('[data-ran-booster-manual-setup-source]')
+		);
+		reset(!isHiddenDialogSource);
+		return state;
+	}
+
+	function initManualWebhookSetup(root = document) {
+		root.querySelectorAll?.(
+			'[data-ran-booster-manual-setup-content]'
+		).forEach(function (content) {
+			initManualSetupContent(content);
+		});
+
+		root.querySelectorAll?.('[data-ran-booster-manual-setup-open]').forEach(
+			function (button) {
+				if (button.dataset?.ranBoosterManualSetupOpenBound === 'true') {
+					return;
+				}
+				if (button.dataset) {
+					button.dataset.ranBoosterManualSetupOpenBound = 'true';
+				}
+				button.addEventListener('click', function () {
+					if (
+						button.disabled ||
+						button.getAttribute?.('aria-disabled') === 'true'
+					) {
+						return;
+					}
+					const section =
+						button.closest?.(
+							'.ran-booster-repository-webhook-section'
+						) || document;
+					const source = section.querySelector?.(
+						'[data-ran-booster-manual-setup-source]'
+					);
+					const content = source?.querySelector?.(
+						'[data-ran-booster-manual-setup-content]'
+					);
+					if (!content) {
+						return;
+					}
+					const state = initManualSetupContent(content);
+					const footer = state?.footer || null;
+					state?.setDialogMode(true);
+					state?.reset(true);
+					if (typeof window.ranBoosterOpenDialog === 'function') {
+						const handle = window.ranBoosterOpenDialog(
+							button,
+							content,
+							{
+								title: __('Manual setup', 'ran-booster'),
+								footer,
+								closeLabel: __('Close', 'ran-booster'),
+								className: 'ran-booster-manual-setup-dialog',
+								disablePointerDismissal: true,
+								onClose() {
+									if (activeManualSetupDialog === handle) {
+										activeManualSetupDialog = null;
+									}
+									state?.setDialogMode(false);
+									state?.reset(false);
+								},
+							}
+						);
+						if (handle) {
+							activeManualSetupDialog = handle;
+							return;
+						}
+					}
+					state?.setDialogMode(false);
+					state?.reset(true);
+					source.classList.toggle('hide-if-js');
+				});
+			}
+		);
 	}
 })();

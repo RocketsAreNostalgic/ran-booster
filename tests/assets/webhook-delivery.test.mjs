@@ -9,10 +9,10 @@ const source = fs.readFileSync(
 );
 const SECTION = '.ran-booster-repository-webhook-section';
 const RESULT = SECTION + ' .ran-booster-repository-webhook-management__result';
-const HISTORY = '.ran-booster-repository-detail__history';
+const HISTORY = '[data-ran-booster-repository-summary]';
 const PARTS = [
 	SECTION + ' #ran-booster-repository-webhook-automation-heading',
-	SECTION + ' .ran-booster-repository-webhook-lifecycle',
+	SECTION + ' [data-ran-booster-repository-webhook-state]',
 	RESULT,
 	HISTORY,
 ];

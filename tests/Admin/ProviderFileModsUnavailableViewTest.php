@@ -203,12 +203,12 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			self::assertSame( '6 Branch repositories', $owner['summary'], 'visit ' . $visit );
 			self::assertSame(
 				array(
-					'acme/<img src=x onerror=alert(1)>' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101&repository_view=branch#ran-booster-repository-webhook-heading',
-					'acme/beta'                         => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=102&repository_view=branch#ran-booster-repository-webhook-heading',
+					'acme/<img src=x onerror=alert(1)>' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101#ran-booster-repository-webhook-heading',
+					'acme/beta'                         => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=102#ran-booster-repository-webhook-heading',
 					'acme/moved'                        => null,
 					'acme/no-id'                        => null,
 					'acme/old'                          => null,
-					'acme/partial'                      => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=505&repository_view=branch#ran-booster-repository-incomplete-inventory-heading',
+					'acme/partial'                      => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=505#ran-booster-repository-incomplete-inventory-heading',
 				),
 				$owner['items']
 			);
@@ -282,7 +282,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertCount( 1, $paged_notice['sections'] );
 		self::assertSame( 'Update the webhook secret on Fixture for this repository if its webhook uses this secret. Pushes signed with the old value are rejected until it is updated.', $paged_notice['sections'][0]['message'] );
 		self::assertSame(
-			array( 'acme/beta' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=102&repository_view=branch#ran-booster-repository-webhook-heading' ),
+			array( 'acme/beta' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=102#ran-booster-repository-webhook-heading' ),
 			$paged_notice['sections'][0]['items']
 		);
 	}
@@ -297,7 +297,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 
 		$single_xpath  = $this->xpath( $this->render_push_fixture( $enable_managed, $this->verified_rotation_interaction( 'fixture', 'beta_hook' ) ) );
 		$single_notice = $this->rotation_notice( $single_xpath );
-		$expected_beta = array( 'acme/beta' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=102&repository_view=branch#ran-booster-repository-webhook-automation-heading' );
+		$expected_beta = array( 'acme/beta' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=102#ran-booster-repository-webhook-automation-heading' );
 
 		self::assertNotNull( $single_notice );
 		self::assertCount( 1, $single_notice['sections'] );
@@ -313,11 +313,11 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertCount( 2, $multi_notice['sections'] );
 		self::assertSame( 'Open Push-to-Deploy on these repositories and run Set up. Pushes signed with the old value are rejected until their webhooks are updated.', $multi_notice['sections'][0]['message'] );
 		self::assertSame(
-			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101&repository_view=branch#ran-booster-repository-webhook-automation-heading',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101#ran-booster-repository-webhook-automation-heading',
 			$multi_notice['sections'][0]['items']['acme/<img src=x onerror=alert(1)>'] ?? null
 		);
 		self::assertSame(
-			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=505&repository_view=branch#ran-booster-repository-incomplete-inventory-heading',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=505#ran-booster-repository-incomplete-inventory-heading',
 			$multi_notice['sections'][0]['items']['acme/partial'] ?? null
 		);
 		self::assertSame( 'Check Push-to-Deploy on this repository and run Set up if its webhook uses this secret. Pushes signed with the old value are rejected until it is updated.', $multi_notice['sections'][1]['message'] );
@@ -378,7 +378,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 
 		foreach ( array( false, true ) as $managed ) {
 			$heading = $managed ? 'ran-booster-repository-webhook-automation-heading' : 'ran-booster-repository-webhook-heading';
-			$card    = static fn ( string $id ): string => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=' . $id . '&repository_view=branch#' . $heading;
+			$card    = static fn ( string $id ): string => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=' . $id . '#' . $heading;
 			$adjust  = static function ( array $data ) use ( $managed ): array {
 				$data['provider']['capabilities']['webhook_lifecycle'] = $managed;
 
@@ -608,7 +608,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$GLOBALS['ran_booster_package_view_multisite']     = true;
 		$GLOBALS['ran_booster_interaction_test_multisite'] = true;
 		$xpath  = $this->xpath( $this->render_push_fixture( null, $this->verified_rotation_interaction( 'fixture', 'beta_hook' ) ) );
-		$expect = array( 'acme/beta' => 'https://example.test/wp-admin/network/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=102&repository_view=branch#ran-booster-repository-webhook-heading' );
+		$expect = array( 'acme/beta' => 'https://example.test/wp-admin/network/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=102#ran-booster-repository-webhook-heading' );
 
 		self::assertSame( $expect, $this->disclosure( $xpath, 'beta_hook' )['items'] );
 		self::assertSame( $expect, $this->rotation_notice( $xpath )['items'] ?? null );
@@ -1154,12 +1154,6 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			),
 			'by_repository' => array(),
 		);
-		$view_urls    = array(
-			'status'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101&repository_view=status',
-			'branch'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101&repository_view=branch',
-			'releases' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101&repository_view=releases',
-		);
-
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
 		$blocked_model = $normalizer->project(
 			$repositories,
@@ -1176,22 +1170,16 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories'
 		);
 		$blocked_rows  = array_values( $blocked_model['rows'] );
-		self::assertSame( array(), $blocked_rows[0]['status_links'] );
-		self::assertCount( 1, $blocked_rows[1]['status_links'] );
-		self::assertSame( 'Review repository secret', $blocked_rows[1]['status_links'][0]['label'] );
+		self::assertArrayNotHasKey( 'status_links', $blocked_rows[0] );
+		self::assertArrayNotHasKey( 'status_links', $blocked_rows[1] );
 
 		ob_start();
 		( new RepositoryDetailRenderer() )->render(
 			$blocked_rows[0],
 			'Fixture',
-			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories',
 			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=activity',
 			true,
 			'',
-			'status',
-			$view_urls,
-			$view_urls,
-			null,
 			null
 		);
 		$blocked_detail = (string) ob_get_clean();
@@ -1214,8 +1202,215 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories'
 		);
 		$allowed_rows  = array_values( $allowed_model['rows'] );
-		self::assertCount( 1, $allowed_rows[0]['status_links'] );
-		self::assertSame( 'Add repository secret', $allowed_rows[0]['status_links'][0]['label'] );
+		self::assertArrayNotHasKey( 'status_links', $allowed_rows[0] );
+		self::assertArrayNotHasKey( 'status_links', $allowed_rows[1] );
+	}
+
+	public function test_repository_detail_manual_setup_respects_assisted_origin_stored_target_casing_and_authority_id(): void {
+		$repo_inventory = array(
+			'available'    => true,
+			'repositories' => array(
+				array(
+					'repository_id'       => '101',
+					'target'              => 'owner/repo',
+					'repository_url'      => 'https://fixtures.example.test/owner/repo',
+					'source'              => 'branch',
+					'package_references'  => array( 'owner/repo.php' ),
+					'package_summaries'   => array(
+						array(
+							'type'              => 'plugin',
+							'identifier'        => 'owner/repo.php',
+							'display_name'      => 'Repo Plugin',
+							'settings_url'      => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=owner%2Frepo.php',
+							'source'            => 'branch',
+							'source_revision'   => 1,
+							'branch'            => 'main',
+							'subdirectory'      => '',
+							'deployment_policy' => 'manual',
+						),
+					),
+					'deployment_policies' => array(
+						'automatic' => 0,
+						'manual'    => 1,
+						'disabled'  => 0,
+					),
+				),
+			),
+		);
+		$readiness      = array(
+			array(
+				'repository_id'         => '101',
+				'repository'            => 'owner/repo',
+				'local_secret_coverage' => 'repository',
+				'reason_codes'          => array(),
+			),
+		);
+		$select_repo    = static function ( array $data ): array {
+			$data['provider_task']           = 'repositories';
+			$data['requested_repository_id'] = '101';
+
+			return $data;
+		};
+
+		// 1. Booster-created (origin => assisted) repository secret is shown in use & listed as saved,
+		//    and NEITHER "New repository secret" NOR "Replace" nor an editable save form is rendered.
+		$assisted_html = $this->render_provider(
+			'overview',
+			array(),
+			array(
+				array(
+					'id'           => 'wh_000000000000000000000001',
+					'label'        => 'Booster managed hook',
+					'scope'        => 'repository',
+					'target'       => 'owner/repo',
+					'authority_id' => '101',
+					'origin'       => 'assisted',
+					'source'       => 'file',
+					'immutable'    => false,
+					'configured'   => true,
+				),
+			),
+			array(),
+			array( 'owner', 'repository' ),
+			$readiness,
+			$repo_inventory,
+			$select_repo
+		);
+		self::assertStringContainsString( 'Booster managed hook (Fixture repository)', $assisted_html );
+		self::assertStringContainsString( 'value="saved:wh_000000000000000000000001"', $assisted_html );
+		self::assertStringContainsString( 'Saved secrets can’t be shown again.', $assisted_html );
+		self::assertStringContainsString( 'Booster verifies the webhook when its first delivery arrives.', $assisted_html );
+		self::assertStringContainsString( 'data-ran-booster-manual-setup-close>Close</button>', $assisted_html );
+		self::assertStringNotContainsString( '>New repository secret</option>', $assisted_html );
+		self::assertStringNotContainsString( 'value="__new__"', $assisted_html );
+		self::assertStringNotContainsString( 'value="__replace__"', $assisted_html );
+		self::assertStringNotContainsString( 'Replace &quot;Booster managed hook&quot;', $assisted_html );
+		self::assertStringNotContainsString( 'data-ran-booster-manual-secret-form', $assisted_html );
+		self::assertStringNotContainsString( 'data-ran-booster-manual-secret-editor', $assisted_html );
+		self::assertStringNotContainsString( 'Copy the secret before saving.', $assisted_html );
+		self::assertStringNotContainsString( 'Save webhook secret', $assisted_html );
+
+		// 2. Conflicting authority_id at the same locator is rejected everywhere (not listed, not in sidebar, not Replace).
+		$conflict_html = $this->render_provider(
+			'overview',
+			array(),
+			array(
+				array(
+					'id'           => 'wh_000000000000000000000002',
+					'label'        => 'Old recreated repo secret',
+					'scope'        => 'repository',
+					'target'       => 'owner/repo',
+					'authority_id' => '999',
+					'origin'       => 'manual',
+					'source'       => 'file',
+					'immutable'    => false,
+					'configured'   => true,
+				),
+			),
+			array(),
+			array( 'owner', 'repository' ),
+			array(
+				array(
+					'repository_id'         => '101',
+					'repository'            => 'owner/repo',
+					'local_secret_coverage' => 'none',
+					'reason_codes'          => array(),
+				),
+			),
+			$repo_inventory,
+			$select_repo
+		);
+		self::assertStringNotContainsString( 'Old recreated repo secret', $conflict_html );
+		self::assertStringNotContainsString( 'value="__replace__"', $conflict_html );
+		self::assertStringContainsString( '>New repository secret</option>', $conflict_html );
+
+		// 3. Manual repository secret with mixed-case stored target ("Owner/Repo" vs row "owner/repo"):
+		//    Replace posts the stored target verbatim, and saving through real SecretsFile::save_webhook() succeeds!
+		$directory = sys_get_temp_dir() . '/ran-booster-manual-replace-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable directory for encrypted SecretsFile test.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		try {
+			$secrets  = \RAN\Tests\Secrets\SecretsFileTestFactory::create(
+				$directory . '/secrets.json',
+				array(),
+				\RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog::create()
+			);
+			$saved_id = $secrets->save_webhook(
+				'gh',
+				null,
+				array(
+					'label'        => 'Cased manual hook',
+					'scope'        => 'repository',
+					'target'       => 'Owner/Repo',
+					'authority_id' => '101',
+					'origin'       => 'manual',
+				),
+				str_repeat( 'a', 32 )
+			);
+
+			$manual_html = $this->render_provider(
+				'overview',
+				array(),
+				array(
+					array(
+						'id'           => $saved_id,
+						'label'        => 'Cased manual hook',
+						'scope'        => 'repository',
+						'target'       => 'Owner/Repo',
+						'authority_id' => '101',
+						'origin'       => 'manual',
+						'source'       => 'file',
+						'immutable'    => false,
+						'configured'   => true,
+					),
+				),
+				array(),
+				array( 'owner', 'repository' ),
+				$readiness,
+				$repo_inventory,
+				$select_repo
+			);
+			self::assertStringContainsString( 'Replace &quot;Cased manual hook&quot; with a new value', $manual_html );
+			self::assertStringContainsString( 'name="ran_booster[id]" value="' . $saved_id . '" data-ran-booster-manual-secret-id', $manual_html );
+			self::assertStringContainsString( 'name="ran_booster[target]" value="Owner/Repo" data-ran-booster-manual-secret-target', $manual_html );
+			self::assertStringContainsString( 'data-profile-target="Owner/Repo"', $manual_html );
+
+			// Parse the exact posted hidden fields from the rendered form and verify SecretsFile::save_webhook() succeeds.
+			if ( 1 !== preg_match( '/name="ran_booster\[target\]" value="([^"]+)"/', $manual_html, $target_match )
+				|| 1 !== preg_match( '/name="ran_booster\[id\]" value="([^"]+)"/', $manual_html, $id_match )
+				|| 1 !== preg_match( '/name="ran_booster\[label\]" value="([^"]+)"/', $manual_html, $label_match ) ) {
+				self::fail( 'Expected Manual setup hidden inputs were not rendered.' );
+			}
+
+			$changed     = false;
+			$replaced_id = $secrets->save_webhook(
+				'gh',
+				$id_match[1],
+				array(
+					'label'        => $label_match[1],
+					'scope'        => 'repository',
+					'target'       => $target_match[1],
+					'authority_id' => '101',
+					'origin'       => 'manual',
+				),
+				str_repeat( 'b', 32 ),
+				$changed
+			);
+			self::assertSame( $saved_id, $replaced_id );
+			self::assertTrue( $changed );
+		} finally {
+			$files = glob( $directory . '/*' );
+			foreach ( is_array( $files ) ? $files : array() as $file ) {
+				if ( is_file( $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up disposable test files.
+					unlink( $file );
+				}
+			}
+			if ( is_dir( $directory ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up disposable test directory.
+				rmdir( $directory );
+			}
+		}
 	}
 
 	/**
@@ -1244,7 +1439,6 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 			'credential_validation_feedback'     => null,
 			'provider_view'                      => $view,
 			'provider_task'                      => 'status',
-			'repository_view'                    => 'status',
 			'provider_list_state'                => $this->list_state(),
 			'replace_credential'                 => is_string( $form_request['id'] ?? null ) ? $form_request['id'] : '',
 			'credential_form_request'            => $form_request,

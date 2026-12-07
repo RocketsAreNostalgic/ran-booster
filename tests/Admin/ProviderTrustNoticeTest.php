@@ -312,7 +312,6 @@ final class ProviderTrustNoticeTest extends TestCase {
 		$provider_return_url                 = $overview_url;
 		$repository_list_url                 = $overview_url . '&panel=repositories';
 		$repository_row_count_label          = '0 repositories';
-		$repository_view                     = 'branch';
 		$repository_webhook_description      = 'Managed repositories.';
 		$secret_management_description       = 'Manage signing secrets.';
 		$secrets_url                         = '/wp-admin/admin.php?page=ran-booster&tab=bb&view=signing-secrets';
@@ -341,8 +340,6 @@ final class ProviderTrustNoticeTest extends TestCase {
 			'theme'  => 'Theme',
 		);
 		$provider_mutation_fields            = array();
-		$repository_view_request_urls        = array();
-		$repository_view_urls                = array();
 		$task_request_urls                   = array();
 		$task_urls                           = array();
 		$webhook_sort_urls                   = array();

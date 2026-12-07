@@ -434,6 +434,41 @@ final class WebhookDisplayModelTest extends TestCase {
 		self::assertSame( '2026-09-05T12:00:00Z', $rows['101']['details'][1]['datetime'] );
 	}
 
+	public function test_format_verified_at_and_state_line_use_site_date_and_time_format_and_fall_back_gracefully(): void {
+		$previous_options = $GLOBALS['ran_booster_webhook_display_test_options'] ?? null;
+		try {
+			$GLOBALS['ran_booster_webhook_display_test_options'] = array(
+				'date_format' => 'F j, Y',
+				'time_format' => 'g:i a',
+			);
+			self::assertSame(
+				'December 6, 2026 10:00 pm',
+				WebhookDisplayModel::format_verified_at( '2026-12-06T22:00:00Z' )
+			);
+			self::assertSame(
+				'Signed delivery received; last verified on December 6, 2026 10:00 pm.',
+				WebhookDisplayModel::state_line( true, '2026-12-06T22:00:00Z' )
+			);
+			self::assertSame(
+				'not-a-timestamp',
+				WebhookDisplayModel::format_verified_at( 'not-a-timestamp' )
+			);
+
+			// When site date/time options are absent, fall back gracefully to the raw ISO string.
+			$GLOBALS['ran_booster_webhook_display_test_options'] = array();
+			self::assertSame(
+				'2026-12-06T22:00:00Z',
+				WebhookDisplayModel::format_verified_at( '2026-12-06T22:00:00Z' )
+			);
+		} finally {
+			if ( null === $previous_options ) {
+				unset( $GLOBALS['ran_booster_webhook_display_test_options'] );
+			} else {
+				$GLOBALS['ran_booster_webhook_display_test_options'] = $previous_options;
+			}
+		}
+	}
+
 	/**
 	 * @param array<string, array<string, mixed>> $state_rows
 	 * @param list<Package>                       $plugins

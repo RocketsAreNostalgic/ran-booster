@@ -80,7 +80,7 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 
 		$url = PackagePagePresenter::push_to_deploy_url( 'https://example.test/wp-admin/admin.php', 'gh', 'repo-42', true );
 		self::assertSame(
-			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=repo-42&repository_view=branch',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=repo-42#ran-booster-repository-webhook-heading',
 			$url
 		);
 		self::assertNull( PackagePagePresenter::push_to_deploy_url( 'https://example.test/wp-admin/admin.php', 'gh', '', true ) );
@@ -151,7 +151,7 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 
 		self::assertSame( 2, substr_count( $html, 'No push received yet' ) );
 		self::assertStringContainsString(
-			'<a class="ran-booster-package-row__push-state" href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-no-push&amp;repository_view=branch">No push received yet</a>',
+			'<a class="ran-booster-package-row__push-state" href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-no-push#ran-booster-repository-webhook-heading">No push received yet</a>',
 			$html
 		);
 		self::assertStringContainsString(
@@ -227,11 +227,11 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 			$no_push
 		);
 		self::assertStringContainsString(
-			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42&amp;repository_view=branch">No push received yet</a>',
+			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42#ran-booster-repository-webhook-heading">No push received yet</a>',
 			$no_push
 		);
 		self::assertMatchesRegularExpression(
-			'/<li class="ran-booster-readiness-item is-neutral">\s*<svg class="ran-booster-status-icon is-not-applicable"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Webhook health<\/strong>\s*<span>\s*Local webhook requirements are ready\. <a href="https:\/\/example\.test\/wp-admin\/admin\.php\?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42&amp;repository_view=branch">No push received yet<\/a>\./s',
+			'/<li class="ran-booster-readiness-item is-neutral">\s*<svg class="ran-booster-status-icon is-not-applicable"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Webhook health<\/strong>\s*<span>\s*Local webhook requirements are ready\. <a href="https:\/\/example\.test\/wp-admin\/admin\.php\?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42">No push received yet<\/a>\./s',
 			$no_push
 		);
 		self::assertStringNotContainsString( 'Needs attention', $no_push );
@@ -361,29 +361,28 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 		self::assertNull( $row['verified_push_at'] );
 		self::assertArrayNotHasKey( 'awaiting_first_push', $row );
 
-		$branch_url = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=repo-42&repository_view=branch';
-		$html       = $this->render_repository_detail( $row, true, $branch_url );
+		$html = $this->render_repository_detail( $row, true );
 
 		self::assertSame( 1, substr_count( $html, 'No push received yet' ) );
 		self::assertMatchesRegularExpression(
-			'#<td data-label="Updates">\s*<div>Automatic<br><span class="description">\s*<a href="https://example\.test/wp-admin/admin\.php\?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42&amp;repository_view=branch">No push received yet</a>\s*</span></div>\s*</td>#',
+			'#<td data-label="Updates">\s*<div class="ran-booster-repository-detail__updates">.*?Automatic.*?<span class="description">\s*<a href="\#ran-booster-repository-webhook-heading">No push received yet</a>\s*</span>\s*</div>\s*</td>#s',
 			$html
 		);
 		self::assertStringNotContainsString( 'No push received yet</a></span></div></td><td>', $html );
 
 		// Unreachable site suppresses "No push received yet".
-		self::assertStringNotContainsString( 'No push received yet', $this->render_repository_detail( $row, false, $branch_url ) );
+		self::assertStringNotContainsString( 'No push received yet', $this->render_repository_detail( $row, false ) );
 
 		// Signed push delivery on record clears "No push received yet".
 		$data['verified_repository_pushes'] = array( 'repo-42' => '2026-11-29 14:30:00' );
 		$delivered                          = $normalizer->project_page( $data )['selected_repository_row'];
 		self::assertIsArray( $delivered );
 		self::assertSame( '2026-11-29 14:30:00', $delivered['verified_push_at'] );
-		self::assertStringNotContainsString( 'No push received yet', $this->render_repository_detail( $delivered, true, $branch_url ) );
+		self::assertStringNotContainsString( 'No push received yet', $this->render_repository_detail( $delivered, true ) );
 
 		// Without manage_options capability, the hint stays plain neutral text.
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
-		$unlinked                                 = $this->render_repository_detail( $row, true, $branch_url );
+		$unlinked                                 = $this->render_repository_detail( $row, true );
 		self::assertMatchesRegularExpression( '#<span class="description">\s*No push received yet\s*</span>#', $unlinked );
 		self::assertStringNotContainsString( '>No push received yet</a>', $unlinked );
 	}
@@ -463,8 +462,8 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 		self::assertTrue( $rows_by_id['565105479']['verified_push_available'] );
 		self::assertSame( '2026-11-29 13:45:00', $rows_by_id['565105479']['verified_push_at'] );
 
-		$ping_html     = $this->render_repository_detail( $rows_by_id['565105478'], true, 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=565105478&repository_view=branch' );
-		$handmade_html = $this->render_repository_detail( $rows_by_id['565105479'], true, 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=565105479&repository_view=branch' );
+		$ping_html     = $this->render_repository_detail( $rows_by_id['565105478'], true );
+		$handmade_html = $this->render_repository_detail( $rows_by_id['565105479'], true );
 		self::assertStringContainsString( 'No push received yet', $ping_html );
 		self::assertStringNotContainsString( 'No push received yet', $handmade_html );
 
@@ -520,7 +519,7 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 			self::assertNull( $repo_row['verified_push_at'] );
 			self::assertStringNotContainsString(
 				'No push received yet',
-				$this->render_repository_detail( $repo_row, true, 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=565105480&repository_view=branch' )
+				$this->render_repository_detail( $repo_row, true )
 			);
 		}
 	}
@@ -601,24 +600,14 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 	}
 
 	/** @param array<string, mixed> $row */
-	private function render_repository_detail( array $row, bool $receiver_ready, string $branch_url ): string {
-		$urls = array(
-			'status'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=repo-42&repository_view=status',
-			'branch'   => $branch_url,
-			'releases' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=repo-42&repository_view=releases',
-		);
+	private function render_repository_detail( array $row, bool $receiver_ready ): string {
 		ob_start();
 		( new RepositoryDetailRenderer() )->render(
 			$row,
 			'GitHub',
-			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories',
 			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity',
 			$receiver_ready,
 			$receiver_ready ? 'Receiver ready.' : 'Receiver unavailable.',
-			'status',
-			$urls,
-			$urls,
-			null,
 			null
 		);
 

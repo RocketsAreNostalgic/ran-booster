@@ -883,7 +883,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 				),
 			)
 		);
-		self::assertStringContainsString( 'Ready for Git provider delivery', $html );
+		self::assertStringContainsString( 'Ready for public HTTPS delivery', $html );
 		self::assertStringContainsString( '1 of 1 Branch repositories verified', $html );
 		self::assertStringContainsString( '>Set up</span>', $html );
 		self::assertStringNotContainsString( 'ran-booster-push-readiness-disclosure" open>', $html );
@@ -1206,7 +1206,17 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 			$row_base = '//ul[contains(@class,"ran-booster-push-readiness__list")]/li';
 			self::assertSame( 'Webhook receiver', trim( (string) $xpath->evaluate( 'string(' . $row_base . '[1]/strong)' ) ), $provider_meta['label'] );
 			self::assertSame( 'Not ready for Git provider delivery', trim( (string) $xpath->evaluate( 'string(' . $row_base . '[1]/span[@class="ran-booster-push-readiness__value"])' ) ), $provider_meta['label'] );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $row_base . '[1]/svg[contains(@class,"is-info")])' ), $provider_meta['label'] );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $row_base . '[1]/svg[contains(@class,"is-warning")])' ), $provider_meta['label'] );
+			self::assertSame(
+				1.0,
+				$xpath->evaluate( 'count(//section[@id="ran-booster-receiver-setup"]//div[@data-ran-booster-receiver-panel="automated"]//div[@data-ran-booster-assistance-site-notice])' ),
+				$provider_meta['label']
+			);
+			self::assertGreaterThan(
+				(int) strpos( $html, 'data-ran-booster-ui-disclosure="provider-push-readiness"' ),
+				(int) strpos( $html, 'data-ran-booster-assistance-site-notice' ),
+				$provider_meta['label']
+			);
 
 			self::assertSame( 'Webhook secrets', trim( (string) $xpath->evaluate( 'string(' . $row_base . '[2]/strong)' ) ), $provider_meta['label'] );
 			self::assertSame( '1 ready locally', trim( (string) $xpath->evaluate( 'string(' . $row_base . '[2]/span[@class="ran-booster-push-readiness__value"])' ) ), $provider_meta['label'] );
@@ -1267,14 +1277,16 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		);
 		$ready_xpath = $parse( $ready_html );
 		$row_base    = '//ul[contains(@class,"ran-booster-push-readiness__list")]/li';
-		self::assertSame( 'Ready for Git provider delivery', trim( (string) $ready_xpath->evaluate( 'string(' . $row_base . '[1]/span[@class="ran-booster-push-readiness__value"])' ) ) );
+		self::assertSame( 'Ready for public HTTPS delivery', trim( (string) $ready_xpath->evaluate( 'string(' . $row_base . '[1]/span[@class="ran-booster-push-readiness__value"])' ) ) );
 		self::assertSame( 1.0, $ready_xpath->evaluate( 'count(' . $row_base . '[1]/svg[contains(@class,"is-success")])' ) );
 		self::assertStringNotContainsString( 'public HTTPS address', $ready_html );
+		self::assertSame( 'Add webhook secret', trim( (string) $ready_xpath->evaluate( 'string(' . $row_base . '[2]/div[@class="ran-booster-push-readiness__actions"]/a)' ) ) );
+		self::assertSame( 'webhook', (string) $ready_xpath->evaluate( 'string(' . $row_base . '[2]/div[@class="ran-booster-push-readiness__actions"]/a/@data-modal)' ) );
 		self::assertSame( 'None', trim( (string) $ready_xpath->evaluate( 'string(' . $row_base . '[4]/span[@class="ran-booster-push-readiness__value"])' ) ) );
 		self::assertSame( 1.0, $ready_xpath->evaluate( 'count(' . $row_base . '[4]/svg[contains(@class,"is-not-applicable")])' ) );
 		self::assertSame( 0.0, $ready_xpath->evaluate( 'count(' . $row_base . '[4]//div[@class="ran-booster-push-readiness__actions"])' ) );
 
-		// Hard failure receiver uses warning icon matching the warning notice.
+		// Hard failure receiver uses warning icon and places the warning notice inside the manual setup panel when no Automated tabs render.
 		$hard_html  = $this->render_provider_view(
 			array(
 				'provider_view'                => 'overview',
@@ -1291,6 +1303,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		);
 		$hard_xpath = $parse( $hard_html );
 		self::assertSame( 1.0, $hard_xpath->evaluate( 'count(' . $row_base . '[1]/svg[contains(@class,"is-warning")])' ) );
+		self::assertSame( 1.0, $hard_xpath->evaluate( 'count(//section[@id="ran-booster-receiver-setup"]//div[@data-ran-booster-assistance-site-notice and @data-ran-booster-ui-notice-intent="warning"])' ) );
 
 		// Provider not capable + over-limit secrets (is-pending + is-error).
 		$edge_profiles = array();

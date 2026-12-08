@@ -2810,7 +2810,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'Webhook secrets verify repository webhook deliveries.', $push_html );
 		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</button>', $push_html );
 		self::assertGreaterThan( strpos( $push_html, 'id="ran-booster-repository-integrations-heading"' ), strpos( $push_html, 'id="ran-booster-webhook-secrets-heading"' ) );
-		self::assertSame( 1, substr_count( $push_html, 'Manage webhook secrets' ) );
+		self::assertSame( 0, substr_count( $push_html, 'Manage webhook secrets' ) );
 		self::assertStringContainsString( 'id="ran-booster-repository-integrations-heading" class="ran-booster-section__title">Repository integrations</h3>', $html );
 		self::assertStringNotContainsString( 'Review managed repositories and available integrations.', $html );
 		self::assertSame( 1, substr_count( $html, 'ran-booster-status-summary--pending' ) );
@@ -3111,11 +3111,11 @@ final class TroubleshootingViewTest extends TestCase {
 				self::fail( 'The shared delivery notice is missing from ' . $delivery_task . '.' );
 			}
 			$delivery_notices[ $delivery_task ] = $notice[0];
-			// The notice is the first thing in the panel after its heading.
+			// The notice sits inside the webhook setup card ahead of its setup controls.
 			if ( 1 !== preg_match( '~<section id="ran-booster-provider-task-panel".*?<div class="notice [^"]*" data-ran-booster-assistance-site-notice~s', $html, $head ) ) {
 				self::fail( 'The shared delivery notice does not sit in the ' . $delivery_task . ' panel.' );
 			}
-			self::assertStringNotContainsString( 'ran-booster-push-readiness__list', $head[0], $delivery_task );
+			self::assertStringContainsString( 'data-ran-booster-receiver-setup', $head[0], $delivery_task );
 			self::assertStringNotContainsString( 'ran-booster-webhook-endpoint', $head[0], $delivery_task );
 			self::assertStringContainsString( 'notice-warning', $delivery_notices[ $delivery_task ], $delivery_task );
 		}
@@ -3407,9 +3407,9 @@ final class TroubleshootingViewTest extends TestCase {
 		$html    = $panels['push-to-deploy'];
 
 		self::assertGreaterThan( 0, (int) strpos( $html, 'data-ran-booster-assistance-site-notice' ) );
-		self::assertLessThan( (int) strpos( $html, 'ran-booster-push-readiness__list' ), (int) strpos( $html, 'data-ran-booster-assistance-site-notice' ) );
 		self::assertLessThan( (int) strpos( $html, 'data-ran-booster-receiver-setup' ), (int) strpos( $html, 'ran-booster-push-readiness__list' ) );
-		self::assertLessThan( (int) strpos( $html, 'id="ran-booster-webhook-secrets-heading"' ), (int) strpos( $html, 'data-ran-booster-receiver-setup' ) );
+		self::assertLessThan( (int) strpos( $html, 'data-ran-booster-assistance-site-notice' ), (int) strpos( $html, 'data-ran-booster-receiver-setup' ) );
+		self::assertLessThan( (int) strpos( $html, 'id="ran-booster-webhook-secrets-heading"' ), (int) strpos( $html, 'data-ran-booster-assistance-site-notice' ) );
 		self::assertLessThan( (int) strpos( $html, 'ran-booster-standalone-link-row' ), (int) strpos( $html, 'id="ran-booster-webhook-secrets-heading"' ) );
 		self::assertSame( 1, substr_count( $html, 'View Activity' ) );
 		self::assertStringContainsString( '<p class="ran-booster-standalone-link-row"><a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">View Activity</a></p>', $html );

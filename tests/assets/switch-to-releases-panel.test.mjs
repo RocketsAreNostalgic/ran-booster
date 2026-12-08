@@ -2605,3 +2605,405 @@ test('mismatched-channel cooldown response shows notice without applying stale g
 	assert.equal(env.gateList.children[0].textContent, 'Existing gate row');
 	assert.equal(env.submitButton.getAttribute('aria-disabled'), 'true');
 });
+
+test('two-choice Step 2 binds downgrade note, checkbox, and older fields strictly to the older fallback button', async () => {
+	for (const action of ['upgrade-unchecked', 'upgrade-checked', 'older']) {
+		let submitted = 0;
+		const noticeCalls = [];
+		const envRef = { doc: null };
+		const env = bootSwitchRuntime({
+			domOptions: {
+				hasKept: true,
+				startsOpen: true,
+				branch: 'main',
+				commit: 'a1b2c3d',
+			},
+			noticeCreateImpl(intent) {
+				noticeCalls.push(intent);
+				const host = envRef.doc.createElement('div');
+				host.className = `notice notice-${intent} inline ran-wp-ui-notice ran-wp-ui-box-sizing is-${intent}`;
+				host.setAttribute('data-ran-booster-ui-notice', '');
+				host.setAttribute('data-ran-booster-ui-notice-intent', intent);
+				const content = envRef.doc.createElement('div');
+				content.setAttribute('data-ran-booster-ui-notice-content', '');
+				host.appendChild(content);
+				return { host, content };
+			},
+			async fetchImpl() {
+				return {
+					ok: true,
+					async json() {
+						return {
+							successful: true,
+							code: 'ready',
+							data: {
+								installed_version: '1.3.1',
+								confirmed_installed_version: '1.3.1',
+								release_version: '2.0.0',
+								release_identity: 'rel-2.0.0',
+								release_tag: 'v2.0.0',
+								artifact_identity: 'asset-2.0.0',
+								artifact_sha256: 'a'.repeat(64),
+								confirmed_release_nonce: 'nonce-2.0.0',
+								version_relationship: 'newer',
+								matching_release: {
+									installed_version: '1.3.1',
+									confirmed_installed_version: '1.3.1',
+									release_version: '1.3.0',
+									release_identity: 'rel-1.3.0',
+									release_tag: 'v1.3.0',
+									artifact_identity: 'asset-1.3.0',
+									artifact_sha256: 'b'.repeat(64),
+									confirmed_release_nonce: 'nonce-1.3.0',
+									version_relationship: 'older',
+								},
+							},
+						};
+					},
+				};
+			},
+		});
+		envRef.doc = env.doc;
+		env.form.requestSubmit = () => {
+			submitted += 1;
+		};
+
+		await env.triggerSubmit();
+
+		const upgradeButton = env.confirmStep.querySelector(
+			'[data-ran-booster-switch-confirm]'
+		);
+		const olderTarget = env.confirmStep.querySelector(
+			'[data-ran-booster-switch-older-target]'
+		);
+		const olderButton = olderTarget?.querySelector(
+			'[data-ran-booster-switch-choice="older"]'
+		);
+		const consent = olderTarget?.querySelector(
+			'[data-ran-booster-switch-older-consent]'
+		);
+
+		assert.ok(upgradeButton);
+		assert.ok(olderTarget);
+		assert.ok(olderButton);
+		assert.ok(consent);
+		assert.equal(upgradeButton.textContent, 'Upgrade to 2.0.0 (latest)');
+		assert.equal(olderButton.textContent, 'Install 1.3.0');
+		assert.match(
+			env.confirmStep.textContent,
+			/main @ a1b2c3d → v2\.0\.0 or v1\.3\.0 \(built ZIP\)/
+		);
+		assert.doesNotMatch(env.confirmStep.textContent, /Same version:/);
+		assert.deepEqual(noticeCalls, ['warning']);
+		const olderNotice = olderTarget.querySelector(
+			'[data-ran-booster-ui-notice-intent="warning"]'
+		);
+		assert.ok(olderNotice);
+		assert.match(olderNotice.className, /\bnotice-warning\b/);
+		assert.match(olderNotice.className, /\bis-warning\b/);
+		assert.equal(
+			olderNotice.querySelector('strong')?.textContent,
+			'Install 1.3.0:'
+		);
+		assert.match(
+			olderNotice.textContent,
+			/Install 1\.3\.0: This release is older than what's installed\./
+		);
+		assert.equal(upgradeButton.disabled, false);
+		assert.equal(olderButton.disabled, true);
+
+		// Clicking older button while unchecked does nothing.
+		olderButton.dispatchClick();
+		assert.equal(submitted, 0);
+
+		const field = (name) =>
+			env.form.querySelector(`input[name="${name}"]`)?.value ?? null;
+
+		if (action === 'upgrade-unchecked') {
+			upgradeButton.dispatchClick();
+			assert.equal(submitted, 1);
+			assert.equal(field('switch_release_choice'), 'latest');
+			assert.equal(field('confirmed_release_identity'), 'rel-2.0.0');
+			assert.equal(field('confirmed_release_older'), '0');
+			assert.equal(field('confirm_older_release'), null);
+		} else if (action === 'upgrade-checked') {
+			consent.checked = true;
+			consent.dispatchChange();
+			assert.equal(olderButton.disabled, false);
+			assert.equal(upgradeButton.disabled, false);
+			upgradeButton.dispatchClick();
+			assert.equal(submitted, 1);
+			assert.equal(field('switch_release_choice'), 'latest');
+			assert.equal(field('confirmed_release_identity'), 'rel-2.0.0');
+			assert.equal(field('confirmed_release_older'), '0');
+			assert.equal(field('confirm_older_release'), null);
+		} else {
+			consent.checked = true;
+			consent.dispatchChange();
+			assert.equal(olderButton.disabled, false);
+			consent.checked = false;
+			consent.dispatchChange();
+			assert.equal(olderButton.disabled, true);
+			assert.equal(upgradeButton.disabled, false);
+			consent.checked = true;
+			consent.dispatchChange();
+			olderButton.dispatchClick();
+			assert.equal(submitted, 1);
+			assert.equal(field('switch_release_choice'), 'older');
+			assert.equal(field('confirmed_release_identity'), 'rel-1.3.0');
+			assert.equal(field('confirmed_release_tag'), 'v1.3.0');
+			assert.equal(field('confirmed_release_older'), '1');
+			assert.equal(field('confirm_older_release'), '1');
+		}
+	}
+});
+
+test('toggling Include preview releases resets stale gate output, summary meta, Use releases, and check form channel until Recheck', async () => {
+	const fetchCalls = [];
+	const env = bootSwitchRuntime({
+		domOptions: { hasKept: true, startsOpen: true },
+		async fetchImpl(url, init) {
+			fetchCalls.push({ url, init });
+			return {
+				ok: true,
+				async json() {
+					return {
+						successful: true,
+						code: 'ready',
+						data: {
+							gates: [
+								{
+									key: 'repository_access',
+									label: 'Repository access',
+									state: 'is-ok',
+									passed: true,
+									message: 'Reached.',
+								},
+								{
+									key: 'installed_identity',
+									label: 'Installed identity and Update URI',
+									state: 'is-ok',
+									passed: true,
+									message: 'Matched.',
+								},
+								{
+									key: 'published_releases',
+									label: 'Repository has published releases',
+									state: 'is-ok',
+									passed: true,
+									message: 'Preview found.',
+								},
+								{
+									key: 'single_zip',
+									label: 'Latest release has one ZIP',
+									state: 'is-ok',
+									passed: true,
+									message: 'One ZIP.',
+								},
+								{
+									key: 'zip_folder',
+									label: 'ZIP folder matches this plugin',
+									state: 'is-ok',
+									passed: true,
+									message: 'Matches.',
+								},
+								{
+									key: 'update_uri_header',
+									label: 'Update URI header',
+									state: 'is-ok',
+									passed: true,
+									message: 'Matches.',
+								},
+								{
+									key: 'version_header',
+									label: 'Version header matches tag',
+									state: 'is-ok',
+									passed: true,
+									message: 'Matches.',
+								},
+								{
+									key: 'site_compatibility',
+									label: 'Compatible with this site',
+									state: 'is-ok',
+									passed: true,
+									message: 'Compatible.',
+								},
+							],
+							is_ready: true,
+							can_switch: true,
+							summary_text: '8 of 8 ready · checked Dec 8, 2026',
+							release_line: 'Checked release v2.0.0-beta.1',
+							checked_text: 'Dec 8, 2026 20:00',
+							checked_iso: '2026-12-08T20:00:00Z',
+						},
+					};
+				},
+			};
+		},
+	});
+
+	// Populate stale Stable results before toggling.
+	const sampleRows = [
+		['repository_access', 'Repository access', 'is-ok', 'Reached.'],
+		[
+			'installed_identity',
+			'Installed identity and Update URI',
+			'is-ok',
+			'Matched.',
+		],
+		[
+			'published_releases',
+			'Repository has published releases',
+			'is-error',
+			'No stable releases.',
+		],
+		['single_zip', 'Latest release has one ZIP', 'is-ok', 'One ZIP.'],
+	];
+	sampleRows.forEach(([key, label, state, msg]) => {
+		const li = env.doc.createElement('li');
+		li.className = `ran-booster-readiness-item ${state}`;
+		li.setAttribute('data-ran-booster-readiness-gate', key);
+		const strong = env.doc.createElement('strong');
+		strong.textContent = label;
+		const span = env.doc.createElement('span');
+		span.textContent = msg;
+		li.append(strong, span);
+		env.gateList.appendChild(li);
+	});
+	env.summaryMeta.textContent = '2 of 8 ready · checked Dec 7, 2026';
+	env.summaryMeta.hidden = false;
+	env.checkedRelease.textContent = 'Checked release v1.0.0';
+	env.checkedRelease.hidden = false;
+	env.checkedTime.textContent = 'Checked Dec 7, 2026';
+	env.checkedTime.hidden = false;
+	env.failNoticeMsg.textContent =
+		"Can't switch yet. Fix the failed item, then Recheck.";
+	env.failNotice.hidden = false;
+	env.submitButton.dataset.ranBoosterUseReleasesReady = 'true';
+	env.submitButton.setAttribute('aria-disabled', 'false');
+
+	// Toggling Include preview releases resets stale output and updates hidden channel/nonce.
+	env.channelToggle.checked = true;
+	env.channelToggle.dispatchChange();
+
+	assert.equal(env.checkChannelInput.value, 'prerelease');
+	assert.equal(env.checkNonceInput.value, 'chk-preview');
+	assert.equal(env.summaryMeta.hidden, true);
+	assert.equal(env.summaryMeta.textContent, '');
+	assert.equal(env.checkedRelease.hidden, true);
+	assert.equal(env.checkedRelease.textContent, '');
+	assert.equal(env.checkedTime.hidden, true);
+	assert.equal(env.failNotice.hidden, true);
+	assert.equal(env.failNoticeMsg.textContent, '');
+	assert.equal(env.submitButton.getAttribute('aria-disabled'), 'true');
+	assert.equal(
+		env.gateList.children[0].className,
+		'ran-booster-readiness-item is-ok'
+	);
+	assert.equal(
+		env.gateList.children[1].className,
+		'ran-booster-readiness-item is-ok'
+	);
+	assert.equal(
+		env.gateList.children[2].className,
+		'ran-booster-readiness-item is-pending'
+	);
+	assert.equal(
+		env.gateList.children[3].className,
+		'ran-booster-readiness-item is-pending'
+	);
+
+	// Next Recheck sends prerelease + chk-preview and restores fresh results.
+	await env.triggerFormSubmit(env.checkForm, env.recheckButton);
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(fetchCalls.length, 1);
+	const body = new URLSearchParams(fetchCalls[0].init.body);
+	assert.equal(body.get('release_channel'), 'prerelease');
+	assert.equal(body.get('_wpnonce'), 'chk-preview');
+	assert.equal(env.summaryMeta.hidden, false);
+	assert.equal(
+		env.summaryMeta.textContent,
+		'8 of 8 ready · checked Dec 8, 2026'
+	);
+	assert.equal(env.checkedRelease.hidden, false);
+	assert.equal(
+		env.checkedRelease.textContent,
+		'Checked release v2.0.0-beta.1'
+	);
+	assert.equal(env.submitButton.getAttribute('aria-disabled'), 'false');
+});
+
+test('toggling Include preview releases discards an in-flight check response and preserves local-gate fail notice', async () => {
+	let resolveFetch;
+	const env = bootSwitchRuntime({
+		domOptions: { hasKept: false, startsOpen: false },
+		fetchImpl() {
+			return new Promise((resolve) => {
+				resolveFetch = resolve;
+			});
+		},
+	});
+
+	// Opening triggers an auto-check on stable.
+	env.openDisclosure();
+	assert.equal(typeof resolveFetch, 'function');
+	assert.equal(env.recheckButton.disabled, true);
+
+	// Flip Include preview releases while the stable check is still pending.
+	env.channelToggle.checked = true;
+	env.channelToggle.dispatchChange();
+
+	// Now resolve the stale stable check response as all-pass.
+	resolveFetch({
+		ok: true,
+		async json() {
+			return {
+				successful: true,
+				code: 'ready',
+				data: {
+					gates: [
+						{
+							key: 'published_releases',
+							label: 'Repository has published releases',
+							state: 'is-ok',
+							passed: true,
+							message: 'Stale stable result.',
+						},
+					],
+					is_ready: true,
+					can_switch: true,
+					summary_text: '8 of 8 ready · stale',
+					release_line: 'Checked release v1.0.0',
+				},
+			};
+		},
+	});
+	await new Promise((r) => setTimeout(r, 0));
+
+	// Button is restored, but stale stable data must NOT be applied.
+	assert.equal(env.recheckButton.disabled, false);
+	assert.equal(env.summaryMeta.hidden, true);
+	assert.equal(env.summaryMeta.textContent, '');
+	assert.equal(env.checkedRelease.hidden, true);
+	assert.equal(env.submitButton.getAttribute('aria-disabled'), 'true');
+	assert.equal(env.panel.dataset.ranBoosterSwitchReleasesHasKept, '0');
+
+	// Local gate failure keeps its fail notice visible when toggling the track.
+	const localRow = env.doc.createElement('li');
+	localRow.className = 'ran-booster-readiness-item is-error';
+	localRow.setAttribute(
+		'data-ran-booster-readiness-gate',
+		'installed_identity'
+	);
+	env.gateList.replaceChildren(localRow);
+	env.failNoticeMsg.textContent =
+		"Can't switch yet. Fix the failed item, then Recheck.";
+	env.failNotice.hidden = false;
+	env.channelToggle.checked = false;
+	env.channelToggle.dispatchChange();
+	assert.equal(env.failNotice.hidden, false);
+	assert.equal(
+		env.failNoticeMsg.textContent,
+		"Can't switch yet. Fix the failed item, then Recheck."
+	);
+});

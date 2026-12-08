@@ -711,7 +711,7 @@ final class ReleaseManagementControls {
 			&& 'prerelease' === $status->channel()
 			&& 'disabled' !== $status->deployment_policy()
 			&& '' !== ReleaseManagementDisplay::preview_version( $status->installed_version() ) ) {
-			$go_back_stable = ReleaseManagementDisplay::go_back_stable_version( $status );
+			$go_back_stable = ReleaseManagementDisplay::go_back_stable_version( $status, array(), true );
 			if ( '' === $go_back_stable ) {
 				$list_action = $this->package_nonce_action( 'list_candidates', $package, 'stable' );
 				if ( null !== $list_action ) {
@@ -727,7 +727,7 @@ final class ReleaseManagementControls {
 						null
 					);
 					if ( is_array( $listing ) && ! empty( $listing['successful'] ) && is_array( $listing['data']['candidates'] ?? null ) ) {
-						$go_back_stable = ReleaseManagementDisplay::go_back_stable_version( $status, $listing['data']['candidates'] );
+						$go_back_stable = ReleaseManagementDisplay::go_back_stable_version( $status, $listing['data']['candidates'], true );
 					}
 				}
 			}

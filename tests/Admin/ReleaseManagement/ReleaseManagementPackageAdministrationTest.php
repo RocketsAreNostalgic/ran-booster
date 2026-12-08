@@ -969,7 +969,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringNotContainsString( 'data-ran-booster-managed-release-review', $html );
 		self::assertStringContainsString( '<div hidden data-ran-booster-managed-release-chosen></div>', $html );
 		self::assertStringNotContainsString( 'Downgrades are unavailable because package data migrations may not be reversible.', $html );
-		self::assertStringContainsString( 'data-ran-booster-managed-release-older="true"', $html, 'A development site allows downgrades.' );
+		self::assertStringContainsString( 'data-ran-booster-managed-release-older="true"', $html, 'A Manual package allows older releases.' );
 		self::assertStringNotContainsString( 'downgrades-url', $html );
 		self::assertStringContainsString( '<strong>Repository access</strong>', $html );
 		self::assertStringContainsString( '<strong>Installed identity and Update URI</strong>', $html );
@@ -4748,6 +4748,24 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'v1.3.0-beta.1 is a preview. It stays installed until a Stable release newer than it is published.', $html );
 		self::assertStringContainsString( 'To go back sooner, choose v1.1.0 below.', $html );
 		self::assertStringNotContainsString( 'Install v1.1.0 now', $html );
+
+		// When Updates is Automatic, the waiting line stays and the confirmation attribute stays (turning previews off switches Automatic to Manual),
+		// but the live "choose below" sentence is omitted because older releases require Manual.
+		$automatic_status = ReleaseManagementFixture::status(
+			'release_asset',
+			'plugin',
+			channel: 'stable',
+			deployment_policy: 'automatic',
+			installed_version: '1.3.0-beta.1'
+		);
+		ob_start();
+		$display->render_settings( $package, $automatic_status, $package->settings_url(), 'stable', array( 'change_channel' => 'nonce-channel' ) );
+		$automatic_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'v1.3.0-beta.1 is a preview. It stays installed until a Stable release newer than it is published.', $automatic_html );
+		self::assertStringNotContainsString( 'To go back sooner', $automatic_html );
+		self::assertStringContainsString( 'data-ran-booster-go-back-version="1.1.0"', $automatic_html );
+		self::assertStringContainsString( '<p data-ran-booster-release-track-go-back hidden></p>', $automatic_html );
 
 		// When Updates is Disabled, the waiting line stays but the go-back sentence and data attribute are omitted.
 		$disabled_status = ReleaseManagementFixture::status(

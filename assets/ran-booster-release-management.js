@@ -1404,9 +1404,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					document.querySelector?.(
 						'form.ran-booster-release-channel-form'
 					);
-				const isDisabledPolicy =
-					trackForm?.dataset?.ranBoosterReleaseChannelPolicy ===
-					'disabled';
+				const policy =
+					trackForm?.dataset?.ranBoosterReleaseChannelPolicy || '';
+				const isDisabledPolicy = policy === 'disabled';
+				const isManualPolicy = policy === 'manual';
 				const canGoBack = (relationship) =>
 					!isDisabledPolicy &&
 					(relationship === 'same' || relationship === 'older');
@@ -1429,7 +1430,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 						'[data-ran-booster-release-track-go-back]'
 					);
 					if (goBackNode) {
-						if (goBackVersion) {
+						if (isManualPolicy && goBackVersion) {
 							goBackNode.textContent = sprintf(
 								/* translators: %s: available stable release version without leading v. */
 								__(

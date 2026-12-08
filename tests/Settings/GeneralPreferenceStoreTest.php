@@ -736,6 +736,10 @@ final class GeneralPreferenceStoreTest extends TestCase {
 		self::assertTrue( $store->projection()['branch_sources']['value'], 'A move to HTTPS without www. keeps it.' );
 		$GLOBALS['ran_booster_test_home_url'] = 'https://www.example.com/site/';
 		self::assertTrue( $store->projection()['branch_sources']['value'], 'A move back to www. keeps it.' );
+		$GLOBALS['ran_booster_test_home_url'] = 'https://www.com';
+		self::assertSame( 'www.com', GeneralPreferenceStore::site_address(), 'Two-label www.com must not be stripped to a bare TLD.' );
+		$GLOBALS['ran_booster_test_home_url'] = 'https://www.localhost:8080/app';
+		self::assertSame( 'www.localhost:8080/app', GeneralPreferenceStore::site_address(), 'Two-label www.localhost must not be stripped.' );
 		$GLOBALS['ran_booster_test_home_url'] = 'https://copy.example.com/site';
 		self::assertSame(
 			array(

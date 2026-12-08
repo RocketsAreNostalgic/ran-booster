@@ -113,28 +113,27 @@ value is not, whatever the home address. When it is not set, a home host that is
 loopback, `localhost`, or ends in `.localhost`, `.test` or `.local` is a
 development site. This decides only the pause; whether a Git provider can reach
 the site is decided by its webhook URL alone.
-`RAN_BOOSTER_ALLOW_BRANCH_SOURCES` and
-`RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES`, set to `true` or `false`, each win over
-their own saved value and lock only that setting; any other value counts as off.
-Each saved "on" records the home address it was turned on for, ignoring the
-scheme and a trailing slash, and lapses when that address changes, so a database
-copied to another site arrives with both off. Each has its own revision counter;
-a document saved before they existed reads those counters as 0. Turning either
-off clears cached plugin and theme update offers. General preferences shows them
-as Allow branch sources (Branch sources) and Allow Preview tracks (Preview
-tracks), each saved on its own, and each save writes one log line with its
-outcome. An "on" switch names the address it is bound to, a lapsed one reads
-"Turned off: the site address changed.", one set by its constant is locked and
-reads "Set in configuration." On a development site both are shown on and
-locked, ahead of any constant, and a save cannot change them; the saved values
-are kept and apply again if the site stops being a development site.
+`RAN_BOOSTER_ALLOW_BRANCH_SOURCES`, set to `true` or `false`, wins over the
+saved value and locks that setting; any other value counts as off. A saved "on"
+records the home address it was turned on for, ignoring the scheme, an optional
+leading `www.` on a multi-label host (for example `www.example.com` and
+`example.com`, but not `www.com`), and a trailing slash, and lapses when that
+address changes so a database copied to another site arrives with Branch
+sources off. It has its own revision counter; a document saved before it
+existed reads that counter as 0. Turning it off clears cached plugin and theme
+update offers. General preferences shows it as Allow branch sources (Branch
+sources), saved on its own, and each save writes one log line with its outcome.
+An "on" switch names the address it is bound to, a lapsed one reads "Turned
+off: the site address changed.", one set by its constant is locked and reads
+"Set in configuration." On a development site it is shown on and locked, ahead
+of any constant, and a save cannot change it; the saved value is kept and
+applies again if the site stops being a development site.
 
-A third override, Allow downgrades (Downgrades), follows the same rules, with
-`RAN_BOOSTER_ALLOW_DOWNGRADES`, its own scope and its own address binding. It
-lets a Manual Releases package install an older release from its list. It
-pauses nothing, so turning it off clears no update offers. Allow Preview tracks
-does not allow downgrades. Switching from Branch to an older release needs only
-its confirmation.
+Published releases (both Stable and Preview tracks) are never paused by a site
+setting. Installing an older release from a package's release list requires
+Updates set to Manual (switching from Branch to an older release needs only its
+confirmation). Legacy `prerelease_sources` and `downgrades` keys in an older
+stored option document remain inert on read.
 
 Hide GitHub UI requires another locally admitted provider, no managed GitHub
 packages (including Disabled/release/branch records), no active custom replacement

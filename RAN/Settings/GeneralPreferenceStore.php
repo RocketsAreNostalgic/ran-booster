@@ -442,10 +442,12 @@ final class GeneralPreferenceStore {
 	}
 
 	private static function strip_www_prefix( string $address ): string {
-		if ( str_starts_with( $address, 'www.' ) && strlen( $address ) > 4 && ! in_array( $address[4], array( ':', '/' ), true ) ) {
-			return substr( $address, 4 );
+		if ( ! str_starts_with( $address, 'www.' ) ) {
+			return $address;
 		}
-		return $address;
+		$rest = substr( $address, 4 );
+		$host = substr( $rest, 0, strcspn( $rest, ':/' ) );
+		return '' !== $host && str_contains( $host, '.' ) ? $rest : $address;
 	}
 
 	/**

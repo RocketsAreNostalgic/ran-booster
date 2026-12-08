@@ -381,8 +381,8 @@ The owner approved one exception to the `@wordpress/ui` rule (#755):
 
 ## Admin Shell continuity and page navigation
 
-Booster adopts build-time `ran/admin-shell` **2.1.1**, source
-`c5f57782b24301474133b7b25e11bd50477da683`. Change its exact Composer pin and
+Booster adopts build-time `ran/admin-shell` **2.2.0**, source
+`e8e7d252a95bc26e83e9129cb0ffeb6dfbe5cf51`. Change its exact Composer pin and
 lock together, run `composer admin-shell:sync`, then
 `composer admin-shell:check`. The PHP/CSS copies and provenance are generated;
 product styling belongs in `assets/ran-booster/00-foundations.css` after the

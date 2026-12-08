@@ -413,6 +413,17 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertMatchesRegularExpression( '/@media \(forced-colors: active\) \{\s*\.ran-admin-shell__navigation\.ran-section-navigation \{\s*mask-image: none;/', $css );
 	}
 
+	public function test_synced_admin_shell_aligns_pre_shell_notices_and_nav_indicators(): void {
+		$shell = $this->asset( 'ran-admin-shell.css' );
+
+		self::assertMatchesRegularExpression( '/\.ran-admin-shell-notices\s*\{[^}]*margin-inline:\s*2px 20px;/s', $shell );
+		self::assertMatchesRegularExpression( '/\.ran-admin-shell-notices\s*>\s*:is\(div\.notice,\s*div\.updated,\s*div\.error\)\s*\{[^}]*margin-inline:\s*0;/s', $shell );
+		self::assertMatchesRegularExpression( '/\.ran-admin-shell-notices,[^\{]*\{[^}]*margin-inline:\s*0 12px;/s', $shell );
+		self::assertMatchesRegularExpression( '/--ran-admin-shell-nav-indicator:\s*var\(\s*--ran-admin-shell-page-surface,\s*#f0f0f1\s*\);/s', $shell );
+		self::assertStringContainsString( '--ran-admin-shell-nav-hover-indicator: #73849e;', $shell );
+		self::assertStringContainsString( '.ran-admin-shell__navigation > a:not([aria-current="page"]):hover', $shell );
+	}
+
 	public function test_status_pills_are_badges_and_the_legacy_tile_utilities_are_gone(): void {
 		$debug      = $this->view( 'debug-capture.php' );
 		$packages   = $this->view( 'packages/index.php' );

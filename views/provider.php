@@ -934,7 +934,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 											<h5 id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title"><?php esc_html_e( 'Webhook secrets', 'ran-booster' ); ?></h5>
 											<p class="ran-booster-section__description"><?php esc_html_e( 'Webhook secrets verify repository webhook deliveries.', 'ran-booster' ); ?></p>
 										</header>
-										<div class="ran-booster-settings-section__body">
+										<div class="ran-booster-provider-section__body">
 											<?php
 											$status_summary_renderer->render(
 												$webhook_summary['tone'],

@@ -1074,6 +1074,14 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 			0.0,
 			$xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-settings-section__header ")])' )
 		);
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//div[contains(concat(" ", normalize-space(@class), " "), " ran-booster-provider-section__body ")])' )
+		);
+		self::assertSame(
+			0.0,
+			$xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-settings-section__body ")])' )
+		);
 	}
 
 	/**

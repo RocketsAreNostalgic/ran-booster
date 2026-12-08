@@ -290,7 +290,7 @@ final class PackagePagePresenter {
 			// Unreadable Activity is never "none failed": its option is disabled and the filter dropped.
 			$package_list_state['attention'] = '';
 		}
-		$paused              = array_values( array_map( static fn ( Package $package ): mixed => $package->get_identifier(), array_filter( $managed, fn ( Package $package ): bool => PackageSourceGate::pauses_package( $package, $this->type ) ) ) );
+		$paused              = array_values( array_map( static fn ( Package $package ): mixed => $package->get_identifier(), array_filter( $managed, static fn ( Package $package ): bool => PackageSourceGate::pauses_package( $package ) ) ) );
 		$filtered_packages   = $this->filter_packages( $packages, $package_list_state, $package_provider_options, $failed ?? array(), $paused );
 		$awaiting_first_push = array();
 		foreach ( $filtered_packages as $package ) {
@@ -418,7 +418,7 @@ final class PackagePagePresenter {
 		$package_source['deployed_commit'] = $deployed_evidence['commit'];
 		$package_source['deployed_at']     = $deployed_evidence['deployed_at'];
 		$package_source['release_summary'] = $this->release_update_source_summary( $package, $release_management );
-		$package_paused                    = PackageSourceGate::pauses_package( $package, $this->type );
+		$package_paused                    = PackageSourceGate::pauses_package( $package );
 
 		return array(
 			'package_provider_settings' => $package_provider_settings,

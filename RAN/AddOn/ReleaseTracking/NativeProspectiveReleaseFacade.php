@@ -344,7 +344,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		if ( null !== $refusal ) {
 			return $refusal;
 		}
-		$acquirer = $this->admit_install_provider( $repository_request['provider'] ?? null, $channel );
+		$acquirer = $this->admit_install_provider( $repository_request['provider'] ?? null );
 		if ( $acquirer instanceof ProspectiveReleaseResult ) {
 			return $acquirer;
 		}
@@ -383,7 +383,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		if ( null !== $refusal ) {
 			return $refusal;
 		}
-		$acquirer = $this->admit_install_provider( $provider, $channel );
+		$acquirer = $this->admit_install_provider( $provider );
 		if ( $acquirer instanceof ProspectiveReleaseResult ) {
 			return $acquirer;
 		}
@@ -468,8 +468,8 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		return $result;
 	}
 
-	private function paused_refusal( string $channel ): ?ProspectiveReleaseResult {
-		if ( ! PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, $channel, fresh: true ) ) {
+	private function paused_refusal(): ?ProspectiveReleaseResult {
+		if ( ! PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, fresh: true ) ) {
 			return null;
 		}
 		BoosterLogger::log(
@@ -540,7 +540,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 					|| $was_active ) {
 					$outcome = $this->refused( $type, 'package_already_exists' );
 				} else {
-					$refusal = $this->install_refusal( $type, $identifier, $package_root, $channel );
+					$refusal = $this->install_refusal( $type, $identifier, $package_root );
 					if ( null !== $refusal ) {
 						$outcome = $refusal;
 						break;
@@ -562,7 +562,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 						break;
 					}
 					// Read again after foreign handoff code, including the saved preference, so a pause saved since the first check is honoured.
-					$refusal = $this->install_refusal( $type, $identifier, $package_root, $channel );
+					$refusal = $this->install_refusal( $type, $identifier, $package_root );
 					if ( null !== $refusal ) {
 						$outcome = $refusal;
 						break;
@@ -703,9 +703,9 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	}
 
 	/** The local refusals Branch install shares; null when none applies. */
-	private function install_refusal( string $type, string $identifier, string $package_root, string $channel ): ?ProspectiveReleaseResult {
+	private function install_refusal( string $type, string $identifier, string $package_root ): ?ProspectiveReleaseResult {
 		$refusal = match ( true ) {
-			PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, $channel, fresh: true ) => array( DeploymentOutcome::CODE_SOURCE_PAUSED, 'source_paused' ),
+			PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, fresh: true ) => array( DeploymentOutcome::CODE_SOURCE_PAUSED, 'source_paused' ),
 			PackageMutationGuard::is_booster_folder( $type, $package_root ) => array( 'package_already_exists', 'self_update_blocked' ),
 			( $this->destination_exists )( $type, $package_root ) => array( 'package_already_exists', 'destination_exists' ),
 			( $this->unresolved_attempt )( $type, $identifier ) => array( 'operation_in_progress', 'unresolved_deployment' ),
@@ -939,8 +939,8 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		return null;
 	}
 
-	private function admit_install_provider( mixed $provider, string $channel ): RepositoryReleaseAcquirer|ProspectiveReleaseResult {
-		$paused = $this->paused_refusal( $channel );
+	private function admit_install_provider( mixed $provider ): RepositoryReleaseAcquirer|ProspectiveReleaseResult {
+		$paused = $this->paused_refusal();
 		if ( null !== $paused ) {
 			return $paused;
 		}

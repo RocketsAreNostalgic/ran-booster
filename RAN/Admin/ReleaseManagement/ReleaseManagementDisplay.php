@@ -962,10 +962,7 @@ final class ReleaseManagementDisplay {
 				data-ran-booster-branch-preview="<?php echo esc_attr( $nonce_actions['branch_list_prerelease'] ); ?>"
 				<?php } else { ?>
 				data-ran-booster-managed-release-post-url="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"
-				data-ran-booster-managed-release-older="<?php echo 'manual' === $status->deployment_policy() && \RAN\Deployment\PackageSourceGate::allows( 'downgrades' ) ? 'true' : 'false'; ?>"
-					<?php if ( 'manual' === $status->deployment_policy() && ! \RAN\Deployment\PackageSourceGate::allows( 'downgrades' ) && current_user_can( 'manage_options' ) ) { ?>
-				data-ran-booster-managed-release-downgrades-url="<?php echo esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster-settings#ran-booster-general-downgrades' ); ?>"
-				<?php } ?>
+				data-ran-booster-managed-release-older="<?php echo 'manual' === $status->deployment_policy() ? 'true' : 'false'; ?>"
 				data-ran-booster-managed-release-inspect-nonce="<?php echo esc_attr( $inspect_nonce ); ?>"
 				<?php } ?>
 			data-ran-booster-managed-release-ajax-url="<?php echo esc_url( admin_url( 'admin-ajax.php' ) ); ?>"
@@ -1563,25 +1560,26 @@ final class ReleaseManagementDisplay {
 	 */
 	public static function go_back_stable_version(
 		?ReleaseTrackingStatus $status,
-		array $candidates = array()
+		array $candidates = array(),
+		bool $after_track_change = false
 	): string {
-		if ( null === $status || 'disabled' === $status->deployment_policy() ) {
+		$policy = null !== $status ? $status->deployment_policy() : '';
+		if ( null === $status || ( $after_track_change ? 'disabled' === $policy : 'manual' !== $policy ) ) {
 			return '';
 		}
 		$installed_preview = self::preview_version( $status->installed_version() );
 		if ( '' === $installed_preview ) {
 			return '';
 		}
-		$allow_older = PackageSourceGate::allows( 'downgrades' );
-		$compare     = static function ( string $left, string $right ): ?int {
+		$compare  = static function ( string $left, string $right ): ?int {
 			if ( class_exists( ReleaseVersion::class, false ) ) {
 				return ReleaseVersion::compare( $left, $right );
 			}
 			$result = version_compare( $left, $right );
 			return $result < 0 ? -1 : ( $result > 0 ? 1 : 0 );
 		};
-		$best        = '';
-		$consider    = static function ( string $raw_version, bool $is_prerelease ) use ( $installed_preview, $allow_older, $compare, &$best ): void {
+		$best     = '';
+		$consider = static function ( string $raw_version, bool $is_prerelease ) use ( $installed_preview, $compare, &$best ): void {
 			if ( $is_prerelease ) {
 				return;
 			}
@@ -1590,7 +1588,7 @@ final class ReleaseManagementDisplay {
 				return;
 			}
 			$relation = $compare( $bare, $installed_preview );
-			if ( null === $relation || $relation > 0 || ( $relation < 0 && ! $allow_older ) ) {
+			if ( null === $relation || $relation > 0 ) {
 				return;
 			}
 			if ( '' === $best || 1 === $compare( $bare, $best ) ) {
@@ -1700,9 +1698,10 @@ final class ReleaseManagementDisplay {
 			&& '' !== $preflight_nonces['prerelease'];
 		$managed           = 'managed' === $mode;
 		$installed_preview = $managed && null !== $status ? self::preview_version( $status->installed_version() ) : '';
-		$go_back_stable    = $managed ? self::go_back_stable_version( $status, $browse_candidates ) : '';
+		$go_back_confirm   = $managed ? self::go_back_stable_version( $status, $browse_candidates, true ) : '';
+		$go_back_inline    = $managed ? self::go_back_stable_version( $status, $browse_candidates ) : '';
 		?>
-		<form id="<?php echo esc_attr( $form_id ); ?>" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="<?php echo esc_attr( 'branch' === $mode ? 'ran-booster-release-switch-form' : 'ran-booster-release-channel-form' ); ?>"<?php echo 'branch' === $mode ? ' data-ran-booster-source-transition' : ''; ?><?php echo $has_preflight ? ' data-ran-booster-switch-preflight-url="' . esc_url( admin_url( 'admin-ajax.php' ) ) . '" data-ran-booster-switch-preflight-action="' . esc_attr( $preflight_action ) . '" data-ran-booster-switch-preflight-nonces="' . esc_attr( (string) wp_json_encode( $preflight_nonces ) ) . '"' : ''; ?><?php echo $has_mutation ? ' data-ran-booster-package-mutation' : ''; ?><?php echo $managed ? ' data-ran-booster-submit-busy data-ran-booster-release-channel-current="' . esc_attr( (string) ( $selected_channel ?? '' ) ) . '" data-ran-booster-release-channel-policy="' . esc_attr( null !== $status ? $status->deployment_policy() : '' ) . '" data-ran-booster-allow-downgrades="' . ( PackageSourceGate::allows( 'downgrades' ) ? 'true' : 'false' ) . '"' : ''; ?><?php echo '' !== $installed_preview ? ' data-ran-booster-release-channel-installed-preview="' . esc_attr( $installed_preview ) . '"' : ''; ?><?php echo '' !== $go_back_stable ? ' data-ran-booster-go-back-version="' . esc_attr( $go_back_stable ) . '"' : ''; ?>>
+		<form id="<?php echo esc_attr( $form_id ); ?>" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="<?php echo esc_attr( 'branch' === $mode ? 'ran-booster-release-switch-form' : 'ran-booster-release-channel-form' ); ?>"<?php echo 'branch' === $mode ? ' data-ran-booster-source-transition' : ''; ?><?php echo $has_preflight ? ' data-ran-booster-switch-preflight-url="' . esc_url( admin_url( 'admin-ajax.php' ) ) . '" data-ran-booster-switch-preflight-action="' . esc_attr( $preflight_action ) . '" data-ran-booster-switch-preflight-nonces="' . esc_attr( (string) wp_json_encode( $preflight_nonces ) ) . '"' : ''; ?><?php echo $has_mutation ? ' data-ran-booster-package-mutation' : ''; ?><?php echo $managed ? ' data-ran-booster-submit-busy data-ran-booster-release-channel-current="' . esc_attr( (string) ( $selected_channel ?? '' ) ) . '" data-ran-booster-release-channel-policy="' . esc_attr( null !== $status ? $status->deployment_policy() : '' ) . '"' : ''; ?><?php echo '' !== $installed_preview ? ' data-ran-booster-release-channel-installed-preview="' . esc_attr( $installed_preview ) . '"' : ''; ?><?php echo '' !== $go_back_confirm ? ' data-ran-booster-go-back-version="' . esc_attr( $go_back_confirm ) . '"' : ''; ?>>
 			<?php if ( $has_mutation ) { ?>
 				<?php $this->admin_post_fields( 'branch' === $mode ? 'enable' : 'change_channel', $package, $nonce_action ); ?>
 				<?php if ( $managed ) { ?>
@@ -1718,8 +1717,8 @@ final class ReleaseManagementDisplay {
 			?>
 			<div class="ran-booster-release-track-waiting" data-ran-booster-release-track-waiting>
 				<p><?php echo esc_html( sprintf( /* translators: %s: currently installed preview version without leading v. */ __( 'v%s is a preview. It stays installed until a Stable release newer than it is published.', 'ran-booster' ), $installed_preview ) ); ?></p>
-				<?php if ( '' !== $go_back_stable ) { ?>
-					<p data-ran-booster-release-track-go-back><?php echo esc_html( sprintf( /* translators: %s: available stable release version without leading v. */ __( 'To go back sooner, choose v%s below.', 'ran-booster' ), $go_back_stable ) ); ?></p>
+				<?php if ( '' !== $go_back_inline ) { ?>
+					<p data-ran-booster-release-track-go-back><?php echo esc_html( sprintf( /* translators: %s: available stable release version without leading v. */ __( 'To go back sooner, choose v%s below.', 'ran-booster' ), $go_back_inline ) ); ?></p>
 				<?php } else { ?>
 					<p data-ran-booster-release-track-go-back hidden></p>
 				<?php } ?>
@@ -1735,36 +1734,20 @@ final class ReleaseManagementDisplay {
 	}
 
 	private function render_release_track( ?string $selected_channel, string $mode = 'branch', bool $disabled = false, string $description_id = 'ran-booster-release-track-description', ?string $custom_description = null, string $form_id = '', string $input_id = 'ran-booster-release-channel' ): void {
-		$managed                = 'managed' === $mode;
-		$preview                = 'prerelease' === $selected_channel;
-		$previews_site_disabled = ! PackageSourceGate::allows( 'prerelease_sources' );
-		$control_disabled       = $disabled || ( $previews_site_disabled && ! ( $managed && $preview ) );
-		$label_id               = $input_id . '-label';
-		$description            = $custom_description ?? __( 'Adds alpha, beta and release-candidate builds to the releases below and to update offers.', 'ran-booster' );
-		$allow_previews_url     = $previews_site_disabled && current_user_can( 'manage_options' )
-			? ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster-settings#ran-booster-general-prerelease_sources'
-			: '';
+		$managed     = 'managed' === $mode;
+		$preview     = 'prerelease' === $selected_channel;
+		$label_id    = $input_id . '-label';
+		$description = $custom_description ?? __( 'Adds alpha, beta and release-candidate builds to the releases below and to update offers.', 'ran-booster' );
 		?>
-		<fieldset class="ran-booster-release-track-control<?php echo $control_disabled ? ' is-disabled' : ''; ?>"<?php disabled( $control_disabled ); ?><?php echo 'branch' === $mode ? ' data-ran-booster-release-channel-control' : ''; ?>>
+		<fieldset class="ran-booster-release-track-control<?php echo $disabled ? ' is-disabled' : ''; ?>"<?php disabled( $disabled ); ?><?php echo 'branch' === $mode ? ' data-ran-booster-release-channel-control' : ''; ?>>
 			<legend class="screen-reader-text"><?php esc_html_e( 'Release track', 'ran-booster' ); ?></legend>
 			<label id="<?php echo esc_attr( $label_id ); ?>" class="ran-booster-settings__switch-label" for="<?php echo esc_attr( $input_id ); ?>"><?php esc_html_e( 'Include preview releases', 'ran-booster' ); ?></label>
-			<div class="ran-booster-settings__switch-row"><span data-ran-booster-ui-switch="release-channel"><label class="ran-booster-settings__switch" data-ran-booster-ui-switch-fallback for="<?php echo esc_attr( $input_id ); ?>"><input id="<?php echo esc_attr( $input_id ); ?>" type="checkbox" role="switch" aria-labelledby="<?php echo esc_attr( $label_id ); ?>" aria-describedby="<?php echo esc_attr( $description_id ); ?>" name="release_channel" value="prerelease"<?php checked( $preview ); ?><?php disabled( $control_disabled ); ?><?php echo '' !== $form_id ? ' form="' . esc_attr( $form_id ) . '"' : ''; ?><?php echo 'branch' === $mode ? ' data-ran-booster-release-channel' : ' data-ran-booster-managed-release-channel'; ?>><span class="ran-booster-settings__switch-control" aria-hidden="true"></span></label><span data-ran-booster-ui-switch-mount></span></span></div>
-			<p id="<?php echo esc_attr( $description_id ); ?>" class="description">
-				<?php
-				if ( $previews_site_disabled ) {
-					esc_html_e( 'Preview releases are off by a site setting.', 'ran-booster' );
-					if ( '' !== $allow_previews_url ) {
-						echo ' <a href="' . esc_url( $allow_previews_url ) . '">' . esc_html__( 'Allow Preview tracks', 'ran-booster' ) . '</a>';
-					}
-				} else {
-					echo esc_html( $description );
-				}
-				?>
-			</p>
+			<div class="ran-booster-settings__switch-row"><span data-ran-booster-ui-switch="release-channel"><label class="ran-booster-settings__switch" data-ran-booster-ui-switch-fallback for="<?php echo esc_attr( $input_id ); ?>"><input id="<?php echo esc_attr( $input_id ); ?>" type="checkbox" role="switch" aria-labelledby="<?php echo esc_attr( $label_id ); ?>" aria-describedby="<?php echo esc_attr( $description_id ); ?>" name="release_channel" value="prerelease"<?php checked( $preview ); ?><?php disabled( $disabled ); ?><?php echo '' !== $form_id ? ' form="' . esc_attr( $form_id ) . '"' : ''; ?><?php echo 'branch' === $mode ? ' data-ran-booster-release-channel' : ' data-ran-booster-managed-release-channel'; ?>><span class="ran-booster-settings__switch-control" aria-hidden="true"></span></label><span data-ran-booster-ui-switch-mount></span></span></div>
+			<p id="<?php echo esc_attr( $description_id ); ?>" class="description"><?php echo esc_html( $description ); ?></p>
 			<?php if ( $managed ) { ?>
 				<?php if ( ! $disabled ) { ?>
 					<div class="ran-booster-release-track-actions">
-						<button id="ran-booster-save-release-channel" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-toggle-save<?php disabled( $control_disabled ); ?> data-ran-booster-busy-label="<?php echo esc_attr( __( 'Saving…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Saving the release track. This can take a few seconds.', 'ran-booster' ) ); ?>"><?php esc_html_e( 'Save setting', 'ran-booster' ); ?></button>
+						<button id="ran-booster-save-release-channel" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-toggle-save data-ran-booster-busy-label="<?php echo esc_attr( __( 'Saving…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Saving the release track. This can take a few seconds.', 'ran-booster' ) ); ?>"><?php esc_html_e( 'Save setting', 'ran-booster' ); ?></button>
 					</div>
 				<?php } ?>
 				<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>

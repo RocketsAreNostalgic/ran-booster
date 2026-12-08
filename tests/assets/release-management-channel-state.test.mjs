@@ -1432,14 +1432,17 @@ test('create-page release workflow re-initializes on wpbody-content HTMX swaps a
 	);
 });
 
-test('managed release browser populates go-back stable version on Automatic when downgrades are allowed and omits it on Disabled', async () => {
-	const runCase = async (policy, allowDowngrades) => {
+test('managed release browser populates go-back confirmation version on Automatic and Manual, shows inline choose hint only on Manual, and omits both on Disabled', async () => {
+	const runCase = async (policy) => {
+		const goBackNode = { textContent: '', hidden: true };
 		const trackForm = {
 			dataset: {
 				ranBoosterReleaseChannelPolicy: policy,
-				ranBoosterAllowDowngrades: allowDowngrades,
 			},
-			querySelector: () => null,
+			querySelector: (selector) =>
+				selector === '[data-ran-booster-release-track-go-back]'
+					? goBackNode
+					: null,
 		};
 		const list = Function(
 			'document',
@@ -1521,15 +1524,32 @@ test('managed release browser populates go-back stable version on Automatic when
 				},
 			}),
 			observationI18n.i18n.__,
-			observationI18n.i18n.sprintf
+			(format, ...args) =>
+				format.replace(/%s/g, () => String(args.shift() ?? ''))
 		);
 
 		await list();
 
-		return trackForm.dataset.ranBoosterGoBackVersion ?? '';
+		return {
+			confirmVersion: trackForm.dataset.ranBoosterGoBackVersion ?? '',
+			inlineHidden: goBackNode.hidden,
+			inlineText: goBackNode.textContent,
+		};
 	};
 
-	assert.equal(await runCase('automatic', 'true'), '0.3.0');
-	assert.equal(await runCase('automatic', 'false'), '');
-	assert.equal(await runCase('disabled', 'true'), '');
+	assert.deepEqual(await runCase('automatic'), {
+		confirmVersion: '0.3.0',
+		inlineHidden: true,
+		inlineText: '',
+	});
+	assert.deepEqual(await runCase('manual'), {
+		confirmVersion: '0.3.0',
+		inlineHidden: false,
+		inlineText: 'To go back sooner, choose v0.3.0 below.',
+	});
+	assert.deepEqual(await runCase('disabled'), {
+		confirmVersion: '',
+		inlineHidden: true,
+		inlineText: '',
+	});
 });

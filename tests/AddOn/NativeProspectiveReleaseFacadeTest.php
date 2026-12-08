@@ -328,52 +328,6 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		self::assertSame( 0, $plugins->adoption_calls );
 	}
 
-	public function test_a_paused_site_refuses_a_preview_install_before_any_release_work(): void {
-		$plugins                                      = new ProspectivePluginRepository();
-		$executor                                     = new ProspectiveExecutor();
-		$facade                                       = $this->facade( $plugins, $executor );
-		$repository                                   = $this->repository_request();
-		$GLOBALS['ran_booster_test_environment_type'] = 'production';
-		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
-		// The check reads the saved setting fresh; nothing is saved, so Preview releases stay paused.
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled test-only database boundary for the fresh preference read.
-		$GLOBALS['wpdb'] = new class() {
-			public string $options    = 'wp_options';
-			public string $last_error = '';
-			public function prepare( string $query ): string {
-				return $query;
-			}
-			public function get_var(): mixed {
-				return null;
-			}
-		};
-		$directory       = sys_get_temp_dir() . '/ran-booster-paused-log-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/capture.json', static fn (): int => strtotime( '2026-11-19T12:00:00Z' ) );
-		$capture->start();
-		\RAN\Logging\BoosterLogger::configure_capture( $capture );
-		try {
-			$result  = $facade->install( 'plugin', $repository, '42', 'v1.2.3', self::FINGERPRINT, 'prerelease', 'valid-nonce' );
-			$entries = array_column( $capture->snapshot()['entries'], 'line' );
-		} finally {
-			\RAN\Logging\BoosterLogger::configure_capture( null );
-			foreach ( (array) glob( $directory . '/*' ) as $path ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
-				unlink( (string) $path );
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
-			rmdir( $directory );
-			unset( $GLOBALS['ran_booster_test_environment_type'], $GLOBALS['ran_booster_test_home_url'], $GLOBALS['wpdb'] );
-		}
-
-		self::assertSame( array( false, 'source_paused' ), array( $result->successful(), $result->code() ) );
-		self::assertSame( array( '[ran-booster] release operation refused {"event":"release_operation_refused","outcome_code":"source_paused"}' ), $entries );
-		self::assertSame( 0, ProspectiveRepositoryProvider::$resolve_calls );
-		self::assertSame( 0, $executor->install_calls );
-		self::assertSame( 0, $plugins->adoption_calls );
-	}
-
 	public function test_opaque_repository_identity_expectation_reaches_prospective_candidate_listing_unchanged(): void {
 		$provider   = new ProspectiveRepositoryProvider(
 			candidate_list: new RepositoryReleaseCandidateList(
@@ -2246,54 +2200,21 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 
 
 
-	public function test_the_first_pause_check_reads_the_saved_setting_past_the_request_cache(): void {
-		$plugins                                      = new ProspectivePluginRepository();
-		$executor                                     = new ProspectiveExecutor();
-		$facade                                       = $this->facade( $plugins, $executor );
-		$GLOBALS['ran_booster_test_environment_type'] = 'production';
-		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
-		// This request's option cache still allows Preview releases; the saved setting no longer does.
-		$GLOBALS['ran_booster_general_preference_cached_option'] = array(
-			'prerelease_sources'         => true,
-			'prerelease_sources_address' => 'example.com',
-		);
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled test-only database boundary for the fresh preference read.
-		$GLOBALS['wpdb'] = new class() {
-			public string $options    = 'wp_options';
-			public string $last_error = '';
-			public function prepare( string $query ): string {
-				return $query;
-			}
-			public function get_var(): mixed {
-				return null;
-			}
-		};
-		try {
-			$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'prerelease', 'valid-nonce' );
-		} finally {
-			unset( $GLOBALS['wpdb'], $GLOBALS['ran_booster_general_preference_cached_option'], $GLOBALS['ran_booster_test_environment_type'], $GLOBALS['ran_booster_test_home_url'] );
-		}
-
-		self::assertSame( 'source_paused', $result->code() );
-		self::assertSame( 0, ProspectiveRepositoryProvider::$resolve_calls );
-		self::assertSame( 0, $executor->install_calls );
-	}
-
-	/** @return iterable<string, array{string, 'stable'|'prerelease', ?string}> */
-	public static function preference_changes_after_handoff(): iterable {
-		yield 'Preview plugin' => array( 'plugin', 'prerelease', 'source_paused' );
-		yield 'Preview theme' => array( 'theme', 'prerelease', 'source_paused' );
-		yield 'Stable plugin control' => array( 'plugin', 'stable', null );
-		yield 'Stable theme control' => array( 'theme', 'stable', null );
+	/** @return iterable<string, array{string, 'stable'|'prerelease'}> */
+	public static function production_release_channels(): iterable {
+		yield 'Preview plugin' => array( 'plugin', 'prerelease' );
+		yield 'Preview theme' => array( 'theme', 'prerelease' );
+		yield 'Stable plugin' => array( 'plugin', 'stable' );
+		yield 'Stable theme' => array( 'theme', 'stable' );
 	}
 
 	/**
-	 * The saved Preview setting is read fresh after the provider hands over the artifact and before WordPress runs.
+	 * Published releases (Stable and Preview) are never paused by PackageSourceGate on production sites.
 	 *
 	 * @param 'stable'|'prerelease' $channel
 	 */
-	#[DataProvider( 'preference_changes_after_handoff' )]
-	public function test_a_pause_saved_during_handoff_refuses_before_wordpress( string $type, string $channel, ?string $refused ): void {
+	#[DataProvider( 'production_release_channels' )]
+	public function test_production_site_allows_both_stable_and_preview_prospective_installs( string $type, string $channel ): void {
 		$plugins   = new ProspectivePluginRepository();
 		$executor  = new ProspectiveExecutor();
 		$lock      = new ProspectiveUpdaterLock();
@@ -2302,43 +2223,20 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		$facade    = $this->facade( $plugins, $executor, updater_lock: $lock, themes: $themes );
 		$this->set_ready_release( 'theme' === $type ? 'style.css' : 'example.php' );
 		self::assertNotNull( $this->acquisition );
-		$GLOBALS['ran_booster_test_environment_type']  = 'production';
-		$GLOBALS['ran_booster_test_home_url']          = 'https://example.com';
-		$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize(
-			array(
-				'prerelease_sources'         => true,
-				'prerelease_sources_address' => 'example.com',
-			)
-		);
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled test-only database boundary for the fresh preference read.
-		$GLOBALS['wpdb']               = new class() {
-			public string $options    = 'wp_options';
-			public string $last_error = '';
-			public function prepare( string $query ): string {
-				return $query;
-			}
-			public function get_var(): ?string {
-				return $GLOBALS['ran_booster_general_preference_raw'];
-			}
-		};
-		$this->acquisition->on_handoff = static function (): void {
-			// Another request turns Preview releases off while this one holds the artifact.
-			$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize( array() );
-		};
+		$GLOBALS['ran_booster_test_environment_type'] = 'production';
+		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
 		try {
 			$result = $facade->install( $type, $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, $channel, 'valid-nonce' );
 		} finally {
-			unset( $GLOBALS['wpdb'], $GLOBALS['ran_booster_general_preference_raw'], $GLOBALS['ran_booster_general_preference_cached_option'], $GLOBALS['ran_booster_test_environment_type'], $GLOBALS['ran_booster_test_home_url'] );
+			unset( $GLOBALS['ran_booster_test_environment_type'], $GLOBALS['ran_booster_test_home_url'] );
 		}
 
-		self::assertSame( $refused ?? 'installed', $result->code() );
+		self::assertSame( 'installed', $result->code() );
 		self::assertSame( 1, $this->acquisition->handoff_calls );
-		self::assertSame( null === $refused ? 1 : 0, $executor->install_calls );
-		self::assertSame( null === $refused ? 1 : 0, $plugins->adoption_calls + $adoptions );
+		self::assertSame( 1, $executor->install_calls );
+		self::assertSame( 1, $plugins->adoption_calls + $adoptions );
 		self::assertSame( 1, $lock->release_calls );
 		self::assertFileDoesNotExist( (string) $this->artifact_path );
-		$refusal = '[ran-booster] prospective release install refused {"step":"prospective_release_admission","operation":"' . $type . '","outcome_code":"source_paused","event":"source_paused"}';
-		self::assertSame( null !== $refused, in_array( $refusal, $this->captured_log_lines(), true ) );
 	}
 
 	/** @return iterable<string, array{string, bool, string, string}> */

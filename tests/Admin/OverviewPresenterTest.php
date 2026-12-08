@@ -859,13 +859,9 @@ final class OverviewPresenterTest extends TestCase {
 		$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize( array() );
 		unset( $GLOBALS['ran_booster_general_preference_cached_option'] );
 		$counts = array(
-			'branch_sources'     => array(
+			'branch_sources' => array(
 				'plugin' => 3,
 				'theme'  => 1,
-			),
-			'prerelease_sources' => array(
-				'plugin' => 0,
-				'theme'  => 0,
 			),
 		);
 		try {

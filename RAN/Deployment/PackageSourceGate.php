@@ -8,27 +8,20 @@ use RAN\Logging\BoosterLogger;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\Settings\GeneralPreferenceStore;
-use RAN\WordPress\ManagedReleaseStore;
 
 /**
- * The one answer every install and update path reads before acting on a branch
- * source or a pre-release track.
+ * The one answer every install and update path reads before acting on a branch source.
  *
- * A development site gates nothing. Any other site pauses each until its own
- * override allows it: RAN_BOOSTER_ALLOW_BRANCH_SOURCES or the saved branch setting
- * for branch sources, RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES or the saved pre-release
- * setting for the Preview track. Each saved setting is bound to this site's address. Stable releases are never paused by it, and
- * Booster's own updates never reach it. A database copied to another address
- * arrives paused. The same rules answer whether an older release may be chosen
- * (RAN_BOOSTER_ALLOW_DOWNGRADES or the saved downgrade setting); that pauses nothing.
+ * A development site gates nothing. Any other site pauses branch sources until
+ * RAN_BOOSTER_ALLOW_BRANCH_SOURCES or the saved branch setting allows them. The
+ * saved setting is bound to this site's address, so a database copied to another
+ * address arrives paused. Published releases (Stable and Preview) and Booster's
+ * own updates are never paused by this gate.
  */
 final class PackageSourceGate {
 
-	/** @var array<string, true> Overrides, or the release channel, whose unreadable state this request has already logged. */
+	/** @var array<string, true> Overrides whose unreadable state this request has already logged. */
 	private static array $logged_unreadable = array();
-
-	/** One release store per request, so its storage checks run once rather than once per package. */
-	private static ?ManagedReleaseStore $releases = null;
 
 	/**
 	 * An environment type set explicitly, through the WP_ENVIRONMENT_TYPE constant or
@@ -52,7 +45,7 @@ final class PackageSourceGate {
 	}
 
 	/**
-	 * @param 'branch_sources'|'prerelease_sources'|'downgrades' $override Which override to read; downgrades pause nothing.
+	 * @param 'branch_sources' $override Which override to read.
 	 * @param bool $fresh Read the saved setting past this request's option cache; a mutation fence passes true.
 	 */
 	public static function allows( string $override, bool $fresh = false ): bool {
@@ -69,13 +62,12 @@ final class PackageSourceGate {
 		} catch ( \RuntimeException $failure ) {
 			if ( ! isset( self::$logged_unreadable[ $override ] ) ) {
 				self::$logged_unreadable[ $override ] = true;
-				$downgrades                           = 'downgrades' === $override;
 				BoosterLogger::log_exception(
-					$downgrades ? 'Downgrade setting unreadable; refused.' : 'Package source setting unreadable; paused.',
+					'Package source setting unreadable; paused.',
 					$failure,
 					array(
 						'source' => $override,
-						'state'  => $downgrades ? 'refused' : 'paused',
+						'state'  => 'paused',
 					)
 				);
 			}
@@ -84,50 +76,22 @@ final class PackageSourceGate {
 	}
 
 	/**
-	 * Whether this managed package is paused here. A Disabled package never counts. The cheap
-	 * answers come first, so only a release package on a site that pauses Preview tracks reads
-	 * its stored channel; an unreadable channel counts as not paused and is logged once.
-	 *
-	 * @param string $type The managed package type, plugin or theme.
+	 * Whether this managed package is paused here. A Disabled package never counts,
+	 * and published releases are never paused by this gate.
 	 */
-	public static function pauses_package( Package $package, string $type ): bool {
+	public static function pauses_package( Package $package ): bool {
 		if ( DeploymentPolicy::DISABLED === $package->get_deployment_policy() ) {
 			return false;
 		}
-		if ( PackageSource::BRANCH === $package->get_source() ) {
-			return self::pauses( PackageSource::BRANCH );
-		}
-		if ( self::allows( 'prerelease_sources' ) ) {
-			return false;
-		}
-		try {
-			self::$releases ??= new ManagedReleaseStore();
-			return 'prerelease' === self::$releases->configuration( $type, (string) $package->get_identifier() )?->channel();
-		} catch ( \RuntimeException | \InvalidArgumentException $failure ) {
-			if ( ! isset( self::$logged_unreadable['release_channel'] ) ) {
-				self::$logged_unreadable['release_channel'] = true;
-				BoosterLogger::log_exception(
-					'Package pause state unavailable.',
-					$failure,
-					array(
-						'operation'    => 'package_pause_state',
-						'outcome_code' => 'configuration_unavailable',
-					)
-				);
-			}
-			return false;
-		}
+		return PackageSource::BRANCH === $package->get_source() && self::pauses( PackageSource::BRANCH );
 	}
 
-	/** @param string|null $channel A release package's track, 'stable' or 'prerelease'; null for a branch source. */
-	public static function pauses( PackageSource $source, ?string $channel = null, bool $fresh = false ): bool {
-		$override = PackageSource::BRANCH === $source ? 'branch_sources' : ( 'prerelease' === $channel ? 'prerelease_sources' : null );
-		return null !== $override && ! self::allows( $override, $fresh );
+	public static function pauses( PackageSource $source, bool $fresh = false ): bool {
+		return PackageSource::BRANCH === $source && ! self::allows( 'branch_sources', $fresh );
 	}
 
-	/** @param string|null $channel A release package's track; null for a branch source. */
-	public static function assert_allowed( PackageSource $source, ?string $channel = null ): void {
-		if ( self::pauses( $source, $channel ) ) {
+	public static function assert_allowed( PackageSource $source ): void {
+		if ( self::pauses( $source ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
 			throw new DeploymentCheckFailure( DeploymentOutcome::CODE_SOURCE_PAUSED, 'Updates are paused by a site setting.' );
 		}

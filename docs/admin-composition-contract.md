@@ -117,12 +117,7 @@ bytes; zero new mounted component families).
   beside it. Its disclosure summary reads `"Stable track"` or `"Preview track"`
   (or `"Unknown"` when status is unavailable). Its hint reads `"Adds alpha,
   beta and release-candidate builds to the releases below and to update
-  offers."` When a site setting disables previews, the hint reads `"Preview
-  releases are off by a site setting."` with a link to `Allow Preview tracks`
-  (when the user has `manage_options`); the switch is disabled on Stable and on
-  non-managed setup forms, while a managed package already on Preview keeps the
-  switch enabled so the administrator can turn previews off back to Stable
-  without toggling the site-wide setting.
+  offers."`
 - **Save on change and waiting line:** with JavaScript, toggling the managed
   switch dispatches `ran-booster:ui-switch-update` immediately so the
   controlled `@wordpress/ui` `Switch` stays aligned, submits
@@ -133,8 +128,8 @@ bytes; zero new mounted component families).
   installs nothing; when a preview version is installed on Stable, the waiting
   line reads `"v%s is a preview. It stays installed until a Stable release newer
   than it is published."` followed by `"To go back sooner, choose v%s below."`
-  when an older or matching stable release is selectable below (omitted when
-  Updates is Disabled or downgrades are off).
+  when an older or matching stable release is selectable below (shown when
+  Updates is Manual; omitted when Updates is Automatic or Disabled).
 - **Ask-first confirmation (two cases only):** changing the track asks first
   only when (1) Updates is Automatic (`"Updates will change from Automatic to
   Manual."`, placed first whenever both apply) or (2) turning previews off

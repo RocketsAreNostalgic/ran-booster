@@ -231,30 +231,25 @@ refuse new work when protected records exhaust capacity; resolving attention
 never invents a successful deployment. Activity pages render at most 25 rows.
 The old `RAN_BOOSTER_MAX_ATTEMPT_ROWS` setting is retired for clean-start rollout.
 
-### Branch and pre-release sources
+### Branch sources on production
 
-Outside a development site, Booster pauses packages that follow a branch or a
-pre-release (Preview) track until the site allows them. When `WP_ENVIRONMENT_TYPE`
-is set, as a constant or an environment variable, only `local` or `development`
-makes a development site; `production` or `staging` overrides the home address.
-When it is not set, a loopback, `.localhost`, `.test` or `.local` home host makes
-a development site. Branch sources and Preview tracks have separate overrides;
-to allow either on any other site, turn on Allow branch sources or Allow Preview
-tracks in Settings, General preferences, or set its constant:
+Outside a development site, Booster pauses packages that follow a branch until
+the site allows them. When `WP_ENVIRONMENT_TYPE` is set, as a constant or an
+environment variable, only `local` or `development` makes a development site;
+`production` or `staging` overrides the home address. When it is not set, a
+loopback, `.localhost`, `.test` or `.local` home host makes a development site.
+To allow branch sources on any other site, turn on **Allow branch sources** in
+**Settings → General preferences**, or set its constant:
 
 ```php
 define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', true );
-define( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', true );
-define( 'RAN_BOOSTER_ALLOW_DOWNGRADES', true );
 ```
 
-Installing an older release from a Manual package's release list is a
-downgrade. It has its own override under the same rules: Allow downgrades, or
-`RAN_BOOSTER_ALLOW_DOWNGRADES`. Switching from Branch to an older release needs
-only its confirmation.
-
-Stable releases and Booster's own updates are never paused. See
-[Settings](docs/settings.md) for the saved settings and their address binding.
+Installing an older release from a package's release list requires **Updates**
+set to **Manual** (switching from Branch to an older release needs only its
+confirmation). Published releases (both Stable and Preview tracks) and
+Booster's own updates are never paused. See [Settings](docs/settings.md) for
+the saved setting and its address binding.
 
 ### Repository download limits
 

@@ -1169,7 +1169,7 @@ final class ManagedReleaseTargetRegistrar {
 			$configuration->package_root(),
 			$identifier,
 			$configuration->channel(),
-			self::effective_policy( $package, $configuration )
+			self::effective_policy( $package )
 		);
 		if ( ! $target->register() ) {
 			throw new \RuntimeException( 'The managed release target could not be registered.' );
@@ -1378,7 +1378,7 @@ final class ManagedReleaseTargetRegistrar {
 			'credential_id'          => $package->get_credential_id(),
 			'private'                => $package->get_private() ? 1 : 0,
 			'configuration'          => $configuration->to_json(),
-			'deployment_policy'      => self::effective_policy( $package, $configuration, $fresh ),
+			'deployment_policy'      => self::effective_policy( $package, $fresh ),
 		);
 	}
 
@@ -1387,8 +1387,8 @@ final class ManagedReleaseTargetRegistrar {
 	 * read-only Check releases still answers. The saved policy is untouched and returns with the override.
 	 * The download-time snapshot reads fresh, so a pause saved after registration fails its authority match.
 	 */
-	private static function effective_policy( Package $package, ManagedReleaseConfiguration $configuration, bool $fresh = false ): string {
-		return PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, $configuration->channel(), $fresh )
+	private static function effective_policy( Package $package, bool $fresh = false ): string {
+		return PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, $fresh )
 			? DeploymentPolicy::DISABLED->value
 			: $package->get_deployment_policy()->value;
 	}

@@ -515,7 +515,7 @@ final readonly class PortabilityApplicationService {
 
 	private static function paused( BlueprintPackage $package ): bool {
 		$release = $package->release_configuration;
-		return PackageSourceGate::pauses( null === $release ? PackageSource::BRANCH : PackageSource::RELEASE_ASSET, $release?->channel() );
+		return PackageSourceGate::pauses( null === $release ? PackageSource::BRANCH : PackageSource::RELEASE_ASSET );
 	}
 
 	/** @return array{status:string,message:string,credential_state:string} */

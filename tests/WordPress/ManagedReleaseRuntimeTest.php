@@ -368,7 +368,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_registrar_carries_a_paused_preview_track_as_disabled_and_leaves_stable_alone(): void {
+	public function test_registrar_keeps_preview_track_policy_active_on_production(): void {
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
 		$GLOBALS['ran_booster_storage_test_options']  = array();
@@ -402,7 +402,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		$registrar->register();
 
 		self::assertSame( '', $registrar->failure_code( 'theme', 'preview-theme' ) );
-		self::assertSame( array( 'manual', 'disabled' ), array_column( $targets, 'autoUpdatePolicy' ) );
+		self::assertSame( array( 'manual', 'automatic' ), array_column( $targets, 'autoUpdatePolicy' ) );
 		self::assertSame( array( 'stable', 'prerelease' ), array_column( $targets, 'channel' ) );
 		self::assertSame( DeploymentPolicy::AUTOMATIC, $theme->get_deployment_policy(), 'The saved policy is untouched.' );
 	}
@@ -4137,7 +4137,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_a_paused_site_refuses_switching_into_preview_or_a_branch(): void {
+	public function test_a_paused_site_refuses_switching_to_branch_while_allowing_preview(): void {
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
 		$GLOBALS['ran_booster_storage_test_options']  = array();
@@ -4182,11 +4182,11 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		\RAN\Logging\BoosterLogger::configure_capture( $capture );
 		try {
 			self::assertSame(
-				array( 'source_paused', 'source_paused', 'source_paused', 'release_channel_current' ),
+				array( 'source_paused', 'release_channel_changed', 'source_changed', 'release_channel_current' ),
 				array(
+					$facade->return_to_branch( 'plugin', 'example/example.php', 1, 'nonce' )->code(),
 					$facade->change_channel( 'plugin', 'example/example.php', 1, 'prerelease', 'nonce' )->code(),
 					$facade->enable( 'plugin', 'example/example.php', 1, 'prerelease', 'nonce' )->code(),
-					$facade->return_to_branch( 'plugin', 'example/example.php', 1, 'nonce' )->code(),
 					$facade->change_channel( 'plugin', 'example/example.php', 1, 'stable', 'nonce' )->code(),
 				)
 			);
@@ -4200,10 +4200,8 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
 			rmdir( $directory );
 		}
-		self::assertSame( array(), $store->channel_changes );
-		self::assertSame( array(), $store->transitions );
-		// Each refusal writes one line holding only its code.
-		self::assertSame( array_fill( 0, 3, '[ran-booster] release operation refused {"event":"release_operation_refused","outcome_code":"source_paused"}' ), $entries );
+		// Only the branch switch refusal writes a source_paused line.
+		self::assertSame( array( '[ran-booster] release operation refused {"event":"release_operation_refused","outcome_code":"source_paused"}' ), $entries );
 	}
 
 	public function test_facade_projects_native_diagnostics_and_refreshes_only_exact_release_revision(): void {

@@ -38,7 +38,7 @@ final class RAN_Booster_NativeReleaseInstallProof {
 			|| is_multisite() || wp_using_ext_object_cache() ) {
 			throw new RuntimeException( 'Disposable WordPress 7.0.3 / PHP 8.2 identity not established.' );
 		}
-		if ( ! in_array( $kind, array( 'plugin', 'theme' ), true ) || ! in_array( $scenario, array( 'current', 'automatic', 'equal', 'older', 'older-override-off', 'newer', 'prerelease', 'repository-race', 'revision-race', 'mutable', 'assurance', 'disabled', 'active', 'restore', 'restore-newer', 'restore-fail', 'kill-current', 'kill-newer' ), true ) ) {
+		if ( ! in_array( $kind, array( 'plugin', 'theme' ), true ) || ! in_array( $scenario, array( 'current', 'automatic', 'equal', 'older', 'newer', 'prerelease', 'repository-race', 'revision-race', 'mutable', 'assurance', 'disabled', 'active', 'restore', 'restore-newer', 'restore-fail', 'kill-current', 'kill-newer' ), true ) ) {
 			throw new RuntimeException( 'Unknown proof case.' );
 		}
 		$run = getenv( 'RAN_NATIVE_RELEASE_INSTALL_PROOF_RUN' );
@@ -224,7 +224,7 @@ final class RAN_Booster_NativeReleaseInstallProof {
 			throw new RuntimeException( 'Production native discovery did not produce a control offer.' );
 		}
 		$chosen = match ( $this->scenario ) {
-			'older', 'older-override-off' => 0, 'equal' => 1, 'newer', 'kill-newer', 'restore-newer', 'restore-fail' => 2, 'prerelease' => 4, default => 3 };
+			'older' => 0, 'equal' => 1, 'newer', 'kill-newer', 'restore-newer', 'restore-fail' => 2, 'prerelease' => 4, default => 3 };
 		if ( 3 !== $chosen ) {
 			// Construct the proposed request-only offer, keeping the real binding and production guards.
 			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decode the production offer protocol as data for this feasibility experiment.
@@ -337,7 +337,7 @@ final class RAN_Booster_NativeReleaseInstallProof {
 			return;
 		}
 		$refusal = match ( $this->scenario ) {
-			'equal', 'older', 'older-override-off' => 'ran_wp_release_updater_unverified_pre_download',
+			'equal', 'older' => 'ran_wp_release_updater_unverified_pre_download',
 			'repository-race', 'revision-race' => 'ran_booster_native_update_authority_changed',
 			'mutable' => 'ran_wp_release_updater_remote_release_changed',
 			'assurance' => 'ran_wp_release_updater_acquisition_failed',
@@ -516,13 +516,12 @@ final class RAN_Booster_NativeReleaseInstallProof {
 	private function report( string $outcome, string $version ): void {
 		echo wp_json_encode(
 			array(
-				'source_override_declared' => defined( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES' ) ? constant( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES' ) : null,
-				'type'                     => $this->kind,
-				'case'                     => $this->scenario,
-				'phase'                    => getenv( 'RAN_NATIVE_RELEASE_INSTALL_PROOF_PHASE' ),
-				'outcome'                  => $outcome,
-				'installed'                => $version,
-				'fresh_downloads'          => $this->downloads,
+				'type'            => $this->kind,
+				'case'            => $this->scenario,
+				'phase'           => getenv( 'RAN_NATIVE_RELEASE_INSTALL_PROOF_PHASE' ),
+				'outcome'         => $outcome,
+				'installed'       => $version,
+				'fresh_downloads' => $this->downloads,
 			)
 		) . "\n";
 	}

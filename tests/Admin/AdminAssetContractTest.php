@@ -903,7 +903,7 @@ final class AdminAssetContractTest extends TestCase {
 	public function test_framed_fact_grids_share_one_summary_grid_profile(): void {
 		$css = $this->asset( 'ran-booster/25-admin-primitives.css' );
 		foreach ( array(
-			'provider.php'      => 2,
+			'provider.php'      => 1,
 			'packages/edit.php' => 1,
 		) as $view => $expected ) {
 			self::assertSame( $expected, substr_count( $this->view( $view ), 'ran-booster-summary-grid' ) - substr_count( $this->view( $view ), 'ran-booster-summary-grid__label' ) - substr_count( $this->view( $view ), 'ran-booster-summary-grid--standalone' ), $view );
@@ -912,9 +912,11 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-summary-grid > div {', $css );
 		foreach ( array( 'repository-integration-status', 'readiness-overview' ) as $legacy ) {
 			foreach ( array( '30-provider-cards.css', '80-responsive.css' ) as $file ) {
-				self::assertStringNotContainsString( $legacy . ' > div', $this->asset( 'ran-booster/' . $file ) );
+				self::assertStringNotContainsString( $legacy, $this->asset( 'ran-booster/' . $file ) );
 			}
 		}
+		self::assertStringContainsString( '.ran-booster-readiness-item.ran-booster-push-readiness__item', $this->asset( 'ran-booster/30-provider-cards.css' ) );
+		self::assertStringContainsString( '.ran-booster-readiness-item.ran-booster-push-readiness__item', $this->asset( 'ran-booster/80-responsive.css' ) );
 	}
 
 	public function test_sticky_sidebars_and_focus_targets_clear_the_sticky_admin_shell(): void {

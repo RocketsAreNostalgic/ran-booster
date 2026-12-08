@@ -147,7 +147,8 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 
 		$populated_push_html  = $this->render_provider( 'overview', $this->saved_credentials(), $this->saved_webhooks(), task: 'push-to-deploy' );
 		$populated_push_xpath = $this->xpath( $populated_push_html );
-		self::assertSame( 1.0, $populated_push_xpath->evaluate( 'count(//a[normalize-space(.)="Manage webhook secrets"])' ) );
+		self::assertSame( 1.0, $populated_push_xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//a[normalize-space(.)="Manage webhook secrets"])' ) );
+		self::assertSame( 1.0, $populated_push_xpath->evaluate( 'count(//ul[contains(@class,"ran-booster-push-readiness__list")]//a[normalize-space(.)="Manage webhook secrets"])' ) );
 		self::assertStringNotContainsString( 'ran-booster-open-credential-modal', $populated_push_html );
 	}
 
@@ -986,7 +987,8 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$html  = $this->render_provider( 'overview', array(), $webhooks, task: 'push-to-deploy' );
 		$xpath = $this->xpath( $html );
 
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//a[normalize-space(.)="Manage webhook secrets"])' ), 'Retired-scope secrets count as rows, so Push-to-Deploy leads to them.' );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//a[normalize-space(.)="Manage webhook secrets"])' ), 'Retired-scope secrets count as rows, so Push-to-Deploy leads to them.' );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//ul[contains(@class,"ran-booster-push-readiness__list")]//a[normalize-space(.)="Manage webhook secrets"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[normalize-space(.)="Add webhook secret"])' ) );
 		self::assertStringNotContainsString( 'data-modal="webhook"', $html );
 	}
@@ -1023,7 +1025,8 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$webhooks = $this->many_webhooks( 17 );
 
 		$overview = $this->xpath( $this->render_provider( 'overview', array(), $webhooks, array(), array(), task: 'push-to-deploy' ) );
-		self::assertSame( 1.0, $overview->evaluate( 'count(//a[normalize-space(.)="Manage webhook secrets"])' ) );
+		self::assertSame( 1.0, $overview->evaluate( 'count(//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//a[normalize-space(.)="Manage webhook secrets"])' ) );
+		self::assertSame( 1.0, $overview->evaluate( 'count(//ul[contains(@class,"ran-booster-push-readiness__list")]//a[normalize-space(.)="Manage webhook secrets"])' ) );
 		self::assertSame( 0.0, $overview->evaluate( 'count(//button[normalize-space(.)="Add webhook secret"])' ) );
 
 		$html    = $this->render_provider( 'signing-secrets', array(), $webhooks, array(), array() );

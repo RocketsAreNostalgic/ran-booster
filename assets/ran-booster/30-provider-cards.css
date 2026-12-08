@@ -68,14 +68,6 @@
 	margin-block-start: var(--ran-booster-space-10);
 }
 
-.ran-booster-admin .ran-booster-provider-disclosure > summary span {
-	float: inline-end;
-	margin-inline-start: var(--ran-booster-space-16);
-	color: var(--ran-booster-text-subtle);
-	font-size: var(--ran-booster-font-size-sm);
-	font-weight: 400;
-}
-
 .ran-booster-admin .ran-booster-public-lookup-profile {
 	margin-block-start: var(--ran-booster-space-20);
 	padding-block-start: var(--ran-booster-space-20);
@@ -270,14 +262,11 @@
 	background: var(--ran-booster-surface);
 }
 
-.ran-booster-admin .ran-booster-repository-integration-status {
-	margin-block-end: var(--ran-booster-space-16);
-}
-
 .ran-booster-admin
-	.ran-booster-provider-task-panel
-	> h5.ran-booster-section__title {
-	margin-block: var(--ran-booster-space-16) var(--ran-booster-space-8);
+	.ran-booster-provider-task-panel__heading
+	.ran-booster-section__description:first-child,
+.ran-booster-admin .ran-booster-provider-task-panel > p:first-child {
+	margin-block-start: 0;
 }
 
 .ran-booster-admin
@@ -921,8 +910,7 @@
 	color: var(--ran-booster-text-danger);
 }
 
-.ran-booster-admin .ran-booster-credential-usage__list,
-.ran-booster-admin .ran-booster-push-readiness__packages {
+.ran-booster-admin .ran-booster-credential-usage__list {
 	margin: var(--ran-booster-space-4) 0 0;
 	padding-inline-start: 0;
 	list-style: none;
@@ -1046,6 +1034,45 @@
 	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--ran-booster-space-8);
+}
+
+.ran-booster-admin
+	.ran-booster-readiness-item.ran-booster-push-readiness__item {
+	grid-template-columns:
+		var(--ran-booster-space-20)
+		minmax(180px, 1.1fr) minmax(0, 1.1fr) minmax(0, auto);
+}
+
+.ran-booster-admin .ran-booster-push-readiness__value {
+	min-inline-size: 0;
+	color: var(--ran-booster-text-muted);
+}
+
+.ran-booster-admin .ran-booster-push-readiness__actions {
+	min-inline-size: 0;
+	justify-self: end;
+	text-align: end;
+}
+
+.ran-booster-admin .ran-booster-push-readiness__actions a {
+	display: inline-flex;
+	align-items: center;
+	min-block-size: var(--ran-booster-space-24);
+}
+
+.ran-booster-admin .ran-booster-push-readiness__packages {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: var(--ran-booster-space-4) var(--ran-booster-space-12);
+	margin: 0;
+	padding-inline-start: 0;
+	list-style: none;
+	line-height: 1.45;
+}
+
+.ran-booster-admin .ran-booster-push-readiness__packages > li {
+	margin: 0;
 }
 
 .ran-booster-admin

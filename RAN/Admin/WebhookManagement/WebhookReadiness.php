@@ -606,13 +606,11 @@ final class WebhookReadiness {
 	 * Checks only push-blocking rows in order: webhook receiver, webhook secrets,
 	 * then a verified webhook on each Branch repository.
 	 *
-	 * @param list<string> $site_reason_codes
 	 * @return array{state: string, summary: string, badge: string, badge_intent: string, open: bool, verified_label: string}
 	 */
 	public static function push_readiness_summary(
 		bool $provider_capable,
 		bool $site_ready,
-		array $site_reason_codes,
 		bool $storage_unavailable,
 		int $ready_secret_count,
 		bool $secrets_over_limit,
@@ -638,18 +636,9 @@ final class WebhookReadiness {
 		}
 
 		if ( ! $provider_capable || ! $site_ready ) {
-			$primary = Display\WebhookDisplayModel::primary_site_reason( $site_reason_codes );
-			$summary = match ( $primary ) {
-				'callback_requires_public_https' => __( 'This site needs a public HTTPS address', 'ran-booster' ),
-				'secrets_storage_unavailable'    => __( 'Secure credential storage is unavailable', 'ran-booster' ),
-				'database_unavailable'           => __( 'Database storage needs attention', 'ran-booster' ),
-				'managed_packages_unavailable'   => __( 'Managed packages are unavailable', 'ran-booster' ),
-				default                          => __( 'Webhook receiver is not ready', 'ran-booster' ),
-			};
-
 			return array(
 				'state'          => 'not_ready',
-				'summary'        => $summary,
+				'summary'        => __( 'Webhook receiver is not ready', 'ran-booster' ),
 				'badge'          => __( 'Not ready', 'ran-booster' ),
 				'badge_intent'   => 'medium',
 				'open'           => true,

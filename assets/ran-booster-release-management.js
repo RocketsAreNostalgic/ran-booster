@@ -3644,6 +3644,43 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 	}
 
+	function createSwitchReadinessGateItem(gate, allowedStates) {
+		const state = allowedStates.has(gate.state) ? gate.state : 'is-pending';
+		const item = document.createElement('li');
+		item.className = `ran-booster-readiness-item ${state}`;
+		if (typeof gate.key === 'string' && gate.key) {
+			item.setAttribute('data-ran-booster-readiness-gate', gate.key);
+		}
+		const icon = createReadinessStateIcon(state);
+		if (icon) {
+			item.appendChild(icon);
+		}
+		const label = document.createElement('strong');
+		label.textContent = typeof gate.label === 'string' ? gate.label : '';
+		item.appendChild(label);
+		const desc = document.createElement('span');
+		desc.appendChild(
+			document.createTextNode(
+				typeof gate.message === 'string' ? gate.message : ''
+			)
+		);
+		if (
+			typeof gate.fix_url === 'string' &&
+			gate.fix_url &&
+			typeof gate.fix_label === 'string' &&
+			gate.fix_label &&
+			/^(?:https?:\/\/|\/)/i.test(gate.fix_url)
+		) {
+			desc.appendChild(document.createTextNode(' '));
+			const link = document.createElement('a');
+			link.href = gate.fix_url;
+			link.textContent = gate.fix_label;
+			desc.appendChild(link);
+		}
+		item.appendChild(desc);
+		return item;
+	}
+
 	function renderSwitchReadinessGates(panel, gates) {
 		const list = panel?.querySelector?.(
 			'[data-ran-booster-switch-readiness-list]'
@@ -3663,43 +3700,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			if (!gate || typeof gate !== 'object') {
 				return;
 			}
-			const state = allowedStates.has(gate.state)
-				? gate.state
-				: 'is-pending';
-			const item = document.createElement('li');
-			item.className = `ran-booster-readiness-item ${state}`;
-			if (typeof gate.key === 'string' && gate.key) {
-				item.setAttribute('data-ran-booster-readiness-gate', gate.key);
-			}
-			const icon = createReadinessStateIcon(state);
-			if (icon) {
-				item.appendChild(icon);
-			}
-			const label = document.createElement('strong');
-			label.textContent =
-				typeof gate.label === 'string' ? gate.label : '';
-			item.appendChild(label);
-			const desc = document.createElement('span');
-			desc.appendChild(
-				document.createTextNode(
-					typeof gate.message === 'string' ? gate.message : ''
-				)
+			fragment.appendChild(
+				createSwitchReadinessGateItem(gate, allowedStates)
 			);
-			if (
-				typeof gate.fix_url === 'string' &&
-				gate.fix_url &&
-				typeof gate.fix_label === 'string' &&
-				gate.fix_label &&
-				/^(?:https?:\/\/|\/)/i.test(gate.fix_url)
-			) {
-				desc.appendChild(document.createTextNode(' '));
-				const link = document.createElement('a');
-				link.href = gate.fix_url;
-				link.textContent = gate.fix_label;
-				desc.appendChild(link);
-			}
-			item.appendChild(desc);
-			fragment.appendChild(item);
 		});
 		list.replaceChildren(fragment);
 	}
@@ -3837,50 +3840,31 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		resetSwitchReleasesStepToCheck(panel);
 		setSwitchCheckNotice(panel, null);
 		panel.dataset.ranBoosterSwitchReleasesHasKept = '0';
+		panel.dataset.ranBoosterSwitchCheckToken = String(
+			Number(panel.dataset.ranBoosterSwitchCheckToken || '0') + 1
+		);
 
+		const hideCleared = (el) => {
+			if (!el) {
+				return;
+			}
+			el.replaceChildren?.();
+			el.textContent = '';
+			el.hidden = true;
+			el.setAttribute?.('hidden', '');
+		};
 		const host = panel.closest?.(
 			'[data-ran-booster-ui-disclosure="package-switch-to-releases"]'
 		);
-		const meta = host?.querySelector?.(
-			'[data-ran-booster-switch-releases-meta]'
+		hideCleared(
+			host?.querySelector?.('[data-ran-booster-switch-releases-meta]')
 		);
-		if (meta) {
-			meta.textContent = '';
-			meta.hidden = true;
-			meta.setAttribute?.('hidden', '');
-		}
-
-		const failNotice = panel.querySelector?.(
-			'[data-ran-booster-switch-fail-notice]'
+		hideCleared(
+			panel.querySelector?.('[data-ran-booster-switch-checked-release]')
 		);
-		const failMessage = failNotice?.querySelector?.(
-			'[data-ran-booster-switch-fail-notice-message]'
+		hideCleared(
+			panel.querySelector?.('[data-ran-booster-switch-checked-time]')
 		);
-		if (failNotice && failMessage) {
-			failMessage.textContent = '';
-			failNotice.hidden = true;
-			failNotice.setAttribute?.('hidden', '');
-		}
-
-		const releaseEl = panel.querySelector?.(
-			'[data-ran-booster-switch-checked-release]'
-		);
-		if (releaseEl) {
-			releaseEl.textContent = '';
-			releaseEl.hidden = true;
-			releaseEl.setAttribute?.('hidden', '');
-		}
-
-		const timeEl = panel.querySelector?.(
-			'[data-ran-booster-switch-checked-time]'
-		);
-		if (timeEl) {
-			timeEl.replaceChildren?.();
-			timeEl.textContent = '';
-			timeEl.hidden = true;
-			timeEl.setAttribute?.('hidden', '');
-		}
-
 		const statusRegion = panel.querySelector?.(
 			'[data-ran-booster-switch-check-status]'
 		);
@@ -3888,59 +3872,60 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			statusRegion.textContent = '';
 		}
 
-		const releaseTrackGates = new Set([
-			'published_releases',
-			'single_zip',
-			'zip_folder',
-			'update_uri_header',
-			'version_header',
-			'site_compatibility',
-		]);
+		const localGates = new Set(['repository_access', 'installed_identity']);
 		const list = panel.querySelector?.(
 			'[data-ran-booster-switch-readiness-list]'
 		);
-		if (list) {
-			const __ =
-				(typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
-			const pendingMessage = __(
-				'Not checked yet for the selected release track. Select Recheck to check.',
-				'ran-booster'
+		const rows = Array.from(
+			list?.querySelectorAll?.('[data-ran-booster-readiness-gate]') || []
+		);
+		const localFailed = rows.some(
+			(row) =>
+				localGates.has(
+					row.getAttribute?.('data-ran-booster-readiness-gate') || ''
+				) && /\bis-(?:error|warning)\b/.test(row.className || '')
+		);
+		if (!localFailed) {
+			const failNotice = panel.querySelector?.(
+				'[data-ran-booster-switch-fail-notice]'
 			);
-			const rows = Array.from(
-				list.querySelectorAll?.('[data-ran-booster-readiness-gate]') ||
-					[]
+			const failMessage = failNotice?.querySelector?.(
+				'[data-ran-booster-switch-fail-notice-message]'
 			);
-			const localFailed = rows.some(
-				(row) =>
-					!releaseTrackGates.has(
-						row.getAttribute?.('data-ran-booster-readiness-gate') ||
-							''
-					) && /\bis-(?:error|warning)\b/.test(row.className || '')
-			);
-			if (!localFailed) {
-				rows.forEach((row) => {
+			if (failNotice && failMessage) {
+				failMessage.textContent = '';
+				failNotice.hidden = true;
+				failNotice.setAttribute?.('hidden', '');
+			}
+			if (rows.length > 0) {
+				const __ =
+					(typeof wp !== 'undefined' && wp?.i18n?.__) ||
+					((text) => text);
+				const pendingMessage = __(
+					'Not checked yet for the selected release track. Select Recheck to check.',
+					'ran-booster'
+				);
+				const pendingStates = new Set(['is-pending']);
+				const nextRows = rows.map((row) => {
 					const key =
 						row.getAttribute?.('data-ran-booster-readiness-gate') ||
 						'';
-					if (!releaseTrackGates.has(key)) {
-						return;
+					if (localGates.has(key)) {
+						return row;
 					}
-					row.className = 'ran-booster-readiness-item is-pending';
-					const labelText =
-						row.querySelector?.('strong')?.textContent || '';
-					const nextChildren = [];
-					const icon = createReadinessStateIcon('is-pending');
-					if (icon) {
-						nextChildren.push(icon);
-					}
-					const strong = document.createElement('strong');
-					strong.textContent = labelText;
-					nextChildren.push(strong);
-					const desc = document.createElement('span');
-					desc.textContent = pendingMessage;
-					nextChildren.push(desc);
-					row.replaceChildren(...nextChildren);
+					return createSwitchReadinessGateItem(
+						{
+							key,
+							state: 'is-pending',
+							label:
+								row.querySelector?.('strong')?.textContent ||
+								'',
+							message: pendingMessage,
+						},
+						pendingStates
+					);
 				});
+				list.replaceChildren(...nextRows);
 			}
 		}
 
@@ -3980,6 +3965,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		if (!nonce) {
 			return false;
 		}
+		const checkToken = String(
+			Number(panel.dataset.ranBoosterSwitchCheckToken || '0')
+		);
 
 		const { __ } = wp.i18n;
 		const recheckButton =
@@ -4040,6 +4028,14 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 						originalLabel || __('Recheck', 'ran-booster');
 				}
 			}
+		}
+
+		if (
+			(switchForm && getSelectedReleaseChannel(switchForm) !== channel) ||
+			String(Number(panel.dataset.ranBoosterSwitchCheckToken || '0')) !==
+				checkToken
+		) {
+			return true;
 		}
 
 		const fallbackError = __(

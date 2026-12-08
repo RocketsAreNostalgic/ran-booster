@@ -928,20 +928,7 @@ final class ReleaseManagementDisplay {
 			<?php } ?>
 			<div class="ran-booster-switch-panel__footer">
 				<?php foreach ( $footer_forms as $form ) { ?>
-					<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-switch-confirmation__form" data-ran-booster-source-transition data-ran-booster-package-mutation>
-						<?php $this->admin_post_fields( $operation, $package, $form['nonce'] ); ?>
-						<?php foreach ( $form['hidden'] as $name => $value ) { ?>
-							<input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="<?php echo esc_attr( $value ); ?>">
-						<?php } ?>
-						<?php if ( '' !== $form['older_checkbox'] ) { ?>
-							<label class="ran-booster-switch-confirmation__consent">
-								<input type="checkbox" name="<?php echo esc_attr( $form['older_checkbox'] ); ?>" value="1" required>
-								<span><?php esc_html_e( 'I understand the database won\'t be rolled back.', 'ran-booster' ); ?></span>
-							</label>
-						<?php } ?>
-						<button type="submit" class="<?php echo esc_attr( $form['primary'] ? $primary_button_class : $outline_button_class ); ?>" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Switching…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( $copy['busy_message'] ); ?>"><?php echo esc_html( $form['label'] ); ?></button>
-						<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
-					</form>
+					<?php $this->render_switch_confirmation_form( $package, $operation, $form, $form['primary'] ? $primary_button_class : $outline_button_class, $copy['busy_message'], false ); ?>
 				<?php } ?>
 				<a href="<?php echo esc_url( $cancel_url . '#ran-booster-advanced-source-settings' ); ?>" class="<?php echo esc_attr( $outline_link_class ); ?>"<?php echo 'enable' === $operation ? ' data-ran-booster-switch-releases-cancel' : ''; ?>><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></a>
 				<?php if ( 'enable' === $operation ) { ?>
@@ -952,26 +939,42 @@ final class ReleaseManagementDisplay {
 			</div>
 			<?php foreach ( $older_target_forms as $form ) { ?>
 				<div class="ran-booster-switch-confirmation__older-target" data-ran-booster-switch-older-target>
-					<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-switch-confirmation__form" data-ran-booster-source-transition data-ran-booster-package-mutation>
-						<?php $this->admin_post_fields( $operation, $package, $form['nonce'] ); ?>
-						<?php foreach ( $form['hidden'] as $name => $value ) { ?>
-							<input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="<?php echo esc_attr( $value ); ?>">
-						<?php } ?>
-						<p class="ran-booster-switch-confirmation__note"><?php echo esc_html( (string) ( $form['older_note'] ?? '' ) ); ?></p>
-						<?php if ( '' !== $form['older_checkbox'] ) { ?>
-							<label class="ran-booster-switch-confirmation__consent">
-								<input type="checkbox" name="<?php echo esc_attr( $form['older_checkbox'] ); ?>" value="1" required>
-								<span><?php esc_html_e( 'I understand the database won\'t be rolled back.', 'ran-booster' ); ?></span>
-							</label>
-						<?php } ?>
-						<div class="ran-booster-switch-confirmation__older-actions">
-							<button type="submit" class="<?php echo esc_attr( $outline_button_class ); ?>" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Switching…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( $copy['busy_message'] ); ?>"><?php echo esc_html( $form['label'] ); ?></button>
-							<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
-						</div>
-					</form>
+					<?php $this->render_switch_confirmation_form( $package, $operation, $form, $outline_button_class, $copy['busy_message'], true ); ?>
 				</div>
 			<?php } ?>
 		</div>
+		<?php
+	}
+
+	/**
+	 * @param array{nonce:string,primary:bool,hidden:array<string,string>,older_checkbox:string,older_note?:string,label:string} $form
+	 */
+	private function render_switch_confirmation_form( PackageDisplayProjection $package, string $operation, array $form, string $button_class, string $busy_message, bool $wrap_actions ): void {
+		$older_note = (string) ( $form['older_note'] ?? '' );
+		?>
+		<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-switch-confirmation__form" data-ran-booster-source-transition data-ran-booster-package-mutation>
+			<?php $this->admin_post_fields( $operation, $package, $form['nonce'] ); ?>
+			<?php foreach ( $form['hidden'] as $name => $value ) { ?>
+				<input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="<?php echo esc_attr( $value ); ?>">
+			<?php } ?>
+			<?php if ( '' !== $older_note ) { ?>
+				<p class="ran-booster-switch-confirmation__note"><?php echo esc_html( $older_note ); ?></p>
+			<?php } ?>
+			<?php if ( '' !== $form['older_checkbox'] ) { ?>
+				<label class="ran-booster-switch-confirmation__consent">
+					<input type="checkbox" name="<?php echo esc_attr( $form['older_checkbox'] ); ?>" value="1" required>
+					<span><?php esc_html_e( 'I understand the database won\'t be rolled back.', 'ran-booster' ); ?></span>
+				</label>
+			<?php } ?>
+			<?php if ( $wrap_actions ) { ?>
+				<div class="ran-booster-switch-confirmation__older-actions">
+			<?php } ?>
+			<button type="submit" class="<?php echo esc_attr( $button_class ); ?>" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Switching…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( $busy_message ); ?>"><?php echo esc_html( $form['label'] ); ?></button>
+			<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
+			<?php if ( $wrap_actions ) { ?>
+				</div>
+			<?php } ?>
+		</form>
 		<?php
 	}
 

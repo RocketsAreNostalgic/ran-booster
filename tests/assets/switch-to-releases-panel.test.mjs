@@ -2898,3 +2898,78 @@ test('toggling Include preview releases resets stale gate output, summary meta, 
 	);
 	assert.equal(env.submitButton.getAttribute('aria-disabled'), 'false');
 });
+
+test('toggling Include preview releases discards an in-flight check response and preserves local-gate fail notice', async () => {
+	let resolveFetch;
+	const env = bootSwitchRuntime({
+		domOptions: { hasKept: false, startsOpen: false },
+		fetchImpl() {
+			return new Promise((resolve) => {
+				resolveFetch = resolve;
+			});
+		},
+	});
+
+	// Opening triggers an auto-check on stable.
+	env.openDisclosure();
+	assert.equal(typeof resolveFetch, 'function');
+	assert.equal(env.recheckButton.disabled, true);
+
+	// Flip Include preview releases while the stable check is still pending.
+	env.channelToggle.checked = true;
+	env.channelToggle.dispatchChange();
+
+	// Now resolve the stale stable check response as all-pass.
+	resolveFetch({
+		ok: true,
+		async json() {
+			return {
+				successful: true,
+				code: 'ready',
+				data: {
+					gates: [
+						{
+							key: 'published_releases',
+							label: 'Repository has published releases',
+							state: 'is-ok',
+							passed: true,
+							message: 'Stale stable result.',
+						},
+					],
+					is_ready: true,
+					can_switch: true,
+					summary_text: '8 of 8 ready · stale',
+					release_line: 'Checked release v1.0.0',
+				},
+			};
+		},
+	});
+	await new Promise((r) => setTimeout(r, 0));
+
+	// Button is restored, but stale stable data must NOT be applied.
+	assert.equal(env.recheckButton.disabled, false);
+	assert.equal(env.summaryMeta.hidden, true);
+	assert.equal(env.summaryMeta.textContent, '');
+	assert.equal(env.checkedRelease.hidden, true);
+	assert.equal(env.submitButton.getAttribute('aria-disabled'), 'true');
+	assert.equal(env.panel.dataset.ranBoosterSwitchReleasesHasKept, '0');
+
+	// Local gate failure keeps its fail notice visible when toggling the track.
+	const localRow = env.doc.createElement('li');
+	localRow.className = 'ran-booster-readiness-item is-error';
+	localRow.setAttribute(
+		'data-ran-booster-readiness-gate',
+		'installed_identity'
+	);
+	env.gateList.replaceChildren(localRow);
+	env.failNoticeMsg.textContent =
+		"Can't switch yet. Fix the failed item, then Recheck.";
+	env.failNotice.hidden = false;
+	env.channelToggle.checked = false;
+	env.channelToggle.dispatchChange();
+	assert.equal(env.failNotice.hidden, false);
+	assert.equal(
+		env.failNoticeMsg.textContent,
+		"Can't switch yet. Fix the failed item, then Recheck."
+	);
+});

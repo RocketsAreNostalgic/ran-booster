@@ -2806,7 +2806,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( '>Add credential</a>', $html );
 		self::assertStringContainsString( 'data-credential-modal="access"', $html );
 		self::assertStringNotContainsString( 'ran-booster-provider-management-table--access', $html );
-		self::assertStringContainsString( 'id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title">Webhook secrets</h5>', $push_html );
+		self::assertStringContainsString( 'id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title">Webhook secrets</h4>', $push_html );
 		self::assertStringContainsString( 'Webhook secrets verify repository webhook deliveries.', $push_html );
 		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</button>', $push_html );
 		self::assertGreaterThan( strpos( $push_html, 'id="ran-booster-repository-integrations-heading"' ), strpos( $push_html, 'id="ran-booster-webhook-secrets-heading"' ) );
@@ -3111,11 +3111,11 @@ final class TroubleshootingViewTest extends TestCase {
 				self::fail( 'The shared delivery notice is missing from ' . $delivery_task . '.' );
 			}
 			$delivery_notices[ $delivery_task ] = $notice[0];
-			// The notice is the first thing in the panel after its heading.
+			// The notice sits inside the webhook setup card ahead of its setup controls.
 			if ( 1 !== preg_match( '~<section id="ran-booster-provider-task-panel".*?<div class="notice [^"]*" data-ran-booster-assistance-site-notice~s', $html, $head ) ) {
 				self::fail( 'The shared delivery notice does not sit in the ' . $delivery_task . ' panel.' );
 			}
-			self::assertStringNotContainsString( 'ran-booster-repository-integration-status', $head[0], $delivery_task );
+			self::assertStringContainsString( 'data-ran-booster-receiver-setup', $head[0], $delivery_task );
 			self::assertStringNotContainsString( 'ran-booster-webhook-endpoint', $head[0], $delivery_task );
 			self::assertStringContainsString( 'notice-warning', $delivery_notices[ $delivery_task ], $delivery_task );
 		}
@@ -3259,7 +3259,7 @@ final class TroubleshootingViewTest extends TestCase {
 		$html  = $this->render_provider_panels( $ready, $this->branch_and_release_repositories() )['push-to-deploy'];
 
 		self::assertStringNotContainsString( 'data-ran-booster-assistance-site-notice', $html );
-		self::assertStringContainsString( '<section class="ran-booster-settings-section ran-booster-card ran-booster-provider-receiver" data-ran-booster-card="provider" data-ran-booster-receiver-setup><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">', $html );
+		self::assertStringContainsString( '<section id="ran-booster-receiver-setup" class="ran-booster-settings-section ran-booster-card ran-booster-provider-receiver" data-ran-booster-card="provider" data-ran-booster-receiver-setup><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">', $html );
 		self::assertStringNotContainsString( 'Automated setup</h5>', $html );
 		self::assertStringNotContainsString( 'Manual setup</h5>', $html );
 		self::assertStringNotContainsString( 'Booster can set up and check a webhook', $html );
@@ -3280,7 +3280,7 @@ final class TroubleshootingViewTest extends TestCase {
 			self::fail( 'The receiver panels are not the two children of the tabs container.' );
 		}
 
-		self::assertMatchesRegularExpression( '~<label for="ran-booster-receiver-repository">Repository</label>\s*<select id="ran-booster-receiver-repository" name="repository" required~', $html );
+		self::assertMatchesRegularExpression( '~<label for="ran-booster-receiver-repository">Repository \(required\)</label>\s*<select id="ran-booster-receiver-repository" name="repository" required~', $html );
 		if ( 1 !== preg_match( '~<form class="ran-booster-provider-receiver__form" method="get" action="[^"]*">(.*?)</form>~s', $html, $form ) ) {
 			self::fail( 'The automated setup form is missing.' );
 		}
@@ -3328,7 +3328,8 @@ final class TroubleshootingViewTest extends TestCase {
 				self::assertStringNotContainsString( 'do not cache, challenge or transform', $notice_html );
 			}
 		}
-		self::assertStringContainsString( 'This Git provider uses one shared receiver on this site. Set up and validate each repository from Repositories.', $html );
+		self::assertStringContainsString( 'Updates a Branch package on this site when you push to its branch on Fixture, via a webhook trigger.', $html );
+		self::assertStringNotContainsString( 'This Git provider uses one shared receiver on this site.', $html );
 
 		$empty       = $this->render_provider_panels( $ready, array() )['push-to-deploy'];
 		$unsupported = $this->render_provider_panels(
@@ -3346,7 +3347,7 @@ final class TroubleshootingViewTest extends TestCase {
 			self::assertStringNotContainsString( 'hide-if-js', $manual_only );
 			self::assertStringContainsString( '<div class="ran-booster-provider-receiver__panel">', $manual_only );
 			self::assertStringNotContainsString( 'Automated setup', $manual_only );
-			self::assertStringNotContainsString( 'Manage webhook', $manual_only );
+			self::assertStringNotContainsString( 'data-ran-booster-receiver-submit', $manual_only );
 			self::assertStringContainsString( 'Payload URL', $manual_only );
 		}
 	}
@@ -3406,9 +3407,9 @@ final class TroubleshootingViewTest extends TestCase {
 		$html    = $panels['push-to-deploy'];
 
 		self::assertGreaterThan( 0, (int) strpos( $html, 'data-ran-booster-assistance-site-notice' ) );
-		self::assertLessThan( (int) strpos( $html, 'ran-booster-repository-integration-status' ), (int) strpos( $html, 'data-ran-booster-assistance-site-notice' ) );
-		self::assertLessThan( (int) strpos( $html, 'data-ran-booster-receiver-setup' ), (int) strpos( $html, 'ran-booster-repository-integration-status' ) );
-		self::assertLessThan( (int) strpos( $html, 'id="ran-booster-webhook-secrets-heading"' ), (int) strpos( $html, 'data-ran-booster-receiver-setup' ) );
+		self::assertLessThan( (int) strpos( $html, 'data-ran-booster-receiver-setup' ), (int) strpos( $html, 'ran-booster-push-readiness__list' ) );
+		self::assertLessThan( (int) strpos( $html, 'data-ran-booster-assistance-site-notice' ), (int) strpos( $html, 'data-ran-booster-receiver-setup' ) );
+		self::assertLessThan( (int) strpos( $html, 'id="ran-booster-webhook-secrets-heading"' ), (int) strpos( $html, 'data-ran-booster-assistance-site-notice' ) );
 		self::assertLessThan( (int) strpos( $html, 'ran-booster-standalone-link-row' ), (int) strpos( $html, 'id="ran-booster-webhook-secrets-heading"' ) );
 		self::assertSame( 1, substr_count( $html, 'View Activity' ) );
 		self::assertStringContainsString( '<p class="ran-booster-standalone-link-row"><a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">View Activity</a></p>', $html );
@@ -3419,8 +3420,10 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-provider-task-actions', $html );
 		self::assertStringNotContainsString( 'Release packages recorded', $html );
 		self::assertStringNotContainsString( 'Release workflow observations', $html );
-		// The receiver sentence appears once in the top notice and once in the Push-to-Deploy Webhook receiver row.
-		self::assertSame( 2, substr_count( $html, 'public HTTPS URL' ) );
+		// The site reason appears once, in the Push-to-Deploy notice only; the Webhook receiver row shows its status value.
+		self::assertSame( 1, substr_count( $html, 'public HTTPS URL' ) );
+		self::assertStringNotContainsString( 'public HTTPS address', $html );
+		self::assertStringContainsString( 'Not ready for Git provider delivery', $html );
 		if ( 1 !== preg_match( '~data-ran-booster-assistance-site-notice.*?</svg>\s*</div>~s', $html, $notice ) ) {
 			self::fail( 'The notice is missing.' );
 		}
@@ -4377,14 +4380,16 @@ final class TroubleshootingViewTest extends TestCase {
 		// Only the task navigation is boosted; the manual setup disclosure carries no internal link.
 		self::assertSame( 1, substr_count( $setup_html, 'hx-boost="true"' ) );
 		self::assertMatchesRegularExpression(
-			'/panel=push-to-deploy"[^>]+data-ran-booster-provider-task="push-to-deploy"[^>]+aria-current="page">Push-to-Deploy<\/a>/',
+			'/id="ran-booster-provider-task-tab-push-to-deploy"[^>]+panel=push-to-deploy"[^>]+data-ran-booster-provider-task="push-to-deploy"[^>]+aria-current="page">Push-to-Deploy<\/a>/',
 			$setup_html
 		);
-		self::assertStringContainsString( '<h4 id="ran-booster-webhook-instructions-heading" class="ran-booster-section__title">Push-to-Deploy</h4>', $setup_html );
-		self::assertStringContainsString( 'This Git provider uses one shared receiver on this site. Set up and validate each repository from Repositories.', $setup_html );
+		self::assertStringContainsString( 'aria-labelledby="ran-booster-provider-task-tab-push-to-deploy"', $setup_html );
+		self::assertStringNotContainsString( 'id="ran-booster-webhook-instructions-heading"', $setup_html );
+		self::assertStringContainsString( 'Updates a Branch package on this site when you push to its branch on Bitbucket, via a webhook trigger.', $setup_html );
+		self::assertStringNotContainsString( 'This Git provider uses one shared receiver on this site.', $setup_html );
 		self::assertStringContainsString( 'id="ran-booster-webhook-secrets-heading"', $setup_html );
 		self::assertStringContainsString( 'data-ran-booster-ui-disclosure="provider-push-readiness"', $setup_html );
-		self::assertStringContainsString( '<span data-ran-booster-ui-disclosure-heading="h5">Readiness</span>', $setup_html );
+		self::assertStringContainsString( '<span data-ran-booster-ui-disclosure-heading="h4">Readiness</span>', $setup_html );
 		self::assertStringContainsString( '<span class="ran-booster-push-readiness-disclosure__summary">No webhook secret yet</span>', $setup_html );
 		self::assertStringNotContainsString( 'Manage repositories', $setup_html );
 		self::assertStringContainsString( 'panel=repositories', $setup_html );
@@ -4722,7 +4727,8 @@ final class TroubleshootingViewTest extends TestCase {
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/provider.php';
 		$html = (string) ob_get_clean();
-		self::assertStringContainsString( 'id="ran-booster-webhook-instructions-heading"', $html );
+		self::assertStringContainsString( 'aria-labelledby="ran-booster-provider-task-tab-push-to-deploy"', $html );
+		self::assertStringNotContainsString( 'id="ran-booster-webhook-instructions-heading"', $html );
 		self::assertStringContainsString( 'Push-to-Deploy guidance is unavailable for this provider.', $html );
 		self::assertStringNotContainsString( 'Payload URL', $html );
 		self::assertSame( 1, substr_count( $html, 'View Activity' ) );

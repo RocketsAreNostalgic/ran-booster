@@ -56,7 +56,6 @@
  * @var list<array{type:string,display_name:string,settings_url:string}>|null $automatic_branch_packages
  * @var int|null $automatic_branch_packages_omitted
  * @var list<array{step:string,message_html:string}>|null $repository_enrichment_warnings
- * @var list<string>|null $webhook_site_reason_codes
  * @var array<string, string> $credential_scopes
  * @var array<string, string> $credential_sort_urls
  * @var array<string, string> $package_type_labels
@@ -716,7 +715,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 								'push-to-deploy' => __( 'Push-to-Deploy', 'ran-booster' ),
 							) as $task => $label ) {
 								?>
-								<li><a class="ran-wp-ui-box-sizing ran-wp-ui-reset-a ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-link is-unstyled ran-booster-provider-task-tab ran-section-navigation__link<?php echo $provider_task === $task ? ' current' : ''; ?>" href="<?php echo esc_url( $task_urls[ $task ] ); ?>" hx-get="<?php echo esc_url( $task_request_urls[ $task ] ); ?>" data-ran-booster-provider-task="<?php echo esc_attr( $task ); ?>" aria-controls="ran-booster-provider-task-panel" <?php echo $provider_task === $task ? 'aria-current="page"' : ''; ?>><?php echo esc_html( $label ); ?></a></li>
+								<li><a id="ran-booster-provider-task-tab-<?php echo esc_attr( $task ); ?>" class="ran-wp-ui-box-sizing ran-wp-ui-reset-a ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-link is-unstyled ran-booster-provider-task-tab ran-section-navigation__link<?php echo $provider_task === $task ? ' current' : ''; ?>" href="<?php echo esc_url( $task_urls[ $task ] ); ?>" hx-get="<?php echo esc_url( $task_request_urls[ $task ] ); ?>" data-ran-booster-provider-task="<?php echo esc_attr( $task ); ?>" aria-controls="ran-booster-provider-task-panel" <?php echo $provider_task === $task ? 'aria-current="page"' : ''; ?>><?php echo esc_html( $label ); ?></a></li>
 							<?php } ?>
 							</ul>
 							<p class="ran-booster-provider-task-progress" data-ran-booster-provider-task-progress role="status" aria-live="polite" hidden>
@@ -729,40 +728,58 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 						</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 
 						<?php if ( 'push-to-deploy' === $provider_task ) { ?>
-							<section id="ran-booster-provider-task-panel" class="ran-booster-provider-task-panel" data-ran-booster-provider-task="push-to-deploy" aria-labelledby="ran-booster-webhook-instructions-heading">
+							<section id="ran-booster-provider-task-panel" class="ran-booster-provider-task-panel" data-ran-booster-provider-task="push-to-deploy" aria-labelledby="ran-booster-provider-task-tab-push-to-deploy">
 							<?php if ( empty( $provider['capabilities']['webhooks'] ) ) { ?>
-								<h4 id="ran-booster-webhook-instructions-heading" class="ran-booster-section__title"><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></h4>
 								<p><?php esc_html_e( 'Push-to-Deploy guidance is unavailable for this provider.', 'ran-booster' ); ?></p>
 							<?php } else { ?>
 								<?php
+								$push_to_deploy_provider_label    = is_string( $provider['label'] ?? null ) ? $provider['label'] : '';
 								$branch_repo_count                = is_int( $branch_repository_count ?? null ) ? $branch_repository_count : 0;
 								$verified_branch_repo_count       = is_int( $verified_branch_repository_count ?? null ) ? $verified_branch_repository_count : 0;
 								$automatic_packages               = is_array( $automatic_branch_packages ?? null ) ? $automatic_branch_packages : array();
 								$automatic_packages_omitted_count = is_int( $automatic_branch_packages_omitted ?? null ) ? $automatic_branch_packages_omitted : 0;
-								$site_reason_code_list            = is_array( $webhook_site_reason_codes ?? null ) ? $webhook_site_reason_codes : array();
 								$secrets_over_limit               = true === ( $webhook_over_limit ?? false );
 								$push_readiness                   = \RAN\Admin\WebhookManagement\WebhookReadiness::push_readiness_summary(
 									$webhook_assistance_provider_capable,
 									$webhook_assistance_site_ready,
-									$site_reason_code_list,
 									$storage_unavailable,
 									$ready_webhook_profile_count,
 									$secrets_over_limit,
 									$branch_repo_count,
 									$verified_branch_repo_count
 								);
+								$receiver_row_state               = ! $webhook_assistance_provider_capable
+									? 'is-pending'
+									: ( $webhook_assistance_site_ready ? 'is-ok' : 'is-warning' );
+								$receiver_row_value               = ! $webhook_assistance_provider_capable
+									? __( 'Readiness not assessed', 'ran-booster' )
+									: ( $webhook_assistance_site_ready
+										? __( 'Ready for public HTTPS delivery', 'ran-booster' )
+										: __( 'Not ready for Git provider delivery', 'ran-booster' ) );
+								$secrets_row_state                = $secrets_over_limit
+									? 'is-error'
+									: ( 0 < $ready_webhook_profile_count ? 'is-ok' : 'is-warning' );
+								$secrets_row_value                = $secrets_over_limit
+									? __( 'Deliveries refused: over the secret limit', 'ran-booster' )
+									: sprintf( /* translators: %d is the number of locally ready signing profiles. */ _n( '%d ready locally', '%d ready locally', $ready_webhook_profile_count, 'ran-booster' ), $ready_webhook_profile_count );
+								$branch_repos_row_state           = 0 >= $branch_repo_count
+									? 'is-neutral'
+									: ( $verified_branch_repo_count < $branch_repo_count ? 'is-warning' : 'is-ok' );
+								$automatic_package_total          = count( $automatic_packages ) + $automatic_packages_omitted_count;
+								$automatic_row_state              = 0 < $automatic_package_total ? 'is-info' : 'is-neutral';
+								$automatic_row_value              = 0 === $automatic_package_total
+									? __( 'None', 'ran-booster' )
+									: sprintf( /* translators: %d is the number of Branch packages set to Automatic. */ _n( '%d package', '%d packages', $automatic_package_total, 'ran-booster' ), $automatic_package_total );
 								?>
 							<div class="ran-booster-provider-task-panel__heading">
 								<div>
-									<h4 id="ran-booster-webhook-instructions-heading" class="ran-booster-section__title"><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></h4>
-									<p class="ran-booster-section__description"><?php esc_html_e( 'This Git provider uses one shared receiver on this site. Set up and validate each repository from Repositories.', 'ran-booster' ); ?></p>
+									<p class="ran-booster-section__description"><?php echo esc_html( sprintf( /* translators: %s is the repository provider name. */ __( 'Updates a Branch package on this site when you push to its branch on %s, via a webhook trigger.', 'ran-booster' ), $push_to_deploy_provider_label ) ); ?></p>
 								</div>
 							</div>
-								<?php $render_webhook_delivery_notice(); ?>
 								<div data-ran-booster-ui-disclosure="provider-push-readiness" data-ran-booster-ui-disclosure-density="compact">
 									<details data-ran-booster-ui-disclosure-fallback class="ran-booster-provider-disclosure ran-booster-disclosure ran-booster-push-readiness-disclosure"<?php echo $push_readiness['open'] ? ' open' : ''; ?>>
 										<summary>
-											<span data-ran-booster-ui-disclosure-heading="h5"><?php esc_html_e( 'Readiness', 'ran-booster' ); ?></span>
+											<span data-ran-booster-ui-disclosure-heading="h4"><?php esc_html_e( 'Readiness', 'ran-booster' ); ?></span>
 											<span data-ran-booster-ui-disclosure-meta>
 												<?php if ( ! in_array( $push_readiness['state'], array( 'set_up', 'neutral' ), true ) ) { ?>
 													<span class="ran-booster-push-readiness-disclosure__summary"><?php echo esc_html( $push_readiness['summary'] ); ?></span>
@@ -770,49 +787,62 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 												<?php \RAN\Admin\Component\StatusBadge::print_intent( $push_readiness['badge'], $push_readiness['badge_intent'] ); ?>
 											</span>
 										</summary>
-										<div data-ran-booster-ui-disclosure-content class="ran-booster-provider-disclosure__body ran-booster-disclosure__body">
-											<dl class="ran-booster-repository-integration-status ran-booster-summary-grid">
-												<div><dt><?php esc_html_e( 'Webhook receiver', 'ran-booster' ); ?></dt><dd>
-												<?php
-												if ( ! $webhook_assistance_provider_capable ) {
-													esc_html_e( 'Readiness not assessed', 'ran-booster' );
-												} elseif ( $webhook_assistance_site_ready ) {
-													echo esc_html( \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::receiver_ready_message() );
-												} else {
-													$primary_reason_code    = \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::primary_site_reason( $site_reason_code_list );
-													$primary_reason_message = null !== $primary_reason_code
-														? \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::site_reason_message( $primary_reason_code, false )
-														: null;
-													echo esc_html( $primary_reason_message ?? \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::receiver_unavailable_message() );
-												}
-												?>
-												</dd></div>
+										<div data-ran-booster-ui-disclosure-content class="ran-booster-provider-disclosure__body ran-booster-disclosure__body ran-booster-readiness-disclosure__body">
+											<ul class="ran-booster-readiness-list ran-booster-push-readiness__list">
+												<li class="ran-booster-readiness-item ran-booster-push-readiness__item <?php echo esc_attr( $receiver_row_state ); ?>">
+													<?php \RAN\Admin\Component\NoticeIcon::print_state( $receiver_row_state ); ?>
+													<strong><?php esc_html_e( 'Webhook receiver', 'ran-booster' ); ?></strong>
+													<span class="ran-booster-push-readiness__value"><?php echo esc_html( $receiver_row_value ); ?></span>
+												</li>
 												<?php if ( ! $storage_unavailable ) { ?>
-													<div><dt><?php esc_html_e( 'Webhook secrets', 'ran-booster' ); ?></dt><dd><?php echo esc_html( $secrets_over_limit ? __( 'Deliveries refused: over the secret limit', 'ran-booster' ) : sprintf( /* translators: %d is the number of locally ready signing profiles. */ _n( '%d ready locally', '%d ready locally', $ready_webhook_profile_count, 'ran-booster' ), $ready_webhook_profile_count ) ); ?></dd></div>
-												<?php } ?>
-												<div><dt><?php esc_html_e( 'Branch repositories', 'ran-booster' ); ?></dt><dd><?php echo esc_html( $push_readiness['verified_label'] ); ?></dd></div>
-												<div><dt><?php esc_html_e( 'Packages set to Automatic', 'ran-booster' ); ?></dt><dd>
-												<?php if ( array() === $automatic_packages ) { ?>
-													<?php esc_html_e( 'None', 'ran-booster' ); ?>
-												<?php } else { ?>
-													<ul class="ran-booster-push-readiness__packages">
-														<?php foreach ( $automatic_packages as $automatic_package ) { ?>
-															<li>
-																<?php if ( '' !== $automatic_package['settings_url'] ) { ?>
-																	<a href="<?php echo esc_url( $automatic_package['settings_url'] ); ?>"><?php echo esc_html( $automatic_package['display_name'] ); ?></a>
+													<li class="ran-booster-readiness-item ran-booster-push-readiness__item <?php echo esc_attr( $secrets_row_state ); ?>">
+														<?php \RAN\Admin\Component\NoticeIcon::print_state( $secrets_row_state ); ?>
+														<strong><?php esc_html_e( 'Webhook secrets', 'ran-booster' ); ?></strong>
+														<span class="ran-booster-push-readiness__value"><?php echo esc_html( $secrets_row_value ); ?></span>
+														<?php if ( $has_webhook_settings ) { ?>
+															<div class="ran-booster-push-readiness__actions">
+																<?php if ( 0 === $webhook_row_count && ! $secrets_over_limit && ! $credentials_read_only ) { ?>
+																	<a href="<?php echo esc_url( $secrets_url ); ?>" class="ran-booster-open-credential-modal" data-modal="webhook"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></a>
 																<?php } else { ?>
-																	<?php echo esc_html( $automatic_package['display_name'] ); ?>
+																	<a href="<?php echo esc_url( $secrets_url ); ?>"><?php esc_html_e( 'Manage webhook secrets', 'ran-booster' ); ?></a>
 																<?php } ?>
-															</li>
+															</div>
 														<?php } ?>
-														<?php if ( 0 < $automatic_packages_omitted_count ) { ?>
-															<?php /* translators: %d is the number of additional packages not listed. */ ?>
-															<li><?php echo esc_html( sprintf( _n( '%d more package', '%d more packages', $automatic_packages_omitted_count, 'ran-booster' ), $automatic_packages_omitted_count ) ); ?></li>
-														<?php } ?>
-													</ul>
+													</li>
 												<?php } ?>
-												</dd></div>
-											</dl>
+												<li class="ran-booster-readiness-item ran-booster-push-readiness__item <?php echo esc_attr( $branch_repos_row_state ); ?>">
+													<?php \RAN\Admin\Component\NoticeIcon::print_state( $branch_repos_row_state ); ?>
+													<strong><?php esc_html_e( 'A webhook on each Branch repository', 'ran-booster' ); ?></strong>
+													<span class="ran-booster-push-readiness__value"><?php echo esc_html( $push_readiness['verified_label'] ); ?></span>
+													<?php if ( 0 < $branch_repo_count ) { ?>
+														<div class="ran-booster-push-readiness__actions"><a href="#ran-booster-receiver-setup"><?php esc_html_e( 'Set up a webhook', 'ran-booster' ); ?></a></div>
+													<?php } ?>
+												</li>
+												<li class="ran-booster-readiness-item ran-booster-push-readiness__item <?php echo esc_attr( $automatic_row_state ); ?>">
+													<?php \RAN\Admin\Component\NoticeIcon::print_state( $automatic_row_state ); ?>
+													<strong><?php esc_html_e( 'Packages set to Automatic', 'ran-booster' ); ?></strong>
+													<span class="ran-booster-push-readiness__value"><?php echo esc_html( $automatic_row_value ); ?></span>
+													<?php if ( array() !== $automatic_packages || 0 < $automatic_packages_omitted_count ) { ?>
+														<div class="ran-booster-push-readiness__actions">
+															<ul class="ran-booster-push-readiness__packages">
+																<?php foreach ( $automatic_packages as $automatic_package ) { ?>
+																	<li>
+																		<?php if ( '' !== $automatic_package['settings_url'] ) { ?>
+																			<a href="<?php echo esc_url( $automatic_package['settings_url'] ); ?>"><?php echo esc_html( $automatic_package['display_name'] ); ?></a>
+																		<?php } else { ?>
+																			<?php echo esc_html( $automatic_package['display_name'] ); ?>
+																		<?php } ?>
+																	</li>
+																<?php } ?>
+																<?php if ( 0 < $automatic_packages_omitted_count ) { ?>
+																	<?php /* translators: %d is the number of additional packages not listed. */ ?>
+																	<li><?php echo esc_html( sprintf( _n( '%d more package', '%d more packages', $automatic_packages_omitted_count, 'ran-booster' ), $automatic_packages_omitted_count ) ); ?></li>
+																<?php } ?>
+															</ul>
+														</div>
+													<?php } ?>
+												</li>
+											</ul>
 										</div>
 									</details>
 								</div>
@@ -828,10 +858,11 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 								parse_str( substr( (string) strstr( $overview_url, '?' ), 1 ), $receiver_form );
 								unset( $receiver_form['repository'], $receiver_form['panel'] );
 								?>
-							<section class="ran-booster-settings-section ran-booster-card ran-booster-provider-receiver" data-ran-booster-card="provider" data-ran-booster-receiver-setup><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+							<section id="ran-booster-receiver-setup" class="ran-booster-settings-section ran-booster-card ran-booster-provider-receiver" data-ran-booster-card="provider" data-ran-booster-receiver-setup><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 								<?php if ( $receiver_tabs ) { ?>
 								<div class="ran-booster-provider-receiver__tabs" data-ran-booster-receiver-tabs data-ran-booster-receiver-tabs-label="<?php esc_attr_e( 'Webhook setup', 'ran-booster' ); ?>">
 								<div class="ran-booster-provider-receiver__panel" data-ran-booster-receiver-panel="automated" data-ran-booster-receiver-panel-label="<?php esc_attr_e( 'Automated setup', 'ran-booster' ); ?>">
+									<?php $render_webhook_delivery_notice(); ?>
 									<p class="ran-booster-section__description"><?php esc_html_e( 'Booster can set up a Push-to-Deploy webhook for you. Choose a repository below to get started.', 'ran-booster' ); ?></p>
 									<form class="ran-booster-provider-receiver__form" method="get" action="<?php echo esc_url( (string) strtok( $overview_url, '?' ) ); ?>">
 										<?php foreach ( $receiver_form as $receiver_field => $receiver_value ) { ?>
@@ -841,7 +872,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 										<?php } ?>
 										<input type="hidden" name="panel" value="repositories">
 										<div class="ran-booster-provider-receiver__field">
-											<label for="ran-booster-receiver-repository"><?php esc_html_e( 'Repository', 'ran-booster' ); ?></label>
+											<label for="ran-booster-receiver-repository"><?php esc_html_e( 'Repository (required)', 'ran-booster' ); ?></label>
 											<select id="ran-booster-receiver-repository" name="repository" required data-ran-booster-receiver-repository>
 												<option value=""><?php esc_html_e( 'Choose a repository', 'ran-booster' ); ?></option>
 												<?php
@@ -882,6 +913,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 								<div class="ran-booster-provider-receiver__panel hide-if-js" data-ran-booster-receiver-panel="manual" data-ran-booster-receiver-panel-label="<?php esc_attr_e( 'Manual setup', 'ran-booster' ); ?>">
 								<?php } else { ?>
 								<div class="ran-booster-provider-receiver__panel">
+									<?php $render_webhook_delivery_notice(); ?>
 								<?php } ?>
 							<p class="ran-booster-section__description"><?php esc_html_e( 'Generate a webhook for Push-to-Deploy manually using these values. Use a unique generated secret for each repository.', 'ran-booster' ); ?></p>
 							<dl class="ran-booster-webhook-endpoint ran-booster-summary-grid">
@@ -931,7 +963,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 								<?php if ( $has_webhook_settings ) { ?>
 									<section class="ran-booster-settings-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-webhook-secrets-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 										<header class="ran-booster-provider-section__header">
-											<h5 id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title"><?php esc_html_e( 'Webhook secrets', 'ran-booster' ); ?></h5>
+											<h4 id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title"><?php esc_html_e( 'Webhook secrets', 'ran-booster' ); ?></h4>
 											<p class="ran-booster-section__description"><?php esc_html_e( 'Webhook secrets verify repository webhook deliveries.', 'ran-booster' ); ?></p>
 										</header>
 										<div class="ran-booster-provider-section__body">

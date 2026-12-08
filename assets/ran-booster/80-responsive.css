@@ -261,6 +261,23 @@
 		flex: 0 0 auto;
 	}
 
+	.ran-booster-admin
+		.ran-booster-readiness-item.ran-booster-push-readiness__item {
+		grid-template-columns: var(--ran-booster-space-20) minmax(0, 1fr);
+		align-items: start;
+	}
+
+	.ran-booster-admin .ran-booster-push-readiness__value,
+	.ran-booster-admin .ran-booster-push-readiness__actions {
+		grid-column: 2;
+		justify-self: start;
+		text-align: start;
+	}
+
+	.ran-booster-admin .ran-booster-push-readiness__packages {
+		justify-content: flex-start;
+	}
+
 	.ran-booster-admin .ran-booster-repository-detail__tabs {
 		margin-block-end: var(--ran-booster-card-gap);
 	}

@@ -52,7 +52,7 @@ final class ReleaseManagementDisplay {
 	/**
 	 * @param array<string,string> $nonce_actions
 	 * @param list<array{name:string,url:string,type:string,view_all?:bool}> $repository_conflict
-	 * @param array{relationship:'newer'|'same'|'older',channel:'stable'|'prerelease',installed_version:string,release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,fallback_message:string,confirmed_installed_version?:string,matching_release?:array{relationship:'same',release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,confirmed_installed_version:string}}|null $switch_confirmation
+	 * @param array{relationship:'newer'|'same'|'older',channel:'stable'|'prerelease',installed_version:string,release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,fallback_message:string,confirmed_installed_version?:string,matching_release?:array{relationship:'same'|'older',release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,confirmed_installed_version:string}}|null $switch_confirmation
 	 * @param list<array{version:string,tag:string,prerelease:bool}> $browse_candidates
 	 * @param array{id:int,status:string,reason:string,checked_at:int}|false|null $last_check The stored release check; false when it cannot be read.
 	 * @param ReturnConfirmation|null $return_confirmation
@@ -216,8 +216,7 @@ final class ReleaseManagementDisplay {
 			<div class="ran-booster-release-stack">
 				<?php
 				$switch_to_branch_open = ! $repository_changed_blocked
-					&& ( $subdirectory_incompatible
-						|| null !== $return_confirmation
+					&& ( null !== $return_confirmation
 						|| null !== $return_lookup
 						|| '' !== $return_notice_html );
 				?>
@@ -428,7 +427,7 @@ final class ReleaseManagementDisplay {
 	 *
 	 * @param array<string,string> $nonce_actions
 	 * @param list<array{name:string,url:string,type:string,view_all?:bool}> $repository_conflict
-	 * @param array{relationship:'newer'|'same'|'older',channel:'stable'|'prerelease',installed_version:string,release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,fallback_message:string,confirmed_installed_version?:string,matching_release?:array{relationship:'same',release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,confirmed_installed_version:string}}|null $switch_confirmation
+	 * @param array{relationship:'newer'|'same'|'older',channel:'stable'|'prerelease',installed_version:string,release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,fallback_message:string,confirmed_installed_version?:string,matching_release?:array{relationship:'same'|'older',release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,confirmed_installed_version:string}}|null $switch_confirmation
 	 * @param RepositoryState|null $repository_state
 	 * @param StoredSwitchCheckRecord|null $kept_switch_check
 	 */
@@ -449,8 +448,6 @@ final class ReleaseManagementDisplay {
 	): void {
 		$eligibility                = $status?->eligibility();
 		$status_available           = null !== $status && null !== $eligibility;
-		$eligibility_code           = $status_available ? $eligibility->code() : '';
-		$subdirectory_incompatible  = 'subdirectory_not_supported' === $eligibility_code;
 		$expected_update_uri        = $status_available ? $eligibility->expected_update_uri() : '';
 		$repository_changed_blocked = (bool) ( $repository_state['blocked'] ?? false );
 		$repository_notice_id       = (string) ( $repository_state['notice_id'] ?? '' );
@@ -653,21 +650,7 @@ final class ReleaseManagementDisplay {
 									<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?>
 								</div>
 							<?php } ?>
-							<div data-ran-booster-ui-disclosure="package-switch-advanced-release" data-ran-booster-ui-disclosure-density="compact">
-								<details
-									id="ran-booster-switch-advanced-release"
-									class="ran-booster-settings-disclosure ran-booster-switch-advanced-disclosure ran-booster-disclosure"
-									data-ran-booster-ui-disclosure-fallback
-									data-ran-booster-package-disclosure
-								>
-									<summary>
-										<h4 id="ran-booster-switch-advanced-release-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Advanced: choose a release', 'ran-booster' ); ?></h4>
-									</summary>
-									<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-disclosure__body ran-booster-disclosure__body">
-										<?php $this->render_release_track_settings( 'branch', $toggle_disabled, $effective_channel, $package, $track_nonce_action, $track_form_id, $preflight_action, $preflight_nonces, $status, array() ); ?>
-									</div>
-								</details>
-							</div>
+							<?php $this->render_release_track_settings( 'branch', $toggle_disabled, $effective_channel, $package, $track_nonce_action, $track_form_id, $preflight_action, $preflight_nonces, $status, array() ); ?>
 							<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" role="alert" data-ran-booster-switch-fail-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"<?php echo '' === $fail_line ? ' hidden' : ''; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-switch-fail-notice-message><?php echo esc_html( $fail_line ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 							<div class="ran-booster-readiness-actions ran-booster-switch-releases__check-row">
 								<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-switch-check-form" data-ran-booster-switch-check-form>
@@ -756,7 +739,7 @@ final class ReleaseManagementDisplay {
 	/**
 	 * Inline fallback confirmation step when the switch runs without JavaScript.
 	 *
-	 * @param array{relationship:'newer'|'same'|'older',channel:'stable'|'prerelease',installed_version:string,release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,fallback_message:string,confirmed_installed_version?:string,matching_release?:array{relationship:'same',release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,confirmed_installed_version:string}} $confirmation
+	 * @param array{relationship:'newer'|'same'|'older',channel:'stable'|'prerelease',installed_version:string,release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,fallback_message:string,confirmed_installed_version?:string,matching_release?:array{relationship:'same'|'older',release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,confirmed_installed_version:string}} $confirmation
 	 */
 	private function render_switch_confirmation(
 		PackageDisplayProjection $package,
@@ -821,12 +804,15 @@ final class ReleaseManagementDisplay {
 				$branch
 			)
 			: __( 'Pushes to the tracked branch are ignored on this site.', 'ran-booster' );
-		$after_note = 'same' === $relationship || ! empty( $confirmation['matching_release'] )
+		$matching_relationship = is_array( $confirmation['matching_release'] ?? null )
+			? $confirmation['matching_release']['relationship']
+			: '';
+		$after_note            = 'same' === $relationship || 'same' === $matching_relationship
 			? __( 'Same version: this replaces the installed files with the release.', 'ran-booster' )
 			: ( 'older' === $relationship
 				? __( 'This release is older than what\'s installed. Switching replaces the code but cannot roll back database changes. Have a recent database backup ready.', 'ran-booster' )
 				: '' );
-		$choices    = array( $confirmation );
+		$choices               = array( $confirmation );
 		if ( ! empty( $confirmation['matching_release'] ) && is_array( $confirmation['matching_release'] ) ) {
 			$choices[] = $confirmation['matching_release'];
 		}
@@ -834,12 +820,32 @@ final class ReleaseManagementDisplay {
 		foreach ( $choices as $index => $choice ) {
 			$choice_relationship = $choice['relationship'];
 			$choice_version      = $this->bounded_string( $choice['release_version'], 64 );
-			/* translators: %s: release version to install. */
-			$label  = 'same' === $choice_relationship ? __( 'Install the %s release', 'ran-booster' ) : ( 'newer' === $choice_relationship ? __( 'Upgrade to %s (latest)', 'ran-booster' ) : __( 'Install %s (latest)', 'ran-booster' ) );
+			if ( 'same' === $choice_relationship ) {
+				/* translators: %s: release version to install. */
+				$label = __( 'Install the %s release', 'ran-booster' );
+			} elseif ( 'newer' === $choice_relationship ) {
+				/* translators: %s: release version to install. */
+				$label = __( 'Upgrade to %s (latest)', 'ran-booster' );
+			} elseif ( 0 === $index ) {
+				/* translators: %s: release version to install. */
+				$label = __( 'Install %s (latest)', 'ran-booster' );
+			} else {
+				/* translators: %s: release version to install. */
+				$label = _x( 'Install %s', 'release version', 'ran-booster' );
+			}
+			$older_note = 0 !== $index && 'older' === $choice_relationship
+				? sprintf(
+					/* translators: %s: older release version to install. */
+					__( '%s is older than what\'s installed. Switching replaces the code but cannot roll back database changes. Have a recent database backup ready.', 'ran-booster' ),
+					$choice_version
+				)
+				: '';
 			$hidden = array(
 				'release_channel'       => $confirmation['channel'],
 				'confirm_switch'        => '1',
-				'switch_release_choice' => 'same' === $choice_relationship ? 'installed' : 'latest',
+				'switch_release_choice' => 'same' === $choice_relationship
+					? 'installed'
+					: ( 0 !== $index && 'older' === $choice_relationship ? 'older' : 'latest' ),
 			);
 			if ( ! empty( $choice['confirmed_installed_version'] ) ) {
 				$hidden['confirmed_installed_version'] = $choice['confirmed_installed_version'];
@@ -857,6 +863,7 @@ final class ReleaseManagementDisplay {
 					'confirmed_release_older'    => 'older' === $choice_relationship ? '1' : '0',
 				),
 				'older_checkbox' => 'older' === $choice_relationship ? 'confirm_older_release' : '',
+				'older_note'     => $older_note,
 				'label'          => sprintf( $label, $choice_version ),
 			);
 		}
@@ -883,12 +890,21 @@ final class ReleaseManagementDisplay {
 	 * Shared inline fallback confirmation region for Branch->Releases and Releases->Branch switches.
 	 *
 	 * @param array{heading_id:string,heading:string,version_line:string,what_changes:list<string>,before_note:string,database:string,after_note:string,busy_message:string} $copy
-	 * @param list<array{nonce:string,primary:bool,hidden:array<string,string>,older_checkbox:string,label:string}> $forms
+	 * @param list<array{nonce:string,primary:bool,hidden:array<string,string>,older_checkbox:string,older_note?:string,label:string}> $forms
 	 */
 	private function render_source_switch_confirmation( PackageDisplayProjection $package, ?ReleaseTrackingStatus $status, string $operation, string $cancel_url, array $copy, array $forms ): void {
 		$outline_link_class   = \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', false, true );
 		$outline_button_class = \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' );
 		$primary_button_class = \RAN\Admin\Component\ButtonClasses::primary();
+		$footer_forms         = array();
+		$older_target_forms   = array();
+		foreach ( $forms as $form ) {
+			if ( '' !== ( $form['older_note'] ?? '' ) ) {
+				$older_target_forms[] = $form;
+			} else {
+				$footer_forms[] = $form;
+			}
+		}
 		?>
 		<div class="ran-booster-switch-confirmation" <?php echo 'return_to_branch' === $operation ? 'data-ran-booster-return-confirmation' : 'data-ran-booster-switch-confirmation'; ?> role="region" aria-labelledby="<?php echo esc_attr( $copy['heading_id'] ); ?>">
 			<h4 id="<?php echo esc_attr( $copy['heading_id'] ); ?>" class="ran-booster-switch-confirmation__title"><?php echo esc_html( $copy['heading'] ); ?></h4>
@@ -911,7 +927,7 @@ final class ReleaseManagementDisplay {
 				<p class="ran-booster-switch-confirmation__note"><?php echo esc_html( $copy['after_note'] ); ?></p>
 			<?php } ?>
 			<div class="ran-booster-switch-panel__footer">
-				<?php foreach ( $forms as $form ) { ?>
+				<?php foreach ( $footer_forms as $form ) { ?>
 					<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-switch-confirmation__form" data-ran-booster-source-transition data-ran-booster-package-mutation>
 						<?php $this->admin_post_fields( $operation, $package, $form['nonce'] ); ?>
 						<?php foreach ( $form['hidden'] as $name => $value ) { ?>
@@ -934,6 +950,27 @@ final class ReleaseManagementDisplay {
 					</span>
 				<?php } ?>
 			</div>
+			<?php foreach ( $older_target_forms as $form ) { ?>
+				<div class="ran-booster-switch-confirmation__older-target" data-ran-booster-switch-older-target>
+					<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-switch-confirmation__form" data-ran-booster-source-transition data-ran-booster-package-mutation>
+						<?php $this->admin_post_fields( $operation, $package, $form['nonce'] ); ?>
+						<?php foreach ( $form['hidden'] as $name => $value ) { ?>
+							<input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="<?php echo esc_attr( $value ); ?>">
+						<?php } ?>
+						<p class="ran-booster-switch-confirmation__note"><?php echo esc_html( (string) ( $form['older_note'] ?? '' ) ); ?></p>
+						<?php if ( '' !== $form['older_checkbox'] ) { ?>
+							<label class="ran-booster-switch-confirmation__consent">
+								<input type="checkbox" name="<?php echo esc_attr( $form['older_checkbox'] ); ?>" value="1" required>
+								<span><?php esc_html_e( 'I understand the database won\'t be rolled back.', 'ran-booster' ); ?></span>
+							</label>
+						<?php } ?>
+						<div class="ran-booster-switch-confirmation__older-actions">
+							<button type="submit" class="<?php echo esc_attr( $outline_button_class ); ?>" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Switching…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( $copy['busy_message'] ); ?>"><?php echo esc_html( $form['label'] ); ?></button>
+							<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
+						</div>
+					</form>
+				</div>
+			<?php } ?>
 		</div>
 		<?php
 	}
@@ -1140,7 +1177,7 @@ final class ReleaseManagementDisplay {
 	 * @param array<string,string> $nonce_actions
 	 * @param array{providers?:list<string>,list_candidates?:string,inspect?:string,install?:string} $prospective
 	 * @param list<array{name:string,url:string,type:string,view_all?:bool}> $repository_conflict
-	 * @param array{relationship:'newer'|'same'|'older',channel:'stable'|'prerelease',installed_version:string,release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,fallback_message:string,confirmed_installed_version?:string,matching_release?:array{relationship:'same',release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,confirmed_installed_version:string}}|null $switch_confirmation
+	 * @param array{relationship:'newer'|'same'|'older',channel:'stable'|'prerelease',installed_version:string,release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,fallback_message:string,confirmed_installed_version?:string,matching_release?:array{relationship:'same'|'older',release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,confirmed_installed_version:string}}|null $switch_confirmation
 	 * @param list<array{version:string,tag:string,prerelease:bool}> $browse_candidates
 	 * @param array{id:int,status:string,reason:string,checked_at:int}|false|null $last_check The stored release check; false when it cannot be read.
 	 * @param ReturnConfirmation|null $return_confirmation

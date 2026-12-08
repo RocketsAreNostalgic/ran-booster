@@ -1929,7 +1929,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertTrue( $recovery_position < $checklist_position );
 		self::assertSame( 1, preg_match_all( '/class="[^"]*\\bran-booster-source-transition\\b[^"]*"/', $html ) );
 		self::assertStringContainsString( 'class="ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid" aria-disabled="false">Use branch', $html );
-		self::assertStringContainsString( '<details id="ran-booster-switch-to-branch" class="ran-booster-settings-disclosure ran-booster-switch-disclosure ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure open>', $html );
+		self::assertDoesNotMatchRegularExpression( '/<details id="ran-booster-switch-to-branch"[^>]*\bopen\b/', $html );
 	}
 
 	public function test_ordinary_published_release_renders_switch_to_branch_disclosure_first_and_closed(): void {

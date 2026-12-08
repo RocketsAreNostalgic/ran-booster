@@ -206,6 +206,20 @@
 	gap: var(--ran-booster-space-12);
 }
 
+.ran-booster-switch-confirmation__older-target {
+	display: grid;
+	gap: var(--ran-booster-space-8);
+	padding-block-start: var(--ran-booster-space-12);
+	border-block-start: 1px solid var(--ran-booster-border);
+}
+
+.ran-booster-switch-confirmation__older-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-8);
+}
+
 .ran-booster-switch-dialog__consent,
 .ran-booster-switch-confirmation__consent {
 	display: flex;

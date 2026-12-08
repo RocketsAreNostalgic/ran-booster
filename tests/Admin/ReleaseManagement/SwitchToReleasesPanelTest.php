@@ -14,6 +14,8 @@ use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\ReleaseManagement\ReleaseManagementDisplay;
 use RAN\Admin\ReleaseManagement\SwitchToReleasesCheckStore;
+use RAN\RepositoryProvider\RepositoryReleaseCandidate;
+use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 use RAN\Tests\Admin\ReleaseManagement\Support\PackageProjection;
 use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseManagementFixture;
 use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble;
@@ -64,22 +66,20 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		self::assertStringContainsString( 'role="alert" data-ran-booster-switch-fail-notice', $html );
 		self::assertStringContainsString( 'Can&#039;t switch yet. Fix the failed item, then Recheck.', $html );
 		self::assertStringNotContainsString( 'Switching resets Automatic to Manual.', $html );
-		// Closed "Advanced: choose a release" disclosure sits between the 8 gates and the fail notice.
-		$gates_pos    = strpos( $html, 'data-ran-booster-switch-readiness-list' );
-		$advanced_pos = strpos( $html, 'data-ran-booster-ui-disclosure="package-switch-advanced-release"' );
-		$preview_pos  = strpos( $html, 'Include preview releases' );
-		$fail_pos     = strpos( $html, 'data-ran-booster-switch-fail-notice' );
-		$recheck_pos  = strpos( $html, 'data-ran-booster-switch-check-form' );
+		// Plain "Include preview releases" control sits between the 8 gates and the fail notice with no Advanced disclosure or Release select.
+		self::assertStringNotContainsString( 'package-switch-advanced-release', $html );
+		self::assertStringNotContainsString( 'Advanced: choose a release', $html );
+		$gates_pos   = strpos( $html, 'data-ran-booster-switch-readiness-list' );
+		$preview_pos = strpos( $html, 'Include preview releases' );
+		$fail_pos    = strpos( $html, 'data-ran-booster-switch-fail-notice' );
+		$recheck_pos = strpos( $html, 'data-ran-booster-switch-check-form' );
 		self::assertIsInt( $gates_pos );
-		self::assertIsInt( $advanced_pos );
 		self::assertIsInt( $preview_pos );
 		self::assertIsInt( $fail_pos );
 		self::assertIsInt( $recheck_pos );
-		self::assertTrue( $gates_pos < $advanced_pos );
-		self::assertTrue( $advanced_pos < $preview_pos );
+		self::assertTrue( $gates_pos < $preview_pos );
 		self::assertTrue( $preview_pos < $fail_pos );
 		self::assertTrue( $fail_pos < $recheck_pos );
-		self::assertDoesNotMatchRegularExpression( '/<details\s+id="ran-booster-switch-advanced-release"[^>]*\sopen\b/', $html );
 	}
 
 	public function test_switch_panel_omits_automatic_reset_warning_and_renders_plural_fail_notice(): void {
@@ -467,6 +467,186 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		$filtered = $display->present_management( $rows, 'plugin', array( $package ), array( $package->identifier() => $status ) );
 
 		self::assertSame( $rows, $filtered, 'Branch package list rows must not carry release readiness.' );
+	}
+
+	public function test_switch_choices_offers_newest_older_release_when_no_same_version_exists_and_binds_consent_strictly_to_older_target(): void {
+		require_once dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+		$status = new \RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus(
+			'plugin',
+			'example/example.php',
+			'branch',
+			3,
+			'101',
+			'manual',
+			new \RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility(
+				\RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility::ELIGIBLE,
+				'https://github.com/example/example',
+				'example'
+			),
+			new \RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight(
+				\RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight::READY,
+				'example',
+				'2.0.0',
+				'https://github.com/example/example/releases/tag/v2.0.0'
+			),
+			'example',
+			'1.4.0',
+			'2.0.0',
+			false,
+			'2026-07-24T20:00:00+00:00',
+			'',
+			'',
+			'stable'
+		);
+
+		$tracking                 = new ReleaseTrackingFacadeDouble( $status );
+		$tracking->candidate_list = new RepositoryReleaseCandidateList(
+			array(
+				new RepositoryReleaseCandidate( 'rel-2.0.0', 'v2.0.0', '2.0.0', false, '2026-07-20T00:00:00Z', array( 'example-2.0.0.zip' ), 'asset-2.0.0', str_repeat( 'a', 64 ) ),
+				new RepositoryReleaseCandidate( 'rel-1.3.9-beta.1', 'v1.3.9-beta.1', '1.3.9-beta.1', true, '2026-07-19T00:00:00Z', array( 'example-1.3.9-beta.1.zip' ), 'asset-1.3.9-beta.1', str_repeat( 'b', 64 ) ),
+				new RepositoryReleaseCandidate( 'rel-1.2.0', 'v1.2.0', '1.2.0', false, '2026-07-10T00:00:00Z', array( 'example-1.2.0.zip' ), 'asset-1.2.0', str_repeat( 'c', 64 ) ),
+				new RepositoryReleaseCandidate( 'rel-1.3.5', 'v1.3.5', '1.3.5', false, '2026-07-15T00:00:00Z', array( 'one.zip', 'two.zip' ), 'asset-1.3.5', str_repeat( 'd', 64 ) ),
+				new RepositoryReleaseCandidate( 'rel-1.3.0', 'v1.3.0', '1.3.0', false, '2026-07-12T00:00:00Z', array( 'example-1.3.0.zip' ), 'asset-1.3.0', str_repeat( 'e', 64 ) ),
+			)
+		);
+		$controls                 = ReleaseManagementFixture::controls( $tracking );
+
+		$preflight = $controls->process_switch_preflight_request(
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'release_channel'          => 'stable',
+				'_wpnonce'                 => 'nonce-for-release-tracking-preflight-plugin-example/example.php-3-stable',
+			)
+		);
+		self::assertTrue( $preflight['successful'] );
+		$data = $preflight['data'];
+		self::assertSame( '2.0.0', $data['release_version'] );
+		self::assertSame( 'newer', $data['relationship'] );
+		self::assertArrayHasKey( 'matching_release', $data );
+		self::assertSame( '1.3.0', $data['matching_release']['release_version'] );
+		self::assertSame( 'older', $data['matching_release']['relationship'] );
+		self::assertSame( 'older', $data['matching_release']['version_relationship'] );
+
+		// Same-version release still wins over an older release when both exist.
+		$tracking_same                 = new ReleaseTrackingFacadeDouble( $status );
+		$tracking_same->candidate_list = new RepositoryReleaseCandidateList(
+			array(
+				new RepositoryReleaseCandidate( 'rel-2.0.0', 'v2.0.0', '2.0.0', false, '2026-07-20T00:00:00Z', array( 'example-2.0.0.zip' ), 'asset-2.0.0', str_repeat( 'a', 64 ) ),
+				new RepositoryReleaseCandidate( 'rel-1.4.0', 'v1.4.0', '1.4.0', false, '2026-07-15T00:00:00Z', array( 'example-1.4.0.zip' ), 'asset-1.4.0', str_repeat( 'f', 64 ) ),
+				new RepositoryReleaseCandidate( 'rel-1.3.0', 'v1.3.0', '1.3.0', false, '2026-07-12T00:00:00Z', array( 'example-1.3.0.zip' ), 'asset-1.3.0', str_repeat( 'e', 64 ) ),
+			)
+		);
+		$preflight_same                = ReleaseManagementFixture::controls( $tracking_same )->process_switch_preflight_request(
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'release_channel'          => 'stable',
+				'_wpnonce'                 => 'nonce-for-release-tracking-preflight-plugin-example/example.php-3-stable',
+			)
+		);
+		self::assertTrue( $preflight_same['successful'] );
+		self::assertArrayHasKey( 'matching_release', $preflight_same['data'] );
+		self::assertSame( '1.4.0', $preflight_same['data']['matching_release']['release_version'] );
+		self::assertSame( 'same', $preflight_same['data']['matching_release']['relationship'] );
+
+		// No-JS confirmation renders Upgrade without consent and Install 1.3.0 inside the older-target block with its own required checkbox.
+		$choose_url = $controls->process_admin_post_request(
+			'enable',
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'release_channel'          => 'stable',
+				'_wpnonce'                 => 'nonce-for-release-tracking-enable-plugin-example/example.php-3',
+			)
+		);
+		$query      = array();
+		$parts      = wp_parse_url( $choose_url );
+		parse_str( is_array( $parts ) && is_string( $parts['query'] ?? null ) ? $parts['query'] : '', $query );
+		$_GET            = $query;
+		$_GET['page']    = 'ran-booster-plugins';
+		$_GET['package'] = 'example/example.php';
+		$package         = new PackageProjection( 'branch', 'plugin', 3, '', 'main', 'abc1234' );
+		ob_start();
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
+		$html = (string) ob_get_clean();
+		$_GET = array();
+
+		self::assertStringContainsString( '>Upgrade to 2.0.0 (latest)</button>', $html );
+		self::assertStringContainsString( '>Install 1.3.0</button>', $html );
+		self::assertStringNotContainsString( '>Install 1.3.0 (latest)</button>', $html );
+		self::assertStringNotContainsString( 'Same version: this replaces the installed files with the release.', $html );
+		self::assertStringContainsString( '1.3.0 is older than what&#039;s installed.', $html );
+
+		$dom = new \DOMDocument();
+		$dom->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath        = new \DOMXPath( $dom );
+		$upgrade_form = $xpath->query( '//div[@data-ran-booster-switch-confirmation]//form[button[normalize-space(.)="Upgrade to 2.0.0 (latest)"]]' );
+		$older_form   = $xpath->query( '//div[@data-ran-booster-switch-older-target]//form[.//button[normalize-space(.)="Install 1.3.0"]]' );
+		self::assertNotFalse( $upgrade_form );
+		self::assertNotFalse( $older_form );
+		self::assertCount( 1, $upgrade_form );
+		self::assertCount( 1, $older_form );
+		$upgrade_el = $upgrade_form->item( 0 );
+		$older_el   = $older_form->item( 0 );
+		self::assertInstanceOf( \DOMElement::class, $upgrade_el );
+		self::assertInstanceOf( \DOMElement::class, $older_el );
+
+		// Upgrade form has zero older checkboxes and submits cleanly without confirm_older_release.
+		$upgrade_checks = $xpath->query( './/input[@type="checkbox"]', $upgrade_el );
+		self::assertNotFalse( $upgrade_checks );
+		self::assertCount( 0, $upgrade_checks );
+		$upgrade_request = self::hidden_inputs_of( $xpath, $upgrade_el );
+		self::assertSame( '0', $upgrade_request['confirmed_release_older'] ?? null );
+		$before_upgrade = count( $tracking->calls );
+		$controls->process_admin_post_request( 'enable', $upgrade_request );
+		self::assertCount( $before_upgrade + 1, $tracking->calls );
+		$upgrade_call = $tracking->calls[ $before_upgrade ];
+		self::assertSame( 'enable', $upgrade_call[0] );
+		self::assertSame( '', $upgrade_call[6], 'Upgrade must not pass confirmed_older_release_identity.' );
+		self::assertSame( '', $upgrade_call[7], 'Upgrade must not pass confirmed_older_release_tag.' );
+		self::assertIsArray( $upgrade_call[8] );
+		self::assertSame( 'rel-2.0.0', $upgrade_call[8]['identity'] );
+
+		// Older form requires confirm_older_release and passes confirmed older identity/tag when checked.
+		$older_checks = $xpath->query( './/input[@type="checkbox" and @name="confirm_older_release" and @required]', $older_el );
+		self::assertNotFalse( $older_checks );
+		self::assertCount( 1, $older_checks );
+		$older_request = self::hidden_inputs_of( $xpath, $older_el );
+		self::assertSame( '1', $older_request['confirmed_release_older'] ?? null );
+		self::assertSame( 'older', $older_request['switch_release_choice'] ?? null );
+		$before_older = count( $tracking->calls );
+		$rejected_url = $controls->process_admin_post_request( 'enable', $older_request );
+		self::assertStringContainsString( 'ran_booster_release_result=release_older', $rejected_url );
+		self::assertCount( $before_older, $tracking->calls );
+
+		$older_request['confirm_older_release'] = '1';
+		$controls->process_admin_post_request( 'enable', $older_request );
+		self::assertCount( $before_older + 1, $tracking->calls );
+		$older_call = $tracking->calls[ $before_older ];
+		self::assertSame( 'enable', $older_call[0] );
+		self::assertSame( 'rel-1.3.0', $older_call[6] );
+		self::assertSame( 'v1.3.0', $older_call[7] );
+		self::assertIsArray( $older_call[8] );
+		self::assertSame( 'rel-1.3.0', $older_call[8]['identity'] );
+	}
+
+	/** @return array<string, string> */
+	private static function hidden_inputs_of( \DOMXPath $xpath, \DOMElement $form ): array {
+		$fields  = $xpath->query( './/input[@type="hidden"]', $form );
+		$request = array();
+		if ( false !== $fields ) {
+			foreach ( $fields as $field ) {
+				if ( $field instanceof \DOMElement ) {
+					$request[ $field->getAttribute( 'name' ) ] = $field->getAttribute( 'value' );
+				}
+			}
+		}
+
+		return $request;
 	}
 
 	public function test_uninstall_local_data_remover_lists_switch_to_releases_check_option(): void {

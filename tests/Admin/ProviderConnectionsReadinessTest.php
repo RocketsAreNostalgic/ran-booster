@@ -1051,6 +1051,39 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=auto%2Fplugin.php">Auto Deploy Plugin</a>', $html );
 	}
 
+	public function test_webhook_secrets_card_header_uses_provider_section_header(): void {
+		$html = $this->render_provider_view(
+			array(
+				'provider_view' => 'overview',
+				'provider_task' => 'push-to-deploy',
+			)
+		);
+
+		$dom      = new \DOMDocument();
+		$previous = libxml_use_internal_errors( true );
+		$dom->loadHTML( '<?xml encoding="utf-8" ?>' . $html );
+		libxml_clear_errors();
+		libxml_use_internal_errors( $previous );
+		$xpath = new \DOMXPath( $dom );
+
+		self::assertSame(
+			'ran-booster-provider-section__header',
+			trim( (string) $xpath->evaluate( 'string(//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//header[h5[@id="ran-booster-webhook-secrets-heading"]]/@class)' ) )
+		);
+		self::assertSame(
+			0.0,
+			$xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-settings-section__header ")])' )
+		);
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//div[contains(concat(" ", normalize-space(@class), " "), " ran-booster-provider-section__body ")])' )
+		);
+		self::assertSame(
+			0.0,
+			$xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-settings-section__body ")])' )
+		);
+	}
+
 	/**
 	 * @param array<string, mixed> $overrides
 	 */

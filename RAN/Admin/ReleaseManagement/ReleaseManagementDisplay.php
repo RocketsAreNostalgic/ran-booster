@@ -748,9 +748,20 @@ final class ReleaseManagementDisplay {
 		string $nonce_action,
 		string $cancel_url
 	): void {
-		$installed    = $this->bounded_string( $confirmation['installed_version'], 64 );
-		$release      = $this->bounded_string( $confirmation['release_version'], 64 );
-		$bare_release = ltrim( $release, 'vV' );
+		$installed       = $this->bounded_string( $confirmation['installed_version'], 64 );
+		$release         = $this->bounded_string( $confirmation['release_version'], 64 );
+		$bare_release    = ltrim( $release, 'vV' );
+		$bare_second     = is_array( $confirmation['matching_release'] ?? null )
+			? ltrim( $this->bounded_string( $confirmation['matching_release']['release_version'], 64 ), 'vV' )
+			: '';
+		$version_display = '' !== $bare_release && '' !== $bare_second
+			? sprintf(
+				/* translators: 1: latest release version without leading v, 2: alternative release version without leading v. */
+				__( '%1$s or v%2$s', 'ran-booster' ),
+				$bare_release,
+				$bare_second
+			)
+			: $bare_release;
 		$relationship = $confirmation['relationship'];
 		$branch       = is_callable( array( $package, 'branch' ) ) && is_string( $package->branch() )
 			? trim( $package->branch() )
@@ -766,7 +777,7 @@ final class ReleaseManagementDisplay {
 				? sprintf( __( 'Latest eligible release: %s.', 'ran-booster' ), $release )
 				: '' );
 		$what_changes = array();
-		if ( '' !== $bare_release ) {
+		if ( '' !== $version_display ) {
 			if ( '' !== $branch ) {
 				$what_changes[] = '' !== $commit
 					? sprintf(
@@ -774,13 +785,13 @@ final class ReleaseManagementDisplay {
 						__( '%1$s @ %2$s → v%3$s (built ZIP)', 'ran-booster' ),
 						$branch,
 						$commit,
-						$bare_release
+						$version_display
 					)
 					: sprintf(
 						/* translators: 1: tracked branch name, 2: release version without leading v. */
 						__( '%1$s → v%2$s (built ZIP)', 'ran-booster' ),
 						$branch,
-						$bare_release
+						$version_display
 					);
 			} else {
 				$what_changes[] = '' !== $commit
@@ -788,12 +799,12 @@ final class ReleaseManagementDisplay {
 						/* translators: 1: short deployed commit hash, 2: release version without leading v. */
 						__( 'Tracked branch @ %1$s → v%2$s (built ZIP)', 'ran-booster' ),
 						$commit,
-						$bare_release
+						$version_display
 					)
 					: sprintf(
 						/* translators: %s: release version without leading v. */
 						__( 'Tracked branch → v%s (built ZIP)', 'ran-booster' ),
-						$bare_release
+						$version_display
 					);
 			}
 		}
@@ -834,13 +845,9 @@ final class ReleaseManagementDisplay {
 				$label = _x( 'Install %s', 'release version', 'ran-booster' );
 			}
 			$older_note = 0 !== $index && 'older' === $choice_relationship
-				? sprintf(
-					/* translators: %s: older release version to install. */
-					__( '%s is older than what\'s installed. Switching replaces the code but cannot roll back database changes. Have a recent database backup ready.', 'ran-booster' ),
-					$choice_version
-				)
+				? __( 'This release is older than what\'s installed. Switching replaces the code but cannot roll back database changes. Have a recent database backup ready.', 'ran-booster' )
 				: '';
-			$hidden = array(
+			$hidden     = array(
 				'release_channel'       => $confirmation['channel'],
 				'confirm_switch'        => '1',
 				'switch_release_choice' => 'same' === $choice_relationship
@@ -958,7 +965,7 @@ final class ReleaseManagementDisplay {
 				<input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="<?php echo esc_attr( $value ); ?>">
 			<?php } ?>
 			<?php if ( '' !== $older_note ) { ?>
-				<p class="ran-booster-switch-confirmation__note"><?php echo esc_html( $older_note ); ?></p>
+				<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><strong><?php echo esc_html( sprintf( /* translators: %s: button label for the older release target. */ __( '%s:', 'ran-booster' ), $form['label'] ) ); ?></strong> <?php echo esc_html( $older_note ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
 			<?php } ?>
 			<?php if ( '' !== $form['older_checkbox'] ) { ?>
 				<label class="ran-booster-switch-confirmation__consent">
@@ -1751,7 +1758,10 @@ final class ReleaseManagementDisplay {
 			<?php } ?>
 
 		<?php
-		$this->render_release_track( $selected_channel, $mode, $disabled, 'ran-booster-release-track-description', null, $form_id );
+		$track_description = 'branch' === $mode
+			? __( 'Adds alpha, beta and release-candidate builds to the release offered here and to update offers.', 'ran-booster' )
+			: null;
+		$this->render_release_track( $selected_channel, $mode, $disabled, 'ran-booster-release-track-description', $track_description, $form_id );
 
 		if ( $managed && 'stable' === $selected_channel && '' !== $installed_preview ) {
 			?>

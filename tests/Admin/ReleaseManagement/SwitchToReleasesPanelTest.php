@@ -69,6 +69,8 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		// Plain "Include preview releases" control sits between the 8 gates and the fail notice with no Advanced disclosure or Release select.
 		self::assertStringNotContainsString( 'package-switch-advanced-release', $html );
 		self::assertStringNotContainsString( 'Advanced: choose a release', $html );
+		self::assertStringContainsString( 'Adds alpha, beta and release-candidate builds to the release offered here and to update offers.', $html );
+		self::assertStringNotContainsString( 'to the releases below', $html );
 		$gates_pos   = strpos( $html, 'data-ran-booster-switch-readiness-list' );
 		$preview_pos = strpos( $html, 'Include preview releases' );
 		$fail_pos    = strpos( $html, 'data-ran-booster-switch-fail-notice' );
@@ -575,15 +577,19 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		$html = (string) ob_get_clean();
 		$_GET = array();
 
+		self::assertStringContainsString( 'main @ abc1234 → v2.0.0 or v1.3.0 (built ZIP)', $html );
 		self::assertStringContainsString( '>Upgrade to 2.0.0 (latest)</button>', $html );
 		self::assertStringContainsString( '>Install 1.3.0</button>', $html );
 		self::assertStringNotContainsString( '>Install 1.3.0 (latest)</button>', $html );
 		self::assertStringNotContainsString( 'Same version: this replaces the installed files with the release.', $html );
-		self::assertStringContainsString( '1.3.0 is older than what&#039;s installed.', $html );
+		self::assertStringContainsString( '<strong>Install 1.3.0:</strong> This release is older than what&#039;s installed.', $html );
 
 		$dom = new \DOMDocument();
 		$dom->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
 		$xpath        = new \DOMXPath( $dom );
+		$older_notice = $xpath->query( '//div[@data-ran-booster-switch-older-target]//div[@data-ran-booster-ui-notice-intent="warning" and contains(@class,"notice-warning") and contains(@class,"is-warning")]' );
+		self::assertNotFalse( $older_notice );
+		self::assertCount( 1, $older_notice );
 		$upgrade_form = $xpath->query( '//div[@data-ran-booster-switch-confirmation]//form[button[normalize-space(.)="Upgrade to 2.0.0 (latest)"]]' );
 		$older_form   = $xpath->query( '//div[@data-ran-booster-switch-older-target]//form[.//button[normalize-space(.)="Install 1.3.0"]]' );
 		self::assertNotFalse( $upgrade_form );

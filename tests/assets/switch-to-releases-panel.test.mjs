@@ -2609,8 +2609,26 @@ test('mismatched-channel cooldown response shows notice without applying stale g
 test('two-choice Step 2 binds downgrade note, checkbox, and older fields strictly to the older fallback button', async () => {
 	for (const action of ['upgrade-unchecked', 'upgrade-checked', 'older']) {
 		let submitted = 0;
+		const noticeCalls = [];
+		const envRef = { doc: null };
 		const env = bootSwitchRuntime({
-			domOptions: { hasKept: true, startsOpen: true },
+			domOptions: {
+				hasKept: true,
+				startsOpen: true,
+				branch: 'main',
+				commit: 'a1b2c3d',
+			},
+			noticeCreateImpl(intent) {
+				noticeCalls.push(intent);
+				const host = envRef.doc.createElement('div');
+				host.className = `notice notice-${intent} inline ran-wp-ui-notice ran-wp-ui-box-sizing is-${intent}`;
+				host.setAttribute('data-ran-booster-ui-notice', '');
+				host.setAttribute('data-ran-booster-ui-notice-intent', intent);
+				const content = envRef.doc.createElement('div');
+				content.setAttribute('data-ran-booster-ui-notice-content', '');
+				host.appendChild(content);
+				return { host, content };
+			},
 			async fetchImpl() {
 				return {
 					ok: true,
@@ -2645,6 +2663,7 @@ test('two-choice Step 2 binds downgrade note, checkbox, and older fields strictl
 				};
 			},
 		});
+		envRef.doc = env.doc;
 		env.form.requestSubmit = () => {
 			submitted += 1;
 		};
@@ -2670,10 +2689,25 @@ test('two-choice Step 2 binds downgrade note, checkbox, and older fields strictl
 		assert.ok(consent);
 		assert.equal(upgradeButton.textContent, 'Upgrade to 2.0.0 (latest)');
 		assert.equal(olderButton.textContent, 'Install 1.3.0');
-		assert.doesNotMatch(env.confirmStep.textContent, /Same version:/);
 		assert.match(
-			olderTarget.textContent,
-			/1\.3\.0 is older than what's installed\./
+			env.confirmStep.textContent,
+			/main @ a1b2c3d → v2\.0\.0 or v1\.3\.0 \(built ZIP\)/
+		);
+		assert.doesNotMatch(env.confirmStep.textContent, /Same version:/);
+		assert.deepEqual(noticeCalls, ['warning']);
+		const olderNotice = olderTarget.querySelector(
+			'[data-ran-booster-ui-notice-intent="warning"]'
+		);
+		assert.ok(olderNotice);
+		assert.match(olderNotice.className, /\bnotice-warning\b/);
+		assert.match(olderNotice.className, /\bis-warning\b/);
+		assert.equal(
+			olderNotice.querySelector('strong')?.textContent,
+			'Install 1.3.0:'
+		);
+		assert.match(
+			olderNotice.textContent,
+			/Install 1\.3\.0: This release is older than what's installed\./
 		);
 		assert.equal(upgradeButton.disabled, false);
 		assert.equal(olderButton.disabled, true);

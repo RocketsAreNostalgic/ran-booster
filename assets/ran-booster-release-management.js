@@ -2688,8 +2688,20 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			''
 		).trim();
 		const bareRelease = releaseVersion.replace(/^[vV]+/, '');
+		const bareSecond = hasMatching
+			? matching.release_version.replace(/^[vV]+/, '')
+			: '';
+		const versionDisplay =
+			bareRelease && bareSecond
+				? sprintf(
+						/* translators: 1: latest release version without leading v, 2: alternative release version without leading v. */
+						__('%1$s or v%2$s', 'ran-booster'),
+						bareRelease,
+						bareSecond
+					)
+				: bareRelease;
 		const changeLines = [];
-		if (bareRelease) {
+		if (versionDisplay) {
 			if (branch) {
 				changeLines.push(
 					commit
@@ -2701,13 +2713,13 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 								),
 								branch,
 								commit,
-								bareRelease
+								versionDisplay
 							)
 						: sprintf(
 								/* translators: 1: tracked branch name, 2: release version without leading v. */
 								__('%1$s → v%2$s (built ZIP)', 'ran-booster'),
 								branch,
-								bareRelease
+								versionDisplay
 							)
 				);
 			} else {
@@ -2720,7 +2732,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 									'ran-booster'
 								),
 								commit,
-								bareRelease
+								versionDisplay
 							)
 						: sprintf(
 								/* translators: %s: release version without leading v. */
@@ -2728,7 +2740,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 									'Tracked branch → v%s (built ZIP)',
 									'ran-booster'
 								),
-								bareRelease
+								versionDisplay
 							)
 				);
 			}
@@ -2879,23 +2891,45 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				'data-ran-booster-switch-older-target',
 				''
 			);
+			let olderNoticeHost;
+			let olderNoticeContent;
+			if (typeof window.ranBoosterNotice?.create === 'function') {
+				const created = window.ranBoosterNotice.create('warning');
+				olderNoticeHost = created.host;
+				olderNoticeContent = created.content;
+			} else {
+				olderNoticeHost = document.createElement('div');
+				olderNoticeContent = olderNoticeHost;
+			}
 			const olderNoteEl = document.createElement('p');
-			olderNoteEl.className = 'ran-booster-switch-confirmation__note';
-			olderNoteEl.textContent = sprintf(
-				/* translators: %s: older release version to install. */
-				__(
-					"%s is older than what's installed. Switching replaces the code but cannot roll back database changes. Have a recent database backup ready.",
-					'ran-booster'
-				),
-				matching.release_version
+			const olderLead = document.createElement('strong');
+			olderLead.textContent = sprintf(
+				/* translators: %s: button label for the older release target. */
+				__('%s:', 'ran-booster'),
+				extraButton.textContent
 			);
+			olderNoteEl.append(
+				olderLead,
+				document.createTextNode(
+					' ' +
+						__(
+							"This release is older than what's installed. Switching replaces the code but cannot roll back database changes. Have a recent database backup ready.",
+							'ran-booster'
+						)
+				)
+			);
+			olderNoticeContent.appendChild(olderNoteEl);
 			const consent = createOlderConsent();
 			olderCheckbox = consent.checkbox;
 			const olderActions = document.createElement('div');
 			olderActions.className =
 				'ran-booster-switch-confirmation__older-actions';
 			olderActions.appendChild(extraButton);
-			olderTarget.append(olderNoteEl, consent.consentLabel, olderActions);
+			olderTarget.append(
+				olderNoticeHost,
+				consent.consentLabel,
+				olderActions
+			);
 			container.appendChild(olderTarget);
 		}
 

@@ -750,11 +750,13 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 								);
 								$receiver_row_state               = ! $webhook_assistance_provider_capable
 									? 'is-pending'
-									: ( $webhook_assistance_site_ready ? 'is-ok' : 'is-warning' );
+									: ( $webhook_assistance_site_ready
+										? 'is-ok'
+										: ( $webhook_has_hard_failure ? 'is-warning' : 'is-info' ) );
 								$receiver_row_value               = ! $webhook_assistance_provider_capable
 									? __( 'Readiness not assessed', 'ran-booster' )
 									: ( $webhook_assistance_site_ready
-										? \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::receiver_ready_message()
+										? __( 'Ready for Git provider delivery', 'ran-booster' )
 										: __( 'Not ready for Git provider delivery', 'ran-booster' ) );
 								$secrets_row_state                = $secrets_over_limit
 									? 'is-error'

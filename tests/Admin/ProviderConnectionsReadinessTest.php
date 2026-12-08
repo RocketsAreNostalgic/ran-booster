@@ -883,7 +883,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 				),
 			)
 		);
-		self::assertStringContainsString( 'Webhook receiver: this site has a public HTTPS address.', $html );
+		self::assertStringContainsString( 'Ready for Git provider delivery', $html );
 		self::assertStringContainsString( '1 of 1 Branch repositories verified', $html );
 		self::assertStringContainsString( '>Set up</span>', $html );
 		self::assertStringNotContainsString( 'ran-booster-push-readiness-disclosure" open>', $html );
@@ -1206,7 +1206,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 			$row_base = '//ul[contains(@class,"ran-booster-push-readiness__list")]/li';
 			self::assertSame( 'Webhook receiver', trim( (string) $xpath->evaluate( 'string(' . $row_base . '[1]/strong)' ) ), $provider_meta['label'] );
 			self::assertSame( 'Not ready for Git provider delivery', trim( (string) $xpath->evaluate( 'string(' . $row_base . '[1]/span[@class="ran-booster-push-readiness__value"])' ) ), $provider_meta['label'] );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $row_base . '[1]/svg[contains(@class,"is-warning")])' ), $provider_meta['label'] );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $row_base . '[1]/svg[contains(@class,"is-info")])' ), $provider_meta['label'] );
 
 			self::assertSame( 'Webhook secrets', trim( (string) $xpath->evaluate( 'string(' . $row_base . '[2]/strong)' ) ), $provider_meta['label'] );
 			self::assertSame( '1 ready locally', trim( (string) $xpath->evaluate( 'string(' . $row_base . '[2]/span[@class="ran-booster-push-readiness__value"])' ) ), $provider_meta['label'] );
@@ -1237,6 +1237,87 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 				$provider_meta['label']
 			);
 		}
+	}
+
+	public function test_push_to_deploy_readiness_rows_cover_ready_hard_failure_unassessed_over_limit_and_none_states(): void {
+		$parse = static function ( string $html ): \DOMXPath {
+			$dom      = new \DOMDocument();
+			$previous = libxml_use_internal_errors( true );
+			$dom->loadHTML( '<?xml encoding="utf-8" ?>' . $html );
+			libxml_clear_errors();
+			libxml_use_internal_errors( $previous );
+
+			return new \DOMXPath( $dom );
+		};
+
+		// Ready receiver + zero automatic packages ("None" with no action list).
+		$ready_html  = $this->render_provider_view(
+			array(
+				'provider_view'                => 'overview',
+				'provider_task'                => 'push-to-deploy',
+				'webhook_assistance_readiness' => array(
+					'site'         => array(
+						'status'       => 'ready',
+						'callback_url' => 'https://example.com/wp-json/ran-booster/v1/webhooks/gh',
+						'reason_codes' => array(),
+					),
+					'repositories' => array(),
+				),
+			)
+		);
+		$ready_xpath = $parse( $ready_html );
+		$row_base    = '//ul[contains(@class,"ran-booster-push-readiness__list")]/li';
+		self::assertSame( 'Ready for Git provider delivery', trim( (string) $ready_xpath->evaluate( 'string(' . $row_base . '[1]/span[@class="ran-booster-push-readiness__value"])' ) ) );
+		self::assertSame( 1.0, $ready_xpath->evaluate( 'count(' . $row_base . '[1]/svg[contains(@class,"is-success")])' ) );
+		self::assertStringNotContainsString( 'public HTTPS address', $ready_html );
+		self::assertSame( 'None', trim( (string) $ready_xpath->evaluate( 'string(' . $row_base . '[4]/span[@class="ran-booster-push-readiness__value"])' ) ) );
+		self::assertSame( 1.0, $ready_xpath->evaluate( 'count(' . $row_base . '[4]/svg[contains(@class,"is-not-applicable")])' ) );
+		self::assertSame( 0.0, $ready_xpath->evaluate( 'count(' . $row_base . '[4]//div[@class="ran-booster-push-readiness__actions"])' ) );
+
+		// Hard failure receiver uses warning icon matching the warning notice.
+		$hard_html  = $this->render_provider_view(
+			array(
+				'provider_view'                => 'overview',
+				'provider_task'                => 'push-to-deploy',
+				'webhook_assistance_readiness' => array(
+					'site'         => array(
+						'status'       => 'not_ready',
+						'callback_url' => 'https://example.com/wp-json/ran-booster/v1/webhooks/gh',
+						'reason_codes' => array( 'database_unavailable' ),
+					),
+					'repositories' => array(),
+				),
+			)
+		);
+		$hard_xpath = $parse( $hard_html );
+		self::assertSame( 1.0, $hard_xpath->evaluate( 'count(' . $row_base . '[1]/svg[contains(@class,"is-warning")])' ) );
+
+		// Provider not capable + over-limit secrets (is-pending + is-error).
+		$edge_profiles = array();
+		for ( $i = 1; $i <= 51; ++$i ) {
+			$edge_profiles[] = array(
+				'id'         => 'wh-' . $i,
+				'label'      => 'Secret ' . $i,
+				'scope'      => 'repository',
+				'target'     => 'owner/repo-' . $i,
+				'configured' => true,
+				'source'     => 'file',
+				'editable'   => true,
+			);
+		}
+		$edge_html  = $this->render_provider_view(
+			array(
+				'provider_view'                => 'overview',
+				'provider_task'                => 'push-to-deploy',
+				'webhook_assistance_readiness' => null,
+				'webhook_profiles'             => $edge_profiles,
+			)
+		);
+		$edge_xpath = $parse( $edge_html );
+		self::assertSame( 'Readiness not assessed', trim( (string) $edge_xpath->evaluate( 'string(' . $row_base . '[1]/span[@class="ran-booster-push-readiness__value"])' ) ) );
+		self::assertSame( 1.0, $edge_xpath->evaluate( 'count(' . $row_base . '[1]/svg[contains(@class,"is-not-checked")])' ) );
+		self::assertSame( 'Deliveries refused: over the secret limit', trim( (string) $edge_xpath->evaluate( 'string(' . $row_base . '[2]/span[@class="ran-booster-push-readiness__value"])' ) ) );
+		self::assertSame( 1.0, $edge_xpath->evaluate( 'count(' . $row_base . '[2]/svg[contains(@class,"is-error")])' ) );
 	}
 
 	public function test_webhook_secrets_card_header_uses_provider_section_header(): void {

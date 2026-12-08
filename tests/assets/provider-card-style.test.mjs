@@ -36,7 +36,7 @@ test('Push-to-Deploy readiness rows lay out across desktop and 782px without dea
 	);
 	assert.match(
 		css,
-		/\.ran-booster-readiness-item\.ran-booster-push-readiness__item \{\s*grid-template-columns:\s*var\(--ran-booster-space-20\)\s+minmax\(180px, 1\.1fr\) minmax\(0, 1\.1fr\) minmax\(0, auto\);/
+		/\.ran-booster-readiness-item\.ran-booster-push-readiness__item \{\s*grid-template-columns:\s*var\(--ran-booster-space-20\)\s+minmax\(180px, 34%\) minmax\(0, 1fr\) auto;/
 	);
 	assert.match(
 		responsiveCss,

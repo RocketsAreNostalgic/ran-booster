@@ -780,6 +780,8 @@ final class SettingsPageTest extends TestCase {
 		$xpath = $this->general_view( $bindings );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-branch-sources" and not(@checked)])' ) );
 		self::assertSame( 'Turned off: the site address changed.', $help( $xpath, 'ran-booster-branch-sources' ), 'A copied database explains itself instead of raising an error.' );
+		self::assertSame( 'warning', $xpath->evaluate( 'string(//*[@id="ran-booster-branch-sources-help"]/@data-ran-booster-ui-notice-intent)' ), 'A lapsed Branch sources notice renders with warning intent.' );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-branch-sources-help" and contains(concat(" ", normalize-space(@class), " "), " notice-warning ") and contains(concat(" ", normalize-space(@class), " "), " is-warning ")])' ) );
 		self::assertSame( 'Off', trim( (string) $xpath->evaluate( 'string(' . $form( 'branch_sources' ) . '//span[@data-ran-booster-toggle-status])' ) ) );
 
 		// The store reports it forced on and locked on a development site.

@@ -312,7 +312,8 @@ foreach ( $source_scopes as $source_scope => list( $source_label, $source_develo
 		true === $source['value'] => sprintf( /* translators: %s: site address. */ __( 'On for %s', 'ran-booster' ), $site_address ),
 		default => null,
 	};
-	$source_described = trim( ( null === $source_help ? '' : $source_id . '-help' ) . ( null === $field_error( $source_scope ) ? '' : ' ' . $source_id . '-error' ) );
+	$source_help_intent = ! $development_site && 'code' !== $source['source'] && 'address_changed' === $source['error'] ? 'warning' : 'info';
+	$source_described   = trim( ( null === $source_help ? '' : $source_id . '-help' ) . ( null === $field_error( $source_scope ) ? '' : ' ' . $source_id . '-error' ) );
 	$open_scope( $source_scope );
 	?>
 	<fieldset class="ran-booster-settings__group">
@@ -335,7 +336,7 @@ foreach ( $source_scopes as $source_scope => list( $source_label, $source_develo
 		?>
 		</div>
 		<?php if ( null !== $source_help ) { ?>
-		<div id="<?php echo esc_attr( $source_id ); ?>-help" class="notice notice-info inline ran-booster-settings__reason ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $source_help ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
+		<div id="<?php echo esc_attr( $source_id ); ?>-help" class="notice notice-<?php echo esc_attr( $source_help_intent ); ?> inline ran-booster-settings__reason ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $source_help_intent ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $source_help_intent ); ?>"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $source_help ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( $source_help_intent ); ?></div>
 		<?php } ?>
 		<?php $render_configuration( array( $source_scope => 'RAN_BOOSTER_ALLOW_' . strtoupper( $source_scope ) ) ); ?>
 		<?php

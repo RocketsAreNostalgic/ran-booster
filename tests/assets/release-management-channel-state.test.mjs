@@ -1432,12 +1432,11 @@ test('create-page release workflow re-initializes on wpbody-content HTMX swaps a
 	);
 });
 
-test('managed release browser populates go-back stable version on Automatic when downgrades are allowed and omits it on Disabled', async () => {
-	const runCase = async (policy, allowDowngrades) => {
+test('managed release browser populates go-back stable version on Automatic and Manual and omits it on Disabled', async () => {
+	const runCase = async (policy) => {
 		const trackForm = {
 			dataset: {
 				ranBoosterReleaseChannelPolicy: policy,
-				ranBoosterAllowDowngrades: allowDowngrades,
 			},
 			querySelector: () => null,
 		};
@@ -1529,7 +1528,7 @@ test('managed release browser populates go-back stable version on Automatic when
 		return trackForm.dataset.ranBoosterGoBackVersion ?? '';
 	};
 
-	assert.equal(await runCase('automatic', 'true'), '0.3.0');
-	assert.equal(await runCase('automatic', 'false'), '');
-	assert.equal(await runCase('disabled', 'true'), '');
+	assert.equal(await runCase('automatic'), '0.3.0');
+	assert.equal(await runCase('manual'), '0.3.0');
+	assert.equal(await runCase('disabled'), '');
 });

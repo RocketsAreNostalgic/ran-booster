@@ -222,13 +222,13 @@ final class ManagedReleaseBrowserOperations {
 		);
 		if ( $core_target || 'release_asset' !== $status->source() || 'manual' !== $status->deployment_policy() || ! $status->eligible()
 			|| $status->source_revision() !== $revision || $status->channel() !== $channel || '' !== ReleaseTrackingOperations::repository_blocker( $status )
-			|| PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, $channel, true ) ) {
+			|| PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, true ) ) {
 			return false;
 		}
 		return match ( self::version_relationship( $version, $status->installed_version() ) ) {
 			'same' => true,
 			'newer' => $release_id !== $status->native_offer_release_id() || '' === self::persisted_offer_version( $status ),
-			'older' => PackageSourceGate::allows( 'downgrades', true ),
+			'older' => true,
 			default => false,
 		};
 	}

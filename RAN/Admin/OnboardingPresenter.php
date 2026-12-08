@@ -200,8 +200,7 @@ final readonly class OnboardingPresenter {
 	private function paused_lines( array $counts ): array {
 		$lines = array();
 		foreach ( array(
-			'branch_sources'     => __( 'Branch sources', 'ran-booster' ),
-			'prerelease_sources' => __( 'Preview tracks', 'ran-booster' ),
+			'branch_sources' => __( 'Branch sources', 'ran-booster' ),
 		) as $setting => $title ) {
 			$parts = array();
 			foreach ( array( 'plugin', 'theme' ) as $type ) {
@@ -635,9 +634,7 @@ final readonly class OnboardingPresenter {
 		}
 		foreach ( array_filter( $paused, static fn ( array $line ): bool => $line['lapsed'] ) as $line ) {
 			$items[] = array(
-				'label'         => 'branch_sources' === $line['setting']
-					? __( 'Branch sources were allowed for another site address', 'ran-booster' )
-					: __( 'Preview tracks were allowed for another site address', 'ran-booster' ),
+				'label'         => __( 'Branch sources were allowed for another site address', 'ran-booster' ),
 				'url'           => $line['url'],
 				'badge'         => __( 'Paused', 'ran-booster' ),
 				'critical'      => false,

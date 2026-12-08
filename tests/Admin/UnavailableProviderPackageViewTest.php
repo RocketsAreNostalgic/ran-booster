@@ -656,7 +656,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		$package->set_source( PackageSource::RELEASE_ASSET, 2 );
 		foreach ( array(
 			'error'   => array( 'Needs attention', '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=' . rawurlencode( (string) $package->get_identifier() ) . '&amp;ran_booster_open_advanced=1#ran-booster-advanced-source-settings">The release assets are invalid.</a>' ),
-			'pending' => array( 'Update available', 'Updates are paused by a <a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-prerelease_sources">site setting</a>.' ),
+			'pending' => array( 'Update available', 'Updates are paused by a <a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-branch_sources">site setting</a>.' ),
 		) as $tone => [ $badge, $line ] ) {
 			$package_extension_rows = array(
 				(string) $package->get_identifier() => array(
@@ -716,7 +716,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-general-prerelease_sources">site setting</a>.', $html, 'A paused release package links to Preview tracks.' );
+		self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-general-branch_sources">site setting</a>.', $html, 'Paused sentence links to Branch sources.' );
 
 		$package_paused = false;
 		$package_source = null;

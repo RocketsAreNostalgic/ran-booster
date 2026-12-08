@@ -294,8 +294,6 @@
 						'hide_github',
 						'self_update_discovery',
 						'branch_sources',
-						'prerelease_sources',
-						'downgrades',
 					].includes(scope) &&
 					input?.name === `ran_booster[preferences][${scope}]`
 				: kind === 'release-channel' &&

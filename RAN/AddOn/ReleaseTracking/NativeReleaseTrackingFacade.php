@@ -683,7 +683,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			|| null === $package ) {
 			return ReleaseTrackingResult::failed( 'forbidden', 'Release tracking could not be enabled.' );
 		}
-		if ( PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, $channel, fresh: true ) ) {
+		if ( PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, fresh: true ) ) {
 			return self::source_paused();
 		}
 		if ( PackageMutationGuard::file_mods_disabled() ) {
@@ -848,7 +848,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			|| null === $package ) {
 			return ReleaseTrackingResult::failed( 'forbidden', 'The release track could not be changed.' );
 		}
-		if ( PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, $channel, fresh: true ) ) {
+		if ( PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, fresh: true ) ) {
 			return self::source_paused();
 		}
 		try {

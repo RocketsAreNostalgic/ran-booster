@@ -404,7 +404,7 @@ final class ReleaseManagementControls {
 		if ( 'edit' === $mode && null !== $result && '' !== $code && ! $duplicate_conflict ) {
 			if ( 'switch_choose' === $code ) {
 				if ( $package_is_branch ) {
-					$blocker = $this->switch_blocker( $type, $status, $result['channel'], $policy_read );
+					$blocker = $this->switch_blocker( $type, $status, $policy_read );
 					if ( '' === $blocker && ( null === $status || hash( 'sha256', ( $nonces['enable'] ?? '' ) . '|' . $status->installed_version() ) !== $result['detail'] ) ) {
 						$blocker = 'release_selection_changed';
 					}
@@ -712,7 +712,7 @@ final class ReleaseManagementControls {
 			&& 'disabled' !== $status->deployment_policy()
 			&& '' !== ReleaseManagementDisplay::preview_version( $status->installed_version() ) ) {
 			$go_back_stable = ReleaseManagementDisplay::go_back_stable_version( $status );
-			if ( '' === $go_back_stable && PackageSourceGate::allows( 'downgrades' ) ) {
+			if ( '' === $go_back_stable ) {
 				$list_action = $this->package_nonce_action( 'list_candidates', $package, 'stable' );
 				if ( null !== $list_action ) {
 					$listing = $this->request_boundary(
@@ -1450,7 +1450,7 @@ final class ReleaseManagementControls {
 		$checked_at = $record['checked_at'];
 		$checked_on = (string) wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $checked_at );
 		$policy     = $this->request_boundary( $this->updates_forced_off, null );
-		$blocker    = $this->switch_blocker( $type, $status, $record['channel'], $policy );
+		$blocker    = $this->switch_blocker( $type, $status, $policy );
 
 		return array(
 			'gates'           => $record['gates'],
@@ -1675,7 +1675,7 @@ final class ReleaseManagementControls {
 		[ 'type' => $type, 'identifier' => $identifier, 'revision' => $revision ] = $validated;
 		$status  = $this->request_boundary( fn (): ?ReleaseTrackingStatus => $this->tracking->status( $type, $identifier, $revision ), null );
 		$policy  = $this->request_boundary( $this->updates_forced_off, null );
-		$blocker = $this->switch_blocker( $type, $status, $channel, $policy );
+		$blocker = $this->switch_blocker( $type, $status, $policy );
 		if ( '' !== $blocker || null === $status ) {
 			return $this->preflight_error_payload( $blocker );
 		}
@@ -1874,14 +1874,14 @@ final class ReleaseManagementControls {
 		);
 	}
 
-	private function switch_blocker( string $type, ?ReleaseTrackingStatus $status, string $channel, ?bool $policy ): string {
+	private function switch_blocker( string $type, ?ReleaseTrackingStatus $status, ?bool $policy ): string {
 		$basic = match ( true ) {
 			! $this->can_manage_package( $type ) => 'forbidden',
 			null === $status || null === $policy => 'unable_to_check',
 			PackageSource::BRANCH->value !== $status->source() || ! $status->eligible() => 'source_changed',
 			$policy => 'policy_forced_off',
 			'disabled' === $status->deployment_policy() => 'policy_disabled',
-			PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, $channel ) => 'source_paused',
+			PackageSourceGate::pauses( PackageSource::RELEASE_ASSET ) => 'source_paused',
 			default => '',
 		};
 		if ( '' !== $basic || null === $status ) {
@@ -2464,7 +2464,7 @@ final class ReleaseManagementControls {
 		if ( 'release_asset' !== $status->source()
 			|| ! in_array( $channel, array( 'stable', 'prerelease' ), true )
 			|| $status->channel() === $channel
-			|| PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, $channel, fresh: true ) ) {
+			|| PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, fresh: true ) ) {
 			return false;
 		}
 

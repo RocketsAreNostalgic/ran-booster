@@ -1544,7 +1544,6 @@ final class PackageBranchChangeSaveTest extends TestCase {
 	}
 
 	private function reset_source_gate(): void {
-		( new \ReflectionProperty( PackageSourceGate::class, 'releases' ) )->setValue( null, null );
 		( new \ReflectionProperty( PackageSourceGate::class, 'logged_unreadable' ) )->setValue( null, array() );
 	}
 }

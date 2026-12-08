@@ -16,7 +16,7 @@
  * @var array<string,string> $general_tokens Scoped persistence fences.
  * @var ?string $general_failed_scope Optional native failed operation scope.
  * @var list<array{key:string,label:string,url:string,active:bool,provider:bool}> $general_navigation Optional confirmed navigation.
- * @var bool $development_site Whether the branch, Preview track and downgrade overrides are always on here.
+ * @var bool $development_site Whether the branch sources override is always on here.
  * @var string $site_address The address a saved source override is bound to.
  * @var array<string,array{plugin:int,theme:int}> $paused_counts Optional managed packages each source setting pauses.
  */
@@ -50,8 +50,6 @@ $group_titles        = array(
 	'hide_github'           => __( 'Appearance', 'ran-booster' ),
 	'self_update_discovery' => __( 'Core updates', 'ran-booster' ),
 	'branch_sources'        => __( 'Branch sources', 'ran-booster' ),
-	'prerelease_sources'    => __( 'Preview tracks', 'ran-booster' ),
-	'downgrades'            => __( 'Downgrades', 'ran-booster' ),
 	'history'               => __( 'History', 'ran-booster' ),
 	'download'              => __( 'Download limits', 'ran-booster' ),
 );
@@ -143,8 +141,6 @@ $open_scope = static function ( string $scope ) use ( $general_tokens, $general_
 		'hide_github' => array( 'hide_github' => array( 'ran-booster-hide-github-error', __( 'Hide GitHub UI', 'ran-booster' ) ) ),
 		'self_update_discovery' => array( 'self_update_discovery' => array( 'ran-booster-self-update-discovery-error', __( 'Check for Core updates', 'ran-booster' ) ) ),
 		'branch_sources' => array( 'branch_sources' => array( 'ran-booster-branch-sources-error', __( 'Allow branch sources', 'ran-booster' ) ) ),
-		'prerelease_sources' => array( 'prerelease_sources' => array( 'ran-booster-prerelease-sources-error', __( 'Allow Preview tracks', 'ran-booster' ) ) ),
-		'downgrades' => array( 'downgrades' => array( 'ran-booster-downgrades-error', __( 'Allow downgrades', 'ran-booster' ) ) ),
 		default => array(
 			'history_rows'       => array( 'ran-booster-history-rows-error', __( 'Maximum records', 'ran-booster' ) ),
 			'history_days'       => array( 'ran-booster-history-days-error', __( 'Retention days', 'ran-booster' ) ),
@@ -301,14 +297,12 @@ $open_scope = static function ( string $scope ) use ( $general_tokens, $general_
 <?php
 $source_scopes = array_filter(
 	array(
-		'branch_sources'     => array( __( 'Allow branch sources', 'ran-booster' ), __( 'Branch sources are always enabled in development.', 'ran-booster' ), null ),
-		'prerelease_sources' => array( __( 'Allow Preview tracks', 'ran-booster' ), __( 'Preview tracks are always enabled in development.', 'ran-booster' ), __( 'Allow preview release tracks.', 'ran-booster' ) ),
-		'downgrades'         => array( __( 'Allow downgrades', 'ran-booster' ), __( 'Downgrades are always enabled in development.', 'ran-booster' ), __( 'Allow installation of older releases.', 'ran-booster' ) ),
+		'branch_sources' => array( __( 'Allow branch sources', 'ran-booster' ), __( 'Branch sources are always enabled in development.', 'ran-booster' ) ),
 	),
 	static fn ( string $scope ): bool => 'all' === $general_scope || $scope === $general_scope,
 	ARRAY_FILTER_USE_KEY
 );
-foreach ( $source_scopes as $source_scope => list( $source_label, $source_development, $source_hint ) ) {
+foreach ( $source_scopes as $source_scope => list( $source_label, $source_development ) ) {
 	$source      = $field( $source_scope );
 	$source_id   = 'ran-booster-' . str_replace( '_', '-', $source_scope );
 	$source_help = match ( true ) {
@@ -340,9 +334,6 @@ foreach ( $source_scopes as $source_scope => list( $source_label, $source_develo
 		);
 		?>
 		</div>
-		<?php if ( null !== $source_hint ) { ?>
-		<p class="description"><?php echo esc_html( $source_hint ); ?></p>
-		<?php } ?>
 		<?php if ( null !== $source_help ) { ?>
 		<div id="<?php echo esc_attr( $source_id ); ?>-help" class="notice notice-info inline ran-booster-settings__reason ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $source_help ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
 		<?php } ?>
@@ -373,7 +364,7 @@ if ( 'all' === $general_scope ) {
 	$card_id          = 'ran-booster-general-heading';
 	$card_modifier    = 'ran-booster-settings__preferences';
 	$card_title       = esc_html__( 'General preferences', 'ran-booster' );
-	$card_description = esc_html( implode( ' · ', array( $group_titles['hide_github'], $group_titles['self_update_discovery'], $group_titles['branch_sources'], $group_titles['prerelease_sources'], $group_titles['downgrades'] ) ) );
+	$card_description = esc_html( implode( ' · ', array( $group_titles['hide_github'], $group_titles['self_update_discovery'], $group_titles['branch_sources'] ) ) );
 	$card_badge       = '';
 	$card_label       = __( 'General preferences', 'ran-booster' );
 	$card_open        = true;

@@ -1070,7 +1070,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				const blockedReason =
 					relationship === 'older'
 						? __(
-								'Downgrades are unavailable for this package.',
+								'Older releases need Updates set to Manual.',
 								'ran-booster'
 							)
 						: __('Version comparison unavailable', 'ran-booster');
@@ -1353,7 +1353,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				);
 				candidateList.append(installed);
 			}
-			// Explain older releases blocked by downgrade policy once: in the earlier list when one is there, else under
+			// Explain older releases blocked by Updates policy once: in the earlier list when one is there, else under
 			// the shown release. A switch from Branch may land on an older release, so its browser never explains this.
 			const hasOlder = (rows) =>
 				rows.some(
@@ -1362,41 +1362,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			let olderNote = null;
 			if (!branch && !canInspect('older') && hasOlder(releases)) {
 				olderNote = document.createElement('p');
-				const settingsUrl =
-					managedBrowser.dataset
-						.ranBoosterManagedReleaseDowngradesUrl;
-				if (settingsUrl) {
-					const name =
-						wp.i18n.__('Allow downgrades', 'ran-booster').trim() ||
-						'Allow downgrades';
-					/* translators: %s: the linked "Allow downgrades" setting name. */
-					const sentence = wp.i18n.__(
-						'Older releases need %s in Settings.',
-						'ran-booster'
-					);
-					const parts = sentence.split(/%(?:1\$)?s/);
-					if (parts.length === 1) {
-						// A translation without a placeholder keeps its text and gets the link after it.
-						parts.push('');
-						parts[0] += ' ';
-					}
-					parts.forEach((part, index) => {
-						if (index > 0) {
-							const link = document.createElement('a');
-							link.href = settingsUrl;
-							link.textContent = name;
-							olderNote.append(link);
-						}
-						if (part) {
-							olderNote.append(part);
-						}
-					});
-				} else {
-					olderNote.textContent = wp.i18n.__(
-						'Downgrades are unavailable because package data migrations may not be reversible. For recovery, follow the package-specific instructions or restore a backup.',
-						'ran-booster'
-					);
-				}
+				olderNote.textContent = wp.i18n.__(
+					'Older releases need Updates set to Manual.',
+					'ran-booster'
+				);
 				if (!hasOlder(earlier)) {
 					candidateList.append(olderNote);
 				}
@@ -1438,13 +1407,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				const isDisabledPolicy =
 					trackForm?.dataset?.ranBoosterReleaseChannelPolicy ===
 					'disabled';
-				const allowDowngrades =
-					trackForm?.dataset?.ranBoosterAllowDowngrades === 'true' ||
-					canInspect('older');
 				const canGoBack = (relationship) =>
 					!isDisabledPolicy &&
-					(relationship === 'same' ||
-						(relationship === 'older' && allowDowngrades));
+					(relationship === 'same' || relationship === 'older');
 				const goBackCandidate = releases.find(
 					(candidate) =>
 						!candidate.prerelease &&

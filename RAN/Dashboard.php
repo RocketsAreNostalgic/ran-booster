@@ -761,9 +761,9 @@ class Dashboard {
 
 	/** @return array<string,array{plugin:int,theme:int}> Managed packages each source setting pauses here. */
 	private function paused_counts(): array {
-		$empty  = array_fill_keys( array( 'branch_sources', 'prerelease_sources' ), array_fill_keys( array( 'plugin', 'theme' ), 0 ) );
+		$empty  = array( 'branch_sources' => array_fill_keys( array( 'plugin', 'theme' ), 0 ) );
 		$counts = $empty;
-		if ( \RAN\Deployment\PackageSourceGate::allows( 'branch_sources' ) && \RAN\Deployment\PackageSourceGate::allows( 'prerelease_sources' ) ) {
+		if ( \RAN\Deployment\PackageSourceGate::allows( 'branch_sources' ) ) {
 			return $empty; // Nothing can be paused, so no package read.
 		}
 		try {
@@ -773,8 +773,8 @@ class Dashboard {
 			);
 			foreach ( $managed as $type => $packages ) {
 				foreach ( $packages as $package ) {
-					if ( \RAN\Deployment\PackageSourceGate::pauses_package( $package, $type ) ) {
-						++$counts[ PackageSource::BRANCH === $package->get_source() ? 'branch_sources' : 'prerelease_sources' ][ $type ];
+					if ( \RAN\Deployment\PackageSourceGate::pauses_package( $package ) ) {
+						++$counts['branch_sources'][ $type ];
 					}
 				}
 			}
@@ -799,7 +799,7 @@ class Dashboard {
 		$token                      = $request['token'] ?? null;
 		$scope                      = $request['scope'] ?? 'all';
 		$this->general_failed_scope = is_string( $scope ) ? $scope : 'all';
-		if ( ! is_array( $values ) || ! is_string( $token ) || ! is_string( $scope ) || ! in_array( $scope, array( 'all', 'hide_github', 'self_update_discovery', 'numeric', 'branch_sources', 'prerelease_sources', 'downgrades' ), true ) || null === $this->github_visibility ) {
+		if ( ! is_array( $values ) || ! is_string( $token ) || ! is_string( $scope ) || ! in_array( $scope, array( 'all', 'hide_github', 'self_update_discovery', 'numeric', 'branch_sources' ), true ) || null === $this->github_visibility ) {
 			$this->general_feedback = __( 'Settings could not be saved. Reload the page and try again.', 'ran-booster' );
 			$this->log_general_save( 'save_settings', 'invalid_request' );
 			return false;
@@ -816,7 +816,7 @@ class Dashboard {
 		}
 		$result    = $preferences->save( $token, $values, $this->github_visibility->with_management_admission_lock( ... ), $this->github_visibility->github_hide_eligible( ... ), $scope );
 		$saved     = in_array( $result, array( 'saved', 'unchanged' ), true );
-		$sources   = in_array( $scope, array( 'branch_sources', 'prerelease_sources' ), true );
+		$sources   = 'branch_sources' === $scope;
 		$discovery = $saved && in_array( $scope, array( 'all', 'self_update_discovery' ), true )
 			? \RAN\WordPress\CoreSelfUpdatePolicy::detect( dirname( __DIR__ ) . '/ran-booster.php', $this->plugin_version(), true )->allows_native_discovery()
 			: null;

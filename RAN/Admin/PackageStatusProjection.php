@@ -122,12 +122,12 @@ final class PackageStatusProjection {
 	}
 
 	/** The single paused sentence, optionally linked to the matching General Setting. */
-	public static function paused_sentence_html( bool $release_managed, bool $settings_linked ): string {
+	public static function paused_sentence_html( bool $settings_linked ): string {
 		return sprintf(
 			/* translators: 1: opening link tag to the setting, or nothing; 2: closing link tag, or nothing. */
 			esc_html( __( 'Updates are paused by a %1$ssite setting%2$s.', 'ran-booster' ) ),
 			$settings_linked
-				? '<a href="' . esc_url( admin_url( 'admin.php?page=ran-booster-settings#ran-booster-general-' . ( $release_managed ? 'prerelease_sources' : 'branch_sources' ) ) ) . '">'
+				? '<a href="' . esc_url( admin_url( 'admin.php?page=ran-booster-settings#ran-booster-general-branch_sources' ) ) . '">'
 				: '',
 			$settings_linked ? '</a>' : ''
 		);
@@ -813,7 +813,7 @@ final class PackageStatusProjection {
 			? self::release_source_summary( $release_channel )
 			: self::branch_source_summary( (string) $package->get_branch() );
 
-		$paused_status_line  = $package_is_paused ? self::paused_sentence_html( $release_managed, $settings_linked ) : '';
+		$paused_status_line  = $package_is_paused ? self::paused_sentence_html( $settings_linked ) : '';
 		$extension_has_error = in_array( 'error', array_column( array_filter( $extension_badges, 'is_array' ), 'tone' ), true );
 		$status_line_html    = false;
 		$extension_status    = is_string( $package_extension_row['status'] ?? null ) ? $package_extension_row['status'] : '';
@@ -1417,7 +1417,7 @@ final class PackageStatusProjection {
 				: __( 'Save theme settings', 'ran-booster' ),
 			'source_summary'                      => $source_summary,
 			'package_paused'                      => $package_paused,
-			'package_paused_text'                 => self::paused_sentence_html( 'branch' !== $package_current_source, current_user_can( 'manage_options' ) ),
+			'package_paused_text'                 => self::paused_sentence_html( current_user_can( 'manage_options' ) ),
 			'automation_summary'                  => self::policy_label( $package->get_deployment_policy() ),
 			'package_awaiting_first_push'         => $package_awaiting_first_push,
 			'package_push_setup_url'              => $package_push_setup_url,

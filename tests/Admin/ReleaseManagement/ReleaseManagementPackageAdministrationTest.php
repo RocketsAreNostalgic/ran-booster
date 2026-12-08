@@ -1009,33 +1009,25 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_managed_browser_links_older_releases_to_allow_downgrades_only_where_it_can_help(): void {
+	public function test_managed_browser_allows_older_releases_for_manual_packages_on_production_without_settings_link(): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
 		require_once __DIR__ . '/../../Support/PackageViewWordPressFunctions.php';
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
-		define( 'RAN_BOOSTER_ALLOW_DOWNGRADES', false );
-		define( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', true );
-		$render = static function ( string $policy ): string {
+		$render                                       = static function ( string $policy ): string {
 			$controls = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', deployment_policy: $policy ) ) );
 			$package  = new PackageProjection( 'release_asset' );
 			ob_start();
 			$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
 			return (string) ob_get_clean();
 		};
-		$link   = 'data-ran-booster-managed-release-downgrades-url="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-downgrades"';
 
 		$html = $render( 'manual' );
-		self::assertStringContainsString( 'data-ran-booster-managed-release-older="false"', $html, 'Allow Preview tracks does not allow downgrades.' );
-		self::assertStringContainsString( $link, $html );
-		$GLOBALS['ran_booster_release_management_test_multisite'] = true;
-		self::assertStringContainsString( 'data-ran-booster-managed-release-downgrades-url="https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-general-downgrades"', $render( 'manual' ), 'The link is network-aware.' );
-		$GLOBALS['ran_booster_release_management_test_multisite']           = false;
-		$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array( 'manage_options' );
-		self::assertStringNotContainsString( 'downgrades-url', $render( 'manual' ), 'A user who cannot open Settings gets no link.' );
-		unset( $GLOBALS['ran_booster_release_management_test_denied_capabilities'] );
+		self::assertStringContainsString( 'data-ran-booster-managed-release-older="true"', $html, 'Manual packages allow older releases on any site.' );
+		self::assertStringNotContainsString( 'downgrades-url', $html );
+
 		$html = $render( 'automatic' );
-		self::assertStringContainsString( 'data-ran-booster-managed-release-older="false"', $html );
-		self::assertStringNotContainsString( 'downgrades-url', $html, 'The setting cannot help an Automatic package.' );
+		self::assertStringContainsString( 'data-ran-booster-managed-release-older="false"', $html, 'Automatic packages require switching Updates to Manual first.' );
+		self::assertStringNotContainsString( 'downgrades-url', $html );
 	}
 
 	public function test_replacement_adoption_during_inspection_cannot_receive_install_consent(): void {
@@ -1137,10 +1129,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'chosen_installed', $controls->process_admin_post_request( 'install_chosen', $post ) );
 		self::assertSame( array( false, false, true ), array_column( $GLOBALS['ran_booster_read_only_check']['calls'], 7 ) );
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
-		define( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', true );
-		define( 'RAN_BOOSTER_ALLOW_DOWNGRADES', false );
-		self::assertStringContainsString( 'invalid_request', $controls->process_admin_post_request( 'install_chosen', $post ), 'Allow Preview tracks does not allow a downgrade.' );
-		self::assertCount( 3, $GLOBALS['ran_booster_read_only_check']['calls'] );
+		self::assertStringContainsString( 'chosen_installed', $controls->process_admin_post_request( 'install_chosen', $post ), 'Manual + confirmed older release is allowed on production without a site switch.' );
+		self::assertCount( 4, $GLOBALS['ran_booster_read_only_check']['calls'] );
 		$tracking->set_status( ReleaseManagementFixture::status( 'release_asset', $type, deployment_policy: 'automatic' ) );
 		self::assertStringContainsString( 'invalid_request', $controls->process_admin_post_request( 'install_chosen', array_merge( $request, $chosen ) ) );
 		$result = $controls->process_managed_browser_request( 'inspect_candidate', $request );
@@ -1190,16 +1180,14 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_allow_downgrades_alone_lets_a_manual_package_install_an_older_stable_release(): void {
+	public function test_manual_package_can_install_an_older_stable_release_on_production(): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
 		require_once __DIR__ . '/../../WordPress/ReadOnlyCheckWordPressFunctions.php';
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
-		define( 'RAN_BOOSTER_ALLOW_DOWNGRADES', true );
-		define( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', false );
-		$tracking                       = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', installed_version: '1.0.1' ) );
-		$tracking->candidate_inspection = new ReleaseTrackingPreflight( ReleaseTrackingPreflight::READY, 'example-plugin', '1.0.0', release_tag: 'v1.0.0', release_identity: '42', artifact_identity: 'asset42', artifact_sha256: str_repeat( 'a', 64 ) );
-		$controls                       = ReleaseManagementFixture::controls( $tracking );
-		$request                        = array(
+		$tracking                                     = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', installed_version: '1.0.1' ) );
+		$tracking->candidate_inspection               = new ReleaseTrackingPreflight( ReleaseTrackingPreflight::READY, 'example-plugin', '1.0.0', release_tag: 'v1.0.0', release_identity: '42', artifact_identity: 'asset42', artifact_sha256: str_repeat( 'a', 64 ) );
+		$controls                                     = ReleaseManagementFixture::controls( $tracking );
+		$request                                      = array(
 			'expected_type'            => 'plugin',
 			'expected_identifier'      => 'example/example.php',
 			'expected_source_revision' => '3',
@@ -1208,7 +1196,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			'release_tag'              => 'v1.0.0',
 			'_wpnonce'                 => \RAN\Admin\ReleaseManagement\wp_create_nonce( $tracking->nonce_action( 'inspect_candidate', 'plugin', 'example/example.php', 3, 'stable' ) ),
 		);
-		$older                          = $controls->process_managed_browser_request( 'inspect_candidate', $request );
+		$older                                        = $controls->process_managed_browser_request( 'inspect_candidate', $request );
 		self::assertSame( 'older', $older['data']['version_relationship'] );
 		$GLOBALS['ran_booster_read_only_check'] = array(
 			'calls'  => array(),
@@ -1225,7 +1213,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$post                                   = array_merge( $request, $older['data']['chosen_install'], array( 'confirm_older' => '1' ) );
 		self::assertStringContainsString( 'chosen_installed', $controls->process_admin_post_request( 'install_chosen', $post ) );
 		self::assertSame( array( true ), array_column( $GLOBALS['ran_booster_read_only_check']['calls'], 7 ), 'The install is confirmed as older.' );
-		self::assertTrue( \RAN\Deployment\PackageSourceGate::pauses( \RAN\PackageSource::RELEASE_ASSET, 'prerelease' ), 'Preview tracks stay paused.' );
+		self::assertFalse( \RAN\Deployment\PackageSourceGate::pauses( \RAN\PackageSource::RELEASE_ASSET ), 'Published releases are never paused.' );
 	}
 
 	#[DataProvider( 'managed_picker_relationships' )]
@@ -4716,13 +4704,10 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_site_disabled_preview_track_disables_switch_and_links_to_settings_only_when_authorised(): void {
+	public function test_preview_track_switch_stays_available_on_production_without_site_gate(): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
 		require_once __DIR__ . '/../../Support/PackageViewWordPressFunctions.php';
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
-		define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', true );
-		define( 'RAN_BOOSTER_ALLOW_DOWNGRADES', false );
-		define( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', false );
 
 		$render = static function ( string $channel = 'stable' ): string {
 			$controls = ReleaseManagementFixture::controls(
@@ -4734,36 +4719,15 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			return (string) ob_get_clean();
 		};
 
-		// Stable package: switch and Save setting are disabled when previews are off site-wide.
-		$html = $render( 'stable' );
-		self::assertStringContainsString( 'ran-booster-release-track-control is-disabled" disabled', $html );
-		self::assertSame( 1, preg_match_all( '/<input id="ran-booster-release-channel" type="checkbox" role="switch"[^>]*disabled/', $html ) );
-		self::assertSame( 1, preg_match_all( '/<button id="ran-booster-save-release-channel"[^>]*disabled/', $html ) );
-		self::assertStringContainsString( 'Preview releases are off by a site setting.', $html );
-		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-prerelease_sources">Allow Preview tracks</a>', $html );
-		self::assertStringNotContainsString( 'Updates are paused', $html );
-
-		// Preview-track package: switch stays enabled so the admin can turn previews off back to Stable, while still showing the site-disabled note + link.
-		$preview_html = $render( 'prerelease' );
-		self::assertStringNotContainsString( 'ran-booster-release-track-control is-disabled', $preview_html );
-		self::assertSame( 0, preg_match_all( '/<input id="ran-booster-release-channel" type="checkbox" role="switch"[^>]*disabled/', $preview_html ) );
-		self::assertSame( 1, preg_match_all( '/<input id="ran-booster-release-channel" type="checkbox" role="switch"[^>]*checked/', $preview_html ) );
-		self::assertSame( 0, preg_match_all( '/<button id="ran-booster-save-release-channel"[^>]*disabled/', $preview_html ) );
-		self::assertStringContainsString( 'Preview releases are off by a site setting.', $preview_html );
-		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-prerelease_sources">Allow Preview tracks</a>', $preview_html );
-
-		$GLOBALS['ran_booster_release_management_test_multisite'] = true;
-		self::assertStringContainsString( 'https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-general-prerelease_sources', $render( 'stable' ) );
-		$GLOBALS['ran_booster_release_management_test_multisite']           = false;
-		$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array( 'manage_options' );
-		$unauthorised         = $render( 'stable' );
-		$unauthorised_preview = $render( 'prerelease' );
-		unset( $GLOBALS['ran_booster_release_management_test_denied_capabilities'] );
-
-		self::assertStringContainsString( 'Preview releases are off by a site setting.', $unauthorised );
-		self::assertStringNotContainsString( 'Allow Preview tracks', $unauthorised );
-		self::assertStringContainsString( 'Preview releases are off by a site setting.', $unauthorised_preview );
-		self::assertStringNotContainsString( 'Allow Preview tracks', $unauthorised_preview );
+		foreach ( array( 'stable', 'prerelease' ) as $channel ) {
+			$html = $render( $channel );
+			self::assertStringNotContainsString( 'ran-booster-release-track-control is-disabled', $html );
+			self::assertSame( 0, preg_match_all( '/<input id="ran-booster-release-channel" type="checkbox" role="switch"[^>]*disabled/', $html ) );
+			self::assertSame( 0, preg_match_all( '/<button id="ran-booster-save-release-channel"[^>]*disabled/', $html ) );
+			self::assertStringNotContainsString( 'Preview releases are off by a site setting.', $html );
+			self::assertStringNotContainsString( 'Allow Preview tracks', $html );
+			self::assertStringContainsString( 'Adds alpha, beta and release-candidate builds to the releases below and to update offers.', $html );
+		}
 	}
 
 	public function test_managed_stable_track_shows_waiting_line_and_go_back_version_without_inline_install_link(): void {

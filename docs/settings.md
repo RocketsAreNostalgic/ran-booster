@@ -132,8 +132,7 @@ applies again if the site stops being a development site.
 Published releases (both Stable and Preview tracks) are never paused by a site
 setting. Installing an older release from a package's release list requires
 Updates set to Manual (switching from Branch to an older release needs only its
-confirmation). Legacy `prerelease_sources` and `downgrades` keys in an older
-stored option document remain inert on read.
+confirmation).
 
 Hide GitHub UI requires another locally admitted provider, no managed GitHub
 packages (including Disabled/release/branch records), no active custom replacement

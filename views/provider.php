@@ -930,7 +930,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 							</div></div></section>
 								<?php if ( $has_webhook_settings ) { ?>
 									<section class="ran-booster-settings-section ran-booster-card" data-ran-booster-card="provider" aria-labelledby="ran-booster-webhook-secrets-heading"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-										<header class="ran-booster-settings-section__header">
+										<header class="ran-booster-provider-section__header">
 											<h5 id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title"><?php esc_html_e( 'Webhook secrets', 'ran-booster' ); ?></h5>
 											<p class="ran-booster-section__description"><?php esc_html_e( 'Webhook secrets verify repository webhook deliveries.', 'ran-booster' ); ?></p>
 										</header>

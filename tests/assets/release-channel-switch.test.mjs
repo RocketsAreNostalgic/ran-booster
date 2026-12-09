@@ -712,3 +712,100 @@ test('managed release channel switch updates the On/Off status pill through Savi
 		'ran-wp-ui-text is-body-sm ran-wp-ui-badge is-informational-intent'
 	);
 });
+
+test('managed release channel switch holds Saving… across 2xx HX-Location redirect until follow-up GET finishes or fails', () => {
+	const hxLocationXhr = {
+		status: 200,
+		getResponseHeader(name) {
+			return name === 'HX-Location'
+				? JSON.stringify({
+						path: '/wp-admin/admin.php?page=ran-booster-plugins&package=acme/plugin.php',
+						target: '#wpbody-content',
+					})
+				: null;
+		},
+	};
+
+	// Happy path: 2xx HX-Location holds Saving… until swap disconnects the old form.
+	const happy = bootChannelRuntime({ current: 'stable', policy: 'manual' });
+	happy.input.checked = true;
+	happy.doc.dispatch('change', { target: happy.input });
+	assert.equal(happy.toggleStatus.textContent, 'Saving…');
+	assert.equal(happy.form.dataset.ranBoosterChannelSubmitting, '1');
+
+	happy.doc.dispatch('htmx:afterRequest', {
+		detail: { elt: happy.form, xhr: hxLocationXhr },
+	});
+	assert.equal(
+		happy.toggleStatus.textContent,
+		'Saving…',
+		'2xx HX-Location must keep Saving… instead of flashing back to Off.'
+	);
+	assert.equal(
+		happy.toggleStatus.getAttribute('data-ran-booster-badge-intent'),
+		'informational'
+	);
+	assert.equal(happy.form.dataset.ranBoosterChannelSubmitting, '1');
+
+	// Swap disconnects the old form, then body htmx:afterRequest clears pending tracking cleanly.
+	happy.form.isConnected = false;
+	happy.doc.dispatch('htmx:afterRequest', {
+		detail: { elt: happy.doc.body },
+	});
+	assert.equal(happy.toggleStatus.textContent, 'Saving…');
+
+	// Failure path: follow-up GET on document.body fails while form is still connected.
+	const failedFollowUp = bootChannelRuntime({
+		current: 'stable',
+		policy: 'manual',
+	});
+	failedFollowUp.input.checked = true;
+	failedFollowUp.doc.dispatch('change', { target: failedFollowUp.input });
+	failedFollowUp.doc.dispatch('htmx:afterRequest', {
+		detail: { elt: failedFollowUp.form, xhr: hxLocationXhr },
+	});
+	assert.equal(failedFollowUp.toggleStatus.textContent, 'Saving…');
+
+	failedFollowUp.doc.dispatch('htmx:responseError', {
+		detail: { elt: failedFollowUp.doc.body },
+	});
+	assert.equal(failedFollowUp.toggleStatus.textContent, 'Off');
+	assert.equal(
+		failedFollowUp.toggleStatus.getAttribute(
+			'data-ran-booster-badge-intent'
+		),
+		'none'
+	);
+	assert.equal(failedFollowUp.saveButton.hidden, false);
+	assert.equal(
+		failedFollowUp.form.dataset.ranBoosterChannelSubmitting,
+		undefined
+	);
+
+	// Non-swapping follow-up GET on document.body also restores confirmed state without getting stuck.
+	const noSwapFollowUp = bootChannelRuntime({
+		current: 'prerelease',
+		policy: 'manual',
+	});
+	noSwapFollowUp.input.checked = false;
+	noSwapFollowUp.doc.dispatch('change', { target: noSwapFollowUp.input });
+	noSwapFollowUp.doc.dispatch('htmx:afterRequest', {
+		detail: { elt: noSwapFollowUp.form, xhr: hxLocationXhr },
+	});
+	assert.equal(noSwapFollowUp.toggleStatus.textContent, 'Saving…');
+
+	noSwapFollowUp.doc.dispatch('htmx:afterRequest', {
+		detail: { elt: noSwapFollowUp.doc.body },
+	});
+	assert.equal(noSwapFollowUp.toggleStatus.textContent, 'On');
+	assert.equal(
+		noSwapFollowUp.toggleStatus.getAttribute(
+			'data-ran-booster-badge-intent'
+		),
+		'stable'
+	);
+	assert.equal(
+		noSwapFollowUp.form.dataset.ranBoosterChannelSubmitting,
+		undefined
+	);
+});

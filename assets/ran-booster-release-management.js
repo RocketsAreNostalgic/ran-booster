@@ -2201,21 +2201,23 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			},
 			true
 		);
-		const revealChannelSaveOnFailure = (event) => {
-			const elt = event.detail?.elt || event.target;
-			const form = elt?.matches?.('form.ran-booster-release-channel-form')
-				? elt
-				: elt?.closest?.('form.ran-booster-release-channel-form');
+		let redirectingChannelForm = null;
+		const restoreChannelFormState = (form, failed = false) => {
 			if (!form) {
 				return;
 			}
+			if (redirectingChannelForm === form) {
+				redirectingChannelForm = null;
+			}
 			delete form.dataset.ranBoosterChannelSubmitting;
-			form.dataset.ranBoosterChannelFailed = '1';
-			const saveButton = form.querySelector?.(
-				'[data-ran-booster-toggle-save]'
-			);
-			if (saveButton) {
-				saveButton.hidden = false;
+			if (failed) {
+				form.dataset.ranBoosterChannelFailed = '1';
+				const saveButton = form.querySelector?.(
+					'[data-ran-booster-toggle-save]'
+				);
+				if (saveButton) {
+					saveButton.hidden = false;
+				}
 			}
 			const input = form.querySelector?.(
 				'[data-ran-booster-managed-release-channel]'
@@ -2229,11 +2231,44 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				);
 			}
 		};
+		const isHxLocationRedirect = (event) => {
+			const xhr = event.detail?.xhr;
+			if (
+				!xhr ||
+				typeof xhr.status !== 'number' ||
+				xhr.status < 200 ||
+				xhr.status >= 300
+			) {
+				return false;
+			}
+			const location = xhr.getResponseHeader?.('HX-Location');
+			return typeof location === 'string' && location.trim() !== '';
+		};
+		const isBodyEventElement = (elt) =>
+			!elt || elt === document.body || elt.tagName === 'BODY';
+		const revealChannelSaveOnFailure = (event) => {
+			const elt = event.detail?.elt || event.target;
+			const form = elt?.matches?.('form.ran-booster-release-channel-form')
+				? elt
+				: elt?.closest?.('form.ran-booster-release-channel-form');
+			if (form) {
+				restoreChannelFormState(form, true);
+				return;
+			}
+			if (redirectingChannelForm && isBodyEventElement(elt)) {
+				const pendingForm = redirectingChannelForm;
+				redirectingChannelForm = null;
+				if (pendingForm.isConnected) {
+					restoreChannelFormState(pendingForm, true);
+				}
+			}
+		};
 		[
 			'htmx:responseError',
 			'htmx:sendError',
 			'htmx:timeout',
 			'htmx:swapError',
+			'htmx:sendAbort',
 		].forEach((type) =>
 			document.addEventListener(type, revealChannelSaveOnFailure)
 		);
@@ -2242,18 +2277,23 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			const form = elt?.matches?.('form.ran-booster-release-channel-form')
 				? elt
 				: elt?.closest?.('form.ran-booster-release-channel-form');
-			if (form && form.isConnected) {
-				delete form.dataset.ranBoosterChannelSubmitting;
-				const input = form.querySelector?.(
-					'[data-ran-booster-managed-release-channel]'
-				);
-				if (input) {
-					syncPreviewToggleBadge(
-						input,
-						form.dataset?.ranBoosterReleaseChannelCurrent ===
-							'prerelease',
-						false
-					);
+			if (form) {
+				if (isHxLocationRedirect(event)) {
+					redirectingChannelForm = form.isConnected ? form : null;
+					return;
+				}
+				if (form.isConnected) {
+					restoreChannelFormState(form, false);
+				} else if (redirectingChannelForm === form) {
+					redirectingChannelForm = null;
+				}
+				return;
+			}
+			if (redirectingChannelForm && isBodyEventElement(elt)) {
+				const pendingForm = redirectingChannelForm;
+				redirectingChannelForm = null;
+				if (pendingForm.isConnected) {
+					restoreChannelFormState(pendingForm, false);
 				}
 			}
 		});

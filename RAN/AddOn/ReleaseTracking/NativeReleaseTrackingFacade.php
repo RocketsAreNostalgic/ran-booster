@@ -308,6 +308,12 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 
 			$failure_code = $target_status->failure_code;
 		}
+		// A request that ran no check falls back to the offer WordPress persisted from an earlier one (#1643).
+		if ( '' === $failure_code && null === $preflight && true === $target_status?->active && '' === $native_relationship && '' === $latest_version
+			&& $eligibility->eligible() && DeploymentPolicy::DISABLED !== $package->get_deployment_policy() ) {
+			$latest_version       = ManagedReleaseTargetRegistrar::cached_offer_version( $type, $identifier, $package->get_version() );
+			$version_relationship = '' !== $latest_version ? 'newer' : $version_relationship;
+		}
 
 		return new ReleaseTrackingStatus(
 			$type,

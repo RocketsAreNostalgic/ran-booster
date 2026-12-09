@@ -467,7 +467,7 @@ final class RepeatPackageViewTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_create_view_warns_under_updates_when_branch_installs_are_paused( PackagePagePresenter $package_view, bool $explicit_provider, bool $open_repository_picker ): void {
 		$package_provider_settings = $this->provider_settings( true );
-		$notice                    = '/id="ran-booster-package-operation-heading".*id="ran-booster-deployment-policy".*<\/p>\s*<\/div>\s*<div class="notice notice-warning inline ran-wp-ui-notice [^"]*"[^>]*data-ran-booster-policy-source="branch" id="ran-booster-branch-paused-warning"><div [^>]*><p>\s*Branch installs are paused by a <a href="[^"]*page=ran-booster-settings#ran-booster-general-branch_sources">site setting<\/a>\. You can still link an installed ' . $package_view->get_type() . '\.\s*<\/p><\/div><svg\b[^>]*>.*?<\/svg><\/div>\s*<div class="notice[^"]*"[^>]*data-ran-booster-local-development-warning[^>]*>\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Making local edits\? Choose Disabled\.<\/div>.*<div data-ran-booster-branch-install-actions>\s*<div data-ran-booster-branch-link-choice>\s*<fieldset class="ran-booster-package-link-choice"[^>]*>\s*<div class="ran-booster-settings-fields">\s*<div class="ran-booster-settings-field ran-booster-settings-field--wide">.*name="ran_booster\[dry-run\]".*id="ran-booster-link-installed-help"[^<]*<\/p>\s*<\/div>\s*<\/div>\s*<\/fieldset>\s*<\/div>\s*<div class="notice notice-error inline [^"]*"[^>]*data-ran-booster-release-install-error[^>]*hidden>.*?<\/div>\s*<span[^>]*data-ran-booster-submit-busy-status><\/span>\s*<div class="ran-booster-card-footer ran-booster-package-install-actions"/s';
+		$notice                    = '/id="ran-booster-package-operation-heading".*id="ran-booster-deployment-policy".*<\/p>\s*<\/div>\s*<div class="notice notice-warning inline ran-wp-ui-notice [^"]*"[^>]*data-ran-booster-policy-source="branch" id="ran-booster-branch-paused-warning"><div [^>]*><p>\s*Branch installs and connections are paused by a <a href="[^"]*page=ran-booster-settings#ran-booster-general-branch_sources">site setting<\/a>\.\s*<\/p><\/div><svg\b[^>]*>.*?<\/svg><\/div>\s*<div class="notice[^"]*"[^>]*data-ran-booster-local-development-warning[^>]*>\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Making local edits\? Choose Disabled\.<\/div>.*<div data-ran-booster-branch-install-actions>\s*<div data-ran-booster-branch-link-choice>\s*<fieldset class="ran-booster-package-link-choice"[^>]*>\s*<div class="ran-booster-settings-fields">\s*<div class="ran-booster-settings-field ran-booster-settings-field--wide">.*name="ran_booster\[confirm_replace\]".*id="ran-booster-connect-replace-help"[^<]*<\/p>\s*<\/div>\s*<\/div>\s*<\/fieldset>\s*<\/div>\s*<div class="notice notice-error inline [^"]*"[^>]*data-ran-booster-release-install-error[^>]*hidden>.*?<\/div>\s*<span[^>]*data-ran-booster-submit-busy-status><\/span>\s*<div class="ran-booster-card-footer ran-booster-package-install-actions"/s';
 
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
@@ -481,7 +481,7 @@ final class RepeatPackageViewTest extends TestCase {
 			$package_branch_paused = true;
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
-			self::assertStringContainsString( 'Branch installs are paused by a site setting. You can still link an installed ' . $package_view->get_type() . '.', (string) ob_get_clean(), 'A user who cannot open Settings gets the sentences without a link.' );
+			self::assertStringContainsString( 'Branch installs and connections are paused by a site setting.', (string) ob_get_clean(), 'A user who cannot open Settings gets the sentence without a link.' );
 
 			$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => true );
 			$development_environment_detected         = true;
@@ -493,15 +493,15 @@ final class RepeatPackageViewTest extends TestCase {
 			$GLOBALS['ran_booster_package_view_multisite'] = true;
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
-			self::assertStringContainsString( 'Branch installs are paused by a <a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-general-branch_sources">', (string) ob_get_clean() );
+			self::assertStringContainsString( 'Branch installs and connections are paused by a <a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-general-branch_sources">', (string) ob_get_clean() );
 		} finally {
 			unset( $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_package_view_multisite'] );
 		}
-		self::assertMatchesRegularExpression( $notice, $html, 'One linked warning right under the Updates description, above the local edits notice; the link choice group holds only its checkbox.' );
-		self::assertSame( 1, substr_count( $html, 'Branch installs are paused' ) );
+		self::assertMatchesRegularExpression( $notice, $html, 'One linked warning right under the Updates description, above the local edits notice; the Connect confirmation group holds only its checkbox.' );
+		self::assertSame( 1, substr_count( $html, 'Branch installs and connections are paused' ) );
 		// Each Install button names the warning, so a screen reader can tell why the script disabled it.
 		self::assertSame( 2, preg_match_all( '/<button type="submit"[^>]*aria-describedby="[^"]*\bran-booster-branch-paused-warning"/', $html ) );
-		self::assertStringContainsString( 'aria-describedby="ran-booster-link-installed-help ran-booster-branch-paused-warning"', $html );
+		self::assertMatchesRegularExpression( '/aria-describedby="ran-booster-branch-paused-warning" data-ran-booster-install-submit="primary"/', $html );
 		self::assertStringContainsString( 'Install New ' . $package_view->get_singular_label(), $html );
 		self::assertStringContainsString( 'data-ran-booster-source-choice="branch"', $html );
 		self::assertStringNotContainsString( 'data-ran-booster-source-choice="branch" aria-disabled', $html, 'The cards stay as they are.' );
@@ -602,7 +602,7 @@ final class RepeatPackageViewTest extends TestCase {
 		$advanced_position   = strpos( $html, '<section id="ran-booster-advanced-source-settings" class="ran-booster-settings-section ran-booster-package-source-section"' );
 		$operation_position  = strpos( $html, 'id="ran-booster-package-operation-heading"' );
 		$automation_position = strpos( $html, 'name="ran_booster[deployment_policy]"' );
-		$link_position       = strpos( $html, 'name="ran_booster[dry-run]"' );
+		$link_position       = strpos( $html, 'name="ran_booster[confirm_replace]"' );
 		self::assertIsInt( $repository_position );
 		self::assertIsInt( $advanced_position );
 		self::assertIsInt( $operation_position );
@@ -614,21 +614,23 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertTrue( $automation_position < $link_position );
 		$actions_position = strpos( $html, 'aria-label="Installation actions"' );
 		self::assertIsInt( $actions_position );
-		self::assertTrue( $link_position < $actions_position, 'The link choice sits directly above the action group.' );
+		self::assertTrue( $link_position < $actions_position, 'The Connect confirmation sits directly above the action group.' );
 		self::assertMatchesRegularExpression( '/<fieldset class="ran-booster-package-link-choice"/', $html );
-		self::assertMatchesRegularExpression( '/name="ran_booster\[dry-run\]" aria-describedby="ran-booster-link-installed-help"/', $html );
-		self::assertStringContainsString( 'id="ran-booster-link-installed-help"', $html );
-		self::assertStringContainsString( 'Link an already installed ' . $package_view->get_type(), $html );
+		self::assertMatchesRegularExpression( '/name="ran_booster\[confirm_replace\]" value="1" aria-describedby="ran-booster-connect-replace-help"/', $html );
+		self::assertStringContainsString( 'id="ran-booster-connect-replace-help"', $html );
+		// The Connect select replaces the old link checkbox (#1424).
+		self::assertStringNotContainsString( 'Link an already installed ' . $package_view->get_type(), $html );
+		self::assertStringNotContainsString( 'name="ran_booster[dry-run]"', $html );
 		self::assertStringNotContainsString( 'Link installed ' . $package_view->get_type(), $html );
 		self::assertStringNotContainsString( 'ran-booster-link-installed-folder-help', $html );
-		self::assertStringContainsString( 'without deploying it; its folder name must match the repository.', $html );
+		self::assertStringNotContainsString( 'its folder name must match the repository', $html );
 		self::assertStringNotContainsString( 'Let Booster manage an already installed', $html );
 		self::assertStringNotContainsString( 'The installed folder name must match the repository package name.', $html );
 		self::assertStringContainsString( 'Leave blank for the repository root.', $html );
 		self::assertStringNotContainsString( 'lives below the repository root', $html );
 		self::assertStringContainsString( 'Leave empty to use the repository&#039;s default branch.', $html );
 		self::assertStringNotContainsString( 'Leave blank to use the repository', $html );
-		self::assertMatchesRegularExpression( '/class="ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid" aria-describedby="ran-booster-link-installed-help"/', $html );
+		self::assertMatchesRegularExpression( '/class="ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid" data-ran-booster-install-submit="primary"/', $html );
 		self::assertSame(
 			array( 'Repository', 'Update source', 'Updates' ),
 			$this->h3_headings( $html ),
@@ -806,7 +808,7 @@ final class RepeatPackageViewTest extends TestCase {
 			. '&amp;package=' . $managed_package_identifier;
 
 		self::assertStringContainsString(
-			'<a class="ran-wp-ui-reset-a ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid" aria-describedby="ran-booster-link-installed-help" href="' . $manage_url . '">Manage ' . $package_view->get_type() . '</a>',
+			'<a class="ran-wp-ui-reset-a ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid" href="' . $manage_url . '">Manage ' . $package_view->get_type() . '</a>',
 			$form
 		);
 		self::assertMatchesRegularExpression(
@@ -2749,28 +2751,51 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringContainsString( '<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none" data-ran-booster-activity-badge hidden></span>', $render( null ) );
 	}
 
-	public function test_connect_preselects_link_mode_the_installed_plugin_and_the_repository(): void {
+	public function test_connect_select_preselects_the_installed_plugin_and_the_repository(): void {
 		$package_view              = PackagePagePresenter::plugin();
 		$package_provider_settings = $this->provider_settings( true );
 		$explicit_provider         = true;
 		$open_repository_picker    = false;
 		$connect_identifier        = 'my-plugin/my-plugin.php';
 		$connect_repository        = 'Owner/my-plugin';
+		$choice                    = static fn ( string $identifier, string $name, bool $eligible = true, string $reason = '', string $repository = '', string $working_copy = '' ): array => array(
+			'identifier'         => $identifier,
+			'name'               => $name,
+			'eligible'           => $eligible,
+			'reason'             => $reason,
+			'provider'           => '' === $repository ? '' : 'gh',
+			'repository'         => $repository,
+			'suggest_provider'   => '',
+			'suggest_repository' => '',
+			'working_copy'       => $working_copy,
+		);
+		$connect_choices           = array(
+			'choices' => array(
+				$choice( 'my-plugin/my-plugin.php', 'My Plugin' ),
+				$choice( 'managed/managed.php', 'Managed', false, 'managed' ),
+				$choice( 'other/other.php', 'Other', false ),
+			),
+			'managed' => array(),
+		);
 
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
-		$html = (string) ob_get_clean();
-		$form = $this->form_by_id( $html, 'ran-booster-package-create-form' );
+		$form = $this->form_by_id( (string) ob_get_clean(), 'ran-booster-package-create-form' );
 
-		self::assertStringContainsString( 'Connect this installed plugin: <code>my-plugin/my-plugin.php</code>', $form );
+		self::assertStringContainsString( '<label for="ran-booster-connect">Connect an installed plugin</label>', $form );
+		self::assertStringContainsString( '<option value="">None</option>', $form );
+		self::assertMatchesRegularExpression( '/<optgroup label="Can be connected">\s*<option value="my-plugin\/my-plugin\.php"[^>]* selected="selected">My Plugin<\/option>\s*<\/optgroup>/', $form );
+		self::assertMatchesRegularExpression( '/<optgroup label="Can&#039;t be connected">\s*<option value="" disabled>Managed \(already managed\)<\/option>\s*<option value="" disabled>Other<\/option>/', $form );
+		self::assertStringContainsString( 'tab=documentation#ran-booster-connecting-packages">Which plugins can be connected?</a>', $form );
 		self::assertStringContainsString( 'placeholder="example/plugin"', $form );
-		self::assertStringNotContainsString( 'To restore published-release management', $form );
-		self::assertStringContainsString( '<input type="hidden" name="ran_booster[exact_identifier]" value="1">', $form );
-		self::assertStringContainsString( '<input type="hidden" name="ran_booster[dry-run]" value="1">', $form );
-		self::assertStringContainsString( '<input type="hidden" name="ran_booster[file]" value="my-plugin/my-plugin.php">', $form );
-		self::assertMatchesRegularExpression( '/<input type="checkbox" name="ran_booster\[dry-run\]"[^>]*checked="checked"[^>]*disabled="disabled"/', $form );
-		self::assertStringContainsString( 'Locked to linking this installed plugin without deploying it; its folder name must match the repository.', $form );
+		// Replacing files needs consent; nothing marks the request link-only for the browser to forge.
+		self::assertStringContainsString( '>Replace files and connect</button>', $form );
+		self::assertMatchesRegularExpression( '/name="ran_booster\[install_another\]" value="1" hidden/', $form );
+		self::assertStringNotContainsString( 'name="ran_booster[exact_identifier]"', $form );
+		self::assertStringNotContainsString( 'name="ran_booster[dry-run]"', $form );
+		self::assertStringNotContainsString( 'name="ran_booster[file]"', $form );
 		self::assertMatchesRegularExpression( '/name="ran_booster\[repository\]"[^>]*value="Owner\/my-plugin"/', $form );
+		self::assertStringNotContainsString( 'data-ran-booster-update-uri-locked', $form );
 		self::assertStringContainsString( 'data-ran-booster-explicit-provider="1"', $form );
 
 		// A failed submit repopulates what the person typed, not the link's prefill.
@@ -2780,63 +2805,46 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertMatchesRegularExpression( '/name="ran_booster\[repository\]"[^>]*value="owner\/typed"/', (string) ob_get_clean() );
 		$_POST = array();
 
-		// Recovery keeps its own instruction and target when both are present, and locks the checkbox.
-		$recovery_identifier = 'recovered/recovered.php';
+		// A working copy connects without touching its files, with Updates fixed to Disabled.
+		$connect_choices['choices'][0] = $choice( 'my-plugin/my-plugin.php', 'My Plugin', true, '', 'owner/my-plugin', '.git' );
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
-		$recovery = (string) ob_get_clean();
-		self::assertStringContainsString( 'To restore published-release management', $recovery );
-		self::assertStringContainsString( 'name="ran_booster[file]" value="recovered/recovered.php"', $recovery );
-		self::assertStringNotContainsString( 'Connect this installed plugin', $recovery );
-		self::assertMatchesRegularExpression( '/name="ran_booster\[repository\]"[^>]*value=""/', $recovery );
-		self::assertMatchesRegularExpression( '/<input type="checkbox" name="ran_booster\[dry-run\]"[^>]*checked="checked"[^>]*disabled="disabled"/', $recovery );
+		$working = (string) ob_get_clean();
+		self::assertStringContainsString( 'This plugin is a working copy (.git). Booster will connect it without changing its files, with Updates set to Disabled.', $working );
+		self::assertStringContainsString( '>Connect plugin</button>', $working );
+		self::assertMatchesRegularExpression( '/<option value="disabled"[^>]*selected="selected"/', $working );
+		self::assertMatchesRegularExpression( '/<fieldset class="ran-booster-package-link-choice" data-ran-booster-connect-confirm hidden/', $working );
+		self::assertMatchesRegularExpression( '/name="ran_booster\[repository\]"[^>]*value="owner\/my-plugin"[^>]*data-ran-booster-update-uri-locked="1"/', $working );
 
-		// Without a locked exact target, the link checkbox remains editable.
-		$recovery_identifier = '';
-		$connect_identifier  = '';
-		$connect_repository  = '';
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
-		$unlocked = $this->form_by_id( (string) ob_get_clean(), 'ran-booster-package-create-form' );
-		self::assertMatchesRegularExpression( '/<input type="checkbox" name="ran_booster\[dry-run\]" aria-describedby="ran-booster-link-installed-help"  >/', $unlocked );
-		self::assertStringContainsString( 'Manage an installed plugin without deploying it; its folder name must match the repository.', $unlocked );
+		// An identifier that is not an eligible choice is never preselected.
+		foreach ( array( 'other/other.php', 'managed/managed.php', "my-plugin/bad\xFF.php" ) as $refused_identifier ) {
+			$connect_identifier = $refused_identifier;
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+			$plain = $this->form_by_id( (string) ob_get_clean(), 'ran-booster-package-create-form' );
+			self::assertStringNotContainsString( 'selected="selected">My Plugin', $plain, $refused_identifier );
+			self::assertStringContainsString( '>Install plugin</button>', $plain, $refused_identifier );
+			self::assertStringNotContainsString( "\u{FFFD}", $plain );
+		}
 
 		// Literal entity-like and percent-like plugin filenames double-encode cleanly and never alias.
 		$exact_cases = array(
 			'my-plugin/a&amp;b.php' => 'my-plugin/a&amp;amp;b.php',
 			'my-plugin/a&b.php'     => 'my-plugin/a&amp;b.php',
 			'my-plugin/m%20ain.php' => 'my-plugin/m%20ain.php',
-			'my-plugin/main.php'    => 'my-plugin/main.php',
 		);
 		foreach ( $exact_cases as $raw_identifier => $expected_html ) {
 			$connect_identifier = $raw_identifier;
+			$connect_choices    = array(
+				'choices' => array( $choice( $raw_identifier, 'Exact' ) ),
+				'managed' => array(),
+			);
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
 			$rendered = $this->form_by_id( (string) ob_get_clean(), 'ran-booster-package-create-form' );
 
-			self::assertStringContainsString( '<code>' . $expected_html . '</code>', $rendered, $raw_identifier );
-			self::assertStringContainsString( '<input type="hidden" name="ran_booster[file]" value="' . $expected_html . '">', $rendered, $raw_identifier );
-			self::assertSame( $raw_identifier, html_entity_decode( $expected_html, ENT_QUOTES | ENT_HTML5, 'UTF-8' ), 'HTML attribute round-trip must return the exact clicked plugin.' );
-		}
-
-		// Malformed UTF-8 recovery or connect targets never emit hidden exact-link inputs or lock dry-run.
-		foreach (
-			array(
-				array( "my-plugin/bad\x80.php", '' ),
-				array( '', "my-plugin/bad\xFF.php" ),
-			) as list( $bad_recovery, $bad_connect )
-		) {
-			$recovery_identifier = $bad_recovery;
-			$connect_identifier  = $bad_connect;
-			ob_start();
-			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
-			$bad_form = $this->form_by_id( (string) ob_get_clean(), 'ran-booster-package-create-form' );
-
-			self::assertStringNotContainsString( 'name="ran_booster[exact_identifier]"', $bad_form );
-			self::assertStringNotContainsString( '<input type="hidden" name="ran_booster[dry-run]"', $bad_form );
-			self::assertStringNotContainsString( 'name="ran_booster[file]"', $bad_form );
-			self::assertStringNotContainsString( "\u{FFFD}", $bad_form );
-			self::assertMatchesRegularExpression( '/<input type="checkbox" name="ran_booster\[dry-run\]" aria-describedby="ran-booster-link-installed-help"  >/', $bad_form );
+			self::assertMatchesRegularExpression( '/<option value="' . preg_quote( $expected_html, '/' ) . '"[^>]* selected="selected">Exact<\/option>/', $rendered, $raw_identifier );
+			self::assertSame( $raw_identifier, html_entity_decode( $expected_html, ENT_QUOTES | ENT_HTML5, 'UTF-8' ), 'HTML attribute round-trip must return the exact chosen plugin.' );
 		}
 	}
 

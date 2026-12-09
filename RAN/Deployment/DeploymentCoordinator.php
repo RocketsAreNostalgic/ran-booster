@@ -21,6 +21,7 @@ use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
+use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure;
 use RAN\WPBranchUpdater\V1\Runtime\BranchUpdater;
@@ -67,10 +68,33 @@ class DeploymentCoordinator {
 
 	/** @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string} */
 	public function execute_manual( PackageOperation $command ): array {
+		return $this->admit_and_run( $command, null, null );
+	}
+
+	/**
+	 * Branch Connect (#1424): replace the exact installed, unmanaged package's files from the branch and
+	 * adopt it before the updater lock is released. `$ready` runs again under that lock.
+	 *
+	 * @param \Closure(Package): bool $ready
+	 * @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string}
+	 */
+	public function execute_connect( PackageOperation $command, string $identifier, \Closure $ready ): array {
+		if ( 'install' !== $command->operation || $command->link_only || null !== $command->expected_identifier ) {
+			throw new RuntimeException( 'The connect request is invalid.' );
+		}
+
+		return $this->admit_and_run( $command, $identifier, $ready );
+	}
+
+	/**
+	 * @param (\Closure(Package): bool)|null $connect_ready
+	 * @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string}
+	 */
+	private function admit_and_run( PackageOperation $command, ?string $connect_identifier, ?\Closure $connect_ready ): array {
 		$admitted                           = false;
 		$this->last_manual_attempt_admitted = false;
 		try {
-			return $this->run_manual( $command, $admitted );
+			return $this->run_manual( $command, $admitted, $connect_identifier, $connect_ready );
 		} finally {
 			$this->last_manual_attempt_admitted = $admitted;
 		}
@@ -81,8 +105,11 @@ class DeploymentCoordinator {
 		return $this->last_manual_attempt_admitted;
 	}
 
-	/** @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string} */
-	private function run_manual( PackageOperation $command, bool &$admitted ): array {
+	/**
+	 * @param (\Closure(Package): bool)|null $connect_ready
+	 * @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string}
+	 */
+	private function run_manual( PackageOperation $command, bool &$admitted, ?string $connect_identifier, ?\Closure $connect_ready ): array {
 		PackageMutationGuard::assert_filesystem_mutation_allowed();
 		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
 
@@ -101,19 +128,20 @@ class DeploymentCoordinator {
 				throw new RuntimeException( 'The branch updater cannot verify the expected initial package identity.' );
 			}
 			PackageSourceGate::assert_allowed( PackageSource::BRANCH );
-			$this->source_guard->assert_allowed( $command->provider_code, $provider_id, 'plugin' === $type ? 1 : 2, $command->identifier ?? $command->package_slug, PackageSource::BRANCH );
+			$this->source_guard->assert_allowed( $command->provider_code, $provider_id, 'plugin' === $type ? 1 : 2, $connect_identifier ?? $command->identifier ?? $command->package_slug, PackageSource::BRANCH );
 			$this->providers->get( ProviderCode::parse( $command->provider_code ) );
+			// Connect replaces the installed folder, whatever the repository is named; the attempt records its exact identity.
 			$request = new DeploymentRequest(
 				$command->repository,
 				$command->credential_id,
 				$command->is_private,
 				$command->branch,
-				$command->package_slug,
+				null === $connect_identifier ? $command->package_slug : PackageDirectory::installed_slug( $type, $connect_identifier ),
 				$command->subdirectory,
 				$command->deployment_policy,
 				$user_id > 0 ? $user_id : null,
 				selected_commit: $command->selected_commit,
-				expected_identifier: $command->expected_identifier
+				expected_identifier: $connect_identifier ?? $command->expected_identifier
 			);
 			$attempt = $this->attempts->admit_and_claim_manual(
 				'install',
@@ -154,7 +182,7 @@ class DeploymentCoordinator {
 
 		$admitted                           = true;
 		$this->last_manual_attempt_admitted = true;
-		$outcome                            = $this->execute_running( $attempt, 'manual' );
+		$outcome                            = $this->execute_running( $attempt, 'manual', $connect_ready );
 
 		return array(
 			'status'         => DeploymentState::SUCCEEDED === $outcome->get_state() ? 'succeeded' : 'failed',
@@ -282,8 +310,12 @@ class DeploymentCoordinator {
 		return $this->execute_running( $attempt, 'reinstall' );
 	}
 
-	/** Execute one durably running row; a runner throw is settled, never left silent. */
-	private function execute_running( DeploymentAttempt $attempt, string $trigger ): DeploymentOutcome {
+	/**
+	 * Execute one durably running row; a runner throw is settled, never left silent.
+	 *
+	 * @param (\Closure(Package): bool)|null $connect_ready Only this request's own Connect attempt carries one.
+	 */
+	private function execute_running( DeploymentAttempt $attempt, string $trigger, ?\Closure $connect_ready = null ): DeploymentOutcome {
 		if ( DeploymentState::RUNNING !== $attempt->get_state() ) {
 			throw DeploymentStorageFailure::inconsistent();
 		}
@@ -291,9 +323,9 @@ class DeploymentCoordinator {
 		$installed = null;
 		// The finished log and failure notification come before any ran_booster_activity_recorded listener.
 		$outcome = ActivityStore::announce_after(
-			function () use ( $attempt, &$installed ): DeploymentOutcome {
+			function () use ( $attempt, &$installed, $connect_ready ): DeploymentOutcome {
 				try {
-					return $this->run_attempt( $attempt, $installed );
+					return $this->run_attempt( $attempt, $installed, $connect_ready );
 				} catch ( Throwable $failure ) {
 					$installed = null;
 					return $this->settle_after_throw( $attempt, $failure );
@@ -361,8 +393,9 @@ class DeploymentCoordinator {
 	 * Execute one durably running row through the normalized admitted branch runner.
 	 *
 	 * @param array{identifier:string,version:string,previous_version:?string,commit:?string}|null $installed Set after a deployed outcome.
+	 * @param (\Closure(Package): bool)|null $connect_ready
 	 */
-	private function run_attempt( DeploymentAttempt $attempt, ?array &$installed ): DeploymentOutcome {
+	private function run_attempt( DeploymentAttempt $attempt, ?array &$installed, ?\Closure $connect_ready = null ): DeploymentOutcome {
 		$context = $attempt->log_context();
 		BoosterLogger::log( 'deployment execution started', $context + array( 'step' => 'execute_running' ) );
 		$host = new AdmittedBranchHostAdapter(
@@ -374,7 +407,8 @@ class DeploymentCoordinator {
 			$this->source_guard,
 			$this->updater_lock,
 			$this->branch_executor,
-			$this->maintenance_path
+			$this->maintenance_path,
+			$connect_ready
 		);
 
 		try {

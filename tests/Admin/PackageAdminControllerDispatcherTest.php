@@ -660,7 +660,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			$result = $controller->manage( $dashboard, 'recover-' . $type, $request, true );
 			if ( $allowed ) {
 				self::assertIsString( $result );
-				self::assertStringContainsString( 'relink=' . rawurlencode( $identifier ), $result );
+				self::assertStringContainsString( 'connect=' . rawurlencode( $identifier ), $result );
 				self::assertStringContainsString( 'ran_booster_package=' . rawurlencode( $identifier ), $result );
 			} else {
 				self::assertNotSame( 'capability', $boundary, 'Denied capabilities must terminate the request.' );
@@ -732,7 +732,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 					self::assertStringContainsString( 'page=ran-booster-' . $type . 's', $result );
 					self::assertStringContainsString( 'ran_booster_result=' . ( $folder_absent ? 'unlink-absent' : 'unlink-on-disk' ), $result );
 					self::assertStringContainsString( 'ran_booster_package=' . rawurlencode( $identifier ), $result );
-					self::assertStringNotContainsString( 'relink=', $result );
+					self::assertStringNotContainsString( 'connect=', $result );
 				} else {
 					self::assertNotSame( 'capability', $boundary );
 					self::assertFalse( $result );

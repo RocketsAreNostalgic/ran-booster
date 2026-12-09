@@ -32,6 +32,9 @@ final class PackagePagePresenter {
 	/** @var array<string, array<string, mixed>> Request-scoped no-JS install lookup result keyed by package type. */
 	private static array $install_lookup_results = array();
 
+	/** @var array<string, true> Request-scoped older-build Connect stop keyed by package type. */
+	private static array $connect_older = array();
+
 	private function __construct(
 		private readonly string $type,
 		private readonly string $identifier_field,
@@ -91,6 +94,21 @@ final class PackagePagePresenter {
 		unset( self::$install_lookup_results[ $this->type ] );
 
 		return $result;
+	}
+
+	/** Record that this request's Connect stopped at an older branch build, before any file changed (#903). */
+	public static function record_connect_older( string $package_type ): void {
+		if ( in_array( $package_type, array( 'plugin', 'theme' ), true ) ) {
+			self::$connect_older[ $package_type ] = true;
+		}
+	}
+
+	/** Read and clear this request's older-build Connect stop for this package type. */
+	public function take_connect_older(): bool {
+		$older = self::$connect_older[ $this->type ] ?? false;
+		unset( self::$connect_older[ $this->type ] );
+
+		return $older;
 	}
 
 	public static function plugin(): self {

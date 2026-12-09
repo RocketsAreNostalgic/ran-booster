@@ -1484,6 +1484,54 @@ final class PackageOperationServiceTest extends TestCase {
 		self::assertSame( 4, $coordinator->calls );
 	}
 
+	public function test_connect_replaces_through_the_coordinator_and_reads_back_the_connected_package(): void {
+		$coordinator = new OperationCoordinator();
+		$plugins     = new OperationPluginRepository( $this->plugin() );
+		$service     = $this->service( $plugins, new OperationThemeRepository( new OperationTheme( 'example' ) ), $coordinator );
+
+		$result = $service->connect( PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin' ) ), 'example/example.php', static fn (): bool => true );
+
+		self::assertSame( 'succeeded', $result['status'] );
+		self::assertSame( 'example/example.php', $coordinator->connected );
+		self::assertSame( 1, $coordinator->calls );
+		self::assertSame( $plugins->package, $result['package'] ?? null );
+	}
+
+	public function test_connecting_a_package_already_managed_never_replaces_its_files(): void {
+		$coordinator                = new OperationCoordinator();
+		$plugins                    = new OperationPluginRepository( $this->plugin( 'example/example.php', 'R_other' ) );
+		$plugins->management_record = true;
+		$service                    = $this->service( $plugins, new OperationThemeRepository( new OperationTheme( 'example' ) ), $coordinator );
+
+		$result = $service->connect( PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin' ) ), 'example/example.php', static fn (): bool => true );
+
+		self::assertSame( 0, $coordinator->calls );
+		self::assertSame( 'failed', $result['status'] );
+		self::assertSame( 'package_already_exists', $result['outcome_code'] ?? null );
+	}
+
+	public function test_a_link_only_connect_must_name_its_working_copy_with_updates_disabled(): void {
+		$service   = $this->service(
+			new OperationPluginRepository( $this->plugin() ),
+			new OperationThemeRepository( new OperationTheme( 'example' ) ),
+			new OperationCoordinator()
+		);
+		$operation = PackageOperation::from_input(
+			'install-plugin',
+			$this->input(
+				'install-plugin',
+				array(
+					'dry-run'          => '1',
+					'exact_identifier' => '1',
+				)
+			)
+		);
+
+		$this->expectException( \RuntimeException::class );
+		$this->expectExceptionMessage( 'The connect operation is invalid.' );
+		$service->connect( $operation, 'other/other.php', static fn (): bool => true );
+	}
+
 	public function test_already_managed_install_is_reported_as_already_managed(): void {
 		$coordinator         = new OperationCoordinator();
 		$coordinator->result = array(
@@ -3055,12 +3103,18 @@ final class OperationCoordinator extends DeploymentCoordinator {
 	public ?\Throwable $failure            = null;
 	public ?PackageOperation $last_command = null;
 	/** @var array{status: 'failed'|'succeeded', correlation_id: string, outcome_code: string} */
-	public array $result = array(
+	public array $result      = array(
 		'status'         => 'succeeded',
 		'correlation_id' => 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
 		'outcome_code'   => 'deployed',
 	);
+	public ?string $connected = null;
 	public function __construct() {}
+	public function execute_connect( PackageOperation $command, string $identifier, \Closure $ready ): array {
+		unset( $ready );
+		$this->connected = $identifier;
+		return $this->execute_manual( $command );
+	}
 	public function execute_manual( PackageOperation $command ): array {
 		++$this->calls;
 		$this->last_command = $command;
@@ -3124,7 +3178,14 @@ final class OperationPluginRepository extends PluginRepository {
 	public ?Plugin $fresh_after_mutation                  = null;
 	public ?PackageMutationResult $adoption_result        = null;
 	public int $release_adoptions                         = 0;
+	public bool $management_record                        = false;
 	public function __construct( public Plugin $package ) {}
+	/** @phpstan-pure */
+	public function has_management_record( mixed $identifier ): bool {
+		unset( $identifier );
+
+		return $this->management_record;
+	}
 	public function from_slug( $slug ) {
 		$this->requested_slug = (string) $slug;
 		if ( $this->exact_slug && $this->package->get_slug() !== $slug ) {

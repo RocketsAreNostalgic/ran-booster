@@ -72,6 +72,115 @@ final readonly class PackageOperationService {
 	}
 
 	/**
+	 * Connect an installed, unmanaged package chosen on the install form (#1424). A version-control
+	 * working copy is adopted link-only with Updates Disabled and no file touched. Any other package
+	 * has its files replaced from the branch and is adopted before the updater lock is released.
+	 * `$ready` repeats the form's eligibility and repository checks under that lock.
+	 *
+	 * @param \Closure(Package): bool $ready
+	 * @return array{status: string, package?: Package, correlation_id?: string, outcome_code?: string}
+	 */
+	public function connect( PackageOperation $operation, string $identifier, \Closure $ready ): array {
+		PackageMutationGuard::assert_package_mutation_allowed();
+		if ( 'install' !== $operation->operation || '' === $identifier
+			|| ( $operation->link_only && ( $identifier !== $operation->identifier || DeploymentPolicy::DISABLED !== $operation->deployment_policy ) ) ) {
+			throw new RuntimeException( 'The connect operation is invalid.' );
+		}
+		$existing = $this->connected_answer( $operation, $identifier );
+		if ( null !== $existing ) {
+			return $existing;
+		}
+		if ( $operation->link_only ) {
+			return $this->run_with_updater_lock( fn (): array => $this->link_working_copy( $operation, $identifier, $ready ) );
+		}
+		try {
+			return $this->deploy( $operation, connect_identifier: $identifier, connect_ready: $ready );
+		} catch ( DeploymentStorageFailure $failure ) {
+			// Admission found the folder managed after the check above: answer it the same way.
+			return $failure->is_folder_managed()
+				? ( $this->connected_answer( $operation, $identifier ) ?? array(
+					'status'       => 'failed',
+					'outcome_code' => 'package_already_exists',
+				) )
+				: throw $failure;
+		}
+	}
+
+	/**
+	 * A repeated Connect for a package Booster already manages: the same repository is already
+	 * connected; anything else refuses without touching files.
+	 *
+	 * @return array{status: 'already-managed', package: Package}|array{status: 'failed', outcome_code: 'package_already_exists'}|null
+	 */
+	private function connected_answer( PackageOperation $operation, string $identifier ): ?array {
+		$repository = 'plugin' === $operation->package_type ? $this->plugins : $this->themes;
+		if ( ! $repository->has_management_record( $identifier ) ) {
+			return null;
+		}
+		try {
+			$existing = $this->find( $operation->package_type, $identifier );
+		} catch ( \Throwable ) {
+			$existing = null;
+		}
+		$matching = null === $existing ? null : $this->matching_existing_target( $operation, $existing );
+
+		return null !== $matching
+			? array(
+				'status'  => 'already-managed',
+				'package' => $matching,
+			)
+			: array(
+				'status'       => 'failed',
+				'outcome_code' => 'package_already_exists',
+			);
+	}
+
+	/**
+	 * Adopt a version-control working copy without writing a file. The marker, Disabled updates and the
+	 * caller's readiness are checked again under the updater lock; the folder name need not match the repository.
+	 *
+	 * @param \Closure(Package): bool $ready
+	 * @return array{status: string, package: Package}
+	 */
+	private function link_working_copy( PackageOperation $operation, string $identifier, \Closure $ready ): array {
+		// Paused branch sources refuse Connect as they refuse Install, working copies included (#888).
+		PackageSourceGate::assert_allowed( PackageSource::BRANCH );
+		$package = 'plugin' === $operation->package_type
+			? $this->plugins->installed_plugin_from_file( $identifier )
+			: $this->themes->installed_theme_from_stylesheet( $identifier );
+		if ( $package instanceof Plugin ) {
+			PackageMutationGuard::assert_plugin_file_allowed( $package->get_identifier() );
+		}
+		$folder = 'plugin' === $operation->package_type
+			? rtrim( WP_PLUGIN_DIR, '/\\' ) . '/' . PackageDirectory::installed_slug( 'plugin', $identifier )
+			: rtrim( (string) get_theme_root( $identifier ), '/\\' ) . '/' . $identifier;
+		if ( ! hash_equals( $identifier, (string) $package->get_identifier() )
+			|| ! \RAN\UpdaterSupport\V1\TargetWorkingCopy::is_working_copy( $folder )
+			|| true !== $ready( $package ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
+			throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, 'The installed package changed after this form was opened.' );
+		}
+		$this->apply_repository( $package, $operation );
+		$this->source_guard->assert_allowed( (string) $package->get_provider_code(), (string) $package->get_provider_repository_id(), 'plugin' === $operation->package_type ? 1 : 2, $identifier, PackageSource::BRANCH );
+		$adoption = $this->adopt( $operation->package_type, $package );
+		if ( 'ran_booster_storage_adoption_conflict' === $adoption->get_diagnostic_id() ) {
+			$existing = $this->matching_existing_target( $operation, $package );
+			if ( $existing instanceof Package ) {
+				return array(
+					'status'  => 'already-managed',
+					'package' => $existing,
+				);
+			}
+		}
+		$adoption->require_success();
+
+		return array(
+			'status'  => 'linked',
+			'package' => $this->find( $operation->package_type, $identifier ),
+		);
+	}
+
+	/**
 	 * Adopt an already-installed package directly into the native release
 	 * source. The readiness callback runs under the updater lock after the
 	 * transient package has its final repository and source configuration.
@@ -148,9 +257,14 @@ final readonly class PackageOperationService {
 			);
 	}
 
-	/** @return array{status: 'succeeded'|'already-managed'|'failed', package?: Package, correlation_id: string, outcome_code: string} */
-	private function deploy( PackageOperation $operation, ?bool &$deployment_succeeded = null ): array {
-		$result         = $this->deployments->execute_manual( $operation );
+	/**
+	 * @param (\Closure(Package): bool)|null $connect_ready
+	 * @return array{status: 'succeeded'|'already-managed'|'failed', package?: Package, correlation_id: string, outcome_code: string}
+	 */
+	private function deploy( PackageOperation $operation, ?bool &$deployment_succeeded = null, ?string $connect_identifier = null, ?\Closure $connect_ready = null ): array {
+		$result         = null === $connect_identifier || null === $connect_ready
+			? $this->deployments->execute_manual( $operation )
+			: $this->deployments->execute_connect( $operation, $connect_identifier, $connect_ready );
 		$status         = $result['status'] ?? null;
 		$correlation_id = $result['correlation_id'] ?? null;
 		$outcome_code   = $result['outcome_code'] ?? null;
@@ -177,7 +291,9 @@ final readonly class PackageOperationService {
 
 		$deployment_succeeded = true;
 		$already_managed      = 'install' === $operation->operation && DeploymentOutcome::CODE_ALREADY_MANAGED === $outcome_code;
-		$safe['package']      = $this->deployed_package( $operation, $already_managed );
+		$safe['package']      = null === $connect_identifier
+			? $this->deployed_package( $operation, $already_managed )
+			: $this->find( $operation->package_type, $connect_identifier );
 		if ( $already_managed ) {
 			$safe['status'] = 'already-managed';
 		}

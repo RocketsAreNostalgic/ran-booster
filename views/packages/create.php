@@ -27,9 +27,8 @@ if ( ! defined( 'WPINC' ) ) {
 
 // The dispatcher verifies the action nonce before this template repopulates submitted values.
 
-$recovery_identifier   = isset( $recovery_identifier ) && is_string( $recovery_identifier ) && 1 === preg_match( '//u', $recovery_identifier ) ? $recovery_identifier : '';
 $connect_identifier    = isset( $connect_identifier ) && is_string( $connect_identifier ) && 1 === preg_match( '//u', $connect_identifier ) ? $connect_identifier : '';
-$link_identifier       = '' !== $recovery_identifier ? $recovery_identifier : $connect_identifier;
+$connect_data          = isset( $connect_choices ) && is_array( $connect_choices ) ? $connect_choices : null;
 $provider_options      = $package_provider_settings['providers'];
 $default_provider_code = $package_provider_settings['default_provider'];
 if ( array() === $provider_options ) {
@@ -62,37 +61,53 @@ $submitted_package = isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_boo
 	// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
 	? $_POST['ran_booster']
 	: array();
-$submitted_action                    = isset( $submitted_package['action'] ) && is_scalar( $submitted_package['action'] )
+$submitted_action                 = isset( $submitted_package['action'] ) && is_scalar( $submitted_package['action'] )
 	? sanitize_key( wp_unslash( (string) $submitted_package['action'] ) )
 	: '';
-$install_lookup_result               = $package_view->take_install_lookup_result();
-$install_subdirectory_error          = $package_view->take_install_subdirectory_error();
-$install_subdirectory_error_taken    = true;
-$has_subdirectory_error              = is_string( $install_subdirectory_error ) && '' !== $install_subdirectory_error;
-$selected_credential_id              = isset( $submitted_package['credential_id'] ) && is_scalar( $submitted_package['credential_id'] )
+$install_lookup_result            = $package_view->take_install_lookup_result();
+$install_subdirectory_error       = $package_view->take_install_subdirectory_error();
+$install_subdirectory_error_taken = true;
+$has_subdirectory_error           = is_string( $install_subdirectory_error ) && '' !== $install_subdirectory_error;
+$selected_credential_id           = isset( $submitted_package['credential_id'] ) && is_scalar( $submitted_package['credential_id'] )
 	? sanitize_text_field( wp_unslash( (string) $submitted_package['credential_id'] ) )
 	: ( isset( $return_credential_id ) && is_string( $return_credential_id ) ? $return_credential_id : '' );
-$repository_value                    = isset( $submitted_package['repository'] ) && is_scalar( $submitted_package['repository'] )
+// A failed Connect submission keeps its chosen package; otherwise an entry link may preselect one (#959, #1515).
+$selected_connect        = isset( $submitted_package['connect'] ) && is_scalar( $submitted_package['connect'] )
+	? wp_unslash( (string) $submitted_package['connect'] )
+	: $connect_identifier;
+$selected_connect_choice = null;
+foreach ( $connect_data['choices'] ?? array() as $connect_choice ) {
+	if ( $connect_choice['eligible'] && $connect_choice['identifier'] === $selected_connect ) {
+		$selected_connect_choice = $connect_choice;
+		break;
+	}
+}
+$selected_connect         = null === $selected_connect_choice ? '' : $selected_connect;
+$repository_value         = isset( $submitted_package['repository'] ) && is_scalar( $submitted_package['repository'] )
 	? wp_unslash( (string) $submitted_package['repository'] )
-	: ( '' === $recovery_identifier && isset( $connect_repository ) && is_string( $connect_repository )
+	: ( isset( $connect_repository ) && is_string( $connect_repository )
 		? $connect_repository
 		: ( isset( $return_repository ) && is_string( $return_repository ) ? $return_repository : '' ) );
-$branch_value                        = isset( $submitted_package['branch'] ) && is_scalar( $submitted_package['branch'] )
+$branch_value             = isset( $submitted_package['branch'] ) && is_scalar( $submitted_package['branch'] )
 	? wp_unslash( (string) $submitted_package['branch'] )
 	: '';
-$branch_auto_filled_value            = isset( $submitted_package['branch_auto_filled_value'] ) && is_scalar( $submitted_package['branch_auto_filled_value'] )
+$branch_auto_filled_value = isset( $submitted_package['branch_auto_filled_value'] ) && is_scalar( $submitted_package['branch_auto_filled_value'] )
 	? trim( wp_unslash( (string) $submitted_package['branch_auto_filled_value'] ) )
 	: '';
-$branch_was_auto_filled              = '' !== $branch_auto_filled_value && trim( $branch_value ) === $branch_auto_filled_value;
-$subdirectory_value                  = isset( $submitted_package['subdirectory'] ) && is_scalar( $submitted_package['subdirectory'] )
+$branch_was_auto_filled   = '' !== $branch_auto_filled_value && trim( $branch_value ) === $branch_auto_filled_value;
+$subdirectory_value       = isset( $submitted_package['subdirectory'] ) && is_scalar( $submitted_package['subdirectory'] )
 	? wp_unslash( (string) $submitted_package['subdirectory'] )
-	: ( '' === $recovery_identifier && isset( $connect_subdirectory ) && is_string( $connect_subdirectory ) ? $connect_subdirectory : '' );
-$deployment_policy                   = isset( $submitted_package['deployment_policy'] ) && is_scalar( $submitted_package['deployment_policy'] )
-	? sanitize_key( wp_unslash( (string) $submitted_package['deployment_policy'] ) )
-	: \RAN\Deployment\DeploymentPolicy::MANUAL->value;
+	: ( isset( $connect_subdirectory ) && is_string( $connect_subdirectory ) ? $connect_subdirectory : '' );
+$connect_working_copy     = is_array( $selected_connect_choice ) ? $selected_connect_choice['working_copy'] : '';
+// A working copy connects link-only, so Updates is fixed to Disabled (#1424).
+$deployment_policy                   = '' !== $connect_working_copy
+	? \RAN\Deployment\DeploymentPolicy::DISABLED->value
+	: ( isset( $submitted_package['deployment_policy'] ) && is_scalar( $submitted_package['deployment_policy'] )
+		? sanitize_key( wp_unslash( (string) $submitted_package['deployment_policy'] ) )
+		: \RAN\Deployment\DeploymentPolicy::MANUAL->value );
 $provider_code                       = isset( $submitted_package['provider'] ) && is_scalar( $submitted_package['provider'] )
 	? sanitize_key( wp_unslash( (string) $submitted_package['provider'] ) )
-	: ( '' === $recovery_identifier && isset( $connect_provider ) && is_string( $connect_provider ) ? $connect_provider : $default_provider_code );
+	: ( isset( $connect_provider ) && is_string( $connect_provider ) ? $connect_provider : $default_provider_code );
 $provider_repository_id              = isset( $submitted_package['provider_repository_id'] ) && is_scalar( $submitted_package['provider_repository_id'] )
 	? wp_strip_all_tags( wp_unslash( (string) $submitted_package['provider_repository_id'] ), true )
 	: '';
@@ -130,11 +145,11 @@ if ( $lookup_found ) {
 	$branch_auto_filled_value = '';
 }
 
-$repository_update_uri_locked = '' === $recovery_identifier
-	&& '' !== $connect_identifier
-	&& isset( $connect_repository )
-	&& is_string( $connect_repository )
-	&& '' !== $connect_repository;
+// Only an Update URI that names the repository locks it; an entry link's &repository= fills it unlocked.
+$repository_update_uri_locked = is_array( $selected_connect_choice ) && '' !== $selected_connect_choice['repository'];
+if ( $repository_update_uri_locked && ! isset( $submitted_package['repository'] ) ) {
+	$repository_value = $selected_connect_choice['repository'];
+}
 
 if ( ! in_array( $provider_repository_identity_source, array( 'picker', 'manual' ), true ) ) {
 	$provider_repository_identity_source = 'manual';
@@ -188,10 +203,10 @@ $package_repository_ready      = ! $has_blocking_repository_error
 	&& '' !== trim( $repository_value )
 	&& strlen( $repository_value ) <= 512
 	&& 1 !== preg_match( '/[\x00-\x1F\x7F]/', $repository_value );
-// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-$is_linking             = '' !== $link_identifier || isset( $_POST['ran_booster']['dry-run'] );
-$summary_provider_label = $selected_provider_option['label'];
-$summary_access_label   = __( 'Public', 'ran-booster' );
+$is_linking                    = '' !== $selected_connect;
+$connect_older                 = $package_view->take_connect_older();
+$summary_provider_label        = $selected_provider_option['label'];
+$summary_access_label          = __( 'Public', 'ran-booster' );
 if ( '' !== $selected_credential_id ) {
 	foreach ( $selected_provider_option['credential_profiles'] as $summary_profile ) {
 		if ( $summary_profile['id'] === $selected_credential_id ) {
@@ -227,7 +242,14 @@ $summary_branch_meta = $is_linking
 			$trimmed_branch
 		)
 		: __( 'Installs the latest commit on the default branch', 'ran-booster' ) );
-$admin_url                  = $package_view->get_admin_url();
+$admin_url             = $package_view->get_admin_url();
+$connect_docs_url      = $admin_url . '?page=ran-booster&tab=documentation#ran-booster-connecting-packages';
+$connect_type_label    = $package_view->get_type();
+$connect_primary_label = match ( true ) {
+	'' === $selected_connect => '',
+	'' !== $connect_working_copy => 'theme' === $connect_type_label ? __( 'Connect theme', 'ran-booster' ) : __( 'Connect plugin', 'ran-booster' ),
+	default => __( 'Replace files and connect', 'ran-booster' ),
+};
 $managed_package_identifier = isset( $managed_package_identifier ) && is_string( $managed_package_identifier )
 	? trim( $managed_package_identifier )
 	: '';
@@ -275,18 +297,54 @@ $managed_package_url        = '' === $managed_package_identifier
 			<?php if ( $package_mutation_available && '' === $managed_package_identifier ) { ?>
 				<button type="submit" class="screen-reader-text hide-if-js" tabindex="-1" aria-hidden="true" data-ran-booster-default-submit></button>
 			<?php } ?>
-			<?php if ( '' !== $link_identifier ) { ?>
-				<?php $escaped_link_identifier = htmlspecialchars( $link_identifier, ENT_QUOTES, 'UTF-8', true ); ?>
-				<p><?php echo esc_html( '' !== $recovery_identifier ? __( 'Link this exact installed target. To restore published-release management, first link it, then enable release tracking in its settings.', 'ran-booster' ) : ( 'theme' === $package_view->get_type() ? __( 'Connect this installed theme:', 'ran-booster' ) : __( 'Connect this installed plugin:', 'ran-booster' ) ) ); ?> <code><?php echo $escaped_link_identifier; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like plugin filenames such as a&amp;b.php cannot alias to a&b.php. ?></code></p>
-				<input type="hidden" name="ran_booster[exact_identifier]" value="1">
-				<input type="hidden" name="ran_booster[dry-run]" value="1">
-				<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo $escaped_link_identifier; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like plugin filenames such as a&amp;b.php cannot alias to a&b.php. ?>">
-			<?php } ?>
 			<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $package_view->get_action( 'install' ) ); ?>">
 			<input type="hidden" name="ran_booster[provider_repository_id]" class="ran-booster-provider-repository-id-input" value="<?php echo esc_attr( $provider_repository_id ); ?>">
 			<input type="hidden" name="ran_booster[provider_repository_identity_source]" class="ran-booster-provider-repository-identity-source-input" value="<?php echo esc_attr( $provider_repository_identity_source ); ?>">
 			<input type="hidden" name="ran_booster[branch_auto_filled_value]" class="ran-booster-branch-auto-filled-input" value="<?php echo esc_attr( $branch_auto_filled_value ); ?>">
 			<?php $package_field_layout = 'grid'; ?>
+
+			<?php if ( null !== $connect_data ) { ?>
+				<?php
+				$connect_reasons = array(
+					'managed'     => __( 'already managed', 'ran-booster' ),
+					'booster'     => __( 'Booster itself', 'ran-booster' ),
+					'single_file' => __( 'single file', 'ran-booster' ),
+				);
+				$connectable     = array_values( array_filter( $connect_data['choices'], static fn ( array $choice ): bool => $choice['eligible'] ) );
+				$not_connectable = array_values( array_filter( $connect_data['choices'], static fn ( array $choice ): bool => ! $choice['eligible'] ) );
+				?>
+				<div class="ran-booster-settings-fields ran-booster-package-connect" data-ran-booster-connect data-ran-booster-connect-type="<?php echo esc_attr( $connect_type_label ); ?>" data-ran-booster-connect-managed="<?php echo esc_attr( (string) wp_json_encode( $connect_data['managed'] ) ); ?>">
+					<div class="ran-booster-settings-field ran-booster-settings-field--wide">
+						<label for="ran-booster-connect"><?php echo esc_html( 'theme' === $connect_type_label ? __( 'Connect an installed theme', 'ran-booster' ) : __( 'Connect an installed plugin', 'ran-booster' ) ); ?></label>
+						<select id="ran-booster-connect" name="ran_booster[connect]" aria-describedby="ran-booster-connect-help" data-ran-booster-connect-select <?php disabled( ! $package_mutation_available ); ?>>
+							<option value=""><?php esc_html_e( 'None', 'ran-booster' ); ?></option>
+							<?php if ( array() !== $connectable ) { ?>
+								<optgroup label="<?php esc_attr_e( 'Can be connected', 'ran-booster' ); ?>">
+									<?php foreach ( $connectable as $connect_choice ) { ?>
+										<?php $escaped_connect_identifier = htmlspecialchars( $connect_choice['identifier'], ENT_QUOTES, 'UTF-8', true ); ?>
+										<option value="<?php echo $escaped_connect_identifier; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like plugin filenames such as a&amp;b.php cannot alias to a&b.php. ?>" data-provider="<?php echo esc_attr( $connect_choice['provider'] ); ?>" data-repository="<?php echo esc_attr( $connect_choice['repository'] ); ?>" data-suggest-provider="<?php echo esc_attr( $connect_choice['suggest_provider'] ); ?>" data-suggest-repository="<?php echo esc_attr( $connect_choice['suggest_repository'] ); ?>" data-working-copy="<?php echo esc_attr( $connect_choice['working_copy'] ); ?>" <?php selected( $selected_connect, $connect_choice['identifier'] ); ?>><?php echo esc_html( $connect_choice['name'] ); ?></option>
+									<?php } ?>
+								</optgroup>
+							<?php } ?>
+							<?php if ( array() !== $not_connectable ) { ?>
+								<optgroup label="<?php esc_attr_e( 'Can\'t be connected', 'ran-booster' ); ?>">
+									<?php foreach ( $not_connectable as $connect_choice ) { ?>
+										<option value="" disabled><?php echo esc_html( isset( $connect_reasons[ $connect_choice['reason'] ] ) ? sprintf( /* translators: 1: plugin or theme name, 2: short reason it can't be connected. */ _x( '%1$s (%2$s)', 'package that cannot be connected', 'ran-booster' ), $connect_choice['name'], $connect_reasons[ $connect_choice['reason'] ] ) : $connect_choice['name'] ); ?></option>
+									<?php } ?>
+								</optgroup>
+							<?php } ?>
+						</select>
+						<p id="ran-booster-connect-help" class="description"><a href="<?php echo esc_url( $connect_docs_url ); ?>"><?php echo esc_html( 'theme' === $connect_type_label ? __( 'Which themes can be connected?', 'ran-booster' ) : __( 'Which plugins can be connected?', 'ran-booster' ) ); ?></a></p>
+						<div class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-connect-repository-hint data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"<?php echo is_array( $selected_connect_choice ) && '' === $selected_connect_choice['repository'] ? '' : ' hidden'; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+							<p><?php echo esc_html( 'theme' === $connect_type_label ? __( 'This theme doesn\'t name its repository. Enter the repository it comes from.', 'ran-booster' ) : __( 'This plugin doesn\'t name its repository. Enter the repository it comes from.', 'ran-booster' ) ); ?></p>
+							<p data-ran-booster-connect-suggestion<?php echo is_array( $selected_connect_choice ) && '' === $selected_connect_choice['repository'] && '' !== $selected_connect_choice['suggest_repository'] ? '' : ' hidden'; ?>><button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-connect-suggest data-provider="<?php echo esc_attr( is_array( $selected_connect_choice ) ? $selected_connect_choice['suggest_provider'] : '' ); ?>" data-repository="<?php echo esc_attr( is_array( $selected_connect_choice ) ? $selected_connect_choice['suggest_repository'] : '' ); ?>"><?php echo esc_html( sprintf( /* translators: %s: owner/repository suggested by the package's own URI header. */ __( 'Use %s', 'ran-booster' ), is_array( $selected_connect_choice ) ? $selected_connect_choice['suggest_repository'] : '' ) ); ?></button></p>
+						</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
+						<div class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info" id="ran-booster-connect-working-copy" data-ran-booster-connect-working-copy-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"<?php echo '' !== $connect_working_copy ? '' : ' hidden'; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+							<p data-ran-booster-connect-working-copy-text><?php echo esc_html( sprintf( /* translators: 1: plugin or theme, 2: version-control folder such as .git. */ __( 'This %1$s is a working copy (%2$s). Booster will connect it without changing its files, with Updates set to Disabled.', 'ran-booster' ), $connect_type_label, '' !== $connect_working_copy ? $connect_working_copy : '.git' ) ); ?></p>
+						</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
+					</div>
+				</div>
+			<?php } ?>
 
 			<?php require __DIR__ . '/repository-configuration.php'; ?>
 
@@ -313,11 +371,10 @@ $managed_package_url        = '' === $managed_package_identifier
 								$package_settings_linked = current_user_can( 'manage_options' );
 								echo wp_kses_post(
 									sprintf(
-										/* translators: 1: opening link tag to the setting, or nothing; 2: closing link tag, or nothing; 3: plugin or theme. */
-										esc_html__( 'Branch installs are paused by a %1$ssite setting%2$s. You can still link an installed %3$s.', 'ran-booster' ),
+										/* translators: 1: opening link tag to the setting, or nothing; 2: closing link tag, or nothing. */
+										esc_html__( 'Branch installs and connections are paused by a %1$ssite setting%2$s.', 'ran-booster' ),
 										$package_settings_linked ? '<a href="' . esc_url( add_query_arg( 'page', 'ran-booster-settings', $package_view->get_admin_url() ) . '#ran-booster-general-branch_sources' ) . '">' : '',
-										$package_settings_linked ? '</a>' : '',
-										esc_html( $package_view->get_type() )
+										$package_settings_linked ? '</a>' : ''
 									)
 								);
 								?>
@@ -332,15 +389,25 @@ $managed_package_url        = '' === $managed_package_identifier
 					</fieldset>
 					<div data-ran-booster-branch-install-actions>
 						<div data-ran-booster-branch-link-choice>
-							<fieldset class="ran-booster-package-link-choice" <?php disabled( ! $package_mutation_available ); ?>>
+							<?php // Replacing an installed package's files needs explicit consent; with JavaScript the dialog asks and ticks this box (#1424). ?>
+							<fieldset class="ran-booster-package-link-choice" data-ran-booster-connect-confirm<?php echo '' !== $selected_connect && '' === $connect_working_copy ? '' : ' hidden'; ?> <?php disabled( ! $package_mutation_available ); ?>>
 								<div class="ran-booster-settings-fields">
 									<div class="ran-booster-settings-field ran-booster-settings-field--wide">
 										<label>
-											<input type="checkbox" name="ran_booster[dry-run]" aria-describedby="ran-booster-link-installed-help" <?php checked( $is_linking ); ?> <?php disabled( '' !== $link_identifier ); ?>>
-											<?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Link an already installed %s', 'ran-booster' ), $package_view->get_type() ) ); ?>
+											<input type="checkbox" name="ran_booster[confirm_replace]" value="1" aria-describedby="ran-booster-connect-replace-help" data-ran-booster-connect-confirm-replace>
+											<?php esc_html_e( 'Replace the installed files', 'ran-booster' ); ?>
 										</label>
-										<p class="description" id="ran-booster-link-installed-help"><?php echo esc_html( '' !== $link_identifier ? sprintf( /* translators: %s is plugin or theme. */ __( 'Locked to linking this installed %s without deploying it; its folder name must match the repository.', 'ran-booster' ), $package_view->get_type() ) : sprintf( /* translators: %s is plugin or theme. */ __( 'Manage an installed %s without deploying it; its folder name must match the repository.', 'ran-booster' ), $package_view->get_type() ) ); ?></p>
+										<p class="description" id="ran-booster-connect-replace-help"><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Booster replaces this %s\'s files with the branch, keeps it active or inactive as it is, and then manages it. Changes made only on this site are lost.', 'ran-booster' ), $connect_type_label ) ); ?></p>
 									</div>
+									<?php if ( $connect_older ) { ?>
+										<div class="ran-booster-settings-field ran-booster-settings-field--wide" data-ran-booster-connect-older>
+											<p id="ran-booster-connect-older-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid"><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php esc_html_e( 'This branch version is older than what\'s installed. Connecting replaces the code but cannot roll back database changes. Have a recent database backup ready. No files were changed.', 'ran-booster' ); ?></span></p>
+											<label>
+												<input type="checkbox" name="ran_booster[confirm_older]" value="1" required aria-describedby="ran-booster-connect-older-error" autofocus>
+												<?php esc_html_e( 'I have a database backup. Install the older version.', 'ran-booster' ); ?>
+											</label>
+										</div>
+									<?php } ?>
 								</div>
 							</fieldset>
 						</div>
@@ -352,11 +419,11 @@ $managed_package_url        = '' === $managed_package_identifier
 						<?php $package_paused_ids = true === ( $package_branch_paused ?? false ) ? ' ran-booster-branch-paused-warning' : ''; // While paused the script disables Install unless linking; the warning says why. ?>
 						<div class="ran-booster-card-footer ran-booster-package-install-actions" role="group" aria-label="<?php esc_attr_e( 'Installation actions', 'ran-booster' ); ?>">
 							<?php if ( '' !== $managed_package_url ) { ?>
-								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ); ?>" aria-describedby="ran-booster-link-installed-help" href="<?php echo esc_url( $managed_package_url ); ?>"><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Manage %s', 'ran-booster' ), $package_view->get_type() ) ); ?></a>
+								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ); ?>" href="<?php echo esc_url( $managed_package_url ); ?>"><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Manage %s', 'ran-booster' ), $package_view->get_type() ) ); ?></a>
 								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"<?php echo '' !== $package_paused_ids ? ' aria-describedby="ran-booster-branch-paused-warning"' : ''; ?> data-ran-booster-busy-label="<?php echo esc_attr( __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Installing. This can take a few seconds.', 'ran-booster' ) ); ?>" name="ran_booster[install_another]" value="1" <?php disabled( ! $package_mutation_available || $has_blocking_lookup_error || ! $repository_found ); ?>><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Install another %s', 'ran-booster' ), $package_view->get_type() ) ); ?></button>
 							<?php } else { ?>
-								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" aria-describedby="ran-booster-link-installed-help<?php echo esc_attr( $package_paused_ids ); ?>" data-ran-booster-install-submit="primary" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Installing. This can take a few seconds.', 'ran-booster' ) ); ?>" <?php disabled( ! $package_mutation_available || $has_blocking_lookup_error || ! $repository_found ); ?>><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Install %s', 'ran-booster' ), $package_view->get_type() ) ); ?></button>
-								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"<?php echo '' !== $package_paused_ids ? ' aria-describedby="ran-booster-branch-paused-warning"' : ''; ?> data-ran-booster-install-submit="another" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Installing and preparing another. This can take a few seconds.', 'ran-booster' ) ); ?>" name="ran_booster[install_another]" value="1" <?php disabled( ! $package_mutation_available || $has_blocking_lookup_error || ! $repository_found ); ?>><?php esc_html_e( 'Install and add another', 'ran-booster' ); ?></button>
+								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"<?php echo '' !== trim( $package_paused_ids ) ? ' aria-describedby="' . esc_attr( trim( $package_paused_ids ) ) . '"' : ''; ?> data-ran-booster-install-submit="primary" data-ran-booster-install-label="<?php echo esc_attr( sprintf( /* translators: %s is plugin or theme. */ __( 'Install %s', 'ran-booster' ), $connect_type_label ) ); ?>" data-ran-booster-connect-label="<?php echo esc_attr( 'theme' === $connect_type_label ? __( 'Connect theme', 'ran-booster' ) : __( 'Connect plugin', 'ran-booster' ) ); ?>" data-ran-booster-replace-label="<?php esc_attr_e( 'Replace files and connect', 'ran-booster' ); ?>" data-ran-booster-busy-label="<?php echo esc_attr( '' !== $selected_connect ? __( 'Connecting…', 'ran-booster' ) : __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( '' !== $selected_connect ? __( 'Connecting. This can take a few seconds.', 'ran-booster' ) : __( 'Installing. This can take a few seconds.', 'ran-booster' ) ); ?>" <?php disabled( ! $package_mutation_available || $has_blocking_lookup_error || ! $repository_found ); ?>><?php echo esc_html( '' !== $connect_primary_label ? $connect_primary_label : sprintf( /* translators: %s is plugin or theme. */ __( 'Install %s', 'ran-booster' ), $connect_type_label ) ); ?></button>
+								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"<?php echo '' !== $package_paused_ids ? ' aria-describedby="ran-booster-branch-paused-warning"' : ''; ?> data-ran-booster-install-submit="another" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Installing and preparing another. This can take a few seconds.', 'ran-booster' ) ); ?>" name="ran_booster[install_another]" value="1"<?php echo '' !== $selected_connect ? ' hidden' : ''; ?> <?php disabled( ! $package_mutation_available || $has_blocking_lookup_error || ! $repository_found ); ?>><?php esc_html_e( 'Install and add another', 'ran-booster' ); ?></button>
 							<?php } ?>
 						</div>
 					</div>

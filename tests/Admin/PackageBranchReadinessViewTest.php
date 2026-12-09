@@ -2278,6 +2278,33 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		$connect_repository        = 'workspace/example-monorepo';
 		$connect_provider          = 'bb';
 		$connect_subdirectory      = 'packages/example';
+		$connect_choices           = array(
+			'choices' => array(
+				array(
+					'identifier'         => 'example/example.php',
+					'name'               => 'Example',
+					'eligible'           => true,
+					'reason'             => '',
+					'provider'           => '',
+					'repository'         => '',
+					'suggest_provider'   => '',
+					'suggest_repository' => '',
+					'working_copy'       => '',
+				),
+				array(
+					'identifier'         => 'hello.php',
+					'name'               => 'Hello',
+					'eligible'           => false,
+					'reason'             => 'single_file',
+					'provider'           => '',
+					'repository'         => '',
+					'suggest_provider'   => '',
+					'suggest_repository' => '',
+					'working_copy'       => '',
+				),
+			),
+			'managed' => array(),
+		);
 		$package_provider_settings = array(
 			'default_provider' => 'gh',
 			'providers'        => array(
@@ -2320,8 +2347,12 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'name="ran_booster[exact_identifier]" value="1"', $html );
-		self::assertStringContainsString( 'name="ran_booster[file]" value="example/example.php"', $html );
+		// The Connect select preselects the package; replacing its files needs explicit consent (#1424).
+		self::assertMatchesRegularExpression( '/<option value="example\/example\.php"[^>]* selected="selected">Example<\/option>/', $html );
+		self::assertStringContainsString( '<option value="" disabled>Hello (single file)</option>', $html );
+		self::assertStringContainsString( 'name="ran_booster[confirm_replace]"', $html );
+		self::assertStringContainsString( '>Replace files and connect</button>', $html );
+		self::assertStringNotContainsString( 'name="ran_booster[exact_identifier]"', $html );
 		self::assertMatchesRegularExpression( '/<option value="bb"[^>]* selected="selected"/', $html );
 		self::assertStringContainsString( 'value="workspace/example-monorepo"', $html );
 		self::assertStringContainsString( 'id="ran-booster-repository-subdirectory"', $html );

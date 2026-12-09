@@ -909,12 +909,19 @@ for (const [relationship, version, label] of [
 			form.children.find((node) => node.name === 'action').value,
 			'ran_booster_release_install_chosen'
 		);
-		assert.equal(
-			dialog.options.footer.children.find(
-				(node) => node.type === 'submit'
-			).textContent,
-			label
+		const footerSubmit = dialog.options.footer.children.find(
+			(node) => node.type === 'submit'
 		);
+		assert.equal(footerSubmit.textContent, label);
+		assert.equal(form.getAttribute('data-ran-booster-submit-busy'), '');
+		assert.equal(
+			footerSubmit.getAttribute('data-ran-booster-busy-label'),
+			'Installing…'
+		);
+		assert.equal(dialog.options.canClose(), true);
+		form.setAttribute('aria-busy', 'true');
+		assert.equal(dialog.options.canClose(), false);
+		form.removeAttribute('aria-busy');
 		const consent = form.children.find((node) => node.tagName === 'label')
 			?.children[0];
 		assert.equal(Boolean(consent?.required), relationship === 'older');

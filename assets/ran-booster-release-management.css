@@ -322,7 +322,8 @@
 }
 
 /* A switch button in progress stays enabled; presses on it are ignored. */
-.ran-booster-admin [data-ran-booster-progress-held] {
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	[data-ran-booster-progress-held] {
 	cursor: progress;
 }
 

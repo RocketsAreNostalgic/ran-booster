@@ -2237,6 +2237,14 @@
 					!focusRenderedFailure(form, scope, true) &&
 					explicit
 				) {
+					if (
+						explicit.hasAttribute?.(
+							'data-ran-booster-admin-mutation-error'
+						) &&
+						explicit.hasAttribute?.('data-ran-booster-ui-notice')
+					) {
+						window.ranBoosterNotice?.setIntent?.(explicit, 'error');
+					}
 					focusError(
 						form,
 						wp.i18n.__(
@@ -2594,6 +2602,18 @@
 							// This failure names no lock owner, so an earlier refusal's notice goes.
 							clearLockOwner();
 						}
+						const region = errorRegion(form);
+						if (
+							region?.hasAttribute?.(
+								'data-ran-booster-admin-mutation-error'
+							) &&
+							region.hasAttribute?.('data-ran-booster-ui-notice')
+						) {
+							window.ranBoosterNotice?.setIntent?.(
+								region,
+								'error'
+							);
+						}
 						focusError(
 							form,
 							wp.i18n.__(
@@ -2602,7 +2622,6 @@
 							)
 						);
 						// The generic sentence replaced any coded failure shown there.
-						const region = errorRegion(form);
 						if (
 							region?.hasAttribute?.(
 								'data-ran-booster-admin-mutation-error'

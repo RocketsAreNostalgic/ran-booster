@@ -440,6 +440,56 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		self::assertStringNotContainsString( 'data-ran-booster-ui-notice-intent="error"', $list_html );
 	}
 
+	public function test_saved_reinstall_refusal_clears_attempted_submission_while_failed_edit_keeps_it(): void {
+		$GLOBALS['ran_booster_test_environment_type']  = 'production';
+		$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize( array() );
+		$this->reset_source_gate();
+
+		$requested_submission = new \ReflectionMethod( Dashboard::class, 'requested_package_submission' );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Test fixture saves and restores $_POST around controller calls.
+		$previous_post = $_POST;
+		try {
+			// Saved edit followed by a refused source_paused reinstall must NOT emit data-ran-booster-attempted.
+			$saved_plugin               = $this->plugin();
+			$saved_coordinator          = new BranchChangeSaveCoordinator();
+			$saved_coordinator->failure = new \RAN\Deployment\DeploymentCheckFailure( 'source_paused', 'Paused.' );
+			$saved_dashboard            = $this->dashboard( $saved_coordinator, $saved_plugin );
+			$reinstall_input            = $this->edit_input(
+				'plugin',
+				array(
+					'action'               => 'edit-plugin',
+					'reinstall_after_save' => '1',
+				)
+			);
+			$_POST['ran_booster']       = $reinstall_input;
+
+			self::assertFalse( $saved_dashboard->post_package_operation( 'edit-plugin', $reinstall_input ) );
+			self::assertNull( $requested_submission->invoke( $saved_dashboard ), 'A saved reinstall refusal clears form repopulation so the saved baseline is clean.' );
+			$saved_edit_html = $this->render_edit_view( PackagePagePresenter::plugin(), $saved_plugin, null, false, true, true, $saved_dashboard );
+			self::assertStringNotContainsString( 'data-ran-booster-attempted', $saved_edit_html );
+
+			// Contrast: a failed edit save (refused before saving) still keeps the attempted submission and data-ran-booster-attempted.
+			$failed_plugin        = $this->plugin();
+			$failed_coordinator   = new BranchChangeSaveCoordinator();
+			$failed_dashboard     = $this->dashboard( $failed_coordinator, $failed_plugin );
+			$branch_change_input  = $this->edit_input(
+				'plugin',
+				array(
+					'action' => 'edit-plugin',
+					'branch' => 'develop',
+				)
+			);
+			$_POST['ran_booster'] = $branch_change_input;
+
+			self::assertFalse( $failed_dashboard->post_package_operation( 'edit-plugin', $branch_change_input ) );
+			self::assertSame( $branch_change_input, $requested_submission->invoke( $failed_dashboard ) );
+			$failed_edit_html = $this->render_edit_view( PackagePagePresenter::plugin(), $failed_plugin, null, false, true, true, $failed_dashboard );
+			self::assertStringContainsString( 'data-ran-booster-attempted', $failed_edit_html );
+		} finally {
+			$_POST = $previous_post;
+		}
+	}
+
 	public function test_working_copy_refusal_reports_working_copy_copy_and_restores_stored_branch(): void {
 		$correlation                             = str_repeat( 'c', 32 );
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
@@ -1554,7 +1604,8 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		?string $deployed_commit,
 		bool $working_copy = false,
 		bool $paused = false,
-		bool $provider_available = true
+		bool $provider_available = true,
+		?Dashboard $dashboard = null
 	): string {
 		$package_provider_settings = array(
 			'default_provider' => 'gh',
@@ -1606,8 +1657,12 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		);
 		$package_working_copy      = $working_copy;
 		$package_paused            = $paused;
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Test helper passes the submitted payload as Dashboard::render_package_page() does.
-		$submitted_package = isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_booster'] ) ? $_POST['ran_booster'] : null;
+		if ( null !== $dashboard ) {
+			$submitted_package = ( new \ReflectionMethod( Dashboard::class, 'requested_package_submission' ) )->invoke( $dashboard );
+		} else {
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Test helper passes the submitted payload as Dashboard::render_package_page() does.
+			$submitted_package = isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_booster'] ) ? $_POST['ran_booster'] : null;
+		}
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 		return (string) ob_get_clean();

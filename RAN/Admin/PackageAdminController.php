@@ -307,6 +307,7 @@ final class PackageAdminController {
 				&& $this->enabled( $request, 'reinstall_after_save' );
 			$result    = $this->operations->execute( $operation );
 			if ( $reinstall && 'edited' === ( $result['status'] ?? null ) && ( $result['package'] ?? null ) instanceof Package ) {
+				$dashboard->mark_package_edit_saved();
 				$dashboard->add_message(
 					array(
 						'type'    => 'info',

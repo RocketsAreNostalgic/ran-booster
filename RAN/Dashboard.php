@@ -117,6 +117,7 @@ class Dashboard {
 	/** @var array<string,string> */
 	private array $general_attempted      = array();
 	private ?string $general_failed_scope = null;
+	private bool $package_edit_saved      = false;
 	/** @var array<string,string> */
 	private array $general_errors                                     = array();
 	private ?string $general_feedback                                 = null;
@@ -1349,6 +1350,9 @@ class Dashboard {
 	 * @return array<string, mixed>|null
 	 */
 	private function requested_package_submission(): ?array {
+		if ( $this->package_edit_saved ) {
+			return null;
+		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; action handlers own nonce verification before mutations.
 		return isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_booster'] )
 			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; action handlers own nonce verification before mutations.
@@ -2152,10 +2156,16 @@ class Dashboard {
 		$this->messages[] = $message;
 	}
 
+	/** Mark that this request's package edit saved, so a later reinstall failure renders cleanly from saved state. */
+	public function mark_package_edit_saved(): void {
+		$this->package_edit_saved = true;
+	}
+
 	/** @param array<string, mixed> $request */
 	public function post_package_operation( string $action, array $request ): bool|string {
-		$package_admin = $this->package_admin ?? new PackageAdminController();
-		$result        = $package_admin->perform(
+		$this->package_edit_saved = false;
+		$package_admin            = $this->package_admin ?? new PackageAdminController();
+		$result                   = $package_admin->perform(
 			$this,
 			$action,
 			$request,

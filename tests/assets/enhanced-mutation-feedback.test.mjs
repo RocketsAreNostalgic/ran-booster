@@ -8496,3 +8496,42 @@ test('a 400 swap carrying a coded warning notice focuses the warning politely wi
 		},
 	]);
 });
+
+test('generic mutation failure resets warning intent back to error on the shared mutation error region', () => {
+	const state = fixture();
+	const primary = { textContent: '' };
+	state.error.setAttribute('data-ran-booster-admin-mutation-error', '');
+	state.error.setAttribute('data-ran-booster-ui-notice', '');
+	state.error.setAttribute('data-ran-booster-ui-notice-intent', 'warning');
+	state.error.querySelector = (selector) =>
+		selector === '[data-ran-booster-ui-notice-primary]' ? primary : null;
+	state.error.querySelectorAll = () => [];
+
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+
+	state.listeners.get('htmx:timeout')({
+		detail: {
+			elt: state.form,
+			requestConfig: { elt: state.form },
+			xhr: { status: 0 },
+		},
+	});
+
+	assert.deepEqual(state.noticeIntents, [
+		{ host: state.error, intent: 'error' },
+	]);
+	assert.equal(state.error.hidden, false);
+	assert.equal(
+		primary.textContent,
+		'We could not complete that request. Please try again.'
+	);
+	assert.deepEqual(state.announcements, [
+		{
+			message: 'We could not complete that request. Please try again.',
+			type: 'assertive',
+		},
+	]);
+});

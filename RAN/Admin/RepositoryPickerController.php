@@ -182,17 +182,28 @@ final class RepositoryPickerController {
 				$profiles      = $this->secrets->credential_profiles( $provider_code );
 				$anonymous     = false;
 				$profile       = $this->find_profile( $profiles, $credential_id );
-				if ( null !== $profile ) {
-					$active_credential = $profile;
-					$expired           = $this->expired_credential_result( $provider_code, $profile );
-					if ( null !== $expired ) {
-						return $expired;
-					}
+				if ( null === $profile || empty( $profile['profile']['configured'] ) ) {
+					return array(
+						'success' => false,
+						'status'  => 400,
+						'data'    => array(
+							'reason'  => 'credential_missing',
+							'field'   => 'credential',
+							'message' => __( 'The selected credential is no longer available. Choose another.', 'ran-booster' ),
+						),
+					);
 				}
-				$result = $browser->browse_repositories(
-					RepositoryBrowseRequest::accessible(
-						$credential_id
-					)
+				$active_credential = $profile;
+				$expired           = $this->expired_credential_result( $provider_code, $profile );
+				if ( null !== $expired ) {
+					return $expired;
+				}
+				$owner  = is_string( $owner_input ) ? trim( $owner_input ) : '';
+				$result = $this->browse_accessible_repositories(
+					$browser,
+					$provider_code,
+					$credential_id,
+					$owner
 				);
 			} else {
 				throw new RuntimeException( 'Unknown repository picker mode.', 400 );
@@ -396,6 +407,166 @@ final class RepositoryPickerController {
 				'message'    => __( 'Repository found.', 'ran-booster' ),
 			),
 		);
+	}
+
+	/**
+	 * Browse accessible repositories for a chosen credential, optionally scoped to an owner
+	 * and merged with credentialed public repositories for that owner.
+	 */
+	private function browse_accessible_repositories(
+		RepositoryBrowser $browser,
+		ProviderCode $provider_code,
+		string $credential_id,
+		string $owner
+	): RepositoryBrowseResult {
+		$accessible_result = $browser->browse_repositories(
+			RepositoryBrowseRequest::accessible( $credential_id )
+		);
+		foreach ( $accessible_result->repositories as $repository ) {
+			if ( ! $repository->provider->equals( $provider_code ) ) {
+				throw new RuntimeException( 'Repository provider returned mismatched repository identity.', 502 );
+			}
+		}
+
+		if ( '' === $owner ) {
+			return $accessible_result;
+		}
+
+		$matched_accessible = array();
+		foreach ( $accessible_result->repositories as $repository ) {
+			$repo_owner = explode( '/', $repository->locator, 2 )[0];
+			if ( 0 === strcasecmp( $repo_owner, $owner ) ) {
+				$matched_accessible[] = $repository;
+			}
+		}
+
+		$public_repositories   = array();
+		$public_partial_reason = null;
+
+		if ( $browser instanceof CredentialedPublicRepositoryBrowser ) {
+			$public_result = null;
+			try {
+				$public_result = $browser->browse_repositories(
+					RepositoryBrowseRequest::public_owner( $owner, $credential_id )
+				);
+			} catch ( InvalidArgumentException | RuntimeException $public_exception ) {
+				if ( array() === $matched_accessible ) {
+					throw $public_exception;
+				}
+				$public_partial_reason = $this->handle_secondary_public_browse_failure(
+					$public_exception,
+					$provider_code->value
+				);
+			}
+
+			if ( null !== $public_result ) {
+				foreach ( $public_result->repositories as $repository ) {
+					if ( ! $repository->provider->equals( $provider_code ) ) {
+						throw new RuntimeException( 'Repository provider returned mismatched repository identity.', 502 );
+					}
+					if ( $repository->private || null !== $repository->credential_id ) {
+						throw new RuntimeException( 'Repository provider returned a non-public repository.', 502 );
+					}
+				}
+				$public_repositories   = $public_result->repositories;
+				$public_partial_reason = $public_result->partial_reason;
+			}
+		}
+
+		$merged        = array();
+		$seen_ids      = array();
+		$seen_locators = array();
+
+		foreach ( $matched_accessible as $repository ) {
+			$merged[] = $repository;
+			if ( '' !== $repository->provider_repository_id ) {
+				$seen_ids[ $repository->provider_repository_id ] = true;
+			}
+			$seen_locators[ strtolower( $repository->locator ) ] = true;
+		}
+
+		foreach ( $public_repositories as $repository ) {
+			$locator_key = strtolower( $repository->locator );
+			if ( ( '' !== $repository->provider_repository_id && isset( $seen_ids[ $repository->provider_repository_id ] ) )
+				|| isset( $seen_locators[ $locator_key ] ) ) {
+				continue;
+			}
+			$merged[] = $repository;
+			if ( '' !== $repository->provider_repository_id ) {
+				$seen_ids[ $repository->provider_repository_id ] = true;
+			}
+			$seen_locators[ $locator_key ] = true;
+		}
+
+		usort(
+			$merged,
+			static function ( RepositoryDescriptor $left, RepositoryDescriptor $right ): int {
+				$cmp = strcasecmp( $left->locator, $right->locator );
+				return 0 !== $cmp ? $cmp : strcmp( $left->locator, $right->locator );
+			}
+		);
+
+		$partial_reason = $accessible_result->partial_reason ?? $public_partial_reason;
+		if ( count( $merged ) > RepositoryBrowseRequest::MAX_RESULTS ) {
+			$merged           = array_slice( $merged, 0, RepositoryBrowseRequest::MAX_RESULTS );
+			$partial_reason ??= RepositoryBrowseResult::LIMIT;
+		}
+
+		return new RepositoryBrowseResult( $merged, $partial_reason );
+	}
+
+	/**
+	 * Classify a public-owner browse failure when accessible matches already exist for the owner.
+	 *
+	 * Auth failures rethrow so a revoked or denied credential never silently succeeds.
+	 * Missing or invalid public profiles (400/404) are ignored; rate-limit and transient
+	 * errors downgrade to a partial result.
+	 *
+	 * @throws InvalidArgumentException|RuntimeException
+	 */
+	private function handle_secondary_public_browse_failure(
+		InvalidArgumentException|RuntimeException $exception,
+		string $provider_name
+	): ?string {
+		if ( $exception instanceof InvalidArgumentException ) {
+			return null;
+		}
+
+		$status  = (int) $exception->getCode();
+		$failure = ProviderFailure::from_throwable( $exception );
+
+		if ( ( null !== $failure && in_array( $failure->reason, array( 'rate_limited', 'rate_limited_secondary' ), true ) )
+			|| 429 === $status ) {
+			BoosterLogger::log_provider_failure(
+				'repository browse failed',
+				$exception,
+				array(
+					'operation' => 'repository_browse',
+					'provider'  => $provider_name,
+				)
+			);
+			return RepositoryBrowseResult::RATE_LIMIT;
+		}
+
+		if ( ( null !== $failure && in_array( $failure->reason, array( 'credential_rejected', 'credential_expired', 'credential_missing', 'credential_format_invalid', 'permission_denied' ), true ) )
+			|| in_array( $status, array( 401, 403 ), true ) ) {
+			throw $exception;
+		}
+
+		if ( in_array( $status, array( 400, 404 ), true )
+			|| ( null !== $failure && in_array( $failure->reason, array( 'owner_not_found', 'repository_not_found', 'repository_not_found_or_no_access', 'http_4xx_other' ), true ) ) ) {
+			return null;
+		}
+
+		BoosterLogger::log_provider_failure(
+			'repository browse failed',
+			$exception,
+			array(
+				'operation' => 'repository_browse',
+				'provider'  => $provider_name,
+			)
+		);
+		return RepositoryBrowseResult::PROVIDER;
 	}
 
 	/**

@@ -1070,6 +1070,7 @@
 				formLookupState.set(form, {
 					hasRunForValue: null,
 					lastMode: null,
+					lastOwner: '',
 					lastProvider: '',
 					loadedRepositories: null,
 					partialResultMessage: '',
@@ -1708,6 +1709,17 @@
 							provider?.owner_label || __('owner', 'ran-booster')
 						).toLowerCase()
 					);
+				} else if (activeMode === 'accessible' && state.lastOwner) {
+					emptyMessage = sprintf(
+						/* translators: %s: provider-specific repository owner label. */
+						__(
+							'No repositories were found for this %s.',
+							'ran-booster'
+						),
+						(
+							provider?.owner_label || __('owner', 'ran-booster')
+						).toLowerCase()
+					);
 				}
 
 				const text = state.partialResultMessage
@@ -1999,11 +2011,14 @@
 
 			const sequence = ++requestSequence;
 			const providerCode = provider.code;
+			const normalizedOwner =
+				typeof owner === 'string' ? owner.trim() : '';
 			const state = getLookupState(form);
 			state.hasRunForValue = els.repositoryInput
 				? els.repositoryInput.value.trim()
 				: '';
 			state.lastMode = mode;
+			state.lastOwner = normalizedOwner;
 			state.lastProvider = providerCode;
 			state.loadedRepositories = null;
 			state.partialResultMessage = '';
@@ -2035,7 +2050,7 @@
 					action: settings.action || 'ran_booster_list_repositories',
 					nonce: settings.nonce || '',
 					mode,
-					owner: owner || '',
+					owner: normalizedOwner,
 					credential_id: credentialId || '',
 					provider: providerCode,
 				},
@@ -2141,7 +2156,13 @@
 			}
 
 			if (value && provider.browse) {
-				loadRepositories(form, 'public', value, credentialId, '');
+				loadRepositories(
+					form,
+					credentialId ? 'accessible' : 'public',
+					value,
+					credentialId,
+					''
+				);
 				return;
 			}
 
@@ -2328,6 +2349,7 @@
 				const state = getLookupState(form);
 				state.hasRunForValue = null;
 				state.lastMode = null;
+				state.lastOwner = '';
 				state.lastProvider = '';
 				const branchInput = findFormControl(
 					form,
@@ -2738,6 +2760,7 @@
 						const state = getLookupState(form);
 						state.hasRunForValue = null;
 						state.lastMode = null;
+						state.lastOwner = '';
 						const branchInput = findFormControl(
 							form,
 							'.ran-booster-branch-input'

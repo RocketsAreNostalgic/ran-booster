@@ -416,6 +416,8 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertStringContainsString( 'data-feedback-key="webhook_management_removed"', $removed_html );
 		self::assertStringContainsString( 'data-feedback-summary="Webhook removed from GitHub."', $removed_html );
 		self::assertStringContainsString( 'data-ran-booster-webhook-result="remove"', $removed_html );
+		self::assertMatchesRegularExpression( '~<div class="notice notice-success inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-success"[^>]*data-ran-booster-webhook-result="remove">\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Webhook removed</div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>Webhook removed from GitHub\.</p>\s*</div>\s*<svg class="ran-wp-ui-notice__icon"~', $removed_html );
+		self::assertStringNotContainsString( '<p><strong>Webhook removed</strong></p>', $removed_html );
 
 		// Listening Validate notice: no premature data-feedback-key, carries concise summary for timeout pointer.
 		$since         = '2026-09-05T12:00:00Z';
@@ -438,6 +440,41 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-webhook-listen=', $listen_html );
 		self::assertStringNotContainsString( 'data-feedback-key=', $listen_html );
 		self::assertStringContainsString( 'data-feedback-summary="Ping sent. Reload to check that it arrived."', $listen_html );
+	}
+
+	public function test_webhook_section_notices_render_heading_in_notice_title_part(): void {
+		$registry = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
+		$controls = $this->controls( $registry );
+		$render   = new \ReflectionMethod( $controls, 'render_repository_webhook_section' );
+
+		ob_start();
+		$render->invoke(
+			$controls,
+			'<span>Not ready</span>',
+			null,
+			'',
+			'',
+			'',
+			null,
+			array(
+				array(
+					'class'   => 'notice-warning',
+					'heading' => 'Repository confirmation required',
+					'message' => 'Confirm the repository before running webhook setup.',
+					'details' => array( 'No remote changes were made.' ),
+				),
+				array(
+					'class'   => 'notice-warning',
+					'message' => 'Webhook setup is unavailable until Booster can confirm this managed repository.',
+				),
+			)
+		);
+		$html = (string) ob_get_clean();
+
+		self::assertMatchesRegularExpression( '~<div class="notice notice-warning inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Repository confirmation required</div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>Confirm the repository before running webhook setup\.</p>\s*<p>No remote changes were made\.</p>\s*</div><svg class="ran-wp-ui-notice__icon"~', $html );
+		self::assertStringNotContainsString( '<p><strong>Repository confirmation required</strong></p>', $html );
+		self::assertSame( 1, substr_count( $html, 'ran-wp-ui-notice__title' ) );
+		self::assertMatchesRegularExpression( '~<div class="notice notice-warning inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>Webhook setup is unavailable until Booster can confirm this managed repository\.</p>\s*</div><svg class="ran-wp-ui-notice__icon"~', $html );
 	}
 
 	public function test_enqueue_admin_assets_matches_booster_package_submenu_hooks(): void {

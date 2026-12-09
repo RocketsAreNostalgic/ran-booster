@@ -400,11 +400,19 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 	if ( ! $webhook_assistance_provider_capable || $webhook_assistance_site_ready ) {
 		return;
 	}
+	$reason_html = trim( implode( ' ', $webhook_site_reasons ) );
 	?>
 	<div class="notice notice-warning inline ran-booster-push-deploy__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-assistance-site-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">
-		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-			<p><strong><?php esc_html_e( 'Push-to-Deploy is not ready.', 'ran-booster' ); ?></strong> <?php echo wp_kses_post( implode( ' ', $webhook_site_reasons ) ); ?></p>
-		</div>
+		<?php if ( '' !== $reason_html ) { ?>
+			<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Push-to-Deploy is not ready.', 'ran-booster' ); ?></div>
+			<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+				<p><?php echo wp_kses_post( $reason_html ); ?></p>
+			</div>
+		<?php } else { ?>
+			<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+				<p><?php esc_html_e( 'Push-to-Deploy is not ready.', 'ran-booster' ); ?></p>
+			</div>
+		<?php } ?>
 		<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
 	</div>
 	<?php
@@ -488,9 +496,15 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 	<?php } ?>
 
 	<?php if ( $storage_unavailable && ! $is_repository_detail ) { ?>
-		<div class="notice notice-error inline ran-booster-provider__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-provider-storage-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-			<p><strong><?php esc_html_e( 'Saved credentials are unavailable.', 'ran-booster' ); ?></strong> <a href="<?php echo esc_url( ( function_exists( 'is_network_admin' ) && is_network_admin() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster-settings#ran-booster-storage' ); ?>"><?php esc_html_e( 'Review Secure credential storage in Settings', 'ran-booster' ); ?></a></p>
-		</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+		<div class="notice notice-error inline ran-booster-provider__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-provider-storage-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error">
+			<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+				<p><?php esc_html_e( 'Saved credentials are unavailable.', 'ran-booster' ); ?></p>
+			</div>
+			<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
+				<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="<?php echo esc_url( ( function_exists( 'is_network_admin' ) && is_network_admin() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster-settings#ran-booster-storage' ); ?>"><?php esc_html_e( 'Review Secure credential storage in Settings', 'ran-booster' ); ?></a>
+			</div>
+			<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?>
+		</div>
 	<?php } ?>
 
 	<?php if ( $shows_file_mods_notice ) { ?>

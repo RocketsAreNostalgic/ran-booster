@@ -532,11 +532,12 @@ final class RepositoryWebhookManagementControls {
 				<?php if ( array() !== $notices ) { ?>
 				<div class="ran-booster-repository-webhook-management__notices">
 					<?php foreach ( $notices as $notice ) { ?>
-						<div class="notice <?php echo esc_attr( $notice['class'] ); ?> inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( substr( $notice['class'], 7 ) ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( substr( $notice['class'], 7 ) ); ?>"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-							<?php
-							if ( isset( $notice['heading'] ) ) :
-								?>
-								<p><strong><?php echo esc_html( $notice['heading'] ); ?></strong></p><?php endif; ?>
+						<?php $notice_title = isset( $notice['heading'] ) && '' !== $notice['heading'] ? $notice['heading'] : ''; ?>
+						<div class="notice <?php echo esc_attr( $notice['class'] ); ?> inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( substr( $notice['class'], 7 ) ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( substr( $notice['class'], 7 ) ); ?>">
+							<?php if ( '' !== $notice_title ) : ?>
+								<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php echo esc_html( $notice_title ); ?></div>
+							<?php endif; ?>
+							<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
 							<p><?php echo isset( $notice['message_html'] ) ? wp_kses_post( $notice['message_html'] ) : esc_html( $notice['message'] ); ?></p>
 							<?php
 							foreach ( $notice['details'] ?? array() as $detail ) :

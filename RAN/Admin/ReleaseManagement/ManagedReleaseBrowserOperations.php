@@ -343,7 +343,12 @@ final class ManagedReleaseBrowserOperations {
 		if ( ! in_array( $relationship, array( 'same', 'newer', 'older' ), true ) ) {
 			return 'invalid';
 		}
-		if ( 'newer' === $relationship && $release_id === $status->native_offer_release_id() && '' !== self::persisted_offer_version( $status ) ) {
+		$offered = self::persisted_offer_version( $status );
+		if ( 'newer' === $relationship
+			&& '' !== $offered
+			&& ( '' !== $status->native_offer_release_id()
+				? $release_id === $status->native_offer_release_id()
+				: 'same' === self::version_relationship( $version, $offered ) ) ) {
 			return 'native_offer';
 		}
 		if ( 'manual' !== $status->deployment_policy() ) {

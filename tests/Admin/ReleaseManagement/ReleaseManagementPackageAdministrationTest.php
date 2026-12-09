@@ -5370,7 +5370,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			return $controls->process_managed_browser_request( 'inspect_candidate', $request );
 		};
 
-		// 1. native_offer (both Manual and Automatic yield native_offer + native_update_url, never manual_install).
+		// 1. native_offer (both archive-bound release_id and live metadata-verified empty release_id yield native_offer + native_update_url, never manual_install).
 		$offer_entry                                 = 'plugin' === $type
 			? (object) array(
 				'plugin'      => $identifier,
@@ -5387,31 +5387,76 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 				'response' => array( $identifier => $offer_entry ),
 			),
 		);
-		foreach ( array( 'manual', 'automatic' ) as $policy ) {
-			$offered_status = new ReleaseTrackingStatus(
-				$type,
-				$identifier,
-				'release_asset',
-				3,
-				'101',
-				$policy,
-				new ReleaseTrackingEligibility( ReleaseTrackingEligibility::ELIGIBLE ),
-				installed_version: '1.0.0',
-				latest_version: '1.2.0',
-				update_available: true,
-				channel: 'stable',
-				native_offer_release_id: '42'
-			);
-			$result         = $inspect( $offered_status );
-			self::assertTrue( $result['successful'] );
-			self::assertSame( array(), $result['data']['chosen_install'] );
-			self::assertSame( 'native_offer', $result['data']['chosen_refusal'] );
-			self::assertArrayNotHasKey( 'manual_install', $result['data'] );
-			self::assertStringContainsString(
-				'plugin' === $type ? 'plugins.php?action=update-selected' : 'update.php?action=upgrade-theme',
-				(string) ( $result['data']['native_update_url'] ?? '' )
-			);
+		foreach ( array( '42', '' ) as $offer_release_id ) {
+			foreach ( array( 'manual', 'automatic' ) as $policy ) {
+				$offered_status = new ReleaseTrackingStatus(
+					$type,
+					$identifier,
+					'release_asset',
+					3,
+					'101',
+					$policy,
+					new ReleaseTrackingEligibility( ReleaseTrackingEligibility::ELIGIBLE ),
+					installed_version: '1.0.0',
+					latest_version: '1.2.0',
+					update_available: true,
+					channel: 'stable',
+					native_offer_release_id: $offer_release_id
+				);
+				$result         = $inspect( $offered_status );
+				self::assertTrue( $result['successful'] );
+				self::assertSame( array(), $result['data']['chosen_install'] );
+				self::assertSame( 'native_offer', $result['data']['chosen_refusal'] );
+				self::assertArrayNotHasKey( 'manual_install', $result['data'] );
+				self::assertStringContainsString(
+					'plugin' === $type ? 'plugins.php?action=update-selected' : 'update.php?action=upgrade-theme',
+					(string) ( $result['data']['native_update_url'] ?? '' )
+				);
+			}
 		}
+
+		// Metadata-verified offer for a different version (1.1.0 offered while 1.2.0 is inspected) does not refuse as native_offer.
+		$other_offer_entry                           = 'plugin' === $type
+			? (object) array(
+				'plugin'      => $identifier,
+				'package'     => 'cached-offer',
+				'new_version' => '1.1.0',
+			)
+			: array(
+				'theme'       => $identifier,
+				'package'     => 'cached-offer',
+				'new_version' => '1.1.0',
+			);
+		$GLOBALS['ran_booster_test_site_transients'] = array(
+			( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) => (object) array(
+				'response' => array( $identifier => $other_offer_entry ),
+			),
+		);
+		$other_offered_status                        = new ReleaseTrackingStatus(
+			$type,
+			$identifier,
+			'release_asset',
+			3,
+			'101',
+			'manual',
+			new ReleaseTrackingEligibility( ReleaseTrackingEligibility::ELIGIBLE ),
+			installed_version: '1.0.0',
+			latest_version: '1.1.0',
+			update_available: true,
+			channel: 'stable',
+			native_offer_release_id: ''
+		);
+		$non_matching_offer                          = $inspect( $other_offered_status, '42', '1.2.0' );
+		self::assertTrue( $non_matching_offer['successful'] );
+		self::assertSame( '', $non_matching_offer['data']['chosen_refusal'] );
+		self::assertSame( '1.2.0', $non_matching_offer['data']['chosen_install']['release_version'] ?? null );
+		self::assertArrayNotHasKey( 'native_update_url', $non_matching_offer['data'] );
+
+		$GLOBALS['ran_booster_test_site_transients'] = array(
+			( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) => (object) array(
+				'response' => array( $identifier => $offer_entry ),
+			),
+		);
 
 		// 2. forced_off takes precedence over native_offer and manual_required, withholding all install actions.
 		$forced = $inspect(
@@ -5742,6 +5787,28 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$tracking->set_status( ReleaseManagementFixture::status( 'release_asset', $type, channel: 'prerelease', deployment_policy: 'automatic' ) );
 		self::assertStringContainsString( 'ran_booster_release_result=source_changed', $controls->process_admin_post_request( 'install_chosen', $post ) );
 		self::assertSame( array(), $tracking->manual_policy_calls );
+
+		// Live metadata-verified native offer (empty native_offer_release_id) appearing after inspection -> refuses with chosen_native_offer without mutating Updates.
+		list( $tracking, $controls, $post )          = $prepare_manual_post();
+		$native_offer_entry                          = 'plugin' === $type
+			? (object) array(
+				'plugin'      => $identifier,
+				'package'     => 'cached-offer',
+				'new_version' => '1.2.0',
+			)
+			: array(
+				'theme'       => $identifier,
+				'package'     => 'cached-offer',
+				'new_version' => '1.2.0',
+			);
+		$GLOBALS['ran_booster_test_site_transients'] = array(
+			( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) => (object) array(
+				'response' => array( $identifier => $native_offer_entry ),
+			),
+		);
+		self::assertStringContainsString( 'ran_booster_release_result=chosen_native_offer', $controls->process_admin_post_request( 'install_chosen', $post ) );
+		self::assertSame( array(), $tracking->manual_policy_calls );
+		$GLOBALS['ran_booster_test_site_transients'] = array();
 
 		// Lock unavailable -> refuses without running install_release.
 		list( $tracking, $controls, $post )     = $prepare_manual_post();

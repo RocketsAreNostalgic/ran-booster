@@ -32,6 +32,8 @@ use RAN\RepositoryProvider\RepositoryReleaseMetadata;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTargetStatus;
+use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquirer;
+use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquisition;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
@@ -156,43 +158,100 @@ final class ProviderContractsTest extends TestCase {
 	}
 
 	public function test_release_candidate_and_inspection_preserve_nullable_immutability_facts(): void {
-		foreach ( array(
-			array( null, null ),
-			array( true, true ),
-			array( false, false ),
-			array( true, false ),
-			array( false, true ),
-		) as list( $publication_immutable, $provenance_verified ) ) {
-			$candidate  = new RepositoryReleaseCandidate(
-				'42',
-				'v1.2.3',
-				'1.2.3',
-				false,
-				'2026-08-17T12:00:00Z',
-				array( 'example-1.2.3.zip' ),
-				'asset-42',
-				str_repeat( 'a', 64 ),
-				$publication_immutable,
-				$provenance_verified
-			);
-			$inspection = new RepositoryReleaseInspection(
-				'42',
-				'v1.2.3',
-				'1.2.3',
-				str_repeat( 'a', 40 ),
-				'example-plugin',
-				'example.php',
-				'provider:v2:0123456789abcdef',
-				'asset-42',
-				str_repeat( 'a', 64 ),
-				$publication_immutable,
-				$provenance_verified
-			);
+		$states = array( null, false, true );
+		foreach ( $states as $publication_immutable ) {
+			foreach ( $states as $provenance_verified ) {
+				$candidate  = new RepositoryReleaseCandidate(
+					'42',
+					'v1.2.3',
+					'1.2.3',
+					false,
+					'2026-08-17T12:00:00Z',
+					array( 'example-1.2.3.zip' ),
+					'asset-42',
+					str_repeat( 'a', 64 ),
+					$publication_immutable,
+					$provenance_verified
+				);
+				$inspection = new RepositoryReleaseInspection(
+					'42',
+					'v1.2.3',
+					'1.2.3',
+					str_repeat( 'a', 40 ),
+					'example-plugin',
+					'example.php',
+					'provider:v2:0123456789abcdef',
+					'asset-42',
+					str_repeat( 'a', 64 ),
+					$publication_immutable,
+					$provenance_verified
+				);
 
-			self::assertSame( $publication_immutable, $candidate->publication_immutable );
-			self::assertSame( $provenance_verified, $candidate->provenance_verified );
-			self::assertSame( $publication_immutable, $inspection->publication_immutable );
-			self::assertSame( $provenance_verified, $inspection->provenance_verified );
+				self::assertSame( $publication_immutable, $candidate->publication_immutable );
+				self::assertSame( $provenance_verified, $candidate->provenance_verified );
+				self::assertSame( $publication_immutable, $inspection->publication_immutable );
+				self::assertSame( $provenance_verified, $inspection->provenance_verified );
+			}
+		}
+	}
+
+	public function test_release_candidate_immutability_facts_agree_with_updater_automatic_eligibility(): void {
+		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/runtime.php';
+
+		$updater_class  = new \ReflectionClass( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class );
+		$updater_method = $updater_class->getMethod( 'automatic_eligible' );
+		$updater        = $updater_class->newInstanceWithoutConstructor();
+		$updater_class->getProperty( 'policy' )->setValue( $updater, 'automatic' );
+
+		foreach ( array( false, true ) as $publication_immutable ) {
+			foreach ( array( false, true ) as $provenance_verified ) {
+				$candidate  = new RepositoryReleaseCandidate(
+					'42',
+					'v1.2.3',
+					'1.2.3',
+					false,
+					'2026-08-17T12:00:00Z',
+					array( 'example-1.2.3.zip' ),
+					'asset-42',
+					str_repeat( 'a', 64 ),
+					$publication_immutable,
+					$provenance_verified
+				);
+				$descriptor = \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor::create(
+					array(
+						'artifact_filename'          => 'example-1.2.3.zip',
+						'artifact_identity'          => 'asset-42',
+						'artifact_sha256'            => str_repeat( 'a', 64 ),
+						'artifact_size'              => 1024,
+						'assurance_facts'            => array(
+							'exact_artifact_identity'    => true,
+							'exact_commit_identity'      => true,
+							'exact_reacquisition_supported' => true,
+							'exact_release_identity'     => true,
+							'provenance_verified'        => (bool) $candidate->provenance_verified,
+							'publication_immutable'      => (bool) $candidate->publication_immutable,
+							'repository_identity_stable' => true,
+							'trusted_digest_source'      => true,
+						),
+						'canonical_update_uri'       => 'https://github.com/owner/example',
+						'channel'                    => 'stable',
+						'commit_identity'            => str_repeat( 'b', 40 ),
+						'installed_package_identity' => 'example/example.php',
+						'prerelease'                 => false,
+						'provider_code'              => 'github',
+						'release_identity'           => $candidate->provider_release_id,
+						'repository_identity'        => '123456',
+						'repository_locator'         => 'owner/example',
+						'tag'                        => $candidate->tag,
+						'target_type'                => 'plugin',
+						'version'                    => $candidate->version,
+					)
+				);
+
+				$updater_eligible = $updater_method->invoke( $updater, $descriptor );
+				$expected         = true === $candidate->publication_immutable && true === $candidate->provenance_verified;
+				self::assertSame( $expected, $updater_eligible );
+			}
 		}
 	}
 
@@ -574,6 +633,54 @@ final class ProviderContractsTest extends TestCase {
 		foreach ( array( 0, 2, 3, 4, 5 ) as $index ) {
 			self::assertSame( 'string', (string) $parameters[ $index ]->getType() );
 		}
+	}
+
+	public function test_release_one_shot_acquisition_is_an_additive_typed_capability_and_readonly_value(): void {
+		self::assertTrue( ( new \ReflectionClass( RepositoryReleaseOneShotAcquirer::class ) )->isSubclassOf( \RAN\Provider\ProviderCapability::class ) );
+		self::assertSame( array( 'acquire_release_one_shot' ), get_class_methods( RepositoryReleaseOneShotAcquirer::class ) );
+
+		$method     = new \ReflectionMethod( RepositoryReleaseOneShotAcquirer::class, 'acquire_release_one_shot' );
+		$parameters = $method->getParameters();
+		self::assertSame( RepositoryReleaseOneShotAcquisition::class, (string) $method->getReturnType() );
+		self::assertSame(
+			array( 'package_type', 'repository', 'provider_release_id', 'tag', 'channel' ),
+			array_map( static fn ( \ReflectionParameter $parameter ): string => $parameter->name, $parameters )
+		);
+		self::assertSame( RepositoryReference::class, (string) $parameters[1]->getType() );
+		foreach ( array( 0, 2, 3, 4 ) as $index ) {
+			self::assertSame( 'string', (string) $parameters[ $index ]->getType() );
+		}
+
+		$value_class = new \ReflectionClass( RepositoryReleaseOneShotAcquisition::class );
+		self::assertTrue( $value_class->isFinal() );
+		self::assertTrue( $value_class->isReadOnly() );
+		self::assertSame(
+			array( 'inspection', 'artifact' ),
+			array_map(
+				static fn ( \ReflectionProperty $property ): string => $property->name,
+				$value_class->getProperties( \ReflectionProperty::IS_PUBLIC )
+			)
+		);
+		self::assertSame( RepositoryReleaseInspection::class, (string) $value_class->getProperty( 'inspection' )->getType() );
+		self::assertSame( RepositoryReleaseArtifact::class, (string) $value_class->getProperty( 'artifact' )->getType() );
+
+		$inspection = new RepositoryReleaseInspection(
+			'42',
+			'v1.2.3',
+			'1.2.3',
+			str_repeat( 'a', 40 ),
+			'example',
+			'example.php',
+			'v2:' . str_repeat( 'b', 64 ),
+			'asset-42',
+			str_repeat( 'c', 64 ),
+			true,
+			true
+		);
+		$artifact   = $this->createStub( RepositoryReleaseArtifact::class );
+		$acquired   = new RepositoryReleaseOneShotAcquisition( $inspection, $artifact );
+		self::assertSame( $inspection, $acquired->inspection );
+		self::assertSame( $artifact, $acquired->artifact );
 	}
 
 	public function test_release_artifact_is_one_shot_and_path_free(): void {

@@ -64,14 +64,16 @@ Administration surfaces use a dialog only for:
    place** (for example, adding or editing a credential or webhook secret).
 2. **One decision about one thing that has no natural place on the page** (for
    example, deleting a credential, removing a webhook, deleting a webhook
-   secret, discarding unsaved changes, Review release, or Branch Reinstall).
+   secret, discarding unsaved changes, Review release, Branch Reinstall, or the
+   final confirmation of Switch to releases and Switch to branch — owner ruling
+   2026-12-09 on `#1652`; Step 1 and Branch readiness stay inline in the card,
+   and server-rendered inline confirmation remains the no-JS fallback).
 3. **Read-only details that would crowd the page** (for example, Extension
    details, Release setup guide, or Manual setup).
 
 Do not use a dialog for a step in a flow that already lives on the page
-(switching update sources, repository lookup, or package install) or for a
-second confirmation where the page already confirms inline (the danger-zone
-removal checkbox).
+(repository lookup or package install) or for a second confirmation where the
+page already confirms inline (the danger-zone removal checkbox).
 
 - **Component choice (`@wordpress/ui` 0.26.0):** use `AlertDialog` through
   `ranBoosterOpenDialog.confirm` for destructive or irreversible confirmations

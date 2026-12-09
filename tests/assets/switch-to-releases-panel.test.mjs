@@ -1014,6 +1014,7 @@ function fakeSwitchDialog(dialogs) {
 			content,
 			options,
 			isOpen: true,
+			torndown: false,
 			close() {
 				if (!handle.isOpen) {
 					return;
@@ -1028,6 +1029,7 @@ function fakeSwitchDialog(dialogs) {
 				}
 			},
 			teardown() {
+				handle.torndown = true;
 				handle.close();
 			},
 		};
@@ -2624,7 +2626,7 @@ test('nested Advanced: release track disclosure does not confuse outer open stat
 	}
 });
 
-test('Dialog confirmation renders What changes and primary-first Dialog footer actions', async () => {
+test('Dialog confirmation renders What changes and [Cancel] [Action] Dialog footer order', async () => {
 	const env = bootSwitchRuntime({
 		domOptions: {
 			hasKept: true,
@@ -2669,11 +2671,11 @@ test('Dialog confirmation renders What changes and primary-first Dialog footer a
 	const buttons = footer.querySelectorAll('button');
 	assert.equal(buttons.length, 2);
 	assert.equal(
-		buttons[0].getAttribute('data-ran-booster-switch-confirm'),
+		buttons[0].getAttribute('data-ran-booster-switch-dialog-cancel'),
 		''
 	);
 	assert.equal(
-		buttons[1].getAttribute('data-ran-booster-switch-dialog-cancel'),
+		buttons[1].getAttribute('data-ran-booster-switch-confirm'),
 		''
 	);
 
@@ -3411,6 +3413,61 @@ test('Step 2 install button shows focusable progress and ignores repeat presses 
 		false,
 		'A failed switch closes the Dialog so the page error shows.'
 	);
+	assert.equal(
+		dialog.torndown,
+		true,
+		'A failed switch tears down synchronously so page error focus is not blocked by inert.'
+	);
+});
+
+test('Dialog does not trap the user when HX-Location follow-up fails to start or requestSubmit throws/no-ops', async () => {
+	// 1. HX-Location follow-up never starts (targetError / vetoed beforeSend).
+	const first = await bootStepTwo();
+	first.confirmBtn.dispatchClick();
+	const post = {
+		status: 200,
+		getResponseHeader: (name) =>
+			name === 'HX-Location' ? '{"path":"/wp-admin/"}' : null,
+	};
+	first.env.doc.dispatchDocumentEvent('htmx:beforeSend', {
+		elt: first.env.form,
+		xhr: post,
+	});
+	first.env.doc.dispatchDocumentEvent('htmx:beforeOnLoad', {
+		elt: first.env.form,
+		xhr: post,
+	});
+	// No follow-up htmx:beforeSend arrives before POST afterRequest.
+	first.env.doc.dispatchDocumentEvent('htmx:afterRequest', {
+		elt: first.env.form,
+		xhr: post,
+		successful: true,
+	});
+	assert.equal(first.confirmBtn.getAttribute('aria-busy'), null);
+	assert.equal(first.dialog.options.canClose(), true);
+	assert.equal(first.dialog.isOpen, false);
+
+	// 2. form.requestSubmit() throws synchronously.
+	const second = await bootStepTwo();
+	second.env.form.requestSubmit = () => {
+		throw new Error('Invalid submitter');
+	};
+	second.confirmBtn.dispatchClick();
+	assert.equal(second.confirmBtn.getAttribute('aria-busy'), null);
+	assert.equal(second.dialog.options.canClose(), true);
+	second.dialog.dismiss();
+	assert.equal(second.dialog.isOpen, false);
+
+	// 3. form.requestSubmit() silently no-ops without firing submit.
+	const third = await bootStepTwo();
+	third.env.form.requestSubmit = () => {};
+	third.confirmBtn.dispatchClick();
+	assert.equal(third.confirmBtn.getAttribute('aria-busy'), 'true');
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	assert.equal(third.confirmBtn.getAttribute('aria-busy'), null);
+	assert.equal(third.dialog.options.canClose(), true);
+	third.dialog.dismiss();
+	assert.equal(third.dialog.isOpen, false);
 });
 
 test('Step 2 install progress holds through the HX-Location page load and clears on bfcache restore', async () => {

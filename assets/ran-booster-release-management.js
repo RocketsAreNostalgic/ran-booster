@@ -2459,18 +2459,40 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 	}
 
-	// A submit that was cancelled before any request started leaves the button
-	// idle again. One left to the browser keeps its progress while it navigates.
-	function watchSwitchProgressSubmit(record) {
+	// A submit that was cancelled or silently failed to dispatch before any
+	// request started leaves the button idle again. One left to the browser
+	// keeps its progress while it navigates.
+	function watchSwitchProgressSubmit(record, requireSubmitEvent = false) {
 		setTimeout(() => {
+			if (switchProgress.get(record.form) !== record || record.xhr) {
+				return;
+			}
 			if (
-				switchProgress.get(record.form) === record &&
-				!record.xhr &&
-				record.event?.defaultPrevented
+				record.event?.defaultPrevented ||
+				(requireSubmitEvent && !record.event)
 			) {
 				releaseSwitchProgress(record.form);
 			}
 		}, 0);
+	}
+
+	function submitHeldSwitchForm(form, record, submitFn) {
+		try {
+			submitFn();
+		} catch {
+			if (switchProgress.get(form) === record) {
+				releaseSwitchProgress(form);
+			}
+			return;
+		}
+		if (
+			typeof form.requestSubmit === 'function' &&
+			switchProgress.get(form) === record &&
+			!record.event &&
+			!record.xhr
+		) {
+			watchSwitchProgressSubmit(record, true);
+		}
 	}
 
 	function noteSwitchProgressSubmit(event) {
@@ -2607,22 +2629,34 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		if (!record) {
 			return;
 		}
+		// htmx issues an HX-Location follow-up GET synchronously before the
+		// POST's afterRequest. Hold only when that follow-up was actually sent,
+		// so a targetError or vetoed follow-up never traps the modal open.
 		if (
 			event.type !== 'htmx:onLoadError' &&
 			record.xhr === xhr &&
-			record.followUp
+			record.followUp &&
+			record.followUpXhr
 		) {
 			return;
 		}
-		if (
+		const succeeded =
 			event.type !== 'htmx:onLoadError' &&
-			record.followUpXhr === xhr &&
-			event.detail?.successful
-		) {
+			Boolean(event.detail?.successful);
+		if (succeeded && record.followUpXhr === xhr) {
 			switchScrollSettle = { xhr, scrollY: record.scrollY };
 		}
 		releaseSwitchProgress(record.form);
-		record.onEnd?.();
+		record.onEnd?.({ succeeded });
+	}
+
+	function releaseUnstartedFollowUpProgress() {
+		for (const record of [...switchProgress.values()]) {
+			if (record.followUp && !record.followUpXhr) {
+				releaseSwitchProgress(record.form);
+				record.onEnd?.({ succeeded: false });
+			}
+		}
 	}
 
 	// A switch ends by loading the page again. Load it in place and keep the
@@ -2753,6 +2787,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 	document.addEventListener('htmx:beforeOnLoad', noteSwitchProgressResponse);
 	document.addEventListener('htmx:afterRequest', finishSwitchProgressRequest);
 	document.addEventListener('htmx:onLoadError', finishSwitchProgressRequest);
+	document.addEventListener(
+		'htmx:targetError',
+		releaseUnstartedFollowUpProgress
+	);
 	document.addEventListener('htmx:beforeSwap', holdSwitchFollowUpScroll);
 	document.addEventListener('htmx:afterSettle', restoreSwitchScroll);
 	window.addEventListener?.('pageshow', releaseSwitchProgressOnRestore);
@@ -3701,7 +3739,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			'data-ran-booster-switch-dialog-cancel',
 			__('Cancel', 'ran-booster')
 		);
-		footer.append(confirmButton, cancelButton);
+		footer.append(cancelButton, confirmButton);
 
 		const scrollY = window.scrollY;
 		const handle = openSwitchDialog(
@@ -3747,14 +3785,22 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				(candidate.version_relationship ||
 					candidate.relationship ||
 					relationship) === 'older';
-			holdSwitchProgress(form, button, {
+			const progress = holdSwitchProgress(form, button, {
 				label: submitter?.getAttribute?.('data-ran-booster-busy-label'),
 				message: submitter?.getAttribute?.(
 					'data-ran-booster-busy-message'
 				),
 				others: stepControls,
 				scrollY,
-				onEnd: () => handle.close(),
+				onEnd: ({ succeeded } = {}) => {
+					if (succeeded) {
+						handle.close();
+					} else if (typeof handle.teardown === 'function') {
+						handle.teardown();
+					} else {
+						handle.close();
+					}
+				},
 			});
 			setHiddenInputs(form, {
 				switch_release_choice: choice,
@@ -3777,7 +3823,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 							confirmed_older_release_nonce: null,
 						}),
 			});
-			submitSwitchForm(form, submitter, true);
+			submitHeldSwitchForm(form, progress, () =>
+				submitSwitchForm(form, submitter, true)
+			);
 		}
 		confirmButton.addEventListener('click', () =>
 			installChoice(
@@ -4102,6 +4150,8 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			typeof data.installed_version === 'string' &&
 			data.installed_version &&
 			['newer', 'same', 'older'].includes(data.relationship) &&
+			typeof data.return_nonce === 'string' &&
+			data.return_nonce &&
 			typeof data.confirmed_return_nonce === 'string' &&
 			data.confirmed_return_nonce
 		);
@@ -4293,7 +4343,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			'data-ran-booster-switch-dialog-cancel',
 			__('Cancel', 'ran-booster')
 		);
-		footer.append(confirm, cancel);
+		footer.append(cancel, confirm);
 
 		const scrollY = window.scrollY;
 		const handle = openSwitchDialog(review, host, form, body, footer, {
@@ -4314,7 +4364,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			if (switchProgress.has(form) || !consent.checkbox.checked) {
 				return;
 			}
-			holdSwitchProgress(form, confirm, {
+			const progress = holdSwitchProgress(form, confirm, {
 				message: __(
 					'Switching to Branch. This can take a few seconds.',
 					'ran-booster'
@@ -4322,7 +4372,15 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				label: __('Switching…', 'ran-booster'),
 				others: [consent.checkbox, cancel, review, ...others],
 				scrollY,
-				onEnd: () => handle.close(),
+				onEnd: ({ succeeded } = {}) => {
+					if (succeeded) {
+						handle.close();
+					} else if (typeof handle.teardown === 'function') {
+						handle.teardown();
+					} else {
+						handle.close();
+					}
+				},
 			});
 			if (typeof data.return_nonce === 'string' && data.return_nonce) {
 				setHiddenInput(form, '_wpnonce', data.return_nonce);
@@ -4337,7 +4395,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				confirmed_return_nonce: data.confirmed_return_nonce,
 				confirm_older_branch: isOlder ? '1' : null,
 			});
-			submitReturnForm(form, true);
+			submitHeldSwitchForm(form, progress, () =>
+				submitReturnForm(form, true)
+			);
 		});
 	}
 
@@ -4352,6 +4412,32 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			'[data-ran-booster-return-step="confirm"]'
 		);
 		const fromHeight = options.focusBranch ? switchPanelHeight(panel) : 0;
+		if (
+			confirmStep &&
+			!panel.querySelector?.(
+				'[data-ran-booster-return-webhook-readiness]'
+			)
+		) {
+			const existingItems = Array.from(
+				confirmStep.querySelectorAll?.(
+					'.ran-booster-readiness-list > li'
+				) || []
+			).slice(2);
+			if (existingItems.length > 0) {
+				const tpl = document.createElement('template');
+				tpl.setAttribute(
+					'data-ran-booster-return-webhook-readiness',
+					''
+				);
+				existingItems.forEach((item) => {
+					const clone = item.cloneNode?.(true);
+					if (clone && tpl.content?.appendChild) {
+						tpl.content.appendChild(clone);
+					}
+				});
+				panel.appendChild?.(tpl);
+			}
+		}
 		if (confirmStep) {
 			confirmStep.replaceChildren();
 			confirmStep.hidden = true;

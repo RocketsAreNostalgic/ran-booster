@@ -909,6 +909,7 @@ function fakeSwitchDialog(dialogs) {
 			content,
 			options,
 			isOpen: true,
+			torndown: false,
 			close() {
 				if (!handle.isOpen) {
 					return;
@@ -920,6 +921,10 @@ function fakeSwitchDialog(dialogs) {
 				if (options.canClose?.() !== false) {
 					handle.close();
 				}
+			},
+			teardown() {
+				handle.torndown = true;
+				handle.close();
 			},
 		};
 		dialogs.push(handle);
@@ -1160,15 +1165,23 @@ test('a downgrade needs the database consent, and Cancel or Change branch clear 
 	);
 	consent.checked = true;
 	consent.dispatchChange();
-	const confirm = dialog.options.footer.querySelector(
-		'[data-ran-booster-return-confirm-submit]'
+	const footerButtons = dialog.options.footer.children;
+	assert.equal(footerButtons.length, 2);
+	assert.equal(
+		footerButtons[0].getAttribute('data-ran-booster-switch-dialog-cancel'),
+		''
 	);
+	assert.equal(
+		footerButtons[1].getAttribute('data-ran-booster-return-confirm-submit'),
+		''
+	);
+	const confirm = footerButtons[1];
 	assert.equal(confirm.textContent, 'Switch and downgrade to 0.9.0');
 	confirm.click();
 	assert.equal(submits[0].confirm_older_branch, '1');
 	assert.equal(submits[0].confirmed_branch_older, '1');
 
-	// A failed switch closes the Dialog and leaves no confirmation behind.
+	// A failed switch tears down the Dialog synchronously and leaves no confirmation behind.
 	const xhr = { status: 500, getResponseHeader: () => null };
 	env.fireDocumentEvent('htmx:beforeSend', { elt: env.form, xhr });
 	env.fireDocumentEvent('htmx:afterRequest', {
@@ -1177,6 +1190,7 @@ test('a downgrade needs the database consent, and Cancel or Change branch clear 
 		successful: false,
 	});
 	assert.equal(dialog.isOpen, false);
+	assert.equal(dialog.torndown, true);
 	assert.equal(
 		env.form.querySelector('input[type="hidden"][name="confirm_return"]'),
 		null
@@ -1217,6 +1231,88 @@ test('a failed branch check reports inline and keeps Step 1', async () => {
 	assert.equal(env.confirmStep.hidden, true);
 	assert.equal(env.submitButton.getAttribute('aria-busy'), null);
 	assert.equal(dialogs.length, 0);
+
+	// A preflight payload missing return_nonce fails closed and stays on Step 1.
+	const noNonceEnv = bootPanelRuntime({
+		targetBranch: 'develop',
+		startsOpen: true,
+		async fetchImpl() {
+			return {
+				ok: true,
+				async json() {
+					return {
+						successful: true,
+						code: 'ready',
+						data: {
+							branch: 'develop',
+							commit: COMMIT_SHA,
+							short_commit: 'abcdef1',
+							branch_version: '1.2.0',
+							installed_version: '1.0.0',
+							relationship: 'newer',
+							confirmed_return_nonce: 'nonce-ok',
+						},
+					};
+				},
+			};
+		},
+		openDialogImpl: fakeSwitchDialog(dialogs),
+	});
+	await noNonceEnv.triggerSubmit();
+	assert.equal(noNonceEnv.lookupStatus.hidden, false);
+	assert.equal(noNonceEnv.chooseStep.hidden, false);
+	assert.equal(noNonceEnv.confirmStep.hidden, true);
+});
+
+test('Switch to branch Dialog does not trap the user when requestSubmit throws or no-ops', async () => {
+	const dialogs = [];
+	const env = bootPanelRuntime({
+		targetBranch: 'develop',
+		startsOpen: true,
+		async fetchImpl() {
+			return returnPreview('newer');
+		},
+		openDialogImpl: fakeSwitchDialog(dialogs),
+	});
+	env.form.requestSubmit = () => {
+		throw new Error('Detached form');
+	};
+	await env.triggerSubmit();
+	env.confirmStep.querySelector('[data-ran-booster-return-review]').click();
+	const dialog = dialogs[0];
+	const consent = dialog.content.querySelector(
+		'[data-ran-booster-switch-consent]'
+	);
+	consent.checked = true;
+	consent.dispatchChange();
+	const confirm = dialog.options.footer.querySelector(
+		'[data-ran-booster-return-confirm-submit]'
+	);
+	confirm.click();
+	assert.equal(confirm.getAttribute('aria-busy'), null);
+	assert.equal(dialog.options.canClose(), true);
+	dialog.dismiss();
+	assert.equal(dialog.isOpen, false);
+
+	// Silent requestSubmit no-op also releases progress on the next tick.
+	env.form.requestSubmit = () => {};
+	env.confirmStep.querySelector('[data-ran-booster-return-review]').click();
+	const second = dialogs[1];
+	const secondConsent = second.content.querySelector(
+		'[data-ran-booster-switch-consent]'
+	);
+	secondConsent.checked = true;
+	secondConsent.dispatchChange();
+	const secondConfirm = second.options.footer.querySelector(
+		'[data-ran-booster-return-confirm-submit]'
+	);
+	secondConfirm.click();
+	assert.equal(secondConfirm.getAttribute('aria-busy'), 'true');
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	assert.equal(secondConfirm.getAttribute('aria-busy'), null);
+	assert.equal(second.options.canClose(), true);
+	second.dismiss();
+	assert.equal(second.isOpen, false);
 });
 
 test('server-rendered Step 2 wires downgrade consent checkbox, Change branch, and Cancel cleanly', () => {

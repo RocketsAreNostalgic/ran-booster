@@ -638,7 +638,7 @@ final readonly class OnboardingPresenter {
 				'url'           => $line['url'],
 				'badge'         => __( 'Paused', 'ran-booster' ),
 				'critical'      => false,
-				'type'          => '',
+				'type'          => 'paused',
 				'time'          => null,
 				'time_datetime' => null,
 			);

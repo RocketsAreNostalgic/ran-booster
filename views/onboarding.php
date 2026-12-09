@@ -332,17 +332,20 @@ $has_overview_attention        = $overview_inventory_incomplete
 							$attention_title_id      = 'ran-booster-overview-attention-item-' . (int) $attention_index . '-title';
 							$attention_condition     = (string) ( $attention_item['badge'] ?? '' );
 							$attention_condition_id  = 'ran-booster-overview-attention-item-' . (int) $attention_index . '-condition';
+							$attention_is_paused     = 'paused' === (string) ( $attention_item['type'] ?? '' );
 							$attention_describedby   = '' !== $attention_condition ? $attention_title_id . ' ' . $attention_condition_id : $attention_title_id;
 							?>
 							<li class="ran-booster-overview-attention__row" data-ran-booster-attention-severity="<?php echo $attention_is_critical ? 'critical' : 'warning'; ?>">
 								<span class="ran-booster-overview-attention__icon"><?php \RAN\Admin\Component\NoticeIcon::print_status( $attention_is_critical ? 'error' : 'warning' ); ?></span>
 								<div class="ran-booster-overview-attention__text">
 									<strong id="<?php echo esc_attr( $attention_title_id ); ?>" class="ran-booster-overview-attention__title"><?php echo esc_html( (string) $attention_item['label'] ); ?></strong>
-									<?php if ( '' !== $attention_condition ) { ?>
+									<?php if ( '' !== $attention_condition && ! $attention_is_paused ) { ?>
 										<span id="<?php echo esc_attr( $attention_condition_id ); ?>" class="ran-booster-overview-attention__condition"><?php echo esc_html( $attention_condition ); ?></span>
 									<?php } ?>
 								</div>
-								<?php if ( '' !== $attention_time ) { ?>
+								<?php if ( '' !== $attention_condition && $attention_is_paused ) { ?>
+									<span id="<?php echo esc_attr( $attention_condition_id ); ?>" class="ran-booster-overview-attention__badge"><?php \RAN\Admin\Component\StatusBadge::print_tone( $attention_condition, 'warning' ); ?></span>
+								<?php } elseif ( '' !== $attention_time ) { ?>
 									<?php if ( '' !== $attention_time_datetime ) { ?>
 										<time class="ran-booster-overview-attention__time" datetime="<?php echo esc_attr( $attention_time_datetime ); ?>"><?php echo esc_html( $attention_time ); ?></time>
 									<?php } else { ?>

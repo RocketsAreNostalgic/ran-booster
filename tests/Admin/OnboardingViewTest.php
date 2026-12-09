@@ -1093,11 +1093,16 @@ final class OnboardingViewTest extends TestCase {
 		$document = new \DOMDocument();
 		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
 		$xpath = new \DOMXPath( $document );
-		// Paused lines from #1111 sit unchanged under a rule when a source switch is off.
+		// Paused lines from #1111 sit under a rule and start with the Paused pill (#1599).
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[contains(concat(" ", normalize-space(@class), " "), " ran-booster-overview-package-policy ")])' ) );
 		$paused = '//p[contains(concat(" ", normalize-space(@class), " "), " ran-booster-overview-package-policy ")]';
 		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $paused . '/br)' ) );
-		self::assertSame( 'Branch sources off: 3 plugins, 1 theme paused', preg_replace( '/\s+/', ' ', trim( (string) $xpath->evaluate( 'string(' . $paused . ')' ) ) ) );
+		self::assertSame(
+			'Paused',
+			$xpath->evaluate( 'string(' . $paused . '/*[1][self::span and @data-ran-booster-badge and @data-ran-booster-badge-intent="medium"])' ),
+			'The Managed packages paused line starts with the warning-toned Paused StatusBadge pill.'
+		);
+		self::assertSame( 'Paused Branch sources off: 3 plugins, 1 theme paused', preg_replace( '/\s+/', ' ', trim( (string) $xpath->evaluate( 'string(' . $paused . ')' ) ) ) );
 		foreach ( array( '/settings#branch', '/plugins?paused', '/themes?paused' ) as $index => $href ) {
 			self::assertSame( $href, $xpath->evaluate( 'string(' . $paused . '/a[' . ( $index + 1 ) . ']/@href)' ) );
 		}
@@ -2013,7 +2018,7 @@ final class OnboardingViewTest extends TestCase {
 							'url'      => '/settings#branch',
 							'badge'    => 'Paused',
 							'critical' => false,
-							'type'     => '',
+							'type'     => 'paused',
 							'time'     => null,
 						),
 						array(
@@ -2046,7 +2051,20 @@ final class OnboardingViewTest extends TestCase {
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure="overview-attention" and contains(@class,"ran-booster-overview-attention--warning") and not(@data-ran-booster-ui-disclosure-tone)])' ) );
 		self::assertSame( '3 items', $xpath->evaluate( 'string(//div[@data-ran-booster-ui-disclosure="overview-attention"]//span[@data-ran-booster-ui-disclosure-meta]/span[@data-ran-booster-badge-intent="medium"])' ) );
 		self::assertSame( 3.0, $xpath->evaluate( 'count(//li[@class="ran-booster-overview-attention__row"])' ) );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//span[@class="ran-booster-overview-attention__time"])' ), 'Paused, webhook and identity rows show no time.' );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//span[@class="ran-booster-overview-attention__time"] | //time[@class="ran-booster-overview-attention__time"])' ), 'Paused, webhook and identity rows show no time.' );
+		// The lapsed Branch sources row renders a warning-toned Paused StatusBadge instead of a plain condition line (#1599); other rows keep plain condition text.
+		$lapsed_row = '//li[@class="ran-booster-overview-attention__row"][1]';
+		self::assertSame(
+			'Paused',
+			$xpath->evaluate( 'string(' . $lapsed_row . '/span[@id="ran-booster-overview-attention-item-0-condition" and @class="ran-booster-overview-attention__badge"]/span[@data-ran-booster-badge and @data-ran-booster-badge-intent="medium"])' )
+		);
+		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $lapsed_row . '//span[@class="ran-booster-overview-attention__condition"])' ) );
+		self::assertSame(
+			'ran-booster-overview-attention-item-0-title ran-booster-overview-attention-item-0-condition',
+			$xpath->evaluate( 'string(' . $lapsed_row . '/a[@href="/settings#branch"]/@aria-describedby)' )
+		);
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//li[@class="ran-booster-overview-attention__row"][position() > 1]//*[@data-ran-booster-badge])' ), 'Non-paused attention rows keep plain condition text with no badges.' );
+		self::assertSame( 2.0, $xpath->evaluate( 'count(//li[@class="ran-booster-overview-attention__row"][position() > 1]//span[@class="ran-booster-overview-attention__condition"])' ) );
 
 		// Managed packages proportion bars are aria-hidden, omit zero-count states (Inactive omitted from WordPress), and use neutral for Automatic, unavailable.
 		self::assertSame( 3.0, $xpath->evaluate( 'count(//div[@class="ran-booster-overview-proportion-bar" and @aria-hidden="true"])' ) );

@@ -260,15 +260,19 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertStringContainsString( $available ? 'aria-disabled="false"' : 'aria-disabled="true"', $tag, $label );
 		}
 
-		// A paused package stays unavailable whatever the policy select says, with the pause as its reason.
+		// A paused package keeps Reinstall enabled so clicking it refuses with the linked paused sentence (#1599, #1146).
 		$package_paused      = true;
 		$package_paused_text = 'Updates are paused by a <a href="/settings">site setting</a>.';
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/reinstall.php';
 		$html = (string) ob_get_clean();
-		self::assertStringContainsString( 'data-ran-booster-reinstall-capable="0"', $html );
-		self::assertStringContainsString( 'title="Updates are paused by a site setting."', $html );
-		self::assertStringContainsString( 'role="tooltip" hidden>Updates are paused by a site setting.</span>', $html );
+		$tag  = preg_match( '/<button\b[^>]*data-ran-booster-settings-reinstall[^>]*>/s', $html, $matches ) ? $matches[0] : '';
+		self::assertNotSame( '', $tag );
+		self::assertSame( 0, preg_match( '/\sdisabled(\s|>)/', $tag ) );
+		self::assertStringContainsString( 'aria-disabled="false"', $tag );
+		self::assertStringContainsString( 'data-ran-booster-reinstall-capable="1"', $tag );
+		self::assertStringContainsString( 'data-update-can-run="1"', $tag );
+		self::assertStringNotContainsString( 'Updates are paused by a site setting.', $html );
 
 		// An unavailable provider states that reason instead of telling the operator to change Updates.
 		$package_paused             = false;

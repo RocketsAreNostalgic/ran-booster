@@ -885,6 +885,7 @@ final class OverviewPresenterTest extends TestCase {
 			$attention = $this->present( $this->plugins( array() ), $this->themes( array() ), paused_counts: $counts )['attention'];
 			self::assertSame( array( 'Branch sources were allowed for another site address' ), array_column( $attention['items'], 'label' ), 'The count lives only in the card.' );
 			self::assertSame( array( 'Paused' ), array_column( $attention['items'], 'badge' ) );
+			self::assertSame( array( 'paused' ), array_column( $attention['items'], 'type' ) );
 			self::assertSame( array( false ), array_column( $attention['items'], 'critical' ) );
 			self::assertSame( array( null ), array_column( $attention['items'], 'time' ), 'Paused rows are settings, not events, and show no time.' );
 			self::assertStringEndsWith( 'page=ran-booster-settings#ran-booster-general-branch_sources', $attention['items'][0]['url'] );

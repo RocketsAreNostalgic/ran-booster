@@ -453,19 +453,9 @@
 		inline-size: 100%;
 	}
 
-	.ran-booster-repository-picker__modes {
-		grid-template-columns: minmax(0, 1fr);
-	}
-
-	.ran-booster-repository-picker__public-search-fields {
+	.ran-booster-repository-picker__toolbar {
 		align-items: stretch;
 		flex-direction: column;
-	}
-
-	.ran-booster-repository-picker__repository {
-		align-items: flex-start;
-		flex-direction: column;
-		gap: var(--ran-booster-space-3);
 	}
 }
 

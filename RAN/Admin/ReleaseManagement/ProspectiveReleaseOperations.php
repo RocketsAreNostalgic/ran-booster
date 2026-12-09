@@ -223,7 +223,6 @@ final class ProspectiveReleaseOperations {
 			'repository'                          => 201,
 			'credential_id'                       => 64,
 			'branch'                              => 191,
-			'public_lookup_profile_id'            => 64,
 			'provider_repository_id'              => 191,
 			'provider_repository_identity_source' => 16,
 		);
@@ -246,9 +245,6 @@ final class ProspectiveReleaseOperations {
 			|| ( isset( $safe['credential_id'] )
 				&& '' !== $safe['credential_id']
 				&& 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $safe['credential_id'] ) )
-			|| ( isset( $safe['public_lookup_profile_id'] )
-				&& '' !== $safe['public_lookup_profile_id']
-				&& 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $safe['public_lookup_profile_id'] ) )
 			|| ( isset( $safe['provider_repository_identity_source'] )
 				&& ! in_array( $safe['provider_repository_identity_source'], array( 'manual', 'picker' ), true ) ) ) {
 			return null;

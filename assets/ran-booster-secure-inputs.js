@@ -1047,10 +1047,21 @@
 			}
 		});
 		const secret = form.elements['ran_booster[secret]'];
-		if (secret && secret.required && secret.value.trim() === '') {
+		const requireSecret =
+			form.elements['ran_booster[require_secret]']?.value === '1';
+		if (
+			secret &&
+			(secret.required || requireSecret) &&
+			secret.value.trim() === ''
+		) {
 			errors.push({
 				control: secret,
-				message: __('Enter the credential secret.', 'ran-booster'),
+				message: requireSecret
+					? __(
+							'Enter a new credential secret to replace the saved one.',
+							'ran-booster'
+						)
+					: __('Enter the credential secret.', 'ran-booster'),
 			});
 		}
 		return errors;
@@ -1204,6 +1215,12 @@
 		});
 		cancel.addEventListener('click', (event) => {
 			if (dialog && !editor.contains(form)) {
+				const hasReturnPage = Boolean(
+					form.elements['ran_booster[return_page]']?.value
+				);
+				if (hasReturnPage && cancel.href) {
+					return;
+				}
 				event.preventDefault();
 				dialog.close();
 			}
@@ -1437,6 +1454,9 @@
 				try {
 					const cleaned = new URL(window.location.href);
 					cleaned.searchParams.delete('replace_credential');
+					cleaned.searchParams.delete('require_secret');
+					cleaned.searchParams.delete('return_page');
+					cleaned.searchParams.delete('return_repository');
 					if (cleaned.hash === '#ran-booster-credential-editor') {
 						cleaned.hash = '';
 					}
@@ -2019,6 +2039,14 @@
 					credentialType
 				);
 		modal.querySelector('.ran-booster-secret-input').required = !isEdit;
+		const requireSecretInput = form.elements['ran_booster[require_secret]'];
+		if (requireSecretInput) {
+			requireSecretInput.value = '';
+		}
+		const returnPageInput = form.elements['ran_booster[return_page]'];
+		if (returnPageInput) {
+			returnPageInput.value = '';
+		}
 
 		if (modalKind === 'access') {
 			const secretHelp = modal.querySelector('[data-access-secret-help]');

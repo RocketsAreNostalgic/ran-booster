@@ -553,7 +553,7 @@ final class InstallSubfolderValidationTest extends TestCase {
 
 		self::assertStringNotContainsString( '.ran-booster-validity-indicator', $primitives );
 		self::assertStringContainsString( 'margin-block: var(--wpds-dimension-gap-sm) 0;', $primitives );
-		self::assertStringContainsString( '#ran-booster-repository-subdirectory[aria-invalid="true"]', $primitives );
+		self::assertMatchesRegularExpression( '/\.ran-booster-admin\s+\.ran-booster-settings-field\s+:is\(input, select, textarea\)\[aria-invalid="true"\]/', $primitives );
 		self::assertStringContainsString( 'border-color: var(--wpds-color-stroke-interactive-error);', $primitives );
 		self::assertStringContainsString( 'border-color: var(--wpds-color-stroke-interactive-error-active);', $primitives );
 	}

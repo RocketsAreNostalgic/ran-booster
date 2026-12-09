@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import vm from 'node:vm';
 
 const source = fs.readFileSync(
 	new URL('../../assets/ran-booster-repository-picker.js', import.meta.url),
@@ -59,20 +58,29 @@ const repositoryPickerStorage = loadFunction('repositoryPickerStorage');
 const restoreRepositoryPickerProvider = loadFunction(
 	'restoreRepositoryPickerProvider'
 );
-const autoOpenRepositoryPicker = loadFunction('autoOpenRepositoryPicker');
 const updateRepositoryPickerAvailability = loadFunction(
 	'updateRepositoryPickerAvailability',
-	{ pickerComponentsAvailable: true, __: (text) => text }
+	{ __: (text) => text }
 );
-const repositoryPickerPublicProfileValue = loadFunction(
-	'repositoryPickerPublicProfileValue'
-);
-const repositoryPickerPublicProfiles = loadFunction(
-	'repositoryPickerPublicProfiles'
-);
-const repositoryPickerShowsCredentialsNotice = loadFunction(
-	'repositoryPickerShowsCredentialsNotice'
-);
+const normalizeInstallReturnState = loadFunction('normalizeInstallReturnState');
+const buildCredentialActionUrl = loadFunction('buildCredentialActionUrl', {
+	window: {
+		location: {
+			href: 'https://example.test/wp-admin/network/admin.php?page=ran-booster-plugins-create',
+		},
+	},
+});
+const isValidRepositoryFormat = loadFunction('isValidRepositoryFormat');
+const isBranchAutoFilled = loadFunction('isBranchAutoFilled');
+const applyAutoFilledBranch = loadFunction('applyAutoFilledBranch', {
+	isBranchAutoFilled,
+});
+const clearAutoFilledBranch = loadFunction('clearAutoFilledBranch', {
+	isBranchAutoFilled,
+});
+const markBranchManuallyEdited = loadFunction('markBranchManuallyEdited');
+const setFieldValidityError = loadFunction('setFieldValidityError');
+const clearFieldValidityError = loadFunction('clearFieldValidityError');
 
 function memoryStorage(initialValue = null) {
 	const values = new Map();
@@ -87,6 +95,9 @@ function memoryStorage(initialValue = null) {
 		setItem(key, value) {
 			values.set(key, value);
 		},
+		removeItem(key) {
+			values.delete(key);
+		},
 		value() {
 			return values.get('ran-booster-repository-picker');
 		},
@@ -98,13 +109,9 @@ function formFixture(attributes, providerValue = 'gh') {
 		options: [{ value: 'gh' }, { value: 'bb' }],
 		value: providerValue,
 	};
-	let clickCount = 0;
 	const button = {
 		disabled: false,
 		hidden: false,
-		click() {
-			clickCount += 1;
-		},
 	};
 
 	return {
@@ -120,34 +127,20 @@ function formFixture(attributes, providerValue = 'gh') {
 			},
 		},
 		input,
-		clickCount() {
-			return clickCount;
-		},
 	};
 }
 
-test('picker state round-trips only allowlisted current-tab context', () => {
+test('picker state round-trips only allowlisted current-tab context without credentials or secrets', () => {
 	const storage = memoryStorage();
 	const state = {
-		version: 2,
+		version: 3,
 		lastProvider: 'gh',
 		providers: {
 			gh: {
-				mode: 'public',
-				accessible: {
-					credentialId: 'classic-pat',
-					filter: 'agency/',
-					secret: 'must-not-survive',
-				},
-				public: {
-					identity: 'profile',
-					profileId: 'public-api',
-					owner: 'agency',
-					filter: 'plugin',
-					repositories: [{ locator: 'agency/private-plugin' }],
-				},
-				selectedRepository: 'agency/private-plugin',
-				branch: 'main',
+				filter: 'plugin',
+				secret: 'must-not-survive',
+				credentialId: 'must-not-survive',
+				repositories: [{ locator: 'agency/private-plugin' }],
 			},
 		},
 	};
@@ -156,56 +149,31 @@ test('picker state round-trips only allowlisted current-tab context', () => {
 
 	const stored = JSON.parse(storage.value());
 	assert.deepEqual(stored, {
-		version: 2,
+		version: 3,
 		lastProvider: 'gh',
 		providers: {
 			gh: {
-				mode: 'public',
-				accessible: {
-					credentialId: 'classic-pat',
-					filter: 'agency/',
-				},
-				public: {
-					identity: 'profile',
-					profileId: 'public-api',
-					owner: 'agency',
-					filter: 'plugin',
-				},
+				filter: 'plugin',
 			},
 		},
 	});
 	assert.deepEqual(readRepositoryPickerState(storage), stored);
 	assert.doesNotMatch(
 		storage.value(),
-		/secret|repositories|selectedRepository|branch|private-plugin/
+		/secret|repositories|credentialId|private-plugin/
 	);
 });
 
-test('provider and mode context remain independent', () => {
+test('provider filter context remains independent per provider', () => {
 	const state = emptyRepositoryPickerState();
 	const github = repositoryPickerProviderState(state, 'gh');
 	const bitbucket = repositoryPickerProviderState(state, 'bb');
 
-	assert.equal(
-		github.mode,
-		'public',
-		'first use must default to the public repository search'
-	);
-	github.mode = 'accessible';
-	github.accessible.credentialId = 'github-pat';
-	github.accessible.filter = 'github-org/';
-	github.public.owner = 'github-public';
-	github.public.filter = 'docs';
-	bitbucket.mode = 'public';
-	bitbucket.accessible.filter = 'workspace/private';
-	bitbucket.public.owner = 'workspace';
-	bitbucket.public.filter = 'theme';
+	github.filter = 'docs';
+	bitbucket.filter = 'theme';
 
-	assert.equal(state.providers.gh.accessible.filter, 'github-org/');
-	assert.equal(state.providers.gh.public.filter, 'docs');
-	assert.equal(state.providers.bb.accessible.filter, 'workspace/private');
-	assert.equal(state.providers.bb.public.filter, 'theme');
-	assert.equal(state.providers.gh.accessible.credentialId, 'github-pat');
+	assert.equal(state.providers.gh.filter, 'docs');
+	assert.equal(state.providers.bb.filter, 'theme');
 });
 
 test('malformed, stale-version, and unavailable storage degrade to defaults', () => {
@@ -215,7 +183,7 @@ test('malformed, stale-version, and unavailable storage degrade to defaults', ()
 	);
 	assert.deepEqual(
 		readRepositoryPickerState(
-			memoryStorage(JSON.stringify({ version: 1, lastProvider: 'gh' }))
+			memoryStorage(JSON.stringify({ version: 2, lastProvider: 'gh' }))
 		),
 		emptyRepositoryPickerState()
 	);
@@ -311,7 +279,7 @@ test('a fixed Edit provider is a hidden input without options and never throws',
 	assert.equal(edit.input.value, 'gh');
 });
 
-test('a locked Edit picker button stays disabled whatever the provider supports', () => {
+test('a locked Edit lookup button stays disabled whatever the provider supports', () => {
 	const attributes = new Set(['data-ran-booster-repository-locked']);
 	const button = {
 		disabled: true,
@@ -321,298 +289,322 @@ test('a locked Edit picker button stays disabled whatever the provider supports'
 	};
 	const form = { querySelector: () => button };
 
-	updateRepositoryPickerAvailability(form, { browse: true });
+	updateRepositoryPickerAvailability(form, { available: true, browse: true });
 	assert.equal(button.disabled, true);
 	assert.equal(button.hidden, false);
 	assert.equal(button.title, '');
 
 	attributes.clear();
-	updateRepositoryPickerAvailability(form, { browse: true });
+	updateRepositoryPickerAvailability(form, { available: true, browse: true });
 	assert.equal(button.disabled, false);
 });
 
-test('picker auto-opens only from a safe create-form marker', () => {
-	const repeat = formFixture({
-		'data-ran-booster-package-create': '1',
-		'data-ran-booster-open-picker': '1',
-	});
-	assert.equal(autoOpenRepositoryPicker(repeat.form), true);
-	assert.equal(repeat.clickCount(), 1);
-
-	const ordinaryCreate = formFixture({
-		'data-ran-booster-package-create': '1',
-		'data-ran-booster-open-picker': '0',
-	});
-	assert.equal(autoOpenRepositoryPicker(ordinaryCreate.form), false);
-	assert.equal(ordinaryCreate.clickCount(), 0);
-
-	const edit = formFixture({
-		'data-ran-booster-open-picker': '1',
-	});
-	assert.equal(autoOpenRepositoryPicker(edit.form), false);
-	assert.equal(edit.clickCount(), 0);
-
-	repeat.button.disabled = true;
-	assert.equal(autoOpenRepositoryPicker(repeat.form), false);
-	assert.equal(repeat.clickCount(), 1);
-});
-
-test('public lookup selector resolves anonymous, explicit, default, and stale state', () => {
+test('install return state normalizes allowlisted non-secret fields for plugins and themes only', () => {
 	assert.equal(
-		repositoryPickerPublicProfileValue(
-			{
-				supports_default: true,
-				configured_id: 'removed-profile',
-				stale: true,
-			},
-			{ identity: 'default', profileId: '' },
-			['public-api']
-		),
-		''
+		normalizeInstallReturnState({
+			version: 1,
+			page: 'ran-booster-evil',
+		}),
+		null
 	);
-	assert.equal(
-		repositoryPickerPublicProfileValue(
-			{
-				supports_default: true,
-				configured_id: 'public-api',
-				stale: false,
-			},
-			{ identity: 'anonymous', profileId: '' },
-			['public-api']
-		),
-		''
-	);
-	assert.equal(
-		repositoryPickerPublicProfileValue(
-			{
-				supports_default: true,
-				configured_id: 'public-api',
-				stale: false,
-			},
-			{ identity: 'default', profileId: '' },
-			['public-api']
-		),
-		'public-api'
-	);
-	assert.equal(
-		repositoryPickerPublicProfileValue(
-			{
-				supports_default: true,
-				configured_id: 'public-api',
-				stale: false,
-			},
-			{ identity: 'profile', profileId: 'other-profile' },
-			['public-api', 'other-profile']
-		),
-		'other-profile'
+	assert.deepEqual(
+		normalizeInstallReturnState({
+			version: 1,
+			page: 'ran-booster-themes-create',
+			provider: 'bb',
+			repository: 'workspace/private-theme',
+			credentialId: 'bb_cred',
+			branch: 'develop',
+			subdirectory: 'themes/main',
+			deploymentPolicy: 'manual',
+			dryRun: true,
+			focusField: 'credential',
+			retryLookup: true,
+			secret: 'never-persisted',
+		}),
+		{
+			version: 1,
+			page: 'ran-booster-themes-create',
+			provider: 'bb',
+			repository: 'workspace/private-theme',
+			credentialId: 'bb_cred',
+			branch: 'develop',
+			subdirectory: 'themes/main',
+			deploymentPolicy: 'manual',
+			dryRun: true,
+			focusField: 'credential',
+			retryLookup: true,
+		}
 	);
 });
 
-test('public lookup exposes only the configured search profile when defaults are supported', () => {
-	const profiles = [
-		{ id: 'public-api', configured: true },
-		{ id: 'private-repository', configured: true },
-		{ id: 'unavailable', configured: false },
-	];
+test('credential action URLs preserve multisite network-admin base and set require_secret for Replace it', () => {
+	const replaceUrl = buildCredentialActionUrl(
+		'admin.php?page=ran-booster&tab=gh&view=credentials',
+		'replace',
+		{
+			credentialId: 'cred_42',
+			returnPage: 'ran-booster-plugins-create',
+			returnRepository: 'acme/private-plugin',
+		}
+	);
+	assert.equal(
+		replaceUrl,
+		'https://example.test/wp-admin/network/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_42&require_secret=1&return_page=ran-booster-plugins-create&return_repository=acme%2Fprivate-plugin#ran-booster-credential-editor'
+	);
 
-	assert.deepEqual(
-		repositoryPickerPublicProfiles(
-			{
-				supports_default: true,
-				configured_id: 'public-api',
-				stale: false,
-			},
-			profiles
-		),
-		[profiles[0]]
+	const addUrl = buildCredentialActionUrl(
+		'admin.php?page=ran-booster&tab=bb&view=credentials',
+		'add',
+		{
+			returnPage: 'ran-booster-themes-create',
+			returnRepository: 'workspace/private-theme',
+		}
 	);
-	assert.deepEqual(
-		repositoryPickerPublicProfiles(
-			{
-				supports_default: true,
-				configured_id: 'missing',
-				stale: true,
-			},
-			profiles
-		),
-		[]
+	assert.equal(
+		addUrl,
+		'https://example.test/wp-admin/network/admin.php?page=ran-booster&tab=bb&view=credentials&add_credential=1&return_page=ran-booster-themes-create&return_repository=workspace%2Fprivate-theme#ran-booster-credential-editor'
 	);
-	assert.deepEqual(
-		repositoryPickerPublicProfiles(
-			{
-				supports_default: false,
-				configured_id: '',
-				stale: false,
-			},
-			profiles
-		),
-		[profiles[0], profiles[1]]
+
+	const connectUrl = buildCredentialActionUrl(
+		'admin.php?page=ran-booster&tab=gh&view=credentials',
+		'replace',
+		{
+			credentialId: 'cred_42',
+			returnPage: 'ran-booster-plugins-create',
+			returnRepository: 'acme/private-plugin',
+			baseHref:
+				'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&connect=acme-plugin%2Facme-plugin.php',
+		}
+	);
+	assert.match(connectUrl, /return_connect=acme-plugin%2Facme-plugin\.php/);
+
+	const relinkUrl = buildCredentialActionUrl(
+		'admin.php?page=ran-booster&tab=gh&view=credentials',
+		'add',
+		{
+			returnPage: 'ran-booster-themes-create',
+			returnRepository: 'acme/private-theme',
+			baseHref:
+				'https://example.test/wp-admin/admin.php?page=ran-booster-themes-create&relink=acme-theme&connect=ignored',
+		}
+	);
+	assert.match(relinkUrl, /return_relink=acme-theme/);
+	assert.doesNotMatch(relinkUrl, /return_connect=/);
+});
+
+test('editing repository input invalidates in-flight single-repository lookups without cancelling browse requests', () => {
+	assert.match(
+		source,
+		/\.querySelectorAll\('\.ran-booster-repository-input'\)[\s\S]*addEventListener\(\s*'input',[\s\S]*\+\+singleLookupSequence;/
+	);
+	assert.doesNotMatch(
+		source,
+		/\.querySelectorAll\('\.ran-booster-repository-input'\)[\s\S]*addEventListener\(\s*'input',[\s\S]*\+\+requestSequence;/
+	);
+	assert.match(
+		source,
+		/const currentRepository = els\.repositoryInput[\s\S]*sequence !== requestSequence \|\|\s*lookupSequence !== singleLookupSequence \|\|\s*currentRepository !== rawValue/
 	);
 });
 
-test('anonymous lookup guidance appears only when credentialed lookup can be configured', () => {
-	const lookup = {
-		supports_default: true,
-		configured_id: '',
-		stale: false,
-	};
-
+test('repository format validator accepts owner/repo and rejects malformed inputs', () => {
 	assert.equal(
-		repositoryPickerShowsCredentialsNotice(
-			lookup,
-			[],
-			'admin.php?page=ran-booster&tab=gh&view=credentials'
-		),
+		isValidRepositoryFormat('RocketsAreNostalgic/ran-booster'),
 		true
 	);
-	assert.equal(
-		repositoryPickerShowsCredentialsNotice(
-			lookup,
-			[{ id: 'public-api' }],
-			'admin.php?page=ran-booster&tab=gh&view=credentials'
-		),
-		false
-	);
-	assert.equal(
-		repositoryPickerShowsCredentialsNotice(
-			null,
-			[],
-			'admin.php?page=ran-booster&tab=fixture&view=credentials'
-		),
-		false
-	);
-	assert.equal(repositoryPickerShowsCredentialsNotice(lookup, [], ''), false);
+	assert.equal(isValidRepositoryFormat('my.org/my_repo-1'), true);
+	assert.equal(isValidRepositoryFormat(''), false);
+	assert.equal(isValidRepositoryFormat('owner-only'), false);
+	assert.equal(isValidRepositoryFormat('owner/repo/extra'), false);
+	assert.equal(isValidRepositoryFormat('../repo'), false);
+	assert.equal(isValidRepositoryFormat('owner/repo with space'), false);
 });
 
-test('picker lifecycle re-fetches restored context and persists empty filters', () => {
-	assert.match(
-		source,
-		/const pickerStorage = repositoryPickerStorage\(window\)/
+test('ValidityIndicator field error helper manages aria-invalid, aria-describedby, customValidity, focus, and cleanup', () => {
+	let focused = null;
+	let customValidity = '';
+	const attrs = new Map([
+		['aria-describedby', 'ran-booster-repository-name-help'],
+	]);
+	const repoControl = {
+		getAttribute: (name) => attrs.get(name) ?? null,
+		setAttribute: (name, value) => attrs.set(name, value),
+		removeAttribute: (name) => attrs.delete(name),
+		setCustomValidity(message) {
+			customValidity = message;
+		},
+		checkValidity() {
+			return customValidity === '';
+		},
+		focus() {
+			focused = 'repository';
+		},
+	};
+	const credControl = {
+		focus() {
+			focused = 'credential';
+		},
+	};
+	let spanText = '';
+	const span = {
+		replaceChildren() {
+			spanText = '';
+		},
+	};
+	const errorEl = {
+		id: 'ran-booster-repository-name-error',
+		hidden: true,
+		querySelector: (selector) => (selector === 'span' ? span : null),
+	};
+
+	setFieldValidityError(
+		repoControl,
+		errorEl,
+		() => {
+			spanText = 'Not found, or private.';
+		},
+		credControl,
+		'Not found, or private.'
+	);
+
+	assert.equal(errorEl.hidden, false);
+	assert.equal(spanText, 'Not found, or private.');
+	assert.equal(attrs.get('aria-invalid'), 'true');
+	assert.equal(repoControl.checkValidity(), false);
+	assert.equal(customValidity, 'Not found, or private.');
+	assert.equal(
+		attrs.get('aria-describedby'),
+		'ran-booster-repository-name-error ran-booster-repository-name-help'
+	);
+	assert.equal(focused, 'credential');
+
+	clearFieldValidityError(repoControl, errorEl);
+
+	assert.equal(errorEl.hidden, true);
+	assert.equal(spanText, '');
+	assert.equal(attrs.has('aria-invalid'), false);
+	assert.equal(repoControl.checkValidity(), true);
+	assert.equal(customValidity, '');
+	assert.equal(
+		attrs.get('aria-describedby'),
+		'ran-booster-repository-name-help'
+	);
+
+	// Credential field error (401/expired) marks the select invalid so Install disables until credential changes.
+	let credValidity = '';
+	const credAttrs = new Map();
+	const credSelect = {
+		getAttribute: (name) => credAttrs.get(name) ?? null,
+		setAttribute: (name, value) => credAttrs.set(name, value),
+		removeAttribute: (name) => credAttrs.delete(name),
+		setCustomValidity(message) {
+			credValidity = message;
+		},
+		checkValidity() {
+			return credValidity === '';
+		},
+		focus() {
+			focused = 'credential-select';
+		},
+	};
+	setFieldValidityError(
+		credSelect,
+		errorEl,
+		() => {
+			spanText = 'Team key was rejected.';
+		},
+		credSelect,
+		'Team key was rejected.'
+	);
+	assert.equal(credAttrs.get('aria-invalid'), 'true');
+	assert.equal(credSelect.checkValidity(), false);
+	assert.equal(credValidity, 'Team key was rejected.');
+
+	clearFieldValidityError(credSelect, errorEl);
+	assert.equal(credAttrs.has('aria-invalid'), false);
+	assert.equal(credSelect.checkValidity(), true);
+	assert.equal(credValidity, '');
+
+	const packagesSource = fs.readFileSync(
+		new URL('../../assets/ran-booster-packages.js', import.meta.url),
+		'utf8'
 	);
 	assert.match(
-		source,
-		/currentProviderState\(\)\[\s*activeMode\s*\]\.filter = value/
+		packagesSource,
+		/const credential = form\.querySelector\(\s*'\.ran-booster-credential-input'\s*\);[\s\S]*const repositoryReady = repositoryValid && credentialValid;[\s\S]*guidance\.hidden = repositoryValid;/
 	);
-	assert.match(source, /search\.value = providerState\[activeMode\]\.filter/);
+});
+
+test('auto-filled default branch is replaced on next lookup, cleared on failure/edit, and never overwrites a typed branch', () => {
+	const branchInput = { value: '', dataset: {} };
+	const autoFilledInput = { value: '' };
+
+	// First lookup fills default branch and marks it auto-filled.
+	assert.equal(
+		applyAutoFilledBranch(branchInput, 'main', autoFilledInput),
+		true
+	);
+	assert.equal(branchInput.value, 'main');
+	assert.equal(branchInput.dataset.ranBoosterAutoBranch, '1');
+	assert.equal(autoFilledInput.value, 'main');
+
+	// Next lookup replaces the auto-filled branch with the new repository default.
+	assert.equal(
+		applyAutoFilledBranch(branchInput, 'trunk', autoFilledInput),
+		true
+	);
+	assert.equal(branchInput.value, 'trunk');
+	assert.equal(autoFilledInput.value, 'trunk');
+
+	// Failure or repository edit clears an auto-filled branch.
+	assert.equal(clearAutoFilledBranch(branchInput, autoFilledInput), true);
+	assert.equal(branchInput.value, '');
+	assert.equal(branchInput.dataset.ranBoosterAutoBranch, '');
+	assert.equal(autoFilledInput.value, '');
+
+	// User-typed branch survives both subsequent lookups and failures.
+	branchInput.value = 'release/2.0';
+	markBranchManuallyEdited(branchInput, autoFilledInput);
+	assert.equal(
+		applyAutoFilledBranch(branchInput, 'main', autoFilledInput),
+		false
+	);
+	assert.equal(branchInput.value, 'release/2.0');
+	assert.equal(clearAutoFilledBranch(branchInput, autoFilledInput), false);
+	assert.equal(branchInput.value, 'release/2.0');
+});
+
+test('owner query with a credential chosen routes to public owner browse, keeping accessible for blank field only', () => {
 	assert.match(
 		source,
-		/loadRepositories\(\s*'public',\s*owner,\s*'',\s*lookup\.identity/
+		/if \(value && provider\.browse\) \{\s*loadRepositories\(form, 'public', value, credentialId, ''\);\s*return;\s*\}\s*if \(credentialId && provider\.browse\) \{\s*loadRepositories\(form, 'accessible', '', credentialId, ''\);\s*return;\s*\}/
 	);
+});
+
+test('Repository access change triggers live re-lookup only when a lookup has already run for the current value', () => {
 	assert.match(
 		source,
-		/function showAccessibleRepositories\(\)[\s\S]*loadRepositories\('accessible'/
+		/state\.hasRunForValue !== null &&[\s\S]*state\.hasRunForValue === currentRepo &&[\s\S]*state\.lastProvider === currentProvider\.code[\s\S]*triggerLookupAction\(form\)/
 	);
 	assert.doesNotMatch(source, /window\.localStorage|localStorage\./);
 });
 
-test('picker teardown unmounts the public root without asking a Notice to redraw', () => {
-	const events = [];
-	let connected = true;
-	const start = source.indexOf(
-		'\t\tcleanupPicker = function () {\n\t\t\tcleanupPicker = function () {};'
-	);
-	const end = source.indexOf('\n\t\tpickerButtons.forEach', start);
-	assert.ok(start >= 0 && end > start);
-	// The public-limit notice is static, so teardown has no Notice to touch:
-	// the context offers no publicLimitNotice and no CustomEvent to dispatch.
-	vm.runInNewContext(
-		'let cleanupPicker; let requestSequence = 0; let isOpen = true;' +
-			source.slice(start, end) +
-			'cleanupPicker();',
-		{
-			listeners: { abort() {} },
-			window: {},
-			flushSync: (callback) => callback(),
-			root: {
-				unmount() {
-					events.push('unmount');
-					connected = false;
-				},
-			},
-			host: { remove() {} },
-			portalContainer: { remove() {} },
-			document: { body: { classList: { remove() {} } } },
-		}
-	);
-	assert.deepEqual(events, ['unmount']);
-	assert.equal(connected, false);
-});
-
-test('the public-limit notice is created as a static Notice and shown by hidden alone', () => {
+test('replace return never overwrites Repository access and JS upgrades Look up from submit to button', () => {
 	assert.match(
 		source,
-		/window\.ranBoosterNotice\.create\('info', \{\s*className: 'ran-booster-repository-picker__public-limit-notice',\s*scope: 'global',\s*\}\)/
+		/const returnMode = url\.searchParams\.get\('return_mode'\) \|\| '';/
 	);
-	assert.doesNotMatch(source, /ui-notice-update/);
-	assert.doesNotMatch(source, /notice notice-info inline/);
-	assert.doesNotMatch(source, /data-ran-booster-ui-notice/);
+	assert.match(source, /const isReplaceReturn = returnMode === 'replace';/);
 	assert.match(
 		source,
-		/publicLimitNotice\.toggleAttribute\('hidden', !showCredentialsNotice\)/
+		/const savedCredentialId = isReplaceReturn[\s\S]*\?\s*''[\s\S]*:\s*url\.searchParams\.get\('credential_saved'\) \|\| '';/
 	);
+	assert.match(source, /\[data-ran-booster-default-submit\]/);
+	assert.match(source, /lookupButton\.type = 'button';/);
 });
 
-test('picker status speaks only while open and on change, errors assertively', () => {
-	const announceSource = fs.readFileSync(
-		new URL('../../assets/ran-booster-announce.js', import.meta.url),
-		'utf8'
-	);
-	const start = source.indexOf('\t\t// The status line is announced');
-	const end = source.indexOf('\t\tfunction resetPublicResults', start);
-	assert.ok(start >= 0 && end > start);
-	assert.doesNotMatch(source, /picker__status"[^>]*(role|aria-live)=/);
-	const spoken = [];
-	const classes = new Set();
-	const status = {
-		textContent: '',
-		classList: {
-			add: (name) => classes.add(name),
-			remove: (name) => classes.delete(name),
-		},
-	};
-	const window = {
-		wp: {
-			a11y: {
-				speak: (message, politeness) =>
-					spoken.push({ message, politeness }),
-			},
-		},
-	};
-	vm.runInNewContext(announceSource, { window });
-	const context = {
-		window,
-		status,
-		list: { replaceChildren() {} },
-		search: {},
-		setRepositoryPickerLoading() {},
-		__: (text) => text,
-		isOpen: false,
-	};
-	vm.runInNewContext(
-		'let loadedRepositories, loadedPublicLookupProfileId, partialResultMessage;' +
-			source.slice(start, end) +
-			'this.setStatus = setStatus; this.showError = showError;',
-		context
-	);
-	context.setStatus('Loading repositories…');
-	assert.deepEqual(spoken, []);
-	vm.runInNewContext('isOpen = true', context);
-	context.setStatus('Loading repositories…');
-	context.setStatus('3 repositories found.');
-	context.setStatus('3 repositories found.');
-	context.showError('');
-	assert.equal(status.textContent, 'Repositories could not be loaded.');
-	assert.ok(classes.has('ran-booster-repository-picker__status--error'));
-	assert.deepEqual(spoken, [
-		{ message: '3 repositories found.', politeness: 'polite' },
-		{
-			message: 'Repositories could not be loaded.',
-			politeness: 'assertive',
-		},
-	]);
-});
-
-test('a rate-limited picker error uses the shared sentence on the browser clock', () => {
+test('a rate-limited lookup error uses the shared sentence on the browser clock', () => {
 	const calls = [];
 	const window = {
 		ranBoosterRateLimit: {
@@ -623,26 +615,35 @@ test('a rate-limited picker error uses the shared sentence on the browser clock'
 		},
 	};
 	const getErrorMessage = loadFunction('getErrorMessage', {
-		activeMode: 'public',
 		__: (text) => text,
 		window,
 	});
 	const rateLimit = { provider: 'GitHub', retry_at: 1800003540 };
 
 	assert.equal(
-		getErrorMessage({
-			data: {
-				message:
-					'GitHub is limiting lookups from this site. Try again in about 59 minutes.',
-				rate_limit: rateLimit,
+		getErrorMessage(
+			{
+				data: {
+					message:
+						'GitHub is limiting lookups from this site. Try again in about 59 minutes.',
+					rate_limit: rateLimit,
+				},
 			},
-		}),
+			'lookup'
+		),
 		'GitHub is limiting lookups from this site. Try again after 2:14 AM.'
 	);
 	assert.deepEqual(calls, [rateLimit]);
-	// Any other failure keeps the server's sentence.
 	assert.equal(
-		getErrorMessage({ data: { message: 'Repository browsing failed.' } }),
-		'Repository browsing failed.'
+		getErrorMessage(
+			{
+				data: {
+					message:
+						'The credential lacks permission for this request.',
+				},
+			},
+			'lookup'
+		),
+		'The credential lacks permission for this request.'
 	);
 });

@@ -272,7 +272,7 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			'activate_plugins' => false,
 		);
 		foreach ( array( 'list_candidates', 'inspect', 'install' ) as $operation ) {
-			foreach ( array( 'credential_id', 'public_lookup_profile_id', '' ) as $field ) {
+			foreach ( array( 'credential_id', '' ) as $field ) {
 				$prospective = new ProspectiveReleaseFacadeDouble();
 				$request     = $this->request( $operation );
 				unset( $request['ran_booster']['credential_id'] );

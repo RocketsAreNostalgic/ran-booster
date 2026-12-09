@@ -1544,28 +1544,10 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		return array(
 			'install with a credential'             => array( 'install-plugin', null, array( 'credential_id' => 'deployment-profile' ), true ),
 			'install a theme with a credential'     => array( 'install-theme', null, array( 'credential_id' => 'deployment-profile' ), true ),
-			'install with a saved lookup profile'   => array(
-				'install-plugin',
-				null,
-				array(
-					'public_lookup_profile_id'            => 'lookup-profile',
-					'provider_repository_identity_source' => 'picker',
-				),
-				true,
-			),
 			'install anonymously'                   => array( 'install-plugin', null, array(), false ),
 			'edit to another credential'            => array( 'edit-plugin', 'deployment-profile', array( 'credential_id' => 'other-profile' ), true ),
 			'edit a theme to another credential'    => array( 'edit-theme', 'deployment-profile', array( 'credential_id' => 'other-profile' ), true ),
 			'edit a package without one to add one' => array( 'edit-plugin', null, array( 'credential_id' => 'deployment-profile' ), true ),
-			'edit with a saved lookup profile'      => array(
-				'edit-plugin',
-				'deployment-profile',
-				array(
-					'public_lookup_profile_id'            => 'lookup-profile',
-					'provider_repository_identity_source' => 'picker',
-				),
-				true,
-			),
 			'edit keeping its own credential'       => array( 'edit-plugin', 'deployment-profile', $own, false ),
 			'save and reinstall keeping its own'    => array( 'edit-plugin', 'deployment-profile', $own + array( 'reinstall_after_save' => '1' ), false ),
 			'edit clearing its credential'          => array( 'edit-plugin', 'deployment-profile', array(), false ),
@@ -1689,6 +1671,73 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		self::assertFalse( $result );
 		self::assertSame( 'package_install_failed', $dashboard->messages[0]['feedback'] );
 		self::assertSame( array( '[ran-booster] admin error notice emitted {"diagnostic_id":"ran_booster_credential_authority_missing","event":"admin_notice","source":"admin"}' ), $lines );
+	}
+
+	public function test_no_js_lookup_requires_manage_options_and_dispatches_to_wired_repository_picker(): void {
+		$provider  = new CapturingPublicLookupProvider();
+		$providers = new ProviderRegistry( array( $provider ) );
+		$secrets   = $this->createStub( SecretsFile::class );
+		$secrets->method( 'credential_profiles' )->willReturn( array() );
+		$picker     = new \RAN\Admin\RepositoryPickerController(
+			$providers,
+			$secrets,
+			new InMemoryPublicRepositoryLookupProfileStore()
+		);
+		$controller = new PackageAdminController(
+			repositories: new PackageRepositoryRequestResolver( $providers ),
+			providers: $providers,
+			repository_picker: $picker
+		);
+		$dashboard  = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'post_package_operation' );
+
+		// 1. A user with install_plugins but without manage_options is refused before any provider call.
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'install_plugins' => true,
+			'manage_options'  => false,
+		);
+		try {
+			$controller->manage(
+				$dashboard,
+				'install-plugin',
+				array(
+					'action'     => 'install-plugin',
+					'provider'   => 'gh',
+					'repository' => 'owner/example',
+					'lookup'     => '1',
+				),
+				true
+			);
+			self::fail( 'No-JS lookup must require manage_options.' );
+		} catch ( \RuntimeException $denied ) {
+			self::assertStringContainsString( 'You do not have sufficient permissions', $denied->getMessage() );
+			self::assertSame( array(), $provider->requests );
+		}
+
+		// 2. An administrator with manage_options runs lookup and records the result for the view.
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'install_plugins' => true,
+			'manage_options'  => true,
+		);
+		$result                                   = $controller->manage(
+			$dashboard,
+			'install-plugin',
+			array(
+				'action'     => 'install-plugin',
+				'provider'   => 'gh',
+				'repository' => 'owner/example',
+				'lookup'     => '1',
+			),
+			true
+		);
+
+		self::assertFalse( $result );
+		self::assertCount( 1, $provider->requests );
+		$recorded = \RAN\Admin\PackagePagePresenter::plugin()->take_install_lookup_result();
+		self::assertIsArray( $recorded );
+		self::assertTrue( $recorded['success'] );
+		self::assertSame( 'lookup', $recorded['mode'] );
+		self::assertSame( 'Repository found.', $recorded['data']['message'] ?? null );
 	}
 
 	private function message_dashboard(): Dashboard {

@@ -6,14 +6,97 @@
  * @var string $provider_code
  * @var list<array{
  *   code: string,
+ *   credentials_url?: string,
+ *   credential_example?: string,
+ *   credential_permission_hint?: string,
  *   credential_profiles: list<array{id: string, label: string, kind: string, kind_label: string, detail: string, source: string, configured: bool}>
  * }> $provider_options
  * @var string $selected_credential_id
+ * @var array<string, mixed>|null $selected_provider_option
+ * @var \RAN\Admin\PackagePagePresenter|null $package_view
+ * @var array<string, mixed>|null $install_lookup_result
+ * @var bool|null $repository_read_only
+ * @var bool|null $repository_update_uri_locked
+ * @var string|null $repository_value
  */
 
 defined( 'WPINC' ) || die;
 
-$package_field_grid = isset( $package_field_layout ) && 'grid' === $package_field_layout;
+$package_field_grid   = isset( $package_field_layout ) && 'grid' === $package_field_layout;
+$repository_read_only = isset( $repository_read_only ) && true === $repository_read_only;
+
+$active_provider_option = isset( $selected_provider_option ) && is_array( $selected_provider_option )
+	? $selected_provider_option
+	: null;
+if ( null === $active_provider_option ) {
+	foreach ( $provider_options as $candidate_provider_option ) {
+		if ( ( $candidate_provider_option['code'] ?? '' ) === $provider_code ) {
+			$active_provider_option = $candidate_provider_option;
+			break;
+		}
+	}
+}
+
+$credential_example         = is_string( $active_provider_option['credential_example'] ?? null ) && '' !== $active_provider_option['credential_example']
+	? $active_provider_option['credential_example']
+	: __( 'an access token', 'ran-booster' );
+$credential_permission_hint = is_string( $active_provider_option['credential_permission_hint'] ?? null )
+	? $active_provider_option['credential_permission_hint']
+	: '';
+
+$credential_lookup_data    = ! $repository_read_only && isset( $install_lookup_result ) && is_array( $install_lookup_result ) && false === ( $install_lookup_result['success'] ?? null ) && is_array( $install_lookup_result['data'] ?? null )
+	? $install_lookup_result['data']
+	: null;
+$has_credential_error      = null !== $credential_lookup_data && 'credential' === ( $credential_lookup_data['field'] ?? '' );
+$credential_error_reason   = $has_credential_error && is_string( $credential_lookup_data['reason'] ?? null ) ? $credential_lookup_data['reason'] : '';
+$credential_error_message  = $has_credential_error && is_string( $credential_lookup_data['message'] ?? null ) ? $credential_lookup_data['message'] : '';
+$credential_error_id       = $has_credential_error && is_string( $credential_lookup_data['credential_id'] ?? null ) ? $credential_lookup_data['credential_id'] : '';
+$credential_error_label    = $has_credential_error && is_string( $credential_lookup_data['credential_label'] ?? null ) ? $credential_lookup_data['credential_label'] : '';
+$credential_error_editable = $has_credential_error && true === ( $credential_lookup_data['credential_editable'] ?? false );
+$credential_error_expired  = $has_credential_error && is_string( $credential_lookup_data['expired_on'] ?? null ) ? $credential_lookup_data['expired_on'] : '';
+$credential_replace_url    = '';
+
+if ( $has_credential_error && $credential_error_editable && '' !== $credential_error_id ) {
+	$raw_credentials_url = is_string( $active_provider_option['credentials_url'] ?? null ) ? $active_provider_option['credentials_url'] : '';
+	if ( '' !== $raw_credentials_url ) {
+		$credentials_base = str_starts_with( $raw_credentials_url, 'admin.php?' ) && isset( $package_view ) && $package_view instanceof \RAN\Admin\PackagePagePresenter
+			? $package_view->get_admin_url() . substr( $raw_credentials_url, strlen( 'admin.php' ) )
+			: $raw_credentials_url;
+		$replace_args     = array(
+			'replace_credential' => rawurlencode( $credential_error_id ),
+			'require_secret'     => '1',
+		);
+		if ( isset( $package_view ) && $package_view instanceof \RAN\Admin\PackagePagePresenter ) {
+			$replace_args['return_page'] = rawurlencode( $package_view->get_create_page_slug() );
+		}
+		$current_repo = isset( $repository_value ) && is_string( $repository_value ) ? trim( $repository_value ) : '';
+		if ( '' !== $current_repo && \RAN\Admin\PackageConnectionEligibility::is_supported_repository( $current_repo ) ) {
+			$replace_args['return_repository'] = rawurlencode( $current_repo );
+		}
+		if ( isset( $recovery_identifier ) && is_string( $recovery_identifier ) && '' !== $recovery_identifier ) {
+			$replace_args['return_relink'] = rawurlencode( $recovery_identifier );
+		} elseif ( isset( $connect_identifier ) && is_string( $connect_identifier ) && '' !== $connect_identifier ) {
+			$replace_args['return_connect'] = rawurlencode( $connect_identifier );
+		}
+		$credential_replace_url = add_query_arg( $replace_args, $credentials_base ) . '#ran-booster-credential-editor';
+	}
+}
+
+$focus_credential_for_locked_not_found = null !== $credential_lookup_data
+	&& 'repository' === ( $credential_lookup_data['field'] ?? '' )
+	&& 'repository_not_found_or_no_access' === ( $credential_lookup_data['reason'] ?? '' )
+	&& isset( $repository_update_uri_locked )
+	&& true === $repository_update_uri_locked;
+
+$credential_described_by_parts = array();
+if ( $has_credential_error ) {
+	$credential_described_by_parts[] = 'ran-booster-credential-id-error';
+}
+$credential_described_by_parts[] = 'ran-booster-credential-id-help';
+if ( '' !== $credential_permission_hint ) {
+	$credential_described_by_parts[] = 'ran-booster-credential-permission-hint';
+}
+$credential_described_by = implode( ' ', $credential_described_by_parts );
 
 ?>
 <?php if ( $package_field_grid ) { ?>
@@ -24,7 +107,7 @@ $package_field_grid = isset( $package_field_layout ) && 'grid' === $package_fiel
 		<th scope="row"><label for="ran-booster-credential-id"><?php esc_html_e( 'Repository access', 'ran-booster' ); ?></label></th>
 		<td>
 <?php } ?>
-		<select id="ran-booster-credential-id" name="ran_booster[credential_id]" class="ran-booster-credential-input">
+		<select id="ran-booster-credential-id" name="ran_booster[credential_id]" class="ran-booster-credential-input" aria-describedby="<?php echo esc_attr( $credential_described_by ); ?>"<?php echo $has_credential_error ? ' aria-invalid="true" autofocus' : ( $focus_credential_for_locked_not_found ? ' autofocus' : '' ); ?>>
 			<option value="" <?php selected( $selected_credential_id, '' ); ?>><?php esc_html_e( 'Default / public repository', 'ran-booster' ); ?></option>
 			<?php
 			foreach ( $provider_options as $provider_option ) {
@@ -39,8 +122,78 @@ $package_field_grid = isset( $package_field_layout ) && 'grid' === $package_fiel
 				}
 			}
 			?>
-			</select>
-			<p class="description"><?php esc_html_e( 'Private repos require a PAT with appropriate access.', 'ran-booster' ); ?></p>
+		</select>
+		<?php if ( ! $repository_read_only ) { ?>
+			<p id="ran-booster-credential-id-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="credential"<?php echo $has_credential_error ? '' : ' hidden'; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span>
+			<?php
+			if ( $has_credential_error ) {
+				if ( '' !== $credential_replace_url && in_array( $credential_error_reason, array( 'credential_rejected', 'credential_expired' ), true ) ) {
+					$replace_link = '<a href="' . esc_url( $credential_replace_url ) . '" data-ran-booster-credential-return-link="replace" data-credential-id="' . esc_attr( $credential_error_id ) . '">' . esc_html__( 'Replace it', 'ran-booster' ) . '</a>';
+					if ( 'credential_expired' === $credential_error_reason ) {
+						if ( '' !== $credential_error_expired ) {
+							$expired_lead = '<strong>' . sprintf(
+								/* translators: 1: credential label, 2: expiry date in YYYY-MM-DD format. */
+								esc_html__( '%1$s expired %2$s.', 'ran-booster' ),
+								esc_html( $credential_error_label ),
+								esc_html( $credential_error_expired )
+							) . '</strong>';
+							echo wp_kses_post(
+								sprintf(
+									/* translators: 1: bold credential failure lead, 2: "Replace it" link. */
+									esc_html__( '%1$s %2$s, or choose another.', 'ran-booster' ),
+									$expired_lead,
+									$replace_link
+								)
+							);
+						} else {
+							$expired_lead = '<strong>' . sprintf(
+								/* translators: %s: credential label. */
+								esc_html__( '%s has expired.', 'ran-booster' ),
+								esc_html( $credential_error_label )
+							) . '</strong>';
+							echo wp_kses_post(
+								sprintf(
+									/* translators: 1: bold credential failure lead, 2: "Replace it" link. */
+									esc_html__( '%1$s %2$s, or choose another.', 'ran-booster' ),
+									$expired_lead,
+									$replace_link
+								)
+							);
+						}
+					} else {
+						$rejected_lead = '<strong>' . sprintf(
+							/* translators: %s: credential label. */
+							esc_html__( '%s was rejected.', 'ran-booster' ),
+							esc_html( $credential_error_label )
+						) . '</strong>';
+						echo wp_kses_post(
+							sprintf(
+								/* translators: 1: bold credential failure lead, 2: "Replace it" link. */
+								esc_html__( '%1$s %2$s, or choose another.', 'ran-booster' ),
+								$rejected_lead,
+								$replace_link
+							)
+						);
+					}
+				} else {
+					echo esc_html( $credential_error_message );
+				}
+			}
+			?>
+			</span></p>
+		<?php } ?>
+		<p id="ran-booster-credential-id-help" class="description" data-ran-booster-credential-help>
+		<?php
+		echo esc_html(
+			sprintf(
+				/* translators: %s: provider-supplied credential example with article, such as "a personal access token" or "an access token". */
+				__( 'Credential (for example, %s)', 'ran-booster' ),
+				$credential_example
+			)
+		);
+		?>
+		</p>
+		<p id="ran-booster-credential-permission-hint" class="description" data-ran-booster-credential-permission-hint<?php echo '' === $credential_permission_hint ? ' hidden' : ''; ?>><?php echo esc_html( $credential_permission_hint ); ?></p>
 <?php if ( $package_field_grid ) { ?>
 	</div>
 <?php } else { ?>

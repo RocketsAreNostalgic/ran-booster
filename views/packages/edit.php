@@ -76,7 +76,6 @@ $stored_provider_code                = $edit_projection['stored_provider_code'];
 $provider_code                       = $edit_projection['provider_code'];
 $provider_repository_id              = $edit_projection['provider_repository_id'];
 $provider_repository_identity_source = $edit_projection['provider_repository_identity_source'];
-$public_lookup_profile_id            = $edit_projection['public_lookup_profile_id'];
 $selected_provider_option            = $edit_projection['selected_provider_option'];
 $provider_unavailable                = $edit_projection['provider_unavailable'];
 $release_managed                     = $edit_projection['release_managed'];
@@ -217,7 +216,6 @@ $aside_installed_version             = ltrim(
 						<?php require __DIR__ . '/expected-package.php'; ?>
 						<input type="hidden" name="ran_booster[provider_repository_id]" class="ran-booster-provider-repository-id-input" value="<?php echo esc_attr( $provider_repository_id ); ?>">
 						<input type="hidden" name="ran_booster[provider_repository_identity_source]" class="ran-booster-provider-repository-identity-source-input" value="<?php echo esc_attr( $provider_repository_identity_source ); ?>">
-						<input type="hidden" name="ran_booster[public_lookup_profile_id]" class="ran-booster-public-lookup-profile-input" value="<?php echo esc_attr( $public_lookup_profile_id ); ?>">
 						<input type="hidden" name="ran_booster[provider]" class="ran-booster-provider-input" value="<?php echo esc_attr( $provider_code ); ?>">
 						<input type="hidden" name="ran_booster[repository]" value="<?php echo esc_attr( $repository_value ); ?>">
 						<?php if ( $provider_unavailable ) { ?>

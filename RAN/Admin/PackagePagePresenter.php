@@ -29,6 +29,9 @@ final class PackagePagePresenter {
 	/** @var array<string, string> Request-scoped install subfolder field error keyed by package type. */
 	private static array $install_subdirectory_errors = array();
 
+	/** @var array<string, array<string, mixed>> Request-scoped no-JS install lookup result keyed by package type. */
+	private static array $install_lookup_results = array();
+
 	private function __construct(
 		private readonly string $type,
 		private readonly string $identifier_field,
@@ -59,6 +62,35 @@ final class PackagePagePresenter {
 		unset( self::$install_subdirectory_errors[ $this->type ] );
 
 		return $message;
+	}
+
+	/**
+	 * Record or clear the request-scoped no-JS repository lookup result for a package type (#891).
+	 *
+	 * @param array<string, mixed>|null $result
+	 */
+	public static function record_install_lookup_result( string $package_type, ?array $result ): void {
+		if ( ! in_array( $package_type, array( 'plugin', 'theme' ), true ) ) {
+			return;
+		}
+		if ( null === $result ) {
+			unset( self::$install_lookup_results[ $package_type ] );
+			return;
+		}
+
+		self::$install_lookup_results[ $package_type ] = $result;
+	}
+
+	/**
+	 * Read and clear any request-scoped no-JS repository lookup result for this package type.
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	public function take_install_lookup_result(): ?array {
+		$result = self::$install_lookup_results[ $this->type ] ?? null;
+		unset( self::$install_lookup_results[ $this->type ] );
+
+		return $result;
 	}
 
 	public static function plugin(): self {

@@ -870,7 +870,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			'activate_plugins' => false,
 		);
 		try {
-			foreach ( array( 'credential_id', 'public_lookup_profile_id', '' ) as $field ) {
+			foreach ( array( 'credential_id', '' ) as $field ) {
 				$executor = new ProspectiveExecutor();
 				$facade   = $this->facade( new ProspectivePluginRepository(), $executor );
 				$request  = $this->repository_request();

@@ -44,11 +44,7 @@
  * block label (field, lookup profile, import fields).
  */
 
-:is(
-		.ran-booster-admin,
-		.ran-booster-repository-picker-portal,
-		.ran-booster-ui-dialog-portal
-	)
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	:is(
 		label:not(
 			.screen-reader-text,
@@ -634,7 +630,7 @@
  */
 
 .ran-booster-admin :is(.ran-booster-settings-section, .ran-booster-disclosure),
-:is(.ran-booster-repository-picker-modal, .ran-booster-dialog__surface) {
+.ran-booster-dialog__surface {
 	border-radius: var(--ran-booster-radius-card);
 }
 
@@ -651,7 +647,8 @@
 		.ran-booster-portability__credential-guidance,
 		.ran-booster-portability__credential-details,
 		.ran-booster-portability__credential-card,
-		.ran-booster-repository-picker__list,
+		.ran-booster-repository-picker,
+		.ran-booster-repository-picker__repository,
 		.ran-booster-source-switch-bar,
 		.ran-booster-switch-confirmation,
 		.ran-booster-release-code,
@@ -659,10 +656,6 @@
 		.ran-booster-documentation__search-hint,
 		.ran-booster-package-danger-zone__actions > form
 	) {
-	border-radius: var(--ran-booster-radius-inset);
-}
-
-.ran-booster-repository-picker__list {
 	border-radius: var(--ran-booster-radius-inset);
 }
 
@@ -683,7 +676,8 @@
 		.ran-booster-activity__details,
 		.ran-booster-troubleshooting__form,
 		.ran-booster-portability__credential-guidance,
-		.ran-booster-repository-picker__list,
+		.ran-booster-repository-picker,
+		.ran-booster-repository-picker__repository,
 		.ran-booster-source-switch-bar,
 		.ran-booster-switch-confirmation,
 		.ran-booster-release-code,
@@ -1874,7 +1868,9 @@ div:has(> .ran-booster-popover__popup) {
 	margin-block: var(--wpds-dimension-gap-sm) 0;
 }
 
-.ran-booster-admin #ran-booster-repository-subdirectory[aria-invalid="true"],
+.ran-booster-admin
+	.ran-booster-settings-field
+	:is(input, select, textarea)[aria-invalid="true"],
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-credential-modal__form
 	:is(input, select, textarea)[aria-invalid="true"] {
@@ -1882,7 +1878,8 @@ div:has(> .ran-booster-popover__popup) {
 }
 
 .ran-booster-admin
-	#ran-booster-repository-subdirectory[aria-invalid="true"]:hover,
+	.ran-booster-settings-field
+	:is(input, select, textarea)[aria-invalid="true"]:hover,
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-credential-modal__form
 	:is(input, select, textarea)[aria-invalid="true"]:hover {
@@ -1890,7 +1887,8 @@ div:has(> .ran-booster-popover__popup) {
 }
 
 .ran-booster-admin
-	#ran-booster-repository-subdirectory[aria-invalid="true"]:focus,
+	.ran-booster-settings-field
+	:is(input, select, textarea)[aria-invalid="true"]:focus,
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-credential-modal__form
 	:is(input, select, textarea)[aria-invalid="true"]:focus {

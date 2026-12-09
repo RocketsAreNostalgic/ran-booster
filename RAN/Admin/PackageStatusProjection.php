@@ -1073,12 +1073,6 @@ final class PackageStatusProjection {
 		$identity_source        = isset( $submitted['provider_repository_identity_source'] ) && is_scalar( $submitted['provider_repository_identity_source'] )
 			? sanitize_key( wp_unslash( (string) $submitted['provider_repository_identity_source'] ) )
 			: 'stored';
-		$public_lookup_id       = isset( $submitted['public_lookup_profile_id'] ) && is_scalar( $submitted['public_lookup_profile_id'] )
-			? sanitize_text_field( wp_unslash( (string) $submitted['public_lookup_profile_id'] ) )
-			: '';
-		if ( '' !== $public_lookup_id && 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $public_lookup_id ) ) {
-			$public_lookup_id = '';
-		}
 		if ( ! in_array( $identity_source, array( 'stored', 'picker', 'manual' ), true ) ) {
 			$identity_source = '';
 		}
@@ -1103,11 +1097,6 @@ final class PackageStatusProjection {
 				'default_credential_id' => '',
 				'credential_profiles'   => array(),
 			);
-		}
-
-		// A lookup profile the user cannot choose is not carried over from a refused save (#1350).
-		if ( null === ( $selected_provider_option['public_lookup'] ?? null ) ) {
-			$public_lookup_id = '';
 		}
 
 		$readiness            = self::readiness( $package, $selected_provider_option );
@@ -1147,7 +1136,6 @@ final class PackageStatusProjection {
 			$subdirectory_value     = (string) $package->get_subdirectory();
 			$deployment_policy      = $package->get_deployment_policy()->value;
 			$provider_repository_id = (string) ( $package->get_provider_repository_id() ?? '' );
-			$public_lookup_id       = '';
 		} elseif ( $release_managed ) {
 			$repository_value   = (string) $package->get_repository();
 			$branch_value       = (string) $package->get_branch();
@@ -1373,7 +1361,6 @@ final class PackageStatusProjection {
 			'provider_code'                       => $provider_code,
 			'provider_repository_id'              => $provider_repository_id,
 			'provider_repository_identity_source' => $identity_source,
-			'public_lookup_profile_id'            => $public_lookup_id,
 			'selected_provider_option'            => $selected_provider_option,
 			'provider_unavailable'                => $provider_unavailable,
 			'release_managed'                     => $release_managed,

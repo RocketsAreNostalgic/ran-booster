@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
-use RAN\Internal\AnonymousLookupCooldown;
 use InvalidArgumentException;
-use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
+use RAN\Internal\AnonymousLookupCooldown;
 use RAN\Logging\BoosterLogger;
+use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
 use RAN\RepositoryProvider\InvalidProviderCode;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderFailure;
@@ -16,6 +16,7 @@ use RAN\RepositoryProvider\RepositoryBrowseRequest;
 use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\RepositoryBrowseResult;
 use RAN\RepositoryProvider\RepositoryDescriptor;
+use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\UnknownProvider;
 use RAN\RepositoryProvider\UnsupportedProviderCapability;
 use RAN\Secrets\SecretsFile;
@@ -31,7 +32,8 @@ final class RepositoryPickerController {
 	public function __construct(
 		private ProviderRegistry $providers,
 		private SecretsFile $secrets,
-		private PublicRepositoryLookupProfileStore $public_lookup_profiles
+		private PublicRepositoryLookupProfileStore $public_lookup_profiles,
+		private ?CredentialExpiryObservationStore $expiry_observations = null
 	) {
 	}
 
@@ -54,54 +56,112 @@ final class RepositoryPickerController {
 			);
 		}
 
-		$public_lookup_requested = false;
-		$provider_name           = '';
-		$mode                    = '';
-		$credential_id           = null;
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- check_ajax_referer() verified self::NONCE_ACTION above.
+		$provider_input = isset( $_POST['provider'] ) ? wp_unslash( $_POST['provider'] ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- check_ajax_referer() verified self::NONCE_ACTION above.
+		$mode_input = isset( $_POST['mode'] ) ? wp_unslash( $_POST['mode'] ) : 'authenticated';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- check_ajax_referer() verified self::NONCE_ACTION above.
+		$owner_input = isset( $_POST['owner'] ) ? wp_unslash( $_POST['owner'] ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- check_ajax_referer() verified self::NONCE_ACTION above.
+		$repository_input = isset( $_POST['repository'] ) ? wp_unslash( $_POST['repository'] ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- check_ajax_referer() verified self::NONCE_ACTION above.
+		$credential_input = isset( $_POST['credential_id'] ) ? wp_unslash( $_POST['credential_id'] ) : '';
+
+		$result = $this->dispatch(
+			$provider_input,
+			$mode_input,
+			$owner_input,
+			$repository_input,
+			$credential_input
+		);
+
+		return $result['success']
+			? wp_send_json_success( $result['data'], $result['status'] )
+			: wp_send_json_error( $result['data'], $result['status'] );
+	}
+
+	/**
+	 * Execute a single-repository lookup or browse for either the AJAX endpoint or no-JS fallback.
+	 *
+	 * Lookup credential order:
+	 * 1. Chosen credential in Repository access (no fallback to anonymous on 404 or any failure).
+	 * 2. Site's optional Lookup credential (public repositories only, when user holds credential authority).
+	 * 3. Anonymous.
+	 *
+	 * @internal
+	 * @return array{success: bool, status: int, data: array<string, mixed>}
+	 */
+	public function dispatch(
+		mixed $provider_input,
+		mixed $mode_input,
+		mixed $owner_input = '',
+		mixed $repository_input = '',
+		mixed $credential_input = ''
+	): array {
+		$provider_name     = '';
+		$mode              = '';
+		$active_credential = null;
+		$anonymous         = true;
+		$operation         = 'repository_browse';
 
 		try {
-			$provider_input = isset( $_POST['provider'] ) ? wp_unslash( $_POST['provider'] ) : '';
-			$provider_code  = ProviderCode::parse( is_string( $provider_input ) ? $provider_input : '' );
-			$provider_name  = $provider_code->value;
-			$mode_input     = isset( $_POST['mode'] ) ? wp_unslash( $_POST['mode'] ) : 'authenticated';
-			$mode           = is_string( $mode_input ) ? sanitize_key( $mode_input ) : '';
-			$identity_input = isset( $_POST['public_lookup_identity'] ) ? wp_unslash( $_POST['public_lookup_identity'] ) : 'anonymous';
-			// Browsing with a saved credential needs the same secret authority as the credential screens; anonymous browsing does not.
-			if ( ( 'accessible' === $mode || ( 'public' === $mode && ( ! is_string( $identity_input ) || 'anonymous' !== sanitize_key( $identity_input ) ) ) )
-				&& ! current_user_can( 'activate_plugins' ) ) {
-				BoosterLogger::log(
-					'Repository browse refused.',
-					array(
-						'operation'    => 'repository_browse',
-						'provider'     => $provider_name,
-						'outcome_code' => 'credential_authority_missing',
-					)
-				);
-				return wp_send_json_error( array( 'message' => __( 'You are not allowed to browse with saved credentials.', 'ran-booster' ) ), 403 );
+			$provider_code = ProviderCode::parse( is_string( $provider_input ) ? $provider_input : '' );
+			$provider_name = $provider_code->value;
+			$mode          = is_string( $mode_input ) ? sanitize_key( $mode_input ) : '';
+
+			if ( 'lookup' === $mode ) {
+				$operation = 'repository_lookup';
+				return $this->run_lookup( $provider_code, $repository_input, $credential_input, $active_credential, $anonymous );
 			}
 
 			if ( 'public' === $mode ) {
-				$owner_input             = isset( $_POST['owner'] ) ? wp_unslash( $_POST['owner'] ) : '';
-				$owner                   = is_string( $owner_input ) ? $owner_input : '';
-				$public_lookup_requested = is_string( $identity_input ) && 'anonymous' !== sanitize_key( $identity_input );
-				$credential_id           = $this->public_lookup_profile_id( $provider_code );
-				$retry_at                = null === $credential_id ? AnonymousLookupCooldown::until( $provider_name ) : null;
-				if ( null !== $retry_at ) {
-					BoosterLogger::log(
-						'anonymous repository browse skipped during rate limit',
-						array(
-							'event'     => 'anonymous_lookup_cooldown',
-							'operation' => 'repository_browse',
-							'provider'  => $provider_name,
-						)
-					);
+				$owner                = is_string( $owner_input ) ? trim( $owner_input ) : '';
+				$chosen_credential_id = $this->credential_id( $credential_input, true );
+				$credential_id        = null;
+				$provider_instance    = $this->providers->get( $provider_code );
+				$supports_cred_public = $provider_instance instanceof CredentialedPublicRepositoryBrowser;
 
-					return $this->rate_limited_response(
-						array(
-							'provider' => $this->providers->metadata()[ $provider_name ]->label ?? '',
-							'retry_at' => $retry_at,
-						)
-					);
+				if ( '' !== $chosen_credential_id && $supports_cred_public ) {
+					if ( ! current_user_can( 'activate_plugins' ) ) {
+						return $this->refuse_credential_authority( $provider_name, 'repository_browse' );
+					}
+					$profiles = $this->secrets->credential_profiles( $provider_code );
+					$profile  = $this->find_profile( $profiles, $chosen_credential_id );
+					if ( null === $profile || empty( $profile['profile']['configured'] ) ) {
+						return array(
+							'success' => false,
+							'status'  => 400,
+							'data'    => array(
+								'reason'  => 'credential_missing',
+								'field'   => 'credential',
+								'message' => __( 'The selected credential is no longer available. Choose another.', 'ran-booster' ),
+							),
+						);
+					}
+					$active_credential = $profile;
+					$expired           = $this->expired_credential_result( $provider_code, $profile );
+					if ( null !== $expired ) {
+						return $expired;
+					}
+					$credential_id = $chosen_credential_id;
+				} elseif ( '' === $chosen_credential_id ) {
+					$site_lookup = $this->resolve_site_lookup_profile( $provider_code );
+					if ( null !== $site_lookup ) {
+						$active_credential = $site_lookup;
+						$expired           = $this->expired_credential_result( $provider_code, $site_lookup );
+						if ( null !== $expired ) {
+							return $expired;
+						}
+						$credential_id = $site_lookup['id'];
+					}
+				}
+
+				$anonymous = null === $credential_id;
+				if ( $anonymous ) {
+					$cooldown = $this->anonymous_cooldown_result( $provider_name, 'repository_browse' );
+					if ( null !== $cooldown ) {
+						return $cooldown;
+					}
 				}
 				$browser = $this->providers->require_capability(
 					$provider_code,
@@ -114,10 +174,21 @@ final class RepositoryPickerController {
 					)
 				);
 			} elseif ( 'accessible' === $mode ) {
-				$browser          = $this->providers->require_capability( $provider_code, RepositoryBrowser::class );
-				$credential_input = isset( $_POST['credential_id'] ) ? wp_unslash( $_POST['credential_id'] ) : '';
-				$credential_id    = $this->credential_id( $credential_input, false );
-				$this->secrets->credential_profiles( $provider_code );
+				if ( ! current_user_can( 'activate_plugins' ) ) {
+					return $this->refuse_credential_authority( $provider_name, 'repository_browse' );
+				}
+				$browser       = $this->providers->require_capability( $provider_code, RepositoryBrowser::class );
+				$credential_id = $this->credential_id( $credential_input, false );
+				$profiles      = $this->secrets->credential_profiles( $provider_code );
+				$anonymous     = false;
+				$profile       = $this->find_profile( $profiles, $credential_id );
+				if ( null !== $profile ) {
+					$active_credential = $profile;
+					$expired           = $this->expired_credential_result( $provider_code, $profile );
+					if ( null !== $expired ) {
+						return $expired;
+					}
+				}
 				$result = $browser->browse_repositories(
 					RepositoryBrowseRequest::accessible(
 						$credential_id
@@ -138,41 +209,44 @@ final class RepositoryPickerController {
 				}
 			}
 
-			return wp_send_json_success(
-				array(
-					'repositories'             => array_map(
+			return array(
+				'success' => true,
+				'status'  => 200,
+				'data'    => array(
+					'repositories' => array_map(
 						static fn ( RepositoryDescriptor $repository ): array => $repository->to_array(),
 						$repositories
 					),
-					'partial'                  => $result->is_partial(),
-					'message'                  => $this->partial_message( $result, $this->providers->metadata()[ $provider_name ]->label ?? '' ),
-					'public_lookup_profile_id' => 'public' === $mode ? $credential_id ?? '' : '',
-				)
+					'partial'      => $result->is_partial(),
+					'message'      => $this->partial_message( $result, $this->providers->metadata()[ $provider_name ]->label ?? '' ),
+				),
 			);
 		} catch ( SecretsStorageUnavailable ) {
-			return wp_send_json_error(
-				array(
+			return array(
+				'success' => false,
+				'status'  => 409,
+				'data'    => array(
+					'reason'  => 'credential_store_unavailable',
 					'message' => __( 'Encrypted credential storage is unavailable. Restore the matching sidecar and site key, then try again.', 'ran-booster' ),
 				),
-				409
 			);
 		} catch ( InvalidProviderCode | UnknownProvider ) {
-			return wp_send_json_error(
-				array(
+			return array(
+				'success' => false,
+				'status'  => 400,
+				'data'    => array(
+					'reason'  => 'provider_unavailable',
 					'message' => __( 'The selected Git provider is not available.', 'ran-booster' ),
 				),
-				400
 			);
 		} catch ( UnsupportedProviderCapability ) {
-			$message = 'public' === $mode && $public_lookup_requested
-				? __( 'The selected Git provider does not support authenticated public repository browsing.', 'ran-booster' )
-				: __( 'The selected Git provider does not support repository browsing.', 'ran-booster' );
-
-			return wp_send_json_error(
-				array(
-					'message' => $message,
+			return array(
+				'success' => false,
+				'status'  => 501,
+				'data'    => array(
+					'reason'  => 'unsupported_capability',
+					'message' => __( 'The selected Git provider does not support repository browsing.', 'ran-booster' ),
 				),
-				501
 			);
 		} catch ( InvalidArgumentException $exception ) {
 			$status = (int) $exception->getCode();
@@ -180,61 +254,285 @@ final class RepositoryPickerController {
 				$status = 400;
 			}
 
-			return wp_send_json_error(
-				array(
+			return array(
+				'success' => false,
+				'status'  => $status,
+				'data'    => array(
+					'reason'  => 'invalid_request',
 					'message' => $this->error_message_for_status( $status ),
 				),
-				$status
 			);
 		} catch ( RuntimeException $exception ) {
-			BoosterLogger::log_provider_failure(
-				'repository browse failed',
-				$exception,
-				array(
-					'operation' => 'repository_browse',
-					'provider'  => $provider_name,
-				)
-			);
-			$status = (int) $exception->getCode();
-			if ( $status < 400 || $status > 599 ) {
-				$status = 500;
-			}
-
-			// A provider that reports a rate limit only by its HTTP status is named too.
-			$failure    = ProviderFailure::carried( $exception );
-			$rate_limit = ProviderFailure::from_throwable( $exception )?->rate_limit( $this->providers->metadata()[ $provider_name ]->label ?? '', time() );
-			if ( null !== $rate_limit ) {
-				if ( 'public' === $mode && null === $credential_id ) {
-					AnonymousLookupCooldown::record( $provider_name, $rate_limit );
-				}
-
-				return $this->rate_limited_response( $rate_limit, $status );
-			}
-
-			return wp_send_json_error(
-				array(
-					// A provider's own reason is worded by Core; a plain exception keeps the status copy.
-					'message' => $failure?->message() ?? $this->error_message_for_status( $status ),
-				),
-				$status
-			);
+			return $this->classify_runtime_failure( $exception, $operation, $provider_name, $mode, $anonymous, $active_credential );
 		} catch ( Throwable $exception ) {
 			BoosterLogger::log_exception(
-				'repository browse failed',
+				'repository_lookup' === $operation ? 'repository lookup failed' : 'repository browse failed',
 				$exception,
 				array(
-					'operation' => 'repository_browse',
+					'operation' => $operation,
 					'provider'  => $provider_name,
 				)
 			);
 
-			return wp_send_json_error(
-				array(
-					'message' => __( 'Repository browsing failed. Please try again.', 'ran-booster' ),
+			return array(
+				'success' => false,
+				'status'  => 500,
+				'data'    => array(
+					'reason'  => 'provider_failed',
+					'message' => 'repository_lookup' === $operation
+						? __( 'Repository lookup failed. Please try again.', 'ran-booster' )
+						: __( 'Repository browsing failed. Please try again.', 'ran-booster' ),
 				),
-				500
 			);
 		}
+	}
+
+	/**
+	 * @param array{id: string, label: string, editable: bool, profile: array<string, mixed>}|null $active_credential
+	 * @return array{success: bool, status: int, data: array<string, mixed>}
+	 */
+	private function run_lookup(
+		ProviderCode $provider_code,
+		mixed $repository_input,
+		mixed $credential_input,
+		?array &$active_credential,
+		bool &$anonymous
+	): array {
+		$provider_name = $provider_code->value;
+		$repository    = is_string( $repository_input ) ? trim( $repository_input ) : '';
+		if ( ! PackageConnectionEligibility::is_supported_repository( $repository ) ) {
+			return array(
+				'success' => false,
+				'status'  => 400,
+				'data'    => array(
+					'reason'  => 'invalid_repository_format',
+					'field'   => 'repository',
+					'message' => __( 'Enter a repository in owner/repo format.', 'ran-booster' ),
+				),
+			);
+		}
+
+		$chosen_credential_id = $this->credential_id( $credential_input, true );
+		$public_only          = false;
+
+		if ( '' !== $chosen_credential_id ) {
+			if ( ! current_user_can( 'activate_plugins' ) ) {
+				return $this->refuse_credential_authority( $provider_name, 'repository_lookup' );
+			}
+			$profiles = $this->secrets->credential_profiles( $provider_code );
+			$profile  = $this->find_profile( $profiles, $chosen_credential_id );
+			if ( null === $profile || empty( $profile['profile']['configured'] ) ) {
+				return array(
+					'success' => false,
+					'status'  => 400,
+					'data'    => array(
+						'reason'  => 'credential_missing',
+						'field'   => 'credential',
+						'message' => __( 'The selected credential is no longer available. Choose another.', 'ran-booster' ),
+					),
+				);
+			}
+			$active_credential = $profile;
+			$anonymous         = false;
+			$expired           = $this->expired_credential_result( $provider_code, $profile );
+			if ( null !== $expired ) {
+				return $expired;
+			}
+			$verification_credential_id = $chosen_credential_id;
+		} else {
+			$site_lookup = $this->resolve_site_lookup_profile( $provider_code );
+			if ( null !== $site_lookup ) {
+				$active_credential = $site_lookup;
+				$anonymous         = false;
+				$expired           = $this->expired_credential_result( $provider_code, $site_lookup );
+				if ( null !== $expired ) {
+					return $expired;
+				}
+				$verification_credential_id = $site_lookup['id'];
+				$public_only                = true;
+			} else {
+				$verification_credential_id = null;
+				$anonymous                  = true;
+				$cooldown                   = $this->anonymous_cooldown_result( $provider_name, 'repository_lookup' );
+				if ( null !== $cooldown ) {
+					return $cooldown;
+				}
+			}
+		}
+
+		$provider   = $this->providers->get( $provider_code );
+		$descriptor = $provider->resolve_repository(
+			new RepositoryLookupRequest(
+				$repository,
+				$verification_credential_id,
+				$public_only
+			)
+		);
+
+		if ( ! $descriptor->provider->equals( $provider_code )
+			|| $verification_credential_id !== $descriptor->credential_id ) {
+			throw new RuntimeException( 'Repository provider returned mismatched repository identity.', 502 );
+		}
+
+		// The site-wide Lookup credential is strictly for public repositories; never leak a private repository through it.
+		if ( $public_only && $descriptor->private ) {
+			return array(
+				'success' => false,
+				'status'  => 404,
+				'data'    => array(
+					'reason'  => 'repository_not_found_or_no_access',
+					'field'   => 'repository',
+					'message' => __( 'Not found, or private. Check the name, or choose or add a credential in Repository access.', 'ran-booster' ),
+				),
+			);
+		}
+
+		return array(
+			'success' => true,
+			'status'  => 200,
+			'data'    => array(
+				'mode'       => 'lookup',
+				'repository' => $descriptor->to_array(),
+				'message'    => __( 'Repository found.', 'ran-booster' ),
+			),
+		);
+	}
+
+	/**
+	 * @param array{id: string, label: string, editable: bool, profile: array<string, mixed>}|null $active_credential
+	 * @return array{success: false, status: int, data: array<string, mixed>}
+	 */
+	private function classify_runtime_failure(
+		RuntimeException $exception,
+		string $operation,
+		string $provider_name,
+		string $mode,
+		bool $anonymous,
+		?array $active_credential
+	): array {
+		BoosterLogger::log_provider_failure(
+			'repository_lookup' === $operation ? 'repository lookup failed' : 'repository browse failed',
+			$exception,
+			array(
+				'operation' => $operation,
+				'provider'  => $provider_name,
+			)
+		);
+		$status = (int) $exception->getCode();
+		if ( $status < 400 || $status > 599 ) {
+			$status = 500;
+		}
+
+		$carried        = ProviderFailure::carried( $exception );
+		$failure        = ProviderFailure::from_throwable( $exception );
+		$provider_label = $this->providers->metadata()[ $provider_name ]->label ?? '';
+		$rate_limit     = $failure?->rate_limit( $provider_label, time() );
+		if ( null !== $rate_limit ) {
+			if ( $anonymous ) {
+				AnonymousLookupCooldown::record( $provider_name, $rate_limit );
+			}
+
+			return $this->rate_limited_payload( $rate_limit, $status, $failure->reason );
+		}
+
+		if ( null !== $failure && null !== $active_credential ) {
+			if ( 'credential_expired' === $failure->reason ) {
+				$expired_on = is_string( $failure->credential_expires_at )
+					? substr( $failure->credential_expires_at, 0, 10 )
+					: '';
+				return $this->credential_error_payload(
+					'credential_expired',
+					$active_credential,
+					$expired_on
+				);
+			}
+
+			if ( 'credential_rejected' === $failure->reason ) {
+				return $this->credential_error_payload(
+					'credential_rejected',
+					$active_credential
+				);
+			}
+		}
+
+		if ( 'lookup' === $mode
+			&& null !== $failure
+			&& in_array( $failure->reason, array( 'repository_not_found_or_no_access', 'repository_not_found', 'owner_not_found' ), true ) ) {
+			return array(
+				'success' => false,
+				'status'  => 404,
+				'data'    => array(
+					'reason'        => 'repository_not_found_or_no_access',
+					'field'         => 'repository',
+					'credential_id' => $active_credential['id'] ?? '',
+					'message'       => __( 'Not found, or private. Check the name, or choose or add a credential in Repository access.', 'ran-booster' ),
+				),
+			);
+		}
+
+		$data = array(
+			// A provider's own reason is worded by Core; a plain exception keeps the status copy.
+			'message' => $carried?->message() ?? $this->error_message_for_status( $status ),
+		);
+		if ( null !== $failure ) {
+			$data['reason'] = $failure->reason;
+		}
+
+		return array(
+			'success' => false,
+			'status'  => $status,
+			'data'    => $data,
+		);
+	}
+
+	/**
+	 * @return array{success: false, status: int, data: array<string, mixed>}
+	 */
+	private function refuse_credential_authority( string $provider_name, string $operation ): array {
+		BoosterLogger::log(
+			'Repository browse refused.',
+			array(
+				'operation'    => $operation,
+				'provider'     => $provider_name,
+				'outcome_code' => 'credential_authority_missing',
+			)
+		);
+
+		return array(
+			'success' => false,
+			'status'  => 403,
+			'data'    => array(
+				'reason'  => 'credential_authority_missing',
+				'message' => __( 'You are not allowed to browse with saved credentials.', 'ran-booster' ),
+			),
+		);
+	}
+
+	/**
+	 * @return array{success: false, status: int, data: array<string, mixed>}|null
+	 */
+	private function anonymous_cooldown_result( string $provider_name, string $operation ): ?array {
+		$retry_at = AnonymousLookupCooldown::until( $provider_name );
+		if ( null === $retry_at ) {
+			return null;
+		}
+		BoosterLogger::log(
+			'anonymous repository browse skipped during rate limit',
+			array(
+				'event'     => 'anonymous_lookup_cooldown',
+				'operation' => $operation,
+				'provider'  => $provider_name,
+			)
+		);
+
+		return $this->rate_limited_payload(
+			array(
+				'provider' => $this->providers->metadata()[ $provider_name ]->label ?? '',
+				'retry_at' => $retry_at,
+			),
+			429,
+			'rate_limited'
+		);
 	}
 
 	/**
@@ -242,15 +540,137 @@ final class RepositoryPickerController {
 	 * visitor's clock.
 	 *
 	 * @param array{provider:string,retry_at:int|null} $rate_limit
+	 * @return array{success: false, status: int, data: array<string, mixed>}
 	 */
-	private function rate_limited_response( array $rate_limit, int $status = 429 ): mixed {
-		return wp_send_json_error(
-			array(
+	private function rate_limited_payload( array $rate_limit, int $status = 429, string $reason = 'rate_limited' ): array {
+		return array(
+			'success' => false,
+			'status'  => $status,
+			'data'    => array(
+				'reason'     => $reason,
 				'message'    => ProviderFailure::rate_limit_message( $rate_limit ),
 				'rate_limit' => $rate_limit,
 			),
-			$status
 		);
+	}
+
+	/**
+	 * @param array{id: string, label: string, editable: bool, profile: array<string, mixed>} $credential
+	 * @return array{success: false, status: int, data: array<string, mixed>}|null
+	 */
+	private function expired_credential_result( ProviderCode $provider_code, array $credential ): ?array {
+		if ( null === $this->expiry_observations ) {
+			return null;
+		}
+
+		$reminder = new CredentialExpiryReminder( $this->providers, $this->secrets, $this->expiry_observations );
+		$status   = $reminder->status( $provider_code->value, $credential['profile'] );
+		if ( 'expired' !== $status['stage'] ) {
+			return null;
+		}
+
+		$expired_on = is_string( $status['effective_expires_at'] )
+			? substr( $status['effective_expires_at'], 0, 10 )
+			: '';
+
+		return $this->credential_error_payload( 'credential_expired', $credential, $expired_on );
+	}
+
+	/**
+	 * @param array{id: string, label: string, editable: bool, profile: array<string, mixed>} $credential
+	 * @return array{success: false, status: int, data: array<string, mixed>}
+	 */
+	private function credential_error_payload( string $reason, array $credential, string $expired_on = '' ): array {
+		$label = $credential['label'];
+		if ( 'credential_expired' === $reason ) {
+			$message = '' !== $expired_on
+				? sprintf(
+					/* translators: 1: credential label, 2: expiry date in YYYY-MM-DD format. */
+					__( '%1$s expired %2$s. Replace it, or choose another.', 'ran-booster' ),
+					$label,
+					$expired_on
+				)
+				: sprintf(
+					/* translators: %s: credential label. */
+					__( '%s has expired. Replace it, or choose another.', 'ran-booster' ),
+					$label
+				);
+		} else {
+			$message = sprintf(
+				/* translators: %s: credential label. */
+				__( '%s was rejected. Replace it, or choose another.', 'ran-booster' ),
+				$label
+			);
+		}
+
+		return array(
+			'success' => false,
+			'status'  => 401,
+			'data'    => array(
+				'reason'              => $reason,
+				'field'               => 'credential',
+				'credential_id'       => $credential['id'],
+				'credential_label'    => $label,
+				'credential_editable' => $credential['editable'],
+				'expired_on'          => $expired_on,
+				'message'             => $message,
+			),
+		);
+	}
+
+	/**
+	 * Resolve the site-wide optional Lookup credential for public lookups when configured and authorized.
+	 *
+	 * @return array{id: string, label: string, editable: bool, profile: array<string, mixed>}|null
+	 */
+	private function resolve_site_lookup_profile( ProviderCode $provider ): ?array {
+		if ( ! CredentialAuthority::held() ) {
+			return null;
+		}
+
+		$instance = $this->providers->get( $provider );
+		if ( ! $instance instanceof CredentialedPublicRepositoryBrowser
+			|| ! $instance->get_public_repository_browse_metadata()->supports_provider_default_profile ) {
+			return null;
+		}
+
+		$profile_id = $this->public_lookup_profiles->get( $provider->value );
+		if ( null === $profile_id || '' === $profile_id ) {
+			return null;
+		}
+
+		$profiles = $this->secrets->credential_profiles( $provider );
+		$profile  = $this->find_profile( $profiles, $profile_id );
+		if ( null === $profile || empty( $profile['profile']['configured'] ) ) {
+			return null;
+		}
+
+		return $profile;
+	}
+
+	/**
+	 * @param array<string, array<string, mixed>> $profiles
+	 * @return array{id: string, label: string, editable: bool, profile: array<string, mixed>}|null
+	 */
+	private function find_profile( array $profiles, string $credential_id ): ?array {
+		foreach ( $profiles as $profile ) {
+			if ( ( $profile['id'] ?? null ) !== $credential_id ) {
+				continue;
+			}
+			$label    = is_string( $profile['label'] ?? null ) && '' !== trim( $profile['label'] )
+				? trim( $profile['label'] )
+				: $credential_id;
+			$editable = empty( $profile['immutable'] ) && 'constant' !== ( $profile['source'] ?? null );
+
+			return array(
+				'id'       => $credential_id,
+				'label'    => $label,
+				'editable' => $editable,
+				'profile'  => $profile,
+			);
+		}
+
+		return null;
 	}
 
 	private function error_message_for_status( int $status ): string {
@@ -278,55 +698,7 @@ final class RepositoryPickerController {
 		return $value;
 	}
 
-	private function public_lookup_profile_id( ProviderCode $provider ): ?string {
-		// The AJAX nonce is verified before this helper is called.
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- handle() verifies manage_options and the repository-picker AJAX nonce before calling this private helper.
-		$identity_input = isset( $_POST['public_lookup_identity'] ) ? wp_unslash( $_POST['public_lookup_identity'] ) : 'anonymous';
-		$identity       = is_string( $identity_input ) ? sanitize_key( $identity_input ) : '';
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- handle() verifies the AJAX nonce before this private helper; credential_id() then validates the profile identity.
-		$profile_input = isset( $_POST['public_lookup_profile_id'] ) ? wp_unslash( $_POST['public_lookup_profile_id'] ) : '';
-		$profile_id    = $this->credential_id( $profile_input, true );
-
-		if ( 'anonymous' === $identity ) {
-			if ( '' !== $profile_id ) {
-				throw new InvalidArgumentException( 'Anonymous public lookup cannot include a profile.' );
-			}
-
-			return null;
-		}
-
-		$browser  = $this->providers->require_capability( $provider, CredentialedPublicRepositoryBrowser::class );
-		$metadata = $browser->get_public_repository_browse_metadata();
-
-		if ( 'default' === $identity ) {
-
-			if ( ! $metadata->supports_provider_default_profile || '' !== $profile_id ) {
-				throw new InvalidArgumentException( 'The public lookup default request is invalid.' );
-			}
-
-			$profile_id = $this->public_lookup_profiles->get( $provider->value ) ?? '';
-			if ( '' === $profile_id ) {
-				throw new InvalidArgumentException( 'No default public lookup profile is configured.' );
-			}
-		} elseif ( 'profile' === $identity ) {
-			if ( '' === $profile_id ) {
-				throw new InvalidArgumentException( 'The public lookup profile request is invalid.' );
-			}
-		} else {
-			throw new InvalidArgumentException( 'The public lookup identity is invalid.' );
-		}
-
-		foreach ( $this->secrets->credential_profiles( $provider ) as $profile ) {
-			if ( ( $profile['id'] ?? null ) === $profile_id && ! empty( $profile['configured'] ) ) {
-				return $profile_id;
-			}
-		}
-
-		throw new InvalidArgumentException( 'The public lookup profile is unavailable.' );
-	}
-
 	private function partial_message( RepositoryBrowseResult $result, string $provider_label ): ?string {
-
 		return match ( $result->partial_reason ) {
 			RepositoryBrowseResult::AUTHORIZATION => __( 'Some repositories are shown, but the selected credential stopped authorizing the request.', 'ran-booster' ),
 			RepositoryBrowseResult::RATE_LIMIT => sprintf(

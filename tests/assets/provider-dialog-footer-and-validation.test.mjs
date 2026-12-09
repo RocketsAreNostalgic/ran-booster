@@ -1656,3 +1656,48 @@ test('storage setup note shows on Add and hides on Edit for credential and webho
 	);
 	assert.equal(h.webhookStorageSetupNote.hidden, true);
 });
+
+test('Replace credential with require_secret=1 requires a non-blank secret before saving', () => {
+	const h = createHarness({ withDialogRuntime: true });
+	const requireSecretInput = h.doc.createElement('input');
+	requireSecretInput.setAttribute('type', 'hidden');
+	requireSecretInput.setAttribute('name', 'ran_booster[require_secret]');
+	requireSecretInput.value = '1';
+	h.accessForm.appendChild(requireSecretInput);
+
+	const idInput = h.accessForm.querySelector('input[name="ran_booster[id]"]');
+	idInput.value = 'cred_1';
+	h.accessLabelInput.value = 'Existing key';
+	h.accessSecretInput.setAttribute('data-saved', 'true');
+	h.accessSecretInput.required = true;
+	h.accessSecretInput.value = '   ';
+
+	const blankSubmit = new Event('submit', { cancelable: true });
+	h.accessForm.dispatchEvent(blankSubmit);
+	assert.equal(blankSubmit.defaultPrevented, true);
+	assert.equal(h.accessSecretInput.getAttribute('aria-invalid'), 'true');
+	assert.equal(h.accessSecretError.hidden, false);
+	assert.equal(
+		h.accessSecretError.textContent,
+		'Enter a new credential secret to replace the saved one.'
+	);
+	assert.equal(h.doc.activeElement, h.accessSecretInput);
+
+	// Providing a new secret clears the error and allows submission.
+	h.accessSecretInput.value = 'ghp_replacement_token';
+	h.accessSecretInput.dispatchEvent(new Event('input', { bubbles: true }));
+	assert.equal(h.accessSecretInput.getAttribute('aria-invalid'), null);
+	assert.equal(h.accessSecretError.hidden, true);
+
+	const validSubmit = new Event('submit', { cancelable: true });
+	h.accessForm.dispatchEvent(validSubmit);
+	assert.equal(validSubmit.defaultPrevented, false);
+
+	// Clearing require_secret restores ordinary edit behavior where a blank secret keeps the saved one.
+	requireSecretInput.value = '';
+	h.accessSecretInput.required = false;
+	h.accessSecretInput.value = '';
+	const ordinaryEditSubmit = new Event('submit', { cancelable: true });
+	h.accessForm.dispatchEvent(ordinaryEditSubmit);
+	assert.equal(ordinaryEditSubmit.defaultPrevented, false);
+});

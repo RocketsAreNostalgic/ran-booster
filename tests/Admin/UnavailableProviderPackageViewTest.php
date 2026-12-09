@@ -988,7 +988,8 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Repository locator supplied by', $html );
 		self::assertStringNotContainsString( 'Repository account and name', $html );
 		self::assertStringContainsString( 'name="ran_booster[repository]"', $html );
-		self::assertMatchesRegularExpression( '/ran-booster-open-repository-picker"[^>]* hidden\s+disabled="disabled"/', $html );
+		self::assertStringContainsString( 'data-ran-booster-browse-available="0"', $html );
+		self::assertStringContainsString( '>Look up</button>', $html );
 	}
 
 	public function test_repository_picker_remains_visible_for_browsing_providers(): void {
@@ -1002,7 +1003,8 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertStringContainsString( 'name="ran_booster[repository]"', $html );
-		self::assertStringContainsString( '>Pick Plugin repository</button>', $html );
+		self::assertStringContainsString( 'data-ran-booster-browse-available="1"', $html );
+		self::assertStringContainsString( '>Look up</button>', $html );
 		self::assertStringNotContainsString( 'hidden disabled="disabled"', $html );
 	}
 
@@ -1316,6 +1318,99 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertStringNotContainsString( '<img', $html );
 		self::assertMatchesRegularExpression( '/value="profile&quot;selected"[^>]*selected="selected"/', $html );
 		self::assertMatchesRegularExpression( '/value="other-profile"[^>]*data-provider="other&quot;provider"[^>]*disabled="disabled"[^>]*hidden/', $html );
+	}
+
+	public function test_package_form_uses_neutral_credential_example_and_provider_setup_summary_verbatim(): void {
+		$summary  = 'Provider-supplied permission summary for fixture.';
+		$provider = new class( $summary ) implements \RAN\RepositoryProvider\RepositoryProvider {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			public function __construct( private readonly string $summary ) {
+			}
+
+			public function get_metadata(): \RAN\RepositoryProvider\ProviderMetadata {
+				return new \RAN\RepositoryProvider\ProviderMetadata(
+					\RAN\RepositoryProvider\ProviderCode::parse( 'fixture' ),
+					'Fixture provider',
+					'https://fixtures.example.test/',
+					'Owner',
+					new \RAN\RepositoryProvider\Admin\ProviderAdminMetadata(
+						array(),
+						array(),
+						new \RAN\RepositoryProvider\Admin\ProviderSetupMetadata(
+							$this->summary,
+							array(
+								array(
+									'label' => 'Fixture docs',
+									'url'   => 'https://fixtures.example.test/docs/tokens',
+								),
+							),
+							'Repository settings',
+							'Push events',
+							'https://fixtures.example.test/docs/webhooks',
+							'https://fixtures.example.test/docs/deliveries'
+						)
+					)
+				);
+			}
+		};
+		$registry = new \RAN\RepositoryProvider\ProviderRegistry( array( $provider ) );
+		$secrets  = $this->createStub( \RAN\Secrets\SecretsFile::class );
+		$secrets->method( 'credential_profiles' )->willReturn( array() );
+		$presenter = new \RAN\Admin\ProviderSettingsPresenter(
+			$registry,
+			$secrets,
+			new \RAN\Storage\CredentialUsageReader( new \RAN\Tests\Support\CredentialUsageDatabase(), 'wp_ran_booster_packages' ),
+			new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore(),
+			new \RAN\Tests\Support\InMemoryCredentialExpiryObservationStore()
+		);
+		$form      = $presenter->build_package_form( 'fixture' );
+
+		self::assertSame( 'an access token', $form['providers'][0]['credential_example'] ?? null );
+		self::assertSame( '', $form['providers'][0]['credential_permission_hint'] ?? null );
+
+		$supplied_provider  = new class() implements \RAN\RepositoryProvider\RepositoryProvider {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			public function get_metadata(): \RAN\RepositoryProvider\ProviderMetadata {
+				return new \RAN\RepositoryProvider\ProviderMetadata(
+					\RAN\RepositoryProvider\ProviderCode::parse( 'supplied' ),
+					'Supplied',
+					'https://supplied.example.test/',
+					'Owner',
+					new \RAN\RepositoryProvider\Admin\ProviderAdminMetadata(
+						array(),
+						array(),
+						new \RAN\RepositoryProvider\Admin\ProviderSetupMetadata(
+							'Long Provider Settings summary.',
+							array(
+								array(
+									'label' => 'Supplied docs',
+									'url'   => 'https://supplied.example.test/docs/tokens',
+								),
+							),
+							'Repository settings',
+							'Push events',
+							'https://supplied.example.test/docs/webhooks',
+							'https://supplied.example.test/docs/deliveries',
+							'a personal access token',
+							'Reads the repository. Needs Contents: read.'
+						)
+					)
+				);
+			}
+		};
+		$supplied_presenter = new \RAN\Admin\ProviderSettingsPresenter(
+			new \RAN\RepositoryProvider\ProviderRegistry( array( $supplied_provider ) ),
+			$secrets,
+			new \RAN\Storage\CredentialUsageReader( new \RAN\Tests\Support\CredentialUsageDatabase(), 'wp_ran_booster_packages' ),
+			new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore(),
+			new \RAN\Tests\Support\InMemoryCredentialExpiryObservationStore()
+		);
+		$supplied_form      = $supplied_presenter->build_package_form( 'supplied' );
+
+		self::assertSame( 'a personal access token', $supplied_form['providers'][0]['credential_example'] ?? null );
+		self::assertSame( 'Reads the repository. Needs Contents: read.', $supplied_form['providers'][0]['credential_permission_hint'] ?? null );
 	}
 
 	/** @return array<string, mixed> */

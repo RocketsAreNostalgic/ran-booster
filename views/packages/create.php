@@ -11,7 +11,8 @@
  *     code: string, label: string, owner_label: string, repository_url_base: string,
  *     credentials_url: string, available: bool, browse: bool, credentialed_public_browse: bool,
  *     provider_default_public_lookup_profile: bool, deploy: bool, webhooks: bool,
- *     default_credential_id: string, credential_kind_labels?: array<string, string>, trust_notice?: ?string,
+ *     default_credential_id: string, credential_kind_labels?: array<string, string>,
+ *     credential_example?: string, credential_permission_hint?: string, trust_notice?: ?string,
  *     public_lookup: array{supports_default: bool, configured_id: string, configured_label: string, stale: bool}|null,
  *     credential_profiles: list<array{id: string, label: string, kind: string, kind_label: string, detail: string, source: string, configured: bool}>
  *   }>
@@ -61,28 +62,28 @@ $submitted_package = isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_boo
 	// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
 	? $_POST['ran_booster']
 	: array();
-$submitted_action         = isset( $submitted_package['action'] ) && is_scalar( $submitted_package['action'] )
+$submitted_action                    = isset( $submitted_package['action'] ) && is_scalar( $submitted_package['action'] )
 	? sanitize_key( wp_unslash( (string) $submitted_package['action'] ) )
 	: '';
-$selected_credential_id   = isset( $submitted_package['credential_id'] ) && is_scalar( $submitted_package['credential_id'] )
+$install_lookup_result               = $package_view->take_install_lookup_result();
+$selected_credential_id              = isset( $submitted_package['credential_id'] ) && is_scalar( $submitted_package['credential_id'] )
 	? sanitize_text_field( wp_unslash( (string) $submitted_package['credential_id'] ) )
-	: '';
-$repository_value         = isset( $submitted_package['repository'] ) && is_scalar( $submitted_package['repository'] )
+	: ( isset( $return_credential_id ) && is_string( $return_credential_id ) ? $return_credential_id : '' );
+$repository_value                    = isset( $submitted_package['repository'] ) && is_scalar( $submitted_package['repository'] )
 	? wp_unslash( (string) $submitted_package['repository'] )
-	: ( '' === $recovery_identifier && isset( $connect_repository ) && is_string( $connect_repository ) ? $connect_repository : '' );
-$branch_value             = isset( $submitted_package['branch'] ) && is_scalar( $submitted_package['branch'] )
+	: ( '' === $recovery_identifier && isset( $connect_repository ) && is_string( $connect_repository )
+		? $connect_repository
+		: ( isset( $return_repository ) && is_string( $return_repository ) ? $return_repository : '' ) );
+$branch_value                        = isset( $submitted_package['branch'] ) && is_scalar( $submitted_package['branch'] )
 	? wp_unslash( (string) $submitted_package['branch'] )
 	: '';
-$subdirectory_value       = isset( $submitted_package['subdirectory'] ) && is_scalar( $submitted_package['subdirectory'] )
+$branch_auto_filled_value            = isset( $submitted_package['branch_auto_filled_value'] ) && is_scalar( $submitted_package['branch_auto_filled_value'] )
+	? trim( wp_unslash( (string) $submitted_package['branch_auto_filled_value'] ) )
+	: '';
+$branch_was_auto_filled              = '' !== $branch_auto_filled_value && trim( $branch_value ) === $branch_auto_filled_value;
+$subdirectory_value                  = isset( $submitted_package['subdirectory'] ) && is_scalar( $submitted_package['subdirectory'] )
 	? wp_unslash( (string) $submitted_package['subdirectory'] )
 	: ( '' === $recovery_identifier && isset( $connect_subdirectory ) && is_string( $connect_subdirectory ) ? $connect_subdirectory : '' );
-$public_lookup_profile_id = isset( $submitted_package['public_lookup_profile_id'] ) && is_scalar( $submitted_package['public_lookup_profile_id'] )
-	? sanitize_text_field( wp_unslash( (string) $submitted_package['public_lookup_profile_id'] ) )
-	: '';
-if ( '' !== $public_lookup_profile_id && 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $public_lookup_profile_id ) ) {
-	$public_lookup_profile_id = '';
-}
-
 $deployment_policy                   = isset( $submitted_package['deployment_policy'] ) && is_scalar( $submitted_package['deployment_policy'] )
 	? sanitize_key( wp_unslash( (string) $submitted_package['deployment_policy'] ) )
 	: \RAN\Deployment\DeploymentPolicy::MANUAL->value;
@@ -95,6 +96,40 @@ $provider_repository_id              = isset( $submitted_package['provider_repos
 $provider_repository_identity_source = isset( $submitted_package['provider_repository_identity_source'] ) && is_scalar( $submitted_package['provider_repository_identity_source'] )
 	? sanitize_key( wp_unslash( (string) $submitted_package['provider_repository_identity_source'] ) )
 	: 'manual';
+
+if ( is_array( $install_lookup_result )
+	&& true === ( $install_lookup_result['success'] ?? false )
+	&& 'lookup' === ( $install_lookup_result['mode'] ?? '' )
+	&& is_array( $install_lookup_result['data']['repository'] ?? null ) ) {
+	$looked_up_repository = $install_lookup_result['data']['repository'];
+	if ( is_string( $looked_up_repository['locator'] ?? null ) && '' !== $looked_up_repository['locator'] ) {
+		$repository_value = $looked_up_repository['locator'];
+	}
+	if ( is_string( $looked_up_repository['provider_repository_id'] ?? null ) ) {
+		$provider_repository_id = $looked_up_repository['provider_repository_id'];
+	}
+	$provider_repository_identity_source = 'picker';
+	if ( '' === trim( $branch_value ) || $branch_was_auto_filled ) {
+		$looked_up_branch         = is_string( $looked_up_repository['default_branch'] ?? null )
+			? trim( $looked_up_repository['default_branch'] )
+			: '';
+		$branch_value             = $looked_up_branch;
+		$branch_auto_filled_value = $looked_up_branch;
+	} else {
+		$branch_auto_filled_value = '';
+	}
+} elseif ( is_array( $install_lookup_result ) ) {
+	if ( $branch_was_auto_filled ) {
+		$branch_value = '';
+	}
+	$branch_auto_filled_value = '';
+}
+
+$repository_update_uri_locked = '' === $recovery_identifier
+	&& '' !== $connect_identifier
+	&& isset( $connect_repository )
+	&& is_string( $connect_repository )
+	&& '' !== $connect_repository;
 
 if ( ! in_array( $provider_repository_identity_source, array( 'picker', 'manual' ), true ) ) {
 	$provider_repository_identity_source = 'manual';
@@ -111,10 +146,6 @@ if ( null === $selected_provider_option ) {
 	$selected_provider_option = $provider_options[0];
 	$provider_code            = $selected_provider_option['code'];
 }
-// A lookup profile the user cannot choose is not carried over from a refused save (#1350).
-if ( null === ( $selected_provider_option['public_lookup'] ?? null ) ) {
-	$public_lookup_profile_id = '';
-}
 $provider_browse_available  = $selected_provider_option['browse'];
 $provider_webhook_available = $selected_provider_option['webhooks'];
 $package_mutation_available = isset( $package_mutation_available ) ? true === $package_mutation_available : true;
@@ -123,22 +154,35 @@ $repository_read_only       = false;
 $branch_read_only           = false;
 $package_source_choices     = isset( $package_source ) && is_array( $package_source['choices'] ?? null ) ? $package_source['choices'] : array();
 $package_advanced_sections  = isset( $package_source ) && is_array( $package_source['advanced_sections'] ?? null ) ? $package_source['advanced_sections'] : array();
-$package_advanced_summary   = isset( $package_source ) && is_string( $package_source['advanced_summary'] ?? null )
-	? $package_source['advanced_summary']
-	: __( 'Branch · repository default', 'ran-booster' );
-$package_source_view        = 'branch';
-$package_source_mode        = 'create';
+$package_advanced_summary   = '' !== trim( $branch_value )
+	? sprintf(
+		/* translators: %s is the repository branch name. */
+		__( 'Branch · %s', 'ran-booster' ),
+		trim( $branch_value )
+	)
+	: ( isset( $package_source ) && is_string( $package_source['advanced_summary'] ?? null )
+		? $package_source['advanced_summary']
+		: __( 'Branch · repository default', 'ran-booster' ) );
+$package_source_view = 'branch';
+$package_source_mode = 'create';
 // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
-$package_advanced_open      = ( isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_booster'] ) )
+$package_advanced_open         = ( isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_booster'] ) )
 	|| '' !== trim( $subdirectory_value );
-$package_repository_ready   = '' !== trim( $repository_value )
+$has_blocking_repository_error = is_array( $install_lookup_result )
+	&& false === ( $install_lookup_result['success'] ?? null )
+	&& 'repository' === ( $install_lookup_result['data']['field'] ?? '' );
+$has_blocking_lookup_error     = is_array( $install_lookup_result )
+	&& false === ( $install_lookup_result['success'] ?? null )
+	&& in_array( $install_lookup_result['data']['field'] ?? '', array( 'repository', 'credential' ), true );
+$package_repository_ready      = ! $has_blocking_repository_error
+	&& '' !== trim( $repository_value )
 	&& strlen( $repository_value ) <= 512
 	&& 1 !== preg_match( '/[\x00-\x1F\x7F]/', $repository_value );
-$admin_url                  = $package_view->get_admin_url();
-$managed_package_identifier = isset( $managed_package_identifier ) && is_string( $managed_package_identifier )
+$admin_url                     = $package_view->get_admin_url();
+$managed_package_identifier    = isset( $managed_package_identifier ) && is_string( $managed_package_identifier )
 	? trim( $managed_package_identifier )
 	: '';
-$managed_package_url        = '' === $managed_package_identifier
+$managed_package_url           = '' === $managed_package_identifier
 	? ''
 	: add_query_arg(
 		array(
@@ -178,6 +222,9 @@ $managed_package_url        = '' === $managed_package_identifier
 			data-ran-booster-package-mutation-available="<?php echo esc_attr( $package_mutation_available ? '1' : '0' ); ?>"
 		>
 			<?php \RAN\Admin\Component\NonceField::print( $package_view->get_action( 'install' ) ); ?>
+			<?php if ( $package_mutation_available && '' === $managed_package_identifier ) { ?>
+				<button type="submit" class="screen-reader-text hide-if-js" tabindex="-1" aria-hidden="true" data-ran-booster-default-submit></button>
+			<?php } ?>
 			<?php if ( '' !== $link_identifier ) { ?>
 				<?php $escaped_link_identifier = htmlspecialchars( $link_identifier, ENT_QUOTES, 'UTF-8', true ); ?>
 				<p><?php echo esc_html( '' !== $recovery_identifier ? __( 'Link this exact installed target. To restore published-release management, first link it, then enable release tracking in its settings.', 'ran-booster' ) : ( 'theme' === $package_view->get_type() ? __( 'Connect this installed theme:', 'ran-booster' ) : __( 'Connect this installed plugin:', 'ran-booster' ) ) ); ?> <code><?php echo $escaped_link_identifier; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like plugin filenames such as a&amp;b.php cannot alias to a&b.php. ?></code></p>
@@ -188,7 +235,7 @@ $managed_package_url        = '' === $managed_package_identifier
 			<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $package_view->get_action( 'install' ) ); ?>">
 			<input type="hidden" name="ran_booster[provider_repository_id]" class="ran-booster-provider-repository-id-input" value="<?php echo esc_attr( $provider_repository_id ); ?>">
 			<input type="hidden" name="ran_booster[provider_repository_identity_source]" class="ran-booster-provider-repository-identity-source-input" value="<?php echo esc_attr( $provider_repository_identity_source ); ?>">
-			<input type="hidden" name="ran_booster[public_lookup_profile_id]" class="ran-booster-public-lookup-profile-input" value="<?php echo esc_attr( $public_lookup_profile_id ); ?>">
+			<input type="hidden" name="ran_booster[branch_auto_filled_value]" class="ran-booster-branch-auto-filled-input" value="<?php echo esc_attr( $branch_auto_filled_value ); ?>">
 			<?php $package_field_layout = 'grid'; ?>
 
 			<?php require __DIR__ . '/repository-configuration.php'; ?>
@@ -251,8 +298,8 @@ $managed_package_url        = '' === $managed_package_identifier
 								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ); ?>" aria-describedby="ran-booster-link-installed-help" href="<?php echo esc_url( $managed_package_url ); ?>"><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Manage %s', 'ran-booster' ), $package_view->get_type() ) ); ?></a>
 								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"<?php echo '' !== $package_paused_ids ? ' aria-describedby="ran-booster-branch-paused-warning"' : ''; ?> data-ran-booster-busy-label="<?php echo esc_attr( __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Installing. This can take a few seconds.', 'ran-booster' ) ); ?>" name="ran_booster[install_another]" value="1" <?php disabled( ! $package_mutation_available ); ?>><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Install another %s', 'ran-booster' ), $package_view->get_type() ) ); ?></button>
 							<?php } else { ?>
-								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" aria-describedby="ran-booster-link-installed-help<?php echo esc_attr( $package_paused_ids ); ?>" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Installing. This can take a few seconds.', 'ran-booster' ) ); ?>" <?php disabled( ! $package_mutation_available ); ?>><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Install %s', 'ran-booster' ), $package_view->get_type() ) ); ?></button>
-								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"<?php echo '' !== $package_paused_ids ? ' aria-describedby="ran-booster-branch-paused-warning"' : ''; ?> data-ran-booster-busy-label="<?php echo esc_attr( __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Installing and preparing another. This can take a few seconds.', 'ran-booster' ) ); ?>" name="ran_booster[install_another]" value="1" <?php disabled( ! $package_mutation_available ); ?>><?php esc_html_e( 'Install and add another', 'ran-booster' ); ?></button>
+								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" aria-describedby="ran-booster-link-installed-help<?php echo esc_attr( $package_paused_ids ); ?>" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Installing. This can take a few seconds.', 'ran-booster' ) ); ?>" <?php disabled( ! $package_mutation_available || $has_blocking_lookup_error ); ?>><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Install %s', 'ran-booster' ), $package_view->get_type() ) ); ?></button>
+								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"<?php echo '' !== $package_paused_ids ? ' aria-describedby="ran-booster-branch-paused-warning"' : ''; ?> data-ran-booster-busy-label="<?php echo esc_attr( __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Installing and preparing another. This can take a few seconds.', 'ran-booster' ) ); ?>" name="ran_booster[install_another]" value="1" <?php disabled( ! $package_mutation_available || $has_blocking_lookup_error ); ?>><?php esc_html_e( 'Install and add another', 'ran-booster' ); ?></button>
 							<?php } ?>
 						</div>
 					</div>

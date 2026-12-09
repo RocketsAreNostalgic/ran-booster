@@ -55,6 +55,7 @@ use Throwable;
  *   credentials_url: string, available: bool, browse: bool, credentialed_public_browse: bool,
  *   provider_default_public_lookup_profile: bool, deploy: bool, webhooks: bool,
  *   default_credential_id: string, credential_kind_labels?: array<string, string>,
+ *   credential_example?: string, credential_permission_hint?: string,
  *   unavailable_message?: string, trust_notice?: ?string,
  *   credential_profiles: list<PackageCredential>,
  *   public_lookup: array{supports_default: bool, configured_id: string, configured_label: string, stale: bool}|null
@@ -395,6 +396,8 @@ final readonly class ProviderSettingsPresenter {
 				'deploy'                                 => false,
 				'webhooks'                               => false,
 				'default_credential_id'                  => '',
+				'credential_example'                     => __( 'an access token', 'ran-booster' ),
+				'credential_permission_hint'             => '',
 				'credential_profiles'                    => array(),
 				'public_lookup'                          => null,
 			);
@@ -995,6 +998,7 @@ final readonly class ProviderSettingsPresenter {
 	 *   credentials_url: string, available: bool, browse: bool, credentialed_public_browse: bool,
 	 *   provider_default_public_lookup_profile: bool, deploy: bool, webhooks: bool,
 	 *   default_credential_id: string, credential_kind_labels: array<string, string>,
+	 *   credential_example: string, credential_permission_hint: string,
 	 *   trust_notice: ?string,
 	 *   credential_profiles: list<array{id: string, label: string, kind: string, kind_label: string, detail: string, source: string, configured: bool}>,
 	 *   public_lookup: array{supports_default: bool, configured_id: string, configured_label: string, stale: bool}|null
@@ -1062,6 +1066,8 @@ final readonly class ProviderSettingsPresenter {
 				'default_credential_id'                  => $this->default_credential_id( $credentials ),
 
 				'credential_kind_labels'                 => null === $admin ? array() : array_column( array_map( $this->credential_kind( ... ), $admin->credential_kinds ), 'short_label', 'code' ),
+				'credential_example'                     => $this->credential_example( $admin ),
+				'credential_permission_hint'             => $this->credential_permission_hint( $admin ),
 				'trust_notice'                           => $this->provider_trust_notice( $code, $metadata->label, $facts[ $code ] ?? null ),
 				'credential_profiles'                    => $credentials,
 				'public_lookup'                          => $this->package_public_lookup( $provider, $code, $credentials ),
@@ -1069,6 +1075,26 @@ final readonly class ProviderSettingsPresenter {
 		}
 
 		return $providers;
+	}
+
+	/**
+	 * Provider-supplied credential noun phrase from ProviderSetupMetadata, falling back to a neutral phrase (#891, #1622).
+	 */
+	private function credential_example( ?ProviderAdminMetadata $admin ): string {
+		$example = null !== $admin && null !== $admin->setup ? $admin->setup->credential_example : null;
+
+		return is_string( $example ) && '' !== $example
+			? $example
+			: __( 'an access token', 'ran-booster' );
+	}
+
+	/**
+	 * Concise read-permission hint from ProviderSetupMetadata, falling back to empty when not supplied (#891, #1622).
+	 */
+	private function credential_permission_hint( ?ProviderAdminMetadata $admin ): string {
+		$hint = null !== $admin && null !== $admin->setup ? $admin->setup->credential_permission_hint : null;
+
+		return is_string( $hint ) ? $hint : '';
 	}
 
 	/**
@@ -1983,22 +2009,44 @@ final readonly class ProviderSettingsPresenter {
 	 */
 	private function credential_form( array $provider, array $rows, array $request, bool $file_mods_disabled = false ): array {
 		$form = array(
-			'open'          => false,
-			'draft'         => false,
-			'id'            => '',
-			'label'         => '',
-			'kind'          => $provider['credential_kinds'][0]['code'] ?? '',
-			'configuration' => array(),
-			'expires_on'    => '',
-			'provider_max'  => '',
-			'self_destruct' => false,
-			'field_errors'  => array(),
+			'open'              => false,
+			'draft'             => false,
+			'id'                => '',
+			'label'             => '',
+			'kind'              => $provider['credential_kinds'][0]['code'] ?? '',
+			'configuration'     => array(),
+			'expires_on'        => '',
+			'provider_max'      => '',
+			'self_destruct'     => false,
+			'require_secret'    => false,
+			'return_page'       => '',
+			'return_repository' => '',
+			'return_connect'    => '',
+			'return_relink'     => '',
+			'field_errors'      => array(),
 		);
 		if ( $file_mods_disabled ) {
 			return $form;
 		}
-		$form['open']  = ! empty( $request['open'] );
-		$form['draft'] = ! empty( $request['draft'] );
+		$form['open']           = ! empty( $request['open'] );
+		$form['draft']          = ! empty( $request['draft'] );
+		$form['require_secret'] = ! empty( $request['require_secret'] );
+		if ( is_string( $request['return_page'] ?? null )
+			&& in_array( $request['return_page'], array( 'ran-booster-plugins-create', 'ran-booster-themes-create' ), true ) ) {
+			$form['return_page'] = $request['return_page'];
+		}
+		if ( is_string( $request['return_repository'] ?? null )
+			&& PackageConnectionEligibility::is_supported_repository( $request['return_repository'] ) ) {
+			$form['return_repository'] = $request['return_repository'];
+		}
+		$return_target_type = 'ran-booster-themes-create' === $form['return_page'] ? 'theme' : 'plugin';
+		if ( '' !== $form['return_page'] && is_string( $request['return_relink'] ?? null )
+			&& PackageConnectionEligibility::is_supported_identifier( $return_target_type, $request['return_relink'] ) ) {
+			$form['return_relink'] = $request['return_relink'];
+		} elseif ( '' !== $form['return_page'] && is_string( $request['return_connect'] ?? null )
+			&& PackageConnectionEligibility::is_supported_identifier( $return_target_type, $request['return_connect'] ) ) {
+			$form['return_connect'] = $request['return_connect'];
+		}
 		if ( $form['draft'] ) {
 			$provider_code        = is_string( $provider['code'] ?? null ) ? $provider['code'] : '';
 			$form['field_errors'] = is_array( $request['field_errors'] ?? null )
@@ -2009,7 +2057,8 @@ final readonly class ProviderSettingsPresenter {
 		if ( '' !== $id ) {
 			$matches = array_values( array_filter( $rows, static fn ( array $row ): bool => $row['id'] === $id && ! empty( $row['editable'] ) ) );
 			if ( empty( $matches ) ) {
-				$form['open'] = false;
+				$form['open']           = false;
+				$form['require_secret'] = false;
 				return $form;
 			}
 			$row                  = $matches[0];
@@ -2017,6 +2066,8 @@ final readonly class ProviderSettingsPresenter {
 			$form['open']         = true;
 			$form['provider_max'] = $row['provider_expires_on'];
 			$form['expires_on']   = ! empty( $row['self_destruct'] ) ? ( $row['destroy_on'] ?? '' ) : ( ! empty( $row['expiry']['manual_expires_on'] ) ? $row['expiry']['manual_expires_on'] : $row['provider_expires_on'] );
+		} else {
+			$form['require_secret'] = false;
 		}
 		return array_replace( $form, array_intersect_key( $request, array_flip( array( 'label', 'kind', 'configuration', 'expires_on', 'self_destruct' ) ) ) );
 	}

@@ -56,7 +56,8 @@ final class PackageAdminController {
 		private ?DeploymentAdminPresenter $deployments = null,
 		private ?BulkPackageActionService $bulk_actions = null,
 		private ?\RAN\PackageRemoval\PackageRemovalService $removals = null,
-		private ?PublicRepositoryLookupProfileStore $public_lookup_profiles = null
+		private ?PublicRepositoryLookupProfileStore $public_lookup_profiles = null,
+		private ?RepositoryPickerController $repository_picker = null
 	) {
 	}
 
@@ -90,7 +91,14 @@ final class PackageAdminController {
 
 		check_admin_referer( $action );
 		if ( in_array( $action, array( 'install-plugin', 'install-theme' ), true ) ) {
-			PackagePagePresenter::record_install_subdirectory_error( 'install-plugin' === $action ? 'plugin' : 'theme', null );
+			$package_type = 'install-plugin' === $action ? 'plugin' : 'theme';
+			PackagePagePresenter::record_install_subdirectory_error( $package_type, null );
+			PackagePagePresenter::record_install_lookup_result( $package_type, null );
+			if ( $this->enabled( $request, 'lookup' )
+				|| ( is_string( $request['select_repository'] ?? null ) && '' !== trim( wp_unslash( $request['select_repository'] ) ) ) ) {
+				$this->handle_no_js_lookup( $package_type, $request );
+				return false;
+			}
 		}
 		// Only a skipped provider re-check set below may carry this marker; never the browser.
 		unset( $request['repository_check_skipped'], $request['repository_check_rate_limit'] );
@@ -1019,22 +1027,104 @@ final class PackageAdminController {
 	}
 
 	/**
+	 * Handle a no-JS Look up submission on the install form using the same lookup controller (#891).
+	 *
+	 * @param array<string, mixed> $request
+	 */
+	private function handle_no_js_lookup( string $package_type, array $request ): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'You do not have sufficient permissions to access this page.', 'ran-booster' ) );
+		}
+		if ( null === $this->repository_picker ) {
+			return;
+		}
+		$provider      = is_string( $request['provider'] ?? null ) ? wp_unslash( $request['provider'] ) : '';
+		$credential_id = is_string( $request['credential_id'] ?? null ) ? trim( wp_unslash( $request['credential_id'] ) ) : '';
+		$selected_repo = is_string( $request['select_repository'] ?? null ) ? trim( wp_unslash( $request['select_repository'] ) ) : '';
+		$repository    = '' !== $selected_repo
+			? $selected_repo
+			: ( is_string( $request['repository'] ?? null ) ? trim( wp_unslash( $request['repository'] ) ) : '' );
+
+		if ( '' !== $repository && str_contains( $repository, '/' ) ) {
+			$result = $this->repository_picker->dispatch( $provider, 'lookup', '', $repository, $credential_id );
+			PackagePagePresenter::record_install_lookup_result(
+				$package_type,
+				array(
+					'mode'    => 'lookup',
+					'success' => $result['success'],
+					'status'  => $result['status'],
+					'data'    => $result['data'],
+				)
+			);
+			return;
+		}
+
+		if ( '' !== $repository ) {
+			$result = $this->repository_picker->dispatch( $provider, 'public', $repository, '', $credential_id );
+			PackagePagePresenter::record_install_lookup_result(
+				$package_type,
+				array(
+					'mode'    => 'public',
+					'success' => $result['success'],
+					'status'  => $result['status'],
+					'data'    => $result['data'],
+				)
+			);
+			return;
+		}
+
+		if ( '' !== $credential_id ) {
+			$result = $this->repository_picker->dispatch( $provider, 'accessible', '', '', $credential_id );
+			PackagePagePresenter::record_install_lookup_result(
+				$package_type,
+				array(
+					'mode'    => 'accessible',
+					'filter'  => '',
+					'success' => $result['success'],
+					'status'  => $result['status'],
+					'data'    => $result['data'],
+				)
+			);
+			return;
+		}
+
+		PackagePagePresenter::record_install_lookup_result(
+			$package_type,
+			array(
+				'mode'    => 'lookup',
+				'success' => false,
+				'status'  => 400,
+				'data'    => array(
+					'reason'  => 'invalid_repository_format',
+					'field'   => 'repository',
+					'message' => __( 'Enter a repository in owner/repo format.', 'ran-booster' ),
+				),
+			)
+		);
+	}
+
+	/**
 	 * @param array<string, mixed> $request
 	 * @return array{profile_id: string}|null
 	 */
 	private function trusted_public_lookup_profile( array $request, ?Package $package ): ?array {
-		if ( ! $package instanceof Package
-			|| $package->is_private()
-			|| ! PackageRepositoryRequestResolver::anonymous_lookup( $request )
+		if ( ! PackageRepositoryRequestResolver::anonymous_lookup( $request )
 			|| ! CredentialAuthority::held()
-			|| ! is_string( $request['provider'] ?? null )
-			|| $package->get_provider_code() !== wp_unslash( $request['provider'] ) ) {
+			|| ! is_string( $request['provider'] ?? null ) ) {
 			return null;
 		}
-		$provider = $this->providers?->all()[ (string) $package->get_provider_code() ] ?? null;
+		$provider_code = sanitize_key( wp_unslash( $request['provider'] ) );
+		if ( '' === $provider_code ) {
+			return null;
+		}
+		if ( $package instanceof Package
+			&& ( $package->is_private() || $package->get_provider_code() !== $provider_code ) ) {
+			return null;
+		}
+		$provider = $this->providers?->all()[ $provider_code ] ?? null;
 		$profile  = $provider instanceof \RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser
 			&& $provider->get_public_repository_browse_metadata()->supports_provider_default_profile
-				? $this->public_lookup_profiles?->get( (string) $package->get_provider_code() )
+				? $this->public_lookup_profiles?->get( $provider_code )
 				: null;
 
 		return null === $profile ? null : array( 'profile_id' => $profile );

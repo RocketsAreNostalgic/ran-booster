@@ -33,7 +33,10 @@ const mapped = Object.fromEntries(
 
 test('every body-mounted portal is found and is a bridge root', () => {
 	assert.ok(portals.includes('.ran-booster-ui-dialog-portal'));
-	assert.ok(portals.includes('.ran-booster-repository-picker-portal'));
+	assert.equal(
+		portals.includes('.ran-booster-repository-picker-portal'),
+		false
+	);
 });
 
 test('the bridge is scoped to Booster roots only', () => {

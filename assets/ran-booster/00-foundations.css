@@ -201,7 +201,6 @@
 
 /* stylelint-disable plugin-wpds/no-setting-wpds-custom-properties -- This is the sanctioned bridge from Booster's brand seam to the design-system brand tokens. */
 .ran-booster-admin,
-.ran-booster-repository-picker-portal,
 .ran-booster-ui-dialog-portal {
 	--wpds-color-foreground-interactive-brand: var(
 		--ran-booster-brand-action,

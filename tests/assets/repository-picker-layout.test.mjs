@@ -43,26 +43,25 @@ function loadFunction(name) {
 	return Function(`"use strict"; return (${source.slice(start, end)});`)();
 }
 
-test('repository results fill a stable bounded viewport before scrolling', () => {
+test('inline repository lookup panel uses tinted surface, one-line toolbar, and stacked boxed rows', () => {
+	assert.doesNotMatch(css, /\.ran-booster-repository-picker-modal/);
+	assert.doesNotMatch(css, /\.ran-booster-repository-picker-portal/);
+	assert.doesNotMatch(css, /body\.ran-booster-repository-picker-open/);
 	assert.match(
 		css,
-		/\.ran-booster-repository-picker-modal\s*\{[^}]*block-size:\s*min\(720px,\s*calc\(100vh - 32px\)\);/s
+		/\.ran-booster-repository-picker\s*\{[^}]*border:\s*1px solid var\(--ran-booster-border\);[^}]*background:\s*var\(--ran-booster-surface-subtle\);/s
 	);
 	assert.match(
 		css,
-		/\.ran-booster-repository-picker__body\s*\{[^}]*display:\s*flex;[^}]*min-block-size:\s*0;[^}]*flex:\s*1 1 auto;[^}]*flex-direction:\s*column;/s
+		/\.ran-booster-repository-picker__toolbar\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*justify-content:\s*space-between;/s
 	);
 	assert.match(
 		css,
-		/\.ran-booster-repository-picker__list\s*\{[^}]*min-block-size:\s*min\(184px,\s*30vh\);[^}]*max-block-size:\s*min\(368px,\s*42vh\);[^}]*flex:\s*1 1 368px;/s
+		/\.ran-booster-repository-picker__list\s*\{[^}]*overflow-y:\s*auto;[^}]*max-block-size:\s*min\(368px,\s*42vh\);[^}]*flex-direction:\s*column;/s
 	);
 	assert.match(
 		css,
-		/\.ran-booster-repository-picker__list\s*\{[^}]*overflow-y:\s*auto;/s
-	);
-	assert.match(
-		css,
-		/\.ran-booster-repository-picker__repository\s*\{[^}]*min-block-size:\s*46px;/s
+		/\.ran-booster-repository-picker__repository\s*\{[^}]*min-block-size:\s*46px;[^}]*flex-direction:\s*column;[^}]*align-items:\s*flex-start;[^}]*border:\s*1px solid var\(--ran-booster-border\);[^}]*background:\s*var\(--ran-booster-surface\);/s
 	);
 	assert.doesNotMatch(
 		css,
@@ -76,8 +75,8 @@ test('repository filter stays in flow and disables while results are unavailable
 		/filter\.setAttribute\(['"]hidden['"],\s*['"]hidden['"]\)/
 	);
 	assert.doesNotMatch(source, /filter\.removeAttribute\(['"]hidden['"]\)/);
-	assert.match(source, /search\.disabled\s*=\s*true/);
-	assert.match(source, /search\.disabled\s*=\s*false/);
+	assert.match(source, /els\.search\.disabled\s*=\s*true/);
+	assert.match(source, /els\.search\.disabled\s*=\s*false/);
 });
 
 test('repository picker keeps its striped loading indicator in the layout', () => {
@@ -92,10 +91,6 @@ test('repository picker keeps its striped loading indicator in the layout', () =
 	assert.match(
 		css,
 		/@media \(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.ran-booster-repository-picker__list::before\s*\{[^}]*animation:\s*none;[^}]*transition:\s*none;/s
-	);
-	assert.doesNotMatch(
-		css,
-		/\.ran-booster-repository-picker-modal(?:::before|\.is-checking)/
 	);
 	assert.doesNotMatch(
 		source,
@@ -133,6 +128,6 @@ test('repository picker loading state toggles the stable host and busy state', (
 	assert.equal(attributes.get('aria-busy'), 'false');
 	assert.match(
 		source,
-		/setRepositoryPickerLoading\(list,\s*true\);[\s\S]*requestRepositoryList\(/
+		/setRepositoryPickerLoading\(els\.list,\s*true\);[\s\S]*requestRepositoryList\(/
 	);
 });

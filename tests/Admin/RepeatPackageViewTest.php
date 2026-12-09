@@ -403,34 +403,30 @@ final class RepeatPackageViewTest extends TestCase {
 		}
 	}
 
-	public function test_a_refused_save_does_not_carry_over_a_lookup_profile_the_user_cannot_choose(): void {
+	public function test_package_views_never_render_hidden_public_lookup_profile_id(): void {
 		$package_view = PackagePagePresenter::plugin();
 		foreach ( array( 'create', 'edit' ) as $operation ) {
-			foreach ( array(
-				'cleared' => null,
-				'offered' => array(
-					'supports_default' => true,
-					'configured_id'    => 'lookup_1',
-					'configured_label' => 'Lookup',
-					'stale'            => false,
-				),
-			) as $label => $public_lookup ) {
-				$package                   = $this->package( $package_view );
-				$package_provider_settings = $this->provider_settings( true );
-				$package_provider_settings['providers'][0]['public_lookup'] = $public_lookup;
-				$explicit_provider      = false;
-				$open_repository_picker = false;
-				$submitted_package      = array(
-					'action'                   => $package_view->get_action( 'create' === $operation ? 'install' : 'edit' ),
-					'public_lookup_profile_id' => 'lookup_1',
-				);
-				$_POST['ran_booster']   = $submitted_package;
-				ob_start();
-				require dirname( __DIR__, 2 ) . '/views/packages/' . $operation . '.php';
-				$html = (string) ob_get_clean();
+			$package                   = $this->package( $package_view );
+			$package_provider_settings = $this->provider_settings( true );
+			$package_provider_settings['providers'][0]['public_lookup'] = array(
+				'supports_default' => true,
+				'configured_id'    => 'lookup_1',
+				'configured_label' => 'Lookup',
+				'stale'            => false,
+			);
+			$explicit_provider      = false;
+			$open_repository_picker = false;
+			$submitted_package      = array(
+				'action'                   => $package_view->get_action( 'create' === $operation ? 'install' : 'edit' ),
+				'public_lookup_profile_id' => 'lookup_1',
+			);
+			$_POST['ran_booster']   = $submitted_package;
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/' . $operation . '.php';
+			$html = (string) ob_get_clean();
 
-				self::assertStringContainsString( 'name="ran_booster[public_lookup_profile_id]" class="ran-booster-public-lookup-profile-input" value="' . ( null === $public_lookup ? '' : 'lookup_1' ) . '"', $html, $operation . ':' . $label );
-			}
+			self::assertStringNotContainsString( 'public_lookup_profile_id', $html, $operation );
+			self::assertStringNotContainsString( 'ran-booster-public-lookup-profile-input', $html, $operation );
 		}
 	}
 
@@ -1390,8 +1386,8 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertStringNotContainsString( ' required', $repository[1] );
 			self::assertStringContainsString( 'aria-describedby="ran-booster-repository-fixed-description"', $repository[1] );
 			self::assertSame( 1, substr_count( $edit_form, 'id="ran-booster-repository-name"' ) );
-			if ( 1 !== preg_match( '/<button type="button" class="[^"]*ran-booster-open-repository-picker"([^>]*)>Pick (?:Plugin|Theme) repository<\/button>/', $edit_form, $picker ) ) {
-				self::fail( 'The Edit form must render the picker button.' );
+			if ( 1 !== preg_match( '/<button type="button" class="[^"]*ran-booster-open-repository-picker"([^>]*)>Look up<\/button>/', $edit_form, $picker ) ) {
+				self::fail( 'The Edit form must render the lookup button.' );
 			}
 			self::assertStringContainsString( 'disabled="disabled"', $picker[1] );
 			self::assertStringContainsString( 'data-ran-booster-repository-locked', $picker[1] );
@@ -2990,15 +2986,16 @@ final class RepeatPackageViewTest extends TestCase {
 		$projection_source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/RAN/Admin/PackageStatusProjection.php' );
 
 		self::assertStringNotContainsString( '$_POST', $edit_source, 'edit.php must remain free of raw $_POST parsing' );
-		self::assertDoesNotMatchRegularExpression( '/\$_POST\[\s*\'ran_booster\'\s*\]\[\s*\'(?:credential_id|repository|branch|subdirectory|public_lookup_profile_id|deployment_policy|provider|provider_repository_id|provider_repository_identity_source|action)\'\s*\]/', $create_source, 'create.php' );
+		self::assertStringNotContainsString( 'public_lookup_profile_id', $create_source, 'create.php must not carry public_lookup_profile_id' );
+		self::assertStringNotContainsString( 'public_lookup_profile_id', $edit_source, 'edit.php must not carry public_lookup_profile_id' );
+		self::assertStringNotContainsString( 'public_lookup_profile_id', $projection_source, 'PackageStatusProjection.php must not carry public_lookup_profile_id' );
+		self::assertDoesNotMatchRegularExpression( '/\$_POST\[\s*\'ran_booster\'\s*\]\[\s*\'(?:credential_id|repository|branch|subdirectory|deployment_policy|provider|provider_repository_id|provider_repository_identity_source|action)\'\s*\]/', $create_source, 'create.php' );
 		foreach ( array(
 			'create.php'                  => array( $create_source, '$submitted_package' ),
 			'PackageStatusProjection.php' => array( $projection_source, '$submitted' ),
 		) as $label => [ $source, $var ] ) {
 			self::assertStringContainsString( "is_scalar( {$var}['credential_id'] )", $source, $label );
 			self::assertStringContainsString( "wp_unslash( (string) {$var}['credential_id'] )", $source, $label );
-			self::assertStringContainsString( "is_scalar( {$var}['public_lookup_profile_id'] )", $source, $label );
-			self::assertStringContainsString( "wp_unslash( (string) {$var}['public_lookup_profile_id'] )", $source, $label );
 			self::assertStringContainsString( "is_scalar( {$var}['provider_repository_id'] )", $source, $label );
 			self::assertStringContainsString( "wp_unslash( (string) {$var}['provider_repository_id'] )", $source, $label );
 			self::assertStringContainsString( "is_scalar( {$var}['provider_repository_identity_source'] )", $source, $label );
@@ -3012,7 +3009,6 @@ final class RepeatPackageViewTest extends TestCase {
 			'repository'                          => 'owner/example',
 			'branch'                              => 'feature/work',
 			'subdirectory'                        => 'packages/plugin',
-			'public_lookup_profile_id'            => 'cred-1',
 			'deployment_policy'                   => 'manual',
 			'provider'                            => 'gh',
 			'provider_repository_id'              => 'repo-42',
@@ -3060,6 +3056,210 @@ final class RepeatPackageViewTest extends TestCase {
 		$edit_non_scalar = (string) ob_get_clean();
 		self::assertStringNotContainsString( 'value="Array"', $edit_non_scalar );
 		self::assertStringContainsString( 'value="provider-id"', $edit_non_scalar );
+	}
+
+	public function test_no_js_lookup_outcomes_render_field_errors_inline_list_and_multisite_credential_links_for_plugins_and_themes(): void {
+		foreach ( array( PackagePagePresenter::plugin(), PackagePagePresenter::theme() ) as $package_view ) {
+			$package_provider_settings = $this->provider_settings( true );
+			$explicit_provider         = false;
+			$open_repository_picker    = false;
+
+			// 1. Found outcome renders exact "Repository found.", auto-fills default branch, and updates help copy.
+			$_POST['ran_booster'] = array(
+				'provider'   => 'gh',
+				'repository' => 'acme/first-repo',
+				'branch'     => '',
+			);
+			PackagePagePresenter::record_install_lookup_result(
+				$package_view->get_type(),
+				array(
+					'success' => true,
+					'status'  => 200,
+					'mode'    => 'lookup',
+					'data'    => array(
+						'mode'       => 'lookup',
+						'message'    => 'Repository found.',
+						'repository' => array(
+							'locator'                => 'acme/first-repo',
+							'provider_repository_id' => '101',
+							'default_branch'         => 'main',
+						),
+					),
+				)
+			);
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+			$found_html = (string) ob_get_clean();
+			self::assertStringContainsString( 'Repository found.', $found_html );
+			self::assertStringContainsString( 'Enter an owner to list their repositories, or an owner/repository to check it.', $found_html );
+			self::assertStringContainsString( 'name="ran_booster[branch_auto_filled_value]" class="ran-booster-branch-auto-filled-input" value="main"', $found_html );
+			self::assertStringContainsString( 'Branch · main', $found_html );
+			self::assertStringNotContainsString( 'aria-invalid="true"', $found_html );
+
+			// 1b. Second lookup replaces the auto-filled branch with the new repository's default branch.
+			$_POST['ran_booster'] = array(
+				'provider'                 => 'gh',
+				'repository'               => 'acme/second-repo',
+				'branch'                   => 'main',
+				'branch_auto_filled_value' => 'main',
+			);
+			PackagePagePresenter::record_install_lookup_result(
+				$package_view->get_type(),
+				array(
+					'success' => true,
+					'status'  => 200,
+					'mode'    => 'lookup',
+					'data'    => array(
+						'mode'       => 'lookup',
+						'message'    => 'Repository found.',
+						'repository' => array(
+							'locator'                => 'acme/second-repo',
+							'provider_repository_id' => '202',
+							'default_branch'         => 'trunk',
+						),
+					),
+				)
+			);
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+			$second_found_html = (string) ob_get_clean();
+			self::assertStringContainsString( 'Branch · trunk', $second_found_html );
+			self::assertStringContainsString( 'value="trunk"', $second_found_html );
+
+			// 1c. A user-typed branch is preserved across lookups.
+			$_POST['ran_booster'] = array(
+				'provider'                 => 'gh',
+				'repository'               => 'acme/third-repo',
+				'branch'                   => 'custom-release',
+				'branch_auto_filled_value' => 'trunk',
+			);
+			PackagePagePresenter::record_install_lookup_result(
+				$package_view->get_type(),
+				array(
+					'success' => true,
+					'status'  => 200,
+					'mode'    => 'lookup',
+					'data'    => array(
+						'mode'       => 'lookup',
+						'message'    => 'Repository found.',
+						'repository' => array(
+							'locator'                => 'acme/third-repo',
+							'provider_repository_id' => '303',
+							'default_branch'         => 'main',
+						),
+					),
+				)
+			);
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+			$custom_branch_html = (string) ob_get_clean();
+			self::assertStringContainsString( 'Branch · custom-release', $custom_branch_html );
+			self::assertStringContainsString( 'name="ran_booster[branch_auto_filled_value]" class="ran-booster-branch-auto-filled-input" value=""', $custom_branch_html );
+
+			// 2. 404 renders #1445 ValidityIndicator under Repository with bold lead, add a credential link, Repository access link, and clears stale auto-filled branch.
+			$_POST['ran_booster'] = array(
+				'provider'                 => 'gh',
+				'repository'               => 'acme/missing-repo',
+				'branch'                   => 'main',
+				'branch_auto_filled_value' => 'main',
+			);
+			PackagePagePresenter::record_install_lookup_result(
+				$package_view->get_type(),
+				array(
+					'success' => false,
+					'status'  => 404,
+					'data'    => array(
+						'field'  => 'repository',
+						'reason' => 'repository_not_found_or_no_access',
+					),
+				)
+			);
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+			$not_found_html = (string) ob_get_clean();
+			self::assertStringContainsString( 'id="ran-booster-repository-name-error"', $not_found_html );
+			self::assertStringContainsString( '<strong>Not found, or private.</strong> Check the name, or choose or ', $not_found_html );
+			self::assertStringContainsString( 'add_credential=1', $not_found_html );
+			self::assertStringContainsString( 'return_page=' . $package_view->get_create_page_slug(), $not_found_html );
+			self::assertStringContainsString( '>add a credential</a>', $not_found_html );
+			self::assertStringContainsString( 'href="#ran-booster-credential-id" data-ran-booster-focus-credential>Repository access</a>.', $not_found_html );
+			self::assertStringContainsString( 'Branch · repository default', $not_found_html );
+			self::assertStringNotContainsString( 'Branch · main', $not_found_html );
+			$_POST = array();
+
+			// 3. 401 rejected credential renders #1445 ValidityIndicator under Repository access with bold lead, Replace it link (require_secret=1), and disabled Install buttons.
+			$_POST['ran_booster'] = array(
+				'provider'      => 'gh',
+				'repository'    => 'acme/private-repo',
+				'credential_id' => 'cred_1',
+			);
+			PackagePagePresenter::record_install_lookup_result(
+				$package_view->get_type(),
+				array(
+					'success' => false,
+					'status'  => 401,
+					'data'    => array(
+						'field'               => 'credential',
+						'reason'              => 'credential_rejected',
+						'credential_id'       => 'cred_1',
+						'credential_label'    => 'Team key',
+						'credential_editable' => true,
+					),
+				)
+			);
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+			$rejected_html = (string) ob_get_clean();
+			$_POST         = array();
+			self::assertStringContainsString( 'id="ran-booster-credential-id-error"', $rejected_html );
+			self::assertStringContainsString( '<strong>Team key was rejected.</strong>', $rejected_html );
+			self::assertStringContainsString( 'replace_credential=cred_1', $rejected_html );
+			self::assertStringContainsString( 'require_secret=1', $rejected_html );
+			self::assertStringContainsString( '>Replace it</a>', $rejected_html );
+			self::assertStringContainsString( 'aria-invalid="true"', $rejected_html );
+			// "Choose a repository first." stays hidden because a repository IS filled in, while Install buttons stay disabled.
+			self::assertStringContainsString( 'data-ran-booster-source-repository-guidance hidden>', $rejected_html );
+			self::assertMatchesRegularExpression( '/<button[^>]+>Install (?:plugin|theme)<\/button>/', $rejected_html );
+			self::assertMatchesRegularExpression( '/<button[^>]+disabled=[\'"]disabled[\'"][^>]*>Install (?:plugin|theme)<\/button>/', $rejected_html );
+			self::assertMatchesRegularExpression( '/<button[^>]+disabled=[\'"]disabled[\'"][^>]*>Install and add another<\/button>/', $rejected_html );
+
+			// 4. Inline tinted list renders stacked boxed rows (name above details) without repeating owner name in count.
+			PackagePagePresenter::record_install_lookup_result(
+				$package_view->get_type(),
+				array(
+					'success' => true,
+					'status'  => 200,
+					'mode'    => 'public',
+					'data'    => array(
+						'mode'         => 'public',
+						'repositories' => array(
+							array(
+								'provider'               => 'gh',
+								'locator'                => 'acme/first-pkg',
+								'provider_repository_id' => '101',
+								'default_branch'         => 'main',
+								'private'                => false,
+							),
+							array(
+								'provider'               => 'gh',
+								'locator'                => 'acme/second-pkg',
+								'provider_repository_id' => '102',
+								'default_branch'         => 'develop',
+								'private'                => true,
+							),
+						),
+					),
+				)
+			);
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+			$list_html = (string) ob_get_clean();
+			self::assertStringContainsString( '2 repositories', $list_html );
+			self::assertStringContainsString( 'class="ran-booster-repository-picker__repository"', $list_html );
+			self::assertStringContainsString( 'acme/first-pkg', $list_html );
+			self::assertStringContainsString( 'Public · main', $list_html );
+			self::assertStringContainsString( 'Private · develop', $list_html );
+		}
 	}
 
 	private function action_group_by_class( string $html, string $css_class ): string {

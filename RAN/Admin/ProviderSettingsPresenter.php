@@ -1067,7 +1067,7 @@ final readonly class ProviderSettingsPresenter {
 
 				'credential_kind_labels'                 => null === $admin ? array() : array_column( array_map( $this->credential_kind( ... ), $admin->credential_kinds ), 'short_label', 'code' ),
 				'credential_example'                     => $this->credential_example(),
-				'credential_permission_hint'             => $this->credential_permission_hint( $admin ),
+				'credential_permission_hint'             => $this->credential_permission_hint(),
 				'trust_notice'                           => $this->provider_trust_notice( $code, $metadata->label, $facts[ $code ] ?? null ),
 				'credential_profiles'                    => $credentials,
 				'public_lookup'                          => $this->package_public_lookup( $provider, $code, $credentials ),
@@ -1085,10 +1085,11 @@ final readonly class ProviderSettingsPresenter {
 	}
 
 	/**
-	 * Provider-supplied read-permission summary behind the provider contract (#891).
+	 * Concise read-permission hint slot reserved for Provider API 16's ProviderSetupMetadata::$credential_permission_hint (#891).
+	 * Do not dump ProviderSetupMetadata::$credential_summary (the long Provider Settings security guide) under the compact Install field.
 	 */
-	private function credential_permission_hint( ?ProviderAdminMetadata $admin ): string {
-		return null !== $admin && null !== $admin->setup ? $admin->setup->credential_summary : '';
+	private function credential_permission_hint(): string {
+		return '';
 	}
 
 	/**

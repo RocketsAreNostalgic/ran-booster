@@ -1367,7 +1367,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		$form      = $presenter->build_package_form( 'fixture' );
 
 		self::assertSame( 'an access token', $form['providers'][0]['credential_example'] ?? null );
-		self::assertSame( $summary, $form['providers'][0]['credential_permission_hint'] ?? null );
+		self::assertSame( '', $form['providers'][0]['credential_permission_hint'] ?? null );
 	}
 
 	/** @return array<string, mixed> */

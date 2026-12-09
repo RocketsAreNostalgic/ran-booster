@@ -385,14 +385,18 @@ test('credential action URLs preserve multisite network-admin base and set requi
 	assert.doesNotMatch(relinkUrl, /return_connect=/);
 });
 
-test('editing repository input invalidates in-flight single-repository lookups', () => {
+test('editing repository input invalidates in-flight single-repository lookups without cancelling browse requests', () => {
 	assert.match(
+		source,
+		/\.querySelectorAll\('\.ran-booster-repository-input'\)[\s\S]*addEventListener\(\s*'input',[\s\S]*\+\+singleLookupSequence;/
+	);
+	assert.doesNotMatch(
 		source,
 		/\.querySelectorAll\('\.ran-booster-repository-input'\)[\s\S]*addEventListener\(\s*'input',[\s\S]*\+\+requestSequence;/
 	);
 	assert.match(
 		source,
-		/const currentRepository = els\.repositoryInput[\s\S]*sequence !== requestSequence \|\|\s*currentRepository !== rawValue/
+		/const currentRepository = els\.repositoryInput[\s\S]*sequence !== requestSequence \|\|\s*lookupSequence !== singleLookupSequence \|\|\s*currentRepository !== rawValue/
 	);
 });
 

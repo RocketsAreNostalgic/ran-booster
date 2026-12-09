@@ -1142,6 +1142,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$connect_redirect = is_string( $captured['HX-Redirect'] ?? null ) ? $captured['HX-Redirect'] : '';
 		self::assertStringContainsString( 'connect=acme-plugin%2Facme-plugin.php', $connect_redirect );
 		self::assertStringContainsString( 'repository=acme%2Fprivate-plugin', $connect_redirect );
+		self::assertStringNotContainsString( 'connect-secret-canary', $connect_redirect );
 
 		$captured->exchangeArray( array() );
 		try {
@@ -1168,6 +1169,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertStringContainsString( 'relink=acme-theme', $relink_redirect );
 		self::assertStringContainsString( 'return_mode=replace', $relink_redirect );
 		self::assertStringNotContainsString( 'credential_saved=', $relink_redirect );
+		self::assertStringNotContainsString( 'relink-secret-canary', $relink_redirect );
 
 		$captured->exchangeArray( array() );
 		try {
@@ -1195,6 +1197,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$invalid_target_redirect = is_string( $captured['HX-Redirect'] ?? null ) ? $captured['HX-Redirect'] : '';
 		self::assertStringNotContainsString( 'connect=', $invalid_target_redirect );
 		self::assertStringNotContainsString( 'relink=', $invalid_target_redirect );
+		self::assertStringNotContainsString( 'invalid-target-canary', $invalid_target_redirect );
 	}
 
 	/** @return array<string, array{array<string, string>, string}> */

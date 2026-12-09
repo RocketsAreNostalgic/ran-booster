@@ -938,9 +938,11 @@
 		cleanupPicker();
 		const listeners = new AbortController();
 		let requestSequence = 0;
+		let singleLookupSequence = 0;
 		cleanupPicker = function () {
 			cleanupPicker = function () {};
 			requestSequence += 1;
+			singleLookupSequence += 1;
 			listeners.abort();
 		};
 		const settings = window.ranBoosterRepoPicker || {};
@@ -1550,6 +1552,7 @@
 			}
 
 			const sequence = ++requestSequence;
+			const lookupSequence = ++singleLookupSequence;
 			const providerCode = provider.code;
 			state.hasRunForValue = rawValue;
 			state.lastMode = 'lookup';
@@ -1572,6 +1575,7 @@
 						: '';
 					if (
 						sequence !== requestSequence ||
+						lookupSequence !== singleLookupSequence ||
 						currentRepository !== rawValue ||
 						!currentProvider ||
 						currentProvider.code !== providerCode
@@ -1642,6 +1646,7 @@
 						: '';
 					if (
 						sequence !== requestSequence ||
+						lookupSequence !== singleLookupSequence ||
 						currentRepository !== rawValue ||
 						!currentProvider ||
 						currentProvider.code !== providerCode
@@ -2363,7 +2368,7 @@
 						if (!form) {
 							return;
 						}
-						++requestSequence;
+						++singleLookupSequence;
 						const identityInput = form.querySelector(
 							'.ran-booster-provider-repository-id-input'
 						);

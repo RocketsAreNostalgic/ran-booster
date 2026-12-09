@@ -151,6 +151,79 @@ final class CredentialEditorFallbackTest extends TestCase {
 		}
 	}
 
+	public function test_return_connect_and_relink_survive_projection_and_modal_markup_while_invalid_targets_drop(): void {
+		$dashboard = ( new ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+		try {
+			// GET path with valid connect target.
+			$_GET    = array(
+				'add_credential'    => '1',
+				'return_page'       => 'ran-booster-plugins-create',
+				'return_repository' => 'acme/private-plugin',
+				'return_connect'    => 'acme-plugin/acme-plugin.php',
+			);
+			$request = $this->request( $dashboard );
+			self::assertSame( 'acme-plugin/acme-plugin.php', $request['return_connect'] );
+			self::assertSame( '', $request['return_relink'] );
+			$form  = $this->project( $request );
+			$xpath = $this->xpath( $this->render( $form ) );
+			self::assertSame( 'acme-plugin/acme-plugin.php', $xpath->evaluate( 'string(//input[@name="ran_booster[return_connect]"]/@value)' ) );
+			$cancel_href = $xpath->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//a[normalize-space()="Cancel"]/@href)' );
+			self::assertStringContainsString( 'connect=acme-plugin%2Facme-plugin.php', $cancel_href );
+			self::assertStringContainsString( 'repository=acme%2Fprivate-plugin', $cancel_href );
+
+			// Failed POST draft path with valid relink target (takes precedence over connect).
+			$_GET                      = array();
+			$_SERVER['REQUEST_METHOD'] = 'POST';
+			$dashboard->messages       = array( array( 'code' => 'ran_booster_credentials_error' ) );
+			$_POST['ran_booster']      = array(
+				'action'            => 'save-access-profile',
+				'provider'          => 'fixture',
+				'id'                => '',
+				'label'             => 'Draft',
+				'kind'              => 'token',
+				'return_page'       => 'ran-booster-themes-create',
+				'return_repository' => 'acme/private-theme',
+				'return_relink'     => 'acme-theme',
+				'return_connect'    => 'ignored-theme',
+			);
+			$relink_request            = $this->request( $dashboard );
+			self::assertSame( 'acme-theme', $relink_request['return_relink'] );
+			self::assertSame( '', $relink_request['return_connect'] );
+			$relink_xpath = $this->xpath( $this->render( $this->project( $relink_request ) ) );
+			self::assertSame( 'acme-theme', $relink_xpath->evaluate( 'string(//input[@name="ran_booster[return_relink]"]/@value)' ) );
+			$relink_cancel = $relink_xpath->evaluate( 'string(//*[@id="ran-booster-credential-editor"]//a[normalize-space()="Cancel"]/@href)' );
+			self::assertStringContainsString( 'relink=acme-theme', $relink_cancel );
+			self::assertStringNotContainsString( 'connect=', $relink_cancel );
+
+			// Invalid target is dropped across GET and presenter projection.
+			$_POST = array();
+			unset( $_SERVER['REQUEST_METHOD'] );
+			$dashboard->messages = array();
+			$_GET                = array(
+				'add_credential'    => '1',
+				'return_page'       => 'ran-booster-plugins-create',
+				'return_repository' => 'acme/private-plugin',
+				'return_connect'    => '../evil.php',
+			);
+			$invalid_request     = $this->request( $dashboard );
+			self::assertSame( '', $invalid_request['return_connect'] );
+			$invalid_projected = $this->project(
+				array(
+					'open'           => true,
+					'return_page'    => 'ran-booster-plugins-create',
+					'return_connect' => '../evil.php',
+					'return_relink'  => '../evil.php',
+				)
+			);
+			self::assertSame( '', $invalid_projected['return_connect'] );
+			self::assertSame( '', $invalid_projected['return_relink'] );
+		} finally {
+			$_GET  = array();
+			$_POST = array();
+			unset( $_SERVER['REQUEST_METHOD'] );
+		}
+	}
+
 	public function test_replace_credential_query_requires_non_blank_secret_and_allowlists_return_page(): void {
 		$dashboard = ( new ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
 		$_GET      = array(

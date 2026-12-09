@@ -6,6 +6,7 @@ namespace RAN\Deployment;
 
 use InvalidArgumentException;
 use JsonException;
+use RAN\Admin\PackageConnectionEligibility;
 use RAN\AdoptionIdentity;
 use RAN\PackageArtifactLimit;
 use RAN\UpdaterSupport\V1\PackageDirectory;
@@ -33,13 +34,17 @@ final readonly class DeploymentRequest {
 		public ?string $adoption_token = null,
 		public ?string $selected_commit = null,
 		public ?string $expected_identifier = null,
-		public ?int $credential_generation = null
+		public ?int $credential_generation = null,
+		public ?string $connect_identifier = null
 	) {
 		if ( null !== $credential_generation && $credential_generation < 0 ) {
 			throw new InvalidArgumentException( 'The credential generation must be non-negative.' );
 		}
 		if ( null !== $expected_identifier && ( null !== $installed_identifier || null !== $adoption_token || strlen( $expected_identifier ) > 191 || 1 !== preg_match( '#\A[a-z0-9][a-z0-9._-]*(?:/[a-zA-Z0-9][a-zA-Z0-9._-]*\.php)?\z#D', $expected_identifier ) || CredentialShapedRef::matches( $expected_identifier ) || ! PackageDirectory::installed_folder_matches( explode( '/', $expected_identifier )[0], $package_slug ) ) ) {
 			throw new InvalidArgumentException( 'The expected initial package identity is invalid.' );
+		}
+		if ( null !== $connect_identifier && ( null !== $installed_identifier || null !== $adoption_token || null !== $expected_identifier || CredentialShapedRef::matches( $connect_identifier ) || ! self::is_valid_connect_identifier( $connect_identifier, $package_slug ) ) ) {
+			throw new InvalidArgumentException( 'The connect package identity is invalid.' );
 		}
 		if ( null !== $selected_commit && 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $selected_commit ) ) {
 			throw new InvalidArgumentException( 'The historical commit is invalid.' );
@@ -68,7 +73,7 @@ final readonly class DeploymentRequest {
 		}
 	}
 
-	/** @return array{repository: string, credential_id: ?string, private: bool, configured_branch: string, package_slug: string, subdirectory: ?string, deployment_policy: string, initiating_user_id: ?int, maximum_artifact_bytes: int, installed_identifier?: string, adoption_token?: string, selected_commit?: string, expected_identifier?: string, credential_generation?: int} */
+	/** @return array{repository: string, credential_id: ?string, private: bool, configured_branch: string, package_slug: string, subdirectory: ?string, deployment_policy: string, initiating_user_id: ?int, maximum_artifact_bytes: int, installed_identifier?: string, adoption_token?: string, selected_commit?: string, expected_identifier?: string, credential_generation?: int, connect_identifier?: string} */
 	public function to_array(): array {
 		$data = array(
 			'repository'             => $this->repository,
@@ -93,6 +98,9 @@ final readonly class DeploymentRequest {
 		}
 		if ( null !== $this->credential_generation ) {
 			$data['credential_generation'] = $this->credential_generation;
+		}
+		if ( null !== $this->connect_identifier ) {
+			$data['connect_identifier'] = $this->connect_identifier;
 		}
 		return $data;
 	}
@@ -147,6 +155,9 @@ final readonly class DeploymentRequest {
 		if ( is_array( $data ) && array_key_exists( 'credential_generation', $data ) ) {
 			$expected_keys[] = 'credential_generation';
 		}
+		if ( is_array( $data ) && array_key_exists( 'connect_identifier', $data ) ) {
+			$expected_keys[] = 'connect_identifier';
+		}
 		$keys = is_array( $data ) ? array_keys( $data ) : array();
 		if ( $keys !== $expected_keys
 			|| ! is_array( $data )
@@ -162,6 +173,7 @@ final readonly class DeploymentRequest {
 			|| ( array_key_exists( 'expected_identifier', $data ) && ! is_string( $data['expected_identifier'] ) )
 			|| ( array_key_exists( 'selected_commit', $data ) && ! is_string( $data['selected_commit'] ) )
 			|| ( array_key_exists( 'credential_generation', $data ) && ! is_int( $data['credential_generation'] ) )
+			|| ( array_key_exists( 'connect_identifier', $data ) && ! is_string( $data['connect_identifier'] ) )
 			|| ( isset( $data['adoption_token'] ) && ( ! is_string( $data['adoption_token'] ) || ! is_string( $data['installed_identifier'] ?? null ) ) ) ) {
 			throw new InvalidArgumentException( 'The stored deployment request is invalid.' );
 		}
@@ -180,7 +192,8 @@ final readonly class DeploymentRequest {
 			$data['adoption_token'] ?? null,
 			$data['selected_commit'] ?? null,
 			$data['expected_identifier'] ?? null,
-			$data['credential_generation'] ?? null
+			$data['credential_generation'] ?? null,
+			$data['connect_identifier'] ?? null
 		);
 		if ( ! hash_equals( $request->to_json(), $json ) ) {
 			throw new InvalidArgumentException( 'The stored deployment request is not canonical.' );
@@ -211,6 +224,16 @@ final readonly class DeploymentRequest {
 		if ( null !== $value && preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $value ) !== 1 ) {
 			throw new InvalidArgumentException( 'The credential profile ID is invalid.' );
 		}
+	}
+
+	private static function is_valid_connect_identifier( string $identifier, string $package_slug ): bool {
+		if ( str_contains( $identifier, '/' ) ) {
+			return PackageConnectionEligibility::is_supported_plugin_file( $identifier )
+				&& PackageDirectory::installed_slug( 'plugin', $identifier ) === $package_slug;
+		}
+
+		return PackageConnectionEligibility::is_supported_theme_stylesheet( $identifier )
+			&& $identifier === $package_slug;
 	}
 
 	private static function assert_package_slug( string $value ): void {

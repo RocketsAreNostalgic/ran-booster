@@ -119,7 +119,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			throw new RuntimeException( 'The WordPress maintenance path is invalid.' );
 		}
 		$data = $attempt->safe_data();
-		if ( null !== $connect_ready && ( 'install' !== $data['operation'] || 'manual' !== $data['source'] || null === $attempt->get_request()->expected_identifier ) ) {
+		if ( null !== $connect_ready && ( 'install' !== $data['operation'] || 'manual' !== $data['source'] || null === $attempt->get_request()->connect_identifier ) ) {
 			throw new RuntimeException( 'The connect attempt is invalid.' );
 		}
 	}
@@ -129,7 +129,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 	 * Only the admitting request carries the readiness check, so a reclaimed row never connects.
 	 */
 	private function connect_identifier(): ?string {
-		return null === $this->connect_ready ? null : $this->attempt->get_request()->expected_identifier;
+		return null === $this->connect_ready ? null : $this->attempt->get_request()->connect_identifier;
 	}
 
 	/** Construct the immutable package declaration from Booster's admitted snapshot. */
@@ -192,7 +192,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			$connect ?? $identifier,
 			// The Branch updater reads selected_commit as confirmed rollback intent; updates keep its downgrade check (#1326).
 			...( null === $request->selected_commit || 'install' !== $data['operation'] ? array() : array( 'selected_commit' => $request->selected_commit ) ),
-			...( null === $request->expected_identifier || null !== $connect ? array() : array( 'expected_identifier' => $request->expected_identifier ) )
+			...( null === $request->expected_identifier ? array() : array( 'expected_identifier' => $request->expected_identifier ) )
 		);
 	}
 
@@ -558,7 +558,11 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 
 	public function baseline_now( BranchDeploymentDeclaration $deployment, array $baseline ): ?array {
 		try {
-			$current = $this->package_from_identifier( $deployment->package_type, $baseline['identifier'] );
+			$current = match ( true ) {
+				null === $this->connect_identifier() => $this->package_from_identifier( $deployment->package_type, $baseline['identifier'] ),
+				'plugin' === $deployment->package_type => $this->plugins->installed_plugin_from_file( $baseline['identifier'] ),
+				default => $this->themes->installed_theme_from_stylesheet( $baseline['identifier'] ),
+			};
 			return array( 'identifier' => (string) $current->get_identifier() ) + $this->package_runtime_state( $current );
 		} catch ( Throwable ) {
 			return null;
@@ -574,7 +578,8 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			default => $this->themes->installed_theme_from_stylesheet( $connect ),
 		};
 		$request = $this->attempt->get_request();
-		if ( null !== $request->expected_identifier && $installed->get_identifier() !== $request->expected_identifier ) {
+		if ( ( null !== $connect && $installed->get_identifier() !== $connect )
+			|| ( null !== $request->expected_identifier && $installed->get_identifier() !== $request->expected_identifier ) ) {
 			return false;
 		}
 		$data       = $this->attempt->safe_data();

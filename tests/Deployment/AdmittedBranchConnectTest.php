@@ -11,6 +11,7 @@ require_once __DIR__ . '/AdmittedBranchExecutionTest.php';
 require_once __DIR__ . '/AdmittedBranchConnectWordPressFunctions.php';
 
 use DateTimeImmutable;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Deployment\AdmittedBranchHostAdapter;
 use RAN\Deployment\DeploymentAttempt;
@@ -22,8 +23,13 @@ use RAN\Plugin;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Storage\PackageMutationResult;
 use RAN\Storage\PackageStorageOperation;
+use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
+use RAN\Storage\ThemeNotFound;
+use RAN\Storage\ThemeRepository;
+use RAN\Theme;
+use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
@@ -71,7 +77,94 @@ final class AdmittedBranchConnectTest extends TestCase {
 		$declaration = $this->adapter( null )->declaration();
 
 		self::assertSame( 'install', $declaration->operation );
-		self::assertSame( 'example/example.php', $declaration->expected_identifier );
+		self::assertNull( $declaration->installed_identifier );
+		self::assertNull( $declaration->expected_identifier );
+	}
+
+	#[RunInSeparateProcess]
+	public function test_baseline_now_reads_the_unmanaged_installed_plugin_and_theme_for_connect(): void {
+		require_once __DIR__ . '/AdmittedBranchPathsWordPressFunctions.php';
+		$plugin_adapter     = $this->adapter( static fn (): bool => true );
+		$plugin_declaration = $plugin_adapter->declaration();
+
+		self::assertSame(
+			array(
+				'identifier' => 'example/example.php',
+				'version'    => '1.0.0',
+				'active'     => false,
+			),
+			$plugin_adapter->baseline_now(
+				$plugin_declaration,
+				array(
+					'identifier' => 'example/example.php',
+					'version'    => '1.0.0',
+					'active'     => false,
+				)
+			)
+		);
+
+		$theme_adapter     = new AdmittedBranchHostAdapter(
+			$this->attempt( 'MixedTheme', 'theme' ),
+			$this->attempts,
+			$this->plugins,
+			new ConnectThemeRepository(),
+			new ProviderRegistry(),
+			new RepositorySourceGuard( $this->database, $this->createStub( \RAN\Storage\Database::class ) ),
+			new WordPressUpdaterLock(),
+			new WordPressCorePackageExecutor(),
+			sys_get_temp_dir() . '/ran-booster-admitted-branch-maintenance',
+			static fn (): bool => true
+		);
+		$theme_declaration = $theme_adapter->declaration();
+
+		self::assertSame(
+			array(
+				'identifier' => 'MixedTheme',
+				'version'    => '2.1.0',
+				'active'     => false,
+			),
+			$theme_adapter->baseline_now(
+				$theme_declaration,
+				array(
+					'identifier' => 'MixedTheme',
+					'version'    => '2.1.0',
+					'active'     => false,
+				)
+			)
+		);
+	}
+
+	#[RunInSeparateProcess]
+	public function test_connect_supports_mixed_case_special_character_and_over_191_byte_identifiers(): void {
+		require_once __DIR__ . '/AdmittedBranchPathsWordPressFunctions.php';
+		$long_identifier = 'example/' . str_repeat( 'a', 190 ) . '.php';
+		self::assertGreaterThan( 191, strlen( $long_identifier ) );
+
+		foreach ( array(
+			'mixed-case folder'     => 'MixedCase/Main.php',
+			'special-char filename' => 'my-plugin/a&b.php',
+			'percent-encoded name'  => 'my-plugin/m%20ain.php',
+			'over-191-byte plugin'  => $long_identifier,
+		) as $label => $identifier ) {
+			$this->database->rows                = array();
+			$this->plugins->installed_identifier = $identifier;
+			$adapter                             = $this->adapter( static fn (): bool => true, $identifier );
+			$declaration                         = $adapter->declaration();
+
+			self::assertSame( 'update', $declaration->operation, $label );
+			self::assertSame( PackageDirectory::installed_slug( 'plugin', $identifier ), $declaration->slug, $label );
+			self::assertSame( $identifier, $declaration->installed_identifier, $label );
+			self::assertNull( $declaration->expected_identifier, $label );
+			self::assertSame(
+				array(
+					'identifier' => $identifier,
+					'version'    => '1.0.0',
+					'active'     => false,
+				),
+				$adapter->frozen_target( $declaration, false ),
+				$label
+			);
+		}
 	}
 
 	public function test_only_a_manual_install_with_an_expected_identity_can_connect(): void {
@@ -136,34 +229,44 @@ final class AdmittedBranchConnectTest extends TestCase {
 		}
 	}
 
-	private function attempt( ?string $expected_identifier ): DeploymentAttempt {
+	private function attempt( ?string $connect_identifier, string $type = 'plugin' ): DeploymentAttempt {
+		$slug    = null === $connect_identifier ? 'example' : PackageDirectory::installed_slug( $type, $connect_identifier );
 		$request = new DeploymentRequest(
 			'owner/example',
 			null,
 			false,
 			'main',
-			'example',
+			$slug,
 			null,
 			DeploymentPolicy::MANUAL,
 			7,
-			null,
-			null,
-			null,
-			null,
-			$expected_identifier
+			connect_identifier: $connect_identifier
 		);
 
-		return $this->attempts->admit_and_claim_manual( 'install', 'plugin', 'gh', 'R_example', $request, 'main', 'branch', 1 );
+		return $this->attempts->admit_and_claim_manual( 'install', $type, 'gh', 'R_example', $request, 'main', 'branch', 1 );
 	}
 
-	private function adapter( ?\Closure $ready ): AdmittedBranchHostAdapter {
+	private function adapter( ?\Closure $ready, string $connect_identifier = 'example/example.php' ): AdmittedBranchHostAdapter {
+		$source_db = new class() {
+			public string $last_error = '';
+			public function prepare( string $query, mixed ...$args ): string {
+				unset( $args );
+				return $query;
+			}
+			/** @return list<object> */
+			public function get_results( string $query ): array {
+				unset( $query );
+				return array();
+			}
+		};
+
 		return new AdmittedBranchHostAdapter(
-			$this->attempt( 'example/example.php' ),
+			$this->attempt( $connect_identifier ),
 			$this->attempts,
 			$this->plugins,
 			new BoundaryThemeRepository(),
 			new ProviderRegistry(),
-			new RepositorySourceGuard( $this->database, $this->createStub( \RAN\Storage\Database::class ) ),
+			new RepositorySourceGuard( $source_db, $this->createStub( \RAN\Storage\Database::class ) ),
 			new WordPressUpdaterLock(),
 			new WordPressCorePackageExecutor(),
 			sys_get_temp_dir() . '/ran-booster-admitted-branch-maintenance',
@@ -175,10 +278,14 @@ final class AdmittedBranchConnectTest extends TestCase {
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the only tests that exercise it.
 final class ConnectPluginRepository extends PluginRepository {
 	public bool $managed                    = false;
+	public string $installed_identifier     = 'example/example.php';
 	public ?PackageMutationResult $adoption = null;
 	/** @var list<string> */
 	public array $adopted = array();
 	public function __construct() {}
+	public function booster_plugin_from_file( $file ): Plugin {
+		throw new PluginNotFound( 'Unmanaged plugin: ' . (string) $file );
+	}
 	public function installed_plugin_from_file( string $file ): Plugin {
 		return Plugin::from_wp_array(
 			$file,
@@ -198,7 +305,7 @@ final class ConnectPluginRepository extends PluginRepository {
 		);
 	}
 	public function is_installed( string $identifier ): bool {
-		return 'example/example.php' === $identifier;
+		return $this->installed_identifier === $identifier;
 	}
 	/** @phpstan-pure */
 	public function has_management_record( mixed $identifier ): bool {
@@ -212,5 +319,24 @@ final class ConnectPluginRepository extends PluginRepository {
 		}
 		$this->adopted[] = (string) $plugin->get_identifier();
 		return PackageMutationResult::changed( PackageStorageOperation::INSERT );
+	}
+}
+
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the only tests that exercise it.
+final class ConnectThemeRepository extends ThemeRepository {
+	public function __construct() {}
+	public function booster_theme_from_stylesheet( $stylesheet ): Theme {
+		throw new ThemeNotFound( 'Unmanaged theme: ' . (string) $stylesheet );
+	}
+	public function installed_theme_from_stylesheet( string $stylesheet ): Theme {
+		return new class( $stylesheet ) extends Theme {
+			public function __construct( private readonly string $id = '' ) {}
+			public function get_identifier(): string {
+				return $this->id;
+			}
+			public function get_version(): string {
+				return '2.1.0';
+			}
+		};
 	}
 }

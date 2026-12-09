@@ -2816,16 +2816,57 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertMatchesRegularExpression( '/<fieldset class="ran-booster-package-link-choice" data-ran-booster-connect-confirm hidden/', $working );
 		self::assertMatchesRegularExpression( '/name="ran_booster\[repository\]"[^>]*value="owner\/my-plugin"[^>]*data-ran-booster-update-uri-locked="1"/', $working );
 
-		// An identifier that is not an eligible choice is never preselected.
+		// An identifier that is not an eligible choice is never preselected and never leaks into add_credential's return_connect.
+		$install_lookup_result = array(
+			'mode'    => 'lookup',
+			'success' => false,
+			'status'  => 404,
+			'data'    => array(
+				'field'   => 'repository',
+				'reason'  => 'repository_not_found_or_no_access',
+				'message' => 'Not found.',
+			),
+		);
 		foreach ( array( 'other/other.php', 'managed/managed.php', "my-plugin/bad\xFF.php" ) as $refused_identifier ) {
 			$connect_identifier = $refused_identifier;
+			PackagePagePresenter::record_install_lookup_result( 'plugin', $install_lookup_result );
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
 			$plain = $this->form_by_id( (string) ob_get_clean(), 'ran-booster-package-create-form' );
 			self::assertStringNotContainsString( 'selected="selected">My Plugin', $plain, $refused_identifier );
 			self::assertStringContainsString( '>Install plugin</button>', $plain, $refused_identifier );
+			self::assertStringNotContainsString( 'return_connect=', $plain, $refused_identifier );
 			self::assertStringNotContainsString( "\u{FFFD}", $plain );
 		}
+		unset( $install_lookup_result );
+
+		// The JS-only suggestion button hides cleanly without JavaScript.
+		$connect_identifier            = 'my-plugin/my-plugin.php';
+		$connect_choices['choices'][0] = array(
+			'identifier'         => 'my-plugin/my-plugin.php',
+			'name'               => 'My Plugin',
+			'eligible'           => true,
+			'reason'             => '',
+			'provider'           => '',
+			'repository'         => '',
+			'suggest_provider'   => 'gh',
+			'suggest_repository' => 'owner/my-plugin',
+			'working_copy'       => '',
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$suggested = $this->form_by_id( (string) ob_get_clean(), 'ran-booster-package-create-form' );
+		self::assertMatchesRegularExpression( '/<button[^>]*class="[^"]*hide-if-no-js[^"]*"[^>]*data-ran-booster-connect-suggest/', $suggested );
+
+		// An older-build stop (#903) keeps confirm_replace checked and pins the exact blocked commit SHA.
+		$blocked_commit = str_repeat( 'a', 40 );
+		PackagePagePresenter::record_connect_older( 'plugin', $blocked_commit );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$older = $this->form_by_id( (string) ob_get_clean(), 'ran-booster-package-create-form' );
+		self::assertMatchesRegularExpression( '/<input type="checkbox" name="ran_booster\[confirm_replace\]"[^>]*checked=[\'"]checked[\'"]/', $older );
+		self::assertStringContainsString( '<input type="hidden" name="ran_booster[connect_older_commit]" value="' . $blocked_commit . '">', $older );
+		self::assertStringContainsString( 'name="ran_booster[confirm_older]" value="1" required', $older );
 
 		// Literal entity-like and percent-like plugin filenames double-encode cleanly and never alias.
 		$exact_cases = array(

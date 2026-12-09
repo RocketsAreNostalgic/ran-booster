@@ -78,7 +78,7 @@ final readonly class PackageOperationService {
 	 * `$ready` repeats the form's eligibility and repository checks under that lock.
 	 *
 	 * @param \Closure(Package): bool $ready
-	 * @return array{status: string, package?: Package, correlation_id?: string, outcome_code?: string}
+	 * @return array{status: string, package?: Package, correlation_id?: string, outcome_code?: string, resolved_ref?: string}
 	 */
 	public function connect( PackageOperation $operation, string $identifier, \Closure $ready ): array {
 		PackageMutationGuard::assert_package_mutation_allowed();
@@ -148,8 +148,8 @@ final readonly class PackageOperationService {
 		$package = 'plugin' === $operation->package_type
 			? $this->plugins->installed_plugin_from_file( $identifier )
 			: $this->themes->installed_theme_from_stylesheet( $identifier );
-		if ( $package instanceof Plugin ) {
-			PackageMutationGuard::assert_plugin_file_allowed( $package->get_identifier() );
+		if ( $package instanceof Plugin && str_contains( (string) $package->get_identifier(), '/' ) && PackageMutationGuard::is_booster_folder( 'plugin', PackageDirectory::installed_slug( 'plugin', (string) $package->get_identifier() ) ) ) {
+			PackageMutationGuard::assert_plugin_file_allowed( PackageMutationGuard::BOOSTER_PLUGIN_FILE );
 		}
 		$folder = 'plugin' === $operation->package_type
 			? rtrim( WP_PLUGIN_DIR, '/\\' ) . '/' . PackageDirectory::installed_slug( 'plugin', $identifier )
@@ -259,7 +259,7 @@ final readonly class PackageOperationService {
 
 	/**
 	 * @param (\Closure(Package): bool)|null $connect_ready
-	 * @return array{status: 'succeeded'|'already-managed'|'failed', package?: Package, correlation_id: string, outcome_code: string}
+	 * @return array{status: 'succeeded'|'already-managed'|'failed', package?: Package, correlation_id: string, outcome_code: string, resolved_ref?: string}
 	 */
 	private function deploy( PackageOperation $operation, ?bool &$deployment_succeeded = null, ?string $connect_identifier = null, ?\Closure $connect_ready = null ): array {
 		$result         = null === $connect_identifier || null === $connect_ready
@@ -285,6 +285,9 @@ final readonly class PackageOperationService {
 			'correlation_id' => $correlation_id,
 			'outcome_code'   => $outcome_code,
 		);
+		if ( null !== $connect_identifier && is_string( $result['resolved_ref'] ?? null ) && 1 === preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $result['resolved_ref'] ) ) {
+			$safe['resolved_ref'] = $result['resolved_ref'];
+		}
 		if ( 'failed' === $status ) {
 			return $safe;
 		}
@@ -385,8 +388,8 @@ final readonly class PackageOperationService {
 			: ( 'plugin' === $operation->package_type
 				? $this->plugins->installed_plugin_from_file( $operation->identifier )
 				: $this->themes->installed_theme_from_stylesheet( $operation->identifier ) );
-		if ( $package instanceof Plugin ) {
-			PackageMutationGuard::assert_plugin_file_allowed( $package->get_identifier() );
+		if ( $package instanceof Plugin && str_contains( (string) $package->get_identifier(), '/' ) && PackageMutationGuard::is_booster_folder( 'plugin', PackageDirectory::installed_slug( 'plugin', (string) $package->get_identifier() ) ) ) {
+			PackageMutationGuard::assert_plugin_file_allowed( PackageMutationGuard::BOOSTER_PLUGIN_FILE );
 		}
 		$folder = PackageDirectory::installed_slug( $operation->package_type, (string) $package->get_identifier() );
 		if ( ! PackageDirectory::installed_folder_matches( $folder, $slug ) ) {
@@ -426,8 +429,8 @@ final readonly class PackageOperationService {
 		$package    = 'plugin' === $operation->package_type
 			? $this->plugins->installed_plugin_from_file( $identifier )
 			: $this->themes->installed_theme_from_stylesheet( $identifier );
-		if ( $package instanceof Plugin ) {
-			PackageMutationGuard::assert_plugin_file_allowed( $package->get_identifier() );
+		if ( $package instanceof Plugin && str_contains( (string) $package->get_identifier(), '/' ) && PackageMutationGuard::is_booster_folder( 'plugin', PackageDirectory::installed_slug( 'plugin', (string) $package->get_identifier() ) ) ) {
+			PackageMutationGuard::assert_plugin_file_allowed( PackageMutationGuard::BOOSTER_PLUGIN_FILE );
 		}
 		$this->apply_repository( $package, $operation );
 		$package->set_subdirectory( null );

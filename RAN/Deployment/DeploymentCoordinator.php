@@ -66,7 +66,7 @@ class DeploymentCoordinator {
 		}
 	}
 
-	/** @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string} */
+	/** @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string, resolved_ref?: string} */
 	public function execute_manual( PackageOperation $command ): array {
 		return $this->admit_and_run( $command, null, null );
 	}
@@ -76,7 +76,7 @@ class DeploymentCoordinator {
 	 * adopt it before the updater lock is released. `$ready` runs again under that lock.
 	 *
 	 * @param \Closure(Package): bool $ready
-	 * @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string}
+	 * @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string, resolved_ref?: string}
 	 */
 	public function execute_connect( PackageOperation $command, string $identifier, \Closure $ready ): array {
 		if ( 'install' !== $command->operation || $command->link_only || null !== $command->expected_identifier ) {
@@ -88,7 +88,7 @@ class DeploymentCoordinator {
 
 	/**
 	 * @param (\Closure(Package): bool)|null $connect_ready
-	 * @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string}
+	 * @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string, resolved_ref?: string}
 	 */
 	private function admit_and_run( PackageOperation $command, ?string $connect_identifier, ?\Closure $connect_ready ): array {
 		$admitted                           = false;
@@ -107,7 +107,7 @@ class DeploymentCoordinator {
 
 	/**
 	 * @param (\Closure(Package): bool)|null $connect_ready
-	 * @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string}
+	 * @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string, resolved_ref?: string}
 	 */
 	private function run_manual( PackageOperation $command, bool &$admitted, ?string $connect_identifier, ?\Closure $connect_ready ): array {
 		PackageMutationGuard::assert_filesystem_mutation_allowed();
@@ -141,7 +141,8 @@ class DeploymentCoordinator {
 				$command->deployment_policy,
 				$user_id > 0 ? $user_id : null,
 				selected_commit: $command->selected_commit,
-				expected_identifier: $connect_identifier ?? $command->expected_identifier
+				expected_identifier: null === $connect_identifier ? $command->expected_identifier : null,
+				connect_identifier: $connect_identifier
 			);
 			$attempt = $this->attempts->admit_and_claim_manual(
 				'install',
@@ -182,13 +183,19 @@ class DeploymentCoordinator {
 
 		$admitted                           = true;
 		$this->last_manual_attempt_admitted = true;
-		$outcome                            = $this->execute_running( $attempt, 'manual', $connect_ready );
+		$resolved_ref                       = null;
+		$outcome                            = $this->execute_running( $attempt, 'manual', $connect_ready, $resolved_ref );
 
-		return array(
+		$result = array(
 			'status'         => DeploymentState::SUCCEEDED === $outcome->get_state() ? 'succeeded' : 'failed',
 			'correlation_id' => $attempt->get_correlation_id(),
 			'outcome_code'   => $outcome->get_code(),
 		);
+		if ( null !== $connect_identifier && is_string( $resolved_ref ) && '' !== $resolved_ref ) {
+			$result['resolved_ref'] = $resolved_ref;
+		}
+
+		return $result;
 	}
 
 	/**
@@ -315,7 +322,7 @@ class DeploymentCoordinator {
 	 *
 	 * @param (\Closure(Package): bool)|null $connect_ready Only this request's own Connect attempt carries one.
 	 */
-	private function execute_running( DeploymentAttempt $attempt, string $trigger, ?\Closure $connect_ready = null ): DeploymentOutcome {
+	private function execute_running( DeploymentAttempt $attempt, string $trigger, ?\Closure $connect_ready = null, ?string &$resolved_ref = null ): DeploymentOutcome {
 		if ( DeploymentState::RUNNING !== $attempt->get_state() ) {
 			throw DeploymentStorageFailure::inconsistent();
 		}
@@ -323,11 +330,12 @@ class DeploymentCoordinator {
 		$installed = null;
 		// The finished log and failure notification come before any ran_booster_activity_recorded listener.
 		$outcome = ActivityStore::announce_after(
-			function () use ( $attempt, &$installed, $connect_ready ): DeploymentOutcome {
+			function () use ( $attempt, &$installed, $connect_ready, &$resolved_ref ): DeploymentOutcome {
 				try {
-					return $this->run_attempt( $attempt, $installed, $connect_ready );
+					return $this->run_attempt( $attempt, $installed, $connect_ready, $resolved_ref );
 				} catch ( Throwable $failure ) {
-					$installed = null;
+					$installed    = null;
+					$resolved_ref = null;
 					return $this->settle_after_throw( $attempt, $failure );
 				}
 			}
@@ -395,7 +403,7 @@ class DeploymentCoordinator {
 	 * @param array{identifier:string,version:string,previous_version:?string,commit:?string}|null $installed Set after a deployed outcome.
 	 * @param (\Closure(Package): bool)|null $connect_ready
 	 */
-	private function run_attempt( DeploymentAttempt $attempt, ?array &$installed, ?\Closure $connect_ready = null ): DeploymentOutcome {
+	private function run_attempt( DeploymentAttempt $attempt, ?array &$installed, ?\Closure $connect_ready = null, ?string &$resolved_ref = null ): DeploymentOutcome {
 		$context = $attempt->log_context();
 		BoosterLogger::log( 'deployment execution started', $context + array( 'step' => 'execute_running' ) );
 		$host = new AdmittedBranchHostAdapter(
@@ -418,8 +426,8 @@ class DeploymentCoordinator {
 			return $this->finished_outcome( $host->terminal_attempt() );
 		}
 
-		$updater    = BranchUpdater::for_admitted_attempt( $declaration, $host, $host, $host, $host, $host );
-		$deployment = 'plugin' === $declaration->package_type
+		$updater      = BranchUpdater::for_admitted_attempt( $declaration, $host, $host, $host, $host, $host );
+		$deployment   = 'plugin' === $declaration->package_type
 			? $updater->plugin(
 				$declaration->repository,
 				$declaration->repository_id,
@@ -435,14 +443,17 @@ class DeploymentCoordinator {
 				$declaration->slug,
 				$declaration->subdirectory
 			);
-		$code       = $deployment->deploy();
-		$outcome    = $this->finished_outcome( $host->terminal_attempt() );
+		$code         = $deployment->deploy();
+		$terminal     = $host->terminal_attempt();
+		$outcome      = $this->finished_outcome( $terminal );
+		$terminal_ref = $terminal->safe_data()['resolved_ref'];
+		$resolved_ref = is_string( $terminal_ref ) && '' !== $terminal_ref ? $terminal_ref : null;
 		if ( ! hash_equals( $code, $outcome->get_code() ) ) {
 			throw DeploymentStorageFailure::inconsistent();
 		}
 		$facts = DeploymentOutcome::CODE_DEPLOYED === $code ? $host->installed_facts() : null;
 		if ( null !== $facts ) {
-			$installed = $facts + array( 'commit' => $host->terminal_attempt()->safe_data()['resolved_ref'] );
+			$installed = $facts + array( 'commit' => $terminal_ref );
 		}
 		return $outcome;
 	}

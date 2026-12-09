@@ -58,6 +58,9 @@ class Dashboard {
 	/** @var list<mixed> */
 	public $messages = array();
 
+	/** @var array<string, true> Install-form load hooks already registered during this request. */
+	private static array $registered_install_update_hooks = array();
+
 	/** @var array{token: string, operation: string, started_at: int}|null The recorded owner of a lock that refused this request's action. */
 	private ?array $updater_lock_owner = null;
 
@@ -216,8 +219,13 @@ class Dashboard {
 				'plugin' => 'ran-booster-plugins-create',
 				'theme'  => 'ran-booster-themes-create',
 			) as $type => $page ) {
+				$hook = 'load-' . get_plugin_page_hookname( $page, 'ran-booster' );
+				if ( isset( self::$registered_install_update_hooks[ $hook ] ) ) {
+					continue;
+				}
+				self::$registered_install_update_hooks[ $hook ] = true;
 				add_action(
-					'load-' . get_plugin_page_hookname( $page, 'ran-booster' ),
+					$hook,
 					function () use ( $type ): void {
 						$this->refresh_install_update_record( $type );
 					}
@@ -254,7 +262,7 @@ class Dashboard {
 			return;
 		}
 		foreach ( $this->installed_headers( $type ) as $identifier => $headers ) {
-			if ( '' === trim( $headers['update_uri'] ) && ! isset( $managed[ $identifier ] ) && ! array_key_exists( $identifier, $checked ) ) {
+			if ( '' === trim( $headers['update_uri'] ) && ! isset( $managed[ $identifier ] ) && ( $checked[ $identifier ] ?? null ) !== $headers['version'] ) {
 				$check();
 				return;
 			}
@@ -326,8 +334,7 @@ class Dashboard {
 		$choices     = array();
 		foreach ( $this->installed_headers( $type ) as $identifier => $headers ) {
 			$reason = match ( true ) {
-				'plugin' === $type && PackageMutationGuard::is_booster_plugin_file( $identifier ),
-				'theme' === $type && PackageMutationGuard::is_booster_folder( 'theme', $identifier ) => 'booster',
+				'plugin' === $type && str_contains( $identifier, '/' ) && PackageMutationGuard::is_booster_folder( 'plugin', PackageDirectory::installed_slug( 'plugin', $identifier ) ) => 'booster',
 				isset( $managed[ $identifier ] ) => 'managed',
 				'plugin' === $type && ! str_contains( $identifier, '/' ) => 'single_file',
 				default => '',

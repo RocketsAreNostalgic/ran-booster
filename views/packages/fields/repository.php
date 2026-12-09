@@ -81,9 +81,7 @@ if ( ! $repository_read_only && isset( $selected_provider_option ) && is_array( 
 		if ( '' !== $current_repo && \RAN\Admin\PackageConnectionEligibility::is_supported_repository( $current_repo ) ) {
 			$add_args['return_repository'] = rawurlencode( $current_repo );
 		}
-		$return_connect = isset( $selected_connect ) && is_string( $selected_connect ) && '' !== $selected_connect
-			? $selected_connect
-			: ( isset( $connect_identifier ) && is_string( $connect_identifier ) ? $connect_identifier : '' );
+		$return_connect = isset( $selected_connect ) && is_string( $selected_connect ) ? $selected_connect : '';
 		if ( '' !== $return_connect ) {
 			$add_args['return_connect'] = rawurlencode( $return_connect );
 		}

@@ -204,7 +204,8 @@ $package_repository_ready      = ! $has_blocking_repository_error
 	&& strlen( $repository_value ) <= 512
 	&& 1 !== preg_match( '/[\x00-\x1F\x7F]/', $repository_value );
 $is_linking                    = '' !== $selected_connect;
-$connect_older                 = $package_view->take_connect_older();
+$connect_older_commit          = $package_view->take_connect_older();
+$connect_older                 = null !== $connect_older_commit;
 $summary_provider_label        = $selected_provider_option['label'];
 $summary_access_label          = __( 'Public', 'ran-booster' );
 if ( '' !== $selected_credential_id ) {
@@ -337,7 +338,7 @@ $managed_package_url        = '' === $managed_package_identifier
 						<p id="ran-booster-connect-help" class="description"><a href="<?php echo esc_url( $connect_docs_url ); ?>"><?php echo esc_html( 'theme' === $connect_type_label ? __( 'Which themes can be connected?', 'ran-booster' ) : __( 'Which plugins can be connected?', 'ran-booster' ) ); ?></a></p>
 						<div class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-connect-repository-hint data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"<?php echo is_array( $selected_connect_choice ) && '' === $selected_connect_choice['repository'] ? '' : ' hidden'; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
 							<p><?php echo esc_html( 'theme' === $connect_type_label ? __( 'This theme doesn\'t name its repository. Enter the repository it comes from.', 'ran-booster' ) : __( 'This plugin doesn\'t name its repository. Enter the repository it comes from.', 'ran-booster' ) ); ?></p>
-							<p data-ran-booster-connect-suggestion<?php echo is_array( $selected_connect_choice ) && '' === $selected_connect_choice['repository'] && '' !== $selected_connect_choice['suggest_repository'] ? '' : ' hidden'; ?>><button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-connect-suggest data-provider="<?php echo esc_attr( is_array( $selected_connect_choice ) ? $selected_connect_choice['suggest_provider'] : '' ); ?>" data-repository="<?php echo esc_attr( is_array( $selected_connect_choice ) ? $selected_connect_choice['suggest_repository'] : '' ); ?>"><?php echo esc_html( sprintf( /* translators: %s: owner/repository suggested by the package's own URI header. */ __( 'Use %s', 'ran-booster' ), is_array( $selected_connect_choice ) ? $selected_connect_choice['suggest_repository'] : '' ) ); ?></button></p>
+							<p class="hide-if-no-js" data-ran-booster-connect-suggestion<?php echo is_array( $selected_connect_choice ) && '' === $selected_connect_choice['repository'] && '' !== $selected_connect_choice['suggest_repository'] ? '' : ' hidden'; ?>><button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' hide-if-no-js' ); ?>" data-ran-booster-connect-suggest data-provider="<?php echo esc_attr( is_array( $selected_connect_choice ) ? $selected_connect_choice['suggest_provider'] : '' ); ?>" data-repository="<?php echo esc_attr( is_array( $selected_connect_choice ) ? $selected_connect_choice['suggest_repository'] : '' ); ?>"><?php echo esc_html( sprintf( /* translators: %s: owner/repository suggested by the package's own URI header. */ __( 'Use %s', 'ran-booster' ), is_array( $selected_connect_choice ) ? $selected_connect_choice['suggest_repository'] : '' ) ); ?></button></p>
 						</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
 						<div class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info" id="ran-booster-connect-working-copy" data-ran-booster-connect-working-copy-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"<?php echo '' !== $connect_working_copy ? '' : ' hidden'; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
 							<p data-ran-booster-connect-working-copy-text><?php echo esc_html( sprintf( /* translators: 1: plugin or theme, 2: version-control folder such as .git. */ __( 'This %1$s is a working copy (%2$s). Booster will connect it without changing its files, with Updates set to Disabled.', 'ran-booster' ), $connect_type_label, '' !== $connect_working_copy ? $connect_working_copy : '.git' ) ); ?></p>
@@ -394,13 +395,16 @@ $managed_package_url        = '' === $managed_package_identifier
 								<div class="ran-booster-settings-fields">
 									<div class="ran-booster-settings-field ran-booster-settings-field--wide">
 										<label>
-											<input type="checkbox" name="ran_booster[confirm_replace]" value="1" aria-describedby="ran-booster-connect-replace-help" data-ran-booster-connect-confirm-replace>
+											<input type="checkbox" name="ran_booster[confirm_replace]" value="1" aria-describedby="ran-booster-connect-replace-help" data-ran-booster-connect-confirm-replace <?php checked( $connect_older ); ?>>
 											<?php esc_html_e( 'Replace the installed files', 'ran-booster' ); ?>
 										</label>
 										<p class="description" id="ran-booster-connect-replace-help"><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Booster replaces this %s\'s files with the branch, keeps it active or inactive as it is, and then manages it. Changes made only on this site are lost.', 'ran-booster' ), $connect_type_label ) ); ?></p>
 									</div>
 									<?php if ( $connect_older ) { ?>
 										<div class="ran-booster-settings-field ran-booster-settings-field--wide" data-ran-booster-connect-older>
+											<?php if ( is_string( $connect_older_commit ) && '' !== $connect_older_commit ) { ?>
+												<input type="hidden" name="ran_booster[connect_older_commit]" value="<?php echo esc_attr( $connect_older_commit ); ?>">
+											<?php } ?>
 											<p id="ran-booster-connect-older-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid"><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php esc_html_e( 'This branch version is older than what\'s installed. Connecting replaces the code but cannot roll back database changes. Have a recent database backup ready. No files were changed.', 'ran-booster' ); ?></span></p>
 											<label>
 												<input type="checkbox" name="ran_booster[confirm_older]" value="1" required aria-describedby="ran-booster-connect-older-error" autofocus>

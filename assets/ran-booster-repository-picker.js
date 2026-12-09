@@ -1233,11 +1233,22 @@
 			deps.lookup(form);
 		};
 
+		const clearLookupMatches = function () {
+			form.querySelectorAll(
+				'.ran-booster-repository-lookup__match'
+			).forEach(function (node) {
+				node.remove();
+			});
+		};
+
 		const sync = function (fromUser) {
 			const option = select.selectedOptions
 				? select.selectedOptions[0]
 				: null;
 			const mode = connectMode(option);
+			if (mode !== '') {
+				clearLookupMatches();
+			}
 			const repository = option?.getAttribute('data-repository') || '';
 			const suggested =
 				option?.getAttribute('data-suggest-repository') || '';
@@ -1462,16 +1473,34 @@
 		);
 
 		form.addEventListener(
+			'change',
+			function () {
+				const mode = connectMode(
+					select.selectedOptions ? select.selectedOptions[0] : null
+				);
+				if (mode !== '') {
+					setReleasesBlocked(true);
+				}
+			},
+			{ signal }
+		);
+
+		form.addEventListener(
 			'ran-booster:repository-context-changed',
 			function (event) {
 				const detail = event.detail || {};
-				if (
-					!detail.found ||
-					!detail.repository ||
-					select.value !== ''
-				) {
+				const mode = connectMode(
+					select.selectedOptions ? select.selectedOptions[0] : null
+				);
+				setReleasesBlocked(mode !== '');
+				if (!detail.found || select.value !== '') {
+					clearLookupMatches();
 					return;
 				}
+				if (!detail.repository) {
+					return;
+				}
+				clearLookupMatches();
 				const status = form.querySelector(
 					'[data-ran-booster-repository-lookup-status]'
 				);

@@ -45,3 +45,38 @@ function get_plugins(): array { // phpcs:ignore WordPress.NamingConventions.Pref
 function wp_update_plugins(): void { // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Stands in for the WordPress core function in a separate test process.
 	++$GLOBALS['ran_booster_install_check']['runs'];
 }
+
+function wp_update_themes(): void { // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Stands in for the WordPress core function in a separate test process.
+	++$GLOBALS['ran_booster_install_check']['theme_runs'];
+}
+
+/** @return array<string, object> */
+function wp_get_themes(): array { // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Stands in for the WordPress core function in a separate test process.
+	$update_uri = $GLOBALS['ran_booster_install_check']['update_uri'] ?? '';
+	return array(
+		'plain-theme' => new class( $update_uri ) {
+			public function __construct( private readonly string $update_uri ) {}
+			public function get( string $header ): string {
+				return match ( $header ) {
+					'Name'      => 'Plain Theme',
+					'Version'   => '1.0.0',
+					'UpdateURI' => $this->update_uri,
+					default     => '',
+				};
+			}
+		},
+	);
+}
+
+function doing_action( ?string $hook_name = null ): bool { // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Stands in for the WordPress core function in a separate test process.
+	return null !== $hook_name && ( $GLOBALS['ran_booster_install_check']['action'] ?? '' ) === $hook_name;
+}
+
+function get_plugin_page_hookname( string $plugin_page, string $parent_page ): string { // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Stands in for the WordPress core function in a separate test process.
+	return $parent_page . '_page_' . $plugin_page;
+}
+
+function add_action( string $hook_name, callable $callback ): bool { // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Stands in for the WordPress core function in a separate test process.
+	$GLOBALS['ran_booster_install_check']['hooks'][ $hook_name ][] = $callback;
+	return true;
+}

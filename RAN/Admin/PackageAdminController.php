@@ -151,10 +151,12 @@ final class PackageAdminController {
 			}
 		}
 		if ( null !== $connect ) {
-			// A confirmed older build is the exact head the branch check just resolved, so the runner skips only that downgrade check.
+			// A confirmed older build must match the exact blocked commit and the current branch head; if the branch moved, fail closed so the downgrade check runs again (#903).
 			$resolved_ref = is_string( $request['resolved_ref'] ?? null ) ? $request['resolved_ref'] : '';
-			if ( $connect['older_confirmed'] && 1 === preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $resolved_ref ) ) {
-				$request['selected_commit'] = $resolved_ref;
+			if ( '' !== $connect['older_commit']
+				&& 1 === preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $resolved_ref )
+				&& hash_equals( $connect['older_commit'], $resolved_ref ) ) {
+				$request['selected_commit'] = $connect['older_commit'];
 			}
 			$request['connect_verified'] = $connect['identifier'];
 		}
@@ -415,9 +417,10 @@ final class PackageAdminController {
 			return $this->success_redirect( $operation, $result['package'], $list_arguments, false, true, 'linked' === $status ? 'connect-unchanged' : 'connect' );
 		}
 		if ( null !== $connect && 'failed' === $status && DeploymentOutcome::CODE_DOWNGRADE_BLOCKED === ( $result['outcome_code'] ?? null ) ) {
-			// Stopped before any file changed: the form asks for the database-backup confirmation (#903).
+			// Stopped before any file changed: the form asks for the database-backup confirmation pinned to this exact commit (#903).
 			status_header( 409 );
-			PackagePagePresenter::record_connect_older( $operation->package_type );
+			$blocked_commit = is_string( $result['resolved_ref'] ?? null ) ? $result['resolved_ref'] : '';
+			PackagePagePresenter::record_connect_older( $operation->package_type, $blocked_commit );
 			return false;
 		}
 		if ( in_array( $status, array( 'succeeded', 'edited', 'linked' ), true ) && ( $result['package'] ?? null ) instanceof Package ) {
@@ -1091,12 +1094,18 @@ final class PackageAdminController {
 	 * Disabled, and any other package needs the replace-files confirmation. The service checks again under lock.
 	 *
 	 * @param array<string, mixed> $request
-	 * @return array{request: array<string, mixed>, identifier: string, older_confirmed: bool}|null
+	 * @return array{request: array<string, mixed>, identifier: string, older_commit: string}|null
 	 */
 	private function admit_connect( Dashboard $dashboard, string $action, array $request ): ?array {
-		$type       = 'install-plugin' === $action ? 'plugin' : 'theme';
-		$identifier = wp_unslash( (string) $request['connect'] );
-		unset( $request['connect'], $request['dry-run'], $request['exact_identifier'], $request['expected_identifier'], $request['selected_commit'], $request['install_another'], $request['file'], $request['stylesheet'] );
+		$type         = 'install-plugin' === $action ? 'plugin' : 'theme';
+		$identifier   = wp_unslash( (string) $request['connect'] );
+		$older_commit = '1' === ( $request['confirm_older'] ?? null ) && is_string( $request['connect_older_commit'] ?? null )
+			? trim( wp_unslash( $request['connect_older_commit'] ) )
+			: '';
+		if ( 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $older_commit ) ) {
+			$older_commit = '';
+		}
+		unset( $request['connect'], $request['connect_older_commit'], $request['dry-run'], $request['exact_identifier'], $request['expected_identifier'], $request['selected_commit'], $request['install_another'], $request['file'], $request['stylesheet'] );
 		$facts   = self::connect_facts( $type, $identifier );
 		$refusal = null;
 		if ( null === $facts || null === $this->connection( $type, $identifier, $facts ) ) {
@@ -1109,8 +1118,6 @@ final class PackageAdminController {
 			$refusal = __( 'A working copy connects with Updates set to Disabled. Nothing was changed.', 'ran-booster' );
 		} elseif ( ! $facts['working_copy'] && '1' !== ( $request['confirm_replace'] ?? null ) ) {
 			$refusal = __( 'Confirm that Booster should replace the installed files. No files were changed.', 'ran-booster' );
-		} elseif ( ! $facts['working_copy'] && 1 !== preg_match( 'plugin' === $type ? '#\A[a-z0-9][a-z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*\.php\z#D' : '#\A[a-z0-9][a-z0-9._-]*\z#D', $identifier ) ) {
-			$refusal = __( 'Booster can replace files only in a folder whose name is lower case. Rename the folder, then connect it. No files were changed.', 'ran-booster' );
 		}
 		if ( null !== $refusal ) {
 			status_header( 400 );
@@ -1124,9 +1131,9 @@ final class PackageAdminController {
 		}
 
 		return array(
-			'request'         => $request,
-			'identifier'      => $identifier,
-			'older_confirmed' => ! $facts['working_copy'] && '1' === ( $request['confirm_older'] ?? null ),
+			'request'      => $request,
+			'identifier'   => $identifier,
+			'older_commit' => $facts['working_copy'] ? '' : $older_commit,
 		);
 	}
 
@@ -1169,10 +1176,12 @@ final class PackageAdminController {
 			return null;
 		}
 		if ( 'plugin' === $type ) {
-			if ( PackageMutationGuard::is_booster_plugin_file( $identifier ) || ! defined( 'WP_PLUGIN_DIR' ) ) {
+			if ( PackageMutationGuard::is_booster_folder( 'plugin', PackageDirectory::installed_slug( 'plugin', $identifier ) ) || ! defined( 'WP_PLUGIN_DIR' ) ) {
 				return null;
 			}
-			include_once ABSPATH . 'wp-admin/includes/plugin.php';
+			if ( ! function_exists( 'get_plugins' ) && ! function_exists( __NAMESPACE__ . '\\get_plugins' ) && defined( 'ABSPATH' ) && is_readable( ABSPATH . 'wp-admin/includes/plugin.php' ) ) {
+				include_once ABSPATH . 'wp-admin/includes/plugin.php';
+			}
 			if ( $fresh && function_exists( 'wp_clean_plugins_cache' ) ) {
 				wp_clean_plugins_cache( false );
 			}
@@ -1186,9 +1195,6 @@ final class PackageAdminController {
 				'version'      => is_string( $headers['Version'] ?? null ) ? $headers['Version'] : null,
 				'working_copy' => \RAN\UpdaterSupport\V1\TargetWorkingCopy::is_working_copy( rtrim( WP_PLUGIN_DIR, '/\\' ) . '/' . PackageDirectory::installed_slug( 'plugin', $identifier ) ),
 			);
-		}
-		if ( PackageMutationGuard::is_booster_folder( 'theme', $identifier ) ) {
-			return null;
 		}
 		if ( $fresh && function_exists( 'wp_clean_themes_cache' ) ) {
 			wp_clean_themes_cache( false );

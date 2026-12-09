@@ -2335,6 +2335,388 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 	};
 
+	// A pressed switch-panel button shows Booster's progress state but is never
+	// disabled, so it keeps keyboard focus. Presses on it and on its step's other
+	// controls are ignored until the request, and the page load it hands off to,
+	// end; the button is restored if either fails or never starts.
+	const switchProgress = new Map();
+	const SWITCH_PROGRESS_HELD = 'data-ran-booster-progress-held';
+	const SWITCH_PANEL_RESIZING = 'ran-booster-switch-panel--resizing';
+	const switchPanelResizes = new WeakMap();
+	let branchStepSettle = null;
+
+	function holdSwitchProgress(form, button, options = {}) {
+		if (!form || !button || switchProgress.has(form)) {
+			return null;
+		}
+		const label =
+			options.label ||
+			button.getAttribute?.('data-ran-booster-busy-label') ||
+			'';
+		const record = {
+			form,
+			button,
+			kind: options.kind || '',
+			event: options.event || null,
+			xhr: null,
+			followUp: false,
+			followUpXhr: null,
+			fromHeight: 0,
+			ariaBusy: button.getAttribute?.('aria-busy') ?? null,
+			minInlineSize: button.style?.minInlineSize ?? '',
+			nodes: label && button.childNodes ? [...button.childNodes] : null,
+			text: label ? button.textContent : null,
+			others: (options.others || [])
+				.filter((control) => control && control !== button)
+				.map((control) => ({
+					control,
+					ariaDisabled:
+						control.getAttribute?.('aria-disabled') ?? null,
+				})),
+			status:
+				form.querySelector?.('[data-ran-booster-submit-busy-status]') ||
+				null,
+		};
+		switchProgress.set(form, record);
+		if (label) {
+			// Pin the width first so the shorter busy label does not shrink it.
+			const width = button.getBoundingClientRect?.()?.width;
+			if (width > 0 && button.style) {
+				button.style.minInlineSize = `${width}px`;
+			}
+			const busyLabel = document.createElement('span');
+			busyLabel.setAttribute('data-ran-booster-submit-busy-label', '');
+			busyLabel.textContent = label;
+			button.replaceChildren(busyLabel);
+		}
+		button.setAttribute(SWITCH_PROGRESS_HELD, '');
+		button.setAttribute('aria-busy', 'true');
+		button.classList?.add(
+			'ran-booster-enhanced-mutation__submitter--busy',
+			'ran-booster-update-is-active'
+		);
+		record.others.forEach(({ control }) =>
+			control.setAttribute?.('aria-disabled', 'true')
+		);
+		if (record.status) {
+			record.status.textContent =
+				options.message ||
+				button.getAttribute?.('data-ran-booster-busy-message') ||
+				label;
+		}
+		if (record.event) {
+			watchSwitchProgressSubmit(record);
+		}
+		return record;
+	}
+
+	function releaseSwitchProgress(form) {
+		const record = switchProgress.get(form);
+		if (!record) {
+			return;
+		}
+		switchProgress.delete(form);
+		const { button } = record;
+		if (record.nodes) {
+			button.replaceChildren(...record.nodes);
+		} else if (record.text !== null) {
+			button.textContent = record.text;
+		}
+		if (button.style) {
+			button.style.minInlineSize = record.minInlineSize;
+		}
+		button.removeAttribute?.(SWITCH_PROGRESS_HELD);
+		if (record.ariaBusy === null) {
+			button.removeAttribute?.('aria-busy');
+		} else {
+			button.setAttribute('aria-busy', record.ariaBusy);
+		}
+		button.classList?.remove(
+			'ran-booster-enhanced-mutation__submitter--busy',
+			'ran-booster-update-is-active'
+		);
+		record.others.forEach(({ control, ariaDisabled }) => {
+			if (ariaDisabled === null) {
+				control.removeAttribute?.('aria-disabled');
+			} else {
+				control.setAttribute?.('aria-disabled', ariaDisabled);
+			}
+		});
+		if (record.status) {
+			record.status.textContent = '';
+		}
+	}
+
+	// A submit that was cancelled before any request started leaves the button
+	// idle again. One left to the browser keeps its progress while it navigates.
+	function watchSwitchProgressSubmit(record) {
+		setTimeout(() => {
+			if (
+				switchProgress.get(record.form) === record &&
+				!record.xhr &&
+				record.event?.defaultPrevented
+			) {
+				releaseSwitchProgress(record.form);
+			}
+		}, 0);
+	}
+
+	function noteSwitchProgressSubmit(event) {
+		const record = switchProgress.get(event.target);
+		if (record && !record.event) {
+			record.event = event;
+			watchSwitchProgressSubmit(record);
+		}
+	}
+
+	function ignoreSwitchProgressClick(event) {
+		for (const record of switchProgress.values()) {
+			const controls = [
+				record.button,
+				...record.others.map(({ control }) => control),
+			];
+			if (
+				controls.some(
+					(control) =>
+						control === event.target ||
+						control.contains?.(event.target)
+				)
+			) {
+				event.preventDefault();
+				event.stopImmediatePropagation?.();
+				event.stopPropagation?.();
+				return;
+			}
+		}
+	}
+
+	function switchProgressForXhr(xhr) {
+		for (const record of switchProgress.values()) {
+			if (xhr && (record.xhr === xhr || record.followUpXhr === xhr)) {
+				return record;
+			}
+		}
+		return null;
+	}
+
+	function trackSwitchProgressRequest(event) {
+		const xhr = event.detail?.xhr;
+		if (!xhr || switchProgressForXhr(xhr)) {
+			return;
+		}
+		const elt =
+			event.detail?.requestConfig?.elt ||
+			event.detail?.elt ||
+			event.target;
+		const own = switchProgress.get(elt?.closest?.('form') || elt);
+		if (own && !own.xhr) {
+			own.xhr = xhr;
+			return;
+		}
+		// The page load an HX-Location response hands off to starts before the
+		// response's own afterRequest.
+		for (const record of switchProgress.values()) {
+			if (record.followUp && !record.followUpXhr) {
+				record.followUpXhr = xhr;
+				return;
+			}
+		}
+	}
+
+	function noteSwitchProgressResponse(event) {
+		const xhr = event.detail?.xhr;
+		const record = switchProgressForXhr(xhr);
+		if (
+			record?.xhr === xhr &&
+			!event.defaultPrevented &&
+			xhr.status >= 200 &&
+			xhr.status < 300 &&
+			xhr.getResponseHeader?.('HX-Location')
+		) {
+			record.followUp = true;
+		}
+	}
+
+	function finishSwitchProgressRequest(event) {
+		const xhr = event.detail?.xhr;
+		const record = switchProgressForXhr(xhr);
+		if (!record || (record.xhr === xhr && record.followUpXhr)) {
+			return;
+		}
+		if (
+			record.followUpXhr === xhr &&
+			record.kind === 'branch' &&
+			event.detail?.successful
+		) {
+			branchStepSettle = { xhr, fromHeight: record.fromHeight };
+		}
+		releaseSwitchProgress(record.form);
+	}
+
+	// Switch to branch reaches Step 2 by loading the page again. Keep the card's
+	// height and the scroll position across that load, then ease to Step 2.
+	function holdBranchStepHeight(event) {
+		const record = switchProgressForXhr(event.detail?.xhr);
+		if (
+			record?.kind !== 'branch' ||
+			record.followUpXhr !== event.detail.xhr
+		) {
+			return;
+		}
+		record.fromHeight = switchPanelHeight(
+			record.button.closest?.('[data-ran-booster-switch-to-branch-panel]')
+		);
+		event.detail.swapOverride = 'outerHTML show:none';
+	}
+
+	function pinBranchStepHeight(event) {
+		const record = switchProgressForXhr(event.detail?.xhr);
+		if (record?.kind !== 'branch' || !record.fromHeight) {
+			return;
+		}
+		const panel = document.querySelector?.(
+			'[data-ran-booster-switch-to-branch-panel]'
+		);
+		if (!panel?.style || switchPanelResizes.has(panel)) {
+			return;
+		}
+		panel.style.overflow = 'hidden';
+		panel.style.height = `${record.fromHeight}px`;
+		switchPanelResizes.set(panel, {
+			timer: setTimeout(() => settleSwitchPanelHeight(panel), 1500),
+			onEnd: null,
+		});
+	}
+
+	function showBranchConfirmStep(event) {
+		if (!branchStepSettle || branchStepSettle.xhr !== event.detail?.xhr) {
+			return;
+		}
+		const { fromHeight } = branchStepSettle;
+		branchStepSettle = null;
+		const panel = document.querySelector?.(
+			'[data-ran-booster-switch-to-branch-panel]'
+		);
+		if (!panel) {
+			return;
+		}
+		easeSwitchPanelHeight(panel, fromHeight);
+		const confirmStep = panel.querySelector?.(
+			'[data-ran-booster-return-step="confirm"]'
+		);
+		if (confirmStep && !confirmStep.hidden) {
+			focusSwitchStep(
+				confirmStep.querySelector?.(
+					'#ran-booster-return-confirmation-heading'
+				)
+			);
+		}
+	}
+
+	function releaseSwitchProgressOnRestore(event) {
+		if (event.persisted) {
+			[...switchProgress.keys()].forEach(releaseSwitchProgress);
+		}
+	}
+
+	function prefersReducedMotion() {
+		try {
+			return Boolean(
+				window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+			);
+		} catch {
+			return false;
+		}
+	}
+
+	function switchPanelHeight(panel) {
+		const height = panel?.getBoundingClientRect?.()?.height;
+		return typeof height === 'number' && height > 0 ? height : 0;
+	}
+
+	function settleSwitchPanelHeight(panel) {
+		const resize = switchPanelResizes.get(panel);
+		if (!resize) {
+			return;
+		}
+		switchPanelResizes.delete(panel);
+		if (typeof clearTimeout === 'function') {
+			clearTimeout(resize.timer);
+		}
+		if (resize.onEnd) {
+			panel.removeEventListener?.('transitionend', resize.onEnd);
+		}
+		panel.classList?.remove(SWITCH_PANEL_RESIZING);
+		panel.style.height = '';
+		panel.style.overflow = '';
+	}
+
+	// Ease a switch panel from its earlier height to its new one, so the card
+	// does not jump between steps. Reduced motion takes the new height at once.
+	function easeSwitchPanelHeight(panel, fromHeight) {
+		if (!panel?.style) {
+			return;
+		}
+		settleSwitchPanelHeight(panel);
+		const toHeight = switchPanelHeight(panel);
+		if (
+			!fromHeight ||
+			!toHeight ||
+			Math.abs(toHeight - fromHeight) < 2 ||
+			prefersReducedMotion()
+		) {
+			return;
+		}
+		const resize = {
+			timer: null,
+			onEnd(event) {
+				if (event.target === panel && event.propertyName === 'height') {
+					settleSwitchPanelHeight(panel);
+				}
+			},
+		};
+		switchPanelResizes.set(panel, resize);
+		panel.style.overflow = 'hidden';
+		panel.style.height = `${fromHeight}px`;
+		// Commit the start height so the change below transitions from it.
+		switchPanelHeight(panel);
+		panel.classList?.add(SWITCH_PANEL_RESIZING);
+		panel.style.height = `${toHeight}px`;
+		panel.addEventListener?.('transitionend', resize.onEnd);
+		resize.timer = setTimeout(() => {
+			if (switchPanelResizes.get(panel) === resize) {
+				settleSwitchPanelHeight(panel);
+			}
+		}, 400);
+	}
+
+	function transitionSwitchPanel(panel, change) {
+		const fromHeight = switchPanelHeight(panel);
+		change();
+		easeSwitchPanelHeight(panel, fromHeight);
+	}
+
+	// Move focus to a new step without the browser's jump to it, then bring it
+	// into view only if it is outside the viewport.
+	function focusSwitchStep(target) {
+		if (typeof target?.focus !== 'function') {
+			return;
+		}
+		target.focus({ preventScroll: true });
+		target.scrollIntoView?.({
+			block: 'nearest',
+			behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+		});
+	}
+
+	document.addEventListener('htmx:beforeSend', trackSwitchProgressRequest);
+	document.addEventListener('htmx:beforeOnLoad', noteSwitchProgressResponse);
+	document.addEventListener('htmx:afterRequest', finishSwitchProgressRequest);
+	document.addEventListener('htmx:beforeSwap', holdBranchStepHeight);
+	document.addEventListener('htmx:afterSwap', pinBranchStepHeight);
+	document.addEventListener('htmx:afterSettle', showBranchConfirmStep);
+	window.addEventListener?.('pageshow', releaseSwitchProgressOnRestore);
+
 	document.addEventListener('htmx:beforeHistorySave', () => {
 		releaseSwitchToBranchOpenLocks(document);
 	});
@@ -2812,7 +3194,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 	}
 
-	function resetSwitchReleasesStepToCheck(panel) {
+	function resetSwitchReleasesStepToCheck(panel, options = {}) {
 		if (!panel) {
 			return;
 		}
@@ -2822,6 +3204,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const confirmStep = panel.querySelector?.(
 			'[data-ran-booster-switch-releases-step="confirm"]'
 		);
+		const fromHeight = options.animate ? switchPanelHeight(panel) : 0;
 		if (confirmStep) {
 			confirmStep.replaceChildren();
 			confirmStep.hidden = true;
@@ -2829,6 +3212,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		if (checkStep) {
 			checkStep.hidden = false;
 		}
+		easeSwitchPanelHeight(panel, fromHeight);
 		const form = panel.querySelector?.('.ran-booster-release-switch-form');
 		if (form) {
 			removeHiddenInput(form, 'switch_release_choice');
@@ -3291,12 +3675,14 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			container.appendChild(olderTarget);
 		}
 
-		confirmStep.replaceChildren(container);
-		if (checkStep) {
-			checkStep.hidden = true;
-		}
-		confirmStep.hidden = false;
-		heading.focus?.();
+		transitionSwitchPanel(panel, () => {
+			confirmStep.replaceChildren(container);
+			if (checkStep) {
+				checkStep.hidden = true;
+			}
+			confirmStep.hidden = false;
+		});
+		focusSwitchStep(heading);
 
 		olderCheckbox?.addEventListener('change', () => {
 			if (extraIsOlder && extraButton) {
@@ -3306,10 +3692,16 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			}
 		});
 
-		const allButtons = [confirmButton, extraButton, cancelButton].filter(
-			Boolean
-		);
-		function installChoice(candidate, choice) {
+		const stepControls = [
+			confirmButton,
+			extraButton,
+			cancelButton,
+			olderCheckbox,
+		];
+		function installChoice(candidate, choice, button) {
+			if (switchProgress.has(form)) {
+				return;
+			}
 			const candidateOlder =
 				(candidate.version_relationship ||
 					candidate.relationship ||
@@ -3318,11 +3710,15 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				return;
 			}
 			if (getSelectedReleaseChannel(form) !== expectedChannel) {
-				resetSwitchReleasesStepToCheck(panel);
+				resetSwitchReleasesStepToCheck(panel, { animate: true });
 				return;
 			}
-			allButtons.forEach((button) => {
-				button.disabled = true;
+			holdSwitchProgress(form, button, {
+				label: submitter?.getAttribute?.('data-ran-booster-busy-label'),
+				message: submitter?.getAttribute?.(
+					'data-ran-booster-busy-message'
+				),
+				others: stepControls,
 			});
 			setHiddenInputs(form, {
 				switch_release_choice: choice,
@@ -3348,10 +3744,14 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			submitSwitchForm(form, submitter, true);
 		}
 		confirmButton.addEventListener('click', () =>
-			installChoice(payload, expectedChoice)
+			installChoice(payload, expectedChoice, confirmButton)
 		);
 		extraButton?.addEventListener('click', () =>
-			installChoice(matching, extraIsOlder ? 'older' : 'installed')
+			installChoice(
+				matching,
+				extraIsOlder ? 'older' : 'installed',
+				extraButton
+			)
 		);
 	}
 
@@ -3365,6 +3765,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 		if (form.dataset[spec.confirmedKey] === '1') {
 			delete form.dataset[spec.confirmedKey];
+			noteSwitchProgressSubmit(event);
 			return;
 		}
 		if (form.dataset[spec.fallbackKey] === '1') {
@@ -3404,7 +3805,11 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			control.disabled = true;
 		});
 		form.dataset[spec.checkingKey] = '1';
-		submitter?.setAttribute('aria-busy', 'true');
+		const checking = wp.i18n.__('Checking…', 'ran-booster');
+		const progress = holdSwitchProgress(form, submitter, {
+			label: checking,
+			message: checking,
+		});
 
 		let result;
 		try {
@@ -3417,7 +3822,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				control.disabled = false;
 			});
 			delete form.dataset[spec.checkingKey];
-			submitter?.removeAttribute('aria-busy');
+			if (progress) {
+				releaseSwitchProgress(form);
+			}
 		}
 
 		const { failed, payload } = result;
@@ -3567,6 +3974,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const confirmStep = panel.querySelector?.(
 			'[data-ran-booster-return-step="confirm"]'
 		);
+		const fromHeight = options.focusBranch ? switchPanelHeight(panel) : 0;
 		if (confirmStep) {
 			confirmStep.replaceChildren();
 			confirmStep.hidden = true;
@@ -3574,12 +3982,12 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		if (chooseStep) {
 			chooseStep.hidden = false;
 		}
+		easeSwitchPanelHeight(panel, fromHeight);
 		cleanReturnConfirmationUrl();
 		if (options.focusBranch) {
-			const branchInput = panel.querySelector?.(
-				'input[name="target_branch"]'
+			focusSwitchStep(
+				panel.querySelector?.('input[name="target_branch"]')
 			);
-			branchInput?.focus?.();
 		}
 	}
 
@@ -3798,17 +4206,34 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			event.stopPropagation();
 			return runReturnBranchLookup(form, event.submitter);
 		}
+		const panel = form.closest?.(
+			'[data-ran-booster-switch-to-branch-panel]'
+		);
 		const submitter =
 			event.submitter ||
-			form
-				.closest?.('[data-ran-booster-switch-to-branch-panel]')
-				?.querySelector?.('[data-ran-booster-use-branch]') ||
+			panel?.querySelector?.('[data-ran-booster-use-branch]') ||
 			null;
 		if (
 			submitter?.disabled ||
 			submitter?.getAttribute?.('aria-disabled') === 'true'
 		) {
 			event.preventDefault();
+			return;
+		}
+		if (switchProgress.has(form)) {
+			event.preventDefault();
+			event.stopPropagation();
+			return;
+		}
+		if (submitter?.matches?.('[data-ran-booster-use-branch]')) {
+			holdSwitchProgress(form, submitter, {
+				kind: 'branch',
+				event,
+				others: [
+					form.querySelector?.('[data-ran-booster-return-lookup]'),
+					panel?.querySelector?.('[data-ran-booster-return-cancel]'),
+				],
+			});
 		}
 	}
 
@@ -4229,7 +4654,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 
 	function resetSwitchCheckStateForChannelChange(panel) {
 		syncSwitchCheckFormInputs(panel);
-		resetSwitchReleasesStepToCheck(panel);
+		resetSwitchReleasesStepToCheck(panel, { animate: true });
 		setSwitchCheckNotice(panel, null);
 		panel.dataset.ranBoosterSwitchReleasesHasKept = '0';
 		panel.dataset.ranBoosterSwitchCheckToken = String(
@@ -4814,6 +5239,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			return;
 		}
 		boundSwitchDocuments.add(document);
+		document.addEventListener('click', ignoreSwitchProgressClick, true);
 		document.addEventListener('submit', handleReleaseSwitchSubmit, true);
 		document.addEventListener('submit', handleReturnToBranchSubmit, true);
 	}

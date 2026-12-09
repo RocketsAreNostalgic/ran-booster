@@ -245,8 +245,9 @@ function createFakeDom({
 			}
 		}
 
-		focus() {
+		focus(options) {
 			this.focused = true;
+			this.focusOptions = options;
 		}
 
 		contains(node) {
@@ -910,6 +911,7 @@ test('server-rendered Step 2 wires downgrade consent checkbox, Change branch, an
 	assert.equal(env.confirmStep.hidden, true);
 	assert.equal(env.confirmStep.children.length, 0);
 	assert.equal(env.branchInput.focused, true);
+	assert.equal(env.branchInput.focusOptions.preventScroll, true);
 	assert.equal(env.replacedUrls.length, 1);
 	assert.doesNotMatch(env.win.location.href, /ran_booster_release_result=/);
 	assert.doesNotMatch(env.win.location.href, /ran_booster_return_branch=/);
@@ -1343,4 +1345,96 @@ test('repository-changed disclosure stays disabled, blocks opening via click and
 		disabledEnv.submitButton
 	);
 	assert.equal(submitEvent.defaultPrevented, true);
+});
+
+function bootUseBranchProgress() {
+	const env = bootPanelRuntime({ targetBranch: 'develop', startsOpen: true });
+	env.submitButton.setAttribute('data-ran-booster-busy-label', 'Switching…');
+	env.submitButton.setAttribute(
+		'data-ran-booster-busy-message',
+		'Switching to Branch.'
+	);
+	return env;
+}
+
+test('Use branch shows focusable progress through the HX-Location load of Step 2', async () => {
+	const env = bootUseBranchProgress();
+	const ev = await env.triggerSubmit();
+	assert.equal(ev.defaultPrevented, false);
+	const useBranch = env.submitButton;
+	assert.equal(useBranch.disabled, false, 'Use branch keeps focus.');
+	assert.equal(useBranch.getAttribute('aria-disabled'), 'false');
+	assert.equal(useBranch.getAttribute('aria-busy'), 'true');
+	assert.equal(
+		useBranch.hasAttribute('data-ran-booster-progress-held'),
+		true
+	);
+	assert.equal(useBranch.textContent, 'Switching…');
+	assert.equal(
+		useBranch.classList.contains(
+			'ran-booster-enhanced-mutation__submitter--busy'
+		),
+		true
+	);
+	assert.equal(
+		useBranch.classList.contains('ran-booster-update-is-active'),
+		true
+	);
+	assert.equal(env.lookupButton.getAttribute('aria-disabled'), 'true');
+	assert.equal(env.cancelLink.getAttribute('aria-disabled'), 'true');
+
+	const repeat = await env.triggerSubmit();
+	assert.equal(repeat.defaultPrevented, true, 'A repeat submit is ignored.');
+	assert.equal(useBranch.click().defaultPrevented, true);
+
+	const post = {
+		status: 200,
+		getResponseHeader: (name) =>
+			name === 'HX-Location' ? '{"path":"/wp-admin/"}' : null,
+	};
+	const followUp = { status: 200, getResponseHeader: () => null };
+	env.fireDocumentEvent('htmx:beforeSend', { elt: env.form, xhr: post });
+	env.fireDocumentEvent('htmx:beforeOnLoad', { elt: env.form, xhr: post });
+	env.fireDocumentEvent('htmx:beforeSend', { elt: env.doc, xhr: followUp });
+	env.fireDocumentEvent('htmx:afterRequest', {
+		elt: env.form,
+		xhr: post,
+		successful: true,
+	});
+	assert.equal(useBranch.getAttribute('aria-busy'), 'true');
+
+	const swap = env.fireDocumentEvent('htmx:beforeSwap', {
+		xhr: followUp,
+		swapOverride: 'outerHTML show:window:top',
+	});
+	assert.equal(
+		swap.detail.swapOverride,
+		'outerHTML show:none',
+		'Step 2 loads in place instead of jumping to the top.'
+	);
+
+	env.fireDocumentEvent('htmx:afterRequest', {
+		xhr: followUp,
+		successful: false,
+	});
+	assert.equal(useBranch.getAttribute('aria-busy'), null);
+	assert.equal(
+		useBranch.hasAttribute('data-ran-booster-progress-held'),
+		false
+	);
+	assert.equal(useBranch.textContent, 'Use branch');
+	assert.equal(env.lookupButton.getAttribute('aria-disabled'), null);
+	assert.equal(env.cancelLink.getAttribute('aria-disabled'), null);
+});
+
+test('Use branch progress clears when the submit is cancelled before a request starts', async () => {
+	const env = bootUseBranchProgress();
+	const ev = await env.triggerSubmit();
+	ev.preventDefault();
+	assert.equal(env.submitButton.getAttribute('aria-busy'), 'true');
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	assert.equal(env.submitButton.getAttribute('aria-busy'), null);
+	assert.equal(env.submitButton.textContent, 'Use branch');
+	const again = await env.triggerSubmit();
+	assert.equal(again.defaultPrevented, false);
 });

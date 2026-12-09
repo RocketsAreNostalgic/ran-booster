@@ -29,7 +29,11 @@
 		const busyLabel = submitter?.getAttribute?.(
 			'data-ran-booster-busy-label'
 		);
-		if (!busyLabel) {
+		// A switch panel shows a held submitter's busy label itself.
+		if (
+			!busyLabel ||
+			submitter.hasAttribute?.('data-ran-booster-progress-held')
+		) {
 			return null;
 		}
 		const saved = {
@@ -924,6 +928,11 @@
 			if (!submitter) {
 				return;
 			}
+			// A switch panel shows this submitter's progress itself and keeps it
+			// enabled, so it holds keyboard focus; repeat presses are ignored there.
+			const held = submitter.hasAttribute?.(
+				'data-ran-booster-progress-held'
+			);
 
 			const switchScope = [
 				'hide_github',
@@ -945,6 +954,7 @@
 			)
 				.filter(
 					(control) =>
+						!(held && control === submitter) &&
 						!(
 							form.dataset?.ranBoosterSettingsScope &&
 							(control.matches?.(
@@ -967,6 +977,7 @@
 				xhr,
 				controls,
 				submitter,
+				held,
 				submitterAriaBusy: submitter.getAttribute('aria-busy'),
 				// Only submitters carrying data-ran-booster-busy-label opt in.
 				savedLabel: switchScope ? null : showBusyLabel(form, submitter),
@@ -985,6 +996,9 @@
 					);
 				}
 			});
+			if (held) {
+				return;
+			}
 			submitter.setAttribute('aria-busy', 'true');
 			if (!switchScope) {
 				submitter.classList.add(
@@ -1223,19 +1237,21 @@
 					}
 				});
 				const submitter = state.submitter;
-				if (state.submitterAriaBusy === null) {
-					submitter.removeAttribute('aria-busy');
-				} else {
-					submitter.setAttribute(
-						'aria-busy',
-						state.submitterAriaBusy
+				if (!state.held) {
+					if (state.submitterAriaBusy === null) {
+						submitter.removeAttribute('aria-busy');
+					} else {
+						submitter.setAttribute(
+							'aria-busy',
+							state.submitterAriaBusy
+						);
+					}
+					submitter.classList.remove(
+						'ran-booster-enhanced-mutation__submitter--busy'
 					);
+					submitter.classList.remove('ran-booster-update-is-active');
+					restoreBusyLabel(form, submitter, state.savedLabel);
 				}
-				submitter.classList.remove(
-					'ran-booster-enhanced-mutation__submitter--busy'
-				);
-				submitter.classList.remove('ran-booster-update-is-active');
-				restoreBusyLabel(form, submitter, state.savedLabel);
 				busyStates.delete(form);
 			}
 

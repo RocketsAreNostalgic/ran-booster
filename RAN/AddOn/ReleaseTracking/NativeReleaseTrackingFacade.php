@@ -925,22 +925,26 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 	 *
 	 * @internal Used only by the confirmed Set-to-Manual-and-install path (#1427).
 	 */
-	public function set_deployment_policy_manual( string $type, string $identifier, int $expected_source_revision ): string {
+	public function set_deployment_policy_manual( string $type, string $identifier, int $expected_source_revision, string $expected_channel ): string {
 		if ( ! RuntimeSupport::current()->allows_managed_operations()
 			|| ! in_array( $type, array( 'plugin', 'theme' ), true )
 			|| '' === $identifier
-			|| $expected_source_revision < 1 ) {
+			|| $expected_source_revision < 1
+			|| ! $this->valid_channel( $expected_channel ) ) {
 			return 'failed';
 		}
 
 		$outcome = 'failed';
 		$locked  = $this->mutate_with_updater_lock(
-			function () use ( $type, $identifier, $expected_source_revision, &$outcome ): bool {
-				$package = $this->package( $type, $identifier );
-				$token   = \RAN\AdoptionIdentity::of( $package );
+			function () use ( $type, $identifier, $expected_source_revision, $expected_channel, &$outcome ): bool {
+				$package       = $this->package( $type, $identifier );
+				$token         = \RAN\AdoptionIdentity::of( $package );
+				$configuration = $this->store->configuration( $type, $identifier );
 				if ( null === $token
 					|| PackageSource::RELEASE_ASSET !== $package->get_source()
-					|| $expected_source_revision !== $package->get_source_revision() ) {
+					|| $expected_source_revision !== $package->get_source_revision()
+					|| null === $configuration
+					|| $expected_channel !== $configuration->channel() ) {
 					$outcome = 'source_changed';
 					return false;
 				}
@@ -993,7 +997,9 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 				: ( in_array( $outcome, array( 'source_changed', 'ineligible', 'blocked' ), true ) ? $outcome : 'failed' ) );
 
 		if ( in_array( $result, array( 'changed', 'unchanged' ), true ) ) {
-			$this->registrar->register_manual_target( $type, $identifier );
+			if ( ! $this->registrar->register_manual_target( $type, $identifier ) ) {
+				$result = 'changed' === $result ? 'registration_failed' : 'failed';
+			}
 		}
 
 		BoosterLogger::log(

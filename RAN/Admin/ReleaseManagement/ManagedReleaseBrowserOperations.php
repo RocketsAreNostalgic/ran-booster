@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Admin\ReleaseManagement;
 
-use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
@@ -17,18 +16,16 @@ use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
  * @phpstan-type Candidate array{release_id:string,tag:string,version:string,prerelease:bool,published_at:string,version_relationship:string,artifact_identity?:string,artifact_sha256?:string,zip_count?:int,latest_eligible?:bool}
  */
 final class ManagedReleaseBrowserOperations {
-	/** @var (\Closure(string,string,int):string)|null */
+	/** @var (\Closure(string,string,int,string):string)|null */
 	private readonly ?\Closure $set_manual_policy;
 
-	/** @param (callable(string,string,int):string)|null $set_manual_policy */
+	/** @param (callable(string,string,int,string):string)|null $set_manual_policy */
 	public function __construct(
 		private readonly ManagedReleaseBrowser $browser,
 		private readonly ReleaseTrackingFacade $releases,
 		?callable $set_manual_policy = null
 	) {
-		$this->set_manual_policy = null !== $set_manual_policy
-			? \Closure::fromCallable( $set_manual_policy )
-			: ( $releases instanceof NativeReleaseTrackingFacade ? $releases->set_deployment_policy_manual( ... ) : null );
+		$this->set_manual_policy = null === $set_manual_policy ? null : \Closure::fromCallable( $set_manual_policy );
 	}
 
 	/** @return array{code:string,successful:bool,data:array{candidates?:list<Candidate>,installed_version?:string,channel?:string,search_exhausted?:bool|null,diagnostics?:array<mixed>|null,rejection_reason?:string,rate_limited_provider?:string,rate_limit?:array{provider:string,retry_at:int|null}|null}} */
@@ -256,14 +253,15 @@ final class ManagedReleaseBrowserOperations {
 			if ( null === $this->set_manual_policy ) {
 				return 'service_unavailable';
 			}
-			$policy_result = ( $this->set_manual_policy )( $type, $identifier, $revision );
+			$policy_result = ( $this->set_manual_policy )( $type, $identifier, $revision, $channel );
 			if ( ! in_array( $policy_result, array( 'changed', 'unchanged' ), true ) ) {
 				return match ( $policy_result ) {
-					'lock_unavailable' => 'chosen_lock_unavailable',
-					'source_changed'   => 'source_changed',
-					'blocked'          => 'chosen_blocked',
-					'ineligible'       => 'chosen_ineligible',
-					default            => 'service_unavailable',
+					'registration_failed' => 'install_refused_manual_set',
+					'lock_unavailable'    => 'chosen_lock_unavailable',
+					'source_changed'      => 'source_changed',
+					'blocked'             => 'chosen_blocked',
+					'ineligible'          => 'chosen_ineligible',
+					default               => 'service_unavailable',
 				};
 			}
 			$switched_to_manual = 'changed' === $policy_result;

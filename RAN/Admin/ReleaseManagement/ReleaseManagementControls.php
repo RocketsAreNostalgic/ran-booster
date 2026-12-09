@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin\ReleaseManagement;
 
+use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
@@ -79,7 +80,7 @@ final class ReleaseManagementControls {
 	 * @param (callable(string,string):?StoredSwitchCheckRecord)|null $switch_check_reader
 	 * @param (callable(string,string,array<string,mixed>,?int,?array{target:string,profile:string}):void)|null $switch_check_writer
 	 * @param (callable(string,string,int,string,string):array<string,mixed>)|null $switch_readiness_checker
-	 * @param (callable(string,string,int):string)|null $set_manual_policy
+	 * @param (callable(string,string,int,string):string)|null $set_manual_policy
 	 */
 	public function __construct(
 		ReleaseTrackingFacade $releases,
@@ -116,7 +117,11 @@ final class ReleaseManagementControls {
 			$switch_readiness_checker
 		);
 
-		$this->managed_browser = new ManagedReleaseBrowserOperations( $managed_browser, $releases, $set_manual_policy );
+		$this->managed_browser = new ManagedReleaseBrowserOperations(
+			$managed_browser,
+			$releases,
+			$set_manual_policy ?? ( $releases instanceof NativeReleaseTrackingFacade ? $releases->set_deployment_policy_manual( ... ) : null )
+		);
 
 		$this->prospective_operations = new ProspectiveReleaseOperations( $prospective, $read_candidates );
 

@@ -136,16 +136,16 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 		return $this->lookup_rate_limited ? $this->lookup_rate_limit : null;
 	}
 
-	/** @var list<array{0:string,1:string,2:int}> */
+	/** @var list<array{0:string,1:string,2:int,3:string}> */
 	public array $manual_policy_calls = array();
 
-	/** @var (\Closure(string,string,int):string)|null */
+	/** @var (\Closure(string,string,int,string):string)|null */
 	public ?\Closure $set_manual_policy_handler = null;
 
-	public function set_deployment_policy_manual( string $type, string $identifier, int $revision ): string {
-		$this->manual_policy_calls[] = array( $type, $identifier, $revision );
+	public function set_deployment_policy_manual( string $type, string $identifier, int $revision, string $channel ): string {
+		$this->manual_policy_calls[] = array( $type, $identifier, $revision, $channel );
 		if ( null !== $this->set_manual_policy_handler ) {
-			return ( $this->set_manual_policy_handler )( $type, $identifier, $revision );
+			return ( $this->set_manual_policy_handler )( $type, $identifier, $revision, $channel );
 		}
 		if ( 'manual' === $this->release_status->deployment_policy() ) {
 			return 'unchanged';

@@ -5605,7 +5605,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			$redirect                               = $controls->process_admin_post_request( 'install_chosen', array_merge( $request, $manual ) );
 			self::assertStringContainsString( 'ran_booster_release_result=chosen_installed_manual_set', $redirect );
 			self::assertStringContainsString( 'ran_booster_release_success=1', $redirect );
-			self::assertSame( array( array( $type, $identifier, 3 ) ), $tracking->manual_policy_calls );
+			self::assertSame( array( array( $type, $identifier, 3, 'stable' ) ), $tracking->manual_policy_calls );
 			self::assertCount( 1, $GLOBALS['ran_booster_read_only_check']['calls'] );
 			self::assertSame( 'manual', $tracking->status( $type, $identifier )->deployment_policy() );
 		}
@@ -5751,6 +5751,18 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			'answer' => $success_answer,
 		);
 		self::assertStringContainsString( 'ran_booster_release_result=chosen_lock_unavailable', $controls->process_admin_post_request( 'install_chosen', $post ) );
+		self::assertSame( array(), $GLOBALS['ran_booster_read_only_check']['calls'] );
+
+		// Target registration failed after saving Manual -> refuses honestly as install_refused_manual_set without calling install_release.
+		list( $tracking, $controls, $post )     = $prepare_manual_post();
+		$tracking->set_manual_policy_handler    = static fn (): string => 'registration_failed';
+		$GLOBALS['ran_booster_read_only_check'] = array(
+			'calls'  => array(),
+			'answer' => $success_answer,
+		);
+		$registration_redirect                  = $controls->process_admin_post_request( 'install_chosen', $post );
+		self::assertStringContainsString( 'ran_booster_release_result=install_refused_manual_set', $registration_redirect );
+		self::assertStringContainsString( 'ran_booster_release_success=0', $registration_redirect );
 		self::assertSame( array(), $GLOBALS['ran_booster_read_only_check']['calls'] );
 
 		// Older release with switch_to_manual=1 (even with a valid nonce and confirm_older=1) -> refuses without mutating Updates.

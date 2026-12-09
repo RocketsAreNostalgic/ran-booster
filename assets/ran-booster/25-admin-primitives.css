@@ -1588,12 +1588,7 @@
 }
 
 .ran-booster-admin
-	:is(
-		[data-ran-booster-ui-disclosure="package-advanced-settings"],
-		[data-ran-booster-ui-disclosure="package-branch-settings"],
-		[data-ran-booster-ui-disclosure="package-release-track"],
-		[data-ran-booster-ui-disclosure="package-release-workflow-yaml"]
-	) {
+	[data-ran-booster-ui-disclosure="package-advanced-settings"] {
 	margin-block-start: var(--ran-booster-card-gap);
 }
 

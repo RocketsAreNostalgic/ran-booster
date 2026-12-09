@@ -15,7 +15,7 @@
 .ran-booster-admin .ran-booster-release-stack {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
-	gap: var(--ran-booster-card-gap);
+	gap: var(--ran-booster-space-12);
 }
 
 .ran-booster-admin .ran-booster-release-pane [hidden] {

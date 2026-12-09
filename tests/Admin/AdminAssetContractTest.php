@@ -753,14 +753,20 @@ final class AdminAssetContractTest extends TestCase {
 	}
 
 	public function test_disclosure_hosts_own_their_margins_and_prominent_rules_stay_scoped(): void {
-		$css = $this->asset( 'ran-booster/25-admin-primitives.css' );
+		$css              = $this->asset( 'ran-booster/25-admin-primitives.css' );
+		$package_settings = $this->asset( 'ran-booster/65-package-settings.css' );
+		$release_css      = $this->asset( 'ran-booster-release-management.css' );
 		self::assertStringContainsString( '> details[data-ran-booster-ui-disclosure-fallback] {' . "\n\t" . 'margin: 0;', $css );
-		foreach ( array( 'troubleshooting-logging', 'troubleshooting-evidence', 'provider-webhook-setup', 'package-advanced-settings', 'package-branch-settings', 'package-release-track', 'package-danger-zone' ) as $kind ) {
+		foreach ( array( 'troubleshooting-logging', 'troubleshooting-evidence', 'provider-webhook-setup', 'package-advanced-settings', 'package-danger-zone' ) as $kind ) {
 			self::assertStringContainsString( 'data-ran-booster-ui-disclosure="' . $kind . '"', $css, $kind );
 		}
-		foreach ( array( 'repository-webhook-setup', 'repository-release-readiness', 'repository-release-workflow' ) as $removed ) {
+		foreach ( array( 'repository-webhook-setup', 'repository-release-readiness', 'repository-release-workflow', 'package-branch-settings', 'package-release-track', 'package-release-workflow-yaml' ) as $removed ) {
 			self::assertStringNotContainsString( 'data-ran-booster-ui-disclosure="' . $removed . '"', $css, $removed );
 		}
+		// Stacked Update source disclosures take one 12px grid gap with no additive child top margins.
+		self::assertMatchesRegularExpression( '/\.ran-booster-package-source-pane\.ran-booster-branch-pane--direct\s*\{[^}]*gap:\s*var\(--ran-booster-space-12\);/s', $package_settings );
+		self::assertMatchesRegularExpression( '/\.ran-booster-package-source-pane\.ran-booster-branch-pane--direct\s*>\s*\.ran-booster-package-source-readiness\s*\{\s*margin-block-start:\s*0;\s*\}/s', $package_settings );
+		self::assertMatchesRegularExpression( '/\.ran-booster-release-stack\s*\{[^}]*gap:\s*var\(--ran-booster-space-12\);/s', $release_css );
 		// A prominent header rule must name the host's own disclosure, never every nested one.
 		self::assertSame( 0, preg_match( '/density="prominent"\]\s+\.ran-booster-ui-disclosure__header/', $css ) );
 	}

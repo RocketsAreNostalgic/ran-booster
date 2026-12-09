@@ -8430,3 +8430,108 @@ test('a Run diagnostics 200 without its region leaves the form idle with its ale
 	);
 	assert.deepEqual(state.error.focusOptions, { preventScroll: true });
 });
+
+test('a 400 swap carrying a coded warning notice focuses the warning politely without showing the fallback error region', () => {
+	const state = fixture();
+	state.error.textContent = '';
+	const warningAttributes = new Map([
+		['data-feedback-key', 'package_update_failed'],
+		['data-ran-booster-ui-notice', ''],
+		['data-ran-booster-ui-notice-intent', 'warning'],
+	]);
+	const warning = {
+		hidden: false,
+		isConnected: true,
+		focusOptions: null,
+		textContent:
+			'Updates are paused by a site setting. No files were changed.',
+		hasAttribute: (name) => warningAttributes.has(name),
+		getAttribute: (name) => warningAttributes.get(name) ?? null,
+		setAttribute: (name, value) => warningAttributes.set(name, value),
+		closest: (selector) => (selector === '.ran-booster-admin' ? {} : null),
+		matches: (selector) =>
+			selector === '.notice-warning[data-feedback-key]',
+		querySelector: (selector) =>
+			selector === 'p'
+				? {
+						textContent:
+							'Updates are paused by a site setting. No files were changed.',
+					}
+				: null,
+		focus(options) {
+			this.focusOptions = options;
+		},
+		scrollIntoView() {},
+	};
+	const scope = {
+		matches: () => false,
+		contains: (node) => node === state.error || node === warning,
+		querySelectorAll: (selector) =>
+			selector === '.notice-warning[data-feedback-key]' ? [warning] : [],
+	};
+
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+
+	state.listeners.get('htmx:afterSwap')({
+		target: scope,
+		detail: {
+			elt: scope,
+			requestConfig: { elt: state.form },
+			xhr: { status: 400 },
+		},
+	});
+
+	assert.equal(state.error.hidden, true);
+	assert.equal(state.error.textContent, '');
+	assert.deepEqual(warning.focusOptions, { preventScroll: true });
+	assert.equal(warningAttributes.get('tabindex'), '-1');
+	assert.deepEqual(state.announcements, [
+		{
+			message:
+				'Updates are paused by a site setting. No files were changed.',
+			type: 'polite',
+		},
+	]);
+});
+
+test('generic mutation failure resets warning intent back to error on the shared mutation error region', () => {
+	const state = fixture();
+	const primary = { textContent: '' };
+	state.error.setAttribute('data-ran-booster-admin-mutation-error', '');
+	state.error.setAttribute('data-ran-booster-ui-notice', '');
+	state.error.setAttribute('data-ran-booster-ui-notice-intent', 'warning');
+	state.error.querySelector = (selector) =>
+		selector === '[data-ran-booster-ui-notice-primary]' ? primary : null;
+	state.error.querySelectorAll = () => [];
+
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+
+	state.listeners.get('htmx:timeout')({
+		detail: {
+			elt: state.form,
+			requestConfig: { elt: state.form },
+			xhr: { status: 0 },
+		},
+	});
+
+	assert.deepEqual(state.noticeIntents, [
+		{ host: state.error, intent: 'error' },
+	]);
+	assert.equal(state.error.hidden, false);
+	assert.equal(
+		primary.textContent,
+		'We could not complete that request. Please try again.'
+	);
+	assert.deepEqual(state.announcements, [
+		{
+			message: 'We could not complete that request. Please try again.',
+			type: 'assertive',
+		},
+	]);
+});

@@ -2074,6 +2074,13 @@ label + .ran-booster-secret-field {
 	font-size: var(--ran-booster-font-size-md);
 }
 
+.ran-booster-admin
+	.ran-booster-overview-package-policy
+	[data-ran-booster-badge] {
+	display: inline-block;
+	vertical-align: middle;
+}
+
 .ran-booster-admin .ran-booster-overview-provider-list {
 	margin: 0;
 	padding: 0;

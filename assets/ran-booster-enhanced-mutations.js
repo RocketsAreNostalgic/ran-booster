@@ -1377,7 +1377,12 @@
 			if (!region.hasAttribute('tabindex')) {
 				region.setAttribute('tabindex', '-1');
 			}
-			window.ranBoosterAnnounce(message, 'assertive', region);
+			const politeness =
+				region.getAttribute?.('data-ran-booster-ui-notice-intent') ===
+				'warning'
+					? 'polite'
+					: 'assertive';
+			window.ranBoosterAnnounce(message, politeness, region);
 			const focus = () => {
 				if (
 					region.isConnected !== false &&
@@ -1407,6 +1412,9 @@
 				: [];
 			if (!branch || allowGeneric) {
 				selectors.push('.notice-error, .error');
+			}
+			if (allowGeneric) {
+				selectors.push('.notice-warning[data-feedback-key]');
 			}
 			return selectors
 				.flatMap((selector) => [
@@ -1966,6 +1974,21 @@
 						region || response,
 						true
 					);
+					const regionTarget = errorRegion(save.form);
+					if (
+						regionTarget?.hasAttribute?.(
+							'data-ran-booster-ui-notice'
+						)
+					) {
+						window.ranBoosterNotice?.setIntent?.(
+							regionTarget,
+							notice?.getAttribute?.(
+								'data-ran-booster-ui-notice-intent'
+							) === 'warning'
+								? 'warning'
+								: 'error'
+						);
+					}
 					focusError(
 						save.form,
 						renderedFailureMessage(notice) ||
@@ -1974,7 +1997,7 @@
 								'ran-booster'
 							)
 					);
-					pointToFailure(errorRegion(save.form), notice);
+					pointToFailure(regionTarget, notice);
 					// A lock refusal names its Booster owner beside the error; any other failure clears it.
 					clearLockOwner();
 					const owner =
@@ -2214,6 +2237,14 @@
 					!focusRenderedFailure(form, scope, true) &&
 					explicit
 				) {
+					if (
+						explicit.hasAttribute?.(
+							'data-ran-booster-admin-mutation-error'
+						) &&
+						explicit.hasAttribute?.('data-ran-booster-ui-notice')
+					) {
+						window.ranBoosterNotice?.setIntent?.(explicit, 'error');
+					}
 					focusError(
 						form,
 						wp.i18n.__(
@@ -2571,6 +2602,18 @@
 							// This failure names no lock owner, so an earlier refusal's notice goes.
 							clearLockOwner();
 						}
+						const region = errorRegion(form);
+						if (
+							region?.hasAttribute?.(
+								'data-ran-booster-admin-mutation-error'
+							) &&
+							region.hasAttribute?.('data-ran-booster-ui-notice')
+						) {
+							window.ranBoosterNotice?.setIntent?.(
+								region,
+								'error'
+							);
+						}
 						focusError(
 							form,
 							wp.i18n.__(
@@ -2579,7 +2622,6 @@
 							)
 						);
 						// The generic sentence replaced any coded failure shown there.
-						const region = errorRegion(form);
 						if (
 							region?.hasAttribute?.(
 								'data-ran-booster-admin-mutation-error'

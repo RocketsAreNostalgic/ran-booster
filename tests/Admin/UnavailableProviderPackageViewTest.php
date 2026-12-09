@@ -696,14 +696,19 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		$html                             = (string) ob_get_clean();
 		$development_environment_detected = false;
 
-		// The sentence sits once, in Updates under the select and above the local edits notice; Reinstall sits in the Update source footer disabled with it as the reason.
-		self::assertSame( 1, substr_count( $html, 'Updates are paused by a <a' ), 'The paused notice shows once; the button reason is plain.' );
+		// The sentence sits once, in Updates under the select and above the local edits notice; Reinstall sits in the Update source footer enabled so click refuses like the list (#1599, #1146).
+		self::assertSame( 1, substr_count( $html, 'Updates are paused by a <a' ), 'The paused notice shows once.' );
 		self::assertMatchesRegularExpression( '/id="ran-booster-package-operation-heading"[^>]*>Updates<\/h3>.*<\/p>\s*<\/div>\s*<div [^>]*data-ran-booster-ui-notice-intent="warning"><div [^>]*><p>Updates are paused by a <a href="[^"]*page=ran-booster-settings#ran-booster-general-branch_sources">site setting<\/a>\. Changes here are saved and apply only when re-enabled\.<\/p>.*Making local edits\? Choose Disabled\./s', $html );
 		self::assertStringNotContainsString( 'ran-booster-package-operation-settings__actions', $html );
 		self::assertStringContainsString( 'data-ran-booster-update-source-footer', $html );
-		self::assertMatchesRegularExpression( '/title="Updates are paused by a site setting\."[^>]*data-ran-booster-reinstall-capable="0"/s', $html );
-		self::assertStringNotContainsString( 'apply only when re-enabled.</span>', $html, 'The Reinstall reason keeps the one sentence.' );
-		self::assertStringContainsString( 'role="tooltip" hidden>Updates are paused by a site setting.</span>', $html );
+		$reinstall_tag = preg_match( '/<button\b[^>]*data-ran-booster-settings-reinstall[^>]*>/s', $html, $matches ) ? $matches[0] : '';
+		self::assertNotSame( '', $reinstall_tag );
+		self::assertSame( 0, preg_match( '/\sdisabled(\s|>)/', $reinstall_tag ) );
+		self::assertStringContainsString( 'aria-disabled="false"', $reinstall_tag );
+		self::assertStringContainsString( 'data-ran-booster-reinstall-capable="1"', $reinstall_tag );
+		self::assertStringContainsString( 'data-update-can-run="1"', $reinstall_tag );
+		self::assertStringNotContainsString( 'title="Updates are paused by a site setting."', $reinstall_tag );
+		self::assertStringNotContainsString( 'role="tooltip" hidden>Updates are paused by a site setting.</span>', $html );
 		self::assertMatchesRegularExpression( '/summary-grid__label">\s*Updates\s*<span [^>]*data-ran-booster-badge-intent="medium">Paused<\/span>\s*<\/p>\s*<p class="ran-booster-package-summary__value">Automatic<\/p>/', $html );
 
 		$package->set_source( PackageSource::RELEASE_ASSET, 2 );

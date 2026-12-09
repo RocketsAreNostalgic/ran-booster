@@ -367,9 +367,11 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	public function test_a_paused_refusal_links_the_setting_says_no_files_were_changed_and_logs_only_its_code(): void {
 		$captured = $this->paused_refusal();
 
-		self::assertInstanceOf( \WP_Error::class, $captured[0] );
-		self::assertSame( 'Updates are paused by a <a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-branch_sources">site setting</a>. No files were changed.', $captured[0]->get_error_message() );
-		self::assertSame( array( 'feedback' => 'package_update_failed' ), $captured[0]->get_error_data() );
+		self::assertIsArray( $captured[0] );
+		self::assertSame( 'warning', $captured[0]['type'] ?? null );
+		self::assertSame( 'ran_booster_refused_source_paused', $captured[0]['code'] ?? null );
+		self::assertSame( 'Updates are paused by a <a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-branch_sources">site setting</a>. No files were changed.', $captured[0]['message'] ?? null );
+		self::assertSame( 'package_update_failed', $captured[0]['feedback'] ?? null );
 		self::assertSame(
 			array(
 				'operation'    => 'update-plugin',
@@ -384,8 +386,11 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
 		$captured                                 = $this->paused_refusal();
 
-		self::assertInstanceOf( \WP_Error::class, $captured[0] );
-		self::assertSame( 'Updates are paused by a site setting. No files were changed.', $captured[0]->get_error_message() );
+		self::assertIsArray( $captured[0] );
+		self::assertSame( 'warning', $captured[0]['type'] ?? null );
+		self::assertSame( 'ran_booster_refused_source_paused', $captured[0]['code'] ?? null );
+		self::assertSame( 'package_update_failed', $captured[0]['feedback'] ?? null );
+		self::assertSame( 'Updates are paused by a site setting. No files were changed.', $captured[0]['message'] ?? null );
 	}
 
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
@@ -394,16 +399,39 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		$GLOBALS['ran_booster_dashboard_test_multisite'] = true;
 		$captured                                        = $this->paused_refusal();
 
-		self::assertInstanceOf( \WP_Error::class, $captured[0] );
-		self::assertStringContainsString( '<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-general-branch_sources">site setting</a>', $captured[0]->get_error_message() );
+		self::assertIsArray( $captured[0] );
+		self::assertSame( 'warning', $captured[0]['type'] ?? null );
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-general-branch_sources">site setting</a>', (string) ( $captured[0]['message'] ?? '' ) );
+	}
+
+	public function test_a_paused_refusal_renders_with_warning_intent_and_never_error_intent(): void {
+		foreach ( array( 'update-plugin', 'update-theme', 'edit-plugin' ) as $action ) {
+			$captured = $this->paused_refusal( $action );
+			self::assertIsArray( $captured[0], $action );
+			self::assertSame( 'warning', $captured[0]['type'] ?? null, $action );
+
+			$messages = array( $captured[0] );
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/notices.php';
+			$html = (string) ob_get_clean();
+
+			self::assertStringContainsString( 'notice-warning', $html, $action );
+			self::assertStringContainsString( 'is-warning', $html, $action );
+			self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="warning"', $html, $action );
+			self::assertStringContainsString( 'role="status"', $html, $action );
+			self::assertStringNotContainsString( 'notice-error', $html, $action );
+			self::assertStringNotContainsString( 'is-error', $html, $action );
+			self::assertStringNotContainsString( 'data-ran-booster-ui-notice-intent="error"', $html, $action );
+			self::assertStringNotContainsString( 'role="alert"', $html, $action );
+		}
 	}
 
 	/** @return array{0: \WP_Error|array<string, mixed>|null, 1: array<string, string>} */
-	private function paused_refusal(): array {
+	private function paused_refusal( string $action = 'update-plugin' ): array {
 		$captured = array( null, array() );
 		$result   = ( new \ReflectionMethod( PackageAdminController::class, 'coded_refusal' ) )->invoke(
 			new PackageAdminController(),
-			'update-plugin',
+			$action,
 			'source_paused',
 			static function ( \WP_Error|array $message, array $context ) use ( &$captured ): void {
 				$captured = array( $message, $context );

@@ -307,6 +307,7 @@ final class PackageAdminController {
 				&& $this->enabled( $request, 'reinstall_after_save' );
 			$result    = $this->operations->execute( $operation );
 			if ( $reinstall && 'edited' === ( $result['status'] ?? null ) && ( $result['package'] ?? null ) instanceof Package ) {
+				$dashboard->mark_package_edit_saved();
 				$dashboard->add_message(
 					array(
 						'type'    => 'info',
@@ -1509,11 +1510,23 @@ final class PackageAdminController {
 				$can_follow ? '<a href="' . esc_url( $admin_url . '?page=ran-booster-settings#ran-booster-general-branch_sources' ) . '">' : '',
 				$can_follow ? '</a>' : ''
 			);
-		} else {
-			$message = 'package_already_exists' === $code
-				? __( 'That plugin or theme is already installed or managed. No package was overwritten.', 'ran-booster' )
-				: DeploymentOutcomeMessage::for_code_html( $code );
+			$add_context_message(
+				array(
+					'type'    => 'warning',
+					'code'    => 'ran_booster_refused_source_paused',
+					'message' => $message,
+				) + self::failure_feedback( $action ),
+				array(
+					'operation'    => $action,
+					'outcome_code' => $code,
+					'step'         => 'manual_package_operation',
+				)
+			);
+			return false;
 		}
+		$message = 'package_already_exists' === $code
+			? __( 'That plugin or theme is already installed or managed. No package was overwritten.', 'ran-booster' )
+			: DeploymentOutcomeMessage::for_code_html( $code );
 		$add_context_message(
 			new WP_Error( 'ran_booster_refused_' . $code, $message, self::failure_feedback( $action ) ),
 			array(

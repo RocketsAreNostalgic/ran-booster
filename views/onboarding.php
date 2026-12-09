@@ -330,7 +330,8 @@ $has_overview_attention        = $overview_inventory_incomplete
 							$attention_time          = is_string( $attention_item['time'] ?? null ) && '' !== $attention_item['time'] ? $attention_item['time'] : '';
 							$attention_time_datetime = is_string( $attention_item['time_datetime'] ?? null ) && '' !== $attention_item['time_datetime'] ? $attention_item['time_datetime'] : '';
 							$attention_title_id      = 'ran-booster-overview-attention-item-' . (int) $attention_index . '-title';
-							$attention_condition     = (string) ( $attention_item['badge'] ?? '' );
+							$attention_is_paused     = 'paused' === (string) ( $attention_item['type'] ?? '' );
+							$attention_condition     = $attention_is_paused ? '' : (string) ( $attention_item['badge'] ?? '' );
 							$attention_condition_id  = 'ran-booster-overview-attention-item-' . (int) $attention_index . '-condition';
 							$attention_describedby   = '' !== $attention_condition ? $attention_title_id . ' ' . $attention_condition_id : $attention_title_id;
 							?>
@@ -342,7 +343,7 @@ $has_overview_attention        = $overview_inventory_incomplete
 										<span id="<?php echo esc_attr( $attention_condition_id ); ?>" class="ran-booster-overview-attention__condition"><?php echo esc_html( $attention_condition ); ?></span>
 									<?php } ?>
 								</div>
-								<?php if ( '' !== $attention_time ) { ?>
+								<?php if ( ! $attention_is_paused && '' !== $attention_time ) { ?>
 									<?php if ( '' !== $attention_time_datetime ) { ?>
 										<time class="ran-booster-overview-attention__time" datetime="<?php echo esc_attr( $attention_time_datetime ); ?>"><?php echo esc_html( $attention_time ); ?></time>
 									<?php } else { ?>

@@ -438,3 +438,112 @@ test('a repository-changed reinstall button stays natively disabled and preserve
 		delete globalThis.window;
 	}
 });
+
+function loadDeploymentPolicyFocusHandler() {
+	const signature = '\tfunction handleDeploymentPolicyFocusClick(event) {';
+	const start = source.indexOf(signature);
+
+	assert.notEqual(
+		start,
+		-1,
+		'The deployment-policy focus click handler must exist.'
+	);
+
+	let depth = 0;
+	let end = -1;
+	for (
+		let index = source.indexOf('{', start);
+		index < source.length;
+		index++
+	) {
+		if (source[index] === '{') {
+			depth += 1;
+		} else if (source[index] === '}') {
+			depth -= 1;
+			if (depth === 0) {
+				end = index + 1;
+				break;
+			}
+		}
+	}
+
+	assert.notEqual(
+		end,
+		-1,
+		'The deployment-policy focus click handler must be complete.'
+	);
+
+	return Function(`"use strict"; return (${source.slice(start, end)});`)();
+}
+
+test('clicking an Updates anchor scrolls and focuses #ran-booster-deployment-policy without leaving a hash', () => {
+	const scrolled = [];
+	const focused = [];
+	const select = {
+		scrollIntoView(options) {
+			scrolled.push(options);
+		},
+		focus(options) {
+			focused.push(options);
+		},
+	};
+	const link = {};
+	globalThis.document = {
+		getElementById(id) {
+			return id === 'ran-booster-deployment-policy' ? select : null;
+		},
+	};
+
+	try {
+		assert.match(
+			source,
+			/document\.addEventListener\('click', handleDeploymentPolicyFocusClick\);/
+		);
+		const handler = loadDeploymentPolicyFocusHandler();
+
+		let prevented = false;
+		handler({
+			button: 0,
+			defaultPrevented: false,
+			metaKey: false,
+			ctrlKey: false,
+			shiftKey: false,
+			altKey: false,
+			target: {
+				closest(selector) {
+					return selector ===
+						'a[href="#ran-booster-deployment-policy"]'
+						? link
+						: null;
+				},
+			},
+			preventDefault() {
+				prevented = true;
+			},
+		});
+
+		assert.equal(prevented, true);
+		assert.deepEqual(scrolled, [{ block: 'center' }]);
+		assert.deepEqual(focused, [{ preventScroll: true }]);
+
+		// Modified clicks let the browser handle navigation normally.
+		let modifiedPrevented = false;
+		handler({
+			button: 0,
+			metaKey: true,
+			target: {
+				closest() {
+					return link;
+				},
+			},
+			preventDefault() {
+				modifiedPrevented = true;
+			},
+		});
+		assert.equal(modifiedPrevented, false);
+		assert.equal(scrolled.length, 1);
+		assert.equal(focused.length, 1);
+	} finally {
+		delete globalThis.document;
+	}
+});

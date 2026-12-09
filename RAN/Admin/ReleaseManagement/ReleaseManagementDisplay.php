@@ -562,6 +562,12 @@ final class ReleaseManagementDisplay {
 			$policy_disabled            => __( 'Updates are disabled for this package. Set Updates to Manual to switch.', 'ran-booster' ),
 			default                     => __( 'Available once the readiness checks pass.', 'ran-booster' ),
 		};
+		$switch_blocked_notice_html = match ( true ) {
+			$repository_changed_blocked => '',
+			$updates_forced_off         => esc_html__( 'Updates are turned off by this site\'s configuration, so this package can\'t switch to releases.', 'ran-booster' ),
+			$policy_disabled            => $this->policy_disabled_notice_html(),
+			default                     => '',
+		};
 		$reason_id       = 'ran-booster-release-use-releases-reason';
 		$describedby_id  = $repository_changed_blocked && '' !== $resolved_changed_notice_id ? $resolved_changed_notice_id : $reason_id;
 		$toggle_disabled = $track_disabled || $repository_changed_blocked;
@@ -633,6 +639,7 @@ final class ReleaseManagementDisplay {
 									<?php $this->render_gate_notice( $gate_notice, $repository_conflict_code, $repository_conflict ); ?>
 								</div>
 							<?php } ?>
+							<?php $this->render_warning_notice_html( $switch_blocked_notice_html ); ?>
 							<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-switch-check-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning" hidden><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-switch-check-notice-message></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
 							<ul class="ran-booster-readiness-list" data-ran-booster-switch-readiness-list>
 								<?php foreach ( $gates as $gate ) { ?>
@@ -724,6 +731,29 @@ final class ReleaseManagementDisplay {
 			/* translators: %s is the date and time of the last check. */
 			? sprintf( esc_html__( 'Checked %s', 'ran-booster' ), '<time datetime="' . esc_attr( gmdate( 'Y-m-d\TH:i:s\Z', $timestamp ) ) . '">' . esc_html( $checked_on ) . '</time>' )
 			: '';
+	}
+
+	private function policy_disabled_notice_html(): string {
+		return sprintf(
+			/* translators: 1: opening link tag to the Updates setting, 2: closing link tag. */
+			esc_html__( 'Updates are disabled for this package. Set %1$sUpdates%2$s to Manual to switch.', 'ran-booster' ),
+			'<a href="#ran-booster-deployment-policy">',
+			'</a>'
+		);
+	}
+
+	private function render_warning_notice_html( string $message_html ): void {
+		if ( '' === $message_html ) {
+			return;
+		}
+		?>
+		<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">
+			<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+				<p><?php echo wp_kses( $message_html, array( 'a' => array( 'href' => true ) ) ); ?></p>
+			</div>
+			<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
+		</div>
+		<?php
 	}
 
 	/**
@@ -1298,26 +1328,25 @@ final class ReleaseManagementDisplay {
 		$branch_value          = '' !== trim( $return_branch_input )
 			? trim( $return_branch_input )
 			: ( null !== $return_lookup && '' !== trim( $return_lookup['branch'] ) ? trim( $return_lookup['branch'] ) : $retained_branch );
-		$summary_text          = '';
+		$blocked_notice_html   = '';
 		$tooltip_text          = __( 'Branch switching is temporarily unavailable.', 'ran-booster' );
 		if ( ! $enabled ) {
-			$summary_text = __( 'Branch cannot be selected because source transition controls are temporarily unavailable.', 'ran-booster' );
-			$tooltip_text = $summary_text;
+			$tooltip_text = __( 'Branch cannot be selected because source transition controls are temporarily unavailable.', 'ran-booster' );
 		} elseif ( $repository_changed_blocked ) {
-			$summary_text = __( 'The repository changed identity.', 'ran-booster' );
-			$tooltip_text = $summary_text;
+			$tooltip_text        = __( 'The repository changed identity.', 'ran-booster' );
+			$blocked_notice_html = esc_html( $tooltip_text );
 		} elseif ( $updates_forced_off ) {
-			$summary_text = __( 'Updates are turned off by this site\'s configuration, so this package can\'t switch to Branch.', 'ran-booster' );
-			$tooltip_text = $summary_text;
+			$tooltip_text        = __( 'Updates are turned off by this site\'s configuration, so this package can\'t switch to Branch.', 'ran-booster' );
+			$blocked_notice_html = esc_html( $tooltip_text );
 		} elseif ( $policy_disabled ) {
-			$summary_text = __( 'Updates are disabled for this package. Set Updates to Manual to switch.', 'ran-booster' );
-			$tooltip_text = $summary_text;
+			$tooltip_text        = __( 'Updates are disabled for this package. Set Updates to Manual to switch.', 'ran-booster' );
+			$blocked_notice_html = $this->policy_disabled_notice_html();
 		} elseif ( $source_paused ) {
-			$summary_text = __( 'Updates are paused by a site setting, so this package can\'t switch to Branch.', 'ran-booster' );
-			$tooltip_text = $summary_text;
+			$tooltip_text        = __( 'Updates are paused by a site setting, so this package can\'t switch to Branch.', 'ran-booster' );
+			$blocked_notice_html = esc_html( $tooltip_text );
 		} elseif ( $provider_unavailable ) {
-			$summary_text = __( 'The Git provider or its branch archive support is unavailable, so this package can\'t switch to Branch.', 'ran-booster' );
-			$tooltip_text = $summary_text;
+			$tooltip_text        = __( 'The Git provider or its branch archive support is unavailable, so this package can\'t switch to Branch.', 'ran-booster' );
+			$blocked_notice_html = esc_html( $tooltip_text );
 		}
 		$reason_id           = 'ran-booster-release-return-reason';
 		$return_describedby  = $repository_changed_blocked && '' !== $repository_changed_notice_id ? $repository_changed_notice_id : $reason_id;
@@ -1344,12 +1373,10 @@ final class ReleaseManagementDisplay {
 						<p><?php esc_html_e( 'Returning resets Automatic to Manual. Existing repository webhook configuration is unchanged.', 'ran-booster' ); ?></p>
 					</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
 				<?php } ?>
+				<?php $this->render_warning_notice_html( $blocked_notice_html ); ?>
 				<form id="<?php echo esc_attr( $return_form_id ); ?>" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-release-return-form ran-booster-source-transition" data-ran-booster-source-transition data-ran-booster-return-form<?php echo $has_preflight ? ' data-ran-booster-return-preflight-url="' . esc_url( admin_url( 'admin-ajax.php' ) ) . '" data-ran-booster-return-preflight-action="ran_booster_branch_return_preflight" data-ran-booster-return-lookup-action="ran_booster_branch_return_lookup" data-ran-booster-return-preflight-nonce="' . esc_attr( $return_preflight_nonce ) . '"' : ''; ?><?php echo $ready ? ' data-ran-booster-package-mutation' : ''; ?>>
 					<?php if ( $ready ) { ?>
 						<?php $this->admin_post_fields( 'return_to_branch', $package, $nonce_action ); ?>
-					<?php } ?>
-					<?php if ( '' !== $summary_text ) { ?>
-						<p class="ran-booster-release-switch-actions__summary"><?php echo esc_html( $summary_text ); ?></p>
 					<?php } ?>
 					<div class="ran-booster-release-return__branch-field">
 						<label for="ran-booster-return-target-branch" class="ran-booster-release-return__branch-label"><?php esc_html_e( 'Target branch', 'ran-booster' ); ?></label>

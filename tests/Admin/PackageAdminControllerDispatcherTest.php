@@ -1768,6 +1768,132 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		self::assertSame( 'Repository found.', $recorded['data']['message'] ?? null );
 	}
 
+	public function test_no_js_owner_lookup_with_chosen_credential_dispatches_accessible_mode_with_owner(): void {
+		$code     = ProviderCode::parse( 'gh' );
+		$provider = new class( $code ) implements RepositoryProvider, CredentialedPublicRepositoryBrowser {
+
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			/** @var list<RepositoryBrowseRequest> */
+			public array $browse_requests = array();
+
+			public function __construct( private ProviderCode $code ) {
+			}
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata( $this->code, 'GitHub', 'https://github.com/', 'Owner' );
+			}
+
+			public function get_public_repository_browse_metadata(): PublicRepositoryBrowseMetadata {
+				return new PublicRepositoryBrowseMetadata( true );
+			}
+
+			public function browse_repositories( RepositoryBrowseRequest $request ): RepositoryBrowseResult {
+				$this->browse_requests[] = $request;
+				if ( \RAN\RepositoryProvider\RepositoryBrowseMode::ACCESSIBLE === $request->get_mode() ) {
+					return new RepositoryBrowseResult(
+						array(
+							new RepositoryDescriptor( $this->code, 'acme/private-plugin', 'private-plugin', '10', true, 'main', 'team_cred' ),
+							new RepositoryDescriptor( $this->code, 'other/unrelated', 'unrelated', '11', true, 'main', 'team_cred' ),
+						)
+					);
+				}
+
+				return new RepositoryBrowseResult(
+					array(
+						new RepositoryDescriptor( $this->code, 'acme/public-plugin', 'public-plugin', '12', false, 'main', null ),
+					)
+				);
+			}
+		};
+
+		$providers = new ProviderRegistry( array( $provider ) );
+		$secrets   = $this->createStub( SecretsFile::class );
+		$secrets->method( 'credential_profiles' )->willReturn(
+			array(
+				'team_cred' => array(
+					'id'            => 'team_cred',
+					'provider'      => 'gh',
+					'label'         => 'Team key',
+					'kind'          => 'fixture',
+					'configuration' => array(),
+					'source'        => 'file',
+					'immutable'     => false,
+					'configured'    => true,
+					'self_destruct' => false,
+					'destroy_on'    => null,
+				),
+			)
+		);
+		$picker     = new \RAN\Admin\RepositoryPickerController(
+			$providers,
+			$secrets,
+			new InMemoryPublicRepositoryLookupProfileStore()
+		);
+		$controller = new PackageAdminController(
+			repositories: new PackageRepositoryRequestResolver( $providers ),
+			providers: $providers,
+			repository_picker: $picker
+		);
+		$dashboard  = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'post_package_operation' );
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'install_plugins'  => true,
+			'manage_options'   => true,
+			'activate_plugins' => true,
+		);
+
+		$result = $controller->manage(
+			$dashboard,
+			'install-plugin',
+			array(
+				'action'        => 'install-plugin',
+				'provider'      => 'gh',
+				'repository'    => 'acme',
+				'credential_id' => 'team_cred',
+				'lookup'        => '1',
+			),
+			true
+		);
+
+		self::assertFalse( $result );
+		$recorded = \RAN\Admin\PackagePagePresenter::plugin()->take_install_lookup_result();
+		self::assertIsArray( $recorded );
+		self::assertTrue( $recorded['success'] );
+		self::assertSame( 'accessible', $recorded['mode'] );
+		self::assertCount( 2, $provider->browse_requests );
+		self::assertSame( \RAN\RepositoryProvider\RepositoryBrowseMode::ACCESSIBLE, $provider->browse_requests[0]->get_mode() );
+		self::assertSame( \RAN\RepositoryProvider\RepositoryBrowseMode::PUBLIC_OWNER, $provider->browse_requests[1]->get_mode() );
+		self::assertSame( 'acme', $provider->browse_requests[1]->get_owner() );
+		self::assertSame(
+			array( 'acme/private-plugin', 'acme/public-plugin' ),
+			array_column( $recorded['data']['repositories'] ?? array(), 'locator' )
+		);
+
+		// Without a chosen credential, owner lookup stays in public mode.
+		$public_result = $controller->manage(
+			$dashboard,
+			'install-plugin',
+			array(
+				'action'     => 'install-plugin',
+				'provider'   => 'gh',
+				'repository' => 'acme',
+				'lookup'     => '1',
+			),
+			true
+		);
+
+		self::assertFalse( $public_result );
+		$public_recorded = \RAN\Admin\PackagePagePresenter::plugin()->take_install_lookup_result();
+		self::assertIsArray( $public_recorded );
+		self::assertTrue( $public_recorded['success'] );
+		self::assertSame( 'public', $public_recorded['mode'] );
+		self::assertCount( 3, $provider->browse_requests );
+		self::assertSame( \RAN\RepositoryProvider\RepositoryBrowseMode::PUBLIC_OWNER, $provider->browse_requests[2]->get_mode() );
+		self::assertNull( $provider->browse_requests[2]->get_credential_id() );
+	}
+
 	private function message_dashboard(): Dashboard {
 		return new class() extends Dashboard {
 			public function __construct() {}

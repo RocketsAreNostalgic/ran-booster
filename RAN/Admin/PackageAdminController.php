@@ -1061,11 +1061,12 @@ final class PackageAdminController {
 		}
 
 		if ( '' !== $repository ) {
-			$result = $this->repository_picker->dispatch( $provider, 'public', $repository, '', $credential_id );
+			$mode   = '' !== $credential_id ? 'accessible' : 'public';
+			$result = $this->repository_picker->dispatch( $provider, $mode, $repository, '', $credential_id );
 			PackagePagePresenter::record_install_lookup_result(
 				$package_type,
 				array(
-					'mode'    => 'public',
+					'mode'    => $mode,
 					'success' => $result['success'],
 					'status'  => $result['status'],
 					'data'    => $result['data'],

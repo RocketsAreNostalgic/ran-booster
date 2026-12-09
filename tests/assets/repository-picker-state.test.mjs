@@ -575,10 +575,194 @@ test('auto-filled default branch is replaced on next lookup, cleared on failure/
 	assert.equal(branchInput.value, 'release/2.0');
 });
 
-test('owner query with a credential chosen routes to public owner browse, keeping accessible for blank field only', () => {
-	assert.match(
-		source,
-		/if \(value && provider\.browse\) \{\s*loadRepositories\(form, 'public', value, credentialId, ''\);\s*return;\s*\}\s*if \(credentialId && provider\.browse\) \{\s*loadRepositories\(form, 'accessible', '', credentialId, ''\);\s*return;\s*\}/
+function loadNestedFunction(name, dependencies = {}) {
+	const signature = `\t\tfunction ${name}(`;
+	const start = source.indexOf(signature);
+
+	assert.notEqual(start, -1, `The ${name} function must exist.`);
+
+	let depth = 0;
+	let end = -1;
+	for (
+		let index = source.indexOf('{', start);
+		index < source.length;
+		index++
+	) {
+		if (source[index] === '{') {
+			depth += 1;
+		} else if (source[index] === '}') {
+			depth -= 1;
+			if (depth === 0) {
+				end = index + 1;
+				break;
+			}
+		}
+	}
+
+	assert.notEqual(end, -1, `The ${name} function must be complete.`);
+
+	return Function(
+		...Object.keys(dependencies),
+		`"use strict"; return (${source.slice(start, end)});`
+	)(...Object.values(dependencies));
+}
+
+test('owner query with a credential chosen routes to accessible mode with owner, while anonymous owner stays public and blank credential stays accessible with empty owner', () => {
+	const loadCalls = [];
+	const lookupCalls = [];
+	const invalidCalls = [];
+	let currentRepo = '';
+	let currentCredential = '';
+	const state = { hasRunForValue: null, lastMode: null, lastProvider: '' };
+
+	const triggerLookupAction = loadNestedFunction('triggerLookupAction', {
+		getFormProvider: () => ({ code: 'gh', browse: true }),
+		formLookupElements: () => ({
+			repositoryInput: { value: currentRepo },
+			credentialInput: { value: currentCredential },
+		}),
+		runRepositoryLookup: (form) => lookupCalls.push(form),
+		loadRepositories: (form, mode, owner, credentialId, initialFilter) =>
+			loadCalls.push({ mode, owner, credentialId, initialFilter }),
+		getLookupState: () => state,
+		clearLookupStatus: () => {},
+		hideInlinePanel: () => {},
+		showInvalidFormatError: () => invalidCalls.push(true),
+	});
+
+	const form = { setAttribute() {} };
+
+	// 1. Owner + chosen credential -> accessible with owner.
+	currentRepo = 'acme';
+	currentCredential = 'team_cred';
+	triggerLookupAction(form);
+
+	// 2. Owner without credential -> public with owner and empty credential.
+	currentRepo = 'acme';
+	currentCredential = '';
+	triggerLookupAction(form);
+
+	// 3. Blank field + chosen credential -> accessible with empty owner.
+	currentRepo = '';
+	currentCredential = 'team_cred';
+	triggerLookupAction(form);
+
+	// 4. owner/repo -> single-repository lookup.
+	currentRepo = 'acme/private-plugin';
+	currentCredential = 'team_cred';
+	triggerLookupAction(form);
+
+	assert.deepEqual(loadCalls, [
+		{
+			mode: 'accessible',
+			owner: 'acme',
+			credentialId: 'team_cred',
+			initialFilter: '',
+		},
+		{
+			mode: 'public',
+			owner: 'acme',
+			credentialId: '',
+			initialFilter: '',
+		},
+		{
+			mode: 'accessible',
+			owner: '',
+			credentialId: 'team_cred',
+			initialFilter: '',
+		},
+	]);
+	assert.equal(lookupCalls.length, 1);
+	assert.equal(invalidCalls.length, 0);
+});
+
+test('loadRepositories posts owner for accessible mode and renderRepositories shows owner-scoped empty copy', () => {
+	const requests = [];
+	const announced = [];
+	const state = {
+		hasRunForValue: null,
+		lastMode: null,
+		lastOwner: '',
+		lastProvider: '',
+		loadedRepositories: null,
+		partialResultMessage: '',
+	};
+	const els = {
+		repositoryInput: { value: 'acme' },
+		credentialInput: { value: 'team_cred' },
+		repositoryError: null,
+		credentialError: null,
+		panel: { hidden: true },
+		closeButton: { hidden: true },
+		panelStatus: { textContent: '' },
+		search: { value: '', disabled: false },
+		list: {
+			replaceChildren() {},
+		},
+	};
+	const provider = { code: 'gh', browse: true, owner_label: 'Owner' };
+	const windowMock = {
+		ranBoosterAnnounce(text) {
+			announced.push(text);
+		},
+	};
+	const renderRepositories = loadNestedFunction('renderRepositories', {
+		__: (text) => text,
+		sprintf: (format, ...args) => {
+			let index = 0;
+			return format.replace(/%s/g, () => String(args[index++] ?? ''));
+		},
+		getLookupState: () => state,
+		repositoryResultStatus: (count) => `${count} repositories`,
+		window: windowMock,
+		document: {},
+		selectRepository: () => {},
+	});
+	const loadRepositories = loadNestedFunction('loadRepositories', {
+		__: (text) => text,
+		settings: { action: 'ran_booster_list_repositories', nonce: 'n1' },
+		requestSequence: 0,
+		getFormProvider: () => provider,
+		formLookupElements: () => els,
+		getLookupState: () => state,
+		showLookupNoticeError: () => {},
+		clearLookupStatus: () => {},
+		clearFieldValidityError: () => {},
+		setRepositoryPickerLoading: () => {},
+		hideInlinePanel: () => {},
+		handleLookupFailure: () => {},
+		renderRepositories,
+		window: windowMock,
+		requestRepositoryList: (payload, onSuccess) => {
+			requests.push(payload);
+			onSuccess({ success: true, data: { repositories: [] } });
+		},
+	});
+
+	loadRepositories({}, 'accessible', ' acme ', 'team_cred', '');
+
+	assert.deepEqual(requests, [
+		{
+			action: 'ran_booster_list_repositories',
+			nonce: 'n1',
+			mode: 'accessible',
+			owner: 'acme',
+			credential_id: 'team_cred',
+			provider: 'gh',
+		},
+	]);
+	assert.equal(state.lastOwner, 'acme');
+	assert.equal(
+		els.panelStatus.textContent,
+		'No repositories were found for this owner.'
+	);
+
+	// Blank accessible browse keeps the profile-scoped empty message.
+	loadRepositories({}, 'accessible', '', 'team_cred', '');
+	assert.equal(requests[1].owner, '');
+	assert.equal(
+		els.panelStatus.textContent,
+		'No repositories are available to the selected access profile.'
 	);
 });
 

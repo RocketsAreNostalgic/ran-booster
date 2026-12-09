@@ -2577,10 +2577,6 @@
 								els.credentialInput,
 								els.credentialError
 							);
-							dispatchRepositoryContextChanged(
-								form,
-								'credential'
-							);
 							const currentRepo = els.repositoryInput
 								? els.repositoryInput.value.trim()
 								: '';

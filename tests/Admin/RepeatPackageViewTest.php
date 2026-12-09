@@ -3217,7 +3217,11 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertStringContainsString( 'require_secret=1', $rejected_html );
 			self::assertStringContainsString( '>Replace it</a>', $rejected_html );
 			self::assertStringContainsString( 'aria-invalid="true"', $rejected_html );
-			self::assertStringContainsString( 'data-ran-booster-source-repository-guidance ><', $rejected_html );
+			// "Choose a repository first." stays hidden because a repository IS filled in, while Install buttons stay disabled.
+			self::assertStringContainsString( 'data-ran-booster-source-repository-guidance hidden>', $rejected_html );
+			self::assertMatchesRegularExpression( '/<button[^>]+>Install (?:plugin|theme)<\/button>/', $rejected_html );
+			self::assertMatchesRegularExpression( '/<button[^>]+disabled=[\'"]disabled[\'"][^>]*>Install (?:plugin|theme)<\/button>/', $rejected_html );
+			self::assertMatchesRegularExpression( '/<button[^>]+disabled=[\'"]disabled[\'"][^>]*>Install and add another<\/button>/', $rejected_html );
 
 			// 4. Inline tinted list renders stacked boxed rows (name above details) without repeating owner name in count.
 			PackagePagePresenter::record_install_lookup_result(

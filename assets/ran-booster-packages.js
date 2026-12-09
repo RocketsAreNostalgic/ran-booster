@@ -667,15 +667,15 @@
 					const credential = form.querySelector(
 						'.ran-booster-credential-input'
 					);
+					const repositoryValid =
+						repository.value.trim() !== '' &&
+						(typeof repository.checkValidity !== 'function' ||
+							repository.checkValidity());
 					const credentialValid =
 						!credential ||
 						typeof credential.checkValidity !== 'function' ||
 						credential.checkValidity();
-					const repositoryReady =
-						repository.value.trim() !== '' &&
-						(typeof repository.checkValidity !== 'function' ||
-							repository.checkValidity()) &&
-						credentialValid;
+					const repositoryReady = repositoryValid && credentialValid;
 					const mutationAvailable =
 						form.getAttribute(
 							'data-ran-booster-package-mutation-available'
@@ -688,7 +688,7 @@
 
 					sourceControls.disabled = !repositoryReady;
 					if (guidance) {
-						guidance.hidden = repositoryReady;
+						guidance.hidden = repositoryValid;
 					}
 					installActions
 						.querySelectorAll('button')

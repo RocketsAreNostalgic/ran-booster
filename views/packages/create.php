@@ -194,6 +194,9 @@ $managed_package_url        = '' === $managed_package_identifier
 			data-ran-booster-package-mutation-available="<?php echo esc_attr( $package_mutation_available ? '1' : '0' ); ?>"
 		>
 			<?php \RAN\Admin\Component\NonceField::print( $package_view->get_action( 'install' ) ); ?>
+			<?php if ( $package_mutation_available && '' === $managed_package_identifier ) { ?>
+				<button type="submit" class="screen-reader-text hide-if-js" tabindex="-1" aria-hidden="true" data-ran-booster-default-submit></button>
+			<?php } ?>
 			<?php if ( '' !== $link_identifier ) { ?>
 				<?php $escaped_link_identifier = htmlspecialchars( $link_identifier, ENT_QUOTES, 'UTF-8', true ); ?>
 				<p><?php echo esc_html( '' !== $recovery_identifier ? __( 'Link this exact installed target. To restore published-release management, first link it, then enable release tracking in its settings.', 'ran-booster' ) : ( 'theme' === $package_view->get_type() ? __( 'Connect this installed theme:', 'ran-booster' ) : __( 'Connect this installed plugin:', 'ran-booster' ) ) ); ?> <code><?php echo $escaped_link_identifier; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like plugin filenames such as a&amp;b.php cannot alias to a&b.php. ?></code></p>

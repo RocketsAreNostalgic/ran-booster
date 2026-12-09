@@ -166,7 +166,8 @@ class Dashboard {
 		private ?\RAN\Admin\CredentialExpiryNotice $credential_expiry_notice = null,
 		?\RAN\RepositoryProvider\ProviderRegistry $providers = null,
 		private ?\RAN\Admin\WebhookManagement\WebhookReadiness $webhook_readiness = null,
-		private ?\RAN\Admin\ReleaseManagement\ReleaseManagementControls $release_management = null
+		private ?\RAN\Admin\ReleaseManagement\ReleaseManagementControls $release_management = null,
+		?\RAN\Admin\RepositoryPickerController $repository_picker = null
 	) {
 		$this->overview_activity   = $activity;
 		$this->general_preferences = $general_preferences;
@@ -193,7 +194,7 @@ class Dashboard {
 		);
 
 		// The registry names the provider in result notices this controller shows; repositories capture verified re-adopt targets before unlink.
-		$this->package_admin = new PackageAdminController( $package_operations, plugins: $plugins, themes: $themes, providers: $providers, deployments: $this->deployment_admin, removals: $this->removals );
+		$this->package_admin = new PackageAdminController( $package_operations, plugins: $plugins, themes: $themes, providers: $providers, deployments: $this->deployment_admin, removals: $this->removals, repository_picker: $repository_picker );
 		$this->plugin_pages  = PackagePagePresenter::plugin();
 		$this->theme_pages   = PackagePagePresenter::theme();
 
@@ -2305,6 +2306,10 @@ class Dashboard {
 	}
 
 	private function requested_credential_saved(): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only credential preselect on return; installing still verifies authority and nonce.
+		if ( 'replace' === ( $_GET['return_mode'] ?? null ) ) {
+			return '';
+		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only credential preselect on return; installing still verifies authority and nonce.
 		$id = isset( $_GET['credential_saved'] ) && is_string( $_GET['credential_saved'] ) ? trim( wp_unslash( $_GET['credential_saved'] ) ) : '';
 

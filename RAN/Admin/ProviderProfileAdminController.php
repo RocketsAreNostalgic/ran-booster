@@ -74,6 +74,8 @@ class ProviderProfileAdminController {
 		$interaction_request = null;
 		$rotated_webhook     = null;
 		$saved_credential_id = null;
+		$return_url          = null;
+		$message             = '';
 		$provider            = null;
 		$id                  = null;
 		try {
@@ -127,17 +129,20 @@ class ProviderProfileAdminController {
 			}
 			if ( 'save-access-profile' === $action && null !== $saved_credential_id ) {
 				$return_url = $this->install_return_url( $request, $provider, $saved_credential_id );
-				if ( null !== $return_url ) {
-					$this->complete_install_return( $return_url, $message );
+			}
+			if ( null === $return_url ) {
+				if ( null !== $rotated_webhook && null !== $this->interaction ) {
+					// The success page names the repositories this secret's new value affects.
+					$interaction_request = $this->interaction->provider_profile_request( $action, $provider->value, self::rotation_args( $provider->value, $rotated_webhook ) );
 				}
+				$this->complete_mutation( $message, $interaction_request );
 			}
-			if ( null !== $rotated_webhook && null !== $this->interaction ) {
-				// The success page names the repositories this secret's new value affects.
-				$interaction_request = $this->interaction->provider_profile_request( $action, $provider->value, self::rotation_args( $provider->value, $rotated_webhook ) );
-			}
-			$this->complete_mutation( $message, $interaction_request );
 		} catch ( \Throwable $exception ) {
 			$this->profile_failure( $action, $interaction_request, $exception, $provider, $id );
+			return;
+		}
+		if ( null !== $return_url ) {
+			$this->complete_install_return( $return_url, $message );
 		}
 	}
 
@@ -440,13 +445,11 @@ class ProviderProfileAdminController {
 		$secret         = is_string( $request['secret'] ?? null ) ? trim( wp_unslash( $request['secret'] ) ) : '';
 		$require_secret = '1' === ( $request['require_secret'] ?? null );
 		if ( ( null === $id || $require_secret ) && '' === $secret ) {
+			$secret_error = $require_secret
+				? __( 'Enter a new credential secret to replace the saved one.', 'ran-booster' )
+				: __( 'Enter the credential secret.', 'ran-booster' );
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException(
-				$require_secret
-					? __( 'Enter a new credential secret to replace the saved one.', 'ran-booster' )
-					: __( 'Enter the credential secret.', 'ran-booster' ),
-				field: 'secret'
-			);
+			throw new CredentialRequestException( $secret_error, field: 'secret' );
 		}
 		$manual_expiry_submitted = array_key_exists( 'expires_on', $request );
 		$manual_expiry           = null;
@@ -1000,12 +1003,18 @@ class ProviderProfileAdminController {
 		if ( 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $saved_credential_id ) ) {
 			return null;
 		}
-		$args              = array(
-			'page'             => $return_page,
-			'provider'         => $provider->value,
-			'credential_saved' => $saved_credential_id,
-			'retry_lookup'     => '1',
+		$is_replace = is_string( $request['id'] ?? null ) && '' !== trim( wp_unslash( $request['id'] ) );
+		$args       = array(
+			'page'         => $return_page,
+			'provider'     => $provider->value,
+			'retry_lookup' => '1',
 		);
+		if ( $is_replace ) {
+			// Replacing a credential (including the site Lookup credential) keeps the form's original Repository access choice.
+			$args['return_mode'] = 'replace';
+		} else {
+			$args['credential_saved'] = $saved_credential_id;
+		}
 		$return_repository = is_string( $request['return_repository'] ?? null ) ? trim( wp_unslash( $request['return_repository'] ) ) : '';
 		if ( '' !== $return_repository && PackageConnectionEligibility::is_supported_repository( $return_repository ) ) {
 			$args['return_repository'] = $return_repository;

@@ -982,6 +982,143 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( $before_secret, $this->secrets->credential_material( 'fixture', 'credential_existing' )['secret'] ?? null );
 	}
 
+	public function test_install_return_sets_credential_saved_on_add_and_preserves_access_on_replace_for_htmx_and_native(): void {
+		$dashboard = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'add_message' );
+		$dashboard->expects( self::never() )->method( 'add_failure_message' );
+		$usage = new CredentialUsageReader(
+			new CredentialUsageDatabase(),
+			'wp_ran_booster_packages',
+			$this->createStub( Database::class )
+		);
+		/** @var \ArrayObject<string, mixed> $captured */
+		$captured   = new \ArrayObject();
+		$controller = new class(
+			$dashboard,
+			$this->providers,
+			$this->secrets,
+			new ManagedPackageWebhookAuthorityResolver(
+				new class() extends PluginRepository { public function __construct() {} },
+				new class() extends ThemeRepository { public function __construct() {} }
+			),
+			$this->updater_lock,
+			$usage,
+			new InMemoryPublicRepositoryLookupProfileStore(),
+			new InMemoryCredentialExpiryObservationStore(),
+			$this->createStub( RepositoryBranchCheckEvidenceStore::class ),
+			$captured
+		) extends ProviderProfileAdminController {
+			/** @param \ArrayObject<string, mixed> $captured */
+			public function __construct(
+				Dashboard $dashboard,
+				ProviderRegistry $providers,
+				SecretsFile $secrets,
+				ManagedPackageWebhookAuthorityResolver $webhook_authority,
+				WordPressUpdaterLock $updater_lock,
+				CredentialUsageReader $credential_usage,
+				\RAN\Admin\PublicRepositoryLookupProfileStore $public_lookup_profiles,
+				\RAN\Admin\CredentialExpiryObservationStore $expiry_observations,
+				RepositoryBranchCheckEvidenceStore $branch_check_evidence,
+				private readonly \ArrayObject $captured
+			) {
+				parent::__construct(
+					$dashboard,
+					$providers,
+					$secrets,
+					$webhook_authority,
+					$updater_lock,
+					credential_usage: $credential_usage,
+					public_lookup_profiles: $public_lookup_profiles,
+					expiry_observations: $expiry_observations,
+					branch_check_evidence: $branch_check_evidence
+				);
+			}
+
+			protected function emit_htmx_status( int $status ): void {
+				$this->captured['status'] = $status;
+			}
+
+			protected function emit_htmx_header( string $name, string $value ): void {
+				$this->captured[ $name ] = $value;
+			}
+
+			protected function terminate_htmx_response(): never {
+				throw new \RuntimeException( 'INSTALL_RETURN_TERMINATED' );
+			}
+		};
+
+		// 1. Add a credential over HTMX returns HX-Redirect with credential_saved and retry_lookup=1.
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_GET['view']               = 'credentials';
+		try {
+			$controller->manage_credential_profiles(
+				array(
+					'action'            => 'save-access-profile',
+					'provider'          => 'fixture',
+					'label'             => 'Added from lookup',
+					'kind'              => 'api-key',
+					'configuration'     => array( 'tenant' => 'deployment' ),
+					'secret'            => 'new-secret-canary',
+					'return_page'       => 'ran-booster-plugins-create',
+					'return_repository' => 'acme/private-plugin',
+				)
+			);
+			self::fail( 'Expected HTMX install return to terminate response.' );
+		} catch ( \RuntimeException $terminated ) {
+			self::assertSame( 'INSTALL_RETURN_TERMINATED', $terminated->getMessage() );
+		}
+		self::assertSame( 200, $captured['status'] ?? null );
+		$add_redirect = is_string( $captured['HX-Redirect'] ?? null ) ? $captured['HX-Redirect'] : '';
+		self::assertStringContainsString( 'page=ran-booster-plugins-create', $add_redirect );
+		self::assertStringContainsString( 'credential_saved=', $add_redirect );
+		self::assertStringContainsString( 'retry_lookup=1', $add_redirect );
+		self::assertStringNotContainsString( 'return_mode=replace', $add_redirect );
+
+		// 2. Replace a credential (e.g. site Lookup credential) sets return_mode=replace and OMITS credential_saved.
+		$captured->exchangeArray( array() );
+		try {
+			$controller->manage_credential_profiles(
+				array(
+					'action'            => 'save-access-profile',
+					'provider'          => 'fixture',
+					'id'                => 'credential_existing',
+					'label'             => 'Existing credential',
+					'kind'              => 'api-key',
+					'configuration'     => array( 'tenant' => 'existing' ),
+					'secret'            => 'replaced-secret-canary',
+					'require_secret'    => '1',
+					'return_page'       => 'ran-booster-themes-create',
+					'return_repository' => 'acme/public-theme',
+				)
+			);
+			self::fail( 'Expected HTMX replace install return to terminate response.' );
+		} catch ( \RuntimeException $terminated ) {
+			self::assertSame( 'INSTALL_RETURN_TERMINATED', $terminated->getMessage() );
+		} finally {
+			unset( $_SERVER['HTTP_HX_REQUEST'] );
+		}
+		$replace_redirect = is_string( $captured['HX-Redirect'] ?? null ) ? $captured['HX-Redirect'] : '';
+		self::assertStringContainsString( 'page=ran-booster-themes-create', $replace_redirect );
+		self::assertStringContainsString( 'return_mode=replace', $replace_redirect );
+		self::assertStringContainsString( 'retry_lookup=1', $replace_redirect );
+		self::assertStringNotContainsString( 'credential_saved=', $replace_redirect, 'Replacing the site Lookup credential must never switch Repository access away from Default / public repository.' );
+
+		// 3. Dashboard::requested_credential_saved() ignores credential_saved whenever return_mode=replace.
+		$_GET = array(
+			'credential_saved' => 'credential_existing',
+			'return_mode'      => 'replace',
+		);
+		try {
+			$dashboard_reflection = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+			$method               = new \ReflectionMethod( Dashboard::class, 'requested_credential_saved' );
+			self::assertSame( '', $method->invoke( $dashboard_reflection ) );
+			unset( $_GET['return_mode'] );
+			self::assertSame( 'credential_existing', $method->invoke( $dashboard_reflection ) );
+		} finally {
+			$_GET = array();
+		}
+	}
+
 	/** @return array<string, array{array<string, string>, string}> */
 	public static function metadata_only_saves(): array {
 		return array(

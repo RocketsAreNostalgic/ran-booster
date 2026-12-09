@@ -1032,6 +1032,9 @@ final class PackageAdminController {
 	 * @param array<string, mixed> $request
 	 */
 	private function handle_no_js_lookup( string $package_type, array $request ): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'You do not have sufficient permissions to access this page.', 'ran-booster' ) );
+		}
 		if ( null === $this->repository_picker ) {
 			return;
 		}

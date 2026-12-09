@@ -1320,6 +1320,56 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertMatchesRegularExpression( '/value="other-profile"[^>]*data-provider="other&quot;provider"[^>]*disabled="disabled"[^>]*hidden/', $html );
 	}
 
+	public function test_package_form_uses_neutral_credential_example_and_provider_setup_summary_verbatim(): void {
+		$summary  = 'Provider-supplied permission summary for fixture.';
+		$provider = new class( $summary ) implements \RAN\RepositoryProvider\RepositoryProvider {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			public function __construct( private readonly string $summary ) {
+			}
+
+			public function get_metadata(): \RAN\RepositoryProvider\ProviderMetadata {
+				return new \RAN\RepositoryProvider\ProviderMetadata(
+					\RAN\RepositoryProvider\ProviderCode::parse( 'fixture' ),
+					'Fixture provider',
+					'https://fixtures.example.test/',
+					'Owner',
+					new \RAN\RepositoryProvider\Admin\ProviderAdminMetadata(
+						array(),
+						array(),
+						new \RAN\RepositoryProvider\Admin\ProviderSetupMetadata(
+							$this->summary,
+							array(
+								array(
+									'label' => 'Fixture docs',
+									'url'   => 'https://fixtures.example.test/docs/tokens',
+								),
+							),
+							'Repository settings',
+							'Push events',
+							'https://fixtures.example.test/docs/webhooks',
+							'https://fixtures.example.test/docs/deliveries'
+						)
+					)
+				);
+			}
+		};
+		$registry = new \RAN\RepositoryProvider\ProviderRegistry( array( $provider ) );
+		$secrets  = $this->createStub( \RAN\Secrets\SecretsFile::class );
+		$secrets->method( 'credential_profiles' )->willReturn( array() );
+		$presenter = new \RAN\Admin\ProviderSettingsPresenter(
+			$registry,
+			$secrets,
+			new \RAN\Storage\CredentialUsageReader( new \RAN\Tests\Support\CredentialUsageDatabase(), 'wp_ran_booster_packages' ),
+			new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore(),
+			new \RAN\Tests\Support\InMemoryCredentialExpiryObservationStore()
+		);
+		$form      = $presenter->build_package_form( 'fixture' );
+
+		self::assertSame( 'an access token', $form['providers'][0]['credential_example'] ?? null );
+		self::assertSame( $summary, $form['providers'][0]['credential_permission_hint'] ?? null );
+	}
+
 	/** @return array<string, mixed> */
 	private function provider_option( string $code, bool $available ): array {
 		return array(

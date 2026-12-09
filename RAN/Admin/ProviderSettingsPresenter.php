@@ -1066,7 +1066,7 @@ final readonly class ProviderSettingsPresenter {
 				'default_credential_id'                  => $this->default_credential_id( $credentials ),
 
 				'credential_kind_labels'                 => null === $admin ? array() : array_column( array_map( $this->credential_kind( ... ), $admin->credential_kinds ), 'short_label', 'code' ),
-				'credential_example'                     => $this->credential_example( $admin ),
+				'credential_example'                     => $this->credential_example(),
 				'credential_permission_hint'             => $this->credential_permission_hint( $admin ),
 				'trust_notice'                           => $this->provider_trust_notice( $code, $metadata->label, $facts[ $code ] ?? null ),
 				'credential_profiles'                    => $credentials,
@@ -1078,37 +1078,17 @@ final readonly class ProviderSettingsPresenter {
 	}
 
 	/**
-	 * Provider-supplied credential noun phrase with article, derived from provider admin metadata (#891).
+	 * Neutral credential noun phrase fallback until Provider API 16 supplies provider-specific examples (#891).
 	 */
-	private function credential_example( ?ProviderAdminMetadata $admin ): string {
-		if ( null !== $admin ) {
-			foreach ( $admin->credential_kinds as $kind ) {
-				if ( false !== stripos( $kind->secret_label, 'personal access token' )
-					|| false !== stripos( $kind->label, 'personal access token' ) ) {
-					return __( 'a personal access token', 'ran-booster' );
-				}
-			}
-		}
-
+	private function credential_example(): string {
 		return __( 'an access token', 'ran-booster' );
 	}
 
 	/**
-	 * Concise read-permission hint derived from provider-supplied setup metadata (#891).
+	 * Provider-supplied read-permission summary behind the provider contract (#891).
 	 */
 	private function credential_permission_hint( ?ProviderAdminMetadata $admin ): string {
-		$summary = null !== $admin && null !== $admin->setup ? $admin->setup->credential_summary : '';
-		if ( '' === $summary ) {
-			return '';
-		}
-		if ( false !== stripos( $summary, 'Contents' ) ) {
-			return __( 'Reads the repository. Needs Contents: read.', 'ran-booster' );
-		}
-		if ( false !== stripos( $summary, 'read:repository:bitbucket' ) ) {
-			return __( 'Reads the repository. Needs Repositories: Read.', 'ran-booster' );
-		}
-
-		return '';
+		return null !== $admin && null !== $admin->setup ? $admin->setup->credential_summary : '';
 	}
 
 	/**

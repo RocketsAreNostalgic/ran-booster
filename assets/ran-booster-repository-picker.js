@@ -2026,8 +2026,11 @@
 				return;
 			}
 			const page = getCurrentCreatePageSlug();
-			const savedCredentialId =
-				url.searchParams.get('credential_saved') || '';
+			const returnMode = url.searchParams.get('return_mode') || '';
+			const isReplaceReturn = returnMode === 'replace';
+			const savedCredentialId = isReplaceReturn
+				? ''
+				: url.searchParams.get('credential_saved') || '';
 			const retryLookupParam =
 				url.searchParams.get('retry_lookup') === '1';
 			const savedState = readInstallReturnState(pickerStorage);
@@ -2122,7 +2125,7 @@
 				) {
 					triggerLookupAction(form);
 				}
-			} else if (retryLookupParam && savedCredentialId) {
+			} else if (retryLookupParam) {
 				const repositoryInput = findFormControl(
 					form,
 					'.ran-booster-repository-input'
@@ -2132,7 +2135,12 @@
 					'.ran-booster-credential-input'
 				);
 				const activeProvider = getFormProvider(form);
-				if (credentialInput && activeProvider) {
+				if (
+					!isReplaceReturn &&
+					savedCredentialId &&
+					credentialInput &&
+					activeProvider
+				) {
 					selectCredential(
 						credentialInput,
 						activeProvider.code,
@@ -2145,13 +2153,15 @@
 			}
 
 			if (
-				(savedCredentialId ||
+				(url.searchParams.has('credential_saved') ||
 					retryLookupParam ||
+					url.searchParams.has('return_mode') ||
 					url.searchParams.has('return_repository')) &&
 				typeof window.history?.replaceState === 'function'
 			) {
 				url.searchParams.delete('credential_saved');
 				url.searchParams.delete('retry_lookup');
+				url.searchParams.delete('return_mode');
 				url.searchParams.delete('return_repository');
 				window.history.replaceState(
 					window.history.state,
@@ -2168,6 +2178,19 @@
 
 				if (!form) {
 					return;
+				}
+
+				const defaultSubmit = form.querySelector(
+					'[data-ran-booster-default-submit]'
+				);
+				if (defaultSubmit) {
+					defaultSubmit.remove();
+				}
+				const lookupButton = form.querySelector(
+					'.ran-booster-open-repository-picker[data-ran-booster-repository-lookup]'
+				);
+				if (lookupButton && lookupButton.type === 'submit') {
+					lookupButton.type = 'button';
 				}
 
 				restoreRepositoryPickerProvider(form, pickerState, providers);

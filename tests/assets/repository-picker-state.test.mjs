@@ -439,6 +439,20 @@ test('Repository access change triggers live re-lookup only when a lookup has al
 	assert.doesNotMatch(source, /window\.localStorage|localStorage\./);
 });
 
+test('replace return never overwrites Repository access and JS upgrades Look up from submit to button', () => {
+	assert.match(
+		source,
+		/const returnMode = url\.searchParams\.get\('return_mode'\) \|\| '';/
+	);
+	assert.match(source, /const isReplaceReturn = returnMode === 'replace';/);
+	assert.match(
+		source,
+		/const savedCredentialId = isReplaceReturn[\s\S]*\?\s*''[\s\S]*:\s*url\.searchParams\.get\('credential_saved'\) \|\| '';/
+	);
+	assert.match(source, /\[data-ran-booster-default-submit\]/);
+	assert.match(source, /lookupButton\.type = 'button';/);
+});
+
 test('a rate-limited lookup error uses the shared sentence on the browser clock', () => {
 	const calls = [];
 	const window = {

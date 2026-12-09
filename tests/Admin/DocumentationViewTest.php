@@ -1082,8 +1082,8 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringContainsString( 'If this keeps happening, turn on Logging in Troubleshooting, try again, then review the captured events using the reference from Activity.', $html );
 		self::assertStringContainsString( 'Managed Published releases and connecting a version-controlled working copy without replacing files require an exact Update URI of https://github.com/owner/repo on the installed copy as well as inside the release ZIP.', $html );
 		self::assertStringContainsString( 'When connecting an installed plugin or theme by replacing its files from a release, Booster validates that exact Update URI inside the release ZIP rather than requiring it on the existing files beforehand.', $html );
-		self::assertStringContainsString( 'ignoring the http/https scheme, an optional leading www. on a multi-label host, and a trailing slash', $html );
-		self::assertStringContainsString( 'staging-to-live database push arrives with Branch sources turned off and surfaces a Needs attention entry when Branch packages are paused', $html );
+		self::assertStringContainsString( 'ignoring the http/https scheme, a leading www. on a multi-label host and a trailing slash', $html );
+		self::assertStringContainsString( 'A database copied from staging to live therefore arrives with Branch sources off. Overview shows a Needs attention entry while Branch packages are paused, until you turn the setting on again for the live address.', $html );
 		self::assertStringContainsString( "define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', false );", $html );
 		self::assertStringContainsString( 'Preview releases work on every site by enabling Include preview releases on the package.', $html );
 		self::assertStringContainsString( 'To install an older release from a package’s release list, set Updates to Manual and confirm the “I understand the database won’t be rolled back.” checkbox at the moment of choice', $html );
@@ -1102,7 +1102,7 @@ final class DocumentationViewTest extends TestCase {
 
 		self::assertStringContainsString( '(four today)', $settings_doc );
 		self::assertStringContainsString( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', $settings_doc );
-		self::assertStringContainsString( 'staging-to-live', $settings_doc );
+		self::assertStringContainsString( 'copied from staging to live', $settings_doc );
 		self::assertStringContainsString( 'Include preview', $settings_doc );
 		self::assertStringContainsString( "database won't be rolled back.", $settings_doc );
 		self::assertStringContainsString( 'Model 2 (warn → verify → replace & adopt)', $domain_doc );

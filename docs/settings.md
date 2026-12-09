@@ -114,12 +114,13 @@ the site is decided by its webhook URL alone.
 `RAN_BOOSTER_ALLOW_BRANCH_SOURCES` in `wp-config.php`, set to `true` (to keep
 an environment on) or `false` (to lock production off regardless of database
 copies), wins over the saved value and locks that setting; any other value
-counts as off. A saved "on" records the home address it was turned on for,
-ignoring the `http`/`https` scheme, an optional leading `www.` on a multi-label
-host (for example `www.example.com` and `example.com`, but not `www.com`), and
-a trailing slash, and lapses when that address changes so a staging-to-live
-database push arrives with Branch sources turned off and surfaces a Needs
-attention entry when Branch packages are paused until re-enabled. It has its own revision counter; a document
+counts as off. A saved "on" is bound to the site's address, ignoring the
+`http`/`https` scheme, a leading `www.` on a multi-label host (for example
+`www.example.com` and `example.com`, but not `www.com`) and a trailing slash.
+A database copied from staging to live therefore arrives with Branch sources
+off. Overview shows a Needs attention entry while Branch packages are paused,
+until you turn the setting on again for the live address. It has its own
+revision counter; a document
 saved before it existed reads that counter as 0. Turning it off clears cached
 plugin and theme update offers. General preferences shows it as Allow branch
 sources (Branch sources), saved on its own, and each save writes one log line

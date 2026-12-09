@@ -216,7 +216,7 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			$html = (string) ob_get_clean();
 
 			self::assertStringContainsString( 'Preview also includes alpha, beta and release-candidate builds. Drafts remain excluded.', $html, $type );
-			self::assertStringContainsString( 'Advanced: choose a release', $html, $type );
+			self::assertStringContainsString( 'Advanced: release track', $html, $type );
 			self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-release-advanced"', $html, $type );
 			self::assertStringContainsString( 'data-ran-booster-release-select', $html, $type );
 			self::assertStringContainsString( 'data-ran-booster-release-field-error', $html, $type );

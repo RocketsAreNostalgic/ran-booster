@@ -428,6 +428,11 @@
 	max-inline-size: none;
 }
 
+.ran-booster-admin .ran-booster-release-picker-field select:disabled {
+	color: var(--ran-booster-text-subtle);
+	cursor: progress;
+}
+
 .ran-booster-admin
 	.ran-booster-release-picker-field
 	select[aria-invalid="true"] {

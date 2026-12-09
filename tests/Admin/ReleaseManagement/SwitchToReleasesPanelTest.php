@@ -68,7 +68,7 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		self::assertStringNotContainsString( 'Switching resets Automatic to Manual.', $html );
 		// Plain "Include preview releases" control sits between the 8 gates and the fail notice with no Advanced disclosure or Release select.
 		self::assertStringNotContainsString( 'package-switch-advanced-release', $html );
-		self::assertStringNotContainsString( 'Advanced: choose a release', $html );
+		self::assertStringNotContainsString( 'Advanced: release track', $html );
 		self::assertStringContainsString( 'Adds alpha, beta and release-candidate builds to the release offered here and to update offers.', $html );
 		self::assertStringNotContainsString( 'to the releases below', $html );
 		$gates_pos   = strpos( $html, 'data-ran-booster-switch-readiness-list' );

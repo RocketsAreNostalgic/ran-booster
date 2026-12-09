@@ -1865,7 +1865,7 @@ final class ReleaseManagementDisplay {
 			<div data-ran-booster-ui-disclosure="package-release-advanced" data-ran-booster-ui-disclosure-density="compact" class="ran-booster-release-advanced-disclosure">
 				<details id="ran-booster-release-advanced-disclosure" class="ran-booster-settings-disclosure ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure>
 					<summary>
-						<h4 id="ran-booster-release-advanced-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Advanced: choose a release', 'ran-booster' ); ?></h4>
+						<h4 id="ran-booster-release-advanced-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Advanced: release track', 'ran-booster' ); ?></h4>
 					</summary>
 					<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-disclosure__body ran-booster-disclosure__body">
 						<div class="ran-booster-release-picker-field" data-ran-booster-release-candidates hidden>

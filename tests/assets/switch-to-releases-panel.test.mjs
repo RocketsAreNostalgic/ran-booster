@@ -760,8 +760,7 @@ function createFakeDom({
 			advancedDisclosureTrigger = new FakeElement('div');
 			advancedDisclosureTrigger.setAttribute('role', 'button');
 			advancedDisclosureTrigger.setAttribute('aria-expanded', 'false');
-			advancedDisclosureTrigger.textContent =
-				'Advanced: choose a release';
+			advancedDisclosureTrigger.textContent = 'Advanced: release track';
 			advancedDisclosureHost.appendChild(advancedDisclosureTrigger);
 		} else {
 			advancedDisclosureDetails = new FakeElement('details');
@@ -770,8 +769,7 @@ function createFakeDom({
 				''
 			);
 			advancedDisclosureTrigger = new FakeElement('summary');
-			advancedDisclosureTrigger.textContent =
-				'Advanced: choose a release';
+			advancedDisclosureTrigger.textContent = 'Advanced: release track';
 			advancedDisclosureDetails.appendChild(advancedDisclosureTrigger);
 			advancedDisclosureHost.appendChild(advancedDisclosureDetails);
 		}
@@ -2389,7 +2387,7 @@ test('readiness check updates fail-line error notice for singular, plural, and a
 	assert.equal(env.failNoticeMsg.textContent, '');
 });
 
-test('nested Advanced: choose a release disclosure does not confuse outer open state, auto-check, or branch locks', async () => {
+test('nested Advanced: release track disclosure does not confuse outer open state, auto-check, or branch locks', async () => {
 	for (const mountedDisclosure of [false, true]) {
 		let fetches = 0;
 		const env = bootSwitchRuntime({

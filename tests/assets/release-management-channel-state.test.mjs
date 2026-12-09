@@ -440,9 +440,13 @@ test('loading candidates populates the Release select with #1598 names without s
 		const staticDescription = 'Install from published releases.';
 		let loadedCandidates = [];
 		let loadedCandidatesKey = '';
+		let loadedRepositoryKey = '';
 		let selectedRelease = null;
+		let userSelectedReleaseId = '';
 		let releaseSelected = false;
 		let userSelectedSource = false;
+		const currentRepositoryKey = () => 'gh\\nowner/repo\\n';
+		${declaration('setReleaseSelectBusy')}
 		${declaration('releaseCardSubtitle')}
 		${declaration('formatCandidateOptionLabel')}
 		${declaration('showCandidates')}
@@ -919,6 +923,11 @@ test('changing channel invalidates the exact candidate and ignores a stale candi
 		let activeInspectBusy = null;
 		let loadedCandidates = [];
 		let loadedCandidatesKey = '';
+		let loadedRepositoryKey = 'gh\\nRocketsAreNostalgic/example-plugin\\n';
+		let userSelectedReleaseId = '';
+		const releaseSelect = null;
+		const currentRepositoryKey = () => 'gh\\nRocketsAreNostalgic/example-plugin\\n';
+		${declaration('setReleaseSelectBusy')}
 		let selectedRelease = {
 			id: 7,
 			tag: 'v1.0.0',
@@ -1044,6 +1053,11 @@ test('unsupported providers do not schedule discovery and supported providers re
 		let activeInspectBusy = null;
 		let loadedCandidates = [];
 		let loadedCandidatesKey = '';
+		let loadedRepositoryKey = 'gh\\nRocketsAreNostalgic/example-plugin\\n';
+		let userSelectedReleaseId = '';
+		const releaseSelect = null;
+		const currentRepositoryKey = () => 'gh\\nRocketsAreNostalgic/example-plugin\\n';
+		${declaration('setReleaseSelectBusy')}
 		let selectedRelease = { id: 7 };
 		let releaseSelected = false;
 		let discoveryTimer = null;
@@ -1176,8 +1190,9 @@ test('the Add Releases failure adds the lookup-credential hint only for a retrya
 			const includesPrereleases = () => false;
 			const staticDescription = 'Install from published releases.';
 			const candidates = {}, releaseSelect = { replaceChildren: noop };
-			let selectedRelease = null, loadedCandidates = [], loadedCandidatesKey = '', releaseSelected = true;
+			let selectedRelease = null, userSelectedReleaseId = '', loadedCandidates = [], loadedCandidatesKey = '', loadedRepositoryKey = '', releaseSelected = true;
 			const setStatus = noop;
+			${declaration('setReleaseSelectBusy')}
 			${earlierDisclosureHelpers.slice(earlierDisclosureHelpers.indexOf('const appendLookupHint ='))}
 			${declaration('showUnavailable')}
 			return showUnavailable;
@@ -1390,9 +1405,14 @@ test('a stale in-flight check-at-Install inspection cannot restore install autho
 		'onRestore',
 		`
 		let selectedRelease = { id: '42', tag: 'v1.0.0' };
+		let userSelectedReleaseId = '';
 		let loadedCandidates = [];
 		let loadedCandidatesKey = '';
+		let loadedRepositoryKey = '';
 		let releaseSelected = true;
+		const releaseSelect = null;
+		const currentRepositoryKey = () => 'gh\\n\\n';
+		${declaration('setReleaseSelectBusy')}
 		let installInFlight = false;
 		let submittingProspectiveInstall = false;
 		let lastClickedInstallButton = null;
@@ -1865,4 +1885,565 @@ test('managed release browser populates go-back confirmation version on Automati
 		inlineHidden: true,
 		inlineText: '',
 	});
+});
+
+function createInPlaceRefreshHarness() {
+	let channel = 'stable';
+	let repo = 'RocketsAreNostalgic/example-plugin';
+	const pending = [];
+	const statusCalls = [];
+	const selectAttrs = new Map([
+		['aria-describedby', 'ran-booster-release-select-help-plugin'],
+	]);
+	let selectFocusCalls = 0;
+	const toggle = {
+		id: 'ran-booster-release-channel-plugin',
+		focused: true,
+	};
+	const doc = {
+		activeElement: toggle,
+		createElement(tagName) {
+			return {
+				tagName,
+				value: '',
+				textContent: '',
+				className: '',
+				attributes: new Map(),
+				setAttribute(name, value) {
+					this.attributes.set(name, String(value));
+				},
+			};
+		},
+	};
+	const releaseSelect = {
+		disabled: false,
+		value: '',
+		children: [],
+		append(...nodes) {
+			this.children.push(...nodes);
+		},
+		replaceChildren(...nodes) {
+			this.children = [...nodes];
+		},
+		getAttribute(name) {
+			return selectAttrs.get(name) ?? null;
+		},
+		setAttribute(name, value) {
+			selectAttrs.set(name, String(value));
+		},
+		removeAttribute(name) {
+			selectAttrs.delete(name);
+		},
+		focus() {
+			selectFocusCalls += 1;
+			doc.activeElement = releaseSelect;
+		},
+	};
+	const candidates = { hidden: true };
+	const releaseFieldError = {
+		id: 'ran-booster-release-select-error-plugin',
+		hidden: true,
+	};
+	const releaseFieldErrorText = { textContent: '' };
+	const releaseFieldActions = { hidden: true };
+	const form = {
+		getAttribute(name) {
+			return name === 'data-ran-booster-repository-found' ? '1' : null;
+		},
+		querySelector(selector) {
+			if (selector === '[name="ran_booster[repository]"]') {
+				return { value: repo };
+			}
+			if (selector === '.ran-booster-provider-input') {
+				return { value: 'gh' };
+			}
+			if (selector === '.ran-booster-credential-input') {
+				return { value: '' };
+			}
+			return null;
+		},
+	};
+	const window = {
+		clearTimeout() {},
+		setTimeout(callback) {
+			callback();
+			return 1;
+		},
+	};
+	const wp = {
+		i18n: {
+			__: (text) => text,
+			_n: (singular, plural, count) => (count === 1 ? singular : plural),
+			sprintf: (template, ...values) => {
+				let i = 0;
+				return template.replace(/%(?:(\d+)\$)?[ds]/g, (_, idx) =>
+					String(
+						idx !== undefined
+							? values[Number(idx) - 1]
+							: values[i++]
+					)
+				);
+			},
+		},
+	};
+	const request = () => {
+		const next = deferred();
+		pending.push(next);
+		return next.promise;
+	};
+	const harness = Function(
+		'document',
+		'window',
+		'wp',
+		'form',
+		'candidates',
+		'releaseSelect',
+		'releaseFieldError',
+		'releaseFieldErrorText',
+		'releaseFieldActions',
+		'request',
+		'getChannel',
+		'onStatus',
+		`"use strict";
+		const config = { type: 'plugin' };
+		const staticDescription = 'Install from published releases.';
+		const branchChoice = { getAttribute: () => 'false' };
+		const message = { append() {} };
+		let requestSequence = 0;
+		let selectedRelease = null;
+		let userSelectedReleaseId = '';
+		let loadedCandidates = [];
+		let loadedCandidatesKey = '';
+		let loadedRepositoryKey = '';
+		let releaseSelected = true;
+		let userSelectedSource = false;
+		let programmaticSourceSwitch = false;
+		let installInFlight = false;
+		let activeInspectBusy = null;
+		let discoveryTimer = null;
+		const releaseChannel = () => getChannel();
+		const includesPrereleases = () => releaseChannel() === 'prerelease';
+		const selectedProvider = () => form.querySelector('.ran-booster-provider-input')?.value || '';
+		const providerSupported = () => true;
+		const isRepositoryFound = () => form.getAttribute('data-ran-booster-repository-found') === '1';
+		const hasSubdirectory = () => false;
+		const setHidden = (el, hidden) => { if (el) { el.hidden = hidden; } };
+		const setChoiceState = () => {};
+		const setReleaseCardVisual = () => {};
+		const setReleaseInstallBlocked = () => {};
+		const selectSourceCard = () => {};
+		const syncSelectionBadges = () => {};
+		const syncBranchCardMeta = () => {};
+		const updateAdvancedSummary = () => {};
+		const emitInstallSummarySync = () => {};
+		const clearInstallErrorNotice = () => {};
+		const forceBranchForSubdirectory = () => {};
+		const forceBranchForUnsupportedProvider = () => {};
+		const showWaitingForRepository = () => {
+			selectedRelease = null;
+			userSelectedReleaseId = '';
+			loadedCandidates = [];
+			loadedCandidatesKey = '';
+			loadedRepositoryKey = '';
+			setReleaseSelectBusy(false);
+			setHidden(candidates, true);
+		};
+		const setChecking = () => {};
+		const setStatus = (title, description, opts) => {
+			onStatus({ title, description, opts });
+		};
+		const appendLookupHint = () => {};
+		const rateLimitMessage = () => 'Rate limited.';
+		${declaration('currentRepositoryKey')}
+		${declaration('currentCandidatesKey')}
+		${declaration('setReleaseSelectBusy')}
+		${declaration('clearReleaseFieldError')}
+		${declaration('releaseCardSubtitle')}
+		${declaration('formatCandidateOptionLabel')}
+		${declaration('showUnavailable')}
+		${declaration('showCandidates')}
+		${declaration('listCandidates')}
+		${declaration('chooseBranch')}
+		${declaration('scheduleDiscovery')}
+		return {
+			scheduleDiscovery,
+			listCandidates,
+			chooseBranch,
+			selectRelease(id) {
+				releaseSelect.value = String(id);
+				const chosen =
+					loadedCandidates.find((c) => String(c.release_id) === String(id)) ||
+					null;
+				selectedRelease = chosen
+					? {
+							id: chosen.release_id,
+							tag: chosen.tag,
+							version: chosen.version,
+							channel: releaseChannel(),
+						}
+					: null;
+				userSelectedReleaseId = chosen ? String(chosen.release_id) : '';
+			},
+			state: () => ({
+				selectedRelease,
+				userSelectedReleaseId,
+				loadedRepositoryKey,
+			}),
+		};`
+	)(
+		doc,
+		window,
+		wp,
+		form,
+		candidates,
+		releaseSelect,
+		releaseFieldError,
+		releaseFieldErrorText,
+		releaseFieldActions,
+		request,
+		() => channel,
+		(entry) => statusCalls.push(entry)
+	);
+
+	return {
+		harness,
+		doc,
+		toggle,
+		candidates,
+		releaseSelect,
+		selectAttrs,
+		releaseFieldError,
+		releaseFieldErrorText,
+		releaseFieldActions,
+		pending,
+		statusCalls,
+		selectFocusCalls: () => selectFocusCalls,
+		setChannel(next) {
+			channel = next;
+		},
+		setRepo(next) {
+			repo = next;
+		},
+	};
+}
+
+test('toggling Include preview releases refreshes the Install Release select in place without hiding it, stealing focus, or losing explicit choice', async () => {
+	const env = createInPlaceRefreshHarness();
+
+	// Initial repository discovery loads stable releases.
+	env.harness.scheduleDiscovery({ autoSelect: true });
+	assert.equal(env.candidates.hidden, true);
+	env.pending[0].resolve({
+		successful: true,
+		code: 'release_candidates_available',
+		data: {
+			candidates: [
+				{
+					release_id: 'r2',
+					tag: 'v1.0.0',
+					version: '1.0.0',
+					prerelease: false,
+				},
+				{
+					release_id: 'r3',
+					tag: 'v0.9.0',
+					version: '0.9.0',
+					prerelease: false,
+				},
+			],
+		},
+	});
+	await flush();
+
+	assert.equal(env.candidates.hidden, false);
+	assert.equal(env.releaseSelect.disabled, false);
+	assert.equal(env.selectAttrs.get('aria-busy') ?? null, null);
+	assert.equal(env.releaseSelect.value, 'r2');
+
+	// Simulate a stale check-failure validity error on the select before toggling.
+	env.selectAttrs.set('aria-invalid', 'true');
+	env.selectAttrs.set(
+		'aria-describedby',
+		'ran-booster-release-select-error-plugin ran-booster-release-select-help-plugin'
+	);
+	env.releaseFieldError.hidden = false;
+	env.releaseFieldErrorText.textContent = 'Check failed.';
+	env.releaseFieldActions.hidden = false;
+
+	// Toggle Include preview releases ON while focus rests on the toggle.
+	env.doc.activeElement = env.toggle;
+	env.setChannel('prerelease');
+	env.harness.scheduleDiscovery({ autoSelect: false });
+
+	// In-flight state: select stays visible with existing options, disabled + aria-busy, stale error cleared, focus untouched.
+	assert.equal(env.candidates.hidden, false);
+	assert.equal(env.releaseSelect.children.length, 2);
+	assert.equal(env.releaseSelect.disabled, true);
+	assert.equal(env.selectAttrs.get('aria-busy'), 'true');
+	assert.equal(env.selectAttrs.get('aria-invalid') ?? null, null);
+	assert.equal(env.releaseFieldError.hidden, true);
+	assert.equal(env.doc.activeElement, env.toggle);
+	assert.equal(env.selectFocusCalls(), 0);
+
+	// Resolve with a newer preview release added.
+	env.pending[1].resolve({
+		successful: true,
+		code: 'release_candidates_available',
+		data: {
+			candidates: [
+				{
+					release_id: 'r1',
+					tag: 'v1.1.0-beta.1',
+					version: '1.1.0-beta.1',
+					prerelease: true,
+				},
+				{
+					release_id: 'r2',
+					tag: 'v1.0.0',
+					version: '1.0.0',
+					prerelease: false,
+				},
+				{
+					release_id: 'r3',
+					tag: 'v0.9.0',
+					version: '0.9.0',
+					prerelease: false,
+				},
+			],
+		},
+	});
+	await flush();
+
+	assert.equal(env.candidates.hidden, false);
+	assert.equal(env.releaseSelect.disabled, false);
+	assert.equal(env.selectAttrs.get('aria-busy') ?? null, null);
+	assert.equal(env.releaseSelect.children.length, 3);
+	assert.equal(env.releaseSelect.value, 'r1');
+	assert.equal(env.harness.state().selectedRelease.id, 'r1');
+	assert.equal(env.doc.activeElement, env.toggle);
+	assert.equal(env.selectFocusCalls(), 0);
+	assert.equal(
+		env.statusCalls.at(-1).description,
+		'3 eligible releases available.'
+	);
+	assert.deepEqual(env.statusCalls.at(-1).opts, {
+		screenReaderOnly: true,
+		hidden: false,
+	});
+
+	// Explicit user selection is preserved across an in-place refresh when still present.
+	env.harness.selectRelease('r3');
+	env.setChannel('stable');
+	env.harness.scheduleDiscovery({ autoSelect: false });
+	assert.equal(env.candidates.hidden, false);
+	assert.equal(env.releaseSelect.disabled, true);
+	assert.equal(env.selectAttrs.get('aria-busy'), 'true');
+
+	env.pending[2].resolve({
+		successful: true,
+		code: 'release_candidates_available',
+		data: {
+			candidates: [
+				{
+					release_id: 'r2',
+					tag: 'v1.0.0',
+					version: '1.0.0',
+					prerelease: false,
+				},
+				{
+					release_id: 'r3',
+					tag: 'v0.9.0',
+					version: '0.9.0',
+					prerelease: false,
+				},
+			],
+		},
+	});
+	await flush();
+
+	assert.equal(env.releaseSelect.disabled, false);
+	assert.equal(env.selectAttrs.get('aria-busy') ?? null, null);
+	assert.equal(env.releaseSelect.value, 'r3');
+	assert.equal(env.harness.state().selectedRelease.id, 'r3');
+
+	// Switching to a brand-new repository still hides candidates until the new repo loads.
+	env.setRepo('RocketsAreNostalgic/another-plugin');
+	env.harness.scheduleDiscovery({ autoSelect: false });
+	assert.equal(env.candidates.hidden, true);
+	assert.equal(env.releaseSelect.disabled, false);
+	assert.equal(env.selectAttrs.get('aria-busy') ?? null, null);
+});
+
+test('in-place Release select refresh never leaves the select stuck disabled on failure, empty results, rapid toggles, or Branch switch', async () => {
+	// Case 1: failed refresh (unable_to_check) restores disabled=false and clears aria-busy.
+	{
+		const env = createInPlaceRefreshHarness();
+		env.harness.scheduleDiscovery({ autoSelect: true });
+		env.pending[0].resolve({
+			successful: true,
+			code: 'release_candidates_available',
+			data: {
+				candidates: [
+					{
+						release_id: 'r1',
+						tag: 'v1.0.0',
+						version: '1.0.0',
+						prerelease: false,
+					},
+				],
+			},
+		});
+		await flush();
+
+		env.setChannel('prerelease');
+		env.harness.scheduleDiscovery({ autoSelect: false });
+		assert.equal(env.releaseSelect.disabled, true);
+		assert.equal(env.selectAttrs.get('aria-busy'), 'true');
+
+		env.pending[1].resolve({
+			successful: false,
+			code: 'unable_to_check',
+			data: {},
+		});
+		await flush();
+
+		assert.equal(env.releaseSelect.disabled, false);
+		assert.equal(env.selectAttrs.get('aria-busy') ?? null, null);
+		assert.equal(env.candidates.hidden, true);
+	}
+
+	// Case 2: 0 releases (no_releases) restores disabled=false and clears aria-busy.
+	{
+		const env = createInPlaceRefreshHarness();
+		env.harness.scheduleDiscovery({ autoSelect: true });
+		env.pending[0].resolve({
+			successful: true,
+			code: 'release_candidates_available',
+			data: {
+				candidates: [
+					{
+						release_id: 'r1',
+						tag: 'v1.0.0-beta.1',
+						version: '1.0.0-beta.1',
+						prerelease: true,
+					},
+				],
+			},
+		});
+		await flush();
+
+		env.setChannel('stable');
+		env.harness.scheduleDiscovery({ autoSelect: false });
+		assert.equal(env.releaseSelect.disabled, true);
+		assert.equal(env.selectAttrs.get('aria-busy'), 'true');
+
+		env.pending[1].resolve({
+			successful: true,
+			code: 'release_candidates_available',
+			data: { candidates: [] },
+		});
+		await flush();
+
+		assert.equal(env.releaseSelect.disabled, false);
+		assert.equal(env.selectAttrs.get('aria-busy') ?? null, null);
+		assert.equal(env.candidates.hidden, true);
+	}
+
+	// Case 3: rapid double toggle ignores stale response and unlocks only when the latest completes.
+	{
+		const env = createInPlaceRefreshHarness();
+		env.harness.scheduleDiscovery({ autoSelect: true });
+		env.pending[0].resolve({
+			successful: true,
+			code: 'release_candidates_available',
+			data: {
+				candidates: [
+					{
+						release_id: 'r1',
+						tag: 'v1.0.0',
+						version: '1.0.0',
+						prerelease: false,
+					},
+				],
+			},
+		});
+		await flush();
+
+		env.setChannel('prerelease');
+		env.harness.scheduleDiscovery({ autoSelect: false });
+		env.setChannel('stable');
+		env.harness.scheduleDiscovery({ autoSelect: false });
+
+		assert.equal(env.candidates.hidden, false);
+		assert.equal(env.releaseSelect.disabled, true);
+		assert.equal(env.selectAttrs.get('aria-busy'), 'true');
+
+		// Stale first toggle finishes late: select stays busy until the second finishes.
+		env.pending[1].resolve({
+			successful: true,
+			code: 'release_candidates_available',
+			data: {
+				candidates: [
+					{
+						release_id: 'r2',
+						tag: 'v1.1.0-beta.1',
+						version: '1.1.0-beta.1',
+						prerelease: true,
+					},
+				],
+			},
+		});
+		await flush();
+		assert.equal(env.releaseSelect.disabled, true);
+		assert.equal(env.selectAttrs.get('aria-busy'), 'true');
+
+		env.pending[2].resolve({
+			successful: true,
+			code: 'release_candidates_available',
+			data: {
+				candidates: [
+					{
+						release_id: 'r1',
+						tag: 'v1.0.0',
+						version: '1.0.0',
+						prerelease: false,
+					},
+				],
+			},
+		});
+		await flush();
+		assert.equal(env.releaseSelect.disabled, false);
+		assert.equal(env.selectAttrs.get('aria-busy') ?? null, null);
+		assert.equal(env.releaseSelect.value, 'r1');
+	}
+
+	// Case 4: switching to Branch mid-refresh restores disabled=false and clears aria-busy.
+	{
+		const env = createInPlaceRefreshHarness();
+		env.harness.scheduleDiscovery({ autoSelect: true });
+		env.pending[0].resolve({
+			successful: true,
+			code: 'release_candidates_available',
+			data: {
+				candidates: [
+					{
+						release_id: 'r1',
+						tag: 'v1.0.0',
+						version: '1.0.0',
+						prerelease: false,
+					},
+				],
+			},
+		});
+		await flush();
+
+		env.setChannel('prerelease');
+		env.harness.scheduleDiscovery({ autoSelect: false });
+		assert.equal(env.releaseSelect.disabled, true);
+		assert.equal(env.selectAttrs.get('aria-busy'), 'true');
+
+		env.harness.chooseBranch();
+		assert.equal(env.releaseSelect.disabled, false);
+		assert.equal(env.selectAttrs.get('aria-busy') ?? null, null);
+	}
 });

@@ -4794,8 +4794,10 @@ function initializeCreateReleaseWorkflow() {
 	);
 	let requestSequence = 0;
 	let selectedRelease = null;
+	let userSelectedReleaseId = '';
 	let loadedCandidates = [];
 	let loadedCandidatesKey = '';
+	let loadedRepositoryKey = '';
 	let releaseSelected = releaseChoice.getAttribute('aria-pressed') === 'true';
 	let userSelectedSource = false;
 	let programmaticSourceSwitch = false;
@@ -4840,14 +4842,18 @@ function initializeCreateReleaseWorkflow() {
 				?.value?.trim()
 		);
 
-	const currentCandidatesKey = () => {
+	const currentRepositoryKey = () => {
 		const repo =
 			form
 				.querySelector('[name="ran_booster[repository]"]')
 				?.value?.trim() || '';
 		const cred =
 			form.querySelector('.ran-booster-credential-input')?.value || '';
-		return [selectedProvider(), repo, cred, releaseChannel()].join('\n');
+		return [selectedProvider(), repo, cred].join('\n');
+	};
+
+	const currentCandidatesKey = () => {
+		return [currentRepositoryKey(), releaseChannel()].join('\n');
 	};
 
 	const emitInstallSummarySync = () => {
@@ -5080,6 +5086,18 @@ function initializeCreateReleaseWorkflow() {
 	const setHidden = (element, hidden) => {
 		if (element) {
 			element.hidden = hidden;
+		}
+	};
+
+	const setReleaseSelectBusy = (busy) => {
+		if (!releaseSelect) {
+			return;
+		}
+		releaseSelect.disabled = busy;
+		if (busy) {
+			releaseSelect.setAttribute?.('aria-busy', 'true');
+		} else {
+			releaseSelect.removeAttribute?.('aria-busy');
 		}
 	};
 
@@ -5379,12 +5397,15 @@ function initializeCreateReleaseWorkflow() {
 
 	const showWaitingForRepository = () => {
 		selectedRelease = null;
+		userSelectedReleaseId = '';
 		loadedCandidates = [];
 		loadedCandidatesKey = '';
+		loadedRepositoryKey = '';
 		releaseSelected = false;
 		userSelectedSource = false;
 		clearReleaseFieldError();
 		clearInstallErrorNotice();
+		setReleaseSelectBusy(false);
 		releaseChoice.classList.remove('is-selected');
 		releaseChoice.setAttribute('aria-pressed', 'false');
 		branchChoice.classList.remove('is-selected');
@@ -5409,11 +5430,14 @@ function initializeCreateReleaseWorkflow() {
 
 	const showUnsupportedProvider = () => {
 		selectedRelease = null;
+		userSelectedReleaseId = '';
 		loadedCandidates = [];
 		loadedCandidatesKey = '';
+		loadedRepositoryKey = '';
 		releaseSelected = false;
 		clearReleaseFieldError();
 		clearInstallErrorNotice();
+		setReleaseSelectBusy(false);
 		const reason = wp.i18n.__(
 			'Not available for this Git provider.',
 			'ran-booster'
@@ -5439,11 +5463,14 @@ function initializeCreateReleaseWorkflow() {
 
 	const showSubdirectoryUnsupported = () => {
 		selectedRelease = null;
+		userSelectedReleaseId = '';
 		loadedCandidates = [];
 		loadedCandidatesKey = '';
+		loadedRepositoryKey = '';
 		releaseSelected = false;
 		clearReleaseFieldError();
 		clearInstallErrorNotice();
+		setReleaseSelectBusy(false);
 		const reason = wp.i18n.__(
 			'Requires the repository root.',
 			'ran-booster'
@@ -5584,8 +5611,11 @@ function initializeCreateReleaseWorkflow() {
 			statusMessage = rateLimitMessage(rateLimit);
 		}
 		selectedRelease = null;
+		userSelectedReleaseId = '';
 		loadedCandidates = [];
 		loadedCandidatesKey = '';
+		loadedRepositoryKey = '';
+		setReleaseSelectBusy(false);
 		if (releaseSelect) {
 			releaseSelect.replaceChildren();
 		}
@@ -5717,8 +5747,10 @@ function initializeCreateReleaseWorkflow() {
 		}
 		loadedCandidates = releases;
 		loadedCandidatesKey = currentCandidatesKey();
+		loadedRepositoryKey = currentRepositoryKey();
 		clearReleaseFieldError();
 		clearInstallErrorNotice();
+		setReleaseSelectBusy(false);
 		releaseSelect.replaceChildren();
 		const latestStable =
 			releases.find((candidate) => !candidate.prerelease) || null;
@@ -5734,7 +5766,16 @@ function initializeCreateReleaseWorkflow() {
 			);
 			releaseSelect.append(option);
 		});
-		const preferred = releases[0];
+		const preserved = userSelectedReleaseId
+			? releases.find(
+					(candidate) =>
+						String(candidate.release_id) === userSelectedReleaseId
+				) || null
+			: null;
+		if (!preserved) {
+			userSelectedReleaseId = '';
+		}
+		const preferred = preserved || releases[0];
 		releaseSelect.value = String(preferred.release_id);
 		selectedRelease = {
 			id: preferred.release_id,
@@ -5793,6 +5834,10 @@ function initializeCreateReleaseWorkflow() {
 			return;
 		}
 		const sequence = ++requestSequence;
+		if (candidates && !candidates.hidden) {
+			clearReleaseFieldError();
+			setReleaseSelectBusy(true);
+		}
 		setChecking(true, 'list_candidates');
 		try {
 			const response = await request('listCandidates');
@@ -5859,6 +5904,7 @@ function initializeCreateReleaseWorkflow() {
 			loadedCandidates.length > 0 &&
 			loadedCandidatesKey === currentCandidatesKey()
 		) {
+			setReleaseSelectBusy(false);
 			setHidden(candidates, false);
 			setReleaseInstallBlocked(!selectedRelease);
 			emitInstallSummarySync();
@@ -5878,6 +5924,7 @@ function initializeCreateReleaseWorkflow() {
 			activeInspectBusy = null;
 			installInFlight = false;
 		}
+		setReleaseSelectBusy(false);
 		clearReleaseFieldError();
 		clearInstallErrorNotice();
 		setReleaseInstallBlocked(false);
@@ -6110,9 +6157,17 @@ function initializeCreateReleaseWorkflow() {
 			activeInspectBusy = null;
 			installInFlight = false;
 		}
+		const refreshInPlace =
+			Boolean(candidates && !candidates.hidden) &&
+			Boolean(loadedRepositoryKey) &&
+			loadedRepositoryKey === currentRepositoryKey();
 		selectedRelease = null;
 		loadedCandidates = [];
 		loadedCandidatesKey = '';
+		if (!refreshInPlace) {
+			loadedRepositoryKey = '';
+			userSelectedReleaseId = '';
+		}
 		clearReleaseFieldError();
 		clearInstallErrorNotice();
 		syncBranchCardMeta();
@@ -6140,7 +6195,12 @@ function initializeCreateReleaseWorkflow() {
 			showWaitingForRepository();
 			return;
 		}
-		setHidden(candidates, true);
+		if (refreshInPlace) {
+			setReleaseSelectBusy(true);
+		} else {
+			setReleaseSelectBusy(false);
+			setHidden(candidates, true);
+		}
 		setChecking(true, 'list_candidates');
 		const autoSelect = opts.autoSelect === true;
 		discoveryTimer = window.setTimeout(() => {
@@ -6168,6 +6228,7 @@ function initializeCreateReleaseWorkflow() {
 					channel: releaseChannel(),
 				}
 			: null;
+		userSelectedReleaseId = chosen ? String(chosen.release_id) : '';
 		if (chosen) {
 			setReleaseCardVisual({
 				description: releaseCardSubtitle(chosen.version),
@@ -6221,6 +6282,7 @@ function initializeCreateReleaseWorkflow() {
 			: null;
 	const cleanupCreateWorkflow = () => {
 		requestSequence += 1;
+		setReleaseSelectBusy(false);
 		if (discoveryTimer) {
 			window.clearTimeout(discoveryTimer);
 			discoveryTimer = null;

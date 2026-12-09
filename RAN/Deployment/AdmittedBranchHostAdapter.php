@@ -84,6 +84,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		ArchiveValidator::CODE_PACKAGE_DIRECTORY_MISSING => DeploymentOutcome::CODE_ARCHIVE_LAYOUT_INVALID,
 		ArchiveValidator::CODE_THEME_IDENTITY_MISMATCH   => DeploymentOutcome::CODE_PACKAGE_IDENTITY_MISMATCH,
 		ArchiveValidator::CODE_FILE_PARENT_COLLISION     => DeploymentOutcome::CODE_ARCHIVE_PATH_COLLISION,
+		ArchiveValidator::CODE_PACKAGE_TYPE_MISMATCH     => DeploymentOutcome::CODE_PACKAGE_TYPE_MISMATCH,
 	);
 
 

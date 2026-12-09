@@ -166,6 +166,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			'package_plugin_missing'            => 'Include the intended main plugin file',
 			'package_theme_missing'             => 'Include the intended theme style.css',
 			'package_multiple_plugins'          => 'Leave exactly one main plugin header',
+			'package_type_mismatch'             => 'Check the repository, branch and subdirectory settings',
 			'package_identity_mismatch'         => 'Check the selected repository and package settings',
 			'package_single_file_unsupported'   => 'root-level single file',
 			'deployment_zip_extension_missing'  => 'Enable the ZIP extension',
@@ -370,5 +371,26 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		self::assertNull( DeploymentOutcomeMessage::for_install_subdirectory( 'package_theme_missing', 'plugin', 'plugins/forms', 'main' ) );
 		self::assertNull( DeploymentOutcomeMessage::for_install_subdirectory( 'archive_zip_invalid', 'plugin', 'plugins/forms', 'main' ) );
 		self::assertNull( DeploymentOutcomeMessage::for_install_subdirectory( 'package_header_missing', 'other', 'plugins/forms', 'main' ) );
+		self::assertNull( DeploymentOutcomeMessage::for_install_subdirectory( 'package_type_mismatch', 'plugin', 'plugins/forms', 'main' ) );
+	}
+
+	public function test_other_package_type_copy_links_only_the_install_form(): void {
+		$url = 'https://example.test/wp-admin/admin.php?page=ran-booster-themes-create&provider=gh&return_repository=owner%2Frepo';
+		self::assertSame(
+			'This repository holds a theme. Install it from <a href="' . esc_url( $url ) . '">Install a theme</a>.',
+			DeploymentOutcomeMessage::for_package_type_mismatch( 'plugin', $url )
+		);
+		self::assertSame(
+			'This repository holds a plugin. Install it from <a href="https://example.test/p">Install a plugin</a>.',
+			DeploymentOutcomeMessage::for_package_type_mismatch( 'theme', 'https://example.test/p' )
+		);
+		self::assertSame(
+			'This branch holds a theme, not a plugin. Check the branch and subdirectory settings.',
+			DeploymentOutcomeMessage::for_package_type_mismatch( 'plugin', null )
+		);
+		self::assertSame(
+			'This branch holds a plugin, not a theme. Check the branch and subdirectory settings.',
+			DeploymentOutcomeMessage::for_package_type_mismatch( 'theme', null )
+		);
 	}
 }

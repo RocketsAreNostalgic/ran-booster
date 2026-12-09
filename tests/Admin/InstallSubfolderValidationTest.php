@@ -457,6 +457,54 @@ final class InstallSubfolderValidationTest extends TestCase {
 		self::assertStringNotContainsString( 'autofocus', $clean_html );
 	}
 
+	/** @return iterable<string, array{string, string, array<string, string>, string}> */
+	public static function other_package_type_cases(): iterable {
+		$theme  = "/*\nTheme Name: Starter\nVersion: 1.0.0\n*/\n";
+		$plugin = "<?php\n/*\nPlugin Name: Forms\nVersion: 1.0.0\n*/\n";
+		yield 'theme repository on Install a plugin' => array( 'plugin', '', array( 'repo-main/style.css' => $theme ), 'This repository holds a theme. Install it from <a href="https://example.test/wp-admin/admin.php?page=ran-booster-themes-create&amp;provider=gh&amp;return_repository=owner%2Fexample-repo">Install a theme</a>.' );
+		yield 'theme subfolder on Install a plugin' => array( 'plugin', 'themes/starter', array( 'repo-main/themes/starter/style.css' => $theme ), 'This repository holds a theme. Install it from <a href="https://example.test/wp-admin/admin.php?page=ran-booster-themes-create&amp;provider=gh&amp;return_repository=owner%2Fexample-repo">Install a theme</a>.' );
+		yield 'plugin repository on Install a theme' => array( 'theme', '', array( 'repo-main/forms.php' => $plugin ), 'This repository holds a plugin. Install it from <a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&amp;provider=gh&amp;return_repository=owner%2Fexample-repo">Install a plugin</a>.' );
+		yield 'plugin subfolder on Install a theme' => array( 'theme', 'plugins/forms', array( 'repo-main/plugins/forms/forms.php' => $plugin ), 'This repository holds a plugin. Install it from <a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&amp;provider=gh&amp;return_repository=owner%2Fexample-repo">Install a plugin</a>.' );
+	}
+
+	/**
+	 * #1534: the other type is named, with a link to its Install form, instead of the #928 subfolder field error.
+	 *
+	 * @param array<string, string> $entries
+	 */
+	#[DataProvider( 'other_package_type_cases' )]
+	public function test_an_archive_of_the_other_package_type_links_its_install_form_instead_of_a_field_error(
+		string $type,
+		string $subdirectory,
+		array $entries,
+		string $expected
+	): void {
+		$state      = $this->coordinator_state();
+		$controller = $this->controller_for( $this->validating_coordinator( $this->create_zip( $entries ), $state ) );
+		$messages   = array();
+
+		$result = $controller->perform(
+			$this->stub_dashboard(),
+			'install-' . $type,
+			$this->install_request( $type, $subdirectory, 'main' ),
+			array(),
+			static function ( mixed $message ) use ( &$messages ): void {
+				$messages[] = $message;
+			}
+		);
+
+		self::assertFalse( $result );
+		self::assertSame( 0, $state['installed_count'] );
+		self::assertSame( DeploymentOutcome::CODE_PACKAGE_TYPE_MISMATCH, $state['last_outcome_code'] );
+		self::assertNull( ( 'plugin' === $type ? PackagePagePresenter::plugin() : PackagePagePresenter::theme() )->take_install_subdirectory_error() );
+		self::assertCount( 1, $messages );
+		self::assertIsArray( $messages[0] );
+		self::assertSame( 'ran_booster_deployment_failed', $messages[0]['code'] ?? null );
+		self::assertIsString( $messages[0]['message'] ?? null );
+		self::assertStringStartsWith( $expected . ' Reference: <code>', $messages[0]['message'] );
+		self::assertStringNotContainsString( 'has no ' . $type . ' header', $messages[0]['message'] );
+	}
+
 	public function test_typed_path_and_branch_with_html_characters_are_safely_escaped(): void {
 		$path   = 'plugins/<script>alert("x")</script>&\'quote/my-plugin';
 		$branch = 'feat/<tag>&"main\'';

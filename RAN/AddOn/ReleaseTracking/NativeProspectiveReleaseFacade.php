@@ -63,6 +63,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		'release_version_mismatch',
 		'package_identity_mismatch',
 		'release_identity_mismatch',
+		'package_type_mismatch',
 	);
 
 	private readonly ProspectiveReleaseCandidateReader $candidate_reader;
@@ -238,7 +239,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			return ProspectiveReleaseResult::failure( 'unable_to_check' );
 		}
 
-		return $this->run_inspect( $capabilities, $type, $decoded, $release_id, $tag, $channel );
+		return $this->run_inspect( $capabilities, $type, $decoded, $release_id, $tag, $channel, true );
 	}
 
 	/**
@@ -274,8 +275,9 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	 * @param array{inspector: RepositoryReleaseInspector, metadata: RepositoryReleaseMetadata} $capabilities
 	 * @param DecodedRepositoryRequest                                                          $target
 	 * @param 'stable'|'prerelease'                                                             $channel
+	 * @param bool                                                                              $name_other_type Whether a missing header is checked against the other package type, for the Install form.
 	 */
-	private function run_inspect( array $capabilities, string $type, array $target, string $release_id, string $tag, string $channel ): ProspectiveReleaseResult {
+	private function run_inspect( array $capabilities, string $type, array $target, string $release_id, string $tag, string $channel, bool $name_other_type = false ): ProspectiveReleaseResult {
 		try {
 			$reference  = RepositoryReference::from_descriptor(
 				$this->repositories->resolve_repository(
@@ -319,6 +321,23 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				)
 			);
 		} catch ( RepositoryReleaseInspectionRejected $rejection ) {
+			$detail = RepositoryReleaseInspectionRejected::INCOMPATIBLE === $rejection->reason
+				&& is_string( $rejection->detail )
+				&& in_array( $rejection->detail, self::INSPECTION_REJECTION_REASONS, true )
+					? $rejection->detail
+					: null;
+			if ( $name_other_type && 'package_header_missing' === $detail
+				&& $this->holds_other_type( $capabilities['inspector'], $type, $reference, $release_id, $tag, $channel ) ) {
+				$detail = 'package_type_mismatch';
+				BoosterLogger::log(
+					'release inspection found the other package type',
+					array(
+						'operation'    => 'inspect_release',
+						'outcome_code' => $detail,
+						'provider'     => $target['provider'],
+					)
+				);
+			}
 			return ProspectiveReleaseResult::failure(
 				match ( $rejection->reason ) {
 					RepositoryReleaseInspectionRejected::NO_RELEASES => 'no_releases',
@@ -326,11 +345,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 					RepositoryReleaseInspectionRejected::INCOMPATIBLE => 'release_invalid',
 					default => 'unable_to_check',
 				},
-				RepositoryReleaseInspectionRejected::INCOMPATIBLE === $rejection->reason
-				&& is_string( $rejection->detail )
-				&& in_array( $rejection->detail, self::INSPECTION_REJECTION_REASONS, true )
-					? array( 'rejection_reason' => $rejection->detail )
-					: array()
+				null === $detail ? array() : array( 'rejection_reason' => $detail )
 			);
 		} catch ( Throwable $failure ) {
 			BoosterLogger::log_provider_failure(
@@ -343,6 +358,25 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			);
 			return ProspectiveReleaseResult::failure( 'unable_to_check' );
 		}
+	}
+
+	/**
+	 * Whether the provider's inspection of the same release as the other package type finds that type's header (#1534).
+	 *
+	 * Runs only after a missing-header rejection, so the provider's own validator stays the one definition of each type.
+	 * A rejection that names a later header check (Update URI, version, compatibility) still means the header was found.
+	 */
+	private function holds_other_type( RepositoryReleaseInspector $inspector, string $type, RepositoryReference $reference, string $release_id, string $tag, string $channel ): bool {
+		try {
+			$inspection = $inspector->inspect_release( 'theme' === $type ? 'plugin' : 'theme', $reference, $release_id, $tag, $channel );
+		} catch ( RepositoryReleaseInspectionRejected $rejection ) {
+			return RepositoryReleaseInspectionRejected::INCOMPATIBLE === $rejection->reason
+				&& in_array( $rejection->detail, array( 'package_update_uri_missing', 'package_update_uri_invalid', 'release_version_mismatch', 'package_compatibility_invalid', 'package_header_ambiguous' ), true );
+		} catch ( Throwable ) {
+			return false;
+		}
+
+		return $release_id === $inspection->provider_release_id && hash_equals( $tag, $inspection->tag );
 	}
 
 	/**

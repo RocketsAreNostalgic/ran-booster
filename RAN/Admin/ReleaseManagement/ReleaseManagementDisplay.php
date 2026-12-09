@@ -1893,6 +1893,7 @@ final class ReleaseManagementDisplay {
 			data-ran-booster-release-ajax-url="<?php echo esc_url( admin_url( 'admin-ajax.php' ) ); ?>"
 			data-ran-booster-release-admin-post-url="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"
 			data-ran-booster-release-type="<?php echo esc_attr( $type ); ?>"
+			data-ran-booster-release-other-install-url="<?php echo esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster-' . ( 'theme' === $type ? 'plugins' : 'themes' ) . '-create' ); ?>"
 			data-ran-booster-release-supported-providers="<?php echo esc_attr( implode( ',', $supported_providers ) ); ?>"
 			data-ran-booster-release-candidates-nonce="<?php echo esc_attr( $candidates_nonce ?? '' ); ?>"
 			data-ran-booster-release-inspect-nonce="<?php echo esc_attr( $inspect_nonce ?? '' ); ?>"
@@ -2415,6 +2416,11 @@ final class ReleaseManagementDisplay {
 			'provider_credential_unavailable', 'provider_credential_rejected', 'provider_access_denied' => __( 'The Git provider rejected access to this repository. Check the saved credential and try again.', 'ran-booster' ),
 			'provider_failed' => __( 'The Git provider could not supply the branch archive. Try again.', 'ran-booster' ),
 			'archive_download_failed', 'archive_integrity_failed', 'archive_zip_invalid', 'archive_layout_invalid', 'archive_path_unsafe', 'archive_path_collision', 'archive_entry_invalid', 'archive_entry_limit', 'archive_encrypted', 'archive_entry_unsupported', 'archive_compressed_too_large', 'archive_expanded_too_large', 'archive_url_invalid', 'archive_revision_invalid', 'archive_cleanup_failed', 'archive_limit_invalid' => __( 'The branch archive failed Booster’s safety and integrity checks. No files were changed.', 'ran-booster' ),
+			'package_type_mismatch' => match ( $type ) {
+				'theme' => __( 'The selected branch holds a plugin, not a theme. Check the branch and subdirectory. No files were changed.', 'ran-booster' ),
+				'plugin' => __( 'The selected branch holds a theme, not a plugin. Check the branch and subdirectory. No files were changed.', 'ran-booster' ),
+				default => __( 'The selected branch does not contain a compatible installable build for this package. No files were changed.', 'ran-booster' ),
+			},
 			'package_subdirectory_missing', 'package_plugin_missing', 'package_theme_missing', 'package_multiple_plugins', 'package_identity_mismatch', 'package_header_missing', 'package_header_unreadable', 'package_version_missing', 'package_version_invalid', 'package_compatibility_invalid', 'package_requires_newer_php', 'package_requires_newer_wordpress', 'package_single_file_unsupported' => __( 'The selected branch does not contain a compatible installable build for this package. No files were changed.', 'ran-booster' ),
 			'deployment_zip_extension_missing', 'deployment_filesystem_unsupported', 'deployment_directory_unwritable', 'deployment_disk_space_low', 'deployment_maintenance_active', 'policy_blocked' => __( 'This site could not prepare the branch installation. No files were changed.', 'ran-booster' ),
 			'source_paused' => __( 'Updates are paused by a site setting. No files were changed.', 'ran-booster' ),
@@ -2533,7 +2539,7 @@ final class ReleaseManagementDisplay {
 	}
 
 	private function is_diagnostic_code( string $code ): bool {
-		if ( in_array( $code, array( 'release_repository_conflict', 'repository_release_owner_exists', 'release_changed', 'release_selection_changed', 'release_invalid', 'release_older', 'package_already_exists' ), true ) ) {
+		if ( in_array( $code, array( 'release_repository_conflict', 'repository_release_owner_exists', 'release_changed', 'release_selection_changed', 'release_invalid', 'release_older', 'package_already_exists', 'package_type_mismatch' ), true ) ) {
 			return false;
 		}
 		return str_starts_with( $code, 'package_' )

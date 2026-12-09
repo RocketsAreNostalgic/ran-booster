@@ -59,6 +59,7 @@ final readonly class DeploymentOutcome {
 	public const CODE_PACKAGE_PLUGIN_MISSING            = 'package_plugin_missing';
 	public const CODE_PACKAGE_THEME_MISSING             = 'package_theme_missing';
 	public const CODE_PACKAGE_MULTIPLE_PLUGINS          = 'package_multiple_plugins';
+	public const CODE_PACKAGE_TYPE_MISMATCH             = 'package_type_mismatch';
 	public const CODE_PACKAGE_IDENTITY_MISMATCH         = 'package_identity_mismatch';
 	public const CODE_PACKAGE_SINGLE_FILE_UNSUPPORTED   = 'package_single_file_unsupported';
 	public const CODE_DEPLOYMENT_ZIP_EXTENSION_MISSING  = 'deployment_zip_extension_missing';
@@ -136,6 +137,7 @@ final readonly class DeploymentOutcome {
 		self::CODE_PACKAGE_PLUGIN_MISSING            => DeploymentState::FAILED,
 		self::CODE_PACKAGE_THEME_MISSING             => DeploymentState::FAILED,
 		self::CODE_PACKAGE_MULTIPLE_PLUGINS          => DeploymentState::FAILED,
+		self::CODE_PACKAGE_TYPE_MISMATCH             => DeploymentState::FAILED,
 		self::CODE_PACKAGE_IDENTITY_MISMATCH         => DeploymentState::FAILED,
 		self::CODE_PACKAGE_SINGLE_FILE_UNSUPPORTED   => DeploymentState::FAILED,
 		self::CODE_DEPLOYMENT_ZIP_EXTENSION_MISSING  => DeploymentState::FAILED,

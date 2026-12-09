@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "0f671c4031d3d0016525a2ad29fac7b6",
+    "content-hash": "79360cb5ac4ea0b5acab321308d42d9b",
     "packages": [
         {
             "name": "ran/booster-github-provider",
@@ -225,16 +225,16 @@
         },
         {
             "name": "ran/wp-branch-updater",
-            "version": "v1.0.0-beta.20",
+            "version": "v1.0.0-beta.21",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-wp-branch-updater.git",
-                "reference": "dbb30d5247e5e74cf7336a5a68698fb67b0f4526"
+                "reference": "ca53f911e114c0232dc624869f10ac114d7417c2"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-wp-branch-updater/zipball/dbb30d5247e5e74cf7336a5a68698fb67b0f4526",
-                "reference": "dbb30d5247e5e74cf7336a5a68698fb67b0f4526",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-wp-branch-updater/zipball/ca53f911e114c0232dc624869f10ac114d7417c2",
+                "reference": "ca53f911e114c0232dc624869f10ac114d7417c2",
                 "shasum": ""
             },
             "require": {
@@ -297,6 +297,9 @@
                 "test:reasons-wordpress": [
                     "@php tests/failure-reasons-wordpress.php"
                 ],
+                "test:chrooted-filesystem": [
+                    "@php tests/chrooted-wp-filesystem.php"
+                ],
                 "standards": [
                     "phpcs --standard=.phpcs.xml -s && phpcs --standard=.phpcs-cli-compat.xml -s"
                 ],
@@ -336,6 +339,7 @@
                     "@test:screening",
                     "@test:reasons",
                     "@test:reasons-wordpress",
+                    "@test:chrooted-filesystem",
                     "@test:release-control"
                 ],
                 "test:naming": [
@@ -357,7 +361,7 @@
                 "security": "https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-wp-branch-updater"
             },
-            "time": "2026-11-24T23:51:35+00:00"
+            "time": "2026-12-09T11:36:57+00:00"
         },
         {
             "name": "ran/wp-release-updater",

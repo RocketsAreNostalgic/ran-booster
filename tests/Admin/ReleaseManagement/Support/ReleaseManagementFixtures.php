@@ -42,7 +42,8 @@ final class ReleaseManagementFixture {
 			array( $tracking, 'lookup_return_branch' ),
 			array( $tracking, 'read_switch_check' ),
 			array( $tracking, 'save_switch_check' ),
-			array( $tracking, 'check_switch_readiness' )
+			array( $tracking, 'check_switch_readiness' ),
+			array( $tracking, 'set_deployment_policy_manual' )
 		);
 	}
 

@@ -404,6 +404,13 @@ final class ReleaseManagementDisplay {
 				<noscript>
 					<?php if ( array() !== $browse_candidates ) { ?>
 						<?php $browse_choice_labels = $this->release_choice_labels( $browse_candidates, $status ); ?>
+						<?php
+						$has_blocked_older = 'manual' !== ( $status?->deployment_policy() ?? '' )
+							&& array() !== array_filter(
+								$browse_candidates,
+								static fn ( array $candidate ): bool => 'older' === ( $candidate['version_relationship'] ?? '' )
+							);
+						?>
 						<fieldset class="ran-booster-release-candidates" disabled>
 							<?php foreach ( $browse_candidates as $candidate_index => $candidate ) { ?>
 								<label class="ran-booster-release-candidate">
@@ -412,6 +419,9 @@ final class ReleaseManagementDisplay {
 								</label>
 							<?php } ?>
 						</fieldset>
+						<?php if ( $has_blocked_older ) { ?>
+							<p><?php esc_html_e( 'Older releases need Updates set to Manual.', 'ran-booster' ); ?></p>
+						<?php } ?>
 					<?php } ?>
 					<?php if ( '' !== $browse_message ) { ?>
 						<p role="status"><?php echo esc_html( $browse_message ); ?></p>
@@ -1149,7 +1159,7 @@ final class ReleaseManagementDisplay {
 		<?php
 	}
 
-	private function native_update_url( ReleaseTrackingStatus $status ): string {
+	public function native_update_url( ReleaseTrackingStatus $status ): string {
 		$type       = $status->type();
 		$identifier = $status->identifier();
 		if ( 'plugin' === $type ) {
@@ -2308,7 +2318,18 @@ final class ReleaseManagementDisplay {
 			'release_repository_conflict',
 			'repository_release_owner_exists' => __( 'Releases require exclusive use of this repository. Stop managing the other packages in Booster before switching; their files can stay installed.', 'ran-booster' ),
 			'chosen_installed' => __( 'The chosen release was installed.', 'ran-booster' ),
+			'chosen_installed_manual_set' => __( 'The chosen release was installed. Updates are set to Manual.', 'ran-booster' ),
 			'confirmation_changed' => __( 'The release or installed version changed. Inspect the release again.', 'ran-booster' ),
+			'confirmation_changed_manual_set' => __( 'The release or installed version changed. Inspect the release again. Updates stayed on Manual.', 'ran-booster' ),
+			'install_refused_manual_set' => __( 'The chosen release was not installed. Updates stayed on Manual.', 'ran-booster' ),
+			'install_failed_manual_set' => __( 'The install request could not be completed. Review installed packages before retrying because the final state was not reported. Updates stayed on Manual.', 'ran-booster' ),
+			'chosen_forced_off' => __( 'Updates are turned off by this site\'s configuration. No settings were changed.', 'ran-booster' ),
+			'chosen_blocked' => __( 'Resolve the repository notice above before installing a release. No settings were changed.', 'ran-booster' ),
+			'chosen_ineligible' => __( 'The installed plugin or theme identity is not eligible for published release tracking. No settings were changed.', 'ran-booster' ),
+			'chosen_self_target' => __( 'Booster itself cannot be installed from this picker. Use WordPress Updates instead. No settings were changed.', 'ran-booster' ),
+			'chosen_native_offer' => __( 'This release is the update WordPress offers, so it installs as an update. No settings were changed.', 'ran-booster' ),
+			'chosen_older_manual_required' => __( 'Older releases need Updates set to Manual. No settings were changed.', 'ran-booster' ),
+			'chosen_lock_unavailable' => __( 'The WordPress package updater lock is busy. Wait for any running update or deployment to finish, then try again. No settings were changed.', 'ran-booster' ),
 			'installed' => __( 'The published release was installed and is now managed by Booster. WordPress activation was not changed.', 'ran-booster' ),
 			'release_enabled' => $this->switch_enabled_message( $status ),
 			'switch_failed_unchanged' => $this->switch_failed_unchanged_message( $type, $status ),

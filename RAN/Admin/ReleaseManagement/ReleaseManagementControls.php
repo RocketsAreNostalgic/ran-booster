@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin\ReleaseManagement;
 
+use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
@@ -79,6 +80,7 @@ final class ReleaseManagementControls {
 	 * @param (callable(string,string):?StoredSwitchCheckRecord)|null $switch_check_reader
 	 * @param (callable(string,string,array<string,mixed>,?int,?array{target:string,profile:string}):void)|null $switch_check_writer
 	 * @param (callable(string,string,int,string,string):array<string,mixed>)|null $switch_readiness_checker
+	 * @param (callable(string,string,int,string):string)|null $set_manual_policy
 	 */
 	public function __construct(
 		ReleaseTrackingFacade $releases,
@@ -97,7 +99,8 @@ final class ReleaseManagementControls {
 		?callable $return_branch_lookup = null,
 		?callable $switch_check_reader = null,
 		?callable $switch_check_writer = null,
-		?callable $switch_readiness_checker = null
+		?callable $switch_readiness_checker = null,
+		?callable $set_manual_policy = null
 	) {
 		$this->display  = new ReleaseManagementDisplay();
 		$this->tracking = new ReleaseTrackingOperations(
@@ -114,7 +117,11 @@ final class ReleaseManagementControls {
 			$switch_readiness_checker
 		);
 
-		$this->managed_browser = new ManagedReleaseBrowserOperations( $managed_browser, $releases );
+		$this->managed_browser = new ManagedReleaseBrowserOperations(
+			$managed_browser,
+			$releases,
+			$set_manual_policy ?? ( $releases instanceof NativeReleaseTrackingFacade ? $releases->set_deployment_policy_manual( ... ) : null )
+		);
 
 		$this->prospective_operations = new ProspectiveReleaseOperations( $prospective, $read_candidates );
 
@@ -1022,11 +1029,11 @@ final class ReleaseManagementControls {
 			? $this->release_channel_from( $request )
 			: '';
 		if ( 'install_chosen' === $operation && '' !== $type && '' !== $identifier && $revision > 0
-			&& current_user_can( 'manage_options' ) && current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' )
-			&& ! $this->updates_forced_off_for_display() ) {
-			$channel = $this->release_channel_from( $request );
-			$code    = $this->request_boundary( fn (): string => $this->managed_browser->install_chosen( $type, $identifier, $revision, $channel, $request ), 'install_failed' );
-			$outcome = $this->package_outcome( $type, $identifier, $code, 'chosen_installed' === $code );
+			&& current_user_can( 'manage_options' ) && current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) ) {
+			$channel            = $this->release_channel_from( $request );
+			$updates_forced_off = $this->updates_forced_off_for_display();
+			$code               = $this->request_boundary( fn (): string => $this->managed_browser->install_chosen( $type, $identifier, $revision, $channel, $request, $updates_forced_off ), 'install_failed' );
+			$outcome            = $this->package_outcome( $type, $identifier, $code, in_array( $code, array( 'chosen_installed', 'chosen_installed_manual_set' ), true ) );
 		}
 
 		$operations = array( 'enable', 'refresh', 'change_channel', 'return_to_branch' );
@@ -1996,11 +2003,12 @@ final class ReleaseManagementControls {
 		$release_id = is_string( $request['release_id'] ?? null ) ? wp_unslash( $request['release_id'] ) : '';
 		$tag        = is_string( $request['release_tag'] ?? null ) ? wp_unslash( $request['release_tag'] ) : '';
 
-		$view_source = $request['view_source'] ?? '';
-		$outcome     = $this->request_boundary(
+		$view_source        = $request['view_source'] ?? '';
+		$updates_forced_off = $this->updates_forced_off_for_display();
+		$outcome            = $this->request_boundary(
 			fn (): array => 'list_candidates' === $operation
 				? $this->managed_browser->list_candidates( $type, $identifier, $revision, $channel, $nonce, 'branch' === $view_source )
-				: $this->managed_browser->inspect( $type, $identifier, $revision, $release_id, $tag, $channel, $nonce, $action ),
+				: $this->managed_browser->inspect( $type, $identifier, $revision, $release_id, $tag, $channel, $nonce, $action, $updates_forced_off ),
 			array(
 				'code'       => 'unable_to_check',
 				'successful' => false,
@@ -2008,8 +2016,14 @@ final class ReleaseManagementControls {
 			)
 		);
 
-		if ( ! empty( $outcome['data']['chosen_install'] ) && $this->updates_forced_off_for_display() ) {
-			unset( $outcome['data']['chosen_install'] );
+		if ( 'inspect_candidate' === $operation && $outcome['successful'] && 'native_offer' === ( $outcome['data']['chosen_refusal'] ?? '' ) ) {
+			$status = $this->request_boundary( fn (): ?ReleaseTrackingStatus => $this->tracking->status( $type, $identifier, $revision ), null );
+			if ( null !== $status ) {
+				$action_url = $this->display->native_update_url( $status );
+				if ( '' !== $action_url ) {
+					$outcome['data']['native_update_url'] = html_entity_decode( $action_url, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+				}
+			}
 		}
 
 		$outcome['data'] = $this->lookup_data( $outcome['code'], $outcome['data'] );

@@ -848,7 +848,57 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		activeReview = null;
 		chosenHost?.replaceChildren();
 	};
-	const showChosen = (fields, relationship, version, body, footer) => {
+	const hasValidChosenFields = (
+		fields,
+		candidate,
+		version,
+		installedVersion
+	) =>
+		Boolean(
+			fields?._wpnonce &&
+			fields.release_id === candidate.release_id &&
+			fields.release_tag === candidate.tag &&
+			fields.release_version === version &&
+			fields.artifact_identity &&
+			fields.artifact_sha256 &&
+			fields.installed_version === installedVersion
+		);
+	const resolveNativeUpdateUrl = (responseData) => {
+		const footerLink =
+			managedBrowser
+				.closest?.('#ran-booster-advanced-source-settings')
+				?.querySelector?.(
+					'[data-ran-booster-managed-release-native-update]'
+				) ||
+			document.querySelector?.(
+				'[data-ran-booster-managed-release-native-update]'
+			) ||
+			null;
+		const footerHref =
+			footerLink &&
+			!footerLink.disabled &&
+			footerLink.getAttribute?.('aria-disabled') !== 'true'
+				? footerLink.getAttribute?.('href') || ''
+				: '';
+		const rawUrl = responseData?.native_update_url || footerHref;
+		if (!rawUrl) {
+			return '';
+		}
+		try {
+			const parsed = new URL(rawUrl, window.location.href);
+			return parsed.origin === window.location.origin ? parsed.href : '';
+		} catch {
+			return '';
+		}
+	};
+	const showChosen = (
+		fields,
+		relationship,
+		version,
+		body,
+		footer,
+		labelOverride = ''
+	) => {
 		const form = document.createElement('form');
 		form.className = 'ran-booster-switch-confirmation__form';
 		form.id = 'ran-booster-managed-release-form-' + ++managedReleaseFormId;
@@ -905,7 +955,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			);
 			form.append(warning, label);
 		}
-		if (relationship === 'same') {
+		if (labelOverride) {
+			button.textContent = labelOverride;
+		} else if (relationship === 'same') {
 			button.textContent = sprintf(
 				/* translators: %s: selected release version. */
 				wp.i18n._x(
@@ -1095,33 +1147,24 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				version
 			);
 			if (
-				fields?._wpnonce &&
-				fields.release_id === candidate.release_id &&
-				fields.release_tag === candidate.tag &&
-				fields.release_version === version &&
-				fields.artifact_identity &&
-				fields.artifact_sha256 &&
-				fields.installed_version === response.data.installed_version
+				hasValidChosenFields(
+					fields,
+					candidate,
+					version,
+					response.data.installed_version
+				)
 			) {
 				handle.setTitle(
 					showChosen(fields, relationship, version, body, footer)
 				);
 			} else {
-				const reason = document.createElement('p');
-				reason.textContent =
-					relationship === 'same'
-						? __(
-								'This release matches the installed version. Reinstallation is unavailable.',
-								'ran-booster'
-							)
-						: __(
-								'This release passed inspection. Installation from this picker is unavailable.',
-								'ran-booster'
-							);
-				body.append(reason);
+				const refusal = response.data.chosen_refusal || '';
 				const screenUrl =
 					managedBrowser.dataset.ranBoosterManagedReleaseWordpressUrl;
-				if (relationship === 'newer' && screenUrl) {
+				const appendScreenLink = () => {
+					if (!screenUrl) {
+						return;
+					}
 					const link = document.createElement('a');
 					link.href = screenUrl;
 					link.textContent =
@@ -1130,6 +1173,152 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 							? __('Open WordPress Themes', 'ran-booster')
 							: __('Open WordPress Plugins', 'ran-booster');
 					body.append(link);
+				};
+				if (refusal === 'native_offer') {
+					const nativeUrl = resolveNativeUpdateUrl(response.data);
+					if (nativeUrl) {
+						const updateLabel = sprintf(
+							/* translators: %s: release version. */
+							__('Update to %s', 'ran-booster'),
+							version
+						);
+						const updateLink = document.createElement('a');
+						updateLink.className = (
+							review.className ||
+							'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-outline'
+						).replace(
+							/\bran-wp-ui-reset-button\b/,
+							'ran-wp-ui-reset-a'
+						);
+						updateLink.classList?.remove?.('is-outline');
+						updateLink.classList?.add?.('is-solid');
+						updateLink.href = nativeUrl;
+						updateLink.setAttribute('href', nativeUrl);
+						updateLink.setAttribute(
+							'data-ran-booster-review-native-update',
+							''
+						);
+						updateLink.textContent = updateLabel;
+						footer.append(updateLink);
+					} else {
+						appendScreenLink();
+					}
+				} else if (refusal === 'manual_required') {
+					const reason = document.createElement('p');
+					if (relationship === 'older') {
+						reason.textContent = __(
+							'Older releases need Updates set to Manual.',
+							'ran-booster'
+						);
+						body.append(reason);
+					} else {
+						const trackForm =
+							host?.querySelector?.(
+								'form.ran-booster-release-channel-form'
+							) ||
+							document.querySelector?.(
+								'form.ran-booster-release-channel-form'
+							);
+						const policy =
+							response.data.deployment_policy ||
+							trackForm?.dataset
+								?.ranBoosterReleaseChannelPolicy ||
+							'';
+						reason.textContent =
+							policy === 'automatic'
+								? __(
+										"This release passed inspection. Choosing a release needs Updates set to Manual, so WordPress doesn't replace it with the newest release.",
+										'ran-booster'
+									)
+								: __(
+										'This release passed inspection. Choosing a release needs Updates set to Manual.',
+										'ran-booster'
+									);
+						body.append(reason);
+						const manualFields = response.data.manual_install;
+						if (
+							manualFields?.switch_to_manual === '1' &&
+							hasValidChosenFields(
+								manualFields,
+								candidate,
+								version,
+								response.data.installed_version
+							)
+						) {
+							const manualLabel =
+								relationship === 'same'
+									? sprintf(
+											/* translators: %s: selected release version. */
+											__(
+												'Set to Manual and reinstall %s',
+												'ran-booster'
+											),
+											version
+										)
+									: sprintf(
+											/* translators: %s: selected release version. */
+											__(
+												'Set to Manual and install %s',
+												'ran-booster'
+											),
+											version
+										);
+							showChosen(
+								manualFields,
+								relationship,
+								version,
+								body,
+								footer,
+								manualLabel
+							);
+						}
+					}
+				} else {
+					const refusalMessages = {
+						forced_off: __(
+							"Updates are turned off by this site's configuration.",
+							'ran-booster'
+						),
+						blocked: __(
+							'Resolve the repository notice above before reviewing a release.',
+							'ran-booster'
+						),
+						ineligible: __(
+							'The installed plugin or theme identity is not eligible for published release tracking.',
+							'ran-booster'
+						),
+						source_changed: __(
+							'Package settings changed after this browser page was opened. Refresh the page, review the current settings, then try again.',
+							'ran-booster'
+						),
+						self_target: __(
+							'Booster itself cannot be installed from this picker. Use WordPress Updates instead.',
+							'ran-booster'
+						),
+					};
+					const reason = document.createElement('p');
+					if (Object.hasOwn(refusalMessages, refusal)) {
+						reason.textContent = refusalMessages[refusal];
+						body.append(reason);
+						if (refusal === 'self_target') {
+							appendScreenLink();
+						}
+					} else {
+						reason.textContent =
+							relationship === 'same'
+								? __(
+										'This release matches the installed version. Reinstallation is unavailable.',
+										'ran-booster'
+									)
+								: __(
+										'This release passed inspection. Installation from this picker is unavailable.',
+										'ran-booster'
+									);
+						body.append(reason);
+						if (relationship === 'newer') {
+							appendScreenLink();
+						}
+					}
 				}
 			}
 		} catch {

@@ -47,8 +47,13 @@ use Throwable;
  * @phpstan-import-type DecodedRepositoryRequest from PackageRepositoryRequestResolver
  */
 final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
-	/** @var list<string> */
-	private const INSPECTION_REJECTION_REASONS = array(
+	/**
+	 * Closed set of prospective inspection rejection reasons surfaced to the Install UI.
+	 *
+	 * @internal
+	 * @var list<string>
+	 */
+	public const INSPECTION_REJECTION_REASONS = array(
 		'digest_missing',
 		'package_asset_missing',
 		'package_asset_ambiguous',
@@ -132,7 +137,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			throw new InvalidArgumentException( 'The prospective release nonce scope is invalid.' );
 		}
 
-		$this->assert_install_intent( $type, $expected_identifier, $initial_policy );
+		$this->assert_install_intent( $type, $expected_identifier );
 		if ( 'install' !== $operation && ( null !== $expected_identifier || DeploymentPolicy::MANUAL !== $initial_policy ) ) {
 			throw new InvalidArgumentException( 'The prospective review scope is invalid.' );
 		}
@@ -938,7 +943,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			return ProspectiveReleaseResult::failure( 'forbidden' );
 		}
 		try {
-			$this->assert_install_intent( $type, $expected_identifier, $initial_policy );
+			$this->assert_install_intent( $type, $expected_identifier );
 			if ( null !== $nonce && ( '' === $nonce || ! ( $this->verify_nonce )( $nonce, $this->nonce_action( $operation, $type, $expected_identifier, $initial_policy ) ) ) ) {
 				return ProspectiveReleaseResult::failure( 'forbidden' );
 			}
@@ -990,11 +995,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			: null;
 	}
 
-	private function assert_install_intent( string $type, ?string $identifier, DeploymentPolicy $policy ): void {
-		if ( ! in_array( $policy, array( DeploymentPolicy::MANUAL, DeploymentPolicy::DISABLED ), true )
-			|| ( DeploymentPolicy::DISABLED === $policy && null === $identifier ) ) {
-			throw new InvalidArgumentException( 'The initial deployment policy is invalid.' );
-		}
+	private function assert_install_intent( string $type, ?string $identifier ): void {
 		if ( null === $identifier ) {
 			return;
 		}

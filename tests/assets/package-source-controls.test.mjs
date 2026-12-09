@@ -499,7 +499,8 @@ test('source and install controls wait for a found repository and re-mute on rep
 			state.installButtons.every((button) => button.disabled),
 			true
 		);
-		assert.equal(state.release.attributes.get('aria-pressed'), 'true');
+		assert.equal(state.release.attributes.get('aria-pressed'), 'false');
+		assert.equal(state.branch.attributes.get('aria-pressed'), 'false');
 		assert.equal(state.branchInput.value, 'develop');
 		assert.equal(state.subdirectoryInput.value, 'packages/demo');
 	} finally {
@@ -687,7 +688,7 @@ test('install summary aside stays synchronized across provider, credential, bran
 		});
 		assert.equal(
 			state.summary.sourceValue.textContent,
-			'Releases · Preview'
+			'Releases · Preview track'
 		);
 		assert.equal(
 			state.summary.sourceMeta.textContent,

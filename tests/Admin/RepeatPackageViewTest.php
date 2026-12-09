@@ -548,7 +548,7 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Choose when Booster may update this package.', $html );
 		self::assertStringContainsString( 'ran-booster-package-settings--create', $html );
 		self::assertStringContainsString( 'ran-booster-settings-section', $html );
-		self::assertStringContainsString( '>Repository configuration</h3>', $html );
+		self::assertStringContainsString( '>Repository</h3>', $html );
 		self::assertStringContainsString( 'ran-booster-settings-fields', $html );
 		self::assertStringNotContainsString( 'class="form-table"', $html );
 		self::assertStringNotContainsString( 'data-ran-booster-provider-trust-notice', $html, 'Bundled GitHub renders no provider trust notice.' );
@@ -630,7 +630,7 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Leave blank to use the repository', $html );
 		self::assertMatchesRegularExpression( '/class="ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid" aria-describedby="ran-booster-link-installed-help"/', $html );
 		self::assertSame(
-			array( 'Repository configuration', 'Update source', 'Package operation' ),
+			array( 'Repository', 'Update source', 'Updates' ),
 			$this->h3_headings( $html ),
 			$package_view->get_type()
 		);
@@ -1527,6 +1527,7 @@ final class RepeatPackageViewTest extends TestCase {
 		$package_view           = PackagePagePresenter::plugin();
 		$package_source_mode    = 'create';
 		$package_source_view    = 'branch';
+		$repository_found       = true;
 		$package_source_choices = array(
 			'branch'        => array(
 				'heading'           => 'Branch',
@@ -1552,7 +1553,10 @@ final class RepeatPackageViewTest extends TestCase {
 			'/data-ran-booster-source-choice="release_asset"[^>]*aria-disabled="true"|aria-disabled="true"[^>]*data-ran-booster-source-choice="release_asset"/',
 			$html
 		);
-		self::assertStringContainsString( 'title="Published releases require the repository root."', $html );
+		self::assertStringContainsString( 'aria-labelledby="ran-booster-source-tab-release_asset-heading"', $html );
+		self::assertStringContainsString( 'aria-describedby="ran-booster-source-tab-release_asset-description"', $html );
+		self::assertStringContainsString( 'id="ran-booster-source-tab-release_asset-description" data-ran-booster-source-description>Published releases require the repository root.</small>', $html );
+		self::assertStringNotContainsString( ' title="', $html );
 		self::assertStringNotContainsString( 'aria-controls=', $html );
 		self::assertStringNotContainsString( ' disabled=', $html );
 	}
@@ -1672,9 +1676,10 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringNotContainsString( 'through WordPress', $html );
 		self::assertStringNotContainsString( 'Deploy when new packages are released.', $html, 'The pane strapline never doubles the card sub-lines.' );
 		if ( 'create' === $mode ) {
-			self::assertStringContainsString( 'Deploy published releases.', $html );
-			self::assertStringContainsString( 'Follows the repository&#039;s default branch. Deploy manually or on Push-to-Deploy.', $html );
-			self::assertStringContainsString( '<span class="ran-booster-source-choice__meta" data-ran-booster-source-meta hidden></span>', $html );
+			self::assertStringContainsString( 'Install from published releases.', $html );
+			self::assertStringContainsString( 'Follows the repository&#039;s default branch.', $html );
+			self::assertStringContainsString( 'Installs the files as committed. Booster runs no build steps, so built assets must be committed, or you will need to trigger this process manually.', $html );
+			self::assertStringContainsString( '<span id="ran-booster-source-tab-release_asset-meta" class="ran-booster-source-choice__meta" data-ran-booster-source-meta hidden></span>', $html );
 		} else {
 			self::assertStringNotContainsString( 'data-ran-booster-source-meta', $html );
 			self::assertStringNotContainsString( 'ran-booster-source-choice__meta', $html );

@@ -718,6 +718,38 @@
 					);
 				};
 
+				const renderSummaryBadge = function (container, label, intent) {
+					if (!container) {
+						return;
+					}
+					if (!label) {
+						if (typeof container.replaceChildren === 'function') {
+							container.replaceChildren();
+						} else {
+							container.textContent = '';
+						}
+						container.hidden = true;
+						return;
+					}
+					if (
+						typeof document?.createElement === 'function' &&
+						typeof container.replaceChildren === 'function'
+					) {
+						const pill = document.createElement('span');
+						pill.className = `ran-wp-ui-badge is-${intent}-intent`;
+						pill.setAttribute('data-ran-booster-badge', '');
+						pill.setAttribute(
+							'data-ran-booster-badge-intent',
+							intent
+						);
+						pill.textContent = label;
+						container.replaceChildren(pill);
+					} else {
+						container.textContent = label;
+					}
+					container.hidden = false;
+				};
+
 				const syncInstallSummary = function () {
 					if (!summaryAside) {
 						return;
@@ -726,6 +758,13 @@
 					const activeSource = getActiveSource();
 					const linking = activeSource === 'branch' && isLinking();
 					const repoText = repository.value.trim();
+
+					const repoRow = summaryAside.querySelector(
+						'[data-ran-booster-install-summary-repository]'
+					);
+					if (repoRow) {
+						repoRow.hidden = !repositoryFound;
+					}
 
 					const repoValueEl = summaryAside.querySelector(
 						'[data-ran-booster-install-summary-repository-value]'
@@ -794,6 +833,12 @@
 					const sourceValueEl = summaryAside.querySelector(
 						'[data-ran-booster-install-summary-source-value]'
 					);
+					const sourceLabelEl = summaryAside.querySelector(
+						'[data-ran-booster-install-summary-source-label]'
+					);
+					const sourceBadgeEl = summaryAside.querySelector(
+						'[data-ran-booster-install-summary-source-badge]'
+					);
 					const sourceMetaEl = summaryAside.querySelector(
 						'[data-ran-booster-install-summary-source-meta]'
 					);
@@ -805,15 +850,25 @@
 							releaseSummaryState.channel ||
 							checkedChannel ||
 							'stable';
-						const trackLabel =
+						const trackBadgeLabel =
 							activeChannel === 'prerelease'
-								? __('Preview', 'ran-booster')
-								: __('Stable', 'ran-booster');
-						if (sourceValueEl) {
+								? __('Preview track', 'ran-booster')
+								: __('Stable track', 'ran-booster');
+						if (sourceLabelEl) {
+							sourceLabelEl.textContent = __(
+								'Releases',
+								'ran-booster'
+							);
+							renderSummaryBadge(
+								sourceBadgeEl,
+								trackBadgeLabel,
+								'none'
+							);
+						} else if (sourceValueEl) {
 							sourceValueEl.textContent = sprintf(
 								/* translators: %s: selected release track. */
 								__('Releases · %s', 'ran-booster'),
-								trackLabel
+								trackBadgeLabel
 							);
 						}
 						if (sourceMetaEl) {
@@ -833,7 +888,13 @@
 							}
 						}
 					} else {
-						if (sourceValueEl) {
+						if (sourceLabelEl) {
+							sourceLabelEl.textContent = __(
+								'Branch',
+								'ran-booster'
+							);
+							renderSummaryBadge(sourceBadgeEl, '', 'none');
+						} else if (sourceValueEl) {
 							sourceValueEl.textContent = __(
 								'Branch',
 								'ran-booster'
@@ -876,29 +937,34 @@
 						}
 					}
 
+					const updatesBadgeEl = summaryAside.querySelector(
+						'[data-ran-booster-install-summary-updates-badge]'
+					);
 					const updatesValueEl = summaryAside.querySelector(
 						'[data-ran-booster-install-summary-updates-value]'
 					);
-					if (updatesValueEl) {
+					if (updatesBadgeEl || updatesValueEl) {
 						const policySelect = form.querySelector(
 							'.ran-booster-deployment-policy-input, select[name="ran_booster[deployment_policy]"]'
 						);
 						const policyValue = policySelect?.value || 'manual';
+						let policyLabel = __('Manual', 'ran-booster');
+						let policyIntent = 'informational';
 						if (policyValue === 'automatic') {
-							updatesValueEl.textContent = __(
-								'Automatic',
-								'ran-booster'
-							);
+							policyLabel = __('Automatic', 'ran-booster');
+							policyIntent = 'stable';
 						} else if (policyValue === 'disabled') {
-							updatesValueEl.textContent = __(
-								'Disabled',
-								'ran-booster'
+							policyLabel = __('Disabled', 'ran-booster');
+							policyIntent = 'none';
+						}
+						if (updatesBadgeEl) {
+							renderSummaryBadge(
+								updatesBadgeEl,
+								policyLabel,
+								policyIntent
 							);
-						} else {
-							updatesValueEl.textContent = __(
-								'Manual',
-								'ran-booster'
-							);
+						} else if (updatesValueEl) {
+							updatesValueEl.textContent = policyLabel;
 						}
 					}
 
@@ -911,16 +977,22 @@
 						);
 					}
 
+					const wpBadgeEl = summaryAside.querySelector(
+						'[data-ran-booster-install-summary-wordpress-badge]'
+					);
 					const wpValueEl = summaryAside.querySelector(
 						'[data-ran-booster-install-summary-wordpress-value]'
 					);
 					const wpMetaEl = summaryAside.querySelector(
 						'[data-ran-booster-install-summary-wordpress-meta]'
 					);
-					if (wpValueEl) {
-						wpValueEl.textContent = linking
-							? __('Unchanged', 'ran-booster')
-							: __('Inactive', 'ran-booster');
+					const wpStatusLabel = linking
+						? __('Unchanged', 'ran-booster')
+						: __('Inactive', 'ran-booster');
+					if (wpBadgeEl) {
+						renderSummaryBadge(wpBadgeEl, wpStatusLabel, 'none');
+					} else if (wpValueEl) {
+						wpValueEl.textContent = wpStatusLabel;
 					}
 					if (wpMetaEl) {
 						wpMetaEl.hidden = linking;
@@ -940,6 +1012,20 @@
 					const repositoryFound = isRepositoryFound();
 					if (!repositoryFound) {
 						releaseSummaryState.version = '';
+						sourceControls
+							.querySelectorAll?.(
+								'[data-ran-booster-source-choice]'
+							)
+							?.forEach(function (card) {
+								card.classList?.toggle?.('is-selected', false);
+								card.setAttribute?.('aria-pressed', 'false');
+								const cardBadge = card.querySelector?.(
+									'[data-ran-booster-source-badge]'
+								);
+								if (cardBadge) {
+									renderSummaryBadge(cardBadge, '', 'none');
+								}
+							});
 					}
 					const repositoryValid =
 						repository.value.trim() !== '' &&

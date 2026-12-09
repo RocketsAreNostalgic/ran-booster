@@ -1862,7 +1862,6 @@ final class ReleaseManagementDisplay {
 				</div>
 				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-release-retry hidden><?php esc_html_e( 'Retry release check', 'ran-booster' ); ?></button>
 			</div>
-			<div class="description" data-ran-booster-release-observations role="status" aria-live="polite" hidden></div>
 			<div data-ran-booster-ui-disclosure="package-release-advanced" data-ran-booster-ui-disclosure-density="compact" class="ran-booster-release-advanced-disclosure">
 				<details id="ran-booster-release-advanced-disclosure" class="ran-booster-settings-disclosure ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure>
 					<summary>

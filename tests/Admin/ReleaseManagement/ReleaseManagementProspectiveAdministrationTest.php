@@ -908,7 +908,20 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 		self::assertTrue( $inspected['successful'] );
 		self::assertSame( $fingerprint, $inspected['data']['fingerprint'] ?? null );
 
-		self::assertCount( 2, $seen_lookups );
+		// Real NativeProspectiveReleaseFacade mints policy-bound install nonces for Disabled and Automatic without throwing.
+		foreach ( array( \RAN\Deployment\DeploymentPolicy::DISABLED, \RAN\Deployment\DeploymentPolicy::AUTOMATIC ) as $policy ) {
+			$policy_request                                     = $inspect_request;
+			$policy_request['ran_booster']['deployment_policy'] = $policy->value;
+			$policy_inspected                                   = $controls->process_prospective_request( 'inspect', $policy_request );
+			self::assertTrue( $policy_inspected['successful'], $policy->value );
+			self::assertSame( 'release_ready', $policy_inspected['code'], $policy->value );
+			self::assertSame(
+				'nonce-for-' . $facade->nonce_action( 'install', 'plugin', null, $policy ),
+				$policy_inspected['data']['install_nonce'] ?? null
+			);
+		}
+
+		self::assertCount( 4, $seen_lookups );
 		self::assertSame( $locator, $seen_lookups[0]->locator );
 		self::assertSame( $locator, $seen_lookups[1]->locator );
 

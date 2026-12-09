@@ -989,7 +989,12 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringNotContainsString( 'source-indicator', $settings );
 		self::assertStringNotContainsString( 'nav-tab', $settings );
 		self::assertStringNotContainsString( 'current-source', $settings );
-		self::assertStringNotContainsString( 'StatusBadge', $view );
+		// Edit tabs use SectionTabs::print_in_use_marker(); StatusBadge appears only in the create-mode source cards branch.
+		$content_pos = strpos( $view, 'ran-booster-source-choice__content' );
+		self::assertIsInt( $content_pos );
+		$edit_branch_pos = strpos( $view, '} else {', $content_pos );
+		self::assertIsInt( $edit_branch_pos );
+		self::assertStringNotContainsString( 'StatusBadge', substr( $view, $edit_branch_pos ) );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-source-choices--navigation {', $settings );
 		self::assertStringContainsString( '.ran-booster-admin button.ran-booster-source-choice--navigation {', $settings );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-source-choice--navigation.is-disabled {', $settings );

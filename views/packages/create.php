@@ -294,7 +294,7 @@ $managed_package_url        = '' === $managed_package_identifier
 
 			<section class="ran-booster-settings-section ran-booster-package-operation-settings" aria-labelledby="ran-booster-package-operation-heading">
 				<header class="ran-booster-settings-section__header">
-					<h3 id="ran-booster-package-operation-heading" class="ran-booster-section__title"><?php esc_html_e( 'Package operation', 'ran-booster' ); ?></h3>
+					<h3 id="ran-booster-package-operation-heading" class="ran-booster-section__title"><?php esc_html_e( 'Updates', 'ran-booster' ); ?></h3>
 				</header>
 				<div class="ran-booster-settings-section__body ran-booster-settings-section__body--footed">
 					<fieldset <?php disabled( ! $package_mutation_available ); ?>>
@@ -303,6 +303,7 @@ $managed_package_url        = '' === $managed_package_identifier
 							// The Updates field uses the same layout as the Edit Package operation card; the hint and the pause warning follow the active source.
 							$package_operation_layout      = true;
 							$package_policy_source_toggle  = true;
+							$package_policy_labelled_by    = 'ran-booster-package-operation-heading';
 							$package_operation_notice_html = '';
 							if ( true === ( $package_branch_paused ?? false ) ) {
 								ob_start();
@@ -325,7 +326,7 @@ $managed_package_url        = '' === $managed_package_identifier
 								$package_operation_notice_html = (string) ob_get_clean();
 							}
 							require __DIR__ . '/fields/deployment-policy.php';
-							unset( $package_operation_layout, $package_policy_source_toggle, $package_operation_notice_html );
+							unset( $package_operation_layout, $package_policy_source_toggle, $package_policy_labelled_by, $package_operation_notice_html );
 							?>
 						</div>
 					</fieldset>
@@ -365,28 +366,34 @@ $managed_package_url        = '' === $managed_package_identifier
 	</div>
 
 	<aside class="ran-booster-package-summary ran-booster-summary-grid ran-booster-summary-grid--standalone" aria-label="<?php esc_attr_e( 'Install summary', 'ran-booster' ); ?>" data-ran-booster-install-summary>
-		<div data-ran-booster-install-summary-repository>
+		<div data-ran-booster-install-summary-repository<?php echo $repository_found ? '' : ' hidden'; ?>>
 			<p class="ran-booster-summary-grid__label"><?php esc_html_e( 'Repository', 'ran-booster' ); ?></p>
 			<p class="ran-booster-package-summary__value" data-ran-booster-install-summary-repository-value><?php echo esc_html( $repository_found && '' !== trim( $repository_value ) ? trim( $repository_value ) : '—' ); ?></p>
 			<p class="ran-booster-package-summary__meta" data-ran-booster-install-summary-repository-meta><?php echo esc_html( $summary_repository_meta ); ?></p>
 		</div>
 		<div data-ran-booster-install-summary-source<?php echo $repository_found ? '' : ' hidden'; ?>>
 			<p class="ran-booster-summary-grid__label"><?php esc_html_e( 'Update source', 'ran-booster' ); ?></p>
-			<p class="ran-booster-package-summary__value" data-ran-booster-install-summary-source-value><?php esc_html_e( 'Branch', 'ran-booster' ); ?></p>
+			<p class="ran-booster-package-summary__value ran-booster-package-summary__value--inline" data-ran-booster-install-summary-source-value>
+				<span data-ran-booster-install-summary-source-label><?php esc_html_e( 'Branch', 'ran-booster' ); ?></span>
+				<span data-ran-booster-install-summary-source-badge hidden></span>
+			</p>
 			<p class="ran-booster-package-summary__meta" data-ran-booster-install-summary-source-meta><?php echo esc_html( $summary_branch_meta ); ?></p>
 		</div>
 		<div data-ran-booster-install-summary-updates>
-			<p class="ran-booster-summary-grid__label">
-				<?php esc_html_e( 'Updates', 'ran-booster' ); ?>
+			<p class="ran-booster-summary-grid__label"><?php esc_html_e( 'Updates', 'ran-booster' ); ?></p>
+			<p class="ran-booster-package-summary__value ran-booster-package-summary__value--inline" data-ran-booster-install-summary-updates-value>
+				<span data-ran-booster-install-summary-updates-badge><?php \RAN\Admin\Component\StatusBadge::print_intent( $summary_updates_label, \RAN\Admin\PackageStatusProjection::policy_intent( $deployment_policy ) ); ?></span>
 				<?php if ( true === ( $package_branch_paused ?? false ) ) { ?>
 					<span data-ran-booster-install-summary-paused><?php \RAN\Admin\Component\StatusBadge::print_tone( __( 'Paused', 'ran-booster' ), 'warning' ); ?></span>
 				<?php } ?>
 			</p>
-			<p class="ran-booster-package-summary__value" data-ran-booster-install-summary-updates-value><?php echo esc_html( $summary_updates_label ); ?></p>
 		</div>
 		<div data-ran-booster-install-summary-wordpress>
 			<p class="ran-booster-summary-grid__label"><?php esc_html_e( 'WordPress', 'ran-booster' ); ?></p>
-			<p class="ran-booster-package-summary__value" data-ran-booster-install-summary-wordpress-value><?php echo esc_html( $is_linking ? __( 'Unchanged', 'ran-booster' ) : __( 'Inactive', 'ran-booster' ) ); ?></p>
+			<p class="ran-booster-package-summary__value ran-booster-package-summary__value--inline" data-ran-booster-install-summary-wordpress-value>
+				<span><?php echo esc_html( $package_view->get_singular_label() ); ?></span>
+				<span data-ran-booster-install-summary-wordpress-badge><?php \RAN\Admin\Component\StatusBadge::print_intent( $is_linking ? __( 'Unchanged', 'ran-booster' ) : __( 'Inactive', 'ran-booster' ), 'none' ); ?></span>
+			</p>
 			<p class="ran-booster-package-summary__meta" data-ran-booster-install-summary-wordpress-meta<?php echo $is_linking ? ' hidden' : ''; ?>><?php esc_html_e( 'Activate it after installing.', 'ran-booster' ); ?></p>
 		</div>
 	</aside>

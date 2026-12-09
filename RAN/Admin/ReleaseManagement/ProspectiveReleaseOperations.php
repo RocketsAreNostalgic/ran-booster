@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\Admin\ReleaseManagement;
 
 use RAN\UpdaterSupport\V1\PackageDirectory;
+use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\RepositoryProvider\Admin\MetadataRules;
@@ -13,19 +14,6 @@ use Throwable;
 
 /** @internal Owns untrusted prospective values, result projection and exact facade calls. */
 final class ProspectiveReleaseOperations {
-	/** @var list<string> */
-	private const INSPECTION_REJECTION_REASONS = array(
-		'digest_missing',
-		'package_asset_missing',
-		'package_asset_ambiguous',
-		'package_header_missing',
-		'package_header_invalid',
-		'package_header_ambiguous',
-		'release_version_mismatch',
-		'package_identity_mismatch',
-		'release_identity_mismatch',
-	);
-
 	/** @var \Closure(string, array<string, mixed>, string): \RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult */
 	private readonly \Closure $read_candidates;
 
@@ -160,7 +148,7 @@ final class ProspectiveReleaseOperations {
 			&& ! $successful
 			&& 'release_invalid' === $code
 			&& is_string( $rejection_reason )
-			&& in_array( $rejection_reason, self::INSPECTION_REJECTION_REASONS, true ) ) {
+			&& in_array( $rejection_reason, NativeProspectiveReleaseFacade::INSPECTION_REJECTION_REASONS, true ) ) {
 			$data['rejection_reason'] = $rejection_reason;
 		}
 

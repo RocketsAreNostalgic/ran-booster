@@ -597,29 +597,36 @@ final class InstallSubfolderValidationTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertStringContainsString( 'data-ran-booster-repository-found="0"', $html );
+		self::assertStringContainsString( '<h3 id="ran-booster-package-configuration-heading" class="ran-booster-section__title">Repository</h3>', $html );
 		self::assertStringContainsString( '<section id="ran-booster-advanced-source-settings" class="ran-booster-settings-section ran-booster-package-source-section" aria-labelledby="ran-booster-package-source-heading">', $html );
+		self::assertStringContainsString( '<h3 id="ran-booster-package-operation-heading" class="ran-booster-section__title">Updates</h3>', $html );
+		self::assertStringContainsString( 'aria-labelledby="ran-booster-package-operation-heading"', $html );
 		self::assertStringContainsString( '<p class="ran-booster-package-source__guidance" data-ran-booster-source-repository-guidance>Choose a source once the repository is found.</p>', $html );
-		self::assertStringContainsString( 'Deploy published releases.', $html );
-		self::assertStringContainsString( 'Follows the repository&#039;s default branch. Deploy manually or on Push-to-Deploy.', $html );
+		self::assertStringContainsString( 'Install from published releases.', $html );
+		self::assertStringContainsString( 'Follows the repository&#039;s default branch.', $html );
+		self::assertStringContainsString( 'Installs the files as committed. Booster runs no build steps, so built assets must be committed, or you will need to trigger this process manually.', $html );
+		self::assertStringNotContainsString( 'aria-pressed="true"', $html );
+		self::assertStringNotContainsString( 'is-selected', $html );
+		self::assertStringNotContainsString( ' title="', $html );
 		self::assertStringContainsString( 'data-ran-booster-source-badge hidden', $html );
-		self::assertStringContainsString( 'data-ran-booster-source-meta hidden', $html );
 		self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-branch-advanced"', $html );
 		self::assertStringContainsString( 'Advanced: branch and subfolder', $html );
 		self::assertStringNotContainsString( 'open data-ran-booster-force-open', $html );
 		self::assertStringContainsString( 'data-ran-booster-branch-link-choice', $html );
 		self::assertStringContainsString( 'data-ran-booster-release-install-error', $html );
 		self::assertStringContainsString( '<aside class="ran-booster-package-summary ran-booster-summary-grid ran-booster-summary-grid--standalone" aria-label="Install summary" data-ran-booster-install-summary>', $html );
+		self::assertStringContainsString( '<div data-ran-booster-install-summary-repository hidden>', $html );
 		self::assertStringContainsString( '<div data-ran-booster-install-summary-source hidden>', $html );
-		self::assertStringContainsString( 'data-ran-booster-install-summary-repository-value>—</p>', $html );
-		self::assertStringContainsString( 'GitHub · Public', $html );
+		self::assertStringContainsString( 'data-ran-booster-install-summary-updates-badge><span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-informational-intent" data-ran-booster-badge data-ran-booster-badge-intent="informational">Manual</span>', $html );
+		self::assertStringContainsString( 'data-ran-booster-install-summary-wordpress-badge><span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">Inactive</span>', $html );
 		self::assertStringContainsString( 'Activate it after installing.', $html );
 
-		// Releases card is ordered before Branch in create mode.
-		$releases_pos = strpos( $html, 'data-ran-booster-source-choice="release_asset"' );
+		// Branch card is ordered before Releases in create mode.
 		$branch_pos   = strpos( $html, 'data-ran-booster-source-choice="branch"' );
-		self::assertIsInt( $releases_pos );
+		$releases_pos = strpos( $html, 'data-ran-booster-source-choice="release_asset"' );
 		self::assertIsInt( $branch_pos );
-		self::assertLessThan( $branch_pos, $releases_pos );
+		self::assertIsInt( $releases_pos );
+		self::assertLessThan( $releases_pos, $branch_pos );
 	}
 
 	/** @return array{downloads: int, installed_count: int, last_outcome_code: string|null} */

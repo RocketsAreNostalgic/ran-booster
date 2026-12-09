@@ -28,7 +28,7 @@ if ( ! $repository_read_only && ! $has_non_bundled_provider ) {
 ?>
 <section class="ran-booster-settings-section" aria-labelledby="ran-booster-package-configuration-heading">
 	<header class="ran-booster-settings-section__header">
-		<h3 id="ran-booster-package-configuration-heading" class="ran-booster-section__title"><?php echo esc_html( $repository_read_only ? __( 'Repository', 'ran-booster' ) : __( 'Repository configuration', 'ran-booster' ) ); ?></h3>
+		<h3 id="ran-booster-package-configuration-heading" class="ran-booster-section__title"><?php echo esc_html( $repository_read_only || ( isset( $package_source_mode ) && 'create' === $package_source_mode ) ? __( 'Repository', 'ran-booster' ) : __( 'Repository configuration', 'ran-booster' ) ); ?></h3>
 	</header>
 	<div class="ran-booster-settings-section__body">
 		<fieldset <?php disabled( ! $package_mutation_available ); ?>>

@@ -200,8 +200,10 @@ separately on `#1445`.
   `ValidityIndicator` field error directly under the **Release** `<select>`
   above its help text (`aria-invalid="true"`, `aria-describedby` preserving
   existing help IDs, error border, focus moved to the **Release** `<select>`,
-  cleared when the selection changes). A folder or package identity mismatch
-  offers **Branch** only (no automatic rewrite or alternate target suggestion).
+  cleared when the selection changes). The message names the chosen version,
+  states that no files were changed, and offers switching to **Branch** unless
+  Branch installs are paused (a folder or package identity mismatch offers
+  **Branch** only, with no automatic rewrite).
   Non-field check failures (provider unreachable, rate limits, or transient
   errors) stay in the release status or form error notice.
 - **Form and placement of field errors (owner revision, 2026-12-05 — supersedes

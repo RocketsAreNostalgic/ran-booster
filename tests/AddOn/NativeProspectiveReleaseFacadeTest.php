@@ -2087,15 +2087,57 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		$facade = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor() );
 		$manual = $facade->nonce_action( 'install', 'plugin', 'example/example.php' );
 		self::assertNotSame( $manual, $facade->nonce_action( 'install', 'plugin', 'example/example.php', DeploymentPolicy::DISABLED ) );
+		self::assertNotSame( $manual, $facade->nonce_action( 'install', 'plugin', 'example/example.php', DeploymentPolicy::AUTOMATIC ) );
+		self::assertNotSame(
+			$facade->nonce_action( 'install', 'plugin', null, DeploymentPolicy::MANUAL ),
+			$facade->nonce_action( 'install', 'plugin', null, DeploymentPolicy::DISABLED )
+		);
+		self::assertNotSame(
+			$facade->nonce_action( 'install', 'plugin', null, DeploymentPolicy::MANUAL ),
+			$facade->nonce_action( 'install', 'plugin', null, DeploymentPolicy::AUTOMATIC )
+		);
+		self::assertNotSame(
+			$facade->nonce_action( 'install', 'plugin', null, DeploymentPolicy::DISABLED ),
+			$facade->nonce_action( 'install', 'plugin', null, DeploymentPolicy::AUTOMATIC )
+		);
 		self::assertNotSame( $manual, $facade->nonce_action( 'install', 'plugin', 'other/other.php' ) );
-		foreach ( array( array( null, DeploymentPolicy::DISABLED ), array( '../bad.php', DeploymentPolicy::DISABLED ), array( 'example/example.php', DeploymentPolicy::AUTOMATIC ) ) as [$identifier, $policy] ) {
-			$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', $identifier, $policy );
-			self::assertSame( 'forbidden', $result->code() );
-		}
+		$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', '../bad.php', DeploymentPolicy::DISABLED );
+		self::assertSame( 'forbidden', $result->code() );
 		self::assertSame( 0, ProspectiveRepositoryProvider::$resolve_calls );
 		self::assertSame( 0, ProspectiveRepositoryProvider::$acquisition_calls );
 		$this->expectException( \InvalidArgumentException::class );
 		$facade->nonce_action( 'inspect', 'plugin', 'example/example.php', DeploymentPolicy::DISABLED );
+	}
+
+	public function test_prospective_install_persists_disabled_and_automatic_policies_with_null_identifier_and_rejects_mismatched_policy_nonce(): void {
+		foreach ( array( DeploymentPolicy::DISABLED, DeploymentPolicy::AUTOMATIC ) as $policy ) {
+			$plugins         = new ProspectivePluginRepository();
+			$executor        = new ProspectiveExecutor();
+			$expected_action = '';
+			$facade          = $this->facade(
+				$plugins,
+				$executor,
+				verify_nonce: static function ( string $nonce, string $action ) use ( &$expected_action ): bool {
+					return 'valid-nonce' === $nonce && $action === $expected_action;
+				}
+			);
+			$expected_action = $facade->nonce_action( 'install', 'plugin', null, $policy );
+			$this->set_ready_release();
+			$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', null, $policy );
+			self::assertTrue( $result->successful(), $policy->value );
+			self::assertSame( 'installed', $result->code(), $policy->value );
+			self::assertSame( $policy, $plugins->adopted_package?->get_deployment_policy() );
+			self::assertSame( 1, $executor->install_calls );
+
+			// Submitting the nonce minted for $policy under a different policy is refused before provider reads.
+			$other_policy   = DeploymentPolicy::DISABLED === $policy ? DeploymentPolicy::AUTOMATIC : DeploymentPolicy::DISABLED;
+			$resolve_before = ProspectiveRepositoryProvider::$resolve_calls;
+			$acquire_before = ProspectiveRepositoryProvider::$acquisition_calls;
+			$mismatched     = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', null, $other_policy );
+			self::assertSame( 'forbidden', $mismatched->code() );
+			self::assertSame( $resolve_before, ProspectiveRepositoryProvider::$resolve_calls );
+			self::assertSame( $acquire_before, ProspectiveRepositoryProvider::$acquisition_calls );
+		}
 	}
 
 	public function test_install_intent_bounds_complete_plugin_identifier(): void {

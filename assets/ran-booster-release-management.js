@@ -2293,7 +2293,13 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				const pendingForm = redirectingChannelForm;
 				redirectingChannelForm = null;
 				if (pendingForm.isConnected) {
-					restoreChannelFormState(pendingForm, false);
+					const xhrStatus = event.detail?.xhr?.status;
+					const followUpFailed =
+						event.detail?.successful === false ||
+						event.detail?.failed === true ||
+						(typeof xhrStatus === 'number' &&
+							(xhrStatus < 200 || xhrStatus >= 400));
+					restoreChannelFormState(pendingForm, followUpFailed);
 				}
 			}
 		});

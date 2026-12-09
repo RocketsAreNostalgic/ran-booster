@@ -795,7 +795,11 @@ test('managed release channel switch holds Saving… across 2xx HX-Location redi
 	assert.equal(noSwapFollowUp.toggleStatus.textContent, 'Saving…');
 
 	noSwapFollowUp.doc.dispatch('htmx:afterRequest', {
-		detail: { elt: noSwapFollowUp.doc.body },
+		detail: {
+			elt: noSwapFollowUp.doc.body,
+			successful: true,
+			xhr: { status: 204 },
+		},
 	});
 	assert.equal(noSwapFollowUp.toggleStatus.textContent, 'On');
 	assert.equal(
@@ -804,8 +808,48 @@ test('managed release channel switch holds Saving… across 2xx HX-Location redi
 		),
 		'stable'
 	);
+	assert.equal(noSwapFollowUp.saveButton.hidden, true);
 	assert.equal(
 		noSwapFollowUp.form.dataset.ranBoosterChannelSubmitting,
+		undefined
+	);
+
+	// Network/timeout/abort failure on follow-up GET fires htmx:afterRequest (status 0) BEFORE htmx:sendError.
+	const sendErrorFollowUp = bootChannelRuntime({
+		current: 'stable',
+		policy: 'manual',
+	});
+	sendErrorFollowUp.input.checked = true;
+	sendErrorFollowUp.doc.dispatch('change', {
+		target: sendErrorFollowUp.input,
+	});
+	sendErrorFollowUp.doc.dispatch('htmx:afterRequest', {
+		detail: { elt: sendErrorFollowUp.form, xhr: hxLocationXhr },
+	});
+	assert.equal(sendErrorFollowUp.toggleStatus.textContent, 'Saving…');
+
+	sendErrorFollowUp.doc.dispatch('htmx:afterRequest', {
+		detail: {
+			elt: sendErrorFollowUp.doc.body,
+			successful: false,
+			failed: true,
+			xhr: { status: 0 },
+		},
+	});
+	sendErrorFollowUp.doc.dispatch('htmx:sendError', {
+		detail: { elt: sendErrorFollowUp.doc.body, xhr: { status: 0 } },
+	});
+	assert.equal(sendErrorFollowUp.toggleStatus.textContent, 'Off');
+	assert.equal(
+		sendErrorFollowUp.toggleStatus.getAttribute(
+			'data-ran-booster-badge-intent'
+		),
+		'none'
+	);
+	assert.equal(sendErrorFollowUp.saveButton.hidden, false);
+	assert.equal(sendErrorFollowUp.form.dataset.ranBoosterChannelFailed, '1');
+	assert.equal(
+		sendErrorFollowUp.form.dataset.ranBoosterChannelSubmitting,
 		undefined
 	);
 });

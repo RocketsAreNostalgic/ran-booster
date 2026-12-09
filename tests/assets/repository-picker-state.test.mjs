@@ -490,6 +490,20 @@ test('ValidityIndicator field error helper manages aria-invalid, aria-describedb
 		attrs.get('aria-describedby'),
 		'ran-booster-repository-name-help'
 	);
+
+	// Omitting customValidityMessage keeps native validity clean (used for credential errors).
+	setFieldValidityError(
+		repoControl,
+		errorEl,
+		() => {
+			spanText = 'Credential rejected.';
+		},
+		credControl
+	);
+	assert.equal(attrs.get('aria-invalid'), 'true');
+	assert.equal(repoControl.checkValidity(), true);
+	assert.equal(customValidity, '');
+	clearFieldValidityError(repoControl, errorEl);
 });
 
 test('auto-filled default branch is replaced on next lookup, cleared on failure/edit, and never overwrites a typed branch', () => {

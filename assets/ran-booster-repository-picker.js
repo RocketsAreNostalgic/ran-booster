@@ -677,13 +677,12 @@
 		}
 		errorEl.hidden = false;
 		control.setAttribute('aria-invalid', 'true');
-		if (typeof control.setCustomValidity === 'function') {
-			control.setCustomValidity(
-				typeof customValidityMessage === 'string' &&
-					customValidityMessage !== ''
-					? customValidityMessage
-					: 'Invalid value'
-			);
+		if (
+			typeof customValidityMessage === 'string' &&
+			customValidityMessage !== '' &&
+			typeof control.setCustomValidity === 'function'
+		) {
+			control.setCustomValidity(customValidityMessage);
 		}
 		if (errorEl.id) {
 			const ids = (control.getAttribute('aria-describedby') || '')
@@ -1510,8 +1509,7 @@
 					function (container) {
 						container.textContent = fallback;
 					},
-					els.credentialInput,
-					fallback
+					els.credentialInput
 				);
 				dispatchRepositoryContextChanged(form, 'lookup');
 				window.ranBoosterAnnounce(fallback, 'assertive');
@@ -1563,8 +1561,7 @@
 					};
 					appendTemplateWithTokens(container, template, tokens);
 				},
-				els.credentialInput,
-				announcement
+				els.credentialInput
 			);
 			dispatchRepositoryContextChanged(form, 'lookup');
 			window.ranBoosterAnnounce(announcement, 'assertive');

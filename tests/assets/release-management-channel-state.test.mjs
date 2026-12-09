@@ -285,6 +285,10 @@ test('client hydration updates the Releases source card badge, subtitle, accessi
 		/No releases published yet\. Install on Branch; this %s's settings will show how to set up releases\./
 	);
 	assert.match(declaration('showUnavailable'), /'No releases'/);
+	assert.match(
+		declaration('setCardBadge'),
+		/ran-wp-ui-text is-body-sm ran-wp-ui-badge is-\$\{intent\}-intent/
+	);
 });
 
 test('release management stays parseable beside another WordPress i18n alias user', () => {

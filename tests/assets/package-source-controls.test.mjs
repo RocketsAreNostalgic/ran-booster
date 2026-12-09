@@ -2168,3 +2168,10 @@ test('a 409 conflict form with repopulated unsaved values keeps Save and check a
 	assert.equal(state.checkButton.textContent, 'Check branch');
 	assert.equal(state.beforeUnloadPrevented(), true);
 });
+
+test('JS-rendered Install summary badges preserve StatusBadge typography classes', () => {
+	assert.match(
+		source,
+		/pill\.className\s*=\s*`ran-wp-ui-text is-body-sm ran-wp-ui-badge is-\$\{intent\}-intent`/
+	);
+});

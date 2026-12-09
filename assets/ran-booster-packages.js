@@ -736,7 +736,7 @@
 						typeof container.replaceChildren === 'function'
 					) {
 						const pill = document.createElement('span');
-						pill.className = `ran-wp-ui-badge is-${intent}-intent`;
+						pill.className = `ran-wp-ui-text is-body-sm ran-wp-ui-badge is-${intent}-intent`;
 						pill.setAttribute('data-ran-booster-badge', '');
 						pill.setAttribute(
 							'data-ran-booster-badge-intent',

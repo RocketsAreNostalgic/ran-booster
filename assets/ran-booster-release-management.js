@@ -4887,7 +4887,7 @@ function initializeCreateReleaseWorkflow() {
 		badgeEl.replaceChildren();
 		if (label) {
 			const pill = document.createElement('span');
-			pill.className = `ran-wp-ui-badge is-${intent}-intent`;
+			pill.className = `ran-wp-ui-text is-body-sm ran-wp-ui-badge is-${intent}-intent`;
 			pill.setAttribute('data-ran-booster-badge', '');
 			pill.setAttribute('data-ran-booster-badge-intent', intent);
 			pill.textContent = label;
@@ -5164,8 +5164,7 @@ function initializeCreateReleaseWorkflow() {
 			.replace(/^[vV]+/, '');
 		const versionLabel = cleanVersion
 			? `v${cleanVersion}`
-			: String(selectedRelease?.tag || '').trim() ||
-				wp.i18n.__('selected', 'ran-booster');
+			: String(selectedRelease?.tag || '').trim();
 		const nextStep = branchPaused
 			? wp.i18n.__('Choose a different release.', 'ran-booster')
 			: wp.i18n.__(
@@ -5252,7 +5251,7 @@ function initializeCreateReleaseWorkflow() {
 				detail = '';
 				break;
 		}
-		if (detail) {
+		if (versionLabel && detail) {
 			return wp.i18n.sprintf(
 				/* translators: 1: release version such as v0.3.0; 2: specific check failure reason; 3: next-step guidance. */
 				wp.i18n.__(
@@ -5264,13 +5263,34 @@ function initializeCreateReleaseWorkflow() {
 				nextStep
 			);
 		}
+		if (versionLabel) {
+			return wp.i18n.sprintf(
+				/* translators: 1: release version such as v0.3.0; 2: next-step guidance. */
+				wp.i18n.__(
+					"Version %1$s didn't pass its checks. No files were changed. %2$s",
+					'ran-booster'
+				),
+				versionLabel,
+				nextStep
+			);
+		}
+		if (detail) {
+			return wp.i18n.sprintf(
+				/* translators: 1: specific check failure reason; 2: next-step guidance. */
+				wp.i18n.__(
+					"The selected release didn't pass its checks. %1$s No files were changed. %2$s",
+					'ran-booster'
+				),
+				detail,
+				nextStep
+			);
+		}
 		return wp.i18n.sprintf(
-			/* translators: 1: release version such as v0.3.0; 2: next-step guidance. */
+			/* translators: %s: next-step guidance. */
 			wp.i18n.__(
-				"Version %1$s didn't pass its checks. No files were changed. %2$s",
+				"The selected release didn't pass its checks. No files were changed. %s",
 				'ran-booster'
 			),
-			versionLabel,
 			nextStep
 		);
 	};

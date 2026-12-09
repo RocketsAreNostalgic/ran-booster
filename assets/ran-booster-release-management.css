@@ -401,7 +401,7 @@
 
 .ran-booster-admin .ran-booster-release-pane--create {
 	min-block-size: 0;
-	padding-block: var(--ran-booster-space-14) 0;
+	padding-block: 0;
 }
 
 .ran-booster-admin .ran-booster-release-picker-field {
@@ -461,9 +461,9 @@
 	margin-block-start: var(--ran-booster-space-8);
 }
 
-.ran-booster-admin .ran-booster-release-advanced-disclosure,
-.ran-booster-admin [data-ran-booster-ui-disclosure="package-release-advanced"],
-.ran-booster-admin [data-ran-booster-ui-disclosure="package-branch-advanced"] {
+.ran-booster-admin
+	.ran-booster-release-status:not([hidden])
+	+ .ran-booster-release-advanced-disclosure {
 	margin-block-start: var(--ran-booster-space-16);
 }
 

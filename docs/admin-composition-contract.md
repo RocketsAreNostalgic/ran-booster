@@ -202,8 +202,8 @@ separately on `#1445`.
   existing help IDs, error border, focus moved to the **Release** `<select>`,
   cleared when the selection changes). The message names the chosen version,
   states that no files were changed, and offers switching to **Branch** unless
-  Branch installs are paused (a folder or package identity mismatch offers
-  **Branch** only, with no automatic rewrite).
+  Branch installs are paused (on Connect, a folder or package identity mismatch
+  offers **Branch** only, with no automatic rewrite).
   Non-field check failures (provider unreachable, rate limits, or transient
   errors) stay in the release status or form error notice.
 - **Form and placement of field errors (owner revision, 2026-12-05 — supersedes

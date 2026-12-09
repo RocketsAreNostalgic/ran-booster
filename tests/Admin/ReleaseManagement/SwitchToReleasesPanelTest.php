@@ -66,7 +66,7 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		self::assertStringContainsString( 'role="alert" data-ran-booster-switch-fail-notice', $html );
 		self::assertStringContainsString( 'Can&#039;t switch yet. Fix the failed item, then Recheck.', $html );
 		self::assertStringNotContainsString( 'Switching resets Automatic to Manual.', $html );
-		// Plain "Include preview releases" control sits between the 8 gates and the fail notice with no Advanced disclosure or Release select.
+		// Plain "Include preview releases" control sits between the 8 gates and the fail notice with no Advanced disclosure.
 		self::assertStringNotContainsString( 'package-switch-advanced-release', $html );
 		self::assertStringNotContainsString( 'Advanced: release track', $html );
 		self::assertStringContainsString( 'Adds alpha, beta and release-candidate builds to the release offered here and to update offers.', $html );
@@ -750,6 +750,210 @@ final class SwitchToReleasesPanelTest extends TestCase {
 				$channel
 			);
 		}
+	}
+
+	public function test_switch_panel_renders_script_only_release_select_with_branch_list_nonces_when_switchable(): void {
+		$package = new PackageProjection( 'branch', 'plugin', 3, '', 'main' );
+		$nonces  = array(
+			'enable'                 => 'nonce-enable',
+			'preflight_stable'       => 'nonce-pf-stable',
+			'preflight_prerelease'   => 'nonce-pf-preview',
+			'branch_list_stable'     => 'nonce-list-stable',
+			'branch_list_prerelease' => 'nonce-list-preview',
+		);
+		$render  = static function ( string $policy, array $nonce_actions ) use ( $package ): string {
+			ob_start();
+			( new ReleaseManagementDisplay() )->render_settings(
+				$package,
+				ReleaseManagementFixture::status( 'branch', 'plugin', deployment_policy: $policy ),
+				$package->settings_url(),
+				'stable',
+				$nonce_actions
+			);
+			return (string) ob_get_clean();
+		};
+
+		$html = $render( 'manual', $nonces );
+		self::assertStringContainsString( '<div class="ran-booster-release-picker-field ran-booster-switch-release-field hide-if-no-js" data-ran-booster-switch-release-field', $html );
+		self::assertStringContainsString( 'data-ran-booster-switch-list-nonces="{&quot;stable&quot;:&quot;nonce-list-stable&quot;,&quot;prerelease&quot;:&quot;nonce-list-preview&quot;}" hidden>', $html );
+		self::assertStringContainsString( '<label for="ran-booster-switch-release-select">Release</label>', $html );
+		// The select has no name: the no-JS switch keeps installing the latest eligible release.
+		self::assertStringContainsString( '<select id="ran-booster-switch-release-select" aria-describedby="ran-booster-switch-release-message" data-ran-booster-switch-release-select disabled></select>', $html );
+		$preview_pos = strpos( $html, 'Include preview releases' );
+		$select_pos  = strpos( $html, 'data-ran-booster-switch-release-field' );
+		$fail_pos    = strpos( $html, 'data-ran-booster-switch-fail-notice' );
+		self::assertIsInt( $preview_pos );
+		self::assertIsInt( $select_pos );
+		self::assertIsInt( $fail_pos );
+		self::assertTrue( $preview_pos < $select_pos && $select_pos < $fail_pos );
+
+		self::assertStringNotContainsString( 'data-ran-booster-switch-release-field', $render( 'disabled', $nonces ), 'A blocked switch offers no release to choose.' );
+		unset( $nonces['branch_list_prerelease'] );
+		self::assertStringNotContainsString( 'data-ran-booster-switch-release-field', $render( 'manual', $nonces ) );
+	}
+
+	public function test_switch_preflight_confirms_the_selected_release_and_keeps_latest_behaviour_when_omitted(): void {
+		require_once dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+		$status = new \RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus(
+			'plugin',
+			'example/example.php',
+			'branch',
+			3,
+			'101',
+			'manual',
+			new \RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility(
+				\RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility::ELIGIBLE,
+				'https://github.com/example/example',
+				'example'
+			),
+			new \RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight(
+				\RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight::READY,
+				'example',
+				'2.0.0',
+				'https://github.com/example/example/releases/tag/v2.0.0'
+			),
+			'example',
+			'1.4.0',
+			'2.0.0',
+			false,
+			'2026-07-24T20:00:00+00:00',
+			'',
+			'',
+			'stable'
+		);
+
+		$tracking                 = new ReleaseTrackingFacadeDouble( $status );
+		$tracking->candidate_list = new RepositoryReleaseCandidateList(
+			array(
+				new RepositoryReleaseCandidate( 'rel-2.0.0', 'v2.0.0', '2.0.0', false, '2026-07-20T00:00:00Z', array( 'example-2.0.0.zip' ), 'asset-2.0.0', str_repeat( 'a', 64 ) ),
+				new RepositoryReleaseCandidate( 'rel-1.9.0', 'v1.9.0', '1.9.0', false, '2026-07-18T00:00:00Z', array( 'example-1.9.0.zip' ), 'asset-1.9.0', str_repeat( 'b', 64 ) ),
+				new RepositoryReleaseCandidate( 'rel-1.8.0', 'v1.8.0', '1.8.0', false, '2026-07-16T00:00:00Z', array( 'one.zip', 'two.zip' ), 'asset-1.8.0', str_repeat( 'c', 64 ) ),
+				new RepositoryReleaseCandidate( 'rel-1.3.0', 'v1.3.0', '1.3.0', false, '2026-07-12T00:00:00Z', array( 'example-1.3.0.zip' ), 'asset-1.3.0', str_repeat( 'e', 64 ) ),
+			)
+		);
+		$controls                 = ReleaseManagementFixture::controls( $tracking );
+		$preflight                = static fn ( array $extra ): array => $controls->process_switch_preflight_request(
+			$extra + array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'release_channel'          => 'stable',
+				'_wpnonce'                 => 'nonce-for-release-tracking-preflight-plugin-example/example.php-3-stable',
+			)
+		);
+
+		// Omitted, and naming the latest release, both offer the latest with its fallback choice.
+		foreach ( array(
+			array(),
+			array(
+				'release_id'  => 'rel-2.0.0',
+				'release_tag' => 'v2.0.0',
+			),
+		) as $extra ) {
+			$latest = $preflight( $extra );
+			self::assertTrue( $latest['successful'] );
+			self::assertSame( 'rel-2.0.0', $latest['data']['release_identity'] );
+			self::assertArrayHasKey( 'matching_release', $latest['data'] );
+			self::assertSame( 'rel-1.3.0', $latest['data']['matching_release']['release_identity'] );
+		}
+
+		// An earlier newer release is confirmed on its own, bound to its own tuple.
+		$newer = $preflight(
+			array(
+				'release_id'  => 'rel-1.9.0',
+				'release_tag' => 'v1.9.0',
+			)
+		);
+		self::assertTrue( $newer['successful'] );
+		self::assertSame( 'rel-1.9.0', $newer['data']['release_identity'] );
+		self::assertSame( 'newer', $newer['data']['relationship'] );
+		self::assertSame( 'asset-1.9.0', $newer['data']['artifact_identity'] );
+		self::assertArrayNotHasKey( 'matching_release', $newer['data'] );
+
+		$older = $preflight(
+			array(
+				'release_id'  => 'rel-1.3.0',
+				'release_tag' => 'v1.3.0',
+			)
+		);
+		self::assertTrue( $older['successful'] );
+		self::assertSame( 'older', $older['data']['relationship'] );
+		self::assertSame( 'older', $older['data']['version_relationship'] );
+		self::assertArrayNotHasKey( 'matching_release', $older['data'] );
+
+		// A release that is not offered, a mismatched tag or half a tuple fails closed.
+		self::assertSame(
+			'release_selection_changed',
+			$preflight(
+				array(
+					'release_id'  => 'rel-1.8.0',
+					'release_tag' => 'v1.8.0',
+				)
+			)['code']
+		);
+		self::assertSame(
+			'release_selection_changed',
+			$preflight(
+				array(
+					'release_id'  => 'rel-1.9.0',
+					'release_tag' => 'v2.0.0',
+				)
+			)['code']
+		);
+		self::assertSame( 'invalid_request', $preflight( array( 'release_id' => 'rel-1.9.0' ) )['code'] );
+		self::assertSame(
+			'invalid_request',
+			$preflight(
+				array(
+					'release_id'  => "rel\n1",
+					'release_tag' => 'v1.9.0',
+				)
+			)['code']
+		);
+
+		// The confirmed switch installs exactly the chosen release; an older one still needs its consent.
+		$confirm      = static fn ( array $option, string $choice ): array => array(
+			'expected_type'               => 'plugin',
+			'expected_identifier'         => 'example/example.php',
+			'expected_source_revision'    => '3',
+			'release_channel'             => 'stable',
+			'_wpnonce'                    => 'nonce-for-release-tracking-enable-plugin-example/example.php-3',
+			'confirm_switch'              => '1',
+			'switch_release_choice'       => $choice,
+			'confirmed_release_identity'  => $option['release_identity'],
+			'confirmed_release_tag'       => $option['release_tag'],
+			'confirmed_release_version'   => $option['release_version'],
+			'confirmed_release_nonce'     => $option['confirmed_release_nonce'],
+			'confirmed_release_older'     => 'older' === $option['relationship'] ? '1' : '0',
+			'confirmed_installed_version' => $option['confirmed_installed_version'],
+			'artifact_identity'           => $option['artifact_identity'],
+			'artifact_sha256'             => $option['artifact_sha256'],
+		);
+		$before_newer = count( $tracking->calls );
+		$controls->process_admin_post_request( 'enable', $confirm( $newer['data'], 'latest' ) );
+		self::assertCount( $before_newer + 1, $tracking->calls );
+		$newer_call = $tracking->calls[ $before_newer ];
+		self::assertSame( 'enable', $newer_call[0] );
+		self::assertSame( '', $newer_call[6] );
+		self::assertIsArray( $newer_call[8] );
+		self::assertSame( 'rel-1.9.0', $newer_call[8]['identity'] );
+
+		$calls        = count( $tracking->calls );
+		$older_fields = $confirm( $older['data'], 'older' );
+		self::assertStringContainsString( 'ran_booster_release_result=release_older', $controls->process_admin_post_request( 'enable', $older_fields ) );
+		self::assertCount( $calls, $tracking->calls );
+		$controls->process_admin_post_request( 'enable', $older_fields + array( 'confirm_older_release' => '1' ) );
+		self::assertCount( $calls + 1, $tracking->calls );
+		$older_call = $tracking->calls[ $calls ];
+		self::assertSame( 'rel-1.3.0', $older_call[6] );
+		self::assertSame( 'v1.3.0', $older_call[7] );
+		self::assertIsArray( $older_call[8] );
+		self::assertSame( 'rel-1.3.0', $older_call[8]['identity'] );
+
+		// A signed tuple for one release cannot install another.
+		$forged                               = $confirm( $newer['data'], 'latest' );
+		$forged['confirmed_release_identity'] = 'rel-2.0.0';
+		self::assertStringContainsString( 'ran_booster_release_result=release_selection_changed', $controls->process_admin_post_request( 'enable', $forged ) );
 	}
 
 	public function test_uninstall_local_data_remover_lists_switch_to_releases_check_option(): void {

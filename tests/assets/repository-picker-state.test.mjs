@@ -491,19 +491,49 @@ test('ValidityIndicator field error helper manages aria-invalid, aria-describedb
 		'ran-booster-repository-name-help'
 	);
 
-	// Omitting customValidityMessage keeps native validity clean (used for credential errors).
+	// Credential field error (401/expired) marks the select invalid so Install disables until credential changes.
+	let credValidity = '';
+	const credAttrs = new Map();
+	const credSelect = {
+		getAttribute: (name) => credAttrs.get(name) ?? null,
+		setAttribute: (name, value) => credAttrs.set(name, value),
+		removeAttribute: (name) => credAttrs.delete(name),
+		setCustomValidity(message) {
+			credValidity = message;
+		},
+		checkValidity() {
+			return credValidity === '';
+		},
+		focus() {
+			focused = 'credential-select';
+		},
+	};
 	setFieldValidityError(
-		repoControl,
+		credSelect,
 		errorEl,
 		() => {
-			spanText = 'Credential rejected.';
+			spanText = 'Team key was rejected.';
 		},
-		credControl
+		credSelect,
+		'Team key was rejected.'
 	);
-	assert.equal(attrs.get('aria-invalid'), 'true');
-	assert.equal(repoControl.checkValidity(), true);
-	assert.equal(customValidity, '');
-	clearFieldValidityError(repoControl, errorEl);
+	assert.equal(credAttrs.get('aria-invalid'), 'true');
+	assert.equal(credSelect.checkValidity(), false);
+	assert.equal(credValidity, 'Team key was rejected.');
+
+	clearFieldValidityError(credSelect, errorEl);
+	assert.equal(credAttrs.has('aria-invalid'), false);
+	assert.equal(credSelect.checkValidity(), true);
+	assert.equal(credValidity, '');
+
+	const packagesSource = fs.readFileSync(
+		new URL('../../assets/ran-booster-packages.js', import.meta.url),
+		'utf8'
+	);
+	assert.match(
+		packagesSource,
+		/const credential = form\.querySelector\(\s*'\.ran-booster-credential-input'\s*\);[\s\S]*credential\.checkValidity\(\)[\s\S]*&&\s*credentialValid;/
+	);
 });
 
 test('auto-filled default branch is replaced on next lookup, cleared on failure/edit, and never overwrites a typed branch', () => {

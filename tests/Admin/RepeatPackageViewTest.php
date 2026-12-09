@@ -3187,7 +3187,12 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertStringNotContainsString( 'Branch · main', $not_found_html );
 			$_POST = array();
 
-			// 3. 401 rejected credential renders #1445 ValidityIndicator under Repository access with bold lead and Replace it link (require_secret=1).
+			// 3. 401 rejected credential renders #1445 ValidityIndicator under Repository access with bold lead, Replace it link (require_secret=1), and disabled Install buttons.
+			$_POST['ran_booster'] = array(
+				'provider'      => 'gh',
+				'repository'    => 'acme/private-repo',
+				'credential_id' => 'cred_1',
+			);
 			PackagePagePresenter::record_install_lookup_result(
 				$package_view->get_type(),
 				array(
@@ -3205,11 +3210,14 @@ final class RepeatPackageViewTest extends TestCase {
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
 			$rejected_html = (string) ob_get_clean();
+			$_POST         = array();
 			self::assertStringContainsString( 'id="ran-booster-credential-id-error"', $rejected_html );
 			self::assertStringContainsString( '<strong>Team key was rejected.</strong>', $rejected_html );
 			self::assertStringContainsString( 'replace_credential=cred_1', $rejected_html );
 			self::assertStringContainsString( 'require_secret=1', $rejected_html );
 			self::assertStringContainsString( '>Replace it</a>', $rejected_html );
+			self::assertStringContainsString( 'aria-invalid="true"', $rejected_html );
+			self::assertStringContainsString( 'data-ran-booster-source-repository-guidance ><', $rejected_html );
 
 			// 4. Inline tinted list renders stacked boxed rows (name above details) without repeating owner name in count.
 			PackagePagePresenter::record_install_lookup_result(

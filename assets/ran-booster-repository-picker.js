@@ -1509,7 +1509,8 @@
 					function (container) {
 						container.textContent = fallback;
 					},
-					els.credentialInput
+					els.credentialInput,
+					fallback
 				);
 				dispatchRepositoryContextChanged(form, 'lookup');
 				window.ranBoosterAnnounce(fallback, 'assertive');
@@ -1561,7 +1562,8 @@
 					};
 					appendTemplateWithTokens(container, template, tokens);
 				},
-				els.credentialInput
+				els.credentialInput,
+				announcement
 			);
 			dispatchRepositoryContextChanged(form, 'lookup');
 			window.ranBoosterAnnounce(announcement, 'assertive');
@@ -2575,6 +2577,10 @@
 								els.credentialInput,
 								els.credentialError
 							);
+							dispatchRepositoryContextChanged(
+								form,
+								'credential'
+							);
 							const currentRepo = els.repositoryInput
 								? els.repositoryInput.value.trim()
 								: '';
@@ -2750,6 +2756,18 @@
 						els.repositoryError?.textContent?.trim() ||
 						__('Invalid repository.', 'ran-booster');
 					els.repositoryInput.setCustomValidity(serverError);
+					dispatchRepositoryContextChanged(form, 'lookup');
+				}
+				if (
+					els.credentialInput &&
+					els.credentialInput.getAttribute('aria-invalid') ===
+						'true' &&
+					typeof els.credentialInput.setCustomValidity === 'function'
+				) {
+					const serverCredError =
+						els.credentialError?.textContent?.trim() ||
+						__('Invalid credential.', 'ran-booster');
+					els.credentialInput.setCustomValidity(serverCredError);
 					dispatchRepositoryContextChanged(form, 'lookup');
 				}
 

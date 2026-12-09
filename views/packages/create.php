@@ -170,7 +170,7 @@ $package_advanced_open      = ( isset( $_POST['ran_booster'] ) && is_array( $_PO
 	|| '' !== trim( $subdirectory_value );
 $has_blocking_lookup_error  = is_array( $install_lookup_result )
 	&& false === ( $install_lookup_result['success'] ?? null )
-	&& 'repository' === ( $install_lookup_result['data']['field'] ?? '' );
+	&& in_array( $install_lookup_result['data']['field'] ?? '', array( 'repository', 'credential' ), true );
 $package_repository_ready   = ! $has_blocking_lookup_error
 	&& '' !== trim( $repository_value )
 	&& strlen( $repository_value ) <= 512

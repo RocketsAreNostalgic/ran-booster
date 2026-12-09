@@ -641,11 +641,11 @@ test('a sub-heading inside a section uses the shared sub-heading modifier', () =
 		/font-size: var\(--ran-booster-font-size-md\)/
 	);
 	const view = fs.readFileSync(
-		new URL('../../views/packages/source-choices.php', import.meta.url),
+		new URL('../../views/packages/source-settings.php', import.meta.url),
 		'utf8'
 	);
 	assert.match(
 		view,
-		/<h4 id="ran-booster-package-source-heading" class="ran-booster-section__title ran-booster-section__title--sub">/
+		/<h3 id="ran-booster-package-source-heading" class="ran-booster-section__title">/
 	);
 });

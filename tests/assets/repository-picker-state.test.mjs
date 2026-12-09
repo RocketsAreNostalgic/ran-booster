@@ -532,7 +532,7 @@ test('ValidityIndicator field error helper manages aria-invalid, aria-describedb
 	);
 	assert.match(
 		packagesSource,
-		/const credential = form\.querySelector\(\s*'\.ran-booster-credential-input'\s*\);[\s\S]*const repositoryReady = repositoryValid && credentialValid;[\s\S]*guidance\.hidden = repositoryValid;/
+		/const credential = form\.querySelector\(\s*'\.ran-booster-credential-input'\s*\);[\s\S]*const repositoryReady =\s*repositoryFound && repositoryValid && credentialValid;[\s\S]*guidance\.hidden = repositoryReady;/
 	);
 });
 

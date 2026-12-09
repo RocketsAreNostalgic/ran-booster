@@ -467,7 +467,7 @@ final class RepeatPackageViewTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_create_view_warns_under_updates_when_branch_installs_are_paused( PackagePagePresenter $package_view, bool $explicit_provider, bool $open_repository_picker ): void {
 		$package_provider_settings = $this->provider_settings( true );
-		$notice                    = '/id="ran-booster-package-operation-heading".*id="ran-booster-deployment-policy".*<\/p>\s*<\/div>\s*<div class="notice notice-warning inline ran-wp-ui-notice [^"]*"[^>]*data-ran-booster-policy-source="branch" id="ran-booster-branch-paused-warning"><div [^>]*><p>\s*Branch installs are paused by a <a href="[^"]*page=ran-booster-settings#ran-booster-general-branch_sources">site setting<\/a>\. You can still link an installed ' . $package_view->get_type() . '\.\s*<\/p><\/div><svg\b[^>]*>.*?<\/svg><\/div>\s*<div class="notice[^"]*"[^>]*data-ran-booster-local-development-warning[^>]*>\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Making local edits\? Choose Disabled\.<\/div>.*<div data-ran-booster-branch-install-actions>\s*<fieldset class="ran-booster-package-link-choice"[^>]*>\s*<div class="ran-booster-settings-fields">\s*<div class="ran-booster-settings-field ran-booster-settings-field--wide">.*name="ran_booster\[dry-run\]".*id="ran-booster-link-installed-help"[^<]*<\/p>\s*<\/div>\s*<\/div>\s*<\/fieldset>\s*<span[^>]*data-ran-booster-submit-busy-status><\/span>\s*<div class="ran-booster-card-footer ran-booster-package-install-actions"/s';
+		$notice                    = '/id="ran-booster-package-operation-heading".*id="ran-booster-deployment-policy".*<\/p>\s*<\/div>\s*<div class="notice notice-warning inline ran-wp-ui-notice [^"]*"[^>]*data-ran-booster-policy-source="branch" id="ran-booster-branch-paused-warning"><div [^>]*><p>\s*Branch installs are paused by a <a href="[^"]*page=ran-booster-settings#ran-booster-general-branch_sources">site setting<\/a>\. You can still link an installed ' . $package_view->get_type() . '\.\s*<\/p><\/div><svg\b[^>]*>.*?<\/svg><\/div>\s*<div class="notice[^"]*"[^>]*data-ran-booster-local-development-warning[^>]*>\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Making local edits\? Choose Disabled\.<\/div>.*<div data-ran-booster-branch-install-actions>\s*<div data-ran-booster-branch-link-choice>\s*<fieldset class="ran-booster-package-link-choice"[^>]*>\s*<div class="ran-booster-settings-fields">\s*<div class="ran-booster-settings-field ran-booster-settings-field--wide">.*name="ran_booster\[dry-run\]".*id="ran-booster-link-installed-help"[^<]*<\/p>\s*<\/div>\s*<\/div>\s*<\/fieldset>\s*<\/div>\s*<div class="notice notice-error inline [^"]*"[^>]*data-ran-booster-release-install-error[^>]*hidden>.*?<\/div>\s*<span[^>]*data-ran-booster-submit-busy-status><\/span>\s*<div class="ran-booster-card-footer ran-booster-package-install-actions"/s';
 
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
@@ -548,7 +548,7 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Choose when Booster may update this package.', $html );
 		self::assertStringContainsString( 'ran-booster-package-settings--create', $html );
 		self::assertStringContainsString( 'ran-booster-settings-section', $html );
-		self::assertStringContainsString( '>Repository configuration</h3>', $html );
+		self::assertStringContainsString( '>Repository</h3>', $html );
 		self::assertStringContainsString( 'ran-booster-settings-fields', $html );
 		self::assertStringNotContainsString( 'class="form-table"', $html );
 		self::assertStringNotContainsString( 'data-ran-booster-provider-trust-notice', $html, 'Bundled GitHub renders no provider trust notice.' );
@@ -599,7 +599,7 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-provider-trust-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info" hidden>', $mixed_html, 'When bundled GitHub is selected alongside an add-on provider, the trust notice host stays hidden until switched.' );
 		self::assertStringNotContainsString( $trust_guidance, $mixed_html );
 		$repository_position = strpos( $html, 'id="ran-booster-package-configuration-heading"' );
-		$advanced_position   = strpos( $html, '<details id="ran-booster-advanced-source-settings-disclosure" class="ran-booster-settings-disclosure ran-booster-advanced-source-settings ran-booster-disclosure"' );
+		$advanced_position   = strpos( $html, '<section id="ran-booster-advanced-source-settings" class="ran-booster-settings-section ran-booster-package-source-section"' );
 		$operation_position  = strpos( $html, 'id="ran-booster-package-operation-heading"' );
 		$automation_position = strpos( $html, 'name="ran_booster[deployment_policy]"' );
 		$link_position       = strpos( $html, 'name="ran_booster[dry-run]"' );
@@ -630,15 +630,16 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Leave blank to use the repository', $html );
 		self::assertMatchesRegularExpression( '/class="ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid" aria-describedby="ran-booster-link-installed-help"/', $html );
 		self::assertSame(
-			array( 'Repository configuration', 'Advanced settings', 'Package operation' ),
+			array( 'Repository', 'Update source', 'Updates' ),
 			$this->h3_headings( $html ),
 			$package_view->get_type()
 		);
 		self::assertStringNotContainsString(
-			'<details id="ran-booster-advanced-source-settings-disclosure" class="ran-booster-settings-disclosure ran-booster-advanced-source-settings ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure data-ran-booster-advanced-source-settings open',
+			'<details id="ran-booster-branch-advanced-disclosure" class="ran-booster-settings-disclosure ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure open',
 			$html
 		);
-		self::assertStringContainsString( 'Branch · repository default', $html );
+		self::assertStringContainsString( 'Installs the latest commit on the default branch', $html );
+		self::assertStringContainsString( 'data-ran-booster-install-summary-source hidden', $html );
 		self::assertStringContainsString( 'class="ran-booster-package-source-shell" data-ran-booster-source-controls', $html );
 		self::assertStringContainsString( 'class="regular-text ran-booster-repository-input"', $html );
 		self::assertMatchesRegularExpression(
@@ -656,12 +657,13 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringContainsString( 'id="ran-booster-advanced-source-settings"', $form );
 		self::assertStringContainsString( 'id="ran-booster-package-operation-heading"', $form );
 		self::assertMatchesRegularExpression( '/<button[^>]*data-ran-booster-source-choice="branch"/', $form );
-		self::assertStringContainsString( 'Choose a repository first.', $html );
-		self::assertStringContainsString( 'Selecting it does not install the package.', $html );
+		self::assertStringContainsString( 'Choose a source once the repository is found.', $html );
+		self::assertStringNotContainsString( 'Choose a repository first.', $html );
+		self::assertStringNotContainsString( 'Selecting it does not install the package.', $html );
 		self::assertStringNotContainsString( 'Check now', $html );
 		self::assertStringNotContainsString( 'Check branch', $html );
 		self::assertMatchesRegularExpression(
-			'/name="ran_booster\\[install_another\\]" value="1"\\s*>Install and add another<\\/button>/',
+			'/name="ran_booster\\[install_another\\]" value="1"[^>]*\\bdisabled\\b[^>]*>Install and add another<\\/button>/',
 			$html
 		);
 		self::assertLessThan(
@@ -808,7 +810,7 @@ final class RepeatPackageViewTest extends TestCase {
 			$form
 		);
 		self::assertMatchesRegularExpression(
-			'/name="ran_booster\[install_another\]" value="1"\s*>Install another ' . $package_view->get_type() . '<\/button>/',
+			'/name="ran_booster\[install_another\]" value="1"[^>]*\bdisabled\b[^>]*>Install another ' . $package_view->get_type() . '<\/button>/',
 			$form
 		);
 		self::assertStringNotContainsString( '>Install and add another</button>', $form );
@@ -1291,7 +1293,7 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertSame( 1.0, $edit_xpath->evaluate( 'count(//div[@id="ran-booster-advanced-source-settings"][@data-ran-booster-ui-disclosure="package-update-source"])' ) );
 		self::assertSame( 1.0, $edit_xpath->evaluate( 'count(//details[@id="ran-booster-advanced-source-settings-disclosure"][@open])' ) );
 
-		// On Create, the disclosure host and fallback remain intact.
+		// On Create, Update source is a top-level section carrying the public anchor, and Branch fields sit inside their closed-by-default disclosure.
 		$explicit_provider      = false;
 		$open_repository_picker = false;
 		ob_start();
@@ -1303,9 +1305,8 @@ final class RepeatPackageViewTest extends TestCase {
 		$create_xpath = new \DOMXPath( $create_document );
 
 		self::assertSame( 1.0, $create_xpath->evaluate( 'count(//*[@id="ran-booster-advanced-source-settings"])' ) );
-		self::assertSame( 1.0, $create_xpath->evaluate( 'count(//div[@id="ran-booster-advanced-source-settings"][@data-ran-booster-ui-disclosure="package-advanced-settings"])' ) );
-		self::assertSame( 1.0, $create_xpath->evaluate( 'count(//*[@id="ran-booster-advanced-source-settings-disclosure"])' ) );
-		self::assertSame( 1.0, $create_xpath->evaluate( 'count(//div[@id="ran-booster-advanced-source-settings"]/details[@id="ran-booster-advanced-source-settings-disclosure"][@data-ran-booster-ui-disclosure-fallback][@data-ran-booster-package-disclosure])' ) );
+		self::assertSame( 1.0, $create_xpath->evaluate( 'count(//section[@id="ran-booster-advanced-source-settings"][@aria-labelledby="ran-booster-package-source-heading"])' ) );
+		self::assertSame( 1.0, $create_xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure="package-branch-advanced"]/details[@id="ran-booster-branch-advanced-disclosure"][@data-ran-booster-ui-disclosure-fallback][@data-ran-booster-package-disclosure])' ) );
 	}
 
 	public function test_edit_and_reinstall_snapshots_stay_authoritative_while_attempted_values_are_retained(): void {
@@ -1526,6 +1527,7 @@ final class RepeatPackageViewTest extends TestCase {
 		$package_view           = PackagePagePresenter::plugin();
 		$package_source_mode    = 'create';
 		$package_source_view    = 'branch';
+		$repository_found       = true;
 		$package_source_choices = array(
 			'branch'        => array(
 				'heading'           => 'Branch',
@@ -1551,7 +1553,10 @@ final class RepeatPackageViewTest extends TestCase {
 			'/data-ran-booster-source-choice="release_asset"[^>]*aria-disabled="true"|aria-disabled="true"[^>]*data-ran-booster-source-choice="release_asset"/',
 			$html
 		);
-		self::assertStringContainsString( 'title="Published releases require the repository root."', $html );
+		self::assertStringContainsString( 'aria-labelledby="ran-booster-source-tab-release_asset-heading"', $html );
+		self::assertStringContainsString( 'aria-describedby="ran-booster-source-tab-release_asset-description"', $html );
+		self::assertStringContainsString( 'id="ran-booster-source-tab-release_asset-description" data-ran-booster-source-description>Published releases require the repository root.</small>', $html );
+		self::assertStringNotContainsString( ' title="', $html );
 		self::assertStringNotContainsString( 'aria-controls=', $html );
 		self::assertStringNotContainsString( ' disabled=', $html );
 	}
@@ -1649,7 +1654,7 @@ final class RepeatPackageViewTest extends TestCase {
 		$package_view        = 'plugin' === $type ? PackagePagePresenter::plugin() : PackagePagePresenter::theme();
 		$page_url            = 'https://example.test/wp-admin/admin.php?page=' . $package_view->get_page_slug();
 
-		$package_source_choices = $package_view->get_source_choice_defaults( $page_url, $fallback );
+		$package_source_choices = $package_view->get_source_choice_defaults( $page_url, $fallback, $mode );
 		foreach ( $package_source_choices as $choice ) {
 			self::assertFalse( array_key_exists( 'meta', $choice ), 'The projection carries no meta key.' );
 		}
@@ -1671,13 +1676,14 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringNotContainsString( 'through WordPress', $html );
 		self::assertStringNotContainsString( 'Deploy when new packages are released.', $html, 'The pane strapline never doubles the card sub-lines.' );
 		if ( 'create' === $mode ) {
-			self::assertStringContainsString( 'Deploy the saved branch, manually or on Push-to-Deploy.', $html );
-			if ( ! $fallback ) {
-				self::assertStringContainsString( 'Install published releases.', $html );
-			}
+			self::assertStringContainsString( 'Install from published releases.', $html );
+			self::assertStringContainsString( 'Follows the repository&#039;s default branch.', $html );
+			self::assertStringContainsString( 'Installs the files as committed. Booster runs no build steps, so built assets must be committed, or you will need to trigger this process manually.', $html );
+			self::assertStringContainsString( '<span id="ran-booster-source-tab-release_asset-meta" class="ran-booster-source-choice__meta" data-ran-booster-source-meta hidden></span>', $html );
+		} else {
+			self::assertStringNotContainsString( 'data-ran-booster-source-meta', $html );
+			self::assertStringNotContainsString( 'ran-booster-source-choice__meta', $html );
 		}
-		self::assertStringNotContainsString( 'data-ran-booster-source-meta', $html );
-		self::assertStringNotContainsString( 'ran-booster-source-choice__meta', $html );
 		self::assertStringNotContainsString( 'Legacy meta text', $html );
 		self::assertStringNotContainsString( 'Included with Booster', $html );
 		self::assertStringNotContainsString( 'Choose repository first', $html );
@@ -3097,7 +3103,8 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertStringContainsString( 'Repository found.', $found_html );
 			self::assertStringContainsString( 'Enter an owner to list their repositories, or an owner/repository to check it.', $found_html );
 			self::assertStringContainsString( 'name="ran_booster[branch_auto_filled_value]" class="ran-booster-branch-auto-filled-input" value="main"', $found_html );
-			self::assertStringContainsString( 'Branch · main', $found_html );
+			self::assertStringContainsString( 'Installs the latest commit on main', $found_html );
+			self::assertStringContainsString( 'data-ran-booster-repository-found="1"', $found_html );
 			self::assertStringNotContainsString( 'aria-invalid="true"', $found_html );
 
 			// 1b. Second lookup replaces the auto-filled branch with the new repository's default branch.
@@ -3127,7 +3134,7 @@ final class RepeatPackageViewTest extends TestCase {
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
 			$second_found_html = (string) ob_get_clean();
-			self::assertStringContainsString( 'Branch · trunk', $second_found_html );
+			self::assertStringContainsString( 'Installs the latest commit on trunk', $second_found_html );
 			self::assertStringContainsString( 'value="trunk"', $second_found_html );
 
 			// 1c. A user-typed branch is preserved across lookups.
@@ -3157,7 +3164,7 @@ final class RepeatPackageViewTest extends TestCase {
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
 			$custom_branch_html = (string) ob_get_clean();
-			self::assertStringContainsString( 'Branch · custom-release', $custom_branch_html );
+			self::assertStringContainsString( 'Installs the latest commit on custom-release', $custom_branch_html );
 			self::assertStringContainsString( 'name="ran_booster[branch_auto_filled_value]" class="ran-booster-branch-auto-filled-input" value=""', $custom_branch_html );
 
 			// 2. 404 renders #1445 ValidityIndicator under Repository with bold lead, add a credential link, Repository access link, and clears stale auto-filled branch.
@@ -3187,8 +3194,9 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertStringContainsString( 'return_page=' . $package_view->get_create_page_slug(), $not_found_html );
 			self::assertStringContainsString( '>add a credential</a>', $not_found_html );
 			self::assertStringContainsString( 'href="#ran-booster-credential-id" data-ran-booster-focus-credential>Repository access</a>.', $not_found_html );
-			self::assertStringContainsString( 'Branch · repository default', $not_found_html );
-			self::assertStringNotContainsString( 'Branch · main', $not_found_html );
+			self::assertStringContainsString( 'Installs the latest commit on the default branch', $not_found_html );
+			self::assertStringContainsString( 'data-ran-booster-install-summary-source hidden', $not_found_html );
+			self::assertStringNotContainsString( 'Installs the latest commit on main', $not_found_html );
 			$_POST = array();
 
 			// 3. 401 rejected credential renders #1445 ValidityIndicator under Repository access with bold lead, Replace it link (require_secret=1), and disabled Install buttons.
@@ -3221,8 +3229,9 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertStringContainsString( 'require_secret=1', $rejected_html );
 			self::assertStringContainsString( '>Replace it</a>', $rejected_html );
 			self::assertStringContainsString( 'aria-invalid="true"', $rejected_html );
-			// "Choose a repository first." stays hidden because a repository IS filled in, while Install buttons stay disabled.
-			self::assertStringContainsString( 'data-ran-booster-source-repository-guidance hidden>', $rejected_html );
+			// Rejected credential leaves the repository unfound, so source guidance stays visible and Install buttons stay disabled.
+			self::assertStringContainsString( 'data-ran-booster-repository-found="0"', $rejected_html );
+			self::assertStringContainsString( 'data-ran-booster-source-repository-guidance>Choose a source once the repository is found.</p>', $rejected_html );
 			self::assertMatchesRegularExpression( '/<button[^>]+>Install (?:plugin|theme)<\/button>/', $rejected_html );
 			self::assertMatchesRegularExpression( '/<button[^>]+disabled=[\'"]disabled[\'"][^>]*>Install (?:plugin|theme)<\/button>/', $rejected_html );
 			self::assertMatchesRegularExpression( '/<button[^>]+disabled=[\'"]disabled[\'"][^>]*>Install and add another<\/button>/', $rejected_html );

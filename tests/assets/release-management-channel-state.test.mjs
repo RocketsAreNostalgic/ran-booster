@@ -137,149 +137,157 @@ test('listing observation renderer uses fixed reasons and text nodes, bounds sam
 	assert.equal(target.children.length, 0);
 });
 
-for (const picker of ['managed', 'prospective']) {
-	test(`${picker} empty-list loader preserves current observations and ignores stale responses`, async () => {
-		const observations = observationNode();
-		const pending = [];
-		const load = Function(
-			'document',
-			'wp',
-			'observations',
-			'request',
-			`
+test('managed empty-list loader preserves current observations and ignores stale responses while prospective install hides them', async () => {
+	assert.doesNotMatch(
+		declaration('listCandidates'),
+		/renderListingObservations/
+	);
+	assert.doesNotMatch(
+		declaration('showUnavailable'),
+		/renderListingObservations/
+	);
+	const picker = 'managed';
+	const observations = observationNode();
+	const pending = [];
+	const load = Function(
+		'document',
+		'wp',
+		'observations',
+		'request',
+		`
 			${earlierDisclosureHelpers}
 			let sequence=0, requestSequence=0, selected=null; const window={}; const branch=false;
 			const candidateList=document.createElement('div'), candidates={hidden:true}; const review=null;
-			const form={querySelector:()=>({value:'example'})};
-			const hasSubdirectory=()=>false, providerSupported=()=>true;
+			const form={querySelector:()=>({value:'example'}),getAttribute:()=>'1'};
+			const hasSubdirectory=()=>false, providerSupported=()=>true, isRepositoryFound=()=>true;
 			const forceBranchForSubdirectory=()=>{}, forceBranchForUnsupportedProvider=()=>{};
 			const clearChosen=()=>{}, clearError=()=>{}, setListBusy=()=>{}, syncReviewButton=()=>{}; const { __, sprintf } = wp.i18n;
 			const showPlaceholder=()=>{}, setStatus=()=>{}, setChecking=()=>{}, showUnavailable=()=>{}, showError=()=>{};
-			const showCandidates=()=>{}, inspect=()=>{};
+			const showCandidates=()=>{}, inspect=()=>{}, showWaitingForRepository=()=>{};
 			const candidateElements=new Map(); let selectedOutcome=null;
-			${declaration(picker === 'managed' ? 'list' : 'listCandidates')}
-			return ${picker === 'managed' ? 'list' : 'listCandidates'};
+			${declaration('list')}
+			return list;
 		`
-		)(
-			{
-				createElement: observationNode,
-				createTextNode: (textContent) => ({ textContent }),
-			},
-			observationI18n,
-			observations,
-			() => {
-				const next = deferred();
-				pending.push(next);
-				return next.promise;
-			}
-		);
-		const response = (count) => ({
-			successful: picker === 'managed',
-			code: 'no_releases',
-			data: {
-				candidates: [],
-				search_exhausted: true,
-				diagnostics: {
-					scanned_count: count,
-					dropped_count: count,
-					drops: [],
-					truncated: true,
-				},
-			},
-		});
-		const first = load();
-		pending[0].resolve(response(3));
-		await first;
-		assert.equal(observations.hidden, false);
-		assert.match(
-			observations.children[1].textContent,
-			/3 release records checked/
-		);
-		const old = load();
-		assert.equal(observations.hidden, true);
-		assert.equal(observations.children.length, 0);
-		const fresh = load();
-		pending[2].resolve(response(4));
-		await fresh;
-		pending[1].resolve(response(2));
-		await old;
-		assert.match(
-			observations.children[1].textContent,
-			/4 release records checked/
-		);
-		const failed = load();
-		pending[3].resolve({
-			successful: false,
-			code: 'unable_to_check',
-			data: {},
-		});
-		await failed;
-		assert.equal(observations.hidden, true);
-		assert.equal(observations.children.length, 0);
-		for (const count of [0, 1]) {
-			for (const stopped of [false, true]) {
-				const next = load();
-				pending.at(-1).resolve({
-					successful: true,
-					code: count
-						? 'release_candidates_available'
-						: 'no_releases',
-					data: {
-						candidates: count
-							? [
-									{
-										release_id: '1',
-										version: '1.0.0',
-										tag: 'v1.0.0',
-										prerelease: false,
-										version_relationship: 'newer',
-									},
-								]
-							: [],
-						search_exhausted: stopped,
-						diagnostics: null,
-					},
-				});
-				await next;
-				const text = observations.children
-					.map((row) => row.textContent)
-					.join('\n');
-				assert.equal(/details are unavailable/.test(text), count === 0);
-				assert.equal(/search stopped at its limit/.test(text), stopped);
-				assert.equal(observations.hidden, count === 1 && !stopped);
-				assert.equal(
-					observations.children.length,
-					Number(count === 0) + Number(stopped)
-				);
-			}
+	)(
+		{
+			createElement: observationNode,
+			createTextNode: (textContent) => ({ textContent }),
+		},
+		observationI18n,
+		observations,
+		() => {
+			const next = deferred();
+			pending.push(next);
+			return next.promise;
 		}
+	);
+	const response = (count) => ({
+		successful: picker === 'managed',
+		code: 'no_releases',
+		data: {
+			candidates: [],
+			search_exhausted: true,
+			diagnostics: {
+				scanned_count: count,
+				dropped_count: count,
+				drops: [],
+				truncated: true,
+			},
+		},
 	});
-}
+	const first = load();
+	pending[0].resolve(response(3));
+	await first;
+	assert.equal(observations.hidden, false);
+	assert.match(
+		observations.children[1].textContent,
+		/3 release records checked/
+	);
+	const old = load();
+	assert.equal(observations.hidden, true);
+	assert.equal(observations.children.length, 0);
+	const fresh = load();
+	pending[2].resolve(response(4));
+	await fresh;
+	pending[1].resolve(response(2));
+	await old;
+	assert.match(
+		observations.children[1].textContent,
+		/4 release records checked/
+	);
+	const failed = load();
+	pending[3].resolve({
+		successful: false,
+		code: 'unable_to_check',
+		data: {},
+	});
+	await failed;
+	assert.equal(observations.hidden, true);
+	assert.equal(observations.children.length, 0);
+	for (const count of [0, 1]) {
+		for (const stopped of [false, true]) {
+			const next = load();
+			pending.at(-1).resolve({
+				successful: true,
+				code: count ? 'release_candidates_available' : 'no_releases',
+				data: {
+					candidates: count
+						? [
+								{
+									release_id: '1',
+									version: '1.0.0',
+									tag: 'v1.0.0',
+									prerelease: false,
+									version_relationship: 'newer',
+								},
+							]
+						: [],
+					search_exhausted: stopped,
+					diagnostics: null,
+				},
+			});
+			await next;
+			const text = observations.children
+				.map((row) => row.textContent)
+				.join('\n');
+			assert.equal(/details are unavailable/.test(text), count === 0);
+			assert.equal(/search stopped at its limit/.test(text), stopped);
+			assert.equal(observations.hidden, count === 1 && !stopped);
+			assert.equal(
+				observations.children.length,
+				Number(count === 0) + Number(stopped)
+			);
+		}
+	}
+});
 
-test('client hydration normalizes the release source label', () => {
-	// The card keeps its server-rendered heading, description and meta-free layout.
-	assert.doesNotMatch(source, /choiceHeading|choiceMeta|source-meta/);
-	assert.doesNotMatch(source, /setText\(choiceDescription/);
+test('client hydration updates the Releases source card badge, subtitle, accessibility, and unavailable state cleanly', () => {
 	assert.match(
 		declaration('setChoiceState'),
 		/^\s*const setChoiceState = \(state\) =>/
 	);
 	assert.doesNotMatch(
 		source,
-		/Choose repository first|Stable by default|Choose another'|Branch only|Check failed|Checking repository…|Inspected'|Repository root required|Git provider capability unavailable|%d available/
+		/Choose repository first|Stable by default|Choose another'|Branch only|Check failed|Checking repository…|Inspected'|Repository root required|Git provider capability unavailable|%d available|Releases unavailable:|Recommended|Latest: v%s/
 	);
-	assert.ok(
-		declaration('setChoiceState').includes(
-			"__('Releases unavailable: %s', 'ran-booster')"
-		)
+	assert.match(
+		declaration('syncReleaseCardAccessibility'),
+		/aria-labelledby[\s\S]*aria-describedby[\s\S]*removeAttribute\?\.\('title'\)[\s\S]*removeAttribute\?\.\('aria-label'\)/
 	);
 	assert.match(
 		declaration('updateAdvancedSummary'),
 		/advancedSummary\.textContent = wp\.i18n\.sprintf\([\s\S]*Releases · %s/
 	);
+	assert.match(declaration('releaseCardSubtitle'), /v%1\$s · %2\$s/);
+	assert.match(declaration('showCandidates'), /'Selected'[\s\S]*'Available'/);
 	assert.match(
-		declaration('showIdle'),
-		/Select Releases to load stable and preview candidates\.[\s\S]*Select Releases to load eligible stable candidates\./
+		declaration('showUnavailable'),
+		/No releases published yet\. Install on Branch; this %s's settings will show how to set up releases\./
+	);
+	assert.match(declaration('showUnavailable'), /'No releases'/);
+	assert.match(
+		declaration('setCardBadge'),
+		/ran-wp-ui-text is-body-sm ran-wp-ui-badge is-\$\{intent\}-intent/
 	);
 });
 
@@ -301,7 +309,7 @@ test('selected release track maps to the stored release channel', () => {
 	);
 	assert.match(
 		source,
-		/channelControl\?\.addEventListener\('change', scheduleDiscovery\)/
+		/channelControl\?\.addEventListener\('change', \(\) => \{\s*scheduleDiscovery\(\{ autoSelect: false \}\);/
 	);
 });
 
@@ -373,12 +381,12 @@ test('loading state is carried by the stable release pane instead of a spinner',
 	assert.doesNotMatch(source, /release-status-spinner/);
 	assert.match(
 		source,
-		/setup\.classList\.toggle\('is-checking', options\.checking === true\)/
+		/setup\.classList\.toggle\('is-checking', opts\.checking === true\)/
 	);
 	assert.match(source, /setup\.setAttribute\(\s*'aria-busy',/);
 	assert.match(
 		source,
-		/status\?\.classList\.toggle\(\s*'screen-reader-text',\s*options\.screenReaderOnly === true/
+		/status\.classList\?\.toggle\(\s*'screen-reader-text',\s*opts\.screenReaderOnly === true/
 	);
 	assert.match(
 		declaration('setChoiceState'),
@@ -387,97 +395,88 @@ test('loading state is carried by the stable release pane instead of a spinner',
 	assert.match(declaration('setChoiceState'), /ran-booster-update-is-active/);
 });
 
-test('loading candidates preserves provider order and uses the shared disclosure treatment', () => {
-	let inspectCalls = 0;
-	const candidateList = {
+test('loading candidates populates the Release select with #1598 names without speculative inspection, updates card badge/subtitle, and auto-selects Releases', () => {
+	const releaseSelect = {
 		children: [],
-		append(label) {
-			this.children.push(label);
+		value: '',
+		append(option) {
+			this.children.push(option);
 		},
 		replaceChildren() {
 			this.children = [];
 		},
 	};
-	const createInput = () => {
-		const listeners = {};
-		return {
-			checked: false,
-			type: '',
-			name: '',
-			value: '',
-			addEventListener(name, handler) {
-				listeners[name] = handler;
-			},
-			dispatchEvent(event) {
-				if (listeners[event.type]) {
-					listeners[event.type](event);
-				}
-			},
-		};
-	};
+	const visualCalls = [];
+	const selectedSources = [];
+	let summarySyncCalls = 0;
+	let badgeSyncCalls = 0;
+	let blockedState = null;
 	const document = {
 		createElement(tagName) {
-			if (tagName === 'label') {
-				return {
-					children: [],
-					append(...nodes) {
-						this.children.push(...nodes);
-					},
-				};
-			}
-			if (tagName === 'input') {
-				return createInput();
-			}
-			return {
-				children: [],
-				attributes: {},
-				setAttribute(name, value) {
-					this.attributes[name] = value;
-				},
-				dispatchEvent(event) {
-					this.dispatched = event;
-				},
-				append(...nodes) {
-					this.children.push(...nodes);
-				},
-			};
+			assert.equal(tagName, 'option');
+			return { value: '', textContent: '' };
 		},
 	};
 	const createHarness = Function(
 		'document',
-		'candidateList',
+		'releaseSelect',
 		'candidates',
 		'releaseChannel',
+		'includesPrereleases',
+		'currentCandidatesKey',
+		'clearReleaseFieldError',
+		'clearInstallErrorNotice',
 		'setChoiceState',
+		'setReleaseCardVisual',
 		'setStatus',
 		'showUnavailable',
 		'setHidden',
-		'install',
-		'details',
-		'inspectRelease',
+		'setReleaseInstallBlocked',
+		'selectSourceCard',
+		'syncSelectionBadges',
+		'emitInstallSummarySync',
 		'wp',
 		`"use strict";
-		let requestSequence = 0;
+		const staticDescription = 'Install from published releases.';
+		let loadedCandidates = [];
+		let loadedCandidatesKey = '';
 		let selectedRelease = null;
-		${earlierDisclosureHelpers}
+		let releaseSelected = false;
+		let userSelectedSource = false;
+		${declaration('releaseCardSubtitle')}
+		${declaration('formatCandidateOptionLabel')}
 		${declaration('showCandidates')}
 		return {
 			showCandidates,
-			state: () => ({ requestSequence, selectedRelease }),
+			state: () => ({ loadedCandidates, selectedRelease }),
 		};`
 	)(
 		document,
-		candidateList,
-		{ hidden: false },
-		() => 'stable',
+		releaseSelect,
+		{ hidden: true },
+		() => 'prerelease',
+		() => true,
+		() => 'gh\nowner/repo\n\nprerelease',
 		() => {},
 		() => {},
 		() => {},
+		(visual) => {
+			visualCalls.push(visual);
+		},
 		() => {},
-		{ hidden: false },
-		{ hidden: false },
+		() => {},
+		() => {},
+		(blocked) => {
+			blockedState = blocked;
+		},
+		(sourceName) => {
+			selectedSources.push(sourceName);
+		},
 		() => {
-			inspectCalls += 1;
+			badgeSyncCalls += 1;
+		},
+		() => {
+			summarySyncCalls += 1;
 		},
 		{
 			i18n: {
@@ -498,72 +497,230 @@ test('loading candidates preserves provider order and uses the shared disclosure
 			},
 		}
 	);
-	const harness = createHarness;
 
-	harness.showCandidates({
-		candidates: [
-			{
-				release_id: 8,
-				tag: 'v1.1.0',
-				version: '1.1.0',
-				published_at: '2026-01-01T00:00:00Z',
-			},
-			{
-				release_id: 9,
-				tag: 'v1.2.0',
-				version: '1.2.0',
-				published_at: '2026-02-01T00:00:00Z',
-			},
-		],
+	createHarness.showCandidates(
+		{
+			candidates: [
+				{
+					release_id: 'r1',
+					tag: 'v0.3.1-beta.1',
+					version: '0.3.1-beta.1',
+					prerelease: true,
+				},
+				{
+					release_id: 'r2',
+					tag: 'v0.3.0',
+					version: '0.3.0',
+					prerelease: false,
+				},
+				{
+					release_id: 'r3',
+					tag: 'v0.2.9-rc.1',
+					version: '0.2.9-rc.1',
+					prerelease: true,
+				},
+				{
+					release_id: 'r4',
+					tag: 'v0.2.0',
+					version: '0.2.0',
+					prerelease: false,
+				},
+			],
+		},
+		{ autoSelect: true }
+	);
+
+	assert.equal(createHarness.state().selectedRelease.id, 'r1');
+	assert.equal(createHarness.state().selectedRelease.version, '0.3.1-beta.1');
+	assert.equal(createHarness.state().selectedRelease.channel, 'prerelease');
+	assert.equal(releaseSelect.value, 'r1');
+	assert.deepEqual(
+		releaseSelect.children.map((option) => option.textContent),
+		[
+			'0.3.1-beta.1 · Latest pre-release',
+			'0.3.0 · Latest stable',
+			'0.2.9-rc.1 · Pre-release',
+			'0.2.0',
+		]
+	);
+	assert.deepEqual(visualCalls.at(-1), {
+		description: 'v0.3.1-beta.1 · Preview track',
+		badge: 'Selected',
+		badgeIntent: 'informational',
 	});
-
-	assert.equal(inspectCalls, 1);
-	assert.equal(harness.state().selectedRelease.id, 8);
-	assert.equal(harness.state().selectedRelease.tag, 'v1.1.0');
-	assert.equal(harness.state().selectedRelease.channel, 'stable');
-	assert.equal(candidateList.children.length, 2);
-	assert.equal(candidateList.children[0].children[0].checked, true);
-	const host = candidateList.children[1];
-	assert.equal(host.className, 'ran-booster-release-settings-disclosure');
-	assert.equal(
-		host.attributes['data-ran-booster-ui-disclosure'],
-		'release-earlier-releases'
-	);
-	assert.equal(host.dispatched.type, 'ran-booster:ui-disclosure-update');
-	const details = host.children[0];
-	assert.equal(details.className, 'ran-booster-disclosure');
-	assert.equal(
-		details.attributes['data-ran-booster-ui-disclosure-fallback'],
-		''
-	);
-	assert.equal(details.children[1].className, 'ran-booster-disclosure__body');
-	assert.equal(
-		details.children[1].attributes[
-			'data-ran-booster-ui-disclosure-content'
-		],
-		''
-	);
+	assert.equal(blockedState, false);
+	assert.deepEqual(selectedSources, ['release_asset']);
+	assert.equal(badgeSyncCalls, 1);
+	assert.equal(summarySyncCalls, 1);
 });
 
-test('a failed selected release preserves earlier candidates', () => {
+test('a failed check-at-Install names the version, says no files were changed, focuses Release select, and offers Branch unless Branch is paused', () => {
 	assert.match(
-		declaration('inspectRelease'),
+		declaration('inspectAndInstallRelease'),
 		/showCandidateUnavailable\(response\.code, response\.data\)/
-	);
-	assert.match(
-		declaration('showCandidateUnavailable'),
-		/setHidden\(candidates, false\)/
 	);
 	assert.doesNotMatch(
 		declaration('showCandidateUnavailable'),
 		/replaceChildren/
 	);
+
+	const runFailure = (code, data, branchPaused = false) => {
+		let revealed = 0;
+		let focused = 0;
+		const selectAttrs = new Map([
+			['aria-describedby', 'ran-booster-release-select-help-plugin'],
+		]);
+		const releaseSelect = {
+			getAttribute: (name) => selectAttrs.get(name) ?? null,
+			setAttribute: (name, value) => selectAttrs.set(name, value),
+			focus: () => {
+				focused += 1;
+			},
+		};
+		const releaseFieldError = {
+			id: 'ran-booster-release-select-error-plugin',
+			hidden: true,
+		};
+		const releaseFieldErrorText = { textContent: '' };
+		const releaseFieldActions = { hidden: true };
+		const candidates = { hidden: true };
+		const notices = [];
+		const announcements = [];
+		const fn = Function(
+			'config',
+			'wp',
+			'window',
+			'selectedRelease',
+			'isBranchPaused',
+			'releaseSelect',
+			'releaseFieldError',
+			'releaseFieldErrorText',
+			'releaseFieldActions',
+			'candidates',
+			'revealReleaseAdvancedDisclosure',
+			'setHidden',
+			'showInstallErrorNotice',
+			'rateLimitMessage',
+			`"use strict";
+			${declaration('releaseFieldErrorMessage')}
+			${declaration('showCandidateUnavailable')}
+			return showCandidateUnavailable;`
+		)(
+			{ type: 'plugin' },
+			{
+				i18n: {
+					__: (text) => text,
+					sprintf: (template, ...values) => {
+						let i = 0;
+						return template.replace(/%(?:(\d+)\$)?s/g, (_, idx) =>
+							String(
+								idx !== undefined
+									? values[Number(idx) - 1]
+									: values[i++]
+							)
+						);
+					},
+				},
+			},
+			{
+				ranBoosterAnnounce: (msg, politeness) =>
+					announcements.push([msg, politeness]),
+			},
+			{ id: 'r1', tag: 'v0.3.0', version: '0.3.0' },
+			() => branchPaused,
+			releaseSelect,
+			releaseFieldError,
+			releaseFieldErrorText,
+			releaseFieldActions,
+			candidates,
+			() => {
+				revealed += 1;
+			},
+			(el, hidden) => {
+				if (el) {
+					el.hidden = hidden;
+				}
+			},
+			(msg) => notices.push(msg),
+			() => 'Rate limited.'
+		);
+		fn(code, data);
+		return {
+			announcements,
+			candidates,
+			focused,
+			notices,
+			releaseFieldActions,
+			releaseFieldError,
+			releaseFieldErrorText,
+			revealed,
+			selectAttrs,
+		};
+	};
+
+	const digest = runFailure('release_invalid', {
+		rejection_reason: 'digest_missing',
+	});
+	assert.equal(digest.revealed, 1);
+	assert.equal(digest.focused, 1);
+	assert.equal(digest.candidates.hidden, false);
+	assert.equal(digest.releaseFieldError.hidden, false);
+	assert.equal(digest.releaseFieldActions.hidden, false);
+	assert.equal(digest.selectAttrs.get('aria-invalid'), 'true');
+	assert.equal(
+		digest.selectAttrs.get('aria-describedby'),
+		'ran-booster-release-select-error-plugin ran-booster-release-select-help-plugin'
+	);
+	assert.match(digest.releaseFieldErrorText.textContent, /Version v0\.3\.0/);
+	assert.match(digest.releaseFieldErrorText.textContent, /checksum/i);
+	assert.match(
+		digest.releaseFieldErrorText.textContent,
+		/No files were changed\./
+	);
+	assert.match(digest.releaseFieldErrorText.textContent, /or use Branch/);
+	assert.deepEqual(digest.notices, []);
+
+	const pausedDigest = runFailure(
+		'release_invalid',
+		{ rejection_reason: 'digest_missing' },
+		true
+	);
+	assert.equal(pausedDigest.releaseFieldActions.hidden, true);
+	assert.doesNotMatch(
+		pausedDigest.releaseFieldErrorText.textContent,
+		/or use Branch/
+	);
+	assert.match(
+		pausedDigest.releaseFieldErrorText.textContent,
+		/No files were changed\./
+	);
+
+	const mismatch = runFailure('release_invalid', {
+		rejection_reason: 'package_identity_mismatch',
+	});
+	assert.equal(mismatch.revealed, 1);
+	assert.equal(mismatch.focused, 1);
+	assert.equal(mismatch.releaseFieldError.hidden, false);
+	assert.equal(mismatch.releaseFieldActions.hidden, false);
+	assert.match(
+		mismatch.releaseFieldErrorText.textContent,
+		/Version v0\.3\.0/
+	);
+	assert.match(
+		mismatch.releaseFieldErrorText.textContent,
+		/No files were changed\./
+	);
+
+	const network = runFailure('unable_to_check', {});
+	assert.equal(network.revealed, 0);
+	assert.equal(network.focused, 0);
+	assert.equal(network.notices.length, 1);
 });
 
 test('final install submits the shared Core create form', () => {
 	const installRelease = declaration('installRelease');
 
-	assert.match(installRelease, /event\.preventDefault\(\)/);
+	assert.match(installRelease, /event\?\.preventDefault\?\.\(\)/);
 	assert.match(installRelease, /form\.elements\.namedItem\(name\)/);
 	assert.match(
 		installRelease,
@@ -583,7 +740,7 @@ test('final install submits the shared Core create form', () => {
 test('Core source events drive release discovery without duplicating tab state', () => {
 	assert.match(
 		declaration('chooseRelease'),
-		/releaseSelected = true;[\s\S]*listCandidates\(\);/
+		/releaseSelected = true;[\s\S]*listCandidates\(\{ autoSelect: false \}\);/
 	);
 	assert.match(
 		declaration('chooseBranch'),
@@ -614,11 +771,15 @@ test('a configured subdirectory makes Published releases unavailable and keeps B
 	);
 	assert.match(
 		declaration('forceBranchForSubdirectory'),
-		/branchChoice\.focus\(\);[\s\S]*branchChoice\.click\(\);/
+		/selectSourceCard\('branch', moveFocus\);/
 	);
 	assert.match(
 		declaration('setChoiceState'),
-		/releaseChoice\.setAttribute\('title', disabled \? staticDescription : ''\)/
+		/syncReleaseCardAccessibility\(\);/
+	);
+	assert.doesNotMatch(
+		declaration('setChoiceState'),
+		/setAttribute\('title'|setAttribute\('aria-label'/
 	);
 	assert.match(
 		declaration('chooseRelease'),
@@ -626,11 +787,11 @@ test('a configured subdirectory makes Published releases unavailable and keeps B
 	);
 	assert.match(
 		declaration('listCandidates'),
-		/if \(hasSubdirectory\(\)\) \{\s*forceBranchForSubdirectory\(\);\s*return;/
+		/if \(hasSubdirectory\(\)\) \{\s*forceBranchForSubdirectory\(false\);\s*return;/
 	);
 	assert.match(
 		declaration('scheduleDiscovery'),
-		/if \(hasSubdirectory\(\)\) \{\s*forceBranchForSubdirectory\(\);\s*return;/
+		/if \(hasSubdirectory\(\)\) \{\s*forceBranchForSubdirectory\(false\);\s*return;/
 	);
 
 	const hasSubdirectory = Function(
@@ -658,6 +819,7 @@ test('an active Published releases choice returns to Branch when a subdirectory 
 		getAttribute: (name) => (name === 'aria-pressed' ? 'true' : null),
 	};
 	const branchChoice = {
+		getAttribute: () => 'false',
 		focus: () => {
 			focused += 1;
 		},
@@ -671,6 +833,8 @@ test('an active Published releases choice returns to Branch when a subdirectory 
 		'showSubdirectoryUnsupported',
 		`"use strict";
 		let releaseSelected = true;
+		let programmaticSourceSwitch = false;
+		${declaration('selectSourceCard')}
 		${declaration('forceBranchForSubdirectory')}
 		return forceBranchForSubdirectory;`
 	)(releaseChoice, branchChoice, () => {
@@ -701,11 +865,11 @@ test('changing channel invalidates the exact candidate and ignores a stale candi
 	const requestChannels = [];
 	let channel = 'stable';
 	const presentedLists = [];
-	const install = { hidden: false };
-	const details = { hidden: false };
 	const candidates = { hidden: false };
 	const repository = { value: 'RocketsAreNostalgic/example-plugin' };
 	const form = {
+		getAttribute: (name) =>
+			name === 'data-ran-booster-repository-found' ? '1' : null,
 		querySelector() {
 			return repository;
 		},
@@ -732,17 +896,18 @@ test('changing channel invalidates the exact candidate and ignores a stale candi
 		'form',
 		'window',
 		'request',
-		'install',
-		'details',
 		'setHidden',
 		'candidates',
-		'candidateList',
 		'releaseChannel',
 		'showCandidates',
 		'setChecking',
 		'showUnavailable',
-		'showIdle',
+		'showWaitingForRepository',
 		'updateAdvancedSummary',
+		'syncBranchCardMeta',
+		'clearReleaseFieldError',
+		'clearInstallErrorNotice',
+		'isRepositoryFound',
 		'hasSubdirectory',
 		'forceBranchForSubdirectory',
 		'providerSupported',
@@ -750,6 +915,10 @@ test('changing channel invalidates the exact candidate and ignores a stale candi
 		`"use strict";
 		const observations = null, renderListingObservations = () => {};
 		let requestSequence = 0;
+		let installInFlight = false;
+		let activeInspectBusy = null;
+		let loadedCandidates = [];
+		let loadedCandidatesKey = '';
 		let selectedRelease = {
 			id: 7,
 			tag: 'v1.0.0',
@@ -771,17 +940,18 @@ test('changing channel invalidates the exact candidate and ignores a stale candi
 		form,
 		window,
 		request,
-		install,
-		details,
 		setHidden,
 		candidates,
-		null,
 		() => channel,
 		showCandidates,
 		() => {},
 		() => {},
 		() => {},
 		() => {},
+		() => {},
+		() => {},
+		() => {},
+		() => true,
 		() => false,
 		() => {},
 		() => true,
@@ -796,8 +966,6 @@ test('changing channel invalidates the exact candidate and ignores a stale candi
 
 	assert.deepEqual(requestChannels, ['stable', 'prerelease']);
 	assert.equal(harness.state().selectedRelease, null);
-	assert.equal(install.hidden, true);
-	assert.equal(details.hidden, true);
 
 	requests[0].resolve({
 		successful: true,
@@ -832,9 +1000,11 @@ test('changing channel invalidates the exact candidate and ignores a stale candi
 	assert.equal(presentedLists[0].candidates[0].release_id, 8);
 });
 
-test('unsupported providers do not schedule discovery and supported providers recover', () => {
+test('unsupported providers do not schedule discovery and supported providers recover once repository is found', () => {
 	const repository = { value: 'workspace/package' };
 	const form = {
+		getAttribute: (name) =>
+			name === 'data-ran-booster-repository-found' ? '1' : null,
 		querySelector() {
 			return repository;
 		},
@@ -842,7 +1012,6 @@ test('unsupported providers do not schedule discovery and supported providers re
 	let supported = false;
 	let forcedBranch = 0;
 	let checks = 0;
-	let idle = 0;
 	let timers = 0;
 	const window = {
 		clearTimeout() {},
@@ -854,23 +1023,27 @@ test('unsupported providers do not schedule discovery and supported providers re
 	const createHarness = Function(
 		'form',
 		'window',
-		'install',
-		'details',
 		'setHidden',
 		'candidates',
-		'candidateList',
 		'updateAdvancedSummary',
+		'syncBranchCardMeta',
+		'clearReleaseFieldError',
+		'clearInstallErrorNotice',
+		'isRepositoryFound',
 		'hasSubdirectory',
 		'forceBranchForSubdirectory',
 		'providerSupported',
 		'forceBranchForUnsupportedProvider',
 		'showWaitingForRepository',
-		'showIdle',
 		'setChecking',
 		'listCandidates',
 		`"use strict";
 		const observations = null, renderListingObservations = () => {};
 		let requestSequence = 0;
+		let installInFlight = false;
+		let activeInspectBusy = null;
+		let loadedCandidates = [];
+		let loadedCandidatesKey = '';
 		let selectedRelease = { id: 7 };
 		let releaseSelected = false;
 		let discoveryTimer = null;
@@ -880,14 +1053,15 @@ test('unsupported providers do not schedule discovery and supported providers re
 	const harness = createHarness(
 		form,
 		window,
-		{ hidden: false },
-		{ hidden: false },
 		(element, hidden) => {
 			element.hidden = hidden;
 		},
 		{ hidden: false },
-		null,
 		() => {},
+		() => {},
+		() => {},
+		() => {},
+		() => true,
 		() => false,
 		() => {},
 		() => supported,
@@ -895,9 +1069,6 @@ test('unsupported providers do not schedule discovery and supported providers re
 			forcedBranch += 1;
 		},
 		() => {},
-		() => {
-			idle += 1;
-		},
 		() => {
 			checks += 1;
 		},
@@ -911,10 +1082,9 @@ test('unsupported providers do not schedule discovery and supported providers re
 	assert.equal(harness.state().selectedRelease, null);
 
 	supported = true;
-	harness.scheduleDiscovery();
-	assert.equal(idle, 1);
-	assert.equal(timers, 0);
-	assert.equal(checks, 0);
+	harness.scheduleDiscovery({ autoSelect: true });
+	assert.equal(timers, 1);
+	assert.equal(checks, 1);
 });
 
 test('an unsupported provider forces an active release choice back to Branch', () => {
@@ -927,6 +1097,7 @@ test('an unsupported provider forces an active release choice back to Branch', (
 		},
 	};
 	const branchChoice = {
+		getAttribute: () => 'false',
 		focus() {
 			focused += 1;
 		},
@@ -940,6 +1111,8 @@ test('an unsupported provider forces an active release choice back to Branch', (
 		'showUnsupportedProvider',
 		`"use strict";
 		let releaseSelected = true;
+		let programmaticSourceSwitch = false;
+		${declaration('selectSourceCard')}
 		${declaration('forceBranchForUnsupportedProvider')}
 		return forceBranchForUnsupportedProvider;`
 	);
@@ -954,18 +1127,18 @@ test('an unsupported provider forces an active release choice back to Branch', (
 	assert.equal(clicked, 1);
 	assert.match(
 		declaration('showUnsupportedProvider'),
-		/selectedRelease = null;\s*releaseSelected = false;/
+		/selectedRelease = null;[\s\S]*releaseSelected = false;/
 	);
 	assert.match(
 		declaration('showUnsupportedProvider'),
-		/setHidden\(candidates, true\);[\s\S]*setHidden\(details, true\);[\s\S]*setHidden\(install, true\);/
+		/setHidden\(candidates, true\);/
 	);
 });
 
 test('unsupported server responses use the provider state without retrying', () => {
 	assert.match(
 		declaration('showUnavailable'),
-		/if \(code === 'unsupported_provider'\) \{\s*forceBranchForUnsupportedProvider\(\);\s*return;/
+		/if \(code === 'unsupported_provider'\) \{\s*forceBranchForUnsupportedProvider\(false\);\s*return;/
 	);
 	assert.doesNotMatch(
 		declaration('showUnsupportedProvider'),
@@ -973,7 +1146,7 @@ test('unsupported server responses use the provider state without retrying', () 
 	);
 	assert.match(
 		declaration('listCandidates'),
-		/if \(!providerSupported\(\)\) \{\s*forceBranchForUnsupportedProvider\(\);\s*return;/
+		/if \(!providerSupported\(\)\) \{\s*forceBranchForUnsupportedProvider\(false\);\s*return;/
 	);
 });
 
@@ -996,11 +1169,15 @@ test('the Add Releases failure adds the lookup-credential hint only for a retrya
 			const { document, window, message, wp } = env;
 			const noop = () => {};
 			const forceBranchForUnsupportedProvider = noop, setChoiceState = noop, setHidden = noop;
+			const setReleaseCardVisual = noop, setReleaseInstallBlocked = noop, selectSourceCard = noop;
+			const syncSelectionBadges = noop;
+			const config = { type: 'plugin' };
+			const branchChoice = { getAttribute: () => 'false' };
 			const includesPrereleases = () => false;
-			const install = {}, details = {}, candidates = {};
-			let selectedRelease = null;
+			const staticDescription = 'Install from published releases.';
+			const candidates = {}, releaseSelect = { replaceChildren: noop };
+			let selectedRelease = null, loadedCandidates = [], loadedCandidatesKey = '', releaseSelected = true;
 			const setStatus = noop;
-			const observations = null;
 			${earlierDisclosureHelpers.slice(earlierDisclosureHelpers.indexOf('const appendLookupHint ='))}
 			${declaration('showUnavailable')}
 			return showUnavailable;
@@ -1017,7 +1194,17 @@ test('the Add Releases failure adds the lookup-credential hint only for a retrya
 				},
 			},
 			message,
-			wp: { i18n: { __: (text) => text } },
+			wp: {
+				i18n: {
+					__: (text) => text,
+					sprintf: (tpl, ...args) => {
+						let i = 0;
+						return tpl.replace(/%s/g, () =>
+							String(args[i++] ?? '')
+						);
+					},
+				},
+			},
 		})(code, lookupHint);
 		return message.children;
 	};
@@ -1033,6 +1220,106 @@ test('the Add Releases failure adds the lookup-credential hint only for a retrya
 		run('unable_to_check', { ...hint, url: 'https://evil.test/' }),
 		[]
 	);
+});
+
+test('changing the Release select during an in-flight inspect discards the stale inspect response and restores busy state', async () => {
+	assert.match(
+		source,
+		/releaseSelect\?\.addEventListener\('change', \(\) => \{\s*requestSequence \+= 1;\s*if \(installInFlight\) \{/
+	);
+	let pendingInspect = null;
+	let restored = 0;
+	let installed = 0;
+	let errorsShown = 0;
+	const createHarness = Function(
+		'request',
+		'setInstallSubmitBusy',
+		'showReady',
+		'installRelease',
+		'showCandidateUnavailable',
+		'clearReleaseFieldError',
+		'clearInstallErrorNotice',
+		'showInstallErrorNotice',
+		'wp',
+		`"use strict";
+		let releaseSelected = true;
+		let submittingProspectiveInstall = false;
+		let installInFlight = false;
+		let activeInspectBusy = null;
+		let requestSequence = 0;
+		let lastClickedInstallButton = null;
+		const installActions = null;
+		let selectedRelease = { id: 'r1', tag: 'v1.0.0', version: '1.0.0', channel: 'stable' };
+		${declaration('inspectAndInstallRelease')}
+		return {
+			inspectAndInstallRelease,
+			changeSelect(nextRelease) {
+				requestSequence += 1;
+				if (installInFlight) {
+					activeInspectBusy?.restore();
+					activeInspectBusy = null;
+					installInFlight = false;
+				}
+				selectedRelease = nextRelease;
+			},
+			state: () => ({ installInFlight, requestSequence }),
+		};`
+	);
+	const harness = createHarness(
+		() => {
+			pendingInspect = deferred();
+			return pendingInspect.promise;
+		},
+		() => ({
+			updateLabel() {},
+			restore() {
+				restored += 1;
+			},
+		}),
+		() => true,
+		() => {
+			installed += 1;
+		},
+		() => {
+			errorsShown += 1;
+		},
+		() => {},
+		() => {},
+		() => {
+			errorsShown += 1;
+		},
+		{ i18n: { __: (text) => text } }
+	);
+
+	const submitPromise = harness.inspectAndInstallRelease({
+		preventDefault() {},
+	});
+	assert.equal(harness.state().installInFlight, true);
+
+	harness.changeSelect({
+		id: 'r2',
+		tag: 'v0.9.0',
+		version: '0.9.0',
+		channel: 'stable',
+	});
+	assert.equal(harness.state().installInFlight, false);
+	assert.equal(restored, 1);
+
+	pendingInspect.resolve({
+		successful: true,
+		code: 'release_ready',
+		data: {
+			release_id: 'r1',
+			tag: 'v1.0.0',
+			fingerprint: 'v2:' + 'a'.repeat(64),
+			install_nonce: 'stale-nonce',
+		},
+	});
+	await submitPromise;
+
+	assert.equal(installed, 0);
+	assert.equal(errorsShown, 0);
+	assert.equal(restored, 1);
 });
 
 test('the inspection nonce travels to final form submission', () => {
@@ -1057,12 +1344,12 @@ test('the inspection nonce travels to final form submission', () => {
 	const createHarness = new Function(
 		'env',
 		`
-		const { form, config, wp, setup } = env;
-		const install = {}, details = {};
+		const { form, config, wp } = env;
+		const install = {};
+		let submittingProspectiveInstall = false;
 		const releaseChannel = () => 'stable';
 		const validFingerprint = value => /^v2:[a-f0-9]{64}$/.test(value);
-		const showUnavailable = () => { throw new Error('Unexpected unavailable'); };
-		const setChoiceState = () => {}, setStatus = () => {}, setHidden = () => {}, setText = () => {};
+		const showInstallErrorNotice = () => { throw new Error('Unexpected install error'); };
 		let selectedRelease = { id: '42', tag: 'v1.0.0', channel: 'stable' };
 		${declaration('showReady')}
 		${declaration('installRelease')}
@@ -1073,7 +1360,6 @@ test('the inspection nonce travels to final form submission', () => {
 		form,
 		config: { type: 'plugin', adminPostUrl: '/apply' },
 		wp: { i18n: { __: (text) => text, sprintf: (text) => text } },
-		setup: { querySelector: () => ({}) },
 	});
 	harness.showReady({
 		release_id: '42',
@@ -1082,43 +1368,68 @@ test('the inspection nonce travels to final form submission', () => {
 		fingerprint: `v2:${'a'.repeat(64)}`,
 		install_nonce: 'review-bound-nonce',
 	});
-	harness.installRelease({ preventDefault() {} });
+	harness.installRelease({ preventDefault() {} }, true);
 	assert.equal(
 		fields.get('ran_booster_release_install_nonce').value,
 		'review-bound-nonce'
 	);
+	assert.equal(fields.get('ran_booster_release_install_another').value, '1');
 	assert.equal(fields.has('provider_expectation'), false);
 	assert.equal(submissions, 1);
 });
 
-test('a stale in-flight inspection cannot restore install authority after source change', async () => {
+test('a stale in-flight check-at-Install inspection cannot restore install authority after source change', async () => {
 	const pending = deferred();
 	let ready = 0;
+	let installed = 0;
+	let restored = 0;
 	const createHarness = new Function(
 		'request',
 		'showReady',
+		'installRelease',
+		'onRestore',
 		`
 		let selectedRelease = { id: '42', tag: 'v1.0.0' };
+		let loadedCandidates = [];
+		let loadedCandidatesKey = '';
+		let releaseSelected = true;
+		let installInFlight = false;
+		let submittingProspectiveInstall = false;
+		let lastClickedInstallButton = null;
 		const observations = null, renderListingObservations = () => {};
 		let requestSequence = 0, discoveryTimer = null;
-		const setup = {}, install = {}, details = {};
+		const installActions = { querySelector: () => null };
+		const candidates = { hidden: true };
 		const window = { clearTimeout() {} };
-		const form = { querySelector: () => ({ value: '' }) };
+		const form = { querySelector: () => ({ value: '' }), getAttribute: () => '0' };
+		const wp = { i18n: { __: (text) => text } };
 		const setChecking = () => {}, showCandidateUnavailable = () => {}, setHidden = () => {};
-		const updateAdvancedSummary = () => {}, hasSubdirectory = () => false, providerSupported = () => true;
+		const clearReleaseFieldError = () => {}, clearInstallErrorNotice = () => {};
+		const showInstallErrorNotice = () => {}, syncBranchCardMeta = () => {};
+		const setInstallSubmitBusy = () => ({ updateLabel() {}, restore: onRestore });
+		const updateAdvancedSummary = () => {}, isRepositoryFound = () => false, hasSubdirectory = () => false, providerSupported = () => true;
 		const forceBranchForSubdirectory = () => {}, forceBranchForUnsupportedProvider = () => {}, showWaitingForRepository = () => {};
-		${declaration('inspectRelease')}
+		${declaration('inspectAndInstallRelease')}
 		${declaration('scheduleDiscovery')}
-		return { inspectRelease, scheduleDiscovery, selected: () => selectedRelease };
+		return { inspectAndInstallRelease, scheduleDiscovery, selected: () => selectedRelease };
 	`
 	);
 	const harness = createHarness(
 		() => pending.promise,
 		() => {
 			ready += 1;
+			return true;
+		},
+		() => {
+			installed += 1;
+		},
+		() => {
+			restored += 1;
 		}
 	);
-	const inspection = harness.inspectRelease();
+	const inspection = harness.inspectAndInstallRelease({
+		preventDefault() {},
+	});
 	harness.scheduleDiscovery();
 	pending.resolve({
 		successful: true,
@@ -1129,6 +1440,8 @@ test('a stale in-flight inspection cannot restore install authority after source
 	});
 	await inspection;
 	assert.equal(ready, 0);
+	assert.equal(installed, 0);
+	assert.equal(restored, 1);
 	assert.equal(harness.selected(), null);
 });
 

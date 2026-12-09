@@ -45,8 +45,21 @@ function loadFunction(name, scope = {}) {
 	)(...Object.values(scope));
 }
 
+function simpleSprintf(format, ...args) {
+	let positional = 0;
+	return format.replace(/%(?:(\d+)\$)?s/g, (_, index) => {
+		const value =
+			index !== undefined ? args[Number(index) - 1] : args[positional++];
+		return String(value ?? '');
+	});
+}
+
 function loadInitializer() {
-	return loadFunction('initPackageSourceControls');
+	return loadFunction('initPackageSourceControls', {
+		__: (text) => text,
+		_x: (text) => text,
+		sprintf: simpleSprintf,
+	});
 }
 
 function classListFixture(initial = []) {
@@ -118,10 +131,21 @@ function tabFixture(sourceName, selected = false) {
 	return { attributes, listeners, tab };
 }
 
-function fixture(repositoryValue = '', paused = false) {
+function fixture(
+	repositoryValue = '',
+	paused = false,
+	repositoryFound = repositoryValue.trim() !== ''
+) {
 	const repositoryListeners = new Map();
+	const branchListeners = new Map();
+	const subdirectoryListeners = new Map();
 	const linkChoice = { checked: false };
 	const formListeners = new Map();
+	const formAttributes = new Map([
+		['data-ran-booster-package-create', '1'],
+		['data-ran-booster-package-mutation-available', '1'],
+		['data-ran-booster-repository-found', repositoryFound ? '1' : '0'],
+	]);
 	const branch = tabFixture('branch', true);
 	const release = tabFixture('release_asset');
 	const branchPane = {
@@ -145,10 +169,13 @@ function fixture(repositoryValue = '', paused = false) {
 		},
 		dispatchEvent(event) {
 			sourceEvents.push(event);
+			if (event.bubbles) {
+				formListeners.get(event.type)?.(event);
+			}
 		},
 		querySelectorAll(selector) {
 			return selector === '[data-ran-booster-source-choice]'
-				? [branch.tab, release.tab]
+				? [release.tab, branch.tab]
 				: [branchPane, releasePane];
 		},
 	};
@@ -161,6 +188,125 @@ function fixture(repositoryValue = '', paused = false) {
 			repositoryListeners.set(type, listener);
 		},
 	};
+	const branchInput = {
+		value: 'main',
+		addEventListener(type, listener) {
+			branchListeners.set(type, listener);
+		},
+	};
+	const subdirectoryAttributes = new Map([
+		[
+			'aria-describedby',
+			'ran-booster-repository-subdirectory-error ran-booster-repository-subdirectory-help',
+		],
+		['aria-invalid', 'true'],
+	]);
+	const subdirectoryInput = {
+		value: 'plugins/missing',
+		customValidity: '',
+		getAttribute(name) {
+			return subdirectoryAttributes.get(name) ?? null;
+		},
+		setAttribute(name, value) {
+			subdirectoryAttributes.set(name, value);
+		},
+		removeAttribute(name) {
+			subdirectoryAttributes.delete(name);
+		},
+		setCustomValidity(message) {
+			this.customValidity = message;
+		},
+		addEventListener(type, listener) {
+			subdirectoryListeners.set(type, listener);
+		},
+	};
+	const subdirectoryError = {
+		id: 'ran-booster-repository-subdirectory-error',
+		hidden: false,
+	};
+	const providerOptions = [
+		{
+			value: 'gh',
+			textContent: 'GitHub',
+			getAttribute: (name) => (name === 'data-label' ? 'GitHub' : null),
+		},
+		{
+			value: 'bb',
+			textContent: 'Bitbucket',
+			getAttribute: (name) =>
+				name === 'data-label' ? 'Bitbucket' : null,
+		},
+	];
+	const providerSelect = {
+		options: providerOptions,
+		selectedIndex: 0,
+		value: 'gh',
+	};
+	const credentialOptions = [
+		{
+			value: '',
+			textContent: 'Default / public repository',
+			getAttribute: () => null,
+		},
+		{
+			value: 'cred_1',
+			textContent: 'Deploy token — Personal access token · fine-grained',
+			getAttribute: () => null,
+		},
+	];
+	const credentialSelect = {
+		options: credentialOptions,
+		selectedIndex: 0,
+		value: '',
+		checkValidity: () => true,
+	};
+	const policySelect = {
+		value: 'manual',
+	};
+	const summary = {
+		repositoryValue: { textContent: '—' },
+		repositoryMeta: { textContent: 'GitHub · Public' },
+		sourceRow: { hidden: !repositoryFound },
+		sourceValue: { textContent: 'Branch' },
+		sourceMeta: {
+			textContent: 'Installs the latest commit on main',
+			hidden: false,
+		},
+		updatesValue: { textContent: 'Manual' },
+		pausedBadge: { hidden: !paused },
+		wordpressValue: { textContent: 'Inactive' },
+		wordpressMeta: {
+			textContent: 'Activate it after installing.',
+			hidden: false,
+		},
+	};
+	const summaryAside = {
+		querySelector(selector) {
+			return (
+				{
+					'[data-ran-booster-install-summary-repository-value]':
+						summary.repositoryValue,
+					'[data-ran-booster-install-summary-repository-meta]':
+						summary.repositoryMeta,
+					'[data-ran-booster-install-summary-source]':
+						summary.sourceRow,
+					'[data-ran-booster-install-summary-source-value]':
+						summary.sourceValue,
+					'[data-ran-booster-install-summary-source-meta]':
+						summary.sourceMeta,
+					'[data-ran-booster-install-summary-updates-value]':
+						summary.updatesValue,
+					'[data-ran-booster-install-summary-paused]': paused
+						? summary.pausedBadge
+						: null,
+					'[data-ran-booster-install-summary-wordpress-value]':
+						summary.wordpressValue,
+					'[data-ran-booster-install-summary-wordpress-meta]':
+						summary.wordpressMeta,
+				}[selector] ?? null
+			);
+		},
+	};
 	const guidance = { hidden: false };
 	const installButtons = [{ disabled: false }, { disabled: false }];
 	const installActions = {
@@ -169,6 +315,8 @@ function fixture(repositoryValue = '', paused = false) {
 			return installButtons;
 		},
 	};
+	const branchLinkChoice = { hidden: false };
+	const releaseInstallError = { hidden: true };
 	const policyHints = [
 		{
 			hidden: false,
@@ -185,8 +333,19 @@ function fixture(repositoryValue = '', paused = false) {
 	];
 	const form = {
 		dataset: {},
-		getAttribute() {
-			return '1';
+		closest() {
+			return {
+				querySelector: (selector) =>
+					selector === '[data-ran-booster-install-summary]'
+						? summaryAside
+						: null,
+			};
+		},
+		getAttribute(name) {
+			return formAttributes.get(name) ?? null;
+		},
+		setAttribute(name, value) {
+			formAttributes.set(name, value);
 		},
 		querySelectorAll(selector) {
 			return selector === '[data-ran-booster-policy-source]'
@@ -196,9 +355,19 @@ function fixture(repositoryValue = '', paused = false) {
 		querySelector(selector) {
 			return {
 				'.ran-booster-repository-input': repository,
+				'.ran-booster-provider-input': providerSelect,
+				'.ran-booster-credential-input': credentialSelect,
+				'.ran-booster-branch-input': branchInput,
+				'.ran-booster-subdirectory-input': subdirectoryInput,
+				'.ran-booster-deployment-policy-input, select[name="ran_booster[deployment_policy]"]':
+					policySelect,
+				'[data-ran-booster-field-error="subdirectory"]':
+					subdirectoryError,
 				'[data-ran-booster-source-controls]': sourceControls,
 				'[data-ran-booster-source-repository-guidance]': guidance,
 				'[data-ran-booster-branch-install-actions]': installActions,
+				'[data-ran-booster-branch-link-choice]': branchLinkChoice,
+				'[data-ran-booster-release-install-error]': releaseInstallError,
 				'#ran-booster-branch-paused-warning': paused ? {} : null,
 				'input[name="ran_booster[dry-run]"]:is([type="hidden"], :checked)':
 					linkChoice.checked ? linkChoice : null,
@@ -210,6 +379,11 @@ function fixture(repositoryValue = '', paused = false) {
 	};
 
 	globalThis.document = {
+		querySelector(selector) {
+			return selector === '[data-ran-booster-install-summary]'
+				? summaryAside
+				: null;
+		},
 		querySelectorAll(selector) {
 			return selector === '[data-ran-booster-package-create="1"]'
 				? [form]
@@ -220,30 +394,45 @@ function fixture(repositoryValue = '', paused = false) {
 		CustomEvent: class {
 			constructor(type, options) {
 				this.type = type;
-				this.detail = options.detail;
+				this.bubbles = Boolean(options?.bubbles);
+				this.detail = options?.detail;
 			}
 		},
 	};
 
 	return {
 		branch,
+		branchInput,
+		branchLinkChoice,
+		branchListeners,
 		branchPane,
+		credentialSelect,
+		form,
+		formAttributes,
 		formListeners,
 		guidance,
+		installActions,
 		installButtons,
 		linkChoice,
 		policyHints,
+		policySelect,
+		providerSelect,
 		release,
+		releaseInstallError,
 		releasePane,
 		repository,
 		repositoryListeners,
 		sourceControls,
 		sourceEvents,
-		installActions,
+		subdirectoryAttributes,
+		subdirectoryError,
+		subdirectoryInput,
+		subdirectoryListeners,
+		summary,
 	};
 }
 
-test('source and install controls wait for a valid repository', () => {
+test('source and install controls wait for a found repository and re-mute on repository edits', () => {
 	const state = fixture();
 
 	try {
@@ -251,6 +440,19 @@ test('source and install controls wait for a valid repository', () => {
 
 		assert.equal(state.sourceControls.disabled, true);
 		assert.equal(state.guidance.hidden, false);
+		assert.equal(state.summary.sourceRow.hidden, true);
+		assert.equal(state.summary.repositoryValue.textContent, '—');
+		assert.equal(
+			state.installButtons.every((button) => button.disabled),
+			true
+		);
+
+		// Typing an owner name or unverified owner/repo keeps source cards and Install disabled.
+		state.repository.value = 'owner';
+		state.repositoryListeners.get('input')();
+		assert.equal(state.sourceControls.disabled, true);
+		assert.equal(state.guidance.hidden, false);
+		assert.equal(state.summary.sourceRow.hidden, true);
 		assert.equal(
 			state.installButtons.every((button) => button.disabled),
 			true
@@ -258,21 +460,57 @@ test('source and install controls wait for a valid repository', () => {
 
 		state.repository.value = 'owner/package';
 		state.repositoryListeners.get('input')();
+		assert.equal(state.sourceControls.disabled, true);
+		assert.equal(state.guidance.hidden, false);
+		assert.equal(
+			state.installButtons.every((button) => button.disabled),
+			true
+		);
+
+		// Only once lookup reports Repository found. do source cards and Install unlock.
+		state.form.setAttribute('data-ran-booster-repository-found', '1');
+		state.formListeners.get('ran-booster:repository-context-changed')();
 
 		assert.equal(state.sourceControls.disabled, false);
 		assert.equal(state.guidance.hidden, true);
+		assert.equal(state.summary.sourceRow.hidden, false);
+		assert.equal(
+			state.summary.repositoryValue.textContent,
+			'owner/package'
+		);
 		assert.equal(
 			state.installButtons.every((button) => !button.disabled),
 			true
 		);
+
+		// Choose Releases and edit branch/subfolder, then edit repository: re-mutes while preserving selections.
+		state.release.tab.click();
+		state.branchInput.value = 'develop';
+		state.subdirectoryInput.value = 'packages/demo';
+		state.form.setAttribute('data-ran-booster-repository-found', '0');
+		state.repository.value = 'owner/other';
+		state.repositoryListeners.get('input')();
+
+		assert.equal(state.sourceControls.disabled, true);
+		assert.equal(state.guidance.hidden, false);
+		assert.equal(state.summary.sourceRow.hidden, true);
+		assert.equal(state.summary.repositoryValue.textContent, '—');
+		assert.equal(
+			state.installButtons.every((button) => button.disabled),
+			true
+		);
+		assert.equal(state.release.attributes.get('aria-pressed'), 'false');
+		assert.equal(state.branch.attributes.get('aria-pressed'), 'false');
+		assert.equal(state.branchInput.value, 'develop');
+		assert.equal(state.subdirectoryInput.value, 'packages/demo');
 	} finally {
 		delete globalThis.document;
 		delete globalThis.window;
 	}
 });
 
-test('while branch installs are paused Install waits for the link choice as well as the repository', () => {
-	const state = fixture('', true);
+test('while branch installs are paused Install waits for the link choice on Branch but stays enabled on Releases', () => {
+	const state = fixture('', true, false);
 	const allDisabled = (expected) =>
 		assert.equal(
 			state.installButtons.every(
@@ -285,21 +523,37 @@ test('while branch installs are paused Install waits for the link choice as well
 		loadInitializer()();
 		allDisabled(true);
 
-		// A valid repository alone does not enable a paused install.
+		// A found repository alone does not enable a paused Branch install.
 		state.repository.value = 'owner/package';
-		state.repositoryListeners.get('input')();
+		state.form.setAttribute('data-ran-booster-repository-found', '1');
+		state.formListeners.get('ran-booster:repository-context-changed')();
 		allDisabled(true);
+		assert.equal(state.summary.pausedBadge.hidden, false);
 
 		// Ticking the link choice enables it; unticking disables it again.
 		state.linkChoice.checked = true;
 		state.formListeners.get('change')();
 		allDisabled(false);
+		assert.equal(state.summary.wordpressValue.textContent, 'Unchanged');
+		assert.equal(state.summary.wordpressMeta.hidden, true);
+		assert.equal(
+			state.summary.sourceMeta.textContent,
+			'Updates from the latest commit on main'
+		);
+
 		state.linkChoice.checked = false;
 		state.formListeners.get('change')();
 		allDisabled(true);
 
-		// Linking still waits for a repository: the two conditions combine.
+		// Switching to Releases clears the branch pause refusal and hides the Paused badge.
+		state.release.tab.click();
+		allDisabled(false);
+		assert.equal(state.summary.pausedBadge.hidden, true);
+
+		// Switching back to Branch restores pause gating; clearing repository disables even while linking.
+		state.branch.tab.click();
 		state.linkChoice.checked = true;
+		state.form.setAttribute('data-ran-booster-repository-found', '0');
 		state.repository.value = '';
 		state.repositoryListeners.get('input')();
 		allDisabled(true);
@@ -311,7 +565,7 @@ test('while branch installs are paused Install waits for the link choice as well
 
 test('a paused form that is already linking on load starts with Install enabled', () => {
 	// Recovery mode posts a hidden link field, and a failed link attempt comes back ticked.
-	const state = fixture('owner/package', true);
+	const state = fixture('owner/package', true, true);
 	state.linkChoice.checked = true;
 
 	try {
@@ -324,7 +578,7 @@ test('a paused form that is already linking on load starts with Install enabled'
 });
 
 test('without a pause the link choice does not gate Install', () => {
-	const state = fixture('owner/package');
+	const state = fixture('owner/package', false, true);
 
 	try {
 		loadInitializer()();
@@ -344,8 +598,8 @@ function allEnabled(state) {
 	);
 }
 
-test('package source choices reveal their matching panels', () => {
-	const state = fixture('owner/package');
+test('package source choices reveal their matching panels, keep shared Install actions visible, and toggle only link choice', () => {
+	const state = fixture('owner/package', false, true);
 
 	try {
 		loadInitializer()();
@@ -355,7 +609,8 @@ test('package source choices reveal their matching panels', () => {
 		assert.equal(state.branch.attributes.get('aria-pressed'), 'false');
 		assert.equal(state.branchPane.hidden, true);
 		assert.equal(state.releasePane.hidden, false);
-		assert.equal(state.installActions.hidden, true);
+		assert.equal(state.installActions.hidden, false);
+		assert.equal(state.branchLinkChoice.hidden, true);
 		assert.deepEqual(
 			state.policyHints.map((hint) => hint.hidden),
 			[true, false]
@@ -366,6 +621,7 @@ test('package source choices reveal their matching panels', () => {
 			[false, true]
 		);
 		assert.equal(state.installActions.hidden, false);
+		assert.equal(state.branchLinkChoice.hidden, false);
 		state.release.tab.click();
 		assert.equal(
 			state.sourceEvents.at(-1).type,
@@ -374,6 +630,80 @@ test('package source choices reveal their matching panels', () => {
 		assert.deepEqual(state.sourceEvents.at(-1).detail, {
 			source: 'release_asset',
 		});
+	} finally {
+		delete globalThis.document;
+		delete globalThis.window;
+	}
+});
+
+test('install summary aside stays synchronized across provider, credential, branch, policy, release sync, and subfolder input', () => {
+	const state = fixture('owner/package', false, true);
+
+	try {
+		loadInitializer()();
+
+		assert.equal(
+			state.summary.repositoryValue.textContent,
+			'owner/package'
+		);
+		assert.equal(
+			state.summary.repositoryMeta.textContent,
+			'GitHub · Public'
+		);
+		assert.equal(state.summary.sourceValue.textContent, 'Branch');
+		assert.equal(
+			state.summary.sourceMeta.textContent,
+			'Installs the latest commit on main'
+		);
+		assert.equal(state.summary.updatesValue.textContent, 'Manual');
+		assert.equal(state.summary.wordpressValue.textContent, 'Inactive');
+		assert.equal(
+			state.summary.wordpressMeta.textContent,
+			'Activate it after installing.'
+		);
+
+		state.providerSelect.selectedIndex = 1;
+		state.providerSelect.value = 'bb';
+		state.credentialSelect.selectedIndex = 1;
+		state.credentialSelect.value = 'cred_1';
+		state.policySelect.value = 'automatic';
+		state.formListeners.get('change')();
+
+		assert.equal(
+			state.summary.repositoryMeta.textContent,
+			'Bitbucket · Deploy token'
+		);
+		assert.equal(state.summary.updatesValue.textContent, 'Automatic');
+
+		state.branchInput.value = 'release/2.0';
+		state.branchListeners.get('input')();
+		assert.equal(
+			state.summary.sourceMeta.textContent,
+			'Installs the latest commit on release/2.0'
+		);
+
+		state.release.tab.click();
+		state.formListeners.get('ran-booster:install-summary-sync')({
+			detail: { channel: 'prerelease', version: 'v2.4.0-rc.1' },
+		});
+		assert.equal(
+			state.summary.sourceValue.textContent,
+			'Releases · Preview track'
+		);
+		assert.equal(
+			state.summary.sourceMeta.textContent,
+			'Installs v2.4.0-rc.1'
+		);
+		assert.equal(state.summary.sourceMeta.hidden, false);
+
+		// Typing in Subfolder clears aria-invalid and hides the field error indicator.
+		state.subdirectoryListeners.get('input')();
+		assert.equal(state.subdirectoryError.hidden, true);
+		assert.equal(state.subdirectoryAttributes.has('aria-invalid'), false);
+		assert.equal(
+			state.subdirectoryAttributes.get('aria-describedby'),
+			'ran-booster-repository-subdirectory-help'
+		);
 	} finally {
 		delete globalThis.document;
 		delete globalThis.window;
@@ -1837,4 +2167,11 @@ test('a 409 conflict form with repopulated unsaved values keeps Save and check a
 	state.emitControl(state.branch, 'input');
 	assert.equal(state.checkButton.textContent, 'Check branch');
 	assert.equal(state.beforeUnloadPrevented(), true);
+});
+
+test('JS-rendered Install summary badges preserve StatusBadge typography classes', () => {
+	assert.match(
+		source,
+		/pill\.className\s*=\s*`ran-wp-ui-text is-body-sm ran-wp-ui-badge is-\$\{intent\}-intent`/
+	);
 });

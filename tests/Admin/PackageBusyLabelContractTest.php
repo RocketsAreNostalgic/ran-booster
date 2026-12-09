@@ -21,7 +21,6 @@ final class PackageBusyLabelContractTest extends TestCase {
 		yield 'check now' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', "'Check now'", 'Checking…' );
 		yield 'use releases' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', 'data-ran-booster-use-releases ', 'Switching…' );
 		yield 'use branch' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', 'data-ran-booster-use-branch ', 'Switching…' );
-		yield 'install published release' => array( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php', 'data-ran-booster-release-install ', 'Installing…' );
 		yield 'branch check now' => array( 'views/packages/branch-readiness.php', "'Check now'", 'Checking…' );
 		yield 'save settings' => array( 'views/packages/edit.php', 'data-ran-booster-package-settings-save', 'Saving…' );
 		yield 'install' => array( 'views/packages/create.php', "__( 'Install %s'", 'Installing…' );
@@ -76,7 +75,8 @@ final class PackageBusyLabelContractTest extends TestCase {
 		self::assertStringNotContainsString( 'disabled data-ran-booster-busy', $source );
 		self::assertSame( 1, substr_count( $source, self::STATUS ) );
 		$release = $this->source( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php' );
-		self::assertStringContainsString( 'Installing the published release.', $release );
+		self::assertStringContainsString( 'data-ran-booster-release-install hidden', $release );
+		self::assertStringNotContainsString( 'Installing the published release.', $release );
 	}
 
 	public function test_danger_zone_keeps_confirmation_and_names_intact(): void {

@@ -77,8 +77,12 @@ final class ReleaseManagementControlsTest extends TestCase {
 				$document = new \DOMDocument();
 				$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
 				$xpath = new \DOMXPath( $document );
-				self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-ran-booster-release-observations and @hidden and @role="status"])' ) );
-				self::assertSame( 0.0, $xpath->evaluate( 'count(//fieldset//*[@data-ran-booster-release-observations])' ) );
+				if ( 'edit' === $mode ) {
+					self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-ran-booster-release-observations and @hidden and @role="status"])' ) );
+					self::assertSame( 0.0, $xpath->evaluate( 'count(//fieldset//*[@data-ran-booster-release-observations])' ) );
+				} else {
+					self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-ran-booster-release-observations])' ) );
+				}
 			}
 		}
 	}

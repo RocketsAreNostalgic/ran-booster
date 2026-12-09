@@ -1374,6 +1374,14 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::invalid_release(), array() ),
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible(), array() ),
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'digest_missing' ), array( 'rejection_reason' => 'digest_missing' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_asset_missing' ), array( 'rejection_reason' => 'package_asset_missing' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_asset_ambiguous' ), array( 'rejection_reason' => 'package_asset_ambiguous' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_header_missing' ), array( 'rejection_reason' => 'package_header_missing' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_header_invalid' ), array( 'rejection_reason' => 'package_header_invalid' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_header_ambiguous' ), array( 'rejection_reason' => 'package_header_ambiguous' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'release_version_mismatch' ), array( 'rejection_reason' => 'release_version_mismatch' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_identity_mismatch' ), array( 'rejection_reason' => 'package_identity_mismatch' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'release_identity_mismatch' ), array( 'rejection_reason' => 'release_identity_mismatch' ) ),
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'future_reason' ), array() ),
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'digest_missing_remote_suffix' ), array() ),
 			array( 'unable_to_check', new RuntimeException( 'provider-secret-message' ), array() ),
@@ -1454,6 +1462,9 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			$result     = $facade->inspect( $type, $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
 			self::assertSame( $accepted, $result->successful(), $type . ':' . strlen( $inspection->package_root . '/' . $main_file ) );
 			self::assertSame( $accepted ? 'release_ready' : 'release_invalid', $result->code() );
+			if ( ! $accepted ) {
+				self::assertSame( array( 'rejection_reason' => 'package_identity_mismatch' ), $result->data() );
+			}
 			self::assertSame( $accepted ? 1 : 0, ProspectiveRepositoryProvider::$metadata_calls );
 			ProspectiveRepositoryProvider::$metadata_calls = 0;
 		}
@@ -2076,15 +2087,57 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		$facade = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor() );
 		$manual = $facade->nonce_action( 'install', 'plugin', 'example/example.php' );
 		self::assertNotSame( $manual, $facade->nonce_action( 'install', 'plugin', 'example/example.php', DeploymentPolicy::DISABLED ) );
+		self::assertNotSame( $manual, $facade->nonce_action( 'install', 'plugin', 'example/example.php', DeploymentPolicy::AUTOMATIC ) );
+		self::assertNotSame(
+			$facade->nonce_action( 'install', 'plugin', null, DeploymentPolicy::MANUAL ),
+			$facade->nonce_action( 'install', 'plugin', null, DeploymentPolicy::DISABLED )
+		);
+		self::assertNotSame(
+			$facade->nonce_action( 'install', 'plugin', null, DeploymentPolicy::MANUAL ),
+			$facade->nonce_action( 'install', 'plugin', null, DeploymentPolicy::AUTOMATIC )
+		);
+		self::assertNotSame(
+			$facade->nonce_action( 'install', 'plugin', null, DeploymentPolicy::DISABLED ),
+			$facade->nonce_action( 'install', 'plugin', null, DeploymentPolicy::AUTOMATIC )
+		);
 		self::assertNotSame( $manual, $facade->nonce_action( 'install', 'plugin', 'other/other.php' ) );
-		foreach ( array( array( null, DeploymentPolicy::DISABLED ), array( '../bad.php', DeploymentPolicy::DISABLED ), array( 'example/example.php', DeploymentPolicy::AUTOMATIC ) ) as [$identifier, $policy] ) {
-			$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', $identifier, $policy );
-			self::assertSame( 'forbidden', $result->code() );
-		}
+		$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', '../bad.php', DeploymentPolicy::DISABLED );
+		self::assertSame( 'forbidden', $result->code() );
 		self::assertSame( 0, ProspectiveRepositoryProvider::$resolve_calls );
 		self::assertSame( 0, ProspectiveRepositoryProvider::$acquisition_calls );
 		$this->expectException( \InvalidArgumentException::class );
 		$facade->nonce_action( 'inspect', 'plugin', 'example/example.php', DeploymentPolicy::DISABLED );
+	}
+
+	public function test_prospective_install_persists_disabled_and_automatic_policies_with_null_identifier_and_rejects_mismatched_policy_nonce(): void {
+		foreach ( array( DeploymentPolicy::DISABLED, DeploymentPolicy::AUTOMATIC ) as $policy ) {
+			$plugins         = new ProspectivePluginRepository();
+			$executor        = new ProspectiveExecutor();
+			$expected_action = '';
+			$facade          = $this->facade(
+				$plugins,
+				$executor,
+				verify_nonce: static function ( string $nonce, string $action ) use ( &$expected_action ): bool {
+					return 'valid-nonce' === $nonce && $action === $expected_action;
+				}
+			);
+			$expected_action = $facade->nonce_action( 'install', 'plugin', null, $policy );
+			$this->set_ready_release();
+			$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', null, $policy );
+			self::assertTrue( $result->successful(), $policy->value );
+			self::assertSame( 'installed', $result->code(), $policy->value );
+			self::assertSame( $policy, $plugins->adopted_package?->get_deployment_policy() );
+			self::assertSame( 1, $executor->install_calls );
+
+			// Submitting the nonce minted for $policy under a different policy is refused before provider reads.
+			$other_policy   = DeploymentPolicy::DISABLED === $policy ? DeploymentPolicy::AUTOMATIC : DeploymentPolicy::DISABLED;
+			$resolve_before = ProspectiveRepositoryProvider::$resolve_calls;
+			$acquire_before = ProspectiveRepositoryProvider::$acquisition_calls;
+			$mismatched     = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', null, $other_policy );
+			self::assertSame( 'forbidden', $mismatched->code() );
+			self::assertSame( $resolve_before, ProspectiveRepositoryProvider::$resolve_calls );
+			self::assertSame( $acquire_before, ProspectiveRepositoryProvider::$acquisition_calls );
+		}
 	}
 
 	public function test_install_intent_bounds_complete_plugin_identifier(): void {

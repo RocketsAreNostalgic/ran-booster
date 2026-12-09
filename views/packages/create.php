@@ -66,6 +66,9 @@ $submitted_action                    = isset( $submitted_package['action'] ) && 
 	? sanitize_key( wp_unslash( (string) $submitted_package['action'] ) )
 	: '';
 $install_lookup_result               = $package_view->take_install_lookup_result();
+$install_subdirectory_error          = $package_view->take_install_subdirectory_error();
+$install_subdirectory_error_taken    = true;
+$has_subdirectory_error              = is_string( $install_subdirectory_error ) && '' !== $install_subdirectory_error;
 $selected_credential_id              = isset( $submitted_package['credential_id'] ) && is_scalar( $submitted_package['credential_id'] )
 	? sanitize_text_field( wp_unslash( (string) $submitted_package['credential_id'] ) )
 	: ( isset( $return_credential_id ) && is_string( $return_credential_id ) ? $return_credential_id : '' );
@@ -97,10 +100,12 @@ $provider_repository_identity_source = isset( $submitted_package['provider_repos
 	? sanitize_key( wp_unslash( (string) $submitted_package['provider_repository_identity_source'] ) )
 	: 'manual';
 
-if ( is_array( $install_lookup_result )
+$lookup_found = is_array( $install_lookup_result )
 	&& true === ( $install_lookup_result['success'] ?? false )
 	&& 'lookup' === ( $install_lookup_result['mode'] ?? '' )
-	&& is_array( $install_lookup_result['data']['repository'] ?? null ) ) {
+	&& is_array( $install_lookup_result['data']['repository'] ?? null );
+
+if ( $lookup_found ) {
 	$looked_up_repository = $install_lookup_result['data']['repository'];
 	if ( is_string( $looked_up_repository['locator'] ?? null ) && '' !== $looked_up_repository['locator'] ) {
 		$repository_value = $looked_up_repository['locator'];
@@ -174,15 +179,59 @@ $has_blocking_repository_error = is_array( $install_lookup_result )
 $has_blocking_lookup_error     = is_array( $install_lookup_result )
 	&& false === ( $install_lookup_result['success'] ?? null )
 	&& in_array( $install_lookup_result['data']['field'] ?? '', array( 'repository', 'credential' ), true );
+$repository_found              = $lookup_found
+	|| $has_subdirectory_error
+	|| ( $submitted_action === $package_view->get_action( 'install' )
+		&& ! $has_blocking_lookup_error
+		&& '' !== trim( $repository_value ) );
 $package_repository_ready      = ! $has_blocking_repository_error
 	&& '' !== trim( $repository_value )
 	&& strlen( $repository_value ) <= 512
 	&& 1 !== preg_match( '/[\x00-\x1F\x7F]/', $repository_value );
-$admin_url                     = $package_view->get_admin_url();
-$managed_package_identifier    = isset( $managed_package_identifier ) && is_string( $managed_package_identifier )
+// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
+$is_linking             = '' !== $link_identifier || isset( $_POST['ran_booster']['dry-run'] );
+$summary_provider_label = $selected_provider_option['label'];
+$summary_access_label   = __( 'Public', 'ran-booster' );
+if ( '' !== $selected_credential_id ) {
+	foreach ( $selected_provider_option['credential_profiles'] as $summary_profile ) {
+		if ( $summary_profile['id'] === $selected_credential_id ) {
+			$summary_access_label = $summary_profile['label'];
+			break;
+		}
+	}
+}
+$summary_repository_meta = sprintf(
+	/* translators: 1: Git provider label, 2: Public or selected credential label. */
+	_x( '%1$s · %2$s', 'provider and repository access summary', 'ran-booster' ),
+	$summary_provider_label,
+	$summary_access_label
+);
+$summary_updates_label = match ( $deployment_policy ) {
+	\RAN\Deployment\DeploymentPolicy::AUTOMATIC->value => __( 'Automatic', 'ran-booster' ),
+	\RAN\Deployment\DeploymentPolicy::DISABLED->value  => __( 'Disabled', 'ran-booster' ),
+	default                                            => __( 'Manual', 'ran-booster' ),
+};
+$trimmed_branch      = trim( $branch_value );
+$summary_branch_meta = $is_linking
+	? ( '' !== $trimmed_branch
+		? sprintf(
+			/* translators: %s: repository branch name. */
+			__( 'Updates from the latest commit on %s', 'ran-booster' ),
+			$trimmed_branch
+		)
+		: __( 'Updates from the latest commit on the default branch', 'ran-booster' ) )
+	: ( '' !== $trimmed_branch
+		? sprintf(
+			/* translators: %s: repository branch name. */
+			__( 'Installs the latest commit on %s', 'ran-booster' ),
+			$trimmed_branch
+		)
+		: __( 'Installs the latest commit on the default branch', 'ran-booster' ) );
+$admin_url                  = $package_view->get_admin_url();
+$managed_package_identifier = isset( $managed_package_identifier ) && is_string( $managed_package_identifier )
 	? trim( $managed_package_identifier )
 	: '';
-$managed_package_url           = '' === $managed_package_identifier
+$managed_package_url        = '' === $managed_package_identifier
 	? ''
 	: add_query_arg(
 		array(
@@ -217,6 +266,7 @@ $managed_package_url           = '' === $managed_package_identifier
 			<?php // phpcs:ignore WordPress.Security.NonceVerification.Missing -- The dispatcher verifies the action nonce before failed form repopulation. ?>
 			<?php echo $submitted_action === $package_view->get_action( 'install' ) ? 'data-ran-booster-attempted' : ''; ?>
 			data-ran-booster-package-create="1"
+			data-ran-booster-repository-found="<?php echo esc_attr( $repository_found ? '1' : '0' ); ?>"
 			data-ran-booster-explicit-provider="<?php echo esc_attr( $explicit_provider ? '1' : '0' ); ?>"
 			data-ran-booster-open-picker="<?php echo esc_attr( $open_repository_picker ? '1' : '0' ); ?>"
 			data-ran-booster-package-mutation-available="<?php echo esc_attr( $package_mutation_available ? '1' : '0' ); ?>"
@@ -244,7 +294,7 @@ $managed_package_url           = '' === $managed_package_identifier
 
 			<section class="ran-booster-settings-section ran-booster-package-operation-settings" aria-labelledby="ran-booster-package-operation-heading">
 				<header class="ran-booster-settings-section__header">
-					<h3 id="ran-booster-package-operation-heading" class="ran-booster-section__title"><?php esc_html_e( 'Package operation', 'ran-booster' ); ?></h3>
+					<h3 id="ran-booster-package-operation-heading" class="ran-booster-section__title"><?php esc_html_e( 'Updates', 'ran-booster' ); ?></h3>
 				</header>
 				<div class="ran-booster-settings-section__body ran-booster-settings-section__body--footed">
 					<fieldset <?php disabled( ! $package_mutation_available ); ?>>
@@ -253,6 +303,7 @@ $managed_package_url           = '' === $managed_package_identifier
 							// The Updates field uses the same layout as the Edit Package operation card; the hint and the pause warning follow the active source.
 							$package_operation_layout      = true;
 							$package_policy_source_toggle  = true;
+							$package_policy_labelled_by    = 'ran-booster-package-operation-heading';
 							$package_operation_notice_html = '';
 							if ( true === ( $package_branch_paused ?? false ) ) {
 								ob_start();
@@ -275,31 +326,37 @@ $managed_package_url           = '' === $managed_package_identifier
 								$package_operation_notice_html = (string) ob_get_clean();
 							}
 							require __DIR__ . '/fields/deployment-policy.php';
-							unset( $package_operation_layout, $package_policy_source_toggle, $package_operation_notice_html );
+							unset( $package_operation_layout, $package_policy_source_toggle, $package_policy_labelled_by, $package_operation_notice_html );
 							?>
 						</div>
 					</fieldset>
 					<div data-ran-booster-branch-install-actions>
-						<fieldset class="ran-booster-package-link-choice" <?php disabled( ! $package_mutation_available ); ?>>
-							<div class="ran-booster-settings-fields">
-								<div class="ran-booster-settings-field ran-booster-settings-field--wide">
-									<label>
-										<input type="checkbox" name="ran_booster[dry-run]" aria-describedby="ran-booster-link-installed-help" <?php /* phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification. */ checked( '' !== $link_identifier || isset( $_POST['ran_booster']['dry-run'] ) ); ?> <?php disabled( '' !== $link_identifier ); ?>>
-										<?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Link an already installed %s', 'ran-booster' ), $package_view->get_type() ) ); ?>
-									</label>
-									<p class="description" id="ran-booster-link-installed-help"><?php echo esc_html( '' !== $link_identifier ? sprintf( /* translators: %s is plugin or theme. */ __( 'Locked to linking this installed %s without deploying it; its folder name must match the repository.', 'ran-booster' ), $package_view->get_type() ) : sprintf( /* translators: %s is plugin or theme. */ __( 'Manage an installed %s without deploying it; its folder name must match the repository.', 'ran-booster' ), $package_view->get_type() ) ); ?></p>
+						<div data-ran-booster-branch-link-choice>
+							<fieldset class="ran-booster-package-link-choice" <?php disabled( ! $package_mutation_available ); ?>>
+								<div class="ran-booster-settings-fields">
+									<div class="ran-booster-settings-field ran-booster-settings-field--wide">
+										<label>
+											<input type="checkbox" name="ran_booster[dry-run]" aria-describedby="ran-booster-link-installed-help" <?php checked( $is_linking ); ?> <?php disabled( '' !== $link_identifier ); ?>>
+											<?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Link an already installed %s', 'ran-booster' ), $package_view->get_type() ) ); ?>
+										</label>
+										<p class="description" id="ran-booster-link-installed-help"><?php echo esc_html( '' !== $link_identifier ? sprintf( /* translators: %s is plugin or theme. */ __( 'Locked to linking this installed %s without deploying it; its folder name must match the repository.', 'ran-booster' ), $package_view->get_type() ) : sprintf( /* translators: %s is plugin or theme. */ __( 'Manage an installed %s without deploying it; its folder name must match the repository.', 'ran-booster' ), $package_view->get_type() ) ); ?></p>
+									</div>
 								</div>
-							</div>
-						</fieldset>
+							</fieldset>
+						</div>
+						<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" role="alert" data-ran-booster-release-install-error data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" hidden>
+							<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content></div>
+							<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?>
+						</div>
 						<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 						<?php $package_paused_ids = true === ( $package_branch_paused ?? false ) ? ' ran-booster-branch-paused-warning' : ''; // While paused the script disables Install unless linking; the warning says why. ?>
 						<div class="ran-booster-card-footer ran-booster-package-install-actions" role="group" aria-label="<?php esc_attr_e( 'Installation actions', 'ran-booster' ); ?>">
 							<?php if ( '' !== $managed_package_url ) { ?>
 								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ); ?>" aria-describedby="ran-booster-link-installed-help" href="<?php echo esc_url( $managed_package_url ); ?>"><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Manage %s', 'ran-booster' ), $package_view->get_type() ) ); ?></a>
-								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"<?php echo '' !== $package_paused_ids ? ' aria-describedby="ran-booster-branch-paused-warning"' : ''; ?> data-ran-booster-busy-label="<?php echo esc_attr( __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Installing. This can take a few seconds.', 'ran-booster' ) ); ?>" name="ran_booster[install_another]" value="1" <?php disabled( ! $package_mutation_available ); ?>><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Install another %s', 'ran-booster' ), $package_view->get_type() ) ); ?></button>
+								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"<?php echo '' !== $package_paused_ids ? ' aria-describedby="ran-booster-branch-paused-warning"' : ''; ?> data-ran-booster-busy-label="<?php echo esc_attr( __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Installing. This can take a few seconds.', 'ran-booster' ) ); ?>" name="ran_booster[install_another]" value="1" <?php disabled( ! $package_mutation_available || $has_blocking_lookup_error || ! $repository_found ); ?>><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Install another %s', 'ran-booster' ), $package_view->get_type() ) ); ?></button>
 							<?php } else { ?>
-								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" aria-describedby="ran-booster-link-installed-help<?php echo esc_attr( $package_paused_ids ); ?>" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Installing. This can take a few seconds.', 'ran-booster' ) ); ?>" <?php disabled( ! $package_mutation_available || $has_blocking_lookup_error ); ?>><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Install %s', 'ran-booster' ), $package_view->get_type() ) ); ?></button>
-								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"<?php echo '' !== $package_paused_ids ? ' aria-describedby="ran-booster-branch-paused-warning"' : ''; ?> data-ran-booster-busy-label="<?php echo esc_attr( __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Installing and preparing another. This can take a few seconds.', 'ran-booster' ) ); ?>" name="ran_booster[install_another]" value="1" <?php disabled( ! $package_mutation_available || $has_blocking_lookup_error ); ?>><?php esc_html_e( 'Install and add another', 'ran-booster' ); ?></button>
+								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" aria-describedby="ran-booster-link-installed-help<?php echo esc_attr( $package_paused_ids ); ?>" data-ran-booster-install-submit="primary" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Installing. This can take a few seconds.', 'ran-booster' ) ); ?>" <?php disabled( ! $package_mutation_available || $has_blocking_lookup_error || ! $repository_found ); ?>><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Install %s', 'ran-booster' ), $package_view->get_type() ) ); ?></button>
+								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"<?php echo '' !== $package_paused_ids ? ' aria-describedby="ran-booster-branch-paused-warning"' : ''; ?> data-ran-booster-install-submit="another" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Installing and preparing another. This can take a few seconds.', 'ran-booster' ) ); ?>" name="ran_booster[install_another]" value="1" <?php disabled( ! $package_mutation_available || $has_blocking_lookup_error || ! $repository_found ); ?>><?php esc_html_e( 'Install and add another', 'ran-booster' ); ?></button>
 							<?php } ?>
 						</div>
 					</div>
@@ -307,6 +364,39 @@ $managed_package_url           = '' === $managed_package_identifier
 			</section>
 		</form>
 	</div>
+
+	<aside class="ran-booster-package-summary ran-booster-summary-grid ran-booster-summary-grid--standalone" aria-label="<?php esc_attr_e( 'Install summary', 'ran-booster' ); ?>" data-ran-booster-install-summary>
+		<div data-ran-booster-install-summary-repository<?php echo $repository_found ? '' : ' hidden'; ?>>
+			<p class="ran-booster-summary-grid__label"><?php esc_html_e( 'Repository', 'ran-booster' ); ?></p>
+			<p class="ran-booster-package-summary__value" data-ran-booster-install-summary-repository-value><?php echo esc_html( $repository_found && '' !== trim( $repository_value ) ? trim( $repository_value ) : '—' ); ?></p>
+			<p class="ran-booster-package-summary__meta" data-ran-booster-install-summary-repository-meta><?php echo esc_html( $summary_repository_meta ); ?></p>
+		</div>
+		<div data-ran-booster-install-summary-source<?php echo $repository_found ? '' : ' hidden'; ?>>
+			<p class="ran-booster-summary-grid__label"><?php esc_html_e( 'Update source', 'ran-booster' ); ?></p>
+			<p class="ran-booster-package-summary__value ran-booster-package-summary__value--inline" data-ran-booster-install-summary-source-value>
+				<span data-ran-booster-install-summary-source-label><?php esc_html_e( 'Branch', 'ran-booster' ); ?></span>
+				<span data-ran-booster-install-summary-source-badge hidden></span>
+			</p>
+			<p class="ran-booster-package-summary__meta" data-ran-booster-install-summary-source-meta><?php echo esc_html( $summary_branch_meta ); ?></p>
+		</div>
+		<div data-ran-booster-install-summary-updates>
+			<p class="ran-booster-summary-grid__label"><?php esc_html_e( 'Updates', 'ran-booster' ); ?></p>
+			<p class="ran-booster-package-summary__value ran-booster-package-summary__value--inline" data-ran-booster-install-summary-updates-value>
+				<span data-ran-booster-install-summary-updates-badge><?php \RAN\Admin\Component\StatusBadge::print_intent( $summary_updates_label, \RAN\Admin\PackageStatusProjection::policy_intent( $deployment_policy ) ); ?></span>
+				<?php if ( true === ( $package_branch_paused ?? false ) ) { ?>
+					<span data-ran-booster-install-summary-paused><?php \RAN\Admin\Component\StatusBadge::print_tone( __( 'Paused', 'ran-booster' ), 'warning' ); ?></span>
+				<?php } ?>
+			</p>
+		</div>
+		<div data-ran-booster-install-summary-wordpress>
+			<p class="ran-booster-summary-grid__label"><?php esc_html_e( 'WordPress', 'ran-booster' ); ?></p>
+			<p class="ran-booster-package-summary__value ran-booster-package-summary__value--inline" data-ran-booster-install-summary-wordpress-value>
+				<span><?php echo esc_html( $package_view->get_singular_label() ); ?></span>
+				<span data-ran-booster-install-summary-wordpress-badge><?php \RAN\Admin\Component\StatusBadge::print_intent( $is_linking ? __( 'Unchanged', 'ran-booster' ) : __( 'Inactive', 'ran-booster' ), 'none' ); ?></span>
+			</p>
+			<p class="ran-booster-package-summary__meta" data-ran-booster-install-summary-wordpress-meta<?php echo $is_linking ? ' hidden' : ''; ?>><?php esc_html_e( 'Activate it after installing.', 'ran-booster' ); ?></p>
+		</div>
+	</aside>
 </div>
 
 <?php // End of package template. ?>

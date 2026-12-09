@@ -53,7 +53,7 @@ final class ReleaseManagementDisplay {
 	 * @param array<string,string> $nonce_actions
 	 * @param list<array{name:string,url:string,type:string,view_all?:bool}> $repository_conflict
 	 * @param array{relationship:'newer'|'same'|'older',channel:'stable'|'prerelease',installed_version:string,release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,fallback_message:string,confirmed_installed_version?:string,matching_release?:array{relationship:'same'|'older',release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,confirmed_installed_version:string}}|null $switch_confirmation
-	 * @param list<array{version:string,tag:string,prerelease:bool}> $browse_candidates
+	 * @param list<array{version:string,tag:string,prerelease:bool,version_relationship?:string}> $browse_candidates
 	 * @param array{id:int,status:string,reason:string,checked_at:int}|false|null $last_check The stored release check; false when it cannot be read.
 	 * @param ReturnConfirmation|null $return_confirmation
 	 * @param array{has_releases?:bool,rate_limited?:bool,failed?:bool,access_reason?:?string,checked_at?:int}|null $recheck_outcome
@@ -179,13 +179,14 @@ final class ReleaseManagementDisplay {
 		$readiness_open             = ! $readiness['is_ready'] || null !== $repository_confirm_notice || $repository_changed_blocked;
 		$readiness_session_key      = 'release:' . $package->type() . ':' . $package->identifier();
 		$checked_html               = $this->checked_time_html( $readiness['checked_at'] );
+		$subdirectory_status_notice = $status_notice_visible && $subdirectory_incompatible && 'subdirectory_not_supported' === $failure_code;
 		$gate_notice                = $repository_conflict_code
 			? __( 'Releases require exclusive use of this repository. Stop managing the other packages in Booster before switching; their files can stay installed.', 'ran-booster' )
 			: ( $repository_source_blocked
 				? __( 'Booster could not safely read this package\'s repository storage. Check package storage and retry.', 'ran-booster' )
 				: ( ! $status_available
 					? __( 'Published release status is temporarily unavailable. Try again.', 'ran-booster' )
-					: ( ! $eligibility->eligible()
+					: ( ! $eligibility->eligible() && ! $subdirectory_status_notice
 						? $this->eligibility_message( $eligibility, $source )
 						: '' ) ) );
 		$release_track_short        = null === $selected_channel ? __( 'Unknown', 'ran-booster' ) : $this->release_track_label( $selected_channel );
@@ -402,11 +403,12 @@ final class ReleaseManagementDisplay {
 				<?php if ( '' !== $browse_message || array() !== $browse_candidates ) { ?>
 				<noscript>
 					<?php if ( array() !== $browse_candidates ) { ?>
+						<?php $browse_choice_labels = $this->release_choice_labels( $browse_candidates, $status ); ?>
 						<fieldset class="ran-booster-release-candidates" disabled>
-							<?php foreach ( $browse_candidates as $candidate ) { ?>
+							<?php foreach ( $browse_candidates as $candidate_index => $candidate ) { ?>
 								<label class="ran-booster-release-candidate">
 									<input type="radio" name="ran_booster_browse_candidate" disabled>
-									<span><?php echo esc_html( sprintf( /* translators: 1: release version, 2: release tag, 3: release track label. */ __( '%1$s (%2$s) · %3$s', 'ran-booster' ), $candidate['version'], $candidate['tag'], $this->release_track_label( $candidate['prerelease'] ? 'prerelease' : 'stable' ) ) ); ?></span>
+									<span><?php echo esc_html( $browse_choice_labels[ $candidate_index ] ?? $candidate['version'] ); ?></span>
 								</label>
 							<?php } ?>
 						</fieldset>
@@ -1188,7 +1190,7 @@ final class ReleaseManagementDisplay {
 	 * @param array{providers?:list<string>,list_candidates?:string,inspect?:string,install?:string} $prospective
 	 * @param list<array{name:string,url:string,type:string,view_all?:bool}> $repository_conflict
 	 * @param array{relationship:'newer'|'same'|'older',channel:'stable'|'prerelease',installed_version:string,release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,fallback_message:string,confirmed_installed_version?:string,matching_release?:array{relationship:'same'|'older',release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,confirmed_installed_version:string}}|null $switch_confirmation
-	 * @param list<array{version:string,tag:string,prerelease:bool}> $browse_candidates
+	 * @param list<array{version:string,tag:string,prerelease:bool,version_relationship?:string}> $browse_candidates
 	 * @param array{id:int,status:string,reason:string,checked_at:int}|false|null $last_check The stored release check; false when it cannot be read.
 	 * @param ReturnConfirmation|null $return_confirmation
 	 * @param array{has_releases?:bool,rate_limited?:bool,failed?:bool,access_reason?:?string,checked_at?:int}|null $recheck_outcome
@@ -1720,7 +1722,7 @@ final class ReleaseManagementDisplay {
 
 	/**
 	 * @param array{stable:string,prerelease:string} $preflight_nonces
-	 * @param list<array{version:string,tag:string,prerelease:bool}> $browse_candidates
+	 * @param list<array{version:string,tag:string,prerelease:bool,version_relationship?:string}> $browse_candidates
 	 */
 	private function render_release_track_settings(
 		string $mode,
@@ -2061,6 +2063,81 @@ final class ReleaseManagementDisplay {
 
 	private function release_track_label( mixed $channel ): string {
 		return PackageStatusProjection::release_track_label( $this->normalize_release_channel( $channel ) );
+	}
+
+	/**
+	 * Format release choice rows for the package page using the decided "version · name" pattern.
+	 *
+	 * @param list<array{version:string,tag:string,prerelease:bool,version_relationship?:string}> $candidates
+	 * @return list<string>
+	 */
+	private function release_choice_labels( array $candidates, ?ReleaseTrackingStatus $status ): array {
+		$allow_older   = null !== $status && 'manual' === $status->deployment_policy();
+		$relationships = array();
+		$comparable    = array();
+		$preferred     = null;
+
+		foreach ( $candidates as $index => $candidate ) {
+			$raw_relationship        = $candidate['version_relationship'] ?? 'invalid';
+			$relationship            = in_array( $raw_relationship, array( 'newer', 'same', 'older' ), true )
+				? $raw_relationship
+				: 'invalid';
+			$relationships[ $index ] = $relationship;
+			$is_comparable           = 'invalid' !== $relationship;
+			$comparable[ $index ]    = $is_comparable;
+			if ( null === $preferred && ( 'newer' === $relationship || 'same' === $relationship || ( $allow_older && 'older' === $relationship ) ) ) {
+				$preferred = $index;
+			}
+		}
+
+		if ( null === $preferred && array() !== $candidates ) {
+			$preferred = 0;
+		}
+
+		$latest_stable = null;
+		foreach ( $candidates as $index => $candidate ) {
+			if ( ! $candidate['prerelease'] && $comparable[ $index ] ) {
+				$latest_stable = $index;
+				break;
+			}
+		}
+
+		$latest_prerelease = null !== $preferred && $candidates[ $preferred ]['prerelease'] && $comparable[ $preferred ]
+			? $preferred
+			: null;
+
+		$labels = array();
+		foreach ( $candidates as $index => $candidate ) {
+			$version     = $candidate['version'];
+			$tag         = '' !== $candidate['tag'] && ltrim( $candidate['tag'], 'vV' ) !== $version
+				? $candidate['tag']
+				: '';
+			$choice_name = '';
+			if ( $comparable[ $index ] && $index === $latest_stable ) {
+				$choice_name = __( 'Latest stable', 'ran-booster' );
+			} elseif ( $comparable[ $index ] && $index === $latest_prerelease ) {
+				$choice_name = __( 'Latest pre-release', 'ran-booster' );
+			} elseif ( $candidate['prerelease'] ) {
+				$choice_name = __( 'Pre-release', 'ran-booster' );
+			}
+
+			$marker = match ( $relationships[ $index ] ) {
+				'older'   => __( 'Older than installed', 'ran-booster' ),
+				'same'    => __( 'Installed', 'ran-booster' ),
+				'newer'   => __( 'Newer than installed', 'ran-booster' ),
+				'invalid' => __( 'Version comparison unavailable', 'ran-booster' ),
+			};
+
+			$labels[] = implode(
+				' · ',
+				array_filter(
+					array( $version, $tag, $choice_name, $marker ),
+					static fn ( string $part ): bool => '' !== $part
+				)
+			);
+		}
+
+		return $labels;
 	}
 
 	private function status_matches( ReleaseTrackingStatus $status, PackageDisplayProjection $package ): bool {

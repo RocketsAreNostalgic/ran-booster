@@ -5097,4 +5097,240 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'disabled="disabled" data-ran-booster-repository-changed="1"', $branch_html );
 		self::assertStringContainsString( 'aria-describedby="ran-booster-branch-saved-repository-status"', $branch_html );
 	}
+
+	public function test_unsupported_subdirectory_release_shows_one_notice_with_disclosure_above_switch_to_branch(): void {
+		$sentence = 'Published releases require this plugin or theme to be at the repository root. Return to Branch to keep using its configured repository subdirectory.';
+
+		foreach ( array( 'plugin', 'theme' ) as $type ) {
+			$tracking = new ReleaseTrackingFacadeDouble(
+				ReleaseManagementFixture::status(
+					'release_asset',
+					$type,
+					ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED,
+					false,
+					'stable',
+					'subdirectory_not_supported'
+				)
+			);
+			$controls = ReleaseManagementFixture::controls( $tracking );
+			$package  = new PackageProjection( 'release_asset', $type );
+
+			ob_start();
+			$controls->render_advanced_source_section( 'edit', $type, 'release_asset', $package, $package->settings_url() );
+			$html = (string) ob_get_clean();
+
+			$switch_position = strpos( $html, 'id="ran-booster-switch-to-branch"' );
+			self::assertIsInt( $switch_position, $type );
+			$above_switch = substr( $html, 0, $switch_position );
+
+			self::assertSame( 0, substr_count( $html, 'data-ran-booster-release-gate-notice' ), $type );
+			self::assertSame( 1, substr_count( $above_switch, 'data-ran-booster-release-status-notice' ), $type );
+			self::assertSame( 1, substr_count( $above_switch, 'data-ran-booster-ui-notice ' ), $type );
+			self::assertSame( 1, substr_count( $above_switch, 'Why this happened and how to fix it' ), $type );
+			$without_details = (string) preg_replace( '/<details\b.*?<\/details>/s', '', $above_switch );
+			self::assertSame( 1, substr_count( $without_details, $sentence ), $type );
+			self::assertStringContainsString( '<strong>Installed identity and Update URI</strong>', $html, $type );
+			self::assertSame( 'is-error', $this->readiness_gate( $html, 'installed_identity' )['state'], $type );
+
+			// Without a failure code, the eligibility gate notice still renders once.
+			$gate_only_tracking = new ReleaseTrackingFacadeDouble(
+				ReleaseManagementFixture::status(
+					'release_asset',
+					$type,
+					ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED,
+					false,
+					'stable',
+					''
+				)
+			);
+			$gate_only_controls = ReleaseManagementFixture::controls( $gate_only_tracking );
+			ob_start();
+			$gate_only_controls->render_advanced_source_section( 'edit', $type, 'release_asset', $package, $package->settings_url() );
+			$gate_only_html = (string) ob_get_clean();
+
+			self::assertSame( 1, substr_count( $gate_only_html, 'data-ran-booster-release-gate-notice' ), $type );
+			self::assertSame( 0, substr_count( $gate_only_html, 'data-ran-booster-release-status-notice' ), $type );
+			self::assertSame( 1, substr_count( $gate_only_html, $sentence ), $type );
+		}
+	}
+
+	public function test_noscript_release_choices_use_decided_names_for_stable_and_preview_tracks(): void {
+		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
+
+		foreach ( array( 'plugin', 'theme' ) as $type ) {
+			$package = new PackageProjection( 'release_asset', $type );
+
+			$stable_status = ReleaseManagementFixture::status( 'release_asset', $type, installed_version: '0.3.0', channel: 'stable' );
+			ob_start();
+			$display->render_settings(
+				$package,
+				$stable_status,
+				$package->settings_url(),
+				'stable',
+				array(),
+				false,
+				'',
+				array(),
+				false,
+				null,
+				'',
+				'',
+				'stable',
+				array(
+					array(
+						'version'              => '0.3.0',
+						'tag'                  => 'v0.3.0',
+						'prerelease'           => false,
+						'version_relationship' => 'same',
+					),
+					array(
+						'version'              => '0.2.0',
+						'tag'                  => 'v0.2.0',
+						'prerelease'           => false,
+						'version_relationship' => 'older',
+					),
+				)
+			);
+			$stable_html = (string) ob_get_clean();
+
+			self::assertStringContainsString( '<span>0.3.0 · Latest stable · Installed</span>', $stable_html, $type );
+			self::assertStringContainsString( '<span>0.2.0 · Older than installed</span>', $stable_html, $type );
+			self::assertStringNotContainsString( 'Latest eligible', $stable_html, $type );
+			self::assertStringNotContainsString( 'Installed/current', $stable_html, $type );
+			self::assertStringNotContainsString( '(v0.3.0)', $stable_html, $type );
+
+			$preview_status = ReleaseManagementFixture::status( 'release_asset', $type, installed_version: '2.0.0-beta.1', channel: 'prerelease' );
+			ob_start();
+			$display->render_settings(
+				$package,
+				$preview_status,
+				$package->settings_url(),
+				'prerelease',
+				array(),
+				false,
+				'',
+				array(),
+				false,
+				null,
+				'',
+				'',
+				'prerelease',
+				array(
+					array(
+						'version'              => '2.0.0-beta.2',
+						'tag'                  => 'v2.0.0-beta.2',
+						'prerelease'           => true,
+						'version_relationship' => 'newer',
+					),
+					array(
+						'version'              => '2.0.0-beta.1',
+						'tag'                  => 'v2.0.0-beta.1',
+						'prerelease'           => true,
+						'version_relationship' => 'same',
+					),
+					array(
+						'version'              => '1.5.0',
+						'tag'                  => 'v1.5.0',
+						'prerelease'           => false,
+						'version_relationship' => 'older',
+					),
+					array(
+						'version'              => '1.4.0',
+						'tag'                  => 'release-1.4.0',
+						'prerelease'           => false,
+						'version_relationship' => 'older',
+					),
+				)
+			);
+			$preview_html = (string) ob_get_clean();
+
+			self::assertStringContainsString( '<span>2.0.0-beta.2 · Latest pre-release · Newer than installed</span>', $preview_html, $type );
+			self::assertStringContainsString( '<span>2.0.0-beta.1 · Pre-release · Installed</span>', $preview_html, $type );
+			self::assertStringContainsString( '<span>1.5.0 · Latest stable · Older than installed</span>', $preview_html, $type );
+			self::assertStringContainsString( '<span>1.4.0 · release-1.4.0 · Older than installed</span>', $preview_html, $type );
+			self::assertStringNotContainsString( 'Latest eligible', $preview_html, $type );
+			self::assertStringNotContainsString( 'Installed/current', $preview_html, $type );
+			self::assertStringNotContainsString( '· Preview</span>', $preview_html, $type );
+
+			ob_start();
+			$display->render_settings(
+				$package,
+				$preview_status,
+				$package->settings_url(),
+				'prerelease',
+				array(),
+				false,
+				'',
+				array(),
+				false,
+				null,
+				'',
+				'',
+				'prerelease',
+				array(
+					array(
+						'version'              => '2.0.0',
+						'tag'                  => 'v2.0.0',
+						'prerelease'           => false,
+						'version_relationship' => 'newer',
+					),
+					array(
+						'version'              => '2.0.0-beta.1',
+						'tag'                  => 'v2.0.0-beta.1',
+						'prerelease'           => true,
+						'version_relationship' => 'same',
+					),
+					array(
+						'version'              => '1.5.0',
+						'tag'                  => 'v1.5.0',
+						'prerelease'           => false,
+						'version_relationship' => 'older',
+					),
+				)
+			);
+			$stable_above_preview_html = (string) ob_get_clean();
+
+			self::assertStringContainsString( '<span>2.0.0 · Latest stable · Newer than installed</span>', $stable_above_preview_html, $type );
+			self::assertStringContainsString( '<span>2.0.0-beta.1 · Pre-release · Installed</span>', $stable_above_preview_html, $type );
+			self::assertStringContainsString( '<span>1.5.0 · Older than installed</span>', $stable_above_preview_html, $type );
+			self::assertStringNotContainsString( 'Latest pre-release', $stable_above_preview_html, $type );
+
+			// Incomparable or missing-relationship candidates never claim "Latest stable" or "Latest pre-release".
+			ob_start();
+			$display->render_settings(
+				$package,
+				ReleaseManagementFixture::status( 'release_asset', $type, installed_version: '', channel: 'prerelease' ),
+				$package->settings_url(),
+				'prerelease',
+				array(),
+				false,
+				'',
+				array(),
+				false,
+				null,
+				'',
+				'',
+				'prerelease',
+				array(
+					array(
+						'version'              => '2.0.0-beta.1',
+						'tag'                  => 'v2.0.0-beta.1',
+						'prerelease'           => true,
+						'version_relationship' => 'invalid',
+					),
+					array(
+						'version'    => '1.5.0',
+						'tag'        => 'v1.5.0',
+						'prerelease' => false,
+					),
+				)
+			);
+			$incomparable_html = (string) ob_get_clean();
+
+			self::assertStringContainsString( '<span>2.0.0-beta.1 · Pre-release · Version comparison unavailable</span>', $incomparable_html, $type );
+			self::assertStringContainsString( '<span>1.5.0 · Version comparison unavailable</span>', $incomparable_html, $type );
+			self::assertStringNotContainsString( 'Latest stable', $incomparable_html, $type );
+			self::assertStringNotContainsString( 'Latest pre-release', $incomparable_html, $type );
+		}
+	}
 }

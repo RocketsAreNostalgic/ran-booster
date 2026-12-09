@@ -1250,11 +1250,41 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			const newerCandidate = inspectable.find(
 				(candidate) => candidate.version_relationship === 'newer'
 			);
+			const isComparableRelationship = (relationship) =>
+				relationship === 'older' || canInspect(relationship);
 			const preferredCandidate = branch
 				? releases.find(
 						(candidate) => candidate.latest_eligible === true
 					) || releases[0]
 				: inspectable[0] || releases[0];
+			let latestStableCandidate = null;
+			let latestPrereleaseCandidate = null;
+			if (branch) {
+				if (preferredCandidate?.latest_eligible === true) {
+					if (preferredCandidate.prerelease) {
+						latestPrereleaseCandidate = preferredCandidate;
+					} else {
+						latestStableCandidate = preferredCandidate;
+					}
+				}
+			} else {
+				latestStableCandidate =
+					releases.find(
+						(candidate) =>
+							!candidate.prerelease &&
+							isComparableRelationship(
+								candidate.version_relationship
+							)
+					) || null;
+				if (
+					preferredCandidate?.prerelease &&
+					isComparableRelationship(
+						preferredCandidate.version_relationship
+					)
+				) {
+					latestPrereleaseCandidate = preferredCandidate;
+				}
+			}
 			const installedCandidate = releases.find(
 				(candidate) => candidate.version_relationship === 'same'
 			);
@@ -1277,17 +1307,23 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				const description = document.createElement('span');
 				const renderRelationship = (relationship, version) => {
 					input.disabled = branch || !canInspect(relationship);
-					const latest =
-						candidate === preferredCandidate &&
-						(!branch || candidate.latest_eligible === true) &&
-						(relationship === 'older' || canInspect(relationship))
-							? __('Latest eligible', 'ran-booster')
-							: '';
+					const comparable = isComparableRelationship(relationship);
+					let choiceName = '';
+					if (comparable && candidate === latestStableCandidate) {
+						choiceName = __('Latest stable', 'ran-booster');
+					} else if (
+						comparable &&
+						candidate === latestPrereleaseCandidate
+					) {
+						choiceName = __('Latest pre-release', 'ran-booster');
+					} else if (candidate.prerelease) {
+						choiceName = __('Pre-release', 'ran-booster');
+					}
 					let marker;
 					if (relationship === 'older') {
 						marker = __('Older than installed', 'ran-booster');
 					} else if (relationship === 'same') {
-						marker = __('Installed/current', 'ran-booster');
+						marker = __('Installed', 'ran-booster');
 					} else if (!canInspect(relationship)) {
 						marker = __(
 							'Version comparison unavailable',
@@ -1300,15 +1336,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 						candidate.tag?.replace(/^v/i, '') === version
 							? ''
 							: candidate.tag;
-					description.textContent = [
-						version,
-						tag,
-						candidate.prerelease
-							? __('Preview', 'ran-booster')
-							: '',
-						latest,
-						marker,
-					]
+					description.textContent = [version, tag, choiceName, marker]
 						.filter(Boolean)
 						.join(' · ');
 				};

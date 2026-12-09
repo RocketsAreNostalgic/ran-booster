@@ -2799,6 +2799,100 @@ final class RepeatPackageViewTest extends TestCase {
 		}
 	}
 
+	public function test_edit_summary_aside_shows_installed_version_without_commit_for_branch_and_releases(): void {
+		foreach ( array( PackagePagePresenter::plugin(), PackagePagePresenter::theme() ) as $package_view ) {
+			$package_provider_settings = $this->provider_settings( true );
+
+			// Branch package: aside shows installed version only (never the deployed commit); Update source summary carries the commit.
+			$package          = $this->package( $package_view );
+			$package->version = '1.4.2';
+			$package_source   = array(
+				'current_source'     => 'branch',
+				'view_source'        => 'branch',
+				'source_unavailable' => false,
+				'deployed_commit'    => 'a1b2c3d',
+				'deployed_at'        => '2026-12-04 12:00:00',
+				'choices'            => array(
+					'branch' => array(
+						'heading'     => 'Branch',
+						'description' => 'Branch deployments.',
+					),
+				),
+				'advanced_sections'  => array(),
+			);
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+			$branch_html = (string) ob_get_clean();
+
+			if ( 1 !== preg_match( '/<aside class="ran-booster-package-summary[^>]*>(.*?)<\/aside>/s', $branch_html, $branch_aside ) ) {
+				self::fail( 'The Branch summary aside did not render.' );
+			}
+			self::assertStringContainsString( '<p class="ran-booster-package-summary__value">Branch · main</p>', $branch_aside[1], $package_view->get_type() );
+			self::assertStringContainsString( '<p class="ran-booster-package-summary__meta" data-ran-booster-package-summary-version>v1.4.2 installed</p>', $branch_aside[1], $package_view->get_type() );
+			self::assertStringNotContainsString( 'a1b2c3d', $branch_aside[1], $package_view->get_type() );
+			self::assertStringContainsString( 'main @ a1b2c3d', $branch_html, $package_view->get_type() );
+
+			// Releases package: aside shows installed version (preferring release_summary, stripping leading v).
+			$package          = $this->package( $package_view );
+			$package->version = '0.2.0';
+			$package->set_source( \RAN\PackageSource::RELEASE_ASSET, 2 );
+			$package_source = array(
+				'current_source'     => 'release_asset',
+				'view_source'        => 'release_asset',
+				'source_unavailable' => false,
+				'release_summary'    => array(
+					'installed_version' => 'v0.3.0',
+					'channel'           => 'stable',
+					'update_available'  => false,
+				),
+				'choices'            => array(
+					'release_asset' => array(
+						'heading'     => 'Releases',
+						'description' => 'Published releases.',
+					),
+				),
+				'advanced_sections'  => array(),
+			);
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+			$release_html = (string) ob_get_clean();
+
+			if ( 1 !== preg_match( '/<aside class="ran-booster-package-summary[^>]*>(.*?)<\/aside>/s', $release_html, $release_aside ) ) {
+				self::fail( 'The Releases summary aside did not render.' );
+			}
+			self::assertStringContainsString( '<p class="ran-booster-package-summary__value">Releases</p>', $release_aside[1], $package_view->get_type() );
+			self::assertStringContainsString( '<p class="ran-booster-package-summary__meta" data-ran-booster-package-summary-version>v0.3.0 installed</p>', $release_aside[1], $package_view->get_type() );
+			self::assertStringNotContainsString( 'vv0.3.0', $release_aside[1], $package_view->get_type() );
+
+			// Empty installed version omits the summary version line cleanly.
+			$package          = $this->package( $package_view );
+			$package->version = '';
+			$package_source   = array(
+				'current_source'     => 'branch',
+				'view_source'        => 'branch',
+				'source_unavailable' => false,
+				'choices'            => array(
+					'branch' => array(
+						'heading'     => 'Branch',
+						'description' => 'Branch deployments.',
+					),
+				),
+				'advanced_sections'  => array(),
+			);
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+			$empty_version_html = (string) ob_get_clean();
+
+			if ( 1 !== preg_match( '/<aside class="ran-booster-package-summary[^>]*>(.*?)<\/aside>/s', $empty_version_html, $empty_aside ) ) {
+				self::fail( 'The empty-version summary aside did not render.' );
+			}
+			self::assertStringNotContainsString( 'data-ran-booster-package-summary-version', $empty_aside[1], $package_view->get_type() );
+		}
+	}
+
 	/** @return array{default_provider: string, providers: list<array<string, mixed>>} */
 	private function provider_settings( bool $available ): array {
 		return array(

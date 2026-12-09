@@ -1059,13 +1059,12 @@ final class PackageAdminController {
 			return;
 		}
 
-		if ( '' !== $credential_id ) {
-			$result = $this->repository_picker->dispatch( $provider, 'accessible', '', '', $credential_id );
+		if ( '' !== $repository ) {
+			$result = $this->repository_picker->dispatch( $provider, 'public', $repository, '', $credential_id );
 			PackagePagePresenter::record_install_lookup_result(
 				$package_type,
 				array(
-					'mode'    => 'accessible',
-					'filter'  => $repository,
+					'mode'    => 'public',
 					'success' => $result['success'],
 					'status'  => $result['status'],
 					'data'    => $result['data'],
@@ -1074,12 +1073,13 @@ final class PackageAdminController {
 			return;
 		}
 
-		if ( '' !== $repository ) {
-			$result = $this->repository_picker->dispatch( $provider, 'public', $repository, '', '' );
+		if ( '' !== $credential_id ) {
+			$result = $this->repository_picker->dispatch( $provider, 'accessible', '', '', $credential_id );
 			PackagePagePresenter::record_install_lookup_result(
 				$package_type,
 				array(
-					'mode'    => 'public',
+					'mode'    => 'accessible',
+					'filter'  => '',
 					'success' => $result['success'],
 					'status'  => $result['status'],
 					'data'    => $result['data'],

@@ -1368,6 +1368,49 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 
 		self::assertSame( 'an access token', $form['providers'][0]['credential_example'] ?? null );
 		self::assertSame( '', $form['providers'][0]['credential_permission_hint'] ?? null );
+
+		$supplied_provider  = new class() implements \RAN\RepositoryProvider\RepositoryProvider {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			public function get_metadata(): \RAN\RepositoryProvider\ProviderMetadata {
+				return new \RAN\RepositoryProvider\ProviderMetadata(
+					\RAN\RepositoryProvider\ProviderCode::parse( 'supplied' ),
+					'Supplied',
+					'https://supplied.example.test/',
+					'Owner',
+					new \RAN\RepositoryProvider\Admin\ProviderAdminMetadata(
+						array(),
+						array(),
+						new \RAN\RepositoryProvider\Admin\ProviderSetupMetadata(
+							'Long Provider Settings summary.',
+							array(
+								array(
+									'label' => 'Supplied docs',
+									'url'   => 'https://supplied.example.test/docs/tokens',
+								),
+							),
+							'Repository settings',
+							'Push events',
+							'https://supplied.example.test/docs/webhooks',
+							'https://supplied.example.test/docs/deliveries',
+							'a personal access token',
+							'Reads the repository. Needs Contents: read.'
+						)
+					)
+				);
+			}
+		};
+		$supplied_presenter = new \RAN\Admin\ProviderSettingsPresenter(
+			new \RAN\RepositoryProvider\ProviderRegistry( array( $supplied_provider ) ),
+			$secrets,
+			new \RAN\Storage\CredentialUsageReader( new \RAN\Tests\Support\CredentialUsageDatabase(), 'wp_ran_booster_packages' ),
+			new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore(),
+			new \RAN\Tests\Support\InMemoryCredentialExpiryObservationStore()
+		);
+		$supplied_form      = $supplied_presenter->build_package_form( 'supplied' );
+
+		self::assertSame( 'a personal access token', $supplied_form['providers'][0]['credential_example'] ?? null );
+		self::assertSame( 'Reads the repository. Needs Contents: read.', $supplied_form['providers'][0]['credential_permission_hint'] ?? null );
 	}
 
 	/** @return array<string, mixed> */

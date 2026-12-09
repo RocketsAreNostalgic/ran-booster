@@ -71,6 +71,14 @@ const buildCredentialActionUrl = loadFunction('buildCredentialActionUrl', {
 	},
 });
 const isValidRepositoryFormat = loadFunction('isValidRepositoryFormat');
+const isBranchAutoFilled = loadFunction('isBranchAutoFilled');
+const applyAutoFilledBranch = loadFunction('applyAutoFilledBranch', {
+	isBranchAutoFilled,
+});
+const clearAutoFilledBranch = loadFunction('clearAutoFilledBranch', {
+	isBranchAutoFilled,
+});
+const markBranchManuallyEdited = loadFunction('markBranchManuallyEdited');
 const setFieldValidityError = loadFunction('setFieldValidityError');
 const clearFieldValidityError = loadFunction('clearFieldValidityError');
 
@@ -413,8 +421,9 @@ test('repository format validator accepts owner/repo and rejects malformed input
 	assert.equal(isValidRepositoryFormat('owner/repo with space'), false);
 });
 
-test('ValidityIndicator field error helper manages aria-invalid, aria-describedby, focus, and cleanup', () => {
+test('ValidityIndicator field error helper manages aria-invalid, aria-describedby, customValidity, focus, and cleanup', () => {
 	let focused = null;
+	let customValidity = '';
 	const attrs = new Map([
 		['aria-describedby', 'ran-booster-repository-name-help'],
 	]);
@@ -422,6 +431,12 @@ test('ValidityIndicator field error helper manages aria-invalid, aria-describedb
 		getAttribute: (name) => attrs.get(name) ?? null,
 		setAttribute: (name, value) => attrs.set(name, value),
 		removeAttribute: (name) => attrs.delete(name),
+		setCustomValidity(message) {
+			customValidity = message;
+		},
+		checkValidity() {
+			return customValidity === '';
+		},
 		focus() {
 			focused = 'repository';
 		},
@@ -449,12 +464,15 @@ test('ValidityIndicator field error helper manages aria-invalid, aria-describedb
 		() => {
 			spanText = 'Not found, or private.';
 		},
-		credControl
+		credControl,
+		'Not found, or private.'
 	);
 
 	assert.equal(errorEl.hidden, false);
 	assert.equal(spanText, 'Not found, or private.');
 	assert.equal(attrs.get('aria-invalid'), 'true');
+	assert.equal(repoControl.checkValidity(), false);
+	assert.equal(customValidity, 'Not found, or private.');
 	assert.equal(
 		attrs.get('aria-describedby'),
 		'ran-booster-repository-name-error ran-booster-repository-name-help'
@@ -466,9 +484,57 @@ test('ValidityIndicator field error helper manages aria-invalid, aria-describedb
 	assert.equal(errorEl.hidden, true);
 	assert.equal(spanText, '');
 	assert.equal(attrs.has('aria-invalid'), false);
+	assert.equal(repoControl.checkValidity(), true);
+	assert.equal(customValidity, '');
 	assert.equal(
 		attrs.get('aria-describedby'),
 		'ran-booster-repository-name-help'
+	);
+});
+
+test('auto-filled default branch is replaced on next lookup, cleared on failure/edit, and never overwrites a typed branch', () => {
+	const branchInput = { value: '', dataset: {} };
+	const autoFilledInput = { value: '' };
+
+	// First lookup fills default branch and marks it auto-filled.
+	assert.equal(
+		applyAutoFilledBranch(branchInput, 'main', autoFilledInput),
+		true
+	);
+	assert.equal(branchInput.value, 'main');
+	assert.equal(branchInput.dataset.ranBoosterAutoBranch, '1');
+	assert.equal(autoFilledInput.value, 'main');
+
+	// Next lookup replaces the auto-filled branch with the new repository default.
+	assert.equal(
+		applyAutoFilledBranch(branchInput, 'trunk', autoFilledInput),
+		true
+	);
+	assert.equal(branchInput.value, 'trunk');
+	assert.equal(autoFilledInput.value, 'trunk');
+
+	// Failure or repository edit clears an auto-filled branch.
+	assert.equal(clearAutoFilledBranch(branchInput, autoFilledInput), true);
+	assert.equal(branchInput.value, '');
+	assert.equal(branchInput.dataset.ranBoosterAutoBranch, '');
+	assert.equal(autoFilledInput.value, '');
+
+	// User-typed branch survives both subsequent lookups and failures.
+	branchInput.value = 'release/2.0';
+	markBranchManuallyEdited(branchInput, autoFilledInput);
+	assert.equal(
+		applyAutoFilledBranch(branchInput, 'main', autoFilledInput),
+		false
+	);
+	assert.equal(branchInput.value, 'release/2.0');
+	assert.equal(clearAutoFilledBranch(branchInput, autoFilledInput), false);
+	assert.equal(branchInput.value, 'release/2.0');
+});
+
+test('owner query with a credential chosen routes to public owner browse, keeping accessible for blank field only', () => {
+	assert.match(
+		source,
+		/if \(value && provider\.browse\) \{\s*loadRepositories\(form, 'public', value, credentialId, ''\);\s*return;\s*\}\s*if \(credentialId && provider\.browse\) \{\s*loadRepositories\(form, 'accessible', '', credentialId, ''\);\s*return;\s*\}/
 	);
 });
 

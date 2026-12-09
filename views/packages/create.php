@@ -77,6 +77,10 @@ $repository_value                    = isset( $submitted_package['repository'] )
 $branch_value                        = isset( $submitted_package['branch'] ) && is_scalar( $submitted_package['branch'] )
 	? wp_unslash( (string) $submitted_package['branch'] )
 	: '';
+$branch_auto_filled_value            = isset( $submitted_package['branch_auto_filled_value'] ) && is_scalar( $submitted_package['branch_auto_filled_value'] )
+	? trim( wp_unslash( (string) $submitted_package['branch_auto_filled_value'] ) )
+	: '';
+$branch_was_auto_filled              = '' !== $branch_auto_filled_value && trim( $branch_value ) === $branch_auto_filled_value;
 $subdirectory_value                  = isset( $submitted_package['subdirectory'] ) && is_scalar( $submitted_package['subdirectory'] )
 	? wp_unslash( (string) $submitted_package['subdirectory'] )
 	: ( '' === $recovery_identifier && isset( $connect_subdirectory ) && is_string( $connect_subdirectory ) ? $connect_subdirectory : '' );
@@ -105,9 +109,20 @@ if ( is_array( $install_lookup_result )
 		$provider_repository_id = $looked_up_repository['provider_repository_id'];
 	}
 	$provider_repository_identity_source = 'picker';
-	if ( '' === trim( $branch_value ) && is_string( $looked_up_repository['default_branch'] ?? null ) ) {
-		$branch_value = $looked_up_repository['default_branch'];
+	if ( '' === trim( $branch_value ) || $branch_was_auto_filled ) {
+		$looked_up_branch         = is_string( $looked_up_repository['default_branch'] ?? null )
+			? trim( $looked_up_repository['default_branch'] )
+			: '';
+		$branch_value             = $looked_up_branch;
+		$branch_auto_filled_value = $looked_up_branch;
+	} else {
+		$branch_auto_filled_value = '';
 	}
+} elseif ( is_array( $install_lookup_result ) ) {
+	if ( $branch_was_auto_filled ) {
+		$branch_value = '';
+	}
+	$branch_auto_filled_value = '';
 }
 
 $repository_update_uri_locked = '' === $recovery_identifier
@@ -139,15 +154,25 @@ $repository_read_only       = false;
 $branch_read_only           = false;
 $package_source_choices     = isset( $package_source ) && is_array( $package_source['choices'] ?? null ) ? $package_source['choices'] : array();
 $package_advanced_sections  = isset( $package_source ) && is_array( $package_source['advanced_sections'] ?? null ) ? $package_source['advanced_sections'] : array();
-$package_advanced_summary   = isset( $package_source ) && is_string( $package_source['advanced_summary'] ?? null )
-	? $package_source['advanced_summary']
-	: __( 'Branch · repository default', 'ran-booster' );
-$package_source_view        = 'branch';
-$package_source_mode        = 'create';
+$package_advanced_summary   = '' !== trim( $branch_value )
+	? sprintf(
+		/* translators: %s is the repository branch name. */
+		__( 'Branch · %s', 'ran-booster' ),
+		trim( $branch_value )
+	)
+	: ( isset( $package_source ) && is_string( $package_source['advanced_summary'] ?? null )
+		? $package_source['advanced_summary']
+		: __( 'Branch · repository default', 'ran-booster' ) );
+$package_source_view = 'branch';
+$package_source_mode = 'create';
 // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
 $package_advanced_open      = ( isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_booster'] ) )
 	|| '' !== trim( $subdirectory_value );
-$package_repository_ready   = '' !== trim( $repository_value )
+$has_blocking_lookup_error  = is_array( $install_lookup_result )
+	&& false === ( $install_lookup_result['success'] ?? null )
+	&& 'repository' === ( $install_lookup_result['data']['field'] ?? '' );
+$package_repository_ready   = ! $has_blocking_lookup_error
+	&& '' !== trim( $repository_value )
 	&& strlen( $repository_value ) <= 512
 	&& 1 !== preg_match( '/[\x00-\x1F\x7F]/', $repository_value );
 $admin_url                  = $package_view->get_admin_url();
@@ -207,6 +232,7 @@ $managed_package_url        = '' === $managed_package_identifier
 			<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $package_view->get_action( 'install' ) ); ?>">
 			<input type="hidden" name="ran_booster[provider_repository_id]" class="ran-booster-provider-repository-id-input" value="<?php echo esc_attr( $provider_repository_id ); ?>">
 			<input type="hidden" name="ran_booster[provider_repository_identity_source]" class="ran-booster-provider-repository-identity-source-input" value="<?php echo esc_attr( $provider_repository_identity_source ); ?>">
+			<input type="hidden" name="ran_booster[branch_auto_filled_value]" class="ran-booster-branch-auto-filled-input" value="<?php echo esc_attr( $branch_auto_filled_value ); ?>">
 			<?php $package_field_layout = 'grid'; ?>
 
 			<?php require __DIR__ . '/repository-configuration.php'; ?>

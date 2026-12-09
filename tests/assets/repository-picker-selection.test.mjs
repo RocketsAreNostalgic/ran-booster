@@ -276,8 +276,13 @@ test('hidden credential input created when no select exists does not throw in up
 		formLookupElements: () => ({}),
 		getLookupState: () => ({}),
 		clearLookupStatus() {},
+		clearAutoFilledBranch() {
+			return false;
+		},
+		notifyBranchAutoChange() {},
 		clearFieldValidityError() {},
 		hideInlinePanel() {},
+		dispatchRepositoryContextChanged() {},
 	});
 
 	const fixture = formFixture({ branch: 'inside' });

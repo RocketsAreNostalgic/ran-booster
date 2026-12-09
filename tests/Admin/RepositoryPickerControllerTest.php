@@ -799,6 +799,90 @@ final class RepositoryPickerControllerTest extends TestCase {
 		self::assertCount( 3, $provider->lookups );
 	}
 
+	public function test_owner_query_with_chosen_credential_lists_that_owners_public_repositories(): void {
+		$provider   = new class() implements RepositoryProvider, CredentialedPublicRepositoryBrowser {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			/** @var list<RepositoryBrowseRequest> */
+			public array $requests = array();
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
+			}
+
+			public function get_public_repository_browse_metadata(): PublicRepositoryBrowseMetadata {
+				return new PublicRepositoryBrowseMetadata( true );
+			}
+
+			public function browse_repositories( RepositoryBrowseRequest $request ): \RAN\RepositoryProvider\RepositoryBrowseResult {
+				$this->requests[] = $request;
+
+				return new \RAN\RepositoryProvider\RepositoryBrowseResult(
+					array(
+						new RepositoryDescriptor(
+							ProviderCode::parse( 'gh' ),
+							$request->get_owner() . '/public-plugin',
+							'public-plugin',
+							'pub-1',
+							false,
+							'main',
+							null
+						),
+					)
+				);
+			}
+		};
+		$controller = $this->controller( $provider, array( 'scoped_cred' ) );
+		$result     = $controller->dispatch( 'gh', 'public', 'outside-owner', '', 'scoped_cred' );
+
+		self::assertTrue( $result['success'] );
+		self::assertSame( 200, $result['status'] );
+		self::assertCount( 1, $provider->requests );
+		self::assertSame( \RAN\RepositoryProvider\RepositoryBrowseMode::PUBLIC_OWNER, $provider->requests[0]->get_mode() );
+		self::assertSame( 'outside-owner', $provider->requests[0]->get_owner() );
+		self::assertSame( 'scoped_cred', $provider->requests[0]->get_credential_id() );
+		self::assertSame( 'outside-owner/public-plugin', $result['data']['repositories'][0]['locator'] );
+
+		// Provider without CredentialedPublicRepositoryBrowser falls back to anonymous public owner browse.
+		$basic_provider   = new class() implements RepositoryProvider, RepositoryBrowser {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			/** @var list<RepositoryBrowseRequest> */
+			public array $requests = array();
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata( ProviderCode::parse( 'bb' ), 'Bitbucket', 'https://bitbucket.org/', 'Workspace' );
+			}
+
+			public function browse_repositories( RepositoryBrowseRequest $request ): \RAN\RepositoryProvider\RepositoryBrowseResult {
+				$this->requests[] = $request;
+
+				return new \RAN\RepositoryProvider\RepositoryBrowseResult(
+					array(
+						new RepositoryDescriptor(
+							ProviderCode::parse( 'bb' ),
+							$request->get_owner() . '/public-theme',
+							'public-theme',
+							'bb-pub-1',
+							false,
+							'main',
+							null
+						),
+					)
+				);
+			}
+		};
+		$basic_controller = $this->controller( $basic_provider, array( 'bb_cred' ) );
+		$basic_result     = $basic_controller->dispatch( 'bb', 'public', 'public-ws', '', 'bb_cred' );
+
+		self::assertTrue( $basic_result['success'] );
+		self::assertCount( 1, $basic_provider->requests );
+		self::assertSame( \RAN\RepositoryProvider\RepositoryBrowseMode::PUBLIC_OWNER, $basic_provider->requests[0]->get_mode() );
+		self::assertSame( 'public-ws', $basic_provider->requests[0]->get_owner() );
+		self::assertNull( $basic_provider->requests[0]->get_credential_id() );
+		self::assertSame( 'public-ws/public-theme', $basic_result['data']['repositories'][0]['locator'] );
+	}
+
 	/**
 	 * @param \Closure(RepositoryLookupRequest): RepositoryDescriptor $resolver
 	 * @return RepositoryProvider&CredentialedPublicRepositoryBrowser&object{lookups: list<RepositoryLookupRequest>}

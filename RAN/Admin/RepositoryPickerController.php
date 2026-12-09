@@ -115,17 +115,48 @@ final class RepositoryPickerController {
 			}
 
 			if ( 'public' === $mode ) {
-				$owner         = is_string( $owner_input ) ? trim( $owner_input ) : '';
-				$site_lookup   = $this->resolve_site_lookup_profile( $provider_code );
-				$credential_id = null !== $site_lookup ? $site_lookup['id'] : null;
-				$anonymous     = null === $credential_id;
-				if ( null !== $site_lookup ) {
-					$active_credential = $site_lookup;
-					$expired           = $this->expired_credential_result( $provider_code, $site_lookup );
+				$owner                = is_string( $owner_input ) ? trim( $owner_input ) : '';
+				$chosen_credential_id = $this->credential_id( $credential_input, true );
+				$credential_id        = null;
+				$provider_instance    = $this->providers->get( $provider_code );
+				$supports_cred_public = $provider_instance instanceof CredentialedPublicRepositoryBrowser;
+
+				if ( '' !== $chosen_credential_id && $supports_cred_public ) {
+					if ( ! current_user_can( 'activate_plugins' ) ) {
+						return $this->refuse_credential_authority( $provider_name, 'repository_browse' );
+					}
+					$profiles = $this->secrets->credential_profiles( $provider_code );
+					$profile  = $this->find_profile( $profiles, $chosen_credential_id );
+					if ( null === $profile || empty( $profile['profile']['configured'] ) ) {
+						return array(
+							'success' => false,
+							'status'  => 400,
+							'data'    => array(
+								'reason'  => 'credential_missing',
+								'field'   => 'credential',
+								'message' => __( 'The selected credential is no longer available. Choose another.', 'ran-booster' ),
+							),
+						);
+					}
+					$active_credential = $profile;
+					$expired           = $this->expired_credential_result( $provider_code, $profile );
 					if ( null !== $expired ) {
 						return $expired;
 					}
+					$credential_id = $chosen_credential_id;
+				} elseif ( '' === $chosen_credential_id ) {
+					$site_lookup = $this->resolve_site_lookup_profile( $provider_code );
+					if ( null !== $site_lookup ) {
+						$active_credential = $site_lookup;
+						$expired           = $this->expired_credential_result( $provider_code, $site_lookup );
+						if ( null !== $expired ) {
+							return $expired;
+						}
+						$credential_id = $site_lookup['id'];
+					}
 				}
+
+				$anonymous = null === $credential_id;
 				if ( $anonymous ) {
 					$cooldown = $this->anonymous_cooldown_result( $provider_name, 'repository_browse' );
 					if ( null !== $cooldown ) {
@@ -351,7 +382,7 @@ final class RepositoryPickerController {
 				'data'    => array(
 					'reason'  => 'repository_not_found_or_no_access',
 					'field'   => 'repository',
-					'message' => __( 'Not found, or private. Check the name, or choose a credential that can read it.', 'ran-booster' ),
+					'message' => __( 'Not found, or private. Check the name, or choose or add a credential in Repository access.', 'ran-booster' ),
 				),
 			);
 		}
@@ -434,7 +465,7 @@ final class RepositoryPickerController {
 					'reason'        => 'repository_not_found_or_no_access',
 					'field'         => 'repository',
 					'credential_id' => $active_credential['id'] ?? '',
-					'message'       => __( 'Not found, or private. Check the name, or choose a credential that can read it.', 'ran-booster' ),
+					'message'       => __( 'Not found, or private. Check the name, or choose or add a credential in Repository access.', 'ran-booster' ),
 				),
 			);
 		}

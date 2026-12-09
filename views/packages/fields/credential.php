@@ -131,31 +131,46 @@ $credential_described_by = implode( ' ', $credential_described_by_parts );
 					$replace_link = '<a href="' . esc_url( $credential_replace_url ) . '" data-ran-booster-credential-return-link="replace" data-credential-id="' . esc_attr( $credential_error_id ) . '">' . esc_html__( 'Replace it', 'ran-booster' ) . '</a>';
 					if ( 'credential_expired' === $credential_error_reason ) {
 						if ( '' !== $credential_error_expired ) {
+							$expired_lead = '<strong>' . sprintf(
+								/* translators: 1: credential label, 2: expiry date in YYYY-MM-DD format. */
+								esc_html__( '%1$s expired %2$s.', 'ran-booster' ),
+								esc_html( $credential_error_label ),
+								esc_html( $credential_error_expired )
+							) . '</strong>';
 							echo wp_kses_post(
 								sprintf(
-									/* translators: 1: credential label, 2: expiry date in YYYY-MM-DD format, 3: "Replace it" link. */
-									esc_html__( '%1$s expired %2$s. %3$s, or choose another.', 'ran-booster' ),
-									esc_html( $credential_error_label ),
-									esc_html( $credential_error_expired ),
+									/* translators: 1: bold credential failure lead, 2: "Replace it" link. */
+									esc_html__( '%1$s %2$s, or choose another.', 'ran-booster' ),
+									$expired_lead,
 									$replace_link
 								)
 							);
 						} else {
+							$expired_lead = '<strong>' . sprintf(
+								/* translators: %s: credential label. */
+								esc_html__( '%s has expired.', 'ran-booster' ),
+								esc_html( $credential_error_label )
+							) . '</strong>';
 							echo wp_kses_post(
 								sprintf(
-									/* translators: 1: credential label, 2: "Replace it" link. */
-									esc_html__( '%1$s has expired. %2$s, or choose another.', 'ran-booster' ),
-									esc_html( $credential_error_label ),
+									/* translators: 1: bold credential failure lead, 2: "Replace it" link. */
+									esc_html__( '%1$s %2$s, or choose another.', 'ran-booster' ),
+									$expired_lead,
 									$replace_link
 								)
 							);
 						}
 					} else {
+						$rejected_lead = '<strong>' . sprintf(
+							/* translators: %s: credential label. */
+							esc_html__( '%s was rejected.', 'ran-booster' ),
+							esc_html( $credential_error_label )
+						) . '</strong>';
 						echo wp_kses_post(
 							sprintf(
-								/* translators: 1: credential label, 2: "Replace it" link. */
-								esc_html__( '%1$s was rejected. %2$s, or choose another.', 'ran-booster' ),
-								esc_html( $credential_error_label ),
+								/* translators: 1: bold credential failure lead, 2: "Replace it" link. */
+								esc_html__( '%1$s %2$s, or choose another.', 'ran-booster' ),
+								$rejected_lead,
 								$replace_link
 							)
 						);

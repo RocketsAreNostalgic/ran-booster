@@ -1066,8 +1066,8 @@ final readonly class ProviderSettingsPresenter {
 				'default_credential_id'                  => $this->default_credential_id( $credentials ),
 
 				'credential_kind_labels'                 => null === $admin ? array() : array_column( array_map( $this->credential_kind( ... ), $admin->credential_kinds ), 'short_label', 'code' ),
-				'credential_example'                     => $this->credential_example(),
-				'credential_permission_hint'             => $this->credential_permission_hint(),
+				'credential_example'                     => $this->credential_example( $admin ),
+				'credential_permission_hint'             => $this->credential_permission_hint( $admin ),
 				'trust_notice'                           => $this->provider_trust_notice( $code, $metadata->label, $facts[ $code ] ?? null ),
 				'credential_profiles'                    => $credentials,
 				'public_lookup'                          => $this->package_public_lookup( $provider, $code, $credentials ),
@@ -1078,18 +1078,23 @@ final readonly class ProviderSettingsPresenter {
 	}
 
 	/**
-	 * Neutral credential noun phrase fallback until Provider API 16 supplies provider-specific examples (#891).
+	 * Provider-supplied credential noun phrase from ProviderSetupMetadata, falling back to a neutral phrase (#891, #1622).
 	 */
-	private function credential_example(): string {
-		return __( 'an access token', 'ran-booster' );
+	private function credential_example( ?ProviderAdminMetadata $admin ): string {
+		$example = null !== $admin && null !== $admin->setup ? $admin->setup->credential_example : null;
+
+		return is_string( $example ) && '' !== $example
+			? $example
+			: __( 'an access token', 'ran-booster' );
 	}
 
 	/**
-	 * Concise read-permission hint slot reserved for Provider API 16's ProviderSetupMetadata::$credential_permission_hint (#891).
-	 * Do not dump ProviderSetupMetadata::$credential_summary (the long Provider Settings security guide) under the compact Install field.
+	 * Concise read-permission hint from ProviderSetupMetadata, falling back to empty when not supplied (#891, #1622).
 	 */
-	private function credential_permission_hint(): string {
-		return '';
+	private function credential_permission_hint( ?ProviderAdminMetadata $admin ): string {
+		$hint = null !== $admin && null !== $admin->setup ? $admin->setup->credential_permission_hint : null;
+
+		return is_string( $hint ) ? $hint : '';
 	}
 
 	/**

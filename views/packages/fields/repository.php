@@ -88,12 +88,49 @@ $repository_picker_hidden_attribute = $repository_read_only && ! $provider_brows
 			<?php
 			if ( $has_repository_error ) {
 				if ( 'repository_not_found_or_no_access' === $repository_error_reason ) {
-					$not_found_sentence = $repository_update_uri_locked
-						? __( 'Not found, or private. Choose a credential that can read it.', 'ran-booster' )
-						: __( 'Not found, or private. Check the name, or choose a credential that can read it.', 'ran-booster' );
-					echo esc_html( $not_found_sentence );
+					$not_found_lead         = '<strong>' . esc_html__( 'Not found, or private.', 'ran-booster' ) . '</strong>';
+					$repository_access_link = '<a href="#ran-booster-credential-id" data-ran-booster-focus-credential>' . esc_html__( 'Repository access', 'ran-booster' ) . '</a>';
 					if ( '' !== $add_credential_url ) {
-						echo ' <a href="' . esc_url( $add_credential_url ) . '" data-ran-booster-credential-return-link="add">' . esc_html__( 'Add a credential', 'ran-booster' ) . '</a>';
+						$add_credential_link = '<a href="' . esc_url( $add_credential_url ) . '" data-ran-booster-credential-return-link="add">' . esc_html__( 'add a credential', 'ran-booster' ) . '</a>';
+						if ( $repository_update_uri_locked ) {
+							echo wp_kses_post(
+								sprintf(
+									/* translators: 1: bold "Not found, or private.", 2: "add a credential" link, 3: "Repository access" field link. */
+									esc_html__( '%1$s Choose or %2$s in %3$s.', 'ran-booster' ),
+									$not_found_lead,
+									$add_credential_link,
+									$repository_access_link
+								)
+							);
+						} else {
+							echo wp_kses_post(
+								sprintf(
+									/* translators: 1: bold "Not found, or private.", 2: "add a credential" link, 3: "Repository access" field link. */
+									esc_html__( '%1$s Check the name, or choose or %2$s in %3$s.', 'ran-booster' ),
+									$not_found_lead,
+									$add_credential_link,
+									$repository_access_link
+								)
+							);
+						}
+					} elseif ( $repository_update_uri_locked ) {
+						echo wp_kses_post(
+							sprintf(
+								/* translators: 1: bold "Not found, or private.", 2: "Repository access" field link. */
+								esc_html__( '%1$s Choose a credential in %2$s.', 'ran-booster' ),
+								$not_found_lead,
+								$repository_access_link
+							)
+						);
+					} else {
+						echo wp_kses_post(
+							sprintf(
+								/* translators: 1: bold "Not found, or private.", 2: "Repository access" field link. */
+								esc_html__( '%1$s Check the name, or choose a credential in %2$s.', 'ran-booster' ),
+								$not_found_lead,
+								$repository_access_link
+							)
+						);
 					}
 				} else {
 					echo esc_html( $repository_error_text );
@@ -101,7 +138,7 @@ $repository_picker_hidden_attribute = $repository_read_only && ! $provider_brows
 			}
 			?>
 			</span></p>
-			<p id="ran-booster-repository-name-help" class="description"><?php esc_html_e( 'Enter owner/repo to check a repository, or an owner name to list repositories.', 'ran-booster' ); ?></p>
+			<p id="ran-booster-repository-name-help" class="description"><?php esc_html_e( 'Enter an owner to list their repositories, or an owner/repository to check it.', 'ran-booster' ); ?></p>
 			<div id="ran-booster-repository-lookup-status" class="ran-booster-repository-lookup__status" data-ran-booster-repository-lookup-status<?php echo $has_status_message ? '' : ' hidden'; ?>>
 				<?php if ( $has_status_message ) { ?>
 					<?php if ( $lookup_success ) { ?>

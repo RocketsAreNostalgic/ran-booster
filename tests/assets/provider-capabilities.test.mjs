@@ -297,13 +297,18 @@ test('repository count and lookup wording use the Core JavaScript catalogue', ()
 	assert.match(source, /__\(\s*'Repository found\.',\s*'ran-booster'\s*\)/);
 	assert.match(
 		source,
-		/__\(\s*'Not found, or private\. Check the name, or choose a credential that can read it\.',\s*'ran-booster'\s*\)/
+		/__\(\s*'Not found, or private\.',\s*'ran-booster'\s*\)/
 	);
 	assert.match(
 		source,
-		/__\(\s*'Not found, or private\. Choose a credential that can read it\.',\s*'ran-booster'\s*\)/
+		/__\(\s*'%1\$s Check the name, or choose or %2\$s in %3\$s\.',\s*'ran-booster'\s*\)/
 	);
-	assert.match(source, /__\(\s*'Add a credential',\s*'ran-booster'\s*\)/);
+	assert.match(
+		source,
+		/__\(\s*'%1\$s Choose or %2\$s in %3\$s\.',\s*'ran-booster'\s*\)/
+	);
+	assert.match(source, /__\(\s*'add a credential',\s*'ran-booster'\s*\)/);
+	assert.match(source, /__\(\s*'Repository access',\s*'ran-booster'\s*\)/);
 	assert.match(source, /__\(\s*'Replace it',\s*'ran-booster'\s*\)/);
 });
 

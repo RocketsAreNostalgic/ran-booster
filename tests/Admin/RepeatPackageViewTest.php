@@ -3064,7 +3064,12 @@ final class RepeatPackageViewTest extends TestCase {
 			$explicit_provider         = false;
 			$open_repository_picker    = false;
 
-			// 1. Found outcome renders exact "Repository found." status with no error indicator.
+			// 1. Found outcome renders exact "Repository found.", auto-fills default branch, and updates help copy.
+			$_POST['ran_booster'] = array(
+				'provider'   => 'gh',
+				'repository' => 'acme/first-repo',
+				'branch'     => '',
+			);
 			PackagePagePresenter::record_install_lookup_result(
 				$package_view->get_type(),
 				array(
@@ -3072,8 +3077,13 @@ final class RepeatPackageViewTest extends TestCase {
 					'status'  => 200,
 					'mode'    => 'lookup',
 					'data'    => array(
-						'mode'    => 'lookup',
-						'message' => 'Repository found.',
+						'mode'       => 'lookup',
+						'message'    => 'Repository found.',
+						'repository' => array(
+							'locator'                => 'acme/first-repo',
+							'provider_repository_id' => '101',
+							'default_branch'         => 'main',
+						),
 					),
 				)
 			);
@@ -3081,9 +3091,78 @@ final class RepeatPackageViewTest extends TestCase {
 			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
 			$found_html = (string) ob_get_clean();
 			self::assertStringContainsString( 'Repository found.', $found_html );
+			self::assertStringContainsString( 'Enter an owner to list their repositories, or an owner/repository to check it.', $found_html );
+			self::assertStringContainsString( 'name="ran_booster[branch_auto_filled_value]" class="ran-booster-branch-auto-filled-input" value="main"', $found_html );
+			self::assertStringContainsString( 'Branch · main', $found_html );
 			self::assertStringNotContainsString( 'aria-invalid="true"', $found_html );
 
-			// 2. 404 renders #1445 ValidityIndicator under Repository with Add a credential link.
+			// 1b. Second lookup replaces the auto-filled branch with the new repository's default branch.
+			$_POST['ran_booster'] = array(
+				'provider'                 => 'gh',
+				'repository'               => 'acme/second-repo',
+				'branch'                   => 'main',
+				'branch_auto_filled_value' => 'main',
+			);
+			PackagePagePresenter::record_install_lookup_result(
+				$package_view->get_type(),
+				array(
+					'success' => true,
+					'status'  => 200,
+					'mode'    => 'lookup',
+					'data'    => array(
+						'mode'       => 'lookup',
+						'message'    => 'Repository found.',
+						'repository' => array(
+							'locator'                => 'acme/second-repo',
+							'provider_repository_id' => '202',
+							'default_branch'         => 'trunk',
+						),
+					),
+				)
+			);
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+			$second_found_html = (string) ob_get_clean();
+			self::assertStringContainsString( 'Branch · trunk', $second_found_html );
+			self::assertStringContainsString( 'value="trunk"', $second_found_html );
+
+			// 1c. A user-typed branch is preserved across lookups.
+			$_POST['ran_booster'] = array(
+				'provider'                 => 'gh',
+				'repository'               => 'acme/third-repo',
+				'branch'                   => 'custom-release',
+				'branch_auto_filled_value' => 'trunk',
+			);
+			PackagePagePresenter::record_install_lookup_result(
+				$package_view->get_type(),
+				array(
+					'success' => true,
+					'status'  => 200,
+					'mode'    => 'lookup',
+					'data'    => array(
+						'mode'       => 'lookup',
+						'message'    => 'Repository found.',
+						'repository' => array(
+							'locator'                => 'acme/third-repo',
+							'provider_repository_id' => '303',
+							'default_branch'         => 'main',
+						),
+					),
+				)
+			);
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+			$custom_branch_html = (string) ob_get_clean();
+			self::assertStringContainsString( 'Branch · custom-release', $custom_branch_html );
+			self::assertStringContainsString( 'name="ran_booster[branch_auto_filled_value]" class="ran-booster-branch-auto-filled-input" value=""', $custom_branch_html );
+
+			// 2. 404 renders #1445 ValidityIndicator under Repository with bold lead, add a credential link, Repository access link, and clears stale auto-filled branch.
+			$_POST['ran_booster'] = array(
+				'provider'                 => 'gh',
+				'repository'               => 'acme/missing-repo',
+				'branch'                   => 'main',
+				'branch_auto_filled_value' => 'main',
+			);
 			PackagePagePresenter::record_install_lookup_result(
 				$package_view->get_type(),
 				array(
@@ -3099,12 +3178,16 @@ final class RepeatPackageViewTest extends TestCase {
 			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
 			$not_found_html = (string) ob_get_clean();
 			self::assertStringContainsString( 'id="ran-booster-repository-name-error"', $not_found_html );
-			self::assertStringContainsString( 'Not found, or private. Check the name, or choose a credential that can read it.', $not_found_html );
+			self::assertStringContainsString( '<strong>Not found, or private.</strong> Check the name, or choose or ', $not_found_html );
 			self::assertStringContainsString( 'add_credential=1', $not_found_html );
 			self::assertStringContainsString( 'return_page=' . $package_view->get_create_page_slug(), $not_found_html );
-			self::assertStringContainsString( 'Add a credential', $not_found_html );
+			self::assertStringContainsString( '>add a credential</a>', $not_found_html );
+			self::assertStringContainsString( 'href="#ran-booster-credential-id" data-ran-booster-focus-credential>Repository access</a>.', $not_found_html );
+			self::assertStringContainsString( 'Branch · repository default', $not_found_html );
+			self::assertStringNotContainsString( 'Branch · main', $not_found_html );
+			$_POST = array();
 
-			// 3. 401 rejected credential renders #1445 ValidityIndicator under Repository access with Replace it link (require_secret=1).
+			// 3. 401 rejected credential renders #1445 ValidityIndicator under Repository access with bold lead and Replace it link (require_secret=1).
 			PackagePagePresenter::record_install_lookup_result(
 				$package_view->get_type(),
 				array(
@@ -3123,7 +3206,7 @@ final class RepeatPackageViewTest extends TestCase {
 			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
 			$rejected_html = (string) ob_get_clean();
 			self::assertStringContainsString( 'id="ran-booster-credential-id-error"', $rejected_html );
-			self::assertStringContainsString( 'Team key was rejected.', $rejected_html );
+			self::assertStringContainsString( '<strong>Team key was rejected.</strong>', $rejected_html );
 			self::assertStringContainsString( 'replace_credential=cred_1', $rejected_html );
 			self::assertStringContainsString( 'require_secret=1', $rejected_html );
 			self::assertStringContainsString( '>Replace it</a>', $rejected_html );

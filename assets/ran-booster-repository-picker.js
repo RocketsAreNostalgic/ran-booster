@@ -590,7 +590,83 @@
 		});
 	}
 
-	function setFieldValidityError(control, errorEl, renderContent, moveFocus) {
+	function isBranchAutoFilled(branchInput, autoFilledInput) {
+		if (!branchInput) {
+			return false;
+		}
+		if (branchInput.dataset?.ranBoosterAutoBranch === '1') {
+			return true;
+		}
+		const recorded =
+			typeof autoFilledInput?.value === 'string'
+				? autoFilledInput.value.trim()
+				: '';
+		return recorded !== '' && branchInput.value.trim() === recorded;
+	}
+
+	function applyAutoFilledBranch(
+		branchInput,
+		defaultBranch,
+		autoFilledInput
+	) {
+		if (!branchInput) {
+			return false;
+		}
+		const trimmedCurrent = branchInput.value.trim();
+		const wasAuto = isBranchAutoFilled(branchInput, autoFilledInput);
+		if (trimmedCurrent !== '' && !wasAuto) {
+			if (branchInput.dataset) {
+				branchInput.dataset.ranBoosterAutoBranch = '';
+			}
+			if (autoFilledInput) {
+				autoFilledInput.value = '';
+			}
+			return false;
+		}
+		const nextBranch =
+			typeof defaultBranch === 'string' ? defaultBranch.trim() : '';
+		const changed = branchInput.value !== nextBranch;
+		branchInput.value = nextBranch;
+		if (branchInput.dataset) {
+			branchInput.dataset.ranBoosterAutoBranch = nextBranch ? '1' : '';
+		}
+		if (autoFilledInput) {
+			autoFilledInput.value = nextBranch;
+		}
+		return changed;
+	}
+
+	function clearAutoFilledBranch(branchInput, autoFilledInput) {
+		if (!branchInput || !isBranchAutoFilled(branchInput, autoFilledInput)) {
+			return false;
+		}
+		const changed = branchInput.value !== '';
+		branchInput.value = '';
+		if (branchInput.dataset) {
+			branchInput.dataset.ranBoosterAutoBranch = '';
+		}
+		if (autoFilledInput) {
+			autoFilledInput.value = '';
+		}
+		return changed;
+	}
+
+	function markBranchManuallyEdited(branchInput, autoFilledInput) {
+		if (branchInput?.dataset) {
+			branchInput.dataset.ranBoosterAutoBranch = '';
+		}
+		if (autoFilledInput) {
+			autoFilledInput.value = '';
+		}
+	}
+
+	function setFieldValidityError(
+		control,
+		errorEl,
+		renderContent,
+		moveFocus,
+		customValidityMessage
+	) {
 		if (!control || !errorEl) {
 			return;
 		}
@@ -601,6 +677,14 @@
 		}
 		errorEl.hidden = false;
 		control.setAttribute('aria-invalid', 'true');
+		if (typeof control.setCustomValidity === 'function') {
+			control.setCustomValidity(
+				typeof customValidityMessage === 'string' &&
+					customValidityMessage !== ''
+					? customValidityMessage
+					: 'Invalid value'
+			);
+		}
 		if (errorEl.id) {
 			const ids = (control.getAttribute('aria-describedby') || '')
 				.split(/\s+/)
@@ -627,6 +711,9 @@
 		}
 		if (control) {
 			control.removeAttribute('aria-invalid');
+			if (typeof control.setCustomValidity === 'function') {
+				control.setCustomValidity('');
+			}
 			if (errorEl?.id) {
 				const ids = (control.getAttribute('aria-describedby') || '')
 					.split(/\s+/)
@@ -1161,6 +1248,65 @@
 			}
 		}
 
+		function notifyBranchAutoChange(form, branchInput) {
+			if (!branchInput) {
+				return;
+			}
+			syncBranchChangePreview(branchInput);
+			if (typeof branchInput.dispatchEvent === 'function') {
+				branchInput.dispatchEvent(
+					new Event('change', { bubbles: true })
+				);
+			} else if (form) {
+				dispatchRepositoryContextChanged(form, 'branch');
+			}
+		}
+
+		function appendTemplateWithTokens(container, template, tokens) {
+			const parts = [template];
+			Object.keys(tokens).forEach(function (placeholder) {
+				for (let index = parts.length - 1; index >= 0; index -= 1) {
+					if (typeof parts[index] !== 'string') {
+						continue;
+					}
+					const split = parts[index].split(placeholder);
+					if (split.length > 1) {
+						const replacement = [];
+						split.forEach(function (chunk, chunkIndex) {
+							if (chunk !== '') {
+								replacement.push(chunk);
+							}
+							if (chunkIndex < split.length - 1) {
+								replacement.push(tokens[placeholder]());
+							}
+						});
+						parts.splice(index, 1, ...replacement);
+					}
+				}
+			});
+			parts.forEach(function (part) {
+				if (typeof part === 'string') {
+					container.appendChild(document.createTextNode(part));
+				} else if (part) {
+					container.appendChild(part);
+				}
+			});
+		}
+
+		function createRepositoryAccessLink(els) {
+			const link = document.createElement('a');
+			link.href = '#ran-booster-credential-id';
+			link.textContent = __('Repository access', 'ran-booster');
+			link.setAttribute('data-ran-booster-focus-credential', '');
+			link.addEventListener('click', function (event) {
+				if (els.credentialInput) {
+					event.preventDefault();
+					els.credentialInput.focus();
+				}
+			});
+			return link;
+		}
+
 		function showNotFoundFieldError(form, els, provider) {
 			const isLocked = Boolean(
 				els.repositoryInput &&
@@ -1169,15 +1315,9 @@
 						'data-ran-booster-update-uri-locked'
 					) === '1')
 			);
-			const sentence = isLocked
-				? __(
-						'Not found, or private. Choose a credential that can read it.',
-						'ran-booster'
-					)
-				: __(
-						'Not found, or private. Check the name, or choose a credential that can read it.',
-						'ran-booster'
-					);
+			const leadText = __('Not found, or private.', 'ran-booster');
+			const addLabel = __('add a credential', 'ran-booster');
+			const accessLabel = __('Repository access', 'ran-booster');
 			const addUrl = buildCredentialActionUrl(
 				provider?.credentials_url || '',
 				'add',
@@ -1186,6 +1326,82 @@
 					returnRepository: els.repositoryInput?.value?.trim() || '',
 				}
 			);
+			const leadToken = '__ran_booster_not_found_lead__';
+			const addToken = '__ran_booster_add_credential_link__';
+			const accessToken = '__ran_booster_repository_access_link__';
+			let template;
+			let announcement;
+			if (addUrl) {
+				if (isLocked) {
+					template = sprintf(
+						/* translators: 1: bold "Not found, or private.", 2: "add a credential" link, 3: "Repository access" field link. */
+						__('%1$s Choose or %2$s in %3$s.', 'ran-booster'),
+						leadToken,
+						addToken,
+						accessToken
+					);
+					announcement = sprintf(
+						/* translators: 1: bold "Not found, or private.", 2: "add a credential" link, 3: "Repository access" field link. */
+						__('%1$s Choose or %2$s in %3$s.', 'ran-booster'),
+						leadText,
+						addLabel,
+						accessLabel
+					);
+				} else {
+					template = sprintf(
+						/* translators: 1: bold "Not found, or private.", 2: "add a credential" link, 3: "Repository access" field link. */
+						__(
+							'%1$s Check the name, or choose or %2$s in %3$s.',
+							'ran-booster'
+						),
+						leadToken,
+						addToken,
+						accessToken
+					);
+					announcement = sprintf(
+						/* translators: 1: bold "Not found, or private.", 2: "add a credential" link, 3: "Repository access" field link. */
+						__(
+							'%1$s Check the name, or choose or %2$s in %3$s.',
+							'ran-booster'
+						),
+						leadText,
+						addLabel,
+						accessLabel
+					);
+				}
+			} else if (isLocked) {
+				template = sprintf(
+					/* translators: 1: bold "Not found, or private.", 2: "Repository access" field link. */
+					__('%1$s Choose a credential in %2$s.', 'ran-booster'),
+					leadToken,
+					accessToken
+				);
+				announcement = sprintf(
+					/* translators: 1: bold "Not found, or private.", 2: "Repository access" field link. */
+					__('%1$s Choose a credential in %2$s.', 'ran-booster'),
+					leadText,
+					accessLabel
+				);
+			} else {
+				template = sprintf(
+					/* translators: 1: bold "Not found, or private.", 2: "Repository access" field link. */
+					__(
+						'%1$s Check the name, or choose a credential in %2$s.',
+						'ran-booster'
+					),
+					leadToken,
+					accessToken
+				);
+				announcement = sprintf(
+					/* translators: 1: bold "Not found, or private.", 2: "Repository access" field link. */
+					__(
+						'%1$s Check the name, or choose a credential in %2$s.',
+						'ran-booster'
+					),
+					leadText,
+					accessLabel
+				);
+			}
 			const focusTarget =
 				isLocked && els.credentialInput
 					? els.credentialInput
@@ -1195,31 +1411,40 @@
 				els.repositoryInput,
 				els.repositoryError,
 				function (container) {
-					container.appendChild(document.createTextNode(sentence));
+					const tokens = {};
+					tokens[leadToken] = function () {
+						const strong = document.createElement('strong');
+						strong.textContent = leadText;
+						return strong;
+					};
+					tokens[accessToken] = function () {
+						return createRepositoryAccessLink(els);
+					};
 					if (addUrl) {
-						container.appendChild(document.createTextNode(' '));
-						const link = document.createElement('a');
-						link.href = addUrl;
-						link.textContent = __(
-							'Add a credential',
-							'ran-booster'
-						);
-						link.setAttribute(
-							'data-ran-booster-credential-return-link',
-							'add'
-						);
-						link.addEventListener('click', function () {
-							captureReturnState(
-								form,
-								isLocked ? 'credential' : 'repository'
+						tokens[addToken] = function () {
+							const link = document.createElement('a');
+							link.href = addUrl;
+							link.textContent = addLabel;
+							link.setAttribute(
+								'data-ran-booster-credential-return-link',
+								'add'
 							);
-						});
-						container.appendChild(link);
+							link.addEventListener('click', function () {
+								captureReturnState(
+									form,
+									isLocked ? 'credential' : 'repository'
+								);
+							});
+							return link;
+						};
 					}
+					appendTemplateWithTokens(container, template, tokens);
 				},
-				focusTarget
+				focusTarget,
+				announcement
 			);
-			window.ranBoosterAnnounce(sentence, 'assertive');
+			dispatchRepositoryContextChanged(form, 'lookup');
+			window.ranBoosterAnnounce(announcement, 'assertive');
 		}
 
 		function showCredentialFieldError(form, els, provider, data) {
@@ -1249,38 +1474,27 @@
 							}
 						)
 					: '';
-			const placeholder = '__ran_booster_replace_link__';
-			let template;
+			const leadToken = '__ran_booster_credential_lead__';
+			const replaceToken = '__ran_booster_replace_link__';
+			let leadText;
 			if (reason === 'credential_expired') {
-				template = expiredOn
+				leadText = expiredOn
 					? sprintf(
-							/* translators: 1: credential label, 2: expiry date in YYYY-MM-DD format, 3: "Replace it" link. */
-							__(
-								'%1$s expired %2$s. %3$s, or choose another.',
-								'ran-booster'
-							),
+							/* translators: 1: credential label, 2: expiry date in YYYY-MM-DD format. */
+							__('%1$s expired %2$s.', 'ran-booster'),
 							label,
-							expiredOn,
-							placeholder
+							expiredOn
 						)
 					: sprintf(
-							/* translators: 1: credential label, 2: "Replace it" link. */
-							__(
-								'%1$s has expired. %2$s, or choose another.',
-								'ran-booster'
-							),
-							label,
-							placeholder
+							/* translators: %s: credential label. */
+							__('%s has expired.', 'ran-booster'),
+							label
 						);
 			} else if (reason === 'credential_rejected') {
-				template = sprintf(
-					/* translators: 1: credential label, 2: "Replace it" link. */
-					__(
-						'%1$s was rejected. %2$s, or choose another.',
-						'ran-booster'
-					),
-					label,
-					placeholder
+				leadText = sprintf(
+					/* translators: %s: credential label. */
+					__('%s was rejected.', 'ran-booster'),
+					label
 				);
 			} else {
 				const fallback =
@@ -1296,48 +1510,67 @@
 					function (container) {
 						container.textContent = fallback;
 					},
-					els.credentialInput
+					els.credentialInput,
+					fallback
 				);
+				dispatchRepositoryContextChanged(form, 'lookup');
 				window.ranBoosterAnnounce(fallback, 'assertive');
 				return;
 			}
 
-			const [beforeLink, afterLink = ''] = template.split(placeholder);
 			const linkLabel = __('Replace it', 'ran-booster');
+			const template = sprintf(
+				/* translators: 1: bold credential failure lead, 2: "Replace it" link. */
+				__('%1$s %2$s, or choose another.', 'ran-booster'),
+				leadToken,
+				replaceToken
+			);
+			const announcement = sprintf(
+				/* translators: 1: bold credential failure lead, 2: "Replace it" link. */
+				__('%1$s %2$s, or choose another.', 'ran-booster'),
+				leadText,
+				linkLabel
+			);
 			setFieldValidityError(
 				els.credentialInput,
 				els.credentialError,
 				function (container) {
-					container.appendChild(document.createTextNode(beforeLink));
-					if (replaceUrl) {
-						const link = document.createElement('a');
-						link.href = replaceUrl;
-						link.textContent = linkLabel;
-						link.setAttribute(
-							'data-ran-booster-credential-return-link',
-							'replace'
-						);
-						link.setAttribute('data-credential-id', credentialId);
-						link.addEventListener('click', function () {
-							captureReturnState(form, 'credential');
-						});
-						container.appendChild(link);
-					} else {
-						container.appendChild(
-							document.createTextNode(linkLabel)
-						);
-					}
-					container.appendChild(document.createTextNode(afterLink));
+					const tokens = {};
+					tokens[leadToken] = function () {
+						const strong = document.createElement('strong');
+						strong.textContent = leadText;
+						return strong;
+					};
+					tokens[replaceToken] = function () {
+						if (replaceUrl) {
+							const link = document.createElement('a');
+							link.href = replaceUrl;
+							link.textContent = linkLabel;
+							link.setAttribute(
+								'data-ran-booster-credential-return-link',
+								'replace'
+							);
+							link.setAttribute(
+								'data-credential-id',
+								credentialId
+							);
+							link.addEventListener('click', function () {
+								captureReturnState(form, 'credential');
+							});
+							return link;
+						}
+						return document.createTextNode(linkLabel);
+					};
+					appendTemplateWithTokens(container, template, tokens);
 				},
-				els.credentialInput
+				els.credentialInput,
+				announcement
 			);
-			window.ranBoosterAnnounce(
-				beforeLink + linkLabel + afterLink,
-				'assertive'
-			);
+			dispatchRepositoryContextChanged(form, 'lookup');
+			window.ranBoosterAnnounce(announcement, 'assertive');
 		}
 
-		function showInvalidFormatError(els, message) {
+		function showInvalidFormatError(form, els, message) {
 			const text =
 				message ||
 				__('Enter a repository in owner/repo format.', 'ran-booster');
@@ -1347,8 +1580,10 @@
 				function (container) {
 					container.textContent = text;
 				},
-				els.repositoryInput
+				els.repositoryInput,
+				text
 			);
+			dispatchRepositoryContextChanged(form, 'lookup');
 			window.ranBoosterAnnounce(text, 'assertive');
 		}
 
@@ -1365,6 +1600,18 @@
 					: {};
 			const reason = typeof data?.reason === 'string' ? data.reason : '';
 			const field = typeof data?.field === 'string' ? data.field : '';
+
+			const branchInput = findFormControl(
+				form,
+				'.ran-booster-branch-input'
+			);
+			const autoFilledInput = findFormControl(
+				form,
+				'.ran-booster-branch-auto-filled-input'
+			);
+			if (clearAutoFilledBranch(branchInput, autoFilledInput)) {
+				notifyBranchAutoChange(form, branchInput);
+			}
 
 			clearLookupStatus(els);
 			clearFieldValidityError(els.repositoryInput, els.repositoryError);
@@ -1394,7 +1641,7 @@
 				field === 'repository'
 			) {
 				hideInlinePanel(form, els);
-				showInvalidFormatError(els, data?.message);
+				showInvalidFormatError(form, els, data?.message);
 				return;
 			}
 
@@ -1499,6 +1746,19 @@
 			if (!form || !form.isConnected) {
 				return;
 			}
+			const branchInput = findFormControl(
+				form,
+				'.ran-booster-branch-input'
+			);
+			const autoFilledInput = findFormControl(
+				form,
+				'.ran-booster-branch-auto-filled-input'
+			);
+			const hadManualBranch =
+				Boolean(branchInput) &&
+				branchInput.value.trim() !== '' &&
+				!isBranchAutoFilled(branchInput, autoFilledInput);
+			const manualBranchValue = hadManualBranch ? branchInput.value : '';
 			const credentialId = els.credentialInput
 				? els.credentialInput.value
 				: '';
@@ -1509,6 +1769,21 @@
 				},
 				selectCredential,
 			});
+
+			if (branchInput) {
+				if (hadManualBranch) {
+					branchInput.value = manualBranchValue;
+					markBranchManuallyEdited(branchInput, autoFilledInput);
+				} else {
+					branchInput.value = '';
+					applyAutoFilledBranch(
+						branchInput,
+						repository.default_branch || '',
+						autoFilledInput
+					);
+					notifyBranchAutoChange(form, branchInput);
+				}
+			}
 
 			hideInlinePanel(form, els);
 			clearFieldValidityError(els.repositoryInput, els.repositoryError);
@@ -1547,7 +1822,7 @@
 				state.lastMode = 'lookup';
 				state.lastProvider = provider.code;
 				clearLookupStatus(els);
-				showInvalidFormatError(els);
+				showInvalidFormatError(form, els);
 				return;
 			}
 
@@ -1621,6 +1896,10 @@
 						form,
 						'.ran-booster-branch-input'
 					);
+					const autoFilledInput = findFormControl(
+						form,
+						'.ran-booster-branch-auto-filled-input'
+					);
 
 					if (identityInput) {
 						identityInput.value = repo.provider_repository_id || '';
@@ -1629,11 +1908,13 @@
 						identitySourceInput.value = 'picker';
 					}
 					if (
-						branchInput &&
-						!branchInput.value.trim() &&
-						repo.default_branch
+						applyAutoFilledBranch(
+							branchInput,
+							repo.default_branch || '',
+							autoFilledInput
+						)
 					) {
-						branchInput.value = repo.default_branch;
+						notifyBranchAutoChange(form, branchInput);
 					}
 
 					showLookupFound(els);
@@ -1829,13 +2110,13 @@
 				return;
 			}
 
-			if (credentialId && provider.browse) {
-				loadRepositories(form, 'accessible', '', credentialId, value);
+			if (value && provider.browse) {
+				loadRepositories(form, 'public', value, credentialId, '');
 				return;
 			}
 
-			if (value && provider.browse) {
-				loadRepositories(form, 'public', value, '', '');
+			if (credentialId && provider.browse) {
+				loadRepositories(form, 'accessible', '', credentialId, '');
 				return;
 			}
 
@@ -1845,7 +2126,7 @@
 			state.lastProvider = provider.code;
 			clearLookupStatus(els);
 			hideInlinePanel(form, els);
-			showInvalidFormatError(els);
+			showInvalidFormatError(form, els);
 		}
 
 		function requestRepositoryList(data, onSuccess, onFailure) {
@@ -2016,6 +2297,17 @@
 				state.hasRunForValue = null;
 				state.lastMode = null;
 				state.lastProvider = '';
+				const branchInput = findFormControl(
+					form,
+					'.ran-booster-branch-input'
+				);
+				const autoFilledInput = findFormControl(
+					form,
+					'.ran-booster-branch-auto-filled-input'
+				);
+				if (clearAutoFilledBranch(branchInput, autoFilledInput)) {
+					notifyBranchAutoChange(form, branchInput);
+				}
 				clearLookupStatus(els);
 				clearFieldValidityError(
 					els.repositoryInput,
@@ -2026,6 +2318,7 @@
 					els.credentialError
 				);
 				hideInlinePanel(form, els);
+				dispatchRepositoryContextChanged(form, 'provider');
 			}
 		}
 
@@ -2359,6 +2652,25 @@
 			});
 
 		document
+			.querySelectorAll('.ran-booster-branch-input')
+			.forEach(function (branchInput) {
+				branchInput.addEventListener(
+					'input',
+					function () {
+						const form = branchInput.form;
+						const autoFilledInput = form
+							? findFormControl(
+									form,
+									'.ran-booster-branch-auto-filled-input'
+								)
+							: null;
+						markBranchManuallyEdited(branchInput, autoFilledInput);
+					},
+					{ signal: listeners.signal }
+				);
+			});
+
+		document
 			.querySelectorAll('.ran-booster-repository-input')
 			.forEach(function (input) {
 				input.addEventListener(
@@ -2387,11 +2699,25 @@
 						const state = getLookupState(form);
 						state.hasRunForValue = null;
 						state.lastMode = null;
+						const branchInput = findFormControl(
+							form,
+							'.ran-booster-branch-input'
+						);
+						const autoFilledInput = findFormControl(
+							form,
+							'.ran-booster-branch-auto-filled-input'
+						);
+						if (
+							clearAutoFilledBranch(branchInput, autoFilledInput)
+						) {
+							notifyBranchAutoChange(form, branchInput);
+						}
 						clearFieldValidityError(
 							els.repositoryInput,
 							els.repositoryError
 						);
 						clearLookupStatus(els);
+						dispatchRepositoryContextChanged(form, 'repository');
 					},
 					{ signal: listeners.signal }
 				);
@@ -2415,6 +2741,36 @@
 					return;
 				}
 				const els = formLookupElements(form);
+
+				// Sync customValidity when a server-rendered no-JS field error is already present on load.
+				if (
+					els.repositoryInput &&
+					els.repositoryInput.getAttribute('aria-invalid') ===
+						'true' &&
+					typeof els.repositoryInput.setCustomValidity === 'function'
+				) {
+					const serverError =
+						els.repositoryError?.textContent?.trim() ||
+						__('Invalid repository.', 'ran-booster');
+					els.repositoryInput.setCustomValidity(serverError);
+					dispatchRepositoryContextChanged(form, 'lookup');
+				}
+
+				// Bind server-rendered credential focus links so clicking moves focus smoothly to Repository access.
+				form.querySelectorAll(
+					'[data-ran-booster-focus-credential]'
+				).forEach(function (link) {
+					link.addEventListener(
+						'click',
+						function (event) {
+							if (els.credentialInput) {
+								event.preventDefault();
+								els.credentialInput.focus();
+							}
+						},
+						{ signal: listeners.signal }
+					);
+				});
 
 				// Bind server-rendered credential return links (from no-JS round-trip) so JS captures state too.
 				form.querySelectorAll(

@@ -3152,7 +3152,13 @@ final class TroubleshootingViewTest extends TestCase {
 				ob_start();
 				require dirname( __DIR__, 2 ) . '/views/provider.php';
 				$html = (string) ob_get_clean();
-				self::assertMatchesRegularExpression( '~<div class="notice notice-' . $intent . ' inline ran-booster-push-deploy__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-' . $intent . '" data-ran-booster-assistance-site-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="' . $intent . '">\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p><strong>Push-to-Deploy is not ready\.</strong> ' . $reason . '</p>\s*</div>\s*<svg class="ran-wp-ui-notice__icon"[^>]*>(?:<path [^>]*></path>)+</svg>\s*</div>~', $html );
+				if ( '' === $reason ) {
+					self::assertMatchesRegularExpression( '~<div class="notice notice-' . $intent . ' inline ran-booster-push-deploy__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-' . $intent . '" data-ran-booster-assistance-site-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="' . $intent . '">\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>Push-to-Deploy is not ready\.</p>\s*</div>\s*<svg class="ran-wp-ui-notice__icon"[^>]*>(?:<path [^>]*></path>)+</svg>\s*</div>~', $html );
+					self::assertStringNotContainsString( 'ran-wp-ui-notice__title', $html );
+				} else {
+					self::assertMatchesRegularExpression( '~<div class="notice notice-' . $intent . ' inline ran-booster-push-deploy__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-' . $intent . '" data-ran-booster-assistance-site-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="' . $intent . '">\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Push-to-Deploy is not ready\.</div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>' . $reason . '</p>\s*</div>\s*<svg class="ran-wp-ui-notice__icon"[^>]*>(?:<path [^>]*></path>)+</svg>\s*</div>~', $html );
+				}
+				self::assertStringNotContainsString( '<strong>Push-to-Deploy is not ready.</strong>', $html );
 				self::assertStringNotContainsString( 'unknown-canary', $html );
 			}
 		}
@@ -3919,6 +3925,8 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'Saved credentials are unavailable.', $html );
 		self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-storage', $html );
 		self::assertStringContainsString( 'Review Secure credential storage in Settings', $html );
+		self::assertMatchesRegularExpression( '~<div class="notice notice-error inline ran-booster-provider__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-provider-storage-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error">\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>Saved credentials are unavailable\.</p>\s*</div>\s*<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>\s*<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="[^"]*page=ran-booster-settings#ran-booster-storage">Review Secure credential storage in Settings</a>\s*</div>\s*<svg class="ran-wp-ui-notice__icon"[^>]*>(?:<path [^>]*></path>)+</svg>\s*</div>~', $html );
+		self::assertStringNotContainsString( '<strong>Saved credentials are unavailable.</strong>', $html );
 		self::assertStringNotContainsString( 'Restore the matching sidecar', $html );
 		self::assertStringNotContainsString( '+ Add credential', $html );
 		self::assertStringNotContainsString( '+ Add webhook secret', $html );

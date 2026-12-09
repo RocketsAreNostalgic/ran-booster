@@ -190,6 +190,7 @@ final class DeploymentAdminPresenter {
 		$activity_filter_key    = null;
 		$later_verified_attempt = null;
 		$package_settings_urls  = array();
+		$package_display_names  = array();
 		$package_labels         = array();
 		$filter_options         = array(
 			'providers' => array(),
@@ -200,7 +201,7 @@ final class DeploymentAdminPresenter {
 			'package'  => '',
 		);
 		$filter_notice          = null;
-		$base                   = compact( 'mode', 'items', 'unavailable', 'has_cursor', 'next_cursor', 'activity_filter_key', 'later_verified_attempt', 'package_settings_urls', 'package_labels', 'filter_options', 'filter_state', 'filter_notice' );
+		$base                   = compact( 'mode', 'items', 'unavailable', 'has_cursor', 'next_cursor', 'activity_filter_key', 'later_verified_attempt', 'package_settings_urls', 'package_display_names', 'package_labels', 'filter_options', 'filter_state', 'filter_notice' );
 		$has_attempt            = $this->query_has_key( 'attempt' );
 		$has_ref                = $this->query_has_key( 'reference' );
 		$base['mode']           = $has_attempt || $has_ref ? 'detail' : 'list';
@@ -211,6 +212,7 @@ final class DeploymentAdminPresenter {
 		}
 		$inventory                     = $this->package_activity_inventory();
 		$base['package_settings_urls'] = $inventory['urls'];
+		$base['package_display_names'] = $inventory['names'];
 		$base['package_labels']        = $inventory['labels'];
 		$attempt                       = $this->query_value( 'attempt' );
 		$attempt_id                    = null === $attempt ? null : $this->positive_integer( $attempt );
@@ -594,45 +596,77 @@ final class DeploymentAdminPresenter {
 		return ProviderTabLinks::link( $this->links, admin_url( 'admin.php' ), (string) $failure['provider'], '&view=credentials&replace_credential=' . rawurlencode( (string) $failure['credential_id'] ) );
 	}
 
-	/** @return array{urls:array<'plugin'|'theme', array<string, string>>,labels:array<string,string>} */
+	/** @return array{urls:array<'plugin'|'theme', array<string, string>>,names:array<'plugin'|'theme', array<string, string>>,labels:array<string,string>} */
 	private function package_activity_inventory(): array {
 		$urls   = array(
+			'plugin' => array(),
+			'theme'  => array(),
+		);
+		$names  = array(
 			'plugin' => array(),
 			'theme'  => array(),
 		);
 		$labels = array();
 		foreach ( array( 'plugin', 'theme' ) as $type ) {
 			try {
-				$packages = 'plugin' === $type ? $this->plugins?->all_deployment_plugins() : $this->themes?->all_deployment_themes();
-				$view     = 'plugin' === $type ? PackagePagePresenter::plugin() : PackagePagePresenter::theme();
-				$seen     = array();
+				$packages         = 'plugin' === $type ? $this->plugins?->all_deployment_plugins() : $this->themes?->all_deployment_themes();
+				$view             = 'plugin' === $type ? PackagePagePresenter::plugin() : PackagePagePresenter::theme();
+				$id_urls          = array();
+				$id_names         = array();
+				$slug_urls        = array();
+				$slug_names       = array();
+				$seen_identifiers = array();
+				$seen_slugs       = array();
 				foreach ( $packages ?? array() as $package ) {
 					if ( ! $package instanceof Package ) {
 						continue;
 					}
-					$slug = (string) $package->get_slug();
-					if ( '' === $slug || isset( $seen[ $slug ] ) ) {
-						unset( $urls[ $type ][ $slug ] );
-						$seen[ $slug ] = true;
-						continue;
+					$identifier = $package->get_identifier();
+					$identifier = is_string( $identifier ) ? $identifier : '';
+					$slug       = (string) $package->get_slug();
+					$name       = $package->get_display_name();
+					$provider   = $package->get_provider_code();
+					$url        = '' !== $identifier
+						? add_query_arg(
+							array(
+								'page'    => $view->get_page_slug(),
+								'package' => $identifier,
+							),
+							is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' )
+						)
+						: '';
+					if ( '' !== $identifier ) {
+						if ( isset( $seen_identifiers[ $identifier ] ) ) {
+							unset( $id_urls[ $identifier ], $id_names[ $identifier ] );
+						} else {
+							$seen_identifiers[ $identifier ] = true;
+							$id_urls[ $identifier ]          = $url;
+							$id_names[ $identifier ]         = $name;
+							if ( is_string( $provider ) && '' !== $provider ) {
+								$labels[ $provider . "\0" . $type . "\0" . $identifier ] = $name . ' (' . $identifier . ')';
+							}
+						}
 					}
-					$seen[ $slug ] = true;
-					$provider      = $package->get_provider_code();
-					$identifier    = $package->get_identifier();
-					if ( is_string( $provider ) && '' !== $provider && is_string( $identifier ) && '' !== $identifier ) {
-						$labels[ $provider . "\0" . $type . "\0" . $identifier ] = $package->get_display_name() . ' (' . $identifier . ')';
+					if ( '' !== $slug ) {
+						if ( isset( $seen_slugs[ $slug ] ) ) {
+							unset( $slug_urls[ $slug ], $slug_names[ $slug ] );
+						} else {
+							$seen_slugs[ $slug ] = true;
+							if ( '' !== $url ) {
+								$slug_urls[ $slug ]  = $url;
+								$slug_names[ $slug ] = $name;
+							}
+						}
 					}
-					$query                  = array();
-					$query['page']          = $view->get_page_slug();
-					$query['package']       = (string) $package->get_identifier();
-					$urls[ $type ][ $slug ] = add_query_arg( $query, is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) );
 				}
+				$urls[ $type ]  = $id_urls + $slug_urls;
+				$names[ $type ] = $id_names + $slug_names;
 			} catch ( Throwable $failure ) {
 				$this->log_read_failure( 'deployment activity package settings links unavailable', $failure, 'deployment_activity_package_links' );
 			}
 		}
 
-		return compact( 'urls', 'labels' );
+		return compact( 'urls', 'names', 'labels' );
 	}
 
 	private function query_has_key( string $key ): bool {

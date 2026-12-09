@@ -1238,7 +1238,12 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $row_base . '[1]/svg[contains(@class,"is-warning")])' ), $provider_meta['label'] );
 			self::assertSame(
 				1.0,
-				$xpath->evaluate( 'count(//section[@id="ran-booster-receiver-setup"]//div[@data-ran-booster-receiver-panel="automated"]//div[@data-ran-booster-assistance-site-notice])' ),
+				$xpath->evaluate( 'count(//section[@id="ran-booster-receiver-setup"]//div[@data-ran-booster-receiver-panel="automated"]//div[@data-ran-booster-assistance-site-notice and contains(concat(" ", normalize-space(@class), " "), " notice-warning ") and contains(concat(" ", normalize-space(@class), " "), " is-warning ") and @data-ran-booster-ui-notice-intent="warning"])' ),
+				$provider_meta['label']
+			);
+			self::assertSame(
+				0.0,
+				$xpath->evaluate( 'count(//div[@data-ran-booster-assistance-site-notice and (contains(concat(" ", normalize-space(@class), " "), " notice-info ") or contains(concat(" ", normalize-space(@class), " "), " is-info ") or @data-ran-booster-ui-notice-intent="info")])' ),
 				$provider_meta['label']
 			);
 			self::assertGreaterThan(

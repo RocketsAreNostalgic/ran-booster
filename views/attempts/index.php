@@ -32,6 +32,9 @@ if ( '' !== $selected_package ) {
 $settings_urls = is_array( $deployment_activity['package_settings_urls'] ?? null )
 	? $deployment_activity['package_settings_urls']
 	: array();
+$display_names = is_array( $deployment_activity['package_display_names'] ?? null )
+	? $deployment_activity['package_display_names']
+	: array();
 $next          = is_string( $deployment_activity['next_cursor'] ?? null ) ? $deployment_activity['next_cursor'] : null;
 $has_queued    = count( array_filter( $items, static fn ( array $item ): bool => 'queued' === ( $item['state'] ?? null ) ) ) > 0;
 $state_tones   = array(
@@ -136,16 +139,23 @@ $origin_labels = array(
 				$package_type     = (string) ( $item['package_type'] ?? '' );
 				$provider_label   = (string) ( $item['provider_label'] ?? $item['provider'] ?? '' );
 				$subject_identity = (string) ( $item['subject_identity'] ?? $project_label );
+				$subject_display  = is_string( $display_names[ $package_type ][ $subject_identity ] ?? null ) && '' !== $display_names[ $package_type ][ $subject_identity ]
+					? $display_names[ $package_type ][ $subject_identity ]
+					: ( is_string( $display_names[ $package_type ][ $project_label ] ?? null ) && '' !== $display_names[ $package_type ][ $project_label ]
+						? $display_names[ $package_type ][ $project_label ]
+						: $subject_identity );
 				$subject_label    = match ( $package_type ) {
-					'plugin' => __( 'Plugin', 'ran-booster' ) . ': ' . $subject_identity,
-					'theme' => __( 'Theme', 'ran-booster' ) . ': ' . $subject_identity,
+					'plugin' => __( 'Plugin', 'ran-booster' ) . ': ' . $subject_display,
+					'theme' => __( 'Theme', 'ran-booster' ) . ': ' . $subject_display,
 					'provider' => $provider_label,
 					'site' => __( 'This site', 'ran-booster' ),
 					default => $provider_label . ' · ' . __( 'Repository', 'ran-booster' ) . ': ' . $subject_identity,
 				};
-				$package_settings_url   = is_string( $settings_urls[ $package_type ][ $project_label ] ?? null )
-					? $settings_urls[ $package_type ][ $project_label ]
-					: '';
+				$package_settings_url   = is_string( $settings_urls[ $package_type ][ $subject_identity ] ?? null )
+					? $settings_urls[ $package_type ][ $subject_identity ]
+					: ( is_string( $settings_urls[ $package_type ][ $project_label ] ?? null )
+						? $settings_urls[ $package_type ][ $project_label ]
+						: '' );
 				$package_settings_label = 'theme' === $package_type
 					? __( 'Open theme settings', 'ran-booster' )
 					: __( 'Open plugin settings', 'ran-booster' );

@@ -2084,7 +2084,9 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( '>Use branch</button>', $html );
 		self::assertStringContainsString( 'is-neutral is-outline" data-ran-booster-return-cancel>Cancel</a>', $html );
 		self::assertStringNotContainsString( '<!-- ran-booster:retained-branch-readiness -->', $html );
-		self::assertStringNotContainsString( '<!-- ran-booster:return-branch-webhook-readiness -->', $html );
+		// The webhook rows only reach Step 1 as an inert template for the enhanced readiness step.
+		self::assertSame( 1, substr_count( $html, '<!-- ran-booster:return-branch-webhook-readiness -->' ) );
+		self::assertStringContainsString( '<template data-ran-booster-return-webhook-readiness><!-- ran-booster:return-branch-webhook-readiness --></template>', $html );
 		self::assertStringNotContainsString( 'Branch readiness', $html );
 		self::assertStringNotContainsString( 'Releases currently active.', $html );
 		self::assertStringNotContainsString( 'Branch currently active.', $html );
@@ -3531,13 +3533,17 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			$forms = $xpath->query( '//div[@data-ran-booster-switch-confirmation]//form' );
 			self::assertNotFalse( $forms );
 			self::assertCount( 'older' === $choice ? 1 : 2, $forms );
-			$consent = $xpath->query( '//div[@data-ran-booster-switch-confirmation]//form//input[@type="checkbox" and @name="confirm_older_release" and @required]' );
+			$consent = $xpath->query( '//div[@data-ran-booster-switch-confirmation]//input[@type="checkbox" and @name="confirm_older_release" and @required]' );
 			self::assertNotFalse( $consent );
 			self::assertCount( 'older' === $choice ? 1 : 0, $consent );
+			// Every switch button is gated by exactly one consent bound to its own form.
+			$gates = $xpath->query( '//div[@data-ran-booster-switch-confirmation]//input[@type="checkbox" and @required and @data-ran-booster-switch-consent]' );
+			self::assertNotFalse( $gates );
+			self::assertCount( $forms->length, $gates );
 			self::assertSame( 'older' !== $choice, str_contains( $html, 'Same version: this replaces the installed files with the release.' ) );
 			self::assertSame( array( 'list_candidates' ), array_column( $tracking->calls, 0 ) );
 			// Submit the form that the visible button belongs to, as a browser would.
-			$submitted = $xpath->query( '//div[@data-ran-booster-switch-confirmation]//form[button[normalize-space(.)="' . $button . '"]]' );
+			$submitted = $xpath->query( '//div[@data-ran-booster-switch-confirmation]//form[.//button[normalize-space(.)="' . $button . '"]]' );
 			self::assertNotFalse( $submitted );
 			self::assertCount( 1, $submitted );
 			$form = $submitted->item( 0 );
@@ -4597,11 +4603,12 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-switch-confirmation__header', $html );
 		self::assertStringContainsString( 'Switch to Branch?', $html );
 		self::assertStringContainsString( 'Installed: 1.0.0 → Branch legacy @ abcdef1 (0.8.0).', $html );
-		self::assertStringContainsString( 'ran-booster-switch-confirmation__note" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"', $html );
-		self::assertStringContainsString( 'ran-booster-switch-confirmation__database" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"', $html );
-		self::assertStringContainsString( 'Installs immediately. After switching, Updates will be set to Manual. Existing repository webhook configuration is unchanged.', $html );
-		self::assertStringContainsString( 'This branch version is older than what&#039;s installed.', $html );
-		self::assertStringContainsString( 'name="confirm_older_branch" value="1" required', $html );
+		self::assertSame( 1, substr_count( $html, 'data-ran-booster-switch-notice' ) );
+		self::assertStringContainsString( 'ran-booster-switch-confirmation__note" data-ran-booster-switch-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"', $html );
+		self::assertStringNotContainsString( 'ran-booster-switch-confirmation__database', $html );
+		self::assertStringContainsString( 'This branch version is older than what&#039;s installed. Switching replaces the code but cannot roll back database changes. Have a recent database backup ready. Installs immediately. After switching, Updates will be set to Manual. Existing repository webhook configuration is unchanged.', $html );
+		self::assertStringContainsString( 'name="confirm_older_branch" value="1" required data-ran-booster-switch-consent', $html );
+		self::assertStringContainsString( 'I understand the database won&#039;t be rolled back.', $html );
 		self::assertStringContainsString( 'Switch and downgrade to 0.8.0', $html );
 		self::assertMatchesRegularExpression(
 			'/<div class="ran-booster-switch-panel__footer">[\s\S]*data-ran-booster-return-confirm-submit[\s\S]*data-ran-booster-return-change-branch>Change branch<\/a>[\s\S]*data-ran-booster-return-cancel>Cancel<\/a>[\s\S]*<\/div>/',

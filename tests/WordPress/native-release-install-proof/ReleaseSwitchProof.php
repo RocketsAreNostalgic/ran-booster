@@ -355,12 +355,12 @@ final class RAN_Booster_ReleaseSwitchProof {
 		$dom->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
 		$xpath         = new DOMXPath( $dom );
 		$form_selector = '//form[contains(@class, "ran-booster-switch-confirmation__form")]';
-		$current       = $xpath->query( $form_selector . '[button[contains(normalize-space(.), "Install the 0.2.2 release")]]' );
-		$latest        = $xpath->query( $form_selector . '[button[contains(normalize-space(.), "Upgrade to 0.2.3")]]' );
+		$current       = $xpath->query( $form_selector . '[.//button[contains(normalize-space(.), "Install the 0.2.2 release")]]' );
+		$latest        = $xpath->query( $form_selector . '[.//button[contains(normalize-space(.), "Upgrade to 0.2.3")]]' );
 		if ( false === $current || 1 !== $current->length || false === $latest || 1 !== $latest->length ) {
 			throw new RuntimeException( 'Both releases must have direct, separately signed submit buttons.' );
 		}
-		$form_selector .= '[button[contains(normalize-space(.), "Install the 0.2.2 release")]]';
+		$form_selector .= '[.//button[contains(normalize-space(.), "Install the 0.2.2 release")]]';
 		$forms          = $xpath->query( $form_selector );
 		if ( false === $forms || 1 !== $forms->length ) {
 			throw new RuntimeException( 'The proof must submit exactly one rendered confirmation form.' );

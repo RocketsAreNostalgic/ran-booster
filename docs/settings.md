@@ -119,7 +119,7 @@ ignoring the `http`/`https` scheme, an optional leading `www.` on a multi-label
 host (for example `www.example.com` and `example.com`, but not `www.com`), and
 a trailing slash, and lapses when that address changes so a staging-to-live
 database push arrives with Branch sources turned off and surfaces a Needs
-attention entry until re-enabled. It has its own revision counter; a document
+attention entry when Branch packages are paused until re-enabled. It has its own revision counter; a document
 saved before it existed reads that counter as 0. Turning it off clears cached
 plugin and theme update offers. General preferences shows it as Allow branch
 sources (Branch sources), saved on its own, and each save writes one log line
@@ -132,8 +132,8 @@ kept and applies again if the site stops being a development site.
 Published releases (both Stable and Preview tracks) are never paused by a site
 setting, and Preview releases work on every site via **Include preview
 releases** on the package. Installing an older release from a package's release
-list requires **Updates** set to `Manual` plus confirming the database-backup
-checkbox at the moment of choice, because replacing code cannot roll back
+list requires **Updates** set to `Manual` plus confirming the `"I understand the
+database won't be rolled back."` checkbox at the moment of choice, because replacing code cannot roll back
 database schema or option changes (switching from Branch to an older release
 needs only its confirmation).
 

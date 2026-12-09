@@ -1019,7 +1019,7 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringContainsString( 'locks Updates to Disabled and refuses branch reinstalls, Push-to-Deploy replacements and published release updates', $html );
 		self::assertStringContainsString( 'Do not delete <code>.git</code> or another version-control folder in place', $html );
 		self::assertStringContainsString( 'push or back up your local work first', $html );
-		self::assertStringContainsString( 'move the working copy out of the plugins or themes directory and install a clean copy through Booster, or deploy a clean copy through Booster', $html );
+		self::assertStringContainsString( 'either move the version-control folder out of the plugin or theme directory, or remove the Booster connection, move the working copy out of the plugins or themes directory and install a clean copy through Booster', $html );
 		self::assertStringContainsString( 'set Updates to Manual or Automatic', $html );
 	}
 
@@ -1083,10 +1083,10 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringContainsString( 'Managed Published releases and connecting a version-controlled working copy without replacing files require an exact Update URI of https://github.com/owner/repo on the installed copy as well as inside the release ZIP.', $html );
 		self::assertStringContainsString( 'When connecting an installed plugin or theme by replacing its files from a release, Booster validates that exact Update URI inside the release ZIP rather than requiring it on the existing files beforehand.', $html );
 		self::assertStringContainsString( 'ignoring the http/https scheme, an optional leading www. on a multi-label host, and a trailing slash', $html );
-		self::assertStringContainsString( 'staging-to-live database push arrives with Branch sources turned off and surfaces a Needs attention entry', $html );
+		self::assertStringContainsString( 'staging-to-live database push arrives with Branch sources turned off and surfaces a Needs attention entry when Branch packages are paused', $html );
 		self::assertStringContainsString( "define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', false );", $html );
 		self::assertStringContainsString( 'Preview releases work on every site by enabling Include preview releases on the package.', $html );
-		self::assertStringContainsString( 'To install an older release from a package’s release list, set Updates to Manual and confirm the database-backup checkbox at the moment of choice', $html );
+		self::assertStringContainsString( 'To install an older release from a package’s release list, set Updates to Manual and confirm the “I understand the database won’t be rolled back.” checkbox at the moment of choice', $html );
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local documentation source is inspected without a WordPress runtime.
 		$settings_doc = (string) file_get_contents( dirname( __DIR__, 2 ) . '/docs/settings.md' );
@@ -1104,7 +1104,7 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringContainsString( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', $settings_doc );
 		self::assertStringContainsString( 'staging-to-live', $settings_doc );
 		self::assertStringContainsString( 'Include preview', $settings_doc );
-		self::assertStringContainsString( 'database-backup', $settings_doc );
+		self::assertStringContainsString( "database won't be rolled back.", $settings_doc );
 		self::assertStringContainsString( 'Model 2 (warn → verify → replace & adopt)', $domain_doc );
 		self::assertStringContainsString( 'Connect an installed plugin', $domain_doc );
 		self::assertStringContainsString( 'Updates locked to `Disabled`', $domain_doc );

@@ -768,7 +768,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 								$automatic_package_total          = count( $automatic_packages ) + $automatic_packages_omitted_count;
 								$automatic_row_state              = 0 < $automatic_package_total ? 'is-info' : 'is-neutral';
 								$automatic_row_value              = 0 === $automatic_package_total
-									? __( 'None', 'ran-booster' )
+									? __( "None yet. Set a Branch package's Updates to Automatic.", 'ran-booster' )
 									: sprintf( /* translators: %d is the number of Branch packages set to Automatic. */ _n( '%d package', '%d packages', $automatic_package_total, 'ran-booster' ), $automatic_package_total );
 								?>
 							<div class="ran-booster-provider-task-panel__heading">

@@ -1311,13 +1311,14 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		self::assertStringNotContainsString( 'public HTTPS address', $ready_html );
 		self::assertSame( 'Add webhook secret', trim( (string) $ready_xpath->evaluate( 'string(' . $row_base . '[2]/div[@class="ran-booster-push-readiness__actions"]/a)' ) ) );
 		self::assertSame( 'webhook', (string) $ready_xpath->evaluate( 'string(' . $row_base . '[2]/div[@class="ran-booster-push-readiness__actions"]/a/@data-modal)' ) );
-		self::assertSame( 'None', trim( (string) $ready_xpath->evaluate( 'string(' . $row_base . '[4]/span[@class="ran-booster-push-readiness__value"])' ) ) );
+		self::assertSame( "None yet. Set a Branch package's Updates to Automatic.", trim( (string) $ready_xpath->evaluate( 'string(' . $row_base . '[4]/span[@class="ran-booster-push-readiness__value"])' ) ) );
 		self::assertSame( 1.0, $ready_xpath->evaluate( 'count(' . $row_base . '[4]/svg[contains(@class,"is-not-applicable")])' ) );
 		self::assertSame( 0.0, $ready_xpath->evaluate( 'count(' . $row_base . '[4]//div[@class="ran-booster-push-readiness__actions"])' ) );
-		// With 0 Branch repositories and no secret, the disclosure still opens as "Not ready" and keeps "No Branch repositories" on row 3.
+		// With 0 Branch repositories and no secret, the disclosure still opens as "Not ready", keeps "No Branch repositories" on row 3, and hides "Set up a webhook".
 		self::assertStringContainsString( 'ran-booster-push-readiness-disclosure" open>', $ready_html );
 		self::assertSame( 'No webhook secret yet', trim( (string) $ready_xpath->evaluate( 'string(//span[@class="ran-booster-push-readiness-disclosure__summary"])' ) ) );
 		self::assertSame( 'No Branch repositories', trim( (string) $ready_xpath->evaluate( 'string(' . $row_base . '[3]/span[@class="ran-booster-push-readiness__value"])' ) ) );
+		self::assertSame( 0.0, $ready_xpath->evaluate( 'count(' . $row_base . '[3]//div[@class="ran-booster-push-readiness__actions"])' ) );
 
 		// Ready receiver + ready secret + 0 Branch repositories -> neutral closed disclosure.
 		$neutral_html = $this->render_provider_view(

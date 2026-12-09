@@ -4606,9 +4606,9 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-switch-notice' ) );
 		self::assertStringContainsString( 'ran-booster-switch-confirmation__note" data-ran-booster-switch-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"', $html );
 		self::assertStringNotContainsString( 'ran-booster-switch-confirmation__database', $html );
-		self::assertStringContainsString( 'This branch version is older than what&#039;s installed. Switching replaces the code but cannot roll back database changes. Have a recent database backup ready. Installs immediately. After switching, Updates will be set to Manual. Existing repository webhook configuration is unchanged.', $html );
+		self::assertStringContainsString( 'This branch version is older than what&#039;s installed. Switching replaces the code but cannot roll back database changes. Have a recent database backup ready. Existing repository Push-to-Deploy webhook configuration will not be changed.', $html );
 		self::assertStringContainsString( 'name="confirm_older_branch" value="1" required data-ran-booster-switch-consent', $html );
-		self::assertStringContainsString( 'I understand the database won&#039;t be rolled back.', $html );
+		self::assertStringContainsString( 'I understand this will immediately replace the installed files with older branch code, Updates will be set to Manual, and the database won&#039;t be rolled back.', $html );
 		self::assertStringContainsString( 'Switch and downgrade to 0.8.0', $html );
 		self::assertMatchesRegularExpression(
 			'/<div class="ran-booster-switch-panel__footer">[\s\S]*data-ran-booster-return-confirm-submit[\s\S]*data-ran-booster-return-change-branch>Change branch<\/a>[\s\S]*data-ran-booster-return-cancel>Cancel<\/a>[\s\S]*<\/div>/',

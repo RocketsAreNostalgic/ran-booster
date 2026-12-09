@@ -813,6 +813,21 @@ function bootPanelRuntime({
 			},
 		},
 		fetch: fetchImpl,
+		ranBoosterNotice: {
+			create(intent, { className = '' } = {}) {
+				const host = dom.doc.createElement('div');
+				host.className =
+					`notice notice-${intent} inline ran-wp-ui-notice ran-wp-ui-box-sizing is-${intent}` +
+					(className ? ` ${className}` : '');
+				host.setAttribute('data-ran-booster-ui-notice', '');
+				host.setAttribute('data-ran-booster-ui-notice-intent', intent);
+				const content = dom.doc.createElement('div');
+				content.className = 'ran-wp-ui-notice__description';
+				content.setAttribute('data-ran-booster-ui-notice-content', '');
+				host.appendChild(content);
+				return { host, content };
+			},
+		},
 		ranBoosterOpenDialog: openDialogImpl,
 		MutationObserver: FakeMutationObserver,
 		ranBoosterReasonTooltipInitialized: false,
@@ -1089,17 +1104,21 @@ test('Review switch opens the final confirmation Dialog with one warning and a c
 	const notices = dialog.content.querySelectorAll(
 		'[data-ran-booster-switch-notice]'
 	);
-	assert.equal(notices.length, 1, 'One warning instead of two.');
+	assert.equal(notices.length, 1, 'One info notice instead of two warnings.');
+	assert.equal(
+		notices[0].getAttribute('data-ran-booster-ui-notice-intent'),
+		'info'
+	);
 	assert.equal(
 		notices[0].textContent,
-		'Installs immediately. After switching, Updates will be set to Manual. Existing repository webhook configuration is unchanged.'
+		'Existing repository Push-to-Deploy webhook configuration will not be changed.'
 	);
 	const consent = dialog.content.querySelector(
 		'[data-ran-booster-switch-consent]'
 	);
 	assert.match(
 		consent.parentNode.textContent,
-		/I understand this replaces the installed files and sets Updates to Manual\./
+		/I understand this will immediately replace the installed files with incoming branch code\. Updates will be set to Manual\./
 	);
 	const confirm = dialog.options.footer.querySelector(
 		'[data-ran-booster-return-confirm-submit]'
@@ -1127,6 +1146,11 @@ test('Review switch opens the final confirmation Dialog with one warning and a c
 	]);
 	assert.equal(confirm.disabled, false, 'Progress keeps it focusable.');
 	assert.equal(confirm.getAttribute('aria-busy'), 'true');
+	assert.equal(
+		confirm.classList.contains('ran-booster-update-is-active'),
+		true,
+		'Confirm button inside Dialog carries striped progress class.'
+	);
 	assert.equal(confirm.textContent, 'Switching…');
 	confirm.click();
 	assert.equal(submits.length, 1, 'Repeat presses are ignored.');
@@ -1143,14 +1167,20 @@ test('a downgrade needs the database consent, and Cancel or Change branch clear 
 	);
 	review.click();
 	let [dialog] = dialogs;
+	const olderNotice = dialog.content.querySelector(
+		'[data-ran-booster-switch-notice]'
+	);
 	assert.equal(
-		dialog.content.querySelector('[data-ran-booster-switch-notice]')
-			.textContent,
-		"This branch version is older than what's installed. Switching replaces the code but cannot roll back database changes. Have a recent database backup ready. Installs immediately. After switching, Updates will be set to Manual. Existing repository webhook configuration is unchanged."
+		olderNotice.getAttribute('data-ran-booster-ui-notice-intent'),
+		'warning'
+	);
+	assert.equal(
+		olderNotice.textContent,
+		"This branch version is older than what's installed. Switching replaces the code but cannot roll back database changes. Have a recent database backup ready. Existing repository Push-to-Deploy webhook configuration will not be changed."
 	);
 	assert.match(
 		dialog.content.textContent,
-		/I understand the database won't be rolled back\./
+		/I understand this will immediately replace the installed files with older branch code, Updates will be set to Manual, and the database won't be rolled back\./
 	);
 	dialog.options.footer
 		.querySelector('[data-ran-booster-switch-dialog-cancel]')
@@ -1398,10 +1428,23 @@ test('Look up resolves explicit branch, prefills blank default branch, and repor
 	];
 	let idx = 0;
 
+	let lookupProgressSeen = null;
 	const env = bootPanelRuntime({
 		targetBranch: 'develop',
 		startsOpen: true,
 		async fetchImpl(url, init) {
+			if (lookupProgressSeen === null) {
+				lookupProgressSeen = {
+					disabled: env.lookupButton.disabled,
+					ariaBusy: env.lookupButton.getAttribute('aria-busy'),
+					active: env.lookupButton.classList.contains(
+						'ran-booster-update-is-active'
+					),
+					label: env.lookupButton.textContent,
+					cancelAriaDisabled:
+						env.cancelLink.getAttribute('aria-disabled'),
+				};
+			}
 			requests.push({ url, body: String(init.body) });
 			const payload = responses[idx++];
 			return {
@@ -1414,6 +1457,18 @@ test('Look up resolves explicit branch, prefills blank default branch, and repor
 	});
 
 	await env.triggerSubmit(env.lookupButton);
+	assert.deepEqual(lookupProgressSeen, {
+		disabled: false,
+		ariaBusy: 'true',
+		active: true,
+		label: 'Looking up…',
+		cancelAriaDisabled: null,
+	});
+	assert.equal(
+		env.lookupButton.classList.contains('ran-booster-update-is-active'),
+		false
+	);
+	assert.equal(env.lookupButton.textContent, 'Look up');
 	assert.equal(requests.length, 1);
 	const firstParams = new URLSearchParams(requests[0].body);
 	assert.equal(firstParams.get('action'), 'ran_booster_branch_return_lookup');

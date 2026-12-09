@@ -3,12 +3,12 @@
 	cursor: default;
 }
 
-.ran-booster-admin
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	:is(
 		[data-ran-booster-enhanced-mutation],
 		[data-ran-booster-submit-busy]
 	).ran-booster-enhanced-mutation-is-busy,
-.ran-booster-admin
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	:is(
 		[data-ran-booster-enhanced-mutation],
 		[data-ran-booster-submit-busy]

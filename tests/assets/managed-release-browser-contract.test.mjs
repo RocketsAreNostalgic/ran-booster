@@ -3087,3 +3087,244 @@ for (const type of ['plugin', 'theme']) {
 		assert.doesNotMatch(stableAbovePreviewText, /Latest pre-release/);
 	});
 }
+
+test('review dialog offers Update to %s for native_offer using server action URL or footer link', async () => {
+	const nativeUrl =
+		'https://example.test/wp-admin/plugins.php?action=update-selected&plugins=example%2Fplugin.php&_wpnonce=live';
+	const harness = createHarness([
+		...installedAndNewer,
+		readyResponse('3.0.0', 'newer', {
+			chosen_refusal: 'native_offer',
+			native_offer: { available: true, release_id: '', version: '3.0.0' },
+			native_update_url: nativeUrl,
+		}),
+	]);
+	harness.nodes.get('review').className =
+		'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-outline';
+	harness.initialize(harness.browser);
+	await flush();
+	await harness.nodes.get('review').dispatch('click');
+
+	const dialog = harness.dialogs.at(-1);
+	assert.equal(dialog.title, 'Update to 3.0.0?');
+	assert.match(
+		dialogText(harness),
+		/This release passed inspection\. It's the update WordPress offers, so it installs as an update\./
+	);
+	assert.doesNotMatch(
+		dialogText(harness),
+		/Installation from this picker is unavailable/
+	);
+	const updateLink = dialog.options.footer.children.find(
+		(node) => node.tagName === 'a'
+	);
+	assert.ok(updateLink, 'native_offer dialog renders Update to %s action');
+	assert.equal(updateLink.textContent, 'Update to 3.0.0');
+	assert.equal(updateLink.getAttribute('href'), nativeUrl);
+	assert.equal(updateLink.classList.contains('is-solid'), true);
+	assert.equal(updateLink.classList.contains('is-outline'), false);
+	assert.match(updateLink.className, /\bran-wp-ui-reset-a\b/);
+
+	// Fallback to the existing footer native-update link when native_update_url is absent,
+	// and reject cross-origin native_update_url values.
+	const footerHref =
+		'/wp-admin/update.php?action=upgrade-theme&theme=example&_wpnonce=footer';
+	const fallbackHarness = createHarness([
+		...installedAndNewer,
+		readyResponse('3.0.0', 'newer', {
+			chosen_refusal: 'native_offer',
+			native_offer: { available: true, release_id: '', version: '3.0.0' },
+		}),
+	]);
+	const footerNative = fallbackHarness.nodes.get('native-update');
+	footerNative.setAttribute('href', footerHref);
+	footerNative.removeAttribute('aria-disabled');
+	fallbackHarness.initialize(fallbackHarness.browser);
+	await flush();
+	await fallbackHarness.nodes.get('review').dispatch('click');
+	const fallbackLink = fallbackHarness.dialogs
+		.at(-1)
+		.options.footer.children.find((node) => node.tagName === 'a');
+	assert.equal(
+		fallbackLink?.getAttribute('href'),
+		'https://example.test' + footerHref
+	);
+});
+
+for (const [policy, relationship, version, expectedLabel, expectedBody] of [
+	[
+		'disabled',
+		'newer',
+		'3.0.0',
+		'Set to Manual and install 3.0.0',
+		'This release passed inspection. Choosing a release needs Updates set to Manual.',
+	],
+	[
+		'automatic',
+		'newer',
+		'3.0.0',
+		'Set to Manual and install 3.0.0',
+		"This release passed inspection. Choosing a release needs Updates set to Manual, so WordPress doesn't replace it with the newest release.",
+	],
+	[
+		'disabled',
+		'same',
+		'2.0.0',
+		'Set to Manual and reinstall 2.0.0',
+		'This release passed inspection. Choosing a release needs Updates set to Manual.',
+	],
+	[
+		'automatic',
+		'same',
+		'2.0.0',
+		'Set to Manual and reinstall 2.0.0',
+		"This release passed inspection. Choosing a release needs Updates set to Manual, so WordPress doesn't replace it with the newest release.",
+	],
+]) {
+	test(`review dialog offers ${expectedLabel} when manual_required on ${policy} (${relationship})`, async () => {
+		const manualInstall = {
+			release_id: 'A',
+			release_tag: 'v' + version,
+			release_version: version,
+			artifact_identity: 'asset-A',
+			artifact_sha256: 'a'.repeat(64),
+			installed_version: '2.0.0',
+			switch_to_manual: '1',
+			_wpnonce: 'manual-nonce',
+		};
+		const harness = createHarness([
+			{
+				successful: true,
+				code: 'release_candidates_available',
+				data: {
+					installed_version: '2.0.0',
+					candidates: [candidate('A', version, relationship, '')],
+				},
+			},
+			readyResponse(version, relationship, {
+				chosen_refusal: 'manual_required',
+				deployment_policy: policy,
+				manual_install: manualInstall,
+			}),
+		]);
+		harness.browser.dataset.ranBoosterManagedReleasePostUrl =
+			'/wp-admin/admin-post.php';
+		harness.initialize(harness.browser);
+		await flush();
+		await harness.nodes.get('review').dispatch('click');
+
+		const dialog = harness.dialogs.at(-1);
+		assert.equal(dialog.title, expectedLabel + '?');
+		assert.ok(dialogText(harness).includes(expectedBody));
+		const form = descendants(dialog.body).find(
+			(node) => node.tagName === 'form'
+		);
+		assert.ok(form, 'manual_required dialog mounts a submit form');
+		assert.equal(form.action, '/wp-admin/admin-post.php');
+		assert.equal(
+			form.children.find((node) => node.name === 'action')?.value,
+			'ran_booster_release_install_chosen'
+		);
+		assert.equal(
+			form.children.find((node) => node.name === 'switch_to_manual')
+				?.value,
+			'1'
+		);
+		assert.equal(
+			form.children.find((node) => node.name === '_wpnonce')?.value,
+			'manual-nonce'
+		);
+		const submit = dialog.options.footer.children.find(
+			(node) => node.type === 'submit'
+		);
+		assert.equal(submit?.textContent, expectedLabel);
+		assert.equal(submit?.classList.contains('is-solid'), true);
+	});
+}
+
+test('review dialog refuses older release under manual_required without offering Set to Manual', async () => {
+	const harness = createHarness([
+		{
+			successful: true,
+			code: 'release_candidates_available',
+			data: {
+				installed_version: '2.0.0',
+				candidates: [candidate('old', '1.0.0', 'older', '')],
+			},
+		},
+		readyResponse('1.0.0', 'older', {
+			chosen_refusal: 'manual_required',
+			deployment_policy: 'automatic',
+		}),
+	]);
+	// Simulate stale DOM where Updates was Manual at page load so the older radio was selectable.
+	harness.browser.dataset.ranBoosterManagedReleaseOlder = 'true';
+	harness.initialize(harness.browser);
+	await flush();
+	await harness.nodes.get('review').dispatch('click');
+
+	const dialog = harness.dialogs.at(-1);
+	assert.match(
+		dialogText(harness),
+		/Older releases need Updates set to Manual\./
+	);
+	assert.equal(
+		descendants(dialog.body).some((node) => node.tagName === 'form'),
+		false
+	);
+	assert.equal(
+		dialog.options.footer.children.some((node) => node.type === 'submit'),
+		false
+	);
+});
+
+for (const [code, expectedText] of [
+	['forced_off', "Updates are turned off by this site's configuration."],
+	[
+		'blocked',
+		'Resolve the repository notice above before installing a release.',
+	],
+	[
+		'ineligible',
+		'The installed plugin or theme identity is not eligible for published release tracking.',
+	],
+	[
+		'source_changed',
+		'Package settings changed after this browser page was opened. Refresh the page, review the current settings, then try again.',
+	],
+	[
+		'self_target',
+		'Booster itself cannot be installed from this picker. Use WordPress Updates instead.',
+	],
+]) {
+	test(`review dialog explains bounded refusal code ${code} without generic dead-end copy`, async () => {
+		const harness = createHarness([
+			...installedAndNewer,
+			readyResponse('3.0.0', 'newer', {
+				chosen_refusal: code,
+			}),
+		]);
+		harness.browser.dataset.ranBoosterManagedReleaseWordpressUrl =
+			'/wp-admin/plugins.php';
+		harness.initialize(harness.browser);
+		await flush();
+		await harness.nodes.get('review').dispatch('click');
+
+		const dialog = harness.dialogs.at(-1);
+		assert.ok(dialogText(harness).includes(expectedText));
+		assert.doesNotMatch(
+			dialogText(harness),
+			/Installation from this picker is unavailable|Reinstallation is unavailable/
+		);
+		assert.equal(
+			dialog.options.footer.children.some(
+				(node) => node.type === 'submit'
+			),
+			false
+		);
+		const links = descendants(dialog.body).filter(
+			(node) => node.tagName === 'a'
+		);
+		assert.equal(links.length, code === 'self_target' ? 1 : 0);
+	});
+}

@@ -919,6 +919,94 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		}
 	}
 
+	/**
+	 * Save only the package deployment policy as Manual under the updater lock,
+	 * then register its native target for the chosen-release install in this request.
+	 *
+	 * @internal Used only by the confirmed Set-to-Manual-and-install path (#1427).
+	 */
+	public function set_deployment_policy_manual( string $type, string $identifier, int $expected_source_revision ): string {
+		if ( ! RuntimeSupport::current()->allows_managed_operations()
+			|| ! in_array( $type, array( 'plugin', 'theme' ), true )
+			|| '' === $identifier
+			|| $expected_source_revision < 1 ) {
+			return 'failed';
+		}
+
+		$outcome = 'failed';
+		$locked  = $this->mutate_with_updater_lock(
+			function () use ( $type, $identifier, $expected_source_revision, &$outcome ): bool {
+				$package = $this->package( $type, $identifier );
+				$token   = \RAN\AdoptionIdentity::of( $package );
+				if ( null === $token
+					|| PackageSource::RELEASE_ASSET !== $package->get_source()
+					|| $expected_source_revision !== $package->get_source_revision() ) {
+					$outcome = 'source_changed';
+					return false;
+				}
+				if ( ! $this->release_source_supported( $package ) || ! $this->eligibility( $type, $identifier, $package )->eligible() ) {
+					$outcome = 'ineligible';
+					return false;
+				}
+				if ( true !== $this->release_source_available( $type, $package ) ) {
+					$outcome = 'blocked';
+					return false;
+				}
+				$previous_policy = $package->get_deployment_policy();
+				if ( DeploymentPolicy::MANUAL === $previous_policy ) {
+					$outcome = 'unchanged';
+					return true;
+				}
+				$snapshot = array(
+					'package'                => (string) $package->get_identifier(),
+					'repository'             => (string) $package->get_repository(),
+					'branch'                 => (string) $package->get_branch(),
+					'deployment_policy'      => $previous_policy->value,
+					'provider'               => (string) $package->get_provider_code(),
+					'provider_repository_id' => (string) $package->get_provider_repository_id(),
+					'private'                => $package->get_private() ? 1 : 0,
+					'credential_id'          => '' === $package->get_credential_id() ? null : $package->get_credential_id(),
+					'subdirectory'           => $package->get_subdirectory(),
+					'source'                 => $package->get_source()->value,
+					'source_revision'        => $package->get_source_revision(),
+					'adoption_token'         => $token,
+				);
+				$saved    = 'plugin' === $type
+					? $this->plugins->set_plugin_deployment_policies( array( $snapshot ), DeploymentPolicy::MANUAL )
+					: $this->themes->set_theme_deployment_policies( array( $snapshot ), DeploymentPolicy::MANUAL );
+				if ( $saved['changed'] > 0 && ReleaseRecheck::would_reset( $package->get_source(), $previous_policy, DeploymentPolicy::MANUAL ) ) {
+					try {
+						( $this->invalidate_native )( $type, $identifier );
+					// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed policy change is authoritative; cache cleanup is best effort.
+					} catch ( Throwable ) {
+					}
+				}
+				$outcome = $saved['changed'] > 0 ? 'changed' : 'unchanged';
+				return true;
+			}
+		);
+
+		$result = DeploymentOutcome::CODE_LOCK_UNAVAILABLE === $locked
+			? 'lock_unavailable'
+			: ( true === $locked
+				? $outcome
+				: ( in_array( $outcome, array( 'source_changed', 'ineligible', 'blocked' ), true ) ? $outcome : 'failed' ) );
+
+		if ( in_array( $result, array( 'changed', 'unchanged' ), true ) ) {
+			$this->registrar->register_manual_target( $type, $identifier );
+		}
+
+		BoosterLogger::log(
+			'chosen release policy update',
+			array(
+				'event'        => 'chosen_release_policy_manual',
+				'outcome_code' => $result,
+			)
+		);
+
+		return $result;
+	}
+
 	/** @internal Refresh releases right after a non-skipped settings save, bypassing the standalone read-only cooldown. */
 	public function refresh_after_save(
 		string $type,

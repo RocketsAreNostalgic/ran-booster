@@ -7336,6 +7336,105 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertArrayHasKey( 'unrelated/unrelated.php', $filtered->response );
 		self::assertSame( '2.1.0', $filtered->checked[ self::NATIVE_PLUGIN ] );
 	}
+
+	public function test_set_deployment_policy_manual_enforces_lock_saves_policy_and_registers_manual_target(): void {
+		$package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::DISABLED, source_revision: 3 );
+		$spy     = new class() {
+			/** @var list<array{0: array<mixed>, 1: DeploymentPolicy}> */
+			private array $saved_policies = array();
+
+			/** @var list<array<int|string, mixed>> */
+			private array $registered = array();
+
+			/** @param array<mixed> $snapshots */
+			public function record_policy( array $snapshots, DeploymentPolicy $policy ): void {
+				$this->saved_policies[] = array( $snapshots, $policy );
+			}
+
+			/** @param array<int|string, mixed> $options */
+			public function record_target( array $options ): void {
+				$this->registered[] = $options;
+			}
+
+			/** @return list<array{0: array<mixed>, 1: DeploymentPolicy}> */
+			public function saved_policies(): array {
+				return $this->saved_policies;
+			}
+
+			/** @return list<array<int|string, mixed>> */
+			public function registered(): array {
+				return $this->registered;
+			}
+		};
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturnCallback(
+			static function () use ( &$package ): Package {
+				return $package;
+			}
+		);
+		$plugins->method( 'set_plugin_deployment_policies' )->willReturnCallback(
+			function ( array $snapshots, DeploymentPolicy $policy ) use ( &$package, $spy ): array {
+				$spy->record_policy( $snapshots, $policy );
+				$package = $this->package( 'plugin', 'example/example.php', 'example', $policy, source_revision: 3 );
+
+				return array(
+					'selected'  => 1,
+					'changed'   => 1,
+					'unchanged' => 0,
+				);
+			}
+		);
+		$themes      = $this->createStub( ThemeRepository::class );
+		$store       = new RuntimeReleaseStore(
+			array( "plugin\0example/example.php" => new ManagedReleaseConfiguration( 'example', 'example.php' ) )
+		);
+		$lock        = new RuntimeUpdaterLock();
+		$providers   = $this->release_metadata_registry(
+			target_factory: static function ( mixed ...$options ) use ( $spy ): object {
+				$spy->record_target( $options );
+
+				return new RuntimeUpdaterFacade();
+			}
+		);
+		$registrar   = $this->registrar( $plugins, $themes, $store, $lock, $providers );
+		$invalidated = array();
+		$facade      = $this->facade(
+			$plugins,
+			$themes,
+			$store,
+			$registrar,
+			$lock,
+			$providers,
+			static fn (): bool => true,
+			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
+			metadata_eligible: static fn (): bool => true,
+			invalidate_native: static function ( string $type, string $identifier ) use ( &$invalidated ): void {
+				$invalidated[] = array( $type, $identifier );
+			}
+		);
+
+		// Busy updater lock refuses without saving policy or registering a target.
+		$lock->try_acquire_busy = true;
+		self::assertSame( 'lock_unavailable', $facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 3 ) );
+		self::assertSame( array(), $spy->saved_policies() );
+		self::assertSame( array(), $spy->registered() );
+		self::assertSame( DeploymentPolicy::DISABLED, $package->get_deployment_policy() );
+
+		// Revision mismatch refuses without saving policy.
+		$lock->try_acquire_busy = false;
+		self::assertSame( 'source_changed', $facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 2 ) );
+		self::assertSame( array(), $spy->saved_policies() );
+
+		// Valid call saves only deployment_policy=manual under the lock, invalidates cache, and registers the manual target.
+		self::assertSame( 'changed', $facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 3 ) );
+		self::assertSame( array( DeploymentPolicy::MANUAL ), array_column( $spy->saved_policies(), 1 ) );
+		self::assertSame( DeploymentPolicy::MANUAL, $package->get_deployment_policy() );
+		self::assertSame( array( array( 'plugin', 'example/example.php' ) ), $invalidated );
+		self::assertSame( array( 'plugin' ), array_column( $spy->registered(), 'targetType' ) );
+		self::assertSame( array( 'manual' ), array_column( $spy->registered(), 'autoUpdatePolicy' ) );
+		self::assertSame( 'unchanged', $facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 3 ) );
+		self::assertCount( 1, $spy->registered(), 'Already-registered manual target is not registered twice.' );
+	}
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This exact fixture spy remains beside the contract it exercises; its existing class identity and load order are intentional.
